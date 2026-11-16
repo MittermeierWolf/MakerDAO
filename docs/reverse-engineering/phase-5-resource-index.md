@@ -14,6 +14,8 @@ Cada candidato registra:
 - tamanho armazenado;
 - tamanho descomprimido quando disponível;
 - camada heurística de origem.
+- UID do AddIn correspondente, quando identificado;
+- prioridade e estado `Enabled` do manifest correspondente.
 
 O índice não lê os payloads. O parser agora lê apenas o cabeçalho e a tabela
 de cada container.
@@ -47,6 +49,10 @@ As colisões confirmam que o sistema de override é central para o port. Uma
 reimplementação que carregue apenas o primeiro container encontrado terá
 comportamento incorreto em grande parte do conteúdo.
 
+Quando um container está sob `Addins/<diretório>`, o índice tenta associá-lo ao
+manifest do mesmo diretório. A prioridade do manifest é preservada como
+metadado adicional; ela ainda não é declarada como a regra final de override.
+
 ## Uso
 
 Resumo:
@@ -71,6 +77,8 @@ Consultar um recurso específico:
 - estados de autorização não são decididos pelo índice;
 - V2.2 tem metadados estruturais, mas seus payloads protegidos não são lidos;
 - nenhum conteúdo é extraído ou decodificado.
+- a instalação original é sempre aberta somente para leitura; o índice não
+  cria, modifica, remove ou renomeia arquivos dentro dela.
 
 ## Próximo alvo
 

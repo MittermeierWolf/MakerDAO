@@ -9,6 +9,8 @@ de referência e dados.
 
 ## Requirements
 
+- A instalação original do jogo é estritamente somente leitura; nunca alterar,
+  renomear, apagar, substituir ou criar arquivos dentro dela.
 - Não distribuir executáveis, DLLs, assets, saves ou dumps proprietários.
 - Não executar instaladores DLC como parte do port.
 - Manter o código original separado da implementação proprietária.
@@ -23,6 +25,8 @@ de referência e dados.
 - Arquitetura futura: core multiplataforma com backends Linux/Windows.
 - REA: 6.9.0; Ghidra: 12.2; Temurin JDK: 25.0.5.
 - O launcher e os instaladores Windows não serão portados literalmente.
+- Todas as ferramentas de análise e catálogo devem abrir a instalação original
+  somente para leitura e produzir saídas fora dela.
 - O catálogo de conteúdo será separado do runtime.
 - `AddInItem` e `OfferItem` são tipos distintos.
 - `State` e `RequiresAuthorization` permanecem metadados; seus significados

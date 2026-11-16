@@ -22,3 +22,4 @@ def test_index_keeps_candidates_and_orders_higher_layer_first(tmp_path: Path) ->
 
     assert len(index["shared.gda"]) == 2
     assert index["shared.gda"][0].layer == "addins"
+    assert index["shared.gda"][0].content_uid is None

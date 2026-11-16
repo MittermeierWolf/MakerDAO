@@ -12,6 +12,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from .content_catalog import load_catalog
 from .resource_inventory import inspect_table, inventory
 
 
@@ -25,6 +26,9 @@ class ResourceCandidate:
     unpacked_bytes: int | None
     layer: str
     precedence: int
+    content_uid: str | None
+    manifest_priority: int | None
+    content_enabled: bool | None
 
 
 def layer_for(path: Path) -> tuple[str, int]:
@@ -43,6 +47,12 @@ def layer_for(path: Path) -> tuple[str, int]:
 def build_index(root: str | Path, max_entries: int = 100_000) -> dict[str, list[ResourceCandidate]]:
     root_path = Path(root).expanduser().resolve()
     index: dict[str, list[ResourceCandidate]] = defaultdict(list)
+    catalog = load_catalog(root_path)
+    addin_metadata = {
+        Path(item.manifest).parent.name.lower(): item
+        for item in catalog.items
+        if item.kind == "addin"
+    }
     for header in inventory(root_path):
         if not header.recognized:
             continue
@@ -51,6 +61,11 @@ def build_index(root: str | Path, max_entries: int = 100_000) -> dict[str, list[
         if not table.supported:
             continue
         layer, precedence = layer_for(container.relative_to(root_path))
+        content = None
+        if layer == "addins":
+            parts = container.relative_to(root_path).parts
+            if len(parts) > 1:
+                content = addin_metadata.get(parts[1].lower())
         for entry in table.entries:
             if not entry.name:
                 continue
@@ -63,10 +78,19 @@ def build_index(root: str | Path, max_entries: int = 100_000) -> dict[str, list[
                 unpacked_bytes=entry.unpacked_bytes,
                 layer=layer,
                 precedence=precedence,
+                content_uid=content.uid if content else None,
+                manifest_priority=content.priority if content else None,
+                content_enabled=content.enabled if content else None,
             )
             index[entry.name].append(candidate)
     for candidates in index.values():
-        candidates.sort(key=lambda item: (-item.precedence, item.container.lower()))
+        candidates.sort(
+            key=lambda item: (
+                -item.precedence,
+                -(item.manifest_priority if item.manifest_priority is not None else -1),
+                item.container.lower(),
+            )
+        )
     return dict(index)
 
 
