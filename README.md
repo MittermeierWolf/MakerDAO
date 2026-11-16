@@ -19,6 +19,9 @@ O fluxo do launcher e dos instaladores de DLC está documentado em
 Os achados sobre manifests, DLCs e o gerenciador de recursos estão em
 [`docs/reverse-engineering/phase-3-content-manager.md`](docs/reverse-engineering/phase-3-content-manager.md).
 
+O índice lógico de recursos está documentado em
+[`docs/reverse-engineering/phase-5-resource-index.md`](docs/reverse-engineering/phase-5-resource-index.md).
+
 O primeiro protótipo executável é o catálogo de conteúdo em
 `src/dao_port/content_catalog.py`. Ele lê manifests locais sem executar o
 jogo ou instaladores:

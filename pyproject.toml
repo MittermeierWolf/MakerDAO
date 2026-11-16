@@ -14,6 +14,7 @@ test = ["pytest>=8,<9"]
 [project.scripts]
 dao-content-catalog = "dao_port.content_catalog:main"
 dao-content-resource-inventory = "dao_port.resource_inventory:main"
+dao-content-resource-index = "dao_port.resource_index:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -118,7 +118,9 @@ def inspect_table(path: Path, root: Path | None = None, max_entries: int = 100_0
     """Parse the confirmed V2.0/V2.1 entry tables without reading payloads."""
 
     header = inspect_header(path, root)
-    data = path.read_bytes()
+    file_size = path.stat().st_size
+    with path.open("rb") as stream:
+        data = stream.read(0x38)
     count = int.from_bytes(data[0x10:0x14], "little") if len(data) >= 0x14 else None
     flags = module_id = None
     password_digest = None
@@ -141,8 +143,11 @@ def inspect_table(path: Path, root: Path | None = None, max_entries: int = 100_0
     if count is None or count > max_entries:
         return ResourceTable(header, count, entry_size, None, (), False, "entry count exceeds inspection limit", flags, module_id, password_digest)
     table_end = start + count * entry_size
-    if table_end > len(data):
+    if table_end > file_size:
         return ResourceTable(header, count, entry_size, table_end, (), False, "entry table exceeds file size", flags, module_id, password_digest)
+
+    with path.open("rb") as stream:
+        data = stream.read(table_end)
 
     entries: list[ResourceEntry] = []
     for index in range(count):

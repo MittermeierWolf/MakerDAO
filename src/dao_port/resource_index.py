@@ -1,0 +1,93 @@
+"""Build a metadata-only resource candidate index.
+
+The precedence in this first index is an explicit heuristic for investigation,
+not a claim that it exactly reproduces the original engine's override rules.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import defaultdict
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from .resource_inventory import inspect_table, inventory
+
+
+@dataclass(frozen=True)
+class ResourceCandidate:
+    name: str
+    container: str
+    version: str | None
+    offset: int
+    stored_bytes: int
+    unpacked_bytes: int | None
+    layer: str
+    precedence: int
+
+
+def layer_for(path: Path) -> tuple[str, int]:
+    parts = {part.lower() for part in path.parts}
+    if "override" in parts:
+        return "override", 400
+    if "addins" in parts:
+        return "addins", 300
+    if "modules" in parts:
+        return "modules", 200
+    if "packages" in parts:
+        return "packages", 100
+    return "other", 0
+
+
+def build_index(root: str | Path, max_entries: int = 100_000) -> dict[str, list[ResourceCandidate]]:
+    root_path = Path(root).expanduser().resolve()
+    index: dict[str, list[ResourceCandidate]] = defaultdict(list)
+    for header in inventory(root_path):
+        if not header.recognized:
+            continue
+        container = root_path / header.path
+        table = inspect_table(container, root_path, max_entries)
+        if not table.supported:
+            continue
+        layer, precedence = layer_for(container.relative_to(root_path))
+        for entry in table.entries:
+            if not entry.name:
+                continue
+            candidate = ResourceCandidate(
+                name=entry.name,
+                container=header.path,
+                version=header.version,
+                offset=entry.offset,
+                stored_bytes=entry.stored_bytes,
+                unpacked_bytes=entry.unpacked_bytes,
+                layer=layer,
+                precedence=precedence,
+            )
+            index[entry.name].append(candidate)
+    for candidates in index.values():
+        candidates.sort(key=lambda item: (-item.precedence, item.container.lower()))
+    return dict(index)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build a metadata-only ERF/RIM resource index")
+    parser.add_argument("root", type=Path, help="installation root")
+    parser.add_argument("--name", help="show candidates for one exact resource name")
+    parser.add_argument("--summary", action="store_true", help="show counts instead of all candidates")
+    parser.add_argument("--pretty", action="store_true")
+    args = parser.parse_args(argv)
+    index = build_index(args.root)
+    if args.name:
+        payload = {"name": args.name, "candidates": [asdict(item) for item in index.get(args.name, [])]}
+    elif args.summary:
+        collisions = sum(len(items) > 1 for items in index.values())
+        payload = {"resources": len(index), "collisions": collisions, "candidates": sum(len(items) for items in index.values())}
+    else:
+        payload = {name: [asdict(item) for item in items] for name, items in sorted(index.items())}
+    print(json.dumps(payload, ensure_ascii=False, indent=2 if args.pretty else None))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

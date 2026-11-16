@@ -44,6 +44,9 @@ de referência e dados.
 - Parser limitado de tabelas V2.0/V2.1 implementado.
 - Validador de limites e índice de tabelas V2.0/V2.1 implementado.
 - Metadados e tabela estrutural V2.2 implementados sem descriptografia.
+- Índice de candidatos de recursos implementado com precedência heurística
+  explícita para packages/modules/Addins/override.
+- Índice real: 225.128 recursos únicos, 309.667 candidatos e 48.337 colisões.
 - Validação real atual: 10.506 tabelas suportadas, 309.667 entradas válidas,
   0 problemas.
 - Suíte de testes: 11 testes passando.
@@ -57,7 +60,7 @@ de referência e dados.
 ### Active
 
 - Validar o parser V2.0/V2.1/V2.2 contra todos os containers compatíveis.
-- Modelar ordem de override entre packages, modules e Addins.
+- Correlacionar a ordem heurística com Priority/ExtendedModuleUID e patches.
 
 ### Blocked
 
