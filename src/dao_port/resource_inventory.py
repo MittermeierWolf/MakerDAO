@@ -47,6 +47,9 @@ class ResourceTable:
     entries: tuple[ResourceEntry, ...]
     supported: bool
     note: str
+    flags: int | None = None
+    module_id: int | None = None
+    password_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -117,20 +120,29 @@ def inspect_table(path: Path, root: Path | None = None, max_entries: int = 100_0
     header = inspect_header(path, root)
     data = path.read_bytes()
     count = int.from_bytes(data[0x10:0x14], "little") if len(data) >= 0x14 else None
+    flags = module_id = None
+    password_digest = None
     if header.version == "V2.0":
         entry_size, name_size, encoding, fields = 72, 64, "utf-16le", 2
         start = 0x20
     elif header.version == "V2.1":
         entry_size, name_size, encoding, fields = 44, 32, "ascii", 3
         start = 0x20
+    elif header.version == "V2.2":
+        entry_size, name_size, encoding, fields = 76, 64, "utf-16le", 3
+        start = 0x38
+        if len(data) >= 0x38:
+            flags = int.from_bytes(data[0x20:0x24], "little")
+            module_id = int.from_bytes(data[0x24:0x28], "little")
+            password_digest = data[0x28:0x38].hex()
     else:
         return ResourceTable(header, count, None, None, (), False, "entry layout not yet established for this version")
 
     if count is None or count > max_entries:
-        return ResourceTable(header, count, entry_size, None, (), False, "entry count exceeds inspection limit")
+        return ResourceTable(header, count, entry_size, None, (), False, "entry count exceeds inspection limit", flags, module_id, password_digest)
     table_end = start + count * entry_size
     if table_end > len(data):
-        return ResourceTable(header, count, entry_size, table_end, (), False, "entry table exceeds file size")
+        return ResourceTable(header, count, entry_size, table_end, (), False, "entry table exceeds file size", flags, module_id, password_digest)
 
     entries: list[ResourceEntry] = []
     for index in range(count):
@@ -143,7 +155,10 @@ def inspect_table(path: Path, root: Path | None = None, max_entries: int = 100_0
         if fields == 3:
             unpacked = int.from_bytes(data[field_start + 8 : field_start + 12], "little")
         entries.append(ResourceEntry(name, offset, stored, unpacked))
-    return ResourceTable(header, count, entry_size, table_end, tuple(entries), True, "confirmed bounded entry layout")
+    note = "confirmed bounded entry layout"
+    if header.version == "V2.2":
+        note += "; payload protection is not interpreted"
+    return ResourceTable(header, count, entry_size, table_end, tuple(entries), True, note, flags, module_id, password_digest)
 
 
 def validate_table(path: Path, root: Path | None = None, max_entries: int = 100_000) -> TableValidation:

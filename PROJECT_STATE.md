@@ -28,8 +28,8 @@ de referência e dados.
 - `State` e `RequiresAuthorization` permanecem metadados; seus significados
   completos ainda não foram provados.
 - Containers ERF/RIM são tratados por versão e codificação da assinatura.
-- Layouts ERF V2.0 e V2.1 estão confirmados para leitura limitada; V2.2 ainda
-  não é interpretado.
+- Layouts ERF V2.0, V2.1 e a tabela estrutural V2.2 estão confirmados para
+  leitura limitada; payloads protegidos não são interpretados.
 
 ## Work State
 
@@ -43,17 +43,20 @@ de referência e dados.
 - Inventário de headers ERF/RIM implementado.
 - Parser limitado de tabelas V2.0/V2.1 implementado.
 - Validador de limites e índice de tabelas V2.0/V2.1 implementado.
-- Validação real: 10.160 tabelas suportadas, 263.741 entradas válidas, 0
-  problemas; 346 tabelas V2.2 separadas como não suportadas.
-- Suíte de testes: 9 testes passando.
+- Metadados e tabela estrutural V2.2 implementados sem descriptografia.
+- Validação real atual: 10.506 tabelas suportadas, 309.667 entradas válidas,
+  0 problemas.
+- Suíte de testes: 11 testes passando.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
+  - `6ba3fb4 Parse confirmed ERF V2.0 and V2.1 tables`
+  - `9469b3e Record project state and V2.2 investigation`
+  - `2e90db4 Validate ERF and RIM entry tables`
 
 ### Active
 
-- Validar o parser V2.0/V2.1 contra todos os containers compatíveis.
-- Determinar o layout adicional de ERF V2.2.
+- Validar o parser V2.0/V2.1/V2.2 contra todos os containers compatíveis.
 - Modelar ordem de override entre packages, modules e Addins.
 
 ### Blocked
@@ -62,13 +65,13 @@ de referência e dados.
   autenticar ou executar `git push`.
 - Decompilação completa do fluxo de conteúdo ainda limitada por xrefs
   indiretas/ausentes no Ghidra.
-- Semântica completa de `State`, autorização e campos V2.2 ainda desconhecida.
+- Semântica completa de `State`, autorização e flags de proteção V2.2 ainda
+  desconhecida para o runtime.
 
 ## Next Move
 
-Executar o validador em todos os containers V2.0/V2.1 e investigar qualquer
-invariante quebrada. Depois investigar V2.2 e construir um índice de recursos
-que não copie payloads para o repositório.
+Construir um índice de recursos que não copie payloads para o repositório e
+modelar a ordem de override entre packages, modules e Addins.
 
 ## Relevant Files
 

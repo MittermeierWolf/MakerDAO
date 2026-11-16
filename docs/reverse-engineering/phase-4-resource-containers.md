@@ -93,10 +93,10 @@ determinar:
 6. diferenças entre `.erf`, `.rim` e `.gpu.rim`;
 7. ordem de override entre `packages`, `modules` e `Addins`.
 
-O parser de tabela já foi implementado para os layouts confirmados V2.0 e
-V2.1. Ele lê nomes, offsets e tamanhos das entradas sem ler os payloads. V2.2
-continua explicitamente sem parser, retornando um diagnóstico de layout não
-estabelecido.
+O parser de tabela já foi implementado para os layouts confirmados V2.0,
+V2.1 e para a tabela estrutural V2.2. Ele lê nomes, offsets e tamanhos das
+entradas sem ler os payloads. A camada de proteção do payload V2.2 continua
+sem interpretação.
 
 Também existe um modo de validação que verifica nomes, duplicatas, limites da
 tabela e se `offset + stored_bytes` permanece dentro do arquivo. Ele não lê o
@@ -120,10 +120,11 @@ Amostras V2.2 possuem dados adicionais depois do cabeçalho comum:
 - payloads que não apresentam a mesma assinatura ou plaintext dos containers
   V2.0/V2.1.
 
-Esses fatos são observações de layout, não uma decodificação. O parser não
-interpreta esses campos nem tenta descriptografar/descomprimir o conteúdo.
-V2.2 deve permanecer em modo de inventário até que o relacionamento entre
-contador, hash, nomes, offsets e payload seja confirmado em várias amostras.
+O Toolset Wiki descreve esses campos como flags, module ID e digest de senha.
+As amostras locais são consistentes com essa estrutura: a tabela começa em
+`0x38`, cada entrada ocupa 76 bytes e o primeiro payload começa no fim da
+tabela. O parser registra esses metadados, mas não interpreta flags de
+proteção e não tenta descriptografar/descomprimir o conteúdo.
 
 Para inspecionar uma tabela específica:
 

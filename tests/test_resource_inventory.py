@@ -87,3 +87,33 @@ def test_v20_table_validation_accepts_bounded_entries(tmp_path: Path) -> None:
     assert validation.supported
     assert validation.valid_entries == 1
     assert validation.issues == ()
+
+
+def test_v22_table_metadata_and_entries_are_parsed(tmp_path: Path) -> None:
+    path = tmp_path / "sample.erf"
+    name = "reward.ncs".encode("utf-16le")
+    entry = name + bytes(64 - len(name))
+    entry += (132).to_bytes(4, "little") + (8).to_bytes(4, "little") + (8).to_bytes(4, "little")
+    digest = bytes.fromhex("00112233445566778899aabbccddeeff")
+    path.write_bytes(
+        "ERF V2.2".encode("utf-16le")
+        + (1).to_bytes(4, "little")
+        + (110).to_bytes(4, "little")
+        + (196).to_bytes(4, "little")
+        + (0xFFFFFFFF).to_bytes(4, "little")
+        + (0x21).to_bytes(4, "little")
+        + (196).to_bytes(4, "little")
+        + digest
+        + entry
+        + bytes(8)
+    )
+
+    table = inspect_table(path, tmp_path)
+
+    assert table.supported
+    assert table.entry_size == 76
+    assert table.flags == 0x21
+    assert table.module_id == 196
+    assert table.password_digest == digest.hex()
+    assert table.entries[0].name == "reward.ncs"
+    assert table.entries[0].offset == 132
