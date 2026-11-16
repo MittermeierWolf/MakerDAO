@@ -42,6 +42,9 @@ de referência e dados.
 - Catálogo de Addins/Offers implementado.
 - Inventário de headers ERF/RIM implementado.
 - Parser limitado de tabelas V2.0/V2.1 implementado.
+- Validador de limites e índice de tabelas V2.0/V2.1 implementado.
+- Validação real: 10.160 tabelas suportadas, 263.741 entradas válidas, 0
+  problemas; 346 tabelas V2.2 separadas como não suportadas.
 - Suíte de testes: 9 testes passando.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
@@ -49,7 +52,7 @@ de referência e dados.
 
 ### Active
 
-- Validar o parser V2.0/V2.1 contra amostras reais.
+- Validar o parser V2.0/V2.1 contra todos os containers compatíveis.
 - Determinar o layout adicional de ERF V2.2.
 - Modelar ordem de override entre packages, modules e Addins.
 
@@ -63,9 +66,9 @@ de referência e dados.
 
 ## Next Move
 
-Comparar entradas reais V2.0/V2.1 e validar invariantes de offset, tamanho e
-limite da tabela. Depois investigar V2.2 e construir um índice de recursos que
-não copie payloads para o repositório.
+Executar o validador em todos os containers V2.0/V2.1 e investigar qualquer
+invariante quebrada. Depois investigar V2.2 e construir um índice de recursos
+que não copie payloads para o repositório.
 
 ## Relevant Files
 

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from dao_port.resource_inventory import inspect_header, inspect_table, inventory
+from dao_port.resource_inventory import inspect_header, inspect_table, inventory, validate_table
 
 
 def test_erf_v2_header_is_recognized(tmp_path: Path) -> None:
@@ -73,3 +73,17 @@ def test_v21_entry_table_is_parsed(tmp_path: Path) -> None:
     assert table.entry_size == 44
     assert table.entries[0].name == "first.plo"
     assert table.entries[0].unpacked_bytes == 20
+
+
+def test_v20_table_validation_accepts_bounded_entries(tmp_path: Path) -> None:
+    path = tmp_path / "sample.erf"
+    header = "ERF V2.0".encode("utf-16le")
+    entry = "first.gda".encode("utf-16le") + bytes(64 - len("first.gda".encode("utf-16le")))
+    entry += (104).to_bytes(4, "little") + (12).to_bytes(4, "little")
+    path.write_bytes(header + (1).to_bytes(4, "little") + bytes(12) + entry + bytes(12))
+
+    validation = validate_table(path, tmp_path)
+
+    assert validation.supported
+    assert validation.valid_entries == 1
+    assert validation.issues == ()

@@ -49,6 +49,16 @@ class ResourceTable:
     note: str
 
 
+@dataclass(frozen=True)
+class TableValidation:
+    path: str
+    version: str | None
+    supported: bool
+    entry_count: int | None
+    valid_entries: int
+    issues: tuple[str, ...]
+
+
 def inspect_header(path: Path, root: Path | None = None) -> ResourceHeader:
     data = path.read_bytes()[:HEADER_SIZE]
     signature = None
@@ -136,11 +146,48 @@ def inspect_table(path: Path, root: Path | None = None, max_entries: int = 100_0
     return ResourceTable(header, count, entry_size, table_end, tuple(entries), True, "confirmed bounded entry layout")
 
 
+def validate_table(path: Path, root: Path | None = None, max_entries: int = 100_000) -> TableValidation:
+    table = inspect_table(path, root, max_entries)
+    if not table.supported:
+        return TableValidation(table.header.path, table.header.version, False, table.entry_count, 0, (table.note,))
+
+    issues: list[str] = []
+    names: set[str] = set()
+    valid = 0
+    file_size = path.stat().st_size
+    table_end = table.table_end or 0
+    for index, entry in enumerate(table.entries):
+        if not entry.name:
+            issues.append(f"entry {index}: empty name")
+        elif entry.name in names:
+            issues.append(f"entry {index}: duplicate name {entry.name!r}")
+        names.add(entry.name)
+        if entry.offset < table_end:
+            issues.append(f"entry {index}: payload offset precedes table end")
+        if entry.offset + entry.stored_bytes > file_size:
+            issues.append(f"entry {index}: payload exceeds file size")
+        if entry.unpacked_bytes is not None and entry.unpacked_bytes < 0:
+            issues.append(f"entry {index}: negative unpacked size")
+        if not issues or not issues[-1].startswith(f"entry {index}:"):
+            valid += 1
+    return TableValidation(table.header.path, table.header.version, True, table.entry_count, valid, tuple(issues))
+
+
+def validate_inventory(root: str | Path, max_entries: int = 100_000) -> list[TableValidation]:
+    root_path = Path(root).expanduser().resolve()
+    results: list[TableValidation] = []
+    for header in inventory(root_path):
+        if header.recognized:
+            results.append(validate_table(root_path / header.path, root_path, max_entries))
+    return results
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Inventory ERF/RIM resource headers")
     parser.add_argument("root", type=Path, nargs="?", help="installation root")
     parser.add_argument("--pretty", action="store_true", help="pretty-print JSON")
     parser.add_argument("--entries", type=Path, help="inspect one ERF/RIM table instead of the full inventory")
+    parser.add_argument("--validate", action="store_true", help="validate confirmed entry tables")
     parser.add_argument("--max-entries", type=int, default=100_000)
     args = parser.parse_args(argv)
     if args.entries:
@@ -149,6 +196,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if table.supported else 2
     if args.root is None:
         parser.error("root is required unless --entries is supplied")
+    if args.validate:
+        results = validate_inventory(args.root, args.max_entries)
+        payload = {
+            "root": str(args.root.expanduser().resolve()),
+            "counts": {
+                "recognized_tables": len(results),
+                "supported_tables": sum(result.supported for result in results),
+                "unsupported_tables": sum(not result.supported for result in results),
+                "tables_with_issues": sum(result.supported and bool(result.issues) for result in results),
+                "valid_entries": sum(result.valid_entries for result in results),
+                "issues": sum(len(result.issues) for result in results if result.supported),
+            },
+            "tables": [asdict(result) for result in results],
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2 if args.pretty else None))
+        return 1 if payload["counts"]["tables_with_issues"] else 0
     rows = inventory(args.root)
     payload = {
         "root": str(args.root.expanduser().resolve()),

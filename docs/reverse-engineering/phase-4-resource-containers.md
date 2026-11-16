@@ -98,6 +98,16 @@ V2.1. Ele lê nomes, offsets e tamanhos das entradas sem ler os payloads. V2.2
 continua explicitamente sem parser, retornando um diagnóstico de layout não
 estabelecido.
 
+Também existe um modo de validação que verifica nomes, duplicatas, limites da
+tabela e se `offset + stored_bytes` permanece dentro do arquivo. Ele não lê o
+conteúdo dos payloads.
+
+```bash
+.venv/bin/dao-content-resource-inventory \
+  "/caminho/para/Dragon Age Ultimate Edition" \
+  --validate --pretty
+```
+
 ## V2.2 — estrutura observada
 
 Amostras V2.2 possuem dados adicionais depois do cabeçalho comum:
