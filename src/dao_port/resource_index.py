@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -110,7 +110,19 @@ def main(argv: list[str] | None = None) -> int:
         payload = {"name": args.name, "candidates": [asdict(item) for item in index.get(args.name, [])]}
     elif args.summary:
         collisions = sum(len(items) > 1 for items in index.values())
-        payload = {"resources": len(index), "collisions": collisions, "candidates": sum(len(items) for items in index.values())}
+        layer_counts = Counter(candidate.layer for items in index.values() for candidate in items)
+        layer_combinations = Counter(
+            "+".join(sorted({candidate.layer for candidate in items}))
+            for items in index.values()
+            if len(items) > 1
+        )
+        payload = {
+            "resources": len(index),
+            "collisions": collisions,
+            "candidates": sum(len(items) for items in index.values()),
+            "candidates_by_layer": dict(sorted(layer_counts.items())),
+            "collision_layer_combinations": dict(layer_combinations.most_common()),
+        }
     else:
         payload = {name: [asdict(item) for item in items] for name, items in sorted(index.items())}
     print(json.dumps(payload, ensure_ascii=False, indent=2 if args.pretty else None))

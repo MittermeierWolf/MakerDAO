@@ -51,6 +51,18 @@ As colisões confirmam que o sistema de override é central para o port. Uma
 reimplementação que carregue apenas o primeiro container encontrado terá
 comportamento incorreto em grande parte do conteúdo.
 
+Um conflito observado concretamente é `abi_gxa.gda`, presente em:
+
+```text
+Addins/dao_prc_gib/...  Priority=595
+Addins/dao_prc_str/...  Priority=100
+packages/core_ep1/...   sem Priority de AddIn
+```
+
+Dentro da camada `Addins`, o índice já ordena pelo `Priority` do manifest. A
+escolha final ainda precisa ser confirmada contra o comportamento do jogo,
+mas o caso demonstra que ordenar apenas por caminho seria incorreto.
+
 Quando um container está sob `Addins/<diretório>`, o índice tenta associá-lo ao
 manifest do mesmo diretório. A prioridade do manifest é preservada como
 metadado adicional; ela ainda não é declarada como a regra final de override.

@@ -51,6 +51,8 @@ de referência e dados.
 - Índice de candidatos de recursos implementado com precedência heurística
   explícita para packages/packages_patch/modules/modules_patch/Addins/override.
 - Índice real: 225.128 recursos únicos, 309.667 candidatos e 48.337 colisões.
+- Caso de conflito confirmado: `abi_gxa.gda` aparece em dois AddIns com
+  prioridades 595 e 100, além de `packages/core_ep1`.
 - Validação real atual: 10.506 tabelas suportadas, 309.667 entradas válidas,
   0 problemas.
 - Suíte de testes: 11 testes passando.
