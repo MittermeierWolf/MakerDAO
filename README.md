@@ -1,0 +1,63 @@
+# Dragon Age Origins Port
+
+Projeto de pesquisa para uma reimplementação nativa e multiplataforma de
+*Dragon Age: Origins Ultimate Edition* para Linux e Windows.
+
+## Estado atual
+
+O projeto está na fase de identificação e engenharia reversa do executável
+Windows v1.05. Ainda não há código do port nem código derivado do executável
+original neste repositório.
+
+O alvo analisado localmente é fornecido pelo usuário e não é distribuído pelo
+projeto. Consulte [`docs/reverse-engineering/phase-1.md`](docs/reverse-engineering/phase-1.md)
+para a identidade do artefato e os resultados iniciais.
+
+O fluxo do launcher e dos instaladores de DLC está documentado em
+[`docs/reverse-engineering/phase-2-launch-and-dlc.md`](docs/reverse-engineering/phase-2-launch-and-dlc.md).
+
+Os achados sobre manifests, DLCs e o gerenciador de recursos estão em
+[`docs/reverse-engineering/phase-3-content-manager.md`](docs/reverse-engineering/phase-3-content-manager.md).
+
+O primeiro protótipo executável é o catálogo de conteúdo em
+`src/dao_port/content_catalog.py`. Ele lê manifests locais sem executar o
+jogo ou instaladores:
+
+```bash
+PYTHONPATH=src python3 -m dao_port.content_catalog \
+  "/caminho/para/Dragon Age Ultimate Edition" --pretty
+```
+
+Use `--enabled-only` when the output should contain somente itens com
+`Enabled=1`. Sem essa opção, o catálogo inclui AddIns e Offers, inclusive
+ofertas que não possuem o atributo `Enabled`.
+
+Na instalação analisada, o catálogo encontrou 28 itens, sendo 19 AddIns e 9
+Offers, com 19 itens marcados explicitamente como habilitados.
+
+## Princípios do repositório
+
+- Não armazenar o executável original, DLLs proprietárias, assets, saves ou
+  dumps de memória.
+- Usar a instalação local do usuário como fonte de dados.
+- Registrar observações com hash, endereço e evidência da análise.
+- Diferenciar claramente fatos observados, inferências e pontos ainda
+  desconhecidos.
+- Produzir código original e interfaces próprias para o port.
+
+## Ferramentas de análise
+
+- REA 6.9.0
+- Ghidra 12.2
+- Eclipse Temurin JDK 25.0.5
+
+As ferramentas foram instaladas fora deste repositório, em
+`/home/mittermeier/.local/opt`.
+
+## Próximas etapas
+
+1. Identificar os primeiros caminhos de inicialização depois do bootstrap.
+2. Separar o loader das rotinas comuns da engine.
+3. Mapear filesystem, memória, threads, janela, renderer e áudio.
+4. Construir um inventário dos formatos de dados sem incorporar os assets.
+5. Criar testes de comportamento antes de iniciar a implementação do runtime.

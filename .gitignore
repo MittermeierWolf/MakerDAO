@@ -1,0 +1,32 @@
+# Proprietary game files and local installations
+DAOrigins.exe
+*.dll
+*.dazip
+*.erf
+*.rim
+*.save
+game-install/
+original-assets/
+
+# Local reverse-engineering databases and evidence bundles
+*.gpr
+*.rep
+*.gzf
+ghidra-project/
+rea-evidence/
+analysis-dumps/
+
+# Local build output
+build/
+out/
+dist/
+compile_commands.json
+.venv/
+__pycache__/
+*.py[cod]
+
+# Editor and OS files
+.idea/
+.vscode/
+*.swp
+.DS_Store
