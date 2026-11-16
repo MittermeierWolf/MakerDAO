@@ -93,6 +93,19 @@ determinar:
 6. diferenças entre `.erf`, `.rim` e `.gpu.rim`;
 7. ordem de override entre `packages`, `modules` e `Addins`.
 
+O parser de tabela já foi implementado para os layouts confirmados V2.0 e
+V2.1. Ele lê nomes, offsets e tamanhos das entradas sem ler os payloads. V2.2
+continua explicitamente sem parser, retornando um diagnóstico de layout não
+estabelecido.
+
+Para inspecionar uma tabela específica:
+
+```bash
+.venv/bin/dao-content-resource-inventory \
+  "/caminho/para/container.erf" \
+  --entries "/caminho/para/container.erf" --pretty
+```
+
 Nenhum payload será extraído para o repositório. A implementação do parser
 deve continuar sendo código original que lê a instalação fornecida pelo
 usuário.

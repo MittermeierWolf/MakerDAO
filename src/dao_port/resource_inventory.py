@@ -30,6 +30,25 @@ class ResourceHeader:
     note: str
 
 
+@dataclass(frozen=True)
+class ResourceEntry:
+    name: str
+    offset: int
+    stored_bytes: int
+    unpacked_bytes: int | None
+
+
+@dataclass(frozen=True)
+class ResourceTable:
+    header: ResourceHeader
+    entry_count: int | None
+    entry_size: int | None
+    table_end: int | None
+    entries: tuple[ResourceEntry, ...]
+    supported: bool
+    note: str
+
+
 def inspect_header(path: Path, root: Path | None = None) -> ResourceHeader:
     data = path.read_bytes()[:HEADER_SIZE]
     signature = None
@@ -74,11 +93,62 @@ def inventory(root: str | Path) -> list[ResourceHeader]:
     return results
 
 
+def _decode_name(data: bytes, encoding: str) -> str:
+    try:
+        decoded = data.decode(encoding)
+        return decoded.split("\x00", 1)[0].strip()
+    except UnicodeDecodeError:
+        return ""
+
+
+def inspect_table(path: Path, root: Path | None = None, max_entries: int = 100_000) -> ResourceTable:
+    """Parse the confirmed V2.0/V2.1 entry tables without reading payloads."""
+
+    header = inspect_header(path, root)
+    data = path.read_bytes()
+    count = int.from_bytes(data[0x10:0x14], "little") if len(data) >= 0x14 else None
+    if header.version == "V2.0":
+        entry_size, name_size, encoding, fields = 72, 64, "utf-16le", 2
+        start = 0x20
+    elif header.version == "V2.1":
+        entry_size, name_size, encoding, fields = 44, 32, "ascii", 3
+        start = 0x20
+    else:
+        return ResourceTable(header, count, None, None, (), False, "entry layout not yet established for this version")
+
+    if count is None or count > max_entries:
+        return ResourceTable(header, count, entry_size, None, (), False, "entry count exceeds inspection limit")
+    table_end = start + count * entry_size
+    if table_end > len(data):
+        return ResourceTable(header, count, entry_size, table_end, (), False, "entry table exceeds file size")
+
+    entries: list[ResourceEntry] = []
+    for index in range(count):
+        entry_start = start + index * entry_size
+        name = _decode_name(data[entry_start : entry_start + name_size], encoding)
+        field_start = entry_start + name_size
+        offset = int.from_bytes(data[field_start : field_start + 4], "little")
+        stored = int.from_bytes(data[field_start + 4 : field_start + 8], "little")
+        unpacked = None
+        if fields == 3:
+            unpacked = int.from_bytes(data[field_start + 8 : field_start + 12], "little")
+        entries.append(ResourceEntry(name, offset, stored, unpacked))
+    return ResourceTable(header, count, entry_size, table_end, tuple(entries), True, "confirmed bounded entry layout")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Inventory ERF/RIM resource headers")
-    parser.add_argument("root", type=Path, help="installation root")
+    parser.add_argument("root", type=Path, nargs="?", help="installation root")
     parser.add_argument("--pretty", action="store_true", help="pretty-print JSON")
+    parser.add_argument("--entries", type=Path, help="inspect one ERF/RIM table instead of the full inventory")
+    parser.add_argument("--max-entries", type=int, default=100_000)
     args = parser.parse_args(argv)
+    if args.entries:
+        table = inspect_table(args.entries, args.entries.parent, args.max_entries)
+        print(json.dumps(asdict(table), ensure_ascii=False, indent=2 if args.pretty else None))
+        return 0 if table.supported else 2
+    if args.root is None:
+        parser.error("root is required unless --entries is supplied")
     rows = inventory(args.root)
     payload = {
         "root": str(args.root.expanduser().resolve()),

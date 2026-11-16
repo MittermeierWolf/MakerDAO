@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from dao_port.resource_inventory import inspect_header, inventory
+from dao_port.resource_inventory import inspect_header, inspect_table, inventory
 
 
 def test_erf_v2_header_is_recognized(tmp_path: Path) -> None:
@@ -43,3 +43,33 @@ def test_inventory_does_not_read_unknown_extensions(tmp_path: Path) -> None:
     rows = inventory(tmp_path)
 
     assert [row.path for row in rows] == ["known.rim"]
+
+
+def test_v20_entry_table_is_parsed(tmp_path: Path) -> None:
+    path = tmp_path / "sample.erf"
+    header = "ERF V2.0".encode("utf-16le")
+    entry = "first.gda".encode("utf-16le") + bytes(64 - len("first.gda".encode("utf-16le")))
+    entry += (104).to_bytes(4, "little") + (12).to_bytes(4, "little")
+    path.write_bytes(header + (1).to_bytes(4, "little") + bytes(12) + entry + bytes(12))
+
+    table = inspect_table(path, tmp_path)
+
+    assert table.supported
+    assert table.entry_size == 72
+    assert table.entries[0].name == "first.gda"
+    assert table.entries[0].offset == 104
+    assert table.entries[0].stored_bytes == 12
+
+
+def test_v21_entry_table_is_parsed(tmp_path: Path) -> None:
+    path = tmp_path / "sample.rim"
+    entry = b"first.plo" + bytes(32 - len(b"first.plo"))
+    entry += (76).to_bytes(4, "little") + (10).to_bytes(4, "little") + (20).to_bytes(4, "little")
+    path.write_bytes(b"ERF V2.1" + bytes(8) + (1).to_bytes(4, "little") + bytes(12) + entry + bytes(20))
+
+    table = inspect_table(path, tmp_path)
+
+    assert table.supported
+    assert table.entry_size == 44
+    assert table.entries[0].name == "first.plo"
+    assert table.entries[0].unpacked_bytes == 20
