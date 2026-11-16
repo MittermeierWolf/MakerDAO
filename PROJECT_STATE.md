@@ -53,20 +53,31 @@ de referência e dados.
 - Índice real: 225.128 recursos únicos, 309.667 candidatos e 48.337 colisões.
 - Caso de conflito confirmado: `abi_gxa.gda` aparece em dois AddIns com
   prioridades 595 e 100, além de `packages/core_ep1`.
+- Camadas separadas no índice: `override`, `Addins`, `modules_patch`,
+  `modules`, `packages_patch`, `packages` e `other`.
+- Relatório de colisões por camada implementado.
+- Distribuição de candidatos: packages 139.277, Addins 85.568, modules
+  74.177, packages_patch 8.131, modules_patch 1.351, other 1.163.
 - Validação real atual: 10.506 tabelas suportadas, 309.667 entradas válidas,
   0 problemas.
-- Suíte de testes: 11 testes passando.
+- Suíte de testes: 13 testes passando.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
   - `6ba3fb4 Parse confirmed ERF V2.0 and V2.1 tables`
   - `9469b3e Record project state and V2.2 investigation`
   - `2e90db4 Validate ERF and RIM entry tables`
+  - `ba27951 Parse ERF V2.2 metadata and tables`
+  - `3eeed5b Build metadata-only resource index`
+  - `1593dfb Correlate resource index with Addin metadata`
+  - `b3fc7b4 Separate patch resource precedence layers`
+  - `aed405c Report resource layer collisions`
 
 ### Active
 
-- Validar o parser V2.0/V2.1/V2.2 contra todos os containers compatíveis.
-- Correlacionar a ordem heurística com Priority/ExtendedModuleUID e patches.
+- Correlacionar a ordem heurística com `Priority`, `ExtendedModuleUID`,
+  idiomas, patches e comportamento do jogo.
+- Identificar a política de seleção entre múltiplos candidatos do mesmo nome.
 
 ### Blocked
 
@@ -79,8 +90,9 @@ de referência e dados.
 
 ## Next Move
 
-Construir um índice de recursos que não copie payloads para o repositório e
-modelar a ordem de override entre packages, modules e Addins.
+Investigar seleção por idioma e colisões internas de AddIns, depois comparar
+`Priority`/`ExtendedModuleUID` com `packages/core/patch` e `override`. Só após
+essa evidência definir a política final do Resource Manager.
 
 ## Relevant Files
 
@@ -92,6 +104,8 @@ modelar a ordem de override entre packages, modules e Addins.
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
 - `docs/reverse-engineering/phase-4-resource-containers.md`
+- `docs/reverse-engineering/phase-5-resource-index.md`
+- `PROJECT_STATE.md`
 
 ## Important Context
 
@@ -105,3 +119,8 @@ modelar a ordem de override entre packages, modules e Addins.
   10.142 V2.0, 346 V2.2 e 18 V2.1 ASCII.
 - Não presumir que strings sem xrefs diretas estejam mortas; o jogo usa
   parsers, tabelas e referências indiretas.
+- Regra inviolável: a instalação em `/mnt/Vinganca_Rainha_Ana/.../Dragon Age
+  Ultimate Edition` é somente leitura. Nenhuma ferramenta pode criar,
+  modificar, apagar, renomear ou substituir arquivos nela.
+- O índice atual é heurístico e não deve ser confundido com a ordem definitiva
+  do engine original.
