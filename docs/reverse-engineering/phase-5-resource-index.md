@@ -29,7 +29,9 @@ da ordem exata usada pelo jogo:
 |---|---:|
 | `override` | 400 |
 | `Addins` | 300 |
+| `modules/*/patch` | 250 |
 | `modules` | 200 |
+| `packages/*/patch` | 150 |
 | `packages` | 100 |
 | outros | 0 |
 

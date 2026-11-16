@@ -32,13 +32,17 @@ class ResourceCandidate:
 
 
 def layer_for(path: Path) -> tuple[str, int]:
-    parts = {part.lower() for part in path.parts}
+    parts = [part.lower() for part in path.parts]
     if "override" in parts:
         return "override", 400
     if "addins" in parts:
         return "addins", 300
+    if "modules" in parts and "patch" in parts:
+        return "modules_patch", 250
     if "modules" in parts:
         return "modules", 200
+    if "packages" in parts and "patch" in parts:
+        return "packages_patch", 150
     if "packages" in parts:
         return "packages", 100
     return "other", 0

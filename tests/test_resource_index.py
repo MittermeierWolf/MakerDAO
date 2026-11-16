@@ -6,6 +6,8 @@ from dao_port.resource_index import build_index, layer_for
 def test_layer_precedence_is_explicit() -> None:
     assert layer_for(Path("packages/core/data/a.erf")) == ("packages", 100)
     assert layer_for(Path("modules/single player/data/a.rim")) == ("modules", 200)
+    assert layer_for(Path("modules/single player/patch/a.rim")) == ("modules_patch", 250)
+    assert layer_for(Path("packages/core/patch/a.erf")) == ("packages_patch", 150)
     assert layer_for(Path("Addins/example/data/a.erf")) == ("addins", 300)
     assert layer_for(Path("override/a.rim")) == ("override", 400)
 

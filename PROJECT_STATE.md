@@ -49,7 +49,7 @@ de referência e dados.
 - Validador de limites e índice de tabelas V2.0/V2.1 implementado.
 - Metadados e tabela estrutural V2.2 implementados sem descriptografia.
 - Índice de candidatos de recursos implementado com precedência heurística
-  explícita para packages/modules/Addins/override.
+  explícita para packages/packages_patch/modules/modules_patch/Addins/override.
 - Índice real: 225.128 recursos únicos, 309.667 candidatos e 48.337 colisões.
 - Validação real atual: 10.506 tabelas suportadas, 309.667 entradas válidas,
   0 problemas.
