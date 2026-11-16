@@ -98,6 +98,23 @@ V2.1. Ele lê nomes, offsets e tamanhos das entradas sem ler os payloads. V2.2
 continua explicitamente sem parser, retornando um diagnóstico de layout não
 estabelecido.
 
+## V2.2 — estrutura observada
+
+Amostras V2.2 possuem dados adicionais depois do cabeçalho comum:
+
+- um contador/campo adicional em `0x20`;
+- um valor adicional em `0x24`;
+- um bloco de 16 bytes que aparenta ser um hash/identificador;
+- nomes UTF-16LE em uma região posterior;
+- campos de tamanho e hashes adicionais junto às entradas;
+- payloads que não apresentam a mesma assinatura ou plaintext dos containers
+  V2.0/V2.1.
+
+Esses fatos são observações de layout, não uma decodificação. O parser não
+interpreta esses campos nem tenta descriptografar/descomprimir o conteúdo.
+V2.2 deve permanecer em modo de inventário até que o relacionamento entre
+contador, hash, nomes, offsets e payload seja confirmado em várias amostras.
+
 Para inspecionar uma tabela específica:
 
 ```bash

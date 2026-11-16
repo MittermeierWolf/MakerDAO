@@ -55,8 +55,8 @@ de referência e dados.
 
 ### Blocked
 
-- `git push origin master` bloqueado por autenticação GitHub ausente no
-  ambiente.
+- Push remoto será feito manualmente pelo usuário; o agente não deve tentar
+  autenticar ou executar `git push`.
 - Decompilação completa do fluxo de conteúdo ainda limitada por xrefs
   indiretas/ausentes no Ghidra.
 - Semântica completa de `State`, autorização e campos V2.2 ainda desconhecida.
