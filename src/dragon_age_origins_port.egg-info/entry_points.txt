@@ -1,2 +1,0 @@
-[console_scripts]
-dao-content-catalog = dao_port.content_catalog:main

@@ -1,0 +1,98 @@
+# Fase 4 — Containers de recursos
+
+## Inventário inicial
+
+Uma varredura somente de nomes, extensões, tamanhos e primeiros 32 bytes da
+instalação encontrou aproximadamente:
+
+| Extensão | Quantidade |
+|---|---:|
+| `.erf` | 503 |
+| `.rim` | 10.003 |
+
+Também existem arquivos `.gpu.rim`, que entram na família RIM apesar da
+extensão composta.
+
+As principais áreas de distribuição são:
+
+```text
+packages/core/
+packages/core_ep1/
+modules/single player/
+Addins/*/
+```
+
+## Assinatura observada
+
+Os primeiros 16 bytes dos exemplos analisados decodificam como UTF-16LE em
+duas versões observadas:
+
+```text
+ERF V2.0
+ERF V2.2
+ERF V2.1
+```
+
+Isso aparece tanto em arquivos com extensão `.erf` quanto `.rim` e
+`.gpu.rim`. Portanto, a extensão não deve ser usada como único discriminador
+do parser.
+
+Na primeira varredura, foram encontrados 10.506 containers candidatos. As
+versões observadas foram:
+
+| Assinatura | Quantidade |
+|---|---:|
+| `ERF V2.0` UTF-16LE | 10.142 |
+| `ERF V2.2` UTF-16LE | 346 |
+| `ERF V2.1` ASCII | 18 |
+
+Todas pertencem à família `ERF V2.x`, mas a versão e a codificação da
+assinatura devem ser preservadas porque podem indicar layouts diferentes.
+
+O restante do cabeçalho inicial contém palavras little-endian que parecem
+descrever contagem, offsets ou versão do container, mas seus significados
+ainda não foram confirmados. O projeto não deve nomeá-las como campos
+definitivos antes de comparar vários arquivos e validar os índices internos.
+
+## Ferramenta criada
+
+Foi criado `src/dao_port/resource_inventory.py`. Ele:
+
+- percorre apenas arquivos `.erf`, `.rim` e `.gpu.rim`;
+- lê no máximo 32 bytes por arquivo;
+- registra assinatura e palavras de cabeçalho little-endian;
+- não extrai payloads;
+- não interpreta scripts ou recursos;
+- gera JSON para uso futuro pelo Resource Manager.
+
+Uso:
+
+```bash
+.venv/bin/dao-content-resource-inventory \
+  "/caminho/para/Dragon Age Ultimate Edition" --pretty
+```
+
+O entry point ainda pode ser chamado diretamente enquanto o comando de
+console não estiver registrado:
+
+```bash
+.venv/bin/python -m dao_port.resource_inventory \
+  "/caminho/para/Dragon Age Ultimate Edition" --pretty
+```
+
+## Próximo alvo
+
+O próximo passo é comparar os cabeçalhos e índices de vários containers para
+determinar:
+
+1. contagem de entradas;
+2. tabela de recursos;
+3. nomes internos;
+4. offsets e tamanhos;
+5. compressão;
+6. diferenças entre `.erf`, `.rim` e `.gpu.rim`;
+7. ordem de override entre `packages`, `modules` e `Addins`.
+
+Nenhum payload será extraído para o repositório. A implementação do parser
+deve continuar sendo código original que lê a instalação fornecida pelo
+usuário.
