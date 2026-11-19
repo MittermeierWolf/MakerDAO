@@ -5,8 +5,33 @@ from dao_port.resource_index import (
     build_index,
     detect_language,
     layer_for,
+    resolve_candidates,
     select_for_language,
 )
+
+
+def make_candidate(
+    container: str,
+    layer: str = "addins",
+    precedence: int = 300,
+    language: str | None = None,
+    enabled: bool | None = None,
+    priority: int | None = None,
+) -> ResourceCandidate:
+    return ResourceCandidate(
+        name="x",
+        container=container,
+        version="V2.0",
+        offset=0,
+        stored_bytes=0,
+        unpacked_bytes=None,
+        layer=layer,
+        precedence=precedence,
+        content_uid=None,
+        manifest_priority=priority,
+        content_enabled=enabled,
+        language=language,
+    )
 
 
 def test_language_detection_uses_observed_layout() -> None:
@@ -16,24 +41,43 @@ def test_language_detection_uses_observed_layout() -> None:
 
 
 def test_select_for_language_keeps_neutral_and_keeps_requested() -> None:
-    def candidate(name: str, language: str | None) -> ResourceCandidate:
-        return ResourceCandidate(
-            name=name,
-            container=f"{language}/a.erf",
-            version="V2.0",
-            offset=0,
-            stored_bytes=0,
-            unpacked_bytes=None,
-            layer="addins",
-            precedence=300,
-            content_uid=None,
-            manifest_priority=None,
-            content_enabled=None,
-            language=language,
-        )
-
-    candidates = [candidate("x", None), candidate("x", "en-us"), candidate("x", "de-de")]
+    candidates = [
+        make_candidate("a.erf", language=None),
+        make_candidate("b.erf", language="en-us"),
+        make_candidate("c.erf", language="de-de"),
+    ]
     assert [item.language for item in select_for_language(candidates, "EN-US")] == [None, "en-us"]
+
+
+def test_resolve_excludes_disabled_content_by_default() -> None:
+    candidates = [
+        make_candidate("disabled.erf", enabled=False),
+        make_candidate("enabled.erf", enabled=True),
+    ]
+    assert [item.container for item in resolve_candidates(candidates)] == ["enabled.erf"]
+    assert len(resolve_candidates(candidates, include_disabled=True)) == 2
+
+
+def test_resolve_applies_language_and_layer_order() -> None:
+    candidates = [
+        make_candidate("packages/core/a.erf", layer="packages", precedence=100, language="en-us"),
+        make_candidate("Addins/x/a.erf", layer="addins", precedence=300, language="de-de"),
+        make_candidate("Addins/y/a.erf", layer="addins", precedence=300, language=None, priority=10),
+    ]
+    resolved = resolve_candidates(candidates, language="en-us")
+    assert [item.container for item in resolved] == [
+        "Addins/y/a.erf",
+        "packages/core/a.erf",
+    ]
+
+
+def test_resolve_orders_addins_by_manifest_priority() -> None:
+    candidates = [
+        make_candidate("Addins/low/a.erf", priority=100),
+        make_candidate("Addins/high/a.erf", priority=595),
+    ]
+    resolved = resolve_candidates(candidates)
+    assert [item.container for item in resolved] == ["Addins/high/a.erf", "Addins/low/a.erf"]
 
 
 def test_layer_precedence_is_explicit() -> None:

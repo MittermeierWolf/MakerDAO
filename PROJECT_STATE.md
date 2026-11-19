@@ -64,12 +64,20 @@ de referência e dados.
   o segmento de idioma, restando 44.184 colisões não relacionadas a idioma.
 - `select_for_language` e `--language` implementados como auxiliares de
   seleção, sem afirmar a ordem de fallback do engine.
+- `resolve_candidates` implementado: exclui `Enabled=0`, aplica idioma e ordena
+  por camada, `Priority` e caminho. Resolução sem idioma: 176.791 recursos com
+  um único candidato e 48.337 com dois ou mais. Com `en-us`, 180.168 com um,
+  44.198 com dois ou mais, 762 sem candidato e 3.531 vencedores alterados.
+- FaceFX: 59.634 candidatos `*.fxe`, todos em `audio/vo/<idioma>/`. `_m.fxe`
+  existe em todos os idiomas (en-us 58.886); `_f.fxe` só existe fora de
+  en-us (289 nomes, todos com contraparte `_m`). Os 762 recursos sem candidato
+  em `en-us` são `_f.fxe` sem variante inglesa, não recursos órfãos.
 - Não existe diretório `override` na instalação; a camada é suportada para
   futuros mods. Existem patches reais em `modules/single player/patch`,
   `packages/core/patch` e `packages/core_ep1/patch`.
 - Validação real atual: 10.506 tabelas suportadas, 309.667 entradas válidas,
   0 problemas.
-- Suíte de testes: 15 testes passando.
+- Suíte de testes: 18 testes passando.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -84,12 +92,11 @@ de referência e dados.
 
 ### Active
 
+- Confirmar no binário a ordem de carregamento dos AddIns e o significado de
+  `Priority` e `ExtendedModuleUID`.
+- Confirmar a regra de escolha entre variantes FaceFX `_m` e `_f`.
 - Definir a política de seleção entre múltiplos candidatos do mesmo nome,
-  incluindo prioridade, patches, idioma e fallback.
-- Correlacionar `Priority` e `ExtendedModuleUID` com o comportamento do
-  Resource Manager no binário.
-- Investigar se `ExtendedModuleUID` cria uma ordem de carregamento de
-  AddIns que altera o override.
+  incluindo patches e fallback de idioma.
 
 ### Blocked
 

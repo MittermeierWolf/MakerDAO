@@ -73,6 +73,60 @@ def select_for_language(
     ]
 
 
+def candidate_order(candidate: ResourceCandidate) -> tuple[int, int, str]:
+    """Ordering key used by the heuristic resolution.
+
+    Higher layer precedence wins, then the higher manifest ``Priority``, then a
+    stable path order. This is deliberately centralized so a later runtime can
+    replace one policy instead of duplicating sort logic.
+    """
+
+    return (
+        -candidate.precedence,
+        -(candidate.manifest_priority if candidate.manifest_priority is not None else -1),
+        candidate.container.lower(),
+    )
+
+
+def candidate_is_loadable(
+    candidate: ResourceCandidate,
+    language: str | None = None,
+    include_disabled: bool = False,
+) -> bool:
+    """Return whether a candidate survives the current selection heuristics."""
+
+    if not include_disabled and candidate.content_enabled is False:
+        return False
+    if (
+        language is not None
+        and candidate.language is not None
+        and candidate.language != language.lower()
+    ):
+        return False
+    return True
+
+
+def resolve_candidates(
+    candidates: list[ResourceCandidate],
+    language: str | None = None,
+    include_disabled: bool = False,
+) -> list[ResourceCandidate]:
+    """Return loadable candidates in precedence order.
+
+    All rejected candidates are simply omitted from this list; callers that need
+    an audit trail should compare against the original candidate list. The first
+    element is the provisional winner, not a proven engine decision.
+    """
+
+    kept = [
+        candidate
+        for candidate in candidates
+        if candidate_is_loadable(candidate, language, include_disabled)
+    ]
+    kept.sort(key=candidate_order)
+    return kept
+
+
 def layer_for(path: Path) -> tuple[str, int]:
     parts = [part.lower() for part in path.parts]
     if "override" in parts:
@@ -131,13 +185,7 @@ def build_index(root: str | Path, max_entries: int = 100_000) -> dict[str, list[
             )
             index[entry.name].append(candidate)
     for candidates in index.values():
-        candidates.sort(
-            key=lambda item: (
-                -item.precedence,
-                -(item.manifest_priority if item.manifest_priority is not None else -1),
-                item.container.lower(),
-            )
-        )
+        candidates.sort(key=candidate_order)
     return dict(index)
 
 
@@ -145,16 +193,52 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build a metadata-only ERF/RIM resource index")
     parser.add_argument("root", type=Path, help="installation root")
     parser.add_argument("--name", help="show candidates for one exact resource name")
-    parser.add_argument("--language", help="only keep neutral or this language for --name")
+    parser.add_argument("--language", help="only keep neutral or this language")
+    parser.add_argument(
+        "--include-disabled",
+        action="store_true",
+        help="keep candidates whose AddIn manifest has Enabled=0",
+    )
+    parser.add_argument(
+        "--resolve-summary",
+        action="store_true",
+        help="report winners and how many resources collapse to one loadable candidate",
+    )
     parser.add_argument("--summary", action="store_true", help="show counts instead of all candidates")
     parser.add_argument("--pretty", action="store_true")
     args = parser.parse_args(argv)
     index = build_index(args.root)
+    language = args.language.lower() if args.language else None
     if args.name:
-        candidates = index.get(args.name, [])
-        if args.language:
-            candidates = select_for_language(candidates, args.language)
+        candidates = resolve_candidates(
+            index.get(args.name, []), language, args.include_disabled
+        )
         payload = {"name": args.name, "candidates": [asdict(item) for item in candidates]}
+    elif args.resolve_summary:
+        winners = Counter()
+        sizes = Counter()
+        changed = 0
+        for name, items in index.items():
+            resolved = resolve_candidates(items, language, args.include_disabled)
+            sizes[min(len(resolved), 2)] += 1
+            if not resolved:
+                winners["none"] += 1
+                continue
+            winners[resolved[0].layer] += 1
+            if resolved[0] != items[0]:
+                changed += 1
+        payload = {
+            "language": language,
+            "include_disabled": args.include_disabled,
+            "resources": len(index),
+            "resources_by_loadable_candidates": {
+                "0": sizes[0],
+                "1": sizes[1],
+                "2+": sizes[2],
+            },
+            "winners_by_layer": dict(winners.most_common()),
+            "winner_changed_by_filter": changed,
+        }
     elif args.summary:
         collisions = sum(len(items) > 1 for items in index.values())
         layer_counts = Counter(candidate.layer for items in index.values() for candidate in items)

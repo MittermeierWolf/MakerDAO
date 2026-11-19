@@ -95,6 +95,47 @@ reais entre containers, patches e AddIns.
 `select_for_language` mantém candidatos neutros e apenas o idioma pedido. Essa
 função é um auxiliar de seleção, não uma prova da ordem de fallback do jogo.
 
+### Variantes `_m` e `_f` em FaceFX
+
+Todos os `*.fxe` da instalação estão sob `audio/vo/<idioma>/facialanimations`.
+A distribuição não é uniforme:
+
+```text
+_m.fxe   en-us 58.886  de-de 4.051  fr-fr 4.004  pl-pl 3.605  ru-ru 3.605
+_f.fxe   en-us      0  de-de    24  fr-fr    49  pl-pl   246  ru-ru    58
+```
+
+Os 289 nomes `_f.fxe` têm contraparte `_m.fxe` em todos os idiomas. Isso mostra
+que `_m` e `_f` são eixos de variante dentro do mesmo recurso, e não recursos
+ausentes. Uma resolução que trate `_f` como obrigatório em `en-us` falharia em
+762 nomes; uma resolução baseada apenas em idioma também erraria.
+
+A regra real de escolha entre `_m` e `_f` ainda não foi confirmada. Ela precisa
+ser verificada no binário antes de ser implementada no runtime.
+
+## Resolução heurística
+
+`resolve_candidates` aplica, nesta ordem:
+
+1. descarta candidatos com `Enabled=0`, salvo `include_disabled`;
+2. descarta candidatos localizados em outro idioma, salvo candidatos neutros;
+3. ordena por precedência de camada, `Priority` do manifest e caminho.
+
+O primeiro candidato é o vencedor provisório. O relatório abaixo mostra quanto
+cada filtro muda a decisão:
+
+```text
+                        sem idioma        en-us
+recursos:                 225.128        225.128
+0 candidatos:                   0            762
+1 candidato:              176.791        180.168
+2+ candidatos:             48.337         44.198
+vencedor alterado:              0          3.531
+```
+
+Os 762 recursos sem candidato em `en-us` são todos `_f.fxe` sem contraparte
+inglesa, conforme a seção anterior. Eles não são recursos órfãos.
+
 ## Uso
 
 Resumo:
@@ -120,6 +161,14 @@ Filtrar por idioma (mantém candidatos neutros):
   --name "algum_recurso.gda" --language en-us --pretty
 ```
 
+Resumo da resolução heurística:
+
+```bash
+.venv/bin/dao-content-resource-index \
+  "/caminho/para/Dragon Age Ultimate Edition" \
+  --resolve-summary --language en-us --pretty
+```
+
 ## Limitações
 
 - a precedência ainda é heurística;
@@ -139,5 +188,6 @@ Correlacionar a precedência dos containers com:
 2. `ExtendedModuleUID`;
 3. arquivos em `packages/core/patch`;
 4. diretórios `override`;
-5. comportamento de mods conhecidos;
-6. funções de `ModuleResourceManager` encontradas na engenharia reversa.
+5. variantes `_m`/`_f` de FaceFX;
+6. comportamento de mods conhecidos;
+7. funções de `ModuleResourceManager` encontradas na engenharia reversa.
