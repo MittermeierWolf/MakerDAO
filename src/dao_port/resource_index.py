@@ -8,12 +8,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .content_catalog import load_catalog
 from .resource_inventory import inspect_table, inventory
+
+# ``audio/vo`` and ``loc`` appear in the shipped installation. The bare
+# two-letter-region segment is a fallback because some localized containers
+# live in differently named directories.
+_LANGUAGE_IN_VOICE_PATH = re.compile(
+    r"(?:^|/)(?:audio/vo|vo|loc|localization)/([a-z]{2}-[a-z]{2})(?:/|$)", re.IGNORECASE
+)
+_LANGUAGE_SEGMENT = re.compile(r"(?:^|/)([a-z]{2}-[a-z]{2})(?:/|$)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -29,6 +38,39 @@ class ResourceCandidate:
     content_uid: str | None
     manifest_priority: int | None
     content_enabled: bool | None
+    language: str | None
+
+
+def detect_language(path: Path) -> str | None:
+    """Return the normalized language tag found in a container path.
+
+    The path layout is observed data, not a documented engine contract. A
+    ``None`` result means the container is not language-scoped by its path.
+    """
+
+    text = path.as_posix()
+    for pattern in (_LANGUAGE_IN_VOICE_PATH, _LANGUAGE_SEGMENT):
+        match = pattern.search(text)
+        if match:
+            return match.group(1).lower()
+    return None
+
+
+def select_for_language(
+    candidates: list[ResourceCandidate], language: str
+) -> list[ResourceCandidate]:
+    """Drop candidates localized in a language other than ``language``.
+
+    Neutral candidates are always kept. This models a first approximation of
+    language selection; the real fallback order still needs runtime evidence.
+    """
+
+    wanted = language.lower()
+    return [
+        candidate
+        for candidate in candidates
+        if candidate.language is None or candidate.language == wanted
+    ]
 
 
 def layer_for(path: Path) -> tuple[str, int]:
@@ -85,6 +127,7 @@ def build_index(root: str | Path, max_entries: int = 100_000) -> dict[str, list[
                 content_uid=content.uid if content else None,
                 manifest_priority=content.priority if content else None,
                 content_enabled=content.enabled if content else None,
+                language=detect_language(container.relative_to(root_path)),
             )
             index[entry.name].append(candidate)
     for candidates in index.values():
@@ -102,12 +145,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build a metadata-only ERF/RIM resource index")
     parser.add_argument("root", type=Path, help="installation root")
     parser.add_argument("--name", help="show candidates for one exact resource name")
+    parser.add_argument("--language", help="only keep neutral or this language for --name")
     parser.add_argument("--summary", action="store_true", help="show counts instead of all candidates")
     parser.add_argument("--pretty", action="store_true")
     args = parser.parse_args(argv)
     index = build_index(args.root)
     if args.name:
-        payload = {"name": args.name, "candidates": [asdict(item) for item in index.get(args.name, [])]}
+        candidates = index.get(args.name, [])
+        if args.language:
+            candidates = select_for_language(candidates, args.language)
+        payload = {"name": args.name, "candidates": [asdict(item) for item in candidates]}
     elif args.summary:
         collisions = sum(len(items) > 1 for items in index.values())
         layer_counts = Counter(candidate.layer for items in index.values() for candidate in items)
@@ -116,11 +163,23 @@ def main(argv: list[str] | None = None) -> int:
             for items in index.values()
             if len(items) > 1
         )
+        language_counts = Counter(
+            candidate.language for items in index.values() for candidate in items if candidate.language
+        )
+        language_only_collisions = sum(
+            1
+            for items in index.values()
+            if len(items) > 1
+            and all(candidate.language is not None for candidate in items)
+            and len({candidate.language for candidate in items}) > 1
+        )
         payload = {
             "resources": len(index),
             "collisions": collisions,
             "candidates": sum(len(items) for items in index.values()),
             "candidates_by_layer": dict(sorted(layer_counts.items())),
+            "candidates_by_language": dict(language_counts.most_common()),
+            "language_only_collisions": language_only_collisions,
             "collision_layer_combinations": dict(layer_combinations.most_common()),
         }
     else:

@@ -58,9 +58,18 @@ de referência e dados.
 - Relatório de colisões por camada implementado.
 - Distribuição de candidatos: packages 139.277, Addins 85.568, modules
   74.177, packages_patch 8.131, modules_patch 1.351, other 1.163.
+- Idioma detectado no caminho: 74.528 candidatos localizados; en-us 58.886,
+  de-de 4.075, fr-fr 4.053, pl-pl 3.851, ru-ru 3.663.
+- 4.153 colisões são apenas variação de idioma; 4.092 desaparecem ao colapsar
+  o segmento de idioma, restando 44.184 colisões não relacionadas a idioma.
+- `select_for_language` e `--language` implementados como auxiliares de
+  seleção, sem afirmar a ordem de fallback do engine.
+- Não existe diretório `override` na instalação; a camada é suportada para
+  futuros mods. Existem patches reais em `modules/single player/patch`,
+  `packages/core/patch` e `packages/core_ep1/patch`.
 - Validação real atual: 10.506 tabelas suportadas, 309.667 entradas válidas,
   0 problemas.
-- Suíte de testes: 13 testes passando.
+- Suíte de testes: 15 testes passando.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -75,9 +84,12 @@ de referência e dados.
 
 ### Active
 
-- Correlacionar a ordem heurística com `Priority`, `ExtendedModuleUID`,
-  idiomas, patches e comportamento do jogo.
-- Identificar a política de seleção entre múltiplos candidatos do mesmo nome.
+- Definir a política de seleção entre múltiplos candidatos do mesmo nome,
+  incluindo prioridade, patches, idioma e fallback.
+- Correlacionar `Priority` e `ExtendedModuleUID` com o comportamento do
+  Resource Manager no binário.
+- Investigar se `ExtendedModuleUID` cria uma ordem de carregamento de
+  AddIns que altera o override.
 
 ### Blocked
 
@@ -90,16 +102,19 @@ de referência e dados.
 
 ## Next Move
 
-Investigar seleção por idioma e colisões internas de AddIns, depois comparar
-`Priority`/`ExtendedModuleUID` com `packages/core/patch` e `override`. Só após
-essa evidência definir a política final do Resource Manager.
+Definir e validar a seleção de candidatos por `Priority`/`ExtendedModuleUID`,
+depois comparar com `packages/core/patch` e `override`. Em seguida, usar
+REA/Ghidra para confirmar no binário a ordem de carregamento e o fallback de
+idioma. Só após essa evidência implementar o Resource Manager do runtime.
 
 ## Relevant Files
 
 - `src/dao_port/content_catalog.py`
 - `src/dao_port/resource_inventory.py`
+- `src/dao_port/resource_index.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
+- `tests/test_resource_index.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
@@ -124,3 +139,8 @@ essa evidência definir a política final do Resource Manager.
   modificar, apagar, renomear ou substituir arquivos nela.
 - O índice atual é heurístico e não deve ser confundido com a ordem definitiva
   do engine original.
+- A instalação não possui diretório `override`; patches reais estão em
+  `modules/single player/patch`, `packages/core/patch` e
+  `packages/core_ep1/patch`.
+- Colisões não são apenas idioma: 44.184 dos 48.337 nomes colidem sem qualquer
+  variação de idioma, então o override entre containers é obrigatório.

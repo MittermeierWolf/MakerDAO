@@ -1,6 +1,39 @@
 from pathlib import Path
 
-from dao_port.resource_index import build_index, layer_for
+from dao_port.resource_index import (
+    ResourceCandidate,
+    build_index,
+    detect_language,
+    layer_for,
+    select_for_language,
+)
+
+
+def test_language_detection_uses_observed_layout() -> None:
+    assert detect_language(Path("Addins/x/module/audio/vo/en-us/a.erf")) == "en-us"
+    assert detect_language(Path("packages/core/audio/vo/de-de/a.erf")) == "de-de"
+    assert detect_language(Path("packages/core/data/a.erf")) is None
+
+
+def test_select_for_language_keeps_neutral_and_keeps_requested() -> None:
+    def candidate(name: str, language: str | None) -> ResourceCandidate:
+        return ResourceCandidate(
+            name=name,
+            container=f"{language}/a.erf",
+            version="V2.0",
+            offset=0,
+            stored_bytes=0,
+            unpacked_bytes=None,
+            layer="addins",
+            precedence=300,
+            content_uid=None,
+            manifest_priority=None,
+            content_enabled=None,
+            language=language,
+        )
+
+    candidates = [candidate("x", None), candidate("x", "en-us"), candidate("x", "de-de")]
+    assert [item.language for item in select_for_language(candidates, "EN-US")] == [None, "en-us"]
 
 
 def test_layer_precedence_is_explicit() -> None:

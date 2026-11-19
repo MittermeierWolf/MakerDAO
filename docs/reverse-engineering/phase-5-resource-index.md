@@ -15,7 +15,8 @@ Cada candidato registra:
 - tamanho descomprimido quando disponível;
 - camada heurística de origem.
 - UID do AddIn correspondente, quando identificado;
-- prioridade e estado `Enabled` do manifest correspondente.
+- prioridade e estado `Enabled` do manifest correspondente;
+- idioma detectado no caminho do container, quando presente.
 
 O índice não lê os payloads. O parser agora lê apenas o cabeçalho e a tabela
 de cada container.
@@ -67,6 +68,33 @@ Quando um container está sob `Addins/<diretório>`, o índice tenta associá-lo
 manifest do mesmo diretório. A prioridade do manifest é preservada como
 metadado adicional; ela ainda não é declarada como a regra final de override.
 
+## Idioma
+
+O caminho de alguns containers inclui uma região de idioma. O índice detecta
+esse valor sem inferir que ele já é a política final de localização.
+
+```text
+Candidatos com idioma: 74.528
+en-us: 58.886
+de-de:  4.075
+fr-fr:  4.053
+pl-pl:  3.851
+ru-ru:  3.663
+```
+
+Colisões causadas apenas pela variação de idioma:
+
+```text
+4.153 de 48.337
+```
+
+Ao colapsar o segmento de idioma, 4.092 colisões desaparecem. As outras
+44.184 colisões não envolvem variação de idioma e continuam sendo duplicatas
+reais entre containers, patches e AddIns.
+
+`select_for_language` mantém candidatos neutros e apenas o idioma pedido. Essa
+função é um auxiliar de seleção, não uma prova da ordem de fallback do jogo.
+
 ## Uso
 
 Resumo:
@@ -84,10 +112,19 @@ Consultar um recurso específico:
   --name "algum_recurso.gda" --pretty
 ```
 
+Filtrar por idioma (mantém candidatos neutros):
+
+```bash
+.venv/bin/dao-content-resource-index \
+  "/caminho/para/Dragon Age Ultimate Edition" \
+  --name "algum_recurso.gda" --language en-us --pretty
+```
+
 ## Limitações
 
 - a precedência ainda é heurística;
-- `Priority` dos manifests ainda não está integrado ao índice;
+- `Priority` é metadado de ordenação, não a regra final de override;
+- a detecção de idioma depende do layout de caminhos observado;
 - estados de autorização não são decididos pelo índice;
 - V2.2 tem metadados estruturais, mas seus payloads protegidos não são lidos;
 - nenhum conteúdo é extraído ou decodificado.
