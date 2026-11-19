@@ -52,17 +52,52 @@ As colisões confirmam que o sistema de override é central para o port. Uma
 reimplementação que carregue apenas o primeiro container encontrado terá
 comportamento incorreto em grande parte do conteúdo.
 
-Um conflito observado concretamente é `abi_gxa.gda`, presente em:
+Um caso observado é `abi_gxa.gda`, presente em:
 
 ```text
-Addins/dao_prc_gib/...  Priority=595
-Addins/dao_prc_str/...  Priority=100
-packages/core_ep1/...   sem Priority de AddIn
+Addins/dao_prc_gib/...          DAO_PRC_GIB   Priority=595  unpacked=47.938
+Addins/dao_prc_str/...          DAO_PRC_STR   Priority=100  unpacked=47.938
+packages/core_ep1/...           —             unpacked=n/a
 ```
 
-Dentro da camada `Addins`, o índice já ordena pelo `Priority` do manifest. A
-escolha final ainda precisa ser confirmada contra o comportamento do jogo,
-mas o caso demonstra que ordenar apenas por caminho seria incorreto.
+Os três payloads têm o mesmo tamanho descomprimido. `DAO_PRC_GIB` (Golems of
+Amgarrak) e `DAO_PRC_STR` (Witch Hunt) são campanhas independentes, com
+`ExtendedModuleUID` ausente, e `packages/core_ep1` pertence a Awakening. Uma
+campanha não carrega as outras, então isso parece duplicação de conteúdo entre
+módulos, não um conflito de override. A confirmação exige comparar o conteúdo,
+o que está fora do escopo do índice.
+
+## Módulos de conteúdo
+
+`ExtendedModuleUID` não é apenas dependência: ele indica o módulo que o AddIn
+estende. Os títulos confirmam, por exemplo `"Witchcraft (for Awakening)"` para
+`DAO_PRC_STR_EP1` com `ExtendedModuleUID=DAO_PRC_EP_1`.
+
+Candidatos por módulo de destino:
+
+```text
+Single Player:     16.122
+DAO_PRC_EP_1:          36
+sem destino:       75.410  (campanhas independentes)
+```
+
+Distribuição dos maiores AddIns:
+
+```text
+DAO_PRC_EP_1   24.850  próprio módulo (Awakening)
+DAO_PRC_STR    20.506  próprio módulo (Witch Hunt)
+DAO_PRC_GIB    12.836  próprio módulo (Golems of Amgarrak)
+DAO_PRC_LEL    10.637  próprio módulo (Leliana's Song)
+DAO_PRC_CP_2    7.418  estende Single Player
+DAO_PRC_NRX_1   5.343  estende Single Player
+DAO_PRC_CP_1    2.463  estende Single Player
+```
+
+Os AddIns `*_DAO` e `*_EP1` têm apenas 7 a 12 candidatos cada: são patches
+pequenos que estendem a campanha base ou Awakening, não campanhas completas.
+
+Hipótese principal: o override é **escopado por módulo ativo**, não global.
+Isso ainda precisa ser confirmado no binário antes de ser adotado no runtime.
 
 Quando um container está sob `Addins/<diretório>`, o índice tenta associá-lo ao
 manifest do mesmo diretório. A prioridade do manifest é preservada como

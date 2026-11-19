@@ -17,6 +17,8 @@ def make_candidate(
     language: str | None = None,
     enabled: bool | None = None,
     priority: int | None = None,
+    content_module: str | None = None,
+    extends_module: str | None = None,
 ) -> ResourceCandidate:
     return ResourceCandidate(
         name="x",
@@ -31,6 +33,8 @@ def make_candidate(
         manifest_priority=priority,
         content_enabled=enabled,
         language=language,
+        content_module=content_module,
+        extends_module=extends_module,
     )
 
 
@@ -87,6 +91,34 @@ def test_layer_precedence_is_explicit() -> None:
     assert layer_for(Path("packages/core/patch/a.erf")) == ("packages_patch", 150)
     assert layer_for(Path("Addins/example/data/a.erf")) == ("addins", 300)
     assert layer_for(Path("override/a.rim")) == ("override", 400)
+
+
+def test_index_maps_addin_containers_to_their_manifest(tmp_path: Path) -> None:
+    manifest_dir = tmp_path / "Addins" / "example"
+    manifest_dir.mkdir(parents=True)
+    (manifest_dir / "manifest.xml").write_text(
+        '<Manifest Type="AddIn"><AddInsList>'
+        '<AddInItem UID="DAO_TEST" Name="DAO_TEST" ExtendedModuleUID="Single Player"'
+        ' Priority="100" Enabled="1"/>'
+        "</AddInsList></Manifest>",
+        encoding="utf-8",
+    )
+    container = manifest_dir / "data" / "one.erf"
+    container.parent.mkdir(parents=True)
+    name = "only.gda".encode("utf-16le")
+    entry = name + bytes(64 - len(name)) + (104).to_bytes(4, "little") + (4).to_bytes(4, "little")
+    container.write_bytes(
+        "ERF V2.0".encode("utf-16le") + (1).to_bytes(4, "little") + bytes(12) + entry + bytes(4)
+    )
+
+    index = build_index(tmp_path)
+
+    (candidate,) = index["only.gda"]
+    assert candidate.content_uid == "DAO_TEST"
+    assert candidate.content_module == "DAO_TEST"
+    assert candidate.extends_module == "Single Player"
+    assert candidate.manifest_priority == 100
+    assert candidate.content_enabled is True
 
 
 def test_index_keeps_candidates_and_orders_higher_layer_first(tmp_path: Path) -> None:

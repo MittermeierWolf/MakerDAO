@@ -51,10 +51,23 @@ de referência e dados.
 - Índice de candidatos de recursos implementado com precedência heurística
   explícita para packages/packages_patch/modules/modules_patch/Addins/override.
 - Índice real: 225.128 recursos únicos, 309.667 candidatos e 48.337 colisões.
-- Caso de conflito confirmado: `abi_gxa.gda` aparece em dois AddIns com
-  prioridades 595 e 100, além de `packages/core_ep1`.
+- Caso `abi_gxa.gda`: presente em `DAO_PRC_GIB`, `DAO_PRC_STR` e
+  `packages/core_ep1`, todos com o mesmo tamanho descomprimido (47.938). Como
+  GIB e STR são campanhas independentes, parece duplicação entre módulos e não
+  override; a confirmação exigiria comparar payloads.
+- `ExtendedModuleUID` interpretado como módulo estendido, não só dependência.
+  Títulos confirmam, ex.: `DAO_PRC_STR_EP1` = "Witchcraft (for Awakening)" com
+  `ExtendedModuleUID=DAO_PRC_EP_1`. `Single Player` cobre 16.122 candidatos;
+  `DAO_PRC_EP_1`, 36; campanhas independentes ficam sem destino.
+- Mapeamento container→AddIn completo: 0 candidatos `addins` sem
+  `content_module`.
+- Hipótese principal: override escopado por módulo ativo, não global. Precisa
+  de confirmação no binário.
 - Camadas separadas no índice: `override`, `Addins`, `modules_patch`,
   `modules`, `packages_patch`, `packages` e `other`.
+- Não existe diretório `override` na instalação; a camada é suportada para
+  futuros mods. Existem patches reais em `modules/single player/patch`,
+  `packages/core/patch` e `packages/core_ep1/patch`.
 - Relatório de colisões por camada implementado.
 - Distribuição de candidatos: packages 139.277, Addins 85.568, modules
   74.177, packages_patch 8.131, modules_patch 1.351, other 1.163.
@@ -77,7 +90,7 @@ de referência e dados.
   `packages/core/patch` e `packages/core_ep1/patch`.
 - Validação real atual: 10.506 tabelas suportadas, 309.667 entradas válidas,
   0 problemas.
-- Suíte de testes: 18 testes passando.
+- Suíte de testes: 19 testes passando.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -92,8 +105,8 @@ de referência e dados.
 
 ### Active
 
-- Confirmar no binário a ordem de carregamento dos AddIns e o significado de
-  `Priority` e `ExtendedModuleUID`.
+- Confirmar no binário se o override é escopado por módulo ativo
+  (`ExtendedModuleUID`) e como `Priority` participa da ordem de carga.
 - Confirmar a regra de escolha entre variantes FaceFX `_m` e `_f`.
 - Definir a política de seleção entre múltiplos candidatos do mesmo nome,
   incluindo patches e fallback de idioma.
@@ -109,10 +122,10 @@ de referência e dados.
 
 ## Next Move
 
-Definir e validar a seleção de candidatos por `Priority`/`ExtendedModuleUID`,
-depois comparar com `packages/core/patch` e `override`. Em seguida, usar
-REA/Ghidra para confirmar no binário a ordem de carregamento e o fallback de
-idioma. Só após essa evidência implementar o Resource Manager do runtime.
+Confirmar no binário se o override é escopado pelo módulo ativo e como
+`Priority` ordena a carga. Usar `ModuleResourceManager`/`DragonAge::FileIO` e
+os parsers de manifest para validar a hipótese antes de implementar o Resource
+Manager do runtime.
 
 ## Relevant Files
 

@@ -39,6 +39,8 @@ class ResourceCandidate:
     manifest_priority: int | None
     content_enabled: bool | None
     language: str | None
+    content_module: str | None
+    extends_module: str | None
 
 
 def detect_language(path: Path) -> str | None:
@@ -182,6 +184,8 @@ def build_index(root: str | Path, max_entries: int = 100_000) -> dict[str, list[
                 manifest_priority=content.priority if content else None,
                 content_enabled=content.enabled if content else None,
                 language=detect_language(container.relative_to(root_path)),
+                content_module=content.uid if content else None,
+                extends_module=content.extended_module_uid if content else None,
             )
             index[entry.name].append(candidate)
     for candidates in index.values():
@@ -250,6 +254,12 @@ def main(argv: list[str] | None = None) -> int:
         language_counts = Counter(
             candidate.language for items in index.values() for candidate in items if candidate.language
         )
+        module_counts = Counter(
+            candidate.extends_module
+            for items in index.values()
+            for candidate in items
+            if candidate.extends_module
+        )
         language_only_collisions = sum(
             1
             for items in index.values()
@@ -263,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
             "candidates": sum(len(items) for items in index.values()),
             "candidates_by_layer": dict(sorted(layer_counts.items())),
             "candidates_by_language": dict(language_counts.most_common()),
+            "candidates_by_extends_module": dict(module_counts.most_common()),
             "language_only_collisions": language_only_collisions,
             "collision_layer_combinations": dict(layer_combinations.most_common()),
         }
