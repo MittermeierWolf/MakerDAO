@@ -78,7 +78,7 @@ Candidatos por módulo de destino:
 ```text
 Single Player:     16.122
 DAO_PRC_EP_1:          36
-sem destino:       75.410  (campanhas independentes)
+sem destino:       69.410  (campanhas independentes)
 ```
 
 Distribuição dos maiores AddIns:

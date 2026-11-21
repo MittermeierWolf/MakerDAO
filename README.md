@@ -22,6 +22,9 @@ Os achados sobre manifests, DLCs e o gerenciador de recursos estão em
 O índice lógico de recursos está documentado em
 [`docs/reverse-engineering/phase-5-resource-index.md`](docs/reverse-engineering/phase-5-resource-index.md).
 
+A configuração de módulo em GFF V4.0 (`CIF`) está documentada em
+[`docs/reverse-engineering/phase-6-gff-module-config.md`](docs/reverse-engineering/phase-6-gff-module-config.md).
+
 O primeiro protótipo executável é o catálogo de conteúdo em
 `src/dao_port/content_catalog.py`. Ele lê manifests locais sem executar o
 jogo ou instaladores:

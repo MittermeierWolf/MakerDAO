@@ -114,6 +114,45 @@ As limitações mais prováveis são:
 - referências removidas ou não recuperadas pelo auto-analysis;
 - uso através de uma camada de reflection/parser própria.
 
+Uma inspeção posterior confirmou que os nomes ficam em um pool contíguo de
+strings ASCII separadas por NUL, não em descritores com ponteiros individuais:
+
+```text
+0x00AEC7C0  AddInItem
+0x00AEC7CC  targetFileName
+0x00AEC7DB  downloadUrl
+...
+0x00AEC94C  Priority
+0x00AEC95C  single player
+0x00AEC968  ExtendedModuleName
+0x00AEC97C  ExtendedModuleUID
+```
+
+O pool contém nomes de atributos de AddIn, Offer/Entitlement, PRC e campos
+relacionados. A presença de `single player` em minúsculas, entre `Priority` e
+`ExtendedModuleUID`, é compatível com a normalização do módulo padrão para
+minúsculas. Nenhum ponteiro absoluto para `0x00AEC97C` foi encontrado nos
+segmentos carregados, então o parser provavelmente acessa o pool por offsets
+calculados ou por um índice próprio.
+
+Também foi observado `ExtendedModuleName`, que precisa ser distinguido de
+`ExtendedModuleUID` antes de modelar a resolução de módulos.
+
+## Módulo como arquivo GFF
+
+`modules/single player/singleplayer.cif` não é XML. O cabeçalho é:
+
+```text
+GFF V4.0
+PC
+CIF V0.1
+```
+
+Ou seja, a configuração do módulo é um arquivo GFF do tipo `CIF`. O port
+precisará de um parser GFF antes de resolver módulos e listas de recursos.
+Isso está documentado em
+[`phase-6-gff-module-config.md`](phase-6-gff-module-config.md).
+
 Consequentemente, o próximo passo não deve ser procurar apenas xrefs diretas
 para `DragonAgeAddInsXML`. Será mais produtivo buscar:
 
@@ -156,3 +195,9 @@ manuais da biblioteca.
 - `ModuleResourceManager`: `ev_8bbe96b4b1c52c5f1ae32bac561441e92a4570e59ecaa110d586813fb36ef8f8`
 - `RequiresAuthorization`: `ev_c21331025a644cafb40173961fc602580b8fe274ac714f240fa0598ce11cb25b`
 - `Enabled AddIn`: `ev_350836bdd191ada5c7e42f748f182f041578cf4202e442eb44e6b136ccf0a3f4`
+- pool de atributos em `0x00AEC700`: `ev_caa6c936415bd7d879eebe131130aeb852416f2d372ed01022ab0c3b45e4f53f`
+- `ExtendedModuleUID` em `0x00AEC97C`: `ev_cc1a3aa934e9189bc01017f20fe2ce349ffa376ac16a6656308458fe8311418f`
+- `Priority` em `0x00AEC94C`: `ev_46791aed19adaa2ec3e4a9bc8965840132a0fe31105bc8e8f0f03851e62d45a0`
+
+O bundle exportado da sessão está em
+`/tmp/opencode/dao-rea-evidence-phase5.json` (4 registros).

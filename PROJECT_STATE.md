@@ -61,6 +61,14 @@ de referência e dados.
   `DAO_PRC_EP_1`, 36; campanhas independentes ficam sem destino.
 - Mapeamento container→AddIn completo: 0 candidatos `addins` sem
   `content_module`.
+- Pool de atributos no binário em `0x00AEC700`: `AddInItem` em `0x00AEC7C0`,
+  `Priority` em `0x00AEC94C`, `single player` em `0x00AEC95C`,
+  `ExtendedModuleName` em `0x00AEC968`, `ExtendedModuleUID` em `0x00AEC97C`.
+  Nenhum ponteiro absoluto para `ExtendedModuleUID` foi encontrado; o parser
+  provavelmente usa offsets calculados ou um índice próprio.
+- `modules/single player/singleplayer.cif` identificado como GFF V4.0 tipo
+  `CIF V0.1` (48.136 bytes), com registros `CMPN`, `VARS` e `RIM ` e dados de
+  campo a partir de `0x1F0`. Layout completo ainda não mapeado.
 - Hipótese principal: override escopado por módulo ativo, não global. Precisa
   de confirmação no binário.
 - Camadas separadas no índice: `override`, `Addins`, `modules_patch`,
@@ -105,11 +113,10 @@ de referência e dados.
 
 ### Active
 
-- Confirmar no binário se o override é escopado por módulo ativo
-  (`ExtendedModuleUID`) e como `Priority` participa da ordem de carga.
+- Mapear o layout GFF V4.0 do `CIF` e localizar a lista de recursos do módulo.
+- Confirmar no binário como o Resource Manager consome manifests e qual o
+  papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`.
 - Confirmar a regra de escolha entre variantes FaceFX `_m` e `_f`.
-- Definir a política de seleção entre múltiplos candidatos do mesmo nome,
-  incluindo patches e fallback de idioma.
 
 ### Blocked
 
@@ -122,10 +129,10 @@ de referência e dados.
 
 ## Next Move
 
-Confirmar no binário se o override é escopado pelo módulo ativo e como
-`Priority` ordena a carga. Usar `ModuleResourceManager`/`DragonAge::FileIO` e
-os parsers de manifest para validar a hipótese antes de implementar o Resource
-Manager do runtime.
+Mapear o layout GFF V4.0 (`CIF`) e identificar nele a lista de recursos do
+módulo. Em paralelo, confirmar no binário como o Resource Manager consome os
+manifests e qual o papel real de `Priority`, `ExtendedModuleName` e
+`ExtendedModuleUID`. Só depois implementar o Resource Manager do runtime.
 
 ## Relevant Files
 
@@ -140,6 +147,7 @@ Manager do runtime.
 - `docs/reverse-engineering/phase-3-content-manager.md`
 - `docs/reverse-engineering/phase-4-resource-containers.md`
 - `docs/reverse-engineering/phase-5-resource-index.md`
+- `docs/reverse-engineering/phase-6-gff-module-config.md`
 - `PROJECT_STATE.md`
 
 ## Important Context
