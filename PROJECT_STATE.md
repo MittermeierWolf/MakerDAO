@@ -111,8 +111,39 @@ de referência e dados.
   em `en-us` são `_f.fxe` sem variante inglesa, não recursos órfãos.
 - Validação real atual: 10.506 tabelas suportadas, 309.667 entradas válidas,
   0 problemas.
-- Suíte de testes: 30 testes passando (catálogo, containers, índice, GFF4 e
-  configuração de campanha).
+- Resumo agregado de `area_resources` sobre as 238 áreas: 152 ambientes, 191
+  layouts, 23.758 recursos únicos, 16.513 entradas de ambiente, 17.758 entradas
+  de layout, 1.991 RIMs de sala, 2.338 variantes `gpu.rim` e 212 `gpu.rim` sem
+  RIM de sala. Execução em menos de 1 s.
+- `ARL` mapeado: GFF V4.0 tipo `ARL V4.0`, 13 templates (`AREA`, `SPT `,
+  `WIND`, `ATMO`, `CLDS`, `ROOM`, `FBEP`, `FBE `, `SECT`, `SPHY`, `NAVI`,
+  `ARPA`, `LSUB`). `AREA` aponta para `ARPA`, que aponta para `NAVI`.
+- Leitura seletiva em `gff4.py`: `read_gff4_selected` aceita `include` e
+  `skip`, permitindo ler a metadata do `ARL` sem decodificar listas gigantes.
+  `read_gff4_bytes`, `read_gff4_selected_bytes` e
+  `read_gff4_structure_bytes` permitem analisar payloads em memória, sem
+  arquivos temporários.
+- 158 `.arl` lidos: 3.431 salas, 157 com grade `NAVI`; maior grade em
+  `ost000c` (1.158 × 1.429 = 1.654.782 células). Em `lak100d`, a grade é
+  1.012 × 1.062 e uma lista chega a 1.633.930 elementos.
+- `.rml` identificado: GFF V4.0 tipo `RML V4.0`, templates `ROOM`, `UPAR`,
+  `LMAT`, `MDL `, `SCAT` e `SPT `. O RIM principal do ambiente contém um
+  `.rml` por sala/chunk (95 em `lak100d`); cada `MDL ` nomeia o modelo em
+  `EnvModelFile`.
+- RIMs de sala contêm normalmente `.mao`, `.mmh`, `.msh` e `.phy` de um
+  modelo. Exemplo: `lak100d_0_1_0.rim` fornece `lak100d_13_0.*`, referenciado
+  pelo `.rml` da mesma sala.
+- 608 das 3.431 salas não têm RIM próprio; em `lak100d`, a sala `2_3`
+  referencia modelos compartilhados (`FHEc_BGCliffA_0`, `prp_stage`, etc.).
+  Ausência de RIM de sala não prova conteúdo faltando.
+- `gpu.rim` contém somente texturas DDS: lightmaps, variantes `_a`/`_a2`/`_v`
+  e LODs. `lak100d_0_1_0.gpu.rim` tem 4 DDS; `lak100d.gpu.rim` tem 80 DDS
+  (~30,9 MB). Não há geometria nesses containers.
+- `.opf` é uma coleção PhysX `NxuStream2` (`NxuPhysicsCollection`,
+  `sdkVersion=272`, `nxuVersion=103`) com `NxTriangleMeshDesc`,
+  `NxShapeDesc` e grupos; em `lak100d.opf` há 1.000 shapes e 1.748 grupos.
+- Suíte de testes: 41 testes passando (catálogo, containers, índice, GFF4,
+  configuração de campanha, recursos de área e layout de área).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -132,11 +163,15 @@ de referência e dados.
 
 ### Active
 
-- Abrir um RIM de layout e um RIM de ambiente e mapear os recursos fornecidos.
+- Resolver os modelos de cada `.rml` pelo índice global e confirmar que as 608
+  salas sem RIM próprio usam recursos compartilhados.
+- Implementar leitura seletiva da grade `NAVI` (colunas, linhas, sala por
+  célula e links) sem decodificar as listas completas.
 - Confirmar no binário como o Resource Manager consome manifests e qual o
   papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`.
-- Confirmar a regra de escolha entre variantes FaceFX `_m` e `_f`.
-- Entender a semântica dos arquivos `gpu.rim`, `.arl` e `.opf` por ambiente.
+- Confirmar a regra de escolha entre variantes FaceFX `_m` e `_f` e entre
+  texturas `_a`/`_a2`/`_v`/LOD.
+- Converter o `.opf` em triângulos de colisão somente leitura.
 
 ### Blocked
 
@@ -149,13 +184,13 @@ de referência e dados.
 
 ## Next Move
 
-Usar a árvore de áreas do `CIF` para abrir um RIM de layout
-(`modules/single player/data/al_*.rim`) e um RIM de ambiente
-(`packages/core/env/<ambiente>/<ambiente>.rim`), mapear quais recursos cada um
-fornece e comparar com o índice global. Em paralelo, confirmar no binário como
-o Resource Manager consome os manifests e qual o papel real de `Priority`,
-`ExtendedModuleName` e `ExtendedModuleUID`. Só depois implementar o Resource
-Manager do runtime.
+Implementar a resolução dos modelos de cada `.rml` pelo índice global de
+recursos, provando que as 608 salas sem RIM próprio reutilizam modelos
+compartilhados. Em seguida, adicionar leitura seletiva da grade `NAVI` (sala
+por célula, alturas e links) para o carregamento de áreas. Em paralelo,
+confirmar no binário como o Resource Manager consome os manifests e qual o
+papel real de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`. Só depois
+implementar o Resource Manager e o carregador de áreas do runtime.
 
 ## Relevant Files
 
@@ -164,17 +199,22 @@ Manager do runtime.
 - `src/dao_port/resource_index.py`
 - `src/dao_port/gff4.py`
 - `src/dao_port/module_config.py`
+- `src/dao_port/area_resources.py`
+- `src/dao_port/area_layout.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
 - `tests/test_resource_index.py`
 - `tests/test_gff4.py`
 - `tests/test_module_config.py`
+- `tests/test_area_resources.py`
+- `tests/test_area_layout.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
 - `docs/reverse-engineering/phase-4-resource-containers.md`
 - `docs/reverse-engineering/phase-5-resource-index.md`
 - `docs/reverse-engineering/phase-6-gff-module-config.md`
+- `docs/reverse-engineering/phase-7-area-resources.md`
 - `PROJECT_STATE.md`
 
 ## Important Context
@@ -206,3 +246,10 @@ Manager do runtime.
   componente.
 - `al_char_stage`, referenciado pela área de debug `char_stage`, não existe no
   disco. Conteúdo de debug pode faltar e não indica instalação corrompida.
+- O RIM principal do ambiente concentra os `.rml` de todas as salas e alguns
+  modelos compartilhados; os RIMs `_x_y_z.rim` contêm os modelos exclusivos de
+  uma sala. Um `.rml` sem RIM de sala pode estar correto.
+- `gpu.rim` é textura (DDS), não geometria. `.arl` é layout, salas e navegação;
+  `.opf` é colisão estática PhysX. Os três têm papéis distintos.
+- Listas do `NAVI` podem passar de 1,6 milhão de elementos; nunca decodificar
+  o `ARL` inteiro com `read_gff4`. Usar `read_gff4_selected` com `skip`.

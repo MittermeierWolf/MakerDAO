@@ -1,0 +1,251 @@
+# Fase 7 — Recursos de área e ambiente
+
+## Objetivo
+
+Depois de mapear a árvore de áreas do `CIF`, esta fase liga cada área aos
+arquivos que o motor realmente carrega: o RIM de layout do módulo, o RIM
+principal do ambiente, as variantes por sala, os `gpu.rim`, o `.arl` e o
+`.opf`. Tudo foi lido de forma limitada e somente leitura.
+
+## Resumo agregado das 238 áreas
+
+O comando `dao-area-resources` percorre todas as áreas do `CIF`, resolve os
+caminhos com comparação case-insensitive e lê apenas as tabelas de entrada dos
+containers:
+
+```text
+áreas                                238
+ambientes únicos                     152
+layouts únicos                       191
+recursos únicos (ambiente+layout)  23.758
+entradas de ambiente               16.513
+entradas de layout                 17.758
+ambientes ausentes                      0
+layouts ausentes                        1  (al_char_stage, debug)
+diretórios de ambiente                152
+RIMs de sala                         1.991
+variantes gpu.rim                    2.338
+gpu.rim sem RIM de sala               212
+```
+
+Sufixos mais comuns:
+
+```text
+ambiente   rml 6.001  mmh 2.592  phy 2.587  mao 2.061  msh 2.061
+           spt   552  gda   341  gff   144  wnd   91  mtx 62
+layout     ncs 4.825  utc 4.196  utp 2.787  dlg 2.185  stg 1.256
+           utt 1.248  cut   549  are   334  uti  312  utm 62
+```
+
+O tempo de execução local foi inferior a um segundo, porque apenas cabeçalhos
+e tabelas de 72 bytes por entrada são lidos.
+
+## `ARL` — metadados do ambiente
+
+Cada ambiente tem um `<ambiente>.arl` em `packages/core/env/`, por exemplo
+`lak100d.arl` (7.039.372 bytes). O cabeçalho é:
+
+```text
+GFF V4.0
+PC
+ARL V4.0
+13 templates
+```
+
+Os 13 templates são `AREA`, `SPT `, `WIND`, `ATMO`, `CLDS`, `ROOM`, `FBEP`,
+`FBE `, `SECT`, `SPHY`, `NAVI`, `ARPA` e `LSUB`. Campos relevantes do template
+`AREA`:
+
+| Label | Nome | Uso |
+| --- | --- | --- |
+| 3011 | `EnvAreaID` | identificador da área |
+| 3012 | `EnvAreaName` | nome legível (`RedCliffe`) |
+| 3016 | `EnvAreaRoomList` | lista de `ROOM` |
+| 3020 | `EnvAreaPathfindExport` | `ARPA`, que contém a grade `NAVI` |
+| 3024 | `EnvAreaCenter` | centro da área |
+| 3025 | `EnvAreaSkydomeModel` | modelo de céu |
+| 3027 | `EnvAreaGlobalwindResRef` | recurso de vento global |
+| 3122–3126 | `EnvAreaChunk*` | grade de chunks (linhas, colunas, tamanho) |
+| 3127 | `EnvAreaLayoutName` | nome do layout (`Lak100d`) |
+| 3128 | `EnvAreaStartPointName` | ponto inicial |
+| 3129 / 3134 | `EnvAreaCutoff*` | altura e ativação do corte |
+| 3138–3139 | `EnvMinimap*` | limites do minimapa |
+| 3148–3152 | `EnvAreaSunlight*` | luz solar |
+| 3802 | `LvlLightSubsetTotalEntries` | entradas de luz |
+
+Cada `ROOM` contém:
+
+| Label | Nome | Uso |
+| --- | --- | --- |
+| 3031 | `EnvRoomID` | identificador da sala |
+| 3033 | `EnvRoomFile` | resref da sala (`lak100d_2_3`) |
+| 3140 | `EnvRoomLowerLeftPoint` | canto inferior esquerdo |
+| 3141 | `EnvRoomUpperRightPoint` | canto superior direito |
+
+O `AREA` aponta para `ARPA`, e `ARPA` aponta para `NAVI`. A grade `NAVI` guarda
+listas que crescem com a área:
+
+| Label | Nome | Tamanho observado |
+| --- | --- | --- |
+| 3086 | `AreaGridNbColumns` | 1.012 colunas em `lak100d` |
+| 3087 | `AreaGridNbRows` | 1.062 linhas em `lak100d` |
+| 3088 | `AreaGridCellSize` | 0,5 |
+| 3092 | `AreaGridData` | uma entrada por célula |
+| 3093 | `AreaGridHeight` | uma altura por célula |
+| 3095 | `AreaGridAbstractSectors` | setores abstratos |
+| 3114 | `AreaGridRoomID` | sala por célula |
+| 3117 / 3118 | `AreaGridLink*` | conexões entre salas |
+| 3744 / 3745 | `EnvStatPhys*` | física estática por célula |
+
+Em `lak100d`, a grade 1.012 × 1.062 tem 1.074.744 células e uma das listas
+chega a 1.633.930 elementos. O leitor `read_gff4_selected` aceita um conjunto
+de labels a ignorar em qualquer profundidade, então a metadata é lida sem
+decodificar essas listas.
+
+### Cobertura real
+
+Foram lidos os 158 `.arl` da instalação:
+
+```text
+ARLs                         158
+salas                      3.431
+com grade NAVI               157
+maior grade      1.654.782 células (ost000c, 1.158 × 1.429)
+```
+
+## `RML` — layout de sala
+
+O RIM principal do ambiente contém arquivos `.rml`, um por sala e por chunk.
+Um `.rml` é GFF V4.0 tipo `RML V4.0` com 6 templates:
+
+```text
+ROOM  UPAR  LMAT  MDL   SCAT  SPT
+```
+
+O template `MDL ` descreve cada instância de modelo:
+
+| Label | Nome | Uso |
+| --- | --- | --- |
+| 4 / 5 | `Position` / `Orientation` | transformação |
+| 3059 | `EnvModelScale` | escala |
+| 3061 | `EnvModelID` | identificador |
+| 3062 | `EnvModelName` | nome da instância |
+| 3063 | `EnvModelFile` | resref do modelo |
+| 3321 / 3322 | `EnvModelBounds*` | bounds |
+| 3326 | `EnvModelLightmapAtlasList` | atlas de lightmap |
+| 3506 | `EnvModelUserParamList` | parâmetros |
+
+Exemplo de `lak100d_2_3_0.rml`:
+
+```text
+FHEc_BGCliffA_0
+FHEc_BGCliffC_0
+prp_stage
+prp_watchtower_01_0
+```
+
+Nenhum desses modelos é exclusivo da sala, então não existe
+`lak100d_2_3_0.rim`. Já `lak100d_0_1_0.rml` referencia `lak100d_13_0`, que é
+exatamente o modelo fornecido por `lak100d_0_1_0.rim`. A ausência de um RIM de
+sala não significa conteúdo faltando: o `.rml` pode apontar para modelos
+compartilhados no RIM principal ou em outros pacotes.
+
+Das 3.431 salas, 608 não têm RIM de sala no diretório do ambiente. Isso é
+esperado para salas que reutilizam modelos globais, mas a resolução definitiva
+depende do índice global de recursos.
+
+## RIMs de sala
+
+Cada `<ambiente>_<x>_<y>_<z>.rim` contém normalmente quatro recursos:
+
+```text
+<modelo>.mao   material
+<modelo>.mmh   mesh hierarchy
+<modelo>.msh   mesh
+<modelo>.phy   física
+```
+
+Exemplo: `lak100d_0_1_0.rim` contém `lak100d_13_0.{mao,mmh,msh,phy}`. A sala
+é carregada por demanda; o `gpu.rim` correspondente fornece apenas texturas.
+
+## `gpu.rim`
+
+Os arquivos `*.gpu.rim` são containers comuns ERF V2.0 cujas entradas são
+texturas DDS:
+
+```text
+lak100d_0_1_0.gpu.rim   4 DDS   ~1,1 MB
+  lak100d_0_1_000.dds   1.048.704 bytes
+  lak100d_13_0_a.dds       32.896 bytes
+  lak100d_13_0_a2.dds      32.896 bytes
+  lak100d_13_0_v.dds       32.896 bytes
+
+lak100d.gpu.rim        80 DDS  ~30,9 MB
+  lak100d_0_1_100.dds     262.272 bytes
+  lak100d_10_lowlod.dds   174.904 bytes
+  ...
+```
+
+Não há geometria nos `gpu.rim`: são lightmaps, variações `_a`/`_a2`/`_v` e
+LODs. Por isso existem mais `gpu.rim` do que RIMs de sala: uma sala pode ter
+textura mesmo quando todos os seus modelos são compartilhados.
+
+## `.opf` — física estática
+
+O `.opf` começa com dois `uint32` (tamanho total e tamanho dos dados) seguidos
+de um documento PhysX `NxuStream2`:
+
+```text
+<NXUSTREAM2>
+  <NxuPhysicsCollection id="Static Physics" sdkVersion="272" nxuVersion="103">
+    <NxPhysicsSDKDesc ...>
+    <NxTriangleMeshDesc id="TriangleMesh_0" ...>
+      <NxSimpleTriangleMesh>
+        <points>...</points>
+        <triangles>...</triangles>
+      </NxSimpleTriangleMesh>
+```
+
+Em `lak100d.opf` há 1.000 `NxShapeDesc`, 1.000 `NxTriangleMeshDesc` e 1.748
+grupos. É a colisão estática do ambiente, não o layout visual. O port pode
+tratar o `.opf` como fonte de triângulos de colisão e o `.arl` como fonte de
+navegação e salas.
+
+## Ferramentas
+
+```bash
+PYTHONPATH=src python3 -m dao_port.area_resources \
+  "<root>/modules/single player/singleplayer.cif" \
+  --root "<root>" --pretty
+
+PYTHONPATH=src python3 -m dao_port.area_resources \
+  "<root>/modules/single player/singleplayer.cif" \
+  --root "<root>" --area arl100ar_redcliffe_village --pretty
+
+PYTHONPATH=src python3 -m dao_port.area_layout \
+  "<root>/packages/core/env/lak100d.arl" --summary --pretty
+```
+
+`area_resources` resume todos os containers de uma área; `area_layout` lê a
+metadata do `ARL` sem decodificar a grade de navegação. Ambos são somente
+leitura e não extraem payloads.
+
+## Limitações
+
+- A grade `NAVI` é reconhecida, mas ainda não é decodificada.
+- A regra de escolha entre `_m`/`_f`, `_a`/`_a2`/`_v` e LODs de textura ainda
+  não foi confirmada no binário.
+- A resolução dos 608 RIMs de sala ausentes depende do índice global e da
+  precedência entre pacotes.
+- O `.opf` foi identificado como NxuStream2, mas ainda não foi convertido em
+  estruturas de colisão do port.
+- A instalação original permaneceu somente leitura.
+
+## Próximo alvo
+
+1. Resolver os modelos de cada `.rml` pelo índice global e provar que as 608
+   salas sem RIM próprio usam recursos compartilhados.
+2. Implementar leitura seletiva da grade `NAVI` (colunas, linhas, sala por
+   célula e links) para o carregamento de áreas.
+3. Converter o `.opf` em um conjunto de triângulos de colisão somente leitura.
+4. Correlacionar `.rml`, `gpu.rim` e `.opf` com o Resource Manager do binário.

@@ -16,6 +16,8 @@ dao-content-catalog = "dao_port.content_catalog:main"
 dao-content-resource-inventory = "dao_port.resource_inventory:main"
 dao-content-resource-index = "dao_port.resource_index:main"
 dao-module-config = "dao_port.module_config:main"
+dao-area-resources = "dao_port.area_resources:main"
+dao-area-layout = "dao_port.area_layout:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

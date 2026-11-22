@@ -115,7 +115,13 @@ class FieldDeclaration:
 
     @property
     def type_name(self) -> str:
+        if self.is_struct:
+            return "struct"
         return TYPE_NAMES.get(self.type, f"unknown_{self.type}")
+
+    @property
+    def label_tag(self) -> str | None:
+        return _tag(self.label)
 
     @property
     def is_list(self) -> bool:
@@ -462,19 +468,31 @@ class _Reader:
             )
         return Struct(template_index=-1, label=0, label_tag=None, fields=tuple(fields))
 
-    def _struct_at(self, template_index: int, position: int, depth: int) -> Struct:
+    def _struct_at(
+        self,
+        template_index: int,
+        position: int,
+        depth: int,
+        *,
+        include_labels: set[int] | None = None,
+        skip_labels: frozenset[int] = frozenset(),
+    ) -> Struct:
         if depth > MAX_DEPTH:
             raise GFF4Error("struct nesting exceeds the depth limit")
         template = self.templates[template_index]
         fields: list[FieldValue] = []
         for field in template.fields:
+            if include_labels is not None and field.label not in include_labels:
+                continue
+            if field.label in skip_labels:
+                continue
             absolute = position + field.offset
             if field.type == 65535:
                 value = self._generic_struct(field, absolute, depth + 1)
                 type_name = "generic"
                 is_list = field.is_list
             elif field.is_struct:
-                value = self._struct_field(field, absolute, depth + 1)
+                value = self._struct_field(field, absolute, depth + 1, skip_labels)
                 type_name = "struct"
                 is_list = field.is_list
             else:
@@ -498,7 +516,13 @@ class _Reader:
             fields=tuple(fields),
         )
 
-    def _struct_field(self, field: FieldDeclaration, absolute: int, depth: int) -> object:
+    def _struct_field(
+        self,
+        field: FieldDeclaration,
+        absolute: int,
+        depth: int,
+        skip_labels: frozenset[int] = frozenset(),
+    ) -> object:
         template_index = field.type
         if field.is_list:
             position = self._resolve(absolute, field.is_reference)
@@ -518,12 +542,16 @@ class _Reader:
             for index in range(count):
                 element = start + index * element_size
                 target = self._resolve(element, field.is_reference)
-                items.append(None if target is None else self._struct_at(template_index, target, depth))
+                items.append(
+                    None
+                    if target is None
+                    else self._struct_at(template_index, target, depth, skip_labels=skip_labels)
+                )
             return items
         target = self._resolve(absolute, field.is_reference)
         if target is None:
             return None
-        return self._struct_at(template_index, target, depth)
+        return self._struct_at(template_index, target, depth, skip_labels=skip_labels)
 
     def _scalar_field(self, field: FieldDeclaration, absolute: int) -> tuple[object, bool]:
         if field.is_list:
@@ -560,15 +588,76 @@ class _Reader:
         return self._scalar(field, position), False
 
 
-def read_gff4(path: str | Path) -> GFF4File:
-    """Read the structure of one GFF V4 file without modifying it."""
+def read_gff4_structure_bytes(data: bytes) -> tuple[GFF4Header, tuple[StructTemplate, ...]]:
+    """Read header and templates from an in-memory GFF V4.0 payload."""
 
-    data = Path(path).read_bytes()
+    reader = _Reader(data)
+    header = reader.read_header()
+    templates = reader.read_templates()
+    return header, tuple(templates)
+
+
+def read_gff4_structure(path: str | Path) -> tuple[GFF4Header, tuple[StructTemplate, ...]]:
+    """Read only the header and struct templates of a GFF V4.0 file.
+
+    Large files (for example area layouts) can contain lists with hundreds of
+    thousands of elements. This entry point exposes their schema without
+    decoding any value.
+    """
+
+    return read_gff4_structure_bytes(Path(path).read_bytes())
+
+
+def read_gff4_selected_bytes(
+    data: bytes,
+    include: set[int] | None = None,
+    skip: frozenset[int] = frozenset(),
+) -> GFF4File:
+    """Read selected top-level fields from an in-memory GFF V4.0 payload."""
+
+    reader = _Reader(data)
+    header = reader.read_header()
+    templates = reader.read_templates()
+    top_level = reader._struct_at(
+        0,
+        header.data_offset,
+        0,
+        include_labels=include,
+        skip_labels=skip,
+    )
+    return GFF4File(header=header, templates=tuple(templates), top_level=top_level)
+
+
+def read_gff4_selected(
+    path: str | Path,
+    include: set[int] | None = None,
+    skip: frozenset[int] = frozenset(),
+) -> GFF4File:
+    """Read only selected top-level fields, skipping expensive nested lists.
+
+    ``include`` limits the top-level struct to the given field labels; nested
+    structs keep all their fields. ``skip`` removes field labels at any depth,
+    which lets callers read area metadata without decoding navigation grids
+    that can contain hundreds of thousands of cells.
+    """
+
+    return read_gff4_selected_bytes(Path(path).read_bytes(), include, skip)
+
+
+def read_gff4_bytes(data: bytes) -> GFF4File:
+    """Read the structure of one in-memory GFF V4 payload."""
+
     reader = _Reader(data)
     header = reader.read_header()
     templates = reader.read_templates()
     top_level = reader._struct_at(0, header.data_offset, 0)
     return GFF4File(header=header, templates=tuple(templates), top_level=top_level)
+
+
+def read_gff4(path: str | Path) -> GFF4File:
+    """Read the structure of one GFF V4 file without modifying it."""
+
+    return read_gff4_bytes(Path(path).read_bytes())
 
 
 def _field_to_dict(field: FieldValue) -> dict[str, object]:

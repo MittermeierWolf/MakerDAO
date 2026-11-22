@@ -24,6 +24,8 @@ O índice lógico de recursos está documentado em
 
 A configuração de módulo em GFF V4.0 (`CIF`) está documentada em
 [`docs/reverse-engineering/phase-6-gff-module-config.md`](docs/reverse-engineering/phase-6-gff-module-config.md).
+O mapeamento das áreas para ambientes, layouts, salas, texturas e colisão está
+em [`docs/reverse-engineering/phase-7-area-resources.md`](docs/reverse-engineering/phase-7-area-resources.md).
 O leitor GFF4 e o modelo de campanha ficam em `src/dao_port/gff4.py` e
 `src/dao_port/module_config.py`:
 
@@ -38,6 +40,17 @@ PYTHONPATH=src python3 -m dao_port.module_config \
 
 A validação usa resolução case-insensitive e não abre os RIMs, apenas confere
 os caminhos derivados da árvore de áreas.
+
+Os recursos de cada área e a metadata dos arquivos `ARL` são lidos por:
+
+```bash
+PYTHONPATH=src python3 -m dao_port.area_resources \
+  "<root>/modules/single player/singleplayer.cif" \
+  --root "<root>" --pretty
+
+PYTHONPATH=src python3 -m dao_port.area_layout \
+  "<root>/packages/core/env/lak100d.arl" --summary --pretty
+```
 
 O primeiro protótipo executável é o catálogo de conteúdo em
 `src/dao_port/content_catalog.py`. Ele lê manifests locais sem executar o

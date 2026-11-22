@@ -3,7 +3,13 @@ from pathlib import Path
 
 import pytest
 
-from dao_port.gff4 import GFF4Error, read_gff4
+from dao_port.gff4 import (
+    GFF4Error,
+    read_gff4,
+    read_gff4_bytes,
+    read_gff4_selected,
+    read_gff4_structure_bytes,
+)
 
 
 def _u32(value: int) -> bytes:
@@ -127,6 +133,41 @@ def test_reads_generic_and_string_lists(tmp_path: Path) -> None:
     assert generic.fields[0].value == -123
     assert values[0x1002].value == ["hi\x00", "yo\x00"]
     assert values[0x1003].value == 7
+
+
+def test_selected_reads_only_requested_top_level_fields(tmp_path: Path) -> None:
+    path = tmp_path / "sample.cif"
+    path.write_bytes(_build_sample())
+
+    document = read_gff4_selected(path, include={0x1001, 0x1003})
+    values = {field.label: field.value for field in document.top_level.fields}
+
+    assert values == {0x1001: 42, 0x1003: [7, 8]}
+
+
+def test_selected_reads_skip_nested_fields(tmp_path: Path) -> None:
+    path = tmp_path / "sample.cif"
+    path.write_bytes(_build_sample())
+
+    document = read_gff4_selected(path, include={0x1004}, skip=frozenset({0x2001}))
+    nested = document.top_level.get(0x1004)
+
+    assert nested is not None
+    assert nested.value.fields == ()
+
+
+def test_in_memory_reader_matches_file_reader(tmp_path: Path) -> None:
+    raw = _build_sample()
+    path = tmp_path / "sample.cif"
+    path.write_bytes(raw)
+
+    from_file = read_gff4(path)
+    from_bytes = read_gff4_bytes(raw)
+    header, templates = read_gff4_structure_bytes(raw)
+
+    assert header == from_file.header
+    assert templates == from_file.templates
+    assert from_bytes.top_level == from_file.top_level
 
 
 def test_truncated_file_is_rejected(tmp_path: Path) -> None:
