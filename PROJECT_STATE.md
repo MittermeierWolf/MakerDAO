@@ -68,7 +68,23 @@ de referência e dados.
   provavelmente usa offsets calculados ou um índice próprio.
 - `modules/single player/singleplayer.cif` identificado como GFF V4.0 tipo
   `CIF V0.1` (48.136 bytes), com registros `CMPN`, `VARS` e `RIM ` e dados de
-  campo a partir de `0x1F0`. Layout completo ainda não mapeado.
+  campo a partir de `0x1F0`.
+- Layout GFF V4.0 implementado em `src/dao_port/gff4.py`: templates de 16
+  bytes, campos de 12, flags `0x8000` lista, `0x4000` struct e `0x2000`
+  referência, listas de strings e campos `generic`.
+- Labels do `CIF` confirmados pela tabela pública GFF4 e pelo leitor xoreos:
+  `RimTreeRootNode` (3290), `RimTreeRimList` (3291), `RimTreeChildList`
+  (3292), `RimTreeNodeTag` (3293), `RimTreeNodeResRef` (3294),
+  `ScriptVarTable` (17000) e `CampaignCIF*` (17100–17124).
+- Modelo de campanha em `src/dao_port/module_config.py`: área de entrada
+  `default_start_area`, script `sp_module`, 130 variáveis, 431 nós RIM,
+  238 áreas, 152 ambientes únicos e 191 RIMs de layout únicos.
+- Cada área aponta para um ambiente em
+  `packages/core/env/<ambiente>/<ambiente>.rim` e um layout em
+  `modules/single player/data/<layout>.rim`. Resolução real: 0 ambientes
+  ausentes, 1 layout ausente (`al_char_stage`, área de debug) e 1 divergência
+  de caixa (`Den201d` no CIF, `den201d` no disco).
+- Resolução de caminhos precisa ser case-insensitive por componente no Linux.
 - Hipótese principal: override escopado por módulo ativo, não global. Precisa
   de confirmação no binário.
 - Camadas separadas no índice: `override`, `Addins`, `modules_patch`,
@@ -93,12 +109,10 @@ de referência e dados.
   existe em todos os idiomas (en-us 58.886); `_f.fxe` só existe fora de
   en-us (289 nomes, todos com contraparte `_m`). Os 762 recursos sem candidato
   em `en-us` são `_f.fxe` sem variante inglesa, não recursos órfãos.
-- Não existe diretório `override` na instalação; a camada é suportada para
-  futuros mods. Existem patches reais em `modules/single player/patch`,
-  `packages/core/patch` e `packages/core_ep1/patch`.
 - Validação real atual: 10.506 tabelas suportadas, 309.667 entradas válidas,
   0 problemas.
-- Suíte de testes: 19 testes passando.
+- Suíte de testes: 30 testes passando (catálogo, containers, índice, GFF4 e
+  configuração de campanha).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -110,13 +124,19 @@ de referência e dados.
   - `1593dfb Correlate resource index with Addin metadata`
   - `b3fc7b4 Separate patch resource precedence layers`
   - `aed405c Report resource layer collisions`
+  - `8bb48a4 Checkpoint current project state`
+  - `1dc8a9a Detect language-scoped resource candidates`
+  - `c88303a Add heuristic candidate resolution`
+  - `6c36beb Map resources to target content modules`
+  - `c1f91fb Document manifest string pool and GFF module config`
 
 ### Active
 
-- Mapear o layout GFF V4.0 do `CIF` e localizar a lista de recursos do módulo.
+- Abrir um RIM de layout e um RIM de ambiente e mapear os recursos fornecidos.
 - Confirmar no binário como o Resource Manager consome manifests e qual o
   papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`.
 - Confirmar a regra de escolha entre variantes FaceFX `_m` e `_f`.
+- Entender a semântica dos arquivos `gpu.rim`, `.arl` e `.opf` por ambiente.
 
 ### Blocked
 
@@ -129,19 +149,26 @@ de referência e dados.
 
 ## Next Move
 
-Mapear o layout GFF V4.0 (`CIF`) e identificar nele a lista de recursos do
-módulo. Em paralelo, confirmar no binário como o Resource Manager consome os
-manifests e qual o papel real de `Priority`, `ExtendedModuleName` e
-`ExtendedModuleUID`. Só depois implementar o Resource Manager do runtime.
+Usar a árvore de áreas do `CIF` para abrir um RIM de layout
+(`modules/single player/data/al_*.rim`) e um RIM de ambiente
+(`packages/core/env/<ambiente>/<ambiente>.rim`), mapear quais recursos cada um
+fornece e comparar com o índice global. Em paralelo, confirmar no binário como
+o Resource Manager consome os manifests e qual o papel real de `Priority`,
+`ExtendedModuleName` e `ExtendedModuleUID`. Só depois implementar o Resource
+Manager do runtime.
 
 ## Relevant Files
 
 - `src/dao_port/content_catalog.py`
 - `src/dao_port/resource_inventory.py`
 - `src/dao_port/resource_index.py`
+- `src/dao_port/gff4.py`
+- `src/dao_port/module_config.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
 - `tests/test_resource_index.py`
+- `tests/test_gff4.py`
+- `tests/test_module_config.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
@@ -172,3 +199,10 @@ manifests e qual o papel real de `Priority`, `ExtendedModuleName` e
   `packages/core_ep1/patch`.
 - Colisões não são apenas idioma: 44.184 dos 48.337 nomes colidem sem qualquer
   variação de idioma, então o override entre containers é obrigatório.
+- O `CIF` não é XML: é GFF V4.0 tipo `CIF V0.1`. Strings incluem o terminador
+  NUL no comprimento; o modelo remove o NUL, o leitor GFF4 preserva o dado.
+- Os resrefs do `CIF` têm no máximo 16 caracteres e podem diferir em caixa do
+  nome real no disco; toda resolução de conteúdo deve ser case-insensitive por
+  componente.
+- `al_char_stage`, referenciado pela área de debug `char_stage`, não existe no
+  disco. Conteúdo de debug pode faltar e não indica instalação corrompida.

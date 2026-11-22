@@ -1,0 +1,153 @@
+import struct
+from pathlib import Path
+
+import pytest
+
+from dao_port.gff4 import GFF4Error, read_gff4
+
+
+def _u32(value: int) -> bytes:
+    return struct.pack("<I", value & 0xFFFFFFFF)
+
+
+def _tag(value: str) -> bytes:
+    return value.encode("ascii")[:4].ljust(4, b" ")
+
+
+def _build_sample() -> bytes:
+    data_offset = 0x80
+    header = (
+        b"GFF "
+        + b"V4.0"
+        + _tag("PC")
+        + _tag("CIF")
+        + _tag("V0.1")
+        + _u32(2)
+        + _u32(data_offset)
+    )  # 0x1C bytes
+
+    templates = (
+        struct.pack(">I", int.from_bytes(_tag("TEST"), "big"))
+        + _u32(4)
+        + _u32(0x3C)
+        + _u32(0x20)
+        + struct.pack(">I", int.from_bytes(_tag("NEST"), "big"))
+        + _u32(1)
+        + _u32(0x6C)
+        + _u32(0x10)
+    )
+
+    fields = b"".join(
+        [
+            _u32(0x1001) + _u32(4) + _u32(0),
+            _u32(0x1002) + _u32(14) + _u32(4),
+            _u32(0x1003) + _u32((0x8000 << 16) | 4) + _u32(8),
+            _u32(0x1004) + _u32((0x4000 << 16) | 1) + _u32(12),
+            _u32(0x2001) + _u32(4) + _u32(0),
+        ]
+    )
+
+    data = bytearray(0xB0)
+    struct.pack_into("<I", data, 0x80, 42)
+    struct.pack_into("<I", data, 0x84, 0x1C)
+    struct.pack_into("<I", data, 0x88, 0x24)
+    struct.pack_into("<I", data, 0x8C, 7)
+    struct.pack_into("<I", data, 0x9C, 2)
+    data[0xA0:0xA4] = "hi".encode("utf-16-le")
+    struct.pack_into("<I", data, 0xA4, 2)
+    struct.pack_into("<I", data, 0xA8, 7)
+    struct.pack_into("<I", data, 0xAC, 8)
+
+    payload = header + templates + fields + bytes(data[: data_offset])
+    return payload[:data_offset] + bytes(data[data_offset:])
+
+
+def test_reads_header_templates_and_values(tmp_path: Path) -> None:
+    path = tmp_path / "sample.cif"
+    path.write_bytes(_build_sample())
+
+    document = read_gff4(path)
+
+    assert document.header.file_type == "CIF "
+    assert document.header.type_version == "V0.1"
+    assert document.header.struct_count == 2
+    assert document.header.data_offset == 0x80
+
+    assert [template.label_tag for template in document.templates] == ["TEST", "NEST"]
+    assert document.templates[0].fields[2].is_list is True
+    assert document.templates[0].fields[3].is_struct is True
+
+    values = {field.label: field.value for field in document.top_level.fields}
+    assert values[0x1001] == 42
+    assert values[0x1002] == "hi"
+    assert values[0x1003] == [7, 8]
+    nested = values[0x1004]
+    assert nested.fields[0].value == 7
+
+
+def _build_generic_sample() -> bytes:
+    data_offset = 0x60
+    header = b"GFF " + b"V4.0" + _tag("PC") + _tag("TEST") + _tag("V0.1") + _u32(1) + _u32(data_offset)
+    template = (
+        struct.pack(">I", int.from_bytes(_tag("GEN "), "big"))
+        + _u32(3)
+        + _u32(0x2C)
+        + _u32(0x20)
+    )
+    fields = b"".join(
+        [
+            _u32(0x1001) + _u32((0x2000 << 16) | 65535) + _u32(0x00),
+            _u32(0x1002) + _u32((0x8000 << 16) | 14) + _u32(0x10),
+            _u32(0x1003) + _u32(4) + _u32(0x18),
+        ]
+    )
+    data = bytearray(0xC8)
+    struct.pack_into("<I", data, 0x00, 5)  # generic element: sint32
+    struct.pack_into("<I", data, 0x04, 0x30)  # relative pointer to the value
+    struct.pack_into("<I", data, 0x10, 0x38)  # string-list block
+    struct.pack_into("<I", data, 0x18, 7)
+    struct.pack_into("<i", data, 0x30, -123)
+    struct.pack_into("<I", data, 0x38, 2)
+    struct.pack_into("<I", data, 0x3C, 0x48)
+    struct.pack_into("<I", data, 0x40, 0x58)
+    for offset, text in ((0x48, "hi\x00"), (0x58, "yo\x00")):
+        struct.pack_into("<I", data, offset, len(text))
+        data[offset + 4 : offset + 4 + len(text) * 2] = text.encode("utf-16-le")
+    return header + template + fields + bytes(data_offset - (0x1C + 16 + len(fields))) + bytes(data)
+
+
+def test_reads_generic_and_string_lists(tmp_path: Path) -> None:
+    path = tmp_path / "generic.gff"
+    path.write_bytes(_build_generic_sample())
+
+    document = read_gff4(path)
+    values = {field.label: field for field in document.top_level.fields}
+
+    generic = values[0x1001].value
+    assert generic.fields[0].value == -123
+    assert values[0x1002].value == ["hi\x00", "yo\x00"]
+    assert values[0x1003].value == 7
+
+
+def test_truncated_file_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "broken.cif"
+    path.write_bytes(b"GFF V4.0PC")
+
+    with pytest.raises(GFF4Error):
+        read_gff4(path)
+
+
+def test_shared_string_variant_is_rejected_explicitly(tmp_path: Path) -> None:
+    path = tmp_path / "shared.gff"
+    path.write_bytes(b"GFF V4.1" + b"PC  " + b"TEST" + b"V0.1" + _u32(1) + _u32(0) + _u32(0) + _u32(0x24))
+
+    with pytest.raises(GFF4Error, match="shared strings"):
+        read_gff4(path)
+
+
+def test_non_gff_file_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "plain.bin"
+    path.write_bytes(b"ERF V2.0" + bytes(64))
+
+    with pytest.raises(GFF4Error):
+        read_gff4(path)

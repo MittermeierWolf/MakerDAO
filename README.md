@@ -24,6 +24,20 @@ O índice lógico de recursos está documentado em
 
 A configuração de módulo em GFF V4.0 (`CIF`) está documentada em
 [`docs/reverse-engineering/phase-6-gff-module-config.md`](docs/reverse-engineering/phase-6-gff-module-config.md).
+O leitor GFF4 e o modelo de campanha ficam em `src/dao_port/gff4.py` e
+`src/dao_port/module_config.py`:
+
+```bash
+PYTHONPATH=src python3 -m dao_port.module_config \
+  "<root>/modules/single player/singleplayer.cif" --summary --pretty
+
+PYTHONPATH=src python3 -m dao_port.module_config \
+  "<root>/modules/single player/singleplayer.cif" \
+  --validate --root "<root>" --pretty
+```
+
+A validação usa resolução case-insensitive e não abre os RIMs, apenas confere
+os caminhos derivados da árvore de áreas.
 
 O primeiro protótipo executável é o catálogo de conteúdo em
 `src/dao_port/content_catalog.py`. Ele lê manifests locais sem executar o
