@@ -44,6 +44,7 @@ def test_summary_reports_counts_and_ranges() -> None:
     assert result["counts"]["data"] == 6
     assert result["ranges"]["heights"] == [-10, 40]
     assert result["ranges"]["room_ids"] == [-1, 1]
+    assert result["height_scale"] == 16.0
     assert result["matches_cell_count"] == {
         "data": True,
         "heights": True,
@@ -59,10 +60,17 @@ def test_sample_returns_requested_cells() -> None:
     result = sample(_grid(), 3)
 
     assert result["cells"] == [
-        {"index": 0, "data": 1, "height": -10, "room_id": -1},
-        {"index": 1, "data": 2, "height": 0, "room_id": 0},
-        {"index": 2, "data": 3, "height": 10, "room_id": 0},
+        {"index": 0, "data": 1, "height": -10, "world_height": -0.625, "room_id": -1},
+        {"index": 1, "data": 2, "height": 0, "world_height": 0.0, "room_id": 0},
+        {"index": 2, "data": 3, "height": 10, "world_height": 0.625, "room_id": 0},
     ]
+
+
+def test_world_heights_apply_the_confirmed_scale() -> None:
+    heights = _grid().world_heights()
+
+    assert heights is not None
+    assert list(heights) == pytest.approx([-0.625, 0.0, 0.625, 1.25, 1.875, 2.5])
 
 
 def test_non_arl_payload_is_rejected(tmp_path: Path) -> None:

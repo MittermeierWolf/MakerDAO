@@ -162,9 +162,21 @@ de referência e dados.
   2.506.410 triângulos, 65.896 atores e 98.996 shapes (62.784 caixa, 24.751
   cápsula, 9.176 malha, 2.285 esfera). Todos os atores são estáticos
   (`hasBody=false`). Leitura completa em ~7 s.
-- Suíte de testes: 60 testes passando (catálogo, containers, payload, índice,
-  GFF4, campanha, recursos de área, layout de área, layout de sala, navegação
-  e física).
+- `src/dao_port/collision_scene.py` compõe `globalPose × localPose` e produz um
+  `TriangleSoup` em espaço de mundo, com grupos e primitivas. Cada malha é
+  instanciada uma vez (9.176 instâncias, 2.506.410 triângulos). Em `lak100d`, a
+  caixa de colisão (23,2..528,1, −1,0..528,7, −12,5..103,4) fica contida na
+  extensão da grade `NAVI`; isso vale para 116 dos 132 ambientes, e os 16
+  restantes têm apenas primitivas.
+- `AreaGridHeight / 16` corresponde ao Z em unidades de mundo: nos 116
+  ambientes com geometria de triângulos, os limites de Z do `.opf` ficam a
+  poucos metros de `min/max(AreaGridHeight)/16` (48 dentro de 1 m).
+- `AreaGridData` só assume 1, 9 e 10 na instalação inteira. Em `lak100d`, o
+  valor 10 é piso plano, 9 aparece em faixas inclinadas/estreitas e 1 em
+  manchas planas; a semântica exata ainda não foi confirmada.
+- Suíte de testes: 67 testes passando (catálogo, containers, payload, índice,
+  GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
+  física e colisão).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -184,12 +196,13 @@ de referência e dados.
 
 ### Active
 
-- Confirmar no binário o significado de `AreaGridData`, `AreaGridLink` e
+- Confirmar no binário a semântica de `AreaGridData`, `AreaGridLink` e
   `AreaGridLinkID`, e como o carregador trata áreas sem pathfind (`den510c`).
 - Confirmar no binário como o Resource Manager consome manifests e qual o
   papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
-- Converter o `.opf` em triângulos de colisão somente leitura.
+- Ler os `.phy` dos modelos para completar a colisão, que hoje cobre apenas a
+  estática do `.opf`.
 
 ### Blocked
 
@@ -202,12 +215,12 @@ de referência e dados.
 
 ## Next Move
 
-Confirmar no binário o significado dos flags de `AreaGridData` e dos links de
-navegação, e como o carregador trata áreas sem pathfind. Em paralelo,
-confirmar como o Resource Manager consome os manifests (`Priority`,
-`ExtendedModuleName`, `ExtendedModuleUID`) e o tratamento de `_ll`,
-`_a`/`_a2`/`_v` e LODs. Só depois implementar o Resource Manager e o
-carregador de áreas do runtime.
+Confirmar no binário a semântica de `AreaGridData` e dos links de navegação e
+como o carregador trata áreas sem pathfind. Em paralelo, ler os `.phy` dos
+modelos para completar a colisão além da estática do `.opf`, e confirmar como o
+Resource Manager consome os manifests (`Priority`, `ExtendedModuleName`,
+`ExtendedModuleUID`) e o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs. Só
+depois implementar o Resource Manager e o carregador de áreas do runtime.
 
 ## Relevant Files
 
@@ -222,6 +235,7 @@ carregador de áreas do runtime.
 - `src/dao_port/room_layout.py`
 - `src/dao_port/navigation.py`
 - `src/dao_port/physics_scene.py`
+- `src/dao_port/collision_scene.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
 - `tests/test_resource_container.py`
@@ -233,6 +247,7 @@ carregador de áreas do runtime.
 - `tests/test_room_layout.py`
 - `tests/test_navigation.py`
 - `tests/test_physics_scene.py`
+- `tests/test_collision_scene.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
@@ -290,3 +305,11 @@ carregador de áreas do runtime.
 - O `.opf` tem dois `uint32` no início (tamanho total e tamanho do XML),
   depois o documento `NxuStream2` e um bloco binário "cooked" após
   `</NXUSTREAM2>`. Não interpretar os bytes após o fechamento como XML.
+- `AreaGridHeight / 16` é o Z em unidades de mundo. A escala foi confirmada
+  comparando os limites de Z do `.opf` com `min/max(AreaGridHeight)/16` nos 116
+  ambientes com geometria de triângulos.
+- `AreaGridData` só assume 1, 9 e 10 em toda a instalação. Em `lak100d`, 10 é
+  piso plano, 9 aparece em faixas inclinadas (paredes/encostas/escadas) e 1 em
+  manchas planas. A semântica exata ainda não foi confirmada no binário.
+- A colisão do `.opf` é apenas a estática do ambiente. Os modelos têm `.phy`
+  dentro dos RIMs de sala; sem ler esses arquivos a colisão fica incompleta.

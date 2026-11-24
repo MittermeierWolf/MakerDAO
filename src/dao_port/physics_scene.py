@@ -164,14 +164,12 @@ def _read_actor(element: ET.Element) -> PhysicsActor:
     )
 
 
-def read_physics_scene(path: str | Path) -> PhysicsScene:
-    """Read one ``.opf`` scene without converting its collision geometry."""
+def parse_collection(data: bytes) -> ET.Element:
+    """Validate an ``.opf`` header and return its ``NxuPhysicsCollection``."""
 
-    file_path = Path(path)
-    data = file_path.read_bytes()
     if len(data) < 8:
         raise PhysicsSceneError("file is shorter than the .opf header")
-    declared_size, data_size = struct.unpack_from("<II", data, 0)
+    declared_size, _data_size = struct.unpack_from("<II", data, 0)
     if declared_size != len(data):
         raise PhysicsSceneError(
             f"declared size {declared_size} does not match file size {len(data)}"
@@ -192,7 +190,14 @@ def read_physics_scene(path: str | Path) -> PhysicsScene:
     collection = root.find("NxuPhysicsCollection")
     if collection is None:
         raise PhysicsSceneError("missing NxuPhysicsCollection")
+    return collection
 
+
+def read_physics_scene(path: str | Path) -> PhysicsScene:
+    """Read one ``.opf`` scene without converting its collision geometry."""
+
+    file_path = Path(path)
+    collection = parse_collection(file_path.read_bytes())
     meshes = tuple(_read_mesh(element) for element in collection.iter("NxTriangleMeshDesc"))
     actors = tuple(_read_actor(element) for element in collection.iter("NxActorDesc"))
     return PhysicsScene(

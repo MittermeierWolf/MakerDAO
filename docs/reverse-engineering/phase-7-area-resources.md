@@ -133,6 +133,29 @@ O campo `AreaGridLinkID` não apareceu preenchido em nenhum ambiente. O
 significado exato de `AreaGridData` e `AreaGridLink` ainda precisa de
 confirmação no binário.
 
+### Escala de altura e flags da grade
+
+`AreaGridHeight / 16` corresponde ao Z em unidades de mundo. A comparação com
+os limites do `.opf` confirma a escala: nos 116 ambientes com geometria de
+triângulos, os limites de Z do `.opf` ficam dentro de poucos metros de
+`min(AreaGridHeight)/16` e `max(AreaGridHeight)/16`. Em 48 ambientes a
+diferença é menor que 1 m nos dois extremos; a diferença média é de +0,5 m no
+mínimo e −2,0 m no máximo. As maiores diferenças aparecem em ambientes onde
+parte da colisão está nos `.phy` dos modelos, não no `.opf` estático.
+
+`AreaGridData` assume somente os valores 1, 9 e 10 em toda a instalação:
+
+```text
+valor   células (global)   observação em lak100d
+1            3.749.582     manchas planas (gradiente mediano 0,06 m/célula)
+9            2.676.532     faixas estreitas e inclinadas (p50 0,25, p90 1,38)
+10          21.996.945     piso plano dominante (gradiente mediano 0,00)
+```
+
+Os valores 9 e 1 aparecem em faixas de parede, encosta e escada, mas a
+semântica exata (flags de piso/parede ou tipo de superfície) ainda não foi
+confirmada no binário.
+
 ### Cobertura real
 
 Foram lidos os 158 `.arl` da instalação:
@@ -313,6 +336,30 @@ Todos os atores são estáticos (`hasBody=false`). O maior arquivo é
 `lak405d.opf` (12.202.605 bytes) com 566 malhas, 1.760 atores e 2.627 shapes.
 A leitura dos 132 arquivos leva cerca de 7 s.
 
+### Colisão em espaço de mundo
+
+`src/dao_port/collision_scene.py` lê o XML, converte os pontos das malhas para
+`array('f')`, compõe as poses `globalPose × localPose` e produz um
+`TriangleSoup` com vértices, triângulos e o grupo de cada triângulo em espaço
+de mundo. Caixas, cápsulas e esferas permanecem como primitivas com pose de
+mundo.
+
+Cobertura dos 132 `.opf`:
+
+```text
+malhas instanciadas            9.176
+triângulos instanciados    2.506.410
+referências de malha ausentes      0
+grupos                    0: 978   5: 98.018
+```
+
+Cada malha é instanciada exatamente uma vez. Em `lak100d`, a caixa de colisão
+é x 23,22..528,14, y −0,95..528,66, z −12,47..103,38. A grade `NAVI` do mesmo
+ambiente começa em (22,72, −1,45) com 1.012 × 1.062 células de 0,5, ou seja,
+x 22,72..528,72 e y −1,45..529,55. Os limites de colisão ficam contidos na
+extensão da grade com margem de 1 unidade em 116 dos 132 ambientes; os outros
+16 têm apenas primitivas e nenhuma malha de triângulo.
+
 ## Ferramentas
 
 ```bash
@@ -353,6 +400,9 @@ PYTHONPATH=src python3 -m dao_port.physics_scene \
 
 PYTHONPATH=src python3 -m dao_port.physics_scene \
   "<root>/packages/core/env/lak100d.opf" --meshes --actors --limit 5 --pretty
+
+PYTHONPATH=src python3 -m dao_port.collision_scene \
+  "<root>/packages/core/env/lak100d.opf" --pretty
 ```
 
 `resource_container.read_entry` localiza uma entrada pelo nome e devolve
@@ -361,22 +411,24 @@ somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
 ## Limitações
 
 - O significado de `AreaGridData`, `AreaGridLink` e `AreaGridLinkID` ainda não
-  foi confirmado no binário; a grade é lida, mas não interpretada.
+  foi confirmado no binário; a escala de `AreaGridHeight` (`/16`) foi
+  confirmada apenas empiricamente contra o `.opf`.
 - `den510c` não tem export de pathfind; o carregador precisa aceitar áreas sem
   navegação.
 - A regra de escolha entre `_m`/`_f`, `_a`/`_a2`/`_v` e LODs de textura ainda
   não foi confirmada no binário.
 - As 113 referências de modelo sem recurso (sobretudo `_ll`) ainda precisam de
   confirmação como opcionais ou conteúdo não instalado.
-- O `.opf` é lido como XML e estatísticas, mas ainda não foi convertido em
-  estruturas de colisão do port; o bloco binário "cooked" não é interpretado.
+- O `.opf` é convertido em triângulos e primitivas em memória, mas o bloco
+  binário "cooked" não é interpretado e os `.phy` dos modelos ainda não são
+  lidos, então a colisão ainda está incompleta.
 - A instalação original permaneceu somente leitura.
 
 ## Próximo alvo
 
-1. Confirmar no binário o significado dos flags de `AreaGridData` e dos links.
-2. Confirmar no binário o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs.
-3. Converter as malhas do `.opf` em um conjunto de triângulos de colisão
-   somente leitura e ligá-las às salas.
-4. Correlacionar `.rml`, `gpu.rim`, `.arl` e `.opf` com o Resource Manager do
-   binário.
+1. Confirmar no binário a semântica de `AreaGridData` e dos links de navegação.
+2. Ler os `.phy` dos modelos para completar a colisão além da estática do
+   `.opf`.
+3. Confirmar no binário o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs.
+4. Correlacionar `.rml`, `gpu.rim`, `.arl`, `.opf` e `.phy` com o Resource
+   Manager do binário.

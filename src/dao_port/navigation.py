@@ -54,6 +54,10 @@ _ARRAY_CODES = {
 
 DEFAULT_MAX_CELLS = 4_000_000
 
+# Empirically confirmed against the .opf collision bounds of 116 environments:
+# ``AreaGridHeight / 16`` matches the world-space Z of the static collision.
+HEIGHT_SCALE = 16.0
+
 
 class NavigationError(ValueError):
     """Raised when a navigation grid cannot be read safely."""
@@ -86,6 +90,13 @@ class NavigationGrid:
         if self.columns is None or self.rows is None:
             return None
         return self.columns * self.rows
+
+    def world_heights(self) -> array | None:
+        """Return cell heights converted to world units (``height / 16``)."""
+
+        if self.heights is None:
+            return None
+        return array("f", (value / HEIGHT_SCALE for value in self.heights))
 
 
 def _text(value: object) -> str:
@@ -210,6 +221,7 @@ def summary(grid: NavigationGrid) -> dict[str, object]:
         "normal": list(grid.normal) if grid.normal else None,
         "abstract_sector_size": grid.abstract_sector_size,
         "link_room_id": grid.link_room_id,
+        "height_scale": HEIGHT_SCALE,
         "counts": {
             "data": grid.data_count,
             "heights": grid.height_count,
@@ -252,6 +264,7 @@ def sample(grid: NavigationGrid, count: int = 16) -> dict[str, object]:
                 "index": index,
                 "data": None if grid.data is None else grid.data[index],
                 "height": None if grid.heights is None else grid.heights[index],
+                "world_height": None if grid.heights is None else grid.heights[index] / HEIGHT_SCALE,
                 "room_id": None if grid.room_ids is None else grid.room_ids[index],
             }
             for index in range(limit)
