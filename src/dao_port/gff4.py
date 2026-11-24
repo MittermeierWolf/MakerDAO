@@ -173,12 +173,26 @@ class Struct:
     label: int
     label_tag: str | None
     fields: tuple["FieldValue", ...]
+    position: int = 0
 
     def get(self, label: int) -> "FieldValue | None":
         for field in self.fields:
             if field.label == label:
                 return field
         return None
+
+
+@dataclass(frozen=True)
+class RawList:
+    """Location of a homogeneous list block inside a GFF4 payload."""
+
+    label: int
+    element_type: int
+    element_size: int
+    count: int
+    offset: int
+    is_struct: bool
+    is_reference: bool
 
 
 @dataclass(frozen=True)
@@ -514,6 +528,7 @@ class _Reader:
             label=template.label,
             label_tag=template.label_tag,
             fields=tuple(fields),
+            position=position,
         )
 
     def _struct_field(
@@ -658,6 +673,67 @@ def read_gff4(path: str | Path) -> GFF4File:
     """Read the structure of one GFF V4 file without modifying it."""
 
     return read_gff4_bytes(Path(path).read_bytes())
+
+
+def locate_list(
+    data: bytes,
+    document: GFF4File,
+    struct: Struct,
+    label: int,
+    max_elements: int = 10_000_000,
+) -> RawList | None:
+    """Locate one list block without decoding its elements.
+
+    This is used for navigation grids, where decoding millions of Python
+    integers would be wasteful. The caller can read the block in bulk from the
+    returned offset and element size.
+    """
+
+    if struct.template_index < 0:
+        return None
+    template = document.template_by_index(struct.template_index)
+    field = next((item for item in template.fields if item.label == label), None)
+    if field is None or not field.is_list:
+        return None
+
+    absolute = struct.position + field.offset
+    pointer = absolute
+    if field.is_reference:
+        relative = int.from_bytes(data[absolute : absolute + 4], "little")
+        if relative == 0xFFFFFFFF:
+            return None
+        pointer = document.header.data_offset + relative
+    relative = int.from_bytes(data[pointer : pointer + 4], "little")
+    if relative == 0xFFFFFFFF:
+        return None
+    block = document.header.data_offset + relative
+    count = int.from_bytes(data[block : block + 4], "little")
+    if count > max_elements:
+        raise GFF4Error(f"list with {count} elements exceeds the caller limit")
+
+    if field.type == 65535:
+        element_size = GENERIC_SIZE
+    elif field.is_struct:
+        element_size = 4 if field.is_reference else document.template_by_index(field.type).size
+    elif field.type == 14:
+        element_size = 4
+    else:
+        element_size = TYPE_SIZES.get(field.type)
+        if element_size is None:
+            raise GFF4Error(f"unsupported list element type {field.type} ({field.type_name})")
+
+    start = block + 4
+    if start + count * element_size > len(data):
+        raise GFF4Error("list data exceeds file size")
+    return RawList(
+        label=label,
+        element_type=field.type,
+        element_size=element_size,
+        count=count,
+        offset=start,
+        is_struct=field.is_struct,
+        is_reference=field.is_reference,
+    )
 
 
 def _field_to_dict(field: FieldValue) -> dict[str, object]:

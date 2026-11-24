@@ -5,6 +5,7 @@ import pytest
 
 from dao_port.gff4 import (
     GFF4Error,
+    locate_list,
     read_gff4,
     read_gff4_bytes,
     read_gff4_selected,
@@ -168,6 +169,20 @@ def test_in_memory_reader_matches_file_reader(tmp_path: Path) -> None:
     assert header == from_file.header
     assert templates == from_file.templates
     assert from_bytes.top_level == from_file.top_level
+
+
+def test_locate_list_returns_raw_block_without_decoding(tmp_path: Path) -> None:
+    raw = _build_sample()
+    document = read_gff4_bytes(raw)
+
+    located = locate_list(raw, document, document.top_level, 0x1003)
+
+    assert located is not None
+    assert located.count == 2
+    assert located.element_type == 4
+    assert located.element_size == 4
+    assert located.offset == 0xA8
+    assert int.from_bytes(raw[located.offset : located.offset + 4], "little") == 7
 
 
 def test_truncated_file_is_rejected(tmp_path: Path) -> None:

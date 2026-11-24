@@ -133,6 +133,14 @@ de referência e dados.
 - `src/dao_port/resource_container.py` lê uma entrada de ERF/RIM por nome, em
   memória, com limite de tamanho; `src/dao_port/room_layout.py` lê a metadata
   de um `.rml` sem decodificar instâncias de scatter.
+- `gff4.locate_list` localiza um bloco de lista sem decodificar elementos;
+  `src/dao_port/navigation.py` lê as listas `NAVI` em massa com `array.array`.
+  Em `lak100d`, `AreaGridData`, `AreaGridHeight` e `AreaGridRoomID` têm uma
+  entrada por célula (1.074.744).
+- Cobertura `NAVI`: 157 dos 158 `.arl` têm grade; `den510c` não tem pathfind
+  export. Total de 28.423.059 células; maior grade em `ost000c` (1.654.782).
+  Todas as listas conferem com `colunas × linhas`. `AreaGridLinkID` está vazia
+  em todos os ambientes.
 - Resolução dos modelos dos `.rml` pelo índice global: 6.027 RMLs, 129.499
   referências, 8.906 modelos únicos, 9.600 referências vazias. Apenas 113
   nomes únicos (201 referências) não resolvem, em 29 ambientes, principalmente
@@ -149,8 +157,9 @@ de referência e dados.
 - `.opf` é uma coleção PhysX `NxuStream2` (`NxuPhysicsCollection`,
   `sdkVersion=272`, `nxuVersion=103`) com `NxTriangleMeshDesc`,
   `NxShapeDesc` e grupos; em `lak100d.opf` há 1.000 shapes e 1.748 grupos.
-- Suíte de testes: 50 testes passando (catálogo, containers, payload, índice,
-  GFF4, campanha, recursos de área, layout de área e layout de sala).
+- Suíte de testes: 55 testes passando (catálogo, containers, payload, índice,
+  GFF4, campanha, recursos de área, layout de área, layout de sala e
+  navegação).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -170,8 +179,8 @@ de referência e dados.
 
 ### Active
 
-- Implementar leitura seletiva da grade `NAVI` (colunas, linhas, sala por
-  célula e links) sem decodificar as listas completas.
+- Confirmar no binário o significado de `AreaGridData`, `AreaGridLink` e
+  `AreaGridLinkID`, e como o carregador trata áreas sem pathfind (`den510c`).
 - Confirmar no binário como o Resource Manager consome manifests e qual o
   papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
@@ -188,12 +197,12 @@ de referência e dados.
 
 ## Next Move
 
-Implementar leitura seletiva da grade `NAVI` (colunas, linhas, sala por célula,
-alturas e links) para o carregamento de áreas, sem decodificar as listas
-completas. Em paralelo, confirmar no binário como o Resource Manager consome os
-manifests e qual o papel real de `Priority`, `ExtendedModuleName` e
-`ExtendedModuleUID`, e o tratamento de sufixos `_ll`, `_a`/`_a2`/`_v` e LODs.
-Só depois implementar o Resource Manager e o carregador de áreas do runtime.
+Confirmar no binário o significado dos flags de `AreaGridData` e dos links de
+navegação, e como o carregador trata áreas sem pathfind. Em paralelo,
+confirmar como o Resource Manager consome os manifests (`Priority`,
+`ExtendedModuleName`, `ExtendedModuleUID`) e o tratamento de `_ll`,
+`_a`/`_a2`/`_v` e LODs. Só depois implementar o Resource Manager e o
+carregador de áreas do runtime.
 
 ## Relevant Files
 
@@ -206,6 +215,7 @@ Só depois implementar o Resource Manager e o carregador de áreas do runtime.
 - `src/dao_port/area_resources.py`
 - `src/dao_port/area_layout.py`
 - `src/dao_port/room_layout.py`
+- `src/dao_port/navigation.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
 - `tests/test_resource_container.py`
@@ -215,6 +225,7 @@ Só depois implementar o Resource Manager e o carregador de áreas do runtime.
 - `tests/test_area_resources.py`
 - `tests/test_area_layout.py`
 - `tests/test_room_layout.py`
+- `tests/test_navigation.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
@@ -266,3 +277,6 @@ Só depois implementar o Resource Manager e o carregador de áreas do runtime.
 - Referências `_ll` em `.rml` são variantes de low LOD sem recurso próprio na
   instalação. Não tratá-las como conteúdo base ausente sem evidência do
   binário.
+- `AreaGridData`, `AreaGridHeight`, `AreaGridRoomID` e `AreaGridLink` têm uma
+  entrada por célula; `AreaGridLinkID` está vazia em toda a instalação.
+  `den510c` não tem pathfind export e precisa ser aceito sem navegação.

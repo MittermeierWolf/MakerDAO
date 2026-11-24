@@ -102,6 +102,37 @@ chega a 1.633.930 elementos. O leitor `read_gff4_selected` aceita um conjunto
 de labels a ignorar em qualquer profundidade, então a metadata é lida sem
 decodificar essas listas.
 
+### Leitura da grade `NAVI`
+
+`src/dao_port/navigation.py` localiza os blocos crus das listas com
+`gff4.locate_list` e os lê em massa com `array.array`, sem criar um objeto
+Python por célula. Para `lak100d`, as listas `AreaGridData`, `AreaGridHeight`
+e `AreaGridRoomID` têm exatamente 1.074.744 elementos, um por célula.
+
+Foram lidos os 158 `.arl`:
+
+```text
+com grade NAVI              157
+sem pathfind export           1  (den510c)
+total de células     28.423.059
+maior grade      1.654.782 células (ost000c)
+listas com contagem != células  0
+```
+
+As listas observadas têm estes intervalos:
+
+```text
+AreaGridData      uint8    1..10
+AreaGridHeight    sint16   -1.188..2.881
+AreaGridRoomID    sint8    -1..70
+AreaGridLink      uint8    0..1
+AreaGridLinkID    uint16   vazia em todos os ARLs
+```
+
+O campo `AreaGridLinkID` não apareceu preenchido em nenhum ambiente. O
+significado exato de `AreaGridData` e `AreaGridLink` ainda precisa de
+confirmação no binário.
+
 ### Cobertura real
 
 Foram lidos os 158 `.arl` da instalação:
@@ -268,6 +299,12 @@ PYTHONPATH=src python3 -m dao_port.room_layout \
 PYTHONPATH=src python3 -m dao_port.room_layout \
   "<root>/packages/core/env/lak100d/lak100d.rim" \
   --entry lak100d_2_3_0.rml --summary --pretty
+
+PYTHONPATH=src python3 -m dao_port.navigation \
+  "<root>/packages/core/env/lak100d.arl" --pretty
+
+PYTHONPATH=src python3 -m dao_port.navigation \
+  "<root>/packages/core/env/lak100d.arl" --rooms --sample 16 --pretty
 ```
 
 `resource_container.read_entry` localiza uma entrada pelo nome e devolve
@@ -275,7 +312,10 @@ somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
 
 ## Limitações
 
-- A grade `NAVI` é reconhecida, mas ainda não é decodificada.
+- O significado de `AreaGridData`, `AreaGridLink` e `AreaGridLinkID` ainda não
+  foi confirmado no binário; a grade é lida, mas não interpretada.
+- `den510c` não tem export de pathfind; o carregador precisa aceitar áreas sem
+  navegação.
 - A regra de escolha entre `_m`/`_f`, `_a`/`_a2`/`_v` e LODs de textura ainda
   não foi confirmada no binário.
 - As 113 referências de modelo sem recurso (sobretudo `_ll`) ainda precisam de
@@ -286,8 +326,8 @@ somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
 
 ## Próximo alvo
 
-1. Implementar leitura seletiva da grade `NAVI` (colunas, linhas, sala por
-   célula e links) para o carregamento de áreas.
+1. Confirmar no binário o significado dos flags de `AreaGridData` e dos links.
 2. Confirmar no binário o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs.
 3. Converter o `.opf` em um conjunto de triângulos de colisão somente leitura.
-4. Correlacionar `.rml`, `gpu.rim` e `.opf` com o Resource Manager do binário.
+4. Correlacionar `.rml`, `gpu.rim`, `.arl` e `.opf` com o Resource Manager do
+   binário.

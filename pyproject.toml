@@ -19,6 +19,7 @@ dao-module-config = "dao_port.module_config:main"
 dao-area-resources = "dao_port.area_resources:main"
 dao-area-layout = "dao_port.area_layout:main"
 dao-room-layout = "dao_port.room_layout:main"
+dao-navigation = "dao_port.navigation:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
