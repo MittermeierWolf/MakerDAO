@@ -57,6 +57,9 @@ PYTHONPATH=src python3 -m dao_port.room_layout \
 
 PYTHONPATH=src python3 -m dao_port.navigation \
   "<root>/packages/core/env/lak100d.arl" --pretty
+
+PYTHONPATH=src python3 -m dao_port.physics_scene \
+  "<root>/packages/core/env/lak100d.opf" --pretty
 ```
 
 O primeiro protótipo executável é o catálogo de conteúdo em

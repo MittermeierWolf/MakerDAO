@@ -252,8 +252,8 @@ textura mesmo quando todos os seus modelos são compartilhados.
 
 ## `.opf` — física estática
 
-O `.opf` começa com dois `uint32` (tamanho total e tamanho dos dados) seguidos
-de um documento PhysX `NxuStream2`:
+O `.opf` começa com dois `uint32` (tamanho total e tamanho do XML) seguidos de
+um documento PhysX `NxuStream2` e de um bloco binário "cooked" no final:
 
 ```text
 <NXUSTREAM2>
@@ -264,12 +264,54 @@ de um documento PhysX `NxuStream2`:
         <points>...</points>
         <triangles>...</triangles>
       </NxSimpleTriangleMesh>
+    </NxTriangleMeshDesc>
+    <NxActorDesc id="Actor_0" name="prp_rowboat01_0.GOB" hasBody="false">
+      <globalPose>...</globalPose>
+      <NxTriangleMeshShapeDesc meshData="TriangleMesh_1">
+        <NxShapeDesc>...</NxShapeDesc>
+      </NxTriangleMeshShapeDesc>
+      <NxCapsuleShapeDesc ...>
+      <NxBoxShapeDesc ...>
+    </NxActorDesc>
+  </NxuPhysicsCollection>
+</NXUSTREAM2>
 ```
 
-Em `lak100d.opf` há 1.000 `NxShapeDesc`, 1.000 `NxTriangleMeshDesc` e 1.748
-grupos. É a colisão estática do ambiente, não o layout visual. O port pode
-tratar o `.opf` como fonte de triângulos de colisão e o `.arl` como fonte de
-navegação e salas.
+O XML termina em `</NXUSTREAM2>`; os bytes seguintes são dados cozidos do
+PhysX e não fazem parte do documento XML. `src/dao_port/physics_scene.py` lê
+somente o XML e as estatísticas dos meshes, sem converter a geometria.
+
+Em `lak100d.opf`:
+
+```text
+malhas de triângulo        32
+vértices               41.455
+triângulos             67.333
+atores                    748
+shapes                  1.000   (32 triângulo, 170 cápsula, 798 caixa)
+atores com corpo            0
+```
+
+Cobertura dos 132 `.opf` da instalação:
+
+```text
+arquivos                  132
+erros                       0
+malhas                  9.176
+vértices            1.464.248
+triângulos          2.506.410
+atores                 65.896
+shapes                 98.996
+  caixa                62.784
+  cápsula              24.751
+  malha                 9.176
+  esfera                2.285
+atores com corpo            0
+```
+
+Todos os atores são estáticos (`hasBody=false`). O maior arquivo é
+`lak405d.opf` (12.202.605 bytes) com 566 malhas, 1.760 atores e 2.627 shapes.
+A leitura dos 132 arquivos leva cerca de 7 s.
 
 ## Ferramentas
 
@@ -305,6 +347,12 @@ PYTHONPATH=src python3 -m dao_port.navigation \
 
 PYTHONPATH=src python3 -m dao_port.navigation \
   "<root>/packages/core/env/lak100d.arl" --rooms --sample 16 --pretty
+
+PYTHONPATH=src python3 -m dao_port.physics_scene \
+  "<root>/packages/core/env/lak100d.opf" --pretty
+
+PYTHONPATH=src python3 -m dao_port.physics_scene \
+  "<root>/packages/core/env/lak100d.opf" --meshes --actors --limit 5 --pretty
 ```
 
 `resource_container.read_entry` localiza uma entrada pelo nome e devolve
@@ -320,14 +368,15 @@ somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
   não foi confirmada no binário.
 - As 113 referências de modelo sem recurso (sobretudo `_ll`) ainda precisam de
   confirmação como opcionais ou conteúdo não instalado.
-- O `.opf` foi identificado como NxuStream2, mas ainda não foi convertido em
-  estruturas de colisão do port.
+- O `.opf` é lido como XML e estatísticas, mas ainda não foi convertido em
+  estruturas de colisão do port; o bloco binário "cooked" não é interpretado.
 - A instalação original permaneceu somente leitura.
 
 ## Próximo alvo
 
 1. Confirmar no binário o significado dos flags de `AreaGridData` e dos links.
 2. Confirmar no binário o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs.
-3. Converter o `.opf` em um conjunto de triângulos de colisão somente leitura.
+3. Converter as malhas do `.opf` em um conjunto de triângulos de colisão
+   somente leitura e ligá-las às salas.
 4. Correlacionar `.rml`, `gpu.rim`, `.arl` e `.opf` com o Resource Manager do
    binário.

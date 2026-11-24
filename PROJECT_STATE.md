@@ -156,10 +156,15 @@ de referência e dados.
   (~30,9 MB). Não há geometria nesses containers.
 - `.opf` é uma coleção PhysX `NxuStream2` (`NxuPhysicsCollection`,
   `sdkVersion=272`, `nxuVersion=103`) com `NxTriangleMeshDesc`,
-  `NxShapeDesc` e grupos; em `lak100d.opf` há 1.000 shapes e 1.748 grupos.
-- Suíte de testes: 55 testes passando (catálogo, containers, payload, índice,
-  GFF4, campanha, recursos de área, layout de área, layout de sala e
-  navegação).
+  `NxShapeDesc` e grupos. O XML termina em `</NXUSTREAM2>` e é seguido por um
+  bloco binário "cooked". `src/dao_port/physics_scene.py` lê somente o XML.
+- Cobertura `.opf`: 132 arquivos, 0 erros, 9.176 malhas, 1.464.248 vértices,
+  2.506.410 triângulos, 65.896 atores e 98.996 shapes (62.784 caixa, 24.751
+  cápsula, 9.176 malha, 2.285 esfera). Todos os atores são estáticos
+  (`hasBody=false`). Leitura completa em ~7 s.
+- Suíte de testes: 60 testes passando (catálogo, containers, payload, índice,
+  GFF4, campanha, recursos de área, layout de área, layout de sala, navegação
+  e física).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -216,6 +221,7 @@ carregador de áreas do runtime.
 - `src/dao_port/area_layout.py`
 - `src/dao_port/room_layout.py`
 - `src/dao_port/navigation.py`
+- `src/dao_port/physics_scene.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
 - `tests/test_resource_container.py`
@@ -226,6 +232,7 @@ carregador de áreas do runtime.
 - `tests/test_area_layout.py`
 - `tests/test_room_layout.py`
 - `tests/test_navigation.py`
+- `tests/test_physics_scene.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
@@ -280,3 +287,6 @@ carregador de áreas do runtime.
 - `AreaGridData`, `AreaGridHeight`, `AreaGridRoomID` e `AreaGridLink` têm uma
   entrada por célula; `AreaGridLinkID` está vazia em toda a instalação.
   `den510c` não tem pathfind export e precisa ser aceito sem navegação.
+- O `.opf` tem dois `uint32` no início (tamanho total e tamanho do XML),
+  depois o documento `NxuStream2` e um bloco binário "cooked" após
+  `</NXUSTREAM2>`. Não interpretar os bytes após o fechamento como XML.
