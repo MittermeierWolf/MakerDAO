@@ -130,20 +130,27 @@ de referência e dados.
   `LMAT`, `MDL `, `SCAT` e `SPT `. O RIM principal do ambiente contém um
   `.rml` por sala/chunk (95 em `lak100d`); cada `MDL ` nomeia o modelo em
   `EnvModelFile`.
+- `src/dao_port/resource_container.py` lê uma entrada de ERF/RIM por nome, em
+  memória, com limite de tamanho; `src/dao_port/room_layout.py` lê a metadata
+  de um `.rml` sem decodificar instâncias de scatter.
+- Resolução dos modelos dos `.rml` pelo índice global: 6.027 RMLs, 129.499
+  referências, 8.906 modelos únicos, 9.600 referências vazias. Apenas 113
+  nomes únicos (201 referências) não resolvem, em 29 ambientes, principalmente
+  sufixos `_ll` e props de DLC.
+- Das 608 salas sem RIM próprio: 222 têm RML sem instâncias de modelo, 299
+  resolvem todos os modelos e 87 referenciam apenas `_ll` sem recurso. Nenhum
+  modelo base (`<sala>.msh`) está ausente.
 - RIMs de sala contêm normalmente `.mao`, `.mmh`, `.msh` e `.phy` de um
   modelo. Exemplo: `lak100d_0_1_0.rim` fornece `lak100d_13_0.*`, referenciado
   pelo `.rml` da mesma sala.
-- 608 das 3.431 salas não têm RIM próprio; em `lak100d`, a sala `2_3`
-  referencia modelos compartilhados (`FHEc_BGCliffA_0`, `prp_stage`, etc.).
-  Ausência de RIM de sala não prova conteúdo faltando.
 - `gpu.rim` contém somente texturas DDS: lightmaps, variantes `_a`/`_a2`/`_v`
   e LODs. `lak100d_0_1_0.gpu.rim` tem 4 DDS; `lak100d.gpu.rim` tem 80 DDS
   (~30,9 MB). Não há geometria nesses containers.
 - `.opf` é uma coleção PhysX `NxuStream2` (`NxuPhysicsCollection`,
   `sdkVersion=272`, `nxuVersion=103`) com `NxTriangleMeshDesc`,
   `NxShapeDesc` e grupos; em `lak100d.opf` há 1.000 shapes e 1.748 grupos.
-- Suíte de testes: 41 testes passando (catálogo, containers, índice, GFF4,
-  configuração de campanha, recursos de área e layout de área).
+- Suíte de testes: 50 testes passando (catálogo, containers, payload, índice,
+  GFF4, campanha, recursos de área, layout de área e layout de sala).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -163,14 +170,11 @@ de referência e dados.
 
 ### Active
 
-- Resolver os modelos de cada `.rml` pelo índice global e confirmar que as 608
-  salas sem RIM próprio usam recursos compartilhados.
 - Implementar leitura seletiva da grade `NAVI` (colunas, linhas, sala por
   célula e links) sem decodificar as listas completas.
 - Confirmar no binário como o Resource Manager consome manifests e qual o
   papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`.
-- Confirmar a regra de escolha entre variantes FaceFX `_m` e `_f` e entre
-  texturas `_a`/`_a2`/`_v`/LOD.
+- Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
 - Converter o `.opf` em triângulos de colisão somente leitura.
 
 ### Blocked
@@ -184,30 +188,33 @@ de referência e dados.
 
 ## Next Move
 
-Implementar a resolução dos modelos de cada `.rml` pelo índice global de
-recursos, provando que as 608 salas sem RIM próprio reutilizam modelos
-compartilhados. Em seguida, adicionar leitura seletiva da grade `NAVI` (sala
-por célula, alturas e links) para o carregamento de áreas. Em paralelo,
-confirmar no binário como o Resource Manager consome os manifests e qual o
-papel real de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`. Só depois
-implementar o Resource Manager e o carregador de áreas do runtime.
+Implementar leitura seletiva da grade `NAVI` (colunas, linhas, sala por célula,
+alturas e links) para o carregamento de áreas, sem decodificar as listas
+completas. Em paralelo, confirmar no binário como o Resource Manager consome os
+manifests e qual o papel real de `Priority`, `ExtendedModuleName` e
+`ExtendedModuleUID`, e o tratamento de sufixos `_ll`, `_a`/`_a2`/`_v` e LODs.
+Só depois implementar o Resource Manager e o carregador de áreas do runtime.
 
 ## Relevant Files
 
 - `src/dao_port/content_catalog.py`
 - `src/dao_port/resource_inventory.py`
+- `src/dao_port/resource_container.py`
 - `src/dao_port/resource_index.py`
 - `src/dao_port/gff4.py`
 - `src/dao_port/module_config.py`
 - `src/dao_port/area_resources.py`
 - `src/dao_port/area_layout.py`
+- `src/dao_port/room_layout.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
+- `tests/test_resource_container.py`
 - `tests/test_resource_index.py`
 - `tests/test_gff4.py`
 - `tests/test_module_config.py`
 - `tests/test_area_resources.py`
 - `tests/test_area_layout.py`
+- `tests/test_room_layout.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
@@ -253,3 +260,9 @@ implementar o Resource Manager e o carregador de áreas do runtime.
   `.opf` é colisão estática PhysX. Os três têm papéis distintos.
 - Listas do `NAVI` podem passar de 1,6 milhão de elementos; nunca decodificar
   o `ARL` inteiro com `read_gff4`. Usar `read_gff4_selected` com `skip`.
+- Payloads de RIM/ERF são lidos somente em memória por
+  `resource_container.read_entry`, com limite de tamanho; nada é extraído para
+  o disco nem descriptografado.
+- Referências `_ll` em `.rml` são variantes de low LOD sem recurso próprio na
+  instalação. Não tratá-las como conteúdo base ausente sem evidência do
+  binário.

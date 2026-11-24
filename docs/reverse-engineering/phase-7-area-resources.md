@@ -150,9 +150,38 @@ exatamente o modelo fornecido por `lak100d_0_1_0.rim`. A ausência de um RIM de
 sala não significa conteúdo faltando: o `.rml` pode apontar para modelos
 compartilhados no RIM principal ou em outros pacotes.
 
-Das 3.431 salas, 608 não têm RIM de sala no diretório do ambiente. Isso é
-esperado para salas que reutilizam modelos globais, mas a resolução definitiva
-depende do índice global de recursos.
+Das 3.431 salas, 608 não têm RIM de sala no diretório do ambiente. A análise
+dos `.rml` correspondentes separa três casos:
+
+```text
+608 salas sem RIM próprio
+  222  RML existe, mas não instancia modelos
+  299  todos os modelos resolvem no índice global
+   87  referenciam apenas modelos `_ll` (low LOD) sem recurso próprio
+```
+
+Os 87 casos restantes estão concentrados em `hrt201d` (38), `hrt201n` (18) e
+outros ambientes de DLC. Nenhum modelo base (`<sala>.msh`) está ausente nesses
+casos; o `.rml` aponta para uma variante `_ll` que o motor pode tratar como
+opcional. Não há evidência de conteúdo base faltando.
+
+### Cobertura dos modelos
+
+Foram lidos os `.rml` dos 158 RIMs principais:
+
+```text
+RMLs                         6.027
+referências de modelo      129.499
+modelos únicos               8.906
+referências vazias           9.600
+modelos sem recurso            113 únicos / 201 referências
+ambientes afetados              29
+```
+
+As 113 referências sem recurso são majoritariamente sufixos `_ll` e props de
+ambientes de DLC (`prp_cai*`, `fci_castcorr_door01`). Elas precisam ser
+confirmadas como opcionais ou conteúdo não instalado antes de o renderer
+decidir como tratá-las.
 
 ## RIMs de sala
 
@@ -230,22 +259,35 @@ PYTHONPATH=src python3 -m dao_port.area_layout \
 metadata do `ARL` sem decodificar a grade de navegação. Ambos são somente
 leitura e não extraem payloads.
 
+Os `.rml` são lidos diretamente do RIM principal, em memória:
+
+```bash
+PYTHONPATH=src python3 -m dao_port.room_layout \
+  "<root>/packages/core/env/lak100d/lak100d.rim" --list
+
+PYTHONPATH=src python3 -m dao_port.room_layout \
+  "<root>/packages/core/env/lak100d/lak100d.rim" \
+  --entry lak100d_2_3_0.rml --summary --pretty
+```
+
+`resource_container.read_entry` localiza uma entrada pelo nome e devolve
+somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
+
 ## Limitações
 
 - A grade `NAVI` é reconhecida, mas ainda não é decodificada.
 - A regra de escolha entre `_m`/`_f`, `_a`/`_a2`/`_v` e LODs de textura ainda
   não foi confirmada no binário.
-- A resolução dos 608 RIMs de sala ausentes depende do índice global e da
-  precedência entre pacotes.
+- As 113 referências de modelo sem recurso (sobretudo `_ll`) ainda precisam de
+  confirmação como opcionais ou conteúdo não instalado.
 - O `.opf` foi identificado como NxuStream2, mas ainda não foi convertido em
   estruturas de colisão do port.
 - A instalação original permaneceu somente leitura.
 
 ## Próximo alvo
 
-1. Resolver os modelos de cada `.rml` pelo índice global e provar que as 608
-   salas sem RIM próprio usam recursos compartilhados.
-2. Implementar leitura seletiva da grade `NAVI` (colunas, linhas, sala por
+1. Implementar leitura seletiva da grade `NAVI` (colunas, linhas, sala por
    célula e links) para o carregamento de áreas.
+2. Confirmar no binário o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs.
 3. Converter o `.opf` em um conjunto de triângulos de colisão somente leitura.
 4. Correlacionar `.rml`, `gpu.rim` e `.opf` com o Resource Manager do binário.
