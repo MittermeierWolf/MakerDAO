@@ -478,6 +478,23 @@ Em `den510c` (área sem `NAVI` e sem `.opf`): 2.009 instâncias, 610 modelos,
 159.310 triângulos e 2.183 primitivas, sem erro. Isso confirma que a ausência
 de `.opf` ou de pathfind não impede a colisão dos modelos.
 
+Validação sobre todos os 158 ambientes de `packages/core/env`:
+
+```text
+ambientes                              158
+falhas                                   0
+instâncias de modelo               129.292
+instâncias com .phy vazio           32.919
+triângulos (soma das áreas)      8.701.512
+primitivas                         145.082
+nomes de modelo sem .phy               124
+tempo total (com índice)            847,4 s
+```
+
+Os 124 nomes sem `.phy` são quase todos variantes `_ll` de low LOD, além de
+casos isolados como `af_tev_wall_24`, `ost000a_water_10325` e
+`fci_castcorr_door01`. Nenhuma área falhou.
+
 O `.phy` vazio é comum e válido: 4.532 dos 10.838 arquivos têm geometria. O
 leitor agregado não emite um aviso por arquivo vazio; ele conta as instâncias
 sem colisão e informa apenas o total. Escalas de modelo diferentes de 1,0

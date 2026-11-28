@@ -202,6 +202,10 @@ de referência e dados.
   198.071, 1.588 primitivas e 147 instâncias com `.phy` vazio; 0 modelos sem
   `.phy`. Em `den510c` (sem `NAVI` e sem `.opf`): 2.009 instâncias, 610
   modelos, 159.310 triângulos e 2.183 primitivas, sem erro.
+- Validação de `area_collision` nos 158 ambientes: 0 falhas, 129.292
+  instâncias, 32.919 com `.phy` vazio, 8.701.512 triângulos somados, 145.082
+  primitivas e 124 nomes de modelo sem `.phy` (quase todos `_ll`), em 847 s
+  incluindo o índice global.
 - Suíte de testes: 96 testes passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
   física, colisão, `.phy`, colocação de modelo e colisão de área).
