@@ -174,9 +174,27 @@ de referência e dados.
 - `AreaGridData` só assume 1, 9 e 10 na instalação inteira. Em `lak100d`, o
   valor 10 é piso plano, 9 aparece em faixas inclinadas/estreitas e 1 em
   manchas planas; a semântica exata ainda não foi confirmada.
-- Suíte de testes: 67 testes passando (catálogo, containers, payload, índice,
+- `.phy` identificado como GFF V4.0 tipo `PHY V0.1`: 10.838 arquivos, 4.532
+  com geometria, 6.774 blobs `NXS`/`MESH` e 169.788.434 bytes de blob.
+- Layout `NXS MESH` decodificado: `NXS\x01` + `MESH`, versão em +8, flags em
+  +12 (8/10/18), escala em +16, vértices em +28, triângulos em +32, vértices
+  em +36 (12 bytes) e índices em seguida; largura `u8` até 0x100 vértices,
+  `u16` até 0x10000, senão `u32`. Chunks `OPC\x01`/`HBM\x01` são ignorados.
+- `src/dao_port/phy_scene.py` lê os 10.838 `.phy` sem erros: 7.839 shapes
+  (6.774 malha, 958 cápsula, 106 caixa, 1 esfera), 8.510.158 triângulos e
+  4.942.697 vértices. `6240` é `SHAPE_PARAMETER` (0,0 em malhas, 0,0017..0,02
+  em primitivas) e não é escala geométrica; `6076` é escala de build do PhysX
+  e também não é aplicada.
+- `src/dao_port/model_collision.py` compõe
+  `T(room) . R(room) . T(model) . R(model) . S(model) . T(shape) . R(shape)`
+  e coloca malhas e primitivas em espaço de mundo.
+- Colocação validada contra o `.opf`: 584/584 atores-modelo com erro 0,0 em
+  translação e rotação; 954/954 malhas com vértices idênticos (erro máximo
+  3,05e-05); pontos brutos `.phy` = `.opf` byte a byte. O `.phy` é
+  autocontido e compor `.phy` + `.rml` equivale a `globalPose ∘ localPose`.
+- Suíte de testes: 87 testes passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
-  física e colisão).
+  física, colisão, `.phy` e colocação de modelo).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -193,6 +211,12 @@ de referência e dados.
   - `c88303a Add heuristic candidate resolution`
   - `6c36beb Map resources to target content modules`
   - `c1f91fb Document manifest string pool and GFF module config`
+  - `25627b7 Parse GFF4 campaign configuration and validate area RIMs`
+  - `9dd182a Map area layout metadata and environment resources`
+  - `0dcd708 Read room layouts and container payloads in memory`
+  - `5e41486 Read ARL navigation grids in bulk`
+  - `a0f6ac9 Read PhysX opf collision scenes`
+  - `1542f0c Convert opf collision scenes to world triangles`
 
 ### Active
 
@@ -201,8 +225,8 @@ de referência e dados.
 - Confirmar no binário como o Resource Manager consome manifests e qual o
   papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
-- Ler os `.phy` dos modelos para completar a colisão, que hoje cobre apenas a
-  estática do `.opf`.
+- Integrar os `.phy` por modelo no carregador de áreas, resolvendo o `.phy`
+  pelo índice de recursos e somando a colisão à estática do `.opf`.
 
 ### Blocked
 
@@ -216,11 +240,12 @@ de referência e dados.
 ## Next Move
 
 Confirmar no binário a semântica de `AreaGridData` e dos links de navegação e
-como o carregador trata áreas sem pathfind. Em paralelo, ler os `.phy` dos
-modelos para completar a colisão além da estática do `.opf`, e confirmar como o
-Resource Manager consome os manifests (`Priority`, `ExtendedModuleName`,
-`ExtendedModuleUID`) e o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs. Só
-depois implementar o Resource Manager e o carregador de áreas do runtime.
+como o carregador trata áreas sem pathfind. Em paralelo, integrar os `.phy` por
+modelo no carregador de áreas, resolvendo o `.phy` pelo índice de recursos e
+somando a colisão à estática do `.opf`, e confirmar como o Resource Manager
+consome os manifests (`Priority`, `ExtendedModuleName`, `ExtendedModuleUID`) e
+o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs. Só depois implementar o Resource
+Manager e o carregador de áreas do runtime.
 
 ## Relevant Files
 
@@ -236,6 +261,8 @@ depois implementar o Resource Manager e o carregador de áreas do runtime.
 - `src/dao_port/navigation.py`
 - `src/dao_port/physics_scene.py`
 - `src/dao_port/collision_scene.py`
+- `src/dao_port/phy_scene.py`
+- `src/dao_port/model_collision.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
 - `tests/test_resource_container.py`
@@ -248,6 +275,8 @@ depois implementar o Resource Manager e o carregador de áreas do runtime.
 - `tests/test_navigation.py`
 - `tests/test_physics_scene.py`
 - `tests/test_collision_scene.py`
+- `tests/test_phy_scene.py`
+- `tests/test_model_collision.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
@@ -312,4 +341,12 @@ depois implementar o Resource Manager e o carregador de áreas do runtime.
   piso plano, 9 aparece em faixas inclinadas (paredes/encostas/escadas) e 1 em
   manchas planas. A semântica exata ainda não foi confirmada no binário.
 - A colisão do `.opf` é apenas a estática do ambiente. Os modelos têm `.phy`
-  dentro dos RIMs de sala; sem ler esses arquivos a colisão fica incompleta.
+  dentro dos RIMs de sala; o leitor já existe, mas falta integrá-lo ao
+  carregador de áreas.
+- `.phy` é autocontido: a `shape.position` já inclui a compensação de bake.
+  Compor `.phy` + `.rml` equivale a `globalPose ∘ localPose` do `.opf`; não
+  somar as duas transformações de novo.
+- Nem todo `.phy` tem geometria: 4.532 dos 10.838 têm shapes. Modelos sem
+  colisão são um caso válido e não indicam leitura falha.
+- `.phy` `6240` não é escala geométrica; `6076` é escala de build do PhysX.
+  Nenhum dos dois deve ser aplicado aos vértices.

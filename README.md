@@ -63,7 +63,22 @@ PYTHONPATH=src python3 -m dao_port.physics_scene \
 
 PYTHONPATH=src python3 -m dao_port.collision_scene \
   "<root>/packages/core/env/lak100d.opf" --pretty
+
+PYTHONPATH=src python3 -m dao_port.phy_scene \
+  "<root>/packages/core/env/lak100d/lak100d.rim" --list
+
+PYTHONPATH=src python3 -m dao_port.phy_scene \
+  "<root>/packages/core/env/lak100d/lak100d.rim" \
+  --entry lak100d_18_1.phy --shapes --limits --pretty
+
+PYTHONPATH=src python3 -m dao_port.model_collision \
+  "<root>/packages/core/env/lak100d/lak100d.rim" \
+  --entry lak100d_2_2_1.rml --model lak100d_18_1 --pretty
 ```
+
+`phy_scene` lê os `.phy` dos modelos e `model_collision` os coloca em espaço de
+mundo pela pose da sala e do modelo. Use `-v` em qualquer um dos dois para ver
+cada blob, container resolvido e contagem de geometria.
 
 O primeiro protótipo executável é o catálogo de conteúdo em
 `src/dao_port/content_catalog.py`. Ele lê manifests locais sem executar o

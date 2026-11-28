@@ -22,6 +22,8 @@ dao-room-layout = "dao_port.room_layout:main"
 dao-navigation = "dao_port.navigation:main"
 dao-physics-scene = "dao_port.physics_scene:main"
 dao-collision-scene = "dao_port.collision_scene:main"
+dao-phy-scene = "dao_port.phy_scene:main"
+dao-model-collision = "dao_port.model_collision:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

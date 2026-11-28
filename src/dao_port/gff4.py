@@ -411,7 +411,13 @@ class _Reader:
             return list(struct.unpack_from("<16f", self.data, position))
         raise GFF4Error(f"unsupported generic scalar type {field.type}")
 
-    def _generic_struct(self, field: FieldDeclaration, absolute: int, depth: int) -> Struct:
+    def _generic_struct(
+        self,
+        field: FieldDeclaration,
+        absolute: int,
+        depth: int,
+        skip_labels: frozenset[int] = frozenset(),
+    ) -> Struct:
         """Decode a ``generic`` field into a synthetic struct.
 
         Each generic element is a ``(typeAndFlags, payload)`` pair. When the
@@ -465,7 +471,7 @@ class _Reader:
                 offset=0,
             )
             if declaration.is_struct:
-                value = self._struct_field(declaration, data_position, depth + 1)
+                value = self._struct_field(declaration, data_position, depth + 1, skip_labels)
                 type_name = "struct"
             else:
                 value = self._direct_scalar(declaration, data_position)
@@ -502,7 +508,7 @@ class _Reader:
                 continue
             absolute = position + field.offset
             if field.type == 65535:
-                value = self._generic_struct(field, absolute, depth + 1)
+                value = self._generic_struct(field, absolute, depth + 1, skip_labels)
                 type_name = "generic"
                 is_list = field.is_list
             elif field.is_struct:

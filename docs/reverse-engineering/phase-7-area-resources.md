@@ -360,6 +360,87 @@ x 22,72..528,72 e y −1,45..529,55. Os limites de colisão ficam contidos na
 extensão da grade com margem de 1 unidade em 116 dos 132 ambientes; os outros
 16 têm apenas primitivas e nenhuma malha de triângulo.
 
+## `.phy` — colisão dos modelos
+
+Cada modelo referenciado por um `.rml` tem um `.phy` no mesmo RIM de sala (ou no
+RIM principal do ambiente, para modelos compartilhados). O payload é GFF V4.0
+tipo `PHY V0.1`. A árvore genérica contém shapes (`shap`) de quatro tipos:
+
+```text
+6058  tipo            1 esfera, 2 caixa, 3 cápsula, 5 malha
+6059  nome
+6060  quaternion      (x, y, z, w)
+6061  posição
+6071  dimensões da caixa
+6072  raio da cápsula
+6073  altura da cápsula
+6076  escala de build do PhysX (0,001), não aplicada aos vértices
+6077  blob `NXS` (somente malhas)
+6240  parâmetro escalar por shape (ver abaixo)
+6241  nome alternativo
+```
+
+O blob de malha começa em `NXS\x01` seguido de `MESH`. A versão fica em +8, as
+flags em +12 (8, 10 e 18 na instalação), a escala em +16, o número de vértices
+em +28, o número de triângulos em +32, os vértices em +36 (12 bytes cada) e os
+índices em seguida. A largura do índice é `u8` com até 0x100 vértices, `u16`
+até 0x10000 e `u32` acima disso. Depois dos índices há chunks `OPC\x01` e
+`HBM\x01` que não são interpretados. `src/dao_port/phy_scene.py` lê o payload
+em memória e mantém as coordenadas locais do modelo.
+
+Cobertura dos 10.838 `.phy`:
+
+```text
+arquivos                 10.838
+com geometria             4.532
+blobs `NXS`/`MESH`        6.774
+bytes de blob       169.788.434
+shapes                    7.839
+  malha                   6.774
+  cápsula                   958
+  caixa                     106
+  esfera                      1
+triângulos            8.510.158
+vértices              4.942.697
+```
+
+O campo `6240` **não é escala geométrica**: é 0,0 em todas as 6.774 shapes de
+malha e fica entre 0,0017 e 0,02 em caixas, cápsulas e esferas. Ele é
+preservado como metadado (`SHAPE_PARAMETER`) e nunca é aplicado aos vértices.
+O campo `6076` também não é aplicado: é a escala de build do PhysX.
+
+### Colocação em espaço de mundo
+
+`src/dao_port/model_collision.py` compõe a pose da sala, a pose do modelo e a
+pose da shape:
+
+```text
+world = T(room.position) . R(room.orientation)
+      . T(model.position) . R(model.orientation) . S(model.scale)
+      . T(shape.position) . R(shape.orientation)
+```
+
+Quaternions são `(x, y, z, w)`. A escala do modelo é aplicada por hipótese;
+todos os 584 atores-modelo comparados têm escala 1,0, então a instalação não
+permite validar escala diferente de 1.
+
+A composição foi validada contra o `.opf` estático do próprio jogo:
+
+```text
+atores-modelo comparados                 584
+erro de translação/rotação               0,0
+malhas comparadas                        954
+vértices idênticos                       954
+erro máximo de vértice              3,05e-05
+pontos brutos `.phy` = `.opf`      byte a byte
+```
+
+Ou seja, o `.phy` é autocontido: a `shape.position` já inclui a compensação de
+bake, e compor `.phy` + `.rml` equivale a `globalPose ∘ localPose` do `.opf`.
+Em `lak100d_2_2_1.rml`, o modelo `lak100d_18_1` é colocado em
+(197,90, 197,89, 0,00) com 3.715 vértices e 6.518 triângulos, dentro da
+extensão da grade `NAVI`.
+
 ## Ferramentas
 
 ```bash
@@ -403,7 +484,23 @@ PYTHONPATH=src python3 -m dao_port.physics_scene \
 
 PYTHONPATH=src python3 -m dao_port.collision_scene \
   "<root>/packages/core/env/lak100d.opf" --pretty
+
+PYTHONPATH=src python3 -m dao_port.phy_scene \
+  "<root>/packages/core/env/lak100d/lak100d.rim" --list
+
+PYTHONPATH=src python3 -m dao_port.phy_scene \
+  "<root>/packages/core/env/lak100d/lak100d.rim" \
+  --entry lak100d_18_1.phy --shapes --limits --pretty
+
+PYTHONPATH=src python3 -m dao_port.model_collision \
+  "<root>/packages/core/env/lak100d/lak100d.rim" \
+  --entry lak100d_2_2_1.rml --model lak100d_18_1 --pretty
 ```
+
+`phy_scene` lê um `.phy` e, com `-v`, registra cada blob decodificado e avisa
+quando uma shape de malha não tem blob. `model_collision` procura o `.phy` no
+container do `.rml` e nos RIMs irmãos, compõe a pose de mundo e, com `-v`,
+registra o container resolvido, a pose da sala/modelo e as contagens.
 
 `resource_container.read_entry` localiza uma entrada pelo nome e devolve
 somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
@@ -420,15 +517,19 @@ somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
 - As 113 referências de modelo sem recurso (sobretudo `_ll`) ainda precisam de
   confirmação como opcionais ou conteúdo não instalado.
 - O `.opf` é convertido em triângulos e primitivas em memória, mas o bloco
-  binário "cooked" não é interpretado e os `.phy` dos modelos ainda não são
-  lidos, então a colisão ainda está incompleta.
+  binário "cooked" não é interpretado. Os `.phy` dos modelos já são lidos e
+  colocados em mundo, mas ainda não são integrados ao carregador de áreas.
+- O campo `.phy` `6240` e o `6076` como escala de build permanecem sem
+  semântica confirmada; ambos são ignorados na geometria.
+- A escala de modelo diferente de 1,0 não pôde ser validada contra o `.opf`
+  (todos os 584 atores-modelo têm escala 1,0); ela é aplicada por hipótese.
 - A instalação original permaneceu somente leitura.
 
 ## Próximo alvo
 
 1. Confirmar no binário a semântica de `AreaGridData` e dos links de navegação.
-2. Ler os `.phy` dos modelos para completar a colisão além da estática do
-   `.opf`.
+2. Integrar os `.phy` por modelo no carregador de áreas, resolvendo o `.phy`
+   pelo índice de recursos e somando a colisão à estática do `.opf`.
 3. Confirmar no binário o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs.
 4. Correlacionar `.rml`, `gpu.rim`, `.arl`, `.opf` e `.phy` com o Resource
    Manager do binário.
