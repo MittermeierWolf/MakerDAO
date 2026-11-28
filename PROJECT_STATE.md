@@ -253,16 +253,20 @@ de referência e dados.
   autenticar ou executar `git push`.
 - Decompilação completa do fluxo de conteúdo ainda limitada por xrefs
   indiretas/ausentes no Ghidra.
+- As tags `ARL`/`NAVI` não aparecem como strings no binário; a busca por
+  literais não localiza o loader. É preciso seguir os labels numéricos do GFF4
+  (3086–3120) no código.
 - Semântica completa de `State`, autorização e flags de proteção V2.2 ainda
   desconhecida para o runtime.
 
 ## Next Move
 
 Confirmar no binário a semântica de `AreaGridData` e dos links de navegação e
-como o carregador trata áreas sem pathfind. Em paralelo, confirmar a prioridade
-entre o `.phy` do RIM do ambiente e o de `modelhierarchies.erf` e integrar
-`area_collision` ao carregador de áreas, além de confirmar como o Resource
-Manager consome os manifests (`Priority`, `ExtendedModuleName`,
+como o carregador trata áreas sem pathfind. As tags de tipo não aparecem como
+strings, então a análise deve seguir os labels GFF4 3086–3120 no código. Em
+paralelo, confirmar a prioridade entre módulos/DLCs com o mesmo nome de `.phy`
+e integrar `area_collision` ao carregador de áreas, além de confirmar como o
+Resource Manager consome os manifests (`Priority`, `ExtendedModuleName`,
 `ExtendedModuleUID`) e o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs. Só
 depois implementar o Resource Manager e o carregador de áreas do runtime.
 

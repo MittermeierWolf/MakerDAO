@@ -599,6 +599,9 @@ somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
 - A prioridade entre `modelhierarchies.erf` de módulos/DLCs com o mesmo nome
   `.phy` ainda precisa de confirmação no binário; no core, ambiente e
   modelhierarchies não colidem.
+- A busca por literais `ARL`/`NAVI` no binário não encontra as tags de tipo; o
+  loader do GFF4 compara IDs numéricos. Confirmar `AreaGridData` exige seguir
+  os labels 3086–3120 no código, não uma busca por string.
 - A instalação original permaneceu somente leitura.
 
 ## Próximo alvo
