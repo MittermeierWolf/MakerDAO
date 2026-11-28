@@ -97,7 +97,7 @@ def pose_from(
     )
 
 
-def room_model_pose(room: RoomLayout | None, model: RoomModel) -> Pose:
+def room_model_pose(room: RoomLayout | None, model: RoomModel, warn: bool = True) -> Pose:
     """Return the world pose of a model inside a room layout."""
 
     room_pose = pose_from(
@@ -106,7 +106,7 @@ def room_model_pose(room: RoomLayout | None, model: RoomModel) -> Pose:
         1.0,
     )
     scale = 1.0 if model.scale is None else float(model.scale)
-    if scale != 1.0:
+    if scale != 1.0 and warn:
         logger.warning(
             "model %r has scale %g; model scale is applied by hypothesis",
             model.file,

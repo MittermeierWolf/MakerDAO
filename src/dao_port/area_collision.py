@@ -300,6 +300,7 @@ def read_area_collision(
             lookup = _lower_index(index)
             logger.debug("global resource index has %d names", len(lookup))
         cache: dict[tuple[Path, str], PhyScene] = {}
+        scaled: dict[str, float] = {}
         layouts = _room_layouts(main_rim)
         logger.debug("%d room layouts in %s", len(layouts), main_rim.name)
         for layout in layouts:
@@ -340,7 +341,11 @@ def read_area_collision(
                         missing.add(model.file)
                         continue
                     cache[key] = scene
-                collision = place_scene(scene, room_model_pose(layout, model), warn=False)
+                if model.scale is not None and float(model.scale) != 1.0:
+                    scaled.setdefault(model.file, float(model.scale))
+                collision = place_scene(
+                    scene, room_model_pose(layout, model, warn=False), warn=False
+                )
                 instances.append(
                     ModelInstance(
                         room=layout.entry,
@@ -350,6 +355,12 @@ def read_area_collision(
                         collision=collision,
                     )
                 )
+        if scaled:
+            logger.info(
+                "%d models use non-unit scale (e.g. %s)",
+                len(scaled),
+                ", ".join(f"{name}={value:g}" for name, value in list(scaled.items())[:5]),
+            )
 
     models = tuple(instances)
     soup = merge_collision(static, models, max_triangles)
