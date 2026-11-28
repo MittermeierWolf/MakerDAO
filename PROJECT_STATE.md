@@ -206,6 +206,10 @@ de referência e dados.
   instâncias, 32.919 com `.phy` vazio, 8.701.512 triângulos somados, 145.082
   primitivas e 124 nomes de modelo sem `.phy` (quase todos `_ll`), em 847 s
   incluindo o índice global.
+- Precedência `.phy`: os 6.195 candidatos de `packages/core/env` não
+  compartilham nome com nenhum `modelhierarchies.erf`; as 1.688 colisões de
+  nome `.phy` são entre modelhierarchies de módulos/DLCs. A ordem
+  local-primeiro não altera nenhum resultado no core.
 - Suíte de testes: 96 testes passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
   física, colisão, `.phy`, colocação de modelo e colisão de área).
@@ -239,9 +243,9 @@ de referência e dados.
 - Confirmar no binário como o Resource Manager consome manifests e qual o
   papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
-- Confirmar no binário a prioridade entre o `.phy` do RIM do ambiente e o de
-  `modelhierarchies.erf`, e integrar `area_collision` ao futuro carregador de
-  áreas.
+- Confirmar no binário a prioridade entre `modelhierarchies.erf` de
+  módulos/DLCs com o mesmo nome `.phy` e integrar `area_collision` ao futuro
+  carregador de áreas.
 
 ### Blocked
 

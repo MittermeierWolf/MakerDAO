@@ -458,6 +458,13 @@ resolução tem duas etapas:
 2. índice global de recursos (`resource_index`), usado como fallback para os
    modelos compartilhados.
 
+Na instalação, a precedência local-primeiro não altera nenhum resultado: os
+6.195 candidatos `.phy` de `packages/core/env` não compartilham nome com
+nenhum `modelhierarchies.erf`. As 1.688 colisões de nome `.phy` ocorrem entre
+`modelhierarchies.erf` de módulos/DLCs diferentes (por exemplo
+`Addins/dao_prc_cp_2` e `packages/core`), não entre um RIM de ambiente e o
+modelhierarchies do core.
+
 Em `lak100d`:
 
 ```text
@@ -589,16 +596,16 @@ somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
   semântica confirmada; ambos são ignorados na geometria.
 - A escala de modelo diferente de 1,0 não pôde ser validada contra o `.opf`
   (todos os 584 atores-modelo têm escala 1,0); ela é aplicada por hipótese.
-- A resolução local-primeiro-índice-global de `area_collision` é uma
-  aproximação do Resource Manager; a prioridade definitiva entre o RIM do
-  ambiente e `modelhierarchies.erf` ainda precisa de confirmação no binário.
+- A prioridade entre `modelhierarchies.erf` de módulos/DLCs com o mesmo nome
+  `.phy` ainda precisa de confirmação no binário; no core, ambiente e
+  modelhierarchies não colidem.
 - A instalação original permaneceu somente leitura.
 
 ## Próximo alvo
 
 1. Confirmar no binário a semântica de `AreaGridData` e dos links de navegação.
-2. Confirmar no binário a prioridade entre o `.phy` do RIM do ambiente e o de
-   `modelhierarchies.erf`, e integrar `area_collision` ao futuro carregador.
+2. Confirmar no binário a prioridade entre módulos/DLCs com o mesmo nome de
+   `.phy` e integrar `area_collision` ao futuro carregador.
 3. Confirmar no binário o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs.
 4. Correlacionar `.rml`, `gpu.rim`, `.arl`, `.opf` e `.phy` com o Resource
    Manager do binário.
