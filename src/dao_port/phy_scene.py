@@ -239,7 +239,7 @@ def _read_shape(struct: Struct, document, data: bytes) -> PhyShape:
     )
 
 
-def read_phy_bytes(data: bytes, entry: str = "") -> PhyScene:
+def read_phy_bytes(data: bytes, entry: str = "", warn: bool = True) -> PhyScene:
     """Read a ``.phy`` payload from memory."""
 
     try:
@@ -254,7 +254,7 @@ def read_phy_bytes(data: bytes, entry: str = "") -> PhyScene:
         for struct in _descendants(document.top_level)
         if _template_tag(struct, document) == "shap"
     )
-    if not shapes:
+    if not shapes and warn:
         logger.warning("PHY payload %r has no shapes", entry)
 
     scene = PhyScene(
@@ -274,7 +274,7 @@ def read_phy_bytes(data: bytes, entry: str = "") -> PhyScene:
     return scene
 
 
-def read_phy_entry(container: str | Path, entry: str) -> PhyScene:
+def read_phy_entry(container: str | Path, entry: str, warn: bool = True) -> PhyScene:
     """Read one ``.phy`` entry from a RIM/ERF container in memory."""
 
     container_path = Path(container)
@@ -282,7 +282,7 @@ def read_phy_entry(container: str | Path, entry: str) -> PhyScene:
         data = read_entry(container_path, entry)
     except ResourcePayloadError as error:
         raise PhySceneError(str(error)) from error
-    return read_phy_bytes(data, entry)
+    return read_phy_bytes(data, entry, warn)
 
 
 def list_phy_entries(container: str | Path) -> tuple[str, ...]:

@@ -192,9 +192,19 @@ de referência e dados.
   translação e rotação; 954/954 malhas com vértices idênticos (erro máximo
   3,05e-05); pontos brutos `.phy` = `.opf` byte a byte. O `.phy` é
   autocontido e compor `.phy` + `.rml` equivale a `globalPose ∘ localPose`.
-- Suíte de testes: 87 testes passando (catálogo, containers, payload, índice,
+- `src/dao_port/area_collision.py` junta a estática do `.opf` e os `.phy` de
+  todos os modelos da área em um `TriangleSoup` de mundo; triângulos do `.opf`
+  mantêm o grupo, modelos recebem `MODEL_GROUP = -2`. Modelos compartilhados
+  são resolvidos pelo índice global (`packages/core/data/modelhierarchies.erf`)
+  como fallback do índice local do ambiente.
+- Em `lak100d`: 95 layouts, 1.684 entradas de modelo (383 sem arquivo), 1.301
+  instâncias, 218 modelos, 67.333 triângulos estáticos + 130.738 dos modelos =
+  198.071, 1.588 primitivas e 147 instâncias com `.phy` vazio; 0 modelos sem
+  `.phy`. Em `den510c` (sem `NAVI` e sem `.opf`): 2.009 instâncias, 610
+  modelos, 159.310 triângulos e 2.183 primitivas, sem erro.
+- Suíte de testes: 96 testes passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
-  física, colisão, `.phy` e colocação de modelo).
+  física, colisão, `.phy`, colocação de modelo e colisão de área).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -225,8 +235,9 @@ de referência e dados.
 - Confirmar no binário como o Resource Manager consome manifests e qual o
   papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
-- Integrar os `.phy` por modelo no carregador de áreas, resolvendo o `.phy`
-  pelo índice de recursos e somando a colisão à estática do `.opf`.
+- Confirmar no binário a prioridade entre o `.phy` do RIM do ambiente e o de
+  `modelhierarchies.erf`, e integrar `area_collision` ao futuro carregador de
+  áreas.
 
 ### Blocked
 
@@ -240,12 +251,12 @@ de referência e dados.
 ## Next Move
 
 Confirmar no binário a semântica de `AreaGridData` e dos links de navegação e
-como o carregador trata áreas sem pathfind. Em paralelo, integrar os `.phy` por
-modelo no carregador de áreas, resolvendo o `.phy` pelo índice de recursos e
-somando a colisão à estática do `.opf`, e confirmar como o Resource Manager
-consome os manifests (`Priority`, `ExtendedModuleName`, `ExtendedModuleUID`) e
-o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs. Só depois implementar o Resource
-Manager e o carregador de áreas do runtime.
+como o carregador trata áreas sem pathfind. Em paralelo, confirmar a prioridade
+entre o `.phy` do RIM do ambiente e o de `modelhierarchies.erf` e integrar
+`area_collision` ao carregador de áreas, além de confirmar como o Resource
+Manager consome os manifests (`Priority`, `ExtendedModuleName`,
+`ExtendedModuleUID`) e o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs. Só
+depois implementar o Resource Manager e o carregador de áreas do runtime.
 
 ## Relevant Files
 
@@ -263,6 +274,7 @@ Manager e o carregador de áreas do runtime.
 - `src/dao_port/collision_scene.py`
 - `src/dao_port/phy_scene.py`
 - `src/dao_port/model_collision.py`
+- `src/dao_port/area_collision.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
 - `tests/test_resource_container.py`
@@ -277,6 +289,7 @@ Manager e o carregador de áreas do runtime.
 - `tests/test_collision_scene.py`
 - `tests/test_phy_scene.py`
 - `tests/test_model_collision.py`
+- `tests/test_area_collision.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
@@ -350,3 +363,9 @@ Manager e o carregador de áreas do runtime.
   colisão são um caso válido e não indicam leitura falha.
 - `.phy` `6240` não é escala geométrica; `6076` é escala de build do PhysX.
   Nenhum dos dois deve ser aplicado aos vértices.
+- Os modelos compartilhados (props, escadas, vegetação) não estão no diretório
+  do ambiente: ficam em `packages/core/data/modelhierarchies.erf`. A resolução
+  da colisão de área consulta primeiro os RIMs do ambiente e depois o índice
+  global.
+- `area_collision` é somente leitura e não grava o `TriangleSoup`; a conversão
+  da área inteira de `lak100d` leva ~33 s, quase todo o tempo no índice global.

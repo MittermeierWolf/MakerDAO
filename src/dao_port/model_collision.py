@@ -196,7 +196,7 @@ def _bounds(vertices: list[array]) -> tuple[
     )
 
 
-def place_scene(scene: PhyScene, pose: Pose) -> ModelCollision:
+def place_scene(scene: PhyScene, pose: Pose, warn: bool = True) -> ModelCollision:
     """Place every mesh and primitive of a ``.phy`` scene with ``pose``."""
 
     meshes: list[WorldMesh] = []
@@ -223,9 +223,9 @@ def place_scene(scene: PhyScene, pose: Pose) -> ModelCollision:
                 )
             )
     minimum, maximum = _bounds([mesh.vertices for mesh in meshes])
-    if not meshes and not primitives:
+    if not meshes and not primitives and warn:
         logger.warning("scene %r placed with no meshes and no primitives", scene.entry)
-    elif not meshes:
+    elif not meshes and warn:
         logger.warning("scene %r placed with %d primitives and no meshes", scene.entry, len(primitives))
     logger.debug(
         "placed %s: %d meshes, %d primitives, %d vertices, %d triangles",

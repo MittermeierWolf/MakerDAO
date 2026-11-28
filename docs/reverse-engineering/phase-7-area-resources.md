@@ -441,6 +441,49 @@ Em `lak100d_2_2_1.rml`, o modelo `lak100d_18_1` é colocado em
 (197,90, 197,89, 0,00) com 3.715 vértices e 6.518 triângulos, dentro da
 extensão da grade `NAVI`.
 
+### Colisão da área completa
+
+`src/dao_port/area_collision.py` junta as duas fontes de colisão de um
+ambiente: a estática do `.opf` e os `.phy` de todos os modelos instanciados
+pelos `.rml` do RIM principal. O resultado é um único `TriangleSoup` em espaço
+de mundo; os triângulos do `.opf` mantêm o grupo original e os dos modelos
+recebem `MODEL_GROUP = -2`.
+
+Os modelos compartilhados (props, escadas, vegetação) não ficam no diretório do
+ambiente: eles estão em `packages/core/data/modelhierarchies.erf`. Por isso a
+resolução tem duas etapas:
+
+1. índice local dos RIMs do ambiente, que tem prioridade e contém as versões
+   específicas de sala;
+2. índice global de recursos (`resource_index`), usado como fallback para os
+   modelos compartilhados.
+
+Em `lak100d`:
+
+```text
+layouts de sala                        95
+entradas de modelo                  1.684
+  sem arquivo                         383
+  instâncias colocadas              1.301
+  modelos distintos                   218
+triângulos do .opf                 67.333
+triângulos dos modelos            130.738
+triângulos totais                 198.071
+primitivas dos modelos              1.588
+instâncias com .phy vazio             147
+modelos sem .phy                        0
+```
+
+Em `den510c` (área sem `NAVI` e sem `.opf`): 2.009 instâncias, 610 modelos,
+159.310 triângulos e 2.183 primitivas, sem erro. Isso confirma que a ausência
+de `.opf` ou de pathfind não impede a colisão dos modelos.
+
+O `.phy` vazio é comum e válido: 4.532 dos 10.838 arquivos têm geometria. O
+leitor agregado não emite um aviso por arquivo vazio; ele conta as instâncias
+sem colisão e informa apenas o total. Escalas de modelo diferentes de 1,0
+(ex.: `fxe_fire_large_p` com 1,2 e 1,5) continuam sendo aplicadas por hipótese
+e geram aviso.
+
 ## Ferramentas
 
 ```bash
@@ -495,12 +538,18 @@ PYTHONPATH=src python3 -m dao_port.phy_scene \
 PYTHONPATH=src python3 -m dao_port.model_collision \
   "<root>/packages/core/env/lak100d/lak100d.rim" \
   --entry lak100d_2_2_1.rml --model lak100d_18_1 --pretty
+
+PYTHONPATH=src python3 -m dao_port.area_collision \
+  "<root>/packages/core/env/lak100d" --root "<root>" --no-model-list --pretty
 ```
 
 `phy_scene` lê um `.phy` e, com `-v`, registra cada blob decodificado e avisa
 quando uma shape de malha não tem blob. `model_collision` procura o `.phy` no
 container do `.rml` e nos RIMs irmãos, compõe a pose de mundo e, com `-v`,
 registra o container resolvido, a pose da sala/modelo e as contagens.
+`area_collision` junta a estática do `.opf` com todos os modelos da área; sem
+`--root` ele usa apenas os RIMs do ambiente e deixa os modelos compartilhados
+sem resolução.
 
 `resource_container.read_entry` localiza uma entrada pelo nome e devolve
 somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
@@ -518,18 +567,21 @@ somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
   confirmação como opcionais ou conteúdo não instalado.
 - O `.opf` é convertido em triângulos e primitivas em memória, mas o bloco
   binário "cooked" não é interpretado. Os `.phy` dos modelos já são lidos e
-  colocados em mundo, mas ainda não são integrados ao carregador de áreas.
+  integrados à colisão da área em `area_collision`.
 - O campo `.phy` `6240` e o `6076` como escala de build permanecem sem
   semântica confirmada; ambos são ignorados na geometria.
 - A escala de modelo diferente de 1,0 não pôde ser validada contra o `.opf`
   (todos os 584 atores-modelo têm escala 1,0); ela é aplicada por hipótese.
+- A resolução local-primeiro-índice-global de `area_collision` é uma
+  aproximação do Resource Manager; a prioridade definitiva entre o RIM do
+  ambiente e `modelhierarchies.erf` ainda precisa de confirmação no binário.
 - A instalação original permaneceu somente leitura.
 
 ## Próximo alvo
 
 1. Confirmar no binário a semântica de `AreaGridData` e dos links de navegação.
-2. Integrar os `.phy` por modelo no carregador de áreas, resolvendo o `.phy`
-   pelo índice de recursos e somando a colisão à estática do `.opf`.
+2. Confirmar no binário a prioridade entre o `.phy` do RIM do ambiente e o de
+   `modelhierarchies.erf`, e integrar `area_collision` ao futuro carregador.
 3. Confirmar no binário o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs.
 4. Correlacionar `.rml`, `gpu.rim`, `.arl`, `.opf` e `.phy` com o Resource
    Manager do binário.
