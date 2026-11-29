@@ -25,6 +25,7 @@ dao-collision-scene = "dao_port.collision_scene:main"
 dao-phy-scene = "dao_port.phy_scene:main"
 dao-model-collision = "dao_port.model_collision:main"
 dao-area-collision = "dao_port.area_collision:main"
+dao-area-scene = "dao_port.area_scene:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

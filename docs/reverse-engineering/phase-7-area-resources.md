@@ -508,6 +508,23 @@ sem colisão e informa apenas o total. Escalas de modelo diferentes de 1,0
 (ex.: `fxe_fire_large_p` com 1,2 e 1,5) continuam sendo aplicadas por hipótese
 e geram aviso.
 
+### Carregador de área
+
+`src/dao_port/area_scene.py` é a primeira visão voltada ao runtime: junta a
+metadata do `ARL`, a grade `NAVI`, os `.rml` das salas e a colisão da área em
+um único objeto `AreaScene`. A colisão e a navegação podem ser omitidas para
+inspeção rápida.
+
+```text
+lak100d: 95 salas, 1.684 instâncias, 1.012 × 1.062 células,
+         198.071 triângulos de colisão, 1.588 primitivas, 0 modelos sem .phy
+den510c: 513 salas, 2.116 instâncias, sem NAVI (aceito), sem .opf
+```
+
+O carregador aceita nome de ambiente, diretório, `.arl` ou `.opf`. Com
+`--root`, resolve o nome em `packages/core/env` e usa o índice global para os
+`.phy` compartilhados; sem `--root`, só os RIMs do ambiente são consultados.
+
 ## Ferramentas
 
 ```bash
@@ -565,6 +582,12 @@ PYTHONPATH=src python3 -m dao_port.model_collision \
 
 PYTHONPATH=src python3 -m dao_port.area_collision \
   "<root>/packages/core/env/lak100d" --root "<root>" --no-model-list --pretty
+
+PYTHONPATH=src python3 -m dao_port.area_scene \
+  lak100d --root "<root>" --no-collision --pretty
+
+PYTHONPATH=src python3 -m dao_port.area_scene \
+  lak100d --root "<root>" --rooms --pretty
 ```
 
 `phy_scene` lê um `.phy` e, com `-v`, registra cada blob decodificado e avisa
@@ -608,7 +631,7 @@ somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
 
 1. Confirmar no binário a semântica de `AreaGridData` e dos links de navegação.
 2. Confirmar no binário a prioridade entre módulos/DLCs com o mesmo nome de
-   `.phy` e integrar `area_collision` ao futuro carregador.
+   `.phy` e evoluir `area_scene` para o carregador do runtime.
 3. Confirmar no binário o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs.
 4. Correlacionar `.rml`, `gpu.rim`, `.arl`, `.opf` e `.phy` com o Resource
    Manager do binário.

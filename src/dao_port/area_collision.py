@@ -229,7 +229,7 @@ def _environment_paths(target: Path) -> tuple[Path, Path, Path | None, Path | No
     return directory, main_rim, opf if opf.is_file() else None, arl if arl.is_file() else None
 
 
-def _room_layouts(main_rim: Path) -> list[RoomLayout]:
+def read_room_layouts(main_rim: Path) -> list[RoomLayout]:
     layouts: list[RoomLayout] = []
     for entry in list_room_layouts(main_rim):
         try:
@@ -301,7 +301,7 @@ def read_area_collision(
             logger.debug("global resource index has %d names", len(lookup))
         cache: dict[tuple[Path, str], PhyScene] = {}
         scaled: dict[str, float] = {}
-        layouts = _room_layouts(main_rim)
+        layouts = read_room_layouts(main_rim)
         logger.debug("%d room layouts in %s", len(layouts), main_rim.name)
         for layout in layouts:
             for model in layout.models:

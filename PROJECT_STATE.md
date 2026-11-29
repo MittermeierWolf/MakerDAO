@@ -210,9 +210,16 @@ de referência e dados.
   compartilham nome com nenhum `modelhierarchies.erf`; as 1.688 colisões de
   nome `.phy` são entre modelhierarchies de módulos/DLCs. A ordem
   local-primeiro não altera nenhum resultado no core.
-- Suíte de testes: 96 testes passando (catálogo, containers, payload, índice,
+- `src/dao_port/area_scene.py` carrega uma área como `AreaScene`: metadata do
+  `ARL`, grade `NAVI`, `.rml` das salas e colisão da área. Aceita nome de
+  ambiente, diretório, `.arl` ou `.opf`; navegação e colisão são opcionais.
+- Em `lak100d` o carregador retorna 95 salas, 1.684 instâncias, 1.012 × 1.062
+  células e 198.071 triângulos; em `den510c`, 513 salas, 2.116 instâncias e
+  `navigation=null` (área sem pathfind, aceita).
+- Suíte de testes: 101 testes passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
-  física, colisão, `.phy`, colocação de modelo e colisão de área).
+  física, colisão, `.phy`, colocação de modelo, colisão de área e carregador de
+  área).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -244,8 +251,8 @@ de referência e dados.
   papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
 - Confirmar no binário a prioridade entre `modelhierarchies.erf` de
-  módulos/DLCs com o mesmo nome `.phy` e integrar `area_collision` ao futuro
-  carregador de áreas.
+  módulos/DLCs com o mesmo nome `.phy` e evoluir `area_scene` para o
+  carregador de áreas do runtime.
 
 ### Blocked
 
@@ -265,8 +272,8 @@ Confirmar no binário a semântica de `AreaGridData` e dos links de navegação 
 como o carregador trata áreas sem pathfind. As tags de tipo não aparecem como
 strings, então a análise deve seguir os labels GFF4 3086–3120 no código. Em
 paralelo, confirmar a prioridade entre módulos/DLCs com o mesmo nome de `.phy`
-e integrar `area_collision` ao carregador de áreas, além de confirmar como o
-Resource Manager consome os manifests (`Priority`, `ExtendedModuleName`,
+e evoluir `area_scene` para o carregador de áreas do runtime, além de confirmar
+como o Resource Manager consome os manifests (`Priority`, `ExtendedModuleName`,
 `ExtendedModuleUID`) e o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs. Só
 depois implementar o Resource Manager e o carregador de áreas do runtime.
 
@@ -287,6 +294,7 @@ depois implementar o Resource Manager e o carregador de áreas do runtime.
 - `src/dao_port/phy_scene.py`
 - `src/dao_port/model_collision.py`
 - `src/dao_port/area_collision.py`
+- `src/dao_port/area_scene.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
 - `tests/test_resource_container.py`
@@ -302,6 +310,7 @@ depois implementar o Resource Manager e o carregador de áreas do runtime.
 - `tests/test_phy_scene.py`
 - `tests/test_model_collision.py`
 - `tests/test_area_collision.py`
+- `tests/test_area_scene.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
