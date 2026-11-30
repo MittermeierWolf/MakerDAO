@@ -318,6 +318,8 @@ de referência e dados.
   - `ebc26d8 Record bounded ARL literal search`
   - `08c8da7 Add runtime-facing area scene loader`
   - `f2f06c1 Read area objects from GFF3 ARE files`
+  - `94f3d4b Record area object work in project state`
+  - `342f734 Record runtime sample across campaign areas`
 
 ### Active
 
