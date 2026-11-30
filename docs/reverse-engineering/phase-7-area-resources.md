@@ -291,6 +291,52 @@ Não há geometria nos `gpu.rim`: são lightmaps, variações `_a`/`_a2`/`_v` e
 LODs. Por isso existem mais `gpu.rim` do que RIMs de sala: uma sala pode ter
 textura mesmo quando todos os seus modelos são compartilhados.
 
+## `ARE` — objetos da área
+
+O RIM de layout do módulo guarda um `.are` por área. Ele é **GFF V3.2**, não
+V4.0: o cabeçalho começa com `ARE ` + `V3.2` e a tabela de labels guarda nomes
+(`Tag`, `CreatureList`, `PlaceableList`, ...), ao contrário dos labels
+numéricos de `ARL`/`RML`/`PHY`.
+
+As strings do GFF3 usam prefixo de comprimento e não têm NUL:
+
+```text
+CEXOSTRING    (tipo 10)  u32 bytes + texto
+RESREF        (tipo 11)  u8  bytes + texto
+CEXOLOCSTRING (tipo 12)  total_size u32, string_ref u32, count u32,
+                         depois (language u32, length u32, bytes)
+```
+
+Muitas locstrings só têm `string_ref` (índice no talk table) e nenhum texto
+inline. O leitor preserva o índice, mas ainda não o resolve.
+
+O `.are` de `arl100ar_redcliffe_village` contém 54 criaturas, 156 placeables,
+34 triggers, 42 waypoints, 30 sons e 30 stages, além de `Layout=lak100d`,
+`MusicPreset=music\ARL_Eamon_village_day`, `NoTeleport=1` e 46 variáveis de
+área. Cada objeto traz posição, orientação em quaternion, `TemplateResRef`,
+`Tag` e campos específicos (`RoomID1` em placeables, `Sound` em sons,
+`Group` em waypoints).
+
+Leitura de todos os `.are` sob `modules/` (605 arquivos em 194 containers):
+
+```text
+áreas                     605
+layouts distintos         151
+criaturas              17.869
+placeables             16.004
+triggers                9.910
+waypoints              12.988
+sons                   11.912
+stages                  3.023
+total de objetos       71.706
+erros                       0
+tempo                   12,5 s
+```
+
+O `.are` fica no RIM de layout (`modules/<módulo>/data/al_*.rim`), não no RIM
+do ambiente. Como várias áreas compartilham o mesmo ambiente (`lak100d` serve
+quatro), são os objetos do `.are` que distinguem uma área da outra.
+
 ## `.opf` — física estática
 
 O `.opf` começa com dois `uint32` (tamanho total e tamanho do XML) seguidos de
@@ -606,6 +652,13 @@ PYTHONPATH=src python3 -m dao_port.area_scene \
 
 PYTHONPATH=src python3 -m dao_port.area_scene \
   lak100d --root "<root>" --rooms --pretty
+
+PYTHONPATH=src python3 -m dao_port.area_objects \
+  "<root>/modules/single player/data/al_arl01al_redcliffe_villag.rim" \
+  --entry arl100ar_redcliffe_village.are --pretty
+
+PYTHONPATH=src python3 -m dao_port.runtime \
+  "<root>" --campaign --area arl100ar_redcliffe_village --objects --no-collision -v
 ```
 
 `phy_scene` lê um `.phy` e, com `-v`, registra cada blob decodificado e avisa
@@ -643,6 +696,9 @@ somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
 - A busca por literais `ARL`/`NAVI` no binário não encontra as tags de tipo; o
   loader do GFF4 compara IDs numéricos. Confirmar `AreaGridData` exige seguir
   os labels 3086–3120 no código, não uma busca por string.
+- Os objetos do `.are` são lidos como metadados: templates (`.utc`/`.utp`),
+  geometria de triggers e o talk table das locstrings ainda não são
+  resolvidos.
 - A instalação original permaneceu somente leitura.
 
 ## Próximo alvo
@@ -653,3 +709,5 @@ somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
 3. Confirmar no binário o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs.
 4. Correlacionar `.rml`, `gpu.rim`, `.arl`, `.opf` e `.phy` com o Resource
    Manager do binário.
+5. Resolver os templates dos objetos de área (`.utc`, `.utp`, `.utt`, `.utm`)
+   e o talk table das locstrings.

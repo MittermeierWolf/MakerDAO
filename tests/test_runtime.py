@@ -252,3 +252,42 @@ def test_load_area_by_name_uses_the_mapped_directory(
 
     assert captured["target"] == directory
     assert scene.environment == "lak100d"
+
+
+def test_load_area_objects_reads_the_layout_rim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    runtime = Runtime(RuntimeConfig(root=tmp_path))
+    runtime.campaign = _campaign(tmp_path)
+    layout = tmp_path / "data" / "al_arl01al_redcliffe_villag.rim"
+    layout.parent.mkdir(parents=True)
+    layout.write_bytes(b"")
+    captured: dict[str, object] = {}
+
+    def fake_read(container: object, entry: str) -> object:
+        captured["container"] = container
+        captured["entry"] = entry
+        return SimpleNamespace(objects=(), counts={"creature": 0})
+
+    monkeypatch.setattr(runtime_module, "read_area_objects_from_rim", fake_read)
+
+    runtime.load_area_objects("arl100ar_redcliffe_village")
+
+    assert captured["container"] == layout
+    assert captured["entry"] == "arl100ar_redcliffe_village.are"
+    assert "objects" in runtime.timings
+
+
+def test_load_area_objects_rejects_a_missing_layout_rim(tmp_path: Path) -> None:
+    runtime = Runtime(RuntimeConfig(root=tmp_path))
+    runtime.campaign = _campaign(tmp_path)
+
+    with pytest.raises(RuntimeSetupError, match="no layout RIM"):
+        runtime.load_area_objects("arl100ar_redcliffe_village")
+
+
+def test_objects_flag_requires_a_campaign() -> None:
+    with pytest.raises(SystemExit):
+        runtime_module.main(["root", "--objects"])

@@ -18,8 +18,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
 
+from .area_objects import AreaObjects, read_area_objects_from_rim, to_dict as objects_to_dict
 from .area_scene import AreaScene, load_area_scene, to_dict
-from .module_config import CampaignConfig, ModuleConfigError, locate_area_files, read_campaign
+from .module_config import AreaPath, CampaignConfig, ModuleConfigError, locate_area_files, read_campaign
 from .resource_index import ResourceCandidate
 from .resource_manager import ResourceManager
 
@@ -124,21 +125,45 @@ class Runtime:
         )
         return config
 
-    def area_environment(self, area: str) -> Path:
-        """Return the environment directory of one campaign area."""
+    def area_path(self, area: str) -> AreaPath:
+        """Resolve one campaign area to its environment and layout files."""
 
         config = self.campaign
         if config is None:
             raise RuntimeSetupError("load a campaign before resolving area names")
         try:
-            located = locate_area_files(self.config.root, config, area)
+            return locate_area_files(self.config.root, config, area)
         except ModuleConfigError as error:
             raise RuntimeSetupError(str(error)) from error
+
+    def area_environment(self, area: str) -> Path:
+        """Return the environment directory of one campaign area."""
+
+        located = self.area_path(area)
         if located.environment is None or located.environment_rim is None:
             raise RuntimeSetupError(f"area {area!r} has no environment")
         if not located.environment_rim.is_file():
             raise RuntimeSetupError(f"area {area!r} environment not found: {located.environment_rim}")
         return located.environment_rim.parent
+
+    def load_area_objects(self, area: str) -> AreaObjects:
+        """Read the placed objects of one area from its layout RIM."""
+
+        located = self.area_path(area)
+        if located.layout_rim_path is None or not located.layout_rim_path.is_file():
+            raise RuntimeSetupError(f"area {area!r} has no layout RIM")
+        started = perf_counter()
+        logger.info("reading area objects %r from %s", area, located.layout_rim_path.name)
+        objects = read_area_objects_from_rim(located.layout_rim_path, f"{area}.are")
+        self.timings["objects"] = perf_counter() - started
+        logger.info(
+            "area %r objects ready in %.2f s: %d objects (%s)",
+            area,
+            self.timings["objects"],
+            len(objects.objects),
+            ", ".join(f"{kind}={count}" for kind, count in objects.counts.items()),
+        )
+        return objects
 
     def load_area_by_name(
         self,
@@ -226,6 +251,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-cache", action="store_true", help="rebuild the index instead of using the cache")
     parser.add_argument("--cache-dir", type=Path, help="directory for the index cache")
     parser.add_argument("--rooms", action="store_true", help="include the room list")
+    parser.add_argument(
+        "--objects",
+        action="store_true",
+        help="include area objects read from the layout RIM (requires --campaign)",
+    )
     parser.add_argument("--pretty", action="store_true", help="indent JSON output")
     parser.add_argument("-v", "--verbose", action="store_true", help="log loading details")
     args = parser.parse_args(argv)
@@ -233,6 +263,9 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(levelname)s %(name)s: %(message)s",
     )
+
+    if args.objects and not (args.campaign or args.cif):
+        parser.error("--objects requires --campaign or --cif")
 
     runtime = Runtime(RuntimeConfig(
         root=args.root,
@@ -252,7 +285,10 @@ def main(argv: list[str] | None = None) -> int:
             include_navigation=not args.no_navigation,
             include_collision=not args.no_collision,
         )
-        payload["areas"].append(to_dict(scene, args.rooms))
+        entry = to_dict(scene, args.rooms)
+        if args.objects:
+            entry["objects"] = objects_to_dict(runtime.load_area_objects(target))
+        payload["areas"].append(entry)
     payload["runtime"] = runtime.describe()
     print(json.dumps(payload, ensure_ascii=False, indent=2 if args.pretty else None))
     return 0

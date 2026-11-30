@@ -261,10 +261,28 @@ de referência e dados.
   (`arl100ar_redcliffe_village`, `zz_redcliffe_day_cutscene`,
   `cli100ar_redcliffe_village`, `epi200ar_players_funeral`). O RIM de layout
   não tem `.rml`; salas e instâncias vêm do RIM do ambiente.
-- Suíte de testes: 139 testes passando (catálogo, containers, payload, índice,
+- `src/dao_port/gff3.py` lê GFF V3.2 (`ARE `, `V3.2`): cabeçalho de 56 bytes,
+  tabelas de struct/field/label, blob de field data e índices de field/list.
+  Em GFF3 DAO os offsets de struct e de list são em **bytes**, e as contagens
+  de field-index/list-index no cabeçalho também são bytes. Strings usam
+  prefixo de comprimento: `CEXOSTRING` = `u32` + bytes, `RESREF` = `u8` +
+  bytes, `CEXOLOCSTRING` = `total_size`/`string_ref`/`count` + entradas
+  `(language, length, bytes)`, sem NUL.
+- `src/dao_port/area_objects.py` lê o `.are` do RIM de layout e expõe
+  metadados (`Tag`, `Layout`, `MusicPreset`, `NoTeleport`, `North`),
+  variáveis e objetos com posição, orientação, `TemplateResRef`, `Tag` e
+  campos específicos (`RoomID1`, `Sound`, `Group`). CLI `dao-area-objects`.
+- Validação dos `.are` sob `modules/`: 605 arquivos em 194 containers, 71.706
+  objetos (17.869 criaturas, 16.004 placeables, 9.910 triggers, 12.988
+  waypoints, 11.912 sons, 3.023 stages), 151 layouts distintos e 0 erros em
+  12,5 s.
+- `Runtime.load_area_objects` resolve o `.are` pelo RIM de layout devolvido
+  por `locate_area_files`; a CLI `--objects` inclui o resumo na saída.
+- Suíte de testes: 160 testes passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
   física, colisão, `.phy`, colocação de modelo, colisão de área, carregador de
-  área, gerenciador de recursos, cache do índice, runtime e campanha).
+  área, gerenciador de recursos, cache do índice, runtime, campanha, GFF3 e
+  objetos de área).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -297,6 +315,9 @@ de referência e dados.
 
 ### Active
 
+- Ler os templates dos objetos de área (`.utc`, `.utp`, `.utt`, `.utm`) e o
+  talk table das locstrings, para que criaturas e placeables deixem de ser
+  apenas posição + resref.
 - Consolidar o carregador de runtime sobre os leitores de formato:
   carregamento de área, logging de falhas e uso do cache do índice.
 - Confirmar por observação em runtime (não por análise estática) a ordem de
@@ -323,11 +344,11 @@ de referência e dados.
 
 ## Next Move
 
-Ler o `.are` do RIM de layout, que hoje não é interpretado: ele guarda os
-atores, placeables e triggers específicos de cada área (várias áreas
-compartilham o mesmo ambiente). Depois, medir o carregamento de uma amostra de
-áreas pelo runtime e registrar onde ele falha (áreas sem `.opf`, sem `NAVI`,
-modelos sem `.phy`).
+Resolver os templates dos objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o
+talk table das locstrings, começando pelos campos que o runtime precisa para
+instanciar: nome, modelo, script, facção e estado inicial. Depois, medir o
+carregamento de uma amostra de áreas com `--objects` e registrar onde ele falha
+(áreas sem `.opf`, sem `NAVI`, modelos sem `.phy`, templates ausentes).
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -341,6 +362,8 @@ decifrada, não novas buscas no arquivo em disco.
 - `src/dao_port/resource_container.py`
 - `src/dao_port/resource_index.py`
 - `src/dao_port/gff4.py`
+- `src/dao_port/gff3.py`
+- `src/dao_port/area_objects.py`
 - `src/dao_port/module_config.py`
 - `src/dao_port/area_resources.py`
 - `src/dao_port/area_layout.py`
@@ -374,6 +397,8 @@ decifrada, não novas buscas no arquivo em disco.
 - `tests/test_resource_manager.py`
 - `tests/test_runtime.py`
 - `tests/test_index_cache.py`
+- `tests/test_gff3.py`
+- `tests/test_area_objects.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
@@ -396,6 +421,11 @@ decifrada, não novas buscas no arquivo em disco.
   10.142 V2.0, 346 V2.2 e 18 V2.1 ASCII.
 - Não presumir que strings sem xrefs diretas estejam mortas; o jogo usa
   parsers, tabelas e referências indiretas.
+- `.are`/`.utp`/`.utc` são **GFF V3.2** (`ARE ` + `V3.2`), com labels por
+  nome e strings prefixadas por comprimento; `.rml` é GFF V4.0 com labels
+  numéricos.
+- O `.are` de cada área fica no RIM de layout do módulo
+  (`modules/<módulo>/data/al_*.rim`), não no RIM do ambiente.
 - `DAOrigins.exe` da Steam tem `.text` cifrado (entropia 7,997 por bloco de
   64 KB), entry point em `.bind` e imports intactos: invólucro CEG. Nenhuma
   conclusão de código deve ser tirada de buscas no `.text` em disco.
