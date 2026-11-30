@@ -312,6 +312,7 @@ de referência e dados.
   - `bb30b9c Record phy name precedence evidence`
   - `ebc26d8 Record bounded ARL literal search`
   - `08c8da7 Add runtime-facing area scene loader`
+  - `f2f06c1 Read area objects from GFF3 ARE files`
 
 ### Active
 
