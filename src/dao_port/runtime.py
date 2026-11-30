@@ -36,6 +36,8 @@ class RuntimeConfig:
     addins: tuple[str, ...] = ()
     include_disabled: bool = False
     max_triangles: int = 4_000_000
+    use_cache: bool = True
+    cache_dir: Path | None = None
 
 
 @dataclass
@@ -57,6 +59,8 @@ class Runtime:
             addins=self.config.addins,
             include_disabled=self.config.include_disabled,
             max_triangles=self.config.max_triangles,
+            use_cache=self.config.use_cache,
+            cache_dir=self.config.cache_dir,
         )
         logger.debug(
             "runtime root %s, language %s, addins %s",
@@ -78,6 +82,8 @@ class Runtime:
                 language=self.config.language,
                 include_disabled=self.config.include_disabled,
                 active_addins=self.config.addins or None,
+                use_cache=self.config.use_cache,
+                cache_dir=self.config.cache_dir,
             )
             self._index = self._resources.index
             self.timings["index"] = perf_counter() - started
@@ -128,6 +134,7 @@ class Runtime:
             "addins": list(self.config.addins),
             "include_disabled": self.config.include_disabled,
             "max_triangles": self.config.max_triangles,
+            "use_cache": self.config.use_cache,
             "index_names": None if self._index is None else len(self._index),
             "timings": {key: round(value, 3) for key, value in self.timings.items()},
         }
@@ -141,6 +148,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--addin", action="append", default=[], help="active addin directory name")
     parser.add_argument("--no-navigation", action="store_true", help="skip the NAVI grid")
     parser.add_argument("--no-collision", action="store_true", help="skip .opf and .phy")
+    parser.add_argument("--no-cache", action="store_true", help="rebuild the index instead of using the cache")
+    parser.add_argument("--cache-dir", type=Path, help="directory for the index cache")
     parser.add_argument("--rooms", action="store_true", help="include the room list")
     parser.add_argument("--pretty", action="store_true", help="indent JSON output")
     parser.add_argument("-v", "--verbose", action="store_true", help="log loading details")
@@ -154,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
         root=args.root,
         language=args.language,
         addins=tuple(args.addin),
+        use_cache=not args.no_cache,
+        cache_dir=args.cache_dir,
     ))
     payload: dict[str, object] = {"runtime": runtime.describe(), "areas": []}
     for target in args.area:

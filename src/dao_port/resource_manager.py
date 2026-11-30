@@ -21,13 +21,9 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
+from .index_cache import load_index
 from .resource_container import ResourcePayloadError, read_entry
-from .resource_index import (
-    ResourceCandidate,
-    build_index,
-    candidate_order,
-    resolve_candidates,
-)
+from .resource_index import ResourceCandidate, candidate_order, resolve_candidates
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +122,8 @@ class ResourceManager:
         include_disabled: bool = False,
         active_addins: Collection[str] | None = None,
         max_entries: int = 100_000,
+        use_cache: bool = True,
+        cache_dir: Path | None = None,
     ) -> None:
         self.root = Path(root).expanduser().resolve()
         self.language = None if language is None else language.lower()
@@ -134,8 +132,14 @@ class ResourceManager:
             None if active_addins is None else {name.lower() for name in active_addins}
         )
         if index is None:
-            logger.info("building resource index for %s", self.root)
-            index = build_index(self.root, max_entries)
+            logger.debug("building resource index for %s", self.root)
+            index, source = load_index(
+                self.root,
+                max_entries,
+                use_cache=use_cache,
+                cache_dir=cache_dir,
+            )
+            logger.debug("resource index source: %s", source)
         self.index = _normalize(index)
         logger.debug(
             "resource manager: %d names, language %s, include_disabled %s, active addins %s",
@@ -233,6 +237,8 @@ def main(argv: list[str] | None = None) -> int:
         help="active addin directory name (repeatable); default keeps every addin",
     )
     parser.add_argument("--include-disabled", action="store_true", help="keep Enabled=0 candidates")
+    parser.add_argument("--no-cache", action="store_true", help="rebuild the index instead of using the cache")
+    parser.add_argument("--cache-dir", type=Path, help="directory for the index cache")
     parser.add_argument("--pretty", action="store_true", help="indent JSON output")
     parser.add_argument("-v", "--verbose", action="store_true", help="log resolution details")
     args = parser.parse_args(argv)
@@ -246,6 +252,8 @@ def main(argv: list[str] | None = None) -> int:
         language=args.language,
         include_disabled=args.include_disabled,
         active_addins=args.addin,
+        use_cache=not args.no_cache,
+        cache_dir=args.cache_dir,
     )
     payload: dict[str, object] = {}
     if args.list_ext:

@@ -240,6 +240,24 @@ O campo `tied` do `Resolution` marca os casos em que camada e `Priority`
 empatam; só esses geram aviso. `ambiguous` continua significando "mais de um
 container", mesmo quando a camada decide.
 
+## Cache do índice
+
+Montar o índice lê a tabela de entradas de 10.506 containers e leva cerca de
+22 s. O resultado é função apenas dos cabeçalhos e dos manifests, então
+`index_cache.py` o grava comprimido fora da instalação:
+
+```text
+cache:    $DAO_PORT_CACHE | $XDG_CACHE_HOME/dao-port | ~/.cache/dao-port
+formato:  JSON gzip com tabela de containers e uma linha por candidato
+tamanho:  3,3 MB para 309.667 candidatos
+tempo:    21,5 s (build)  ->  1,6 s (cache)
+chave:    versão + max_entries + nome, tamanho e mtime de cada arquivo
+```
+
+A gravação é atômica (arquivo temporário + `os.replace`) e mantém os três
+caches mais recentes. Cache ilegível é ignorado e o índice é reconstruído.
+Nada é escrito dentro da instalação.
+
 ## Uso
 
 Resumo:

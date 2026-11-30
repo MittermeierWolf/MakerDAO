@@ -248,10 +248,16 @@ de referência e dados.
   8,5 s (95 salas, 1.684 instâncias, 1.074.744 células, 198.071 triângulos) e
   `den510c` em 8,4 s (513 salas, 2.116 instâncias, 159.310 triângulos), ambos
   reutilizando o mesmo índice. Área sem colisão carrega em 0,17 s.
-- Suíte de testes: 122 testes passando (catálogo, containers, payload, índice,
+- `src/dao_port/index_cache.py` persiste o índice em JSON gzip fora da
+  instalação (`$DAO_PORT_CACHE`, `$XDG_CACHE_HOME/dao-port` ou
+  `~/.cache/dao-port`), com gravação atômica, poda para três caches e
+  invalidação por impressão digital (nome, tamanho e mtime de cada arquivo).
+  Na instalação real: 3,3 MB para 309.667 candidatos, 21,5 s de build contra
+  1,6 s de cache.
+- Suíte de testes: 132 testes passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
   física, colisão, `.phy`, colocação de modelo, colisão de área, carregador de
-  área, gerenciador de recursos e runtime).
+  área, gerenciador de recursos, cache do índice e runtime).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -284,9 +290,8 @@ de referência e dados.
 
 ### Active
 
-- Consolidar o carregador de runtime sobre os leitores de formato: cache do
-  índice de recursos (o build leva ~23 s por execução), carregamento de área e
-  logging de falhas.
+- Consolidar o carregador de runtime sobre os leitores de formato:
+  carregamento de área, logging de falhas e uso do cache do índice.
 - Confirmar por observação em runtime (não por análise estática) a ordem de
   busca de containers dentro de um pacote e a ativação de módulos/Addins,
   hoje inferidas: 30.767 nomes empatam em camada e `Priority`.
@@ -341,6 +346,7 @@ disco.
 - `src/dao_port/area_scene.py`
 - `src/dao_port/resource_manager.py`
 - `src/dao_port/runtime.py`
+- `src/dao_port/index_cache.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
 - `tests/test_resource_container.py`
@@ -359,6 +365,7 @@ disco.
 - `tests/test_area_scene.py`
 - `tests/test_resource_manager.py`
 - `tests/test_runtime.py`
+- `tests/test_index_cache.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
