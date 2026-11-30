@@ -241,10 +241,17 @@ de referência e dados.
   a pilha com `rep movsd` antes de decifrar. Os imports seguem intactos
   (d3d9, PhysXLoader, SpeedTreeRT, umbra, binkw32, fmodex...), o que exclui
   packer clássico. Ghidra recupera só 120 procedimentos em `.text`.
-- Suíte de testes: 116 testes passando (catálogo, containers, payload, índice,
+- `src/dao_port/runtime.py` é o esqueleto do runtime: mantém raiz,
+  `ResourceManager` e carregador de área no mesmo objeto, monta o índice uma
+  única vez, registra tempos por etapa e expõe a CLI `dao-runtime`.
+- Validação real do runtime: índice com 225.128 nomes em 22,9 s; `lak100d` em
+  8,5 s (95 salas, 1.684 instâncias, 1.074.744 células, 198.071 triângulos) e
+  `den510c` em 8,4 s (513 salas, 2.116 instâncias, 159.310 triângulos), ambos
+  reutilizando o mesmo índice. Área sem colisão carrega em 0,17 s.
+- Suíte de testes: 122 testes passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
   física, colisão, `.phy`, colocação de modelo, colisão de área, carregador de
-  área e gerenciador de recursos).
+  área, gerenciador de recursos e runtime).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -278,7 +285,8 @@ de referência e dados.
 ### Active
 
 - Consolidar o carregador de runtime sobre os leitores de formato: cache do
-  índice de recursos, carregamento de área e logging de falhas.
+  índice de recursos (o build leva ~23 s por execução), carregamento de área e
+  logging de falhas.
 - Confirmar por observação em runtime (não por análise estática) a ordem de
   busca de containers dentro de um pacote e a ativação de módulos/Addins,
   hoje inferidas: 30.767 nomes empatam em camada e `Priority`.
@@ -332,6 +340,7 @@ disco.
 - `src/dao_port/area_collision.py`
 - `src/dao_port/area_scene.py`
 - `src/dao_port/resource_manager.py`
+- `src/dao_port/runtime.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
 - `tests/test_resource_container.py`
@@ -349,6 +358,7 @@ disco.
 - `tests/test_area_collision.py`
 - `tests/test_area_scene.py`
 - `tests/test_resource_manager.py`
+- `tests/test_runtime.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`

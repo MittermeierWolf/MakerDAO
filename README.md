@@ -85,15 +85,20 @@ PYTHONPATH=src python3 -m dao_port.area_scene \
 
 PYTHONPATH=src python3 -m dao_port.resource_manager \
   "<root>" --addin dao_prc_cp_1 --resolve ace_arch01_0.phy --read --pretty
+
+PYTHONPATH=src python3 -m dao_port.runtime \
+  "<root>" --area lak100d --area den510c -v
 ```
 
-`phy_scene` lê os `.phy` dos modelos, `model_collision` os coloca em espaço de
-mundo pela pose da sala e do modelo, `area_collision` junta a estática do
-`.opf` com todos os modelos da área, e `area_scene` reúne `ARL`, `NAVI`, salas
-e colisão em uma descrição única da área. `resource_manager` é a busca voltada
-ao runtime: aplica camada, `Priority`, idioma, `Enabled` e escopo de Addin, e lê
-o payload vencedor em memória. Use `-v` para ver cada blob, container resolvido
-e contagem de geometria.
+`runtime` é o esqueleto do runtime: mantém a raiz, o gerenciador de recursos e
+o carregador de áreas no mesmo objeto, monta o índice uma vez e registra o tempo
+de cada etapa. `phy_scene` lê os `.phy` dos modelos, `model_collision` os
+coloca em espaço de mundo pela pose da sala e do modelo, `area_collision` junta
+a estática do `.opf` com todos os modelos da área, e `area_scene` reúne `ARL`,
+`NAVI`, salas e colisão em uma descrição única da área. `resource_manager` é a
+busca voltada ao runtime: aplica camada, `Priority`, idioma, `Enabled` e escopo
+de Addin, e lê o payload vencedor em memória. Use `-v` para ver cada blob,
+container resolvido e contagem de geometria.
 
 O primeiro protótipo executável é o catálogo de conteúdo em
 `src/dao_port/content_catalog.py`. Ele lê manifests locais sem executar o
