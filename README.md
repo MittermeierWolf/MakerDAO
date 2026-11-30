@@ -26,6 +26,8 @@ A configuração de módulo em GFF V4.0 (`CIF`) está documentada em
 [`docs/reverse-engineering/phase-6-gff-module-config.md`](docs/reverse-engineering/phase-6-gff-module-config.md).
 O mapeamento das áreas para ambientes, layouts, salas, texturas e colisão está
 em [`docs/reverse-engineering/phase-7-area-resources.md`](docs/reverse-engineering/phase-7-area-resources.md).
+A proteção do executável Steam (`.text` cifrado, stub em `.bind`) está em
+[`docs/reverse-engineering/phase-8-executable-protection.md`](docs/reverse-engineering/phase-8-executable-protection.md).
 O leitor GFF4 e o modelo de campanha ficam em `src/dao_port/gff4.py` e
 `src/dao_port/module_config.py`:
 

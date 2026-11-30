@@ -308,6 +308,10 @@ Listar todos os nomes de uma extensão que sobrevivem ao escopo:
 
 ## Próximo alvo
 
+A confirmação em código não está disponível de forma estática: `.text` do
+executável está cifrado (ver `phase-8-executable-protection.md`). A ordem de
+busca precisa ser observada em runtime.
+
 Correlacionar a precedência dos containers com:
 
 1. `Priority` dos `AddInItem` e `OfferItem`;

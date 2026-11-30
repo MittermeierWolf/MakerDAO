@@ -235,6 +235,12 @@ de referência e dados.
   `Addins/dao_prc_gib`; com `--addin dao_prc_cp_1` resolvem para
   `packages/core_ep1/data`. Os 19.090 nomes `.phy` do índice e os 3.488
   `.gda` foram lidos sem erro.
+- `DAOrigins.exe` está protegido pelo invólucro de DRM da Steam: `.text`
+  (7,18 MB) tem entropia 7,997 por bloco de 64 KB, o entry point RVA
+  `0x009ED2EE` fica em `.bind`, e o stub copia 776 bytes de `0x00DEEAEC` para
+  a pilha com `rep movsd` antes de decifrar. Os imports seguem intactos
+  (d3d9, PhysXLoader, SpeedTreeRT, umbra, binkw32, fmodex...), o que exclui
+  packer clássico. Ghidra recupera só 120 procedimentos em `.text`.
 - Suíte de testes: 116 testes passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
   física, colisão, `.phy`, colocação de modelo, colisão de área, carregador de
@@ -271,40 +277,41 @@ de referência e dados.
 
 ### Active
 
-- Confirmar no binário a semântica de `AreaGridData`, `AreaGridLink` e
-  `AreaGridLinkID`, e como o carregador trata áreas sem pathfind (`den510c`).
-- Confirmar no binário como o Resource Manager consome manifests e qual o
-  papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`; em
-  particular, a ordem de busca dos pacotes (`core` contra `core_ep1`) e a
-  ativação de Addins, hoje modeladas por inferência.
+- Consolidar o carregador de runtime sobre os leitores de formato: cache do
+  índice de recursos, carregamento de área e logging de falhas.
+- Confirmar por observação em runtime (não por análise estática) a ordem de
+  busca de containers dentro de um pacote e a ativação de módulos/Addins,
+  hoje inferidas: 30.767 nomes empatam em camada e `Priority`.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
-- Confirmar no binário a prioridade entre `modelhierarchies.erf` de
-  módulos/DLCs com o mesmo nome `.phy` e evoluir `area_scene` para o
-  carregador de áreas do runtime.
+- Confirmar a prioridade entre `modelhierarchies.erf` de módulos/DLCs com o
+  mesmo nome `.phy` e evoluir `area_scene` para o carregador do runtime.
 
 ### Blocked
 
 - Push remoto será feito manualmente pelo usuário; o agente não deve tentar
   autenticar ou executar `git push`.
-- Decompilação completa do fluxo de conteúdo ainda limitada por xrefs
-  indiretas/ausentes no Ghidra.
-- As tags `ARL`/`NAVI` não aparecem como strings no binário; a busca por
-  literais não localiza o loader. É preciso seguir os labels numéricos do GFF4
-  (3086–3120) no código.
+- Análise estática de código está bloqueada: `.text` tem entropia 7,997 em
+  todos os blocos e o entry point fica em `.bind`, que copia 776 bytes para a
+  pilha e decifra antes de executar. É o invólucro de DRM da Steam (CEG); ver
+  `docs/reverse-engineering/phase-8-executable-protection.md`.
+- As buscas negativas por `ARL`/`NAVI`, por labels GFF4 3086–3120 e por xrefs
+  do pool de atributos são consequência dessa cifragem, não ausência de código.
+- Retomar análise de código exige dump da imagem decifrada de um processo em
+  execução (Windows/Wine) ou observação em runtime; ambos dependem do usuário.
 - Semântica completa de `State`, autorização e flags de proteção V2.2 ainda
   desconhecida para o runtime.
 
 ## Next Move
 
-Confirmar no binário a ordem de busca de containers dentro de um pacote e a
-ativação de módulos/Addins, hoje inferidas: 30.767 nomes empatam em camada e
-`Priority` e o desempate por caminho é arbitrário. O alvo mais direto é a
-rotina que monta a lista de containers a partir do manifest e da campanha
-(`ExtendedModuleUID`, `Priority`), seguida do tratamento de `_ll`,
-`_a`/`_a2`/`_v` e LODs. Em paralelo, confirmar a semântica de `AreaGridData` e
-dos links de navegação seguindo os labels GFF4 3086–3120 no código, já que as
-tags de tipo não aparecem como strings. Só depois evoluir `area_scene` e
-`resource_manager` para o carregador de runtime.
+Avançar o carregador de runtime sem depender de análise estática do
+executável: persistir o índice de recursos em cache fora da instalação (o
+build leva ~22 s), unir `resource_manager` e `area_scene` em um `Runtime`
+mínimo com logging, e medir carregamento de `lak100d` e `den510c`. Em paralelo,
+registrar as hipóteses ainda abertas (ordem de busca dentro do pacote,
+ativação de módulos, `_ll`/LODs, `AreaGridData`) para confirmação por
+observação em runtime. Se o usuário quiser retomar a análise de código, o
+primeiro passo é um dump da imagem decifrada, não novas buscas no arquivo em
+disco.
 
 ## Relevant Files
 
@@ -349,6 +356,7 @@ tags de tipo não aparecem como strings. Só depois evoluir `area_scene` e
 - `docs/reverse-engineering/phase-5-resource-index.md`
 - `docs/reverse-engineering/phase-6-gff-module-config.md`
 - `docs/reverse-engineering/phase-7-area-resources.md`
+- `docs/reverse-engineering/phase-8-executable-protection.md`
 - `PROJECT_STATE.md`
 
 ## Important Context
@@ -363,6 +371,9 @@ tags de tipo não aparecem como strings. Só depois evoluir `area_scene` e
   10.142 V2.0, 346 V2.2 e 18 V2.1 ASCII.
 - Não presumir que strings sem xrefs diretas estejam mortas; o jogo usa
   parsers, tabelas e referências indiretas.
+- `DAOrigins.exe` da Steam tem `.text` cifrado (entropia 7,997 por bloco de
+  64 KB), entry point em `.bind` e imports intactos: invólucro CEG. Nenhuma
+  conclusão de código deve ser tirada de buscas no `.text` em disco.
 - Regra inviolável: a instalação em `/mnt/Vinganca_Rainha_Ana/.../Dragon Age
   Ultimate Edition` é somente leitura. Nenhuma ferramenta pode criar,
   modificar, apagar, renomear ou substituir arquivos nela.
