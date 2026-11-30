@@ -19,6 +19,7 @@ from pathlib import Path
 from time import perf_counter
 
 from .area_scene import AreaScene, load_area_scene, to_dict
+from .module_config import CampaignConfig, ModuleConfigError, locate_area_files, read_campaign
 from .resource_index import ResourceCandidate
 from .resource_manager import ResourceManager
 
@@ -47,6 +48,7 @@ class Runtime:
     config: RuntimeConfig
     _index: dict[str, list[ResourceCandidate]] | None = None
     _resources: ResourceManager | None = None
+    campaign: CampaignConfig | None = None
     timings: dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -94,6 +96,66 @@ class Runtime:
             )
         return self._resources
 
+    @property
+    def campaign_path(self) -> Path:
+        return self.config.root / "modules" / "single player" / "singleplayer.cif"
+
+    def load_campaign(self, cif: str | Path | None = None) -> CampaignConfig:
+        """Read the campaign module config, defaulting to ``singleplayer.cif``."""
+
+        path = Path(cif) if cif is not None else self.campaign_path
+        if not path.is_absolute():
+            path = self.config.root / path
+        if not path.is_file():
+            raise RuntimeSetupError(f"campaign config not found: {path}")
+        started = perf_counter()
+        try:
+            config = read_campaign(path)
+        except (ModuleConfigError, OSError) as error:
+            raise RuntimeSetupError(str(error)) from error
+        self.campaign = config
+        self.timings["campaign"] = perf_counter() - started
+        logger.info(
+            "campaign %s ready in %.2f s: %d areas, entry area %r",
+            path.name,
+            self.timings["campaign"],
+            len(config.area_nodes()),
+            config.entry_area,
+        )
+        return config
+
+    def area_environment(self, area: str) -> Path:
+        """Return the environment directory of one campaign area."""
+
+        config = self.campaign
+        if config is None:
+            raise RuntimeSetupError("load a campaign before resolving area names")
+        try:
+            located = locate_area_files(self.config.root, config, area)
+        except ModuleConfigError as error:
+            raise RuntimeSetupError(str(error)) from error
+        if located.environment is None or located.environment_rim is None:
+            raise RuntimeSetupError(f"area {area!r} has no environment")
+        if not located.environment_rim.is_file():
+            raise RuntimeSetupError(f"area {area!r} environment not found: {located.environment_rim}")
+        return located.environment_rim.parent
+
+    def load_area_by_name(
+        self,
+        area: str,
+        include_navigation: bool = True,
+        include_collision: bool = True,
+    ) -> AreaScene:
+        """Load an area by campaign area name, not by environment name."""
+
+        directory = self.area_environment(area)
+        logger.info("area %r maps to environment %s", area, directory.name)
+        return self.load_area(
+            directory,
+            include_navigation=include_navigation,
+            include_collision=include_collision,
+        )
+
     def load_area(
         self,
         target: str | Path,
@@ -136,6 +198,13 @@ class Runtime:
             "max_triangles": self.config.max_triangles,
             "use_cache": self.config.use_cache,
             "index_names": None if self._index is None else len(self._index),
+            "campaign": None
+            if self.campaign is None
+            else {
+                "path": str(self.campaign.path),
+                "areas": len(self.campaign.area_nodes()),
+                "entry_area": self.campaign.entry_area,
+            },
             "timings": {key: round(value, 3) for key, value in self.timings.items()},
         }
 
@@ -144,6 +213,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Load areas through the runtime shell")
     parser.add_argument("root", type=Path, help="installation root")
     parser.add_argument("--area", action="append", default=[], help="environment name or path")
+    parser.add_argument(
+        "--campaign",
+        action="store_true",
+        help="treat --area values as campaign area names (loads singleplayer.cif)",
+    )
+    parser.add_argument("--cif", type=Path, help="campaign module config, default singleplayer.cif")
     parser.add_argument("--language", help="language tag, e.g. en-us")
     parser.add_argument("--addin", action="append", default=[], help="active addin directory name")
     parser.add_argument("--no-navigation", action="store_true", help="skip the NAVI grid")
@@ -166,9 +241,13 @@ def main(argv: list[str] | None = None) -> int:
         use_cache=not args.no_cache,
         cache_dir=args.cache_dir,
     ))
+    if args.campaign or args.cif:
+        runtime.load_campaign(args.cif)
+
     payload: dict[str, object] = {"runtime": runtime.describe(), "areas": []}
     for target in args.area:
-        scene = runtime.load_area(
+        loader = runtime.load_area_by_name if runtime.campaign is not None else runtime.load_area
+        scene = loader(
             target,
             include_navigation=not args.no_navigation,
             include_collision=not args.no_collision,

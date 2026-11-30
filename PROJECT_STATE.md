@@ -254,10 +254,17 @@ de referência e dados.
   invalidação por impressão digital (nome, tamanho e mtime de cada arquivo).
   Na instalação real: 3,3 MB para 309.667 candidatos, 21,5 s de build contra
   1,6 s de cache.
-- Suíte de testes: 132 testes passando (catálogo, containers, payload, índice,
+- `Runtime.load_campaign` lê o `singleplayer.cif` (238 áreas, 0,01 s) e
+  `Runtime.load_area_by_name` resolve nome de área para diretório de ambiente
+  via `locate_area_files`. A CLI ganhou `--campaign`/`--cif`.
+- A relação área→ambiente é muitos-para-um: `lak100d` serve quatro áreas
+  (`arl100ar_redcliffe_village`, `zz_redcliffe_day_cutscene`,
+  `cli100ar_redcliffe_village`, `epi200ar_players_funeral`). O RIM de layout
+  não tem `.rml`; salas e instâncias vêm do RIM do ambiente.
+- Suíte de testes: 139 testes passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
   física, colisão, `.phy`, colocação de modelo, colisão de área, carregador de
-  área, gerenciador de recursos, cache do índice e runtime).
+  área, gerenciador de recursos, cache do índice, runtime e campanha).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -316,11 +323,11 @@ de referência e dados.
 
 ## Next Move
 
-Ligar a campanha ao runtime: carregar `singleplayer.cif` uma vez, resolver
-uma área por nome de área (não por ambiente) e expor a lista de áreas no
-`Runtime`, reaproveitando `module_config`/`area_resources` e o cache do índice.
-Depois, medir o carregamento de uma amostra de áreas e registrar onde ele falha
-(áreas sem `.opf`, sem `NAVI`, modelos sem `.phy`).
+Ler o `.are` do RIM de layout, que hoje não é interpretado: ele guarda os
+atores, placeables e triggers específicos de cada área (várias áreas
+compartilham o mesmo ambiente). Depois, medir o carregamento de uma amostra de
+áreas pelo runtime e registrar onde ele falha (áreas sem `.opf`, sem `NAVI`,
+modelos sem `.phy`).
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.

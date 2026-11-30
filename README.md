@@ -88,6 +88,9 @@ PYTHONPATH=src python3 -m dao_port.resource_manager \
 
 PYTHONPATH=src python3 -m dao_port.runtime \
   "<root>" --area lak100d --area den510c -v
+
+PYTHONPATH=src python3 -m dao_port.runtime \
+  "<root>" --campaign --area arl100ar_redcliffe_village --no-collision -v
 ```
 
 `runtime` é o esqueleto do runtime: mantém a raiz, o gerenciador de recursos e
@@ -95,7 +98,9 @@ o carregador de áreas no mesmo objeto, monta o índice uma vez e registra o tem
 de cada etapa. O índice fica em cache gzip em `$DAO_PORT_CACHE`,
 `$XDG_CACHE_HOME/dao-port` ou `~/.cache/dao-port` (nunca dentro da instalação) e
 é invalidado por uma impressão digital dos arquivos; `--no-cache` força a
-reconstrução. `phy_scene` lê os `.phy` dos modelos, `model_collision` os
+reconstrução. Com `--campaign`, os valores de `--area` são nomes de área do
+`singleplayer.cif` (por exemplo `arl100ar_redcliffe_village`) e o runtime os
+mapeia para o ambiente correspondente. `phy_scene` lê os `.phy` dos modelos, `model_collision` os
 coloca em espaço de mundo pela pose da sala e do modelo, `area_collision` junta
 a estática do `.opf` com todos os modelos da área, e `area_scene` reúne `ARL`,
 `NAVI`, salas e colisão em uma descrição única da área. `resource_manager` é a

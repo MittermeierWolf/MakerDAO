@@ -138,3 +138,117 @@ def test_load_area_logs_a_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     messages = [record.getMessage() for record in caplog.records]
     assert any("area den510c ready" in message for message in messages)
     assert any("no navigation" in message and "no collision" in message for message in messages)
+
+
+def _campaign(tmp_path: Path) -> object:
+    from dao_port.module_config import CampaignConfig, RimNode
+
+    leaf = RimNode(
+        tag="Area",
+        area="arl100ar_redcliffe_village",
+        environment="lak100d",
+        rim="al_arl01al_redcliffe_villag",
+        children=(),
+    )
+    root = RimNode(tag="Root", area="", environment=None, rim=None, children=(leaf,))
+    return CampaignConfig(
+        path=tmp_path / "singleplayer.cif",
+        entry_area="arl100ar_redcliffe_village",
+        entry_area_list="",
+        entry_script="",
+        entry_client_script="",
+        entry_position=None,
+        entry_orientation=None,
+        display_names={},
+        descriptions={},
+        packages=(),
+        variables=(),
+        rim_root=root,
+        document=None,  # type: ignore[arg-type]
+    )
+
+
+def _environment(tmp_path: Path, name: str = "lak100d") -> Path:
+    directory = tmp_path / "packages" / "core" / "env" / name
+    directory.mkdir(parents=True)
+    (directory / f"{name}.rim").write_bytes(b"")
+    (directory.parent / f"{name}.arl").write_bytes(b"")
+    return directory
+
+
+def test_load_campaign_records_timings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runtime_module, "read_campaign", lambda path: _campaign(tmp_path))
+    config = tmp_path / "modules" / "single player" / "singleplayer.cif"
+    config.parent.mkdir(parents=True)
+    config.write_bytes(b"")
+    runtime = Runtime(RuntimeConfig(root=tmp_path))
+
+    campaign = runtime.load_campaign()
+
+    assert campaign is runtime.campaign
+    assert runtime.describe()["campaign"]["areas"] == 1
+    assert "campaign" in runtime.timings
+
+
+def test_load_campaign_rejects_a_missing_config(tmp_path: Path) -> None:
+    runtime = Runtime(RuntimeConfig(root=tmp_path))
+
+    with pytest.raises(RuntimeSetupError, match="campaign config not found"):
+        runtime.load_campaign()
+
+
+def test_area_environment_resolves_the_environment_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = _environment(tmp_path)
+    runtime = Runtime(RuntimeConfig(root=tmp_path))
+    runtime.campaign = _campaign(tmp_path)
+
+    assert runtime.area_environment("arl100ar_redcliffe_village") == directory
+
+
+def test_area_environment_requires_a_campaign(tmp_path: Path) -> None:
+    runtime = Runtime(RuntimeConfig(root=tmp_path))
+
+    with pytest.raises(RuntimeSetupError, match="load a campaign"):
+        runtime.area_environment("arl100ar_redcliffe_village")
+
+
+def test_area_environment_rejects_an_unknown_area(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = Runtime(RuntimeConfig(root=tmp_path))
+    runtime.campaign = _campaign(tmp_path)
+
+    with pytest.raises(RuntimeSetupError, match="not present in the campaign"):
+        runtime.area_environment("unknown_area")
+
+
+def test_area_environment_rejects_a_missing_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = Runtime(RuntimeConfig(root=tmp_path))
+    runtime.campaign = _campaign(tmp_path)
+
+    with pytest.raises(RuntimeSetupError, match="environment not found"):
+        runtime.area_environment("arl100ar_redcliffe_village")
+
+
+def test_load_area_by_name_uses_the_mapped_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = _environment(tmp_path)
+    runtime = Runtime(RuntimeConfig(root=tmp_path))
+    runtime.campaign = _campaign(tmp_path)
+    captured: dict[str, object] = {}
+
+    def fake_load_area(target: object, **kwargs: object) -> AreaScene:
+        captured["target"] = target
+        return _scene()
+
+    monkeypatch.setattr(runtime, "load_area", fake_load_area)
+
+    scene = runtime.load_area_by_name("arl100ar_redcliffe_village")
+
+    assert captured["target"] == directory
+    assert scene.environment == "lak100d"

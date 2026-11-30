@@ -40,6 +40,24 @@ layout     ncs 4.825  utc 4.196  utp 2.787  dlg 2.185  stg 1.256
 O tempo de execução local foi inferior a um segundo, porque apenas cabeçalhos
 e tabelas de 72 bytes por entrada são lidos.
 
+### Área, ambiente e layout
+
+Uma área do `CIF` aponta para um ambiente e para um RIM de layout. A relação
+não é um-para-um: `lak100d` é usado por quatro áreas.
+
+```text
+arl100ar_redcliffe_village    lak100d  al_arl01al_redcliffe_villag
+zz_redcliffe_day_cutscene     lak100d  al_arl01al_redcliffe_villag
+cli100ar_redcliffe_village    lak100d  al_cli100ar_redcliffe_villa
+epi200ar_players_funeral      lak100d  al_epi200ar_players_funeral
+```
+
+O RIM de layout não tem `.rml`: ele guarda conteúdo de jogo (`.are`, `.utc`,
+`.utp`, `.ncs`, `.dlg`, `.stg`, `.utt`). As 95 salas de `lak100d` e todas as
+instâncias de modelo vêm do RIM do ambiente. Por isso o runtime resolve
+`área -> ambiente` para geometria, salas e colisão; os atores específicos de
+cada área virão do `.are` do layout, que ainda não é lido.
+
 ## `ARL` — metadados do ambiente
 
 Cada ambiente tem um `<ambiente>.arl` em `packages/core/env/`, por exemplo
