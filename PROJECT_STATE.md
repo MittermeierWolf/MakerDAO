@@ -316,15 +316,16 @@ de referência e dados.
 
 ## Next Move
 
-Avançar o carregador de runtime sem depender de análise estática do
-executável: persistir o índice de recursos em cache fora da instalação (o
-build leva ~22 s), unir `resource_manager` e `area_scene` em um `Runtime`
-mínimo com logging, e medir carregamento de `lak100d` e `den510c`. Em paralelo,
-registrar as hipóteses ainda abertas (ordem de busca dentro do pacote,
-ativação de módulos, `_ll`/LODs, `AreaGridData`) para confirmação por
-observação em runtime. Se o usuário quiser retomar a análise de código, o
-primeiro passo é um dump da imagem decifrada, não novas buscas no arquivo em
-disco.
+Ligar a campanha ao runtime: carregar `singleplayer.cif` uma vez, resolver
+uma área por nome de área (não por ambiente) e expor a lista de áreas no
+`Runtime`, reaproveitando `module_config`/`area_resources` e o cache do índice.
+Depois, medir o carregamento de uma amostra de áreas e registrar onde ele falha
+(áreas sem `.opf`, sem `NAVI`, modelos sem `.phy`).
+
+As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
+`_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
+Se a análise de código for retomada, o primeiro passo é um dump da imagem
+decifrada, não novas buscas no arquivo em disco.
 
 ## Relevant Files
 
