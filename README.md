@@ -5,9 +5,10 @@ Projeto de pesquisa para uma reimplementação nativa e multiplataforma de
 
 ## Estado atual
 
-O projeto está na fase de identificação e engenharia reversa do executável
-Windows v1.05. Ainda não há código do port nem código derivado do executável
-original neste repositório.
+O projeto está na fase de engenharia reversa do executável Windows v1.05 e de
+construção incremental do port. Os leitores de formato e validadores estão em
+Python; o núcleo nativo começou em C++20 pela camada de containers. Nenhum
+código derivado do executável original está neste repositório.
 
 O alvo analisado localmente é fornecido pelo usuário e não é distribuído pelo
 projeto. Consulte [`docs/reverse-engineering/phase-1.md`](docs/reverse-engineering/phase-1.md)
@@ -28,6 +29,28 @@ O mapeamento das áreas para ambientes, layouts, salas, texturas e colisão est�
 em [`docs/reverse-engineering/phase-7-area-resources.md`](docs/reverse-engineering/phase-7-area-resources.md).
 A proteção do executável Steam (`.text` cifrado, stub em `.bind`) está em
 [`docs/reverse-engineering/phase-8-executable-protection.md`](docs/reverse-engineering/phase-8-executable-protection.md).
+
+O núcleo nativo começa pela camada de containers, validada byte a byte contra
+os leitores Python: consulte
+[`docs/native/phase-1-container-core.md`](docs/native/phase-1-container-core.md).
+
+## Núcleo nativo
+
+O port é C++20. O Python não vai para o runtime: ele permanece como ferramenta
+de engenharia reversa e oráculo de validação. A primeira camada nativa lê
+containers ERF/RIM V2.0, V2.1 e V2.2 sem tocar nos payloads.
+
+```bash
+cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build native/build
+ctest --test-dir native/build --output-on-failure
+
+native/build/dao-container-scan "<root>" --json
+native/build/dao-container-scan --list "<root>/packages/core/env/lak100d/lak100d.rim"
+```
+
+Na instalação de referência o scanner encontra 10.506 containers, 309.667
+entradas e 0 erros, com os mesmos números do Python.
 O leitor GFF4 e o modelo de campanha ficam em `src/dao_port/gff4.py` e
 `src/dao_port/module_config.py`:
 

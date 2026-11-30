@@ -37,6 +37,11 @@ de referência e dados.
 - A resolução de recursos aplica camada, `Priority`, idioma, `Enabled` e escopo
   de Addin. Camada + `Priority` empatam em 63,6% das colisões e o desempate
   restante depende da ordem de busca dentro do pacote, ainda não modelada.
+- O port é **C++20**; o Python é o oráculo de engenharia reversa e validação e
+  não será embutido no runtime.
+- A migração para C++ é por camada: containers, GFF3 (`ARE`), GFF4
+  (`ARL`/`RML`/`PHY`), `.opf`/`.phy`, índice de recursos, carregador de área e
+  só então renderer/loop.
 
 ## Work State
 
@@ -283,11 +288,18 @@ de referência e dados.
   triângulos, 7,5 s), `ran240ar_forest_ds_2` (55.932, 0,5 s) e
   `lot100ar_lothering` (119.028, 11,1 s). `brc501d` e `hrt000d` não têm
   `.opf`; a colisão vem só dos `.phy` e o runtime avisa sem falhar.
-- Suíte de testes: 160 testes passando (catálogo, containers, payload, índice,
+- Núcleo nativo C++20 iniciado em `native/`: leitor de containers ERF/RIM
+  V2.0/V2.1/V2.2 (`native/src/content/container.cpp`), scanner
+  `dao-container-scan` e 9 testes nativos.
+- Validação nativa contra a instalação: 10.506 containers, 309.667 entradas
+  (V2.0 10.142/263.011; V2.1 18/730; V2.2 346/45.926), 0 erros em 0,65 s.
+  Nomes, offsets e tamanhos foram comparados linha a linha com o Python em
+  amostras das três versões, sem diferenças.
+- Suíte de testes: 160 testes Python + 9 testes nativos passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
   física, colisão, `.phy`, colocação de modelo, colisão de área, carregador de
-  área, gerenciador de recursos, cache do índice, runtime, campanha, GFF3 e
-  objetos de área).
+  área, gerenciador de recursos, cache do índice, runtime, campanha, GFF3,
+  objetos de área e containers nativos).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -323,6 +335,8 @@ de referência e dados.
 
 ### Active
 
+- Portar o leitor GFF V3.2 (`ARE`) para C++ e comparar com `gff3.py` nos 605
+  arquivos e 71.706 objetos já validados.
 - Ler os templates dos objetos de área (`.utc`, `.utp`, `.utt`, `.utm`) e o
   talk table das locstrings, para que criaturas e placeables deixem de ser
   apenas posição + resref.
@@ -352,11 +366,12 @@ de referência e dados.
 
 ## Next Move
 
-Resolver os templates dos objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o
-talk table das locstrings, começando pelos campos que o runtime precisa para
-instanciar: nome, modelo, script, facção e estado inicial. Depois, medir o
-carregamento de uma amostra de áreas com `--objects` e registrar onde ele falha
-(áreas sem `.opf`, sem `NAVI`, modelos sem `.phy`, templates ausentes).
+Portar o leitor GFF V3.2 (`ARE`) para o núcleo nativo e comparar o resultado
+com `gff3.py` nos 605 arquivos e 71.706 objetos. Em seguida, portar GFF V4.0
+(`ARL`/`RML`/`PHY`) e `.opf`/`.phy`, mantendo o Python como oráculo. Na frente
+de conteúdo, resolver os templates dos objetos de área (`.utc`/`.utp`/`.utt`/
+`.utm`) e o talk table das locstrings, começando por nome, modelo, script,
+facção e estado inicial.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -369,6 +384,13 @@ decifrada, não novas buscas no arquivo em disco.
 - `src/dao_port/resource_inventory.py`
 - `src/dao_port/resource_container.py`
 - `src/dao_port/resource_index.py`
+- `native/CMakeLists.txt`
+- `native/include/dao/bytes.hpp`
+- `native/include/dao/content/container.hpp`
+- `native/src/content/container.cpp`
+- `native/tools/dao-container-scan.cpp`
+- `native/tests/container_tests.cpp`
+- `docs/native/phase-1-container-core.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`
@@ -429,6 +451,8 @@ decifrada, não novas buscas no arquivo em disco.
   10.142 V2.0, 346 V2.2 e 18 V2.1 ASCII.
 - Não presumir que strings sem xrefs diretas estejam mortas; o jogo usa
   parsers, tabelas e referências indiretas.
+- Build nativo: `cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release`,
+  `cmake --build native/build`, `ctest --test-dir native/build --output-on-failure`.
 - `.are`/`.utp`/`.utc` são **GFF V3.2** (`ARE ` + `V3.2`), com labels por
   nome e strings prefixadas por comprimento; `.rml` é GFF V4.0 com labels
   numéricos.
