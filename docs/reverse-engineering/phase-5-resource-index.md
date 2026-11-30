@@ -171,6 +171,75 @@ vencedor alterado:              0          3.531
 Os 762 recursos sem candidato em `en-us` são todos `_f.fxe` sem contraparte
 inglesa, conforme a seção anterior. Eles não são recursos órfãos.
 
+## Escopo por módulo
+
+`resource_manager.py` é a busca voltada ao runtime: normaliza o nome, aplica os
+filtros acima e lê o payload vencedor do container em memória. A validação na
+instalação mostrou que camada e `Priority` **não** decidem a maior parte das
+colisões:
+
+```text
+nomes:                          225.128
+com mais de um container:        48.337
+empatados em camada + Priority:  30.767   (63,6% das colisões)
+decididos por camada/Priority:   17.570
+```
+
+Os empates, agrupados pela camada dos candidatos empatados:
+
+```text
+packages         15.698   todos dentro de packages/core
+addins            7.240   todos dentro do mesmo Addin
+modules           6.854
+modules_patch       656
+other               195
+packages_patch      124
+```
+
+Nenhum empate é entre Addins diferentes: conflitos entre DLCs são resolvidos
+por `Priority`. Os empates são de outro tipo:
+
+- `h_cailanprca_0.dds` aparece em
+  `Addins/dao_prc_cp_1/core/textures/high/texturepack.erf` e em
+  `.../core/textures/medium/texturepack.erf`; a escolha depende da qualidade
+  de textura, não do nome.
+- `texturecategories.xml` aparece em
+  `Addins/dao_prc_gib/core/data/resmetrics.erf` e em
+  `.../module/data/resmetrics.erf`.
+- `c_beara.amb_feed.ani` aparece em `packages/core/data/anims.erf`,
+  `packages/core/data/abilities/bearform.rim` e
+  `packages/core/data/abilities/summonbear.rim`; são RIMs de habilidade que
+  repetem a animação agregada.
+
+Ou seja, o que falta não é a ordem entre pacotes, e sim a ordem de busca
+**dentro** de um pacote (RIM solto contra ERF agregado, `core` contra `module`,
+qualidade de textura). Nada disso é decidido pelo caminho do container.
+
+Já os 17.570 casos decididos por camada/`Priority` podem estar errados quando
+um DLC tem `Priority` alta: `abi_gxa.gda` existe em
+`Addins/dao_prc_gib/.../2da.erf` (`Priority` 595),
+`Addins/dao_prc_str/.../2da.erf` (100) e `packages/core_ep1/data/2da.erf`.
+Sem escopo, o conteúdo de *The Golems of Amgarrak* vence o jogo base só por ter
+`Priority` maior.
+
+Por isso o gerenciador aceita `active_addins` (`--addin` na CLI): candidatos em
+`Addins/<nome>/...` cujo `<nome>` não está no conjunto ativo são descartados.
+
+```text
+sem escopo:   ace_arch01_0.phy -> Addins/dao_prc_gib/module/data/modelhierarchies.erf
+com escopo:   ace_arch01_0.phy -> packages/core_ep1/data/modelhierarchies.erf
+```
+
+A evidência para o escopo é indireta mas consistente: cada módulo tem seu
+próprio manifest e só os quatro módulos da família Awakening declaram
+`packages=('core_ep1',)` no `.cif`, indicando que o pacote é ativado pelo
+módulo que o exige. A regra exata de ativação (e o papel de
+`ExtendedModuleUID`) continua pendente de confirmação no binário.
+
+O campo `tied` do `Resolution` marca os casos em que camada e `Priority`
+empatam; só esses geram aviso. `ambiguous` continua significando "mais de um
+container", mesmo quando a camada decide.
+
 ## Uso
 
 Resumo:
@@ -204,10 +273,32 @@ Resumo da resolução heurística:
   --resolve-summary --language en-us --pretty
 ```
 
+Resolver e ler um recurso com escopo de módulo:
+
+```bash
+.venv/bin/dao-resource-manager \
+  "/caminho/para/Dragon Age Ultimate Edition" \
+  --addin dao_prc_cp_1 --resolve ace_arch01_0.phy --read --pretty
+```
+
+Listar todos os nomes de uma extensão que sobrevivem ao escopo:
+
+```bash
+.venv/bin/dao-resource-manager \
+  "/caminho/para/Dragon Age Ultimate Edition" --list-ext phy
+```
+
 ## Limitações
 
 - a precedência ainda é heurística;
 - `Priority` é metadado de ordenação, não a regra final de override;
+- 30.767 nomes empatam em camada e `Priority`; o desempate por caminho é
+  arbitrário e não representa o motor;
+- a ordem de busca dentro de um pacote (RIM solto contra ERF agregado,
+  `core` contra `module`, qualidade de textura) não está modelada;
+- o escopo por Addin é uma inferência a partir dos manifests e dos `.cif` dos
+  módulos, não uma regra confirmada no binário;
+- a ordem de busca entre pacotes (`core` contra `core_ep1`) ainda não existe;
 - a detecção de idioma depende do layout de caminhos observado;
 - estados de autorização não são decididos pelo índice;
 - V2.2 tem metadados estruturais, mas seus payloads protegidos não são lidos;
@@ -221,8 +312,9 @@ Correlacionar a precedência dos containers com:
 
 1. `Priority` dos `AddInItem` e `OfferItem`;
 2. `ExtendedModuleUID`;
-3. arquivos em `packages/core/patch`;
-4. diretórios `override`;
-5. variantes `_m`/`_f` de FaceFX;
-6. comportamento de mods conhecidos;
-7. funções de `ModuleResourceManager` encontradas na engenharia reversa.
+3. ordem de busca de containers dentro de um pacote e ativação de módulos;
+4. arquivos em `packages/core/patch`;
+5. diretórios `override`;
+6. variantes `_m`/`_f` de FaceFX;
+7. comportamento de mods conhecidos;
+8. funções de `ModuleResourceManager` encontradas na engenharia reversa.

@@ -34,6 +34,9 @@ de referência e dados.
 - Containers ERF/RIM são tratados por versão e codificação da assinatura.
 - Layouts ERF V2.0, V2.1 e a tabela estrutural V2.2 estão confirmados para
   leitura limitada; payloads protegidos não são interpretados.
+- A resolução de recursos aplica camada, `Priority`, idioma, `Enabled` e escopo
+  de Addin. Camada + `Priority` empatam em 63,6% das colisões e o desempate
+  restante depende da ordem de busca dentro do pacote, ainda não modelada.
 
 ## Work State
 
@@ -216,10 +219,26 @@ de referência e dados.
 - Em `lak100d` o carregador retorna 95 salas, 1.684 instâncias, 1.012 × 1.062
   células e 198.071 triângulos; em `den510c`, 513 salas, 2.116 instâncias e
   `navigation=null` (área sem pathfind, aceita).
-- Suíte de testes: 101 testes passando (catálogo, containers, payload, índice,
+- `src/dao_port/resource_manager.py` é a busca voltada ao runtime: normaliza o
+  nome, aplica camada, `Priority`, idioma, `Enabled` e escopo de Addin, e lê o
+  payload vencedor do container em memória. Expõe `Resolution`, `resolve`,
+  `path`, `read`, `read_resolution`, `list_extension` e a CLI
+  `dao-resource-manager`.
+- Validação na instalação: 225.128 nomes, 48.337 com mais de um container,
+  30.767 empatados em camada + `Priority` (63,6% das colisões) e 17.570
+  decididos por camada/`Priority`. Os empates são internos: 15.698 em
+  `packages/core` (ex.: `anims.erf` contra `abilities/bearform.rim`), 7.240
+  dentro do mesmo Addin (texture packs `high`/`medium`, `core` contra
+  `module`), 6.854 em `modules`, 656 em `modules_patch`. Nenhum empate é entre
+  Addins diferentes.
+- Sem escopo de Addin, `abi_gxa.gda` e `ace_arch01_0.phy` resolvem para
+  `Addins/dao_prc_gib`; com `--addin dao_prc_cp_1` resolvem para
+  `packages/core_ep1/data`. Os 19.090 nomes `.phy` do índice e os 3.488
+  `.gda` foram lidos sem erro.
+- Suíte de testes: 116 testes passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
-  física, colisão, `.phy`, colocação de modelo, colisão de área e carregador de
-  área).
+  física, colisão, `.phy`, colocação de modelo, colisão de área, carregador de
+  área e gerenciador de recursos).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -242,13 +261,22 @@ de referência e dados.
   - `5e41486 Read ARL navigation grids in bulk`
   - `a0f6ac9 Read PhysX opf collision scenes`
   - `1542f0c Convert opf collision scenes to world triangles`
+  - `40b35fe Read phy model collision and place it in world space`
+  - `47a5e94 Merge opf and phy collision for whole areas`
+  - `af322df Quiet per-model warnings in area collision`
+  - `f6e1ea7 Record campaign-wide collision validation`
+  - `bb30b9c Record phy name precedence evidence`
+  - `ebc26d8 Record bounded ARL literal search`
+  - `08c8da7 Add runtime-facing area scene loader`
 
 ### Active
 
 - Confirmar no binário a semântica de `AreaGridData`, `AreaGridLink` e
   `AreaGridLinkID`, e como o carregador trata áreas sem pathfind (`den510c`).
 - Confirmar no binário como o Resource Manager consome manifests e qual o
-  papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`.
+  papel de `Priority`, `ExtendedModuleName` e `ExtendedModuleUID`; em
+  particular, a ordem de busca dos pacotes (`core` contra `core_ep1`) e a
+  ativação de Addins, hoje modeladas por inferência.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
 - Confirmar no binário a prioridade entre `modelhierarchies.erf` de
   módulos/DLCs com o mesmo nome `.phy` e evoluir `area_scene` para o
@@ -268,14 +296,15 @@ de referência e dados.
 
 ## Next Move
 
-Confirmar no binário a semântica de `AreaGridData` e dos links de navegação e
-como o carregador trata áreas sem pathfind. As tags de tipo não aparecem como
-strings, então a análise deve seguir os labels GFF4 3086–3120 no código. Em
-paralelo, confirmar a prioridade entre módulos/DLCs com o mesmo nome de `.phy`
-e evoluir `area_scene` para o carregador de áreas do runtime, além de confirmar
-como o Resource Manager consome os manifests (`Priority`, `ExtendedModuleName`,
-`ExtendedModuleUID`) e o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs. Só
-depois implementar o Resource Manager e o carregador de áreas do runtime.
+Confirmar no binário a ordem de busca de containers dentro de um pacote e a
+ativação de módulos/Addins, hoje inferidas: 30.767 nomes empatam em camada e
+`Priority` e o desempate por caminho é arbitrário. O alvo mais direto é a
+rotina que monta a lista de containers a partir do manifest e da campanha
+(`ExtendedModuleUID`, `Priority`), seguida do tratamento de `_ll`,
+`_a`/`_a2`/`_v` e LODs. Em paralelo, confirmar a semântica de `AreaGridData` e
+dos links de navegação seguindo os labels GFF4 3086–3120 no código, já que as
+tags de tipo não aparecem como strings. Só depois evoluir `area_scene` e
+`resource_manager` para o carregador de runtime.
 
 ## Relevant Files
 
@@ -295,6 +324,7 @@ depois implementar o Resource Manager e o carregador de áreas do runtime.
 - `src/dao_port/model_collision.py`
 - `src/dao_port/area_collision.py`
 - `src/dao_port/area_scene.py`
+- `src/dao_port/resource_manager.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
 - `tests/test_resource_container.py`
@@ -311,6 +341,7 @@ depois implementar o Resource Manager e o carregador de áreas do runtime.
 - `tests/test_model_collision.py`
 - `tests/test_area_collision.py`
 - `tests/test_area_scene.py`
+- `tests/test_resource_manager.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
