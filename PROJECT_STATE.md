@@ -278,6 +278,11 @@ de referência e dados.
   12,5 s.
 - `Runtime.load_area_objects` resolve o `.are` pelo RIM de layout devolvido
   por `locate_area_files`; a CLI `--objects` inclui o resumo na saída.
+- Amostra de 12 áreas do `singleplayer.cif` carregou sem erro, todas com
+  navegação e objetos. Três com colisão: `bhm100ar_tower_level_1` (1.882
+  triângulos, 7,5 s), `ran240ar_forest_ds_2` (55.932, 0,5 s) e
+  `lot100ar_lothering` (119.028, 11,1 s). `brc501d` e `hrt000d` não têm
+  `.opf`; a colisão vem só dos `.phy` e o runtime avisa sem falhar.
 - Suíte de testes: 160 testes passando (catálogo, containers, payload, índice,
   GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
   física, colisão, `.phy`, colocação de modelo, colisão de área, carregador de

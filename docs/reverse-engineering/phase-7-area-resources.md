@@ -337,6 +337,38 @@ O `.are` fica no RIM de layout (`modules/<módulo>/data/al_*.rim`), não no RIM
 do ambiente. Como várias áreas compartilham o mesmo ambiente (`lak100d` serve
 quatro), são os objetos do `.are` que distinguem uma área da outra.
 
+### Amostra de carregamento pelo runtime
+
+Doze áreas espalhadas pelo `singleplayer.cif`, sem colisão, todas com `NAVI` e
+objetos:
+
+```text
+área                                ambiente  salas  instâncias  objetos
+arl100ar_redcliffe_village          lak100d      95        1.684      346
+bdc130ar_tapsters_tavern            orz101d       1          156       52
+bhm100ar_tower_level_1              lak303d       9        1.201      145
+cir300ar_fade                       oth001d     295          559      118
+cli220ar_fort_roof_1                den502d       7          834      174
+den310ar_cityelf_pc_house           den201d       1          125       11
+den950ar_alley_justice_1            den900d      17          777       38
+lot100ar_lothering                  hrt000d     293        1.975      444
+orz310ar_shaperate                  orz304d       1          565       40
+pre410ar_tower_level_1              ost001d       9          569       99
+ran240ar_forest_ds_2                brc501d      61          102       55
+ran920ar_sp_supermetal              lgt605d      19          437       21
+```
+
+Três áreas com colisão:
+
+```text
+bhm100ar_tower_level_1   lak303d    9 salas    1.882 triângulos   7,5 s
+ran240ar_forest_ds_2     brc501d   61 salas   55.932 triângulos   0,5 s
+lot100ar_lothering       hrt000d  293 salas  119.028 triângulos  11,1 s
+```
+
+`brc501d` e `hrt000d` não têm `.opf`; a colisão vem só dos `.phy` dos modelos.
+O runtime registra o aviso e continua, em vez de falhar a área.
+
 ## `.opf` — física estática
 
 O `.opf` começa com dois `uint32` (tamanho total e tamanho do XML) seguidos de
