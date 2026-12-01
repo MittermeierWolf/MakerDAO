@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include <zlib.h>
+
 #include "dao/content/container.hpp"
 
 namespace fs = std::filesystem;
@@ -252,6 +254,23 @@ void test_read_container_from_disk() {
   CHECK(container.entries[0].offset == 0x100);
 }
 
+void test_inflate_zlib_round_trip() {
+  const std::string text = "the quick brown fox jumps over the lazy dog, twice.";
+  auto bound = compressBound(static_cast<uLong>(text.size()));
+  std::vector<std::byte> compressed(static_cast<std::size_t>(bound));
+  const auto status =
+      compress2(reinterpret_cast<Bytef*>(compressed.data()), &bound,
+                reinterpret_cast<const Bytef*>(text.data()), static_cast<uLong>(text.size()),
+                Z_BEST_COMPRESSION);
+  CHECK(status == Z_OK);
+  compressed.resize(static_cast<std::size_t>(bound));
+  CHECK(compressed.size() >= 2);
+  CHECK(std::to_integer<unsigned char>(compressed[0]) == 0x78);
+
+  const auto restored = dao::content::inflate_zlib(compressed, text.size());
+  CHECK(std::string(reinterpret_cast<const char*>(restored.data()), restored.size()) == text);
+}
+
 }  // namespace
 
 int main() {
@@ -265,6 +284,7 @@ int main() {
       {"table_beyond_file_is_rejected", test_table_beyond_file_is_rejected},
       {"names_are_trimmed", test_names_are_trimmed},
       {"read_container_from_disk", test_read_container_from_disk},
+      {"inflate_zlib_round_trip", test_inflate_zlib_round_trip},
   };
 
   int failures = 0;

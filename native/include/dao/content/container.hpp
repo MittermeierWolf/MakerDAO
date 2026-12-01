@@ -63,4 +63,26 @@ class ContainerError : public std::runtime_error {
 [[nodiscard]] Container read_container(const std::filesystem::path& path,
                                        const ContainerOptions& options = {});
 
+/// Find one entry by case-insensitive name.
+[[nodiscard]] const ContainerEntry* find_entry(const Container& container, std::string_view name);
+
+/// Default ceiling for a single entry payload (64 MiB).
+inline constexpr std::uint64_t kDefaultMaxEntryBytes = 64ULL * 1024 * 1024;
+
+/// Read one entry's stored bytes into memory. Nothing is written to disk and
+/// no payload is decoded here.
+[[nodiscard]] std::vector<std::byte> read_entry_bytes(
+    const std::filesystem::path& path, std::string_view name,
+    std::uint64_t max_bytes = kDefaultMaxEntryBytes);
+
+/// Inflate a zlib stream. `expected_size` is a hint; the result may differ.
+[[nodiscard]] std::vector<std::byte> inflate_zlib(std::span<const std::byte> compressed,
+                                                  std::size_t expected_size = 0);
+
+/// Read one entry and, when it is stored zlib-compressed, return the inflated
+/// payload. Encrypted V2.2 payloads are returned exactly as stored.
+[[nodiscard]] std::vector<std::byte> read_entry_payload(
+    const std::filesystem::path& path, std::string_view name,
+    std::uint64_t max_bytes = kDefaultMaxEntryBytes);
+
 }  // namespace dao::content

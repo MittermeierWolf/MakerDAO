@@ -42,6 +42,11 @@ de referência e dados.
 - A migração para C++ é por camada: containers, GFF3 (`ARE`), GFF4
   (`ARL`/`RML`/`PHY`), `.opf`/`.phy`, índice de recursos, carregador de área e
   só então renderer/loop.
+- Payloads de container são lidos em memória; entradas V2.1 comprimidas com
+  zlib são infladas, e as V2.2 protegidas continuam opacas até a camada de
+  proteção.
+- A validação GFF3 compara um digest FNV-1a 64 da árvore inteira por arquivo
+  entre o C++ e o Python, além das contagens por lista de objetos.
 
 ## Work State
 
@@ -295,11 +300,21 @@ de referência e dados.
   (V2.0 10.142/263.011; V2.1 18/730; V2.2 346/45.926), 0 erros em 0,65 s.
   Nomes, offsets e tamanhos foram comparados linha a linha com o Python em
   amostras das três versões, sem diferenças.
-- Suíte de testes: 160 testes Python + 9 testes nativos passando (catálogo, containers, payload, índice,
-  GFF4, campanha, recursos de área, layout de área, layout de sala, navegação,
-  física, colisão, `.phy`, colocação de modelo, colisão de área, carregador de
-  área, gerenciador de recursos, cache do índice, runtime, campanha, GFF3,
-  objetos de área e containers nativos).
+- Leitor GFF V3.2 nativo (`native/src/gff3/gff3.cpp`) com structs, fields,
+  labels, locstrings, listas e todos os tipos escalares; semântica de label
+  repetido igual ao Python.
+- Leitura de payload por entrada com inflate zlib para RIMs V2.1 comprimidos.
+  Entradas V2.2 de `designerareas.erf` continuam opacas (payload protegido).
+- `dao-area-scan` lê 680 `.are` (10.506 containers) e encontra 81.220 objetos;
+  `modules/` reproduz os 605 arquivos e 71.706 objetos da validação anterior.
+- Digest FNV-1a por arquivo comparado com o oráculo Python nos 680 `.are`,
+  incluindo structs aninhadas, listas e locstrings: saída idêntica.
+- Suíte de testes: 160 testes Python + 17 testes nativos passando (catálogo,
+  containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
+  layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
+  colisão de área, carregador de área, gerenciador de recursos, cache do
+  índice, runtime, campanha, GFF3, objetos de área, containers nativos e GFF3
+  nativo).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -335,11 +350,11 @@ de referência e dados.
 
 ### Active
 
-- Portar o leitor GFF V3.2 (`ARE`) para C++ e comparar com `gff3.py` nos 605
-  arquivos e 71.706 objetos já validados.
 - Ler os templates dos objetos de área (`.utc`, `.utp`, `.utt`, `.utm`) e o
   talk table das locstrings, para que criaturas e placeables deixem de ser
   apenas posição + resref.
+- Portar GFF V4.0 (`ARL`/`RML`/`PHY`) e `.opf`/`.phy` para o núcleo nativo,
+  mantendo o Python como oráculo.
 - Consolidar o carregador de runtime sobre os leitores de formato:
   carregamento de área, logging de falhas e uso do cache do índice.
 - Confirmar por observação em runtime (não por análise estática) a ordem de
@@ -363,15 +378,18 @@ de referência e dados.
   execução (Windows/Wine) ou observação em runtime; ambos dependem do usuário.
 - Semântica completa de `State`, autorização e flags de proteção V2.2 ainda
   desconhecida para o runtime.
+- Os 52 `.are` de `designerareas.erf` em containers V2.2 não são zlib e o
+  payload não é GFF3 legível como armazenado; precisam da camada de proteção
+  V2.2 antes de entrar no leitor de áreas.
 
 ## Next Move
 
-Portar o leitor GFF V3.2 (`ARE`) para o núcleo nativo e comparar o resultado
-com `gff3.py` nos 605 arquivos e 71.706 objetos. Em seguida, portar GFF V4.0
-(`ARL`/`RML`/`PHY`) e `.opf`/`.phy`, mantendo o Python como oráculo. Na frente
-de conteúdo, resolver os templates dos objetos de área (`.utc`/`.utp`/`.utt`/
-`.utm`) e o talk table das locstrings, começando por nome, modelo, script,
-facção e estado inicial.
+Portar GFF V4.0 (`ARL`/`RML`/`PHY`) e `.opf`/`.phy` para o núcleo nativo,
+comparando com `gff4.py`, `area_layout.py`, `room_layout.py` e `area_scene.py`,
+mantendo o Python como oráculo. Em paralelo, resolver os templates dos objetos
+de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk table das locstrings, começando
+por nome, modelo, script, facção e estado inicial. Depois, implementar o índice
+e a resolução de recursos em C++ para montar o carregador de área nativo.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -387,10 +405,17 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/CMakeLists.txt`
 - `native/include/dao/bytes.hpp`
 - `native/include/dao/content/container.hpp`
+- `native/include/dao/gff3/gff3.hpp`
 - `native/src/content/container.cpp`
+- `native/src/gff3/gff3.cpp`
 - `native/tools/dao-container-scan.cpp`
+- `native/tools/dao-gff3-dump.cpp`
+- `native/tools/dao-area-scan.cpp`
+- `native/tools/compare_gff3_hash.py`
 - `native/tests/container_tests.cpp`
+- `native/tests/gff3_tests.cpp`
 - `docs/native/phase-1-container-core.md`
+- `docs/native/phase-2-gff3-core.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`

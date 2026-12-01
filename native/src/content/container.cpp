@@ -1,13 +1,18 @@
 #include "dao/content/container.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <fstream>
+#include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <zlib.h>
 
 #include "dao/bytes.hpp"
 
@@ -284,6 +289,136 @@ Container parse_container(std::span<const std::byte> data,
     container.entries.push_back(std::move(entry));
   }
   return container;
+}
+
+namespace {
+
+[[nodiscard]] bool equals_ignore_case(std::string_view left, std::string_view right) {
+  if (left.size() != right.size()) {
+    return false;
+  }
+  for (std::size_t index = 0; index < left.size(); ++index) {
+    const auto a = static_cast<unsigned char>(left[index]);
+    const auto b = static_cast<unsigned char>(right[index]);
+    if (std::tolower(a) != std::tolower(b)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+const ContainerEntry* find_entry(const Container& container, std::string_view name) {
+  for (const auto& entry : container.entries) {
+    if (equals_ignore_case(entry.name, name)) {
+      return &entry;
+    }
+  }
+  return nullptr;
+}
+
+std::vector<std::byte> read_entry_bytes(const std::filesystem::path& path, std::string_view name,
+                                        std::uint64_t max_bytes) {
+  const auto container = read_container(path);
+  if (!container.supported) {
+    throw ContainerError("unsupported container table in " + path.string());
+  }
+  const auto* entry = find_entry(container, name);
+  if (entry == nullptr) {
+    throw ContainerError("entry not found: " + std::string(name) + " in " + path.string());
+  }
+  if (entry->stored_bytes > max_bytes) {
+    throw ContainerError("entry " + entry->name + " has " + std::to_string(entry->stored_bytes) +
+                         " byte(s), above the " + std::to_string(max_bytes) + "-byte limit");
+  }
+  if (static_cast<std::uint64_t>(entry->offset) + entry->stored_bytes > container.file_size) {
+    throw ContainerError("entry " + entry->name + " is outside " + path.string());
+  }
+
+  std::ifstream stream(path, std::ios::binary);
+  if (!stream) {
+    throw ContainerError("cannot open " + path.string());
+  }
+  stream.seekg(static_cast<std::streamoff>(entry->offset), std::ios::beg);
+  std::vector<std::byte> payload(entry->stored_bytes);
+  if (!payload.empty()) {
+    stream.read(reinterpret_cast<char*>(payload.data()),
+                static_cast<std::streamsize>(payload.size()));
+    if (!stream) {
+      throw ContainerError("short read for entry " + entry->name + " in " + path.string());
+    }
+  }
+  return payload;
+}
+
+std::vector<std::byte> inflate_zlib(std::span<const std::byte> compressed,
+                                    std::size_t expected_size) {
+  if (compressed.empty()) {
+    throw ContainerError("zlib stream is empty");
+  }
+  z_stream stream{};
+  if (inflateInit(&stream) != Z_OK) {
+    throw ContainerError("zlib inflateInit failed");
+  }
+  struct Guard {
+    z_stream* stream;
+    ~Guard() { inflateEnd(stream); }
+  } guard{&stream};
+
+  stream.next_in = reinterpret_cast<Bytef*>(const_cast<std::byte*>(compressed.data()));
+  stream.avail_in = static_cast<uInt>(compressed.size());
+
+  std::vector<std::byte> out(expected_size > 0
+                                 ? expected_size
+                                 : std::max<std::size_t>(4096, compressed.size() * 4));
+  std::size_t produced = 0;
+  for (;;) {
+    if (produced == out.size()) {
+      out.resize(out.size() * 2);
+    }
+    const auto capacity = out.size() - produced;
+    stream.next_out = reinterpret_cast<Bytef*>(out.data() + produced);
+    stream.avail_out = static_cast<uInt>(std::min<std::size_t>(capacity, std::numeric_limits<uInt>::max()));
+    const auto before = stream.avail_out;
+    const int status = inflate(&stream, Z_NO_FLUSH);
+    produced += static_cast<std::size_t>(before - stream.avail_out);
+    if (status == Z_STREAM_END) {
+      break;
+    }
+    if (status != Z_OK) {
+      throw ContainerError(std::string("zlib inflate failed: ") +
+                           (stream.msg != nullptr ? stream.msg : "unknown error"));
+    }
+    if (stream.avail_in == 0 && stream.avail_out != 0) {
+      throw ContainerError("zlib stream ended before the terminator");
+    }
+  }
+  out.resize(produced);
+  return out;
+}
+
+std::vector<std::byte> read_entry_payload(const std::filesystem::path& path,
+                                          std::string_view name, std::uint64_t max_bytes) {
+  const auto container = read_container(path);
+  if (!container.supported) {
+    throw ContainerError("unsupported container table in " + path.string());
+  }
+  const auto* entry = find_entry(container, name);
+  if (entry == nullptr) {
+    throw ContainerError("entry not found: " + std::string(name) + " in " + path.string());
+  }
+  auto stored = read_entry_bytes(path, name, max_bytes);
+  const bool has_unpacked = entry->unpacked_bytes.has_value();
+  const bool is_zlib = stored.size() >= 2 &&
+                       std::to_integer<unsigned char>(stored[0]) == 0x78 &&
+                       (std::to_integer<unsigned char>(stored[1]) == 0x01 ||
+                        std::to_integer<unsigned char>(stored[1]) == 0x9C ||
+                        std::to_integer<unsigned char>(stored[1]) == 0xDA);
+  if (has_unpacked && *entry->unpacked_bytes != entry->stored_bytes && is_zlib) {
+    return inflate_zlib(stored, *entry->unpacked_bytes);
+  }
+  return stored;
 }
 
 Container read_container(const std::filesystem::path& path, const ContainerOptions& options) {

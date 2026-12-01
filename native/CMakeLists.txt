@@ -8,6 +8,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(DAO_BUILD_TESTS "Build the native test executables" ON)
 
+find_package(ZLIB REQUIRED)
+
 function(dao_enable_warnings target)
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4 /permissive-)
@@ -18,13 +20,23 @@ endfunction()
 
 add_library(dao_core STATIC
   src/content/container.cpp
+  src/gff3/gff3.cpp
 )
 target_include_directories(dao_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(dao_core PUBLIC ZLIB::ZLIB)
 dao_enable_warnings(dao_core)
 
 add_executable(dao-container-scan tools/dao-container-scan.cpp)
 target_link_libraries(dao-container-scan PRIVATE dao_core)
 dao_enable_warnings(dao-container-scan)
+
+add_executable(dao-gff3-dump tools/dao-gff3-dump.cpp)
+target_link_libraries(dao-gff3-dump PRIVATE dao_core)
+dao_enable_warnings(dao-gff3-dump)
+
+add_executable(dao-area-scan tools/dao-area-scan.cpp)
+target_link_libraries(dao-area-scan PRIVATE dao_core)
+dao_enable_warnings(dao-area-scan)
 
 if(DAO_BUILD_TESTS)
   enable_testing()
@@ -32,4 +44,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-container-tests PRIVATE dao_core)
   dao_enable_warnings(dao-container-tests)
   add_test(NAME container COMMAND dao-container-tests)
+
+  add_executable(dao-gff3-tests tests/gff3_tests.cpp)
+  target_link_libraries(dao-gff3-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-gff3-tests)
+  add_test(NAME gff3 COMMAND dao-gff3-tests)
 endif()

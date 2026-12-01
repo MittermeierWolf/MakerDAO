@@ -37,8 +37,9 @@ os leitores Python: consulte
 ## Núcleo nativo
 
 O port é C++20. O Python não vai para o runtime: ele permanece como ferramenta
-de engenharia reversa e oráculo de validação. A primeira camada nativa lê
-containers ERF/RIM V2.0, V2.1 e V2.2 sem tocar nos payloads.
+de engenharia reversa e oráculo de validação. O núcleo nativo já lê containers
+ERF/RIM V2.0, V2.1 e V2.2, descomprime payloads V2.1 com zlib e interpreta GFF
+V3.2 (`ARE`).
 
 ```bash
 cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -47,10 +48,15 @@ ctest --test-dir native/build --output-on-failure
 
 native/build/dao-container-scan "<root>" --json
 native/build/dao-container-scan --list "<root>/packages/core/env/lak100d/lak100d.rim"
+native/build/dao-gff3-dump "<area.are>" --summary
+native/build/dao-area-scan "<root>"
 ```
 
 Na instalação de referência o scanner encontra 10.506 containers, 309.667
-entradas e 0 erros, com os mesmos números do Python.
+entradas e 0 erros, com os mesmos números do Python. O leitor de áreas lê 680
+arquivos `.are`, 81.220 objetos e reproduz o digest do oráculo Python arquivo a
+arquivo. Os detalhes estão em
+[`docs/native/phase-2-gff3-core.md`](docs/native/phase-2-gff3-core.md).
 O leitor GFF4 e o modelo de campanha ficam em `src/dao_port/gff4.py` e
 `src/dao_port/module_config.py`:
 
