@@ -49,7 +49,9 @@ na instalação é **37** (`c_mtenclea_0.phy`).
 
 O limite foi elevado para **64** nos dois leitores. Ele continua sendo uma
 proteção contra referências cíclicas, não um limite do formato. Com 64, os 50
-arquivos passam e a varredura completa da instalação fica com **0 erros**.
+arquivos passam e a varredura completa da instalação fica com **0 erros**. O
+leitor GFF do recompilado de Xbox 360 também usa 64 como limite, o que
+corrobora a escolha.
 
 ## API
 

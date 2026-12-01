@@ -192,3 +192,6 @@ Labels de modelo (`.mmh`):
    runtime, não como código a portar.
 3. Manter a criptografia V2.2 documentada como bloqueio de conteúdo de DLC; não
    tentar quebrá-la.
+4. Ao aceitar mods, aplicar as defesas do leitor do recompilado: limite de
+   profundidade 64 e orçamento de memória proporcional ao tamanho do arquivo,
+   para que referências compartilhadas não explodam o consumo.
