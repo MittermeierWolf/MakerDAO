@@ -21,6 +21,7 @@ endfunction()
 add_library(dao_core STATIC
   src/content/container.cpp
   src/gff3/gff3.cpp
+  src/gff4/gff4.cpp
 )
 target_include_directories(dao_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(dao_core PUBLIC ZLIB::ZLIB)
@@ -38,6 +39,10 @@ add_executable(dao-area-scan tools/dao-area-scan.cpp)
 target_link_libraries(dao-area-scan PRIVATE dao_core)
 dao_enable_warnings(dao-area-scan)
 
+add_executable(dao-gff4-scan tools/dao-gff4-scan.cpp)
+target_link_libraries(dao-gff4-scan PRIVATE dao_core)
+dao_enable_warnings(dao-gff4-scan)
+
 if(DAO_BUILD_TESTS)
   enable_testing()
   add_executable(dao-container-tests tests/container_tests.cpp)
@@ -49,4 +54,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-gff3-tests PRIVATE dao_core)
   dao_enable_warnings(dao-gff3-tests)
   add_test(NAME gff3 COMMAND dao-gff3-tests)
+
+  add_executable(dao-gff4-tests tests/gff4_tests.cpp)
+  target_link_libraries(dao-gff4-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-gff4-tests)
+  add_test(NAME gff4 COMMAND dao-gff4-tests)
 endif()

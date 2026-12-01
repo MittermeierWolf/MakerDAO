@@ -47,6 +47,9 @@ de referência e dados.
   proteção.
 - A validação GFF3 compara um digest FNV-1a 64 da árvore inteira por arquivo
   entre o C++ e o Python, além das contagens por lista de objetos.
+- GFF V4.0 é lido em duas camadas: estrutura (cabeçalho, templates e
+  declarações de campo) e valores; a estrutura é validada por digest antes de
+  decodificar listas grandes.
 
 ## Work State
 
@@ -309,12 +312,17 @@ de referência e dados.
   `modules/` reproduz os 605 arquivos e 71.706 objetos da validação anterior.
 - Digest FNV-1a por arquivo comparado com o oráculo Python nos 680 `.are`,
   incluindo structs aninhadas, listas e locstrings: saída idêntica.
-- Suíte de testes: 160 testes Python + 17 testes nativos passando (catálogo,
+- Leitor da estrutura GFF V4.0 (`CIF`/`ARL`/`RML`/`PHY`) com cabeçalho,
+  templates, declarações de campo, labels big-endian e flags.
+- `dao-gff4-scan` lê 29.767 arquivos (451.275 templates, 3.040.932 campos),
+  ignora 2.359 entradas que não são GFF4 e não tem erros; o digest por arquivo
+  é idêntico ao oráculo Python nos 29.767 arquivos.
+- Suíte de testes: 160 testes Python + 23 testes nativos passando (catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
   colisão de área, carregador de área, gerenciador de recursos, cache do
-  índice, runtime, campanha, GFF3, objetos de área, containers nativos e GFF3
-  nativo).
+  índice, runtime, campanha, GFF3, objetos de área, containers nativos, GFF3
+  nativo e estrutura GFF4 nativa).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -355,6 +363,10 @@ de referência e dados.
   apenas posição + resref.
 - Portar GFF V4.0 (`ARL`/`RML`/`PHY`) e `.opf`/`.phy` para o núcleo nativo,
   mantendo o Python como oráculo.
+- Decodificar valores GFF V4.0 (escalares, strings, referências, listas e
+  `generic`) e ligar `CIF`/`ARL`/`RML` ao runtime nativo.
+- Portar `.opf` e os campos de colisão de `.phy` usados pelo carregador de
+  área.
 - Consolidar o carregador de runtime sobre os leitores de formato:
   carregamento de área, logging de falhas e uso do cache do índice.
 - Confirmar por observação em runtime (não por análise estática) a ordem de
@@ -384,12 +396,13 @@ de referência e dados.
 
 ## Next Move
 
-Portar GFF V4.0 (`ARL`/`RML`/`PHY`) e `.opf`/`.phy` para o núcleo nativo,
-comparando com `gff4.py`, `area_layout.py`, `room_layout.py` e `area_scene.py`,
-mantendo o Python como oráculo. Em paralelo, resolver os templates dos objetos
-de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk table das locstrings, começando
-por nome, modelo, script, facção e estado inicial. Depois, implementar o índice
-e a resolução de recursos em C++ para montar o carregador de área nativo.
+Implementar a decodificação de valores GFF V4.0 no núcleo nativo — escalares,
+strings UTF-16/ASCII, `tlkstring`, vetores, matrizes, referências, listas e
+campos `generic` — e comparar com `gff4.py` em `CIF`, `ARL`, `RML` e `PHY`.
+Em seguida, portar `.opf` e os campos de colisão de `.phy` usados por
+`area_scene.py`. Em paralelo, resolver os templates dos objetos de área
+(`.utc`/`.utp`/`.utt`/`.utm`) e o talk table das locstrings. Depois, o índice e
+a resolução de recursos em C++ para montar o carregador de área nativo.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -406,16 +419,23 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/include/dao/bytes.hpp`
 - `native/include/dao/content/container.hpp`
 - `native/include/dao/gff3/gff3.hpp`
+- `native/include/dao/gff4/gff4.hpp`
+- `native/include/dao/hash/fnv1a.hpp`
 - `native/src/content/container.cpp`
 - `native/src/gff3/gff3.cpp`
+- `native/src/gff4/gff4.cpp`
 - `native/tools/dao-container-scan.cpp`
 - `native/tools/dao-gff3-dump.cpp`
 - `native/tools/dao-area-scan.cpp`
+- `native/tools/dao-gff4-scan.cpp`
 - `native/tools/compare_gff3_hash.py`
+- `native/tools/compare_gff4_structure.py`
 - `native/tests/container_tests.cpp`
 - `native/tests/gff3_tests.cpp`
+- `native/tests/gff4_tests.cpp`
 - `docs/native/phase-1-container-core.md`
 - `docs/native/phase-2-gff3-core.md`
+- `docs/native/phase-3-gff4-structure.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`

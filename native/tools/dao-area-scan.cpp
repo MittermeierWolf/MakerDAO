@@ -17,56 +17,13 @@
 
 #include "dao/content/container.hpp"
 #include "dao/gff3/gff3.hpp"
+#include "dao/hash/fnv1a.hpp"
 
 namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::uint64_t kFnvOffset = 14695981039346656037ULL;
-constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
-
-class Hasher {
- public:
-  void add(std::span<const std::byte> bytes) {
-    for (const auto value : bytes) {
-      hash_ ^= std::to_integer<unsigned char>(value);
-      hash_ *= kFnvPrime;
-    }
-  }
-
-  void add(std::string_view text) {
-    add(std::span<const std::byte>(reinterpret_cast<const std::byte*>(text.data()), text.size()));
-  }
-
-  void u32(std::uint32_t value) {
-    std::byte bytes[4];
-    for (std::size_t index = 0; index < 4; ++index) {
-      bytes[index] = static_cast<std::byte>((value >> (8 * index)) & 0xFF);
-    }
-    add(bytes);
-  }
-
-  void u64(std::uint64_t value) {
-    std::byte bytes[8];
-    for (std::size_t index = 0; index < 8; ++index) {
-      bytes[index] = static_cast<std::byte>((value >> (8 * index)) & 0xFF);
-    }
-    add(bytes);
-  }
-
-  void i64(std::int64_t value) { u64(std::bit_cast<std::uint64_t>(value)); }
-  void f64(double value) { u64(std::bit_cast<std::uint64_t>(value)); }
-
-  void str(std::string_view text) {
-    u32(static_cast<std::uint32_t>(text.size()));
-    add(text);
-  }
-
-  [[nodiscard]] std::uint64_t value() const { return hash_; }
-
- private:
-  std::uint64_t hash_ = kFnvOffset;
-};
+using Hasher = dao::hash::Fnv1a64;
 
 void hash_struct(Hasher& hasher, const dao::gff3::Struct3& value, std::set<std::uint32_t>& active);
 

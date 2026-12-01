@@ -10,8 +10,12 @@ executar o jogo mora aqui.
 - leitura de payload por entrada, com inflate zlib para entradas V2.1;
 - leitor GFF V3.2 (`ARE`, `.utp`, `.utc`, ...) com structs, fields, locstrings
   e listas;
-- scanners `dao-container-scan` e `dao-area-scan`, dumper `dao-gff3-dump`;
-- testes nativos dos layouts de container e de GFF3, incluindo casos de erro.
+- leitor da estrutura GFF V4.0 (`CIF`, `ARL`, `RML`, `PHY`): cabeçalho,
+  templates e declarações de campo, sem decodificar valores;
+- scanners `dao-container-scan`, `dao-area-scan` e `dao-gff4-scan`, dumper
+  `dao-gff3-dump`;
+- testes nativos dos layouts de container, GFF3 e estrutura GFF4, incluindo
+  casos de erro.
 
 ## Build
 
@@ -31,6 +35,7 @@ native/build/dao-container-scan --list "<root>/packages/core/env/lak100d/lak100d
 
 native/build/dao-gff3-dump "<file.are>" --summary
 native/build/dao-area-scan "<root>" > areas.tsv
+native/build/dao-gff4-scan "<root>" > gff4.tsv
 ```
 
 Os scanners leem apenas cabeçalhos, tabelas e os payloads `.are` em memória.
@@ -45,11 +50,15 @@ da árvore GFF3). O mesmo digest pode ser gerado pelo oráculo Python:
 PYTHONPATH=src .venv/bin/python native/tools/compare_gff3_hash.py "<root>" > python.tsv
 native/build/dao-area-scan "<root>" > native.tsv
 diff native.tsv python.tsv
+
+PYTHONPATH=src .venv/bin/python native/tools/compare_gff4_structure.py "<root>" > python4.tsv
+native/build/dao-gff4-scan "<root>" > native4.tsv
+diff native4.tsv python4.tsv
 ```
 
 ## Próximas camadas
 
-1. Templates de objeto (`.utc`, `.utp`, `.utt`, `.utm`) e talk table.
-2. GFF V4.0 (`ARL`, `RML`, `PHY`) e `.opf`/`.phy`.
-3. Índice e resolução de recursos.
-4. Carregador de área nativo.
+1. Decodificar valores GFF V4.0 (escalares, referências, listas, `generic`).
+2. Templates de objeto (`.utc`, `.utp`, `.utt`, `.utm`) e talk table.
+3. `.opf`/`.phy` e carregador de área nativo.
+4. Índice e resolução de recursos.
