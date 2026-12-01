@@ -404,7 +404,10 @@ de referência e dados.
   carregamento de área, logging de falhas e uso do cache do índice.
 - Confirmar por observação em runtime (não por análise estática) a ordem de
   busca de containers dentro de um pacote e a ativação de módulos/Addins,
-  hoje inferidas: 30.767 nomes empatam em camada e `Priority`.
+  hoje inferidas: 30.767 nomes empatam em camada e `Priority`. O indexador do
+  recompilado de Xbox 360 prefere `packages/core/data` a `modules/<módulo>/data`
+  quando o nome se repete, mas isso é uma pista do conversor de mods, não prova
+  da ordem do engine.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
 - Confirmar a prioridade entre `modelhierarchies.erf` de módulos/DLCs com o
   mesmo nome `.phy` e evoluir `area_scene` para o carregador do runtime.

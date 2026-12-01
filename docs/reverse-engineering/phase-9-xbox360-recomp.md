@@ -151,6 +151,20 @@ Labels de modelo (`.mmh`):
 - `packages/core/override` é aberto e listado mesmo quando não existe. O port
   já trata `override` como camada; isso confirma que a camada é válida mesmo
   sem o diretório na instalação.
+- No VFS do recompilado, overlays de mod são aplicados **antes** do disco, do
+  mais prioritário para o menos prioritário, e `packages/core/override` é um
+  desses overlays. Isso confirma `override` acima do conteúdo base, mas é o VFS
+  do host, não a ordem de busca interna do engine.
+- O indexador de arquivos do jogo no recompilado lê primeiro
+  `packages/core/data` e depois cada `modules/<módulo>/data`, mantendo o
+  primeiro nome encontrado. É uma pista de que o core vence empates com
+  módulos, mas não é prova da ordem do engine: o indexador existe para o
+  conversor de mods e ignora `Addins`.
+- A resolução de caminhos é case-insensitive por componente, como já observado
+  no port.
+- Os arquivos do jogo são ERF V2.0; V2.2 é o formato de DLC do PC (e o
+  recompilado recusa seu campo de criptografia). V2.1 ASCII aparece nos RIMs de
+  ambiente de alguns Addins.
 - O engine tem um caminho próprio de "sem occlusion queries" (um byte de flag
   que faz as queries reportarem visibilidade total). Útil se o renderer
   nativo tiver problemas com queries.
