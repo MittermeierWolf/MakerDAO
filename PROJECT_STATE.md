@@ -50,6 +50,14 @@ de referência e dados.
 - GFF V4.0 é lido em duas camadas: estrutura (cabeçalho, templates e
   declarações de campo) e valores; a estrutura é validada por digest antes de
   decodificar listas grandes.
+- O limite de profundidade do GFF4 é 64 níveis nos dois leitores. A maior
+  profundidade real da instalação é 37 (hierarquias de modelo em
+  `modelhierarchies.erf`); o limite é proteção contra ciclos, não limite do
+  formato.
+- Formatos de PC foram confirmados de forma independente pelo recompilado de
+  Xbox 360: GFF4 `PC  ` little-endian com strings UTF-16LE, ERF V2.0/V2.2 com
+  assinatura UTF-16 e tabelas 72/76 bytes, V2.2 com criptografia em
+  `(flags >> 4) & 0xF` e compressão no bit 29.
 
 ## Work State
 
@@ -317,12 +325,32 @@ de referência e dados.
 - `dao-gff4-scan` lê 29.767 arquivos (451.275 templates, 3.040.932 campos),
   ignora 2.359 entradas que não são GFF4 e não tem erros; o digest por arquivo
   é idêntico ao oráculo Python nos 29.767 arquivos.
-- Suíte de testes: 160 testes Python + 23 testes nativos passando (catálogo,
+- Decodificador de valores GFF V4.0 nativo (`Value4`, `FieldValue4`,
+  `Struct4`, `GFF4File`) com escalares, strings UTF-16/ASCII, talk strings,
+  vetores, matrizes, referências, listas e `generic` inline/lista/referência.
+- `dao-gff4-values` lê 29.767 arquivos, 1.547.144 structs e 6.784.384 campos,
+  ignora 2.359 entradas e não tem erros em 20,5 s. O digest FNV-1a por arquivo
+  é idêntico ao oráculo Python em todos os 29.767 arquivos.
+- O limite de profundidade GFF4 passou de 32 para 64. Os 50 `.phy` de
+  `packages/core/data/modelhierarchies.erf` e
+  `packages/core_ep1/data/modelhierarchies.erf` falhavam igualmente no Python
+  e no C++ (`generic nesting exceeds the depth limit`); a maior profundidade
+  medida é 37 (`c_mtenclea_0.phy`). Com 64, os 50 passam e a varredura fica
+  sem erros.
+- Fatos do recompilado de Xbox 360 registrados em
+  `docs/reverse-engineering/phase-9-xbox360-recomp.md`: formatos de PC
+  (GFF4/ERF/CURV/malha/modelo/DDS), comportamento do engine (lookup por label
+  com defaults, `override` listável, flag de occlusion queries, intervalo de
+  apresentação, tabela de opções) e o que não se aplica ao port.
+- Todos os 346 containers V2.2 da instalação têm flags `0x21`: criptografia
+  `2`, sem compressão. Ficam sob `Addins/` e explicam os 52 `.are` opacos como
+  conteúdo de DLC criptografado, não zlib.
+- Suíte de testes: 160 testes Python + 31 testes nativos passando (catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
   colisão de área, carregador de área, gerenciador de recursos, cache do
   índice, runtime, campanha, GFF3, objetos de área, containers nativos, GFF3
-  nativo e estrutura GFF4 nativa).
+  nativo, estrutura GFF4 nativa e valores GFF4 nativos).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -363,10 +391,11 @@ de referência e dados.
   apenas posição + resref.
 - Portar GFF V4.0 (`ARL`/`RML`/`PHY`) e `.opf`/`.phy` para o núcleo nativo,
   mantendo o Python como oráculo.
-- Decodificar valores GFF V4.0 (escalares, strings, referências, listas e
-  `generic`) e ligar `CIF`/`ARL`/`RML` ao runtime nativo.
 - Portar `.opf` e os campos de colisão de `.phy` usados pelo carregador de
   área.
+- Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
+  registrados em `docs/reverse-engineering/phase-9-xbox360-recomp.md` antes de
+  escrever os leitores correspondentes.
 - Consolidar o carregador de runtime sobre os leitores de formato:
   carregamento de área, logging de falhas e uso do cache do índice.
 - Confirmar por observação em runtime (não por análise estática) a ordem de
@@ -390,19 +419,21 @@ de referência e dados.
   execução (Windows/Wine) ou observação em runtime; ambos dependem do usuário.
 - Semântica completa de `State`, autorização e flags de proteção V2.2 ainda
   desconhecida para o runtime.
-- Os 52 `.are` de `designerareas.erf` em containers V2.2 não são zlib e o
-  payload não é GFF3 legível como armazenado; precisam da camada de proteção
-  V2.2 antes de entrar no leitor de áreas.
+- Os 52 `.are` de `designerareas.erf` em containers V2.2 pertencem a Addins de
+  DLC criptografado: todos os 346 containers V2.2 têm flags `0x21`
+  (criptografia `2`, sem compressão) e os payloads não são zlib nem GFF
+  legível. Sem a chave de DLC, continuam fora do leitor de áreas; não tentar
+  quebrar a proteção.
 
 ## Next Move
 
-Implementar a decodificação de valores GFF V4.0 no núcleo nativo — escalares,
-strings UTF-16/ASCII, `tlkstring`, vetores, matrizes, referências, listas e
-campos `generic` — e comparar com `gff4.py` em `CIF`, `ARL`, `RML` e `PHY`.
-Em seguida, portar `.opf` e os campos de colisão de `.phy` usados por
-`area_scene.py`. Em paralelo, resolver os templates dos objetos de área
-(`.utc`/`.utp`/`.utt`/`.utm`) e o talk table das locstrings. Depois, o índice e
-a resolução de recursos em C++ para montar o carregador de área nativo.
+Portar `.opf` e os campos de colisão de `.phy` usados por `area_scene.py`
+para o núcleo nativo, ligando `ARL`/`RML` ao carregador de área. Em paralelo,
+resolver os templates dos objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o
+talk table das locstrings. Depois, implementar o índice e a resolução de
+recursos em C++ para montar o carregador de área nativo. Os labels de
+malha/modelo e as curvas `CURV` do recompilado de Xbox 360 devem ser
+confirmados nos arquivos de PC antes de escrever esses leitores.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -428,14 +459,18 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/dao-gff3-dump.cpp`
 - `native/tools/dao-area-scan.cpp`
 - `native/tools/dao-gff4-scan.cpp`
+- `native/tools/dao-gff4-values.cpp`
 - `native/tools/compare_gff3_hash.py`
 - `native/tools/compare_gff4_structure.py`
+- `native/tools/compare_gff4_values.py`
 - `native/tests/container_tests.cpp`
 - `native/tests/gff3_tests.cpp`
 - `native/tests/gff4_tests.cpp`
+- `native/tests/gff4_values_tests.cpp`
 - `docs/native/phase-1-container-core.md`
 - `docs/native/phase-2-gff3-core.md`
 - `docs/native/phase-3-gff4-structure.md`
+- `docs/native/phase-4-gff4-values.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`
@@ -482,6 +517,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `docs/reverse-engineering/phase-6-gff-module-config.md`
 - `docs/reverse-engineering/phase-7-area-resources.md`
 - `docs/reverse-engineering/phase-8-executable-protection.md`
+- `docs/reverse-engineering/phase-9-xbox360-recomp.md`
 - `PROJECT_STATE.md`
 
 ## Important Context
@@ -558,6 +594,17 @@ decifrada, não novas buscas no arquivo em disco.
   colisão são um caso válido e não indicam leitura falha.
 - `.phy` `6240` não é escala geométrica; `6076` é escala de build do PhysX.
   Nenhum dos dois deve ser aplicado aos vértices.
+- GFF4 de PC usa plataforma `PC  `, little-endian e strings UTF-16LE; o
+  engine procura campos por label e usa default quando o campo falta. O limite
+  de profundidade é 64, com máximo real medido de 37 nas hierarquias de modelo.
+- ERF/RIM de PC V2.0/V2.2 têm assinatura UTF-16LE e tabelas de 72/76 bytes;
+  V2.1 ASCII de 44 bytes também aparece nos RIMs de ambiente de Addins. Os 346
+  containers V2.2 têm flags `0x21` (criptografia `2`) e são conteúdo de DLC
+  ilegível sem a chave.
+- Fatos do recompilado de Xbox 360 estão em
+  `docs/reverse-engineering/phase-9-xbox360-recomp.md`; nenhum código do
+  repositório foi copiado. Endereços, XEX/STFS/XMA, tiling Xenos e o renderer
+  do Xenia não se aplicam ao port de PC.
 - Os modelos compartilhados (props, escadas, vegetação) não estão no diretório
   do ambiente: ficam em `packages/core/data/modelhierarchies.erf`. A resolução
   da colisão de área consulta primeiro os RIMs do ambiente e depois o índice

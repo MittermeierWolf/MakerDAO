@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -102,5 +104,85 @@ class GFF4Error : public std::runtime_error {
 
 /// Read the header and struct templates of a GFF V4.0 file from disk.
 [[nodiscard]] GFF4Structure read_gff4_structure(const std::filesystem::path& path);
+
+/// A decoded GFF4 value. The Python oracle models the same union as ``None``,
+/// ``int``, ``float``, ``str``, ``dict`` (talk string), ``list`` and
+/// ``Struct``; the C++ type keeps an explicit discriminant so serialization
+/// and digests stay unambiguous.
+enum class ValueKind : std::uint8_t {
+  none,
+  integer,
+  number,
+  text,
+  tlk,
+  numbers,
+  struct_value,
+  list,
+};
+
+struct Struct4;
+using Struct4Ptr = std::shared_ptr<Struct4>;
+
+struct Value4 {
+  ValueKind kind = ValueKind::none;
+  std::int64_t integer = 0;
+  double number = 0.0;
+  std::string text;
+  std::uint32_t strref = 0;
+  std::vector<double> numbers;
+  Struct4Ptr structure;
+  std::vector<Value4> list;
+
+  [[nodiscard]] bool is_none() const noexcept { return kind == ValueKind::none; }
+};
+
+struct FieldValue4 {
+  std::uint32_t label = 0;
+  std::uint16_t type = 0;
+  std::string type_name;
+  bool is_list = false;
+  Value4 value;
+  std::optional<std::string> label_tag;
+  std::optional<std::string_view> label_name;
+};
+
+struct Struct4 {
+  std::int32_t template_index = -1;
+  std::uint32_t label = 0;
+  std::uint32_t position = 0;
+  std::vector<FieldValue4> fields;
+  std::optional<std::string> label_tag;
+
+  [[nodiscard]] const FieldValue4* get(std::uint32_t field_label) const noexcept;
+};
+
+struct GFF4File {
+  std::string source;
+  GFF4Header header;
+  std::vector<StructTemplate> templates;
+  Struct4Ptr top_level;
+
+  [[nodiscard]] const StructTemplate& template_by_index(std::int32_t index) const;
+};
+
+using LabelSet = std::set<std::uint32_t>;
+
+/// Decode every value reachable from the top-level struct. This can be
+/// expensive for area layouts with very large lists; prefer
+/// ``parse_gff4_selected`` when only part of the tree is needed.
+[[nodiscard]] GFF4File parse_gff4(std::span<const std::byte> data, std::string source = {});
+
+/// Decode selected values. ``include`` limits the top-level struct to the given
+/// labels (nested structs keep all their fields) and ``skip`` removes labels at
+/// any depth, mirroring the Python oracle.
+[[nodiscard]] GFF4File parse_gff4_selected(std::span<const std::byte> data,
+                                           const LabelSet* include = nullptr,
+                                           const LabelSet& skip = {},
+                                           std::string source = {});
+
+[[nodiscard]] GFF4File read_gff4(const std::filesystem::path& path);
+[[nodiscard]] GFF4File read_gff4_selected(const std::filesystem::path& path,
+                                          const LabelSet* include = nullptr,
+                                          const LabelSet& skip = {});
 
 }  // namespace dao::gff4

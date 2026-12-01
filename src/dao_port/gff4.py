@@ -98,7 +98,11 @@ KNOWN_FIELD_LABELS = {
 STRUCT_TEMPLATE_SIZE = 16
 FIELD_DECLARATION_SIZE = 12
 GENERIC_SIZE = 8  # one generic element: typeAndFlags word followed by payload
-MAX_DEPTH = 32
+# A struct field adds one level and a generic element adds two, so this is
+# about 32 nested structs. The deepest value in the retail installation is 37
+# (``c_mtenclea_0.phy`` in ``packages/core/data/modelhierarchies.erf``); the
+# limit stays a guard against cyclic references, not a format limit.
+MAX_DEPTH = 64
 MAX_ELEMENTS = 100_000
 
 
