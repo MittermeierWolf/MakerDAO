@@ -412,6 +412,8 @@ de referência e dados.
   - `0e20172 Port GFF V3.2 ARE reader to the native core`
   - `068b196 Add GFF V4.0 structural reader to the native core`
   - `2e3be3f Decode GFF V4.0 values in the native core`
+  - `6e2a687 Port PhysX .phy and .opf collision to the native core`
+  - `b1d2629 Port room layout RML reading to the native core`
 
 ### Active
 
