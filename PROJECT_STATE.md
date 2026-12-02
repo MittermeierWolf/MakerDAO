@@ -442,6 +442,7 @@ de referência e dados.
   - `6e2a687 Port PhysX .phy and .opf collision to the native core`
   - `b1d2629 Port room layout RML reading to the native core`
   - `4959bc8 Port content catalog and resource index to the native core`
+  - `1881169 Port ARL area layout and navigation to the native core`
 
 ### Active
 
