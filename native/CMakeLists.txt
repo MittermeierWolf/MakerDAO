@@ -19,7 +19,9 @@ function(dao_enable_warnings target)
 endfunction()
 
 add_library(dao_core STATIC
+  src/content/catalog.cpp
   src/content/container.cpp
+  src/content/resource_index.cpp
   src/gff3/gff3.cpp
   src/gff4/gff4.cpp
   src/physics/opf_scene.cpp
@@ -64,6 +66,14 @@ add_executable(dao-rml-scan tools/dao-rml-scan.cpp)
 target_link_libraries(dao-rml-scan PRIVATE dao_core)
 dao_enable_warnings(dao-rml-scan)
 
+add_executable(dao-content-catalog tools/dao-content-catalog.cpp)
+target_link_libraries(dao-content-catalog PRIVATE dao_core)
+dao_enable_warnings(dao-content-catalog)
+
+add_executable(dao-resource-index tools/dao-resource-index.cpp)
+target_link_libraries(dao-resource-index PRIVATE dao_core)
+dao_enable_warnings(dao-resource-index)
+
 if(DAO_BUILD_TESTS)
   enable_testing()
   add_executable(dao-container-tests tests/container_tests.cpp)
@@ -95,4 +105,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-room-layout-tests PRIVATE dao_core)
   dao_enable_warnings(dao-room-layout-tests)
   add_test(NAME room-layout COMMAND dao-room-layout-tests)
+
+  add_executable(dao-content-index-tests tests/content_index_tests.cpp)
+  target_link_libraries(dao-content-index-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-content-index-tests)
+  add_test(NAME content-index COMMAND dao-content-index-tests)
 endif()

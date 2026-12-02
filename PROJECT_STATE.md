@@ -367,15 +367,28 @@ de referência e dados.
 - `dao-rml-scan` lê 9.870 `.rml` de 216 containers, com 226.710 modelos e
   0 erros em 1,4 s. O digest FNV-1a por layout é idêntico ao oráculo Python nos
   9.870 arquivos.
-- Suíte de testes: 160 testes Python + suíte nativa (6 executáveis: container,
-  GFF3, GFF4, valores GFF4, física e room layout) passando. A suíte cobre
-  catálogo,
+- Catálogo nativo de conteúdo em `native/src/content/catalog.cpp`: lê os
+  manifestos de `Addins` e `Offers` com o parser XML do núcleo, extrai
+  `AddInItem`/`OfferItem` (UID, nome, módulo estendido, prioridade, `Enabled`,
+  `State`, autorização, apresentação, formato, `BioWare`, título e
+  dependências) e produz ordem dependência-primeiro. Na instalação são 28 itens
+  (19 Addins, 9 Offers, 19 habilitados), 0 erros e 0 avisos.
+- Índice nativo de recursos em `native/src/content/resource_index.cpp`: 225.128
+  nomes, 309.667 candidatos e 48.337 colisões em 0,5 s, com as mesmas camadas,
+  precedências, idiomas e metadados de Addin do oráculo Python. As 309.667
+  linhas foram comparadas linha a linha e são **idênticas**.
+- Resolução nativa (`candidate_is_loadable`, `resolve_candidates`,
+  `select_for_language`) aplica `Enabled`, idioma e a ordem
+  precedência → `Priority` → caminho.
+- Suíte de testes: 160 testes Python + suíte nativa (7 executáveis: container,
+  GFF3, GFF4, valores GFF4, física, room layout e conteúdo/índice) passando. A
+  suíte cobre catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
   colisão de área, carregador de área, gerenciador de recursos, cache do
   índice, runtime, campanha, GFF3, objetos de área, containers nativos, GFF3
-  nativo, estrutura GFF4 nativa, valores GFF4 nativos, física nativa e room
-  layout nativo).
+  nativo, estrutura GFF4 nativa, valores GFF4 nativos, física nativa, room
+  layout nativo e catálogo/índice nativos).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -422,8 +435,7 @@ de referência e dados.
   apenas posição + resref.
 - Portar o carregador de área para o núcleo nativo, ligando `ARL`/`RML`
   (já lidos) a `.phy`/`.opf` e ao índice de recursos.
-- Implementar o índice e a resolução de recursos em C++ para montar o
-  carregador de área nativo.
+- Portar `resource_manager.py` e `index_cache.py` sobre o índice nativo.
 - Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
   registrados em `docs/reverse-engineering/phase-9-xbox360-recomp.md` antes de
   escrever os leitores correspondentes.
@@ -464,10 +476,10 @@ de referência e dados.
 Portar o carregador de área para o núcleo nativo, ligando `ARL`/`RML` (já
 lidos) a `.phy`/`.opf` e ao índice de recursos. Em paralelo, resolver os
 templates dos objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk table das
-locstrings. Depois, implementar o índice e a resolução de recursos em C++ para
-montar o carregador de área nativo. Os labels de malha/modelo e as curvas
-`CURV` do recompilado de Xbox 360 devem ser confirmados nos arquivos de PC
-antes de escrever esses leitores.
+locstrings. Em seguida, portar `resource_manager.py` e `index_cache.py` sobre o
+índice nativo. Os labels de malha/modelo e as curvas `CURV` do recompilado de
+Xbox 360 devem ser confirmados nos arquivos de PC antes de escrever esses
+leitores.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -482,7 +494,9 @@ decifrada, não novas buscas no arquivo em disco.
 - `src/dao_port/resource_index.py`
 - `native/CMakeLists.txt`
 - `native/include/dao/bytes.hpp`
+- `native/include/dao/content/catalog.hpp`
 - `native/include/dao/content/container.hpp`
+- `native/include/dao/content/resource_index.hpp`
 - `native/include/dao/gff3/gff3.hpp`
 - `native/include/dao/gff4/gff4.hpp`
 - `native/include/dao/hash/fnv1a.hpp`
@@ -491,7 +505,9 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/include/dao/physics/opf_scene.hpp`
 - `native/include/dao/xml/xml.hpp`
 - `native/include/dao/world/room_layout.hpp`
+- `native/src/content/catalog.cpp`
 - `native/src/content/container.cpp`
+- `native/src/content/resource_index.cpp`
 - `native/src/gff3/gff3.cpp`
 - `native/src/gff4/gff4.cpp`
 - `native/src/physics/pose.cpp`
@@ -507,24 +523,30 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/dao-phy-scan.cpp`
 - `native/tools/dao-opf-scan.cpp`
 - `native/tools/dao-rml-scan.cpp`
+- `native/tools/dao-content-catalog.cpp`
+- `native/tools/dao-resource-index.cpp`
 - `native/tools/compare_gff3_hash.py`
 - `native/tools/compare_gff4_structure.py`
 - `native/tools/compare_gff4_values.py`
 - `native/tools/compare_phy_scan.py`
 - `native/tools/compare_opf_scan.py`
 - `native/tools/compare_rml_scan.py`
+- `native/tools/compare_content_catalog.py`
+- `native/tools/compare_resource_index.py`
 - `native/tests/container_tests.cpp`
 - `native/tests/gff3_tests.cpp`
 - `native/tests/gff4_tests.cpp`
 - `native/tests/gff4_values_tests.cpp`
 - `native/tests/physics_tests.cpp`
 - `native/tests/room_layout_tests.cpp`
+- `native/tests/content_index_tests.cpp`
 - `docs/native/phase-1-container-core.md`
 - `docs/native/phase-2-gff3-core.md`
 - `docs/native/phase-3-gff4-structure.md`
 - `docs/native/phase-4-gff4-values.md`
 - `docs/native/phase-5-physics.md`
 - `docs/native/phase-6-room-layout.md`
+- `docs/native/phase-7-resource-index.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`

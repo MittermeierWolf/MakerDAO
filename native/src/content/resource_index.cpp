@@ -1,0 +1,296 @@
+#include "dao/content/resource_index.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "dao/content/catalog.hpp"
+#include "dao/content/container.hpp"
+
+namespace dao::content {
+namespace {
+
+namespace fs = std::filesystem;
+
+[[nodiscard]] std::string lower_ascii(std::string value) {
+  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character) {
+    return static_cast<char>(std::tolower(character));
+  });
+  return value;
+}
+
+[[nodiscard]] std::vector<std::string> path_segments(std::string_view path) {
+  std::vector<std::string> segments;
+  std::size_t start = 0;
+  for (;;) {
+    const auto slash = path.find('/', start);
+    const auto end = slash == std::string_view::npos ? path.size() : slash;
+    segments.emplace_back(path.substr(start, end - start));
+    if (slash == std::string_view::npos) {
+      break;
+    }
+    start = slash + 1;
+  }
+  return segments;
+}
+
+[[nodiscard]] bool is_language_segment(std::string_view segment) {
+  if (segment.size() != 5 || segment[2] != '-') {
+    return false;
+  }
+  for (std::size_t index = 0; index < 5; ++index) {
+    if (index == 2) {
+      continue;
+    }
+    const auto character = static_cast<unsigned char>(segment[index]);
+    if (!std::isalpha(character)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+[[nodiscard]] bool contains(const std::vector<std::string>& segments, std::string_view value) {
+  return std::find(segments.begin(), segments.end(), value) != segments.end();
+}
+
+[[nodiscard]] fs::path resolve_root(const fs::path& root) {
+  std::error_code error;
+  const auto absolute = fs::absolute(root, error);
+  if (error) {
+    return root;
+  }
+  const auto canonical = fs::weakly_canonical(absolute, error);
+  return error ? absolute : canonical;
+}
+
+[[nodiscard]] bool has_container_suffix(std::string_view name) {
+  if (name.size() < 4) {
+    return false;
+  }
+  const auto suffix = name.substr(name.size() - 4);
+  std::string lowered(suffix);
+  lowered = lower_ascii(std::move(lowered));
+  return lowered == ".erf" || lowered == ".rim";
+}
+
+[[nodiscard]] std::vector<fs::path> container_paths(const fs::path& root) {
+  std::vector<fs::path> paths;
+  std::error_code error;
+  for (fs::recursive_directory_iterator iterator(
+           root, fs::directory_options::skip_permission_denied, error),
+       end;
+       iterator != end; iterator.increment(error)) {
+    if (error) {
+      error.clear();
+      continue;
+    }
+    if (!iterator->is_regular_file(error)) {
+      continue;
+    }
+    if (has_container_suffix(iterator->path().filename().string())) {
+      paths.push_back(iterator->path());
+    }
+  }
+  std::sort(paths.begin(), paths.end(), [](const fs::path& left, const fs::path& right) {
+    return left.string() < right.string();
+  });
+  return paths;
+}
+
+}  // namespace
+
+std::optional<std::string> detect_language(std::string_view relative_path) {
+  const auto raw = path_segments(relative_path);
+  std::vector<std::string> segments;
+  segments.reserve(raw.size());
+  for (const auto& segment : raw) {
+    segments.push_back(lower_ascii(segment));
+  }
+
+  // (?:^|/)(?:audio/vo|vo|loc|localization)/([a-z]{2}-[a-z]{2})(?:/|$)
+  for (std::size_t index = 0; index < segments.size(); ++index) {
+    if (segments[index] == "audio" && index + 2 < segments.size() &&
+        segments[index + 1] == "vo" && is_language_segment(segments[index + 2])) {
+      return segments[index + 2];
+    }
+    if ((segments[index] == "vo" || segments[index] == "loc" ||
+         segments[index] == "localization") &&
+        index + 1 < segments.size() && is_language_segment(segments[index + 1])) {
+      return segments[index + 1];
+    }
+  }
+
+  // (?:^|/)([a-z]{2}-[a-z]{2})(?:/|$)
+  for (const auto& segment : segments) {
+    if (is_language_segment(segment)) {
+      return segment;
+    }
+  }
+  return std::nullopt;
+}
+
+std::pair<std::string, int> layer_for(std::string_view relative_path) {
+  auto segments = path_segments(relative_path);
+  for (auto& segment : segments) {
+    segment = lower_ascii(std::move(segment));
+  }
+  if (contains(segments, "override")) {
+    return {"override", 400};
+  }
+  if (contains(segments, "addins")) {
+    return {"addins", 300};
+  }
+  if (contains(segments, "modules") && contains(segments, "patch")) {
+    return {"modules_patch", 250};
+  }
+  if (contains(segments, "modules")) {
+    return {"modules", 200};
+  }
+  if (contains(segments, "packages") && contains(segments, "patch")) {
+    return {"packages_patch", 150};
+  }
+  if (contains(segments, "packages")) {
+    return {"packages", 100};
+  }
+  return {"other", 0};
+}
+
+std::vector<ResourceCandidate> select_for_language(
+    const std::vector<ResourceCandidate>& candidates, std::string_view language) {
+  const auto wanted = lower_ascii(std::string(language));
+  std::vector<ResourceCandidate> result;
+  for (const auto& candidate : candidates) {
+    if (!candidate.language || *candidate.language == wanted) {
+      result.push_back(candidate);
+    }
+  }
+  return result;
+}
+
+bool candidate_order_less(const ResourceCandidate& left, const ResourceCandidate& right) {
+  if (left.precedence != right.precedence) {
+    return left.precedence > right.precedence;
+  }
+  const auto left_priority = -(left.manifest_priority.value_or(-1));
+  const auto right_priority = -(right.manifest_priority.value_or(-1));
+  if (left_priority != right_priority) {
+    return left_priority < right_priority;
+  }
+  return lower_ascii(left.container) < lower_ascii(right.container);
+}
+
+bool candidate_is_loadable(const ResourceCandidate& candidate,
+                           const std::optional<std::string>& language,
+                           bool include_disabled) {
+  if (!include_disabled && candidate.content_enabled.has_value() &&
+      !*candidate.content_enabled) {
+    return false;
+  }
+  if (language && candidate.language &&
+      *candidate.language != lower_ascii(*language)) {
+    return false;
+  }
+  return true;
+}
+
+std::vector<ResourceCandidate> resolve_candidates(
+    const std::vector<ResourceCandidate>& candidates,
+    const std::optional<std::string>& language, bool include_disabled) {
+  std::vector<ResourceCandidate> kept;
+  for (const auto& candidate : candidates) {
+    if (candidate_is_loadable(candidate, language, include_disabled)) {
+      kept.push_back(candidate);
+    }
+  }
+  std::stable_sort(kept.begin(), kept.end(), candidate_order_less);
+  return kept;
+}
+
+std::map<std::string, std::vector<ResourceCandidate>> build_index(const fs::path& root,
+                                                                  std::uint32_t max_entries) {
+  const auto root_path = resolve_root(root);
+  const auto catalog = load_catalog(root_path);
+
+  std::unordered_map<std::string, const ContentItem*> addin_metadata;
+  for (const auto& item : catalog.items) {
+    if (item.kind != "addin") {
+      continue;
+    }
+    const auto directory = fs::path(item.manifest).parent_path().filename().string();
+    addin_metadata[lower_ascii(directory)] = &item;
+  }
+
+  std::map<std::string, std::vector<ResourceCandidate>> index;
+  ContainerOptions options;
+  options.max_entries = max_entries;
+
+  for (const auto& container_path : container_paths(root_path)) {
+    Container container;
+    try {
+      container = read_container(container_path, options);
+    } catch (const std::exception&) {
+      continue;
+    }
+    if (!container.supported) {
+      continue;
+    }
+
+    const auto relative_path = container_path.lexically_relative(root_path);
+    const auto relative = relative_path.generic_string();
+    const auto [layer, precedence] = layer_for(relative);
+
+    const ContentItem* content = nullptr;
+    if (layer == "addins") {
+      const auto parts = path_segments(relative);
+      if (parts.size() > 1) {
+        const auto found = addin_metadata.find(lower_ascii(parts[1]));
+        if (found != addin_metadata.end()) {
+          content = found->second;
+        }
+      }
+    }
+
+    const auto language = detect_language(relative);
+    const auto version = std::string(to_string(container.version));
+
+    for (const auto& entry : container.entries) {
+      if (entry.name.empty()) {
+        continue;
+      }
+      ResourceCandidate candidate;
+      candidate.name = entry.name;
+      candidate.container = relative;
+      candidate.version = version;
+      candidate.offset = entry.offset;
+      candidate.stored_bytes = entry.stored_bytes;
+      candidate.unpacked_bytes = entry.unpacked_bytes;
+      candidate.layer = layer;
+      candidate.precedence = precedence;
+      if (content != nullptr) {
+        candidate.content_uid = content->uid;
+        candidate.manifest_priority = content->priority;
+        candidate.content_enabled = content->enabled;
+        candidate.content_module = content->uid;
+        candidate.extends_module = content->extended_module_uid;
+      }
+      candidate.language = language;
+      index[entry.name].push_back(std::move(candidate));
+    }
+  }
+
+  for (auto& [name, candidates] : index) {
+    static_cast<void>(name);
+    std::stable_sort(candidates.begin(), candidates.end(), candidate_order_less);
+  }
+  return index;
+}
+
+}  // namespace dao::content
