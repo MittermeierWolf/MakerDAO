@@ -25,6 +25,7 @@ add_library(dao_core STATIC
   src/physics/opf_scene.cpp
   src/physics/phy_scene.cpp
   src/physics/pose.cpp
+  src/world/room_layout.cpp
   src/xml/xml.cpp
 )
 target_include_directories(dao_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -59,6 +60,10 @@ add_executable(dao-opf-scan tools/dao-opf-scan.cpp)
 target_link_libraries(dao-opf-scan PRIVATE dao_core)
 dao_enable_warnings(dao-opf-scan)
 
+add_executable(dao-rml-scan tools/dao-rml-scan.cpp)
+target_link_libraries(dao-rml-scan PRIVATE dao_core)
+dao_enable_warnings(dao-rml-scan)
+
 if(DAO_BUILD_TESTS)
   enable_testing()
   add_executable(dao-container-tests tests/container_tests.cpp)
@@ -85,4 +90,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-physics-tests PRIVATE dao_core)
   dao_enable_warnings(dao-physics-tests)
   add_test(NAME physics COMMAND dao-physics-tests)
+
+  add_executable(dao-room-layout-tests tests/room_layout_tests.cpp)
+  target_link_libraries(dao-room-layout-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-room-layout-tests)
+  add_test(NAME room-layout COMMAND dao-room-layout-tests)
 endif()
