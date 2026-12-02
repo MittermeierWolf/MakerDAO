@@ -27,6 +27,8 @@ add_library(dao_core STATIC
   src/physics/opf_scene.cpp
   src/physics/phy_scene.cpp
   src/physics/pose.cpp
+  src/world/area_layout.cpp
+  src/world/navigation.cpp
   src/world/room_layout.cpp
   src/xml/xml.cpp
 )
@@ -74,6 +76,10 @@ add_executable(dao-resource-index tools/dao-resource-index.cpp)
 target_link_libraries(dao-resource-index PRIVATE dao_core)
 dao_enable_warnings(dao-resource-index)
 
+add_executable(dao-area-layout-scan tools/dao-area-layout-scan.cpp)
+target_link_libraries(dao-area-layout-scan PRIVATE dao_core)
+dao_enable_warnings(dao-area-layout-scan)
+
 if(DAO_BUILD_TESTS)
   enable_testing()
   add_executable(dao-container-tests tests/container_tests.cpp)
@@ -110,4 +116,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-content-index-tests PRIVATE dao_core)
   dao_enable_warnings(dao-content-index-tests)
   add_test(NAME content-index COMMAND dao-content-index-tests)
+
+  add_executable(dao-area-layout-tests tests/area_layout_tests.cpp)
+  target_link_libraries(dao-area-layout-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-area-layout-tests)
+  add_test(NAME area-layout COMMAND dao-area-layout-tests)
 endif()

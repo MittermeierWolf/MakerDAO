@@ -380,15 +380,29 @@ de referência e dados.
 - Resolução nativa (`candidate_is_loadable`, `resolve_candidates`,
   `select_for_language`) aplica `Enabled`, idioma e a ordem
   precedência → `Priority` → caminho.
-- Suíte de testes: 160 testes Python + suíte nativa (7 executáveis: container,
-  GFF3, GFF4, valores GFF4, física, room layout e conteúdo/índice) passando. A
+- Leitor nativo de layout de área em `native/src/world/area_layout.cpp`:
+  `ARL V4.0`, `AREA` (id, nome, layout, ponto inicial, skydome, vento, centro,
+  minimapa, corte, subconjunto de luz, chunk) e lista `ROOM` (id, arquivo,
+  bounds). O `include` limita só o topo; o `skip` remove as listas volumosas de
+  navegação em qualquer profundidade.
+- Leitor nativo de navegação em `native/src/world/navigation.cpp`: localiza
+  `AREA_PATHFIND_EXPORT`/`ARPA_AREA_GRID` e lê `NAVI` com `locate_list`,
+  guardando `data` (`u8`), `height` (`i16`), `room_id` (`i8`), `link` (`u8`) e
+  `link_id` (ausente nas áreas amostradas) como `TypedArray` de bytes
+  little-endian. O limite é 4.000.000 de células; `HEIGHT_SCALE = 16`.
+- `dao-area-layout-scan` lê 216 `.arl`, 5.465 salas e 35.830.775 células em
+  1,3 s, sem erros. As 216 linhas, incluindo contagens, faixas e o digest
+  FNV-1a de cada árvore, são **idênticas** ao oráculo Python.
+- Suíte de testes: 160 testes Python + suíte nativa (8 executáveis: container,
+  GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice e layout de
+  área/navegação) passando. A
   suíte cobre catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
   colisão de área, carregador de área, gerenciador de recursos, cache do
   índice, runtime, campanha, GFF3, objetos de área, containers nativos, GFF3
   nativo, estrutura GFF4 nativa, valores GFF4 nativos, física nativa, room
-  layout nativo e catálogo/índice nativos).
+  layout nativo, catálogo/índice nativos e layout de área/navegação nativos).
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -434,9 +448,13 @@ de referência e dados.
 - Ler os templates dos objetos de área (`.utc`, `.utp`, `.utt`, `.utm`) e o
   talk table das locstrings, para que criaturas e placeables deixem de ser
   apenas posição + resref.
-- Portar o carregador de área para o núcleo nativo, ligando `ARL`/`RML`
-  (já lidos) a `.phy`/`.opf` e ao índice de recursos.
-- Portar `resource_manager.py` e `index_cache.py` sobre o índice nativo.
+- Portar `model_collision.py` e `area_collision.py` para o núcleo nativo sobre
+  pose, `.phy`, `.opf`, `.rml` e o índice; unir o `.opf` estático às malhas
+  `.phy` dos modelos com `MODEL_GROUP = -2`.
+- Portar `area_scene.py` e `resource_manager.py` sobre o índice nativo e
+  comparar uma amostra de áreas (`arena`, `lak100d`, `brc000d`).
+- Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
+  ser aceitável.
 - Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
   registrados em `docs/reverse-engineering/phase-9-xbox360-recomp.md` antes de
   escrever os leitores correspondentes.
@@ -474,11 +492,12 @@ de referência e dados.
 
 ## Next Move
 
-Portar o carregador de área para o núcleo nativo, ligando `ARL`/`RML` (já
-lidos) a `.phy`/`.opf` e ao índice de recursos. Em paralelo, resolver os
+Portar `model_collision.py` e `area_collision.py` para o núcleo nativo, ligando
+`ARL`/`RML`/navegação (já lidos) a `.phy`/`.opf` e ao índice de recursos. Em
+seguida, portar `area_scene.py` e `resource_manager.py` e comparar as áreas
+`arena`, `lak100d` e `brc000d` com o oráculo Python. Em paralelo, resolver os
 templates dos objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk table das
-locstrings. Em seguida, portar `resource_manager.py` e `index_cache.py` sobre o
-índice nativo. Os labels de malha/modelo e as curvas `CURV` do recompilado de
+locstrings. Os labels de malha/modelo e as curvas `CURV` do recompilado de
 Xbox 360 devem ser confirmados nos arquivos de PC antes de escrever esses
 leitores.
 
@@ -505,6 +524,8 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/include/dao/physics/phy_scene.hpp`
 - `native/include/dao/physics/opf_scene.hpp`
 - `native/include/dao/xml/xml.hpp`
+- `native/include/dao/world/area_layout.hpp`
+- `native/include/dao/world/navigation.hpp`
 - `native/include/dao/world/room_layout.hpp`
 - `native/src/content/catalog.cpp`
 - `native/src/content/container.cpp`
@@ -514,6 +535,8 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/src/physics/pose.cpp`
 - `native/src/physics/phy_scene.cpp`
 - `native/src/physics/opf_scene.cpp`
+- `native/src/world/area_layout.cpp`
+- `native/src/world/navigation.cpp`
 - `native/src/world/room_layout.cpp`
 - `native/src/xml/xml.cpp`
 - `native/tools/dao-container-scan.cpp`
@@ -526,6 +549,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/dao-rml-scan.cpp`
 - `native/tools/dao-content-catalog.cpp`
 - `native/tools/dao-resource-index.cpp`
+- `native/tools/dao-area-layout-scan.cpp`
 - `native/tools/compare_gff3_hash.py`
 - `native/tools/compare_gff4_structure.py`
 - `native/tools/compare_gff4_values.py`
@@ -534,6 +558,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/compare_rml_scan.py`
 - `native/tools/compare_content_catalog.py`
 - `native/tools/compare_resource_index.py`
+- `native/tools/compare_area_layout_scan.py`
 - `native/tests/container_tests.cpp`
 - `native/tests/gff3_tests.cpp`
 - `native/tests/gff4_tests.cpp`
@@ -541,6 +566,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tests/physics_tests.cpp`
 - `native/tests/room_layout_tests.cpp`
 - `native/tests/content_index_tests.cpp`
+- `native/tests/area_layout_tests.cpp`
 - `docs/native/phase-1-container-core.md`
 - `docs/native/phase-2-gff3-core.md`
 - `docs/native/phase-3-gff4-structure.md`
@@ -548,6 +574,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `docs/native/phase-5-physics.md`
 - `docs/native/phase-6-room-layout.md`
 - `docs/native/phase-7-resource-index.md`
+- `docs/native/phase-8-area-layout-navigation.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`
