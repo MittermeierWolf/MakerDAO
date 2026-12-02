@@ -807,6 +807,77 @@ const StructTemplate& GFF4File::template_by_index(std::int32_t index) const {
   return templates[static_cast<std::size_t>(index)];
 }
 
+std::optional<RawList> locate_list(std::span<const std::byte> data, const GFF4File& document,
+                                   const Struct4& structure, std::uint32_t label,
+                                   std::uint32_t max_elements) {
+  if (structure.template_index < 0) {
+    return std::nullopt;
+  }
+  const auto& structure_template = document.template_by_index(structure.template_index);
+  const FieldDeclaration* field = nullptr;
+  for (const auto& candidate : structure_template.fields) {
+    if (candidate.label == label) {
+      field = &candidate;
+      break;
+    }
+  }
+  if (field == nullptr || !field->is_list()) {
+    return std::nullopt;
+  }
+
+  const ByteReader reader(data);
+  const std::size_t absolute = static_cast<std::size_t>(structure.position) + field->offset;
+  std::size_t pointer = absolute;
+  if (field->is_reference()) {
+    const auto relative = reader.u32le(absolute);
+    if (relative == kNoOffset) {
+      return std::nullopt;
+    }
+    pointer = static_cast<std::size_t>(document.header.data_offset) + relative;
+  }
+  const auto relative = reader.u32le(pointer);
+  if (relative == kNoOffset) {
+    return std::nullopt;
+  }
+  const std::size_t block = static_cast<std::size_t>(document.header.data_offset) + relative;
+  const auto count = reader.u32le(block);
+  if (count > max_elements) {
+    throw GFF4Error("list with " + std::to_string(count) + " elements exceeds the caller limit");
+  }
+
+  std::size_t element_size = 0;
+  if (field->type == static_cast<std::uint16_t>(FieldType::generic)) {
+    element_size = kGenericSize;
+  } else if (field->is_struct()) {
+    element_size = field->is_reference()
+                       ? 4
+                       : document.template_by_index(static_cast<std::int32_t>(field->type)).size;
+  } else if (field->type == static_cast<std::uint16_t>(FieldType::string)) {
+    element_size = 4;
+  } else {
+    const auto resolved = type_size(field->type);
+    if (!resolved) {
+      throw GFF4Error("unsupported list element type " + std::to_string(field->type) + " (" +
+                      type_name_string(field->type) + ")");
+    }
+    element_size = *resolved;
+  }
+
+  const std::size_t start = block + 4;
+  if (start > data.size() || count > (data.size() - start) / element_size) {
+    throw GFF4Error("list data exceeds file size");
+  }
+  RawList result;
+  result.label = label;
+  result.element_type = field->type;
+  result.element_size = element_size;
+  result.count = count;
+  result.offset = start;
+  result.is_struct = field->is_struct();
+  result.is_reference = field->is_reference();
+  return result;
+}
+
 GFF4File parse_gff4_selected(std::span<const std::byte> data, const LabelSet* include,
                              const LabelSet& skip, std::string source) {
   auto parsed = parse(data);

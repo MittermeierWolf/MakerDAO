@@ -185,4 +185,24 @@ using LabelSet = std::set<std::uint32_t>;
                                           const LabelSet* include = nullptr,
                                           const LabelSet& skip = {});
 
+/// Location of one homogeneous list block inside a GFF4 payload, without
+/// decoding its elements. Mirrors ``gff4.locate_list`` in the Python oracle.
+struct RawList {
+  std::uint32_t label = 0;
+  std::uint16_t element_type = 0;
+  std::size_t element_size = 0;
+  std::uint32_t count = 0;
+  std::size_t offset = 0;
+  bool is_struct = false;
+  bool is_reference = false;
+};
+
+/// Locate one list field of `structure` without decoding it. Returns
+/// ``std::nullopt`` when the field is absent, is not a list, or has no data.
+[[nodiscard]] std::optional<RawList> locate_list(std::span<const std::byte> data,
+                                                 const GFF4File& document,
+                                                 const Struct4& structure,
+                                                 std::uint32_t label,
+                                                 std::uint32_t max_elements = 10'000'000);
+
 }  // namespace dao::gff4

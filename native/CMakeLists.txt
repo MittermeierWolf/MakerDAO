@@ -22,6 +22,10 @@ add_library(dao_core STATIC
   src/content/container.cpp
   src/gff3/gff3.cpp
   src/gff4/gff4.cpp
+  src/physics/opf_scene.cpp
+  src/physics/phy_scene.cpp
+  src/physics/pose.cpp
+  src/xml/xml.cpp
 )
 target_include_directories(dao_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(dao_core PUBLIC ZLIB::ZLIB)
@@ -47,6 +51,14 @@ add_executable(dao-gff4-values tools/dao-gff4-values.cpp)
 target_link_libraries(dao-gff4-values PRIVATE dao_core)
 dao_enable_warnings(dao-gff4-values)
 
+add_executable(dao-phy-scan tools/dao-phy-scan.cpp)
+target_link_libraries(dao-phy-scan PRIVATE dao_core)
+dao_enable_warnings(dao-phy-scan)
+
+add_executable(dao-opf-scan tools/dao-opf-scan.cpp)
+target_link_libraries(dao-opf-scan PRIVATE dao_core)
+dao_enable_warnings(dao-opf-scan)
+
 if(DAO_BUILD_TESTS)
   enable_testing()
   add_executable(dao-container-tests tests/container_tests.cpp)
@@ -68,4 +80,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-gff4-values-tests PRIVATE dao_core)
   dao_enable_warnings(dao-gff4-values-tests)
   add_test(NAME gff4-values COMMAND dao-gff4-values-tests)
+
+  add_executable(dao-physics-tests tests/physics_tests.cpp)
+  target_link_libraries(dao-physics-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-physics-tests)
+  add_test(NAME physics COMMAND dao-physics-tests)
 endif()

@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Emit the same ``.phy`` scan lines as ``dao-phy-scan``.
+
+Validation harness, not runtime. It uses the Python oracle with the same
+container payload rules as the native scanner and prints one tab-separated line
+per readable ``.phy`` payload.
+
+Usage (from the repository root):
+
+    PYTHONPATH=src .venv/bin/python native/tools/compare_phy_scan.py <root> \
+        > /tmp/python.tsv
+    native/build/dao-phy-scan <root> > /tmp/native.tsv
+    diff /tmp/native.tsv /tmp/python.tsv
+"""
+
+from __future__ import annotations
+
+import argparse
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+from dao_port.phy_scene import PhyScene, read_phy_bytes
+from dao_port.resource_inventory import inspect_table
+
+FNV_OFFSET = 14695981039346656037
+FNV_PRIME = 1099511628211
+MASK = 0xFFFFFFFFFFFFFFFF
+
+
+class Hasher:
+    def __init__(self) -> None:
+        self.value = FNV_OFFSET
+
+    def add(self, data: bytes) -> None:
+        for byte in data:
+            self.value = ((self.value ^ byte) * FNV_PRIME) & MASK
+
+    def u8(self, value: int) -> None:
+        self.add(struct.pack("<B", value & 0xFF))
+
+    def u32(self, value: int) -> None:
+        self.add(struct.pack("<I", value & 0xFFFFFFFF))
+
+    def f64(self, value: float) -> None:
+        self.add(struct.pack("<d", value))
+
+    def text(self, value: str) -> None:
+        data = value.encode("utf-8")
+        self.u32(len(data))
+        self.add(data)
+
+    def optional_number(self, value: float | None) -> None:
+        self.u8(0 if value is None else 1)
+        if value is not None:
+            self.f64(value)
+
+    def optional_fixed(self, values: tuple[float, ...] | None) -> None:
+        self.u8(0 if values is None else 1)
+        if values is not None:
+            for value in values:
+                self.f64(value)
+
+
+def digest(scene: PhyScene) -> int:
+    hasher = Hasher()
+    hasher.text(scene.name)
+    hasher.u32(len(scene.shapes))
+    for shape in scene.shapes:
+        hasher.text(shape.kind)
+        hasher.text(shape.name)
+        hasher.optional_fixed(shape.rotation)
+        hasher.optional_fixed(shape.position)
+        hasher.optional_number(shape.parameter)
+        hasher.optional_number(shape.radius)
+        hasher.optional_number(shape.height)
+        hasher.optional_fixed(shape.dimensions)
+        hasher.u8(0 if shape.mesh is None else 1)
+        if shape.mesh is not None:
+            mesh = shape.mesh
+            hasher.u32(mesh.flags)
+            hasher.f64(float(mesh.scale))
+            hasher.u32(mesh.vertex_count)
+            hasher.u32(mesh.triangle_count)
+            for value in mesh.vertices:
+                hasher.f64(float(value))
+            for value in mesh.triangles:
+                hasher.u32(int(value))
+    return hasher.value
+
+
+def line_for(label: str, data: bytes) -> str | None:
+    if len(data) < 16 or not data.startswith(b"GFF "):
+        return None
+    scene = read_phy_bytes(data, label, warn=False)
+    counts = {"sphere": 0, "box": 0, "capsule": 0, "mesh": 0}
+    for shape in scene.shapes:
+        counts[shape.kind] = counts.get(shape.kind, 0) + 1
+    return "\t".join(
+        [
+            label,
+            scene.name,
+            str(len(scene.shapes)),
+            str(len(scene.mesh_shapes)),
+            str(scene.vertex_count),
+            str(scene.triangle_count),
+            str(counts["sphere"]),
+            str(counts["box"]),
+            str(counts["capsule"]),
+            str(counts["mesh"]),
+            f"{digest(scene):016x}",
+        ]
+    )
+
+
+def read_entry_bytes(stream, entry, container: Path) -> bytes:
+    stream.seek(entry.offset)
+    data = stream.read(entry.stored_bytes)
+    if len(data) != entry.stored_bytes:
+        raise ValueError(f"short read in {container}")
+    if (
+        entry.unpacked_bytes is not None
+        and entry.unpacked_bytes != entry.stored_bytes
+        and len(data) >= 2
+        and data[0] == 0x78
+        and data[1] in (0x01, 0x9C, 0xDA)
+    ):
+        data = zlib.decompress(data)
+    return data
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("root", type=Path, help="installation root")
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+
+    lines: list[str] = []
+    files: list[Path] = []
+    containers: list[Path] = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        suffix = path.suffix.lower()
+        if suffix in (".rim", ".erf"):
+            containers.append(path)
+        elif suffix == ".phy":
+            files.append(path)
+
+    for path in files:
+        try:
+            label = str(path.relative_to(root))
+            line = line_for(label, path.read_bytes())
+            if line is not None:
+                lines.append(line)
+        except Exception:
+            continue
+
+    for path in containers:
+        try:
+            table = inspect_table(path, root)
+        except Exception:
+            continue
+        if not table.supported:
+            continue
+        relative = path.relative_to(root)
+        try:
+            stream = path.open("rb")
+        except OSError:
+            continue
+        with stream:
+            for entry in table.entries:
+                if not entry.name.lower().endswith(".phy"):
+                    continue
+                try:
+                    data = read_entry_bytes(stream, entry, path)
+                    line = line_for(f"{relative}:{entry.name}", data)
+                except Exception:
+                    continue
+                if line is not None:
+                    lines.append(line)
+
+    for line in sorted(lines):
+        sys.stdout.write(line + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
