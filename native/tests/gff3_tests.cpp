@@ -191,7 +191,7 @@ void test_locstring() {
 
 void test_list_and_nested_struct() {
   const auto data = build("ARE", "V3.2", {"Items", "Value"}, {{15, 0, 0}, {5, 1, 42}},
-                          {{0, 0, 1}, {1, 4, 1}}, {}, {0, 1}, {1, 1});
+                          {{0, 0, 1}, {1, 1, 1}}, {}, {}, {1, 1});
 
   const auto file = parse_gff3(data);
   const auto* items = find(*file.root, "Items");
@@ -203,6 +203,32 @@ void test_list_and_nested_struct() {
   const auto* value = find(*list[0], "Value");
   CHECK(value != nullptr);
   CHECK(std::get<std::int64_t>(value->value.storage) == 42);
+}
+
+void test_single_field_struct_uses_direct_field_table_index() {
+  const auto data = build("UTC", "V3.2", {"Child", "Value"}, {{14, 0, 1}, {5, 1, 42}},
+                          {{0, 0, 1}, {1, 1, 1}}, {}, {}, {});
+
+  const auto file = parse_gff3(data, "single-field.utc");
+  const auto* child = find(*file.root, "Child");
+  CHECK(child != nullptr);
+  const auto nested = std::get<dao::gff3::StructPtr>(child->value.storage);
+  CHECK(nested != nullptr);
+  const auto* value = find(*nested, "Value");
+  CHECK(value != nullptr);
+  CHECK(std::get<std::int64_t>(value->value.storage) == 42);
+}
+
+void test_single_field_struct_rejects_out_of_range_field_index() {
+  const auto data = build("UTC", "V3.2", {"Value"}, {{5, 0, 42}}, {{0, 7, 1}}, {}, {}, {});
+  try {
+    static_cast<void>(parse_gff3(data));
+  } catch (const GFF3Error& error) {
+    CHECK(std::string_view(error.what()).find("field 7 is out of range") !=
+          std::string_view::npos);
+    return;
+  }
+  throw std::runtime_error("expected GFF3Error");
 }
 
 void test_duplicate_label_keeps_last_value() {
@@ -259,6 +285,10 @@ int main() {
       {"simple_fields", test_simple_fields},
       {"locstring", test_locstring},
       {"list_and_nested_struct", test_list_and_nested_struct},
+      {"single_field_struct_uses_direct_field_table_index",
+       test_single_field_struct_uses_direct_field_table_index},
+      {"single_field_struct_rejects_out_of_range_field_index",
+       test_single_field_struct_rejects_out_of_range_field_index},
       {"duplicate_label_keeps_last_value", test_duplicate_label_keeps_last_value},
       {"unsupported_version", test_unsupported_version},
       {"struct_count_mismatch", test_struct_count_mismatch},

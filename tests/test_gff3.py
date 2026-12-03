@@ -101,6 +101,28 @@ def test_nested_struct_field_is_read() -> None:
     assert file.root.get("Child").get("Tag") == "inner"
 
 
+def test_single_field_struct_uses_direct_field_table_index() -> None:
+    child = {"type_id": 2, "fields": [("Value", INT, 42)]}
+    root = {"type_id": 0, "fields": [("Before", INT, 7), ("Child", STRUCT, child)]}
+
+    payload = build_gff3("UTC", "V3.2", root)
+    field_indices_bytes = struct.unpack_from("<I", payload, 44)[0]
+    assert field_indices_bytes == 8
+    assert struct.unpack_from("<I", payload, 56 + 12 + 4)[0] == 1
+
+    file = read_gff3_bytes(payload)
+
+    assert file.root.get("Child").get("Value") == 42
+
+
+def test_single_field_struct_rejects_out_of_range_field_index() -> None:
+    payload = bytearray(build_gff3("UTC", "V3.2", {"type_id": 0, "fields": [("Value", INT, 42)]}))
+    struct.pack_into("<I", payload, 56 + 4, 99)
+
+    with pytest.raises(GFF3Error, match="field 99 is out of range"):
+        read_gff3_bytes(bytes(payload))
+
+
 def test_non_v3_version_is_rejected() -> None:
     payload = build_gff3("ARE", "V4.0", {"type_id": 0, "fields": []})
 

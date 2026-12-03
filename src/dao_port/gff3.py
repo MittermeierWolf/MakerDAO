@@ -286,15 +286,27 @@ class _Reader:
         if index >= len(self.structs):
             raise GFF3Error(f"struct index {index} is out of range")
         type_id, data_offset, field_count = self.structs[index]
-        if data_offset % 4 != 0:
-            raise GFF3Error(f"struct {index} field offset {data_offset} is not aligned")
-        start = data_offset // 4
         result = Struct3(type_id=type_id, index=index)
         self.cache[index] = result
-        for position in range(start, start + field_count):
-            if position >= len(self.field_indices):
+
+        # GFF3 overloads Struct.DataOrDataOffset: a single-field struct stores
+        # the field-table index directly; multi-field structs store a byte
+        # offset into the field-indices array. Empty structs have no fields to
+        # resolve, so their data value is unused.
+        if field_count == 1:
+            field_indexes = (data_offset,)
+        elif field_count > 1:
+            if data_offset % 4 != 0:
+                raise GFF3Error(f"struct {index} field offset {data_offset} is not aligned")
+            start = data_offset // 4
+            end = start + field_count
+            if end > len(self.field_indices):
                 raise GFF3Error("field index is out of range")
-            field_index = self.field_indices[position]
+            field_indexes = self.field_indices[start:end]
+        else:
+            field_indexes = ()
+
+        for field_index in field_indexes:
             if field_index >= len(self.fields):
                 raise GFF3Error(f"field {field_index} is out of range")
             entry = self._read_field(field_index)

@@ -2,8 +2,9 @@
 
 The writer mirrors the layout the reader expects: a 56-byte header, a struct
 table, a field table, a 16-byte label table, a field-data blob, a field-index
-array and a list-index array. Struct field offsets and list offsets are byte
-offsets, matching the Dragon Age files.
+    array and a list-index array. A one-field struct stores a field-table index
+    directly; multi-field struct and list offsets are byte offsets, matching
+    the Dragon Age files.
 """
 
 from __future__ import annotations
@@ -110,9 +111,12 @@ class GFF3Writer:
                 field_value = int.from_bytes(packed.ljust(4, b"\x00"), "little")
             pending.append(len(self.fields))
             self.fields.append([type_id, self._label(name), field_value])
-        self.structs[index][1] = len(self.field_indices) * 4
         self.structs[index][2] = len(pending)
-        self.field_indices.extend(pending)
+        if len(pending) == 1:
+            self.structs[index][1] = pending[0]
+        elif len(pending) > 1:
+            self.structs[index][1] = len(self.field_indices) * 4
+            self.field_indices.extend(pending)
         return index
 
 

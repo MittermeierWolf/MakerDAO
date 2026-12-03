@@ -16,7 +16,9 @@ por nome e é lido inteiro em memória.
 - todos os tipos de campo: inteiros de 8/16/32/64 bits, `float`, `double`,
   `CEXOSTRING` (prefixo `u32`), `RESREF` (prefixo `u8`), `CEXOLOCSTRING`,
   `void`, struct aninhada e lista;
-- offsets de struct e de lista em bytes;
+- `DataOrDataOffset` de struct é sobrecarregado: para um campo é o índice
+  direto na tabela de fields; para dois ou mais campos é um offset em bytes na
+  tabela de field-indices. O offset de lista é em bytes;
 - semântica de dicionário para labels repetidos (o último valor vence, mas a
   posição do primeiro é mantida), igual ao `Struct3` do Python;
 - proteção contra aninhamento excessivo e referências fora da tabela.
@@ -76,6 +78,20 @@ números da validação Python anterior. Além das contagens, o digest por arqui
 foi comparado com o oráculo nos 680 arquivos, incluindo structs aninhadas,
 listas, locstrings e todos os tipos escalares: **saída idêntica, sem
 diferenças**.
+
+## Correção do caso de struct com um campo
+
+A varredura inicial dos templates encontrou `abomination_a.utc` com structs de
+um campo cujos valores `DataOrDataOffset` são `36`, `37` e `328`–`336`. Esses
+valores não são offsets alinhados para a tabela de field-indices; são índices
+válidos da tabela de fields. O formato GFF BioWare, tabela 3.3 de
+`Struct.DataOrDataOffset` ([cópia arquivada do PDF oficial](https://nwn.wiki/download/attachments/327727/Bioware_Aurora_GFF_Format.pdf?api=v2)),
+especifica essa codificação: quando
+`FieldCount == 1`, o valor é índice direto na tabela de fields; com mais de um
+campo, é offset em bytes para uma sequência de índices. O parser Python, o
+parser nativo e o fixture builder agora aplicam essa distinção. A regra foi
+exercitada em fixtures sintéticas e será validada na leitura dos templates
+reais antes de avançar o leitor de templates.
 
 ## Testes nativos
 

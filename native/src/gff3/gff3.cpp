@@ -307,29 +307,38 @@ class Reader {
       throw GFF3Error("struct index " + std::to_string(index) + " is out of range");
     }
     const auto& entry = structs_[index];
-    if (entry.data_offset % 4 != 0) {
-      throw GFF3Error("struct " + std::to_string(index) + " field offset " +
-                      std::to_string(entry.data_offset) + " is not aligned");
-    }
-    const auto start = static_cast<std::uint64_t>(entry.data_offset) / 4;
 
     auto result = std::make_shared<Struct3>();
     result->type_id = entry.type_id;
     result->index = index;
     cache_[index] = result;
 
-    for (std::uint64_t position = start; position < start + entry.field_count; ++position) {
-      if (position >= field_indices_.size()) {
+    // GFF3 overloads Struct.DataOrDataOffset: a single-field struct stores
+    // the field-table index directly; multi-field structs store a byte offset
+    // into the field-indices array. Empty structs have no fields to resolve.
+    if (entry.field_count == 1) {
+      auto field = read_field(entry.data_offset, depth + 1);
+      result->fields.push_back(std::move(field));
+    } else if (entry.field_count > 1) {
+      if (entry.data_offset % 4 != 0) {
+        throw GFF3Error("struct " + std::to_string(index) + " field offset " +
+                        std::to_string(entry.data_offset) + " is not aligned");
+      }
+      const auto start = static_cast<std::uint64_t>(entry.data_offset) / 4;
+      const auto end = start + entry.field_count;
+      if (end > field_indices_.size()) {
         throw GFF3Error("field index is out of range");
       }
-      auto field = read_field(field_indices_[static_cast<std::size_t>(position)], depth + 1);
-      const auto existing =
-          std::find_if(result->fields.begin(), result->fields.end(),
-                       [&field](const Field3& candidate) { return candidate.label == field.label; });
-      if (existing != result->fields.end()) {
-        *existing = std::move(field);
-      } else {
-        result->fields.push_back(std::move(field));
+      for (auto position = start; position < end; ++position) {
+        auto field = read_field(field_indices_[static_cast<std::size_t>(position)], depth + 1);
+        const auto existing = std::find_if(
+            result->fields.begin(), result->fields.end(),
+            [&field](const Field3& candidate) { return candidate.label == field.label; });
+        if (existing != result->fields.end()) {
+          *existing = std::move(field);
+        } else {
+          result->fields.push_back(std::move(field));
+        }
       }
     }
     return result;
