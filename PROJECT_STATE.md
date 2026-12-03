@@ -481,6 +481,7 @@ de referência e dados.
   - `4959bc8 Port content catalog and resource index to the native core`
   - `1881169 Port ARL area layout and navigation to the native core`
   - `ca28cd0 Port area collision, area scenes and resource manager to native core`
+  - `1b531d8 Port area object extraction to the native core`
 
 ### Active
 
