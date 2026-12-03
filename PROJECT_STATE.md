@@ -427,10 +427,17 @@ de referência e dados.
   leitor infla entradas zlib; a varredura lê 680 `.are`, 81.220 objetos e
   31.280 variáveis, com 52 erros de DLC V2.2 criptografado, e é **idêntica** ao
   comparador Python.
-- Suíte de testes: 160 testes Python + suíte nativa (11 executáveis: container,
+- Configuração de campanha nativa em `native/src/content/campaign.cpp`: lê o
+  `CIF V0.1`, monta a árvore de RIMs em pré-ordem (nome repetido vence o
+  último), variáveis de script com valor GFF4 cru, entrada, nomes/descrições
+  localizados e pacotes. Resolve caminhos sem caixa (`resolve_path_ci`),
+  localiza os RIMs de uma área e valida ambiente/layout contra a instalação.
+  Os 28 CIFs da instalação (27 de Addins/Offers e `singleplayer.cif`) foram
+  comparados em campanha, sumário e validação: **84 verificações, 0 falhas**.
+- Suíte de testes: 160 testes Python + suíte nativa (12 executáveis: container,
   GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
-  área/navegação, colisão, cena de área/gerenciador de recursos e objetos de
-  área) passando. A
+  área/navegação, colisão, cena de área/gerenciador de recursos, objetos de
+  área e campanha) passando. A
   suíte cobre catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
@@ -438,8 +445,8 @@ de referência e dados.
   índice, runtime, campanha, GFF3, objetos de área, containers nativos, GFF3
   nativo, estrutura GFF4 nativa, valores GFF4 nativos, física nativa, room
   layout nativo, catálogo/índice nativos, layout de área/navegação nativos,
-  colisão de modelo/área nativa e cena de área/gerenciador de recursos
-  nativos.
+  colisão de modelo/área nativa, cena de área/gerenciador de recursos nativos
+  e campanha nativa.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -493,8 +500,9 @@ de referência e dados.
 - Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
   registrados em `docs/reverse-engineering/phase-9-xbox360-recomp.md` antes de
   escrever os leitores correspondentes.
-- Consolidar o carregador de runtime sobre os leitores de formato:
-  carregamento de área, logging de falhas e uso do cache do índice.
+- Consolidar o carregador de runtime sobre os leitores de formato e o
+  `CampaignConfig`: carregamento de área, logging de falhas e uso do cache do
+  índice.
 - Confirmar por observação em runtime (não por análise estática) a ordem de
   busca de containers dentro de um pacote e a ativação de módulos/Addins,
   hoje inferidas: 30.767 nomes empatam em camada e `Priority`. O indexador do
@@ -527,14 +535,13 @@ de referência e dados.
 
 ## Next Move
 
-Portar `module_config.py` (CIF da campanha, árvore de RIMs e resolução de
-caminhos de área sem caixa) para o núcleo nativo. Em seguida, consolidar o
-runtime shell (`runtime.py`) sobre `ResourceManager`, `AreaScene` e os objetos de
-área nativos, e resolver os templates dos objetos de área
-(`.utc`/`.utp`/`.utt`/`.utm`) e o talk table das locstrings, para que criaturas
-e placeables deixem de ser apenas posição + resref. Os labels de malha/modelo e
-as curvas `CURV` do recompilado de Xbox 360 devem ser confirmados nos arquivos
-de PC antes de escrever esses leitores.
+Consolidar o runtime shell (`runtime.py`) sobre `CampaignConfig`,
+`ResourceManager`, `AreaScene` e os objetos de área nativos, mantendo o
+`logging` de falhas e o cache do índice. Em seguida, resolver os templates dos
+objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk table das locstrings, para
+que criaturas e placeables deixem de ser apenas posição + resref. Os labels de
+malha/modelo e as curvas `CURV` do recompilado de Xbox 360 devem ser
+confirmados nos arquivos de PC antes de escrever esses leitores.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -549,6 +556,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `src/dao_port/resource_index.py`
 - `native/CMakeLists.txt`
 - `native/include/dao/bytes.hpp`
+- `native/include/dao/content/campaign.hpp`
 - `native/include/dao/content/catalog.hpp`
 - `native/include/dao/content/container.hpp`
 - `native/include/dao/content/resource_index.hpp`
@@ -567,6 +575,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/include/dao/world/model_collision.hpp`
 - `native/include/dao/world/navigation.hpp`
 - `native/include/dao/world/room_layout.hpp`
+- `native/src/content/campaign.cpp`
 - `native/src/content/catalog.cpp`
 - `native/src/content/container.cpp`
 - `native/src/content/resource_index.cpp`
@@ -599,6 +608,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/dao-resource-manager.cpp`
 - `native/tools/dao-area-scene.cpp`
 - `native/tools/dao-area-objects.cpp`
+- `native/tools/dao-campaign.cpp`
 - `native/tools/compare_gff3_hash.py`
 - `native/tools/compare_gff4_structure.py`
 - `native/tools/compare_gff4_values.py`
@@ -612,6 +622,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/compare_resource_manager.py`
 - `native/tools/compare_area_scene.py`
 - `native/tools/compare_area_objects.py`
+- `native/tools/compare_campaign.py`
 - `native/tests/container_tests.cpp`
 - `native/tests/gff3_tests.cpp`
 - `native/tests/gff4_tests.cpp`
@@ -623,6 +634,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tests/collision_tests.cpp`
 - `native/tests/area_scene_tests.cpp`
 - `native/tests/area_objects_tests.cpp`
+- `native/tests/campaign_tests.cpp`
 - `docs/native/phase-1-container-core.md`
 - `docs/native/phase-2-gff3-core.md`
 - `docs/native/phase-3-gff4-structure.md`
@@ -634,6 +646,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `docs/native/phase-9-model-area-collision.md`
 - `docs/native/phase-10-area-scene-resource-manager.md`
 - `docs/native/phase-11-area-objects.md`
+- `docs/native/phase-12-campaign.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`
