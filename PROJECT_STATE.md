@@ -434,10 +434,17 @@ de referência e dados.
   localiza os RIMs de uma área e valida ambiente/layout contra a instalação.
   Os 28 CIFs da instalação (27 de Addins/Offers e `singleplayer.cif`) foram
   comparados em campanha, sumário e validação: **84 verificações, 0 falhas**.
-- Suíte de testes: 160 testes Python + suíte nativa (12 executáveis: container,
+- Runtime shell nativo em `native/src/runtime/runtime.cpp`: possui raiz
+  canônica, `ResourceManager` (índice compartilhado com a colisão), campanha e
+  carregador de área; mede cada etapa e registra INFO/DEBUG em `stderr`. O JSON
+  de configuração, cena de área e objetos segue o oráculo, e o `describe()` é
+  serializado depois das áreas, como no Python. Cinco cenários (descrição,
+  navegação/salas, campanha/objetos, colisão e idioma/Addin) são **idênticos**
+  ao oráculo.
+- Suíte de testes: 160 testes Python + suíte nativa (13 executáveis: container,
   GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
   área/navegação, colisão, cena de área/gerenciador de recursos, objetos de
-  área e campanha) passando. A
+  área, campanha e runtime) passando. A
   suíte cobre catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
@@ -445,8 +452,8 @@ de referência e dados.
   índice, runtime, campanha, GFF3, objetos de área, containers nativos, GFF3
   nativo, estrutura GFF4 nativa, valores GFF4 nativos, física nativa, room
   layout nativo, catálogo/índice nativos, layout de área/navegação nativos,
-  colisão de modelo/área nativa, cena de área/gerenciador de recursos nativos
-  e campanha nativa.
+  colisão de modelo/área nativa, cena de área/gerenciador de recursos nativos,
+  campanha nativa e runtime nativo.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -489,6 +496,7 @@ de referência e dados.
   - `1881169 Port ARL area layout and navigation to the native core`
   - `ca28cd0 Port area collision, area scenes and resource manager to native core`
   - `1b531d8 Port area object extraction to the native core`
+  - `807b1d1 Port CIF campaign configuration to the native core`
 
 ### Active
 
@@ -500,9 +508,6 @@ de referência e dados.
 - Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
   registrados em `docs/reverse-engineering/phase-9-xbox360-recomp.md` antes de
   escrever os leitores correspondentes.
-- Consolidar o carregador de runtime sobre os leitores de formato e o
-  `CampaignConfig`: carregamento de área, logging de falhas e uso do cache do
-  índice.
 - Confirmar por observação em runtime (não por análise estática) a ordem de
   busca de containers dentro de um pacote e a ativação de módulos/Addins,
   hoje inferidas: 30.767 nomes empatam em camada e `Priority`. O indexador do
@@ -511,7 +516,7 @@ de referência e dados.
   da ordem do engine.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
 - Confirmar a prioridade entre `modelhierarchies.erf` de módulos/DLCs com o
-  mesmo nome `.phy` e evoluir `area_scene` para o carregador do runtime.
+  mesmo nome `.phy` e verificar essa ordem no runtime nativo.
 
 ### Blocked
 
@@ -535,13 +540,12 @@ de referência e dados.
 
 ## Next Move
 
-Consolidar o runtime shell (`runtime.py`) sobre `CampaignConfig`,
-`ResourceManager`, `AreaScene` e os objetos de área nativos, mantendo o
-`logging` de falhas e o cache do índice. Em seguida, resolver os templates dos
-objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk table das locstrings, para
-que criaturas e placeables deixem de ser apenas posição + resref. Os labels de
-malha/modelo e as curvas `CURV` do recompilado de Xbox 360 devem ser
-confirmados nos arquivos de PC antes de escrever esses leitores.
+Resolver os templates dos objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk
+table das locstrings no núcleo nativo, para que criaturas e placeables deixem
+de ser apenas posição + resref. Depois, expor esses dados no runtime e usar o
+`CampaignConfig` para resolver o módulo ativo. Os labels de malha/modelo e as
+curvas `CURV` do recompilado de Xbox 360 devem ser confirmados nos arquivos de
+PC antes de escrever esses leitores.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -564,7 +568,9 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/include/dao/gff3/gff3.hpp`
 - `native/include/dao/gff4/gff4.hpp`
 - `native/include/dao/hash/fnv1a.hpp`
+- `native/include/dao/json/writer.hpp`
 - `native/include/dao/physics/pose.hpp`
+- `native/include/dao/runtime/runtime.hpp`
 - `native/include/dao/physics/phy_scene.hpp`
 - `native/include/dao/physics/opf_scene.hpp`
 - `native/include/dao/xml/xml.hpp`
@@ -583,6 +589,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/src/gff3/gff3.cpp`
 - `native/src/gff4/gff4.cpp`
 - `native/src/physics/pose.cpp`
+- `native/src/runtime/runtime.cpp`
 - `native/src/physics/phy_scene.cpp`
 - `native/src/physics/opf_scene.cpp`
 - `native/src/world/area_layout.cpp`
@@ -609,6 +616,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/dao-area-scene.cpp`
 - `native/tools/dao-area-objects.cpp`
 - `native/tools/dao-campaign.cpp`
+- `native/tools/dao-runtime.cpp`
 - `native/tools/compare_gff3_hash.py`
 - `native/tools/compare_gff4_structure.py`
 - `native/tools/compare_gff4_values.py`
@@ -623,6 +631,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/compare_area_scene.py`
 - `native/tools/compare_area_objects.py`
 - `native/tools/compare_campaign.py`
+- `native/tools/compare_runtime.py`
 - `native/tests/container_tests.cpp`
 - `native/tests/gff3_tests.cpp`
 - `native/tests/gff4_tests.cpp`
@@ -635,6 +644,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tests/area_scene_tests.cpp`
 - `native/tests/area_objects_tests.cpp`
 - `native/tests/campaign_tests.cpp`
+- `native/tests/runtime_tests.cpp`
 - `docs/native/phase-1-container-core.md`
 - `docs/native/phase-2-gff3-core.md`
 - `docs/native/phase-3-gff4-structure.md`
@@ -647,6 +657,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `docs/native/phase-10-area-scene-resource-manager.md`
 - `docs/native/phase-11-area-objects.md`
 - `docs/native/phase-12-campaign.md`
+- `docs/native/phase-13-runtime-shell.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`
