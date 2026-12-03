@@ -30,6 +30,7 @@ add_library(dao_core STATIC
   src/physics/pose.cpp
   src/world/area_collision.cpp
   src/world/area_layout.cpp
+  src/world/area_objects.cpp
   src/world/area_scene.cpp
   src/world/model_collision.cpp
   src/world/navigation.cpp
@@ -96,6 +97,10 @@ add_executable(dao-area-scene tools/dao-area-scene.cpp)
 target_link_libraries(dao-area-scene PRIVATE dao_core)
 dao_enable_warnings(dao-area-scene)
 
+add_executable(dao-area-objects tools/dao-area-objects.cpp)
+target_link_libraries(dao-area-objects PRIVATE dao_core)
+dao_enable_warnings(dao-area-objects)
+
 if(DAO_BUILD_TESTS)
   enable_testing()
   add_executable(dao-container-tests tests/container_tests.cpp)
@@ -147,4 +152,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-area-scene-tests PRIVATE dao_core)
   dao_enable_warnings(dao-area-scene-tests)
   add_test(NAME area-scene COMMAND dao-area-scene-tests)
+
+  add_executable(dao-area-objects-tests tests/area_objects_tests.cpp)
+  target_link_libraries(dao-area-objects-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-area-objects-tests)
+  add_test(NAME area-objects COMMAND dao-area-objects-tests)
 endif()
