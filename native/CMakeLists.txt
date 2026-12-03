@@ -29,6 +29,7 @@ add_library(dao_core STATIC
   src/physics/opf_scene.cpp
   src/physics/phy_scene.cpp
   src/physics/pose.cpp
+  src/runtime/runtime.cpp
   src/world/area_collision.cpp
   src/world/area_layout.cpp
   src/world/area_objects.cpp
@@ -106,6 +107,10 @@ add_executable(dao-campaign tools/dao-campaign.cpp)
 target_link_libraries(dao-campaign PRIVATE dao_core)
 dao_enable_warnings(dao-campaign)
 
+add_executable(dao-runtime tools/dao-runtime.cpp)
+target_link_libraries(dao-runtime PRIVATE dao_core)
+dao_enable_warnings(dao-runtime)
+
 if(DAO_BUILD_TESTS)
   enable_testing()
   add_executable(dao-container-tests tests/container_tests.cpp)
@@ -167,4 +172,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-campaign-tests PRIVATE dao_core)
   dao_enable_warnings(dao-campaign-tests)
   add_test(NAME campaign COMMAND dao-campaign-tests)
+
+  add_executable(dao-runtime-tests tests/runtime_tests.cpp)
+  target_link_libraries(dao-runtime-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-runtime-tests)
+  add_test(NAME runtime-shell COMMAND dao-runtime-tests)
 endif()

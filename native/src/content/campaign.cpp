@@ -1,5 +1,7 @@
 #include "dao/content/campaign.hpp"
 
+#include "dao/json/writer.hpp"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -150,164 +152,9 @@ using gff4::ValueKind;
   return result;
 }
 
-// Small streaming JSON writer so the tool and the comparer share one shape.
-class JsonWriter {
- public:
-  explicit JsonWriter(bool pretty) : pretty_(pretty) {}
+void write_value(json::Writer& writer, const Value4& value);
 
-  [[nodiscard]] std::string take() { return std::move(out_); }
-
-  void begin_object() { open('{'); }
-  void end_object() { close('}'); }
-  void begin_array() { open('['); }
-  void end_array() { close(']'); }
-
-  void key(std::string_view name) {
-    before_item();
-    write_quoted(name);
-    out_ += pretty_ ? ": " : ":";
-    after_key_ = true;
-  }
-
-  void value(std::string_view text) {
-    before_item();
-    write_quoted(text);
-  }
-
-  void value(std::int64_t number) {
-    before_item();
-    out_ += std::to_string(number);
-  }
-
-  void value(std::size_t number) {
-    before_item();
-    out_ += std::to_string(number);
-  }
-
-  void value(bool flag) {
-    before_item();
-    out_ += flag ? "true" : "false";
-  }
-
-  void value(double number) {
-    before_item();
-    out_ += format_double(number);
-  }
-
-  void null() {
-    before_item();
-    out_ += "null";
-  }
-
- private:
-  void open(char bracket) {
-    before_item();
-    out_ += bracket;
-    stack_.push_back(0);
-  }
-
-  void close(char bracket) {
-    const bool had_items = !stack_.empty() && stack_.back() > 0;
-    if (!stack_.empty()) {
-      stack_.pop_back();
-    }
-    if (pretty_ && had_items) {
-      out_ += '\n';
-      indent(stack_.size());
-    }
-    out_ += bracket;
-  }
-
-  void before_item() {
-    if (after_key_) {
-      after_key_ = false;
-      return;
-    }
-    if (stack_.empty()) {
-      return;
-    }
-    if (stack_.back() > 0) {
-      out_ += ',';
-    }
-    ++stack_.back();
-    if (pretty_) {
-      out_ += '\n';
-      indent(stack_.size());
-    }
-  }
-
-  void indent(std::size_t depth) { out_.append(depth * 2, ' '); }
-
-  void write_quoted(std::string_view text) {
-    out_ += '"';
-    for (const char character : text) {
-      switch (character) {
-        case '"':
-          out_ += "\\\"";
-          break;
-        case '\\':
-          out_ += "\\\\";
-          break;
-        case '\b':
-          out_ += "\\b";
-          break;
-        case '\f':
-          out_ += "\\f";
-          break;
-        case '\n':
-          out_ += "\\n";
-          break;
-        case '\r':
-          out_ += "\\r";
-          break;
-        case '\t':
-          out_ += "\\t";
-          break;
-        default:
-          if (static_cast<unsigned char>(character) < 0x20) {
-            constexpr char digits[] = "0123456789abcdef";
-            const auto value = static_cast<unsigned char>(character);
-            out_ += "\\u00";
-            out_ += digits[(value >> 4) & 0x0F];
-            out_ += digits[value & 0x0F];
-          } else {
-            out_ += character;
-          }
-          break;
-      }
-    }
-    out_ += '"';
-  }
-
-  [[nodiscard]] static std::string format_double(double number) {
-    if (std::isnan(number)) {
-      return "NaN";
-    }
-    if (std::isinf(number)) {
-      return number < 0 ? "-Infinity" : "Infinity";
-    }
-    std::array<char, 64> buffer{};
-    const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), number);
-    if (result.ec != std::errc{}) {
-      return "null";
-    }
-    std::string text(buffer.data(), result.ptr);
-    if (text.find('.') == std::string::npos && text.find('e') == std::string::npos &&
-        text.find('E') == std::string::npos) {
-      text += ".0";
-    }
-    return text;
-  }
-
-  std::string out_;
-  std::vector<std::size_t> stack_;
-  bool pretty_ = false;
-  bool after_key_ = false;
-};
-
-void write_value(JsonWriter& writer, const Value4& value);
-
-void write_numbers(JsonWriter& writer, const std::vector<double>& numbers) {
+void write_numbers(json::Writer& writer, const std::vector<double>& numbers) {
   writer.begin_array();
   for (const double number : numbers) {
     writer.value(number);
@@ -315,7 +162,7 @@ void write_numbers(JsonWriter& writer, const std::vector<double>& numbers) {
   writer.end_array();
 }
 
-void write_value(JsonWriter& writer, const Value4& value) {
+void write_value(json::Writer& writer, const Value4& value) {
   switch (value.kind) {
     case ValueKind::none:
       writer.null();
@@ -355,7 +202,7 @@ void write_value(JsonWriter& writer, const Value4& value) {
   }
 }
 
-void write_optional_text(JsonWriter& writer, const std::optional<std::string>& value) {
+void write_optional_text(json::Writer& writer, const std::optional<std::string>& value) {
   if (value) {
     writer.value(*value);
   } else {
@@ -363,7 +210,7 @@ void write_optional_text(JsonWriter& writer, const std::optional<std::string>& v
   }
 }
 
-void write_optional_vec3(JsonWriter& writer, const std::optional<std::array<double, 3>>& value) {
+void write_optional_vec3(json::Writer& writer, const std::optional<std::array<double, 3>>& value) {
   if (!value) {
     writer.null();
     return;
@@ -375,7 +222,7 @@ void write_optional_vec3(JsonWriter& writer, const std::optional<std::array<doub
   writer.end_array();
 }
 
-void write_node(JsonWriter& writer, const RimNode& node) {
+void write_node(json::Writer& writer, const RimNode& node) {
   writer.begin_object();
   writer.key("tag");
   writer.value(node.tag);
@@ -394,7 +241,7 @@ void write_node(JsonWriter& writer, const RimNode& node) {
   writer.end_object();
 }
 
-void write_string_map(JsonWriter& writer, const std::map<std::string, std::string>& values) {
+void write_string_map(json::Writer& writer, const std::map<std::string, std::string>& values) {
   writer.begin_object();
   for (const auto& [key, value] : values) {
     writer.key(key);
@@ -403,7 +250,7 @@ void write_string_map(JsonWriter& writer, const std::map<std::string, std::strin
   writer.end_object();
 }
 
-void write_string_list(JsonWriter& writer, const std::vector<std::string>& values) {
+void write_string_list(json::Writer& writer, const std::vector<std::string>& values) {
   writer.begin_array();
   for (const auto& value : values) {
     writer.value(value);
@@ -655,7 +502,7 @@ CampaignSummary summarize(const CampaignConfig& config) {
 }
 
 std::string campaign_json(const CampaignConfig& config, bool pretty) {
-  JsonWriter writer(pretty);
+  json::Writer writer(pretty);
   writer.begin_object();
   writer.key("path");
   writer.value(config.path.string());
@@ -703,7 +550,7 @@ std::string campaign_json(const CampaignConfig& config, bool pretty) {
 }
 
 std::string summary_json(const CampaignSummary& summary, bool pretty) {
-  JsonWriter writer(pretty);
+  json::Writer writer(pretty);
   writer.begin_object();
   writer.key("entry_area");
   writer.value(summary.entry_area);
@@ -728,7 +575,7 @@ std::string summary_json(const CampaignSummary& summary, bool pretty) {
 }
 
 std::string validation_json(const AreaValidation& validation, bool pretty) {
-  JsonWriter writer(pretty);
+  json::Writer writer(pretty);
   writer.begin_object();
   writer.key("areas");
   writer.value(validation.areas);

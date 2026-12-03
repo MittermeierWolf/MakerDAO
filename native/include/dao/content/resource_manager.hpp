@@ -59,6 +59,12 @@ class ResourceManager {
   [[nodiscard]] const ResourceManagerOptions& options() const noexcept { return options_; }
   [[nodiscard]] std::size_t name_count() const noexcept { return index_.size(); }
 
+  /// Normalized index of the manager, usable as a shared area collision index.
+  [[nodiscard]] const std::map<std::string, std::vector<ResourceCandidate>>& index() const
+      noexcept {
+    return index_;
+  }
+
   /// Return the kept candidates of one name in precedence order.
   [[nodiscard]] Resolution resolve(std::string_view name) const;
 
