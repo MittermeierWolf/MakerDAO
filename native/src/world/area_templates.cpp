@@ -10,9 +10,11 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
+#include "dao/content/container.hpp"
 #include "dao/hash/fnv1a.hpp"
 
 namespace dao::world {
@@ -189,6 +191,84 @@ AreaTemplate read_area_template_bytes(std::span<const std::byte> data,
   result.conversation = string_field(*result.root, "Conversation");
   result.dialog_resref = string_field(*result.root, "DialogResRef");
   result.event_script = string_field(*result.root, "EventScript");
+  return result;
+}
+
+AreaTemplateBindings resolve_area_object_templates(const AreaObjects& area,
+                                                   content::ResourceManager& manager) {
+  struct CachedBinding {
+    std::string status;
+    std::optional<std::string> container;
+    bool ambiguous = false;
+    bool tied = false;
+    std::optional<std::size_t> template_index;
+  };
+
+  const std::map<std::string, std::string> extensions = {
+      {"creature", ".utc"}, {"placeable", ".utp"}, {"trigger", ".utt"}};
+  std::map<std::string, CachedBinding> cache;
+  AreaTemplateBindings result;
+  result.bindings.reserve(area.objects.size());
+
+  for (std::size_t index = 0; index < area.objects.size(); ++index) {
+    const auto& object = area.objects[index];
+    AreaObjectTemplateBinding binding;
+    binding.object_index = index;
+    binding.kind = object.kind;
+    binding.template_resref = object.template_resref;
+
+    const auto extension = extensions.find(object.kind);
+    if (extension == extensions.end()) {
+      binding.status = "unsupported_kind";
+    } else if (!object.template_resref || object.template_resref->empty()) {
+      binding.status = "missing_resref";
+    } else {
+      const auto resource_name = *object.template_resref + extension->second;
+      binding.resource_name = resource_name;
+      auto cached = cache.find(resource_name);
+      if (cached == cache.end()) {
+        CachedBinding value;
+        const auto resolution = manager.resolve(resource_name);
+        value.ambiguous = resolution.ambiguous;
+        value.tied = resolution.tied;
+        if (!resolution.winner) {
+          value.status = "not_found";
+        } else {
+          const auto& candidate = *resolution.winner;
+          value.container = candidate.container;
+          if (candidate.version && *candidate.version == "V2.2") {
+            value.status = "protected_v22";
+          } else {
+            try {
+              const auto bytes = content::read_entry_payload(
+                  manager.root() / candidate.container, candidate.name);
+              auto template_value = read_area_template_bytes(bytes, {}, candidate.name);
+              value.status = "resolved";
+              value.template_index = result.templates.size();
+              result.templates.push_back(ResolvedAreaTemplate{
+                  candidate.name,
+                  candidate.container,
+                  resolution.ambiguous,
+                  resolution.tied,
+                  std::move(template_value),
+              });
+            } catch (const std::exception&) {
+              value.status = "invalid";
+            }
+          }
+        }
+        cached = cache.emplace(resource_name, std::move(value)).first;
+      }
+      binding.status = cached->second.status;
+      binding.container = cached->second.container;
+      binding.ambiguous = cached->second.ambiguous;
+      binding.tied = cached->second.tied;
+      binding.template_index = cached->second.template_index;
+    }
+
+    ++result.counts[binding.status];
+    result.bindings.push_back(std::move(binding));
+  }
   return result;
 }
 

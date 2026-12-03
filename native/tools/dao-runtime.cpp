@@ -26,6 +26,7 @@ int main(int argc, char** argv) {
     std::optional<fs::path> cache_dir;
     bool include_rooms = false;
     bool include_objects = false;
+    bool include_templates = false;
     bool pretty = false;
     bool verbose = false;
 
@@ -41,7 +42,8 @@ int main(int argc, char** argv) {
         std::cout << "usage: dao-runtime <root> [--area <name>]... [--campaign] "
                      "[--cif <path>] [--language <tag>] [--addin <name>]... "
                      "[--no-navigation] [--no-collision] [--no-cache] "
-                     "[--cache-dir <path>] [--rooms] [--objects] [--pretty] [-v]\n";
+                     "[--cache-dir <path>] [--rooms] [--objects] [--templates] "
+                     "[--pretty] [-v]\n";
         return 0;
       }
       if (argument == "--area") {
@@ -66,6 +68,8 @@ int main(int argc, char** argv) {
         include_rooms = true;
       } else if (argument == "--objects") {
         include_objects = true;
+      } else if (argument == "--templates") {
+        include_templates = true;
       } else if (argument == "--pretty") {
         pretty = true;
       } else if (argument == "-v" || argument == "--verbose") {
@@ -81,8 +85,8 @@ int main(int argc, char** argv) {
     if (root.empty()) {
       throw std::runtime_error("missing installation root");
     }
-    if (include_objects && !campaign && !cif) {
-      throw std::runtime_error("--objects requires --campaign or --cif");
+    if ((include_objects || include_templates) && !campaign && !cif) {
+      throw std::runtime_error("--objects/--templates requires --campaign or --cif");
     }
 
     dao::runtime::RuntimeConfig config;
@@ -106,10 +110,16 @@ int main(int argc, char** argv) {
     for (const auto& target : areas) {
       if (runtime.campaign()) {
         auto scene = runtime.load_area_by_name(target, include_navigation, include_collision);
-        if (include_objects) {
+        if (include_objects || include_templates) {
           const auto objects = runtime.load_area_objects(target);
-          entries.push_back(
-              dao::runtime::area_entry_json(scene, &objects, include_rooms, pretty));
+          if (include_templates) {
+            const auto templates = runtime.load_area_object_templates(objects);
+            entries.push_back(dao::runtime::area_entry_json(
+                scene, &objects, include_rooms, pretty, &templates));
+          } else {
+            entries.push_back(dao::runtime::area_entry_json(
+                scene, &objects, include_rooms, pretty));
+          }
         } else {
           entries.push_back(
               dao::runtime::area_entry_json(scene, nullptr, include_rooms, pretty));

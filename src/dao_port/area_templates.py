@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .area_objects import AreaObjects
 from .gff3 import GFF3Error, Struct3, read_gff3_bytes
 from .resource_container import ResourcePayloadError, inflate_entry_payload
 from .resource_manager import ResourceManager, ResourceManagerError, Resolution
@@ -39,6 +40,11 @@ TEMPLATE_TYPES = {
 }
 TEMPLATE_EXTENSIONS = tuple(TEMPLATE_TYPES)
 PROTECTED_CONTAINER_VERSION = "V2.2"
+OBJECT_TEMPLATE_EXTENSIONS = {
+    "creature": ".utc",
+    "placeable": ".utp",
+    "trigger": ".utt",
+}
 
 
 class AreaTemplateError(ValueError):
@@ -62,6 +68,72 @@ class AreaTemplate:
     conversation: str | None
     dialog_resref: str | None
     event_script: str | None
+
+
+@dataclass(frozen=True)
+class ResolvedAreaTemplate:
+    """One unique template resource loaded for the area's objects."""
+
+    resource_name: str
+    container: str
+    ambiguous: bool
+    tied: bool
+    template: AreaTemplate
+
+
+@dataclass(frozen=True)
+class AreaObjectTemplateBinding:
+    """Template lookup result for one placed object index."""
+
+    object_index: int
+    kind: str
+    template_resref: str | None
+    resource_name: str | None
+    status: str
+    container: str | None = None
+    ambiguous: bool = False
+    tied: bool = False
+    template_index: int | None = None
+
+
+@dataclass(frozen=True)
+class AreaTemplateBindings:
+    """Unique loaded templates plus one ordered binding per area object."""
+
+    bindings: tuple[AreaObjectTemplateBinding, ...]
+    templates: tuple[ResolvedAreaTemplate, ...]
+
+    def to_dict(self) -> dict[str, object]:
+        counts: dict[str, int] = {}
+        for binding in self.bindings:
+            counts[binding.status] = counts.get(binding.status, 0) + 1
+        return {
+            "binding_count": len(self.bindings),
+            "counts": dict(sorted(counts.items())),
+            "bindings": [
+                {
+                    "object_index": binding.object_index,
+                    "kind": binding.kind,
+                    "template_resref": binding.template_resref,
+                    "resource_name": binding.resource_name,
+                    "status": binding.status,
+                    "container": binding.container,
+                    "ambiguous": binding.ambiguous,
+                    "tied": binding.tied,
+                    "template_index": binding.template_index,
+                }
+                for binding in self.bindings
+            ],
+            "templates": [
+                {
+                    "container": template.container,
+                    "ambiguous": template.ambiguous,
+                    "tied": template.tied,
+                    **summary(template.template),
+                }
+                for template in self.templates
+            ],
+        }
 
 
 def _string(root: Struct3, label: str) -> str | None:
@@ -173,6 +245,94 @@ def read_area_template_resource(manager: ResourceManager, name: str) -> AreaTemp
     """Resolve and read one template resource by its name (including suffix)."""
 
     return read_area_template_resolution(manager, manager.resolve(name))
+
+
+def resolve_area_object_templates(
+    area: AreaObjects, manager: ResourceManager
+) -> AreaTemplateBindings:
+    """Resolve direct creature/placeable/trigger template references.
+
+    The resource manager's current heuristic winner is exposed with its
+    ambiguity/tie flags; this does not assert the engine's definitive search
+    order. Waypoints, sounds, and stages have no mapping in this template
+    layer and are marked `unsupported_kind` rather than guessed.
+    """
+
+    cache: dict[str, tuple[str, str | None, bool, bool, int | None]] = {}
+    bindings: list[AreaObjectTemplateBinding] = []
+    templates: list[ResolvedAreaTemplate] = []
+    for object_index, item in enumerate(area.objects):
+        extension = OBJECT_TEMPLATE_EXTENSIONS.get(item.kind)
+        if extension is None:
+            bindings.append(
+                AreaObjectTemplateBinding(
+                    object_index, item.kind, item.template_resref, None, "unsupported_kind"
+                )
+            )
+            continue
+        if not item.template_resref:
+            bindings.append(
+                AreaObjectTemplateBinding(
+                    object_index, item.kind, item.template_resref, None, "missing_resref"
+                )
+            )
+            continue
+
+        resource_name = f"{item.template_resref}{extension}"
+        cached = cache.get(resource_name)
+        if cached is None:
+            resolution = manager.resolve(resource_name)
+            candidate = resolution.winner
+            container = None if candidate is None else candidate.container
+            status = "not_found"
+            template_index = None
+            if candidate is not None:
+                if candidate.version == PROTECTED_CONTAINER_VERSION:
+                    status = "protected_v22"
+                else:
+                    try:
+                        template = read_area_template_resolution(manager, resolution)
+                    except (AreaTemplateError, OSError, ResourcePayloadError) as error:
+                        status = "invalid"
+                        logger.warning(
+                            "cannot bind %s from %s: %s", resource_name, container, error
+                        )
+                    else:
+                        status = "resolved"
+                        template_index = len(templates)
+                        templates.append(
+                            ResolvedAreaTemplate(
+                                resource_name=candidate.name,
+                                container=candidate.container,
+                                ambiguous=resolution.ambiguous,
+                                tied=resolution.tied,
+                                template=template,
+                            )
+                        )
+            cached = (
+                status,
+                container,
+                resolution.ambiguous,
+                resolution.tied,
+                template_index,
+            )
+            cache[resource_name] = cached
+
+        status, container, ambiguous, tied, template_index = cached
+        bindings.append(
+            AreaObjectTemplateBinding(
+                object_index=object_index,
+                kind=item.kind,
+                template_resref=item.template_resref,
+                resource_name=resource_name,
+                status=status,
+                container=container,
+                ambiguous=ambiguous,
+                tied=tied,
+                template_index=template_index,
+            )
+        )
+    return AreaTemplateBindings(tuple(bindings), tuple(templates))
 
 
 class _Hasher:

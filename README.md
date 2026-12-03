@@ -124,6 +124,9 @@ PYTHONPATH=src python3 -m dao_port.runtime \
 PYTHONPATH=src python3 -m dao_port.runtime \
   "<root>" --campaign --area arl100ar_redcliffe_village --no-collision -v
 
+PYTHONPATH=src python3 -m dao_port.runtime \
+  "<root>" --campaign --area arl100ar_redcliffe_village --no-collision --templates
+
 PYTHONPATH=src python3 -m dao_port.area_objects \
   "<root>/modules/single player/data/al_arl01al_redcliffe_villag.rim" \
   --entry arl100ar_redcliffe_village.are --pretty

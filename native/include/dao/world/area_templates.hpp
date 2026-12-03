@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -10,7 +11,9 @@
 #include <string_view>
 #include <vector>
 
+#include "dao/content/resource_manager.hpp"
 #include "dao/gff3/gff3.hpp"
+#include "dao/world/area_objects.hpp"
 
 namespace dao::world {
 
@@ -37,10 +40,46 @@ struct AreaTemplate {
   std::optional<std::string> event_script;
 };
 
+/// One resource template read for an area. The manager's resolution remains
+/// heuristic; ambiguity and ties are preserved for callers.
+struct ResolvedAreaTemplate {
+  std::string resource_name;
+  std::string container;
+  bool ambiguous = false;
+  bool tied = false;
+  AreaTemplate value;
+};
+
+/// Result for one placed object. `status` is one of resolved, not_found,
+/// protected_v22, invalid, missing_resref, or unsupported_kind.
+struct AreaObjectTemplateBinding {
+  std::size_t object_index = 0;
+  std::string kind;
+  std::optional<std::string> template_resref;
+  std::optional<std::string> resource_name;
+  std::string status;
+  std::optional<std::string> container;
+  bool ambiguous = false;
+  bool tied = false;
+  std::optional<std::size_t> template_index;
+};
+
+/// Per-object bindings plus a de-duplicated template catalog.
+struct AreaTemplateBindings {
+  std::vector<AreaObjectTemplateBinding> bindings;
+  std::vector<ResolvedAreaTemplate> templates;
+  std::map<std::string, std::size_t> counts;
+};
+
 /// Parse one in-memory `.utc`, `.utp`, `.utt`, or `.utm` payload.
 [[nodiscard]] AreaTemplate read_area_template_bytes(std::span<const std::byte> data,
                                                     std::filesystem::path source = {},
                                                     std::string resource_name = {});
+
+/// Resolve the direct template for each area object kind supported by this
+/// layer (creature/UTC, placeable/UTP, trigger/UTT). Other kinds remain explicit.
+[[nodiscard]] AreaTemplateBindings resolve_area_object_templates(
+    const AreaObjects& area, content::ResourceManager& manager);
 
 /// FNV-1a 64 of the complete GFF3 tree, using the canonical encoding shared
 /// with `dao-area-scan` and the Python validation oracle.

@@ -24,6 +24,7 @@ from pathlib import Path
 
 from dao_port.area_objects import to_dict as objects_to_dict
 from dao_port.area_scene import to_dict as scene_to_dict
+from dao_port.area_templates import resolve_area_object_templates
 from dao_port.runtime import Runtime, RuntimeConfig
 
 
@@ -55,6 +56,7 @@ def python_report(
     collision: bool = True,
     rooms: bool = False,
     objects: bool = False,
+    templates: bool = False,
 ) -> dict[str, object]:
     runtime = Runtime(
         RuntimeConfig(root=root, language=language, addins=addins, use_cache=True)
@@ -73,8 +75,14 @@ def python_report(
             include_collision=collision,
         )
         entry = scene_to_dict(scene, rooms)
-        if objects:
-            entry["objects"] = objects_to_dict(runtime.load_area_objects(target))
+        if objects or templates:
+            area_objects = runtime.load_area_objects(target)
+            if objects:
+                entry["objects"] = objects_to_dict(area_objects)
+            if templates:
+                entry["object_templates"] = resolve_area_object_templates(
+                    area_objects, runtime.resources
+                ).to_dict()
         payload["areas"].append(entry)
     payload["runtime"] = runtime.describe()
     return payload
@@ -92,6 +100,7 @@ def native_arguments(
     collision: bool = True,
     rooms: bool = False,
     objects: bool = False,
+    templates: bool = False,
 ) -> list[str]:
     arguments = [str(root)]
     for area in areas:
@@ -112,6 +121,8 @@ def native_arguments(
         arguments.append("--rooms")
     if objects:
         arguments.append("--objects")
+    if templates:
+        arguments.append("--templates")
     return arguments
 
 
@@ -134,6 +145,15 @@ SCENARIOS = (
         "campaign": True,
         "rooms": True,
         "objects": True,
+        "collision": False,
+    },
+    {
+        "name": "campaign-templates",
+        "areas": ["arl100ar_redcliffe_village"],
+        "campaign": True,
+        "rooms": False,
+        "objects": True,
+        "templates": True,
         "collision": False,
     },
     {

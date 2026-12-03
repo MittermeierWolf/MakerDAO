@@ -66,8 +66,8 @@ diff native4.tsv python4.tsv
 
 ## Próximas camadas
 
-1. Ligar templates aos objetos do `.are` por `TemplateResRef` e resolver
-   `LocName` com as talk tables do módulo/Addins ativos.
+1. Resolver `LocName` com as talk tables do módulo/Addins ativos, mantendo
+   explícitas a política de idioma e a variante `_f`.
 2. Construir a primeira cena renderizada; o runtime atual ainda é headless.
 3. Implementar loop de simulação, scripts, AI, interface e áudio em camadas
    validadas, sem confundir parser parity com fidelidade de comportamento.

@@ -1,17 +1,26 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
+#include "dao/content/resource_manager.hpp"
 #include "dao/world/area_templates.hpp"
 
 namespace {
 
 using Bytes = std::vector<std::byte>;
+namespace fs = std::filesystem;
+using dao::content::ResourceCandidate;
+using dao::world::AreaObject;
+using dao::world::AreaObjects;
 using dao::world::AreaTemplateError;
 
 #define CHECK(condition)                                                                        \
@@ -104,6 +113,38 @@ Bytes build_template(std::string_view file_type = "UTC") {
   return data;
 }
 
+Bytes build_erf_v20(std::string_view resource_name, const Bytes& payload) {
+  Bytes data;
+  for (const char character : std::string_view("ERF V2.0")) {
+    data.push_back(static_cast<std::byte>(static_cast<unsigned char>(character)));
+    data.push_back(std::byte{0});
+  }
+  data.resize(0x20, std::byte{0});
+  put_u32(data, 0x10, 1);
+  const auto entry_offset = data.size();
+  data.resize(entry_offset + 72, std::byte{0});
+  for (std::size_t index = 0; index < resource_name.size() && index < 32; ++index) {
+    data[entry_offset + index * 2] =
+        static_cast<std::byte>(static_cast<unsigned char>(resource_name[index]));
+  }
+  put_u32(data, entry_offset + 64, static_cast<std::uint32_t>(data.size()));
+  put_u32(data, entry_offset + 68, static_cast<std::uint32_t>(payload.size()));
+  data.insert(data.end(), payload.begin(), payload.end());
+  return data;
+}
+
+ResourceCandidate candidate(std::string name, std::string container, std::string version,
+                            std::uint32_t stored_bytes) {
+  ResourceCandidate value;
+  value.name = std::move(name);
+  value.container = std::move(container);
+  value.version = std::move(version);
+  value.stored_bytes = stored_bytes;
+  value.layer = "packages";
+  value.precedence = 100;
+  return value;
+}
+
 void test_extracts_template_fields() {
   const auto bytes = build_template();
   const auto value = dao::world::read_area_template_bytes(bytes, {}, "sample.utc");
@@ -145,6 +186,63 @@ void test_rejects_non_template_gff3() {
   CHECK(rejected);
 }
 
+void test_binds_area_objects_and_deduplicates_resources() {
+  const auto root = fs::temp_directory_path() / "dao-area-template-bindings-tests";
+  std::error_code error;
+  fs::remove_all(root, error);
+  fs::create_directories(root / "packages" / "core" / "data");
+  const auto payload = build_template();
+  const fs::path container = "packages/core/data/templates.erf";
+  const auto container_bytes = build_erf_v20("sample_creature.utc", payload);
+  {
+    std::ofstream stream(root / container, std::ios::binary);
+    stream.write(reinterpret_cast<const char*>(container_bytes.data()),
+                 static_cast<std::streamsize>(container_bytes.size()));
+  }
+
+  std::map<std::string, std::vector<ResourceCandidate>> index;
+  index["sample_creature.utc"].push_back(candidate(
+      "sample_creature.utc", container.generic_string(), "V2.0",
+      static_cast<std::uint32_t>(payload.size())));
+  index["protected.utc"].push_back(
+      candidate("protected.utc", "Addins/test/data/a.erf", "V2.2", 40));
+  dao::content::ResourceManager manager(root, index);
+
+  AreaObjects area;
+  AreaObject creature;
+  creature.kind = "creature";
+  creature.template_resref = "sample_creature";
+  area.objects.push_back(creature);
+  area.objects.push_back(creature);
+  AreaObject protected_creature;
+  protected_creature.kind = "creature";
+  protected_creature.template_resref = "protected";
+  area.objects.push_back(protected_creature);
+  AreaObject trigger;
+  trigger.kind = "trigger";
+  area.objects.push_back(trigger);
+  AreaObject waypoint;
+  waypoint.kind = "waypoint";
+  waypoint.template_resref = "waypoint_ref";
+  area.objects.push_back(waypoint);
+
+  const auto result = dao::world::resolve_area_object_templates(area, manager);
+  CHECK(result.bindings.size() == 5);
+  CHECK(result.templates.size() == 1);
+  CHECK(result.bindings[0].status == "resolved");
+  CHECK(result.bindings[0].template_index == 0);
+  CHECK(result.bindings[1].status == "resolved");
+  CHECK(result.bindings[1].template_index == 0);
+  CHECK(result.bindings[2].status == "protected_v22");
+  CHECK(result.bindings[3].status == "missing_resref");
+  CHECK(result.bindings[4].status == "unsupported_kind");
+  CHECK(result.counts.at("resolved") == 2);
+  CHECK(result.counts.at("protected_v22") == 1);
+  CHECK(result.templates[0].value.tag.value() == "sample_tag");
+
+  fs::remove_all(root, error);
+}
+
 }  // namespace
 
 int main() {
@@ -153,6 +251,7 @@ int main() {
     test_template_tree_digest_is_stable();
     test_rejects_mismatched_resource_type();
     test_rejects_non_template_gff3();
+    test_binds_area_objects_and_deduplicates_resources();
     std::cout << "area template tests passed\n";
     return 0;
   } catch (const std::exception& error) {

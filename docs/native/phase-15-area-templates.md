@@ -38,6 +38,27 @@ força o nome do arquivo como fallback. Campos específicos de cada tipo ficam
 acessíveis pela árvore completa `root`, sem descartar campos ainda não
 projetados.
 
+## Bindings opt-in no runtime
+
+O runtime agora aceita `--templates` junto com `--campaign`/`--cif`. A opção
+também inclui o resumo existente `objects` e acrescenta `object_templates`:
+
+- um binding por objeto, preservando o índice e `kind` do `.are`;
+- `creature` procura `.utc`, `placeable` procura `.utp` e `trigger` procura
+  `.utt`; waypoint/sound/stage ficam com `unsupported_kind`;
+- `missing_resref`, `not_found`, `protected_v22`, `invalid` e `resolved` são
+  estados explícitos, não defaults de objeto;
+- `ambiguous` e `tied` permanecem visíveis em cada binding; o template
+  resolvido aparece uma vez no catálogo e os bindings apontam por
+  `template_index`;
+- o catálogo contém `LocName.string_ref`, mas ainda não consulta o TLK.
+
+No teste da área `arl100ar_redcliffe_village`, o JSON contém 346 bindings:
+222 resolvidos, 22 triggers sem `TemplateResRef` e 102 objetos não cobertos
+pelos três tipos diretos. São 102 templates únicos; 76 têm colisões empatadas
+pela heurística de camada/`Priority`. Esses valores descrevem a saída do
+resolvedor provisório, não provam que o engine escolhe os mesmos containers.
+
 ## GFF3: struct com um campo
 
 O levantamento revelou que o campo `DataOrDataOffset` de um struct GFF3 tem
@@ -104,14 +125,15 @@ falhas                             0
 `tests/test_area_templates.py` cobre extração de campos, locstrings, digest,
 tipo/sufixo, preservação da árvore e leitura de arquivo. Os testes nativos
 cobrem a mesma projeção, digest fixo e rejeições. `test_resource_container.py`
-confere inflação zlib e preservação de payload não reconhecido. A suíte após
-esta fase: 176 testes Python e 15 executáveis nativos.
+confere inflação zlib e preservação de payload não reconhecido. O runtime
+compara também `--templates` entre Python e C++ como o sexto cenário: **6
+cenários, 0 falhas**. A suíte após esta integração: 178 testes Python e 15
+executáveis nativos.
 
 ## Próximo
 
-1. Ligar templates aos objetos de área pelo `TemplateResRef`, mantendo o campo
-   desconhecido/missing explícito em vez de inventar defaults.
-2. Resolver `LocName` contra as talk tables do módulo e dos Addins habilitados,
+1. Resolver `LocName` contra as talk tables do módulo e Addins habilitados,
    depois de fixar o conjunto de tabelas e a política de idioma/variante `_f`.
-3. Só então levar esses dados ao runtime shell; a resolução final de conflitos
-   permanece pendente de observação do engine.
+2. Conectar conversas/scripts aos recursos correspondentes sem afirmar
+   semântica de execução não observada. A resolução final de conflitos continua
+   pendente de observação do engine.

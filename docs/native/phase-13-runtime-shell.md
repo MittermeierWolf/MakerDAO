@@ -1,5 +1,8 @@
 # Núcleo nativo — Fase 13: runtime shell
 
+> Atualização da camada de templates: `--templates` é uma opção adicional do
+> runtime. Ela expõe bindings de `TemplateResRef` sem alterar a saída padrão.
+
 ## Escopo
 
 Esta fase porta `runtime.py`: uma camada fina que possui a raiz da instalação,
@@ -49,7 +52,10 @@ configuração, mas o núcleo nativo ainda não implementa o cache em disco; o
   metadados, as seis contagens, total de objetos e variáveis com o valor GFF3
   cru (inteiro, real, string, locstring, void, struct ou lista).
 - `area_entry_json` acrescenta `objects` ao objeto da área quando o CLI usa
-  `--objects`.
+  `--objects`. Com `--templates`, acrescenta também `object_templates`: um
+  binding por objeto e um catálogo deduplicado dos templates encontrados.
+  Cada binding informa estado, recurso, container e flags `ambiguous`/`tied`;
+  a entrada do catálogo preserva `LocName.string_ref`, sem resolver o texto.
 - Um `dao::json::Writer` compartilhado (`native/include/dao/json/writer.hpp`)
   substituiu o escritor local da fase 12. Ele emite JSON compacto ou indentado,
   usa a representação mais curta que volta ao mesmo `double` e escreve `NaN` e
@@ -63,28 +69,31 @@ configuração, mas o núcleo nativo ainda não implementa o cache em disco; o
 native/build/dao-runtime "<root>" --area brc000d --rooms
 native/build/dao-runtime "<root>" --campaign --area arl100ar_redcliffe_village \
     --rooms --objects
+native/build/dao-runtime "<root>" --campaign --area arl100ar_redcliffe_village \
+    --no-collision --templates
 PYTHONPATH=src .venv/bin/python native/tools/compare_runtime.py "<root>"
 ```
 
 O CLI aceita `--area` (repetível), `--campaign`, `--cif`, `--language`,
 `--addin` (repetível), `--no-navigation`, `--no-collision`, `--no-cache`,
-`--cache-dir`, `--rooms`, `--objects`, `--pretty` e `-v`. As áreas são
+`--cache-dir`, `--rooms`, `--objects`, `--templates`, `--pretty` e `-v`.
+`--templates` exige campanha/`.cif` e inclui também o resumo `objects`. As áreas são
 carregadas antes do bloco `runtime` ser serializado, porque o oráculo chama
 `describe()` no fim; assim `index_names` reflete o índice construído para a
 colisão.
 
-O comparador roda cinco cenários (descrição sem carregar área, navegação +
-salas, campanha + objetos, colisão e idioma + Addin), executa o binário nativo e
+O comparador roda seis cenários (descrição sem carregar área, navegação +
+salas, campanha + objetos, campanha + templates, colisão e idioma + Addin), executa o binário nativo e
 compara o JSON interpretado. `timings` é removido dos dois lados e `NaN`
 compara igual a `NaN`.
 
 ## Validação
 
 ```text
-cenários   5
-checks     5
+cenários   6
+checks     6
 falhas     0
-tempo     ~10 s (quase todo no oráculo Python com colisão)
+tempo     ~11 s (quase todo no oráculo Python com colisão)
 ```
 
 Cenários idênticos:
@@ -93,6 +102,12 @@ Cenários idênticos:
 - `navigation-rooms`: `lak100d` com `--rooms`;
 - `campaign-objects`: `arl100ar_redcliffe_village` via campanha, com
   `--rooms --objects`;
+- `campaign-templates`: a mesma área com `--objects --templates`; bindings e
+  catálogo coincidem. Das 346 instâncias, 222 referências diretas são
+  resolvidas, 22 triggers não têm `TemplateResRef` e 102 objetos são de tipos
+  não cobertos por UTC/UTP/UTT (waypoint, sound, stage). As 222 bindings usam
+  102 templates únicos; 76 catálogos têm empate/ambiguidade na política
+  heurística, explicitamente preservados no JSON;
 - `collision`: `brc000d` com `--rooms`, índice de 225.128 nomes, 114.649
   triângulos e 129 salas;
 - `language-addin`: `brc000d` com `--language en-us --addin dao_prc_ep_1`.
@@ -106,18 +121,23 @@ Cenários idênticos:
 - JSON de cena com navegação, `room_list` opcional, `cutoff` e ausência de
   colisão;
 - JSON de objetos com metadados, contagens e variáveis inteira/string;
-- `area_entry_json` anexando o membro `objects`.
+- `area_entry_json` anexando `objects` e bindings/templates quando pedidos;
+- `Runtime.load_area_object_templates` constrói o índice compartilhado e
+  mantém status explícito para recurso ausente, V2.2 protegido e tipo ainda
+  não mapeado.
 
-Suíte nativa: 13 executáveis (container, GFF3, GFF4, valores GFF4, física, room
+Suíte nativa: 15 executáveis (container, GFF3, GFF4, valores GFF4, física, room
 layout, conteúdo/índice, layout de área/navegação, colisão, cena de
-área/gerenciador de recursos, objetos de área, campanha e runtime), além dos
-160 testes Python.
+área/gerenciador de recursos, objetos e templates de área, campanha e runtime),
+além dos 178 testes Python.
 
 ## Próximo
 
-1. Resolver templates de objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk
-   table das locstrings.
-2. Levar o runtime para uma janela/renderer quando os loaders estiverem
+1. Resolver `LocName.string_ref` com as talk tables do módulo/Addins ativos,
+   sem colapsar a incerteza de idioma ou variante `_f` em um fallback não provado.
+2. Ligar conversas/scripts a seus próprios recursos sem afirmar semântica de
+   execução ainda não observada.
+3. Levar o runtime para uma janela/renderer quando os loaders estiverem
    estáveis.
-3. Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV` do
+4. Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV` do
    recompilado de Xbox 360 antes de portar esses leitores.

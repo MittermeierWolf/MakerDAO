@@ -32,6 +32,12 @@ namespace fs = std::filesystem;
 
 [[nodiscard]] double round3(double value) { return std::round(value * 1000.0) / 1000.0; }
 
+[[nodiscard]] std::string hex_digest(std::uint64_t value) {
+  std::ostringstream text;
+  text << std::hex << std::setw(16) << std::setfill('0') << value;
+  return text.str();
+}
+
 [[nodiscard]] fs::path expand_user(const fs::path& path) {
   const auto text = path.string();
   if (text.empty() || text.front() != '~') {
@@ -58,6 +64,46 @@ void log_debug(bool enabled, std::string_view message) {
   if (enabled) {
     std::cerr << "DEBUG dao.runtime: " << message << '\n';
   }
+}
+
+[[nodiscard]] std::string latin1_to_utf8(std::string_view value) {
+  std::string result;
+  result.reserve(value.size() * 2);
+  for (const auto raw : value) {
+    const auto character = static_cast<unsigned char>(raw);
+    if (character < 0x80) {
+      result.push_back(static_cast<char>(character));
+    } else {
+      result.push_back(static_cast<char>(0xC0U | (character >> 6)));
+      result.push_back(static_cast<char>(0x80U | (character & 0x3FU)));
+    }
+  }
+  return result;
+}
+
+void write_optional_template_text(json::Writer& writer,
+                                  const std::optional<std::string>& value) {
+  if (value) {
+    writer.value(latin1_to_utf8(*value));
+  } else {
+    writer.null();
+  }
+}
+
+void write_locstring_summary(json::Writer& writer,
+                             const std::optional<gff3::LocString>& value) {
+  if (!value) {
+    writer.null();
+    return;
+  }
+  writer.begin_object();
+  writer.key("total_size");
+  writer.value(static_cast<std::int64_t>(value->total_size));
+  writer.key("string_ref");
+  writer.value(static_cast<std::int64_t>(value->string_ref));
+  writer.key("inline_string_count");
+  writer.value(static_cast<std::int64_t>(value->strings.size()));
+  writer.end_object();
 }
 
 void write_optional_int(json::Writer& writer, const std::optional<std::int64_t>& value) {
@@ -300,6 +346,18 @@ world::AreaObjects Runtime::load_area_objects(std::string_view area) {
   return objects;
 }
 
+world::AreaTemplateBindings Runtime::load_area_object_templates(const world::AreaObjects& area) {
+  const auto started = std::chrono::steady_clock::now();
+  auto bindings = world::resolve_area_object_templates(area, resources());
+  timings_["templates"] = seconds_since(started);
+  std::ostringstream message;
+  message << "area object templates ready in " << std::fixed << std::setprecision(2)
+          << timings_["templates"] << " s: " << bindings.bindings.size() << " bindings, "
+          << bindings.templates.size() << " unique templates";
+  log_info(message.str());
+  return bindings;
+}
+
 world::AreaScene Runtime::load_area_by_name(std::string_view area, bool include_navigation,
                                             bool include_collision) {
   const auto directory = area_environment(area);
@@ -398,7 +456,7 @@ std::string Runtime::describe_json(bool pretty) const {
 
 std::string area_entry_json(const world::AreaScene& scene,
                             const world::AreaObjects* objects, bool include_rooms,
-                            bool pretty) {
+                            bool pretty, const world::AreaTemplateBindings* templates) {
   json::Writer writer(pretty);
   writer.begin_object();
   writer.key("environment");
@@ -512,12 +570,16 @@ std::string area_entry_json(const world::AreaScene& scene,
     writer.key("objects");
     writer.raw(area_objects_json(*objects, pretty));
   }
+  if (templates != nullptr) {
+    writer.key("object_templates");
+    writer.raw(area_template_bindings_json(*templates, pretty));
+  }
   writer.end_object();
   return writer.take();
 }
 
 std::string area_scene_json(const world::AreaScene& scene, bool include_rooms, bool pretty) {
-  return area_entry_json(scene, nullptr, include_rooms, pretty);
+  return area_entry_json(scene, nullptr, include_rooms, pretty, nullptr);
 }
 
 std::string area_objects_json(const world::AreaObjects& area, bool pretty) {
@@ -584,6 +646,104 @@ std::string area_objects_json(const world::AreaObjects& area, bool pretty) {
     writer.value(variable.type);
     writer.key("value");
     write_gff3_value(writer, variable.value);
+    writer.end_object();
+  }
+  writer.end_array();
+  writer.end_object();
+  return writer.take();
+}
+
+std::string area_template_bindings_json(const world::AreaTemplateBindings& bindings,
+                                        bool pretty) {
+  json::Writer writer(pretty);
+  writer.begin_object();
+  writer.key("binding_count");
+  writer.value(static_cast<std::int64_t>(bindings.bindings.size()));
+  writer.key("counts");
+  writer.begin_object();
+  for (const auto& [status, count] : bindings.counts) {
+    writer.key(status);
+    writer.value(static_cast<std::int64_t>(count));
+  }
+  writer.end_object();
+  writer.key("bindings");
+  writer.begin_array();
+  for (const auto& binding : bindings.bindings) {
+    writer.begin_object();
+    writer.key("object_index");
+    writer.value(static_cast<std::int64_t>(binding.object_index));
+    writer.key("kind");
+    writer.value(binding.kind);
+    writer.key("template_resref");
+    write_optional_template_text(writer, binding.template_resref);
+    writer.key("resource_name");
+    if (binding.resource_name) {
+      writer.value(*binding.resource_name);
+    } else {
+      writer.null();
+    }
+    writer.key("status");
+    writer.value(binding.status);
+    writer.key("container");
+    if (binding.container) {
+      writer.value(*binding.container);
+    } else {
+      writer.null();
+    }
+    writer.key("ambiguous");
+    writer.value(binding.ambiguous);
+    writer.key("tied");
+    writer.value(binding.tied);
+    writer.key("template_index");
+    if (binding.template_index) {
+      writer.value(static_cast<std::int64_t>(*binding.template_index));
+    } else {
+      writer.null();
+    }
+    writer.end_object();
+  }
+  writer.end_array();
+  writer.key("templates");
+  writer.begin_array();
+  for (const auto& resolved : bindings.templates) {
+    const auto& value = resolved.value;
+    writer.begin_object();
+    writer.key("resource_name");
+    writer.value(resolved.resource_name);
+    writer.key("container");
+    writer.value(resolved.container);
+    writer.key("ambiguous");
+    writer.value(resolved.ambiguous);
+    writer.key("tied");
+    writer.value(resolved.tied);
+    writer.key("file_type");
+    writer.value(value.file_type);
+    writer.key("version");
+    writer.value(value.version);
+    writer.key("struct_count");
+    writer.value(static_cast<std::int64_t>(value.struct_count));
+    writer.key("template_resref");
+    write_optional_template_text(writer, value.template_resref);
+    writer.key("tag");
+    write_optional_template_text(writer, value.tag);
+    writer.key("loc_name");
+    write_locstring_summary(writer, value.loc_name);
+    writer.key("description");
+    write_locstring_summary(writer, value.description);
+    writer.key("conversation");
+    write_optional_template_text(writer, value.conversation);
+    writer.key("dialog_resref");
+    write_optional_template_text(writer, value.dialog_resref);
+    writer.key("event_script");
+    write_optional_template_text(writer, value.event_script);
+    writer.key("top_level_fields");
+    writer.begin_array();
+    for (const auto& field : value.root->fields) {
+      writer.value(field.label);
+    }
+    writer.end_array();
+    writer.key("digest");
+    writer.value(hex_digest(dao::world::template_digest(value)));
     writer.end_object();
   }
   writer.end_array();

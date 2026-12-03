@@ -19,6 +19,7 @@ from pathlib import Path
 from time import perf_counter
 
 from .area_objects import AreaObjects, read_area_objects_from_rim, to_dict as objects_to_dict
+from .area_templates import AreaTemplateBindings, resolve_area_object_templates
 from .area_scene import AreaScene, load_area_scene, to_dict
 from .module_config import AreaPath, CampaignConfig, ModuleConfigError, locate_area_files, read_campaign
 from .resource_index import ResourceCandidate
@@ -165,6 +166,20 @@ class Runtime:
         )
         return objects
 
+    def load_area_object_templates(self, area: AreaObjects) -> AreaTemplateBindings:
+        """Resolve direct templates for placed creatures, placeables, and triggers."""
+
+        started = perf_counter()
+        bindings = resolve_area_object_templates(area, self.resources)
+        self.timings["templates"] = perf_counter() - started
+        logger.info(
+            "area object templates ready in %.2f s: %d bindings, %d unique templates",
+            self.timings["templates"],
+            len(bindings.bindings),
+            len(bindings.templates),
+        )
+        return bindings
+
     def load_area_by_name(
         self,
         area: str,
@@ -256,6 +271,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="include area objects read from the layout RIM (requires --campaign)",
     )
+    parser.add_argument(
+        "--templates",
+        action="store_true",
+        help="resolve object templates (also includes --objects; requires --campaign)",
+    )
     parser.add_argument("--pretty", action="store_true", help="indent JSON output")
     parser.add_argument("-v", "--verbose", action="store_true", help="log loading details")
     args = parser.parse_args(argv)
@@ -264,8 +284,8 @@ def main(argv: list[str] | None = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
     )
 
-    if args.objects and not (args.campaign or args.cif):
-        parser.error("--objects requires --campaign or --cif")
+    if (args.objects or args.templates) and not (args.campaign or args.cif):
+        parser.error("--objects/--templates requires --campaign or --cif")
 
     runtime = Runtime(RuntimeConfig(
         root=args.root,
@@ -286,8 +306,11 @@ def main(argv: list[str] | None = None) -> int:
             include_collision=not args.no_collision,
         )
         entry = to_dict(scene, args.rooms)
-        if args.objects:
-            entry["objects"] = objects_to_dict(runtime.load_area_objects(target))
+        if args.objects or args.templates:
+            objects = runtime.load_area_objects(target)
+            entry["objects"] = objects_to_dict(objects)
+            if args.templates:
+                entry["object_templates"] = runtime.load_area_object_templates(objects).to_dict()
         payload["areas"].append(entry)
     payload["runtime"] = runtime.describe()
     print(json.dumps(payload, ensure_ascii=False, indent=2 if args.pretty else None))

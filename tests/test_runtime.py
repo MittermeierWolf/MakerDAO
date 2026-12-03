@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from dao_port import runtime as runtime_module
+from dao_port.area_objects import AreaObject, AreaObjects
 from dao_port.area_layout import AreaLayout
 from dao_port.area_scene import AreaScene
 from dao_port.resource_index import ResourceCandidate
@@ -278,6 +279,28 @@ def test_load_area_objects_reads_the_layout_rim(
     assert captured["container"] == layout
     assert captured["entry"] == "arl100ar_redcliffe_village.are"
     assert "objects" in runtime.timings
+
+
+def test_runtime_resolves_templates_with_the_shared_resource_manager(tmp_path: Path) -> None:
+    runtime = Runtime(RuntimeConfig(root=tmp_path), _index={})
+    area = AreaObjects(
+        path=None,
+        tag=None,
+        layout=None,
+        music_preset=None,
+        reverb_preset=None,
+        no_teleport=None,
+        north=None,
+        objects=(
+            AreaObject("waypoint", "not_supported_here", None, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)),
+        ),
+    )
+
+    result = runtime.load_area_object_templates(area)
+
+    assert result.bindings[0].status == "unsupported_kind"
+    assert runtime.describe()["index_names"] == 0
+    assert "templates" in runtime.timings
 
 
 def test_load_area_objects_rejects_a_missing_layout_rim(tmp_path: Path) -> None:

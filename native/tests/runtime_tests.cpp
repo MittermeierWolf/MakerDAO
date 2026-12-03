@@ -19,6 +19,7 @@ using dao::gff3::Value;
 using dao::runtime::Runtime;
 using dao::runtime::RuntimeConfig;
 using dao::runtime::RuntimeSetupError;
+using dao::world::AreaObject;
 using dao::world::AreaObjectCounts;
 using dao::world::AreaObjects;
 using dao::world::AreaScene;
@@ -208,6 +209,42 @@ void test_area_entry_appends_objects() {
   CHECK(text.back() == '}');
 }
 
+void test_area_entry_appends_template_bindings() {
+  const auto scene = sample_scene();
+  dao::world::AreaTemplateBindings bindings;
+  bindings.counts["unsupported_kind"] = 1;
+  dao::world::AreaObjectTemplateBinding binding;
+  binding.object_index = 0;
+  binding.kind = "waypoint";
+  binding.status = "unsupported_kind";
+  bindings.bindings.push_back(binding);
+
+  const auto text = dao::runtime::area_entry_json(scene, nullptr, false, false, &bindings);
+  CHECK(text.find("\"object_templates\":{\"binding_count\":1") != std::string::npos);
+  CHECK(text.find("\"status\":\"unsupported_kind\"") != std::string::npos);
+}
+
+void test_runtime_template_resolution_uses_shared_index() {
+  const auto root = make_root("dao-runtime-template-tests");
+  RuntimeConfig config;
+  config.root = root;
+  Runtime runtime(config);
+  AreaObjects area;
+  AreaObject waypoint;
+  waypoint.kind = "waypoint";
+  waypoint.template_resref = "waypoint_ref";
+  area.objects.push_back(waypoint);
+
+  const auto bindings = runtime.load_area_object_templates(area);
+
+  CHECK(bindings.bindings.size() == 1);
+  CHECK(bindings.bindings[0].status == "unsupported_kind");
+  CHECK(runtime.timings().contains("templates"));
+  CHECK(runtime.describe_json(false).find("\"index_names\":0") != std::string::npos);
+  std::error_code error;
+  fs::remove_all(root, error);
+}
+
 }  // namespace
 
 int main() {
@@ -218,6 +255,8 @@ int main() {
     test_area_scene_json();
     test_area_objects_json();
     test_area_entry_appends_objects();
+    test_area_entry_appends_template_bindings();
+    test_runtime_template_resolution_uses_shared_index();
     std::cout << "runtime tests passed\n";
     return 0;
   } catch (const std::exception& exception) {

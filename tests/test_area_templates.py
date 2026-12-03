@@ -6,9 +6,12 @@ from dao_port.area_templates import (
     AreaTemplateError,
     read_area_template,
     read_area_template_bytes,
+    resolve_area_object_templates,
     summary,
     template_digest,
 )
+from dao_port.area_objects import AreaObject, AreaObjects
+from dao_port.resource_manager import ResourceManager
 from gff3_builder import INT, LOCSTRING, RESREF, STRING, build_gff3
 
 
@@ -105,3 +108,40 @@ def test_reads_loose_template(tmp_path: Path) -> None:
     assert template.source == path
     assert template.resource_name == "sample.utc"
     assert template.template_resref == "sample_creature"
+
+
+def test_binds_supported_kinds_and_reports_unknown_or_missing_refs(tmp_path: Path) -> None:
+    area = AreaObjects(
+        path=None,
+        tag=None,
+        layout=None,
+        music_preset=None,
+        reverb_preset=None,
+        no_teleport=None,
+        north=None,
+        objects=(
+            AreaObject("creature", "not_installed", None, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)),
+            AreaObject("creature", "not_installed", None, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)),
+            AreaObject("trigger", None, None, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)),
+            AreaObject("waypoint", "not_a_template", None, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)),
+        ),
+    )
+    manager = ResourceManager(tmp_path, index={})
+
+    result = resolve_area_object_templates(area, manager)
+    payload = result.to_dict()
+
+    assert [binding.status for binding in result.bindings] == [
+        "not_found",
+        "not_found",
+        "missing_resref",
+        "unsupported_kind",
+    ]
+    assert result.bindings[0].resource_name == "not_installed.utc"
+    assert result.bindings[1].object_index == 1
+    assert payload["counts"] == {
+        "missing_resref": 1,
+        "not_found": 2,
+        "unsupported_kind": 1,
+    }
+    assert payload["templates"] == []
