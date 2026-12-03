@@ -441,10 +441,17 @@ de referência e dados.
   serializado depois das áreas, como no Python. Cinco cenários (descrição,
   navegação/salas, campanha/objetos, colisão e idioma/Addin) são **idênticos**
   ao oráculo.
-- Suíte de testes: 160 testes Python + suíte nativa (13 executáveis: container,
+- Talk tables nativas em `native/src/content/talk_table.cpp`: leem `TLK V0.2`
+  (GFF4) com o template `STRN`, preservam a ordem e o texto como armazenado
+  (incluindo NULs), tratam `0xFFFFFFFF` como referência vazia e resolvem
+  duplicatas pelo último valor. O digest FNV-1a 64 cobre `(id, UTF-8 text)`.
+  Os 811 `.tlk` da instalação (557.037 entradas) foram comparados com o
+  oráculo: **820 verificações, 0 falhas**. O `singleplayer_en-us.tlk` tem
+  194.753 entradas, 146.066 ids únicos e digest `e5278de08f6ccc98`.
+- Suíte de testes: 168 testes Python + suíte nativa (14 executáveis: container,
   GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
   área/navegação, colisão, cena de área/gerenciador de recursos, objetos de
-  área, campanha e runtime) passando. A
+  área, campanha, runtime e talk table) passando. A
   suíte cobre catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
@@ -453,7 +460,7 @@ de referência e dados.
   nativo, estrutura GFF4 nativa, valores GFF4 nativos, física nativa, room
   layout nativo, catálogo/índice nativos, layout de área/navegação nativos,
   colisão de modelo/área nativa, cena de área/gerenciador de recursos nativos,
-  campanha nativa e runtime nativo.
+  campanha nativa, runtime nativo e talk table nativa.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -497,12 +504,14 @@ de referência e dados.
   - `ca28cd0 Port area collision, area scenes and resource manager to native core`
   - `1b531d8 Port area object extraction to the native core`
   - `807b1d1 Port CIF campaign configuration to the native core`
+  - `7a91854 Port the runtime shell to the native core`
+  - `ca004a4 Port talk table reading to the native core`
 
 ### Active
 
-- Ler os templates dos objetos de área (`.utc`, `.utp`, `.utt`, `.utm`) e o
-  talk table das locstrings, para que criaturas e placeables deixem de ser
-  apenas posição + resref.
+- Ler os templates dos objetos de área (`.utc`, `.utp`, `.utt`, `.utm`) para
+  que criaturas e placeables deixem de ser apenas posição + resref, ligando-os
+  às locstrings já lidas do talk table.
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
   ser aceitável.
 - Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
@@ -517,6 +526,8 @@ de referência e dados.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
 - Confirmar a prioridade entre `modelhierarchies.erf` de módulos/DLCs com o
   mesmo nome `.phy` e verificar essa ordem no runtime nativo.
+- Combinar no runtime as talk tables do módulo ativo com as dos Addins
+  habilitados, respeitando o idioma selecionado e a variante `_f`.
 
 ### Blocked
 
@@ -540,12 +551,13 @@ de referência e dados.
 
 ## Next Move
 
-Resolver os templates dos objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk
-table das locstrings no núcleo nativo, para que criaturas e placeables deixem
-de ser apenas posição + resref. Depois, expor esses dados no runtime e usar o
-`CampaignConfig` para resolver o módulo ativo. Os labels de malha/modelo e as
-curvas `CURV` do recompilado de Xbox 360 devem ser confirmados nos arquivos de
-PC antes de escrever esses leitores.
+Resolver os templates dos objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) no
+núcleo nativo, para que criaturas e placeables deixem de ser apenas posição +
+resref e passem a apontar para o talk table já portado. Depois, expor esses
+dados no runtime, combinar as talk tables do módulo ativo com as dos Addins e
+usar o `CampaignConfig` para resolver o módulo ativo. Os labels de malha/modelo
+e as curvas `CURV` do recompilado de Xbox 360 devem ser confirmados nos
+arquivos de PC antes de escrever esses leitores.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -565,6 +577,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/include/dao/content/container.hpp`
 - `native/include/dao/content/resource_index.hpp`
 - `native/include/dao/content/resource_manager.hpp`
+- `native/include/dao/content/talk_table.hpp`
 - `native/include/dao/gff3/gff3.hpp`
 - `native/include/dao/gff4/gff4.hpp`
 - `native/include/dao/hash/fnv1a.hpp`
@@ -586,6 +599,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/src/content/container.cpp`
 - `native/src/content/resource_index.cpp`
 - `native/src/content/resource_manager.cpp`
+- `native/src/content/talk_table.cpp`
 - `native/src/gff3/gff3.cpp`
 - `native/src/gff4/gff4.cpp`
 - `native/src/physics/pose.cpp`
@@ -617,6 +631,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/dao-area-objects.cpp`
 - `native/tools/dao-campaign.cpp`
 - `native/tools/dao-runtime.cpp`
+- `native/tools/dao-talk-table.cpp`
 - `native/tools/compare_gff3_hash.py`
 - `native/tools/compare_gff4_structure.py`
 - `native/tools/compare_gff4_values.py`
@@ -632,6 +647,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/compare_area_objects.py`
 - `native/tools/compare_campaign.py`
 - `native/tools/compare_runtime.py`
+- `native/tools/compare_talk_table.py`
 - `native/tests/container_tests.cpp`
 - `native/tests/gff3_tests.cpp`
 - `native/tests/gff4_tests.cpp`
@@ -645,6 +661,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tests/area_objects_tests.cpp`
 - `native/tests/campaign_tests.cpp`
 - `native/tests/runtime_tests.cpp`
+- `native/tests/talk_table_tests.cpp`
 - `docs/native/phase-1-container-core.md`
 - `docs/native/phase-2-gff3-core.md`
 - `docs/native/phase-3-gff4-structure.md`
@@ -658,6 +675,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `docs/native/phase-11-area-objects.md`
 - `docs/native/phase-12-campaign.md`
 - `docs/native/phase-13-runtime-shell.md`
+- `docs/native/phase-14-talk-table.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`
@@ -674,6 +692,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `src/dao_port/area_scene.py`
 - `src/dao_port/resource_manager.py`
 - `src/dao_port/runtime.py`
+- `src/dao_port/talk_table.py`
 - `src/dao_port/index_cache.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
@@ -696,6 +715,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `tests/test_index_cache.py`
 - `tests/test_gff3.py`
 - `tests/test_area_objects.py`
+- `tests/test_talk_table.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
@@ -753,6 +773,14 @@ decifrada, não novas buscas no arquivo em disco.
   `.opf` é colisão estática PhysX. Os três têm papéis distintos.
 - Listas do `NAVI` podem passar de 1,6 milhão de elementos; nunca decodificar
   o `ARL` inteiro com `read_gff4`. Usar `read_gff4_selected` com `skip`.
+- Talk tables são GFF V4.0 `TLK V0.2`: um único campo `19001` com lista de
+  structs `STRN` (`19002` id `uint32`, `19003` texto `string`). A instalação
+  tem 811 `.tlk`, 557.037 entradas e 139.131 sentinelas `0xFFFFFFFF` vazios; a
+  única duplicata é esse sentinela. O maior arquivo tem 194.753 entradas, então
+  os leitores GFF4 aceitam `max_elements` explícito (talk table usa 10.000.000)
+  sem afrouxar o limite default de 100.000 dos demais formatos.
+- O texto da talk table é preservado como armazenado (NULs embutidos/finais) e
+  o digest usa UTF-8, porque há texto russo e polonês; não usar Latin-1.
 - Payloads de RIM/ERF são lidos somente em memória por
   `resource_container.read_entry`, com limite de tamanho; nada é extraído para
   o disco nem descriptografado.
