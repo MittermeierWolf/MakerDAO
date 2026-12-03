@@ -460,10 +460,25 @@ de referência e dados.
   Os 811 `.tlk` da instalação (557.037 entradas) foram comparados com o
   oráculo: **820 verificações, 0 falhas**. O `singleplayer_en-us.tlk` tem
   194.753 entradas, 146.066 ids únicos e digest `e5278de08f6ccc98`.
-- Suíte de testes: 170 testes Python + suíte nativa (14 executáveis: container,
+- Templates de objetos nativos em `native/src/world/area_templates.cpp`:
+  leem GFF3 `.utc`/`.utp`/`.utt`/`.utm`, preservam a árvore inteira e projetam
+  `TemplateResRef`, `Tag`, locstrings `LocName`/`Description`, conversa,
+  `DialogResRef` e `EventScript`. `LocName` é a label real (não
+  `LocalizedName`); o reader não escolhe idioma nem inventa fallback de
+  resref. A varredura compara **6.399 árvores** (digest completo) com Python,
+  **0 diferenças**; 868 vencedores V2.2 ficam opacos (420 UTC, 347 UTP, 95 UTT,
+  6 UTM), sem tentativa de descriptografia. Quatro projeções (uma por tipo)
+  também coincidem. `read_entry_payload` Python agora infla zlib reconhecido e
+  é usado tanto pelos templates quanto pelo leitor de `.are`.
+- Correção GFF3: `DataOrDataOffset` de structs com `FieldCount == 1` é índice
+  direto da tabela de fields; somente structs com vários campos apontam por
+  offset em bytes para field-indices (GFF BioWare, tabela 3.3). Os parsers
+  Python/C++ rejeitavam casos válidos como offset 37 antes desta correção. Os
+  680 `.are` continuam com digests idênticos após a mudança.
+- Suíte de testes: 176 testes Python + suíte nativa (15 executáveis: container,
   GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
   área/navegação, colisão, cena de área/gerenciador de recursos, objetos de
-  área, campanha, runtime e talk table) passando. A
+  área, templates, campanha, runtime e talk table) passando. A
   suíte cobre catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
@@ -472,7 +487,7 @@ de referência e dados.
   nativo, estrutura GFF4 nativa, valores GFF4 nativos, física nativa, room
   layout nativo, catálogo/índice nativos, layout de área/navegação nativos,
   colisão de modelo/área nativa, cena de área/gerenciador de recursos nativos,
-  campanha nativa, runtime nativo e talk table nativa.
+  campanha nativa, runtime nativo, talk table e templates nativos.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -518,14 +533,15 @@ de referência e dados.
   - `807b1d1 Port CIF campaign configuration to the native core`
   - `7a91854 Port the runtime shell to the native core`
   - `ca004a4 Port talk table reading to the native core`
+  - `a090a57 Fix single-field GFF3 struct offsets`
+  - `77158fc Record GFF3 singleton offset correction`
+  - `5580c4e Port area object template reading to native core`
 
 ### Active
 
-- Implementar o leitor dos templates dos objetos de área (`.utc`, `.utp`,
-  `.utt`, `.utm`), depois do levantamento de campos: UTC/UTP/UTM usam `LocName`
-  locstring; os 6.399 templates vencedores legíveis foram inspecionados e 868
-  vencedores V2.2 permanecem opacos. Ligar `LocName.string_ref` ao talk table
-  depois de estabilizar o modelo do template.
+- Ligar os templates já lidos aos objetos do `.are` por `TemplateResRef`, sem
+  substituir ausência por defaults inventados. Depois, resolver `LocName` com
+  as talk tables do módulo/Addins habilitados, fixando idioma e variante `_f`.
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
   ser aceitável.
 - Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
@@ -561,17 +577,17 @@ de referência e dados.
   DLC criptografado: todos os 346 containers V2.2 têm flags `0x21`
   (criptografia `2`, sem compressão) e os payloads não são zlib nem GFF
   legível. Sem a chave de DLC, continuam fora do leitor de áreas; não tentar
-  quebrar a proteção.
+  quebrar a proteção. O índice de templates também tem 868 vencedores `.utc`,
+  `.utp`, `.utt` e `.utm` em V2.2; eles são pulados sem ler nem descriptografar.
 
 ## Next Move
 
-Resolver os templates dos objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) no
-núcleo nativo, para que criaturas e placeables deixem de ser apenas posição +
-resref e passem a apontar para o talk table já portado. Depois, expor esses
-dados no runtime, combinar as talk tables do módulo ativo com as dos Addins e
-usar o `CampaignConfig` para resolver o módulo ativo. Os labels de malha/modelo
-e as curvas `CURV` do recompilado de Xbox 360 devem ser confirmados nos
-arquivos de PC antes de escrever esses leitores.
+Ligar os templates lidos (`.utc`/`.utp`/`.utt`/`.utm`) aos objetos do `.are` por
+`TemplateResRef` e depois resolver `LocName` pelas talk tables do módulo ativo
+e Addins habilitados, com idioma e variante `_f` explícitos. Expor esses dados
+no runtime usando `CampaignConfig`. Os labels de malha/modelo e as curvas
+`CURV` do recompilado de Xbox 360 devem ser confirmados nos arquivos de PC
+antes de escrever esses leitores.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -603,6 +619,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/include/dao/xml/xml.hpp`
 - `native/include/dao/world/area_layout.hpp`
 - `native/include/dao/world/area_objects.hpp`
+- `native/include/dao/world/area_templates.hpp`
 - `native/include/dao/world/area_scene.hpp`
 - `native/include/dao/world/area_collision.hpp`
 - `native/include/dao/world/model_collision.hpp`
@@ -622,6 +639,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/src/physics/opf_scene.cpp`
 - `native/src/world/area_layout.cpp`
 - `native/src/world/area_objects.cpp`
+- `native/src/world/area_templates.cpp`
 - `native/src/world/area_scene.cpp`
 - `native/src/world/area_collision.cpp`
 - `native/src/world/model_collision.cpp`
@@ -643,6 +661,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/dao-resource-manager.cpp`
 - `native/tools/dao-area-scene.cpp`
 - `native/tools/dao-area-objects.cpp`
+- `native/tools/dao-area-templates.cpp`
 - `native/tools/dao-campaign.cpp`
 - `native/tools/dao-runtime.cpp`
 - `native/tools/dao-talk-table.cpp`
@@ -659,6 +678,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/compare_resource_manager.py`
 - `native/tools/compare_area_scene.py`
 - `native/tools/compare_area_objects.py`
+- `native/tools/compare_area_templates.py`
 - `native/tools/compare_campaign.py`
 - `native/tools/compare_runtime.py`
 - `native/tools/compare_talk_table.py`
@@ -673,6 +693,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tests/collision_tests.cpp`
 - `native/tests/area_scene_tests.cpp`
 - `native/tests/area_objects_tests.cpp`
+- `native/tests/area_templates_tests.cpp`
 - `native/tests/campaign_tests.cpp`
 - `native/tests/runtime_tests.cpp`
 - `native/tests/talk_table_tests.cpp`
@@ -690,9 +711,11 @@ decifrada, não novas buscas no arquivo em disco.
 - `docs/native/phase-12-campaign.md`
 - `docs/native/phase-13-runtime-shell.md`
 - `docs/native/phase-14-talk-table.md`
+- `docs/native/phase-15-area-templates.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`
+- `src/dao_port/area_templates.py`
 - `src/dao_port/module_config.py`
 - `src/dao_port/area_resources.py`
 - `src/dao_port/area_layout.py`
@@ -729,6 +752,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `tests/test_index_cache.py`
 - `tests/test_gff3.py`
 - `tests/test_area_objects.py`
+- `tests/test_area_templates.py`
 - `tests/test_talk_table.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
