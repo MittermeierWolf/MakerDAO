@@ -34,6 +34,7 @@ add_library(dao_core STATIC
   src/world/area_collision.cpp
   src/world/area_layout.cpp
   src/world/area_objects.cpp
+  src/world/area_templates.cpp
   src/world/area_scene.cpp
   src/world/model_collision.cpp
   src/world/navigation.cpp
@@ -104,6 +105,10 @@ add_executable(dao-area-objects tools/dao-area-objects.cpp)
 target_link_libraries(dao-area-objects PRIVATE dao_core)
 dao_enable_warnings(dao-area-objects)
 
+add_executable(dao-area-templates tools/dao-area-templates.cpp)
+target_link_libraries(dao-area-templates PRIVATE dao_core)
+dao_enable_warnings(dao-area-templates)
+
 add_executable(dao-campaign tools/dao-campaign.cpp)
 target_link_libraries(dao-campaign PRIVATE dao_core)
 dao_enable_warnings(dao-campaign)
@@ -172,6 +177,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-area-objects-tests PRIVATE dao_core)
   dao_enable_warnings(dao-area-objects-tests)
   add_test(NAME area-objects COMMAND dao-area-objects-tests)
+
+  add_executable(dao-area-templates-tests tests/area_templates_tests.cpp)
+  target_link_libraries(dao-area-templates-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-area-templates-tests)
+  add_test(NAME area-templates COMMAND dao-area-templates-tests)
 
   add_executable(dao-campaign-tests tests/campaign_tests.cpp)
   target_link_libraries(dao-campaign-tests PRIVATE dao_core)

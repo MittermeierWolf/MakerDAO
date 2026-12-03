@@ -1,4 +1,5 @@
 from pathlib import Path
+import zlib
 
 import pytest
 
@@ -7,6 +8,7 @@ from dao_port.resource_container import (
     find_entry,
     list_entries,
     read_entry,
+    read_entry_payload,
 )
 from dao_port.resource_inventory import inspect_table
 
@@ -34,6 +36,32 @@ def test_reads_one_entry_without_writing(tmp_path: Path) -> None:
 
     assert read_entry(container, "FIRST.RML") == b"hello"
     assert read_entry(container, "second.msh") == b"world"
+
+
+def test_read_entry_payload_inflates_recognized_zlib(tmp_path: Path) -> None:
+    container = tmp_path / "compressed.erf"
+    payload = b"GFF payload" * 20
+    stored = zlib.compress(payload)
+    entry = b"sample.utc".ljust(32, b"\x00")
+    entry += (76).to_bytes(4, "little")
+    entry += len(stored).to_bytes(4, "little")
+    entry += len(payload).to_bytes(4, "little")
+    container.write_bytes(b"ERF V2.1" + bytes(8) + (1).to_bytes(4, "little") + bytes(12) + entry + stored)
+
+    assert read_entry(container, "sample.utc") == stored
+    assert read_entry_payload(container, "sample.utc") == payload
+
+
+def test_read_entry_payload_leaves_unrecognized_payload_opaque(tmp_path: Path) -> None:
+    container = tmp_path / "opaque.erf"
+    stored = b"protected bytes"
+    entry = b"sample.utc".ljust(32, b"\x00")
+    entry += (76).to_bytes(4, "little")
+    entry += len(stored).to_bytes(4, "little")
+    entry += (len(stored) + 1).to_bytes(4, "little")
+    container.write_bytes(b"ERF V2.1" + bytes(8) + (1).to_bytes(4, "little") + bytes(12) + entry + stored)
+
+    assert read_entry_payload(container, "sample.utc") == stored
 
 
 def test_find_entry_is_case_insensitive(tmp_path: Path) -> None:

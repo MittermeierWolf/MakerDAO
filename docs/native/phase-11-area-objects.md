@@ -37,11 +37,11 @@ Tudo é lido em memória. A instalação nunca é escrita.
 
 `read_area_objects_from_rim` usa `read_entry_payload`, ou seja, infla entradas
 zlib marcadas pela tabela antes de interpretar o GFF3. Isso é necessário para
-18 `.are` comprimidos da instalação. O oráculo `area_objects.py` usa
-`read_entry` e falharia nesses 18; o comparador Python reproduz o inflate para
-manter a comparação no mesmo nível do runtime. As 52 entradas de DLC V2.2
-criptografadas continuam ilegíveis e são contabilizadas como erro nos dois
-lados.
+18 `.are` comprimidos da instalação. A camada Python agora oferece o mesmo
+`read_entry_payload` reutilizável e `area_objects.py` também o usa; o comparador
+continua verificando a leitura de runtime contra a árvore GFF3 independente.
+As 52 entradas de DLC V2.2 criptografadas continuam ilegíveis e são
+contabilizadas como erro nos dois lados.
 
 ## Ferramenta e comparador
 

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .gff3 import GFF3Error, Struct3, read_gff3_bytes
-from .resource_container import ResourcePayloadError, read_entry
+from .resource_container import ResourcePayloadError, read_entry_payload
 
 logger = logging.getLogger(__name__)
 
@@ -204,7 +204,7 @@ def read_area_objects_file(path: str | Path) -> AreaObjects:
 def read_area_objects_from_rim(container: str | Path, entry: str) -> AreaObjects:
     """Read one ``.are`` entry from a layout RIM without extracting it."""
 
-    data = read_entry(container, entry)
+    data = read_entry_payload(container, entry)
     return read_area_objects(data, Path(container))
 
 

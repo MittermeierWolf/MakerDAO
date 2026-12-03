@@ -127,6 +127,9 @@ PYTHONPATH=src python3 -m dao_port.runtime \
 PYTHONPATH=src python3 -m dao_port.area_objects \
   "<root>/modules/single player/data/al_arl01al_redcliffe_villag.rim" \
   --entry arl100ar_redcliffe_village.are --pretty
+
+PYTHONPATH=src python3 -m dao_port.area_templates \
+  "<root>" --template abomination_a.utc --pretty
 ```
 
 `runtime` é o esqueleto do runtime: mantém a raiz, o gerenciador de recursos e
@@ -139,7 +142,9 @@ reconstrução. Com `--campaign`, os valores de `--area` são nomes de área do
 mapeia para o ambiente correspondente; `--objects` acrescenta os objetos do
 `.are` do RIM de layout (criaturas, placeables, triggers, waypoints, sons e
 stages). `area_objects` lê esse `.are` (GFF V3.2) diretamente de um arquivo ou
-de uma entrada de container. `phy_scene` lê os `.phy` dos modelos,
+de uma entrada de container. `area_templates` lê `.utc`, `.utp`, `.utt` e `.utm`
+resolvidos pelo índice; mantém a árvore GFF3 completa e expõe `LocName` como
+locstring sem ainda resolver o TLK. `phy_scene` lê os `.phy` dos modelos,
 `model_collision` os coloca em espaço de mundo pela pose da sala e do modelo,
 `area_collision` junta a estática do `.opf` com todos os modelos da área, e
 `area_scene` reúne `ARL`, `NAVI`, salas e colisão em uma descrição única da

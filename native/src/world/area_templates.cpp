@@ -1,0 +1,205 @@
+#include "dao/world/area_templates.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+#include "dao/hash/fnv1a.hpp"
+
+namespace dao::world {
+namespace {
+
+using dao::gff3::Field3;
+using dao::gff3::FieldType;
+using dao::gff3::GFF3File;
+using dao::gff3::LocString;
+using dao::gff3::Struct3;
+using dao::gff3::StructPtr;
+using dao::gff3::Value;
+using dao::hash::Fnv1a64;
+
+[[nodiscard]] std::string lower_ascii(std::string value) {
+  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character) {
+    return static_cast<char>(std::tolower(character));
+  });
+  return value;
+}
+
+[[nodiscard]] std::optional<std::string> expected_type(std::string_view name) {
+  const auto dot = name.find_last_of('.');
+  if (dot == std::string_view::npos) {
+    return std::nullopt;
+  }
+  const auto extension = lower_ascii(std::string(name.substr(dot)));
+  if (extension == ".utc") {
+    return "UTC";
+  }
+  if (extension == ".utp") {
+    return "UTP";
+  }
+  if (extension == ".utt") {
+    return "UTT";
+  }
+  if (extension == ".utm") {
+    return "UTM";
+  }
+  return std::nullopt;
+}
+
+[[nodiscard]] const Field3* find_field(const Struct3& root, std::string_view label) {
+  return root.find(label);
+}
+
+[[nodiscard]] std::optional<std::string> string_field(const Struct3& root,
+                                                      std::string_view label) {
+  const auto* field = find_field(root, label);
+  if (field == nullptr ||
+      (field->type != FieldType::string && field->type != FieldType::resref)) {
+    return std::nullopt;
+  }
+  if (const auto* value = std::get_if<std::string>(&field->value.storage)) {
+    return *value;
+  }
+  return std::nullopt;
+}
+
+[[nodiscard]] std::optional<LocString> locstring_field(const Struct3& root,
+                                                       std::string_view label) {
+  const auto* field = find_field(root, label);
+  if (field == nullptr || field->type != FieldType::locstring) {
+    return std::nullopt;
+  }
+  if (const auto* value = std::get_if<LocString>(&field->value.storage)) {
+    return *value;
+  }
+  return std::nullopt;
+}
+
+void hash_struct(Fnv1a64& hasher, const Struct3& value, std::set<std::uint32_t>& active);
+
+void hash_value(Fnv1a64& hasher, const Value& value, std::set<std::uint32_t>& active) {
+  if (const auto* number = std::get_if<std::int64_t>(&value.storage)) {
+    hasher.add("i");
+    hasher.i64(*number);
+  } else if (const auto* real = std::get_if<double>(&value.storage)) {
+    hasher.add("d");
+    hasher.f64(*real);
+  } else if (const auto* text = std::get_if<std::string>(&value.storage)) {
+    hasher.add("s");
+    hasher.str(*text);
+  } else if (const auto* loc = std::get_if<LocString>(&value.storage)) {
+    hasher.add("l");
+    hasher.u32(loc->total_size);
+    hasher.u32(loc->string_ref);
+    hasher.u32(static_cast<std::uint32_t>(loc->strings.size()));
+    for (const auto& [language, content] : loc->strings) {
+      hasher.u32(language);
+      hasher.str(content);
+    }
+  } else if (const auto* raw = std::get_if<dao::gff3::VoidValue>(&value.storage)) {
+    hasher.add("v");
+    hasher.u32(raw->offset);
+  } else if (const auto* child = std::get_if<StructPtr>(&value.storage)) {
+    if (*child) {
+      hash_struct(hasher, **child, active);
+    }
+  } else if (const auto* list = std::get_if<std::vector<StructPtr>>(&value.storage)) {
+    hasher.add("L");
+    hasher.u32(static_cast<std::uint32_t>(list->size()));
+    for (const auto& entry : *list) {
+      if (entry) {
+        hash_struct(hasher, *entry, active);
+      }
+    }
+  }
+}
+
+void hash_struct(Fnv1a64& hasher, const Struct3& value, std::set<std::uint32_t>& active) {
+  if (active.contains(value.index)) {
+    hasher.add("r");
+    hasher.u32(value.index);
+    return;
+  }
+  active.insert(value.index);
+  hasher.add("t");
+  hasher.u32(value.type_id);
+  hasher.u32(value.index);
+  hasher.u32(static_cast<std::uint32_t>(value.fields.size()));
+  for (const auto& field : value.fields) {
+    hasher.str(field.label);
+    hasher.u32(static_cast<std::uint32_t>(field.type));
+    hash_value(hasher, field.value, active);
+  }
+  active.erase(value.index);
+}
+
+}  // namespace
+
+AreaTemplate read_area_template_bytes(std::span<const std::byte> data,
+                                      std::filesystem::path source,
+                                      std::string resource_name) {
+  GFF3File document;
+  try {
+    document = dao::gff3::parse_gff3(data, resource_name.empty() ? source.string() : resource_name);
+  } catch (const dao::gff3::GFF3Error& error) {
+    throw AreaTemplateError(std::string("cannot read area template: ") + error.what());
+  }
+
+  auto expected = expected_type(resource_name);
+  if (!expected) {
+    expected = expected_type(source.filename().string());
+  }
+  if (!expected) {
+    const auto& file_type = document.header.file_type;
+    if (file_type == "UTC" || file_type == "UTP" || file_type == "UTT" || file_type == "UTM") {
+      expected = file_type;
+    }
+  }
+  if (!expected) {
+    throw AreaTemplateError("unsupported area template type: " + document.header.file_type);
+  }
+  if (document.header.file_type != *expected) {
+    throw AreaTemplateError("template type mismatch: expected " + *expected + ", got " +
+                            document.header.file_type);
+  }
+  if (!document.root) {
+    throw AreaTemplateError("area template has no top-level struct");
+  }
+
+  AreaTemplate result;
+  result.source = std::move(source);
+  result.resource_name = std::move(resource_name);
+  result.file_type = document.header.file_type;
+  result.version = document.header.version;
+  result.struct_count = document.struct_count;
+  result.root = std::move(document.root);
+  result.template_resref = string_field(*result.root, "TemplateResRef");
+  result.tag = string_field(*result.root, "Tag");
+  result.loc_name = locstring_field(*result.root, "LocName");
+  result.description = locstring_field(*result.root, "Description");
+  result.conversation = string_field(*result.root, "Conversation");
+  result.dialog_resref = string_field(*result.root, "DialogResRef");
+  result.event_script = string_field(*result.root, "EventScript");
+  return result;
+}
+
+std::uint64_t template_digest(const AreaTemplate& value) {
+  Fnv1a64 hasher;
+  hasher.str(value.file_type);
+  hasher.str(value.version);
+  hasher.u32(value.struct_count);
+  std::set<std::uint32_t> active;
+  hash_struct(hasher, *value.root, active);
+  return hasher.value();
+}
+
+}  // namespace dao::world

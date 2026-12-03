@@ -9,6 +9,7 @@ and must be interpreted by a caller that understands them.
 
 from __future__ import annotations
 
+import zlib
 from pathlib import Path
 
 from .resource_inventory import ResourceEntry, ResourceTable, inspect_table
@@ -56,6 +57,49 @@ def read_entry(
     if len(data) != entry.stored_bytes:
         raise ResourcePayloadError(f"short read for entry {entry.name!r}")
     return data
+
+
+def read_entry_payload(
+    path: str | Path,
+    name: str,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+) -> bytes:
+    """Read an entry and inflate a recognized zlib-compressed payload.
+
+    V2.1 containers record both stored and unpacked sizes. Only a size
+    mismatch plus a recognized zlib header triggers inflation; protected or
+    otherwise unknown payloads remain exactly as stored.
+    """
+
+    table = inspect_table(Path(path))
+    if not table.supported:
+        raise ResourcePayloadError(f"unsupported container table: {table.note}")
+    entry = find_entry(table, name)
+    if entry is None:
+        raise ResourcePayloadError(f"entry not found: {name!r}")
+    data = read_entry(path, name, max_bytes)
+    return inflate_entry_payload(data, entry.stored_bytes, entry.unpacked_bytes, entry.name)
+
+
+def inflate_entry_payload(
+    stored: bytes,
+    stored_bytes: int,
+    unpacked_bytes: int | None,
+    name: str = "<memory>",
+) -> bytes:
+    """Inflate one recognized zlib payload using its container size metadata."""
+
+    if (
+        unpacked_bytes is None
+        or unpacked_bytes == stored_bytes
+        or len(stored) < 2
+        or stored[:2] not in (b"\x78\x01", b"\x78\x9c", b"\x78\xda")
+    ):
+        return stored
+    try:
+        return zlib.decompress(stored)
+    except zlib.error as error:
+        raise ResourcePayloadError(f"cannot inflate entry {name!r}: {error}") from error
 
 
 def list_entries(path: str | Path, suffix: str | None = None) -> tuple[ResourceEntry, ...]:
