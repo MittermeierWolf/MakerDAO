@@ -470,12 +470,20 @@ de referência e dados.
   6 UTM), sem tentativa de descriptografia. Quatro projeções (uma por tipo)
   também coincidem. `read_entry_payload` Python agora infla zlib reconhecido e
   é usado tanto pelos templates quanto pelo leitor de `.are`.
+- Runtime: `--templates` opt-in junta `.utc`/`.utp`/`.utt` a cada objeto
+  correspondente do `.are`, preservando um binding por índice e catálogo
+  deduplicado. Ausente, protegido V2.2 e tipo sem mapping têm estados distintos;
+  containers ambíguos/empatados permanecem marcados. Em Redcliffe: 346 bindings,
+  222 resolvidos, 22 triggers sem resref, 102 tipos não cobertos e 102 templates
+  únicos; 76 catálogos têm empate/ambiguidade heurística. O comparador do runtime
+  agora cobre seis cenários: **6 checks, 0 falhas**. `LocName.string_ref` ainda
+  não é resolvido para texto.
 - Correção GFF3: `DataOrDataOffset` de structs com `FieldCount == 1` é índice
   direto da tabela de fields; somente structs com vários campos apontam por
   offset em bytes para field-indices (GFF BioWare, tabela 3.3). Os parsers
   Python/C++ rejeitavam casos válidos como offset 37 antes desta correção. Os
   680 `.are` continuam com digests idênticos após a mudança.
-- Suíte de testes: 176 testes Python + suíte nativa (15 executáveis: container,
+- Suíte de testes: 178 testes Python + suíte nativa (15 executáveis: container,
   GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
   área/navegação, colisão, cena de área/gerenciador de recursos, objetos de
   área, templates, campanha, runtime e talk table) passando. A
@@ -536,12 +544,14 @@ de referência e dados.
   - `a090a57 Fix single-field GFF3 struct offsets`
   - `77158fc Record GFF3 singleton offset correction`
   - `5580c4e Port area object template reading to native core`
+  - `6f2f083 Expose resolved object templates in the runtime`
 
 ### Active
 
-- Ligar os templates já lidos aos objetos do `.are` por `TemplateResRef`, sem
-  substituir ausência por defaults inventados. Depois, resolver `LocName` com
-  as talk tables do módulo/Addins habilitados, fixando idioma e variante `_f`.
+- Resolver `LocName.string_ref` dos bindings de template com as talk tables do
+  módulo/Addins habilitados, fixando idioma e variante `_f` sem assumir uma
+  ordem de fallback. Conversas e scripts continuam apenas como referências,
+  sem afirmar semântica de execução.
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
   ser aceitável.
 - Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
@@ -582,12 +592,12 @@ de referência e dados.
 
 ## Next Move
 
-Ligar os templates lidos (`.utc`/`.utp`/`.utt`/`.utm`) aos objetos do `.are` por
-`TemplateResRef` e depois resolver `LocName` pelas talk tables do módulo ativo
-e Addins habilitados, com idioma e variante `_f` explícitos. Expor esses dados
-no runtime usando `CampaignConfig`. Os labels de malha/modelo e as curvas
-`CURV` do recompilado de Xbox 360 devem ser confirmados nos arquivos de PC
-antes de escrever esses leitores.
+Resolver `LocName.string_ref` dos templates já ligados aos objetos do `.are`
+pelas talk tables do módulo ativo e Addins habilitados, com idioma e variante
+`_f` explícitos. Conversas e scripts ficam como referências até haver
+observação de execução. Os labels de malha/modelo e as curvas `CURV` do
+recompilado de Xbox 360 devem ser confirmados nos arquivos de PC antes de
+escrever esses leitores.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
