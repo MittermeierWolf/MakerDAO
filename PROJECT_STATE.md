@@ -284,8 +284,11 @@ de referência e dados.
   não tem `.rml`; salas e instâncias vêm do RIM do ambiente.
 - `src/dao_port/gff3.py` lê GFF V3.2 (`ARE `, `V3.2`): cabeçalho de 56 bytes,
   tabelas de struct/field/label, blob de field data e índices de field/list.
-  Em GFF3 DAO os offsets de struct e de list são em **bytes**, e as contagens
-  de field-index/list-index no cabeçalho também são bytes. Strings usam
+  Em GFF3, `DataOrDataOffset` é índice direto da tabela de fields quando o
+  struct tem um campo; com mais de um campo é offset em bytes na tabela de
+  field-indices. Offset de lista e contagens de field-index/list-index no
+  cabeçalho são em bytes. A leitura inicial dos templates revelou e corrigiu
+  a hipótese anterior de que todos os offsets de struct eram bytes. Strings usam
   prefixo de comprimento: `CEXOSTRING` = `u32` + bytes, `RESREF` = `u8` +
   bytes, `CEXOLOCSTRING` = `total_size`/`string_ref`/`count` + entradas
   `(language, length, bytes)`, sem NUL.
@@ -313,13 +316,22 @@ de referência e dados.
   amostras das três versões, sem diferenças.
 - Leitor GFF V3.2 nativo (`native/src/gff3/gff3.cpp`) com structs, fields,
   labels, locstrings, listas e todos os tipos escalares; semântica de label
-  repetido igual ao Python.
+  repetido igual ao Python. Structs de um campo usam índice direto na tabela
+  de fields; structs com vários campos usam offset em bytes na tabela de
+  field-indices, conforme a tabela 3.3 do formato GFF BioWare. A implementação
+  anterior aplicava o segundo caso a todos e rejeitava offsets válidos como 37.
 - Leitura de payload por entrada com inflate zlib para RIMs V2.1 comprimidos.
   Entradas V2.2 de `designerareas.erf` continuam opacas (payload protegido).
 - `dao-area-scan` lê 680 `.are` (10.506 containers) e encontra 81.220 objetos;
   `modules/` reproduz os 605 arquivos e 71.706 objetos da validação anterior.
 - Digest FNV-1a por arquivo comparado com o oráculo Python nos 680 `.are`,
   incluindo structs aninhadas, listas e locstrings: saída idêntica.
+- Correção GFF3 validada após o caso de campo único: os 680 `.are` legíveis
+  continuam com digests idênticos entre C++ e Python; os 52 erros continuam
+  apenas os `.are` protegidos V2.2. A leitura Python também decodificou 6.399
+  templates vencedores `.utc`/`.utp`/`.utt`/`.utm`; 868 vencedores V2.2 foram
+  mantidos opacos (420 UTC, 347 UTP, 95 UTT, 6 UTM). Os templates mostram
+  `LocName` como locstring, não um campo genérico `LocalizedName`.
 - Leitor da estrutura GFF V4.0 (`CIF`/`ARL`/`RML`/`PHY`) com cabeçalho,
   templates, declarações de campo, labels big-endian e flags.
 - `dao-gff4-scan` lê 29.767 arquivos (451.275 templates, 3.040.932 campos),
@@ -448,7 +460,7 @@ de referência e dados.
   Os 811 `.tlk` da instalação (557.037 entradas) foram comparados com o
   oráculo: **820 verificações, 0 falhas**. O `singleplayer_en-us.tlk` tem
   194.753 entradas, 146.066 ids únicos e digest `e5278de08f6ccc98`.
-- Suíte de testes: 168 testes Python + suíte nativa (14 executáveis: container,
+- Suíte de testes: 170 testes Python + suíte nativa (14 executáveis: container,
   GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
   área/navegação, colisão, cena de área/gerenciador de recursos, objetos de
   área, campanha, runtime e talk table) passando. A
@@ -509,9 +521,11 @@ de referência e dados.
 
 ### Active
 
-- Ler os templates dos objetos de área (`.utc`, `.utp`, `.utt`, `.utm`) para
-  que criaturas e placeables deixem de ser apenas posição + resref, ligando-os
-  às locstrings já lidas do talk table.
+- Implementar o leitor dos templates dos objetos de área (`.utc`, `.utp`,
+  `.utt`, `.utm`), depois do levantamento de campos: UTC/UTP/UTM usam `LocName`
+  locstring; os 6.399 templates vencedores legíveis foram inspecionados e 868
+  vencedores V2.2 permanecem opacos. Ligar `LocName.string_ref` ao talk table
+  depois de estabilizar o modelo do template.
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
   ser aceitável.
 - Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
