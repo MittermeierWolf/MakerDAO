@@ -222,8 +222,9 @@ def _label_name(label: int) -> str | None:
 
 
 class _Reader:
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, max_elements: int = MAX_ELEMENTS) -> None:
         self.data = data
+        self.max_elements = max_elements
         self.header: GFF4Header | None = None
         self.templates: list[StructTemplate] = []
 
@@ -437,7 +438,7 @@ class _Reader:
             if position is None:
                 return Struct(template_index=-1, label=0, label_tag=None, fields=())
             count = self.uint32(position)
-            if count > MAX_ELEMENTS:
+            if count > self.max_elements:
                 raise GFF4Error(f"generic list with {count} elements exceeds the element limit")
             start = position + 4
         else:
@@ -558,7 +559,7 @@ class _Reader:
                 return []
             block = self.header.data_offset + relative
             count = self.uint32(block)
-            if count > MAX_ELEMENTS:
+            if count > self.max_elements:
                 raise GFF4Error(f"list with {count} elements exceeds the element limit")
             start = block + 4
             template = self.template_by_index(template_index)
@@ -588,7 +589,7 @@ class _Reader:
                 return [], True
             block = self.header.data_offset + relative
             count = self.uint32(block)
-            if count > MAX_ELEMENTS:
+            if count > self.max_elements:
                 raise GFF4Error(f"list with {count} elements exceeds the element limit")
             # Lists of strings store one u32 relative offset per element; the
             # element itself is not a struct, so it has no fixed template size.
@@ -669,20 +670,25 @@ def read_gff4_selected(
     return read_gff4_selected_bytes(Path(path).read_bytes(), include, skip)
 
 
-def read_gff4_bytes(data: bytes) -> GFF4File:
-    """Read the structure of one in-memory GFF V4 payload."""
+def read_gff4_bytes(data: bytes, max_elements: int = MAX_ELEMENTS) -> GFF4File:
+    """Read the structure of one in-memory GFF V4 payload.
 
-    reader = _Reader(data)
+    ``max_elements`` raises the safety limit for legitimate very large lists
+    such as the string list of a talk table (194.753 entries in the shipped
+    ``singleplayer_en-us.tlk``).
+    """
+
+    reader = _Reader(data, max_elements)
     header = reader.read_header()
     templates = reader.read_templates()
     top_level = reader._struct_at(0, header.data_offset, 0)
     return GFF4File(header=header, templates=tuple(templates), top_level=top_level)
 
 
-def read_gff4(path: str | Path) -> GFF4File:
+def read_gff4(path: str | Path, max_elements: int = MAX_ELEMENTS) -> GFF4File:
     """Read the structure of one GFF V4 file without modifying it."""
 
-    return read_gff4_bytes(Path(path).read_bytes())
+    return read_gff4_bytes(Path(path).read_bytes(), max_elements)
 
 
 def locate_list(

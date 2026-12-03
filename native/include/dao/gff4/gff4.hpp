@@ -170,15 +170,18 @@ using LabelSet = std::set<std::uint32_t>;
 /// Decode every value reachable from the top-level struct. This can be
 /// expensive for area layouts with very large lists; prefer
 /// ``parse_gff4_selected`` when only part of the tree is needed.
-[[nodiscard]] GFF4File parse_gff4(std::span<const std::byte> data, std::string source = {});
+[[nodiscard]] GFF4File parse_gff4(std::span<const std::byte> data, std::string source = {},
+                                  std::uint32_t max_elements = 100'000);
 
 /// Decode selected values. ``include`` limits the top-level struct to the given
 /// labels (nested structs keep all their fields) and ``skip`` removes labels at
-/// any depth, mirroring the Python oracle.
+/// any depth, mirroring the Python oracle. ``max_elements`` raises the list
+/// safety limit for legitimate very large lists such as talk tables.
 [[nodiscard]] GFF4File parse_gff4_selected(std::span<const std::byte> data,
                                            const LabelSet* include = nullptr,
                                            const LabelSet& skip = {},
-                                           std::string source = {});
+                                           std::string source = {},
+                                           std::uint32_t max_elements = 100'000);
 
 [[nodiscard]] GFF4File read_gff4(const std::filesystem::path& path);
 [[nodiscard]] GFF4File read_gff4_selected(const std::filesystem::path& path,

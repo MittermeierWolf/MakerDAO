@@ -125,7 +125,6 @@ constexpr std::size_t kGenericSize = 8;
 // ``packages/core/data/modelhierarchies.erf``); the limit is a guard against
 // cyclic references, not a format limit.
 constexpr int kMaxDepth = 64;
-constexpr std::uint32_t kMaxElements = 100'000;
 
 [[nodiscard]] std::string hex_offset(std::size_t value) {
   std::ostringstream stream;
@@ -233,8 +232,12 @@ void append_utf8(std::string& out, std::uint32_t code_point) {
 class Reader {
  public:
   Reader(std::span<const std::byte> data, const GFF4Header& header,
-         const std::vector<StructTemplate>& templates)
-      : data_(data), reader_(data), header_(header), templates_(templates) {}
+         const std::vector<StructTemplate>& templates, std::uint32_t max_elements)
+      : data_(data),
+        reader_(data),
+        header_(header),
+        templates_(templates),
+        max_elements_(max_elements) {}
 
   [[nodiscard]] Struct4Ptr struct_at(std::int32_t template_index, std::size_t position, int depth,
                                      const LabelSet* include, const LabelSet& skip) const {
@@ -453,7 +456,7 @@ class Reader {
       }
       const std::size_t block = data_offset() + relative;
       const auto count = reader_.u32le(block);
-      if (count > kMaxElements) {
+      if (count > max_elements_) {
         throw GFF4Error("list with " + std::to_string(count) + " elements exceeds the element limit");
       }
       const std::size_t start = block + 4;
@@ -499,7 +502,7 @@ class Reader {
       }
       const std::size_t block = data_offset() + relative;
       const auto count = reader_.u32le(block);
-      if (count > kMaxElements) {
+      if (count > max_elements_) {
         throw GFF4Error("list with " + std::to_string(count) + " elements exceeds the element limit");
       }
       std::size_t size = 0;
@@ -553,7 +556,7 @@ class Reader {
         return value;
       }
       count = reader_.u32le(*position);
-      if (count > kMaxElements) {
+      if (count > max_elements_) {
         throw GFF4Error("generic list with " + std::to_string(count) +
                         " elements exceeds the element limit");
       }
@@ -604,6 +607,7 @@ class Reader {
   ByteReader reader_;
   const GFF4Header& header_;
   const std::vector<StructTemplate>& templates_;
+  std::uint32_t max_elements_ = 100'000;
 };
 
 [[nodiscard]] std::vector<std::byte> read_file_bytes(const std::filesystem::path& path) {
@@ -879,19 +883,21 @@ std::optional<RawList> locate_list(std::span<const std::byte> data, const GFF4Fi
 }
 
 GFF4File parse_gff4_selected(std::span<const std::byte> data, const LabelSet* include,
-                             const LabelSet& skip, std::string source) {
+                             const LabelSet& skip, std::string source,
+                             std::uint32_t max_elements) {
   auto parsed = parse(data);
   GFF4File result;
   result.source = std::move(source);
   result.header = std::move(parsed.header);
   result.templates = std::move(parsed.templates);
-  const Reader reader(data, result.header, result.templates);
+  const Reader reader(data, result.header, result.templates, max_elements);
   result.top_level = reader.struct_at(0, result.header.data_offset, 0, include, skip);
   return result;
 }
 
-GFF4File parse_gff4(std::span<const std::byte> data, std::string source) {
-  return parse_gff4_selected(data, nullptr, {}, std::move(source));
+GFF4File parse_gff4(std::span<const std::byte> data, std::string source,
+                    std::uint32_t max_elements) {
+  return parse_gff4_selected(data, nullptr, {}, std::move(source), max_elements);
 }
 
 GFF4File read_gff4(const std::filesystem::path& path) {
