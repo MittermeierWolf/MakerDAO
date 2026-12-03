@@ -393,16 +393,44 @@ de referência e dados.
 - `dao-area-layout-scan` lê 216 `.arl`, 5.465 salas e 35.830.775 células em
   1,3 s, sem erros. As 216 linhas, incluindo contagens, faixas e o digest
   FNV-1a de cada árvore, são **idênticas** ao oráculo Python.
-- Suíte de testes: 160 testes Python + suíte nativa (8 executáveis: container,
-  GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice e layout de
-  área/navegação) passando. A
+- Colisão nativa de modelo em `native/src/world/model_collision.cpp`: posa cada
+  `PhyScene` pelo `RML` (`T(sala)·R(sala)·T(modelo)·R(modelo)·S(modelo)` e a
+  pose local de cada forma), transforma os vértices para `float`, calcula
+  bounds e localiza `<modelo>.phy` no container do `RML` e nos `.rim` irmãos,
+  sem `.gpu.rim`, comparando nomes sem caixa.
+- Colisão nativa de área em `native/src/world/area_collision.cpp`: indexa os
+  `.phy` locais (primeiro vence), resolve modelos ausentes pelo índice global,
+  registra `.phy` ausente/ilegível em `missing`, une o `.opf` estático (grupo
+  original) às malhas de modelo (`kModelGroup = -2`) e recalcula os bounds. O
+  índice de recursos é resolvido com a raiz canônica e pode ser reaproveitado.
+- `dao-area-collision-scan` lê 216 `.arl`, 176.574 instâncias e 12.469.031
+  triângulos em 92 s, 0 erros. A varredura completa das 216 áreas, incluindo
+  todos os digests de soup, instâncias e resolução de containers, é
+  **idêntica** ao oráculo Python (comparação após ordenação `LC_ALL=C`).
+- Gerenciador de recursos nativo em `native/src/content/resource_manager.cpp`:
+  normaliza o índice sem caixa, aplica escopo de Addins, precedência de camada,
+  `Priority`, idioma e `Enabled`, devolve candidatos na ordem do oráculo,
+  detecta ambiguidade/empate, lê os bytes armazenados do vencedor e lista nomes
+  por extensão. Comparação idêntica ao Python para nomes em `packages`, módulos
+  e Addins, com `--read`, `--list-ext utc` (3.456 nomes), idioma +
+  `--include-disabled` e escopo de Addin ativo/ausente.
+- Carregador de cena de área nativo em `native/src/world/area_scene.cpp`:
+  resolve nome/diretório/`.arl`/`.opf`, valida `.arl` e `<env>.rim`, lê layout,
+  navegação opcional (ausência vira aviso), salas e colisão opcional com índice
+  compartilhado. As áreas `arena`, `lak100d` e `brc000d`, incluindo a lista de
+  salas, são **idênticas** ao oráculo Python.
+- Suíte de testes: 160 testes Python + suíte nativa (10 executáveis: container,
+  GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
+  área/navegação, colisão e cena de área/gerenciador de recursos) passando. A
   suíte cobre catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
   colisão de área, carregador de área, gerenciador de recursos, cache do
   índice, runtime, campanha, GFF3, objetos de área, containers nativos, GFF3
   nativo, estrutura GFF4 nativa, valores GFF4 nativos, física nativa, room
-  layout nativo, catálogo/índice nativos e layout de área/navegação nativos).
+  layout nativo, catálogo/índice nativos, layout de área/navegação nativos,
+  colisão de modelo/área nativa e cena de área/gerenciador de recursos
+  nativos.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -449,11 +477,6 @@ de referência e dados.
 - Ler os templates dos objetos de área (`.utc`, `.utp`, `.utt`, `.utm`) e o
   talk table das locstrings, para que criaturas e placeables deixem de ser
   apenas posição + resref.
-- Portar `model_collision.py` e `area_collision.py` para o núcleo nativo sobre
-  pose, `.phy`, `.opf`, `.rml` e o índice; unir o `.opf` estático às malhas
-  `.phy` dos modelos com `MODEL_GROUP = -2`.
-- Portar `area_scene.py` e `resource_manager.py` sobre o índice nativo e
-  comparar uma amostra de áreas (`arena`, `lak100d`, `brc000d`).
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
   ser aceitável.
 - Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
@@ -493,14 +516,13 @@ de referência e dados.
 
 ## Next Move
 
-Portar `model_collision.py` e `area_collision.py` para o núcleo nativo, ligando
-`ARL`/`RML`/navegação (já lidos) a `.phy`/`.opf` e ao índice de recursos. Em
-seguida, portar `area_scene.py` e `resource_manager.py` e comparar as áreas
-`arena`, `lak100d` e `brc000d` com o oráculo Python. Em paralelo, resolver os
-templates dos objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk table das
-locstrings. Os labels de malha/modelo e as curvas `CURV` do recompilado de
-Xbox 360 devem ser confirmados nos arquivos de PC antes de escrever esses
-leitores.
+Consolidar o carregador de runtime sobre `AreaScene` e `ResourceManager`, agora
+que a cena de área e a resolução de recursos estão portadas e idênticas ao
+oráculo Python. Em seguida, resolver os templates dos objetos de área
+(`.utc`/`.utp`/`.utt`/`.utm`) e o talk table das locstrings, para que criaturas
+e placeables deixem de ser apenas posição + resref. Os labels de malha/modelo e
+as curvas `CURV` do recompilado de Xbox 360 devem ser confirmados nos arquivos
+de PC antes de escrever esses leitores.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -518,6 +540,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/include/dao/content/catalog.hpp`
 - `native/include/dao/content/container.hpp`
 - `native/include/dao/content/resource_index.hpp`
+- `native/include/dao/content/resource_manager.hpp`
 - `native/include/dao/gff3/gff3.hpp`
 - `native/include/dao/gff4/gff4.hpp`
 - `native/include/dao/hash/fnv1a.hpp`
@@ -526,17 +549,24 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/include/dao/physics/opf_scene.hpp`
 - `native/include/dao/xml/xml.hpp`
 - `native/include/dao/world/area_layout.hpp`
+- `native/include/dao/world/area_scene.hpp`
+- `native/include/dao/world/area_collision.hpp`
+- `native/include/dao/world/model_collision.hpp`
 - `native/include/dao/world/navigation.hpp`
 - `native/include/dao/world/room_layout.hpp`
 - `native/src/content/catalog.cpp`
 - `native/src/content/container.cpp`
 - `native/src/content/resource_index.cpp`
+- `native/src/content/resource_manager.cpp`
 - `native/src/gff3/gff3.cpp`
 - `native/src/gff4/gff4.cpp`
 - `native/src/physics/pose.cpp`
 - `native/src/physics/phy_scene.cpp`
 - `native/src/physics/opf_scene.cpp`
 - `native/src/world/area_layout.cpp`
+- `native/src/world/area_scene.cpp`
+- `native/src/world/area_collision.cpp`
+- `native/src/world/model_collision.cpp`
 - `native/src/world/navigation.cpp`
 - `native/src/world/room_layout.cpp`
 - `native/src/xml/xml.cpp`
@@ -551,6 +581,9 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/dao-content-catalog.cpp`
 - `native/tools/dao-resource-index.cpp`
 - `native/tools/dao-area-layout-scan.cpp`
+- `native/tools/dao-area-collision-scan.cpp`
+- `native/tools/dao-resource-manager.cpp`
+- `native/tools/dao-area-scene.cpp`
 - `native/tools/compare_gff3_hash.py`
 - `native/tools/compare_gff4_structure.py`
 - `native/tools/compare_gff4_values.py`
@@ -560,6 +593,9 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tools/compare_content_catalog.py`
 - `native/tools/compare_resource_index.py`
 - `native/tools/compare_area_layout_scan.py`
+- `native/tools/compare_area_collision_scan.py`
+- `native/tools/compare_resource_manager.py`
+- `native/tools/compare_area_scene.py`
 - `native/tests/container_tests.cpp`
 - `native/tests/gff3_tests.cpp`
 - `native/tests/gff4_tests.cpp`
@@ -568,6 +604,8 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tests/room_layout_tests.cpp`
 - `native/tests/content_index_tests.cpp`
 - `native/tests/area_layout_tests.cpp`
+- `native/tests/collision_tests.cpp`
+- `native/tests/area_scene_tests.cpp`
 - `docs/native/phase-1-container-core.md`
 - `docs/native/phase-2-gff3-core.md`
 - `docs/native/phase-3-gff4-structure.md`
@@ -576,6 +614,8 @@ decifrada, não novas buscas no arquivo em disco.
 - `docs/native/phase-6-room-layout.md`
 - `docs/native/phase-7-resource-index.md`
 - `docs/native/phase-8-area-layout-navigation.md`
+- `docs/native/phase-9-model-area-collision.md`
+- `docs/native/phase-10-area-scene-resource-manager.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`

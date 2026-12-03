@@ -22,12 +22,16 @@ add_library(dao_core STATIC
   src/content/catalog.cpp
   src/content/container.cpp
   src/content/resource_index.cpp
+  src/content/resource_manager.cpp
   src/gff3/gff3.cpp
   src/gff4/gff4.cpp
   src/physics/opf_scene.cpp
   src/physics/phy_scene.cpp
   src/physics/pose.cpp
+  src/world/area_collision.cpp
   src/world/area_layout.cpp
+  src/world/area_scene.cpp
+  src/world/model_collision.cpp
   src/world/navigation.cpp
   src/world/room_layout.cpp
   src/xml/xml.cpp
@@ -80,6 +84,18 @@ add_executable(dao-area-layout-scan tools/dao-area-layout-scan.cpp)
 target_link_libraries(dao-area-layout-scan PRIVATE dao_core)
 dao_enable_warnings(dao-area-layout-scan)
 
+add_executable(dao-area-collision-scan tools/dao-area-collision-scan.cpp)
+target_link_libraries(dao-area-collision-scan PRIVATE dao_core)
+dao_enable_warnings(dao-area-collision-scan)
+
+add_executable(dao-resource-manager tools/dao-resource-manager.cpp)
+target_link_libraries(dao-resource-manager PRIVATE dao_core)
+dao_enable_warnings(dao-resource-manager)
+
+add_executable(dao-area-scene tools/dao-area-scene.cpp)
+target_link_libraries(dao-area-scene PRIVATE dao_core)
+dao_enable_warnings(dao-area-scene)
+
 if(DAO_BUILD_TESTS)
   enable_testing()
   add_executable(dao-container-tests tests/container_tests.cpp)
@@ -121,4 +137,14 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-area-layout-tests PRIVATE dao_core)
   dao_enable_warnings(dao-area-layout-tests)
   add_test(NAME area-layout COMMAND dao-area-layout-tests)
+
+  add_executable(dao-collision-tests tests/collision_tests.cpp)
+  target_link_libraries(dao-collision-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-collision-tests)
+  add_test(NAME collision COMMAND dao-collision-tests)
+
+  add_executable(dao-area-scene-tests tests/area_scene_tests.cpp)
+  target_link_libraries(dao-area-scene-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-area-scene-tests)
+  add_test(NAME area-scene COMMAND dao-area-scene-tests)
 endif()
