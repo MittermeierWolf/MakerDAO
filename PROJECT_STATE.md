@@ -471,6 +471,7 @@ de referência e dados.
   - `b1d2629 Port room layout RML reading to the native core`
   - `4959bc8 Port content catalog and resource index to the native core`
   - `1881169 Port ARL area layout and navigation to the native core`
+  - `ca28cd0 Port area collision, area scenes and resource manager to native core`
 
 ### Active
 
