@@ -19,6 +19,7 @@ function(dao_enable_warnings target)
 endfunction()
 
 add_library(dao_core STATIC
+  src/content/campaign.cpp
   src/content/catalog.cpp
   src/content/container.cpp
   src/content/resource_index.cpp
@@ -101,6 +102,10 @@ add_executable(dao-area-objects tools/dao-area-objects.cpp)
 target_link_libraries(dao-area-objects PRIVATE dao_core)
 dao_enable_warnings(dao-area-objects)
 
+add_executable(dao-campaign tools/dao-campaign.cpp)
+target_link_libraries(dao-campaign PRIVATE dao_core)
+dao_enable_warnings(dao-campaign)
+
 if(DAO_BUILD_TESTS)
   enable_testing()
   add_executable(dao-container-tests tests/container_tests.cpp)
@@ -157,4 +162,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-area-objects-tests PRIVATE dao_core)
   dao_enable_warnings(dao-area-objects-tests)
   add_test(NAME area-objects COMMAND dao-area-objects-tests)
+
+  add_executable(dao-campaign-tests tests/campaign_tests.cpp)
+  target_link_libraries(dao-campaign-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-campaign-tests)
+  add_test(NAME campaign COMMAND dao-campaign-tests)
 endif()
