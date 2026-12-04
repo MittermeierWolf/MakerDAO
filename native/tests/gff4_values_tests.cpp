@@ -17,6 +17,7 @@ using dao::gff4::LabelSet;
 using dao::gff4::Struct4;
 using dao::gff4::Value4;
 using dao::gff4::ValueKind;
+using dao::gff4::locate_list;
 using dao::gff4::parse_gff4;
 using dao::gff4::parse_gff4_selected;
 
@@ -531,12 +532,51 @@ void test_v41_rejected() {
   throw std::runtime_error("expected GFF4Error");
 }
 
+void test_struct_reference_list() {
+  Builder builder;
+  const auto root = builder.add_template(0x524F4F54U, 0x20);
+  const auto child = builder.add_template(0x4954454DU, 0x10);
+  builder.add_field(root, 102, static_cast<std::uint16_t>(child), 0xE000, 0);
+  builder.add_field(child, 6, 4, 0, 0);
+
+  // Reference list: the field points at the count block and each element is a
+  // relative pointer to an inline struct. This is the shipped .msh layout.
+  builder.put_u32(0, 0x40);
+  builder.put_u32(0x40, 2);
+  builder.put_u32(0x44, 0x80);
+  builder.put_u32(0x48, 0x90);
+  builder.put_u32(0x80, 111);
+  builder.put_u32(0x90, 222);
+
+  const auto data = builder.build();
+  const auto file = parse_gff4(data, "reference struct list");
+  const auto& top = *file.top_level;
+
+  const auto& list = field_of(top, 102);
+  CHECK(list.is_list);
+  CHECK(list.value.kind == ValueKind::list);
+  CHECK(list.value.list.size() == 2);
+  check_integer(field_of(*list.value.list[0].structure, 6), 111);
+  check_integer(field_of(*list.value.list[1].structure, 6), 222);
+  CHECK(list.value.list[0].structure->position == file.header.data_offset + 0x80);
+  CHECK(list.value.list[1].structure->position == file.header.data_offset + 0x90);
+
+  const auto located = locate_list(data, file, top, 102);
+  CHECK(located.has_value());
+  CHECK(located->count == 2);
+  CHECK(located->is_struct);
+  CHECK(located->is_reference);
+  CHECK(located->element_size == 4);
+  CHECK(located->offset == file.header.data_offset + 0x44);
+}
+
 }  // namespace
 
 int main() {
   const std::pair<std::string_view, void (*)()> tests[] = {
       {"scalar_values", test_scalar_values},
       {"struct_reference_and_list", test_struct_reference_and_list},
+      {"struct_reference_list", test_struct_reference_list},
       {"scalar_lists", test_scalar_lists},
       {"generic_fields", test_generic_fields},
       {"include_and_skip", test_include_and_skip},

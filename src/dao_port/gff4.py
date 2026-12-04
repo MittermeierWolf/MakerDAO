@@ -554,10 +554,18 @@ class _Reader:
             position = self._resolve(absolute, field.is_reference)
             if position is None:
                 return []
-            relative = self.uint32(position)
-            if relative == 0xFFFFFFFF:
-                return []
-            block = self.header.data_offset + relative
+            if field.is_reference:
+                # A reference list points directly at the count-prefixed
+                # block; each element is itself a relative pointer. Generic
+                # reference lists use the same single indirection.
+                block = position
+            else:
+                # An inline list stores a relative pointer to the
+                # count-prefixed block, whose elements follow in place.
+                relative = self.uint32(position)
+                if relative == 0xFFFFFFFF:
+                    return []
+                block = self.header.data_offset + relative
             count = self.uint32(block)
             if count > self.max_elements:
                 raise GFF4Error(f"list with {count} elements exceeds the element limit")
@@ -713,13 +721,10 @@ def locate_list(
         return None
 
     absolute = struct.position + field.offset
-    pointer = absolute
-    if field.is_reference:
-        relative = int.from_bytes(data[absolute : absolute + 4], "little")
-        if relative == 0xFFFFFFFF:
-            return None
-        pointer = document.header.data_offset + relative
-    relative = int.from_bytes(data[pointer : pointer + 4], "little")
+    # Both inline and reference lists store a relative pointer to a
+    # count-prefixed block at the field position. They differ only in how the
+    # elements inside the block are encoded (inline vs relative pointers).
+    relative = int.from_bytes(data[absolute : absolute + 4], "little")
     if relative == 0xFFFFFFFF:
         return None
     block = document.header.data_offset + relative

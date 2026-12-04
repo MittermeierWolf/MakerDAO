@@ -207,3 +207,75 @@ def test_non_gff_file_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(GFF4Error):
         read_gff4(path)
+
+
+def _build_reference_struct_list() -> bytes:
+    """A struct list flagged as a reference list (FLAG_LIST|FLAG_STRUCT|FLAG_REFERENCE).
+
+    The field points directly at the count-prefixed block and every element is
+    itself a relative pointer. This is the layout used by shipped ``.msh``
+    chunk lists; it must not be decoded as an inline list.
+    """
+
+    data_offset = 0x60
+    header = (
+        b"GFF "
+        + b"V4.0"
+        + _tag("PC")
+        + _tag("MESH")
+        + _tag("V0.1")
+        + _u32(2)
+        + _u32(data_offset)
+    )
+    templates = (
+        struct.pack(">I", int.from_bytes(_tag("ROOT"), "big"))
+        + _u32(1)
+        + _u32(0x3C)
+        + _u32(0x10)
+        + struct.pack(">I", int.from_bytes(_tag("ITEM"), "big"))
+        + _u32(1)
+        + _u32(0x48)
+        + _u32(0x04)
+    )
+    fields = (
+        _u32(0x1001) + _u32((0xE000 << 16) | 1) + _u32(0)
+        + _u32(0x2001) + _u32(4) + _u32(0)
+    )
+    data = bytearray(0xA0 - data_offset)
+    struct.pack_into("<I", data, 0x00, 0x10)  # root -> list block
+    struct.pack_into("<I", data, 0x10, 2)  # list count
+    struct.pack_into("<I", data, 0x14, 0x20)  # element 0 -> item
+    struct.pack_into("<I", data, 0x18, 0x30)  # element 1 -> item
+    struct.pack_into("<I", data, 0x20, 111)
+    struct.pack_into("<I", data, 0x30, 222)
+    return header + templates + fields + bytes(data_offset - (0x1C + len(templates) + len(fields))) + bytes(data)
+
+
+def test_reads_reference_struct_list() -> None:
+    raw = _build_reference_struct_list()
+    document = read_gff4_bytes(raw)
+    field = document.top_level.get(0x1001)
+
+    assert field is not None
+    assert field.is_list is True
+    assert len(field.value) == 2
+    assert [item.fields[0].value for item in field.value] == [111, 222]
+    assert [item.position for item in field.value] == [
+        document.header.data_offset + 0x20,
+        document.header.data_offset + 0x30,
+    ]
+
+
+def test_locate_list_handles_reference_struct_list() -> None:
+    raw = _build_reference_struct_list()
+    document = read_gff4_bytes(raw)
+
+    located = locate_list(raw, document, document.top_level, 0x1001)
+
+    assert located is not None
+    assert located.count == 2
+    assert located.is_struct is True
+    assert located.is_reference is True
+    assert located.element_size == 4
+    assert located.offset == document.header.data_offset + 0x14
+    assert int.from_bytes(raw[located.offset : located.offset + 4], "little") == 0x20

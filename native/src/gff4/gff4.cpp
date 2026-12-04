@@ -450,11 +450,21 @@ class Reader {
       if (!position) {
         return list;
       }
-      const auto relative = reader_.u32le(*position);
-      if (relative == kNoOffset) {
-        return list;
+      std::size_t block = 0;
+      if (field.is_reference()) {
+        // A reference list points directly at the count-prefixed block; each
+        // element is itself a relative pointer. Generic reference lists use
+        // the same single indirection.
+        block = *position;
+      } else {
+        // An inline list stores a relative pointer to the count-prefixed
+        // block, whose elements follow in place.
+        const auto relative = reader_.u32le(*position);
+        if (relative == kNoOffset) {
+          return list;
+        }
+        block = data_offset() + relative;
       }
-      const std::size_t block = data_offset() + relative;
       const auto count = reader_.u32le(block);
       if (count > max_elements_) {
         throw GFF4Error("list with " + std::to_string(count) + " elements exceeds the element limit");
@@ -496,11 +506,16 @@ class Reader {
       if (!position) {
         return {std::move(list), true};
       }
-      const auto relative = reader_.u32le(*position);
-      if (relative == kNoOffset) {
-        return {std::move(list), true};
+      std::size_t block = 0;
+      if (field.is_reference()) {
+        block = *position;
+      } else {
+        const auto relative = reader_.u32le(*position);
+        if (relative == kNoOffset) {
+          return {std::move(list), true};
+        }
+        block = data_offset() + relative;
       }
-      const std::size_t block = data_offset() + relative;
       const auto count = reader_.u32le(block);
       if (count > max_elements_) {
         throw GFF4Error("list with " + std::to_string(count) + " elements exceeds the element limit");
@@ -831,15 +846,10 @@ std::optional<RawList> locate_list(std::span<const std::byte> data, const GFF4Fi
 
   const ByteReader reader(data);
   const std::size_t absolute = static_cast<std::size_t>(structure.position) + field->offset;
-  std::size_t pointer = absolute;
-  if (field->is_reference()) {
-    const auto relative = reader.u32le(absolute);
-    if (relative == kNoOffset) {
-      return std::nullopt;
-    }
-    pointer = static_cast<std::size_t>(document.header.data_offset) + relative;
-  }
-  const auto relative = reader.u32le(pointer);
+  // Both inline and reference lists store a relative pointer to a
+  // count-prefixed block at the field position. They differ only in how the
+  // elements inside the block are encoded (inline vs relative pointers).
+  const auto relative = reader.u32le(absolute);
   if (relative == kNoOffset) {
     return std::nullopt;
   }

@@ -141,7 +141,7 @@ def _phy_payload(blob: bytes, shape_position=(1.5, -2.5, 3.5)) -> bytes:
             _u32(6061) + _u32(12) + _u32(0x14),
             _u32(6999) + _u32((0x8000 | 0x2000) << 16 | 65535) + _u32(0x24),
             _u32(6076) + _u32(8) + _u32(0x00),
-            _u32(6077) + _u32((0x8000 | 0x2000) << 16 | 0) + _u32(0x04),
+            _u32(6077) + _u32(0x8000 << 16 | 0) + _u32(0x04),
         ]
     )
 
@@ -167,8 +167,7 @@ def _phy_payload(blob: bytes, shape_position=(1.5, -2.5, 3.5)) -> bytes:
     struct.pack_into("<I", data, data_offset + 0x148, 0x160)
 
     struct.pack_into("<f", data, data_offset + 0x160, 0.001)
-    struct.pack_into("<I", data, data_offset + 0x164, 0x180)  # reference stub
-    struct.pack_into("<I", data, data_offset + 0x180, 0x190)  # list block
+    struct.pack_into("<I", data, data_offset + 0x164, 0x190)  # inline list block
     struct.pack_into("<I", data, data_offset + 0x190, len(blob))
     data[data_offset + 0x194 : data_offset + 0x194 + len(blob)] = blob
 
