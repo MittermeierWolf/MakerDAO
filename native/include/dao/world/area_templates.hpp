@@ -40,6 +40,19 @@ struct AreaTemplate {
   std::optional<std::string> event_script;
 };
 
+/// Existence lookup for one conversation or script resref. The target payload
+/// is not read and no execution semantics are implied.
+struct TemplateReferenceResolution {
+  std::string field;  ///< conversation, dialog_resref or event_script
+  std::optional<std::string> resref;
+  std::string extension;  ///< observed target suffix (.dlg or .ncs)
+  std::optional<std::string> resource_name;
+  std::string status;  ///< resolved, not_found, protected_v22 or missing_resref
+  std::optional<std::string> container;
+  bool ambiguous = false;
+  bool tied = false;
+};
+
 /// One resource template read for an area. The manager's resolution remains
 /// heuristic; ambiguity and ties are preserved for callers.
 struct ResolvedAreaTemplate {
@@ -48,6 +61,7 @@ struct ResolvedAreaTemplate {
   bool ambiguous = false;
   bool tied = false;
   AreaTemplate value;
+  std::vector<TemplateReferenceResolution> references;
 };
 
 /// Result for one placed object. `status` is one of resolved, not_found,
@@ -80,6 +94,10 @@ struct AreaTemplateBindings {
 /// layer (creature/UTC, placeable/UTP, trigger/UTT). Other kinds remain explicit.
 [[nodiscard]] AreaTemplateBindings resolve_area_object_templates(
     const AreaObjects& area, content::ResourceManager& manager);
+
+/// Look up a template's conversation/script targets without reading them.
+[[nodiscard]] std::vector<TemplateReferenceResolution> resolve_template_references(
+    content::ResourceManager& manager, const AreaTemplate& value);
 
 /// FNV-1a 64 of the complete GFF3 tree, using the canonical encoding shared
 /// with `dao-area-scan` and the Python validation oracle.

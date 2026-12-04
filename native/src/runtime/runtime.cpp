@@ -144,6 +144,28 @@ void write_talk_string_resolution(json::Writer& writer,
   writer.end_object();
 }
 
+void write_template_reference_resolution(
+    json::Writer& writer, const world::TemplateReferenceResolution& value) {
+  writer.begin_object();
+  writer.key("field");
+  writer.value(value.field);
+  writer.key("resref");
+  write_optional_template_text(writer, value.resref);
+  writer.key("extension");
+  writer.value(value.extension);
+  writer.key("resource_name");
+  write_optional_template_text(writer, value.resource_name);
+  writer.key("status");
+  writer.value(value.status);
+  writer.key("container");
+  write_optional_template_text(writer, value.container);
+  writer.key("ambiguous");
+  writer.value(value.ambiguous);
+  writer.key("tied");
+  writer.value(value.tied);
+  writer.end_object();
+}
+
 void write_optional_int(json::Writer& writer, const std::optional<std::int64_t>& value) {
   if (value) {
     writer.value(*value);
@@ -529,7 +551,8 @@ std::string Runtime::describe_json(bool pretty) const {
 std::string area_entry_json(const world::AreaScene& scene,
                             const world::AreaObjects* objects, bool include_rooms,
                             bool pretty, const world::AreaTemplateBindings* templates,
-                            const content::TalkTableSet* talk_tables) {
+                            const content::TalkTableSet* talk_tables,
+                            bool include_references) {
   json::Writer writer(pretty);
   writer.begin_object();
   writer.key("environment");
@@ -645,7 +668,7 @@ std::string area_entry_json(const world::AreaScene& scene,
   }
   if (templates != nullptr) {
     writer.key("object_templates");
-    writer.raw(area_template_bindings_json(*templates, pretty, talk_tables));
+    writer.raw(area_template_bindings_json(*templates, pretty, talk_tables, include_references));
   }
   writer.end_object();
   return writer.take();
@@ -728,7 +751,8 @@ std::string area_objects_json(const world::AreaObjects& area, bool pretty) {
 
 std::string area_template_bindings_json(const world::AreaTemplateBindings& bindings,
                                         bool pretty,
-                                        const content::TalkTableSet* talk_tables) {
+                                        const content::TalkTableSet* talk_tables,
+                                        bool include_references) {
   json::Writer writer(pretty);
   writer.begin_object();
   writer.key("binding_count");
@@ -832,6 +856,15 @@ std::string area_template_bindings_json(const world::AreaTemplateBindings& bindi
       } else {
         writer.null();
       }
+    }
+    if (include_references) {
+      writer.key("references");
+      writer.begin_object();
+      for (const auto& reference : resolved.references) {
+        writer.key(reference.field);
+        write_template_reference_resolution(writer, reference);
+      }
+      writer.end_object();
     }
     writer.end_object();
   }

@@ -57,6 +57,7 @@ def python_report(
     rooms: bool = False,
     objects: bool = False,
     templates: bool = False,
+    template_references: bool = False,
     resolve_locstrings: bool = False,
     offers: tuple[str, ...] = (),
 ) -> dict[str, object]:
@@ -85,7 +86,7 @@ def python_report(
             if templates:
                 entry["object_templates"] = resolve_area_object_templates(
                     area_objects, runtime.resources
-                ).to_dict(talk_tables)
+                ).to_dict(talk_tables, references=template_references)
         payload["areas"].append(entry)
     payload["runtime"] = runtime.describe()
     return payload
@@ -104,6 +105,7 @@ def native_arguments(
     rooms: bool = False,
     objects: bool = False,
     templates: bool = False,
+    template_references: bool = False,
     resolve_locstrings: bool = False,
     offers: tuple[str, ...] = (),
 ) -> list[str]:
@@ -128,6 +130,8 @@ def native_arguments(
         arguments.append("--objects")
     if templates:
         arguments.append("--templates")
+    if template_references:
+        arguments.append("--template-references")
     if resolve_locstrings:
         arguments.append("--resolve-locstrings")
     for offer in offers:
@@ -163,6 +167,16 @@ SCENARIOS = (
         "rooms": False,
         "objects": True,
         "templates": True,
+        "collision": False,
+    },
+    {
+        "name": "campaign-references",
+        "areas": ["arl100ar_redcliffe_village"],
+        "campaign": True,
+        "rooms": False,
+        "objects": True,
+        "templates": True,
+        "template_references": True,
         "collision": False,
     },
     {

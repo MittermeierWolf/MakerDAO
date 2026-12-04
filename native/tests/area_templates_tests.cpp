@@ -243,6 +243,60 @@ void test_binds_area_objects_and_deduplicates_resources() {
   fs::remove_all(root, error);
 }
 
+void test_resolves_template_references() {
+  const auto root = fs::temp_directory_path() / "dao-area-template-reference-tests";
+  std::error_code error;
+  fs::remove_all(root, error);
+  fs::create_directories(root);
+
+  std::map<std::string, std::vector<ResourceCandidate>> index;
+  index["sample_dialog.dlg"].push_back(
+      candidate("sample_dialog.dlg", "packages/core/data/dialogs.erf", "V2.0", 1));
+  index["creature_core.ncs"].push_back(
+      candidate("creature_core.ncs", "packages/core/data/scripts.erf", "V2.0", 1));
+  index["protected_script.ncs"].push_back(
+      candidate("protected_script.ncs", "Addins/dlc/data/scripts.erf", "V2.2", 1));
+  dao::content::ResourceManager manager(root, index);
+
+  dao::world::AreaTemplate value;
+  value.dialog_resref = "sample_dialog";
+  value.event_script = "creature_core";
+  value.conversation = "missing_dialog";
+
+  const auto references = dao::world::resolve_template_references(manager, value);
+  CHECK(references.size() == 3);
+  const auto find_reference = [&references](std::string_view field)
+      -> const dao::world::TemplateReferenceResolution& {
+    const auto found = std::find_if(references.begin(), references.end(),
+                                    [field](const auto& reference) {
+                                      return reference.field == field;
+                                    });
+    CHECK(found != references.end());
+    return *found;
+  };
+
+  const auto& dialog = find_reference("dialog_resref");
+  CHECK(dialog.status == "resolved");
+  CHECK(dialog.resource_name.value() == "sample_dialog.dlg");
+  CHECK(dialog.extension == ".dlg");
+  const auto& script = find_reference("event_script");
+  CHECK(script.status == "resolved");
+  CHECK(script.resource_name.value() == "creature_core.ncs");
+  CHECK(script.extension == ".ncs");
+  const auto& missing = find_reference("conversation");
+  CHECK(missing.status == "not_found");
+  CHECK(missing.resource_name.value() == "missing_dialog.dlg");
+
+  dao::world::AreaTemplate protected_value;
+  protected_value.event_script = "protected_script";
+  const auto protected_references =
+      dao::world::resolve_template_references(manager, protected_value);
+  CHECK(protected_references.size() == 1);
+  CHECK(protected_references[0].status == "protected_v22");
+
+  fs::remove_all(root, error);
+}
+
 }  // namespace
 
 int main() {
@@ -252,6 +306,7 @@ int main() {
     test_rejects_mismatched_resource_type();
     test_rejects_non_template_gff3();
     test_binds_area_objects_and_deduplicates_resources();
+    test_resolves_template_references();
     std::cout << "area template tests passed\n";
     return 0;
   } catch (const std::exception& error) {

@@ -72,6 +72,37 @@ class AreaTemplate:
 
 
 @dataclass(frozen=True)
+class TemplateReferenceResolution:
+    """Existence lookup for one conversation or script resref.
+
+    The payload is not read and no execution semantics are implied. ``field``
+    names the template field (``conversation``, ``dialog_resref`` or
+    ``event_script``); ``extension`` is the observed target suffix.
+    """
+
+    field: str
+    resref: str | None
+    extension: str
+    resource_name: str | None
+    status: str
+    container: str | None = None
+    ambiguous: bool = False
+    tied: bool = False
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "field": self.field,
+            "resref": self.resref,
+            "extension": self.extension,
+            "resource_name": self.resource_name,
+            "status": self.status,
+            "container": self.container,
+            "ambiguous": self.ambiguous,
+            "tied": self.tied,
+        }
+
+
+@dataclass(frozen=True)
 class ResolvedAreaTemplate:
     """One unique template resource loaded for the area's objects."""
 
@@ -80,6 +111,7 @@ class ResolvedAreaTemplate:
     ambiguous: bool
     tied: bool
     template: AreaTemplate
+    references: tuple[TemplateReferenceResolution, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -104,7 +136,11 @@ class AreaTemplateBindings:
     bindings: tuple[AreaObjectTemplateBinding, ...]
     templates: tuple[ResolvedAreaTemplate, ...]
 
-    def to_dict(self, talk_tables: TalkTableSet | None = None) -> dict[str, object]:
+    def to_dict(
+        self,
+        talk_tables: TalkTableSet | None = None,
+        references: bool = False,
+    ) -> dict[str, object]:
         counts: dict[str, int] = {}
         for binding in self.bindings:
             counts[binding.status] = counts.get(binding.status, 0) + 1
@@ -124,6 +160,11 @@ class AreaTemplateBindings:
                         if locstring is None
                         else talk_tables.resolve(int(locstring["string_ref"])).to_dict()
                     )
+            if references:
+                item["references"] = {
+                    reference.field: reference.to_dict()
+                    for reference in resolved.references
+                }
             catalog.append(item)
         return {
             "binding_count": len(self.bindings),
@@ -257,6 +298,70 @@ def read_area_template_resource(manager: ResourceManager, name: str) -> AreaTemp
     return read_area_template_resolution(manager, manager.resolve(name))
 
 
+# Observed target suffixes: UTC `DialogResRef` and UTP `Conversation` point to
+# `.dlg`; `EventScript` points to the compiled `.ncs`. The installation has no
+# `.nss`-only match, so no fallback is attempted.
+REFERENCE_TARGETS = (
+    ("conversation", ".dlg"),
+    ("dialog_resref", ".dlg"),
+    ("event_script", ".ncs"),
+)
+
+
+def resolve_template_reference(
+    manager: ResourceManager,
+    field: str,
+    resref: str | None,
+    extension: str,
+) -> TemplateReferenceResolution:
+    """Look up one reference target without reading or executing its payload."""
+
+    if not resref:
+        return TemplateReferenceResolution(field, resref, extension, None, "missing_resref")
+    resource_name = f"{resref}{extension}"
+    resolution = manager.resolve(resource_name)
+    candidate = resolution.winner
+    if candidate is None:
+        return TemplateReferenceResolution(
+            field,
+            resref,
+            extension,
+            resource_name,
+            "not_found",
+            ambiguous=resolution.ambiguous,
+            tied=resolution.tied,
+        )
+    status = (
+        "protected_v22"
+        if candidate.version == PROTECTED_CONTAINER_VERSION
+        else "resolved"
+    )
+    return TemplateReferenceResolution(
+        field,
+        resref,
+        extension,
+        candidate.name,
+        status,
+        candidate.container,
+        resolution.ambiguous,
+        resolution.tied,
+    )
+
+
+def resolve_template_references(
+    manager: ResourceManager, template: AreaTemplate
+) -> tuple[TemplateReferenceResolution, ...]:
+    """Resolve every conversation/script reference present in one template."""
+
+    resolved: list[TemplateReferenceResolution] = []
+    for field, extension in REFERENCE_TARGETS:
+        resref = getattr(template, field)
+        if resref is None:
+            continue
+        resolved.append(resolve_template_reference(manager, field, resref, extension))
+    return tuple(resolved)
+
+
 def resolve_area_object_templates(
     area: AreaObjects, manager: ResourceManager
 ) -> AreaTemplateBindings:
@@ -317,6 +422,7 @@ def resolve_area_object_templates(
                                 ambiguous=resolution.ambiguous,
                                 tied=resolution.tied,
                                 template=template,
+                                references=resolve_template_references(manager, template),
                             )
                         )
             cached = (

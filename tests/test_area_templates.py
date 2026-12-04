@@ -7,10 +7,12 @@ from dao_port.area_templates import (
     read_area_template,
     read_area_template_bytes,
     resolve_area_object_templates,
+    resolve_template_references,
     summary,
     template_digest,
 )
 from dao_port.area_objects import AreaObject, AreaObjects
+from dao_port.resource_index import ResourceCandidate
 from dao_port.resource_manager import ResourceManager
 from gff3_builder import INT, LOCSTRING, RESREF, STRING, build_gff3
 
@@ -145,3 +147,65 @@ def test_binds_supported_kinds_and_reports_unknown_or_missing_refs(tmp_path: Pat
         "unsupported_kind": 1,
     }
     assert payload["templates"] == []
+
+
+def _candidate(name: str, version: str = "V2.0") -> ResourceCandidate:
+    return ResourceCandidate(
+        name=name,
+        container="packages/core/data/test.erf",
+        version=version,
+        offset=0,
+        stored_bytes=1,
+        unpacked_bytes=None,
+        layer="packages",
+        precedence=100,
+        content_uid=None,
+        manifest_priority=None,
+        content_enabled=None,
+        language=None,
+        content_module=None,
+        extends_module=None,
+    )
+
+
+def test_resolves_present_template_references(tmp_path: Path) -> None:
+    template = read_area_template_bytes(_utc_payload(), resource_name="sample.utc")
+    manager = ResourceManager(
+        tmp_path,
+        index={
+            "sample_dialog.dlg": [_candidate("sample_dialog.dlg")],
+            "creature_core.ncs": [_candidate("creature_core.ncs")],
+        },
+    )
+
+    references = {
+        reference.field: reference
+        for reference in resolve_template_references(manager, template)
+    }
+
+    assert set(references) == {"dialog_resref", "event_script"}
+    assert references["dialog_resref"].status == "resolved"
+    assert references["dialog_resref"].resource_name == "sample_dialog.dlg"
+    assert references["dialog_resref"].extension == ".dlg"
+    assert references["event_script"].status == "resolved"
+    assert references["event_script"].resource_name == "creature_core.ncs"
+    assert references["event_script"].extension == ".ncs"
+
+
+def test_reports_missing_and_protected_template_references(tmp_path: Path) -> None:
+    template = read_area_template_bytes(_utc_payload(), resource_name="sample.utc")
+    manager = ResourceManager(
+        tmp_path,
+        index={
+            "sample_dialog.dlg": [_candidate("sample_dialog.dlg", "V2.2")],
+        },
+    )
+
+    references = {
+        reference.field: reference
+        for reference in resolve_template_references(manager, template)
+    }
+
+    assert references["dialog_resref"].status == "protected_v22"
+    assert references["event_script"].status == "not_found"
+    assert references["event_script"].resource_name == "creature_core.ncs"

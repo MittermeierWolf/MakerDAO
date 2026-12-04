@@ -194,6 +194,53 @@ AreaTemplate read_area_template_bytes(std::span<const std::byte> data,
   return result;
 }
 
+std::vector<TemplateReferenceResolution> resolve_template_references(
+    content::ResourceManager& manager, const AreaTemplate& value) {
+  struct Target {
+    const char* field;
+    const char* extension;
+    const std::optional<std::string>* resref;
+  };
+  const Target targets[] = {
+      {"conversation", ".dlg", &value.conversation},
+      {"dialog_resref", ".dlg", &value.dialog_resref},
+      {"event_script", ".ncs", &value.event_script},
+  };
+
+  std::vector<TemplateReferenceResolution> result;
+  for (const auto& target : targets) {
+    if (target.resref == nullptr || !target.resref->has_value()) {
+      continue;
+    }
+    TemplateReferenceResolution reference;
+    reference.field = target.field;
+    reference.extension = target.extension;
+    reference.resref = *target.resref;
+    if (reference.resref->empty()) {
+      reference.status = "missing_resref";
+      result.push_back(std::move(reference));
+      continue;
+    }
+    const auto resource_name = *reference.resref + target.extension;
+    reference.resource_name = resource_name;
+    const auto resolution = manager.resolve(resource_name);
+    reference.ambiguous = resolution.ambiguous;
+    reference.tied = resolution.tied;
+    if (!resolution.winner) {
+      reference.status = "not_found";
+    } else {
+      const auto& candidate = *resolution.winner;
+      reference.resource_name = candidate.name;
+      reference.container = candidate.container;
+      reference.status = (candidate.version && *candidate.version == "V2.2")
+                             ? "protected_v22"
+                             : "resolved";
+    }
+    result.push_back(std::move(reference));
+  }
+  return result;
+}
+
 AreaTemplateBindings resolve_area_object_templates(const AreaObjects& area,
                                                    content::ResourceManager& manager) {
   struct CachedBinding {
@@ -243,6 +290,7 @@ AreaTemplateBindings resolve_area_object_templates(const AreaObjects& area,
               const auto bytes = content::read_entry_payload(
                   manager.root() / candidate.container, candidate.name);
               auto template_value = read_area_template_bytes(bytes, {}, candidate.name);
+              auto references = resolve_template_references(manager, template_value);
               value.status = "resolved";
               value.template_index = result.templates.size();
               result.templates.push_back(ResolvedAreaTemplate{
@@ -251,6 +299,7 @@ AreaTemplateBindings resolve_area_object_templates(const AreaObjects& area,
                   resolution.ambiguous,
                   resolution.tied,
                   std::move(template_value),
+                  std::move(references),
               });
             } catch (const std::exception&) {
               value.status = "invalid";

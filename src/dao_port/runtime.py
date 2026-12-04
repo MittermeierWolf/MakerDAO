@@ -307,6 +307,11 @@ def main(argv: list[str] | None = None) -> int:
         help="resolve object templates (also includes --objects; requires --campaign)",
     )
     parser.add_argument(
+        "--template-references",
+        action="store_true",
+        help="resolve template Conversation/DialogResRef/EventScript targets",
+    )
+    parser.add_argument(
         "--resolve-locstrings",
         action="store_true",
         help="attach exact-language TLK candidates to template LocName/Description",
@@ -327,6 +332,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if (args.objects or args.templates) and not (args.campaign or args.cif):
         parser.error("--objects/--templates requires --campaign or --cif")
+    if args.template_references and not args.templates:
+        parser.error("--template-references requires --templates")
     if args.resolve_locstrings and not args.templates:
         parser.error("--resolve-locstrings requires --templates")
     if args.resolve_locstrings and not args.language:
@@ -359,7 +366,8 @@ def main(argv: list[str] | None = None) -> int:
             entry["objects"] = objects_to_dict(objects)
             if args.templates:
                 entry["object_templates"] = runtime.load_area_object_templates(objects).to_dict(
-                    talk_tables
+                    talk_tables,
+                    references=args.template_references,
                 )
         payload["areas"].append(entry)
     payload["runtime"] = runtime.describe()

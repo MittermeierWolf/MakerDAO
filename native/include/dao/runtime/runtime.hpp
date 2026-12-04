@@ -105,7 +105,7 @@ class Runtime {
 /// JSON shape for opt-in per-object template bindings and their unique catalog.
 [[nodiscard]] std::string area_template_bindings_json(
     const world::AreaTemplateBindings& bindings, bool pretty,
-    const content::TalkTableSet* talk_tables = nullptr);
+    const content::TalkTableSet* talk_tables = nullptr, bool include_references = false);
 
 /// One element of the runtime ``areas`` array: the area scene object, with an
 /// optional ``objects`` member read from the layout RIM.
@@ -113,6 +113,7 @@ class Runtime {
                                           const world::AreaObjects* objects,
                                           bool include_rooms, bool pretty,
                                           const world::AreaTemplateBindings* templates = nullptr,
-                                          const content::TalkTableSet* talk_tables = nullptr);
+                                          const content::TalkTableSet* talk_tables = nullptr,
+                                          bool include_references = false);
 
 }  // namespace dao::runtime

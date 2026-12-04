@@ -27,6 +27,7 @@ int main(int argc, char** argv) {
     bool include_rooms = false;
     bool include_objects = false;
     bool include_templates = false;
+    bool include_template_references = false;
     bool resolve_locstrings = false;
     std::vector<std::string> offers;
     bool pretty = false;
@@ -45,7 +46,8 @@ int main(int argc, char** argv) {
                      "[--cif <path>] [--language <tag>] [--addin <name>]... "
                      "[--no-navigation] [--no-collision] [--no-cache] "
                      "[--cache-dir <path>] [--rooms] [--objects] [--templates] "
-                     "[--resolve-locstrings] [--offer <name>]... [--pretty] [-v]\n";
+                     "[--template-references] [--resolve-locstrings] "
+                     "[--offer <name>]... [--pretty] [-v]\n";
         return 0;
       }
       if (argument == "--area") {
@@ -72,6 +74,8 @@ int main(int argc, char** argv) {
         include_objects = true;
       } else if (argument == "--templates") {
         include_templates = true;
+      } else if (argument == "--template-references") {
+        include_template_references = true;
       } else if (argument == "--resolve-locstrings") {
         resolve_locstrings = true;
       } else if (argument == "--offer") {
@@ -93,6 +97,9 @@ int main(int argc, char** argv) {
     }
     if ((include_objects || include_templates) && !campaign && !cif) {
       throw std::runtime_error("--objects/--templates requires --campaign or --cif");
+    }
+    if (include_template_references && !include_templates) {
+      throw std::runtime_error("--template-references requires --templates");
     }
     if (resolve_locstrings && !include_templates) {
       throw std::runtime_error("--resolve-locstrings requires --templates");
@@ -135,7 +142,7 @@ int main(int argc, char** argv) {
             const auto templates = runtime.load_area_object_templates(objects);
             entries.push_back(dao::runtime::area_entry_json(
                 scene, &objects, include_rooms, pretty, &templates,
-                talk_tables ? &*talk_tables : nullptr));
+                talk_tables ? &*talk_tables : nullptr, include_template_references));
           } else {
             entries.push_back(dao::runtime::area_entry_json(
                 scene, &objects, include_rooms, pretty));
