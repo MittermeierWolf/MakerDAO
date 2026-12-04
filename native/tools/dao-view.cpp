@@ -1,0 +1,477 @@
+// Minimal textured triangle renderer for a single Dragon Age model.
+//
+// This is the "first rendered scene" viewer: it loads one model hierarchy
+// (``.mmh``) and its mesh (``.msh``), assembles the renderable geometry,
+// resolves each sub-mesh's material (``.mao``) and its diffuse texture
+// (``.dds``), decodes the texture to RGBA and rasterizes the model with a
+// software z-buffer, a headlight and nearest-neighbour sampling.
+//
+// The core runtime stays headless; this tool is the presentation layer and is
+// the only binary linked against SDL2.
+//
+// Usage:
+//   dao-view <root> --model <base-name>              (interactive window)
+//   dao-view <root> --model <base-name> --offscreen out.bmp [--width W --height H]
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <limits>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <SDL.h>
+
+#include "dao/content/container.hpp"
+#include "dao/content/resource_manager.hpp"
+#include "dao/render/dds.hpp"
+#include "dao/world/material.hpp"
+#include "dao/world/model.hpp"
+
+namespace fs = std::filesystem;
+using dao::content::ResourceManager;
+using dao::content::ResourceManagerOptions;
+
+namespace {
+
+struct Vec3 {
+  float x = 0.0F;
+  float y = 0.0F;
+  float z = 0.0F;
+};
+
+struct Image {
+  int width = 0;
+  int height = 0;
+  std::vector<std::uint8_t> rgba;
+};
+
+struct Camera {
+  float yaw = 0.6F;
+  float pitch = 0.35F;
+  float distance = 1.0F;
+  float center_x = 0.0F;
+  float center_y = 0.0F;
+  float center_z = 0.0F;
+  float focal = 400.0F;
+};
+
+struct MaterialTexture {
+  Image image;
+};
+
+/// Rotate a point/vector by the camera orientation (pitch then yaw).
+Vec3 rotate(const Camera& camera, Vec3 point) {
+  const float cy = std::cos(camera.yaw);
+  const float sy = std::sin(camera.yaw);
+  const float cx = std::cos(camera.pitch);
+  const float sx = std::sin(camera.pitch);
+  // pitch around X.
+  const float y1 = point.y * cx - point.z * sx;
+  const float z1 = point.y * sx + point.z * cx;
+  point.y = y1;
+  point.z = z1;
+  // yaw around Y.
+  const float x2 = point.x * cy + point.z * sy;
+  const float z2 = -point.x * sy + point.z * cy;
+  point.x = x2;
+  point.z = z2;
+  return point;
+}
+
+struct Scene {
+  dao::world::RenderModel model;
+  std::vector<MaterialTexture> materials;  // indexed like model.submeshes
+};
+
+[[nodiscard]] MaterialTexture load_texture(const ResourceManager& manager,
+                                           std::string_view material_name) {
+  MaterialTexture result;
+  const auto material_resolution = manager.resolve(std::string(material_name) + ".mao");
+  if (!material_resolution.winner) {
+    return result;
+  }
+  const auto& material_candidate = *material_resolution.winner;
+  if (material_candidate.version && *material_candidate.version == "V2.2") {
+    return result;
+  }
+  const auto material_bytes = dao::content::read_entry_payload(
+      manager.root() / material_candidate.container, material_candidate.name);
+  const auto material = dao::world::parse_mao(material_bytes, material_candidate.name);
+  const auto* diffuse = material.diffuse_resname();
+  if (diffuse == nullptr) {
+    return result;
+  }
+  const auto texture_resolution = manager.resolve(*diffuse);
+  if (!texture_resolution.winner) {
+    return result;
+  }
+  const auto& texture_candidate = *texture_resolution.winner;
+  if (texture_candidate.version && *texture_candidate.version == "V2.2") {
+    return result;
+  }
+  const auto texture_bytes = dao::content::read_entry_payload(
+      manager.root() / texture_candidate.container, texture_candidate.name);
+  const auto texture = dao::render::parse_dds(texture_bytes, texture_candidate.name);
+  result.image.width = static_cast<int>(texture.header.width);
+  result.image.height = static_cast<int>(texture.header.height);
+  result.image.rgba = dao::render::decode_rgba8(texture);
+  return result;
+}
+
+[[nodiscard]] Scene load_scene(const ResourceManager& manager, std::string_view model_base) {
+  const auto mmh_name = std::string(model_base) + ".mmh";
+  const auto mmh_resolution = manager.resolve(mmh_name);
+  if (!mmh_resolution.winner) {
+    throw std::runtime_error("model hierarchy not found: " + mmh_name);
+  }
+  const auto& mmh_candidate = *mmh_resolution.winner;
+  if (mmh_candidate.version && *mmh_candidate.version == "V2.2") {
+    throw std::runtime_error("model hierarchy is in protected V2.2 content");
+  }
+  const auto mmh_bytes = dao::content::read_entry_payload(manager.root() / mmh_candidate.container,
+                                                          mmh_candidate.name);
+  const auto hierarchy = dao::world::parse_mmh(mmh_bytes, mmh_candidate.name);
+  if (hierarchy.mesh_name.empty()) {
+    throw std::runtime_error("model hierarchy has no mesh reference");
+  }
+  const auto mesh_resolution = manager.resolve(hierarchy.mesh_name);
+  if (!mesh_resolution.winner) {
+    throw std::runtime_error("mesh not found: " + hierarchy.mesh_name);
+  }
+  const auto& mesh_candidate = *mesh_resolution.winner;
+  const auto msh_bytes = dao::content::read_entry_payload(
+      manager.root() / mesh_candidate.container, mesh_candidate.name);
+  const auto mesh = dao::world::parse_msh(msh_bytes, mesh_candidate.name);
+
+  Scene scene;
+  scene.model = dao::world::build_render_model(mesh, hierarchy);
+  scene.materials.reserve(scene.model.submeshes.size());
+  for (const auto& submesh : scene.model.submeshes) {
+    scene.materials.push_back(submesh.material.empty()
+                                  ? MaterialTexture{}
+                                  : load_texture(manager, submesh.material));
+  }
+  return scene;
+}
+
+void compute_camera(const Scene& scene, int height, Camera& camera) {
+  Vec3 minimum{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
+               std::numeric_limits<float>::max()};
+  Vec3 maximum{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
+               std::numeric_limits<float>::lowest()};
+  for (const auto& submesh : scene.model.submeshes) {
+    for (const auto& vertex : submesh.vertices) {
+      minimum.x = std::min(minimum.x, vertex.px);
+      minimum.y = std::min(minimum.y, vertex.py);
+      minimum.z = std::min(minimum.z, vertex.pz);
+      maximum.x = std::max(maximum.x, vertex.px);
+      maximum.y = std::max(maximum.y, vertex.py);
+      maximum.z = std::max(maximum.z, vertex.pz);
+    }
+  }
+  camera.center_x = (minimum.x + maximum.x) * 0.5F;
+  camera.center_y = (minimum.y + maximum.y) * 0.5F;
+  camera.center_z = (minimum.z + maximum.z) * 0.5F;
+  const float extent = std::max({maximum.x - minimum.x, maximum.y - minimum.y,
+                                 maximum.z - minimum.z, 1e-3F});
+  camera.distance = extent * 2.2F;
+  camera.focal = static_cast<float>(height) * 1.4F;
+}
+
+struct Projected {
+  float x = 0.0F;
+  float y = 0.0F;
+  float depth = 0.0F;
+  float u = 0.0F;
+  float v = 0.0F;
+  float light = 0.0F;
+};
+
+[[nodiscard]] Projected project(const Camera& camera, const dao::world::RenderVertex& vertex,
+                                float cx, float cy) {
+  Vec3 position{vertex.px - camera.center_x, vertex.py - camera.center_y,
+                vertex.pz - camera.center_z};
+  position = rotate(camera, position);
+  float depth = camera.distance - position.z;
+  if (depth <= 1e-4F) {
+    depth = 1e-4F;
+  }
+  const float inverse = camera.focal / depth;
+  Projected result;
+  result.x = cx + position.x * inverse;
+  result.y = cy - position.y * inverse;
+  result.depth = depth;
+  result.u = vertex.u;
+  result.v = vertex.v;
+
+  Vec3 normal{vertex.nx, vertex.ny, vertex.nz};
+  const float length = std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
+  if (length > 1e-5F) {
+    normal.x /= length;
+    normal.y /= length;
+    normal.z /= length;
+  }
+  normal = rotate(camera, normal);
+  result.light = 0.25F + 0.75F * std::max(0.0F, normal.z);
+  return result;
+}
+
+[[nodiscard]] std::array<std::uint8_t, 4> sample(const Image& image, int x, int y) {
+  if (image.width == 0 || image.height == 0) {
+    return {200, 200, 200, 255};
+  }
+  x = std::clamp(x, 0, image.width - 1);
+  y = std::clamp(y, 0, image.height - 1);
+  const std::size_t offset = static_cast<std::size_t>(y) * image.width * 4 + x * 4;
+  return {image.rgba[offset], image.rgba[offset + 1], image.rgba[offset + 2],
+          image.rgba[offset + 3]};
+}
+
+void rasterize(const Scene& scene, const Camera& camera, std::uint32_t* pixels, float* zbuffer,
+               int width, int height) {
+  const float cx = static_cast<float>(width) * 0.5F;
+  const float cy = static_cast<float>(height) * 0.5F;
+  for (std::size_t submesh_index = 0; submesh_index < scene.model.submeshes.size();
+       ++submesh_index) {
+    const auto& submesh = scene.model.submeshes[submesh_index];
+    const auto& texture = scene.materials[submesh_index].image;
+    std::vector<Projected> projected(submesh.vertices.size());
+    for (std::size_t index = 0; index < submesh.vertices.size(); ++index) {
+      projected[index] = project(camera, submesh.vertices[index], cx, cy);
+    }
+    for (std::size_t index = 0; index + 2 < submesh.indices.size(); index += 3) {
+      const auto i0 = submesh.indices[index];
+      const auto i1 = submesh.indices[index + 1];
+      const auto i2 = submesh.indices[index + 2];
+      const auto& a = projected[i0];
+      const auto& b = projected[i1];
+      const auto& c = projected[i2];
+
+      const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+      if (std::fabs(area) < 1e-5F) {
+        continue;
+      }
+      const float min_x = std::max(0.0F, std::min({a.x, b.x, c.x}));
+      const float max_x = std::min(static_cast<float>(width - 1), std::max({a.x, b.x, c.x}));
+      const float min_y = std::max(0.0F, std::min({a.y, b.y, c.y}));
+      const float max_y = std::min(static_cast<float>(height - 1), std::max({a.y, b.y, c.y}));
+
+      for (int py = static_cast<int>(std::floor(min_y)); py <= static_cast<int>(std::ceil(max_y));
+           ++py) {
+        for (int px = static_cast<int>(std::floor(min_x));
+             px <= static_cast<int>(std::ceil(max_x)); ++px) {
+          const float x = static_cast<float>(px) + 0.5F;
+          const float y = static_cast<float>(py) + 0.5F;
+          const float w0 = ((b.x - x) * (c.y - y) - (b.y - y) * (c.x - x)) / area;
+          const float w1 = ((c.x - x) * (a.y - y) - (c.y - y) * (a.x - x)) / area;
+          const float w2 = 1.0F - w0 - w1;
+          if (w0 < 0.0F || w1 < 0.0F || w2 < 0.0F) {
+            continue;
+          }
+          const float depth = w0 * a.depth + w1 * b.depth + w2 * c.depth;
+          const std::size_t offset = static_cast<std::size_t>(py) * width + px;
+          if (zbuffer[offset] <= depth) {
+            continue;
+          }
+          zbuffer[offset] = depth;
+          const float u = w0 * a.u + w1 * b.u + w2 * c.u;
+          const float v = w0 * a.v + w1 * b.v + w2 * c.v;
+          const float light = w0 * a.light + w1 * b.light + w2 * c.light;
+          if (texture.width == 0) {
+            const auto grey = static_cast<std::uint8_t>(200.0F * light);
+            pixels[offset] = 0xFF000000u | (grey << 16) | (grey << 8) | grey;
+            continue;
+          }
+          const int tex_x = static_cast<int>(u * texture.width);
+          const int tex_y = static_cast<int>(v * texture.height);
+          const auto texel = sample(texture, tex_x, tex_y);
+          const auto red = static_cast<std::uint8_t>(texel[0] * light);
+          const auto green = static_cast<std::uint8_t>(texel[1] * light);
+          const auto blue = static_cast<std::uint8_t>(texel[2] * light);
+          pixels[offset] = 0xFF000000u | (blue << 16) | (green << 8) | red;
+        }
+      }
+    }
+  }
+}
+
+int render_offscreen(const Scene& scene, int width, int height, const fs::path& output) {
+  Camera camera;
+  compute_camera(scene, height, camera);
+  std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height, 0xFF202020u);
+  std::vector<float> zbuffer(static_cast<std::size_t>(width) * height,
+                             std::numeric_limits<float>::max());
+  rasterize(scene, camera, pixels.data(), zbuffer.data(), width, height);
+
+  SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32,
+                                                        SDL_PIXELFORMAT_ARGB8888);
+  if (surface == nullptr) {
+    throw std::runtime_error("SDL_CreateRGBSurfaceWithFormat failed");
+  }
+  std::memcpy(surface->pixels, pixels.data(), pixels.size() * sizeof(std::uint32_t));
+  const int result = SDL_SaveBMP(surface, output.string().c_str());
+  SDL_FreeSurface(surface);
+  if (result != 0) {
+    throw std::runtime_error("SDL_SaveBMP failed: " + std::string(SDL_GetError()));
+  }
+  std::cout << "wrote " << output << " (" << width << 'x' << height << ", "
+            << scene.model.vertex_count() << " vertices, " << scene.model.triangle_count()
+            << " triangles)\n";
+  return 0;
+}
+
+int render_window(const Scene& scene, int width, int height, const std::string& title) {
+  if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+    throw std::runtime_error("SDL_Init failed: " + std::string(SDL_GetError()));
+  }
+  SDL_Window* window = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED,
+                                        SDL_WINDOWPOS_CENTERED, width, height, SDL_WINDOW_SHOWN);
+  if (window == nullptr) {
+    throw std::runtime_error("SDL_CreateWindow failed: " + std::string(SDL_GetError()));
+  }
+  SDL_Renderer* renderer =
+      SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+  if (renderer == nullptr) {
+    renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
+  }
+  if (renderer == nullptr) {
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    throw std::runtime_error("SDL_CreateRenderer failed: " + std::string(SDL_GetError()));
+  }
+
+  Camera camera;
+  compute_camera(scene, height, camera);
+  std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height, 0xFF202020u);
+  std::vector<float> zbuffer(static_cast<std::size_t>(width) * height,
+                             std::numeric_limits<float>::max());
+  rasterize(scene, camera, pixels.data(), zbuffer.data(), width, height);
+
+  SDL_Texture* texture =
+      SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width,
+                        height);
+  if (texture == nullptr) {
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    throw std::runtime_error("SDL_CreateTexture failed: " + std::string(SDL_GetError()));
+  }
+
+  bool running = true;
+  while (running) {
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+      if (event.type == SDL_QUIT) {
+        running = false;
+      } else if (event.type == SDL_KEYDOWN) {
+        switch (event.key.keysym.sym) {
+          case SDLK_ESCAPE:
+            running = false;
+            break;
+          case SDLK_LEFT:
+            camera.yaw += 0.1F;
+            break;
+          case SDLK_RIGHT:
+            camera.yaw -= 0.1F;
+            break;
+          case SDLK_UP:
+            camera.pitch += 0.1F;
+            break;
+          case SDLK_DOWN:
+            camera.pitch -= 0.1F;
+            break;
+          default:
+            break;
+        }
+      }
+    }
+    std::fill(pixels.begin(), pixels.end(), 0xFF202020u);
+    std::fill(zbuffer.begin(), zbuffer.end(), std::numeric_limits<float>::max());
+    rasterize(scene, camera, pixels.data(), zbuffer.data(), width, height);
+    SDL_UpdateTexture(texture, nullptr, pixels.data(), width * 4);
+    SDL_RenderClear(renderer);
+    SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+    SDL_RenderPresent(renderer);
+  }
+
+  SDL_DestroyTexture(texture);
+  SDL_DestroyRenderer(renderer);
+  SDL_DestroyWindow(window);
+  SDL_Quit();
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    fs::path root;
+    std::string model;
+    fs::path offscreen;
+    int width = 800;
+    int height = 600;
+    ResourceManagerOptions options;
+    for (int index = 1; index < argc; ++index) {
+      const std::string_view argument = argv[index];
+      if (argument == "-h" || argument == "--help") {
+        std::cout << "usage: dao-view <root> --model <base-name> [--offscreen <out.bmp>]\n"
+                     "                         [--width W] [--height H]\n"
+                     "       (arrow keys rotate, ESC quits the interactive view)\n";
+        return 0;
+      }
+      if (argument == "--model") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--model requires a value");
+        }
+        model = argv[++index];
+      } else if (argument == "--offscreen") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--offscreen requires a path");
+        }
+        offscreen = argv[++index];
+      } else if (argument == "--width") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--width requires a value");
+        }
+        width = std::stoi(argv[++index]);
+      } else if (argument == "--height") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--height requires a value");
+        }
+        height = std::stoi(argv[++index]);
+      } else if (argument.starts_with('-')) {
+        throw std::runtime_error("unknown option: " + std::string(argument));
+      } else if (root.empty()) {
+        root = argument;
+      } else {
+        throw std::runtime_error("unexpected argument: " + std::string(argument));
+      }
+    }
+    if (root.empty() || model.empty()) {
+      throw std::runtime_error("missing installation root or --model");
+    }
+
+    ResourceManager manager(root, std::move(options));
+    const Scene scene = load_scene(manager, model);
+    if (scene.model.submeshes.empty()) {
+      throw std::runtime_error("model has no renderable sub-meshes");
+    }
+
+    if (!offscreen.empty()) {
+      return render_offscreen(scene, width, height, offscreen);
+    }
+    return render_window(scene, width, height, "Dragon Age model: " + model);
+  } catch (const std::exception& error) {
+    std::cerr << "dao-view: " << error.what() << '\n';
+    return 2;
+  }
+}

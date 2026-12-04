@@ -31,12 +31,16 @@ add_library(dao_core STATIC
   src/physics/opf_scene.cpp
   src/physics/phy_scene.cpp
   src/physics/pose.cpp
+  src/render/dds.cpp
   src/runtime/runtime.cpp
   src/world/area_collision.cpp
   src/world/area_layout.cpp
   src/world/area_objects.cpp
   src/world/area_templates.cpp
   src/world/area_scene.cpp
+  src/world/material.cpp
+  src/world/mesh.cpp
+  src/world/model.cpp
   src/world/model_collision.cpp
   src/world/navigation.cpp
   src/world/room_layout.cpp
@@ -122,6 +126,31 @@ add_executable(dao-talk-table tools/dao-talk-table.cpp)
 target_link_libraries(dao-talk-table PRIVATE dao_core)
 dao_enable_warnings(dao-talk-table)
 
+add_executable(dao-mesh tools/dao-mesh.cpp)
+target_link_libraries(dao-mesh PRIVATE dao_core)
+dao_enable_warnings(dao-mesh)
+
+add_executable(dao-dds tools/dao-dds.cpp)
+target_link_libraries(dao-dds PRIVATE dao_core)
+dao_enable_warnings(dao-dds)
+
+add_executable(dao-material tools/dao-material.cpp)
+target_link_libraries(dao-material PRIVATE dao_core)
+dao_enable_warnings(dao-material)
+
+add_executable(dao-model tools/dao-model.cpp)
+target_link_libraries(dao-model PRIVATE dao_core)
+dao_enable_warnings(dao-model)
+
+# The renderer tool is optional: it links SDL2 and is the only presentation
+# binary. The headless runtime and all other tools build without it.
+find_package(SDL2 QUIET)
+if(SDL2_FOUND)
+  add_executable(dao-view tools/dao-view.cpp)
+  target_link_libraries(dao-view PRIVATE dao_core SDL2::SDL2)
+  dao_enable_warnings(dao-view)
+endif()
+
 if(DAO_BUILD_TESTS)
   enable_testing()
   add_executable(dao-container-tests tests/container_tests.cpp)
@@ -203,4 +232,24 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-talk-table-set-tests PRIVATE dao_core)
   dao_enable_warnings(dao-talk-table-set-tests)
   add_test(NAME talk-table-set COMMAND dao-talk-table-set-tests)
+
+  add_executable(dao-mesh-tests tests/mesh_tests.cpp)
+  target_link_libraries(dao-mesh-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-mesh-tests)
+  add_test(NAME mesh COMMAND dao-mesh-tests)
+
+  add_executable(dao-dds-tests tests/dds_tests.cpp)
+  target_link_libraries(dao-dds-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-dds-tests)
+  add_test(NAME dds COMMAND dao-dds-tests)
+
+  add_executable(dao-material-tests tests/material_tests.cpp)
+  target_link_libraries(dao-material-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-material-tests)
+  add_test(NAME material COMMAND dao-material-tests)
+
+  add_executable(dao-model-tests tests/model_tests.cpp)
+  target_link_libraries(dao-model-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-model-tests)
+  add_test(NAME model COMMAND dao-model-tests)
 endif()

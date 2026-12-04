@@ -494,16 +494,52 @@ de referência e dados.
   ou executado. `--template-references` expõe isso no runtime sem alterar a
   saída padrão. O comparador agora cobre oito cenários, incluindo
   `campaign-references`: **8 checks, 0 falhas**.
+- Correção GFF4: listas de structs com flag de referência (`0x2000`) usam uma
+  única indireção (o campo aponta para o bloco com contagem; cada elemento é um
+  ponteiro relativo para a struct). Python (`_struct_field`, `locate_list`) e
+  C++ (`struct_field`, caminho de listas escalares, `locate_list`) tratavam como
+  duas indireções, o que esvaziava os chunks de `.msh` e estourava leituras em
+  `blk_*`. Listas genéricas por referência (`0xA000`) já estavam certas; `.phy`
+  `6077` e `.mmh` `6999` não mudaram.
+- Leitor de malhas `MESH V0.1` em `src/dao_port/mesh.py` e
+  `native/src/world/mesh.cpp` (`native/include/dao/world/mesh.hpp`): topo
+  `2`/`8021`/`8022`/`8023`/`8032`/`8033`; chunk `chnk` com `8000` stride,
+  `8001`/`8008` contagem de vértices, `8002` contagem de índices, `8006`
+  deslocamento de vértice em bytes (alinhado a 16), `8009` início de índice em
+  elementos, `8020` bounds, `8025` declaração Direct3D 9 e `8034` largura do
+  índice (`1` = 16 bits). Tipos de PC observados: `2` float3, `15` float16_2 e
+  `16` float16_4; usos posição/normal/texcoord/tangente/binormal/cor; strides
+  40/24/28/8. Buffers são preenchidos até o próximo múltiplo de 16. Índices são
+  locais ao chunk. `CURV` **não** está em `.msh`: fica em `.cut` (`CUT V1.0`,
+  `5350`/`5351`/`5352`, `VERT` `5370`/`5371`, `TRAN` `5380`/`5381`/`5382`,
+  `n_tran = n_vert − 1`, tipos 0/1/2). Ferramenta `dao-mesh` (arquivo,
+  `--resource`, `--scan`) e comparador `native/tools/compare_meshes.py`.
+  Varredura real: 800 malhas, 0 erros, 0 índices fora de faixa, 0 bounds
+  divergentes; 1.500 malhas com 132 multi-chunk válidas (até 414 chunks);
+  amostra de 300 digests idênticos entre Python e C++.
+- Primeira cena renderizada (`.mao`/`.dds`/`.mmh` + `dao-view`): leitores de
+  material (`.mao` XML), textura (`.dds`, DXT1/3/5 + descomprimido 16/32 bits,
+  decodificação validada byte a byte contra o Pillow) e hierarquia de modelo
+  (`.mmh`, ligando sub-malha a material via `mshh` `6000`/`6001`) em
+  `src/dao_port/{material,dds,model}.py` e `native/src/{world/material.cpp,
+  world/model.cpp,render/dds.cpp}`. `build_render_model` decodifica vértices
+  (float16→float32 IEEE exata) e índices. Renderizador `dao-view` (SDL2,
+  z-buffer em software) carrega o modelo, material e textura e grava BMP
+  (`--offscreen`) ou abre janela; o runtime continua headless. Comparadores
+  `compare_{dds,material,model}.py`: 200 texturas, 300 materiais e 200
+  modelos idênticos, 0 falhas. Cena real `plc_dwarfcrown` (2.830 vértices,
+  2.172 triângulos, difuso DXT5) renderizada. `docs/native/phase-19-first-scene.md`.
 - Correção GFF3: `DataOrDataOffset` de structs com `FieldCount == 1` é índice
   direto da tabela de fields; somente structs com vários campos apontam por
   offset em bytes para field-indices (GFF BioWare, tabela 3.3). Os parsers
   Python/C++ rejeitavam casos válidos como offset 37 antes desta correção. Os
   680 `.are` continuam com digests idênticos após a mudança.
-- Suíte de testes: 183 testes Python + suíte nativa (16 executáveis: container,
+- Suíte de testes: 206 testes Python + suíte nativa (20 executáveis: container,
   GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
   área/navegação, colisão, cena de área/gerenciador de recursos, objetos de
-  área, templates, campanha, runtime, talk table e talk table set) passando. A
-  suíte cobre catálogo,
+  área, templates, campanha, runtime, talk table, talk table set, malhas,
+  DDS, material e modelo)
+  passando. A suíte cobre catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
   colisão de área, carregador de área, gerenciador de recursos, cache do
@@ -511,8 +547,8 @@ de referência e dados.
   nativo, estrutura GFF4 nativa, valores GFF4 nativos, física nativa, room
   layout nativo, catálogo/índice nativos, layout de área/navegação nativos,
   colisão de modelo/área nativa, cena de área/gerenciador de recursos nativos,
-  campanha nativa, runtime nativo, talk table, templates, talk table set e
-  referências de template nativos.
+  campanha nativa, runtime nativo, talk table, templates, talk table set,
+  referências de template e malhas nativas.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -565,15 +601,14 @@ de referência e dados.
   - `6f2f083 Expose resolved object templates in the runtime`
   - `ccd8019 Record runtime template binding validation`
   - `f953d4f Resolve template locstrings from talk table sets`
+  - `2c10ad0 Record talk table set validation`
   - `6c6b661 Resolve template conversation and script references`
+  - `fa8d340 Record template reference validation`
 
 ### Active
 
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
   ser aceitável.
-- Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
-  registrados em `docs/reverse-engineering/phase-9-xbox360-recomp.md` antes de
-  escrever os leitores correspondentes.
 - Confirmar por observação em runtime (não por análise estática) a ordem de
   busca de containers dentro de um pacote e a ativação de módulos/Addins,
   hoje inferidas: 30.767 nomes empatam em camada e `Priority`. O indexador do
@@ -610,10 +645,16 @@ de referência e dados.
 
 ## Next Move
 
-Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV` do
-recompilado de Xbox 360 antes de escrever esses leitores, e iniciar a primeira
-cena renderizada (modelo/material/textura + renderer) mantendo o runtime
-headless como referência. Locstrings e referências de conversa/script já estão
+Primeira cena renderizada concluída: `dao-view` carrega um modelo (`.mmh` +
+`.msh`), monta vértices/índices, resolve material `.mao` e textura `.dds` e
+desenha com SDL2 (offscreen BMP ou janela), mantendo o runtime headless.
+Leitores `.mao`/`.dds`/`.mmh` e a montagem de geometria estão em lockstep
+Python/C++ com digests idênticos (`docs/native/phase-19-first-scene.md`).
+
+Próximo passo: **skinning** — ler a árvore de nós do `.mmh` (translação/rotação
+`trsl`/`rota`, índices de osso `6254` e palette `6255`), aplicar a paleta de
+ossos aos vértices (weights por osso) e animar a hierarquia. Depois `.cut`/
+`CURV` (cutscenes). Locstrings e referências de conversa/script já estão
 ligadas; falta observar no engine a ordem de merge das talk tables, a escolha
 base/`_f` e a ordem de busca de containers.
 
