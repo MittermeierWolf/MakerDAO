@@ -29,6 +29,7 @@ from .resource_manager import ResourceManager, ResourceManagerError, Resolution
 
 if TYPE_CHECKING:
     from .resource_index import ResourceCandidate
+    from .talk_table_set import TalkTableSet
 
 logger = logging.getLogger(__name__)
 
@@ -103,10 +104,27 @@ class AreaTemplateBindings:
     bindings: tuple[AreaObjectTemplateBinding, ...]
     templates: tuple[ResolvedAreaTemplate, ...]
 
-    def to_dict(self) -> dict[str, object]:
+    def to_dict(self, talk_tables: TalkTableSet | None = None) -> dict[str, object]:
         counts: dict[str, int] = {}
         for binding in self.bindings:
             counts[binding.status] = counts.get(binding.status, 0) + 1
+        catalog: list[dict[str, object]] = []
+        for resolved in self.templates:
+            item = {
+                "container": resolved.container,
+                "ambiguous": resolved.ambiguous,
+                "tied": resolved.tied,
+                **summary(resolved.template),
+            }
+            if talk_tables is not None:
+                for label in ("loc_name", "description"):
+                    locstring = getattr(resolved.template, label)
+                    item[f"{label}_resolution"] = (
+                        None
+                        if locstring is None
+                        else talk_tables.resolve(int(locstring["string_ref"])).to_dict()
+                    )
+            catalog.append(item)
         return {
             "binding_count": len(self.bindings),
             "counts": dict(sorted(counts.items())),
@@ -124,15 +142,7 @@ class AreaTemplateBindings:
                 }
                 for binding in self.bindings
             ],
-            "templates": [
-                {
-                    "container": template.container,
-                    "ambiguous": template.ambiguous,
-                    "tied": template.tied,
-                    **summary(template.template),
-                }
-                for template in self.templates
-            ],
+            "templates": catalog,
         }
 
 

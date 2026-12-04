@@ -24,6 +24,7 @@ from .area_scene import AreaScene, load_area_scene, to_dict
 from .module_config import AreaPath, CampaignConfig, ModuleConfigError, locate_area_files, read_campaign
 from .resource_index import ResourceCandidate
 from .resource_manager import ResourceManager
+from .talk_table_set import TalkTableSet, TalkTableSetError, load_runtime_talk_tables
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +181,35 @@ class Runtime:
         )
         return bindings
 
+    def load_talk_tables(self, offers: tuple[str, ...] = ()) -> TalkTableSet:
+        """Load exact-language tables for the campaign, packages, and Addins."""
+
+        if self.campaign is None:
+            raise RuntimeSetupError("load a campaign before selecting talk tables")
+        if self.config.language is None:
+            raise RuntimeSetupError("select a language before resolving talk strings")
+        started = perf_counter()
+        try:
+            tables = load_runtime_talk_tables(
+                self.config.root,
+                self.campaign,
+                self.config.language,
+                active_addins=self.config.addins or None,
+                include_disabled=self.config.include_disabled,
+                active_offers=offers,
+            )
+        except TalkTableSetError as error:
+            raise RuntimeSetupError(str(error)) from error
+        self.timings["talk_tables"] = perf_counter() - started
+        logger.info(
+            "talk tables ready in %.2f s: %d base, %d _f, language %s",
+            self.timings["talk_tables"],
+            len(tables.base_tables),
+            len(tables.f_variant_tables),
+            tables.language,
+        )
+        return tables
+
     def load_area_by_name(
         self,
         area: str,
@@ -276,6 +306,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="resolve object templates (also includes --objects; requires --campaign)",
     )
+    parser.add_argument(
+        "--resolve-locstrings",
+        action="store_true",
+        help="attach exact-language TLK candidates to template LocName/Description",
+    )
+    parser.add_argument(
+        "--offer",
+        action="append",
+        default=[],
+        help="explicit Offer directory whose talk tables should be included",
+    )
     parser.add_argument("--pretty", action="store_true", help="indent JSON output")
     parser.add_argument("-v", "--verbose", action="store_true", help="log loading details")
     args = parser.parse_args(argv)
@@ -286,6 +327,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if (args.objects or args.templates) and not (args.campaign or args.cif):
         parser.error("--objects/--templates requires --campaign or --cif")
+    if args.resolve_locstrings and not args.templates:
+        parser.error("--resolve-locstrings requires --templates")
+    if args.resolve_locstrings and not args.language:
+        parser.error("--resolve-locstrings requires --language")
+    if args.offer and not args.resolve_locstrings:
+        parser.error("--offer requires --resolve-locstrings")
 
     runtime = Runtime(RuntimeConfig(
         root=args.root,
@@ -296,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
     ))
     if args.campaign or args.cif:
         runtime.load_campaign(args.cif)
+    talk_tables = runtime.load_talk_tables(tuple(args.offer)) if args.resolve_locstrings else None
 
     payload: dict[str, object] = {"runtime": runtime.describe(), "areas": []}
     for target in args.area:
@@ -310,7 +358,9 @@ def main(argv: list[str] | None = None) -> int:
             objects = runtime.load_area_objects(target)
             entry["objects"] = objects_to_dict(objects)
             if args.templates:
-                entry["object_templates"] = runtime.load_area_object_templates(objects).to_dict()
+                entry["object_templates"] = runtime.load_area_object_templates(objects).to_dict(
+                    talk_tables
+                )
         payload["areas"].append(entry)
     payload["runtime"] = runtime.describe()
     print(json.dumps(payload, ensure_ascii=False, indent=2 if args.pretty else None))

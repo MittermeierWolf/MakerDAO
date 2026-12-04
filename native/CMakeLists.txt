@@ -25,6 +25,7 @@ add_library(dao_core STATIC
   src/content/resource_index.cpp
   src/content/resource_manager.cpp
   src/content/talk_table.cpp
+  src/content/talk_table_set.cpp
   src/gff3/gff3.cpp
   src/gff4/gff4.cpp
   src/physics/opf_scene.cpp
@@ -197,4 +198,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-talk-table-tests PRIVATE dao_core)
   dao_enable_warnings(dao-talk-table-tests)
   add_test(NAME talk-table COMMAND dao-talk-table-tests)
+
+  add_executable(dao-talk-table-set-tests tests/talk_table_set_tests.cpp)
+  target_link_libraries(dao-talk-table-set-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-talk-table-set-tests)
+  add_test(NAME talk-table-set COMMAND dao-talk-table-set-tests)
 endif()

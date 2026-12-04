@@ -57,12 +57,15 @@ def python_report(
     rooms: bool = False,
     objects: bool = False,
     templates: bool = False,
+    resolve_locstrings: bool = False,
+    offers: tuple[str, ...] = (),
 ) -> dict[str, object]:
     runtime = Runtime(
         RuntimeConfig(root=root, language=language, addins=addins, use_cache=True)
     )
     if campaign or cif is not None:
         runtime.load_campaign(cif)
+    talk_tables = runtime.load_talk_tables(offers) if resolve_locstrings else None
 
     payload: dict[str, object] = {"runtime": runtime.describe(), "areas": []}
     for target in areas:
@@ -82,7 +85,7 @@ def python_report(
             if templates:
                 entry["object_templates"] = resolve_area_object_templates(
                     area_objects, runtime.resources
-                ).to_dict()
+                ).to_dict(talk_tables)
         payload["areas"].append(entry)
     payload["runtime"] = runtime.describe()
     return payload
@@ -101,6 +104,8 @@ def native_arguments(
     rooms: bool = False,
     objects: bool = False,
     templates: bool = False,
+    resolve_locstrings: bool = False,
+    offers: tuple[str, ...] = (),
 ) -> list[str]:
     arguments = [str(root)]
     for area in areas:
@@ -123,6 +128,10 @@ def native_arguments(
         arguments.append("--objects")
     if templates:
         arguments.append("--templates")
+    if resolve_locstrings:
+        arguments.append("--resolve-locstrings")
+    for offer in offers:
+        arguments.extend(["--offer", offer])
     return arguments
 
 
@@ -154,6 +163,18 @@ SCENARIOS = (
         "rooms": False,
         "objects": True,
         "templates": True,
+        "collision": False,
+    },
+    {
+        "name": "campaign-locstrings",
+        "areas": ["arl100ar_redcliffe_village"],
+        "campaign": True,
+        "rooms": False,
+        "objects": True,
+        "templates": True,
+        "resolve_locstrings": True,
+        "language": "en-us",
+        "offers": ("dao_prc_ocp_1",),
         "collision": False,
     },
     {

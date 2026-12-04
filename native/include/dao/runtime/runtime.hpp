@@ -11,6 +11,7 @@
 
 #include "dao/content/campaign.hpp"
 #include "dao/content/resource_manager.hpp"
+#include "dao/content/talk_table_set.hpp"
 #include "dao/world/area_objects.hpp"
 #include "dao/world/area_templates.hpp"
 #include "dao/world/area_scene.hpp"
@@ -72,6 +73,10 @@ class Runtime {
   /// Resolve direct `.utc`/`.utp`/`.utt` templates for one area's objects.
   world::AreaTemplateBindings load_area_object_templates(const world::AreaObjects& area);
 
+  /// Select exact-language talk tables for the campaign and enabled content.
+  content::TalkTableSet load_talk_tables(
+      const std::vector<std::string>& active_offers = {});
+
   /// Load an area by campaign area name, not by environment name.
   world::AreaScene load_area_by_name(std::string_view area, bool include_navigation = true,
                                      bool include_collision = true);
@@ -99,13 +104,15 @@ class Runtime {
 
 /// JSON shape for opt-in per-object template bindings and their unique catalog.
 [[nodiscard]] std::string area_template_bindings_json(
-    const world::AreaTemplateBindings& bindings, bool pretty);
+    const world::AreaTemplateBindings& bindings, bool pretty,
+    const content::TalkTableSet* talk_tables = nullptr);
 
 /// One element of the runtime ``areas`` array: the area scene object, with an
 /// optional ``objects`` member read from the layout RIM.
 [[nodiscard]] std::string area_entry_json(const world::AreaScene& scene,
                                           const world::AreaObjects* objects,
                                           bool include_rooms, bool pretty,
-                                          const world::AreaTemplateBindings* templates = nullptr);
+                                          const world::AreaTemplateBindings* templates = nullptr,
+                                          const content::TalkTableSet* talk_tables = nullptr);
 
 }  // namespace dao::runtime

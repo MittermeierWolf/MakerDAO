@@ -106,6 +106,44 @@ void write_locstring_summary(json::Writer& writer,
   writer.end_object();
 }
 
+void write_talk_string_resolution(json::Writer& writer,
+                                  const content::TalkStringResolution& value) {
+  writer.begin_object();
+  writer.key("string_ref");
+  writer.value(static_cast<std::int64_t>(value.string_ref));
+  writer.key("status");
+  writer.value(value.status);
+  writer.key("base_text");
+  if (value.base_text) {
+    writer.value(*value.base_text);
+  } else {
+    writer.null();
+  }
+  writer.key("f_variant_text");
+  if (value.f_variant_text) {
+    writer.value(*value.f_variant_text);
+  } else {
+    writer.null();
+  }
+  writer.key("base_sources");
+  writer.begin_array();
+  for (const auto& source : value.base_sources) {
+    writer.value(source);
+  }
+  writer.end_array();
+  writer.key("f_variant_sources");
+  writer.begin_array();
+  for (const auto& source : value.f_variant_sources) {
+    writer.value(source);
+  }
+  writer.end_array();
+  writer.key("base_conflict");
+  writer.value(value.base_conflict);
+  writer.key("f_variant_conflict");
+  writer.value(value.f_variant_conflict);
+  writer.end_object();
+}
+
 void write_optional_int(json::Writer& writer, const std::optional<std::int64_t>& value) {
   if (value) {
     writer.value(*value);
@@ -358,6 +396,40 @@ world::AreaTemplateBindings Runtime::load_area_object_templates(const world::Are
   return bindings;
 }
 
+content::TalkTableSet Runtime::load_talk_tables(
+    const std::vector<std::string>& active_offers) {
+  if (!campaign_) {
+    throw RuntimeSetupError("load a campaign before selecting talk tables");
+  }
+  if (!config_.language) {
+    throw RuntimeSetupError("select a language before resolving talk strings");
+  }
+  const auto started = std::chrono::steady_clock::now();
+  std::optional<std::set<std::string>> active_addins;
+  if (!config_.addins.empty()) {
+    active_addins.emplace();
+    for (const auto& addin : config_.addins) {
+      active_addins->insert(addin);
+    }
+  }
+  const std::set<std::string> offers(active_offers.begin(), active_offers.end());
+  try {
+    auto tables = content::load_runtime_talk_tables(
+        config_.root, *campaign_, *config_.language, active_addins,
+        config_.include_disabled, offers);
+    timings_["talk_tables"] = seconds_since(started);
+    std::ostringstream message;
+    message << "talk tables ready in " << std::fixed << std::setprecision(2)
+            << timings_["talk_tables"] << " s: " << tables.base_tables().size()
+            << " base, " << tables.f_variant_tables().size() << " _f, language "
+            << tables.language();
+    log_info(message.str());
+    return tables;
+  } catch (const std::exception& error) {
+    throw RuntimeSetupError(error.what());
+  }
+}
+
 world::AreaScene Runtime::load_area_by_name(std::string_view area, bool include_navigation,
                                             bool include_collision) {
   const auto directory = area_environment(area);
@@ -456,7 +528,8 @@ std::string Runtime::describe_json(bool pretty) const {
 
 std::string area_entry_json(const world::AreaScene& scene,
                             const world::AreaObjects* objects, bool include_rooms,
-                            bool pretty, const world::AreaTemplateBindings* templates) {
+                            bool pretty, const world::AreaTemplateBindings* templates,
+                            const content::TalkTableSet* talk_tables) {
   json::Writer writer(pretty);
   writer.begin_object();
   writer.key("environment");
@@ -572,7 +645,7 @@ std::string area_entry_json(const world::AreaScene& scene,
   }
   if (templates != nullptr) {
     writer.key("object_templates");
-    writer.raw(area_template_bindings_json(*templates, pretty));
+    writer.raw(area_template_bindings_json(*templates, pretty, talk_tables));
   }
   writer.end_object();
   return writer.take();
@@ -654,7 +727,8 @@ std::string area_objects_json(const world::AreaObjects& area, bool pretty) {
 }
 
 std::string area_template_bindings_json(const world::AreaTemplateBindings& bindings,
-                                        bool pretty) {
+                                        bool pretty,
+                                        const content::TalkTableSet* talk_tables) {
   json::Writer writer(pretty);
   writer.begin_object();
   writer.key("binding_count");
@@ -744,6 +818,21 @@ std::string area_template_bindings_json(const world::AreaTemplateBindings& bindi
     writer.end_array();
     writer.key("digest");
     writer.value(hex_digest(dao::world::template_digest(value)));
+    if (talk_tables != nullptr) {
+      writer.key("loc_name_resolution");
+      if (value.loc_name) {
+        write_talk_string_resolution(writer, talk_tables->resolve(value.loc_name->string_ref));
+      } else {
+        writer.null();
+      }
+      writer.key("description_resolution");
+      if (value.description) {
+        write_talk_string_resolution(writer,
+                                     talk_tables->resolve(value.description->string_ref));
+      } else {
+        writer.null();
+      }
+    }
     writer.end_object();
   }
   writer.end_array();

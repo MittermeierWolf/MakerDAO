@@ -27,6 +27,8 @@ int main(int argc, char** argv) {
     bool include_rooms = false;
     bool include_objects = false;
     bool include_templates = false;
+    bool resolve_locstrings = false;
+    std::vector<std::string> offers;
     bool pretty = false;
     bool verbose = false;
 
@@ -43,7 +45,7 @@ int main(int argc, char** argv) {
                      "[--cif <path>] [--language <tag>] [--addin <name>]... "
                      "[--no-navigation] [--no-collision] [--no-cache] "
                      "[--cache-dir <path>] [--rooms] [--objects] [--templates] "
-                     "[--pretty] [-v]\n";
+                     "[--resolve-locstrings] [--offer <name>]... [--pretty] [-v]\n";
         return 0;
       }
       if (argument == "--area") {
@@ -70,6 +72,10 @@ int main(int argc, char** argv) {
         include_objects = true;
       } else if (argument == "--templates") {
         include_templates = true;
+      } else if (argument == "--resolve-locstrings") {
+        resolve_locstrings = true;
+      } else if (argument == "--offer") {
+        offers.push_back(next_value("--offer"));
       } else if (argument == "--pretty") {
         pretty = true;
       } else if (argument == "-v" || argument == "--verbose") {
@@ -88,6 +94,15 @@ int main(int argc, char** argv) {
     if ((include_objects || include_templates) && !campaign && !cif) {
       throw std::runtime_error("--objects/--templates requires --campaign or --cif");
     }
+    if (resolve_locstrings && !include_templates) {
+      throw std::runtime_error("--resolve-locstrings requires --templates");
+    }
+    if (resolve_locstrings && !language) {
+      throw std::runtime_error("--resolve-locstrings requires --language");
+    }
+    if (!offers.empty() && !resolve_locstrings) {
+      throw std::runtime_error("--offer requires --resolve-locstrings");
+    }
 
     dao::runtime::RuntimeConfig config;
     config.root = root;
@@ -100,6 +115,10 @@ int main(int argc, char** argv) {
     dao::runtime::Runtime runtime(std::move(config));
     if (campaign || cif) {
       runtime.load_campaign(cif);
+    }
+    std::optional<dao::content::TalkTableSet> talk_tables;
+    if (resolve_locstrings) {
+      talk_tables = runtime.load_talk_tables(offers);
     }
 
     // Load every area before serializing the runtime block: the Python oracle
@@ -115,7 +134,8 @@ int main(int argc, char** argv) {
           if (include_templates) {
             const auto templates = runtime.load_area_object_templates(objects);
             entries.push_back(dao::runtime::area_entry_json(
-                scene, &objects, include_rooms, pretty, &templates));
+                scene, &objects, include_rooms, pretty, &templates,
+                talk_tables ? &*talk_tables : nullptr));
           } else {
             entries.push_back(dao::runtime::area_entry_json(
                 scene, &objects, include_rooms, pretty));
