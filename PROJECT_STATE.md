@@ -475,18 +475,26 @@ de referência e dados.
   deduplicado. Ausente, protegido V2.2 e tipo sem mapping têm estados distintos;
   containers ambíguos/empatados permanecem marcados. Em Redcliffe: 346 bindings,
   222 resolvidos, 22 triggers sem resref, 102 tipos não cobertos e 102 templates
-  únicos; 76 catálogos têm empate/ambiguidade heurística. O comparador do runtime
-  agora cobre seis cenários: **6 checks, 0 falhas**. `LocName.string_ref` ainda
-  não é resolvido para texto.
+  únicos; 76 catálogos têm empate/ambiguidade heurística.
+- Talk table sets e locstrings em `native/src/content/talk_table_set.cpp`: selecionam
+  tabelas por pacotes da campanha, módulo ativo e Addins habilitados, com idioma
+  exato e variante `_f` separada; Offers só entram por pedido explícito. Ids
+  repetidos com texto idêntico agregam fontes; textos diferentes viram `conflict`
+  sem vencedor assumido. `--resolve-locstrings` liga `LocName`/`Description` dos
+  templates a esse conjunto e `--offer` inclui um Offer. Dos 5.532 refs de
+  `LocName`, 5.521 resolvem no conjunto padrão; 10 são de Offers e 1 (id 458760)
+  não existe em nenhum `.tlk` inglês. Em Redcliffe, 97 `LocName` e 48
+  `Description` resolvem. O comparador do runtime agora cobre sete cenários,
+  incluindo `campaign-locstrings`: **7 checks, 0 falhas**.
 - Correção GFF3: `DataOrDataOffset` de structs com `FieldCount == 1` é índice
   direto da tabela de fields; somente structs com vários campos apontam por
   offset em bytes para field-indices (GFF BioWare, tabela 3.3). Os parsers
   Python/C++ rejeitavam casos válidos como offset 37 antes desta correção. Os
   680 `.are` continuam com digests idênticos após a mudança.
-- Suíte de testes: 178 testes Python + suíte nativa (15 executáveis: container,
+- Suíte de testes: 181 testes Python + suíte nativa (16 executáveis: container,
   GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
   área/navegação, colisão, cena de área/gerenciador de recursos, objetos de
-  área, templates, campanha, runtime e talk table) passando. A
+  área, templates, campanha, runtime, talk table e talk table set) passando. A
   suíte cobre catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
@@ -495,7 +503,8 @@ de referência e dados.
   nativo, estrutura GFF4 nativa, valores GFF4 nativos, física nativa, room
   layout nativo, catálogo/índice nativos, layout de área/navegação nativos,
   colisão de modelo/área nativa, cena de área/gerenciador de recursos nativos,
-  campanha nativa, runtime nativo, talk table e templates nativos.
+  campanha nativa, runtime nativo, talk table, templates e talk table set
+  nativos.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -544,14 +553,16 @@ de referência e dados.
   - `a090a57 Fix single-field GFF3 struct offsets`
   - `77158fc Record GFF3 singleton offset correction`
   - `5580c4e Port area object template reading to native core`
+  - `d028381 Record area template validation in project state`
   - `6f2f083 Expose resolved object templates in the runtime`
+  - `ccd8019 Record runtime template binding validation`
+  - `f953d4f Resolve template locstrings from talk table sets`
 
 ### Active
 
-- Resolver `LocName.string_ref` dos bindings de template com as talk tables do
-  módulo/Addins habilitados, fixando idioma e variante `_f` sem assumir uma
-  ordem de fallback. Conversas e scripts continuam apenas como referências,
-  sem afirmar semântica de execução.
+- Conectar `Conversation`/`DialogResRef`/`EventScript` dos templates aos
+  recursos correspondentes, mantendo-os como referências até haver observação
+  de execução; não inferir semântica de diálogo ou script.
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
   ser aceitável.
 - Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
@@ -566,8 +577,9 @@ de referência e dados.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
 - Confirmar a prioridade entre `modelhierarchies.erf` de módulos/DLCs com o
   mesmo nome `.phy` e verificar essa ordem no runtime nativo.
-- Combinar no runtime as talk tables do módulo ativo com as dos Addins
-  habilitados, respeitando o idioma selecionado e a variante `_f`.
+- Confirmar por observação a ordem de merge das talk tables (módulo, pacote,
+  Addin) e a escolha entre base e `_f`; hoje duplicatas divergentes viram
+  `conflict` em vez de um vencedor assumido.
 
 ### Blocked
 
@@ -592,12 +604,12 @@ de referência e dados.
 
 ## Next Move
 
-Resolver `LocName.string_ref` dos templates já ligados aos objetos do `.are`
-pelas talk tables do módulo ativo e Addins habilitados, com idioma e variante
-`_f` explícitos. Conversas e scripts ficam como referências até haver
-observação de execução. Os labels de malha/modelo e as curvas `CURV` do
-recompilado de Xbox 360 devem ser confirmados nos arquivos de PC antes de
-escrever esses leitores.
+Conectar `Conversation`/`DialogResRef`/`EventScript` dos templates aos recursos
+correspondentes, sem afirmar semântica de execução. Em paralelo, confirmar nos
+arquivos de PC os labels de malha/modelo e as curvas `CURV` do recompilado de
+Xbox 360 antes de escrever esses leitores. A resolução de locstrings já existe
+com idioma exato, variante `_f` separada e conflitos explícitos; falta apenas
+observar no engine a ordem de merge e a escolha base/`_f`.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -618,6 +630,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/include/dao/content/resource_index.hpp`
 - `native/include/dao/content/resource_manager.hpp`
 - `native/include/dao/content/talk_table.hpp`
+- `native/include/dao/content/talk_table_set.hpp`
 - `native/include/dao/gff3/gff3.hpp`
 - `native/include/dao/gff4/gff4.hpp`
 - `native/include/dao/hash/fnv1a.hpp`
@@ -641,6 +654,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/src/content/resource_index.cpp`
 - `native/src/content/resource_manager.cpp`
 - `native/src/content/talk_table.cpp`
+- `native/src/content/talk_table_set.cpp`
 - `native/src/gff3/gff3.cpp`
 - `native/src/gff4/gff4.cpp`
 - `native/src/physics/pose.cpp`
@@ -707,6 +721,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `native/tests/campaign_tests.cpp`
 - `native/tests/runtime_tests.cpp`
 - `native/tests/talk_table_tests.cpp`
+- `native/tests/talk_table_set_tests.cpp`
 - `docs/native/phase-1-container-core.md`
 - `docs/native/phase-2-gff3-core.md`
 - `docs/native/phase-3-gff4-structure.md`
@@ -722,6 +737,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `docs/native/phase-13-runtime-shell.md`
 - `docs/native/phase-14-talk-table.md`
 - `docs/native/phase-15-area-templates.md`
+- `docs/native/phase-16-talk-table-set.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`
@@ -740,6 +756,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `src/dao_port/resource_manager.py`
 - `src/dao_port/runtime.py`
 - `src/dao_port/talk_table.py`
+- `src/dao_port/talk_table_set.py`
 - `src/dao_port/index_cache.py`
 - `tests/test_content_catalog.py`
 - `tests/test_resource_inventory.py`
@@ -764,6 +781,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `tests/test_area_objects.py`
 - `tests/test_area_templates.py`
 - `tests/test_talk_table.py`
+- `tests/test_talk_table_set.py`
 - `docs/reverse-engineering/phase-1.md`
 - `docs/reverse-engineering/phase-2-launch-and-dlc.md`
 - `docs/reverse-engineering/phase-3-content-manager.md`
@@ -829,6 +847,18 @@ decifrada, não novas buscas no arquivo em disco.
   sem afrouxar o limite default de 100.000 dos demais formatos.
 - O texto da talk table é preservado como armazenado (NULs embutidos/finais) e
   o digest usa UTF-8, porque há texto russo e polonês; não usar Latin-1.
+- As talk tables são selecionadas por pacote da campanha, diretório do módulo
+  e Addins habilitados, com sufixo de idioma exato. O diretório `core` de um
+  Addin usa `<addin>_c_<idioma>.tlk`; módulo/pacote usam `<nome>_<idioma>.tlk`.
+  A variante `_f` é esparsa, não existe em inglês e fica separada da base; não
+  há fallback de idioma nem escolha automática de `_f`.
+- Offers não têm bit `Enabled` observado no catálogo; suas tabelas só entram
+  com `--offer` explícito. No conjunto base inglês da campanha (40 tabelas,
+  237.587 ids) não há conflito de texto; ids repetidos divergentes viram
+  `conflict`, sem vencedor assumido.
+- Dos 5.532 `LocName.string_ref` numéricos dos templates legíveis, 5.521
+  resolvem no conjunto padrão. Dez pertencem a Offers e um (`458760`,
+  `str200ip_sec_spl_fire.utp`) não existe em nenhum `.tlk` inglês.
 - Payloads de RIM/ERF são lidos somente em memória por
   `resource_container.read_entry`, com limite de tamanho; nada é extraído para
   o disco nem descriptografado.

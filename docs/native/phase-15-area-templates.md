@@ -134,6 +134,8 @@ executáveis nativos.
 
 1. Resolver `LocName` contra as talk tables do módulo e Addins habilitados,
    depois de fixar o conjunto de tabelas e a política de idioma/variante `_f`.
+   Feito em `docs/native/phase-16-talk-table-set.md`: idioma exato, `_f`
+   separada e conflitos explícitos.
 2. Conectar conversas/scripts aos recursos correspondentes sem afirmar
    semântica de execução não observada. A resolução final de conflitos continua
    pendente de observação do engine.
