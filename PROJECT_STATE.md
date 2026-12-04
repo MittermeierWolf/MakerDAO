@@ -624,11 +624,13 @@ de referência e dados.
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
   ser aceitável.
 - Confirmar por observação em runtime (não por análise estática) a ordem de
-  busca de containers dentro de um pacote e a ativação de módulos/Addins,
-  hoje inferidas: 30.767 nomes empatam em camada e `Priority`. O indexador do
-  recompilado de Xbox 360 prefere `packages/core/data` a `modules/<módulo>/data`
-  quando o nome se repete, mas isso é uma pista do conversor de mods, não prova
-  da ordem do engine.
+  busca completa de containers dentro de um pacote e a ativação de
+  módulos/Addins, hoje inferidas: 30.767 nomes empatam em camada e `Priority`.
+  Corroboração estática (build de recomp de 360, `docs/reverse-engineering/
+  phase-21-recomp-cross-check.md`): o conversor de mods insere nomes com
+  `emplace` depois de varrer `packages/core/data` e só então `modules/<m>/data`,
+  então `packages/core/data` vence `modules` no empate — mas não cobre
+  `textures`/`Addins`/camadas, que seguem inferidas.
 - Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
 - Confirmar a prioridade entre `modelhierarchies.erf` de módulos/DLCs com o
   mesmo nome `.phy` e verificar essa ordem no runtime nativo.
