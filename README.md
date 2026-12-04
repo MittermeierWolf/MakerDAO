@@ -129,6 +129,10 @@ PYTHONPATH=src python3 -m dao_port.runtime \
 
 PYTHONPATH=src python3 -m dao_port.runtime \
   "<root>" --campaign --area arl100ar_redcliffe_village --no-collision \
+  --templates --template-references
+
+PYTHONPATH=src python3 -m dao_port.runtime \
+  "<root>" --campaign --area arl100ar_redcliffe_village --no-collision \
   --templates --resolve-locstrings --language en-us
 
 PYTHONPATH=src python3 -m dao_port.area_objects \
@@ -154,7 +158,9 @@ resolvidos pelo índice; mantém a árvore GFF3 completa e expõe `LocName` como
 locstring. `talk_table_set` seleciona as tabelas do módulo/pacotes/Addins com
 idioma exato e mantém a variante `_f` separada; `--resolve-locstrings` liga os
 ids de `LocName`/`Description` a esse conjunto e expõe fontes e conflitos, sem
-fallback de idioma. `phy_scene` lê os `.phy` dos modelos,
+fallback de idioma. `--template-references` resolve `Conversation`/`DialogResRef`
+para `.dlg` e `EventScript` para `.ncs` apenas como existência, sem ler nem
+executar o alvo. `phy_scene` lê os `.phy` dos modelos,
 `model_collision` os coloca em espaço de mundo pela pose da sala e do modelo,
 `area_collision` junta a estática do `.opf` com todos os modelos da área, e
 `area_scene` reúne `ARL`, `NAVI`, salas e colisão em uma descrição única da

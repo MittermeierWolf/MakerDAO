@@ -133,7 +133,8 @@ testes Python e 16 executáveis nativos**, todos passando.
 ## Próximo
 
 1. Conectar `Conversation`/`DialogResRef`/`EventScript` aos recursos
-   correspondentes sem afirmar semântica de execução não observada.
+   correspondentes sem afirmar semântica de execução não observada. Feito em
+   `docs/native/phase-17-template-references.md`.
 2. Confirmar por observação em runtime a ordem de busca dentro do pacote e a
    ativação de módulos/Addins, hoje heurísticas.
 3. Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`

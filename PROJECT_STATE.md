@@ -484,14 +484,22 @@ de referência e dados.
   templates a esse conjunto e `--offer` inclui um Offer. Dos 5.532 refs de
   `LocName`, 5.521 resolvem no conjunto padrão; 10 são de Offers e 1 (id 458760)
   não existe em nenhum `.tlk` inglês. Em Redcliffe, 97 `LocName` e 48
-  `Description` resolvem. O comparador do runtime agora cobre sete cenários,
-  incluindo `campaign-locstrings`: **7 checks, 0 falhas**.
+  `Description` resolvem.
+- Referências de conversa/script em `native/src/world/area_templates.cpp`:
+  `DialogResRef`/`Conversation` apontam para `.dlg` e `EventScript` para `.ncs`,
+  apenas como existência. Cada template resolvido carrega `resolved`,
+  `not_found`, `protected_v22` ou `missing_resref`, com container e flags
+  `ambiguous`/`tied`. A associação é empírica: 916/918 refs de script e
+  1.497/1.520 usos de diálogo casam; não há `.nss`-only e nenhum payload é lido
+  ou executado. `--template-references` expõe isso no runtime sem alterar a
+  saída padrão. O comparador agora cobre oito cenários, incluindo
+  `campaign-references`: **8 checks, 0 falhas**.
 - Correção GFF3: `DataOrDataOffset` de structs com `FieldCount == 1` é índice
   direto da tabela de fields; somente structs com vários campos apontam por
   offset em bytes para field-indices (GFF BioWare, tabela 3.3). Os parsers
   Python/C++ rejeitavam casos válidos como offset 37 antes desta correção. Os
   680 `.are` continuam com digests idênticos após a mudança.
-- Suíte de testes: 181 testes Python + suíte nativa (16 executáveis: container,
+- Suíte de testes: 183 testes Python + suíte nativa (16 executáveis: container,
   GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
   área/navegação, colisão, cena de área/gerenciador de recursos, objetos de
   área, templates, campanha, runtime, talk table e talk table set) passando. A
@@ -503,8 +511,8 @@ de referência e dados.
   nativo, estrutura GFF4 nativa, valores GFF4 nativos, física nativa, room
   layout nativo, catálogo/índice nativos, layout de área/navegação nativos,
   colisão de modelo/área nativa, cena de área/gerenciador de recursos nativos,
-  campanha nativa, runtime nativo, talk table, templates e talk table set
-  nativos.
+  campanha nativa, runtime nativo, talk table, templates, talk table set e
+  referências de template nativos.
 - Commits locais:
   - `7257d16 Add content catalog prototype and REA findings`
   - `ff0a157 Add resource container header inventory`
@@ -557,12 +565,10 @@ de referência e dados.
   - `6f2f083 Expose resolved object templates in the runtime`
   - `ccd8019 Record runtime template binding validation`
   - `f953d4f Resolve template locstrings from talk table sets`
+  - `6c6b661 Resolve template conversation and script references`
 
 ### Active
 
-- Conectar `Conversation`/`DialogResRef`/`EventScript` dos templates aos
-  recursos correspondentes, mantendo-os como referências até haver observação
-  de execução; não inferir semântica de diálogo ou script.
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
   ser aceitável.
 - Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
@@ -604,12 +610,12 @@ de referência e dados.
 
 ## Next Move
 
-Conectar `Conversation`/`DialogResRef`/`EventScript` dos templates aos recursos
-correspondentes, sem afirmar semântica de execução. Em paralelo, confirmar nos
-arquivos de PC os labels de malha/modelo e as curvas `CURV` do recompilado de
-Xbox 360 antes de escrever esses leitores. A resolução de locstrings já existe
-com idioma exato, variante `_f` separada e conflitos explícitos; falta apenas
-observar no engine a ordem de merge e a escolha base/`_f`.
+Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV` do
+recompilado de Xbox 360 antes de escrever esses leitores, e iniciar a primeira
+cena renderizada (modelo/material/textura + renderer) mantendo o runtime
+headless como referência. Locstrings e referências de conversa/script já estão
+ligadas; falta observar no engine a ordem de merge das talk tables, a escolha
+base/`_f` e a ordem de busca de containers.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.
@@ -738,6 +744,7 @@ decifrada, não novas buscas no arquivo em disco.
 - `docs/native/phase-14-talk-table.md`
 - `docs/native/phase-15-area-templates.md`
 - `docs/native/phase-16-talk-table-set.md`
+- `docs/native/phase-17-template-references.md`
 - `src/dao_port/gff4.py`
 - `src/dao_port/gff3.py`
 - `src/dao_port/area_objects.py`
@@ -859,6 +866,11 @@ decifrada, não novas buscas no arquivo em disco.
 - Dos 5.532 `LocName.string_ref` numéricos dos templates legíveis, 5.521
   resolvem no conjunto padrão. Dez pertencem a Offers e um (`458760`,
   `str200ip_sec_spl_fire.utp`) não existe em nenhum `.tlk` inglês.
+- `Conversation` (UTP) e `DialogResRef` (UTC) apontam para `.dlg`; `EventScript`
+  aponta para `.ncs`. A associação é empírica: 1.497/1.520 usos de diálogo,
+  129/129 de `Conversation` e 916/918 resrefs de script casam no índice; não há
+  `.nss`-only, então não se tenta fallback. Os alvos não são lidos nem
+  executados, e ausências (`ss_ghoul_*`, `openthedoor`) permanecem `not_found`.
 - Payloads de RIM/ERF são lidos somente em memória por
   `resource_container.read_entry`, com limite de tamanho; nada é extraído para
   o disco nem descriptografado.

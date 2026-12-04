@@ -8,6 +8,11 @@
 > cada template, e `--offer <nome>` inclui explicitamente as tabelas de um
 > Offer. Sem essas opções a saída continua igual; ver
 > `docs/native/phase-16-talk-table-set.md`.
+>
+> Atualização de referências: `--template-references` (com `--templates`)
+> acrescenta `references` para `Conversation`/`DialogResRef` (`.dlg`) e
+> `EventScript` (`.ncs`), apenas como existência; ver
+> `docs/native/phase-17-template-references.md`.
 
 ## Escopo
 
@@ -63,7 +68,8 @@ configuração, mas o núcleo nativo ainda não implementa o cache em disco; o
   Cada binding informa estado, recurso, container e flags `ambiguous`/`tied`;
   a entrada do catálogo preserva `LocName.string_ref`; com
   `--resolve-locstrings`, acrescenta o texto base e a variante `_f` separados,
-  com fontes e conflitos.
+  com fontes e conflitos. Com `--template-references`, acrescenta a existência
+  dos alvos de conversa e script.
 - Um `dao::json::Writer` compartilhado (`native/include/dao/json/writer.hpp`)
   substituiu o escritor local da fase 12. Ele emite JSON compacto ou indentado,
   usa a representação mais curta que volta ao mesmo `double` e escreve `NaN` e
@@ -84,24 +90,25 @@ PYTHONPATH=src .venv/bin/python native/tools/compare_runtime.py "<root>"
 
 O CLI aceita `--area` (repetível), `--campaign`, `--cif`, `--language`,
 `--addin` (repetível), `--no-navigation`, `--no-collision`, `--no-cache`,
-`--cache-dir`, `--rooms`, `--objects`, `--templates`, `--resolve-locstrings`,
-`--offer` (repetível), `--pretty` e `-v`. `--templates` exige campanha/`.cif` e
-inclui também o resumo `objects`; `--resolve-locstrings` exige `--templates` e
-`--language`. As áreas são carregadas antes do bloco `runtime` ser serializado,
+`--cache-dir`, `--rooms`, `--objects`, `--templates`, `--template-references`,
+`--resolve-locstrings`, `--offer` (repetível), `--pretty` e `-v`.
+`--templates` exige campanha/`.cif` e inclui também o resumo `objects`;
+`--template-references` exige `--templates`; `--resolve-locstrings` exige
+`--templates` e `--language`. As áreas são carregadas antes do bloco `runtime` ser serializado,
 porque o oráculo chama `describe()` no fim; assim `index_names` reflete o
 índice construído para a colisão.
 
-O comparador roda sete cenários (descrição sem carregar área, navegação +
-salas, campanha + objetos, campanha + templates, campanha + locstrings com um
-Offer explícito, colisão e idioma + Addin), executa o binário nativo e compara
-o JSON interpretado. `timings` é removido dos dois lados e `NaN` compara igual
+O comparador roda oito cenários (descrição sem carregar área, navegação +
+salas, campanha + objetos, campanha + templates, campanha + referências,
+campanha + locstrings com um Offer explícito, colisão e idioma + Addin),
+executa o binário nativo e compara o JSON interpretado. `timings` é removido dos dois lados e `NaN` compara igual
 a `NaN`.
 
 ## Validação
 
 ```text
-cenários   7
-checks     7
+cenários   8
+checks     8
 falhas     0
 tempo     ~11 s (quase todo no oráculo Python com colisão)
 ```
@@ -118,6 +125,8 @@ Cenários idênticos:
   não cobertos por UTC/UTP/UTT (waypoint, sound, stage). As 222 bindings usam
   102 templates únicos; 76 catálogos têm empate/ambiguidade na política
   heurística, explicitamente preservados no JSON;
+- `campaign-references`: a mesma área com `--templates --template-references`;
+  os alvos `.dlg`/`.ncs` e seus estados coincidem;
 - `campaign-locstrings`: a mesma área com `--templates --resolve-locstrings
   --language en-us --offer dao_prc_ocp_1`; 97 `LocName` e 48 `Description`
   resolvem, com fontes e variante `_f` separadas;
@@ -142,12 +151,12 @@ Cenários idênticos:
 Suíte nativa: 16 executáveis (container, GFF3, GFF4, valores GFF4, física, room
 layout, conteúdo/índice, layout de área/navegação, colisão, cena de
 área/gerenciador de recursos, objetos e templates de área, campanha, runtime,
-talk table e talk table set), além dos 181 testes Python.
+talk table e talk table set), além dos 183 testes Python.
 
 ## Próximo
 
-1. Ligar conversas/scripts a seus próprios recursos sem afirmar semântica de
-   execução ainda não observada.
+1. Confirmar por observação a ordem de merge das talk tables e a escolha
+   base/`_f`, hoje explícitas mas não provadas.
 3. Levar o runtime para uma janela/renderer quando os loaders estiverem
    estáveis.
 4. Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV` do
