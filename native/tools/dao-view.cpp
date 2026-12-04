@@ -297,7 +297,7 @@ void rasterize(const Scene& scene, const Camera& camera, std::uint32_t* pixels, 
           const auto red = static_cast<std::uint8_t>(texel[0] * light);
           const auto green = static_cast<std::uint8_t>(texel[1] * light);
           const auto blue = static_cast<std::uint8_t>(texel[2] * light);
-          pixels[offset] = 0xFF000000u | (blue << 16) | (green << 8) | red;
+          pixels[offset] = 0xFF000000u | (red << 16) | (green << 8) | blue;
         }
       }
     }
