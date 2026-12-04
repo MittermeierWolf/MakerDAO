@@ -260,6 +260,12 @@ void rasterize(const Scene& scene, const Camera& camera, std::uint32_t* pixels, 
       if (std::fabs(area) < 1e-5F) {
         continue;
       }
+      // Perspective-correct interpolation: interpolate attribute/depth and
+      // 1/depth, then divide. Linear screen-space interpolation (affine) warps
+      // textures on triangles that span depth.
+      const float inv_a = 1.0F / a.depth;
+      const float inv_b = 1.0F / b.depth;
+      const float inv_c = 1.0F / c.depth;
       const float min_x = std::max(0.0F, std::min({a.x, b.x, c.x}));
       const float max_x = std::min(static_cast<float>(width - 1), std::max({a.x, b.x, c.x}));
       const float min_y = std::max(0.0F, std::min({a.y, b.y, c.y}));
@@ -283,16 +289,23 @@ void rasterize(const Scene& scene, const Camera& camera, std::uint32_t* pixels, 
             continue;
           }
           zbuffer[offset] = depth;
-          const float u = w0 * a.u + w1 * b.u + w2 * c.u;
-          const float v = w0 * a.v + w1 * b.v + w2 * c.v;
-          const float light = w0 * a.light + w1 * b.light + w2 * c.light;
+          const float inv_z = w0 * inv_a + w1 * inv_b + w2 * inv_c;
+          const float u = (w0 * a.u * inv_a + w1 * b.u * inv_b + w2 * c.u * inv_c) / inv_z;
+          const float v = (w0 * a.v * inv_a + w1 * b.v * inv_b + w2 * c.v * inv_c) / inv_z;
+          const float light =
+              (w0 * a.light * inv_a + w1 * b.light * inv_b + w2 * c.light * inv_c) / inv_z;
           if (texture.width == 0) {
             const auto grey = static_cast<std::uint8_t>(200.0F * light);
             pixels[offset] = 0xFF000000u | (grey << 16) | (grey << 8) | grey;
             continue;
           }
-          const int tex_x = static_cast<int>(u * texture.width);
-          const int tex_y = static_cast<int>(v * texture.height);
+          // Repeat-wrap UVs: DAO tiles most textures, so coordinates outside
+          // [0,1] repeat rather than clamping to the edge texel (clamping
+          // smears a whole triangle with the border colour).
+          const float wrapped_u = u - std::floor(u);
+          const float wrapped_v = v - std::floor(v);
+          const int tex_x = static_cast<int>(wrapped_u * texture.width);
+          const int tex_y = static_cast<int>(wrapped_v * texture.height);
           const auto texel = sample(texture, tex_x, tex_y);
           const auto red = static_cast<std::uint8_t>(texel[0] * light);
           const auto green = static_cast<std::uint8_t>(texel[1] * light);
