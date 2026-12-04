@@ -63,6 +63,11 @@ interativa (setas giram a câmera, ESC sai).
   material `Prop.mat`, difuso `pn_crown_01d.dds` DXT5 512×512) renderizada a
   BMP 512×512 com 85.364 pixels de modelo; `w_gax_ga01a_0` (916 vértices)
   também renderiza.
+- Verificação headless de referência: `native/tests/data/plc_dwarfcrown_256.bmp`
+  é a renderização de referência (256×256, 21.340 pixels de modelo); o script
+  `native/tools/render_scene.py` re-renderiza o mesmo modelo em offscreen (sem
+  janela/display) e compara byte a byte com a referência, saindo 0 somente em
+  igualdade. A renderização é determinística.
 
 ## Arquivos
 

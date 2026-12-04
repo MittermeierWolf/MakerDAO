@@ -528,7 +528,10 @@ de referência e dados.
   (`--offscreen`) ou abre janela; o runtime continua headless. Comparadores
   `compare_{dds,material,model}.py`: 200 texturas, 300 materiais e 200
   modelos idênticos, 0 falhas. Cena real `plc_dwarfcrown` (2.830 vértices,
-  2.172 triângulos, difuso DXT5) renderizada. `docs/native/phase-19-first-scene.md`.
+  2.172 triângulos, difuso DXT5) renderizada; renderização de referência
+  `native/tests/data/plc_dwarfcrown_256.bmp` e verificador headless
+  `native/tools/render_scene.py` (compara byte a byte, sai 0 só em igualdade).
+  `docs/native/phase-19-first-scene.md`.
 - Correção GFF3: `DataOrDataOffset` de structs com `FieldCount == 1` é índice
   direto da tabela de fields; somente structs com vários campos apontam por
   offset em bytes para field-indices (GFF BioWare, tabela 3.3). Os parsers
