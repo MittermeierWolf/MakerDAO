@@ -22,11 +22,17 @@
 namespace dao::world {
 namespace {
 
-constexpr std::uint32_t kName = 6000;
+constexpr std::uint32_t kName = 6000;     // top-level name and mshh group name
 constexpr std::uint32_t kMeshName = 6005;
 constexpr std::uint32_t kBoneCount = 6256;
 constexpr std::uint32_t kMaterial = 6001;
+constexpr std::uint32_t kSuffix = 6004;
+constexpr std::uint32_t kSubmesh = 6006;  // sub-mesh name, matches a chunk name
 constexpr std::uint32_t kBonePalette = 6255;
+constexpr std::uint32_t kNodeBone = 6254;
+constexpr std::uint32_t kNodeChildren = 6999;
+constexpr std::uint32_t kTrslValue = 6047;
+constexpr std::uint32_t kRotaValue = 6048;
 
 [[nodiscard]] const gff4::Value4* value_of(const gff4::Struct4& structure,
                                            std::uint32_t label) {
@@ -78,6 +84,92 @@ void collect_mshh(const gff4::Value4& value, std::vector<const gff4::Struct4*>& 
   } else if (value.kind == gff4::ValueKind::list) {
     for (const auto& item : value.list) {
       collect_mshh(item, out);
+    }
+  }
+}
+
+[[nodiscard]] std::string optional_text(const gff4::Struct4& structure, std::uint32_t label) {
+  return text_of(value_of(structure, label));
+}
+
+[[nodiscard]] std::int32_t integer_of(const gff4::Struct4& structure, std::uint32_t label,
+                                      std::int32_t fallback) {
+  const auto* value = value_of(structure, label);
+  if (value == nullptr || value->kind != gff4::ValueKind::integer) {
+    return fallback;
+  }
+  return static_cast<std::int32_t>(value->integer);
+}
+
+/// Find a direct child struct of a node's generic child list by label tag.
+[[nodiscard]] const gff4::Struct4* child_struct(const gff4::Struct4& node, std::string_view tag) {
+  const auto* children = value_of(node, kNodeChildren);
+  if (children == nullptr || children->kind != gff4::ValueKind::struct_value ||
+      !children->structure) {
+    return nullptr;
+  }
+  for (const auto& field : children->structure->fields) {
+    const auto& value = field.value;
+    if (value.kind == gff4::ValueKind::struct_value && value.structure &&
+        value.structure->label_tag && *value.structure->label_tag == tag) {
+      return value.structure.get();
+    }
+  }
+  return nullptr;
+}
+
+[[nodiscard]] std::array<float, 3> vector3_of(const gff4::Struct4& structure,
+                                              std::uint32_t label) {
+  const auto* value = value_of(structure, label);
+  if (value == nullptr || value->kind != gff4::ValueKind::numbers || value->numbers.size() < 3) {
+    return {};
+  }
+  return {static_cast<float>(value->numbers[0]), static_cast<float>(value->numbers[1]),
+          static_cast<float>(value->numbers[2])};
+}
+
+[[nodiscard]] std::array<float, 4> vector4_of(const gff4::Struct4& structure,
+                                              std::uint32_t label) {
+  const auto* value = value_of(structure, label);
+  if (value == nullptr || value->kind != gff4::ValueKind::numbers || value->numbers.size() < 4) {
+    return {};
+  }
+  return {static_cast<float>(value->numbers[0]), static_cast<float>(value->numbers[1]),
+          static_cast<float>(value->numbers[2]), static_cast<float>(value->numbers[3])};
+}
+
+void collect_nodes(const gff4::Value4& value, std::int32_t parent_index,
+                   std::vector<SkeletonNode>& out) {
+  if (value.kind == gff4::ValueKind::struct_value && value.structure) {
+    const auto& structure = *value.structure;
+    if (structure.label_tag && *structure.label_tag == "node") {
+      SkeletonNode node;
+      node.name = optional_text(structure, kName);
+      node.bone_index = integer_of(structure, kNodeBone, -1);
+      node.parent_index = parent_index;
+      if (const auto* trsl = child_struct(structure, "trsl")) {
+        node.translation = vector3_of(*trsl, kTrslValue);
+      }
+      if (const auto* rota = child_struct(structure, "rota")) {
+        node.rotation = vector4_of(*rota, kRotaValue);
+      }
+      const std::int32_t index = static_cast<std::int32_t>(out.size());
+      out.push_back(std::move(node));
+      if (const auto* children = value_of(structure, kNodeChildren);
+          children != nullptr && children->kind == gff4::ValueKind::struct_value &&
+          children->structure) {
+        for (const auto& field : children->structure->fields) {
+          collect_nodes(field.value, index, out);
+        }
+      }
+    } else {
+      for (const auto& field : structure.fields) {
+        collect_nodes(field.value, parent_index, out);
+      }
+    }
+  } else if (value.kind == gff4::ValueKind::list) {
+    for (const auto& item : value.list) {
+      collect_nodes(item, parent_index, out);
     }
   }
 }
@@ -308,14 +400,25 @@ struct DecodedElement {
 
 }  // namespace
 
-const std::string* ModelHierarchy::material_for(std::string_view chunk_name) const noexcept {
+const ModelSubmesh* ModelHierarchy::submesh_for(std::string_view chunk_name) const noexcept {
   const std::string wanted = lower(chunk_name);
   for (const auto& submesh : submeshes) {
     if (lower(submesh.name) == wanted) {
-      return &submesh.material;
+      return &submesh;
     }
   }
   return nullptr;
+}
+
+const std::string* ModelHierarchy::material_for(std::string_view chunk_name) const noexcept {
+  const auto* submesh = submesh_for(chunk_name);
+  return submesh == nullptr ? nullptr : &submesh->material;
+}
+
+const std::vector<std::uint32_t>* ModelHierarchy::palette_for(
+    std::string_view chunk_name) const noexcept {
+  const auto* submesh = submesh_for(chunk_name);
+  return submesh == nullptr ? nullptr : &submesh->bone_palette;
 }
 
 ModelHierarchy parse_mmh(std::span<const std::byte> data, std::string source) {
@@ -354,8 +457,10 @@ ModelHierarchy parse_mmh(std::span<const std::byte> data, std::string source) {
   }
   for (const auto* node : mshh_nodes) {
     ModelSubmesh submesh;
-    submesh.name = require_text(*node, kName, "submesh");
-    submesh.material = require_text(*node, kMaterial, "submesh");
+    submesh.name = optional_text(*node, kSubmesh);
+    submesh.group = optional_text(*node, kName);
+    submesh.material = optional_text(*node, kMaterial);
+    submesh.suffix = optional_text(*node, kSuffix);
     if (const auto* palette = value_of(*node, kBonePalette);
         palette != nullptr && palette->kind == gff4::ValueKind::list) {
       submesh.bone_palette.reserve(palette->list.size());
@@ -373,7 +478,9 @@ ModelHierarchy parse_mmh(std::span<const std::byte> data, std::string source) {
   digest.u32(static_cast<std::uint32_t>(hierarchy.submeshes.size()));
   for (const auto& submesh : hierarchy.submeshes) {
     digest.str(submesh.name);
+    digest.str(submesh.group);
     digest.str(submesh.material);
+    digest.str(submesh.suffix);
     digest.u32(static_cast<std::uint32_t>(submesh.bone_palette.size()));
     for (const auto bone : submesh.bone_palette) {
       digest.u32(bone);
@@ -386,6 +493,60 @@ ModelHierarchy parse_mmh(std::span<const std::byte> data, std::string source) {
 ModelHierarchy read_mmh(const std::filesystem::path& path) {
   const auto data = read_file(path);
   return parse_mmh(data, path.string());
+}
+
+Skeleton parse_skeleton(std::span<const std::byte> data, std::string source) {
+  gff4::GFF4File document;
+  try {
+    document = gff4::parse_gff4(data, std::move(source), 1'000'000);
+  } catch (const gff4::GFF4Error& error) {
+    throw ModelError(std::string("not a readable MMH payload: ") + error.what());
+  }
+  const auto file_type = [&document] {
+    std::string result = document.header.file_type;
+    while (!result.empty() && result.back() == ' ') {
+      result.pop_back();
+    }
+    return result;
+  }();
+  if (file_type != "MMH") {
+    throw ModelError("not an MMH payload: '" + document.header.file_type + "'");
+  }
+  if (document.header.type_version != "V0.1") {
+    throw ModelError("unsupported MMH version: '" + document.header.type_version + "'");
+  }
+  if (!document.top_level) {
+    throw ModelError("model hierarchy has no top-level struct");
+  }
+
+  Skeleton skeleton;
+  skeleton.bone_count = require_u32(*document.top_level, kBoneCount, "model");
+  gff4::Value4 top_value;
+  top_value.kind = gff4::ValueKind::struct_value;
+  top_value.structure = document.top_level;
+  collect_nodes(top_value, -1, skeleton.nodes);
+
+  hash::Fnv1a64 digest;
+  digest.u32(skeleton.bone_count);
+  digest.u32(static_cast<std::uint32_t>(skeleton.nodes.size()));
+  for (const auto& node : skeleton.nodes) {
+    digest.str(node.name);
+    digest.u32(std::bit_cast<std::uint32_t>(node.bone_index));
+    digest.u32(std::bit_cast<std::uint32_t>(node.parent_index));
+    for (const float value : node.translation) {
+      digest.u32(std::bit_cast<std::uint32_t>(value));
+    }
+    for (const float value : node.rotation) {
+      digest.u32(std::bit_cast<std::uint32_t>(value));
+    }
+  }
+  skeleton.digest = digest.value();
+  return skeleton;
+}
+
+Skeleton read_skeleton(const std::filesystem::path& path) {
+  const auto data = read_file(path);
+  return parse_skeleton(data, path.string());
 }
 
 std::size_t RenderModel::vertex_count() const noexcept {
@@ -444,6 +605,72 @@ RenderModel read_render_model(std::span<const std::byte> mmh_data,
   const auto hierarchy = parse_mmh(mmh_data);
   const auto mesh = parse_msh(msh_data);
   return build_render_model(mesh, hierarchy);
+}
+
+std::size_t SkinData::vertex_count() const noexcept {
+  std::size_t count = 0;
+  for (const auto& chunk : chunks) {
+    count += chunk.vertices.size();
+  }
+  return count;
+}
+
+SkinData read_skin_data(const Mesh& mesh) {
+  SkinData skin;
+  skin.chunks.reserve(mesh.chunks.size());
+  for (const auto& chunk : mesh.chunks) {
+    std::optional<std::size_t> weight_index;
+    std::optional<std::size_t> index_index;
+    for (std::size_t index = 0; index < chunk.declaration.size(); ++index) {
+      const auto& element = chunk.declaration[index];
+      if (element.usage == 1 && !weight_index) {
+        weight_index = index;
+      } else if (element.usage == 2 && !index_index) {
+        index_index = index;
+      }
+    }
+
+    SkinChunk skin_chunk;
+    skin_chunk.name = chunk.name;
+    skin_chunk.vertices.reserve(chunk.vertex_count);
+    for (std::uint32_t vertex_index = 0; vertex_index < chunk.vertex_count; ++vertex_index) {
+      const std::span<const std::byte> vertex(
+          chunk.vertices.data() + static_cast<std::size_t>(vertex_index) * chunk.vertex_stride,
+          chunk.vertex_stride);
+      SkinVertex skin_vertex;
+      if (weight_index) {
+        const auto weights = decode_element(vertex, chunk.declaration[*weight_index]);
+        skin_vertex.weights = {weights.values[0], weights.values[1], weights.values[2],
+                               weights.values[3]};
+      }
+      if (index_index) {
+        const auto indices = decode_element(vertex, chunk.declaration[*index_index]);
+        skin_vertex.indices = {static_cast<std::int32_t>(indices.values[0]),
+                               static_cast<std::int32_t>(indices.values[1]),
+                               static_cast<std::int32_t>(indices.values[2]),
+                               static_cast<std::int32_t>(indices.values[3])};
+      }
+      skin_chunk.vertices.push_back(skin_vertex);
+    }
+    skin.chunks.push_back(std::move(skin_chunk));
+  }
+
+  hash::Fnv1a64 digest;
+  digest.u32(static_cast<std::uint32_t>(skin.chunks.size()));
+  for (const auto& chunk : skin.chunks) {
+    digest.str(chunk.name);
+    digest.u32(static_cast<std::uint32_t>(chunk.vertices.size()));
+    for (const auto& vertex : chunk.vertices) {
+      for (const float weight : vertex.weights) {
+        digest.u32(std::bit_cast<std::uint32_t>(weight));
+      }
+      for (const auto index : vertex.indices) {
+        digest.u32(std::bit_cast<std::uint32_t>(index));
+      }
+    }
+  }
+  skin.digest = digest.value();
+  return skin;
 }
 
 }  // namespace dao::world

@@ -532,12 +532,23 @@ de referência e dados.
   `native/tests/data/plc_dwarfcrown_256.bmp` e verificador headless
   `native/tools/render_scene.py` (compara byte a byte, sai 0 só em igualdade).
   `docs/native/phase-19-first-scene.md`.
+- Esqueleto e skinning (`.mmh`): leitor da árvore de nós (`node` `6000`/`6254`,
+  `trsl` `6047`, `rota` `6048`, pai por travessia depth-first) e dos pesos/índices
+  de osso por vértice (`blend_weight` usage 1 float16_4, `blend_indices` usage 2
+  short4) em `src/dao_port/model.py` e `native/src/world/model.cpp`. Correção de
+  ligação: chunk liga ao `mshh` por `6006` (nome de sub-mesh), não `6000` (grupo
+  de malha) — bug que quebrava material/palette em modelos multi-sub-mesh como
+  `c_dog_0`. `ModelSubmesh` ganha `name`/`group`/`material`/`suffix`/`bone_palette`;
+  `read_skin_data` extrai índices brutos que indexam a palette (`6255`). Observação:
+  `c_chicken` tem 17 ossos mas 15 nós; ossos `4`/`8` (dedos) só existem na
+  palette. Ferramenta `dao-skeleton` e comparador `compare_skeleton.py` (200
+  modelos, 0 falhas). `docs/native/phase-20-skinning.md`.
 - Correção GFF3: `DataOrDataOffset` de structs com `FieldCount == 1` é índice
   direto da tabela de fields; somente structs com vários campos apontam por
   offset em bytes para field-indices (GFF BioWare, tabela 3.3). Os parsers
   Python/C++ rejeitavam casos válidos como offset 37 antes desta correção. Os
   680 `.are` continuam com digests idênticos após a mudança.
-- Suíte de testes: 206 testes Python + suíte nativa (20 executáveis: container,
+- Suíte de testes: 208 testes Python + suíte nativa (20 executáveis: container,
   GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
   área/navegação, colisão, cena de área/gerenciador de recursos, objetos de
   área, templates, campanha, runtime, talk table, talk table set, malhas,
@@ -648,18 +659,19 @@ de referência e dados.
 
 ## Next Move
 
-Primeira cena renderizada concluída: `dao-view` carrega um modelo (`.mmh` +
-`.msh`), monta vértices/índices, resolve material `.mao` e textura `.dds` e
-desenha com SDL2 (offscreen BMP ou janela), mantendo o runtime headless.
-Leitores `.mao`/`.dds`/`.mmh` e a montagem de geometria estão em lockstep
-Python/C++ com digests idênticos (`docs/native/phase-19-first-scene.md`).
+Esqueleto e skinning lidos e validados: `read_skeleton` (árvore de nós com
+`trsl`/`rota`/índices de osso) e `read_skin_data` (pesos e índices por vértice,
+indexando a palette `6255`) em lockstep Python/C++
+(`docs/native/phase-20-skinning.md`).
 
-Próximo passo: **skinning** — ler a árvore de nós do `.mmh` (translação/rotação
-`trsl`/`rota`, índices de osso `6254` e palette `6255`), aplicar a paleta de
-ossos aos vértices (weights por osso) e animar a hierarquia. Depois `.cut`/
-`CURV` (cutscenes). Locstrings e referências de conversa/script já estão
-ligadas; falta observar no engine a ordem de merge das talk tables, a escolha
-base/`_f` e a ordem de busca de containers.
+Próximo passo: **deformar e animar** — compor as matrizes de osso (bind pose)
+da hierarquia, aplicar a palette aos blend indices, deformar os vértices
+(`Σ wᵢ · Mᵢ · v`) e renderizar um personagem skinado no `dao-view`. Tratar os
+ossos sem nó próprio (ex.: dedos `4`/`8` do `c_chicken`, presentes só na
+palette) como transformada implícita. Depois `.cut`/`CURV` (cutscenes).
+Locstrings e referências de conversa/script já ligadas; falta observar no
+engine a ordem de merge das talk tables, a escolha base/`_f` e a ordem de busca
+de containers.
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.

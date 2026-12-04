@@ -1,3 +1,4 @@
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,8 @@ using dao::world::ModelHierarchy;
 using dao::world::ModelSubmesh;
 using dao::world::build_render_model;
 using dao::world::parse_mmh;
+using dao::world::parse_skeleton;
+using dao::world::read_skin_data;
 
 namespace {
 
@@ -155,7 +158,7 @@ MeshVertexElement element(std::uint32_t usage, std::string_view usage_name, std:
   ModelHierarchy result;
   result.name = "model.mmh";
   result.mesh_name = "model.msh";
-  result.submeshes.push_back(ModelSubmesh{"t0", std::move(material), {}});
+  result.submeshes.push_back(ModelSubmesh{"t0", "t0", std::move(material), "", {}});
   return result;
 }
 
@@ -268,6 +271,73 @@ void test_rejects_wrong_version() {
   CHECK(threw);
 }
 
+/// A skinned chunk: position/texcoord/normal plus blend_weight + blend_indices.
+[[nodiscard]] MeshChunk skinned_chunk() {
+  MeshChunk chunk;
+  chunk.name = "t0";
+  chunk.vertex_stride = 36;
+  chunk.vertex_count = 3;
+  chunk.index_count = 3;
+  chunk.vertex_offset = 0;
+  chunk.index_start = 0;
+  chunk.vertex_count_alt = 3;
+  chunk.index_width = 1;
+  chunk.declaration = {
+      element(0, "position", 16, "float16_4", 0, 4, 8),
+      element(5, "texcoord", 15, "float16_2", 8, 2, 4),
+      element(3, "normal", 16, "float16_4", 12, 4, 8),
+      element(1, "blend_weight", 16, "float16_4", 20, 4, 8),
+      element(2, "blend_indices", 7, "short4", 28, 4, 8),
+  };
+  Bytes vertices(36 * 3, std::byte{0});
+  const std::uint16_t h0 = 0x0000;    // 0.0
+  const std::uint16_t h1 = 0x3C00;    // 1.0
+  const std::uint16_t h05 = 0x3800;   // 0.5
+  const auto put_weights = [&](std::size_t base, const std::array<std::uint16_t, 4>& w) {
+    for (std::size_t i = 0; i < 4; ++i) {
+      set_u16(vertices, base + 20 + i * 2, w[i]);
+    }
+  };
+  const auto put_indices = [&](std::size_t base, const std::array<std::int16_t, 4>& idx) {
+    for (std::size_t i = 0; i < 4; ++i) {
+      set_u16(vertices, base + 28 + i * 2, static_cast<std::uint16_t>(idx[i]));
+    }
+  };
+  put_weights(0, {h1, h0, h0, h0});
+  put_indices(0, {0, 0, 0, 0});
+  put_weights(36, {h05, h05, h0, h0});
+  put_indices(36, {1, 2, 0, 0});
+  put_weights(72, {h0, h0, h0, h0});
+  put_indices(72, {0, 0, 0, 0});
+  chunk.vertices = vertices;
+  chunk.indices = Bytes{std::byte{0}, std::byte{0}, std::byte{1}, std::byte{0},
+                        std::byte{2}, std::byte{0}};
+  return chunk;
+}
+
+void test_reads_skin_data() {
+  Mesh mesh;
+  mesh.name = "model";
+  mesh.chunks.push_back(skinned_chunk());
+  const auto skin = read_skin_data(mesh);
+  CHECK(skin.chunks.size() == 1);
+  CHECK(skin.vertex_count() == 3);
+  const auto& v0 = skin.chunks[0].vertices[0];
+  const auto& v1 = skin.chunks[0].vertices[1];
+  CHECK(v0.weights[0] == 1.0F && v0.weights[1] == 0.0F);
+  CHECK(v0.indices[0] == 0 && v0.indices[1] == 0);
+  CHECK(v1.weights[0] == 0.5F && v1.weights[1] == 0.5F);
+  CHECK(v1.indices[0] == 1 && v1.indices[1] == 2);
+  CHECK(skin.digest != 0);
+}
+
+void test_parse_skeleton_empty_hierarchy() {
+  const auto skeleton = parse_skeleton(minimal_mmh());
+  CHECK(skeleton.bone_count == 0);
+  CHECK(skeleton.nodes.empty());
+  CHECK(skeleton.digest != 0);
+}
+
 }  // namespace
 
 int main() {
@@ -280,6 +350,8 @@ int main() {
       {"reads_minimal_mmh", test_reads_minimal_mmh},
       {"rejects_non_mmh", test_rejects_non_mmh},
       {"rejects_wrong_version", test_rejects_wrong_version},
+      {"reads_skin_data", test_reads_skin_data},
+      {"parse_skeleton_empty_hierarchy", test_parse_skeleton_empty_hierarchy},
   };
   int failures = 0;
   for (const auto& [name, function] : tests) {

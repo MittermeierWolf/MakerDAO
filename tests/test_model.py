@@ -3,13 +3,16 @@ import struct
 import pytest
 
 from dao_port.mesh import Mesh, MeshChunk, VertexElement
+from dao_port.gff4 import FieldValue, Struct
 from dao_port.model import (
     ModelError,
     ModelHierarchy,
     ModelSubmesh,
     RenderModel,
+    _collect_nodes,
     build_render_model,
     read_mmh_bytes,
+    read_skin_data,
 )
 
 
@@ -66,7 +69,7 @@ def _hierarchy(material: str = "Prop") -> ModelHierarchy:
         name="model.mmh",
         mesh_name="model.msh",
         bone_count=0,
-        submeshes=(ModelSubmesh(name="t0", material=material, bone_palette=()),),
+        submeshes=(ModelSubmesh(name="t0", group="t0", material=material, suffix="", bone_palette=()),),
         digest=0,
     )
 
@@ -100,7 +103,7 @@ def test_build_render_model_binds_material_by_chunk_name() -> None:
                 index_data=b"", chunks=(_render_chunk(),), digest=0)
     hierarchy = ModelHierarchy(
         name="model.mmh", mesh_name="model.msh", bone_count=0,
-        submeshes=(ModelSubmesh(name="T0", material="Diffuse.mat", bone_palette=()),),
+        submeshes=(ModelSubmesh(name="T0", group="", material="Diffuse.mat", suffix="", bone_palette=()),),
         digest=0,
     )
     model = build_render_model(mesh, hierarchy)
@@ -182,3 +185,105 @@ def test_rejects_non_mmh() -> None:
 def test_rejects_wrong_version() -> None:
     with pytest.raises(ModelError, match="unsupported MMH version"):
         read_mmh_bytes(_minimal_mmh(version="V9.9"))
+
+
+def _skinned_chunk() -> MeshChunk:
+    """One chunk with float16 position/texcoord/normal plus blend weights and indices."""
+    position = VertexElement(usage=0, usage_name="position", type=16, type_name="float16_4",
+                             offset=0, stream=0, method=0, usage_index=0, components=4, storage=8,
+                             normalized=False)
+    texcoord = VertexElement(usage=5, usage_name="texcoord", type=15, type_name="float16_2",
+                             offset=8, stream=0, method=0, usage_index=0, components=2, storage=4,
+                             normalized=False)
+    normal = VertexElement(usage=3, usage_name="normal", type=16, type_name="float16_4",
+                           offset=12, stream=0, method=0, usage_index=0, components=4, storage=8,
+                           normalized=False)
+    blend_weight = VertexElement(usage=1, usage_name="blend_weight", type=16, type_name="float16_4",
+                                 offset=20, stream=0, method=0, usage_index=0, components=4, storage=8,
+                                 normalized=False)
+    blend_indices = VertexElement(usage=2, usage_name="blend_indices", type=7, type_name="short4",
+                                  offset=28, stream=0, method=0, usage_index=0, components=4, storage=8,
+                                  normalized=False)
+
+    def vertex(pos, weight, indices):
+        return (
+            _half(pos[0]) + _half(pos[1]) + _half(pos[2]) + _half(1.0)   # position
+            + _half(0.0) + _half(0.0)                                    # uv
+            + _half(0.0) + _half(0.0) + _half(1.0) + _half(0.0)          # normal
+            + _half(weight[0]) + _half(weight[1]) + _half(weight[2]) + _half(weight[3])
+            + struct.pack("<4h", *indices)
+        )
+
+    vertex_data = (
+        vertex((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0), (0, 0, 0, 0))
+        + vertex((1.0, 0.0, 0.0), (0.5, 0.5, 0.0, 0.0), (1, 2, 0, 0))
+        + vertex((0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 0.0), (0, 0, 0, 0))
+    )
+    return MeshChunk(
+        name="t0",
+        vertex_stride=36,
+        vertex_count=3,
+        index_count=3,
+        vertex_offset=0,
+        index_start=0,
+        vertex_count_alt=3,
+        index_width=1,
+        declaration=(position, texcoord, normal, blend_weight, blend_indices),
+        bounds=None,
+        vertex_data=vertex_data,
+        index_data=struct.pack("<3H", 0, 1, 2),
+    )
+
+
+def test_reads_skin_data() -> None:
+    mesh = Mesh(name="model", flags=0, flag_byte=0, vertex_data=b"",
+                index_data=b"", chunks=(_skinned_chunk(),), digest=0)
+    hierarchy = ModelHierarchy(
+        name="model.mmh", mesh_name="model.msh", bone_count=3,
+        submeshes=(ModelSubmesh(name="t0", group="t0", material="Mat", suffix="",
+                                bone_palette=(9, 1, 2, 4, 8)),),
+        digest=0,
+    )
+    skin = read_skin_data(mesh)
+    assert len(skin.chunks) == 1
+    assert skin.vertex_count == 3
+    v0, v1, v2 = skin.chunks[0].vertices
+    assert v0.weights == (1.0, 0.0, 0.0, 0.0)
+    assert v0.indices == (0, 0, 0, 0)
+    assert v1.weights == (0.5, 0.5, 0.0, 0.0)
+    assert v1.indices == (1, 2, 0, 0)
+    assert v2.weights == (0.0, 0.0, 0.0, 0.0)
+    assert v2.indices == (0, 0, 0, 0)
+    assert hierarchy.palette_for("t0") == (9, 1, 2, 4, 8)
+    assert isinstance(skin.digest, int)
+
+
+def _node_struct(name: str, bone: int, children: tuple["Struct", ...] = ()) -> Struct:
+    child_fields = tuple(
+        FieldValue(label=index, label_tag=None, type=65534, type_name="struct",
+                   is_list=False, value=child)
+        for index, child in enumerate(children)
+    )
+    children_struct = Struct(template_index=-1, label=0, label_tag=None, fields=child_fields)
+    fields = (
+        FieldValue(label=6000, label_tag=None, type=14, type_name="string",
+                   is_list=False, value=name),
+        FieldValue(label=6254, label_tag=None, type=5, type_name="sint32",
+                   is_list=False, value=bone),
+        FieldValue(label=6999, label_tag=None, type=65535, type_name="generic",
+                   is_list=False, value=children_struct),
+    )
+    return Struct(template_index=33, label=0, label_tag="node", fields=fields)
+
+
+def test_collects_skeleton_nodes_in_depth_first_order() -> None:
+    c = _node_struct("C", 2)
+    b = _node_struct("B", 1, children=(c,))
+    a = _node_struct("A", -1, children=(b,))
+    nodes = []
+    _collect_nodes(a, -1, nodes)
+    assert [(n.name, n.bone_index, n.parent_index) for n in nodes] == [
+        ("A", -1, -1),
+        ("B", 1, 0),
+        ("C", 2, 1),
+    ]

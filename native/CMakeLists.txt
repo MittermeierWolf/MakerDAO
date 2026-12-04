@@ -142,6 +142,10 @@ add_executable(dao-model tools/dao-model.cpp)
 target_link_libraries(dao-model PRIVATE dao_core)
 dao_enable_warnings(dao-model)
 
+add_executable(dao-skeleton tools/dao-skeleton.cpp)
+target_link_libraries(dao-skeleton PRIVATE dao_core)
+dao_enable_warnings(dao-skeleton)
+
 # The renderer tool is optional: it links SDL2 and is the only presentation
 # binary. The headless runtime and all other tools build without it.
 find_package(SDL2 QUIET)

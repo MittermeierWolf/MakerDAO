@@ -1,16 +1,20 @@
 """Read Dragon Age: Origins model mesh hierarchies (``.mmh``) and assemble
-renderable geometry from a mesh.
+renderable geometry and skinning data from a mesh.
 
-A ``.mmh`` (GFF V4.0, ``MMH V0.1``) binds the mesh chunks of a ``.msh`` to
-materials. The top-level struct names the mesh (``6005``) and the bone count
-(``6256``); a generic node tree (``6999``) contains ``mshh`` structs, each
-binding a sub-mesh name (``6000``) to a material object (``6001``, without the
-``.mao`` extension).
+A ``.mmh`` (GFF V4.0, ``MMH V0.1``) names the mesh (``6005``), the bone count
+(``6256``) and a generic node tree (``6999``). Each ``mshh`` struct binds a
+sub-mesh name (``6006``, matching a ``.msh`` chunk name) to a material
+(``6001``) and a bone palette (``6255``) that maps the per-vertex blend indices
+to skeleton bones. The node tree also holds ``node`` structs (name ``6000``,
+bone index ``6254``, translation ``trsl``/``6047`` and rotation
+``rota``/``6048``) that form the skeleton.
 
 ``build_render_model`` decodes the mesh chunks into interleaved float vertices
 (position/normal/texcoord) and triangle indices, binding each chunk to its
-material by chunk name. The digest covers the assembled model, so the Python
-oracle and the native core agree byte-for-byte.
+material by chunk name. ``read_skeleton`` extracts the bone hierarchy and
+``read_skin_data`` extracts the per-vertex blend weights and blend indices. All
+three projections carry an FNV-1a 64 digest so the Python oracle and the native
+core agree byte-for-byte.
 """
 
 from __future__ import annotations
@@ -32,9 +36,17 @@ MMH_MESH_NAME = 6005
 MMH_BONE_COUNT = 6256
 MMH_NODES = 6999
 
-MSHH_NAME = 6000
+MSHH_GROUP = 6000   # mesh group name (e.g. "Mesh1"), not the chunk name
 MSHH_MATERIAL = 6001
+MSHH_SUFFIX = 6004  # texture variant suffix (e.g. "_du8")
+MSHH_SUBMESH = 6006  # sub-mesh name, matches a .msh chunk name
 MSHH_BONE_PALETTE = 6255
+
+NODE_NAME = 6000
+NODE_BONE = 6254
+NODE_CHILDREN = 6999
+TRSL_VALUE = 6047
+ROTA_VALUE = 6048
 
 
 class ModelError(ValueError):
@@ -43,14 +55,18 @@ class ModelError(ValueError):
 
 @dataclass(frozen=True)
 class ModelSubmesh:
-    name: str
-    material: str
-    bone_palette: tuple[int, ...]
+    name: str          # 6006 sub-mesh name (matches chunk)
+    group: str         # 6000 mesh group name
+    material: str      # 6001 material object, without ``.mao``
+    suffix: str        # 6004 texture variant suffix
+    bone_palette: tuple[int, ...]  # 6255: blend index -> skeleton bone
 
     def to_dict(self) -> dict[str, object]:
         return {
             "name": self.name,
+            "group": self.group,
             "material": self.material,
+            "suffix": self.suffix,
             "bone_palette": list(self.bone_palette),
         }
 
@@ -63,12 +79,20 @@ class ModelHierarchy:
     submeshes: tuple[ModelSubmesh, ...]
     digest: int
 
-    def material_for(self, chunk_name: str) -> str | None:
+    def submesh_for(self, chunk_name: str) -> ModelSubmesh | None:
         wanted = chunk_name.casefold()
         for submesh in self.submeshes:
             if submesh.name.casefold() == wanted:
-                return submesh.material
+                return submesh
         return None
+
+    def material_for(self, chunk_name: str) -> str | None:
+        submesh = self.submesh_for(chunk_name)
+        return None if submesh is None else submesh.material
+
+    def palette_for(self, chunk_name: str) -> tuple[int, ...]:
+        submesh = self.submesh_for(chunk_name)
+        return () if submesh is None else submesh.bone_palette
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -76,6 +100,38 @@ class ModelHierarchy:
             "mesh_name": self.mesh_name,
             "bone_count": self.bone_count,
             "submeshes": [submesh.to_dict() for submesh in self.submeshes],
+            "digest": f"{self.digest:016x}",
+        }
+
+
+@dataclass(frozen=True)
+class SkeletonNode:
+    name: str
+    bone_index: int  # -1 for non-bone nodes
+    parent_index: int  # -1 for the root
+    translation: tuple[float, float, float]
+    rotation: tuple[float, float, float, float]  # quaternion (x, y, z, w)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "bone_index": self.bone_index,
+            "parent_index": self.parent_index,
+            "translation": list(self.translation),
+            "rotation": list(self.rotation),
+        }
+
+
+@dataclass(frozen=True)
+class Skeleton:
+    bone_count: int
+    nodes: tuple[SkeletonNode, ...]
+    digest: int
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "bone_count": self.bone_count,
+            "nodes": [node.to_dict() for node in self.nodes],
             "digest": f"{self.digest:016x}",
         }
 
@@ -148,6 +204,28 @@ class RenderModel:
         }
 
 
+@dataclass(frozen=True)
+class SkinVertex:
+    weights: tuple[float, float, float, float]
+    indices: tuple[int, int, int, int]  # raw blend indices into the submesh palette
+
+
+@dataclass(frozen=True)
+class SkinChunk:
+    name: str
+    vertices: tuple[SkinVertex, ...]
+
+
+@dataclass(frozen=True)
+class SkinData:
+    chunks: tuple[SkinChunk, ...]
+    digest: int
+
+    @property
+    def vertex_count(self) -> int:
+        return sum(len(chunk.vertices) for chunk in self.chunks)
+
+
 def _field(struct_value: Struct, label: int) -> object | None:
     value = struct_value.get(label)
     return None if value is None else value.value
@@ -158,6 +236,11 @@ def _require_string(struct_value: Struct, label: int, context: str) -> str:
     if not isinstance(value, str):
         raise ModelError(f"{context} is missing string field {label}")
     return value.rstrip("\x00")
+
+
+def _optional_string(struct_value: Struct, label: int) -> str:
+    value = _field(struct_value, label)
+    return value.rstrip("\x00") if isinstance(value, str) else ""
 
 
 def _require_int(struct_value: Struct, label: int, context: str) -> int:
@@ -176,6 +259,64 @@ def _walk_mshh(value: object, out: list[Struct]) -> None:
     elif isinstance(value, list):
         for item in value:
             _walk_mshh(item, out)
+
+
+def _child_struct(node: Struct, tag: str) -> Struct | None:
+    children = _field(node, NODE_CHILDREN)
+    if not isinstance(children, Struct):
+        return None
+    for field in children.fields:
+        value = field.value
+        if isinstance(value, Struct) and value.label_tag == tag:
+            return value
+    return None
+
+
+def _vector3(struct_value: Struct, label: int) -> tuple[float, float, float]:
+    value = _field(struct_value, label)
+    if not isinstance(value, list) or len(value) < 3:
+        return (0.0, 0.0, 0.0)
+    return (float(value[0]), float(value[1]), float(value[2]))
+
+
+def _vector4(struct_value: Struct, label: int) -> tuple[float, float, float, float]:
+    value = _field(struct_value, label)
+    if not isinstance(value, list) or len(value) < 4:
+        return (0.0, 0.0, 0.0, 0.0)
+    return (float(value[0]), float(value[1]), float(value[2]), float(value[3]))
+
+
+def _collect_nodes(value: object, parent_index: int, out: list[SkeletonNode]) -> None:
+    """Collect ``node`` structs in depth-first order with parent indices."""
+    if isinstance(value, Struct):
+        if value.label_tag == "node":
+            name = _optional_string(value, NODE_NAME)
+            bone_index = _field(value, NODE_BONE)
+            bone_index = int(bone_index) if isinstance(bone_index, int) else -1
+            trsl = _child_struct(value, "trsl")
+            rota = _child_struct(value, "rota")
+            translation = _vector3(trsl, TRSL_VALUE) if trsl is not None else (0.0, 0.0, 0.0)
+            rotation = _vector4(rota, ROTA_VALUE) if rota is not None else (0.0, 0.0, 0.0, 0.0)
+            index = len(out)
+            out.append(
+                SkeletonNode(
+                    name=name,
+                    bone_index=bone_index,
+                    parent_index=parent_index,
+                    translation=translation,
+                    rotation=rotation,
+                )
+            )
+            children = _field(value, NODE_CHILDREN)
+            if isinstance(children, Struct):
+                for field in children.fields:
+                    _collect_nodes(field.value, index, out)
+        else:
+            for field in value.fields:
+                _collect_nodes(field.value, parent_index, out)
+    elif isinstance(value, list):
+        for item in value:
+            _collect_nodes(item, parent_index, out)
 
 
 def _fnv1a64_update(digest: int, payload: bytes) -> int:
@@ -199,10 +340,36 @@ def _compute_hierarchy_digest(hierarchy: ModelHierarchy) -> int:
     digest = _fnv1a64_update(digest, struct.pack("<I", len(hierarchy.submeshes)))
     for submesh in hierarchy.submeshes:
         digest = _digest_text(digest, submesh.name)
+        digest = _digest_text(digest, submesh.group)
         digest = _digest_text(digest, submesh.material)
+        digest = _digest_text(digest, submesh.suffix)
         digest = _fnv1a64_update(digest, struct.pack("<I", len(submesh.bone_palette)))
         for bone in submesh.bone_palette:
             digest = _fnv1a64_update(digest, struct.pack("<I", bone))
+    return digest
+
+
+def _compute_skeleton_digest(skeleton: Skeleton) -> int:
+    digest = 0xCBF29CE484222325
+    digest = _fnv1a64_update(digest, struct.pack("<I", skeleton.bone_count))
+    digest = _fnv1a64_update(digest, struct.pack("<I", len(skeleton.nodes)))
+    for node in skeleton.nodes:
+        digest = _digest_text(digest, node.name)
+        digest = _fnv1a64_update(digest, struct.pack("<ii", node.bone_index, node.parent_index))
+        digest = _fnv1a64_update(digest, struct.pack("<3f", *node.translation))
+        digest = _fnv1a64_update(digest, struct.pack("<4f", *node.rotation))
+    return digest
+
+
+def _compute_skin_digest(skin: SkinData) -> int:
+    digest = 0xCBF29CE484222325
+    digest = _fnv1a64_update(digest, struct.pack("<I", len(skin.chunks)))
+    for chunk in skin.chunks:
+        digest = _digest_text(digest, chunk.name)
+        digest = _fnv1a64_update(digest, struct.pack("<I", len(chunk.vertices)))
+        for vertex in chunk.vertices:
+            digest = _fnv1a64_update(digest, struct.pack("<4f", *vertex.weights))
+            digest = _fnv1a64_update(digest, struct.pack("<4i", *vertex.indices))
     return digest
 
 
@@ -233,8 +400,10 @@ def read_mmh_bytes(data: bytes, *, max_elements: int = 1_000_000) -> ModelHierar
             palette = tuple(int(item) for item in palette_value)
         submeshes.append(
             ModelSubmesh(
-                name=_require_string(node, MSHH_NAME, "submesh"),
-                material=_require_string(node, MSHH_MATERIAL, "submesh"),
+                name=_optional_string(node, MSHH_SUBMESH),
+                group=_optional_string(node, MSHH_GROUP),
+                material=_optional_string(node, MSHH_MATERIAL),
+                suffix=_optional_string(node, MSHH_SUFFIX),
                 bone_palette=palette,
             )
         )
@@ -258,6 +427,32 @@ def read_mmh_bytes(data: bytes, *, max_elements: int = 1_000_000) -> ModelHierar
 
 def read_mmh(path: str | Path, *, max_elements: int = 1_000_000) -> ModelHierarchy:
     return read_mmh_bytes(Path(path).read_bytes(), max_elements=max_elements)
+
+
+def read_skeleton_bytes(data: bytes, *, max_elements: int = 1_000_000) -> Skeleton:
+    """Read the skeleton (node tree) of one in-memory ``.mmh`` payload."""
+    try:
+        document = read_gff4_bytes(data, max_elements)
+    except GFF4Error as error:
+        raise ModelError(f"not a readable MMH payload: {error}") from error
+    header = document.header
+    if header.file_type.strip() != MMH_FILE_TYPE:
+        raise ModelError(f"not an MMH payload: {header.file_type!r}")
+    if header.type_version != MMH_TYPE_VERSION:
+        raise ModelError(f"unsupported MMH version: {header.type_version!r}")
+
+    top = document.top_level
+    bone_count = _require_int(top, MMH_BONE_COUNT, "model")
+    nodes: list[SkeletonNode] = []
+    _collect_nodes(top, -1, nodes)
+
+    skeleton = Skeleton(bone_count=bone_count, nodes=tuple(nodes), digest=0)
+    digest = _compute_skeleton_digest(skeleton)
+    return Skeleton(bone_count=bone_count, nodes=tuple(nodes), digest=digest)
+
+
+def read_skeleton(path: str | Path, *, max_elements: int = 1_000_000) -> Skeleton:
+    return read_skeleton_bytes(Path(path).read_bytes(), max_elements=max_elements)
 
 
 def _component(value: object, index: int) -> float:
@@ -361,6 +556,51 @@ def read_render_model(mmh_bytes: bytes, msh_bytes: bytes) -> RenderModel:
     hierarchy = read_mmh_bytes(mmh_bytes)
     mesh = read_msh_bytes(msh_bytes)
     return build_render_model(mesh, hierarchy)
+
+
+def read_skin_data(mesh: Mesh) -> SkinData:
+    """Extract per-vertex blend weights and blend indices for every chunk.
+
+    Blend indices are stored raw (they index the submesh bone palette, held on
+    ``ModelHierarchy``); the caller maps them to skeleton bones via
+    ``hierarchy.palette_for(chunk.name)``.
+    """
+    chunks: list[SkinChunk] = []
+    for chunk in mesh.chunks:
+        weight_index: int | None = None
+        index_index: int | None = None
+        for index, element in enumerate(chunk.declaration):
+            if element.usage == 1 and weight_index is None:
+                weight_index = index
+            elif element.usage == 2 and index_index is None:
+                index_index = index
+
+        vertices: list[SkinVertex] = []
+        for raw in chunk.decode_vertices():
+            weights = (0.0, 0.0, 0.0, 0.0)
+            indices = (0, 0, 0, 0)
+            if weight_index is not None:
+                value = raw[weight_index]
+                weights = (
+                    _component(value, 0),
+                    _component(value, 1),
+                    _component(value, 2),
+                    _component(value, 3),
+                )
+            if index_index is not None:
+                value = raw[index_index]
+                indices = (
+                    int(_component(value, 0)),
+                    int(_component(value, 1)),
+                    int(_component(value, 2)),
+                    int(_component(value, 3)),
+                )
+            vertices.append(SkinVertex(weights=weights, indices=indices))
+        chunks.append(SkinChunk(name=chunk.name, vertices=tuple(vertices)))
+
+    skin = SkinData(chunks=tuple(chunks), digest=0)
+    digest = _compute_skin_digest(skin)
+    return SkinData(chunks=tuple(chunks), digest=digest)
 
 
 def main(argv: list[str] | None = None) -> int:

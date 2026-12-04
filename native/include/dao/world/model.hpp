@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -15,9 +16,11 @@ namespace dao::world {
 
 /// One ``mshh`` sub-mesh binding in a model hierarchy.
 struct ModelSubmesh {
-  std::string name;
-  std::string material;  // without the ``.mao`` extension
-  std::vector<std::uint32_t> bone_palette;
+  std::string name;     // 6006 sub-mesh name, matches a .msh chunk name
+  std::string group;    // 6000 mesh group name (e.g. "Mesh1")
+  std::string material;  // 6001 material object, without ``.mao``
+  std::string suffix;    // 6004 texture variant suffix
+  std::vector<std::uint32_t> bone_palette;  // 6255: blend index -> skeleton bone
 };
 
 /// A decoded ``.mmh`` model mesh hierarchy (``MMH V0.1``).
@@ -28,8 +31,31 @@ struct ModelHierarchy {
   std::vector<ModelSubmesh> submeshes;
   std::uint64_t digest = 0;
 
-  /// Material name bound to ``chunk_name`` (case-insensitive), or nullptr.
+  /// Sub-mesh whose ``name`` matches ``chunk_name`` (case-insensitive).
+  [[nodiscard]] const ModelSubmesh* submesh_for(std::string_view chunk_name) const noexcept;
+
+  /// Material bound to ``chunk_name``, or nullptr.
   [[nodiscard]] const std::string* material_for(std::string_view chunk_name) const noexcept;
+
+  /// Bone palette bound to ``chunk_name``, or nullptr.
+  [[nodiscard]] const std::vector<std::uint32_t>* palette_for(
+      std::string_view chunk_name) const noexcept;
+};
+
+/// One skeleton node (a ``node`` struct in the hierarchy's generic tree).
+struct SkeletonNode {
+  std::string name;
+  std::int32_t bone_index = -1;
+  std::int32_t parent_index = -1;
+  std::array<float, 3> translation{};
+  std::array<float, 4> rotation{};  // quaternion (x, y, z, w)
+};
+
+/// The skeleton extracted from a model hierarchy.
+struct Skeleton {
+  std::uint32_t bone_count = 0;
+  std::vector<SkeletonNode> nodes;  // depth-first order
+  std::uint64_t digest = 0;
 };
 
 class ModelError : public std::runtime_error {
@@ -42,6 +68,12 @@ class ModelError : public std::runtime_error {
 
 /// Read one ``.mmh`` file from disk.
 [[nodiscard]] ModelHierarchy read_mmh(const std::filesystem::path& path);
+
+/// Decode the skeleton (node tree) of one in-memory ``.mmh`` payload.
+[[nodiscard]] Skeleton parse_skeleton(std::span<const std::byte> data, std::string source = {});
+
+/// Read the skeleton of one ``.mmh`` file from disk.
+[[nodiscard]] Skeleton read_skeleton(const std::filesystem::path& path);
 
 /// One assembled interleaved vertex (position/normal/texcoord, float32).
 struct RenderVertex {
@@ -81,5 +113,28 @@ struct RenderModel {
 /// Load a hierarchy and mesh and assemble the renderable geometry.
 [[nodiscard]] RenderModel read_render_model(std::span<const std::byte> mmh_data,
                                             std::span<const std::byte> msh_data);
+
+/// One vertex's skinning influences (up to four bones).
+struct SkinVertex {
+  std::array<float, 4> weights{};
+  std::array<std::int32_t, 4> indices{};  // raw blend indices into the submesh palette
+};
+
+/// One chunk's skinning data.
+struct SkinChunk {
+  std::string name;
+  std::vector<SkinVertex> vertices;
+};
+
+/// Per-vertex blend weights and blend indices for every mesh chunk.
+struct SkinData {
+  std::vector<SkinChunk> chunks;
+  std::uint64_t digest = 0;
+
+  [[nodiscard]] std::size_t vertex_count() const noexcept;
+};
+
+/// Extract per-vertex blend weights and blend indices for every chunk.
+[[nodiscard]] SkinData read_skin_data(const Mesh& mesh);
 
 }  // namespace dao::world
