@@ -156,7 +156,9 @@ primeiras). Implementados em `animation.py` (`decode_quat64`/`decode_quat48`) e
 Validação: `0x80000400001FFFFF` (padrão de identidade) decodifica em `(0,0,0,1)`;
 `c_ash.p.ani` e `c_ash.rdy.ani` (64 bits) ficam com salto máximo ~3°/2° entre
 keyframes; `compare_animation.py` passa a comparar os clipes de 64 bits
-(`unsupported_64` = 0, 0 falhas). Regressão em
+(`unsupported_64` = 0, 0 falhas). Cruzamento absoluto com um dump do Blender de
+`c_ash.p` (88 ossos, 259 quadros, 22.704 comparações de rotação relativa entre
+quadros consecutivos): erro médio 0,07°, pior 1,18°. Regressão em
 `tests/test_animation.py::test_decode_quat64_identity`. Os saltos grandes que
 restam em `c_ash.abilities.ani` são de canais de 32 bits e são movimento real
 (pose de habilidade).
