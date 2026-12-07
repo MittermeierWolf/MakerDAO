@@ -1,14 +1,15 @@
 # Fase 24 — Cutscenes (`.cut`, GFF4 `CUT V1.0`)
 
-Status: leitor estrutural (Python + C++, digest idêntico). Não decodifica os
-valores das curvas (`CURV`), os keyframes internos nem os eventos de script.
+Status: leitor (Python + nativo, digest idêntico) do *stage*, atores, trilhas e
+curvas (`CURV`: pontos `VERT` + tangentes `TRAN`). Não interpola as curvas nem
+interpreta eventos de script. O blend tree `.cub` tem doc próprio (fase 25).
 
 ## Contêiner e topo
 
 `.cut` é um **GFF V4.0** (`file_type` `CUT `, `type_version` `V1.0`). O struct de
 topo é a mesma estrutura de *stage* que o `.dlg` embute por linha de diálogo:
-referência a um `.cub`, duração, e a lista de atores. 3.698 arquivos na
-instalação.
+referência a um `.cub`, duração, curvas de câmera e a lista de atores. 3.698
+arquivos na instalação.
 
 | label | tipo | significado |
 |-------|------|-------------|
@@ -16,11 +17,11 @@ instalação.
 | `0x138f` | `str` | referência `.cub` (blend tree) — sempre presente |
 | `0x1388` | `float` | duração, em segundos |
 | `0x1398` | `int` | flag de stage (30/100); semântica não confirmada, exposta crua |
-| `0x1393` | `list` | curvas de câmera (`CURV`) — contadas, não decodificadas |
+| `0x1393` | `list` | curvas de câmera (`CURV`) — decodificadas |
 | `0x1450` | `list` | atores |
 
-Cada elemento de `0x1393` tem `0x14e6` (float, tempo) e `0x14e7`/`0x14e8`
-(listas) — payload de curva, fora deste recorte.
+Cada elemento de `0x1393` é uma `CurveKey` (ver abaixo). Na maioria dos `.cut`
+essa lista vem vazia; os dados de curva reais aparecem nas trilhas dos atores.
 
 ## Ator (`0x1450`)
 
@@ -38,17 +39,32 @@ Cada elemento de `0x1393` tem `0x14e6` (float, tempo) e `0x14e7`/`0x14e8`
 | `0x14b4` | `int` | id de tipo da trilha (4, 11, 13, 17, 18, 19, 20, 23, 24, 25, ...) |
 | `0x14b5` | `float` | início (s) |
 | `0x14b6` | `float` | fim (s) |
-| `0x14b7` | `list` | keyframes (`0x14e6` tempo, `0x14e7`/`0x14e8` listas) |
+| `0x14b7` | `list` | `CurveKey`s (splines) |
 | `0x1591` | `str` | nome opcional da trilha (ex.: `da_colorfade`) |
 | `0x1592` | `list` | parâmetros nomeados (`0x1593` nome, `0x1594` float, ...) |
 
+## Curvas (`CURV`)
+
+Cada curva (elemento de `0x14b7` ou `0x1393`) tem:
+
+| label | tipo | significado |
+|-------|------|-------------|
+| `0x14e6` | `float` | escalar da curva |
+| `0x14e7` | `list` | pontos de controle `VERT` (`5370`, `5371` f32) |
+| `0x14e8` | `list` | tangentes `TRAN` (`5380` `uint8` tipo, `5381` `VERT` de entrada, `5382` `VERT` de saída) |
+
+Interpretação inferida (não provada): cada `VERT` é um ponto `(tempo, valor)` de
+uma spline 2D e `TRAN` os manípulos de tangente por ponto. Os floats são expostos
+crus (`CurvePoint{a,b}`, `CurveTangent{kind, in_a…out_b}`); a interpolação fica
+para depois.
+
 ## Leitor
 
-`src/dao_port/cutscene.py` (`CutScene`/`CutActor`/`CutTrack`) e
-`native/include/dao/world/cutscene.hpp` + `native/src/world/cutscene.cpp`, com o
-mesmo `canonical_bytes` (little-endian binário) e digest FNV-1a64. Expõe tag,
-`cub`, duração, flag, contagem de curvas e, por ator, tag/template/índice e as
-trilhas (tipo, início, fim, nº de keyframes, nome).
+`src/dao_port/cutscene.py` (`CutScene`/`CutActor`/`CutTrack`/`CurveKey`/
+`CurvePoint`/`CurveTangent`) e `native/include/dao/world/cutscene.hpp` +
+`native/src/world/cutscene.cpp`, com o mesmo `canonical_bytes` (little-endian
+binário) e digest FNV-1a64. Expõe tag, `cub`, duração, flag, curvas de câmera e,
+por ator, tag/template/índice e as trilhas com suas curvas completas.
 
 ## Validação
 
@@ -57,14 +73,13 @@ trilhas (tipo, início, fim, nº de keyframes, nome).
   típicas 2–3,7 s; tipos de trilha num conjunto estável.
 - Varredura `scan_cutscene.py` (200 arquivos): 2.435 atores, 15.444 trilhas, 0
   erros, 0 violações de invariante.
-- `compare_cutscene.py` (Python ↔ `dao-cut`): digests idênticos (0 divergências).
+- `compare_cutscene.py` (Python ↔ `dao-cut`): digests idênticos, 0 divergências,
+  agora incluindo pontos e tangentes de cada curva.
+- Testes: `tests/test_cutscene.py` (inclui decodificação de `VERT`/`TRAN`).
 
 ## Em aberto
 
-- Decodificar o payload das curvas (`CURV`, `0x1393`) e dos keyframes
-  (`0x14e6`/`0x14e7`/`0x14e8`).
+- Interpolar as curvas (semântica de `kind`/`VERT`/`TRAN` e avaliação da spline).
 - Semântica dos ids de trilha e da flag `0x1398`.
 - Eventos de script e associação ator ↔ objeto de área.
-- `.cub` (blend trees, GFF `ANBT`) para montar a cena completa a partir de várias
-  `.ani`.
-```
+- Montar a cena: `.cut` → `.cub` (fase 25) → `.ani` + atores → reprodução.

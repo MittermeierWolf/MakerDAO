@@ -149,8 +149,13 @@ int main(int argc, char** argv) {
         std::cout << "  " << actor.tag << '\t' << actor.template_name << "\ttracks="
                   << actor.tracks.size() << '\n';
         for (const auto& track : actor.tracks) {
+          std::size_t points = 0;
+          for (const auto& curve : track.curves) {
+            points += curve.points.size();
+          }
           std::cout << "    type=" << track.type_id << "\t[" << track.start << ',' << track.end
-                    << "]\tkeys=" << track.keys << '\t' << track.name << '\n';
+                    << "]\tcurves=" << track.curves.size() << "\tpoints=" << points << '\t'
+                    << track.name << '\n';
         }
       }
     }

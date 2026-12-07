@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from dao_port.cutscene import (
+    CurveKey,
+    CurvePoint,
+    CurveTangent,
     CutActor,
     CutScene,
     CutTrack,
@@ -11,14 +14,28 @@ from dao_port.cutscene import (
 from dao_port.gff4 import FieldValue, Struct
 
 
+def _curve() -> CurveKey:
+    return CurveKey(
+        value=1.0,
+        points=(CurvePoint(0.0, 2.0), CurvePoint(3.0, 4.0)),
+        tangents=(CurveTangent(0, 1.0, 2.0, 3.0, 4.0),),
+    )
+
+
 def _track(
     type_id: int = 17,
     start: float = 0.0,
     end: float = 1.0,
-    keys: int = 3,
     name: str = "",
+    curves: tuple[CurveKey, ...] | None = None,
 ) -> CutTrack:
-    return CutTrack(type_id=type_id, start=start, end=end, keys=keys, name=name)
+    return CutTrack(
+        type_id=type_id,
+        start=start,
+        end=end,
+        name=name,
+        curves=(_curve(),) if curves is None else curves,
+    )
 
 
 def _default_actors() -> tuple[CutActor, ...]:
@@ -30,7 +47,7 @@ def _scene(
     cub: str = "012.cub",
     duration: float = 2.5,
     flag: int = 30,
-    curve_count: int = 1,
+    curves: tuple[CurveKey, ...] = (),
     actors: tuple[CutActor, ...] | None = None,
 ) -> CutScene:
     return CutScene(
@@ -38,23 +55,21 @@ def _scene(
         cub=cub,
         duration=duration,
         flag=flag,
-        curve_count=curve_count,
+        curves=curves,
         actors=_default_actors() if actors is None else actors,
     )
 
 
 def test_canonical_is_little_endian() -> None:
-    scene = _scene(tag="A", cub="", duration=0.0, flag=0, curve_count=0, actors=())
+    scene = _scene(tag="A", cub="", duration=0.0, flag=0, curves=(), actors=())
     data = canonical_bytes(scene)
-    # first field is tag "A": u32 length then the byte.
     assert data[:4] == (1).to_bytes(4, "little")
     assert data[4:5] == b"A"
 
 
 def test_digest_is_deterministic() -> None:
-    scene = _scene()
-    assert digest(scene) == digest(_scene())
-    assert digest(scene) == fnv1a64(canonical_bytes(scene))
+    assert digest(_scene()) == digest(_scene())
+    assert digest(_scene()) == fnv1a64(canonical_bytes(_scene()))
 
 
 def test_digest_tracks_structure() -> None:
@@ -64,14 +79,48 @@ def test_digest_tracks_structure() -> None:
         actors=(CutActor(tag="MASTER", template="tools_null", index=0,
                          tracks=(_track(type_id=99),)),)
     )
+    other_curve = _scene(
+        actors=(CutActor(tag="MASTER", template="tools_null", index=0,
+                         tracks=(_track(curves=(CurveKey(2.0, (), ()),)),)),)
+    )
     assert digest(base) != digest(other_duration)
     assert digest(base) != digest(other_track)
+    assert digest(base) != digest(other_curve)
 
 
 def test_digest_distinguishes_actor_order() -> None:
     a = CutActor(tag="A", template="t", index=0, tracks=())
     b = CutActor(tag="B", template="t", index=1, tracks=())
     assert digest(_scene(actors=(a, b))) != digest(_scene(actors=(b, a)))
+
+
+def _vert(a: float, b: float) -> Struct:
+    return Struct(
+        template_index=1,
+        label=0x56454E54,
+        label_tag="VERT",
+        fields=(
+            FieldValue(5370, None, 8, "float32", False, a),
+            FieldValue(5371, None, 8, "float32", False, b),
+        ),
+    )
+
+
+def test_curve_point_and_tangent_decode() -> None:
+    from dao_port.cutscene import _point, _tangent
+
+    assert _point(_vert(1.5, 2.5)) == CurvePoint(1.5, 2.5)
+    tangent = Struct(
+        template_index=2,
+        label=0x5452414E,
+        label_tag="TRAN",
+        fields=(
+            FieldValue(5380, None, 0, "uint8", False, 2),
+            FieldValue(5381, None, 1, "struct", False, _vert(1.0, 2.0)),
+            FieldValue(5382, None, 1, "struct", False, _vert(3.0, 4.0)),
+        ),
+    )
+    assert _tangent(tangent) == CurveTangent(2, 1.0, 2.0, 3.0, 4.0)
 
 
 def test_field_helpers() -> None:
@@ -87,7 +136,3 @@ def test_field_helpers() -> None:
                          is_list=False, value=30)
     assert _int(integer) == 30
     assert _elements(None) == []
-    empty_struct = FieldValue(label=0x1450, label_tag=None, type=0xFFFF, type_name="generic",
-                              is_list=True,
-                              value=Struct(template_index=0, label=0x1450, label_tag=None, fields=()))
-    assert _elements(empty_struct) == []

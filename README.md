@@ -45,7 +45,7 @@ cena e aplica poses de bind/demo. A animação de 32 bits (animais) e 64 bits
 grafos de conversa (`.dlg`) já têm oráculo em Python
 ([`docs/reverse-engineering/phase-23-dialog.md`](docs/reverse-engineering/phase-23-dialog.md));
 o porte nativo é o próximo item. As cutscenes (`.cut`, `CUT V1.0`) têm leitor
-estrutural nativo validado (stage, atores e trilhas; digest Python↔C++)
+nativo validado (stage, atores, trilhas e curvas `CURV`; digest Python↔C++)
 ([`docs/reverse-engineering/phase-24-cutscene.md`](docs/reverse-engineering/phase-24-cutscene.md)).
 Os blend trees de cutscene (`.cub`, `ANBT V1.0`) também têm leitor nativo validado
 ([`docs/reverse-engineering/phase-25-cub.md`](docs/reverse-engineering/phase-25-cub.md)).
@@ -265,8 +265,7 @@ As ferramentas foram instaladas fora deste repositório, em
 
 1. Portar o leitor `.dlg` (grafo de conversas) para o nativo, com digest idêntico
    ao oráculo.
-2. Decodificar as curvas de câmera (`CURV`, splines `VERT`/`TRAN`) e montar a
-   cena a partir de `.cub`/`.ani`.
+2. Montar e interpolar a cena de cutscene (`.cut`→`.cub`→`.ani`).
 3. Implementar a máquina virtual de `.ncs` e o sistema de eventos/quests.
 4. Passo de física/colisão (alimentar Jolt/Bullet com `.phy`/`.opf`) e
    pathfinding sobre a grade `NAVI`.

@@ -667,8 +667,8 @@ de referência e dados.
   `native/tools/dao-cut.cpp`) com digest FNV-1a64 idêntico. Invariante
   início<=fim 9.437/9.437 em 120 arquivos; varredura 200 arquivos 0 erros;
   `compare_cutscene.py` 3.156 checks / 0 divergências (542 V2.2 pulados).
-  `docs/reverse-engineering/phase-24-cutscene.md`. `CURV`/keyframes/eventos ainda
-  não decodificados.
+  `docs/reverse-engineering/phase-24-cutscene.md`. Curvas (`CURV`) decodificadas
+  (pontos `VERT` + tangentes `TRAN`); interpolação e eventos pendentes.
 
 - Blend trees de cutscene (`.cub`, GFF4 `ANBT V1.0`): lista plana de nós
   (`0xfb5`) com nome `0xfb8`, clipe `.ani` `0xfb9`, peso `0xfba` e quatro links
@@ -682,9 +682,8 @@ de referência e dados.
 
 ### Active
 
-- Decodificar `CURV` (splines `VERT`/`TRAN`) e montar a cena a partir de
-  `.cub`/`.ani`; semântica dos ids de trilha, da flag `0x1398` e da ordem dos
-  quatro links do `.cub`.
+- Montar/interpolar a cena de cutscene (`.cut`→`.cub`→`.ani`); semântica dos
+  ids de trilha, da flag `0x1398` e da ordem dos quatro links do `.cub`.
 - Portar o leitor `.dlg` para `native/src/dialog` com digest idêntico ao oracle
   (a serialização `canonical` já está definida em `dialog.py`).
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
@@ -742,11 +741,11 @@ Animação **64 bits também resolvida** (humanoides, `kind=4`, 21/21/20 bits, e
 variante de 48 bits `kind=3`), em Python e C++, com paridade de clipes
 (`unsupported_64` = 0) e clipes de pose humanoides suaves.
 
-Próximo passo: leitor `.cut` estrutural **pronto** (Python+C++, 3.156 checks, 0
-divergências) e `.cub` **pronto** (blend tree, digest idêntico). A seguir:
-decodificar `CURV` (splines `VERT`/`TRAN`) e montar a cena de `.cub`/`.ani`;
-depois LODs (`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de
-busca de containers (as duas últimas corroboradas estaticamente, ver
+Próximo passo: `.cut` estrutural **pronto** (Python+C++, 3.156 checks, 0
+divergências, curvas `CURV` decodificadas) e `.cub` **pronto** (blend tree).
+A seguir: montar e interpolar a cena (`.cut`→`.cub`→`.ani`); depois LODs
+(`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de busca de
+containers (as duas últimas corroboradas estaticamente, ver
 `docs/reverse-engineering/phase-21-recomp-cross-check.md`).
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
