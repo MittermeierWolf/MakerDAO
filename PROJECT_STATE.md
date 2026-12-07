@@ -649,8 +649,20 @@ de referência e dados.
   - `6c6b661 Resolve template conversation and script references`
   - `fa8d340 Record template reference validation`
 
+- Diálogos (`.dlg`, GFF V4.0): oracle Python `src/dao_port/dialog.py` lê nome,
+  raízes e o grafo de linhas (falante, ouvinte, `strref`, links, 5 flags,
+  encenação `.dlb`/`.stg`/ACTR e mapa `IMAP`) sem interpretar curvas nem
+  condições. Varredura `scan_dialog.py`: 1.754 arquivos, 124.925 linhas, 707 com
+  encenação, 36850 linhas com IMAP, 0 falhas de invariante, 81 V2.2 pulados.
+  Achado colateral: 42 entradas V2.1 chegavam comprimidas (`zlib`) porque o
+  `ResourceManager` do oracle lia cru; corrigido para inflar via
+  `read_entry_payload` (igual às ferramentas nativas) e revalidado em todos os
+  comparadores + render de referência. `docs/reverse-engineering/phase-23-dialog.md`.
+
 ### Active
 
+- Portar o leitor `.dlg` para `native/src/dialog` com digest idêntico ao oracle
+  (a serialização `canonical` já está definida em `dialog.py`).
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
   ser aceitável.
 - Confirmar por observação em runtime (não por análise estática) a ordem de

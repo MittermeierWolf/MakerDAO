@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .index_cache import load_index
-from .resource_container import ResourcePayloadError, read_entry
+from .resource_container import ResourcePayloadError, read_entry_payload
 from .resource_index import ResourceCandidate, candidate_order, resolve_candidates
 
 logger = logging.getLogger(__name__)
@@ -205,7 +205,7 @@ class ResourceManager:
         if winner is None:
             raise ResourceManagerError(f"resource {resolution.name!r} was not found")
         try:
-            return read_entry(self.root / winner.container, winner.name)
+            return read_entry_payload(self.root / winner.container, winner.name)
         except ResourcePayloadError as error:
             raise ResourceManagerError(str(error)) from error
 
