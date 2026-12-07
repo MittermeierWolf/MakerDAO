@@ -175,6 +175,9 @@ struct Scene {
         const auto animation = dao::world::parse_ani(anim_bytes, anim_candidate.name);
         worlds = dao::world::node_world_poses(
             skeleton, dao::world::sample_poses(animation, skeleton, anim_time));
+        std::cerr << "dao-view: warning: .ani pose decode is incomplete (quaternion "
+                     "branch/sign); the rendered pose may be wrong "
+                     "(docs/native/phase-22-animation.md)\n";
         std::cout << "animation " << animation.name << " t=" << anim_time << "/"
                   << animation.length << '\n';
       } else if (pose_mode == "demo") {
