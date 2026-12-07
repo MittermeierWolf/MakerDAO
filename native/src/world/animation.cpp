@@ -28,9 +28,9 @@ constexpr std::uint32_t kChannelTrack = 0xFA4;
 constexpr std::uint32_t kFrameTime = 0xFC3;
 constexpr std::uint32_t kFrameValue = 0xFC4;
 
-// sqrt(0.5) rounded to a double; written literally so compile-time constant
-// folding cannot differ from Python's runtime math.sqrt(0.5) by one ULP.
-const double kQuatScale = 0.7071067811865476 / 512.0;
+// sqrt(2) as a double literal so compile-time folding matches Python's
+// runtime math.sqrt(2.0) exactly.
+const double kSqrt2 = 1.4142135623730951;
 
 [[nodiscard]] std::string strip_null(std::string text) {
   while (!text.empty() && text.back() == '\0') {
@@ -58,17 +58,20 @@ void digest_u16(hash::Fnv1a64& digest, std::uint16_t value) {
 }  // namespace
 
 std::array<double, 4> decode_quat32(std::uint32_t value) {
-  const int groups[3] = {static_cast<int>((value >> 2) & 0x3FF),
+  // Three 10-bit offset-binary fields, high to low (bits 22/12/2), scaled by
+  // sqrt(2); the low two bits name the dropped component, rebuilt positive.
+  const int groups[3] = {static_cast<int>((value >> 22) & 0x3FF),
                          static_cast<int>((value >> 12) & 0x3FF),
-                         static_cast<int>((value >> 22) & 0x3FF)};
+                         static_cast<int>((value >> 2) & 0x3FF)};
   const int index = static_cast<int>(value & 0x3);
+  const double scale = kSqrt2 * 511.0;
   std::array<double, 4> components{0.0, 0.0, 0.0, 0.0};
   int stored = 0;
   for (int slot = 0; slot < 4; ++slot) {
     if (slot == index) {
       continue;
     }
-    components[slot] = (static_cast<double>(groups[stored]) - 512.0) * kQuatScale;
+    components[slot] = (static_cast<double>(groups[stored]) - 512.0) / scale;
     ++stored;
   }
   double squares = 0.0;
@@ -77,6 +80,16 @@ std::array<double, 4> decode_quat32(std::uint32_t value) {
   }
   const double remainder = 1.0 - squares;
   components[index] = remainder > 0.0 ? std::sqrt(remainder) : 0.0;
+  double length_sq = 0.0;
+  for (const double component : components) {
+    length_sq += component * component;
+  }
+  const double length = std::sqrt(length_sq);
+  if (std::abs(length - 1.0) > 1e-6 && length > 0.0) {
+    for (double& component : components) {
+      component /= length;
+    }
+  }
   return components;
 }
 

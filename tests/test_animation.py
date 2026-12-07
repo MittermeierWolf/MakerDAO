@@ -51,6 +51,18 @@ def test_decode_half_turn():
     assert abs(quaternion[3]) < 1e-9
 
 
+def test_decode_field_order_high_to_low():
+    # Regression for the scrambled-field bug: the three 10-bit fields are read
+    # high (bit 22) to low (bit 2) with scale (v-512)/(sqrt2*511), and the low
+    # two bits name the dropped (rebuilt, positive) component.
+    # 0xD9364241 is the c_chicken.wkf ``root_rotation`` key at t=0.
+    quaternion = decode_quat32(0xD9364241)
+    expected = (0.492622, 0.505306, 0.492622, -0.509228)
+    for got, want in zip(quaternion, expected):
+        assert abs(got - want) < 1e-5
+    assert abs(sum(c * c for c in quaternion) - 1.0) < 1e-6
+
+
 def test_sample_endpoints():
     channel = _channel("root_rotation", True, [_frame(0.0, (0, 0, 0, 1)), _frame(2.0, (0, 0, 1, 0))])
     assert sample_channel(channel, 0.0)[3] == 1.0

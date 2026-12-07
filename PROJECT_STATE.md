@@ -703,26 +703,23 @@ de referência e dados.
 
 ## Next Move
 
-Esqueleto, skinning e deformação de **bind** prontos e validados. A leitura de
-`.ani` tem paridade de bytes Python/C++ (400 clipes) e o decoder de 32 bits é
-**exato** para o bind e para clipes de pose (`c_chicken.p.ani`, saltos ≤2,5°),
-mas falha em rotações grandes. Evidência (ver `docs/native/phase-22-animation.md`):
-`root` alterna entre `g≈(145,154,156)` (`idx=3`) e `g≈(145,868,868)` (`idx=1/2`) —
-as componentes y,z guardadas trocam de sinal (±356 em torno de 512) e saltam ~180°
-periodicamente; os 2 bits baixos **não** são o índice da componente omitida
-(concordam 1,5% com uma DP de continuidade). Reconstruir sempre `w` melhora as
-pernas (137°→41°) mas não `root`; uma DP de 8 candidatos remove os flips de
-`root`/`neck01` e deixa só saltos de 41–56° em pés/canelas (simétricos L/R,
-provavelmente movimento real). É heurístico, não a regra do codificador.
+Esqueleto, skinning e deformação de **bind** prontos e validados. Animação de
+**32 bits resolvida**: o decoder lia os três campos de 10 bits de baixo para
+cima; a regra correta (fonte: ThedasIO, `ani/description.py:decode_quat32`) é
+lê-los de cima para baixo (bits 22/12/2), escala `(campo-512)/(sqrt2*511)`,
+índice nos 2 bits baixos nomeando a componente omitida (reconstruída positiva) e
+renormalização. Feito em Python e C++. `root`/`neck01` deixaram de saltar ~180°;
+`c_chicken.wkf` renderiza um frango íntegro com a perna balançando; `p.ani`
+segue exato; `compare_animation.py` 0 falhas; regressão em
+`test_decode_field_order_high_to_low`. Detalhes em
+`docs/native/phase-22-animation.md`.
 
-Próximo passo: obter **verdade de campo** para o quaternion de 32 bits antes de
-mexer no decoder — despejar a rotação de um osso em runtime (Windows/Wine) num
-tempo conhecido, ou um export `.ani.xml` do Toolset para dezenas de quadros e
-casar com os inteiros; então descobrir o bit de sinal / regra de índice. Não
-embarcar a DP heurística sem essa âncora. Depois: quaternion de 64 bits
-(humanoides), `.cut` (`CUT V1.0`, `CURV`/`TRAN`) para cutscenes, LODs
-(`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de busca de
-containers (as duas últimas corroboradas estaticamente, ver
+Próximo passo: **quaternion de 64 bits** (humanoides, `kind=4`, 21/21/20 bits,
+mesmo esquema) — implementar em Python e C++ e validar suavidade/paridade
+(idealmente com um dump do Blender de um clipe humanoide, ex. `c_ash`). Depois:
+`.cut` (`CUT V1.0`, `CURV`/`TRAN`) para cutscenes, LODs (`_ll`), ordem de merge
+das talk tables, escolha base/`_f` e ordem de busca de containers (as duas
+últimas corroboradas estaticamente, ver
 `docs/reverse-engineering/phase-21-recomp-cross-check.md`).
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,

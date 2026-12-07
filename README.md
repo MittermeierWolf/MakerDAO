@@ -39,8 +39,9 @@ Além dos containers e do GFF, o port lê a geometria e os assets de cena: malha
 esqueleto e pesos de skinning (`.mmh`) e clipes de animação (`.ani`). Um
 renderizador headless em software (`dao-view`, com janela SDL2 opcional) carrega
 modelo + material + textura, grava BMP (`--offscreen`), compõe vários modelos numa
-cena e aplica poses de bind/demo. A leitura de `.ani` tem paridade de bytes com o
-oráculo, mas a pose animada ainda não fecha para rotações grandes
+cena e aplica poses de bind/demo. A animação de 32 bits (animais) está
+decodificada e validada (paridade Python/C++ e render); rigs humanoides
+(quaternion de 64 bits) seguem pendentes
 ([`docs/native/phase-22-animation.md`](docs/native/phase-22-animation.md)). Os
 grafos de conversa (`.dlg`) já têm oráculo em Python
 ([`docs/reverse-engineering/phase-23-dialog.md`](docs/reverse-engineering/phase-23-dialog.md));
@@ -201,7 +202,7 @@ native/build/dao-view "<root>" --model c_chickena_0 --model c_doga_0 \
   --model plc_dwarfcrown --offscreen scene.bmp
 native/build/dao-view "<root>" --model c_chickena_0 --pose demo --offscreen pose.bmp
 native/build/dao-view "<root>" --model c_chickena_0 --anim c_chicken.wkf.ani \
-  --time 1.0 --offscreen anim.bmp   # aviso: pose animada ainda incompleta
+  --time 1.0 --offscreen anim.bmp   # animação de 32 bits (animais)
 ```
 
 Validadores (saem diferente de 0 em qualquer divergência):
@@ -255,8 +256,8 @@ As ferramentas foram instaladas fora deste repositório, em
 
 1. Portar o leitor `.dlg` (grafo de conversas) para o nativo, com digest idêntico
    ao oráculo.
-2. Fechar a decodificação de `.ani` para rotações grandes (a regra de
-   sinal/índice, com verdade de campo) e o quaternion de 64 bits dos humanoides.
+2. Implementar o quaternion de 64 bits dos humanoides (`kind=4`, 21/21/20 bits,
+   mesmo esquema do de 32 bits) e validar paridade/render.
 3. Implementar a máquina virtual de `.ncs` e o sistema de eventos/quests.
 4. Passo de física/colisão (alimentar Jolt/Bullet com `.phy`/`.opf`) e
    pathfinding sobre a grade `NAVI`.

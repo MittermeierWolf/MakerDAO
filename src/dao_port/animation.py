@@ -36,7 +36,7 @@ _FRAME_VALUE = 0xFC4
 ROTATION = "rotation"
 TRANSLATION = "translation"
 
-_QUAT_SCALE = math.sqrt(0.5) / 512.0
+_SQRT2 = math.sqrt(2.0)
 
 
 class AnimationError(ValueError):
@@ -70,21 +70,36 @@ class Animation:
 
 
 def decode_quat32(value: int) -> tuple[float, float, float, float]:
-    """Unpack a 32-bit compressed quaternion into ``(x, y, z, w)``."""
-    groups = [(value >> 2) & 0x3FF, (value >> 12) & 0x3FF, (value >> 22) & 0x3FF]
+    """Unpack a 32-bit compressed quaternion into ``(x, y, z, w)``.
+
+    Three 10-bit offset-binary fields, high to low (bits 22/12/2), holding the
+    three kept components scaled by ``sqrt(2)``; the two-bit index (low bits)
+    names the dropped component, rebuilt as the positive root of the remainder.
+    Mirrors the game engine and ThedasIO's ``decode_quat32``.
+    """
+
+    groups = [(value >> 22) & 0x3FF, (value >> 12) & 0x3FF, (value >> 2) & 0x3FF]
     index = value & 0x3
+    scale = _SQRT2 * 511.0
     components = [0.0, 0.0, 0.0, 0.0]
     stored = 0
     for slot in range(4):
         if slot == index:
             continue
-        components[slot] = (groups[stored] - 512) * _QUAT_SCALE
+        components[slot] = (groups[stored] - 512) / scale
         stored += 1
     remainder_sq = 0.0
     for component in components:
         remainder_sq += component * component
     remainder = 1.0 - remainder_sq
     components[index] = math.sqrt(remainder) if remainder > 0.0 else 0.0
+    # Saturated fields can hand back a non-unit quaternion; renormalise.
+    length_sq = 0.0
+    for component in components:
+        length_sq += component * component
+    length = math.sqrt(length_sq)
+    if abs(length - 1.0) > 1e-6 and length > 0.0:
+        components = [component / length for component in components]
     return (components[0], components[1], components[2], components[3])
 
 

@@ -7,6 +7,28 @@ longo do tempo, alimentando a mesma deformação por skinning da fase 20. Animai
 (quaternions de 32 bits) estão completos e validados; rigs humanoides (64 bits)
 ficam registrados como item aberto.
 
+## Resolvido — quaternion de 32 bits (fonte: ThedasIO)
+
+Algoritmo confirmado no fonte do ThedasIO (`src/thedas_io/ani/description.py`,
+`decode_quat32`) e já implementado em `animation.py` / `animation.cpp`:
+
+- três campos de 10 bits lidos **de cima para baixo** — bits 22, 12 e 2;
+- escala `(campo - 512) / (sqrt2 * 511)`;
+- os dois bits baixos são o índice da componente **omitida**, reconstruída como
+  `+sqrt(1 - soma dos quadrados)`;
+- renormaliza quando `|comprimento - 1| > 1e-6` (saturação de campo).
+
+O erro anterior era ler os campos de baixo para cima (2/12/22), o que embaralhava
+toda rotação grande e produzia os saltos de ~180° em `root`/`neck01`. Confirmado:
+`root` em t=0 e t=1/30 agora é `q` e `-q` (mesma rotação, ~3,6° de diferença);
+`c_chicken.wkf` renderiza um frango íntegro com a perna balançando; `p.ani`
+segue exato; `compare_animation.py` mantém paridade Python/C++ (0 falhas). Os
+saltos de 41–68° que restam aparecem só em pés/canelas e são movimento real
+(24 fps). Regressão: `tests/test_animation.py::test_decode_field_order_high_to_low`.
+
+O quaternion de **64 bits** (`kind=4`, 21/21/20 bits, mesmo esquema) segue
+pendente de validação com um clipe humanoide.
+
 ## Formato
 
 `.ani` é um GFF4 (`GFF V4.0PC  ANI V0.1`) com rótulos *fourcc*. Estrutura:
