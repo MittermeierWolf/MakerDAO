@@ -714,10 +714,11 @@ segue exato; `compare_animation.py` 0 falhas; regressão em
 `test_decode_field_order_high_to_low`. Detalhes em
 `docs/native/phase-22-animation.md`.
 
-Próximo passo: **quaternion de 64 bits** (humanoides, `kind=4`, 21/21/20 bits,
-mesmo esquema) — implementar em Python e C++ e validar suavidade/paridade
-(idealmente com um dump do Blender de um clipe humanoide, ex. `c_ash`). Depois:
-`.cut` (`CUT V1.0`, `CURV`/`TRAN`) para cutscenes, LODs (`_ll`), ordem de merge
+Animação **64 bits também resolvida** (humanoides, `kind=4`, 21/21/20 bits, e o
+variante de 48 bits `kind=3`), em Python e C++, com paridade de clipes
+(`unsupported_64` = 0) e clipes de pose humanoides suaves.
+
+Próximo passo: **`.cut`** (`CUT V1.0`, `CURV`/`TRAN`) para cutscenes, LODs (`_ll`), ordem de merge
 das talk tables, escolha base/`_f` e ordem de busca de containers (as duas
 últimas corroboradas estaticamente, ver
 `docs/reverse-engineering/phase-21-recomp-cross-check.md`).

@@ -69,31 +69,14 @@ class Animation:
     digest: int
 
 
-def decode_quat32(value: int) -> tuple[float, float, float, float]:
-    """Unpack a 32-bit compressed quaternion into ``(x, y, z, w)``.
-
-    Three 10-bit offset-binary fields, high to low (bits 22/12/2), holding the
-    three kept components scaled by ``sqrt(2)``; the two-bit index (low bits)
-    names the dropped component, rebuilt as the positive root of the remainder.
-    Mirrors the game engine and ThedasIO's ``decode_quat32``.
-    """
-
-    groups = [(value >> 22) & 0x3FF, (value >> 12) & 0x3FF, (value >> 2) & 0x3FF]
-    index = value & 0x3
-    scale = _SQRT2 * 511.0
-    components = [0.0, 0.0, 0.0, 0.0]
-    stored = 0
-    for slot in range(4):
-        if slot == index:
-            continue
-        components[slot] = (groups[stored] - 512) / scale
-        stored += 1
-    remainder_sq = 0.0
-    for component in components:
-        remainder_sq += component * component
-    remainder = 1.0 - remainder_sq
-    components[index] = math.sqrt(remainder) if remainder > 0.0 else 0.0
-    # Saturated fields can hand back a non-unit quaternion; renormalise.
+def _rebuild(index: int, ratios: list[float]) -> tuple[float, float, float, float]:
+    """Insert the rebuilt (positive) component at ``index`` and renormalise."""
+    remainder_sq = 1.0
+    for ratio in ratios:
+        remainder_sq -= ratio * ratio
+    dropped = math.sqrt(remainder_sq) if remainder_sq > 0.0 else 0.0
+    components = list(ratios)
+    components.insert(index, dropped)
     length_sq = 0.0
     for component in components:
         length_sq += component * component
@@ -101,6 +84,49 @@ def decode_quat32(value: int) -> tuple[float, float, float, float]:
     if abs(length - 1.0) > 1e-6 and length > 0.0:
         components = [component / length for component in components]
     return (components[0], components[1], components[2], components[3])
+
+
+def decode_quat32(value: int) -> tuple[float, float, float, float]:
+    """Unpack a 32-bit compressed quaternion into ``(x, y, z, w)``.
+
+    Three 10-bit offset-binary fields, high to low (bits 22/12/2), holding the
+    three kept components scaled by ``sqrt(2)``; the two-bit index (low bits)
+    names the dropped component, rebuilt positive. Mirrors ThedasIO.
+    """
+
+    groups = [(value >> 22) & 0x3FF, (value >> 12) & 0x3FF, (value >> 2) & 0x3FF]
+    scale = _SQRT2 * 511.0
+    ratios = [(group - 512) / scale for group in groups]
+    return _rebuild(value & 0x3, ratios)
+
+
+def decode_quat64(word: int) -> tuple[float, float, float, float]:
+    """Unpack a 64-bit compressed quaternion (humanoid rigs).
+
+    Fields of 21/21/20 bits, high to low (bits 43/22/2); same offset-binary
+    scaling and low-two-bit index as the 32-bit form. Mirrors ThedasIO.
+    """
+
+    bits = (21, 21, 20)
+    fields = [(word >> 43) & 0x1FFFFF, (word >> 22) & 0x1FFFFF, (word >> 2) & 0xFFFFF]
+    ratios = []
+    for code, width in zip(fields, bits):
+        centre = 1 << (width - 1)
+        ratios.append((code - centre) / (_SQRT2 * (centre - 1)))
+    return _rebuild(word & 0x3, ratios)
+
+
+def decode_quat48(first: int, second: int, third: int) -> tuple[float, float, float, float]:
+    """Unpack the 48-bit variant: three 16-bit parts, dropped place in low bits."""
+
+    step = 2.0 / (_SQRT2 * 65535.0)
+    ratios = [
+        ((first & 0xFFFE) - 32767.5) * step,
+        ((second & 0xFFFE) - 32767.5) * step,
+        (third - 32767.5) * step,
+    ]
+    place = ((first & 1) << 1) | (second & 1)
+    return _rebuild(place, ratios)
 
 
 def _frames(node: Struct) -> list[Struct]:
@@ -114,6 +140,20 @@ def _frames(node: Struct) -> list[Struct]:
     return frames
 
 
+def _frame_int(frame: Struct, label: int) -> int:
+    field = frame.get(label)
+    if field is None:
+        raise AnimationError(f"frame missing field {label:#x}")
+    return int(field.value)  # type: ignore[arg-type]
+
+
+def _frame_float(frame: Struct, label: int) -> float:
+    field = frame.get(label)
+    if field is None:
+        raise AnimationError(f"frame missing field {label:#x}")
+    return float(field.value)  # type: ignore[arg-type]
+
+
 def _read_channel(node: Struct, length: float) -> AnimationChannel:
     name_field = node.get(_CH_NAME)
     kind_field = node.get(_CH_KIND)
@@ -123,24 +163,38 @@ def _read_channel(node: Struct, length: float) -> AnimationChannel:
     kind_value = int(kind_field.value)
     if kind_value == 2:
         kind = ROTATION
+        rotation_bits = 32
+    elif kind_value == 3:
+        kind = ROTATION
+        rotation_bits = 48
+    elif kind_value == 4:
+        kind = ROTATION
+        rotation_bits = 64
     elif kind_value == 6:
         kind = TRANSLATION
+        rotation_bits = 0
     else:
-        # kind 4 is the 64-bit compressed quaternion used by humanoid rigs.
-        raise UnsupportedAnimation(
-            f"{name}: channel kind {kind_value} (64-bit quaternion) is not decoded yet"
-        )
+        raise UnsupportedAnimation(f"{name}: unknown channel kind {kind_value}")
     keyframes: list[Keyframe] = []
     for frame in _frames(node):
-        raw_time = int(frame.get(_FRAME_TIME).value)
+        raw_time = _frame_int(frame, _FRAME_TIME)
         time = raw_time / 65535.0 * length
         if kind == ROTATION:
-            value = decode_quat32(int(frame.get(_FRAME_VALUE).value))
+            if rotation_bits == 64:
+                value = decode_quat64(_frame_int(frame, _FRAME_VALUE))
+            elif rotation_bits == 48:
+                value = decode_quat48(
+                    _frame_int(frame, _FRAME_VALUE),
+                    _frame_int(frame, _FRAME_VALUE + 1),
+                    _frame_int(frame, _FRAME_VALUE + 2),
+                )
+            else:
+                value = decode_quat32(_frame_int(frame, _FRAME_VALUE))
         else:
             value = (
-                float(frame.get(_FRAME_VALUE).value),
-                float(frame.get(_FRAME_VALUE + 1).value),
-                float(frame.get(_FRAME_VALUE + 2).value),
+                _frame_float(frame, _FRAME_VALUE),
+                _frame_float(frame, _FRAME_VALUE + 1),
+                _frame_float(frame, _FRAME_VALUE + 2),
             )
         keyframes.append(Keyframe(time=time, raw_time=raw_time, value=value))
     return AnimationChannel(name=name, kind=kind, keyframes=tuple(keyframes))

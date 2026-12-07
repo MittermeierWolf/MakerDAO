@@ -1,5 +1,6 @@
 #include "dao/world/animation.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -57,29 +58,18 @@ void digest_u16(hash::Fnv1a64& digest, std::uint16_t value) {
 
 }  // namespace
 
-std::array<double, 4> decode_quat32(std::uint32_t value) {
-  // Three 10-bit offset-binary fields, high to low (bits 22/12/2), scaled by
-  // sqrt(2); the low two bits name the dropped component, rebuilt positive.
-  const int groups[3] = {static_cast<int>((value >> 22) & 0x3FF),
-                         static_cast<int>((value >> 12) & 0x3FF),
-                         static_cast<int>((value >> 2) & 0x3FF)};
-  const int index = static_cast<int>(value & 0x3);
-  const double scale = kSqrt2 * 511.0;
+// Insert the rebuilt (positive) dropped component at `index` and renormalise.
+std::array<double, 4> rebuild_quat(int index, const std::array<double, 3>& ratios) {
+  double remainder = 1.0;
+  for (const double ratio : ratios) {
+    remainder -= ratio * ratio;
+  }
+  const double dropped = remainder > 0.0 ? std::sqrt(remainder) : 0.0;
   std::array<double, 4> components{0.0, 0.0, 0.0, 0.0};
   int stored = 0;
   for (int slot = 0; slot < 4; ++slot) {
-    if (slot == index) {
-      continue;
-    }
-    components[slot] = (static_cast<double>(groups[stored]) - 512.0) / scale;
-    ++stored;
+    components[slot] = (slot == index) ? dropped : ratios[stored++];
   }
-  double squares = 0.0;
-  for (const double component : components) {
-    squares += component * component;
-  }
-  const double remainder = 1.0 - squares;
-  components[index] = remainder > 0.0 ? std::sqrt(remainder) : 0.0;
   double length_sq = 0.0;
   for (const double component : components) {
     length_sq += component * component;
@@ -91,6 +81,37 @@ std::array<double, 4> decode_quat32(std::uint32_t value) {
     }
   }
   return components;
+}
+
+std::array<double, 4> decode_quat32(std::uint32_t value) {
+  // Three 10-bit offset-binary fields, high to low (bits 22/12/2), scaled by
+  // sqrt(2); the low two bits name the dropped component, rebuilt positive.
+  const double scale = kSqrt2 * 511.0;
+  const std::array<double, 3> ratios{
+      (static_cast<double>((value >> 22) & 0x3FF) - 512.0) / scale,
+      (static_cast<double>((value >> 12) & 0x3FF) - 512.0) / scale,
+      (static_cast<double>((value >> 2) & 0x3FF) - 512.0) / scale};
+  return rebuild_quat(static_cast<int>(value & 0x3), ratios);
+}
+
+std::array<double, 4> decode_quat64(std::uint64_t word) {
+  // 21/21/20-bit fields, high to low (bits 43/22/2), same offset-binary scheme.
+  const std::array<double, 3> ratios{
+      (static_cast<double>((word >> 43) & 0x1FFFFF) - 1048576.0) / (kSqrt2 * 1048575.0),
+      (static_cast<double>((word >> 22) & 0x1FFFFF) - 1048576.0) / (kSqrt2 * 1048575.0),
+      (static_cast<double>((word >> 2) & 0xFFFFF) - 524288.0) / (kSqrt2 * 524287.0)};
+  return rebuild_quat(static_cast<int>(word & 0x3), ratios);
+}
+
+std::array<double, 4> decode_quat48(int first, int second, int third) {
+  // Three 16-bit parts; the dropped place is in the low bits of the first two.
+  const double step = 2.0 / (kSqrt2 * 65535.0);
+  const std::array<double, 3> ratios{
+      (static_cast<double>(first & 0xFFFE) - 32767.5) * step,
+      (static_cast<double>(second & 0xFFFE) - 32767.5) * step,
+      (static_cast<double>(third) - 32767.5) * step};
+  const int place = ((first & 1) << 1) | (second & 1);
+  return rebuild_quat(place, ratios);
 }
 
 Animation parse_ani(std::span<const std::byte> data, std::string source) {
@@ -120,13 +141,21 @@ Animation parse_ani(std::span<const std::byte> data, std::string source) {
     }
     const auto* kind_field = channel_struct.get(kChannelKind);
     const std::int64_t kind_value = kind_field != nullptr ? kind_field->value.integer : 0;
+    int rotation_bits = 0;
     if (kind_value == 2) {
       channel.rotation = true;
+      rotation_bits = 32;
+    } else if (kind_value == 3) {
+      channel.rotation = true;
+      rotation_bits = 48;
+    } else if (kind_value == 4) {
+      channel.rotation = true;
+      rotation_bits = 64;
     } else if (kind_value == 6) {
       channel.rotation = false;
     } else {
-      throw UnsupportedAnimation(channel.name + ": channel kind " + std::to_string(kind_value) +
-                                 " (64-bit quaternion) is not decoded yet");
+      throw UnsupportedAnimation(channel.name + ": unknown channel kind " +
+                                 std::to_string(kind_value));
     }
     const auto* track_field = channel_struct.get(kChannelTrack);
     if (track_field == nullptr || track_field->value.kind != gff4::ValueKind::struct_value ||
@@ -155,7 +184,20 @@ Animation parse_ani(std::span<const std::byte> data, std::string source) {
         if (value_field == nullptr) {
           throw AnimationError("rotation frame has no value");
         }
-        keyframe.value = decode_quat32(static_cast<std::uint32_t>(value_field->value.integer));
+        if (rotation_bits == 64) {
+          keyframe.value = decode_quat64(static_cast<std::uint64_t>(value_field->value.integer));
+        } else if (rotation_bits == 48) {
+          const auto* second = frame.get(kFrameValue + 1);
+          const auto* third = frame.get(kFrameValue + 2);
+          if (second == nullptr || third == nullptr) {
+            throw AnimationError("48-bit rotation frame has too few values");
+          }
+          keyframe.value = decode_quat48(static_cast<int>(value_field->value.integer),
+                                         static_cast<int>(second->value.integer),
+                                         static_cast<int>(third->value.integer));
+        } else {
+          keyframe.value = decode_quat32(static_cast<std::uint32_t>(value_field->value.integer));
+        }
       } else {
         for (int component = 0; component < 3; ++component) {
           const auto* value_field = frame.get(kFrameValue + static_cast<std::uint32_t>(component));

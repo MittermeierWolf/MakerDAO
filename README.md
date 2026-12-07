@@ -39,9 +39,8 @@ Além dos containers e do GFF, o port lê a geometria e os assets de cena: malha
 esqueleto e pesos de skinning (`.mmh`) e clipes de animação (`.ani`). Um
 renderizador headless em software (`dao-view`, com janela SDL2 opcional) carrega
 modelo + material + textura, grava BMP (`--offscreen`), compõe vários modelos numa
-cena e aplica poses de bind/demo. A animação de 32 bits (animais) está
-decodificada e validada (paridade Python/C++ e render); rigs humanoides
-(quaternion de 64 bits) seguem pendentes
+cena e aplica poses de bind/demo. A animação de 32 bits (animais) e 64 bits
+(humanoides) está decodificada e validada (paridade Python/C++ e render)
 ([`docs/native/phase-22-animation.md`](docs/native/phase-22-animation.md)). Os
 grafos de conversa (`.dlg`) já têm oráculo em Python
 ([`docs/reverse-engineering/phase-23-dialog.md`](docs/reverse-engineering/phase-23-dialog.md));
@@ -256,8 +255,7 @@ As ferramentas foram instaladas fora deste repositório, em
 
 1. Portar o leitor `.dlg` (grafo de conversas) para o nativo, com digest idêntico
    ao oráculo.
-2. Implementar o quaternion de 64 bits dos humanoides (`kind=4`, 21/21/20 bits,
-   mesmo esquema do de 32 bits) e validar paridade/render.
+2. Implementar o leitor de `.cut` (`CUT V1.0`, `CURV`/`TRAN`) para cutscenes.
 3. Implementar a máquina virtual de `.ncs` e o sistema de eventos/quests.
 4. Passo de física/colisão (alimentar Jolt/Bullet com `.phy`/`.opf`) e
    pathfinding sobre a grade `NAVI`.

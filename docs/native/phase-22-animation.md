@@ -3,9 +3,9 @@
 ## Escopo
 
 Lê clipes de animação `.ani`, decodifica as curvas por osso e amostra poses ao
-longo do tempo, alimentando a mesma deformação por skinning da fase 20. Animais
-(quaternions de 32 bits) estão completos e validados; rigs humanoides (64 bits)
-ficam registrados como item aberto.
+longo do tempo, alimentando a mesma deformação por skinning da fase 20.
+Quaternions de 32 bits (animais) e 64 bits (humanoides) estão decodificados e
+validados.
 
 ## Resolvido — quaternion de 32 bits (fonte: ThedasIO)
 
@@ -46,7 +46,7 @@ O tipo (`0xfa1`) é o tamanho/codificação do valor:
 | tipo | significado |
 |------|-------------|
 | 2 | rotação, quaternion comprimido em **32 bits** (`uint32`) |
-| 4 | rotação, quaternion comprimido em **64 bits** (`uint64`) — rigs humanoides; **não decodificado ainda** |
+| 4 | rotação, quaternion comprimido em **64 bits** (`uint64`) — rigs humanoides |
 | 6 | translação, 3 × `float32` |
 
 O nome do canal casa com um nó do esqueleto por nome, sem diferenciar caixa
@@ -142,20 +142,24 @@ tempo conhecido, ou um export `.ani.xml` do Toolset para dezenas de quadros e
 casar com os inteiros. Até então, `dao-view --anim` avisa e não deve ser tido
 como pose correta.
 
-## Item aberto: quaternion de 64 bits
+## Resolvido — quaternion de 64 bits (humanoides)
 
-Rigs humanoides (ex.: `c_ash.*.ani`, `bronto.*.ani`) usam `kind=4`, valor
-`uint64`. Fatos observados, ainda sem decodificação confirmada:
+Rigs humanoides (ex.: `c_ash.*.ani`) usam `kind=4`, valor `uint64`, com o mesmo
+esquema do de 32 bits em precisão maior: campos de **21/21/20 bits** de cima para
+baixo (bits 43/22/2), escala `(campo - centro) / (sqrt2 * (centro - 1))` com
+`centro = 2^(bits-1)`, índice nos 2 bits baixos e componente omitida
+reconstruída positiva + renormalização. Há também o variante de 48 bits
+(`kind=3`, três partes de 16 bits, posição omitida nos bits baixos das duas
+primeiras). Implementados em `animation.py` (`decode_quat64`/`decode_quat48`) e
+`animation.cpp`.
 
-- ossos parados (ex.: `god_rotation`, `ashleftsneer`) têm valores como
-  `0x8000040000200003` e `0x80000400001FFFFF`, que diferem só nos bits baixos;
-- o padrão sugere componentes em torno de `0x80000`/`0x1FFFFF` (≈ 2^19/2^21),
-  mas nenhum recorte testado (3×20/21 bits, 4×16 bits, ordens e sinais) casou
-  com as rotações de bind de forma consistente.
-
-Enquanto não for decodificado, `parse_ani`/`read_ani_bytes` levantam
-`UnsupportedAnimation` (não produzem pose errada) e o comparador conta esses
-clipes como `unsupported_64`.
+Validação: `0x80000400001FFFFF` (padrão de identidade) decodifica em `(0,0,0,1)`;
+`c_ash.p.ani` e `c_ash.rdy.ani` (64 bits) ficam com salto máximo ~3°/2° entre
+keyframes; `compare_animation.py` passa a comparar os clipes de 64 bits
+(`unsupported_64` = 0, 0 falhas). Regressão em
+`tests/test_animation.py::test_decode_quat64_identity`. Os saltos grandes que
+restam em `c_ash.abilities.ani` são de canais de 32 bits e são movimento real
+(pose de habilidade).
 
 ## Arquivos
 

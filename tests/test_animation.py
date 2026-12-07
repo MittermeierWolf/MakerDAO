@@ -9,6 +9,7 @@ from dao_port.animation import (
     AnimationChannel,
     Keyframe,
     decode_quat32,
+    decode_quat64,
     sample_channel,
     sample_local,
 )
@@ -60,6 +61,17 @@ def test_decode_field_order_high_to_low():
     expected = (0.492622, 0.505306, 0.492622, -0.509228)
     for got, want in zip(quaternion, expected):
         assert abs(got - want) < 1e-5
+    assert abs(sum(c * c for c in quaternion) - 1.0) < 1e-6
+
+
+def test_decode_quat64_identity():
+    # 21/21/20-bit fields, index 3 (w rebuilt): the identity pattern used by the
+    # first key of a humanoid clip must decode to (0, 0, 0, 1).
+    quaternion = decode_quat64(0x80000400001FFFFF)
+    assert abs(quaternion[0]) < 1e-5
+    assert abs(quaternion[1]) < 1e-5
+    assert abs(quaternion[2]) < 1e-5
+    assert abs(quaternion[3] - 1.0) < 1e-5
     assert abs(sum(c * c for c in quaternion) - 1.0) < 1e-6
 
 
