@@ -41,6 +41,7 @@ add_library(dao_core STATIC
   src/world/material.cpp
   src/world/mesh.cpp
   src/world/model.cpp
+  src/world/animation.cpp
   src/world/model_collision.cpp
   src/world/navigation.cpp
   src/world/room_layout.cpp
@@ -150,6 +151,10 @@ dao_enable_warnings(dao-skeleton)
 add_executable(dao-skin tools/dao-skin.cpp)
 target_link_libraries(dao-skin PRIVATE dao_core)
 dao_enable_warnings(dao-skin)
+
+add_executable(dao-anim tools/dao-anim.cpp)
+target_link_libraries(dao-anim PRIVATE dao_core)
+dao_enable_warnings(dao-anim)
 
 # The renderer tool is optional: it links SDL2 and is the only presentation
 # binary. The headless runtime and all other tools build without it.
@@ -266,4 +271,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-skinning-tests PRIVATE dao_core)
   dao_enable_warnings(dao-skinning-tests)
   add_test(NAME skinning COMMAND dao-skinning-tests)
+
+  add_executable(dao-anim-tests tests/animation_tests.cpp)
+  target_link_libraries(dao-anim-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-anim-tests)
+  add_test(NAME animation COMMAND dao-anim-tests)
 endif()

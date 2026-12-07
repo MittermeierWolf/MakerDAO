@@ -1,0 +1,71 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "dao/physics/pose.hpp"
+#include "dao/world/model.hpp"
+
+namespace dao::world {
+
+/// One animation keyframe: time in seconds and the decoded value.
+struct AnimKeyframe {
+  double time = 0.0;
+  std::uint16_t raw_time = 0;   // uint16 fraction of the clip length
+  std::array<double, 4> value{};  // (x, y, z, w) quaternion or (x, y, z) vector
+};
+
+/// One animated channel (one node's rotation or translation track).
+struct AnimChannel {
+  std::string name;  // e.g. "left_calf_rotation"
+  bool rotation = true;
+  std::vector<AnimKeyframe> keyframes;
+};
+
+/// A decoded ``.ani`` animation clip (GFF4 ``ANI V0.1``).
+struct Animation {
+  std::string name;
+  double length = 0.0;
+  std::vector<AnimChannel> channels;
+  std::uint64_t digest = 0;
+};
+
+class AnimationError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+/// Raised for clips this reader does not decode yet (64-bit quaternions).
+class UnsupportedAnimation : public AnimationError {
+ public:
+  using AnimationError::AnimationError;
+};
+
+/// Unpack a 32-bit compressed quaternion into ``(x, y, z, w)``.
+[[nodiscard]] std::array<double, 4> decode_quat32(std::uint32_t value);
+
+/// Decode one in-memory ``.ani`` payload.
+[[nodiscard]] Animation parse_ani(std::span<const std::byte> data, std::string source = {});
+
+/// Read one ``.ani`` file from disk.
+[[nodiscard]] Animation read_ani(const std::filesystem::path& path);
+
+/// Sample a channel at ``t`` seconds (clamped; linear / nlerp), matching the
+/// Python oracle.
+[[nodiscard]] std::array<double, 4> sample_channel(const AnimChannel& channel, double t);
+
+/// Channel name without its ``_rotation``/``_translation`` suffix.
+[[nodiscard]] std::string channel_node_name(std::string_view channel_name);
+
+/// Per-node local world poses (translation + rotation) at ``t``; nodes without a
+/// channel keep their bind transform. Ready for ``deform``.
+[[nodiscard]] std::vector<physics::Pose> sample_poses(const Animation& animation,
+                                                      const Skeleton& skeleton, double t);
+
+}  // namespace dao::world

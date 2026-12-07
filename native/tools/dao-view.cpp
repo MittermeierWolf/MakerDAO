@@ -35,6 +35,7 @@
 #include "dao/render/dds.hpp"
 #include "dao/world/material.hpp"
 #include "dao/world/model.hpp"
+#include "dao/world/animation.hpp"
 #include "dao/world/skinning.hpp"
 
 namespace fs = std::filesystem;
@@ -129,7 +130,8 @@ struct Scene {
 }
 
 [[nodiscard]] Scene load_scene(const ResourceManager& manager, std::string_view model_base,
-                               std::string_view pose_mode) {
+                               std::string_view pose_mode, std::string_view anim_name,
+                               double anim_time) {
   const auto mmh_name = std::string(model_base) + ".mmh";
   const auto mmh_resolution = manager.resolve(mmh_name);
   if (!mmh_resolution.winner) {
@@ -157,12 +159,24 @@ struct Scene {
   Scene scene;
   scene.model = dao::world::build_render_model(mesh, hierarchy);
 
-  // Deform the vertices with the skeleton when a non-bind pose is requested.
-  if (pose_mode != "bind") {
+  // Deform the vertices with the skeleton when a pose or animation is requested.
+  if (!anim_name.empty() || pose_mode != "bind") {
     const auto skeleton = dao::world::parse_skeleton(mmh_bytes, mmh_candidate.name);
     if (skeleton.bone_count > 0) {
       std::vector<dao::physics::Pose> worlds;
-      if (pose_mode == "demo") {
+      if (!anim_name.empty()) {
+        const auto anim_resolution = manager.resolve(std::string(anim_name));
+        if (!anim_resolution.winner) {
+          throw std::runtime_error("animation not found: " + std::string(anim_name));
+        }
+        const auto& anim_candidate = *anim_resolution.winner;
+        const auto anim_bytes = dao::content::read_entry_payload(
+            manager.root() / anim_candidate.container, anim_candidate.name);
+        const auto animation = dao::world::parse_ani(anim_bytes, anim_candidate.name);
+        worlds = dao::world::sample_poses(animation, skeleton, anim_time);
+        std::cout << "animation " << animation.name << " t=" << anim_time << "/"
+                  << animation.length << '\n';
+      } else if (pose_mode == "demo") {
         worlds = dao::world::node_world_poses(skeleton, dao::world::demo_pose_local(skeleton));
       }
       const auto skin = dao::world::read_skin_data(mesh);
@@ -458,6 +472,8 @@ int main(int argc, char** argv) {
     fs::path root;
     std::string model;
     std::string pose = "bind";
+    std::string anim;
+    double anim_time = 0.0;
     fs::path offscreen;
     int width = 800;
     int height = 600;
@@ -466,7 +482,7 @@ int main(int argc, char** argv) {
       const std::string_view argument = argv[index];
       if (argument == "-h" || argument == "--help") {
         std::cout << "usage: dao-view <root> --model <base-name> [--offscreen <out.bmp>]\n"
-                     "                         [--width W] [--height H] [--pose bind|demo]\n"
+                     "                         [--width W] [--height H] [--pose bind|demo] [--anim clip.ani --time T]\n"
                      "       (arrow keys rotate, ESC quits the interactive view)\n";
         return 0;
       }
@@ -498,6 +514,16 @@ int main(int argc, char** argv) {
         if (pose != "bind" && pose != "demo") {
           throw std::runtime_error("--pose must be 'bind' or 'demo'");
         }
+      } else if (argument == "--anim") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--anim requires a clip name");
+        }
+        anim = argv[++index];
+      } else if (argument == "--time") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--time requires a value");
+        }
+        anim_time = std::stod(argv[++index]);
       } else if (argument.starts_with('-')) {
         throw std::runtime_error("unknown option: " + std::string(argument));
       } else if (root.empty()) {
@@ -511,7 +537,7 @@ int main(int argc, char** argv) {
     }
 
     ResourceManager manager(root, std::move(options));
-    const Scene scene = load_scene(manager, model, pose);
+    const Scene scene = load_scene(manager, model, pose, anim, anim_time);
     if (scene.model.submeshes.empty()) {
       throw std::runtime_error("model has no renderable sub-meshes");
     }

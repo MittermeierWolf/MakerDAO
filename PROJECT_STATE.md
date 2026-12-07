@@ -553,16 +553,27 @@ de referência e dados.
   `compare_skinning.py` (digest FNV-1a64 de nomes, contagens e posições
   deformadas em bind + pose de demo): 300 modelos, 0 falhas. `dao-view` ganha
   `--pose bind|demo`. `docs/native/phase-20-skinning.md`.
+- Animação (`.ani`, GFF4 `ANI V0.1`): `src/dao_port/animation.py` e
+  `native/src/world/animation.cpp` leem os canais por osso (rotação/translação),
+  decodificam o quaternion comprimido de 32 bits ("menor de três": 3×10 bits,
+  componente omitida reconstruída por norma; `f(k)=(k-512)·√0.5/512`) e amostram
+  poses ao longo do tempo (lerp/nlerp; tempo = `uint16`/65535 · duração). Nós
+  sem canal mantêm o bind; o nome do canal casa o nó sem diferenciar caixa.
+  Comparador `compare_animation.py` (digest de nome, duração e cada quadro): 400
+  clipes, 0 falhas. `dao-view --anim <clipe> --time <t>` anima o personagem.
+  Rigs humanoides usam quaternion de **64 bits** (`kind=4`, `uint64`), ainda não
+  decodificado — o leitor levanta `UnsupportedAnimation` e o comparador conta
+  esses clipes como `unsupported_64` (214 na amostra). `docs/native/phase-22-animation.md`.
 - Correção GFF3: `DataOrDataOffset` de structs com `FieldCount == 1` é índice
   direto da tabela de fields; somente structs com vários campos apontam por
   offset em bytes para field-indices (GFF BioWare, tabela 3.3). Os parsers
   Python/C++ rejeitavam casos válidos como offset 37 antes desta correção. Os
   680 `.are` continuam com digests idênticos após a mudança.
-- Suíte de testes: 215 testes Python + suíte nativa (21 executáveis: container,
+- Suíte de testes: 220 testes Python + suíte nativa (22 executáveis: container,
   GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
   área/navegação, colisão, cena de área/gerenciador de recursos, objetos de
   área, templates, campanha, runtime, talk table, talk table set, malhas,
-  DDS, material, modelo e skinning)
+  DDS, material, modelo, skinning e animação)
   passando. A suíte cobre catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
@@ -671,18 +682,19 @@ de referência e dados.
 
 ## Next Move
 
-Esqueleto, skinning e **deformação** prontos e validados: pose de bind composta
-por nó, `pose_world · inverse(bind_world)` por osso e `Σ wᵢ · Mᵢ · v` em
-lockstep Python/C++ (300 modelos, 0 falhas), e `dao-view --pose bind|demo`
-renderiza o `c_chicken` deformado (`docs/native/phase-20-skinning.md`).
+Esqueleto, skinning, deformação e **animação** (animais) prontos e validados:
+pose de bind composta por nó, `pose_world · inverse(bind_world)` por osso,
+`Σ wᵢ · Mᵢ · v`, e clipes `.ani` amostrados por tempo (400 clipes, 0 falhas),
+com `dao-view --anim/--time` animando o personagem. Os `xprt` do `.mmh` são
+metadados de export (`gob_gobtranslation`…), não curvas de animação — as curvas
+estão nos `.ani`.
 
-Próximo passo: **animação** — obter clipes e amostrar poses por tempo para
-alimentar a mesma deformação. Investigar primeiro os `xprt` do `.mmh` (34 no
-`c_chicken`, ~2 por nó) para saber se carregam curvas de animação por osso; se
-não, ler `.cut` (`CUT V1.0`, rótulos `CURV`/`TRAN`) para cutscenes. Depois:
-LODs (`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de busca
-de containers (as duas últimas corroboradas estaticamente, ver
-`docs/reverse-engineering/phase-21-recomp-cross-check.md`).
+Próximo passo: **quaternion de 64 bits** (rigs humanoides, `kind=4`) — decifrar
+o recorte de bits usando como âncora as rotações de bind já conhecidas (ossos
+parados como `god_rotation`/`ashleftsneer`). Depois `.cut` (`CUT V1.0`,
+`CURV`/`TRAN`) para cutscenes, LODs (`_ll`), ordem de merge das talk tables,
+escolha base/`_f` e ordem de busca de containers (as duas últimas corroboradas
+estaticamente, ver `docs/reverse-engineering/phase-21-recomp-cross-check.md`).
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.

@@ -1,0 +1,304 @@
+#include "dao/world/animation.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "dao/gff4/gff4.hpp"
+#include "dao/hash/fnv1a.hpp"
+
+namespace dao::world {
+
+namespace {
+
+// GFF4 field labels used by ANI V0.1.
+constexpr std::uint32_t kAnimChannels = 0xFA5;
+constexpr std::uint32_t kAnimName = 0xFA6;
+constexpr std::uint32_t kAnimLength = 0xFA9;
+constexpr std::uint32_t kChannelName = 0xFA0;
+constexpr std::uint32_t kChannelKind = 0xFA1;
+constexpr std::uint32_t kChannelTrack = 0xFA4;
+constexpr std::uint32_t kFrameTime = 0xFC3;
+constexpr std::uint32_t kFrameValue = 0xFC4;
+
+// sqrt(0.5) rounded to a double; written literally so compile-time constant
+// folding cannot differ from Python's runtime math.sqrt(0.5) by one ULP.
+const double kQuatScale = 0.7071067811865476 / 512.0;
+
+[[nodiscard]] std::string strip_null(std::string text) {
+  while (!text.empty() && text.back() == '\0') {
+    text.pop_back();
+  }
+  return text;
+}
+
+[[nodiscard]] std::string lower(std::string_view text) {
+  std::string result(text);
+  for (char& ch : result) {
+    if (ch >= 'A' && ch <= 'Z') {
+      ch = static_cast<char>(ch - 'A' + 'a');
+    }
+  }
+  return result;
+}
+
+void digest_u16(hash::Fnv1a64& digest, std::uint16_t value) {
+  const std::byte bytes[2] = {static_cast<std::byte>(value & 0xFF),
+                              static_cast<std::byte>((value >> 8) & 0xFF)};
+  digest.add(std::span<const std::byte>(bytes, 2));
+}
+
+}  // namespace
+
+std::array<double, 4> decode_quat32(std::uint32_t value) {
+  const int groups[3] = {static_cast<int>((value >> 2) & 0x3FF),
+                         static_cast<int>((value >> 12) & 0x3FF),
+                         static_cast<int>((value >> 22) & 0x3FF)};
+  const int index = static_cast<int>(value & 0x3);
+  std::array<double, 4> components{0.0, 0.0, 0.0, 0.0};
+  int stored = 0;
+  for (int slot = 0; slot < 4; ++slot) {
+    if (slot == index) {
+      continue;
+    }
+    components[slot] = (static_cast<double>(groups[stored]) - 512.0) * kQuatScale;
+    ++stored;
+  }
+  double squares = 0.0;
+  for (const double component : components) {
+    squares += component * component;
+  }
+  const double remainder = 1.0 - squares;
+  components[index] = remainder > 0.0 ? std::sqrt(remainder) : 0.0;
+  return components;
+}
+
+Animation parse_ani(std::span<const std::byte> data, std::string source) {
+  const auto document = gff4::parse_gff4(data, source);
+  if (!document.top_level) {
+    throw AnimationError("missing .ani top-level struct");
+  }
+  const auto& top = *document.top_level;
+  const auto* length_field = top.get(kAnimLength);
+  const auto* channels_field = top.get(kAnimChannels);
+  if (length_field == nullptr || channels_field == nullptr) {
+    throw AnimationError("not a readable .ani document");
+  }
+  Animation animation;
+  animation.length = length_field->value.number;
+  if (const auto* name_field = top.get(kAnimName); name_field != nullptr) {
+    animation.name = strip_null(name_field->value.text);
+  }
+  for (const auto& channel_value : channels_field->value.list) {
+    if (channel_value.kind != gff4::ValueKind::struct_value || !channel_value.structure) {
+      continue;
+    }
+    const auto& channel_struct = *channel_value.structure;
+    AnimChannel channel;
+    if (const auto* name_field = channel_struct.get(kChannelName); name_field != nullptr) {
+      channel.name = strip_null(name_field->value.text);
+    }
+    const auto* kind_field = channel_struct.get(kChannelKind);
+    const std::int64_t kind_value = kind_field != nullptr ? kind_field->value.integer : 0;
+    if (kind_value == 2) {
+      channel.rotation = true;
+    } else if (kind_value == 6) {
+      channel.rotation = false;
+    } else {
+      throw UnsupportedAnimation(channel.name + ": channel kind " + std::to_string(kind_value) +
+                                 " (64-bit quaternion) is not decoded yet");
+    }
+    const auto* track_field = channel_struct.get(kChannelTrack);
+    if (track_field == nullptr || track_field->value.kind != gff4::ValueKind::struct_value ||
+        !track_field->value.structure || track_field->value.structure->fields.empty()) {
+      throw AnimationError("channel track is missing");
+    }
+    const auto& list_struct = *track_field->value.structure->fields.front().value.structure;
+    const auto* frames_field = list_struct.get(kChannelTrack);
+    if (frames_field == nullptr || frames_field->value.kind != gff4::ValueKind::list) {
+      throw AnimationError("channel frame list is malformed");
+    }
+    for (const auto& frame_value : frames_field->value.list) {
+      if (frame_value.kind != gff4::ValueKind::struct_value || !frame_value.structure) {
+        continue;
+      }
+      const auto& frame = *frame_value.structure;
+      AnimKeyframe keyframe;
+      const auto* time_field = frame.get(kFrameTime);
+      if (time_field == nullptr) {
+        throw AnimationError("frame has no time");
+      }
+      keyframe.raw_time = static_cast<std::uint16_t>(time_field->value.integer);
+      keyframe.time = static_cast<double>(keyframe.raw_time) / 65535.0 * animation.length;
+      if (channel.rotation) {
+        const auto* value_field = frame.get(kFrameValue);
+        if (value_field == nullptr) {
+          throw AnimationError("rotation frame has no value");
+        }
+        keyframe.value = decode_quat32(static_cast<std::uint32_t>(value_field->value.integer));
+      } else {
+        for (int component = 0; component < 3; ++component) {
+          const auto* value_field = frame.get(kFrameValue + static_cast<std::uint32_t>(component));
+          if (value_field == nullptr) {
+            throw AnimationError("translation frame has no value");
+          }
+          keyframe.value[component] = value_field->value.number;
+        }
+      }
+      channel.keyframes.push_back(keyframe);
+    }
+    animation.channels.push_back(std::move(channel));
+  }
+
+  hash::Fnv1a64 digest;
+  digest.str(animation.name);
+  digest.f64(animation.length);
+  digest.u32(static_cast<std::uint32_t>(animation.channels.size()));
+  for (const auto& channel : animation.channels) {
+    digest.str(channel.name);
+    digest.str(channel.rotation ? "rotation" : "translation");
+    digest.u32(static_cast<std::uint32_t>(channel.keyframes.size()));
+    const std::size_t components = channel.rotation ? 4 : 3;
+    for (const auto& keyframe : channel.keyframes) {
+      digest_u16(digest, keyframe.raw_time);
+      for (std::size_t component = 0; component < components; ++component) {
+        digest.f64(keyframe.value[component]);
+      }
+    }
+  }
+  animation.digest = digest.value();
+  return animation;
+}
+
+Animation read_ani(const std::filesystem::path& path) {
+  std::ifstream stream(path, std::ios::binary);
+  if (!stream) {
+    throw AnimationError("cannot open .ani file: " + path.string());
+  }
+  const std::vector<char> buffer((std::istreambuf_iterator<char>(stream)),
+                                 std::istreambuf_iterator<char>());
+  std::vector<std::byte> bytes(buffer.size());
+  if (!buffer.empty()) {
+    std::memcpy(bytes.data(), buffer.data(), buffer.size());
+  }
+  return parse_ani(bytes, path.string());
+}
+
+namespace {
+
+[[nodiscard]] std::array<double, 4> interpolate(const AnimKeyframe& first,
+                                                const AnimKeyframe& second, double alpha,
+                                                bool rotation) {
+  if (rotation) {
+    double dot = 0.0;
+    for (int component = 0; component < 4; ++component) {
+      dot += first.value[component] * second.value[component];
+    }
+    const double sign = dot < 0.0 ? -1.0 : 1.0;
+    std::array<double, 4> blended{};
+    double norm = 0.0;
+    for (int component = 0; component < 4; ++component) {
+      const double target = sign * second.value[component];
+      blended[component] = first.value[component] + (target - first.value[component]) * alpha;
+      norm += blended[component] * blended[component];
+    }
+    norm = std::sqrt(norm);
+    if (norm > 0.0) {
+      for (double& component : blended) {
+        component /= norm;
+      }
+      return blended;
+    }
+    return first.value;
+  }
+  std::array<double, 4> blended{};
+  for (int component = 0; component < 3; ++component) {
+    blended[component] = first.value[component] +
+                         (second.value[component] - first.value[component]) * alpha;
+  }
+  return blended;
+}
+
+}  // namespace
+
+std::array<double, 4> sample_channel(const AnimChannel& channel, double t) {
+  const auto& keyframes = channel.keyframes;
+  if (keyframes.empty()) {
+    throw AnimationError("channel has no keyframes");
+  }
+  if (t <= keyframes.front().time) {
+    return keyframes.front().value;
+  }
+  if (t >= keyframes.back().time) {
+    return keyframes.back().value;
+  }
+  for (std::size_t index = 0; index + 1 < keyframes.size(); ++index) {
+    const auto& first = keyframes[index];
+    const auto& second = keyframes[index + 1];
+    if (first.time <= t && t <= second.time) {
+      const double span = second.time - first.time;
+      const double alpha = span <= 0.0 ? 0.0 : (t - first.time) / span;
+      return interpolate(first, second, alpha, channel.rotation);
+    }
+  }
+  return keyframes.back().value;
+}
+
+std::string channel_node_name(std::string_view channel_name) {
+  for (const std::string_view suffix : {"_rotation", "_translation"}) {
+    if (channel_name.size() >= suffix.size() &&
+        channel_name.substr(channel_name.size() - suffix.size()) == suffix) {
+      return std::string(channel_name.substr(0, channel_name.size() - suffix.size()));
+    }
+  }
+  return std::string(channel_name);
+}
+
+std::vector<physics::Pose> sample_poses(const Animation& animation, const Skeleton& skeleton,
+                                        double t) {
+  std::vector<char> assigned(animation.channels.size(), 0);
+  std::vector<std::array<double, 4>> translations(skeleton.nodes.size());
+  std::vector<std::array<double, 4>> rotations(skeleton.nodes.size());
+  for (std::size_t index = 0; index < skeleton.nodes.size(); ++index) {
+    translations[index] = {skeleton.nodes[index].translation[0],
+                           skeleton.nodes[index].translation[1],
+                           skeleton.nodes[index].translation[2], 1.0};
+    rotations[index] = {skeleton.nodes[index].rotation[0], skeleton.nodes[index].rotation[1],
+                        skeleton.nodes[index].rotation[2], skeleton.nodes[index].rotation[3]};
+  }
+  for (std::size_t channel_index = 0; channel_index < animation.channels.size(); ++channel_index) {
+    const auto& channel = animation.channels[channel_index];
+    const std::string node_name = lower(channel_node_name(channel.name));
+    for (std::size_t index = 0; index < skeleton.nodes.size(); ++index) {
+      if (lower(skeleton.nodes[index].name) != node_name) {
+        continue;
+      }
+      const auto value = sample_channel(channel, t);
+      if (channel.rotation) {
+        rotations[index] = value;
+      } else {
+        translations[index] = {value[0], value[1], value[2], 1.0};
+      }
+      break;
+    }
+  }
+  std::vector<physics::Pose> poses;
+  poses.reserve(skeleton.nodes.size());
+  for (std::size_t index = 0; index < skeleton.nodes.size(); ++index) {
+    const std::array<double, 3> position{translations[index][0], translations[index][1],
+                                         translations[index][2]};
+    const std::array<double, 4> orientation{rotations[index][0], rotations[index][1],
+                                            rotations[index][2], rotations[index][3]};
+    poses.push_back(physics::pose_from(&position, &orientation));
+  }
+  return poses;
+}
+
+}  // namespace dao::world
