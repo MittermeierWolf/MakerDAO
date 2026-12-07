@@ -659,8 +659,21 @@ de referência e dados.
   `read_entry_payload` (igual às ferramentas nativas) e revalidado em todos os
   comparadores + render de referência. `docs/reverse-engineering/phase-23-dialog.md`.
 
+- Cutscenes (`.cut`, GFF4 `CUT V1.0`): topo = *stage* (tag `0x1389`, `.cub`
+  `0x138f`, duração `0x1388`, flag `0x1398`, curvas `0x1393`) com `0x1450`
+  atores; cada ator tem tag/template/índice e trilhas (`0x1456`: tipo `0x14b4`,
+  início `0x14b5`, fim `0x14b6`, keyframes `0x14b7`, nome `0x1591`). Leitor
+  Python `src/dao_port/cutscene.py` e nativo (`native/src/world/cutscene.cpp`,
+  `native/tools/dao-cut.cpp`) com digest FNV-1a64 idêntico. Invariante
+  início<=fim 9.437/9.437 em 120 arquivos; varredura 200 arquivos 0 erros;
+  `compare_cutscene.py` 3.156 checks / 0 divergências (542 V2.2 pulados).
+  `docs/reverse-engineering/phase-24-cutscene.md`. `CURV`/keyframes/eventos ainda
+  não decodificados.
+
 ### Active
 
+- Decodificar `CURV` (curvas de câmera) e o `.cub` (GFF `ANBT`) para montar e
+  tocar cutscenes; semântica dos ids de trilha e da flag `0x1398`.
 - Portar o leitor `.dlg` para `native/src/dialog` com digest idêntico ao oracle
   (a serialização `canonical` já está definida em `dialog.py`).
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
@@ -718,9 +731,10 @@ Animação **64 bits também resolvida** (humanoides, `kind=4`, 21/21/20 bits, e
 variante de 48 bits `kind=3`), em Python e C++, com paridade de clipes
 (`unsupported_64` = 0) e clipes de pose humanoides suaves.
 
-Próximo passo: **`.cut`** (`CUT V1.0`, `CURV`/`TRAN`) para cutscenes, LODs (`_ll`), ordem de merge
-das talk tables, escolha base/`_f` e ordem de busca de containers (as duas
-últimas corroboradas estaticamente, ver
+Próximo passo: leitor `.cut` estrutural **pronto** (Python+C++, 3.156 checks, 0
+divergências). A seguir: decodificar `CURV`/`.cub` para tocar cutscenes; depois
+LODs (`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de busca
+de containers (as duas últimas corroboradas estaticamente, ver
 `docs/reverse-engineering/phase-21-recomp-cross-check.md`).
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,

@@ -44,7 +44,9 @@ cena e aplica poses de bind/demo. A animação de 32 bits (animais) e 64 bits
 ([`docs/native/phase-22-animation.md`](docs/native/phase-22-animation.md)). Os
 grafos de conversa (`.dlg`) já têm oráculo em Python
 ([`docs/reverse-engineering/phase-23-dialog.md`](docs/reverse-engineering/phase-23-dialog.md));
-o porte nativo é o próximo item.
+o porte nativo é o próximo item. As cutscenes (`.cut`, `CUT V1.0`) têm leitor
+estrutural nativo validado (stage, atores e trilhas; digest Python↔C++)
+([`docs/reverse-engineering/phase-24-cutscene.md`](docs/reverse-engineering/phase-24-cutscene.md)).
 
 ## Núcleo nativo
 
@@ -194,6 +196,8 @@ native/build/dao-skeleton "<root>" --scan
 native/build/dao-skin     "<root>" --scan          # esqueleto + pesos + deformação
 native/build/dao-anim     "<root>" --scan          # clipes .ani (paridade de bytes)
 native/build/dao-anim     "<root>" --anim c_chicken.wkf.ani
+native/build/dao-cut      "<root>" --cut 012.cut --verbose   # cutscene (.cut)
+native/build/dao-cut      "<root>" --scan --limit 50
 
 # renderizador headless (z-buffer em software) e composição de cena
 native/build/dao-view "<root>" --model plc_dwarfcrown --offscreen crown.bmp
@@ -212,6 +216,7 @@ PYTHONPATH=src python3 native/tools/compare_dds.py       "<root>" --limit 200
 PYTHONPATH=src python3 native/tools/compare_material.py  "<root>" --limit 300
 PYTHONPATH=src python3 native/tools/compare_skinning.py  "<root>" --limit 300
 PYTHONPATH=src python3 native/tools/compare_animation.py "<root>" --limit 400
+PYTHONPATH=src python3 native/tools/compare_cutscene.py  "<root>" --limit 200
 PYTHONPATH=src python3 native/tools/render_scene.py      "<root>"
 PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # oráculo .dlg
 ```
@@ -255,7 +260,8 @@ As ferramentas foram instaladas fora deste repositório, em
 
 1. Portar o leitor `.dlg` (grafo de conversas) para o nativo, com digest idêntico
    ao oráculo.
-2. Implementar o leitor de `.cut` (`CUT V1.0`, `CURV`/`TRAN`) para cutscenes.
+2. Decodificar as curvas de câmera (`CURV`) e o `.cub` para montar e tocar
+   cutscenes.
 3. Implementar a máquina virtual de `.ncs` e o sistema de eventos/quests.
 4. Passo de física/colisão (alimentar Jolt/Bullet com `.phy`/`.opf`) e
    pathfinding sobre a grade `NAVI`.
