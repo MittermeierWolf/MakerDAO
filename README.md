@@ -47,6 +47,8 @@ grafos de conversa (`.dlg`) já têm oráculo em Python
 o porte nativo é o próximo item. As cutscenes (`.cut`, `CUT V1.0`) têm leitor
 estrutural nativo validado (stage, atores e trilhas; digest Python↔C++)
 ([`docs/reverse-engineering/phase-24-cutscene.md`](docs/reverse-engineering/phase-24-cutscene.md)).
+Os blend trees de cutscene (`.cub`, `ANBT V1.0`) também têm leitor nativo validado
+([`docs/reverse-engineering/phase-25-cub.md`](docs/reverse-engineering/phase-25-cub.md)).
 
 ## Núcleo nativo
 
@@ -198,6 +200,8 @@ native/build/dao-anim     "<root>" --scan          # clipes .ani (paridade de by
 native/build/dao-anim     "<root>" --anim c_chicken.wkf.ani
 native/build/dao-cut      "<root>" --cut 012.cut --verbose   # cutscene (.cut)
 native/build/dao-cut      "<root>" --scan --limit 50
+native/build/dao-cub      "<root>" --cub 117087.cub --verbose   # blend tree (.cub)
+native/build/dao-cub      "<root>" --scan --limit 50
 
 # renderizador headless (z-buffer em software) e composição de cena
 native/build/dao-view "<root>" --model plc_dwarfcrown --offscreen crown.bmp
@@ -217,6 +221,7 @@ PYTHONPATH=src python3 native/tools/compare_material.py  "<root>" --limit 300
 PYTHONPATH=src python3 native/tools/compare_skinning.py  "<root>" --limit 300
 PYTHONPATH=src python3 native/tools/compare_animation.py "<root>" --limit 400
 PYTHONPATH=src python3 native/tools/compare_cutscene.py  "<root>" --limit 200
+PYTHONPATH=src python3 native/tools/compare_cub.py       "<root>" --limit 200
 PYTHONPATH=src python3 native/tools/render_scene.py      "<root>"
 PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # oráculo .dlg
 ```
@@ -260,8 +265,8 @@ As ferramentas foram instaladas fora deste repositório, em
 
 1. Portar o leitor `.dlg` (grafo de conversas) para o nativo, com digest idêntico
    ao oráculo.
-2. Decodificar as curvas de câmera (`CURV`) e o `.cub` para montar e tocar
-   cutscenes.
+2. Decodificar as curvas de câmera (`CURV`, splines `VERT`/`TRAN`) e montar a
+   cena a partir de `.cub`/`.ani`.
 3. Implementar a máquina virtual de `.ncs` e o sistema de eventos/quests.
 4. Passo de física/colisão (alimentar Jolt/Bullet com `.phy`/`.opf`) e
    pathfinding sobre a grade `NAVI`.
