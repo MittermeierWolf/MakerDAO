@@ -34,6 +34,18 @@ O núcleo nativo começa pela camada de containers, validada byte a byte contra
 os leitores Python: consulte
 [`docs/native/phase-1-container-core.md`](docs/native/phase-1-container-core.md).
 
+Além dos containers e do GFF, o port lê a geometria e os assets de cena: malhas
+(`.msh`), modelos/hierarquia (`.mmh`), materiais (`.mao`), texturas (`.dds`),
+esqueleto e pesos de skinning (`.mmh`) e clipes de animação (`.ani`). Um
+renderizador headless em software (`dao-view`, com janela SDL2 opcional) carrega
+modelo + material + textura, grava BMP (`--offscreen`), compõe vários modelos numa
+cena e aplica poses de bind/demo. A leitura de `.ani` tem paridade de bytes com o
+oráculo, mas a pose animada ainda não fecha para rotações grandes
+([`docs/native/phase-22-animation.md`](docs/native/phase-22-animation.md)). Os
+grafos de conversa (`.dlg`) já têm oráculo em Python
+([`docs/reverse-engineering/phase-23-dialog.md`](docs/reverse-engineering/phase-23-dialog.md));
+o porte nativo é o próximo item.
+
 ## Núcleo nativo
 
 O port é C++20. O Python não vai para o runtime: ele permanece como ferramenta
@@ -169,6 +181,41 @@ busca voltada ao runtime: aplica camada, `Priority`, idioma, `Enabled` e escopo
 de Addin, e lê o payload vencedor em memória. Use `-v` para ver cada blob,
 container resolvido e contagem de geometria.
 
+Os formatos gráficos e o renderizador têm ferramentas nativas próprias, cada uma
+com um `compare_*.py` que confere o digest contra o oráculo Python:
+
+```bash
+# leitores de assets (arquivo único ou varredura com --scan)
+native/build/dao-mesh     "<root>" --scan --limit 200
+native/build/dao-dds      "<root>" --scan --limit 200
+native/build/dao-material "<root>" --scan --limit 300
+native/build/dao-model    "<root>" --scan --limit 200
+native/build/dao-skeleton "<root>" --scan
+native/build/dao-skin     "<root>" --scan          # esqueleto + pesos + deformação
+native/build/dao-anim     "<root>" --scan          # clipes .ani (paridade de bytes)
+native/build/dao-anim     "<root>" --anim c_chicken.wkf.ani
+
+# renderizador headless (z-buffer em software) e composição de cena
+native/build/dao-view "<root>" --model plc_dwarfcrown --offscreen crown.bmp
+native/build/dao-view "<root>" --model c_chickena_0 --model c_doga_0 \
+  --model plc_dwarfcrown --offscreen scene.bmp
+native/build/dao-view "<root>" --model c_chickena_0 --pose demo --offscreen pose.bmp
+native/build/dao-view "<root>" --model c_chickena_0 --anim c_chicken.wkf.ani \
+  --time 1.0 --offscreen anim.bmp   # aviso: pose animada ainda incompleta
+```
+
+Validadores (saem diferente de 0 em qualquer divergência):
+
+```bash
+PYTHONPATH=src python3 native/tools/compare_model.py     "<root>" --limit 200
+PYTHONPATH=src python3 native/tools/compare_dds.py       "<root>" --limit 200
+PYTHONPATH=src python3 native/tools/compare_material.py  "<root>" --limit 300
+PYTHONPATH=src python3 native/tools/compare_skinning.py  "<root>" --limit 300
+PYTHONPATH=src python3 native/tools/compare_animation.py "<root>" --limit 400
+PYTHONPATH=src python3 native/tools/render_scene.py      "<root>"
+PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # oráculo .dlg
+```
+
 O primeiro protótipo executável é o catálogo de conteúdo em
 `src/dao_port/content_catalog.py`. Ele lê manifests locais sem executar o
 jogo ou instaladores:
@@ -178,9 +225,9 @@ PYTHONPATH=src python3 -m dao_port.content_catalog \
   "/caminho/para/Dragon Age Ultimate Edition" --pretty
 ```
 
-Use `--enabled-only` when the output should contain somente itens com
-`Enabled=1`. Sem essa opção, o catálogo inclui AddIns e Offers, inclusive
-ofertas que não possuem o atributo `Enabled`.
+Use `--enabled-only` para conter apenas itens com `Enabled=1`. Sem essa opção,
+o catálogo inclui AddIns e Offers, inclusive ofertas que não possuem o atributo
+`Enabled`.
 
 Na instalação analisada, o catálogo encontrou 28 itens, sendo 19 AddIns e 9
 Offers, com 19 itens marcados explicitamente como habilitados.
@@ -206,8 +253,11 @@ As ferramentas foram instaladas fora deste repositório, em
 
 ## Próximas etapas
 
-1. Identificar os primeiros caminhos de inicialização depois do bootstrap.
-2. Separar o loader das rotinas comuns da engine.
-3. Mapear filesystem, memória, threads, janela, renderer e áudio.
-4. Construir um inventário dos formatos de dados sem incorporar os assets.
-5. Criar testes de comportamento antes de iniciar a implementação do runtime.
+1. Portar o leitor `.dlg` (grafo de conversas) para o nativo, com digest idêntico
+   ao oráculo.
+2. Fechar a decodificação de `.ani` para rotações grandes (a regra de
+   sinal/índice, com verdade de campo) e o quaternion de 64 bits dos humanoides.
+3. Implementar a máquina virtual de `.ncs` e o sistema de eventos/quests.
+4. Passo de física/colisão (alimentar Jolt/Bullet com `.phy`/`.opf`) e
+   pathfinding sobre a grade `NAVI`.
+5. IA/combate, áudio, save/load e UI.

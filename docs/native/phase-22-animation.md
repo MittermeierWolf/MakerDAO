@@ -91,6 +91,35 @@ Pendências visuais já corrigidas nesta rodada e mantidas: o `dao-view` agora
 junto com os vértices (sem isso a iluminação ficava presa às normais de bind e a
 malha deformada aparecia escura).
 
+## Experimentos adicionais (evidência da ambiguidade)
+
+Sondagem sobre `c_chicken.wkf.ani` (andar) e `c_chicken.p.ani` (pose), comparando
+com as rotações de bind do `.mmh`:
+
+- O decoder atual (3×10 bits + `idx` nos 2 bits baixos, preenchendo as três
+  componentes menores em ordem natural e reconstruindo a omitida com `+sqrt`) é
+  **exato** para o bind e para `p.ani` (saltos ≤ 2,5°). Só a rotação grande falha.
+- `left_calf` é rotação pura em X (grupos 1 e 2 fixos em 512). A componente salta
+  0,26→0,58 entre quadros (≈30°→71° em ~1/24 s): movimento rápido real, não erro.
+- `root` alterna entre duas famílias de valores guardados: `g≈(145,154,156)` com
+  `idx=3` e `g≈(145,868,868)` com `idx=1/2`. As componentes y,z guardadas trocam
+  de sinal (±356 em torno de 512) e a rotação salta ~180°, periodicamente — não é
+  movimento.
+- Os 2 bits baixos **não** são o índice da componente omitida: concordam com a
+  escolha de uma DP de continuidade em só 1,5%. Reconstruir sempre `w` (x,y,z
+  guardados) melhora as pernas (137°→41°) mas não corrige `root`: o flip de sinal
+  está nos próprios dados guardados.
+- Uma DP sobre 8 candidatos por quadro (qual componente é omitida × sinal),
+  minimizando a variação angular, **elimina** os flips de 180° de `root`/`neck01`
+  e deixa só saltos de 41–56° em pés/canelas, simétricos L/R (provavelmente
+  movimento real). É um heurístico de continuidade, não a regra do codificador.
+
+Conclusão: falta o **bit de sinal / a regra de índice** (os 2 bits não
+explicados). Caminhos para fechar: despejar a rotação de um osso em runtime num
+tempo conhecido, ou um export `.ani.xml` do Toolset para dezenas de quadros e
+casar com os inteiros. Até então, `dao-view --anim` avisa e não deve ser tido
+como pose correta.
+
 ## Item aberto: quaternion de 64 bits
 
 Rigs humanoides (ex.: `c_ash.*.ani`, `bronto.*.ani`) usam `kind=4`, valor

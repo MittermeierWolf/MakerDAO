@@ -704,17 +704,23 @@ de referência e dados.
 ## Next Move
 
 Esqueleto, skinning e deformação de **bind** prontos e validados. A leitura de
-`.ani` tem paridade de bytes Python/C++ (400 clipes), mas a **pose animada ainda
-está garbled**: a reconstrução do quaternion escolhe o ramo errado em alguns
-quadros (ex.: `neck01` salta ~180° entre vizinhos) — descoberto ao olhar os
-renders, não pelo digest. O `dao-view` já compõe poses locais→mundiais e deforma
-normais, mas não está correto para animação até resolver o sinal da componente
-omitida. Render de bind e de props estáticos seguem corretos.
+`.ani` tem paridade de bytes Python/C++ (400 clipes) e o decoder de 32 bits é
+**exato** para o bind e para clipes de pose (`c_chicken.p.ani`, saltos ≤2,5°),
+mas falha em rotações grandes. Evidência (ver `docs/native/phase-22-animation.md`):
+`root` alterna entre `g≈(145,154,156)` (`idx=3`) e `g≈(145,868,868)` (`idx=1/2`) —
+as componentes y,z guardadas trocam de sinal (±356 em torno de 512) e saltam ~180°
+periodicamente; os 2 bits baixos **não** são o índice da componente omitida
+(concordam 1,5% com uma DP de continuidade). Reconstruir sempre `w` melhora as
+pernas (137°→41°) mas não `root`; uma DP de 8 candidatos remove os flips de
+`root`/`neck01` e deixa só saltos de 41–56° em pés/canelas (simétricos L/R,
+provavelmente movimento real). É heurístico, não a regra do codificador.
 
-Próximo passo: **corrigir o ramo/sinal do quaternion de 32 bits** (procurar um
-bit de sinal no `idx` ou uma regra de dobra determinística; validar pela
-continuidade entre keyframes vizinhos e pelo render). Depois: quaternion de 64
-bits (humanoides), `.cut` (`CUT V1.0`, `CURV`/`TRAN`) para cutscenes, LODs
+Próximo passo: obter **verdade de campo** para o quaternion de 32 bits antes de
+mexer no decoder — despejar a rotação de um osso em runtime (Windows/Wine) num
+tempo conhecido, ou um export `.ani.xml` do Toolset para dezenas de quadros e
+casar com os inteiros; então descobrir o bit de sinal / regra de índice. Não
+embarcar a DP heurística sem essa âncora. Depois: quaternion de 64 bits
+(humanoides), `.cut` (`CUT V1.0`, `CURV`/`TRAN`) para cutscenes, LODs
 (`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de busca de
 containers (as duas últimas corroboradas estaticamente, ver
 `docs/reverse-engineering/phase-21-recomp-cross-check.md`).
