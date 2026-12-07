@@ -216,6 +216,61 @@ struct Scene {
   return scene;
 }
 
+/// Lay several loaded models out side by side (left to right) into one scene so
+/// they can be rendered together. Each model keeps its own materials.
+[[nodiscard]] Scene combine(std::vector<Scene> scenes, float gap) {
+  Scene combined;
+  combined.model.name = "scene";
+  float cursor = 0.0F;
+  for (auto& scene : scenes) {
+    if (scene.model.submeshes.empty()) {
+      continue;
+    }
+    float min_x = std::numeric_limits<float>::max();
+    float max_x = std::numeric_limits<float>::lowest();
+    float min_y = std::numeric_limits<float>::max();
+    float max_y = std::numeric_limits<float>::lowest();
+    float min_z = std::numeric_limits<float>::max();
+    float max_z = std::numeric_limits<float>::lowest();
+    for (const auto& submesh : scene.model.submeshes) {
+      for (const auto& vertex : submesh.vertices) {
+        min_x = std::min(min_x, vertex.px);
+        max_x = std::max(max_x, vertex.px);
+        min_y = std::min(min_y, vertex.py);
+        max_y = std::max(max_y, vertex.py);
+        min_z = std::min(min_z, vertex.pz);
+        max_z = std::max(max_z, vertex.pz);
+      }
+    }
+    // Normalise each model to unit height and stand it on z = 0 so a mixed
+    // lineup of animals and props reads at a comparable size.
+    float height = max_z - min_z;
+    if (height <= 1e-6F) {
+      height = 1.0F;
+    }
+    const float scale = 1.0F / height;
+    const float center_x = 0.5F * (min_x + max_x);
+    const float center_y = 0.5F * (min_y + max_y);
+    for (auto& submesh : scene.model.submeshes) {
+      for (auto& vertex : submesh.vertices) {
+        vertex.px = (vertex.px - center_x) * scale + cursor;
+        vertex.py = (vertex.py - center_y) * scale;
+        vertex.pz = (vertex.pz - min_z) * scale;
+      }
+    }
+    for (std::size_t index = 0; index < scene.model.submeshes.size(); ++index) {
+      combined.model.submeshes.push_back(std::move(scene.model.submeshes[index]));
+      if (index < scene.materials.size()) {
+        combined.materials.push_back(std::move(scene.materials[index]));
+      } else {
+        combined.materials.push_back(MaterialTexture{});
+      }
+    }
+    cursor += (max_x - min_x) * scale + gap;
+  }
+  return combined;
+}
+
 void compute_camera(const Scene& scene, int height, Camera& camera) {
   Vec3 minimum{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
                std::numeric_limits<float>::max()};
@@ -481,7 +536,7 @@ int render_window(const Scene& scene, int width, int height, const std::string& 
 int main(int argc, char** argv) {
   try {
     fs::path root;
-    std::string model;
+    std::vector<std::string> models;
     std::string pose = "bind";
     std::string anim;
     double anim_time = 0.0;
@@ -492,7 +547,7 @@ int main(int argc, char** argv) {
     for (int index = 1; index < argc; ++index) {
       const std::string_view argument = argv[index];
       if (argument == "-h" || argument == "--help") {
-        std::cout << "usage: dao-view <root> --model <base-name> [--offscreen <out.bmp>]\n"
+        std::cout << "usage: dao-view <root> --model <base-name> [--model <base-name> ...] [--offscreen <out.bmp>]\n"
                      "                         [--width W] [--height H] [--pose bind|demo] [--anim clip.ani --time T]\n"
                      "       (arrow keys rotate, ESC quits the interactive view)\n";
         return 0;
@@ -501,7 +556,7 @@ int main(int argc, char** argv) {
         if (index + 1 >= argc) {
           throw std::runtime_error("--model requires a value");
         }
-        model = argv[++index];
+        models.emplace_back(argv[++index]);
       } else if (argument == "--offscreen") {
         if (index + 1 >= argc) {
           throw std::runtime_error("--offscreen requires a path");
@@ -543,12 +598,20 @@ int main(int argc, char** argv) {
         throw std::runtime_error("unexpected argument: " + std::string(argument));
       }
     }
-    if (root.empty() || model.empty()) {
+    if (root.empty() || models.empty()) {
       throw std::runtime_error("missing installation root or --model");
+    }
+    if (models.size() > 1 && (!anim.empty() || pose != "bind")) {
+      throw std::runtime_error("--anim/--pose require a single --model");
     }
 
     ResourceManager manager(root, std::move(options));
-    const Scene scene = load_scene(manager, model, pose, anim, anim_time);
+    std::vector<Scene> scenes;
+    scenes.reserve(models.size());
+    for (const auto& name : models) {
+      scenes.push_back(load_scene(manager, name, pose, anim, anim_time));
+    }
+    Scene scene = scenes.size() == 1 ? std::move(scenes.front()) : combine(std::move(scenes), 0.2F);
     if (scene.model.submeshes.empty()) {
       throw std::runtime_error("model has no renderable sub-meshes");
     }
@@ -556,7 +619,8 @@ int main(int argc, char** argv) {
     if (!offscreen.empty()) {
       return render_offscreen(scene, width, height, offscreen);
     }
-    return render_window(scene, width, height, "Dragon Age model: " + model);
+    const std::string title = models.size() > 1 ? "Dragon Age scene" : "Dragon Age model: " + models.front();
+    return render_window(scene, width, height, title);
   } catch (const std::exception& error) {
     std::cerr << "dao-view: " << error.what() << '\n';
     return 2;

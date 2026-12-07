@@ -532,6 +532,12 @@ de referência e dados.
   `native/tests/data/plc_dwarfcrown_256.bmp` e verificador headless
   `native/tools/render_scene.py` (compara byte a byte, sai 0 só em igualdade).
   `docs/native/phase-19-first-scene.md`.
+- Composição de cena no `dao-view`: `--model` é repetível; cada modelo é
+  carregado com seu material/textura, normalizado para altura unitária e
+  alinhado lado a lado num único `Scene` (câmera e z-buffer compartilhados),
+  permitindo renderizar vários assets juntos. O caminho de modelo único não
+  muda e o render de referência `plc_dwarfcrown_256.bmp` continua idêntico.
+  Ex.: `dao-view <root> --model c_chickena_0 --model c_doga_0 --model plc_dwarfcrown`.
 - Esqueleto e skinning (`.mmh`): leitor da árvore de nós (`node` `6000`/`6254`,
   `trsl` `6047`, `rota` `6048`, pai por travessia depth-first) e dos pesos/índices
   de osso por vértice (`blend_weight` usage 1 float16_4, `blend_indices` usage 2
