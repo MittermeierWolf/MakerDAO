@@ -50,7 +50,7 @@ vértice com blend index `0` usa o osso `9` (Spine01).
 
 ## Validação
 
-- Suíte: 208 testes Python + 20 executáveis nativos (novos testes de skin data
+- Suíte: 215 testes Python + 21 executáveis nativos (novos testes de skin data
   e esqueleto vazio em `model`), todos verdes.
 - Comparador `native/tools/compare_skeleton.py` (Python × C++, digests de
   esqueleto e skin por `(container, entrada)`, pulando V2.2/hierarquias vazias):
@@ -63,3 +63,52 @@ vértice com blend index `0` usa o osso `9` (Spine01).
 - `native/include/dao/world/model.hpp`, `native/src/world/model.cpp`,
   `native/tests/model_tests.cpp`
 - `native/tools/dao-skeleton.cpp`, `native/tools/compare_skeleton.py`
+
+## Deformação (linear blend skinning)
+
+`skinning.py` / `skinning.hpp` compõem a pose de bind e deformam os vértices:
+
+1. **Pose de bind por nó** — `trsl`/`rota` viram uma pose local (rotação ``quat →
+   matriz`` seguida da translação) e `world = parent_world * local`, descendo a
+   árvore (os nós já vêm em ordem depth-first, pai antes do filho).
+2. **Pose por osso** — `bone → world` pelo nó cujo `6254` é aquele osso. Ossos
+   sem nó próprio (dedos `4`/`8` do `c_chicken`) herdam a pose do osso de menor
+   índice com nó (`4→3`, `8→7`), a mesma dobra "no parente retido mais próximo"
+   do motor. Verificado: os vértices de cada osso ficam sobre a posição do osso,
+   com simetria esquerda/direita (distâncias iguais para `1`/`5`, `2`/`6`,
+   `3`/`7`), o que confirma que o espaço dos vértices é o espaço de bind.
+3. **Matriz de skin** — `pose_world(bone) * inverse(bind_world(bone))`; identidade
+   na pose de bind, então a deformação reproduz a malha (erro máx. `2e-4`, da
+   soma de pesos `float16` ≈ `1.0005`).
+4. **Deformação** — `v' = Σ wᵢ · Mᵢ · v`, acumulada em `double` e gravada como
+   `float32`, reusando a convenção de `physics::Pose` (3x4, saída `float32`) para
+   paridade exata Python/C++.
+
+Poses são `physics::Pose` (3x4 row-major, rotação + translação rígidas), então o
+inverso é `Rᵀ` com translação `-Rᵀt`. Uma pose de teste determinística
+(`demo_pose_local`) gira cada nó em `Z` por `0.05·índice` rad — ela devolve poses
+**locais**, e quem chama precisa compor com `node_world_poses` antes de deformar
+(um erro inicial passou as locais como se fossem mundiais e quebrou a paridade).
+
+## Validação da deformação
+
+- `tests/test_skinning.py` (7 testes): inverso de pose, composição da árvore,
+  identidade na bind, rotação de 90° em Z (vértice `(2,0,0)` → `(0,2,0)`),
+  herança de osso sem nó, pose de demo, determinismo do digest.
+- `native/tests/skinning_tests.cpp` cobre os mesmos casos em C++.
+- `native/tools/compare_skinning.py` (Python × C++ por `(container, entrada)`,
+  digest de FNV-1a64 sobre nomes, contagens e posições deformadas em bind + demo):
+  **300 modelos, 0 falhas**, pulando V2.2 (215), modelos estáticos sem osso
+  (3.025) e malhas não resolvidas (4).
+- `dao-view --pose bind|demo`: a bind reproduz a renderização sem skin; a demo
+  deforma o `c_chicken` (silhueta alta → aberta), provando a deformação na
+  apresentação. O render de referência do `plc_dwarfcrown` (estático) segue
+  idêntico.
+
+## Arquivos da deformação
+
+- `src/dao_port/skinning.py`, `tests/test_skinning.py`
+- `native/include/dao/world/skinning.hpp`, `native/src/world/skinning.cpp`,
+  `native/tests/skinning_tests.cpp`
+- `native/tools/dao-skin.cpp`, `native/tools/compare_skinning.py`
+- `native/tools/dao-view.cpp` (`--pose bind|demo`)

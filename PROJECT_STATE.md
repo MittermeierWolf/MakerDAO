@@ -543,16 +543,26 @@ de referência e dados.
   `c_chicken` tem 17 ossos mas 15 nós; ossos `4`/`8` (dedos) só existem na
   palette. Ferramenta `dao-skeleton` e comparador `compare_skeleton.py` (200
   modelos, 0 falhas). `docs/native/phase-20-skinning.md`.
+- Deformação por skinning (linear blend): `src/dao_port/skinning.py` e
+  `native/src/world/skinning.cpp` compõem a pose de bind por nó
+  (`world = parent · local`), calculam `pose_world · inverse(bind_world)` por
+  osso e deformam `v' = Σ wᵢ · Mᵢ · v` (double → float32, reusando
+  `physics::Pose`). Ossos sem nó herdam o osso de menor índice com nó
+  (`4→3`, `8→7` no `c_chicken`), validado pela simetria dos vértices sobre os
+  ossos. Na bind a deformação reproduz a malha (erro máx. `2e-4`). Comparador
+  `compare_skinning.py` (digest FNV-1a64 de nomes, contagens e posições
+  deformadas em bind + pose de demo): 300 modelos, 0 falhas. `dao-view` ganha
+  `--pose bind|demo`. `docs/native/phase-20-skinning.md`.
 - Correção GFF3: `DataOrDataOffset` de structs com `FieldCount == 1` é índice
   direto da tabela de fields; somente structs com vários campos apontam por
   offset em bytes para field-indices (GFF BioWare, tabela 3.3). Os parsers
   Python/C++ rejeitavam casos válidos como offset 37 antes desta correção. Os
   680 `.are` continuam com digests idênticos após a mudança.
-- Suíte de testes: 208 testes Python + suíte nativa (20 executáveis: container,
+- Suíte de testes: 215 testes Python + suíte nativa (21 executáveis: container,
   GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice, layout de
   área/navegação, colisão, cena de área/gerenciador de recursos, objetos de
   área, templates, campanha, runtime, talk table, talk table set, malhas,
-  DDS, material e modelo)
+  DDS, material, modelo e skinning)
   passando. A suíte cobre catálogo,
   containers, payload, índice, GFF4, campanha, recursos de área, layout de área,
   layout de sala, navegação, física, colisão, `.phy`, colocação de modelo,
@@ -661,19 +671,18 @@ de referência e dados.
 
 ## Next Move
 
-Esqueleto e skinning lidos e validados: `read_skeleton` (árvore de nós com
-`trsl`/`rota`/índices de osso) e `read_skin_data` (pesos e índices por vértice,
-indexando a palette `6255`) em lockstep Python/C++
-(`docs/native/phase-20-skinning.md`).
+Esqueleto, skinning e **deformação** prontos e validados: pose de bind composta
+por nó, `pose_world · inverse(bind_world)` por osso e `Σ wᵢ · Mᵢ · v` em
+lockstep Python/C++ (300 modelos, 0 falhas), e `dao-view --pose bind|demo`
+renderiza o `c_chicken` deformado (`docs/native/phase-20-skinning.md`).
 
-Próximo passo: **deformar e animar** — compor as matrizes de osso (bind pose)
-da hierarquia, aplicar a palette aos blend indices, deformar os vértices
-(`Σ wᵢ · Mᵢ · v`) e renderizar um personagem skinado no `dao-view`. Tratar os
-ossos sem nó próprio (ex.: dedos `4`/`8` do `c_chicken`, presentes só na
-palette) como transformada implícita. Depois `.cut`/`CURV` (cutscenes).
-Locstrings e referências de conversa/script já ligadas; falta observar no
-engine a ordem de merge das talk tables, a escolha base/`_f` e a ordem de busca
-de containers.
+Próximo passo: **animação** — obter clipes e amostrar poses por tempo para
+alimentar a mesma deformação. Investigar primeiro os `xprt` do `.mmh` (34 no
+`c_chicken`, ~2 por nó) para saber se carregam curvas de animação por osso; se
+não, ler `.cut` (`CUT V1.0`, rótulos `CURV`/`TRAN`) para cutscenes. Depois:
+LODs (`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de busca
+de containers (as duas últimas corroboradas estaticamente, ver
+`docs/reverse-engineering/phase-21-recomp-cross-check.md`).
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.

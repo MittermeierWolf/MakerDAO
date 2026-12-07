@@ -35,6 +35,7 @@
 #include "dao/render/dds.hpp"
 #include "dao/world/material.hpp"
 #include "dao/world/model.hpp"
+#include "dao/world/skinning.hpp"
 
 namespace fs = std::filesystem;
 using dao::content::ResourceManager;
@@ -127,7 +128,8 @@ struct Scene {
   return result;
 }
 
-[[nodiscard]] Scene load_scene(const ResourceManager& manager, std::string_view model_base) {
+[[nodiscard]] Scene load_scene(const ResourceManager& manager, std::string_view model_base,
+                               std::string_view pose_mode) {
   const auto mmh_name = std::string(model_base) + ".mmh";
   const auto mmh_resolution = manager.resolve(mmh_name);
   if (!mmh_resolution.winner) {
@@ -154,6 +156,32 @@ struct Scene {
 
   Scene scene;
   scene.model = dao::world::build_render_model(mesh, hierarchy);
+
+  // Deform the vertices with the skeleton when a non-bind pose is requested.
+  if (pose_mode != "bind") {
+    const auto skeleton = dao::world::parse_skeleton(mmh_bytes, mmh_candidate.name);
+    if (skeleton.bone_count > 0) {
+      std::vector<dao::physics::Pose> worlds;
+      if (pose_mode == "demo") {
+        worlds = dao::world::node_world_poses(skeleton, dao::world::demo_pose_local(skeleton));
+      }
+      const auto skin = dao::world::read_skin_data(mesh);
+      const auto deformed = dao::world::deform(scene.model, skin, hierarchy, skeleton, worlds);
+      for (std::size_t submesh_index = 0;
+           submesh_index < scene.model.submeshes.size() && submesh_index < deformed.size();
+           ++submesh_index) {
+        auto& vertices = scene.model.submeshes[submesh_index].vertices;
+        const auto& positions = deformed[submesh_index];
+        for (std::size_t vertex = 0; vertex < vertices.size() && vertex * 3 + 2 < positions.size();
+             ++vertex) {
+          vertices[vertex].px = positions[vertex * 3];
+          vertices[vertex].py = positions[vertex * 3 + 1];
+          vertices[vertex].pz = positions[vertex * 3 + 2];
+        }
+      }
+    }
+  }
+
   scene.materials.reserve(scene.model.submeshes.size());
   for (const auto& submesh : scene.model.submeshes) {
     scene.materials.push_back(submesh.material.empty()
@@ -429,6 +457,7 @@ int main(int argc, char** argv) {
   try {
     fs::path root;
     std::string model;
+    std::string pose = "bind";
     fs::path offscreen;
     int width = 800;
     int height = 600;
@@ -437,7 +466,7 @@ int main(int argc, char** argv) {
       const std::string_view argument = argv[index];
       if (argument == "-h" || argument == "--help") {
         std::cout << "usage: dao-view <root> --model <base-name> [--offscreen <out.bmp>]\n"
-                     "                         [--width W] [--height H]\n"
+                     "                         [--width W] [--height H] [--pose bind|demo]\n"
                      "       (arrow keys rotate, ESC quits the interactive view)\n";
         return 0;
       }
@@ -461,6 +490,14 @@ int main(int argc, char** argv) {
           throw std::runtime_error("--height requires a value");
         }
         height = std::stoi(argv[++index]);
+      } else if (argument == "--pose") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--pose requires a value");
+        }
+        pose = argv[++index];
+        if (pose != "bind" && pose != "demo") {
+          throw std::runtime_error("--pose must be 'bind' or 'demo'");
+        }
       } else if (argument.starts_with('-')) {
         throw std::runtime_error("unknown option: " + std::string(argument));
       } else if (root.empty()) {
@@ -474,7 +511,7 @@ int main(int argc, char** argv) {
     }
 
     ResourceManager manager(root, std::move(options));
-    const Scene scene = load_scene(manager, model);
+    const Scene scene = load_scene(manager, model, pose);
     if (scene.model.submeshes.empty()) {
       throw std::runtime_error("model has no renderable sub-meshes");
     }
