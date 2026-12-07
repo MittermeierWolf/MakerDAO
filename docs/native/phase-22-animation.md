@@ -63,11 +63,28 @@ acha os quadros que o cercam e interpola: **lerp** para translação, **nlerp**
   (`0x80200802` → `(0,0,1,0)`), extremos/meio da amostragem, aplicação da pose
   ao nó certo, nós sem canal mantendo o bind.
 - `native/tools/compare_animation.py` (digest FNV-1a64 de nome, duração, canais,
-  tempo e valor de cada quadro): **400 clipes, 0 falhas**, 348 em V2.2 e 214
-  humanoides (64 bits) pulados, 0 erros.
-- `dao-view --anim <clipe> --time <t>`: o `c_chicken.wkf.ani` deforma o frango de
-  forma diferente em `t=0.0`, `0.8`, `1.6` (silhuetas distintas), provando a
-  animação na apresentação. Render de referência do `plc_dwarfcrown` intacto.
+  tempo e valor de cada quadro): **400 clipes, 0 falhas** — é paridade de *bytes*
+  entre Python e C++, não prova de que a pose está certa.
+
+## Item aberto: continuidade da pose (bloqueia a renderização animada)
+
+A checagem visual mostrou que a reconstrução do quaternion escolhe o ramo errado
+em alguns quadros: em `neck01_rotation` dois keyframes adjacentes decodificam a
+rotações ~180° uma da outra (impossível num passo), e o eixo "vira". O resultado
+skinnado fica garbled (pescoço/corpo colapsam em alguns tempos). Ou seja, o
+comparador de bytes passou mas a deformação animada **não** está correta.
+
+Suspeita: a componente reconstruída (`sqrt`) é forçada positiva; onde o encoder
+não dobrou o quaternion para a componente maior positiva, o sinal/ramo fica
+errado. Falta determinar como o sinal da componente omitida é codificado (ou se
+o `idx` carrega um bit de sinal). Enquanto isso, `dao-view --anim` existe mas o
+resultado não deve ser tratado como pose válida; o bind e as poses estáticas
+seguem corretos.
+
+Pendências visuais já corrigidas nesta rodada e mantidas: o `dao-view` agora
+**compõe** as poses locais em mundiais antes de deformar e **deforma as normais**
+junto com os vértices (sem isso a iluminação ficava presa às normais de bind e a
+malha deformada aparecia escura).
 
 ## Item aberto: quaternion de 64 bits
 

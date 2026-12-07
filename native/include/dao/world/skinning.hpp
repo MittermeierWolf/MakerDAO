@@ -43,6 +43,12 @@ namespace dao::world {
     const RenderModel& model, const SkinData& skin, const ModelHierarchy& hierarchy,
     const Skeleton& skeleton, std::span<const physics::Pose> pose_worlds = {});
 
+/// Deform vertex normals by the blended skinning rotation (translation dropped)
+/// and renormalise. Same per-sub-mesh layout as ``deform``.
+[[nodiscard]] std::vector<std::vector<float>> deform_normals(
+    const RenderModel& model, const SkinData& skin, const ModelHierarchy& hierarchy,
+    const Skeleton& skeleton, std::span<const physics::Pose> pose_worlds = {});
+
 /// Deterministic test pose: each node rotated about Z by ``0.05 * index`` rad.
 [[nodiscard]] std::vector<physics::Pose> demo_pose_local(const Skeleton& skeleton);
 

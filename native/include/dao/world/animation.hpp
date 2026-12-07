@@ -63,8 +63,9 @@ class UnsupportedAnimation : public AnimationError {
 /// Channel name without its ``_rotation``/``_translation`` suffix.
 [[nodiscard]] std::string channel_node_name(std::string_view channel_name);
 
-/// Per-node local world poses (translation + rotation) at ``t``; nodes without a
-/// channel keep their bind transform. Ready for ``deform``.
+/// Per-node local poses (translation + rotation) at ``t``; nodes without a
+/// channel keep their bind transform. These are local, so compose them with
+/// ``node_world_poses`` before feeding ``deform``.
 [[nodiscard]] std::vector<physics::Pose> sample_poses(const Animation& animation,
                                                       const Skeleton& skeleton, double t);
 

@@ -560,10 +560,13 @@ de referência e dados.
   poses ao longo do tempo (lerp/nlerp; tempo = `uint16`/65535 · duração). Nós
   sem canal mantêm o bind; o nome do canal casa o nó sem diferenciar caixa.
   Comparador `compare_animation.py` (digest de nome, duração e cada quadro): 400
-  clipes, 0 falhas. `dao-view --anim <clipe> --time <t>` anima o personagem.
-  Rigs humanoides usam quaternion de **64 bits** (`kind=4`, `uint64`), ainda não
-  decodificado — o leitor levanta `UnsupportedAnimation` e o comparador conta
-  esses clipes como `unsupported_64` (214 na amostra). `docs/native/phase-22-animation.md`.
+  clipes, 0 falhas de *bytes*. **Porém** a checagem visual mostrou que a
+  reconstrução escolhe o ramo errado em alguns quadros (ex.: `neck01` salta ~180°
+  entre keyframes vizinhos), então a pose animada ainda fica garbled — item
+  aberto (sinal/ramo da componente omitida). `dao-view --anim/--time` já compõe
+  as poses locais em mundiais e deforma as normais, mas não deve ser tido como
+  pose válida até resolver o sinal. Rigs humanoides usam quaternion de **64
+  bits** (`kind=4`, `uint64`), também não decodificado. `docs/native/phase-22-animation.md`.
 - Correção GFF3: `DataOrDataOffset` de structs com `FieldCount == 1` é índice
   direto da tabela de fields; somente structs com vários campos apontam por
   offset em bytes para field-indices (GFF BioWare, tabela 3.3). Os parsers
@@ -682,19 +685,21 @@ de referência e dados.
 
 ## Next Move
 
-Esqueleto, skinning, deformação e **animação** (animais) prontos e validados:
-pose de bind composta por nó, `pose_world · inverse(bind_world)` por osso,
-`Σ wᵢ · Mᵢ · v`, e clipes `.ani` amostrados por tempo (400 clipes, 0 falhas),
-com `dao-view --anim/--time` animando o personagem. Os `xprt` do `.mmh` são
-metadados de export (`gob_gobtranslation`…), não curvas de animação — as curvas
-estão nos `.ani`.
+Esqueleto, skinning e deformação de **bind** prontos e validados. A leitura de
+`.ani` tem paridade de bytes Python/C++ (400 clipes), mas a **pose animada ainda
+está garbled**: a reconstrução do quaternion escolhe o ramo errado em alguns
+quadros (ex.: `neck01` salta ~180° entre vizinhos) — descoberto ao olhar os
+renders, não pelo digest. O `dao-view` já compõe poses locais→mundiais e deforma
+normais, mas não está correto para animação até resolver o sinal da componente
+omitida. Render de bind e de props estáticos seguem corretos.
 
-Próximo passo: **quaternion de 64 bits** (rigs humanoides, `kind=4`) — decifrar
-o recorte de bits usando como âncora as rotações de bind já conhecidas (ossos
-parados como `god_rotation`/`ashleftsneer`). Depois `.cut` (`CUT V1.0`,
-`CURV`/`TRAN`) para cutscenes, LODs (`_ll`), ordem de merge das talk tables,
-escolha base/`_f` e ordem de busca de containers (as duas últimas corroboradas
-estaticamente, ver `docs/reverse-engineering/phase-21-recomp-cross-check.md`).
+Próximo passo: **corrigir o ramo/sinal do quaternion de 32 bits** (procurar um
+bit de sinal no `idx` ou uma regra de dobra determinística; validar pela
+continuidade entre keyframes vizinhos e pelo render). Depois: quaternion de 64
+bits (humanoides), `.cut` (`CUT V1.0`, `CURV`/`TRAN`) para cutscenes, LODs
+(`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de busca de
+containers (as duas últimas corroboradas estaticamente, ver
+`docs/reverse-engineering/phase-21-recomp-cross-check.md`).
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,
 `_ll`/LODs, `AreaGridData` — ficam para confirmação por observação em runtime.

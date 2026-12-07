@@ -173,7 +173,8 @@ struct Scene {
         const auto anim_bytes = dao::content::read_entry_payload(
             manager.root() / anim_candidate.container, anim_candidate.name);
         const auto animation = dao::world::parse_ani(anim_bytes, anim_candidate.name);
-        worlds = dao::world::sample_poses(animation, skeleton, anim_time);
+        worlds = dao::world::node_world_poses(
+            skeleton, dao::world::sample_poses(animation, skeleton, anim_time));
         std::cout << "animation " << animation.name << " t=" << anim_time << "/"
                   << animation.length << '\n';
       } else if (pose_mode == "demo") {
@@ -181,16 +182,23 @@ struct Scene {
       }
       const auto skin = dao::world::read_skin_data(mesh);
       const auto deformed = dao::world::deform(scene.model, skin, hierarchy, skeleton, worlds);
+      const auto normals = dao::world::deform_normals(scene.model, skin, hierarchy, skeleton, worlds);
       for (std::size_t submesh_index = 0;
            submesh_index < scene.model.submeshes.size() && submesh_index < deformed.size();
            ++submesh_index) {
         auto& vertices = scene.model.submeshes[submesh_index].vertices;
         const auto& positions = deformed[submesh_index];
+        const auto* normals_sub = submesh_index < normals.size() ? &normals[submesh_index] : nullptr;
         for (std::size_t vertex = 0; vertex < vertices.size() && vertex * 3 + 2 < positions.size();
              ++vertex) {
           vertices[vertex].px = positions[vertex * 3];
           vertices[vertex].py = positions[vertex * 3 + 1];
           vertices[vertex].pz = positions[vertex * 3 + 2];
+          if (normals_sub != nullptr && vertex * 3 + 2 < normals_sub->size()) {
+            vertices[vertex].nx = (*normals_sub)[vertex * 3];
+            vertices[vertex].ny = (*normals_sub)[vertex * 3 + 1];
+            vertices[vertex].nz = (*normals_sub)[vertex * 3 + 2];
+          }
         }
       }
     }

@@ -168,6 +168,62 @@ std::vector<std::vector<float>> deform(const RenderModel& model, const SkinData&
   return result;
 }
 
+std::vector<std::vector<float>> deform_normals(const RenderModel& model, const SkinData& skin,
+                                               const ModelHierarchy& hierarchy,
+                                               const Skeleton& skeleton,
+                                               std::span<const physics::Pose> pose_worlds) {
+  const auto matrices = skin_matrices(skeleton, pose_worlds);
+  std::vector<std::vector<float>> result;
+  const std::size_t count = std::min(model.submeshes.size(), skin.chunks.size());
+  result.reserve(count);
+  for (std::size_t submesh_index = 0; submesh_index < count; ++submesh_index) {
+    const auto& submesh = model.submeshes[submesh_index];
+    const auto& chunk = skin.chunks[submesh_index];
+    const auto* palette = hierarchy.palette_for(submesh.name);
+    std::vector<float> out(submesh.vertices.size() * 3, 0.0F);
+    const std::size_t vertices = std::min(submesh.vertices.size(), chunk.vertices.size());
+    for (std::size_t vertex_index = 0; vertex_index < vertices; ++vertex_index) {
+      const auto& vertex = submesh.vertices[vertex_index];
+      const auto& influence = chunk.vertices[vertex_index];
+      double nx = 0.0;
+      double ny = 0.0;
+      double nz = 0.0;
+      for (std::size_t slot = 0; slot < 4; ++slot) {
+        const double weight = influence.weights[slot];
+        if (weight == 0.0) {
+          continue;
+        }
+        const std::int32_t blend = influence.indices[slot];
+        std::int32_t bone = blend;
+        if (palette != nullptr && blend >= 0 &&
+            static_cast<std::size_t>(blend) < palette->size()) {
+          bone = static_cast<std::int32_t>((*palette)[static_cast<std::size_t>(blend)]);
+        }
+        const physics::Pose& matrix =
+            (bone >= 0 && static_cast<std::size_t>(bone) < matrices.size())
+                ? matrices[static_cast<std::size_t>(bone)]
+                : physics::kIdentityPose;
+        // Rotation only (drop the translation); scale is 1 for a rigid pose.
+        nx += weight * (matrix[0] * vertex.nx + matrix[1] * vertex.ny + matrix[2] * vertex.nz);
+        ny += weight * (matrix[3] * vertex.nx + matrix[4] * vertex.ny + matrix[5] * vertex.nz);
+        nz += weight * (matrix[6] * vertex.nx + matrix[7] * vertex.ny + matrix[8] * vertex.nz);
+      }
+      const double length = std::sqrt(nx * nx + ny * ny + nz * nz);
+      if (length > 1e-8) {
+        nx /= length;
+        ny /= length;
+        nz /= length;
+      }
+      const std::size_t base = vertex_index * 3;
+      out[base] = static_cast<float>(nx);
+      out[base + 1] = static_cast<float>(ny);
+      out[base + 2] = static_cast<float>(nz);
+    }
+    result.push_back(std::move(out));
+  }
+  return result;
+}
+
 std::vector<physics::Pose> demo_pose_local(const Skeleton& skeleton) {
   std::vector<physics::Pose> poses;
   poses.reserve(skeleton.nodes.size());
