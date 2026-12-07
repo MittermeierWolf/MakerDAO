@@ -77,7 +77,12 @@ comparador de bytes passou mas a deformação animada **não** está correta.
 Suspeita: a componente reconstruída (`sqrt`) é forçada positiva; onde o encoder
 não dobrou o quaternion para a componente maior positiva, o sinal/ramo fica
 errado. Falta determinar como o sinal da componente omitida é codificado (ou se
-o `idx` carrega um bit de sinal). Enquanto isso, `dao-view --anim` existe mas o
+o `idx` carrega um bit de sinal). Tentativa de "pedra de roseta" descartada:
+nenhum `.ani` com 1 único keyframe (pose = bind) entre os 1200 primeiros
+varridos, então não há pares (`raw` → quaternion conhecido) prontos por essa via;
+a decodificação terá de vir de outra fonte (export `.ani.xml` do Toolset,
+observação em runtime, ou um clipe de pose com poucos canais estáticos).
+Enquanto isso, `dao-view --anim` existe mas o
 resultado não deve ser tratado como pose válida; o bind e as poses estáticas
 seguem corretos.
 
