@@ -77,6 +77,10 @@ Regras:
    `dao-view --backend vulkan` usa o caminho novo. Malhas ficam residentes por
    `MeshData*` e as normais usam UBO dinâmico com um slot por draw; a cena é
    convertida uma vez (`PreparedScene`) em vez de por quadro.
+   Skinning em GPU entregue nos dois backends: `Vertex` ganhou 4 índices +
+   4 pesos, o software faz o blend na CPU (espelho) e o Vulkan recebe a paleta
+   por storage buffer dinâmico (`set=2`); `flags.z` liga o caminho. Paridade
+   software×Vulkan num caso de 1 osso: **0** de diferença.
    Custo medido (640×800, 2 draws, 7.322 triângulos): gravação **0,42 ms**,
    `begin_frame` ~1 ms, e **10,6 ms** de `resolve` — dominado pelo readback de
    2 MB + fence do modo offscreen, que o caminho de tela não paga. O backend

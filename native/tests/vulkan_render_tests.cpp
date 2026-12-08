@@ -12,6 +12,7 @@
 using dao::render::Backend;
 using dao::render::Color;
 using dao::render::DrawItem;
+using dao::render::Mat4;
 using dao::render::MeshData;
 using dao::render::SoftwareBackend;
 using dao::render::Texture;
@@ -104,6 +105,34 @@ int main() {
     const auto difference = mean_difference(reference.rgba, rendered.rgba);
     std::cout << "vulkan vs software mean difference " << difference << '\n';
     CHECK(difference < 8.0);
+
+    // Skinned path: every vertex fully weighted to a bone translated in x must
+    // move by exactly that translation on both backends.
+    MeshData skinned = quad();
+    for (auto& vertex : skinned.vertices) {
+      vertex.bones[0] = 0;
+      vertex.weights[0] = 1.0F;
+    }
+    Mat4 palette[2] = {Mat4::translation(0.4F, 0.0F, 0.0F), Mat4{}};
+    DrawItem skinned_item;
+    skinned_item.mesh = &skinned;
+    skinned_item.lit = true;
+    skinned_item.colour = Color{80, 160, 240, 255};
+    skinned_item.palette = palette;
+    skinned_item.palette_size = 2;
+
+    software.begin_frame(96, 96, Color{0, 0, 0, 255});
+    software.draw(skinned_item);
+    const auto software_skin = software.resolve();
+    vulkan->begin_frame(96, 96, Color{0, 0, 0, 255});
+    vulkan->draw(skinned_item);
+    const auto vulkan_skin = vulkan->resolve();
+    const auto skin_difference = mean_difference(software_skin.rgba, vulkan_skin.rgba);
+    std::cout << "skinned mean difference " << skin_difference << '\n';
+    CHECK(skin_difference < 2.0);
+    // The quad shifted right, so the far-left column must be background.
+    const auto* left = vulkan_skin.pixel(2, 48);
+    CHECK(left != nullptr && left[0] == 0);
 
     // An empty frame must still match the clear colour on both backends.
     vulkan->begin_frame(32, 32, Color{7, 8, 9, 255});

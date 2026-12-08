@@ -27,7 +27,8 @@ struct Mat4 {
   [[nodiscard]] Mat4 operator*(const Mat4& other) const { return multiply(*this, other); }
 };
 
-/// Interleaved vertex: position, normal, texture coordinates.
+/// Interleaved vertex: position, normal, texture coordinates and four
+/// linear-blend-skinning influences (left zero for rigid geometry).
 struct Vertex {
   float px = 0.0F;
   float py = 0.0F;
@@ -37,6 +38,8 @@ struct Vertex {
   float nz = 1.0F;
   float u = 0.0F;
   float v = 0.0F;
+  std::uint16_t bones[4] = {0, 0, 0, 0};
+  float weights[4] = {0.0F, 0.0F, 0.0F, 0.0F};
 };
 
 /// Immutable geometry, shared by every draw that references it.
@@ -65,6 +68,10 @@ struct DrawItem {
   /// Drop texels with zero alpha. DAO materials decide blending by state, and
   /// many diffuse maps carry a fully zero alpha channel that must be ignored.
   bool alpha_test = false;
+  /// Skinning palette (one matrix per bone): position/normal are blended by the
+  /// vertex weights. Null keeps the geometry rigid.
+  const Mat4* palette = nullptr;
+  std::size_t palette_size = 0;
   Color colour{255, 255, 255, 255};
 };
 
@@ -117,7 +124,8 @@ class SoftwareBackend final : public Backend {
   };
 
   [[nodiscard]] RasterVertex project(const Vertex& vertex, const Mat4& transform,
-                                     const Mat4& normals, bool lit) const;
+                                     const Mat4& normals, bool lit,
+                                     const DrawItem& item) const;
   void rasterise(const DrawItem& item, const RasterVertex& a, const RasterVertex& b,
                  const RasterVertex& c) const;
 

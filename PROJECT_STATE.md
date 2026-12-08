@@ -747,8 +747,10 @@ de referência e dados.
   67.237 pixels). O z de clip precisou ser codificado (`1 - near/w`); sem isso
   o depth test descartava peças. Malhas residentes (`MeshData*`), UBO dinâmico por draw e cena preparada uma vez;
   custo medido: draw 0,42 ms, resolve 10,6 ms (readback offscreen de 2 MB) contra
-  6,8 ms do rasterizador por software no quadro completo. Próximo: skinning em
-  GPU (paletas por instância).
+  6,8 ms do rasterizador por software no quadro completo. Skinning em GPU
+  implementado nos dois backends (4 pesos/vértice, paleta em storage buffer,
+  paridade 0 software×Vulkan); falta ligar o viewer à paleta real do esqueleto
+  (`skin_matrices`) e instanciar por ator.
 - Desempenho do renderizador Python medido e corrigido: 60 s de 67 s eram
   decodificação DDS (páginas decodificadas duas vezes + digest FNV por pixel).
   `read_dds_bytes(digest=False)` + cache em disco de páginas decodificadas levam

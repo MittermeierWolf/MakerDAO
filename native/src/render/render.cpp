@@ -66,14 +66,49 @@ void SoftwareBackend::begin_frame(std::int32_t width, std::int32_t height, Color
 SoftwareBackend::RasterVertex SoftwareBackend::project(const Vertex& vertex,
                                                        const Mat4& transform,
                                                        const Mat4& normals,
-                                                       bool lit) const {
+                                                       bool lit, const DrawItem& item) const {
   RasterVertex out;
-  out.x = transform.m[0] * vertex.px + transform.m[4] * vertex.py +
-          transform.m[8] * vertex.pz + transform.m[12];
-  out.y = transform.m[1] * vertex.px + transform.m[5] * vertex.py +
-          transform.m[9] * vertex.pz + transform.m[13];
-  out.w = transform.m[3] * vertex.px + transform.m[7] * vertex.py +
-          transform.m[11] * vertex.pz + transform.m[15];
+  // Linear blend skinning (CPU mirror of the GPU path): the four influences
+  // blend the palette matrices before the view-projection.
+  float px = vertex.px;
+  float py = vertex.py;
+  float pz = vertex.pz;
+  float nx = vertex.nx;
+  float ny = vertex.ny;
+  float nz = vertex.nz;
+  if (item.palette != nullptr) {
+    float sx = 0.0F, sy = 0.0F, sz = 0.0F;
+    float rnx = 0.0F, rny = 0.0F, rnz = 0.0F;
+    float total = 0.0F;
+    for (int influence = 0; influence < 4; ++influence) {
+      const float weight = vertex.weights[influence];
+      if (weight == 0.0F || vertex.bones[influence] >= item.palette_size) {
+        continue;
+      }
+      const Mat4& bone = item.palette[vertex.bones[influence]];
+      sx += weight * (bone.m[0] * px + bone.m[4] * py + bone.m[8] * pz + bone.m[12]);
+      sy += weight * (bone.m[1] * px + bone.m[5] * py + bone.m[9] * pz + bone.m[13]);
+      sz += weight * (bone.m[2] * px + bone.m[6] * py + bone.m[10] * pz + bone.m[14]);
+      rnx += weight * (bone.m[0] * nx + bone.m[4] * ny + bone.m[8] * nz);
+      rny += weight * (bone.m[1] * nx + bone.m[5] * ny + bone.m[9] * nz);
+      rnz += weight * (bone.m[2] * nx + bone.m[6] * ny + bone.m[10] * nz);
+      total += weight;
+    }
+    if (total > 0.0F) {
+      px = sx / total;
+      py = sy / total;
+      pz = sz / total;
+      nx = rnx / total;
+      ny = rny / total;
+      nz = rnz / total;
+    }
+  }
+  out.x = transform.m[0] * px + transform.m[4] * py +
+          transform.m[8] * pz + transform.m[12];
+  out.y = transform.m[1] * px + transform.m[5] * py +
+          transform.m[9] * pz + transform.m[13];
+  out.w = transform.m[3] * px + transform.m[7] * py +
+          transform.m[11] * pz + transform.m[15];
   if (std::fabs(out.w) < 1e-6F) {
     out.w = out.w < 0.0F ? -1e-6F : 1e-6F;
   }
@@ -82,9 +117,12 @@ SoftwareBackend::RasterVertex SoftwareBackend::project(const Vertex& vertex,
   if (!lit) {
     return out;
   }
-  float nx = normals.m[0] * vertex.nx + normals.m[4] * vertex.ny + normals.m[8] * vertex.nz;
-  float ny = normals.m[1] * vertex.nx + normals.m[5] * vertex.ny + normals.m[9] * vertex.nz;
-  float nz = normals.m[2] * vertex.nx + normals.m[6] * vertex.ny + normals.m[10] * vertex.nz;
+  const float vnx = normals.m[0] * nx + normals.m[4] * ny + normals.m[8] * nz;
+  const float vny = normals.m[1] * nx + normals.m[5] * ny + normals.m[9] * nz;
+  const float vnz = normals.m[2] * nx + normals.m[6] * ny + normals.m[10] * nz;
+  nx = vnx;
+  ny = vny;
+  nz = vnz;
   const float length = std::sqrt(nx * nx + ny * ny + nz * nz);
   if (length > 1e-5F) {
     nx /= length;
@@ -103,7 +141,7 @@ void SoftwareBackend::draw(const DrawItem& item) {
   std::vector<RasterVertex> projected;
   projected.reserve(mesh.vertices.size());
   for (const auto& vertex : mesh.vertices) {
-    projected.push_back(project(vertex, item.transform, item.normals, item.lit));
+    projected.push_back(project(vertex, item.transform, item.normals, item.lit, item));
   }
   for (std::size_t index = 0; index + 2 < mesh.indices.size(); index += 3) {
     const auto ia = mesh.indices[index];

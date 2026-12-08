@@ -7,6 +7,7 @@ layout(push_constant) uniform PushConstants {
   mat4 transform;
   vec4 colour;
   vec4 flags;
+  vec4 info;
 } push;
 
 layout(set = 1, binding = 0) uniform sampler2D diffuse;

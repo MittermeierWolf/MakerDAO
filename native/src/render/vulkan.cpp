@@ -25,6 +25,9 @@ namespace {
 constexpr std::uint32_t kMaxTextures = 64;
 constexpr std::uint32_t kUniformSlotSize = 256;  // aligned, holds one mat4
 constexpr std::uint32_t kUniformSlots = 512;
+constexpr std::uint32_t kPaletteBones = 256;
+constexpr std::uint32_t kPaletteSlotSize = kPaletteBones * 64;  // one mat4 per bone
+constexpr std::uint32_t kPaletteSlots = 16;
 
 struct FrameUniforms {
   float normals[16];
@@ -34,9 +37,10 @@ struct PushConstants {
   float transform[16];
   float colour[4];
   float flags[4];
+  float info[4];
 };
 
-static_assert(sizeof(PushConstants) == 96, "push constants must fit 96 bytes");
+static_assert(sizeof(PushConstants) == 112, "push constants must fit 112 bytes");
 
 [[nodiscard]] std::string error_text(const char* what, VkResult result) {
   return std::string(what) + " failed (" + std::to_string(static_cast<int>(result)) + ")";
@@ -112,10 +116,14 @@ class VulkanBackend final : public Backend {
   VkRenderPass render_pass_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout ubo_layout_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout texture_layout_ = VK_NULL_HANDLE;
+  VkDescriptorSetLayout palette_layout_ = VK_NULL_HANDLE;
   VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
   VkPipeline pipeline_ = VK_NULL_HANDLE;
   VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
   VkDescriptorSet ubo_set_ = VK_NULL_HANDLE;
+  VkDescriptorSet palette_set_ = VK_NULL_HANDLE;
+  Buffer palettes_{};
+  std::uint32_t palette_slot_ = 0;
   VkSampler sampler_ = VK_NULL_HANDLE;
 
   VkImage color_image_ = VK_NULL_HANDLE;
@@ -214,6 +222,7 @@ VulkanBackend::~VulkanBackend() {
   }
   destroy_buffer(readback_);
   destroy_buffer(ubo_);
+  destroy_buffer(palettes_);
   vkDestroySampler(device_, sampler_, nullptr);
   vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
   vkDestroyPipeline(device_, pipeline_, nullptr);
@@ -221,6 +230,7 @@ VulkanBackend::~VulkanBackend() {
   vkDestroyRenderPass(device_, render_pass_, nullptr);
   vkDestroyDescriptorSetLayout(device_, ubo_layout_, nullptr);
   vkDestroyDescriptorSetLayout(device_, texture_layout_, nullptr);
+  vkDestroyDescriptorSetLayout(device_, palette_layout_, nullptr);
   vkDestroyFence(device_, fence_, nullptr);
   vkDestroyCommandPool(device_, command_pool_, nullptr);
   vkDestroyDevice(device_, nullptr);
@@ -500,11 +510,27 @@ void VulkanBackend::create_pipeline() {
     throw std::runtime_error("vkCreateDescriptorSetLayout (texture) failed");
   }
 
-  std::array<VkDescriptorPoolSize, 2> sizes{};
+  VkDescriptorSetLayoutBinding palette_binding{};
+  palette_binding.binding = 0;
+  palette_binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+  palette_binding.descriptorCount = 1;
+  palette_binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+  VkDescriptorSetLayoutCreateInfo palette_info{};
+  palette_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  palette_info.bindingCount = 1;
+  palette_info.pBindings = &palette_binding;
+  if (vkCreateDescriptorSetLayout(device_, &palette_info, nullptr, &palette_layout_) !=
+      VK_SUCCESS) {
+    throw std::runtime_error("vkCreateDescriptorSetLayout (palette) failed");
+  }
+
+  std::array<VkDescriptorPoolSize, 3> sizes{};
   sizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
   sizes[0].descriptorCount = 1;
   sizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   sizes[1].descriptorCount = kMaxTextures;
+  sizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+  sizes[2].descriptorCount = 1;
   VkDescriptorPoolCreateInfo pool{};
   pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
   pool.maxSets = kMaxTextures + 1;
@@ -534,10 +560,33 @@ void VulkanBackend::create_pipeline() {
   write.pBufferInfo = &ubo_buffer_info;
   vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
 
+  palettes_ = create_buffer(static_cast<std::size_t>(kPaletteSlotSize) * kPaletteSlots,
+                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  VkDescriptorSetAllocateInfo palette_allocate = allocate;
+  palette_allocate.pSetLayouts = &palette_layout_;
+  if (vkAllocateDescriptorSets(device_, &palette_allocate, &palette_set_) != VK_SUCCESS) {
+    throw std::runtime_error("vkAllocateDescriptorSets (palette) failed");
+  }
+  VkDescriptorBufferInfo palette_buffer_info{};
+  palette_buffer_info.buffer = palettes_.buffer;
+  palette_buffer_info.offset = 0;
+  palette_buffer_info.range = kPaletteSlotSize;
+  VkWriteDescriptorSet palette_write{};
+  palette_write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  palette_write.dstSet = palette_set_;
+  palette_write.dstBinding = 0;
+  palette_write.descriptorCount = 1;
+  palette_write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+  palette_write.pBufferInfo = &palette_buffer_info;
+  vkUpdateDescriptorSets(device_, 1, &palette_write, 0, nullptr);
+
   VkPushConstantRange range{};
   range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   range.size = sizeof(PushConstants);
-  const std::array<VkDescriptorSetLayout, 2> sets{ubo_layout_, texture_layout_};
+  const std::array<VkDescriptorSetLayout, 3> sets{ubo_layout_, texture_layout_,
+                                                  palette_layout_};
   VkPipelineLayoutCreateInfo layout{};
   layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
   layout.setLayoutCount = static_cast<std::uint32_t>(sets.size());
@@ -570,10 +619,12 @@ void VulkanBackend::create_pipeline() {
   }
 
   VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-  std::array<VkVertexInputAttributeDescription, 3> attributes{};
+  std::array<VkVertexInputAttributeDescription, 5> attributes{};
   attributes[0] = {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, px)};
   attributes[1] = {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, nx)};
   attributes[2] = {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, u)};
+  attributes[3] = {3, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(Vertex, bones)};
+  attributes[4] = {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, weights)};
   VkPipelineVertexInputStateCreateInfo vertex_input{};
   vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
   vertex_input.vertexBindingDescriptionCount = 1;
@@ -911,6 +962,13 @@ void VulkanBackend::draw(const DrawItem& item) {
   constants.colour[3] = item.colour.a / 255.0F;
   constants.flags[0] = item.lit ? 1.0F : 0.0F;
   constants.flags[1] = item.texture != nullptr ? 1.0F : 0.0F;
+  if (item.palette != nullptr && item.palette_size > 0 && palette_slot_ < kPaletteSlots) {
+    constants.flags[2] = 1.0F;
+    const auto count = std::min<std::size_t>(item.palette_size, kPaletteBones);
+    auto* target = static_cast<std::uint8_t*>(palettes_.mapped) +
+                   static_cast<std::size_t>(palette_slot_) * kPaletteSlotSize;
+    std::memcpy(target, item.palette, count * sizeof(Mat4));
+  }
   const auto uniform_offset = static_cast<std::uint32_t>(uniform_slot_ * kUniformSlotSize);
   ++uniform_slot_;
   std::memcpy(uniforms_.normals, item.normals.m, sizeof(uniforms_.normals));
@@ -927,6 +985,10 @@ void VulkanBackend::draw(const DrawItem& item) {
     vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 1, 1,
                             &set, 0, nullptr);
   }
+  const std::uint32_t palette_offset = palette_slot_ * kPaletteSlotSize;
+  ++palette_slot_;
+  vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 2, 1,
+                          &palette_set_, 1, &palette_offset);
   vkCmdPushConstants(command_, pipeline_layout_,
                      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                      sizeof(constants), &constants);
