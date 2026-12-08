@@ -65,6 +65,7 @@ class Matrix:
 class FillStyle:
     color: tuple[int, int, int, int] | None  # None for gradients/bitmaps
     bitmap: int | None = None
+    matrix: Matrix = field(default_factory=Matrix)
 
 
 @dataclass
@@ -276,20 +277,22 @@ def _flatten_quad(
         out.append((x, y))
 
 
-def _read_matrix_bits(reader: BitReader) -> None:
-    """Consume a MATRIX from the bit stream (values unused for solid fills)."""
+def _read_matrix_bits(reader: BitReader) -> Matrix:
+    """Read a MATRIX from the bit stream (8.8 scale/rotate, twip translate)."""
+    a = d = 1.0
+    b = c = 0.0
     if reader.read(1):
         bits = reader.read(5)
-        reader.signed(bits)
-        reader.signed(bits)
+        a = reader.signed(bits) / 65536.0
+        d = reader.signed(bits) / 65536.0
     if reader.read(1):
         bits = reader.read(5)
-        reader.signed(bits)
-        reader.signed(bits)
+        b = reader.signed(bits) / 65536.0
+        c = reader.signed(bits) / 65536.0
     bits = reader.read(5)
-    if bits:
-        reader.signed(bits)
-        reader.signed(bits)
+    tx = float(reader.signed(bits)) if bits else 0.0
+    ty = float(reader.signed(bits)) if bits else 0.0
+    return Matrix(a=a, b=b, c=c, d=d, tx=tx, ty=ty)
 
 
 def _read_u16_le(reader: BitReader) -> int:
@@ -506,8 +509,8 @@ def _read_fill_style(reader: BitReader, version: int) -> FillStyle:
         return FillStyle(color=None)
     if kind in (0x40, 0x41, 0x42, 0x43):
         bitmap_id = _read_u16_le(reader)
-        _read_matrix_bits(reader)
-        return FillStyle(color=None, bitmap=bitmap_id)
+        matrix = _read_matrix_bits(reader)
+        return FillStyle(color=None, bitmap=bitmap_id, matrix=matrix)
     raise GfxError(f"unknown fill style {kind:#x}")
 
 
