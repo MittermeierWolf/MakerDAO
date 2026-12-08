@@ -719,8 +719,11 @@ de referência e dados.
   `GfxExternalImage` via atlas. Harness: **2.286/2.461 formas completas (92,9%)**,
   550 polígonos fechados (era 19,3%/33); shape 10 bate com o SVG do FFDec.
   `render_gfx.py` desenha o quadro estático do `mainmenu.gfx` (ornatos laterais +
-  fundo). O conteúdo do menu (botões/logo/texto) é montado por ActionScript 2 em
-  runtime — 92 scripts incl. `MainMenu extends Scene` e `ExternalCommands`.
+  fundo). Texto: `parse_edit_text` verificado (4 campos no `mainmenu`, fonte 6),
+  `ImportAssets2` → `gfxfontlib.gfx` resolvido e `parse_font` extraindo glifos,
+  mas a geometria dos glifos ainda está errada (nada é desenhado). O conteúdo do
+  menu (botões/logo) é montado por ActionScript 2 em runtime — 92 scripts incl.
+  `MainMenu extends Scene` e `ExternalCommands`.
 - Fechar a cutscene: associar nós do `.cub` aos atores (modelo vem do template
   de área/objeto, não do `.cut`), câmera `CURV` e reprodução contínua; semântica
   dos ids de trilha, da flag `0x1398` e da ordem dos quatro links do `.cub`.

@@ -186,6 +186,21 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
 (b) interpretar AS2 (ou reimplementar o framework `GUI.FocusContainer` e a API
 `ExternalCommands`). Não é apenas um problema de formato.
 
+## Texto (`DefineEditText` / `DefineFont3`)
+
+- `parse_edit_text` está verificado por teste (id, bounds, flags de 16 bits,
+  fontId, altura, cor RGBA, layout, texto). No `mainmenu.gfx` há 4 campos, ex.:
+  `?LOGIN?` em markup `<p align="left"><font face="$TitleFont" …>`, fonte 6.
+- Fontes vêm por import: `ImportAssets2` → `gfxfontlib.swf`; `link_imports`
+  mapeia `$TitleFont` (id 1) e `$BodyFont` (id 2) da biblioteca. Corrigido o
+  defeito de offsets **UI32 little-endian** (a fonte id 1 não parseava).
+- `parse_font` extrai glifos (shape records, sem arrays de estilo), tabela de
+  códigos, avanços e `ascent/descent`; unidade de em = 20480 para `DefineFont3`.
+- **Pendente**: a geometria dos glifos ainda sai errada (ex.: caixa do `L` =
+  −8072..0) e o desenho não produz pixels. Falta acertar o início dos registros
+  do glifo (bits de fill/line e `fillStyle0/1`) contra um glifo exportado pelo
+  FFDec. Também falta tratar markup `<p>`/`<font>` e alinhamento/margens.
+
 ## Distância até a tela inicial
 
 - O formato da UI está identificado e o stream de tags é legível; falta o

@@ -281,6 +281,189 @@ def _read_u16_le(reader: BitReader) -> int:
     return low | (high << 8)
 
 
+def _read_u32_le(reader: BitReader) -> int:
+    b0 = reader.read(8)
+    b1 = reader.read(8)
+    b2 = reader.read(8)
+    b3 = reader.read(8)
+    return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+
+
+def _read_s16_le(reader: BitReader) -> int:
+    value = _read_u16_le(reader)
+    return value - 0x10000 if value & 0x8000 else value
+
+
+def _read_cstring(reader: BitReader) -> str:
+    chars = bytearray()
+    while True:
+        byte = reader.read(8)
+        if byte == 0:
+            break
+        chars.append(byte)
+    return chars.decode("utf-8", "replace")
+
+
+def _parse_glyph_records(reader: BitReader, fill_bits: int, line_bits: int) -> list[list[tuple[float, float]]]:
+    polygons: list[list[tuple[float, float]]] = []
+    current = (0.0, 0.0)
+    points: list[tuple[float, float]] = []
+    fill0 = fill1 = 0
+
+    def close() -> None:
+        nonlocal points
+        if len(points) >= 3:
+            polygons.append(points)
+        points = []
+
+    for _ in range(20000):
+        if reader.read(1) == 0:
+            flags = 0
+            for _bit in range(5):
+                flags = (flags << 1) | reader.read(1)
+            if flags == 0:
+                break
+            if flags & 0x01:
+                bits = reader.read(5)
+                current = (float(reader.signed(bits)), float(reader.signed(bits)))
+                close()
+            if flags & 0x02:
+                fill0 = reader.read(fill_bits) if fill_bits else 0
+            if flags & 0x04:
+                fill1 = reader.read(fill_bits) if fill_bits else 0
+            if flags & 0x08 and line_bits:
+                reader.read(line_bits)
+            if flags & 0x10:
+                return polygons
+        else:
+            straight = reader.read(1)
+            bits = reader.read(4)
+            if straight:
+                general = reader.read(1)
+                vertical = 0
+                if not general:
+                    vertical = reader.read(1)
+                dx = dy = 0
+                if general or not vertical:
+                    dx = reader.signed(bits + 2)
+                if general or vertical:
+                    dy = reader.signed(bits + 2)
+                end = (current[0] + dx, current[1] + dy)
+                if fill0 or fill1:
+                    if not points:
+                        points.append(current)
+                    points.append(end)
+                current = end
+            else:
+                cdx = reader.signed(bits + 2)
+                cdy = reader.signed(bits + 2)
+                adx = reader.signed(bits + 2)
+                ady = reader.signed(bits + 2)
+                control = (current[0] + cdx, current[1] + cdy)
+                end = (control[0] + adx, control[1] + ady)
+                if fill0 or fill1:
+                    if not points:
+                        points.append(current)
+                    _flatten_quad(points, current, control, end)
+                current = end
+    close()
+    return polygons
+
+
+def parse_font(payload: bytes, version: int) -> Font | None:
+    reader = BitReader(payload)
+    try:
+        font_id = _read_u16_le(reader)
+        flags = reader.read(8)
+        wide_offsets = bool(flags & 0x08)
+        wide_codes = bool(flags & 0x04)
+        has_layout = bool(flags & 0x80)
+        reader.read(8)  # language code
+        name_len = reader.read(8)
+        for _ in range(name_len):
+            reader.read(8)
+        num_glyphs = _read_u16_le(reader)
+        offsets = []
+        for _ in range(num_glyphs):
+            offsets.append(_read_u32_le(reader) if wide_offsets else _read_u16_le(reader))
+        code_table_offset = _read_u32_le(reader) if wide_offsets else _read_u16_le(reader)
+        font = Font(font_id=font_id, units=20480 if version >= 3 else 1024)
+        for index in range(num_glyphs):
+            start = offsets[index]
+            if start >= len(payload):
+                continue
+            glyph_reader = BitReader(payload, start * 8)
+            fill_bits = glyph_reader.read(4)
+            line_bits = glyph_reader.read(4)
+            font.glyphs[index] = FontGlyph(polygons=_parse_glyph_records(glyph_reader, fill_bits, line_bits))
+        reader = BitReader(payload, code_table_offset * 8)
+        codes = [reader.read(8) if not wide_codes else _read_u16_le(reader) for _ in range(num_glyphs)]
+        if has_layout:
+            font.ascent = _read_u16_le(reader)
+            font.descent = _read_u16_le(reader)
+            reader.read(16)  # leading
+            advances = [_read_s16_le(reader) for _ in range(num_glyphs)]
+            for index, advance in enumerate(advances):
+                if index in font.glyphs:
+                    font.glyphs[index].advance = advance
+        # Re-key glyphs by character code.
+        remapped: dict[int, FontGlyph] = {}
+        for index, code in enumerate(codes):
+            if code in remapped:
+                continue
+            glyph = font.glyphs.get(index)
+            if glyph is not None:
+                remapped[code] = glyph
+        font.glyphs = remapped
+        return font
+    except (GfxError, IndexError):
+        return None
+
+
+def parse_edit_text(payload: bytes) -> EditText | None:
+    reader = BitReader(payload)
+    try:
+        char_id = _read_u16_le(reader)
+        xmin, xmax, ymin, ymax, _ = 0.0, 0.0, 0.0, 0.0, 0
+        # bounds RECT is bit-packed right after the character id
+        nbits = payload[2] >> 3
+        rect_bytes = (5 + 4 * nbits + 7) // 8
+        xmin, xmax, ymin, ymax, _ = _read_rect(payload, 2)
+        reader = BitReader(payload, (2 + rect_bytes) * 8)
+        flags = 0
+        for _ in range(16):
+            flags = (flags << 1) | reader.read(1)
+        has_text = bool(flags & 0x8000)
+        has_text_color = bool(flags & 0x0400)
+        has_max_length = bool(flags & 0x0200)
+        has_font = bool(flags & 0x0100)
+        has_font_class = bool(flags & 0x0080)
+        has_layout = bool(flags & 0x0020)
+        text = EditText(char_id=char_id, bounds=(xmin, ymin, xmax, ymax))
+        if has_font:
+            text.font_id = _read_u16_le(reader)
+        if has_font_class:
+            _read_cstring(reader)
+        if has_font or has_font_class:
+            text.font_height = _read_u16_le(reader)
+        if has_text_color:
+            text.color = (reader.read(8), reader.read(8), reader.read(8), reader.read(8))
+        if has_max_length:
+            _read_u16_le(reader)
+        if has_layout:
+            text.align = reader.read(8)
+            _read_u16_le(reader)
+            _read_u16_le(reader)
+            _read_u16_le(reader)
+            reader.read(16)
+        _read_cstring(reader)  # variable name
+        if has_text:
+            text.text = _read_cstring(reader)
+        return text
+    except (GfxError, IndexError):
+        return None
+
+
 def _read_fill_style(reader: BitReader, version: int) -> FillStyle:
     kind = reader.read(8)
     if kind == 0x00:
@@ -447,6 +630,32 @@ class ExternalImage:
 
 
 @dataclass
+class FontGlyph:
+    advance: int = 0
+    polygons: list[list[tuple[float, float]]] = field(default_factory=list)
+
+
+@dataclass
+class Font:
+    font_id: int = 0
+    units: int = 20480
+    ascent: int = 0
+    descent: int = 0
+    glyphs: dict[int, FontGlyph] = field(default_factory=dict)
+
+
+@dataclass
+class EditText:
+    char_id: int = 0
+    bounds: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    font_id: int = 0
+    font_height: int = 0
+    color: tuple[int, int, int, int] = (0, 0, 0, 255)
+    align: int = 0
+    text: str = ""
+
+
+@dataclass
 class Movie:
     background: tuple[int, int, int] = (0, 0, 0)
     stage_width: int = 800
@@ -454,6 +663,10 @@ class Movie:
     shapes: dict[int, Shape] = field(default_factory=dict)
     sprites: dict[int, Sprite] = field(default_factory=dict)
     images: dict[int, ExternalImage] = field(default_factory=dict)
+    fonts: dict[int, Font] = field(default_factory=dict)
+    texts: dict[int, EditText] = field(default_factory=dict)
+    exports: dict[int, str] = field(default_factory=dict)
+    imports: list[tuple[int, str, str]] = field(default_factory=list)
     root: dict[int, Placement] = field(default_factory=dict)
 
 
@@ -562,6 +775,61 @@ def parse_movie(data: bytes) -> Movie:
                 name = payload[10:10 + length].decode("utf-8", "replace").rstrip("\x00")
                 if name:
                     movie.images[image_id] = ExternalImage(name=name, width=iw, height=ih)
+        elif code == 37:  # DefineEditText
+            parsed = parse_edit_text(payload)
+            if parsed is not None:
+                movie.texts[parsed.char_id] = parsed
+        elif code in (48, 75):  # DefineFont2 / DefineFont3
+            parsed_font = parse_font(payload, 2 if code == 48 else 3)
+            if parsed_font is not None:
+                movie.fonts[parsed_font.font_id] = parsed_font
+        elif code == 56:  # ExportAssets: id, name
+            if len(payload) >= 2:
+                count = struct.unpack_from("<H", payload, 0)[0]
+                cursor = 2
+                for _ in range(count):
+                    if cursor + 2 > len(payload):
+                        break
+                    symbol_id = struct.unpack_from("<H", payload, cursor)[0]
+                    cursor += 2
+                    end = payload.find(b"\x00", cursor)
+                    if end < 0:
+                        break
+                    movie.exports[symbol_id] = payload[cursor:end].decode("utf-8", "replace")
+                    cursor = end + 1
+        elif code == 76:  # SymbolClass: id, name
+            if len(payload) >= 2:
+                count = struct.unpack_from("<H", payload, 0)[0]
+                cursor = 2
+                for _ in range(count):
+                    if cursor + 2 > len(payload):
+                        break
+                    symbol_id = struct.unpack_from("<H", payload, cursor)[0]
+                    cursor += 2
+                    end = payload.find(b"\x00", cursor)
+                    if end < 0:
+                        break
+                    movie.exports[symbol_id] = payload[cursor:end].decode("utf-8", "replace")
+                    cursor = end + 1
+        elif code == 71:  # ImportAssets2: url, reserved, count, (id, name)
+            end = payload.find(b"\x00")
+            if end > 0:
+                url = payload[:end].decode("utf-8", "replace")
+                cursor = end + 3
+                if cursor + 2 <= len(payload):
+                    count = struct.unpack_from("<H", payload, cursor)[0]
+                    cursor += 2
+                    for _ in range(count):
+                        if cursor + 2 > len(payload):
+                            break
+                        symbol_id = struct.unpack_from("<H", payload, cursor)[0]
+                        cursor += 2
+                        name_end = payload.find(b"\x00", cursor)
+                        if name_end < 0:
+                            break
+                        name = payload[cursor:name_end].decode("utf-8", "replace")
+                        cursor = name_end + 1
+                        movie.imports.append((symbol_id, name, url))
         elif code == TAG_PLACE_OBJECT2:
             depth, placement = _place2(payload, 0)
             _apply(movie.root, depth, placement, remove=False)
@@ -712,6 +980,46 @@ def _draw_image(
                     canvas[target + 3] = max(canvas[target + 3], int(255 * alpha))
 
 
+def link_imports(movie: Movie, load_movie) -> None:
+    """Resolve ImportAssets2 fonts from their library movie (e.g. gfxfontlib)."""
+    for symbol_id, name, url in movie.imports:
+        if symbol_id in movie.fonts:
+            continue
+        try:
+            library = load_movie(url)
+        except Exception:  # noqa: BLE001 - missing library is not fatal
+            continue
+        for lib_id, lib_name in library.exports.items():
+            if lib_name == name and lib_id in library.fonts:
+                movie.fonts[symbol_id] = library.fonts[lib_id]
+                break
+
+
+def _draw_text(canvas: bytearray, width: int, height: int, matrix: Matrix, text: EditText,
+               font: Font) -> None:
+    if not text.text:
+        return
+    scale = text.font_height / float(font.units or 1024)
+    pen = text.bounds[0]
+    baseline = text.bounds[1] + font.ascent * scale
+    if text.align == 2:  # centre
+        total = 0.0
+        for char in text.text:
+            glyph = font.glyphs.get(ord(char))
+            total += glyph.advance * scale if glyph else text.font_height * 0.5
+        pen = (text.bounds[0] + text.bounds[2]) / 2.0 - total / 2.0
+    for char in text.text:
+        glyph = font.glyphs.get(ord(char))
+        if glyph is None:
+            pen += text.font_height * 0.5
+            continue
+        for polygon in glyph.polygons:
+            points = [matrix.apply((pen + x * scale) / 20.0, (baseline - y * scale) / 20.0)
+                      for x, y in polygon]
+            _fill_polygons(canvas, width, height, [points], text.color, 1.0)
+        pen += glyph.advance * scale
+
+
 def _draw_display(
     movie: Movie,
     display: dict[int, Placement],
@@ -764,6 +1072,12 @@ def _draw_display(
             if loaded is not None:
                 rgba, iw, ih = loaded
                 _draw_image(canvas, width, height, world, rgba, iw, ih, image.width, image.height)
+            continue
+        text = movie.texts.get(placement.character)
+        if text is not None:
+            font = movie.fonts.get(text.font_id)
+            if font is not None:
+                _draw_text(canvas, width, height, world, text, font)
             continue
         sprite = movie.sprites.get(placement.character)
         if sprite is not None and sprite.frames:

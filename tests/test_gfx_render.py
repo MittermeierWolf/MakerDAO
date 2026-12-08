@@ -8,6 +8,8 @@ from dao_port.gfx import (
     _draw_image,
     _fill_polygons,
     _read_fill_style,
+    _read_u32_le,
+    parse_edit_text,
     parse_movie,
     render_frame,
 )
@@ -89,3 +91,26 @@ def test_fill_style_gradient_is_skipped() -> None:
     style = _read_fill_style(reader, 3)
     assert style.bitmap is None
     assert style.color is None
+
+
+def test_read_u32_le() -> None:
+    reader = BitReader(bytes([0x78, 0x56, 0x34, 0x12]))
+    assert _read_u32_le(reader) == 0x12345678
+
+
+def test_parse_edit_text() -> None:
+    # id=1, zero RECT, flags: hasText|hasTextColor|hasFont, font 6, height 620,
+    # white colour, empty variable name, text "Hi".
+    flags = 0x8500
+    payload = (bytes([0x01, 0x00, 0x00])
+               + flags.to_bytes(2, "big")
+               + bytes([0x06, 0x00, 0x6C, 0x02])
+               + bytes([0xFF, 0xFF, 0xFF, 0xFF])
+               + b"\x00" + b"Hi\x00")
+    text = parse_edit_text(payload)
+    assert text is not None
+    assert text.char_id == 1
+    assert text.font_id == 6
+    assert text.font_height == 620
+    assert text.color == (255, 255, 255, 255)
+    assert text.text == "Hi"

@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from dao_port.dds import decode_rgba8, read_dds_bytes
-from dao_port.gfx import GfxError, parse_movie, render_frame, write_png
+from dao_port.gfx import GfxError, link_imports, parse_movie, render_frame, write_png
 from dao_port.resource_manager import ResourceManager
 
 
@@ -119,6 +119,21 @@ def main() -> int:
     data = manager.read_resolution(resolution)
     movie = parse_movie(data)
     loader = ImageLoader(manager)
+    library_cache: dict[str, object] = {}
+
+    def load_movie(url: str):
+        key = url.lower()
+        if key in library_cache:
+            return library_cache[key]
+        name = key[:-4] + ".gfx" if key.endswith(".swf") else key
+        library_resolution = manager.resolve(name)
+        if not library_resolution.winner:
+            raise FileNotFoundError(name)
+        parsed = parse_movie(manager.read_resolution(library_resolution))
+        library_cache[key] = parsed
+        return parsed
+
+    link_imports(movie, load_movie)
     if args.contact is not None:
         images = sorted(movie.images.values(), key=lambda item: item.name)
         loaded = [(item, loader(item.name)) for item in images]
@@ -159,6 +174,7 @@ def main() -> int:
     polygons = sum(len(s.polygons) for s in movie.shapes.values())
     print(f"{args.gfx}: {width}x{height} shapes={len(movie.shapes)} "
           f"sprites={len(movie.sprites)} images={len(movie.images)} "
+          f"fonts={len(movie.fonts)} texts={len(movie.texts)} imports={len(movie.imports)} "
           f"polygons={polygons} root={len(movie.root)}")
     print(f"wrote {args.out}")
     return 0
