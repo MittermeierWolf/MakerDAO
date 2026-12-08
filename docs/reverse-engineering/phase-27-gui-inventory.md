@@ -237,8 +237,21 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   (sem alfa no atlas e sem blend no placement); forçar `multiply` **não**
   resolveu — é uma máscara de alfa em outro nível (provavelmente o sprite
   `LogoG_mc` recortado por `182`/`181`, que é outra animação). Pendente.
-- **Pendências visuais para 1:1**: o retângulo do logo acima; faces de botão
-  (`Up_mc`) e estado de foco/hover; a cor do texto vem do campo, não do estado.
+- **Bitmap fills: diagnóstico aberto**. Os shapes preenchidos por bitmap (ex.:
+  `startmenu2` shape 207, tag DefineShape2) têm **0 polígonos** porque
+  `close_all` descartava estilos com cor `None` (corrigido: agora emite o
+  polígono), mas o stream de estilos está desalinhado: para 207 (2 fills
+  bitmap) lemos `numFillBits=0`, impossível. Decodificação manual do tag:
+  `02 | 41 ffff | matrix(7 B: escala 20.0, sem translate) | 41 0200 |
+  matrix(92 bits: escala ~24.4, tx=100000 twips)`, terminando no bit 308;
+  depois vem o LINESTYLEARRAY (count 0) e o par de nibbles `(2,0)` aparece no
+  bit **320** — 4 bits depois do nosso cursor. Suspeita: um campo do MATRIX
+  (provável `NumTranslateBits`/valores) usa 4 bits a mais do que assumimos.
+  Até isso ser resolvido, o compositing por bitmap usa o retângulo de
+  `shape.bounds` (é o que produz o "retângulo bege" do logo: `startmenu2_IB2.dds`
+  é 540×106 com alfa real, mas é esticado pelos bounds 1920×1113).
+- **Color transform por canal**: só o alpha (mult/add) é aplicado; RGB
+  mult/add é lido e ignorado (suficiente para fades, insuficiente para tints).
 - **FFDec como oráculo do quadro estático**: a exportação de frames do
   `mainmenu.gfx` sai como retângulos vermelhos/cinza chapados — o FFDec também
   não resolve as imagens externas da GFx (fills de bitmap viram placeholders).

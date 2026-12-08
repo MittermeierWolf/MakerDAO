@@ -74,7 +74,7 @@ class Shape:
     complete: bool = False
     fills: list[FillStyle] = field(default_factory=list)
     # (fill index, color, flattened polygon in twips)
-    polygons: list[tuple[int, tuple[int, int, int, int], list[tuple[float, float]]]] = field(
+    polygons: list[tuple[int, tuple[int, int, int, int] | None, list[tuple[float, float]]]] = field(
         default_factory=list
     )
 
@@ -556,7 +556,7 @@ def parse_shape(body: bytes, version: int, forced_fill_bits: int | None = None,
             if len(points) < 3:
                 continue
             style = fills[index - 1] if 0 < index <= len(fills) else None
-            if style is None or style.color is None:
+            if style is None:
                 continue
             polygon = points if index == fill1 else list(reversed(points))
             shape.polygons.append((index, style.color, polygon))
