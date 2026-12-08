@@ -143,6 +143,39 @@ Resultados negativos registrados (todos medidos no harness):
 Conclusão: o decodificador precisa de uma implementação de referência para
 diff bit a bit; a busca cega de parâmetros não converge.
 
+## Oráculo externo (FFDec) e o que ele revelou
+
+O decodificador de formas foi comparado com o FFDec/JPEXS 21.0.0 (Java),
+instalado apenas em `native/build/scratch/tools/` (fora do git). Fluxo:
+
+    # 1. reconstruir SWFs a partir do contêiner CFX
+    native/tools/extract_gfx.py "<root>" mainmenu.gfx mainmenu.swf
+    native/tools/extract_gfx.py "<root>" gfxfontlib.gfx gfxfontlib.swf   # import de fontes
+
+    # 2. exportar oráculos
+    java -jar ffdec.jar -export frame  out/frames  mainmenu.swf
+    java -jar ffdec.jar -export shape  out/shapes  mainmenu.swf
+    java -jar ffdec.jar -export script out/scripts mainmenu.swf
+
+Achados:
+
+- o import `gfxfontlib.swf` precisa estar ao lado do arquivo (senão o FFDec
+  pergunta pelo arquivo); reconstruí-lo resolve.
+- **os quadros estáticos são placeholders**: o FFDec renderiza o frame 1 como
+  blocos vermelhos, não como menu. O menu é montado em ActionScript 2 em tempo
+  de execução.
+- `-export script` produz **92 scripts AS2**, incluindo `__Packages/MainMenu.as`
+  (`class MainMenu extends Scene`), `__Packages/GUISystem.as` e o framework
+  `GUI.FocusContainer.*`. `MainMenu.StartScene_Default` cria contextos,
+  contêineres geométricos e chama `ExternalCommands.*` (API do motor).
+- `-export shape` dá a geometria exata por forma (ex.: `10.svg` = quadrado
+  64×64 `#00cc00`, deltas −1280,0 / 0,−1280 / +1280,0 / 0,+1280 em twips), que
+  serve de oráculo para corrigir `SHAPERECORD`.
+
+Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
+(b) interpretar AS2 (ou reimplementar o framework `GUI.FocusContainer` e a API
+`ExternalCommands`). Não é apenas um problema de formato.
+
 ## Distância até a tela inicial
 
 - O formato da UI está identificado e o stream de tags é legível; falta o
