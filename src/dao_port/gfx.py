@@ -68,6 +68,7 @@ class FillStyle:
 @dataclass
 class Shape:
     bounds: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    complete: bool = False
     fills: list[FillStyle] = field(default_factory=list)
     # (fill index, color, flattened polygon in twips)
     polygons: list[tuple[int, tuple[int, int, int, int], list[tuple[float, float]]]] = field(
@@ -274,6 +275,12 @@ def _read_matrix_bits(reader: BitReader) -> None:
         reader.signed(bits)
 
 
+def _read_u16_le(reader: BitReader) -> int:
+    low = reader.read(8)
+    high = reader.read(8)
+    return low | (high << 8)
+
+
 def _read_fill_style(reader: BitReader, version: int) -> FillStyle:
     kind = reader.read(8)
     if kind == 0x00:
@@ -286,7 +293,7 @@ def _read_fill_style(reader: BitReader, version: int) -> FillStyle:
         _read_matrix_bits(reader)
         count = reader.read(8)
         if count == 0xF0:
-            count = reader.read(16)
+            count = _read_u16_le(reader)
         for _ in range(count):
             reader.read(8)  # ratio
             reader.read(8)
@@ -296,9 +303,7 @@ def _read_fill_style(reader: BitReader, version: int) -> FillStyle:
                 reader.read(8)
         return FillStyle(color=None)
     if kind in (0x40, 0x41, 0x42, 0x43):
-        low = reader.read(8)
-        high = reader.read(8)
-        bitmap_id = low | (high << 8)
+        bitmap_id = _read_u16_le(reader)
         _read_matrix_bits(reader)
         return FillStyle(color=None, bitmap=bitmap_id)
     raise GfxError(f"unknown fill style {kind:#x}")
@@ -308,19 +313,22 @@ def _read_styles_stream(reader: BitReader, version: int) -> list[FillStyle]:
     """Read FILLSTYLEARRAY + LINESTYLEARRAY from the bit stream."""
     count = reader.read(8)
     if count == 0xFF:
-        count = reader.read(16)
+        count = _read_u16_le(reader)
     fills: list[FillStyle] = [_read_fill_style(reader, version) for _ in range(count)]
     line_count = reader.read(8)
     if line_count == 0xFF:
-        line_count = reader.read(16)
+        line_count = _read_u16_le(reader)
     for _ in range(line_count):
         reader.read(16)  # width
         reader.read(32 if version >= 3 else 24)  # colour
     return fills
 
 
+NEW_STYLE_MODE = "bit"  # "bit" | "align_bit" | "align_byte"
+
+
 def parse_shape(body: bytes, version: int, forced_fill_bits: int | None = None,
-                forced_line_bits: int | None = None) -> Shape:
+                forced_line_bits: int | None = None, strict: bool = False) -> Shape:
     pos = 2  # shape id
     xmin, xmax, ymin, ymax, pos = _read_rect(body, pos)
     reader = BitReader(body, pos * 8)
@@ -356,6 +364,7 @@ def parse_shape(body: bytes, version: int, forced_fill_bits: int | None = None,
             if reader.read(1) == 0:
                 flags = reader.read(5)
                 if flags == 0:
+                    shape.complete = True
                     break
                 if flags & 0x01:
                     bits = reader.read(5)
@@ -401,12 +410,21 @@ def parse_shape(body: bytes, version: int, forced_fill_bits: int | None = None,
                 continue
 
             if new_styles:
-                fills = _read_styles_stream(reader, version)
+                if NEW_STYLE_MODE == "align_byte":
+                    reader.align()
+                    fills, byte_pos = _read_styles(body, reader.byte_pos(), version)
+                    reader = BitReader(body, byte_pos * 8)
+                else:
+                    if NEW_STYLE_MODE == "align_bit":
+                        reader.align()
+                    fills = _read_styles_stream(reader, version)
                 fill_bits = reader.read(4)
                 line_bits = reader.read(4)
             if move_to:
                 close_all()
         except (GfxError, IndexError):
+            if strict:
+                raise
             # Keep the bounds/fills parsed so far (bitmap fills still composite).
             break
     close_all()

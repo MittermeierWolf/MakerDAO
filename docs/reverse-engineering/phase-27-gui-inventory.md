@@ -123,6 +123,26 @@ sem painel central, botões e texto — falta decodificar de fato os registros d
 aresta e a matriz do preenchimento bitmap. Artefato:
 `native/build/scratch/mainmenu.png`.
 
+## Harness de regressão
+
+`native/tools/check_gfx_shapes.py` varre as 68 películas e mede o decodificador
+de formas: quantas chegam ao `End`, quantas produzem polígonos, quantos polígonos
+fecham e a distribuição de erros. Linha de base atual:
+
+    shapes 2461 · complete 476 (19.3%) · with_polygons 85 · closed 33
+    codes 2=2292 32=101 83=37 22=31
+    errors overrun x1221 | fill 0x14 x90 | 0xd5 x40 | 0xe5 x36 | 0x8b x33 ...
+
+Resultados negativos registrados (todos medidos no harness):
+
+- contagens estendidas (`0xFF`/`0xF0`) em little-endian: sem mudança;
+- `NEWSTYLES` com alinhamento bit/byte: 19,3% → 19,5%;
+- largura fixa do índice de preenchimento (1–4 bits): sem formas fechadas novas;
+- pular 2 bits no cabeçalho da aresta: pior (171 vs 227 com pontos).
+
+Conclusão: o decodificador precisa de uma implementação de referência para
+diff bit a bit; a busca cega de parâmetros não converge.
+
 ## Distância até a tela inicial
 
 - O formato da UI está identificado e o stream de tags é legível; falta o
