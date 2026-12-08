@@ -21,12 +21,12 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .appearance import Appearance, AppearanceTable
+from .cut_area import OBJECT_TAG
 from .cutscene import CutActor
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -48,7 +48,6 @@ ROLE_PREFIXES = frozenset({"HENCH", "HENCHMAN", "PARTY", "STORAGE", "SUMMON"})
 APPEARANCE_DATA = "Appearance Data"
 APPEARANCE_TYPE = "Appearance_Type"
 MESH_INDICES = range(4)
-OBJECT_TAG = re.compile(r"^[a-z]{3}\d{3}[a-z0-9_]*")
 
 
 @dataclass(frozen=True)
@@ -131,9 +130,14 @@ def bind_actor(actor: CutActor, manager: ResourceManager,
                             appearance=None, meshes=(),
                             reason="needs-area" if object_like else "scene")
 
-    from .gff3 import read_gff3_bytes
+    from .gff3 import GFF3Error, read_gff3_bytes
 
-    document = read_gff3_bytes(manager.read_resolution(resolution))
+    try:
+        document = read_gff3_bytes(manager.read_resolution(resolution))
+    except GFF3Error:
+        return ActorBinding(tag=actor.tag, role=role, target=target,
+                            template=template, template_found=True,
+                            appearance=None, meshes=(), reason="protected-template")
     type_id = _appearance_type(document)
     appearance = table.lookup(type_id) if type_id is not None else None
     if appearance is None:

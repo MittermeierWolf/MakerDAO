@@ -14,6 +14,7 @@ from collections import Counter
 from pathlib import Path
 
 from dao_port.actor_binding import bind_actors
+from dao_port.cut_area import build_area_tag_index, union_template_map
 from dao_port.appearance import AppearanceTable
 from dao_port.cutscene import read_cut_bytes
 from dao_port.resource_manager import ResourceManager
@@ -24,10 +25,15 @@ def main() -> int:
     parser.add_argument("root", type=Path, help="install root")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--language", default="en")
+    parser.add_argument("--infer-area", action="store_true",
+                        help="merge Tag->TemplateResRef from candidate areas")
     args = parser.parse_args()
 
     manager = ResourceManager(args.root, language=args.language, use_cache=True)
     table = AppearanceTable(manager)
+    index = build_area_tag_index(manager) if args.infer_area else None
+    if index is not None:
+        print(f"tag index: {len(index)} tags", file=sys.stderr)
     cuts = [name for name in manager.index if name.endswith(".cut")]
     cuts = [name for name in cuts if "v2.2" not in name.lower()]
     cuts.sort()
@@ -43,7 +49,9 @@ def main() -> int:
         except Exception as error:  # noqa: BLE001 - report, do not abort the sweep
             damaged.append(f"{name}: {error}")
             continue
-        for binding in bind_actors(scene.actors, manager, table):
+        templates = (union_template_map([actor.tag for actor in scene.actors], index, manager)
+                     if index is not None else None)
+        for binding in bind_actors(scene.actors, manager, table, templates):
             reasons[binding.reason] += 1
             appearance = binding.appearance
             if binding.reason == "bound" and appearance is not None and len(examples) < 5:

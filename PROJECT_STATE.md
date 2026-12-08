@@ -734,7 +734,14 @@ de referência e dados.
   `C_DOGa.mao` é XML de material, não lista de malhas. Varredura de 120 `.cut`
   com os objetos de `urn200ar_ruined_temple.are`: 104 atores ligados, 300
   `part-model` (humanoides montados por partes, sem malha única), 23
-  `needs-area`, 1 `no-mesh`. Porte nativo dos leitores pendente.
+  `needs-area`, 1 `no-mesh`. A área de cada cutscene é inferida por sobreposição
+  de tags contra os 346 `.are` (`cut_area.py`, índice de 11618 tags em ~3 s) e
+  as áreas empatadas dão o mesmo template, então os candidatos são fundidos;
+  43 `.are` de `Addins/dao_prc_*` são V2.2 e ficam ilegíveis por política.
+  Varredura completa: 3698 `.cut`, 39786 slots — 2706 ligados, 15969 papéis,
+  10372 `part-model`, 9869 cena, 654 `needs-area`, 96 `no-mesh`, 75
+  `unknown-appearance`, 45 `protected-template`, 542 `.cut` V2.2 ilegíveis.
+  Porte nativo dos leitores pendente.
 - Variantes de recurso resolvidas: `_ll` (2.581 `.mmh` + 2.581 `.phy`) e
   `_lowlod` (2.928 `.dds`) **não têm** nome sem sufixo no índice, então só são
   alcançáveis pedindo a variante. `variant_candidates()` ordena do mais

@@ -55,3 +55,39 @@ Números (instalação retail):
   template não está na área usada no teste, não ausência de dados.
 - Porte nativo (C++) dos leitores `apr_base.gda` + vinculação: **pendente**;
   o oráculo Python vem primeiro para fechar os fatos.
+
+## Associação `.cut → área` (inferência por tags)
+
+`ARE` não tem lista de cutscenes e o `.cut` não grava a área, e todos os `.cut`
+moram em `modules/single player/data/designercutscenes.erf` (o container não
+separa módulo). A associação só existe nos dados: tags de instância
+(`urn200cr_cultist_patrol_1`) aparecem nas listas de objetos de uma ou poucas
+áreas.
+
+- `build_area_tag_index()` lê os 346 `.are` (11618 tags em ~3 s) e monta
+  `tag → áreas`.
+- `subject a` ambiguidade é comum (2 áreas com as mesmas tags), mas as áreas
+  duplicadas dão **o mesmo `TemplateResRef`** para a tag, então
+  `union_template_map()` funde os candidatos (top 5) em vez de escolher um
+  vencedor.
+- 43 dos 346 `.are` não são legíveis: ficam em `Addins/dao_prc_*` com payload
+  V2.2 (magic inválido `'Q\x8cJ8'`) — protegidos por política, não por bug.
+
+Com a área inferida, o `needs-area` cai de 23 para 5 nos primeiros 120 `.cut`
+(e os 5 restantes estão nessas áreas de DLC).
+
+## Varredura completa (todos os `.cut`)
+
+```
+cuts: 3698, actor slots: 39786, unreadable cuts: 542
+  role: 15969        (papéis de runtime)
+  part-model: 10372  (humanoides montados por partes)
+  scene: 9869        (câmeras/shots/VFX do filme)
+  bound: 2706        (template → aparência → malha)
+  needs-area: 654    (tags ausentes dos 303 `.are` legíveis)
+  no-mesh: 96        (modelo nomeado sem malha no disco)
+  unknown-appearance: 75
+  protected-template: 45
+```
+
+Os 542 `.cut` ilegíveis são os de DLC V2.2 (`missing GFF signature`).
