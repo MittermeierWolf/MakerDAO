@@ -59,6 +59,17 @@ def test_decodes_dxt1_opaque() -> None:
     assert tuple(rgba[0:4]) == (255, 0, 0, 255)
 
 
+def test_digest_false_skips_the_block_decode() -> None:
+    payload = _dds(width=4, height=4, fmt="dxt1", pixel_data=_dxt1_block(0xF800, 0x07E0, 0))
+    skipped = read_dds_bytes(payload, digest=False)
+    assert skipped.digest == 0
+    assert skipped.header.width == 4 and skipped.header.height == 4
+    decoded = read_dds_bytes(payload)
+    assert decoded.digest != 0
+    # The pixels are still decodable from the payload kept by the fast path.
+    assert decode_rgba8(skipped) == decode_rgba8(decoded)
+
+
 def test_decodes_dxt1_transparent_punchthrough() -> None:
     # color0 <= color1 selects the transparent palette; index 3 is transparent.
     payload = _dds(width=4, height=4, fmt="dxt1", pixel_data=_dxt1_block(0, 0xFFFF, 3))

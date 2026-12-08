@@ -400,16 +400,23 @@ def _compute_digest(header: DDSHeader, rgba: bytes) -> int:
     return _fnv1a64_update(digest, rgba)
 
 
-def read_dds_bytes(data: bytes) -> DDS:
-    """Read one in-memory ``.dds`` payload and decode its top mip level."""
+def read_dds_bytes(data: bytes, digest: bool = True) -> DDS:
+    """Read one in-memory ``.dds`` payload.
+
+    ``digest=False`` skips decoding and the FNV-1a64 digest, for callers that
+    decode the pixels themselves (the renderer): the digest costs a full
+    block-decode per texture on top of the pixels.
+    """
     header = _parse_header(data)
     if len(data) < HEADER_SIZE + _surface_size(header):
         raise DDSError("DDS payload is truncated")
     payload = data[HEADER_SIZE:]
+    if not digest:
+        return DDS(header=header, data=payload, digest=0)
     dds = DDS(header=header, data=payload, digest=0)
     rgba = decode_rgba8(dds)
-    digest = _compute_digest(header, rgba)
-    return DDS(header=header, data=payload, digest=digest)
+    computed = _compute_digest(header, rgba)
+    return DDS(header=header, data=payload, digest=computed)
 
 
 def read_dds(path: str | Path) -> DDS:

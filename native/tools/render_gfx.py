@@ -22,6 +22,9 @@ from dao_port.gfx import GfxError, link_imports, parse_movie, render_frame, writ
 from dao_port.resource_manager import ResourceManager
 
 
+CACHE_DIR = Path(__file__).resolve().parents[1] / "build" / "scratch" / "dds_cache"
+
+
 class ImageLoader:
     """Resolve ``GfxExternalImage`` names through the atlas XML into RGBA crops."""
 
@@ -29,6 +32,7 @@ class ImageLoader:
         self.manager = manager
         self.regions: dict[str, tuple[str, float, float, float, float]] = {}
         self.pages: dict[str, tuple[bytes, int, int]] = {}
+        self.cache_dir = CACHE_DIR
         self.cache: dict[str, tuple[bytes, int, int] | None] = {}
         self._parse_atlases()
 
@@ -65,9 +69,20 @@ class ImageLoader:
         resolution = self.manager.resolve(page)
         if not resolution.winner:
             return None
-        dds = read_dds_bytes(self.manager.read_resolution(resolution))
+        payload = self.manager.read_resolution(resolution)
+        dds = read_dds_bytes(payload, digest=False)
+        width, height = dds.header.width, dds.header.height
+        disk = self.cache_dir / f"{page.lower()}-{width}x{height}-{len(payload)}.raw"
+        if disk.is_file():
+            rgba = disk.read_bytes()
+            if len(rgba) == width * height * 4:
+                result = (rgba, width, height)
+                self.pages[page] = result
+                return result
         rgba = decode_rgba8(dds)
-        result = (rgba, dds.header.width, dds.header.height)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        disk.write_bytes(rgba)
+        result = (rgba, width, height)
         self.pages[page] = result
         return result
 
