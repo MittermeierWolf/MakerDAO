@@ -386,8 +386,16 @@ def parse_shape(body: bytes, version: int, forced_fill_bits: int | None = None,
                 straight = reader.read(1)
                 bits = reader.read(4)
                 if straight:
-                    dx = reader.signed(bits + 2)
-                    dy = reader.signed(bits + 2)
+                    general = reader.read(1)
+                    vertical = 0
+                    if not general:
+                        vertical = reader.read(1)
+                    dx = 0
+                    dy = 0
+                    if general or not vertical:
+                        dx = reader.signed(bits + 2)
+                    if general or vertical:
+                        dy = reader.signed(bits + 2)
                     end = (current[0] + dx, current[1] + dy)
                     for index in (fill0, fill1):
                         if index:

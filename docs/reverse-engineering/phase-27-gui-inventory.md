@@ -127,21 +127,31 @@ aresta e a matriz do preenchimento bitmap. Artefato:
 
 `native/tools/check_gfx_shapes.py` varre as 68 películas e mede o decodificador
 de formas: quantas chegam ao `End`, quantas produzem polígonos, quantos polígonos
-fecham e a distribuição de erros. Linha de base atual:
+fecham e a distribuição de erros.
 
-    shapes 2461 · complete 476 (19.3%) · with_polygons 85 · closed 33
+Estado atual (após a correção das arestas):
+
+    shapes 2461 · complete 2286 (92.9%) · with_polygons 551 · closed 550
     codes 2=2292 32=101 83=37 22=31
-    errors overrun x1221 | fill 0x14 x90 | 0xd5 x40 | 0xe5 x36 | 0x8b x33 ...
+    errors overrun x72 | fill 0xb7 x17 | 0x1 x9 | 0xa0 x8 | 0x80 x5 ...
 
-Resultados negativos registrados (todos medidos no harness):
+**Causa raiz encontrada**: a aresta reta do SWF carrega `GeneralLineFlag` e, se
+ele for 0, um `VertLineFlag`; o delta do eixo que não muda **não é gravado**.
+O leitor lia sempre dois deltas, o que desalinhava o bitstream em quase todas as
+formas. Com a regra correta, o shape 10 (quadrado 64×64) decodifica exatamente os
+quatro pontos do SVG do FFDec.
 
-- contagens estendidas (`0xFF`/`0xF0`) em little-endian: sem mudança;
-- `NEWSTYLES` com alinhamento bit/byte: 19,3% → 19,5%;
-- largura fixa do índice de preenchimento (1–4 bits): sem formas fechadas novas;
-- pular 2 bits no cabeçalho da aresta: pior (171 vs 227 com pontos).
+Como foi encontrado: leitura da implementação de referência do JPEXS/FFDec
+(`StraightEdgeRecord`/`StyleChangeRecord`, LGPL) **apenas como fato de formato**;
+o código do port é próprio. O harness e os SVGs exportados servem de teste de
+regressão.
 
-Conclusão: o decodificador precisa de uma implementação de referência para
-diff bit a bit; a busca cega de parâmetros não converge.
+Resultados negativos anteriores (mantidos para não repetir): contagens estendidas
+em little-endian, alinhamento de `NEWSTYLES`, largura fixa do índice de
+preenchimento e pular 2 bits na aresta — nenhum melhorava o índice.
+
+Restante (7%): formas com line styles de v4 (`DefineShape4`) e alguns
+preenchimentos não sólidos ainda caem em códigos inesperados (0xb7, 0xa0, 0x80).
 
 ## Oráculo externo (FFDec) e o que ele revelou
 

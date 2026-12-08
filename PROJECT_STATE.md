@@ -714,13 +714,13 @@ de referência e dados.
 
 ### Active
 
-- Renderizador de UI (parcial): `src/dao_port/gfx.py` lê `CFX`→SWF, listas de
-  exibição, formas com fill sólido, `GfxExternalImage` e resolve imagens pelos
-  atlas (`atl_shared_dxt5_dat.xml`); `render_gfx.py` desenha quadro/folha de
-  contato. Verificado: 10 imagens do `mainmenu.gfx` recortadas do atlas
-  (`native/build/scratch/mainmenu_images.png`). Bloqueio atual: 85/476 formas
-  produzem polígonos (1.220 estouram o bitstream) — o parsing de `SHAPERECORD`
-  ainda não está correto, então o quadro do menu rende só o fundo.
+- Renderizador de UI: `src/dao_port/gfx.py` decodifica `CFX`→SWF, listas de
+  exibição, formas (arestas com `GeneralLineFlag`/`VertLineFlag`) e
+  `GfxExternalImage` via atlas. Harness: **2.286/2.461 formas completas (92,9%)**,
+  550 polígonos fechados (era 19,3%/33); shape 10 bate com o SVG do FFDec.
+  `render_gfx.py` desenha o quadro estático do `mainmenu.gfx` (ornatos laterais +
+  fundo). O conteúdo do menu (botões/logo/texto) é montado por ActionScript 2 em
+  runtime — 92 scripts incl. `MainMenu extends Scene` e `ExternalCommands`.
 - Fechar a cutscene: associar nós do `.cub` aos atores (modelo vem do template
   de área/objeto, não do `.cut`), câmera `CURV` e reprodução contínua; semântica
   dos ids de trilha, da flag `0x1398` e da ordem dos quatro links do `.cub`.
