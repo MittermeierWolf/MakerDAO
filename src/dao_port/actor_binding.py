@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .appearance import Appearance, AppearanceTable
-from .body_parts import GENDER_CODES, VariationTables, assemble_equipment
+from .body_parts import GENDER_CODES, VariationTables, assemble_body
 from .cut_area import OBJECT_TAG
 from .cutscene import CutActor
 from .gff3 import GFF3File
@@ -164,7 +164,7 @@ def bind_actor(actor: CutActor, manager: ResourceManager,
         parts: tuple[object, ...] = ()
         if variations is not None:
             gender = GENDER_CODES.get(_appearance_gender(document), "hm")
-            parts = assemble_equipment(document, gender, manager, variations)
+            parts = assemble_body(document, appearance, gender, manager, variations)
         return ActorBinding(tag=actor.tag, role=role, target=target,
                             template=template, template_found=True,
                             appearance=appearance, meshes=(), reason="part-model",

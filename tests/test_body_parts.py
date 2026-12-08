@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from dao_port.appearance import Appearance
 from dao_port.body_parts import (
     GENDER_CODES,
     QUALITY_ORDER,
     Variation,
+    head_variation,
     table_candidates,
 )
 
@@ -38,6 +40,18 @@ def test_armour_items_try_their_quality_first() -> None:
 def test_unknown_families_have_no_table() -> None:
     assert table_candidates("gen_im_wep_mel_dag_enc") == ()
     assert table_candidates("atoo_short") == ()
+
+
+def test_head_model_comes_from_the_appearance_row() -> None:
+    head = head_variation(Appearance(type_id=15, name="Human", model="", head="HED_DCPa"))
+    assert head is not None
+    assert (head.slot, head.code, head.suffix) == ("hed", "dcp", "a")
+    assert head.mesh_base("hf") == "hf_hed_dcpa"
+
+
+def test_missing_head_model_is_not_invented() -> None:
+    assert head_variation(Appearance(type_id=1, name="Blank Model", model="")) is None
+    assert head_variation(Appearance(type_id=2, name="Short", model="", head="HED")) is None
 
 
 def test_gender_codes() -> None:

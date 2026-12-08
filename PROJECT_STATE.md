@@ -732,8 +732,10 @@ de referência e dados.
   Exemplos verificados: `gen_im_cth_cha_a00` → `hf_rob_chaa` (6 malhas em
   Leliana), `gen_im_arm_bot_lgt_ltr` → `hf_boo_lgta`; Oghren → `hm_boo_hvyd`,
   `hm_arm_hvyd`, `hm_glv_hvyd`. `bodyparts.gda` é a tabela de slots, não de
-  peças. Varredura de 120 `.cut`: 318 atores `part-model` montados (2.073
-  malhas). Corpo base, cabeça e cabelo ainda não montados; digest nativo
+  peças. Cabeça sai de `apr_base` `10050` (`HED_DCPa` → `hf_hed_dcpa`) e os slots sem
+  equipamento usam `naked_variation.gda` (`arm`/`glv`/`boo`, código `nud`).
+  Varredura de 120 `.cut`: 318 atores `part-model` montados (4.503 malhas).
+  Cabelo/morph facial seguem fora (o `.mor` só traz morph); digest nativo
   permanece sem as partes.
 - Atores de cutscene vinculados: slots são papel (`MASTER`/`PLAYER`/`HENCHMAN n`/
   câmera, `template` `tools_null`), câmera/shot do filme (`final`, `behind`,

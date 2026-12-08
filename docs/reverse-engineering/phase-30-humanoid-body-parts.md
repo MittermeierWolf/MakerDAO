@@ -34,13 +34,25 @@ outras qualidades da mesma família depois (tolerância a tags fora do padrão).
   `table_candidates()`, `assemble_equipment()`; `ActorBinding.parts`.
 - Leliana: 2 peças / 6 malhas (`hf_rob_chaa`, `hf_boo_lgta`).
   Oghren: 3 peças / 9 malhas (`hm_boo_hvyd`, `hm_arm_hvyd`, `hm_glv_hvyd`).
-- Varredura de 120 `.cut`: **318 atores `part-model` montados, 2.073 malhas**.
+- Varredura de 120 `.cut`: **318 atores `part-model` montados, 4.503 malhas**
+  (2.073 só de equipamento; o resto vem de cabeça e peças nuas).
+
+## Base, cabeça e slots descobertos
+
+- **Cabeça**: a linha `apr_base` traz `10050` (`HED_DCPa`); a malha é
+  `{hm|hf}_hed_` + `dcp` + `a` → `hf_hed_dcpa_{0,2,3}.mmh`. Verificado em
+  Leliana e Oghren.
+- **Corpo base (nude)**: `naked_variation.gda` tem 3 linhas (`arm`/`glv`/`boo`,
+  código `nud`, sufixo `a`) → `hf_arm_nuda`, `hf_glv_nuda`, `hf_boo_nuda`. A
+  montagem preenche com a peça nua **somente** o slot sem peça equipada.
+- **Cabelo**: não resolvido. `HeadMorph` aponta para um `.mor`, que só carrega
+  o morph facial (nome, expressões, barba) — não há id de cabelo no `.utc`.
+  `human_hair.gda`/`elf_hair.gda`/`dwarf_hair.gda` existem, mas a chave vem do
+  personagem salvo/chargen, desconhecida aqui.
 
 ## Incertezas registradas
 
-- **Corpo base, cabeça e cabelo** não são montados: `HeadMorph` é um `.mor`
-  (morph facial) e o corpo base/hair slot não foi identificado. Peças de
-  armadura cobrem o tronco, mas um ator sem peça no slot fica incompleto.
+- Cabelo e morph facial não entram; um ator fica com cabeça base sem cabelo.
 - A ordem de fallback entre qualidades é inferência; nos casos testados a
   tabela da qualidade declarada acerta.
 - O digest de `compare_actors.py` **não** inclui `parts`, para manter a paridade

@@ -31,6 +31,7 @@ ROW_LIST_FIELD = 10003
 ROW_ID_FIELD = 10005
 ROW_NAME_FIELD = 10006
 ROW_MODEL_FIELD = 10010
+ROW_HEAD_FIELD = 10050
 
 
 class AppearanceError(ValueError):
@@ -44,6 +45,7 @@ class Appearance:
     type_id: int
     name: str
     model: str
+    head: str = ""
 
     def mesh_names(self) -> tuple[str, ...]:
         """Mesh resources for this appearance (``<model>_<n>.mmh``)."""
@@ -76,6 +78,7 @@ def read_appearance_bytes(data: bytes) -> dict[int, Appearance]:
             type_id=type_id,
             name=_clean(str(_value(row, ROW_NAME_FIELD) or "")),
             model=_clean(str(_value(row, ROW_MODEL_FIELD) or "")),
+            head=_clean(str(_value(row, ROW_HEAD_FIELD) or "")),
         )
     return table
 

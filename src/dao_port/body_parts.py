@@ -163,6 +163,56 @@ def item_variation(document: GFF3File) -> tuple[int, int] | None:
     return base_item, variation
 
 
+def head_variation(appearance: object) -> Variation | None:
+    """``HED_DCPa`` → ``hed``/``dcp``/``a`` (the appearance row's head model)."""
+    head = str(getattr(appearance, "head", "") or "")
+    if head.upper().startswith("HED_"):
+        head = head[4:]
+    if len(head) < 4:
+        return None
+    return Variation(variation_id=0, label="Head", slot="hed",
+                     code=head[:-1].lower(), suffix=head[-1].lower())
+
+
+def assemble_body(document: GFF3File, appearance: object, gender: str,
+                  manager: ResourceManager,
+                  tables: VariationTables) -> tuple[Part, ...]:
+    """Equipment parts, plus the head and nude parts for uncovered slots."""
+    parts = list(assemble_equipment(document, gender, manager, tables))
+    covered = {part.variation.slot for part in parts if part.meshes}
+
+    head = head_variation(appearance)
+    if head is not None:
+        meshes = tuple(
+            mesh.winner.name for mesh in
+            (manager.resolve_variant(name, lod="low") for name in head.mesh_names(gender))
+            if mesh.winner is not None
+        )
+        if meshes:
+            parts.append(Part(item="appearance:head", table="apr_base.gda",
+                              variation=head, meshes=meshes))
+            covered.add("hed")
+
+    try:
+        naked = tables.table("naked_variation.gda")
+    except BodyPartsError:
+        naked = {}
+    for variation in naked.values():
+        if variation.slot in covered:
+            continue
+        meshes = tuple(
+            mesh.winner.name for mesh in
+            (manager.resolve_variant(name, lod="low")
+             for name in variation.mesh_names(gender))
+            if mesh.winner is not None
+        )
+        if meshes:
+            parts.append(Part(item=f"naked:{variation.slot}",
+                              table="naked_variation.gda", variation=variation,
+                              meshes=meshes))
+    return tuple(parts)
+
+
 def assemble_equipment(document: GFF3File, gender: str, manager: ResourceManager,
                        tables: VariationTables) -> tuple[Part, ...]:
     """Resolve every equipped item to its body part meshes (best effort)."""
