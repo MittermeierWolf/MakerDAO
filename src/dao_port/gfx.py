@@ -1164,6 +1164,25 @@ def _composite_mask(canvas: bytearray, layer: bytearray, mask: bytearray, width:
             canvas[index + 3] = max(canvas[index + 3], int(255 * alpha))
 
 
+_MATTE_CACHE: dict[str, bool] = {}
+
+
+def _is_matte_texture(name: str, rgba: bytes) -> bool:
+    """Detect white-matte textures (cloud alpha maps) that need multiply blending."""
+    cached = _MATTE_CACHE.get(name)
+    if cached is not None:
+        return cached
+    step = max(4, (len(rgba) // 4 // 2000) * 4)
+    total = 0
+    count = 0
+    for offset in range(0, len(rgba) - 3, step):
+        total += rgba[offset] + rgba[offset + 1] + rgba[offset + 2]
+        count += 1
+    result = bool(count) and (total / (count * 3.0)) > 225.0
+    _MATTE_CACHE[name] = result
+    return result
+
+
 def _draw_display(
     movie: Movie,
     display: dict[int, Placement],
@@ -1241,10 +1260,12 @@ def _draw_display(
                                          c=mapped.c / 20.0, d=mapped.d / 20.0,
                                          tx=mapped.tx / 20.0, ty=mapped.ty / 20.0)
                     clip = by_style.get(key)
+                    blend = placement.blend or (
+                        "multiply" if _is_matte_texture(image.name, rgba) else "")
                     if clip:
                         layer = bytearray(width * height * 4)
                         _draw_image(layer, width, height, draw_matrix, rgba, iw, ih, iw, ih,
-                                    1.0, placement.blend, style.repeat)
+                                    1.0, blend, style.repeat)
                         stencil = bytearray(width * height * 4)
                         _fill_polygons(stencil, width, height, clip,
                                        (255, 255, 255, 255), 1.0)
@@ -1256,7 +1277,7 @@ def _draw_display(
                         if box_w <= 0 or box_h <= 0:
                             continue
                         _draw_image(canvas, width, height, draw_matrix, rgba, iw, ih,
-                                    box_w, box_h, local_opacity, placement.blend)
+                                    box_w, box_h, local_opacity, blend)
             continue
         image = movie.images.get(placement.character)
         if image is not None and image_loader is not None:

@@ -253,8 +253,15 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   (nuvens, penhasco, espada) aparece no frame estático. Resta o retângulo
   branco atrás do logo (`startmenu2_IB2.dds`), que é arte/blend específico do
   logo, não do compositing.
-- **Color transform por canal**: só o alpha (mult/add) é aplicado; RGB
-  mult/add é lido e ignorado (suficiente para fades, insuficiente para tints).
+- **Camada branca atrás do logo (nuvem)**: `dxt1_cloud2.png` não é matte uniforme
+  (média 125, 34% dos pixels >235) e o placement é um `PlaceObject2` **sem**
+  blend nem color transform, então desenhá-la opaca é o que o SWF diz. Forçar
+  `multiply` remove a faixa branca (2.656 → 143 px claros no topo) mas escurece
+  a cena; nenhum script AS2 menciona `blendMode`. Hipótese: a camada é um matte
+  de nuvem usado pelo runtime/shader, não pelo display list. Faixa branca atual:
+  bbox 246..1022 × 0..274, coincidindo com a banda de cloud2 esticada.
+- **Face de botão / foco**: ainda pendente; `Up_mc` existe mas não é desenhado
+  porque o estado é dirigido por AS2 (`ShowContents`/tween), não pelo timeline.
 - **FFDec como oráculo do quadro estático**: a exportação de frames do
   `mainmenu.gfx` sai como retângulos vermelhos/cinza chapados — o FFDec também
   não resolve as imagens externas da GFx (fills de bitmap viram placeholders).
