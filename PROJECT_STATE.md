@@ -713,8 +713,9 @@ de referência e dados.
   Tela título (`startmenu2.gfx`, modo `--mode start`): fundo, logo e os seis
   rótulos do menu saem do próprio filme/talk table. Corrigidos no caminho os
   nomes de imagem (duas strings), os 274 frames do root e o color transform
-  (alpha herdado). Faltam máscaras (ClipDepth) — o logo sai com fundo bege —
-  e as faces de botão/estado de foco.
+  (alpha herdado). Máscaras `ClipDepth` e `BlendMode` implementadas; o logo
+  ainda sai sobre um retângulo bege (`startmenu2_IB2.dds`, sem alfa e sem
+  blend; `multiply` testado sem efeito). Faltam faces de botão e estado de foco.
 - Inventário da GUI (Scaleform `.gfx`): a interface são 68 filmes `CFX`
   (`CFX` + zlib + SWF sem cabeçalho, tags padrão + GFx `>=1000`). Índice completo
   da instalação: 225.128 nomes, 55 extensões; **não há `.swf`, `.gui`, `.bik` nem

@@ -229,10 +229,16 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   **color transform** (`CXFORMWITHALPHA`: alpha mult/add por placement, herdado).
   Como a revelação do menu é tween de AS2, o frame estático usa overrides de
   estado (`BlackContainer` 0, botões/logo 1) documentados no perfil.
-- **Pendências visuais para 1:1**: máscaras (`PlaceObject2` ClipDepth) não
-  implementadas — por isso o logo aparece com um retângulo bege opaco; faltam
-  as faces de botão (`Up_mc`) e o estado de foco/hover; o texto usa a cor do
-  campo, não a do estado.
+- **Máscaras e blend**: implementados `ClipDepth` (PlaceObject2/3; o intervalo
+  de profundidades mascarado é renderizado num buffer e composto pela cobertura
+  do shape-máscara) e `BlendMode` (`multiply`/`screen`/`add`) em imagens e no
+  preenchimento por bitmap. Ainda assim o logo do `startmenu2.gfx` sai sobre um
+  retângulo bege: ele é o shape 179 com fill de bitmap `startmenu2_IB2.dds`
+  (sem alfa no atlas e sem blend no placement); forçar `multiply` **não**
+  resolveu — é uma máscara de alfa em outro nível (provavelmente o sprite
+  `LogoG_mc` recortado por `182`/`181`, que é outra animação). Pendente.
+- **Pendências visuais para 1:1**: o retângulo do logo acima; faces de botão
+  (`Up_mc`) e estado de foco/hover; a cor do texto vem do campo, não do estado.
 - **FFDec como oráculo do quadro estático**: a exportação de frames do
   `mainmenu.gfx` sai como retângulos vermelhos/cinza chapados — o FFDec também
   não resolve as imagens externas da GFx (fills de bitmap viram placeholders).

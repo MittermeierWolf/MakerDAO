@@ -89,6 +89,8 @@ class Placement:
     has_ratio: bool = False
     mult_alpha: float = 1.0
     add_alpha: float = 0.0
+    clip_depth: int = 0
+    blend: str = ""
 
 
 @dataclass
@@ -713,6 +715,7 @@ def _place2(body: bytes, pos: int) -> tuple[int, Placement | None]:
             placement.name = body[pos:end].decode("utf-8", "replace")
             pos = end + 1
     if flags & 0x40:
+        (placement.clip_depth,) = struct.unpack_from("<H", body, pos)
         pos += 2
     return depth, placement
 
@@ -745,6 +748,22 @@ def _place3(body: bytes, pos: int) -> tuple[int, Placement | None]:
         if end >= 0:
             placement.name = body[pos:end].decode("utf-8", "replace")
             pos = end + 1
+    if flags1 & 0x40:  # HasClipDepth
+        (placement.clip_depth,) = struct.unpack_from("<H", body, pos)
+        pos += 2
+    if flags2 & 0x01:  # HasFilterList
+        count = body[pos] if pos < len(body) else 0
+        pos += 1
+        for _ in range(count):
+            if pos + 5 > len(body):
+                break
+            pos += 1  # filter id
+            size = struct.unpack_from("<I", body, pos)[0]
+            pos += 4 + size
+    if flags2 & 0x02:  # HasBlendMode
+        mode = body[pos] if pos < len(body) else 0
+        pos += 1
+        placement.blend = {1: "", 3: "multiply", 4: "screen", 8: "add"}.get(mode, "")
     return depth, placement
 
 
@@ -1001,6 +1020,7 @@ def _draw_image(
     w: int,
     h: int,
     opacity: float = 1.0,
+    blend: str = "",
 ) -> None:
     """Affine-sample a cropped image into the canvas (alpha blended)."""
     if iw <= 0 or ih <= 0 or w <= 0 or h <= 0 or opacity <= 0.0:
@@ -1030,16 +1050,31 @@ def _draw_image(
                 alpha = rgba[offset + 3] / 255.0 * opacity
                 if alpha <= 0.0:
                     continue
+                source_r = rgba[offset]
+                source_g = rgba[offset + 1]
+                source_b = rgba[offset + 2]
                 target = row + px * 4
+                if blend == "multiply":
+                    source_r = source_r * canvas[target] // 255
+                    source_g = source_g * canvas[target + 1] // 255
+                    source_b = source_b * canvas[target + 2] // 255
+                elif blend == "screen":
+                    source_r = 255 - (255 - source_r) * (255 - canvas[target]) // 255
+                    source_g = 255 - (255 - source_g) * (255 - canvas[target + 1]) // 255
+                    source_b = 255 - (255 - source_b) * (255 - canvas[target + 2]) // 255
+                elif blend == "add":
+                    source_r = min(255, source_r + canvas[target])
+                    source_g = min(255, source_g + canvas[target + 1])
+                    source_b = min(255, source_b + canvas[target + 2])
                 if alpha >= 1.0:
-                    canvas[target] = rgba[offset]
-                    canvas[target + 1] = rgba[offset + 1]
-                    canvas[target + 2] = rgba[offset + 2]
+                    canvas[target] = source_r
+                    canvas[target + 1] = source_g
+                    canvas[target + 2] = source_b
                     canvas[target + 3] = 255
                 else:
-                    canvas[target] = int(canvas[target] * (1 - alpha) + rgba[offset] * alpha)
-                    canvas[target + 1] = int(canvas[target + 1] * (1 - alpha) + rgba[offset + 1] * alpha)
-                    canvas[target + 2] = int(canvas[target + 2] * (1 - alpha) + rgba[offset + 2] * alpha)
+                    canvas[target] = int(canvas[target] * (1 - alpha) + source_r * alpha)
+                    canvas[target + 1] = int(canvas[target + 1] * (1 - alpha) + source_g * alpha)
+                    canvas[target + 2] = int(canvas[target + 2] * (1 - alpha) + source_b * alpha)
                     canvas[target + 3] = max(canvas[target + 3], int(255 * alpha))
 
 
@@ -1090,6 +1125,30 @@ def _draw_text(canvas: bytearray, width: int, height: int, matrix: Matrix, text:
         pen += glyph.advance * scale
 
 
+def _composite_mask(canvas: bytearray, layer: bytearray, mask: bytearray, width: int,
+                    height: int) -> None:
+    """Draw ``layer`` onto ``canvas`` weighted by ``mask``'s coverage."""
+    total = width * height * 4
+    for index in range(0, total, 4):
+        coverage = mask[index + 3]
+        if coverage == 0:
+            continue
+        source_alpha = layer[index + 3]
+        if source_alpha == 0:
+            continue
+        alpha = (source_alpha / 255.0) * (coverage / 255.0)
+        if alpha >= 1.0:
+            canvas[index] = layer[index]
+            canvas[index + 1] = layer[index + 1]
+            canvas[index + 2] = layer[index + 2]
+            canvas[index + 3] = 255
+        elif alpha > 0.0:
+            canvas[index] = int(canvas[index] * (1 - alpha) + layer[index] * alpha)
+            canvas[index + 1] = int(canvas[index + 1] * (1 - alpha) + layer[index + 1] * alpha)
+            canvas[index + 2] = int(canvas[index + 2] * (1 - alpha) + layer[index + 2] * alpha)
+            canvas[index + 3] = max(canvas[index + 3], int(255 * alpha))
+
+
 def _draw_display(
     movie: Movie,
     display: dict[int, Placement],
@@ -1108,8 +1167,25 @@ def _draw_display(
 ) -> None:
     if depth > 24:
         return
-    for _, placement in sorted(display.items()):
+    skip_until = -1
+    for d, placement in sorted(display.items()):
+        if d <= skip_until:
+            continue
         if hidden and placement.name in hidden:
+            continue
+        if placement.clip_depth and placement.clip_depth > d:
+            group = {depth_key: item for depth_key, item in display.items()
+                     if d < depth_key <= placement.clip_depth}
+            if group:
+                temp = bytearray(width * height * 4)
+                _draw_display(movie, group, matrix, temp, width, height, depth, image_loader,
+                              frame_overrides, labels, names, hidden, opacity, alpha_overrides)
+                mask_canvas = bytearray(width * height * 4)
+                _draw_display(movie, {d: replace(placement, clip_depth=0)}, matrix, mask_canvas,
+                              width, height, depth, image_loader, frame_overrides, labels, names,
+                              hidden, opacity, alpha_overrides)
+                _composite_mask(canvas, temp, mask_canvas, width, height)
+            skip_until = placement.clip_depth
             continue
         local_opacity = max(0.0, min(1.0, opacity * placement.mult_alpha + placement.add_alpha))
         if alpha_overrides and placement.name in alpha_overrides:
@@ -1152,7 +1228,7 @@ def _draw_display(
                                                                   tx=(local.tx + world.tx) / 20.0,
                                                                   ty=(local.ty + world.ty) / 20.0),
                                     rgba, iw, ih,
-                                    box_w, box_h, local_opacity)
+                                    box_w, box_h, local_opacity, placement.blend)
             continue
         image = movie.images.get(placement.character)
         if image is not None and image_loader is not None:
@@ -1160,7 +1236,7 @@ def _draw_display(
             if loaded is not None:
                 rgba, iw, ih = loaded
                 _draw_image(canvas, width, height, pixels, rgba, iw, ih, image.width, image.height,
-                            local_opacity)
+                            local_opacity, placement.blend)
             continue
         text = movie.texts.get(placement.character)
         if text is not None:

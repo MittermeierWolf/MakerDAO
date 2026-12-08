@@ -45,7 +45,7 @@ PROFILES = {
             "Screenshots_mc": (378170, "Player Profile"),
             "Exit_mc": (336210, "Exit Game"),
         },
-        "hidden": set(),
+        "hidden": {"HitArea_mc"},
     },
     "start": {
         "gfx": "startmenu2.gfx",
@@ -72,7 +72,7 @@ PROFILES = {
             "QuitButton": (169426, "Quit"),
             "ResumeButton": (269932, "Resume"),
         },
-        "hidden": {"ResumeButton", "ModuleButton", "ScreenshotsButton"},
+        "hidden": {"ResumeButton", "ModuleButton", "ScreenshotsButton", "HitArea_mc"},
     },
 }
 
