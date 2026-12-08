@@ -52,6 +52,9 @@ Os blend trees de cutscene (`.cub`, `ANBT V1.0`) também têm leitor nativo vali
 ([`docs/reverse-engineering/phase-25-cub.md`](docs/reverse-engineering/phase-25-cub.md)).
 A montagem `.cut`→`.cub`→`.ani` (plano jogável + amostragem de canais) está em
 [`docs/native/phase-26-cutscene-assembly.md`](docs/native/phase-26-cutscene-assembly.md).
+O inventário da interface está feito: a UI é Scaleform GFx (68 `.gfx`, contêiner
+`CFX` + SWF sem cabeçalho), sem `.bik` nem áudio indexados
+([`docs/reverse-engineering/phase-27-gui-inventory.md`](docs/reverse-engineering/phase-27-gui-inventory.md)).
 
 ## Núcleo nativo
 
@@ -235,6 +238,7 @@ PYTHONPATH=src python3 native/tools/compare_assembly.py  "<root>" --limit 10
 PYTHONPATH=src python3 native/tools/compare_dialog.py    "<root>"
 PYTHONPATH=src python3 native/tools/render_scene.py      "<root>"
 PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # oráculo .dlg
+PYTHONPATH=src python3 native/tools/scan_gfx.py          "<root>"   # inventário .gfx (Scaleform)
 ```
 
 O primeiro protótipo executável é o catálogo de conteúdo em
@@ -274,11 +278,12 @@ As ferramentas foram instaladas fora deste repositório, em
 
 ## Próximas etapas
 
-1. Ligar o grafo `.dlg` ao talk table/vozes (`strref`) e às linhas de stage para
+1. Renderizar um quadro do menu inicial (Scaleform `.gfx`): formas, sprites,
+   texto e atlas → PNG.
+2. Ligar o grafo `.dlg` ao talk table/vozes (`strref`) e às linhas de stage para
    diálogo jogável.
-2. Tocar a cena montada: compor o bind do esqueleto, associar nós↔atores e
-   renderizar offscreen.
-3. Implementar a máquina virtual de `.ncs` e o sistema de eventos/quests.
-4. Passo de física/colisão (alimentar Jolt/Bullet com `.phy`/`.opf`) e
+3. Fechar a cutscene: associar nós↔atores, câmera `CURV` e reprodução contínua.
+4. Implementar a máquina virtual de `.ncs` e o sistema de eventos/quests.
+5. Passo de física/colisão (alimentar Jolt/Bullet com `.phy`/`.opf`) e
    pathfinding sobre a grade `NAVI`.
-5. IA/combate, áudio, save/load e UI.
+6. IA/combate, áudio, save/load e o restante da UI.

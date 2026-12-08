@@ -704,8 +704,19 @@ de referência e dados.
   divergências**, 81 V2.2 pulados, 0 erros (`alistair_main.dlg`: 3.327 linhas,
   `digest=bd52c223f03c15c4`).
 
+- Inventário da GUI (Scaleform `.gfx`): a interface são 68 filmes `CFX`
+  (`CFX` + zlib + SWF sem cabeçalho, tags padrão + GFx `>=1000`). Índice completo
+  da instalação: 225.128 nomes, 55 extensões; **não há `.swf`, `.gui`, `.bik` nem
+  áudio indexados**, então a tela inicial não depende de vídeo. `mainmenu.gfx`:
+  60 fps, 10 quadros, 276 tags, exporta `__Packages.MainMenu`/`GUISystem`. Leitor
+  `native/tools/scan_gfx.py` (varredura: 68 arquivos, 0 erros, 38.459 tags) e
+  `tests/test_gfx.py`. `docs/reverse-engineering/phase-27-gui-inventory.md`.
+
 ### Active
 
+- Renderizar a tela inicial: formas (`DefineShape`), sprites/`PlaceObject2`,
+  texto (`DefineEditText` + `DefineFont3`) e atlas (`GfxExternalImage` +
+  `atl_*.xml` + `.dds`) com o rasterizador atual → PNG do `mainmenu.gfx`.
 - Fechar a cutscene: associar nós do `.cub` aos atores (modelo vem do template
   de área/objeto, não do `.cut`), câmera `CURV` e reprodução contínua; semântica
   dos ids de trilha, da flag `0x1398` e da ordem dos quatro links do `.cub`.
@@ -766,10 +777,11 @@ variante de 48 bits `kind=3`), em Python e C++, com paridade de clipes
 
 Próximo passo: `.cut` estrutural **pronto** (Python+C++, 3.156 checks, 0
 divergências, curvas `CURV` decodificadas), `.cub` **pronto** (blend tree) e
-`.dlg` **pronto** (1.754 checks, digest idêntico).
-A seguir: tocar/renderizar a cena montada (bind, nós↔atores, offscreen); depois LODs
-(`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de busca de
-containers (as duas últimas corroboradas estaticamente, ver
+`.dlg` **pronto** (1.754 checks, digest idêntico) e GUI **inventariada** (68
+`.gfx` Scaleform, `CFX`+SWF, 38.459 tags; sem `.bik`/áudio indexados).
+A seguir: renderizar um quadro do `mainmenu.gfx` (formas/sprites/texto/atlas).
+Depois LODs (`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de
+busca de containers (as duas últimas corroboradas estaticamente, ver
 `docs/reverse-engineering/phase-21-recomp-cross-check.md`).
 
 As hipóteses abertas — ordem de busca dentro do pacote, ativação de módulos,

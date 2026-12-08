@@ -1,0 +1,81 @@
+# Fase 27 — Inventário da GUI (Scaleform `.gfx`)
+
+Status: inventário completo e leitor de contêiner/tags em Python
+(`native/tools/scan_gfx.py`). A renderização (formas, texto, imagens) ainda não
+existe — é o próximo bloco.
+
+## Inventário da instalação
+
+Índice completo: **225.128 nomes**, 55 extensões. Recursos relevantes para UI:
+
+| extensão | nº | o que é |
+|----------|----|---------|
+| `.gfx` | 68 | filmes Scaleform da interface (menu, HUD, diálogo, mapas) |
+| `.ttf` | 2 | `nogard.ttf`, `nogard_text.ttf` (fonte solta em `gui.erf`) |
+| `.xml` | 702 | descritores de material (`*.mat.xml`), estados (`*.sta.xml`) e atlas de textura (`atl_*_dat.xml`) |
+| `.dds` | 39.839 | texturas, incluindo atlas de UI |
+| `.gda` | 3.488 | tabelas 2DA |
+| `.fxo` / `.fxe` | 544 / 59.634 | efeitos (VFX), não são UI |
+
+Não há `.swf`, `.gui`, `.bik` nem extensão de áudio no índice. Ou seja:
+
+- a interface é **toda Scaleform GFx** (68 filmes), inclusive `mainmenu.gfx`,
+  `startmenu2.gfx`, `optionsmenu.gfx`, `credits.gfx`, `login*.gfx`;
+- não há vídeo Bink indexado — a abertura não depende de decodificador de vídeo;
+- não há banco de áudio indexado (a ser investigado à parte).
+
+## Formato do `.gfx`
+
+`mainmenu.gfx` começa com `CFX\x08` + `u32` (tamanho descomprimido) e um stream
+zlib. O payload descomprimido é um **SWF sem cabeçalho**: começa direto no RECT
+da moldura, seguido de frame rate (8.8 fixo), contagem de quadros e a lista de
+tags SWF padrão + extensões GFx (`>= 1000`).
+
+Exemplo (`mainmenu.gfx`): 60 fps, 10 quadros, 147.456 B descomprimidos, 276
+tags — `DefineSprite=92`, `ExportAssets=65`, `DoInitAction=65`,
+`DefineShape=12` (+2/3), `GfxExternalImage=11`, `DefineEditText=4`.
+
+Símbolos exportados: `__Packages.MainMenu`, `__Packages.GUISystem`,
+`__Packages.SoundEvents`, `Background`, `LoginWidget`, `PushButton*`,
+`Scrollbar*`, `TextField`. `startmenu2.gfx` (274 quadros) exporta os botões de
+módulo e os fundos `dxt1_cloud*.jpg/png` — o plano de fundo do menu é 2D (imagens
+GFx), não uma cena 3D.
+
+Fontes: `fonts_xx-xx.gfx` por idioma (contêm `DefineFont3`), mais `nogard.ttf`.
+Atlas: `atl_startmenu2_dxt1_dat.xml` / `atl_startmenu2_dxt5_dat.xml` mapeiam
+`startmenu2_*.dds`. Materiais de UI: `guimaterial.mat.xml`, `guiquadmaterial`,
+`mixgui*` (shaders de quad).
+
+## Leitor (`native/tools/scan_gfx.py`)
+
+- `decompress_cfx`: valida `CFX`, infla o zlib.
+- `read_header`: fps, quadros, offset das tags.
+- `iter_tags`: tags curtas/longas até `End`.
+- `exports`: `ExportAssets` (id + nome) e `SymbolClass`.
+- `--gfx <nome>`: detalha um filme; sem argumento, varre os 68.
+
+Varredura: **68 arquivos, 0 erros, 38.459 tags**;
+`DefineSprite=8.683`, `PlaceObject2=6.374`, `ShowFrame=6.304`,
+`ExportAssets=5.256`, `DoInitAction=5.045`, `DefineShape=2.427` (+106 `Shape3`),
+`GfxExternalImage=2.014`, `DefineEditText=706`.
+
+Testes: `tests/test_gfx.py`.
+
+## Plano para a primeira tela
+
+1. **Feito**: contêiner `CFX`, cabeçalho e tags.
+2. Formas: `DefineShape/2/3/4` (edge lists) → triângulos com fill/bitmap.
+3. Sprites: `DefineSprite` + `PlaceObject2/3` (matriz, profundidade, ratio).
+4. Texto: `DefineEditText` + `DefineFont3`/`DefineFont2` (glifos) ou `nogard.ttf`.
+5. Imagens externas: `GfxExternalImage` + `atl_*_dat.xml` + `.dds`.
+6. Rasterizar com o z-buffer existente (quad 2D) → PNG do `mainmenu.gfx`.
+7. Depois: entrada/estado do menu, som e o restante do front-end.
+
+## Distância até a tela inicial
+
+- O formato da UI está identificado e o stream de tags é legível; falta o
+  renderer de formas/texto/imagens (o maior bloco).
+- Não há vídeo nem áudio indexados: o "boot" visual não depende de Bink; o som do
+  menu fica para depois.
+- Com o renderer 2D, um quadro estático do `mainmenu.gfx` é o primeiro artefato
+  verificável da tela inicial.
