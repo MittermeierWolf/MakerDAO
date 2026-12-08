@@ -65,7 +65,8 @@ outras qualidades da mesma família depois (tolerância a tags fora do padrão).
 `dao::world::body_parts` espelha o oráculo: `VariationTables` (cache),
 `table_candidates`, `head_variation`, `assemble_equipment`, `assemble_body`,
 `gender_code`. `ActorBinding.parts` alimenta o digest FNV-1a64 depois das malhas
-diretas, e `dao-actors` monta as partes por padrão.
+diretas, e `dao-actors` monta as partes por padrão. `compare_actors.py` sobre o
+corpus completo: **3156 `.cut`, 0 divergências** (com as partes no digest).
 
 ## Renderização das partes
 

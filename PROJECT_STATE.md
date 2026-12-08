@@ -745,8 +745,8 @@ de referência e dados.
   equipamento usam `naked_variation.gda` (`arm`/`glv`/`boo`, código `nud`).
   Varredura de 120 `.cut`: 318 atores `part-model` montados (4.503 malhas).
   Cabelo/morph facial seguem fora (o `.mor` só traz morph). Porte nativo
-  (`VariationTables`/`assemble_body`) incluído no digest, com paridade
-  verificada em `compare_actors.py`.
+  (`VariationTables`/`assemble_body`) incluído no digest: **3156 `.cut`,
+  0 divergências**.
 - Atores de cutscene vinculados: slots são papel (`MASTER`/`PLAYER`/`HENCHMAN n`/
   câmera, `template` `tools_null`), câmera/shot do filme (`final`, `behind`,
   `Camera 2`), ou tag de objeto. Cadeia implementada: `.utc` (direto ou via
