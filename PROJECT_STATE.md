@@ -714,9 +714,13 @@ de referência e dados.
 
 ### Active
 
-- Renderizar a tela inicial: formas (`DefineShape`), sprites/`PlaceObject2`,
-  texto (`DefineEditText` + `DefineFont3`) e atlas (`GfxExternalImage` +
-  `atl_*.xml` + `.dds`) com o rasterizador atual → PNG do `mainmenu.gfx`.
+- Renderizador de UI (parcial): `src/dao_port/gfx.py` lê `CFX`→SWF, listas de
+  exibição, formas com fill sólido, `GfxExternalImage` e resolve imagens pelos
+  atlas (`atl_shared_dxt5_dat.xml`); `render_gfx.py` desenha quadro/folha de
+  contato. Verificado: 10 imagens do `mainmenu.gfx` recortadas do atlas
+  (`native/build/scratch/mainmenu_images.png`). Bloqueio atual: 85/476 formas
+  produzem polígonos (1.220 estouram o bitstream) — o parsing de `SHAPERECORD`
+  ainda não está correto, então o quadro do menu rende só o fundo.
 - Fechar a cutscene: associar nós do `.cub` aos atores (modelo vem do template
   de área/objeto, não do `.cut`), câmera `CURV` e reprodução contínua; semântica
   dos ids de trilha, da flag `0x1398` e da ordem dos quatro links do `.cub`.

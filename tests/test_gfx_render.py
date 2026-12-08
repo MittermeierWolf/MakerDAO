@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+import struct
+
+from dao_port.gfx import BitReader, Matrix, _draw_image, _fill_polygons, parse_movie, render_frame
+
+
+def _tag(code: int, payload: bytes) -> bytes:
+    return struct.pack("<H", (code << 6) | len(payload)) + payload
+
+
+def _movie(tags: bytes, fps: float = 60.0, frames: int = 1) -> bytes:
+    return b"\x00" + struct.pack("<H", int(fps * 256)) + struct.pack("<H", frames) + tags
+
+
+def _external_image(image_id: int, name: str, width: int, height: int) -> bytes:
+    encoded = name.encode()
+    return (struct.pack("<HHHH", image_id, 0x000E, width, height)
+            + bytes([0, len(encoded)]) + encoded)
+
+
+def test_bit_reader_signed() -> None:
+    reader = BitReader(b"\xff")
+    assert reader.read(4) == 0xF
+    assert reader.signed(4) == -1
+
+
+def test_matrix_composition() -> None:
+    scale = Matrix(a=2.0, d=2.0)
+    shift = Matrix(tx=10.0, ty=20.0)
+    world = scale.then(shift)
+    assert world.apply(1.0, 1.0) == (12.0, 22.0)
+
+
+def test_fill_polygons_fills_inside() -> None:
+    canvas = bytearray([0, 0, 0, 255]) * (4 * 4)
+    square = [[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]]
+    _fill_polygons(canvas, 4, 4, square, (255, 0, 0, 255), 1.0)
+    assert canvas[0:4] == bytes([255, 0, 0, 255])
+    assert canvas[(3 * 4 + 3) * 4:(3 * 4 + 3) * 4 + 4] == bytes([0, 0, 0, 255])
+
+
+def test_draw_image_identity_placement() -> None:
+    canvas = bytearray([0, 0, 0, 255]) * (4 * 4)
+    rgba = bytes([10, 20, 30, 255]) * 4  # 2x2 image
+    _draw_image(canvas, 4, 4, Matrix(), rgba, 2, 2, 2, 2)
+    assert canvas[0:4] == bytes([10, 20, 30, 255])
+
+
+def test_parse_movie_reads_external_image() -> None:
+    body = _movie(_tag(1001, _external_image(7, "art.dds", 40, 10)) + _tag(0, b""))
+    movie = parse_movie(body)
+    assert movie.images[7].name == "art.dds"
+    assert (movie.images[7].width, movie.images[7].height) == (40, 10)
+
+
+def test_render_places_external_image() -> None:
+    place = struct.pack("<BHH", 0x06, 1, 7) + b"\x00"  # has character + matrix (identity)
+    body = _movie(
+        _tag(1001, _external_image(7, "art.dds", 2, 2))
+        + _tag(26, place)
+        + _tag(1, b"")
+        + _tag(0, b"")
+    )
+    loader = lambda _name: (bytes([200, 100, 50, 255]) * 4, 2, 2)  # noqa: E731
+    canvas = render_frame(body, 8, 8, loader)
+    assert canvas[0:4] == bytes([200, 100, 50, 255])

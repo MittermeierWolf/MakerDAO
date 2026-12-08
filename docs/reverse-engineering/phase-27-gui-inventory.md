@@ -71,6 +71,35 @@ Testes: `tests/test_gfx.py`.
 6. Rasterizar com o z-buffer existente (quad 2D) → PNG do `mainmenu.gfx`.
 7. Depois: entrada/estado do menu, som e o restante do front-end.
 
+## Leitor de quadro (em andamento)
+
+`src/dao_port/gfx.py` implementa o caminho `CFX`→SWF→tags, listas de exibição
+(`DefineSprite`/`PlaceObject2`), formas com preenchimento sólido (parcial),
+imagens externas (`GfxExternalImage`, id + largura/altura + nome) e um
+rasterizador em software (preenchimento par-ímpar com alpha e amostragem afim de
+imagem), com escrita de PNG. `native/tools/render_gfx.py` renderiza o primeiro
+quadro e `--contact` monta uma folha com as imagens do filme.
+
+Verificado com sucesso:
+
+- `GfxExternalImage` lido corretamente (ex.: `MainMenu_I1C.dds`, 294×57);
+- nomes resolvidos pelo atlas `atl_shared_dxt5_dat.xml` → páginas
+  `atl_shared_dxt5_*.dds`, recortadas e decodificadas;
+- folha de contato do `mainmenu.gfx`: 10 imagens, 1413×1688, mostrando a arte
+  real do menu (barras de botão, filigranas, emblema) —
+  `native/build/scratch/mainmenu_images.png`.
+
+Ainda **não** renderiza o quadro do menu: a decodificação de formas está
+parcial. Diagnóstico em 476 `DefineShape` das 68 películas: 85 produzem
+polígonos, 391 ficam vazias, 1.220 estouram o bitstream e ~300 caem em códigos
+de preenchimento inesperados (0x14, 0xd5, …). Ou seja, o alinhamento/leitura dos
+registros de forma (e dos preenchimentos bitmap/gradiente) ainda não está
+correto; sem isso, o `mainmenu.gfx` rende só o fundo.
+
+Próximo passo: corrigir o parsing dos registros (`SHAPERECORD`,
+`FILLSTYLEARRAY`) contra a especificação, desenhar preenchimentos bitmap pelo
+atlas e depois texto (`DefineEditText`/`DefineFont3`).
+
 ## Distância até a tela inicial
 
 - O formato da UI está identificado e o stream de tags é legível; falta o

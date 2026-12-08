@@ -239,6 +239,7 @@ PYTHONPATH=src python3 native/tools/compare_dialog.py    "<root>"
 PYTHONPATH=src python3 native/tools/render_scene.py      "<root>"
 PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # oráculo .dlg
 PYTHONPATH=src python3 native/tools/scan_gfx.py          "<root>"   # inventário .gfx (Scaleform)
+PYTHONPATH=src python3 native/tools/render_gfx.py        "<root>" mainmenu.gfx menu.png   # 1º quadro
 ```
 
 O primeiro protótipo executável é o catálogo de conteúdo em
