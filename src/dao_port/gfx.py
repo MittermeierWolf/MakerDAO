@@ -520,12 +520,14 @@ def _read_styles_stream(reader: BitReader, version: int) -> list[FillStyle]:
     if count == 0xFF:
         count = _read_u16_le(reader)
     fills: list[FillStyle] = [_read_fill_style(reader, version) for _ in range(count)]
+    reader.align()  # the line-style array starts on a byte boundary
     line_count = reader.read(8)
     if line_count == 0xFF:
         line_count = _read_u16_le(reader)
     for _ in range(line_count):
         reader.read(16)  # width
         reader.read(32 if version >= 3 else 24)  # colour
+    reader.align()
     return fills
 
 
@@ -623,13 +625,14 @@ def parse_shape(body: bytes, version: int, forced_fill_bits: int | None = None,
                 continue
 
             if new_styles:
+                close_all()
                 if NEW_STYLE_MODE == "align_byte":
                     reader.align()
                     fills, byte_pos = _read_styles(body, reader.byte_pos(), version)
                     reader = BitReader(body, byte_pos * 8)
                 else:
-                    if NEW_STYLE_MODE == "align_bit":
-                        reader.align()
+                    # Style arrays inside StateNewStyles are byte-aligned too.
+                    reader.align()
                     fills = _read_styles_stream(reader, version)
                 fill_bits = reader.read(4)
                 line_bits = reader.read(4)

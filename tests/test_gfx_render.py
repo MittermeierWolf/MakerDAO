@@ -154,6 +154,20 @@ def test_labels_override_text_field(monkeypatch) -> None:
     assert captured == ["Exit Game"]
 
 
+def test_style_stream_aligns_line_array() -> None:
+    # count=1, kind=0x40 bitmap fill id 2, empty MATRIX (7 bits), 0 lines,
+    # then the 4+4 bit counts at the next byte boundary (0x20 -> 2 fills, 0 lines).
+    from dao_port.gfx import _read_styles_stream
+
+    data = bytes([0x01, 0x40, 0x02, 0x00, 0x00, 0x00, 0x20])
+    reader = BitReader(data)
+    fills = _read_styles_stream(reader, 2)
+    assert len(fills) == 1
+    assert fills[0].bitmap == 2
+    assert reader.read(4) == 2
+    assert reader.read(4) == 0
+
+
 def test_parse_edit_text() -> None:
     # id=1, zero RECT, flags: hasText|hasTextColor|hasFont, font 6, height 620,
     # white colour, empty variable name, text "Hi".
