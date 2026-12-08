@@ -745,8 +745,10 @@ de referência e dados.
   staging, readback host-visível, `dao-view --backend vulkan`; paridade 0 na
   cena sintética e 0,065/255 no corpo montado (cobertura idêntica: 67.240 vs
   67.237 pixels). O z de clip precisou ser codificado (`1 - near/w`); sem isso
-  o depth test descartava peças. Buffers por draw são temporários —
-  o próximo passo é cache residente + skinning em GPU.
+  o depth test descartava peças. Malhas residentes (`MeshData*`), UBO dinâmico por draw e cena preparada uma vez;
+  custo medido: draw 0,42 ms, resolve 10,6 ms (readback offscreen de 2 MB) contra
+  6,8 ms do rasterizador por software no quadro completo. Próximo: skinning em
+  GPU (paletas por instância).
 - Desempenho do renderizador Python medido e corrigido: 60 s de 67 s eram
   decodificação DDS (páginas decodificadas duas vezes + digest FNV por pixel).
   `read_dds_bytes(digest=False)` + cache em disco de páginas decodificadas levam

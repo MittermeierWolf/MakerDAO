@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -361,14 +362,16 @@ void compute_camera(const Scene& scene, int height, Camera& camera) {
 }
 
 /// Draw the scene through the shared render backend (phase-31 step 1).
-[[nodiscard]] dao::render::Surface render_scene_backend(const Scene& scene, const Camera& camera,
-                                                        int width, int height,
-                                                        bool prefer_vulkan = false) {
-  const auto rotation = view_rotation(camera);
-  const auto transform = view_projection(camera, rotation, width, height);
-
+/// GPU-side scene: geometry and textures converted once, then reused per frame.
+struct PreparedScene {
   std::vector<dao::render::MeshData> meshes;
   std::vector<dao::render::Texture> textures;
+};
+
+[[nodiscard]] PreparedScene prepare_scene(const Scene& scene) {
+  PreparedScene prepared;
+  auto& meshes = prepared.meshes;
+  auto& textures = prepared.textures;
   meshes.reserve(scene.model.submeshes.size());
   textures.reserve(scene.model.submeshes.size());
   for (std::size_t index = 0; index < scene.model.submeshes.size(); ++index) {
@@ -392,15 +395,28 @@ void compute_camera(const Scene& scene, int height, Camera& camera) {
     }
     textures.push_back(std::move(texture));
   }
+  return prepared;
+}
 
-  std::unique_ptr<dao::render::Backend> backend;
+[[nodiscard]] std::unique_ptr<dao::render::Backend> make_backend(bool prefer_vulkan) {
   if (prefer_vulkan) {
-    backend = dao::render::create_vulkan_backend();
+    if (auto vulkan = dao::render::create_vulkan_backend()) {
+      return vulkan;
+    }
   }
-  if (!backend) {
-    backend = std::make_unique<dao::render::SoftwareBackend>();
-  }
-  backend->begin_frame(width, height, dao::render::Color{32, 32, 32, 255});
+  return std::make_unique<dao::render::SoftwareBackend>();
+}
+
+[[nodiscard]] dao::render::Surface render_scene_backend(dao::render::Backend& backend,
+                                                        const PreparedScene& prepared,
+                                                        const Camera& camera, int width,
+                                                        int height) {
+  const auto rotation = view_rotation(camera);
+  const auto transform = view_projection(camera, rotation, width, height);
+  const auto& meshes = prepared.meshes;
+  const auto& textures = prepared.textures;
+
+  backend.begin_frame(width, height, dao::render::Color{32, 32, 32, 255});
   for (std::size_t index = 0; index < meshes.size(); ++index) {
     dao::render::DrawItem item;
     item.mesh = &meshes[index];
@@ -408,15 +424,16 @@ void compute_camera(const Scene& scene, int height, Camera& camera) {
     item.transform = transform;
     item.normals = rotation;
     item.lit = true;
-    backend->draw(item);
+    backend.draw(item);
   }
-  return backend->resolve();
+  return backend.resolve();
 }
 
 /// Render through the backend and convert RGBA into SDL's ARGB8888 words.
-void render_to_argb(const Scene& scene, const Camera& camera, int width, int height,
-                    std::vector<std::uint32_t>& pixels, bool prefer_vulkan = false) {
-  const auto rendered = render_scene_backend(scene, camera, width, height, prefer_vulkan);
+void render_to_argb(dao::render::Backend& backend, const PreparedScene& prepared,
+                    const Camera& camera, int width, int height,
+                    std::vector<std::uint32_t>& pixels) {
+  const auto rendered = render_scene_backend(backend, prepared, camera, width, height);
   for (std::size_t index = 0; index < pixels.size(); ++index) {
     const auto* rgba = rendered.rgba.data() + index * 4;
     pixels[index] = 0xFF000000u | (static_cast<std::uint32_t>(rgba[0]) << 16) |
@@ -430,7 +447,9 @@ int render_offscreen(const Scene& scene, int width, int height, const fs::path& 
   Camera camera;
   compute_camera(scene, height, camera);
   std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height, 0xFF202020u);
-  render_to_argb(scene, camera, width, height, pixels, prefer_vulkan);
+  const auto prepared = prepare_scene(scene);
+  auto backend = make_backend(prefer_vulkan);
+  render_to_argb(*backend, prepared, camera, width, height, pixels);
 
   SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32,
                                                         SDL_PIXELFORMAT_ARGB8888);
@@ -471,8 +490,10 @@ int render_window(const Scene& scene, int width, int height, const std::string& 
 
   Camera camera;
   compute_camera(scene, height, camera);
+  const auto prepared = prepare_scene(scene);
+  auto backend = make_backend(false);
   std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height, 0xFF202020u);
-  render_to_argb(scene, camera, width, height, pixels);
+  render_to_argb(*backend, prepared, camera, width, height, pixels);
 
   SDL_Texture* texture =
       SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width,
@@ -512,7 +533,7 @@ int render_window(const Scene& scene, int width, int height, const std::string& 
         }
       }
     }
-    render_to_argb(scene, camera, width, height, pixels);
+    render_to_argb(*backend, prepared, camera, width, height, pixels);
     SDL_UpdateTexture(texture, nullptr, pixels.data(), width * 4);
     SDL_RenderClear(renderer);
     SDL_RenderCopy(renderer, texture, nullptr, nullptr);
@@ -534,6 +555,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> models;
     bool assemble_parts = false;
     bool prefer_vulkan = false;
+    int repeat = 1;
     std::string pose = "bind";
     std::string anim;
     std::string cut;
@@ -557,6 +579,8 @@ int main(int argc, char** argv) {
         assemble_parts = true;
       } else if (argument == "--backend" && index + 1 < argc) {
         prefer_vulkan = std::string(argv[++index]) == "vulkan";
+      } else if (argument == "--repeat" && index + 1 < argc) {
+        repeat = std::stoi(argv[++index]);
       } else if (argument == "--model") {
         if (index + 1 >= argc) {
           throw std::runtime_error("--model requires a value");
@@ -678,6 +702,22 @@ int main(int argc, char** argv) {
     }
 
     if (!offscreen.empty()) {
+      if (repeat > 1) {
+        Camera camera;
+        compute_camera(scene, height, camera);
+        const auto prepared = prepare_scene(scene);
+        auto backend = make_backend(prefer_vulkan);
+        const auto started = std::chrono::steady_clock::now();
+        for (int index = 0; index < repeat; ++index) {
+          static_cast<void>(render_scene_backend(*backend, prepared, camera, width, height));
+        }
+        const auto elapsed = std::chrono::duration<double, std::milli>(
+                                 std::chrono::steady_clock::now() - started)
+                                 .count();
+        std::cout << repeat << " frames in " << elapsed << " ms ("
+                  << elapsed / static_cast<double>(repeat) << " ms/frame, "
+                  << (prefer_vulkan ? "vulkan" : "software") << ")\n";
+      }
       return render_offscreen(scene, width, height, offscreen, prefer_vulkan);
     }
     const std::string title = models.size() > 1 ? "Dragon Age scene" : "Dragon Age model: " + models.front();

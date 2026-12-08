@@ -74,7 +74,14 @@ Regras:
    fragmento (peças "não renderizadas"). Paridade: cena sintética **0**;
    corpo montado da Leliana **0,065/255** de média, com cobertura idêntica
    (67.240 vs 67.237 pixels).
-   `dao-view --backend vulkan` usa o caminho novo.
+   `dao-view --backend vulkan` usa o caminho novo. Malhas ficam residentes por
+   `MeshData*` e as normais usam UBO dinâmico com um slot por draw; a cena é
+   convertida uma vez (`PreparedScene`) em vez de por quadro.
+   Custo medido (640×800, 2 draws, 7.322 triângulos): gravação **0,42 ms**,
+   `begin_frame` ~1 ms, e **10,6 ms** de `resolve` — dominado pelo readback de
+   2 MB + fence do modo offscreen, que o caminho de tela não paga. O backend
+   por software leva 6,8 ms para o quadro inteiro; ou seja, o desenho em GPU já
+   é ~16× mais barato que o rasterizador, e o custo visível é a captura.
 3. `DrawList` com instancing + culling por submesh.
 4. LOD por distância usando os `_ll`.
 5. Streaming por sala + job system para decode.

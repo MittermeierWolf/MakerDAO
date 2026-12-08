@@ -3,6 +3,8 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <array>
 #include <cstddef>
 #include <cstdlib>
@@ -21,6 +23,8 @@ namespace dao::render {
 namespace {
 
 constexpr std::uint32_t kMaxTextures = 64;
+constexpr std::uint32_t kUniformSlotSize = 256;  // aligned, holds one mat4
+constexpr std::uint32_t kUniformSlots = 512;
 
 struct FrameUniforms {
   float normals[16];
@@ -73,6 +77,10 @@ class VulkanBackend final : public Backend {
     VkImageView view = VK_NULL_HANDLE;
     VkDescriptorSet set = VK_NULL_HANDLE;
   };
+  struct MeshSlot {
+    Buffer vertices;
+    Buffer indices;
+  };
 
   void create_instance();
   void create_device();
@@ -89,6 +97,7 @@ class VulkanBackend final : public Backend {
   void one_time(const std::function<void(VkCommandBuffer)>& record);
   [[nodiscard]] bool upload_texture(const Texture& texture, TextureSlot& slot);
   [[nodiscard]] VkDescriptorSet texture_set(const Texture* texture);
+  [[nodiscard]] const MeshSlot& mesh_slot(const MeshData& mesh);
 
   VkInstance instance_ = VK_NULL_HANDLE;
   VkPhysicalDevice physical_ = VK_NULL_HANDLE;
@@ -123,8 +132,9 @@ class VulkanBackend final : public Backend {
   FrameUniforms uniforms_{};
   TextureSlot white_{};
   std::map<const Texture*, TextureSlot> textures_;
+  std::map<const MeshData*, MeshSlot> meshes_;
+  std::uint32_t uniform_slot_ = 0;
 
-  std::vector<Buffer> frame_buffers_;
 
   std::int32_t width_ = 0;
   std::int32_t height_ = 0;
@@ -148,7 +158,8 @@ VulkanBackend::VulkanBackend() {
     throw std::runtime_error("vkCreateSampler failed");
   }
 
-  ubo_ = create_buffer(sizeof(FrameUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+  ubo_ = create_buffer(static_cast<std::size_t>(kUniformSlotSize) * kUniformSlots,
+                       VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
   create_pipeline();
@@ -171,10 +182,12 @@ VulkanBackend::~VulkanBackend() {
     return;
   }
   vkDeviceWaitIdle(device_);
-  for (auto& buffer : frame_buffers_) {
-    destroy_buffer(buffer);
+  for (auto& [key, slot] : meshes_) {
+    static_cast<void>(key);
+    destroy_buffer(slot.vertices);
+    destroy_buffer(slot.indices);
   }
-  frame_buffers_.clear();
+  meshes_.clear();
   for (auto& [key, slot] : textures_) {
     static_cast<void>(key);
     if (slot.set != VK_NULL_HANDLE) {
@@ -462,7 +475,7 @@ bool VulkanBackend::upload_texture(const Texture& texture, TextureSlot& slot) {
 void VulkanBackend::create_pipeline() {
   VkDescriptorSetLayoutBinding ubo_binding{};
   ubo_binding.binding = 0;
-  ubo_binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  ubo_binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
   ubo_binding.descriptorCount = 1;
   ubo_binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
   VkDescriptorSetLayoutCreateInfo ubo_info{};
@@ -488,7 +501,7 @@ void VulkanBackend::create_pipeline() {
   }
 
   std::array<VkDescriptorPoolSize, 2> sizes{};
-  sizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  sizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
   sizes[0].descriptorCount = 1;
   sizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   sizes[1].descriptorCount = kMaxTextures;
@@ -511,13 +524,13 @@ void VulkanBackend::create_pipeline() {
   VkDescriptorBufferInfo ubo_buffer_info{};
   ubo_buffer_info.buffer = ubo_.buffer;
   ubo_buffer_info.offset = 0;
-  ubo_buffer_info.range = sizeof(FrameUniforms);
+  ubo_buffer_info.range = kUniformSlotSize;
   VkWriteDescriptorSet write{};
   write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
   write.dstSet = ubo_set_;
   write.dstBinding = 0;
   write.descriptorCount = 1;
-  write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
   write.pBufferInfo = &ubo_buffer_info;
   vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
 
@@ -766,6 +779,25 @@ void VulkanBackend::destroy_targets() {
   targets_ready_ = false;
 }
 
+const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
+  const auto found = meshes_.find(&mesh);
+  if (found != meshes_.end()) {
+    return found->second;
+  }
+  MeshSlot slot;
+  const auto vertex_bytes = mesh.vertices.size() * sizeof(Vertex);
+  const auto index_bytes = mesh.indices.size() * sizeof(std::uint32_t);
+  slot.vertices = create_buffer(vertex_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  slot.indices = create_buffer(index_bytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                   VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  write_buffer(slot.vertices, mesh.vertices.data(), vertex_bytes);
+  write_buffer(slot.indices, mesh.indices.data(), index_bytes);
+  return meshes_.emplace(&mesh, std::move(slot)).first->second;
+}
+
 VkDescriptorSet VulkanBackend::texture_set(const Texture* texture) {
   if (texture != nullptr) {
     const auto found = textures_.find(texture);
@@ -807,14 +839,24 @@ VkDescriptorSet VulkanBackend::texture_set(const Texture* texture) {
   return set;
 }
 
+namespace {
+double g_begin_ms = 0.0;
+double g_draw_ms = 0.0;
+double g_resolve_ms = 0.0;
+bool timing() { return std::getenv("DAO_VULKAN_TIMING") != nullptr; }
+}  // namespace
+
 void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color clear) {
+  const auto started = std::chrono::steady_clock::now();
   if (!targets_ready_ || width != width_ || height != height_) {
     create_targets(width, height);
   }
-  for (auto& buffer : frame_buffers_) {
-    destroy_buffer(buffer);
+  for (auto& [key, slot] : meshes_) {
+    static_cast<void>(key);
+    destroy_buffer(slot.vertices);
+    destroy_buffer(slot.indices);
   }
-  frame_buffers_.clear();
+  meshes_.clear();
 
   VkCommandBufferBeginInfo begin{};
   begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -849,24 +891,17 @@ void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color c
   vkCmdSetViewport(command_, 0, 1, &viewport);
   vkCmdSetScissor(command_, 0, 1, &scissor);
   vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-  vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
-                          &ubo_set_, 0, nullptr);
+  g_begin_ms += std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - started)
+                    .count();
 }
 
 void VulkanBackend::draw(const DrawItem& item) {
   if (!recording_ || item.mesh == nullptr || item.mesh->indices.empty()) {
     return;
   }
-  const auto vertex_bytes = item.mesh->vertices.size() * sizeof(Vertex);
-  const auto index_bytes = item.mesh->indices.size() * sizeof(std::uint32_t);
-  auto vertices = create_buffer(vertex_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-  auto indices = create_buffer(index_bytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                   VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-  write_buffer(vertices, item.mesh->vertices.data(), vertex_bytes);
-  write_buffer(indices, item.mesh->indices.data(), index_bytes);
+  const auto started = std::chrono::steady_clock::now();
+  const auto& slot = mesh_slot(*item.mesh);
 
   PushConstants constants{};
   std::memcpy(constants.transform, item.transform.m, sizeof(constants.transform));
@@ -876,12 +911,17 @@ void VulkanBackend::draw(const DrawItem& item) {
   constants.colour[3] = item.colour.a / 255.0F;
   constants.flags[0] = item.lit ? 1.0F : 0.0F;
   constants.flags[1] = item.texture != nullptr ? 1.0F : 0.0F;
+  const auto uniform_offset = static_cast<std::uint32_t>(uniform_slot_ * kUniformSlotSize);
+  ++uniform_slot_;
   std::memcpy(uniforms_.normals, item.normals.m, sizeof(uniforms_.normals));
-  write_buffer(ubo_, &uniforms_, sizeof(uniforms_));
+  auto* mapped = static_cast<std::uint8_t*>(ubo_.mapped) + uniform_offset;
+  std::memcpy(mapped, &uniforms_, sizeof(uniforms_));
 
   const VkDeviceSize offset = 0;
-  vkCmdBindVertexBuffers(command_, 0, 1, &vertices.buffer, &offset);
-  vkCmdBindIndexBuffer(command_, indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+  vkCmdBindVertexBuffers(command_, 0, 1, &slot.vertices.buffer, &offset);
+  vkCmdBindIndexBuffer(command_, slot.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+  vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
+                          &ubo_set_, 1, &uniform_offset);
   const auto set = texture_set(item.texture);
   if (set != VK_NULL_HANDLE) {
     vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 1, 1,
@@ -891,13 +931,14 @@ void VulkanBackend::draw(const DrawItem& item) {
                      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                      sizeof(constants), &constants);
   vkCmdDrawIndexed(command_, static_cast<std::uint32_t>(item.mesh->indices.size()), 1, 0, 0, 0);
+  g_draw_ms += std::chrono::duration<double, std::milli>(
+                   std::chrono::steady_clock::now() - started)
+                   .count();
 
-  // Keep the buffers alive until the queue has executed this frame.
-  frame_buffers_.push_back(vertices);
-  frame_buffers_.push_back(indices);
 }
 
 Surface VulkanBackend::resolve() {
+  const auto started = std::chrono::steady_clock::now();
   Surface surface;
   surface.width = width_;
   surface.height = height_;
@@ -944,6 +985,14 @@ Surface VulkanBackend::resolve() {
   range.size = surface.rgba.size();
   vkInvalidateMappedMemoryRanges(device_, 1, &range);
   std::memcpy(surface.rgba.data(), readback_.mapped, surface.rgba.size());
+  g_resolve_ms += std::chrono::duration<double, std::milli>(
+                      std::chrono::steady_clock::now() - started)
+                      .count();
+  if (timing()) {
+    std::fprintf(stderr, "vulkan frame: begin %.2f ms, draw %.2f ms, resolve %.2f ms\n",
+                 g_begin_ms, g_draw_ms, g_resolve_ms);
+    g_begin_ms = g_draw_ms = g_resolve_ms = 0.0;
+  }
   return surface;
 }
 
