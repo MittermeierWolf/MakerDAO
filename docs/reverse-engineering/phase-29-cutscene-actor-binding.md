@@ -66,7 +66,7 @@ separa módulo). A associação só existe nos dados: tags de instância
 
 - `build_area_tag_index()` lê os 346 `.are` (11618 tags em ~3 s) e monta
   `tag → áreas`.
-- `subject a` ambiguidade é comum (2 áreas com as mesmas tags), mas as áreas
+- A ambiguidade é comum (2 áreas com as mesmas tags), mas as áreas
   duplicadas dão **o mesmo `TemplateResRef`** para a tag, então
   `union_template_map()` funde os candidatos (top 5) em vez de escolher um
   vencedor.
