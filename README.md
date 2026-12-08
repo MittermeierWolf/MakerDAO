@@ -42,9 +42,10 @@ modelo + material + textura, grava BMP (`--offscreen`), compõe vários modelos 
 cena e aplica poses de bind/demo. A animação de 32 bits (animais) e 64 bits
 (humanoides) está decodificada e validada (paridade Python/C++ e render)
 ([`docs/native/phase-22-animation.md`](docs/native/phase-22-animation.md)). Os
-grafos de conversa (`.dlg`) já têm oráculo em Python
-([`docs/reverse-engineering/phase-23-dialog.md`](docs/reverse-engineering/phase-23-dialog.md));
-o porte nativo é o próximo item. As cutscenes (`.cut`, `CUT V1.0`) têm leitor
+grafos de conversa (`.dlg`) têm leitor nativo validado, com digest idêntico ao
+oráculo
+([`docs/reverse-engineering/phase-23-dialog.md`](docs/reverse-engineering/phase-23-dialog.md)).
+As cutscenes (`.cut`, `CUT V1.0`) têm leitor
 nativo validado (stage, atores, trilhas e curvas `CURV`; digest Python↔C++)
 ([`docs/reverse-engineering/phase-24-cutscene.md`](docs/reverse-engineering/phase-24-cutscene.md)).
 Os blend trees de cutscene (`.cub`, `ANBT V1.0`) também têm leitor nativo validado
@@ -206,6 +207,8 @@ native/build/dao-cub      "<root>" --cub 117087.cub --verbose   # blend tree (.c
 native/build/dao-cub      "<root>" --scan --limit 50
 native/build/dao-assemble "<root>" --cut 100082_morrigan_enters.cut --verbose
 native/build/dao-assemble "<root>" --scan --limit 20
+native/build/dao-dialog  "<root>" --dlg alistair_main.dlg --verbose   # grafo .dlg
+native/build/dao-dialog  "<root>" --scan --limit 50
 
 # renderizador headless (z-buffer em software) e composição de cena
 native/build/dao-view "<root>" --model plc_dwarfcrown --offscreen crown.bmp
@@ -227,6 +230,7 @@ PYTHONPATH=src python3 native/tools/compare_animation.py "<root>" --limit 400
 PYTHONPATH=src python3 native/tools/compare_cutscene.py  "<root>" --limit 200
 PYTHONPATH=src python3 native/tools/compare_cub.py       "<root>" --limit 200
 PYTHONPATH=src python3 native/tools/compare_assembly.py  "<root>" --limit 10
+PYTHONPATH=src python3 native/tools/compare_dialog.py    "<root>"
 PYTHONPATH=src python3 native/tools/render_scene.py      "<root>"
 PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # oráculo .dlg
 ```
@@ -268,8 +272,8 @@ As ferramentas foram instaladas fora deste repositório, em
 
 ## Próximas etapas
 
-1. Portar o leitor `.dlg` (grafo de conversas) para o nativo, com digest idêntico
-   ao oráculo.
+1. Ligar o grafo `.dlg` ao talk table/vozes (`strref`) e às linhas de stage para
+   diálogo jogável.
 2. Tocar a cena montada: compor o bind do esqueleto, associar nós↔atores e
    renderizar offscreen.
 3. Implementar a máquina virtual de `.ncs` e o sistema de eventos/quests.

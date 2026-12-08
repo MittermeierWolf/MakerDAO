@@ -1,0 +1,54 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace dao::world {
+
+/// One node of a ``.dlg`` conversation graph.
+struct DialogLine {
+  std::string speaker;
+  std::string listener;
+  std::int64_t strref = 0;
+  std::string text;  // free text; excluded from the canonical digest
+  std::vector<int> links;
+  std::array<int, 5> flags{};
+  bool has_stage = false;
+  std::string sound;  // .dlb
+  std::string stage;  // .stg
+  int actor_count = 0;
+  int imap_count = 0;
+};
+
+/// A decoded ``.dlg`` (GFF4 ``DLG``) conversation tree.
+struct DialogFile {
+  std::string name;
+  std::vector<int> roots;
+  std::vector<DialogLine> lines;
+  std::uint64_t digest = 0;
+};
+
+class DialogError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+/// Decode a ``.dlg`` payload (structural graph only).
+[[nodiscard]] DialogFile parse_dlg(std::span<const std::byte> data, std::string source = {});
+
+[[nodiscard]] DialogFile read_dlg(const std::filesystem::path& path);
+
+/// The byte-stable text form shared with ``dao_port.dialog.canonical``.
+[[nodiscard]] std::string canonical_dialog(const DialogFile& dialog);
+
+/// FNV-1a 64 of the canonical text (UTF-8), matching the Python oracle.
+[[nodiscard]] std::uint64_t digest_dialog(const DialogFile& dialog);
+
+}  // namespace dao::world

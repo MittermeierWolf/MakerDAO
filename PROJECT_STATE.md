@@ -689,13 +689,20 @@ de referência e dados.
   0 ausentes, 7 atores, 7.129 amostras@0.5, `plan=0475b5ed5e9441cb`,
   `samples=e9d5929601196718`. `docs/native/phase-26-cutscene-assembly.md`.
 
+- Leitor `.dlg` nativo: `native/include/dao/world/dialog.hpp` +
+  `native/src/world/dialog.cpp` espelham `dao_port.dialog` com o mesmo
+  `canonical`/digest FNV-1a64 (texto livre fora do digest). A lista de linhas
+  (`0x2ee2`) é uma lista genérica (`0xffff`, `list|ref`), lida como struct
+  indexada ou lista plana. `dao-dialog` (`--dlg`/`--scan`), `compare_dialog.py`
+  e `tests/dialog_tests.cpp`. Varredura completa: **1.754 checks / 0
+  divergências**, 81 V2.2 pulados, 0 erros (`alistair_main.dlg`: 3.327 linhas,
+  `digest=bd52c223f03c15c4`).
+
 ### Active
 
 - Tocar a cena montada: compor o bind do esqueleto, associar nós do `.cub` aos
   atores e renderizar offscreen; semântica dos ids de trilha, da flag `0x1398` e
   da ordem dos quatro links do `.cub`.
-- Portar o leitor `.dlg` para `native/src/dialog` com digest idêntico ao oracle
-  (a serialização `canonical` já está definida em `dialog.py`).
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
   ser aceitável.
 - Confirmar por observação em runtime (não por análise estática) a ordem de
@@ -752,7 +759,8 @@ variante de 48 bits `kind=3`), em Python e C++, com paridade de clipes
 (`unsupported_64` = 0) e clipes de pose humanoides suaves.
 
 Próximo passo: `.cut` estrutural **pronto** (Python+C++, 3.156 checks, 0
-divergências, curvas `CURV` decodificadas) e `.cub` **pronto** (blend tree).
+divergências, curvas `CURV` decodificadas), `.cub` **pronto** (blend tree) e
+`.dlg` **pronto** (1.754 checks, digest idêntico).
 A seguir: tocar/renderizar a cena montada (bind, nós↔atores, offscreen); depois LODs
 (`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de busca de
 containers (as duas últimas corroboradas estaticamente, ver

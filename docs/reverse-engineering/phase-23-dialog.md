@@ -65,6 +65,26 @@ depender de codificação.
 83 V2.2 (payloads de DLC cifrados) são pulados por regra; nenhum `.dlg` legível
 falhou e todos os `roots`/`links` indexam linhas reais.
 
+## Leitor nativo (`dao-dialog`)
+
+`native/include/dao/world/dialog.hpp` + `native/src/world/dialog.cpp` espelham o
+oráculo com o mesmo `canonical`/`digest` FNV-1a64:
+
+- `canonical_dialog`/`digest_dialog` produzem a mesma string (`\x1f` entre
+  partes, `|` entre campos); o texto livre fica fora do digest.
+- A lista de linhas (`0x2ee2`) vem como **lista genérica** (`0xffff`, flags
+  `list|ref`): o leitor C++ a expõe como struct indexada por elemento, e
+  `parse_dlg` percorre as duas formas (lista plana ou struct-shim), como o
+  `_elements` do oráculo.
+- Ferramenta: `native/build/dao-dialog "<root>" --dlg alistair_main.dlg
+  --verbose` e `--scan`; `compare_dialog.py` faz a varredura.
+- Teste nativo: `native/tests/dialog_tests.cpp` (token canônico, texto livre
+  excluído, vetores FNV de referência).
+
+Validação: `compare_dialog.py` → **1.754 checks / 0 divergências**, 81 V2.2
+pulados, 0 erros de Python. Exemplo: `alistair_main.dlg` → 3.327 linhas,
+`digest=bd52c223f03c15c4` (Python = nativo).
+
 ## Achado colateral: entradas `zlib` não eram infladas
 
 42 `.dlg` de containers **V2.1** (`0x78 0xda`) chegavam comprimidos ao leitor: o

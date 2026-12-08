@@ -45,6 +45,7 @@ add_library(dao_core STATIC
   src/world/cutscene.cpp
   src/world/cub.cpp
   src/world/assembly.cpp
+  src/world/dialog.cpp
   src/world/model_collision.cpp
   src/world/navigation.cpp
   src/world/room_layout.cpp
@@ -171,6 +172,10 @@ add_executable(dao-assemble tools/dao-assemble.cpp)
 target_link_libraries(dao-assemble PRIVATE dao_core)
 dao_enable_warnings(dao-assemble)
 
+add_executable(dao-dialog tools/dao-dialog.cpp)
+target_link_libraries(dao-dialog PRIVATE dao_core)
+dao_enable_warnings(dao-dialog)
+
 # The renderer tool is optional: it links SDL2 and is the only presentation
 # binary. The headless runtime and all other tools build without it.
 find_package(SDL2 QUIET)
@@ -291,4 +296,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-anim-tests PRIVATE dao_core)
   dao_enable_warnings(dao-anim-tests)
   add_test(NAME animation COMMAND dao-anim-tests)
+
+  add_executable(dao-dialog-tests tests/dialog_tests.cpp)
+  target_link_libraries(dao-dialog-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-dialog-tests)
+  add_test(NAME dialog COMMAND dao-dialog-tests)
 endif()
