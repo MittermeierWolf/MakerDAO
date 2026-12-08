@@ -91,3 +91,16 @@ cuts: 3698, actor slots: 39786, unreadable cuts: 542
 ```
 
 Os 542 `.cut` ilegíveis são os de DLC V2.2 (`missing GFF signature`).
+
+## Porte nativo e paridade
+
+`ResourceManager::resolve_variant`, `dao::world::AppearanceTable`,
+`dao::world::bind_actors` e a ferramenta `dao-actors` reproduzem o oráculo em
+C++. `native/tools/compare_actors.py` roda `dao-actors --scan --verbose` e
+recalcula o digest FNV-1a64 de cada `.cut` no Python:
+
+```
+checked 3156, mismatches 0
+```
+
+(3.156 = 3.698 menos os 542 `.cut` de DLC V2.2, pulados dos dois lados.)
