@@ -78,6 +78,13 @@ int main() {
     const auto flat_surface = vulkan->resolve();
     const auto* flat_pixel = flat_surface.pixel(32, 32);
     CHECK(flat_pixel[0] >= 190 && flat_pixel[1] <= 50);
+    // Both triangles of the quad must survive the depth test: with a collapsed
+    // clip-space z only the first one lands, leaving half the quad missing.
+    for (const auto& [x, y] : {std::pair<int, int>{12, 12}, {52, 12}, {12, 52}, {52, 52}}) {
+      const auto* corner = flat_surface.pixel(x, y);
+      CHECK(corner != nullptr);
+      CHECK(corner[0] >= 190);
+    }
 
     DrawItem item;
     item.mesh = &mesh;

@@ -343,7 +343,6 @@ void compute_camera(const Scene& scene, int height, Camera& camera) {
   for (int column = 0; column < 4; ++column) {
     projection.m[column * 4 + 0] = scale_x * model_view.m[column * 4 + 0];
     projection.m[column * 4 + 1] = scale_y * model_view.m[column * 4 + 1];
-    projection.m[column * 4 + 2] = 0.0F;
     projection.m[column * 4 + 3] = -model_view.m[column * 4 + 2];
   }
   // w = distance - z_view, i.e. minus the *third row* of the model-view matrix.
@@ -351,6 +350,13 @@ void compute_camera(const Scene& scene, int height, Camera& camera) {
   projection.m[7] = -model_view.m[6];
   projection.m[11] = -model_view.m[10];
   projection.m[15] = -model_view.m[14] + camera.distance;
+  // Depth must vary with view depth or the depth test collapses: with
+  // z_ndc = 1 - near / w every fragment compares by distance (near -> 0).
+  const float near_plane = 0.05F * camera.distance + 1e-4F;
+  projection.m[2] = projection.m[3];
+  projection.m[6] = projection.m[7];
+  projection.m[10] = projection.m[11];
+  projection.m[14] = projection.m[15] - near_plane;
   return projection;
 }
 

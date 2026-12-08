@@ -69,8 +69,11 @@ Regras:
    (transform/cor/flags 96 B) e UBO (normais), texturas via staging →
    `SHADER_READ_ONLY_OPTIMAL`, readback por buffer host-visível. Viewport com
    altura negativa para casar a orientação do backend por software.
-   Paridade: cena sintética **0** de diferença; corpo montado da Leliana
-   **5,5/255** de média (amostragem nearest e interpolação de luz).
+   Profundidade codificada como `z/w = 1 - near/w`: sem isso o z de clip
+   ficava constante e o teste de profundidade descartava quase todo
+   fragmento (peças "não renderizadas"). Paridade: cena sintética **0**;
+   corpo montado da Leliana **0,065/255** de média, com cobertura idêntica
+   (67.240 vs 67.237 pixels).
    `dao-view --backend vulkan` usa o caminho novo.
 3. `DrawList` com instancing + culling por submesh.
 4. LOD por distância usando os `_ll`.
