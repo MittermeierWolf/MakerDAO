@@ -726,6 +726,15 @@ de referência e dados.
 
 ### Active
 
+- Desempenho do renderizador Python medido e corrigido: 60 s de 67 s eram
+  decodificação DDS (páginas decodificadas duas vezes + digest FNV por pixel).
+  `read_dds_bytes(digest=False)` + cache em disco de páginas decodificadas levam
+  `menu_shell --mode start` de **45 s para 24 s** (9,4 s com cache), saída PNG
+  idêntica. Isto é o oráculo; o runtime é C++.
+- `dao-view --assemble` funde malhas de corpo sem normalizar e rotaciona Y-up
+  → Z-up: Leliana montada aparece em pé (9.983 vértices / 14.012 triângulos).
+  A cabeça (`hf_hed_dcpa_0`) é autorada relativa ao osso `hed` e fica fora do
+  lugar com a fusão crua; falta aplicar a transformação de bind por osso.
 - Corpo humanoide montado por partes: linhas `Human`/`Dwarf` não têm malha
   única; a cadeia é `Equip_ItemList → .uti (BaseItem/ModelVariation) → tabela
   *_variation.gda (10007/10008/10009) → <hm|hf>_<slot>_<code><suffix>_<n>.mmh`.

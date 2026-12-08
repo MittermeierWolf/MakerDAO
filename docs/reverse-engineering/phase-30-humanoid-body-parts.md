@@ -66,3 +66,17 @@ outras qualidades da mesma família depois (tolerância a tags fora do padrão).
 `table_candidates`, `head_variation`, `assemble_equipment`, `assemble_body`,
 `gender_code`. `ActorBinding.parts` alimenta o digest FNV-1a64 depois das malhas
 diretas, e `dao-actors` monta as partes por padrão.
+
+## Renderização das partes
+
+`dao-view --assemble` carrega várias malhas e as funde **sem normalizar** (o
+`combine` do viewer centraliza e escala cada modelo, o que separaria as peças).
+Os esqueletos das partes são Y-up; a câmera do viewer é Z-up, então o modo
+`--assemble` rotaciona -90° em X.
+
+Verificado: Leliana montada (robe, botas, braços, mãos, cinto) aparece **em pé**
+e coerente — 9.983 vértices / 14.012 triângulos. A **cabeça** não aparece na
+posição certa: a malha `hf_hed_dcpa_0` existe, mas é autorada relativa ao osso
+`hed`, então a fusão crua (sem a transformação de bind do osso) a deixa fora do
+lugar. O próximo passo é aplicar a transformação de bind por osso antes de
+fundir.

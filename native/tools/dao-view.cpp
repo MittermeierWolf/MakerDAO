@@ -270,6 +270,35 @@ struct Scene {
   return combined;
 }
 
+/// Merge models without moving them: assembled body parts share one skeleton
+/// space, so their raw bind coordinates already line up.
+[[nodiscard]] Scene merge_parts(std::vector<Scene> scenes) {
+  Scene combined;
+  combined.model.name = "parts";
+  for (auto& scene : scenes) {
+    for (auto& submesh : scene.model.submeshes) {
+      // Part skeletons are authored Y-up; the viewer is Z-up.
+      for (auto& vertex : submesh.vertices) {
+        const float y = vertex.py;
+        vertex.py = vertex.pz;
+        vertex.pz = -y;
+        const float ny = vertex.ny;
+        vertex.ny = vertex.nz;
+        vertex.nz = -ny;
+      }
+    }
+    for (std::size_t index = 0; index < scene.model.submeshes.size(); ++index) {
+      combined.model.submeshes.push_back(std::move(scene.model.submeshes[index]));
+      if (index < scene.materials.size()) {
+        combined.materials.push_back(std::move(scene.materials[index]));
+      } else {
+        combined.materials.push_back(MaterialTexture{});
+      }
+    }
+  }
+  return combined;
+}
+
 void compute_camera(const Scene& scene, int height, Camera& camera) {
   Vec3 minimum{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
                std::numeric_limits<float>::max()};
@@ -536,6 +565,7 @@ int main(int argc, char** argv) {
   try {
     fs::path root;
     std::vector<std::string> models;
+    bool assemble_parts = false;
     std::string pose = "bind";
     std::string anim;
     std::string cut;
@@ -555,7 +585,9 @@ int main(int argc, char** argv) {
                      "       (arrow keys rotate, ESC quits the interactive view)\n";
         return 0;
       }
-      if (argument == "--model") {
+      if (argument == "--assemble") {
+        assemble_parts = true;
+      } else if (argument == "--model") {
         if (index + 1 >= argc) {
           throw std::runtime_error("--model requires a value");
         }
@@ -668,7 +700,9 @@ int main(int argc, char** argv) {
     for (const auto& name : models) {
       scenes.push_back(load_scene(manager, name, pose, anim, anim_time));
     }
-    Scene scene = scenes.size() == 1 ? std::move(scenes.front()) : combine(std::move(scenes), 0.2F);
+    Scene scene = scenes.size() == 1 ? std::move(scenes.front())
+                                     : (assemble_parts ? merge_parts(std::move(scenes))
+                                                       : combine(std::move(scenes), 0.2F));
     if (scene.model.submeshes.empty()) {
       throw std::runtime_error("model has no renderable sub-meshes");
     }

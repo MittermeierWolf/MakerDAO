@@ -298,3 +298,30 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   menu fica para depois.
 - Com o renderer 2D, um quadro estático do `mainmenu.gfx` é o primeiro artefato
   verificável da tela inicial.
+
+## Desempenho do renderizador Python
+
+Medição de `menu_shell.py --mode start` (1024×768, palco `startmenu2`, 20 páginas
+de atlas):
+
+| etapa | tempo |
+|---|---|
+| índice de recursos | 1,7 s |
+| parse do `startmenu2.gfx` | 0,5 s |
+| desenho (rasterização) | ~5 s |
+| **decodificação DDS + digest** | **~60 s** |
+
+O gargalo não era o rasterizador: 60 s de 67 s eram DDS. Duas causas: o
+`ImageLoader` paginava cada atlas **duas vezes** (`read_dds_bytes` já decodifica
+para o digest e o chamador decodificava de novo) e o digest FNV-1a64 em Python
+percorria cada pixel (8 s).
+
+Correções: `read_dds_bytes(..., digest=False)` pula decodificação+digest para
+quem decodifica por conta própria, e `ImageLoader` mantém cache em disco das
+páginas já decodificadas (`native/build/scratch/dds_cache`, ignorado pelo git).
+
+Resultado: **45 s → 24 s** (primeira execução) e **9,4 s** com cache de
+texturas; a saída PNG é idêntica byte a byte.
+
+Nota: isto é o oráculo/ferramenta de validação, não o runtime. O caminho de
+execução é C++; qualquer requisito de desempenho pertence a ele.
