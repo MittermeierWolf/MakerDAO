@@ -36,6 +36,8 @@
 #include "dao/world/material.hpp"
 #include "dao/world/model.hpp"
 #include "dao/world/animation.hpp"
+#include "dao/world/cub.hpp"
+#include "dao/world/cutscene.hpp"
 #include "dao/world/skinning.hpp"
 
 namespace fs = std::filesystem;
@@ -536,6 +538,8 @@ int main(int argc, char** argv) {
     std::vector<std::string> models;
     std::string pose = "bind";
     std::string anim;
+    std::string cut;
+    int node_index = -1;
     double anim_time = 0.0;
     fs::path offscreen;
     int width = 800;
@@ -546,6 +550,8 @@ int main(int argc, char** argv) {
       if (argument == "-h" || argument == "--help") {
         std::cout << "usage: dao-view <root> --model <base-name> [--model <base-name> ...] [--offscreen <out.bmp>]\n"
                      "                         [--width W] [--height H] [--pose bind|demo] [--anim clip.ani --time T]\n"
+                     "                         [--cut <name.cut> [--node <i>]]\n"
+                     "       (--cut picks a clip from the cutscene's .cub; combine with --model)\n"
                      "       (arrow keys rotate, ESC quits the interactive view)\n";
         return 0;
       }
@@ -587,6 +593,16 @@ int main(int argc, char** argv) {
           throw std::runtime_error("--time requires a value");
         }
         anim_time = std::stod(argv[++index]);
+      } else if (argument == "--cut") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--cut requires a resource name");
+        }
+        cut = argv[++index];
+      } else if (argument == "--node") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--node requires an index");
+        }
+        node_index = std::stoi(argv[++index]);
       } else if (argument.starts_with('-')) {
         throw std::runtime_error("unknown option: " + std::string(argument));
       } else if (root.empty()) {
@@ -598,11 +614,55 @@ int main(int argc, char** argv) {
     if (root.empty() || models.empty()) {
       throw std::runtime_error("missing installation root or --model");
     }
-    if (models.size() > 1 && (!anim.empty() || pose != "bind")) {
-      throw std::runtime_error("--anim/--pose require a single --model");
+    if (models.size() > 1 && (!anim.empty() || pose != "bind" || !cut.empty())) {
+      throw std::runtime_error("--anim/--cut/--pose require a single --model");
     }
 
     ResourceManager manager(root, std::move(options));
+    if (!cut.empty()) {
+      const auto cut_resolution = manager.resolve(cut);
+      if (!cut_resolution.winner) {
+        throw std::runtime_error("cutscene not found: " + cut);
+      }
+      const auto& cut_candidate = *cut_resolution.winner;
+      if (cut_candidate.version && *cut_candidate.version == "V2.2") {
+        throw std::runtime_error("cutscene is in protected V2.2 content");
+      }
+      const auto cut_bytes = dao::content::read_entry_payload(
+          manager.root() / cut_candidate.container, cut_candidate.name);
+      const auto stage = dao::world::parse_cut(cut_bytes, cut_candidate.name);
+      const auto cub_resolution = manager.resolve(stage.cub);
+      if (!cub_resolution.winner) {
+        throw std::runtime_error("cutscene blend tree not found: " + stage.cub);
+      }
+      const auto& cub_candidate = *cub_resolution.winner;
+      const auto cub_bytes = dao::content::read_entry_payload(
+          manager.root() / cub_candidate.container, cub_candidate.name);
+      const auto tree = dao::world::parse_cub(cub_bytes, cub_candidate.name);
+      const dao::world::CubNode* chosen = nullptr;
+      if (node_index >= 0) {
+        if (static_cast<std::size_t>(node_index) >= tree.nodes.size()) {
+          throw std::runtime_error("--node out of range: " + std::to_string(node_index));
+        }
+        chosen = &tree.nodes[static_cast<std::size_t>(node_index)];
+        if (chosen->clip.empty()) {
+          throw std::runtime_error("node has no clip: " + chosen->name);
+        }
+      } else {
+        for (const auto& node : tree.nodes) {
+          if (!node.clip.empty()) {
+            chosen = &node;
+            break;
+          }
+        }
+      }
+      if (chosen == nullptr) {
+        throw std::runtime_error("cutscene blend tree has no clips: " + stage.cub);
+      }
+      anim = chosen->clip;
+      std::cout << "cutscene " << stage.tag << " cub " << stage.cub << " node " << chosen->name
+                << " clip " << chosen->clip << '\n';
+    }
     std::vector<Scene> scenes;
     scenes.reserve(models.size());
     for (const auto& name : models) {

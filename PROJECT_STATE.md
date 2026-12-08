@@ -688,6 +688,12 @@ de referência e dados.
   `compare_assembly.py`. Exemplo `100082_morrigan_enters.cut`: 63 nós, 62 clipes,
   0 ausentes, 7 atores, 7.129 amostras@0.5, `plan=0475b5ed5e9441cb`,
   `samples=e9d5929601196718`. `docs/native/phase-26-cutscene-assembly.md`.
+- Render de quadro de cutscene: `dao-view --model <m> --cut <cut> [--node i]`
+  pega o clipe do `.cub`, compõe sobre o bind e deforma (mesmo caminho do
+  `--anim`). Exemplo verificado: `100082_morrigan_enters.cut`, nó 11
+  `transition_80_2` → `c_dog.tailwag_exit.ani` (0,667 s) sobre `c_doga_0.mmh` +
+  `c_dog_0.msh`; 4 quadros contínuos, sem rasgo/colapso. O modelo é escolhido
+  fora do `.cut` porque os atores são placeholders `tools_null`.
 
 - Leitor `.dlg` nativo: `native/include/dao/world/dialog.hpp` +
   `native/src/world/dialog.cpp` espelham `dao_port.dialog` com o mesmo
@@ -700,9 +706,9 @@ de referência e dados.
 
 ### Active
 
-- Tocar a cena montada: compor o bind do esqueleto, associar nós do `.cub` aos
-  atores e renderizar offscreen; semântica dos ids de trilha, da flag `0x1398` e
-  da ordem dos quatro links do `.cub`.
+- Fechar a cutscene: associar nós do `.cub` aos atores (modelo vem do template
+  de área/objeto, não do `.cut`), câmera `CURV` e reprodução contínua; semântica
+  dos ids de trilha, da flag `0x1398` e da ordem dos quatro links do `.cub`.
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
   ser aceitável.
 - Confirmar por observação em runtime (não por análise estática) a ordem de

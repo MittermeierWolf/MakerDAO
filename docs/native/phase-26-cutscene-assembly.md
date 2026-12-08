@@ -51,8 +51,35 @@ atores, `plan=<digest>` e `samples@T=<digest>`.
   decodifica dezenas de `.ani`), por isso o comparador aceita `--limit`.
 - Testes: `tests/test_cutscene_assembly.py`.
 
+## Render de um quadro (`dao-view --cut`)
+
+`dao-view` aceita `--cut <name.cut> [--node <i>]` e escolhe o clipe do `.cub`
+(primeiro nó com clipe ou o índice pedido), compondo-o sobre o bind do esqueleto
+e deformando o mesh — o mesmo caminho de `--anim`, mas com o clipe vindo da
+cutscene:
+
+```bash
+native/build/dao-view "<root>" --model c_doga_0 --cut 100082_morrigan_enters.cut \
+    --node 11 --time 0.4 --offscreen dog.bmp
+# cutscene  cub 100082_morrigan_enters.cub node transition_80_2 clip c_dog.tailwag_exit.ani
+# animation c_dog.tailwag_exit.ani t=0.4/0.666667
+# wrote "dog.bmp" (640x640, 6663 vertices, 9272 triangles)
+```
+
+O modelo ainda é **escolhido fora do `.cut`**: os atores do stage são placeholders
+de encenação (`tools_null` neste arquivo: `MASTER`, `Primary Camera`, `OWNER`,
+`PLAYER`, `HENCHMAN 1/2`, `HENCH:gen00fl_dog`), então o vínculo nó↔ator não está
+no arquivo. Para o clipe `c_dog.tailwag_exit.ani` o par completo é
+`c_doga_0.mmh` (rig de 81 nós, casa 79/79 canais) + `c_dog_0.msh` (referenciado
+pelo próprio `.mmh`).
+
+Evidência visual: quadros em t=0,00/0,20/0,40/0,60 s do clipe mostram o cão
+íntegro e com movimento contínuo (sem rasgos, colapso ou troca de escala),
+conferidos por inspeção das imagens em `native/build/scratch/cutscene_dog*`.
+
 ## Em aberto
 
-- Compor os canais sobre o bind do esqueleto (reaproveitar `skinning`/`pose`).
-- Associar os nós do `.cub` aos atores (hoje o plano lista ambos em paralelo).
-- Tocar/emitir a cena: render offscreen headless (posição de câmera via `CURV`).
+- Associar os nós do `.cub` aos atores: o `.cut` só traz tags de encenação
+  (`tools_null`), então o modelo precisa vir do template de área/objeto.
+- Câmera via `CURV` (posição/orientação por tempo) e reprodução contínua — o
+  viewer mostra quadros estáticos.

@@ -212,6 +212,8 @@ native/build/dao-dialog  "<root>" --scan --limit 50
 
 # renderizador headless (z-buffer em software) e composição de cena
 native/build/dao-view "<root>" --model plc_dwarfcrown --offscreen crown.bmp
+# quadro de cutscene: clipe escolhido do .cub, modelo vem de fora (atores são tools_null)
+native/build/dao-view "<root>" --model c_doga_0 --cut 100082_morrigan_enters.cut --node 11 --time 0.4 --offscreen dog.bmp
 native/build/dao-view "<root>" --model c_chickena_0 --model c_doga_0 \
   --model plc_dwarfcrown --offscreen scene.bmp
 native/build/dao-view "<root>" --model c_chickena_0 --pose demo --offscreen pose.bmp
