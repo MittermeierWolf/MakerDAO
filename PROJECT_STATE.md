@@ -755,7 +755,9 @@ de referência e dados.
   Detalhes exigidos: sem renormalizar o blend e câmera pelo AABB da pose.
   Instancing entregue (`draw_instanced`, matriz+paleta por instância, um
   `vkCmdDrawIndexed`): paridade 0 com software em 2 instâncias e 64 galos a
-  4,6 ms/quadro. Falta culling por submesh e LOD no draw list.
+  4,6 ms/quadro. Culling por submesh e por instância implementado no draw list (64 instâncias →
+  19 desenhadas, 45 descartadas). Falta LOD (`_ll`) e enquadramento da câmera
+  pelo conjunto de instâncias.
 - Desempenho do renderizador Python medido e corrigido: 60 s de 67 s eram
   decodificação DDS (páginas decodificadas duas vezes + digest FNV por pixel).
   `read_dds_bytes(digest=False)` + cache em disco de páginas decodificadas levam

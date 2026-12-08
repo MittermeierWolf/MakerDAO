@@ -102,7 +102,10 @@ Regras:
    Paridade instanciada software×Vulkan: **0** de diferença (2 instâncias com
    paletas distintas, 12.288 pixels cobertos). 64 galos animados: 4,6 ms/quadro
    (dominated pelo readback).
-   Falta ainda culling por submesh.
+   **Culling** no draw list: AABB por submesh (espaço bind) testado contra o
+   volume de clip, e o mesmo teste por instância depois de aplicar a matriz do
+   modelo. Com 64 galos pedidos, **19 desenhados e 45 descartados**
+   (`DAO_VIEW_STATS=1`), sem mudança de imagem dentro do quadro.
 4. LOD por distância usando os `_ll`.
 5. Streaming por sala + job system para decode.
 

@@ -481,8 +481,14 @@ void compute_camera(const Scene& scene, int height, Camera& camera) {
 
 /// Draw the scene through the shared render backend (phase-31 step 1).
 /// GPU-side scene: geometry and textures converted once, then reused per frame.
+struct Bounds {
+  Vec3 minimum{};
+  Vec3 maximum{};
+};
+
 struct PreparedScene {
   std::vector<dao::render::MeshData> meshes;
+  std::vector<Bounds> bounds;  // per submesh, bind space
   std::vector<dao::render::Texture> textures;
   std::vector<dao::render::Mat4> palette;
   bool skinned = false;
@@ -518,6 +524,23 @@ struct PreparedScene {
         }
       }
     }
+    Bounds box;
+    if (!mesh.vertices.empty()) {
+      box.minimum = Vec3{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
+                         std::numeric_limits<float>::max()};
+      box.maximum = Vec3{std::numeric_limits<float>::lowest(),
+                         std::numeric_limits<float>::lowest(),
+                         std::numeric_limits<float>::lowest()};
+      for (const auto& vertex : mesh.vertices) {
+        box.minimum.x = std::min(box.minimum.x, vertex.px);
+        box.minimum.y = std::min(box.minimum.y, vertex.py);
+        box.minimum.z = std::min(box.minimum.z, vertex.pz);
+        box.maximum.x = std::max(box.maximum.x, vertex.px);
+        box.maximum.y = std::max(box.maximum.y, vertex.py);
+        box.maximum.z = std::max(box.maximum.z, vertex.pz);
+      }
+    }
+    prepared.bounds.push_back(box);
     meshes.push_back(std::move(mesh));
 
     dao::render::Texture texture;
@@ -533,6 +556,27 @@ struct PreparedScene {
   prepared.skinned = !scene.palette.empty();
   prepared.instances = instances;
   return prepared;
+}
+
+/// Clip-space AABB test: false when all eight corners fall outside one plane.
+[[nodiscard]] bool visible(const Bounds& box, const dao::render::Mat4& vp) {
+  bool inside = false;
+  for (int corner = 0; corner < 8; ++corner) {
+    const float x = (corner & 1) != 0 ? box.maximum.x : box.minimum.x;
+    const float y = (corner & 2) != 0 ? box.maximum.y : box.minimum.y;
+    const float z = (corner & 4) != 0 ? box.maximum.z : box.minimum.z;
+    const float cx = vp.m[0] * x + vp.m[4] * y + vp.m[8] * z + vp.m[12];
+    const float cy = vp.m[1] * x + vp.m[5] * y + vp.m[9] * z + vp.m[13];
+    const float cw = vp.m[3] * x + vp.m[7] * y + vp.m[11] * z + vp.m[15];
+    if (cw <= 0.0F) {
+      continue;
+    }
+    if (std::fabs(cx) <= cw && std::fabs(cy) <= cw) {
+      inside = true;
+      break;
+    }
+  }
+  return inside;
 }
 
 [[nodiscard]] std::unique_ptr<dao::render::Backend> make_backend(bool prefer_vulkan) {
@@ -552,9 +596,17 @@ struct PreparedScene {
   const auto transform = view_projection(camera, rotation, width, height);
   const auto& meshes = prepared.meshes;
   const auto& textures = prepared.textures;
+  std::size_t submeshes_culled = 0;
+  std::size_t instances_culled = 0;
+  std::size_t instances_drawn = 0;
 
   backend.begin_frame(width, height, dao::render::Color{32, 32, 32, 255});
   for (std::size_t index = 0; index < meshes.size(); ++index) {
+    if (index < prepared.bounds.size() &&
+        !visible(prepared.bounds[index], transform)) {
+      ++submeshes_culled;
+      continue;
+    }
     dao::render::DrawItem item;
     item.mesh = &meshes[index];
     item.texture = textures[index].width > 0 ? &textures[index] : nullptr;
@@ -572,17 +624,40 @@ struct PreparedScene {
         dao::render::Instance instance;
         instance.transform = dao::render::Mat4::translation(
             (static_cast<float>(copy) - (prepared.instances - 1) * 0.5F) * 0.35F, 0.0F, 0.0F);
+        if (index < prepared.bounds.size()) {
+          const auto& box = prepared.bounds[index];
+          const Bounds moved{Vec3{box.minimum.x + instance.transform.m[12],
+                                  box.minimum.y + instance.transform.m[13],
+                                  box.minimum.z + instance.transform.m[14]},
+                             Vec3{box.maximum.x + instance.transform.m[12],
+                                  box.maximum.y + instance.transform.m[13],
+                                  box.maximum.z + instance.transform.m[14]}};
+          if (!visible(moved, transform)) {
+            ++instances_culled;
+            continue;
+          }
+        }
         instance.palette = prepared.skinned ? prepared.palette.data() : nullptr;
         instance.palette_size = prepared.skinned ? prepared.palette.size() : 0;
         instances.push_back(instance);
       }
+      if (instances.empty()) {
+        continue;
+      }
+      instances_drawn += instances.size();
       backend.draw_instanced(*item.mesh, item.texture, transform, item.normals, item.lit,
                              item.colour, instances);
       continue;
     }
     backend.draw(item);
   }
-  return backend.resolve();
+  const auto surface = backend.resolve();
+  if (std::getenv("DAO_VIEW_STATS") != nullptr) {
+    std::cerr << "submeshes " << meshes.size() << " (culled " << submeshes_culled
+              << "), instances drawn " << instances_drawn << " (culled " << instances_culled
+              << ")\n";
+  }
+  return surface;
 }
 
 /// Render through the backend and convert RGBA into SDL's ARGB8888 words.
