@@ -749,8 +749,11 @@ de referência e dados.
   custo medido: draw 0,42 ms, resolve 10,6 ms (readback offscreen de 2 MB) contra
   6,8 ms do rasterizador por software no quadro completo. Skinning em GPU
   implementado nos dois backends (4 pesos/vértice, paleta em storage buffer,
-  paridade 0 software×Vulkan); falta ligar o viewer à paleta real do esqueleto
-  (`skin_matrices`) e instanciar por ator.
+  paridade 0 software×Vulkan); `dao-view --gpu-skin` liga a paleta real
+  (`skin_matrices`) com índices mapeados pelo palette do submesh: galo animado
+  idêntico ao deform em CPU (0 pixels, média 0,000; Vulkan 0/1 e 0,077).
+  Detalhes exigidos: sem renormalizar o blend e câmera pelo AABB da pose.
+  Falta instanciar por ator e culling/LOD no draw list.
 - Desempenho do renderizador Python medido e corrigido: 60 s de 67 s eram
   decodificação DDS (páginas decodificadas duas vezes + digest FNV por pixel).
   `read_dds_bytes(digest=False)` + cache em disco de páginas decodificadas levam

@@ -81,6 +81,15 @@ Regras:
    4 pesos, o software faz o blend na CPU (espelho) e o Vulkan recebe a paleta
    por storage buffer dinâmico (`set=2`); `flags.z` liga o caminho. Paridade
    software×Vulkan num caso de 1 osso: **0** de diferença.
+   `dao-view --gpu-skin` usa a paleta real (`skin_matrices`) com os índices de
+   blend mapeados pelo palette por submesh: o galo animado sai **idêntico** ao
+   caminho de deformação em CPU (0 pixels de diferença, média 0,000) e, no
+   Vulkan, 0 pixels faltando / 1 extra e média 0,077. Dois detalhes que eram
+   obrigatórios: o blend **não** renormaliza (o `deform` de referência acumula
+   os pesos) e a câmera precisa enquadrar o AABB da pose deformada, não o bind.
+   Custo neste modelo pequeno (806 vértices): CPU 1,44 ms/quadro contra 4,9 ms
+   no Vulkan — o readback offscreen domina; a vantagem aparece com muitos
+   atores e malhas grandes.
    Custo medido (640×800, 2 draws, 7.322 triângulos): gravação **0,42 ms**,
    `begin_frame` ~1 ms, e **10,6 ms** de `resolve` — dominado pelo readback de
    2 MB + fence do modo offscreen, que o caminho de tela não paga. O backend

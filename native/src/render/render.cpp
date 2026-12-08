@@ -79,7 +79,6 @@ SoftwareBackend::RasterVertex SoftwareBackend::project(const Vertex& vertex,
   if (item.palette != nullptr) {
     float sx = 0.0F, sy = 0.0F, sz = 0.0F;
     float rnx = 0.0F, rny = 0.0F, rnz = 0.0F;
-    float total = 0.0F;
     for (int influence = 0; influence < 4; ++influence) {
       const float weight = vertex.weights[influence];
       if (weight == 0.0F || vertex.bones[influence] >= item.palette_size) {
@@ -92,16 +91,15 @@ SoftwareBackend::RasterVertex SoftwareBackend::project(const Vertex& vertex,
       rnx += weight * (bone.m[0] * nx + bone.m[4] * ny + bone.m[8] * nz);
       rny += weight * (bone.m[1] * nx + bone.m[5] * ny + bone.m[9] * nz);
       rnz += weight * (bone.m[2] * nx + bone.m[6] * ny + bone.m[10] * nz);
-      total += weight;
     }
-    if (total > 0.0F) {
-      px = sx / total;
-      py = sy / total;
-      pz = sz / total;
-      nx = rnx / total;
-      ny = rny / total;
-      nz = rnz / total;
-    }
+    // No renormalisation: the reference deform() accumulates weighted
+    // positions as-is, and matching it matters more than normalising.
+    px = sx;
+    py = sy;
+    pz = sz;
+    nx = rnx;
+    ny = rny;
+    nz = rnz;
   }
   out.x = transform.m[0] * px + transform.m[4] * py +
           transform.m[8] * pz + transform.m[12];

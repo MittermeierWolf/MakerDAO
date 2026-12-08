@@ -79,6 +79,17 @@ struct MaterialTexture {
 struct Scene {
   dao::world::RenderModel model;
   std::vector<MaterialTexture> materials;  // indexed like model.submeshes
+  /// Per-submesh blend data, filled only for the GPU skinning path.
+  std::vector<dao::world::SkinChunk> skin;
+  /// Per-submesh, per-vertex bone ids already mapped through the submesh palette.
+  std::vector<std::vector<std::array<std::uint16_t, 4>>> bone_ids;
+  /// Per-bone skinning matrices (pose x inverse bind).
+  std::vector<dao::render::Mat4> palette;
+  bool skinned() const { return !palette.empty() && !skin.empty(); }
+  /// Bounds of the skinned pose (the bind-pose vertices do not reflect it).
+  bool has_bounds = false;
+  Vec3 bounds_min{};
+  Vec3 bounds_max{};
 };
 
 [[nodiscard]] MaterialTexture load_texture(const ResourceManager& manager,
@@ -117,6 +128,7 @@ struct Scene {
 }
 
 [[nodiscard]] Scene load_scene(const ResourceManager& manager, std::string_view model_base,
+                               bool gpu_skin,
                                std::string_view pose_mode, std::string_view anim_name,
                                double anim_time) {
   const auto mmh_name = std::string(model_base) + ".mmh";
@@ -168,6 +180,105 @@ struct Scene {
         worlds = dao::world::node_world_poses(skeleton, dao::world::demo_pose_local(skeleton));
       }
       const auto skin = dao::world::read_skin_data(mesh);
+      if (gpu_skin) {
+        // Keep the bind-pose vertices and hand the skeleton palette to the
+        // renderer; the blend happens in the vertex shader.
+        scene.skin = skin.chunks;
+        scene.bone_ids.resize(skin.chunks.size());
+        for (std::size_t submesh_index = 0; submesh_index < skin.chunks.size(); ++submesh_index) {
+          if (submesh_index >= scene.model.submeshes.size()) {
+            break;
+          }
+          const auto& submesh = scene.model.submeshes[submesh_index];
+          const auto* mapping = hierarchy.palette_for(submesh.name);
+          auto& mapped = scene.bone_ids[submesh_index];
+          mapped.resize(skin.chunks[submesh_index].vertices.size());
+          for (std::size_t vertex = 0; vertex < mapped.size(); ++vertex) {
+            for (int slot = 0; slot < 4; ++slot) {
+              const auto blend = skin.chunks[submesh_index].vertices[vertex].indices[slot];
+              std::int32_t bone = blend;
+              if (mapping != nullptr && blend >= 0 &&
+                  static_cast<std::size_t>(blend) < mapping->size()) {
+                bone = static_cast<std::int32_t>((*mapping)[static_cast<std::size_t>(blend)]);
+              }
+              mapped[vertex][slot] =
+                  bone >= 0 ? static_cast<std::uint16_t>(bone) : static_cast<std::uint16_t>(0);
+            }
+          }
+        }
+        const auto matrices = dao::world::skin_matrices(skeleton, worlds);
+        scene.palette.reserve(matrices.size());
+        for (const auto& pose : matrices) {
+          dao::render::Mat4 matrix;
+          matrix.m[0] = static_cast<float>(pose[0]);
+          matrix.m[4] = static_cast<float>(pose[1]);
+          matrix.m[8] = static_cast<float>(pose[2]);
+          matrix.m[12] = static_cast<float>(pose[9]);
+          matrix.m[1] = static_cast<float>(pose[3]);
+          matrix.m[5] = static_cast<float>(pose[4]);
+          matrix.m[9] = static_cast<float>(pose[5]);
+          matrix.m[13] = static_cast<float>(pose[10]);
+          matrix.m[2] = static_cast<float>(pose[6]);
+          matrix.m[6] = static_cast<float>(pose[7]);
+          matrix.m[10] = static_cast<float>(pose[8]);
+          matrix.m[14] = static_cast<float>(pose[11]);
+          scene.palette.push_back(matrix);
+        }
+        // Camera fit follows the skinned pose, not the bind pose.
+        scene.bounds_min = Vec3{std::numeric_limits<float>::max(),
+                                std::numeric_limits<float>::max(),
+                                std::numeric_limits<float>::max()};
+        scene.bounds_max = Vec3{std::numeric_limits<float>::lowest(),
+                                std::numeric_limits<float>::lowest(),
+                                std::numeric_limits<float>::lowest()};
+        for (std::size_t submesh_index = 0; submesh_index < scene.model.submeshes.size();
+             ++submesh_index) {
+          const auto& submesh = scene.model.submeshes[submesh_index];
+          if (submesh_index >= scene.bone_ids.size()) {
+            break;
+          }
+          const auto& chunk = skin.chunks[submesh_index];
+          for (std::size_t vertex = 0;
+               vertex < submesh.vertices.size() && vertex < chunk.vertices.size(); ++vertex) {
+            float sx = 0.0F;
+            float sy = 0.0F;
+            float sz = 0.0F;
+            for (int slot = 0; slot < 4; ++slot) {
+              const float weight = chunk.vertices[vertex].weights[slot];
+              if (weight == 0.0F) {
+                continue;
+              }
+              const std::size_t bone = scene.bone_ids[submesh_index][vertex][slot];
+              if (bone >= scene.palette.size()) {
+                continue;
+              }
+              const auto& matrix = scene.palette[bone];
+              const auto& bind = submesh.vertices[vertex];
+              sx += weight * (matrix.m[0] * bind.px + matrix.m[4] * bind.py +
+                              matrix.m[8] * bind.pz + matrix.m[12]);
+              sy += weight * (matrix.m[1] * bind.px + matrix.m[5] * bind.py +
+                              matrix.m[9] * bind.pz + matrix.m[13]);
+              sz += weight * (matrix.m[2] * bind.px + matrix.m[6] * bind.py +
+                              matrix.m[10] * bind.pz + matrix.m[14]);
+            }
+            scene.bounds_min.x = std::min(scene.bounds_min.x, sx);
+            scene.bounds_min.y = std::min(scene.bounds_min.y, sy);
+            scene.bounds_min.z = std::min(scene.bounds_min.z, sz);
+            scene.bounds_max.x = std::max(scene.bounds_max.x, sx);
+            scene.bounds_max.y = std::max(scene.bounds_max.y, sy);
+            scene.bounds_max.z = std::max(scene.bounds_max.z, sz);
+          }
+        }
+        scene.has_bounds = true;
+
+        scene.materials.reserve(scene.model.submeshes.size());
+        for (const auto& submesh : scene.model.submeshes) {
+          scene.materials.push_back(submesh.material.empty()
+                                        ? MaterialTexture{}
+                                        : load_texture(manager, submesh.material));
+        }
+        return scene;
+      }
       const auto deformed = dao::world::deform(scene.model, skin, hierarchy, skeleton, worlds);
       const auto normals = dao::world::deform_normals(scene.model, skin, hierarchy, skeleton, worlds);
       for (std::size_t submesh_index = 0;
@@ -289,7 +400,14 @@ void compute_camera(const Scene& scene, int height, Camera& camera) {
                std::numeric_limits<float>::max()};
   Vec3 maximum{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
                std::numeric_limits<float>::lowest()};
+  if (scene.has_bounds) {
+    minimum = scene.bounds_min;
+    maximum = scene.bounds_max;
+  }
   for (const auto& submesh : scene.model.submeshes) {
+    if (scene.has_bounds) {
+      break;
+    }
     for (const auto& vertex : submesh.vertices) {
       minimum.x = std::min(minimum.x, vertex.px);
       minimum.y = std::min(minimum.y, vertex.py);
@@ -366,6 +484,8 @@ void compute_camera(const Scene& scene, int height, Camera& camera) {
 struct PreparedScene {
   std::vector<dao::render::MeshData> meshes;
   std::vector<dao::render::Texture> textures;
+  std::vector<dao::render::Mat4> palette;
+  bool skinned = false;
 };
 
 [[nodiscard]] PreparedScene prepare_scene(const Scene& scene) {
@@ -384,6 +504,19 @@ struct PreparedScene {
                                                   vertex.u, vertex.v});
     }
     mesh.indices = submesh.indices;
+    if (index < scene.skin.size() && !scene.palette.empty()) {
+      const auto& chunk = scene.skin[index];
+      for (std::size_t vertex = 0; vertex < mesh.vertices.size() && vertex < chunk.vertices.size();
+           ++vertex) {
+        for (int influence = 0; influence < 4; ++influence) {
+          mesh.vertices[vertex].bones[influence] =
+              index < scene.bone_ids.size() && vertex < scene.bone_ids[index].size()
+                  ? scene.bone_ids[index][vertex][influence]
+                  : static_cast<std::uint16_t>(0);
+          mesh.vertices[vertex].weights[influence] = chunk.vertices[vertex].weights[influence];
+        }
+      }
+    }
     meshes.push_back(std::move(mesh));
 
     dao::render::Texture texture;
@@ -395,6 +528,8 @@ struct PreparedScene {
     }
     textures.push_back(std::move(texture));
   }
+  prepared.palette = scene.palette;
+  prepared.skinned = !scene.palette.empty();
   return prepared;
 }
 
@@ -424,6 +559,10 @@ struct PreparedScene {
     item.transform = transform;
     item.normals = rotation;
     item.lit = true;
+    if (prepared.skinned) {
+      item.palette = prepared.palette.data();
+      item.palette_size = prepared.palette.size();
+    }
     backend.draw(item);
   }
   return backend.resolve();
@@ -556,6 +695,7 @@ int main(int argc, char** argv) {
     bool assemble_parts = false;
     bool prefer_vulkan = false;
     int repeat = 1;
+    bool gpu_skin = false;
     std::string pose = "bind";
     std::string anim;
     std::string cut;
@@ -579,6 +719,8 @@ int main(int argc, char** argv) {
         assemble_parts = true;
       } else if (argument == "--backend" && index + 1 < argc) {
         prefer_vulkan = std::string(argv[++index]) == "vulkan";
+      } else if (argument == "--gpu-skin") {
+        gpu_skin = true;
       } else if (argument == "--repeat" && index + 1 < argc) {
         repeat = std::stoi(argv[++index]);
       } else if (argument == "--model") {
@@ -692,7 +834,7 @@ int main(int argc, char** argv) {
     std::vector<Scene> scenes;
     scenes.reserve(models.size());
     for (const auto& name : models) {
-      scenes.push_back(load_scene(manager, name, pose, anim, anim_time));
+      scenes.push_back(load_scene(manager, name, gpu_skin, pose, anim, anim_time));
     }
     Scene scene = scenes.size() == 1 ? std::move(scenes.front())
                                      : (assemble_parts ? merge_parts(std::move(scenes))

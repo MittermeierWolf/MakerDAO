@@ -30,20 +30,17 @@ void main() {
   if (push.flags.z > 0.5) {
     vec4 blended = vec4(0.0);
     vec3 blended_normal = vec3(0.0);
-    float total = 0.0;
+    // No renormalisation: the CPU reference accumulates weighted positions.
     for (int influence = 0; influence < 4; ++influence) {
       const float weight = in_weights[influence];
       if (weight > 0.0) {
         const mat4 bone = palette.bones[in_bones[influence]];
         blended += weight * (bone * vec4(in_position, 1.0));
         blended_normal += weight * mat3(bone) * in_normal;
-        total += weight;
       }
     }
-    if (total > 0.0) {
-      position = blended / total;
-      normal = blended_normal / total;
-    }
+    position = blended;
+    normal = blended_normal;
   }
 
   gl_Position = push.transform * position;
