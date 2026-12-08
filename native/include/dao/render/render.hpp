@@ -58,6 +58,13 @@ struct DrawItem {
   const MeshData* mesh = nullptr;
   const Texture* texture = nullptr;  ///< null shades with ``colour``
   Mat4 transform{};
+  /// Rotation applied to normals for shading (translation/perspective excluded).
+  Mat4 normals{};
+  /// ``false`` uses ``colour`` flat; ``true`` shades by the view-space normal.
+  bool lit = false;
+  /// Drop texels with zero alpha. DAO materials decide blending by state, and
+  /// many diffuse maps carry a fully zero alpha channel that must be ignored.
+  bool alpha_test = false;
   Color colour{255, 255, 255, 255};
 };
 
@@ -101,15 +108,16 @@ class SoftwareBackend final : public Backend {
 
  private:
   struct RasterVertex {
-    float x = 0.0F;
-    float y = 0.0F;
-    float z = 0.0F;
-    float w = 1.0F;
+    float x = 0.0F;  ///< clip-space x
+    float y = 0.0F;  ///< clip-space y
+    float w = 1.0F;  ///< clip-space w (view depth)
     float u = 0.0F;
     float v = 0.0F;
+    float light = 1.0F;
   };
 
-  [[nodiscard]] RasterVertex project(const Vertex& vertex, const Mat4& transform) const;
+  [[nodiscard]] RasterVertex project(const Vertex& vertex, const Mat4& transform,
+                                     const Mat4& normals, bool lit) const;
   void rasterise(const DrawItem& item, const RasterVertex& a, const RasterVertex& b,
                  const RasterVertex& c) const;
 

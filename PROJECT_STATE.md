@@ -736,10 +736,12 @@ de referência e dados.
 - Arquitetura de render documentada em `docs/native/phase-31-render-architecture.md`:
   hoje só existe rasterizador por software no `dao-view`; o caminho de execução
   é backend Vulkan com GPU skinning, instancing, culling por submesh, LOD e
-  streaming por sala, mantendo o software como referência determinística. Passo 1 feito:
+  streaming por sala, mantendo o software como referência determinística. Passo 1 completo:
   `dao::render` (`Mat4`, `MeshData`, `Texture`, `DrawItem`, `Backend`) com
-  `SoftwareBackend` z-buffer + teste de determinismo; falta migrar o
-  `dao-view` e escrever o backend Vulkan.
+  `SoftwareBackend` (z-buffer, perspectiva-correta, luz por vértice, UV repeat)
+  e testes; o `dao-view` desenha pelo backend e o rasterizador antigo foi
+  removido — paridade média 0,01/0,00 por canal contra o anterior. Falta o
+  backend Vulkan.
 - Desempenho do renderizador Python medido e corrigido: 60 s de 67 s eram
   decodificação DDS (páginas decodificadas duas vezes + digest FNV por pixel).
   `read_dds_bytes(digest=False)` + cache em disco de páginas decodificadas levam

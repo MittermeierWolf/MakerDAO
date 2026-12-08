@@ -1,16 +1,13 @@
 #include "dao/render/render.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
 
 namespace dao::render {
 namespace {
-
-[[nodiscard]] float edge(float ax, float ay, float bx, float by, float px, float py) {
-  return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
-}
 
 }  // namespace
 
@@ -66,21 +63,34 @@ void SoftwareBackend::begin_frame(std::int32_t width, std::int32_t height, Color
 }
 
 SoftwareBackend::RasterVertex SoftwareBackend::project(const Vertex& vertex,
-                                                       const Mat4& transform) const {
+                                                       const Mat4& transform,
+                                                       const Mat4& normals,
+                                                       bool lit) const {
   RasterVertex out;
   out.x = transform.m[0] * vertex.px + transform.m[4] * vertex.py +
           transform.m[8] * vertex.pz + transform.m[12];
   out.y = transform.m[1] * vertex.px + transform.m[5] * vertex.py +
           transform.m[9] * vertex.pz + transform.m[13];
-  out.z = transform.m[2] * vertex.px + transform.m[6] * vertex.py +
-          transform.m[10] * vertex.pz + transform.m[14];
   out.w = transform.m[3] * vertex.px + transform.m[7] * vertex.py +
           transform.m[11] * vertex.pz + transform.m[15];
-  if (std::fabs(out.w) < 1e-8F) {
-    out.w = 1e-8F;
+  if (std::fabs(out.w) < 1e-6F) {
+    out.w = out.w < 0.0F ? -1e-6F : 1e-6F;
   }
   out.u = vertex.u;
   out.v = vertex.v;
+  if (!lit) {
+    return out;
+  }
+  float nx = normals.m[0] * vertex.nx + normals.m[4] * vertex.ny + normals.m[8] * vertex.nz;
+  float ny = normals.m[1] * vertex.nx + normals.m[5] * vertex.ny + normals.m[9] * vertex.nz;
+  float nz = normals.m[2] * vertex.nx + normals.m[6] * vertex.ny + normals.m[10] * vertex.nz;
+  const float length = std::sqrt(nx * nx + ny * ny + nz * nz);
+  if (length > 1e-5F) {
+    nx /= length;
+    ny /= length;
+    nz /= length;
+  }
+  out.light = 0.25F + 0.75F * std::max(0.0F, nz);
   return out;
 }
 
@@ -92,7 +102,7 @@ void SoftwareBackend::draw(const DrawItem& item) {
   std::vector<RasterVertex> projected;
   projected.reserve(mesh.vertices.size());
   for (const auto& vertex : mesh.vertices) {
-    projected.push_back(project(vertex, item.transform));
+    projected.push_back(project(vertex, item.transform, item.normals, item.lit));
   }
   for (std::size_t index = 0; index + 2 < mesh.indices.size(); index += 3) {
     const auto ia = mesh.indices[index];
@@ -107,69 +117,84 @@ void SoftwareBackend::draw(const DrawItem& item) {
 
 void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
                                 const RasterVertex& b, const RasterVertex& c) const {
-  // Perspective divide into normalised device coordinates, then viewport.
+  const float inv_a = 1.0F / a.w;
+  const float inv_b = 1.0F / b.w;
+  const float inv_c = 1.0F / c.w;
+
   auto to_screen = [this](const RasterVertex& vertex) {
     const float inv_w = 1.0F / vertex.w;
-    return RasterVertex{vertex.x * inv_w, vertex.y * inv_w, vertex.z * inv_w, inv_w,
-                        vertex.u * inv_w, vertex.v * inv_w};
+    return std::array<float, 4>{(vertex.x * inv_w * 0.5F + 0.5F) * static_cast<float>(width_),
+                                (0.5F - vertex.y * inv_w * 0.5F) * static_cast<float>(height_),
+                                vertex.u, vertex.v};
   };
-  const auto sa = to_screen(a);
-  const auto sb = to_screen(b);
-  const auto sc = to_screen(c);
+  const auto pa = to_screen(a);
+  const auto pb = to_screen(b);
+  const auto pc = to_screen(c);
 
-  auto viewport = [this](float ndc_x, float ndc_y) {
-    return std::pair<float, float>{(ndc_x * 0.5F + 0.5F) * static_cast<float>(width_),
-                                   (1.0F - (ndc_y * 0.5F + 0.5F)) *
-                                       static_cast<float>(height_)};
-  };
-  const auto [ax, ay] = viewport(sa.x, sa.y);
-  const auto [bx, by] = viewport(sb.x, sb.y);
-  const auto [cx, cy] = viewport(sc.x, sc.y);
-
-  const float area = edge(ax, ay, bx, by, cx, cy);
-  if (std::fabs(area) < 1e-8F) {
+  const float area = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
+  if (std::fabs(area) < 1e-5F) {
     return;
   }
-  const int min_x = std::max(0, static_cast<int>(std::floor(std::min({ax, bx, cx}))));
-  const int max_x = std::min(width_ - 1, static_cast<int>(std::ceil(std::max({ax, bx, cx}))));
-  const int min_y = std::max(0, static_cast<int>(std::floor(std::min({ay, by, cy}))));
-  const int max_y = std::min(height_ - 1, static_cast<int>(std::ceil(std::max({ay, by, cy}))));
+  const int min_x = std::max(0, static_cast<int>(std::floor(std::min({pa[0], pb[0], pc[0]}))));
+  const int max_x =
+      std::min(width_ - 1, static_cast<int>(std::ceil(std::max({pa[0], pb[0], pc[0]}))));
+  const int min_y = std::max(0, static_cast<int>(std::floor(std::min({pa[1], pb[1], pc[1]}))));
+  const int max_y =
+      std::min(height_ - 1, static_cast<int>(std::ceil(std::max({pa[1], pb[1], pc[1]}))));
 
   for (int y = min_y; y <= max_y; ++y) {
     for (int x = min_x; x <= max_x; ++x) {
       const float px = static_cast<float>(x) + 0.5F;
       const float py = static_cast<float>(y) + 0.5F;
-      const float w0 = edge(bx, by, cx, cy, px, py) / area;
-      const float w1 = edge(cx, cy, ax, ay, px, py) / area;
+      // Barycentrics exactly as the viewer's reference rasteriser computes them.
+      const float w0 = ((pb[0] - px) * (pc[1] - py) - (pb[1] - py) * (pc[0] - px)) / area;
+      const float w1 = ((pc[0] - px) * (pa[1] - py) - (pc[1] - py) * (pa[0] - px)) / area;
       const float w2 = 1.0F - w0 - w1;
       if (w0 < 0.0F || w1 < 0.0F || w2 < 0.0F) {
         continue;
       }
-      const float depth = w0 * sa.z + w1 * sb.z + w2 * sc.z;
+      const float inv_w = w0 * inv_a + w1 * inv_b + w2 * inv_c;
+      const float depth = 1.0F / inv_w;
       const auto offset = static_cast<std::size_t>(y) * width_ + x;
       if (depth >= depth_[offset]) {
         continue;
       }
+
+      const float u = (w0 * pa[2] * inv_a + w1 * pb[2] * inv_b + w2 * pc[2] * inv_c) / inv_w;
+      const float v = (w0 * pa[3] * inv_a + w1 * pb[3] * inv_b + w2 * pc[3] * inv_c) / inv_w;
+      const float light = item.lit
+                              ? (w0 * a.light * inv_a + w1 * b.light * inv_b +
+                                 w2 * c.light * inv_c) / inv_w
+                              : 1.0F;
+
       Color colour = item.colour;
       if (item.texture != nullptr && item.texture->width > 0 && item.texture->height > 0) {
-        const float u = w0 * sa.u + w1 * sb.u + w2 * sc.u;
-        const float v = w0 * sa.v + w1 * sb.v + w2 * sc.v;
-        const int tx = std::clamp(static_cast<int>(u * static_cast<float>(item.texture->width)),
+        const float wrapped_u = u - std::floor(u);
+        const float wrapped_v = v - std::floor(v);
+        const int tx = std::clamp(static_cast<int>(wrapped_u *
+                                                   static_cast<float>(item.texture->width)),
                                   0, item.texture->width - 1);
-        const int ty = std::clamp(static_cast<int>(v * static_cast<float>(item.texture->height)),
+        const int ty = std::clamp(static_cast<int>(wrapped_v *
+                                                   static_cast<float>(item.texture->height)),
                                   0, item.texture->height - 1);
         const auto* texel = item.texture->rgba.data() +
                             (static_cast<std::size_t>(ty) * item.texture->width + tx) * 4;
-        if (texel[3] == 0) {
+        if (item.alpha_test && texel[3] == 0) {
           continue;
         }
-        colour = Color{texel[0], texel[1], texel[2], texel[3]};
+        colour = Color{static_cast<std::uint8_t>(texel[0] * light),
+                       static_cast<std::uint8_t>(texel[1] * light),
+                       static_cast<std::uint8_t>(texel[2] * light), 255};
+      } else {
+        colour = Color{static_cast<std::uint8_t>(item.colour.r * light),
+                       static_cast<std::uint8_t>(item.colour.g * light),
+                       static_cast<std::uint8_t>(item.colour.b * light), 255};
       }
       depth_[offset] = depth;
       color_[offset * 4 + 0] = colour.r;
       color_[offset * 4 + 1] = colour.g;
       color_[offset * 4 + 2] = colour.b;
-      color_[offset * 4 + 3] = colour.a;
+      color_[offset * 4 + 3] = 255;
     }
   }
 }

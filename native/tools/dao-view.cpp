@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <iostream>
 #include <limits>
+#include <cstdlib>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -38,6 +39,7 @@
 #include "dao/world/animation.hpp"
 #include "dao/world/cub.hpp"
 #include "dao/world/cutscene.hpp"
+#include "dao/render/render.hpp"
 #include "dao/world/skinning.hpp"
 
 namespace fs = std::filesystem;
@@ -71,25 +73,6 @@ struct Camera {
 struct MaterialTexture {
   Image image;
 };
-
-/// Rotate a point/vector by the camera orientation (pitch then yaw).
-Vec3 rotate(const Camera& camera, Vec3 point) {
-  const float cy = std::cos(camera.yaw);
-  const float sy = std::sin(camera.yaw);
-  const float cx = std::cos(camera.pitch);
-  const float sx = std::sin(camera.pitch);
-  // pitch around X.
-  const float y1 = point.y * cx - point.z * sx;
-  const float z1 = point.y * sx + point.z * cx;
-  point.y = y1;
-  point.z = z1;
-  // yaw around Y.
-  const float x2 = point.x * cy + point.z * sy;
-  const float z2 = -point.x * sy + point.z * cy;
-  point.x = x2;
-  point.z = z2;
-  return point;
-}
 
 struct Scene {
   dao::world::RenderModel model;
@@ -323,133 +306,108 @@ void compute_camera(const Scene& scene, int height, Camera& camera) {
   camera.focal = static_cast<float>(height) * 1.4F;
 }
 
-struct Projected {
-  float x = 0.0F;
-  float y = 0.0F;
-  float depth = 0.0F;
-  float u = 0.0F;
-  float v = 0.0F;
-  float light = 0.0F;
-};
 
-[[nodiscard]] Projected project(const Camera& camera, const dao::world::RenderVertex& vertex,
-                                float cx, float cy) {
-  Vec3 position{vertex.px - camera.center_x, vertex.py - camera.center_y,
-                vertex.pz - camera.center_z};
-  position = rotate(camera, position);
-  float depth = camera.distance - position.z;
-  if (depth <= 1e-4F) {
-    depth = 1e-4F;
-  }
-  const float inverse = camera.focal / depth;
-  Projected result;
-  result.x = cx + position.x * inverse;
-  result.y = cy - position.y * inverse;
-  result.depth = depth;
-  result.u = vertex.u;
-  result.v = vertex.v;
-
-  Vec3 normal{vertex.nx, vertex.ny, vertex.nz};
-  const float length = std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
-  if (length > 1e-5F) {
-    normal.x /= length;
-    normal.y /= length;
-    normal.z /= length;
-  }
-  normal = rotate(camera, normal);
-  result.light = 0.25F + 0.75F * std::max(0.0F, normal.z);
-  return result;
+/// Camera rotation (pitch then yaw) as a render matrix.
+[[nodiscard]] dao::render::Mat4 view_rotation(const Camera& camera) {
+  const float cy = std::cos(camera.yaw);
+  const float sy = std::sin(camera.yaw);
+  const float cx = std::cos(camera.pitch);
+  const float sx = std::sin(camera.pitch);
+  dao::render::Mat4 pitch;
+  pitch.m[5] = cx;
+  pitch.m[6] = sx;
+  pitch.m[9] = -sx;
+  pitch.m[10] = cx;
+  dao::render::Mat4 yaw;
+  yaw.m[0] = cy;
+  yaw.m[2] = -sy;
+  yaw.m[8] = sy;
+  yaw.m[10] = cy;
+  return dao::render::Mat4::multiply(yaw, pitch);
 }
 
-[[nodiscard]] std::array<std::uint8_t, 4> sample(const Image& image, int x, int y) {
-  if (image.width == 0 || image.height == 0) {
-    return {200, 200, 200, 255};
+/// View-projection for the viewer's focal/depth camera: x' = scale_x * x_view,
+/// y' = scale_y * y_view, w' = distance - z_view (1/w is the perspective term).
+[[nodiscard]] dao::render::Mat4 view_projection(const Camera& camera,
+                                                 const dao::render::Mat4& rotation, int width,
+                                                 int height) {
+  const dao::render::Mat4 shift = dao::render::Mat4::translation(
+      -camera.center_x, -camera.center_y, -camera.center_z);
+  const auto model_view = dao::render::Mat4::multiply(rotation, shift);
+  // The viewer's camera works in pixels (focal/depth, centre at width/2), so the
+  // projection folds the viewport scale in: NDC = (2 * focal / width) * x_view.
+  const float scale_x = 2.0F * camera.focal / static_cast<float>(width);
+  const float scale_y = 2.0F * camera.focal / static_cast<float>(height);
+  dao::render::Mat4 projection;
+  for (int column = 0; column < 4; ++column) {
+    projection.m[column * 4 + 0] = scale_x * model_view.m[column * 4 + 0];
+    projection.m[column * 4 + 1] = scale_y * model_view.m[column * 4 + 1];
+    projection.m[column * 4 + 2] = 0.0F;
+    projection.m[column * 4 + 3] = -model_view.m[column * 4 + 2];
   }
-  x = std::clamp(x, 0, image.width - 1);
-  y = std::clamp(y, 0, image.height - 1);
-  const std::size_t offset = static_cast<std::size_t>(y) * image.width * 4 + x * 4;
-  return {image.rgba[offset], image.rgba[offset + 1], image.rgba[offset + 2],
-          image.rgba[offset + 3]};
+  // w = distance - z_view, i.e. minus the *third row* of the model-view matrix.
+  projection.m[3] = -model_view.m[2];
+  projection.m[7] = -model_view.m[6];
+  projection.m[11] = -model_view.m[10];
+  projection.m[15] = -model_view.m[14] + camera.distance;
+  return projection;
 }
 
-void rasterize(const Scene& scene, const Camera& camera, std::uint32_t* pixels, float* zbuffer,
-               int width, int height) {
-  const float cx = static_cast<float>(width) * 0.5F;
-  const float cy = static_cast<float>(height) * 0.5F;
-  for (std::size_t submesh_index = 0; submesh_index < scene.model.submeshes.size();
-       ++submesh_index) {
-    const auto& submesh = scene.model.submeshes[submesh_index];
-    const auto& texture = scene.materials[submesh_index].image;
-    std::vector<Projected> projected(submesh.vertices.size());
-    for (std::size_t index = 0; index < submesh.vertices.size(); ++index) {
-      projected[index] = project(camera, submesh.vertices[index], cx, cy);
-    }
-    for (std::size_t index = 0; index + 2 < submesh.indices.size(); index += 3) {
-      const auto i0 = submesh.indices[index];
-      const auto i1 = submesh.indices[index + 1];
-      const auto i2 = submesh.indices[index + 2];
-      const auto& a = projected[i0];
-      const auto& b = projected[i1];
-      const auto& c = projected[i2];
+/// Draw the scene through the shared render backend (phase-31 step 1).
+[[nodiscard]] dao::render::Surface render_scene_backend(const Scene& scene, const Camera& camera,
+                                                        int width, int height) {
+  const auto rotation = view_rotation(camera);
+  const auto transform = view_projection(camera, rotation, width, height);
 
-      const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-      if (std::fabs(area) < 1e-5F) {
-        continue;
-      }
-      // Perspective-correct interpolation: interpolate attribute/depth and
-      // 1/depth, then divide. Linear screen-space interpolation (affine) warps
-      // textures on triangles that span depth.
-      const float inv_a = 1.0F / a.depth;
-      const float inv_b = 1.0F / b.depth;
-      const float inv_c = 1.0F / c.depth;
-      const float min_x = std::max(0.0F, std::min({a.x, b.x, c.x}));
-      const float max_x = std::min(static_cast<float>(width - 1), std::max({a.x, b.x, c.x}));
-      const float min_y = std::max(0.0F, std::min({a.y, b.y, c.y}));
-      const float max_y = std::min(static_cast<float>(height - 1), std::max({a.y, b.y, c.y}));
-
-      for (int py = static_cast<int>(std::floor(min_y)); py <= static_cast<int>(std::ceil(max_y));
-           ++py) {
-        for (int px = static_cast<int>(std::floor(min_x));
-             px <= static_cast<int>(std::ceil(max_x)); ++px) {
-          const float x = static_cast<float>(px) + 0.5F;
-          const float y = static_cast<float>(py) + 0.5F;
-          const float w0 = ((b.x - x) * (c.y - y) - (b.y - y) * (c.x - x)) / area;
-          const float w1 = ((c.x - x) * (a.y - y) - (c.y - y) * (a.x - x)) / area;
-          const float w2 = 1.0F - w0 - w1;
-          if (w0 < 0.0F || w1 < 0.0F || w2 < 0.0F) {
-            continue;
-          }
-          const float depth = w0 * a.depth + w1 * b.depth + w2 * c.depth;
-          const std::size_t offset = static_cast<std::size_t>(py) * width + px;
-          if (zbuffer[offset] <= depth) {
-            continue;
-          }
-          zbuffer[offset] = depth;
-          const float inv_z = w0 * inv_a + w1 * inv_b + w2 * inv_c;
-          const float u = (w0 * a.u * inv_a + w1 * b.u * inv_b + w2 * c.u * inv_c) / inv_z;
-          const float v = (w0 * a.v * inv_a + w1 * b.v * inv_b + w2 * c.v * inv_c) / inv_z;
-          const float light =
-              (w0 * a.light * inv_a + w1 * b.light * inv_b + w2 * c.light * inv_c) / inv_z;
-          if (texture.width == 0) {
-            const auto grey = static_cast<std::uint8_t>(200.0F * light);
-            pixels[offset] = 0xFF000000u | (grey << 16) | (grey << 8) | grey;
-            continue;
-          }
-          // Repeat-wrap UVs: DAO tiles most textures, so coordinates outside
-          // [0,1] repeat rather than clamping to the edge texel (clamping
-          // smears a whole triangle with the border colour).
-          const float wrapped_u = u - std::floor(u);
-          const float wrapped_v = v - std::floor(v);
-          const int tex_x = static_cast<int>(wrapped_u * texture.width);
-          const int tex_y = static_cast<int>(wrapped_v * texture.height);
-          const auto texel = sample(texture, tex_x, tex_y);
-          const auto red = static_cast<std::uint8_t>(texel[0] * light);
-          const auto green = static_cast<std::uint8_t>(texel[1] * light);
-          const auto blue = static_cast<std::uint8_t>(texel[2] * light);
-          pixels[offset] = 0xFF000000u | (red << 16) | (green << 8) | blue;
-        }
-      }
+  std::vector<dao::render::MeshData> meshes;
+  std::vector<dao::render::Texture> textures;
+  meshes.reserve(scene.model.submeshes.size());
+  textures.reserve(scene.model.submeshes.size());
+  for (std::size_t index = 0; index < scene.model.submeshes.size(); ++index) {
+    const auto& submesh = scene.model.submeshes[index];
+    dao::render::MeshData mesh;
+    mesh.vertices.reserve(submesh.vertices.size());
+    for (const auto& vertex : submesh.vertices) {
+      mesh.vertices.push_back(dao::render::Vertex{vertex.px, vertex.py, vertex.pz,
+                                                  vertex.nx, vertex.ny, vertex.nz,
+                                                  vertex.u, vertex.v});
     }
+    mesh.indices = submesh.indices;
+    meshes.push_back(std::move(mesh));
+
+    dao::render::Texture texture;
+    if (index < scene.materials.size()) {
+      const auto& image = scene.materials[index].image;
+      texture.width = image.width;
+      texture.height = image.height;
+      texture.rgba = image.rgba;
+    }
+    textures.push_back(std::move(texture));
+  }
+
+  dao::render::SoftwareBackend backend;
+  backend.begin_frame(width, height, dao::render::Color{32, 32, 32, 255});
+  for (std::size_t index = 0; index < meshes.size(); ++index) {
+    dao::render::DrawItem item;
+    item.mesh = &meshes[index];
+    item.texture = textures[index].width > 0 ? &textures[index] : nullptr;
+    item.transform = transform;
+    item.normals = rotation;
+    item.lit = true;
+    backend.draw(item);
+  }
+  return backend.resolve();
+}
+
+/// Render through the backend and convert RGBA into SDL's ARGB8888 words.
+void render_to_argb(const Scene& scene, const Camera& camera, int width, int height,
+                    std::vector<std::uint32_t>& pixels) {
+  const auto rendered = render_scene_backend(scene, camera, width, height);
+  for (std::size_t index = 0; index < pixels.size(); ++index) {
+    const auto* rgba = rendered.rgba.data() + index * 4;
+    pixels[index] = 0xFF000000u | (static_cast<std::uint32_t>(rgba[0]) << 16) |
+                    (static_cast<std::uint32_t>(rgba[1]) << 8) |
+                    static_cast<std::uint32_t>(rgba[2]);
   }
 }
 
@@ -457,9 +415,7 @@ int render_offscreen(const Scene& scene, int width, int height, const fs::path& 
   Camera camera;
   compute_camera(scene, height, camera);
   std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height, 0xFF202020u);
-  std::vector<float> zbuffer(static_cast<std::size_t>(width) * height,
-                             std::numeric_limits<float>::max());
-  rasterize(scene, camera, pixels.data(), zbuffer.data(), width, height);
+  render_to_argb(scene, camera, width, height, pixels);
 
   SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32,
                                                         SDL_PIXELFORMAT_ARGB8888);
@@ -501,9 +457,7 @@ int render_window(const Scene& scene, int width, int height, const std::string& 
   Camera camera;
   compute_camera(scene, height, camera);
   std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height, 0xFF202020u);
-  std::vector<float> zbuffer(static_cast<std::size_t>(width) * height,
-                             std::numeric_limits<float>::max());
-  rasterize(scene, camera, pixels.data(), zbuffer.data(), width, height);
+  render_to_argb(scene, camera, width, height, pixels);
 
   SDL_Texture* texture =
       SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width,
@@ -543,9 +497,7 @@ int render_window(const Scene& scene, int width, int height, const std::string& 
         }
       }
     }
-    std::fill(pixels.begin(), pixels.end(), 0xFF202020u);
-    std::fill(zbuffer.begin(), zbuffer.end(), std::numeric_limits<float>::max());
-    rasterize(scene, camera, pixels.data(), zbuffer.data(), width, height);
+    render_to_argb(scene, camera, width, height, pixels);
     SDL_UpdateTexture(texture, nullptr, pixels.data(), width * 4);
     SDL_RenderClear(renderer);
     SDL_RenderCopy(renderer, texture, nullptr, nullptr);

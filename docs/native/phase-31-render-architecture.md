@@ -58,9 +58,12 @@ Regras:
 
 ## Ordem de implementação
 
-1. `dao::render` com interface + backend **software** (feito: `render.hpp` +
-   `SoftwareBackend` com z-buffer, filtro de textura e testes de determinismo;
-   o `dao-view` ainda usa o rasterizador próprio e migra no passo 2).
+1. `dao::render` com interface + backend **software** (feito): `render.hpp` +
+   `SoftwareBackend` com z-buffer, interpolação perspectiva-correta, luz por
+   vértice, `ML` repeat de UV e teste de determinismo. O `dao-view` **já desenha
+   por esse backend** (offscreen e janela) e o rasterizador próprio foi
+   removido; paridade medida contra o rasterizador antigo: diferença média de
+   0,01 e 0,00 por canal em `plc_dwarfcrown` e no corpo montado da Leliana.
 2. Backend **Vulkan**: swapchain, pipeline cache, uma malha + um material,
    depois skinning em GPU.
 3. `DrawList` com instancing + culling por submesh.

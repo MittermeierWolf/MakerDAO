@@ -54,8 +54,14 @@ void test_quad_fills_and_z_orders() {
   auto near_quad = full_quad(0.1F);
 
   // Draw near first, then far: z-test must keep the near colour.
-  backend.draw(DrawItem{&near_quad, nullptr, Mat4{}, Color{0, 255, 0, 255}});
-  backend.draw(DrawItem{&far, nullptr, Mat4{}, Color{255, 0, 0, 255}});
+  DrawItem near_item;
+  near_item.mesh = &near_quad;
+  near_item.colour = Color{0, 255, 0, 255};
+  DrawItem far_item;
+  far_item.mesh = &far;
+  far_item.colour = Color{255, 0, 0, 255};
+  backend.draw(near_item);
+  backend.draw(far_item);
   auto surface = backend.resolve();
   const auto* centre = surface.pixel(4, 4);
   CHECK(centre != nullptr);
@@ -70,12 +76,45 @@ void test_texture_sampling() {
   auto quad = full_quad(0.5F);
   SoftwareBackend backend;
   backend.begin_frame(4, 4, Color{0, 0, 0, 255});
-  backend.draw(DrawItem{&quad, &texture, Mat4{}, Color{255, 255, 255, 255}});
+  DrawItem textured;
+  textured.mesh = &quad;
+  textured.texture = &texture;
+  textured.colour = Color{255, 255, 255, 255};
+  backend.draw(textured);
   const auto surface = backend.resolve();
   // Top-left texel (u,v < 0.5) is red.
   const auto* top_left = surface.pixel(0, 0);
   CHECK(top_left != nullptr);
   CHECK(top_left[0] == 255 && top_left[1] == 0 && top_left[2] == 0);
+}
+
+void test_lit_shading_uses_view_normal() {
+  auto quad = full_quad(0.5F);
+  DrawItem item;
+  item.mesh = &quad;
+  item.lit = true;
+  item.colour = Color{200, 200, 200, 255};
+
+  SoftwareBackend facing;
+  facing.begin_frame(4, 4, Color{0, 0, 0, 255});
+  facing.draw(item);
+  const auto lit_surface = facing.resolve();
+  const auto* lit_pixel = lit_surface.pixel(2, 2);
+  CHECK(lit_pixel != nullptr && lit_pixel[0] == 200);  // nz = 1 -> light 1.0
+
+  // Rotate the shading normal 90 degrees about X: nz becomes 0, light 0.25.
+  Mat4 tilt;
+  tilt.m[5] = 0.0F;
+  tilt.m[6] = 1.0F;
+  tilt.m[9] = -1.0F;
+  tilt.m[10] = 0.0F;
+  item.normals = tilt;
+  SoftwareBackend edge_on;
+  edge_on.begin_frame(4, 4, Color{0, 0, 0, 255});
+  edge_on.draw(item);
+  const auto dim_surface = edge_on.resolve();
+  const auto* dim_pixel = dim_surface.pixel(2, 2);
+  CHECK(dim_pixel != nullptr && dim_pixel[0] == 50);
 }
 
 void test_determinism() {
@@ -85,7 +124,11 @@ void test_determinism() {
   const auto transform = Mat4::translation(0.1F, -0.2F, 0.0F);
   for (auto* backend : {&first, &second}) {
     backend->begin_frame(16, 16, Color{1, 2, 3, 255});
-    backend->draw(DrawItem{&quad, nullptr, transform, Color{9, 8, 7, 255}});
+    DrawItem item;
+    item.mesh = &quad;
+    item.transform = transform;
+    item.colour = Color{9, 8, 7, 255};
+    backend->draw(item);
   }
   CHECK(first.resolve().rgba == second.resolve().rgba);
 }
@@ -97,6 +140,7 @@ int main() {
     test_clear_color();
     test_quad_fills_and_z_orders();
     test_texture_sampling();
+    test_lit_shading_uses_view_normal();
     test_determinism();
     std::cout << "render tests passed\n";
     return 0;
