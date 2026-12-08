@@ -111,6 +111,40 @@ def _normalize(index: dict[str, list[ResourceCandidate]]) -> dict[str, list[Reso
     return normalized
 
 
+_LOW_LOD_SUFFIXES = ("_ll", "_lowlod")
+
+
+def variant_candidates(name: str, gender: str | None = None,
+                       lod: str | None = None) -> tuple[str, ...]:
+    """Ordered names to try for a resource, most specific variant first.
+
+    ``_ll``/``_lowlod`` are the low-LOD spellings (2.581 ``.mmh`` + 2.581
+    ``.phy`` and 2.928 ``.dds`` entries on the retail install) and ``_m``/``_f``
+    the gendered ones. An explicit request for a variant must win over the
+    generic asset, so the suffixed name comes first and the plain name last.
+    """
+    stem, dot, extension = name.rpartition(".")
+    if not dot:
+        return (name,)
+    gender_suffix = f"_{gender[0].lower()}" if gender else ""
+    lod_suffixes = _LOW_LOD_SUFFIXES if lod and lod.lower().startswith("low") else ()
+    ordered: list[str] = []
+    for lod_suffix in lod_suffixes:
+        if gender_suffix:
+            ordered.append(f"{stem}{lod_suffix}{gender_suffix}.{extension}")
+        ordered.append(f"{stem}{lod_suffix}.{extension}")
+    if gender_suffix:
+        ordered.append(f"{stem}{gender_suffix}.{extension}")
+    ordered.append(name)
+    seen: set[str] = set()
+    unique: list[str] = []
+    for candidate in ordered:
+        if candidate not in seen:
+            seen.add(candidate)
+            unique.append(candidate)
+    return tuple(unique)
+
+
 class ResourceManager:
     """Resolve resource names and read the winning payload in memory."""
 
@@ -190,6 +224,15 @@ class ResourceManager:
             ambiguous=ambiguous,
             tied=tied,
         )
+
+    def resolve_variant(self, name: str, gender: str | None = None,
+                        lod: str | None = None) -> Resolution:
+        """Resolve ``name``, preferring an explicitly requested variant."""
+        for variant in variant_candidates(name, gender, lod):
+            resolution = self.resolve(variant)
+            if resolution.winner is not None:
+                return resolution
+        return self.resolve(name)
 
     def path(self, name: str) -> Path:
         resolution = self.resolve(name)

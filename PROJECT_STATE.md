@@ -726,6 +726,12 @@ de referência e dados.
 
 ### Active
 
+- Variantes de recurso resolvidas: `_ll` (2.581 `.mmh` + 2.581 `.phy`) e
+  `_lowlod` (2.928 `.dds`) **não têm** nome sem sufixo no índice, então só são
+  alcançáveis pedindo a variante. `variant_candidates()` ordena do mais
+  específico ao genérico e `resolve_variant()` devolve o primeiro existente;
+  `native/tools/check_variants.py` varre os 8.090 e fecha com 0 divergências.
+  `_m` é quase todo `.fxe` de DLC V2.2 (59.345), fora do escopo por proteção.
 - Renderizador de UI: `src/dao_port/gfx.py` decodifica `CFX`→SWF, listas de
   exibição, formas (arestas com `GeneralLineFlag`/`VertLineFlag`) e
   `GfxExternalImage` via atlas. Harness: **2.286/2.461 formas completas (92,9%)**,
