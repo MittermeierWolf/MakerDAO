@@ -48,8 +48,8 @@ def test_axis_edges_omit_delta() -> None:
     shape = parse_shape(_square_payload(), 1, strict=True)
     assert shape.complete
     assert len(shape.polygons) == 1
-    index, color, points = shape.polygons[0]
-    assert index == 1
+    style, color, points = shape.polygons[0]
+    assert style.bitmap is None
     assert color == (0, 204, 0, 255)
     assert {(float(x), float(y)) for x, y in points} == {
         (0.0, 0.0), (4.0, 0.0), (4.0, -4.0), (0.0, -4.0)

@@ -246,10 +246,14 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   2.389 fechados; shape 207 agora bate com o SVG do FFDec (quatro faixas com
   bitmaps 2/3/4). Teste unitário cobre o padding.
 - **Compositing por bitmap continua por `shape.bounds`**: o modelo correto
-  (MATRIX do fill + stencil dos polígonos) já tem geometria, mas os fundos usam
-  4 faixas de atlas justapostas com escala 20 (1 px por texel), e sem semântica
-  de repetição/tiling o cenário some. Até implementar tiling, mantém-se o
-  bounds (e portanto o "retângulo bege" do logo).
+  (MATRIX do fill + stencil dos polígonos) foi tentado com as três variantes
+  (stencil em twips, stencil em px, tiling `repeat`) e todas perdem o cenário;
+  os polígonos agora trazem o **próprio FillStyle** (não o índice), o que
+  corrige o mapeamento após `StateNewStyles` (antes todos apontavam para a
+  tabela nova). Detalhe útil: a MATRIX do fill já codifica o esticamento — a
+  faixa 5000–7500 px usa escala ≈24,4 (2045 texels × 24,4/20 ≈ 2495 px), então
+  tiling provavelmente não é necessário; falta entender por que o layer não
+  cobre o palco.
 - **Color transform por canal**: só o alpha (mult/add) é aplicado; RGB
   mult/add é lido e ignorado (suficiente para fades, insuficiente para tints).
 - **FFDec como oráculo do quadro estático**: a exportação de frames do

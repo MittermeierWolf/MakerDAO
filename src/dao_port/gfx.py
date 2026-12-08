@@ -66,6 +66,7 @@ class FillStyle:
     color: tuple[int, int, int, int] | None  # None for gradients/bitmaps
     bitmap: int | None = None
     matrix: Matrix = field(default_factory=Matrix)
+    repeat: bool = True
 
 
 @dataclass
@@ -73,8 +74,9 @@ class Shape:
     bounds: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     complete: bool = False
     fills: list[FillStyle] = field(default_factory=list)
-    # (fill index, color, flattened polygon in twips)
-    polygons: list[tuple[int, tuple[int, int, int, int] | None, list[tuple[float, float]]]] = field(
+    # (fill style, colour, flattened polygon in twips); the style travels with
+    # the polygon so a later StateNewStyles cannot re-point it at another fill.
+    polygons: list[tuple[FillStyle, tuple[int, int, int, int] | None, list[tuple[float, float]]]] = field(
         default_factory=list
     )
 
@@ -510,7 +512,8 @@ def _read_fill_style(reader: BitReader, version: int) -> FillStyle:
     if kind in (0x40, 0x41, 0x42, 0x43):
         bitmap_id = _read_u16_le(reader)
         matrix = _read_matrix_bits(reader)
-        return FillStyle(color=None, bitmap=bitmap_id, matrix=matrix)
+        return FillStyle(color=None, bitmap=bitmap_id, matrix=matrix,
+                         repeat=kind in (0x40, 0x42))
     raise GfxError(f"unknown fill style {kind:#x}")
 
 
@@ -561,7 +564,7 @@ def parse_shape(body: bytes, version: int, forced_fill_bits: int | None = None,
             if style is None:
                 continue
             polygon = points if index == fill1 else list(reversed(points))
-            shape.polygons.append((index, style.color, polygon))
+            shape.polygons.append((style, style.color, polygon))
         lists.clear()
 
     while True:
@@ -1027,6 +1030,7 @@ def _draw_image(
     h: int,
     opacity: float = 1.0,
     blend: str = "",
+    repeat: bool = False,
 ) -> None:
     """Affine-sample a cropped image into the canvas (alpha blended)."""
     if iw <= 0 or ih <= 0 or w <= 0 or h <= 0 or opacity <= 0.0:
@@ -1052,36 +1056,41 @@ def _draw_image(
             if 0.0 <= u < w and 0.0 <= v < h:
                 sx = min(iw - 1, int(u / w * iw))
                 sy = min(ih - 1, int(v / h * ih))
-                offset = (sy * iw + sx) * 4
-                alpha = rgba[offset + 3] / 255.0 * opacity
-                if alpha <= 0.0:
-                    continue
-                source_r = rgba[offset]
-                source_g = rgba[offset + 1]
-                source_b = rgba[offset + 2]
-                target = row + px * 4
-                if blend == "multiply":
-                    source_r = source_r * canvas[target] // 255
-                    source_g = source_g * canvas[target + 1] // 255
-                    source_b = source_b * canvas[target + 2] // 255
-                elif blend == "screen":
-                    source_r = 255 - (255 - source_r) * (255 - canvas[target]) // 255
-                    source_g = 255 - (255 - source_g) * (255 - canvas[target + 1]) // 255
-                    source_b = 255 - (255 - source_b) * (255 - canvas[target + 2]) // 255
-                elif blend == "add":
-                    source_r = min(255, source_r + canvas[target])
-                    source_g = min(255, source_g + canvas[target + 1])
-                    source_b = min(255, source_b + canvas[target + 2])
-                if alpha >= 1.0:
-                    canvas[target] = source_r
-                    canvas[target + 1] = source_g
-                    canvas[target + 2] = source_b
-                    canvas[target + 3] = 255
-                else:
-                    canvas[target] = int(canvas[target] * (1 - alpha) + source_r * alpha)
-                    canvas[target + 1] = int(canvas[target + 1] * (1 - alpha) + source_g * alpha)
-                    canvas[target + 2] = int(canvas[target + 2] * (1 - alpha) + source_b * alpha)
-                    canvas[target + 3] = max(canvas[target + 3], int(255 * alpha))
+            elif repeat:
+                sx = min(iw - 1, int((u % w) / w * iw))
+                sy = min(ih - 1, int((v % h) / h * ih))
+            else:
+                continue
+            offset = (sy * iw + sx) * 4
+            alpha = rgba[offset + 3] / 255.0 * opacity
+            if alpha <= 0.0:
+                continue
+            source_r = rgba[offset]
+            source_g = rgba[offset + 1]
+            source_b = rgba[offset + 2]
+            target = row + px * 4
+            if blend == "multiply":
+                source_r = source_r * canvas[target] // 255
+                source_g = source_g * canvas[target + 1] // 255
+                source_b = source_b * canvas[target + 2] // 255
+            elif blend == "screen":
+                source_r = 255 - (255 - source_r) * (255 - canvas[target]) // 255
+                source_g = 255 - (255 - source_g) * (255 - canvas[target + 1]) // 255
+                source_b = 255 - (255 - source_b) * (255 - canvas[target + 2]) // 255
+            elif blend == "add":
+                source_r = min(255, source_r + canvas[target])
+                source_g = min(255, source_g + canvas[target + 1])
+                source_b = min(255, source_b + canvas[target + 2])
+            if alpha >= 1.0:
+                canvas[target] = source_r
+                canvas[target + 1] = source_g
+                canvas[target + 2] = source_b
+                canvas[target + 3] = 255
+            else:
+                canvas[target] = int(canvas[target] * (1 - alpha) + source_r * alpha)
+                canvas[target + 1] = int(canvas[target + 1] * (1 - alpha) + source_g * alpha)
+                canvas[target + 2] = int(canvas[target + 2] * (1 - alpha) + source_b * alpha)
+                canvas[target + 3] = max(canvas[target + 3], int(255 * alpha))
 
 
 def link_imports(movie: Movie, load_movie) -> None:
@@ -1203,14 +1212,17 @@ def _draw_display(
         shape = movie.shapes.get(placement.character)
         if shape is not None:
             by_style: dict[int, list[list[tuple[float, float]]]] = {}
-            for index, color, polygon in shape.polygons:
+            styles: dict[int, FillStyle] = {}
+            for style, color, polygon in shape.polygons:
                 points = []
                 for x, y in polygon:
                     wx, wy = pixels.apply(x / 20.0, y / 20.0)
                     points.append((wx, wy))
-                by_style.setdefault(index, []).append(points)
-            for index, polygons in by_style.items():
-                color = shape.fills[index - 1].color if 0 < index <= len(shape.fills) else None
+                key = id(style)
+                styles[key] = style
+                by_style.setdefault(key, []).append(points)
+            for key, polygons in by_style.items():
+                color = styles[key].color
                 if color is not None:
                     _fill_polygons(canvas, width, height, polygons, color, local_opacity)
             if image_loader is not None:
@@ -1219,7 +1231,11 @@ def _draw_display(
                 box_h = int(round((y1 - y0) / 20.0))
                 if box_w > 0 and box_h > 0:
                     local = Matrix(tx=x0, ty=y0)
+                    seen: set[int] = set()
                     for style in shape.fills:
+                        if id(style) in seen:
+                            continue
+                        seen.add(id(style))
                         if not style.bitmap:
                             continue
                         image = movie.images.get(style.bitmap)
@@ -1229,12 +1245,12 @@ def _draw_display(
                         if loaded is None:
                             continue
                         rgba, iw, ih = loaded
-                        _draw_image(canvas, width, height, Matrix(a=local.a, b=local.b,
-                                                                  c=local.c, d=local.d,
-                                                                  tx=(local.tx + world.tx) / 20.0,
-                                                                  ty=(local.ty + world.ty) / 20.0),
-                                    rgba, iw, ih,
-                                    box_w, box_h, local_opacity, placement.blend)
+                        _draw_image(canvas, width, height,
+                                    Matrix(a=local.a, b=local.b, c=local.c, d=local.d,
+                                           tx=(local.tx + world.tx) / 20.0,
+                                           ty=(local.ty + world.ty) / 20.0),
+                                    rgba, iw, ih, box_w, box_h, local_opacity,
+                                    placement.blend)
             continue
         image = movie.images.get(placement.character)
         if image is not None and image_loader is not None:
