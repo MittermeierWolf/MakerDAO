@@ -100,6 +100,15 @@ Próximo passo: corrigir o parsing dos registros (`SHAPERECORD`,
 `FILLSTYLEARRAY`) contra a especificação, desenhar preenchimentos bitmap pelo
 atlas e depois texto (`DefineEditText`/`DefineFont3`).
 
+Diagnóstico de um caso isolado (shape 10, quadrado 64×64 verde do
+`mainmenu.gfx`): preenchimentos e `NUMFILLBITS` batem (1 fill RGB 0,204,0;
+fb=1, lb=0) e o `MoveTo` decodifica exatamente (1280,1280), o canto inferior
+direito. A primeira aresta deveria ser δx = −1280 (0xB00 em 12 bits), e esse
+padrão aparece no bitstream **exatamente 2 bits depois** de onde o cabeçalho da
+aresta (tipo 1 + reta 1 + `NumBits` 4) termina. Ou seja, há um deslocamento
+sistemático de 2 bits no cabeçalho do registro de aresta (ou na largura do
+índice de preenchimento). É o próximo ajuste a testar.
+
 ## Distância até a tela inicial
 
 - O formato da UI está identificado e o stream de tags é legível; falta o
