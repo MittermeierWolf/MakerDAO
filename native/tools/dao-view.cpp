@@ -40,6 +40,7 @@
 #include "dao/world/cub.hpp"
 #include "dao/world/cutscene.hpp"
 #include "dao/render/render.hpp"
+#include "dao/render/vulkan.hpp"
 #include "dao/world/skinning.hpp"
 
 namespace fs = std::filesystem;
@@ -355,7 +356,8 @@ void compute_camera(const Scene& scene, int height, Camera& camera) {
 
 /// Draw the scene through the shared render backend (phase-31 step 1).
 [[nodiscard]] dao::render::Surface render_scene_backend(const Scene& scene, const Camera& camera,
-                                                        int width, int height) {
+                                                        int width, int height,
+                                                        bool prefer_vulkan = false) {
   const auto rotation = view_rotation(camera);
   const auto transform = view_projection(camera, rotation, width, height);
 
@@ -385,8 +387,14 @@ void compute_camera(const Scene& scene, int height, Camera& camera) {
     textures.push_back(std::move(texture));
   }
 
-  dao::render::SoftwareBackend backend;
-  backend.begin_frame(width, height, dao::render::Color{32, 32, 32, 255});
+  std::unique_ptr<dao::render::Backend> backend;
+  if (prefer_vulkan) {
+    backend = dao::render::create_vulkan_backend();
+  }
+  if (!backend) {
+    backend = std::make_unique<dao::render::SoftwareBackend>();
+  }
+  backend->begin_frame(width, height, dao::render::Color{32, 32, 32, 255});
   for (std::size_t index = 0; index < meshes.size(); ++index) {
     dao::render::DrawItem item;
     item.mesh = &meshes[index];
@@ -394,15 +402,15 @@ void compute_camera(const Scene& scene, int height, Camera& camera) {
     item.transform = transform;
     item.normals = rotation;
     item.lit = true;
-    backend.draw(item);
+    backend->draw(item);
   }
-  return backend.resolve();
+  return backend->resolve();
 }
 
 /// Render through the backend and convert RGBA into SDL's ARGB8888 words.
 void render_to_argb(const Scene& scene, const Camera& camera, int width, int height,
-                    std::vector<std::uint32_t>& pixels) {
-  const auto rendered = render_scene_backend(scene, camera, width, height);
+                    std::vector<std::uint32_t>& pixels, bool prefer_vulkan = false) {
+  const auto rendered = render_scene_backend(scene, camera, width, height, prefer_vulkan);
   for (std::size_t index = 0; index < pixels.size(); ++index) {
     const auto* rgba = rendered.rgba.data() + index * 4;
     pixels[index] = 0xFF000000u | (static_cast<std::uint32_t>(rgba[0]) << 16) |
@@ -411,11 +419,12 @@ void render_to_argb(const Scene& scene, const Camera& camera, int width, int hei
   }
 }
 
-int render_offscreen(const Scene& scene, int width, int height, const fs::path& output) {
+int render_offscreen(const Scene& scene, int width, int height, const fs::path& output,
+                     bool prefer_vulkan) {
   Camera camera;
   compute_camera(scene, height, camera);
   std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height, 0xFF202020u);
-  render_to_argb(scene, camera, width, height, pixels);
+  render_to_argb(scene, camera, width, height, pixels, prefer_vulkan);
 
   SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32,
                                                         SDL_PIXELFORMAT_ARGB8888);
@@ -518,6 +527,7 @@ int main(int argc, char** argv) {
     fs::path root;
     std::vector<std::string> models;
     bool assemble_parts = false;
+    bool prefer_vulkan = false;
     std::string pose = "bind";
     std::string anim;
     std::string cut;
@@ -539,6 +549,8 @@ int main(int argc, char** argv) {
       }
       if (argument == "--assemble") {
         assemble_parts = true;
+      } else if (argument == "--backend" && index + 1 < argc) {
+        prefer_vulkan = std::string(argv[++index]) == "vulkan";
       } else if (argument == "--model") {
         if (index + 1 >= argc) {
           throw std::runtime_error("--model requires a value");
@@ -660,7 +672,7 @@ int main(int argc, char** argv) {
     }
 
     if (!offscreen.empty()) {
-      return render_offscreen(scene, width, height, offscreen);
+      return render_offscreen(scene, width, height, offscreen, prefer_vulkan);
     }
     const std::string title = models.size() > 1 ? "Dragon Age scene" : "Dragon Age model: " + models.front();
     return render_window(scene, width, height, title);

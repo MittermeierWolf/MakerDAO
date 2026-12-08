@@ -1,4 +1,5 @@
 #include "dao/render/render.hpp"
+#include "dao/render/vulkan.hpp"
 
 #include <algorithm>
 #include <array>
@@ -198,6 +199,12 @@ void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
     }
   }
 }
+
+#ifndef DAO_HAS_VULKAN
+std::unique_ptr<Backend> create_vulkan_backend() { return nullptr; }
+
+bool vulkan_available() { return false; }
+#endif
 
 Surface SoftwareBackend::resolve() {
   Surface surface;

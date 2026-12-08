@@ -64,8 +64,14 @@ Regras:
    por esse backend** (offscreen e janela) e o rasterizador próprio foi
    removido; paridade medida contra o rasterizador antigo: diferença média de
    0,01 e 0,00 por canal em `plc_dwarfcrown` e no corpo montado da Leliana.
-2. Backend **Vulkan**: swapchain, pipeline cache, uma malha + um material,
-   depois skinning em GPU.
+2. Backend **Vulkan** (feito, headless offscreen): instância/dispositivo,
+   render pass com cor RGBA8 + depth32, pipeline com push constants
+   (transform/cor/flags 96 B) e UBO (normais), texturas via staging →
+   `SHADER_READ_ONLY_OPTIMAL`, readback por buffer host-visível. Viewport com
+   altura negativa para casar a orientação do backend por software.
+   Paridade: cena sintética **0** de diferença; corpo montado da Leliana
+   **5,5/255** de média (amostragem nearest e interpolação de luz).
+   `dao-view --backend vulkan` usa o caminho novo.
 3. `DrawList` com instancing + culling por submesh.
 4. LOD por distância usando os `_ll`.
 5. Streaming por sala + job system para decode.

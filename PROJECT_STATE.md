@@ -740,8 +740,11 @@ de referência e dados.
   `dao::render` (`Mat4`, `MeshData`, `Texture`, `DrawItem`, `Backend`) com
   `SoftwareBackend` (z-buffer, perspectiva-correta, luz por vértice, UV repeat)
   e testes; o `dao-view` desenha pelo backend e o rasterizador antigo foi
-  removido — paridade média 0,01/0,00 por canal contra o anterior. Falta o
-  backend Vulkan.
+  removido — paridade média 0,01/0,00 por canal contra o anterior. Backend **Vulkan** entregue
+  (headless, offscreen): pipeline com push constants + UBO, texturas via
+  staging, readback host-visível, `dao-view --backend vulkan`; paridade 0 na
+  cena sintética e 5,5/255 no corpo montado. Buffers por draw são temporários —
+  o próximo passo é cache residente + skinning em GPU.
 - Desempenho do renderizador Python medido e corrigido: 60 s de 67 s eram
   decodificação DDS (páginas decodificadas duas vezes + digest FNV por pixel).
   `read_dds_bytes(digest=False)` + cache em disco de páginas decodificadas levam

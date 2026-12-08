@@ -56,6 +56,49 @@ add_library(dao_core STATIC
   src/world/skinning.cpp
   src/xml/xml.cpp
 )
+
+# Vulkan backend is optional: the software backend always builds, and the GPU
+# path only compiles when a Vulkan loader, glslc and python are available.
+find_package(Vulkan QUIET)
+find_program(GLSLC_EXECUTABLE glslc)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Vulkan_FOUND AND GLSLC_EXECUTABLE AND Python3_Interpreter_FOUND)
+  set(DAO_SPIRV_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+  set(DAO_SPIRV_VERT ${DAO_SPIRV_DIR}/dao_simple.vert.spv)
+  set(DAO_SPIRV_FRAG ${DAO_SPIRV_DIR}/dao_simple.frag.spv)
+  add_custom_command(
+    OUTPUT ${DAO_SPIRV_VERT}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${DAO_SPIRV_DIR}
+    COMMAND ${GLSLC_EXECUTABLE} -fshader-stage=vert
+            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dao_simple.vert -o ${DAO_SPIRV_VERT}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dao_simple.vert
+    COMMENT "Compiling dao_simple.vert")
+  add_custom_command(
+    OUTPUT ${DAO_SPIRV_FRAG}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${DAO_SPIRV_DIR}
+    COMMAND ${GLSLC_EXECUTABLE} -fshader-stage=frag
+            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dao_simple.frag -o ${DAO_SPIRV_FRAG}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dao_simple.frag
+    COMMENT "Compiling dao_simple.frag")
+  set(DAO_SHADERS_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/dao/render/shaders_generated.hpp)
+  add_custom_command(
+    OUTPUT ${DAO_SHADERS_HEADER}
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_spirv.py
+            ${DAO_SPIRV_VERT} ${DAO_SPIRV_FRAG} ${DAO_SHADERS_HEADER}
+    DEPENDS ${DAO_SPIRV_VERT} ${DAO_SPIRV_FRAG}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_spirv.py
+    COMMENT "Embedding SPIR-V shaders")
+
+  target_sources(dao_core PRIVATE src/render/vulkan.cpp ${DAO_SPIRV_VERT} ${DAO_SPIRV_FRAG}
+                                 ${DAO_SHADERS_HEADER})
+  target_compile_definitions(dao_core PRIVATE DAO_HAS_VULKAN=1)
+  target_include_directories(dao_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+  target_link_libraries(dao_core PUBLIC Vulkan::Vulkan)
+  message(STATUS "Vulkan backend enabled")
+else()
+  message(STATUS "Vulkan backend disabled (loader, glslc or python missing)")
+endif()
+
 target_include_directories(dao_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(dao_core PUBLIC ZLIB::ZLIB)
 dao_enable_warnings(dao_core)
@@ -319,6 +362,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-render-tests PRIVATE dao_core)
   dao_enable_warnings(dao-render-tests)
   add_test(NAME render COMMAND dao-render-tests)
+
+  add_executable(dao-vulkan-tests tests/vulkan_render_tests.cpp)
+  target_link_libraries(dao-vulkan-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-vulkan-tests)
+  add_test(NAME vulkan_render COMMAND dao-vulkan-tests)
 
   add_executable(dao-body-tests tests/body_parts_tests.cpp)
   target_link_libraries(dao-body-tests PRIVATE dao_core)

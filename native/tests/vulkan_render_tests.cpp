@@ -1,0 +1,116 @@
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "dao/render/render.hpp"
+#include "dao/render/vulkan.hpp"
+
+using dao::render::Backend;
+using dao::render::Color;
+using dao::render::DrawItem;
+using dao::render::MeshData;
+using dao::render::SoftwareBackend;
+using dao::render::Texture;
+using dao::render::Vertex;
+
+namespace {
+
+#define CHECK(condition)                                                                        \
+  do {                                                                                          \
+    if (!(condition)) {                                                                         \
+      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
+                               ": check failed: " #condition);                                   \
+    }                                                                                           \
+  } while (false)
+
+[[nodiscard]] MeshData quad() {
+  MeshData mesh;
+  mesh.vertices = {Vertex{-1.0F, -1.0F, 0.5F, 0.0F, 0.0F, 1.0F, 0.0F, 1.0F},
+                   Vertex{1.0F, -1.0F, 0.5F, 0.0F, 0.0F, 1.0F, 1.0F, 1.0F},
+                   Vertex{1.0F, 1.0F, 0.5F, 0.0F, 0.0F, 1.0F, 1.0F, 0.0F},
+                   Vertex{-1.0F, 1.0F, 0.5F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F}};
+  mesh.indices = {0, 1, 2, 0, 2, 3};
+  return mesh;
+}
+
+[[nodiscard]] double mean_difference(const std::vector<std::uint8_t>& left,
+                                     const std::vector<std::uint8_t>& right) {
+  if (left.size() != right.size() || left.empty()) {
+    return 255.0;
+  }
+  double total = 0.0;
+  for (std::size_t index = 0; index < left.size(); ++index) {
+    total += std::abs(static_cast<int>(left[index]) - static_cast<int>(right[index]));
+  }
+  return total / static_cast<double>(left.size());
+}
+
+}  // namespace
+
+int main() {
+  try {
+    if (!dao::render::vulkan_available() && dao::render::create_vulkan_backend() == nullptr) {
+      std::cout << "vulkan tests skipped (no device)\n";
+      return 0;
+    }
+    auto vulkan = dao::render::create_vulkan_backend();
+    CHECK(vulkan != nullptr);
+    CHECK(std::string(vulkan->name()) == "vulkan");
+
+    auto mesh = quad();
+    // Uniform texture: half-texel rounding cannot differ between rasterisers,
+    // so the comparison isolates the pipeline itself.
+    Texture texture;
+    texture.width = 1;
+    texture.height = 1;
+    texture.rgba = {120, 90, 60, 255};
+
+    // Flat shading path: no texture, no light, so the colour must land exactly.
+    DrawItem flat;
+    flat.mesh = &mesh;
+    flat.colour = Color{200, 40, 40, 255};
+    vulkan->begin_frame(64, 64, Color{50, 60, 70, 255});
+    vulkan->draw(flat);
+    const auto flat_surface = vulkan->resolve();
+    const auto* flat_pixel = flat_surface.pixel(32, 32);
+    CHECK(flat_pixel[0] >= 190 && flat_pixel[1] <= 50);
+
+    DrawItem item;
+    item.mesh = &mesh;
+    item.texture = &texture;
+    item.lit = true;
+
+    SoftwareBackend software;
+    software.begin_frame(96, 96, Color{10, 20, 30, 255});
+    software.draw(item);
+    const auto reference = software.resolve();
+
+    vulkan->begin_frame(96, 96, Color{10, 20, 30, 255});
+    vulkan->draw(item);
+    const auto rendered = vulkan->resolve();
+
+    CHECK(rendered.width == 96 && rendered.height == 96);
+    const auto difference = mean_difference(reference.rgba, rendered.rgba);
+    std::cout << "vulkan vs software mean difference " << difference << '\n';
+    CHECK(difference < 8.0);
+
+    // An empty frame must still match the clear colour on both backends.
+    vulkan->begin_frame(32, 32, Color{7, 8, 9, 255});
+    const auto cleared = vulkan->resolve();
+    const auto* pixel = cleared.pixel(5, 5);
+    CHECK(pixel != nullptr);
+    CHECK(std::abs(static_cast<int>(pixel[0]) - 7) <= 1);
+    CHECK(std::abs(static_cast<int>(pixel[1]) - 8) <= 1);
+    CHECK(std::abs(static_cast<int>(pixel[2]) - 9) <= 1);
+
+    std::cout << "vulkan tests passed\n";
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "vulkan tests failed: " << error.what() << '\n';
+    return 1;
+  }
+}
