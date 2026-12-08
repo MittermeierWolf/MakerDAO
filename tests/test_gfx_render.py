@@ -139,7 +139,7 @@ def test_labels_override_text_field(monkeypatch) -> None:
 
     captured: list[str] = []
 
-    def fake_draw(canvas, width, height, matrix, text, font):
+    def fake_draw(canvas, width, height, matrix, text, font, opacity=1.0):
         captured.append(text.text)
 
     monkeypatch.setattr(gfx, "_draw_text", fake_draw)

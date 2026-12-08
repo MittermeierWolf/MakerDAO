@@ -1,13 +1,14 @@
 """Render a real UI screen straight from the game's own movie timeline.
 
 The layout is not authored here: the .gfx timeline already places every button
-(clip names such as ``ResumeGame_mc``), and the ActionScript only calls
-``SetText`` with a talk-table string ref. This tool reproduces exactly that
-split — timeline for geometry, talk table for labels — so the result matches
-the retail screen instead of a hand-made mock.
+(clip names such as ``ResumeGame_mc`` / ``NewGameButton``), and the
+ActionScript only calls ``SetText`` with a talk-table string ref. This tool
+reproduces exactly that split — timeline for geometry, talk table for labels.
 
-Used on ``mainmenu.gfx`` (the in-game pause menu): the menu slides in during
-frames 6-12 of ``Menu_mc``, hence the default ``--frame 12``.
+``--mode pause`` renders ``mainmenu.gfx`` (in-game pause menu; the menu slides
+in during frames 6-12 of ``Menu_mc``). ``--mode start`` renders
+``startmenu2.gfx`` (title screen), hiding the entries the engine hides when no
+save exists (Resume/Module/Screenshots).
 """
 
 from __future__ import annotations
@@ -30,17 +31,50 @@ from dao_port.resource_manager import ResourceManager  # noqa: E402
 from dao_port.talk_table import read_talk_table  # noqa: E402
 from render_gfx import ImageLoader  # noqa: E402
 
-# strrefs from the movie's Localization class (__Packages/Localization.as)
-LABEL_STRREFS = {
-    "ResumeGame_mc": (336209, "Resume"),
-    "SaveGame_mc": (336194, "Save Game"),
-    "LoadGame_mc": (169422, "Load Game"),
-    "Options_mc": (169423, "Options"),
-    "Screenshots_mc": (378170, "Online Features"),
-    "Exit_mc": (336210, "Exit Game"),
+# strrefs from each movie's Localization class (__Packages/Localization.as)
+PROFILES = {
+    "pause": {
+        "gfx": "mainmenu.gfx",
+        "frame_overrides": {79: 12},
+        "root_frame": None,
+        "labels": {
+            "ResumeGame_mc": (336209, "Resume Game"),
+            "SaveGame_mc": (336194, "Save Game"),
+            "LoadGame_mc": (169422, "Load Game"),
+            "Options_mc": (169423, "Options"),
+            "Screenshots_mc": (378170, "Player Profile"),
+            "Exit_mc": (336210, "Exit Game"),
+        },
+        "hidden": set(),
+    },
+    "start": {
+        "gfx": "startmenu2.gfx",
+        "frame_overrides": {},
+        "root_frame": 40,
+        "alpha_overrides": {
+            "BlackContainer_mc": 0.0,
+            "StartButtons_mc": 1.0,
+            "LogoContainer_mc": 1.0,
+            "EdgeShadowContainer_mc": 1.0,
+            "NewGameButton": 1.0,
+            "LoadGameButton": 1.0,
+            "OptionsButton": 1.0,
+            "DownloadableContentButton": 1.0,
+            "CreditsButton": 1.0,
+            "QuitButton": 1.0,
+        },
+        "labels": {
+            "NewGameButton": (169420, "New Game"),
+            "LoadGameButton": (169422, "Load Game"),
+            "OptionsButton": (169423, "Options"),
+            "DownloadableContentButton": (325636, "Downloadable Content"),
+            "CreditsButton": (169424, "Credits"),
+            "QuitButton": (169426, "Quit"),
+            "ResumeButton": (269932, "Resume"),
+        },
+        "hidden": {"ResumeButton", "ModuleButton", "ScreenshotsButton"},
+    },
 }
-
-MENU_SPRITE = 79
 
 
 def _talk_table(root: Path):
@@ -57,14 +91,23 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root")
     parser.add_argument("out")
-    parser.add_argument("--gfx", default="mainmenu.gfx")
-    parser.add_argument("--frame", type=int, default=12, help="Menu_mc settle frame")
+    parser.add_argument("--mode", choices=sorted(PROFILES), default="pause")
+    parser.add_argument("--gfx", default=None, help="override the profile's movie")
+    parser.add_argument("--frame", type=int, default=None, help="Menu_mc settle frame")
+    parser.add_argument("--root-frame", type=int, default=None, help="root timeline frame")
     args = parser.parse_args()
 
+    profile = PROFILES[args.mode]
+    gfx_name = args.gfx or str(profile["gfx"])
+    frame_overrides = dict(profile["frame_overrides"])
+    if args.frame is not None:
+        frame_overrides = {79: args.frame}
+    root_frame = args.root_frame if args.root_frame is not None else profile.get("root_frame")
+
     manager = ResourceManager(args.root, use_cache=True)
-    resolution = manager.resolve(args.gfx)
+    resolution = manager.resolve(gfx_name)
     if not resolution.winner:
-        print(f"{args.gfx}: not found", file=sys.stderr)
+        print(f"{gfx_name}: not found", file=sys.stderr)
         return 2
 
     movie = parse_movie(manager.read_resolution(resolution))
@@ -87,9 +130,9 @@ def main() -> int:
         print(f"talk table unavailable: {error}", file=sys.stderr)
 
     labels: dict[str, str] = {}
-    for clip, (strref, fallback) in LABEL_STRREFS.items():
+    for clip, (strref, fallback) in dict(profile["labels"]).items():
         text = table.lookup(strref) if table is not None else None
-        labels[clip] = text or fallback
+        labels[clip] = (text or fallback).rstrip("\x00")
 
     width, height = movie.stage_width, movie.stage_height
     canvas = bytearray([0, 0, 0, 255]) * (width * height)
@@ -99,11 +142,17 @@ def main() -> int:
         canvas[index + 1] = g
         canvas[index + 2] = b
 
-    _draw_display(movie, movie.root, Matrix(), canvas, width, height,
-                  image_loader=loader, frame_overrides={MENU_SPRITE: args.frame}, labels=labels)
+    display = movie.root
+    if root_frame is not None and movie.frames:
+        display = movie.frames[min(len(movie.frames) - 1, max(0, root_frame))]
+
+    _draw_display(movie, display, Matrix(), canvas, width, height,
+                  image_loader=loader, frame_overrides=frame_overrides, labels=labels,
+                  hidden=set(profile["hidden"]),
+                  alpha_overrides=dict(profile.get("alpha_overrides") or {}))
 
     write_png(args.out, width, height, bytes(canvas))
-    print(f"{args.gfx}: {width}x{height} frame={args.frame} labels={len(labels)} "
+    print(f"{gfx_name}: {width}x{height} mode={args.mode} labels={len(labels)} "
           f"talk_table={'yes' if table else 'no'}")
     for clip, text in labels.items():
         print(f"  {clip}: {text!r}")

@@ -87,6 +87,8 @@ class Placement:
     has_character: bool = False
     has_matrix: bool = False
     has_ratio: bool = False
+    mult_alpha: float = 1.0
+    add_alpha: float = 0.0
 
 
 @dataclass
@@ -160,19 +162,26 @@ def _read_rgba(body: bytes, pos: int, has_alpha: bool) -> tuple[tuple[int, int, 
     return (body[pos], body[pos + 1], body[pos + 2], 255), pos + 3
 
 
-def _read_color_transform(body: bytes, pos: int) -> int:
+def _read_color_transform(body: bytes, pos: int) -> tuple[float, float, int]:
+    """Return (alpha multiplier, alpha add, new position) from CXFORMWITHALPHA."""
     reader = BitReader(body, pos * 8)
     has_add = reader.read(1)
     has_mult = reader.read(1)
     bits = reader.read(4)
+    mult_r = mult_g = mult_b = mult_a = 256
+    add_r = add_g = add_b = add_a = 0
     if has_mult:
-        for _ in range(4):
-            reader.signed(bits)
+        mult_r = reader.signed(bits)
+        mult_g = reader.signed(bits)
+        mult_b = reader.signed(bits)
+        mult_a = reader.signed(bits)
     if has_add:
-        for _ in range(4):
-            reader.signed(bits)
+        add_r = reader.signed(bits)
+        add_g = reader.signed(bits)
+        add_b = reader.signed(bits)
+        add_a = reader.signed(bits)
     reader.align()
-    return reader.byte_pos()
+    return mult_a / 256.0, add_a / 255.0, reader.byte_pos()
 
 
 def _skip_fill(body: bytes, pos: int, shape_version: int) -> int:
@@ -676,6 +685,7 @@ class Movie:
     exports: dict[int, str] = field(default_factory=dict)
     imports: list[tuple[int, str, str]] = field(default_factory=list)
     root: dict[int, Placement] = field(default_factory=dict)
+    frames: list[dict[int, Placement]] = field(default_factory=list)
 
 
 def _place2(body: bytes, pos: int) -> tuple[int, Placement | None]:
@@ -692,7 +702,7 @@ def _place2(body: bytes, pos: int) -> tuple[int, Placement | None]:
         placement.matrix, pos = _read_matrix(body, pos)
         placement.has_matrix = True
     if flags & 0x08:
-        pos = _read_color_transform(body, pos)
+        placement.mult_alpha, placement.add_alpha, pos = _read_color_transform(body, pos)
     if flags & 0x10:
         (placement.ratio,) = struct.unpack_from("<H", body, pos)
         placement.has_ratio = True
@@ -725,7 +735,7 @@ def _place3(body: bytes, pos: int) -> tuple[int, Placement | None]:
         placement.matrix, pos = _read_matrix(body, pos)
         placement.has_matrix = True
     if flags1 & 0x08:
-        pos = _read_color_transform(body, pos)
+        placement.mult_alpha, placement.add_alpha, pos = _read_color_transform(body, pos)
     if flags1 & 0x10:
         (placement.ratio,) = struct.unpack_from("<H", body, pos)
         placement.has_ratio = True
@@ -757,7 +767,8 @@ def _apply(display: dict[int, Placement], depth: int, placement: Placement | Non
                 display[depth] = merged
         else:
             merged = Placement(character=existing.character, matrix=existing.matrix,
-                               ratio=existing.ratio, name=existing.name, has_character=True)
+                               ratio=existing.ratio, name=existing.name, has_character=True,
+                               mult_alpha=existing.mult_alpha, add_alpha=existing.add_alpha)
             if placement.has_matrix:
                 merged.matrix = placement.matrix
             if placement.has_ratio:
@@ -771,6 +782,7 @@ def parse_movie(data: bytes) -> Movie:
         raise GfxError("empty gfx payload")
     nbits = body[0] >> 3
     rect_bytes = (5 + 4 * nbits + 7) // 8
+    frame_count = struct.unpack_from("<H", body, rect_bytes + 2)[0] if rect_bytes + 4 <= len(body) else 1
     pos = rect_bytes + 4
     movie = Movie()
     xmin, xmax, ymin, ymax, _ = _read_rect(body, 0)
@@ -790,7 +802,10 @@ def parse_movie(data: bytes) -> Movie:
         if code == TAG_END:
             break
         if code == TAG_SHOW_FRAME:
-            break  # first frame only
+            movie.frames.append(dict(movie.root))
+            if len(movie.frames) >= max(1, frame_count):
+                break
+            continue
         if code == TAG_SET_BACKGROUND:
             movie.background = (payload[0], payload[1], payload[2])
         elif code in (TAG_DEFINE_SHAPE, TAG_DEFINE_SHAPE2, TAG_DEFINE_SHAPE3, TAG_DEFINE_SHAPE4):
@@ -802,13 +817,24 @@ def parse_movie(data: bytes) -> Movie:
             except (GfxError, IndexError, ValueError):
                 continue
         elif code == TAG_DEFINE_SPRITE:
-            (sprite_id, frame_count) = struct.unpack_from("<HH", payload, 0)
-            movie.sprites[sprite_id] = _parse_sprite(payload, 4, frame_count)
-        elif code == 1001:  # GfxExternalImage: id, ?, width, height, flags, len, name
-            if len(payload) >= 11:
+            (sprite_id, sprite_frames) = struct.unpack_from("<HH", payload, 0)
+            movie.sprites[sprite_id] = _parse_sprite(payload, 4, sprite_frames)
+        elif code == 1001:  # GfxExternalImage: id, ?, w, h, then two length-prefixed names
+            if len(payload) >= 9:
                 image_id, _, iw, ih = struct.unpack_from("<HHHH", payload, 0)
-                length = payload[9]
-                name = payload[10:10 + length].decode("utf-8", "replace").rstrip("\x00")
+                cursor = 8
+                first = ""
+                second = ""
+                if cursor < len(payload):
+                    first_len = payload[cursor]
+                    cursor += 1
+                    first = payload[cursor:cursor + first_len].decode("utf-8", "replace")
+                    cursor += first_len
+                if cursor < len(payload):
+                    second_len = payload[cursor]
+                    cursor += 1
+                    second = payload[cursor:cursor + second_len].decode("utf-8", "replace")
+                name = second or first
                 if name:
                     movie.images[image_id] = ExternalImage(name=name, width=iw, height=ih)
         elif code == 37:  # DefineEditText
@@ -974,9 +1000,10 @@ def _draw_image(
     ih: int,
     w: int,
     h: int,
+    opacity: float = 1.0,
 ) -> None:
     """Affine-sample a cropped image into the canvas (alpha blended)."""
-    if iw <= 0 or ih <= 0 or w <= 0 or h <= 0:
+    if iw <= 0 or ih <= 0 or w <= 0 or h <= 0 or opacity <= 0.0:
         return
     a, b, c, d = matrix.a, matrix.b, matrix.c, matrix.d
     tx, ty = matrix.tx, matrix.ty
@@ -1000,7 +1027,7 @@ def _draw_image(
                 sx = min(iw - 1, int(u / w * iw))
                 sy = min(ih - 1, int(v / h * ih))
                 offset = (sy * iw + sx) * 4
-                alpha = rgba[offset + 3] / 255.0
+                alpha = rgba[offset + 3] / 255.0 * opacity
                 if alpha <= 0.0:
                     continue
                 target = row + px * 4
@@ -1039,9 +1066,9 @@ def _plain_text(markup: str) -> str:
 
 
 def _draw_text(canvas: bytearray, width: int, height: int, matrix: Matrix, text: EditText,
-               font: Font) -> None:
+               font: Font, opacity: float = 1.0) -> None:
     content = _plain_text(text.text)
-    if not content:
+    if not content or opacity <= 0.0:
         return
     scale = text.font_height / float(font.units or 1024)
     pen = text.bounds[0]
@@ -1059,7 +1086,7 @@ def _draw_text(canvas: bytearray, width: int, height: int, matrix: Matrix, text:
             continue
         outlines = [[matrix.apply((pen + x * scale) / 20.0, (baseline + y * scale) / 20.0)
                      for x, y in polygon] for polygon in glyph.polygons]
-        _fill_polygons(canvas, width, height, outlines, text.color, 1.0)
+        _fill_polygons(canvas, width, height, outlines, text.color, opacity)
         pen += glyph.advance * scale
 
 
@@ -1075,10 +1102,18 @@ def _draw_display(
     frame_overrides: dict[int, int] | None = None,
     labels: dict[str, str] | None = None,
     names: tuple[str, ...] = (),
+    hidden: set[str] | None = None,
+    opacity: float = 1.0,
+    alpha_overrides: dict[str, float] | None = None,
 ) -> None:
     if depth > 24:
         return
     for _, placement in sorted(display.items()):
+        if hidden and placement.name in hidden:
+            continue
+        local_opacity = max(0.0, min(1.0, opacity * placement.mult_alpha + placement.add_alpha))
+        if alpha_overrides and placement.name in alpha_overrides:
+            local_opacity = alpha_overrides[placement.name]
         world = placement.matrix.then(matrix)
         # Placement matrices carry twips; drawings are done in pixels.
         pixels = Matrix(a=world.a, b=world.b, c=world.c, d=world.d,
@@ -1095,7 +1130,7 @@ def _draw_display(
             for index, polygons in by_style.items():
                 color = shape.fills[index - 1].color if 0 < index <= len(shape.fills) else None
                 if color is not None:
-                    _fill_polygons(canvas, width, height, polygons, color, 1.0)
+                    _fill_polygons(canvas, width, height, polygons, color, local_opacity)
             if image_loader is not None:
                 x0, y0, x1, y1 = shape.bounds
                 box_w = int(round((x1 - x0) / 20.0))
@@ -1117,14 +1152,15 @@ def _draw_display(
                                                                   tx=(local.tx + world.tx) / 20.0,
                                                                   ty=(local.ty + world.ty) / 20.0),
                                     rgba, iw, ih,
-                                    box_w, box_h)
+                                    box_w, box_h, local_opacity)
             continue
         image = movie.images.get(placement.character)
         if image is not None and image_loader is not None:
             loaded = image_loader(image.name)
             if loaded is not None:
                 rgba, iw, ih = loaded
-                _draw_image(canvas, width, height, pixels, rgba, iw, ih, image.width, image.height)
+                _draw_image(canvas, width, height, pixels, rgba, iw, ih, image.width, image.height,
+                            local_opacity)
             continue
         text = movie.texts.get(placement.character)
         if text is not None:
@@ -1138,7 +1174,7 @@ def _draw_display(
             if font is not None:
                 if overlay is not None:
                     text = replace(text, text=overlay)
-                _draw_text(canvas, width, height, pixels, text, font)
+                _draw_text(canvas, width, height, pixels, text, font, local_opacity)
             continue
         sprite = movie.sprites.get(placement.character)
         if sprite is not None and sprite.frames:
@@ -1149,7 +1185,8 @@ def _draw_display(
                 frame_index = min(len(sprite.frames) - 1, frame_overrides[placement.character])
             child_names = names + (placement.name,) if placement.name else names
             _draw_display(movie, sprite.frames[frame_index], world, canvas, width, height, depth + 1,
-                          image_loader, frame_overrides, labels, child_names)
+                          image_loader, frame_overrides, labels, child_names, hidden, local_opacity,
+                          alpha_overrides)
 
 
 def render_frame(data: bytes, width: int = 800, height: int = 600, image_loader=None) -> bytearray:

@@ -710,8 +710,11 @@ de referência e dados.
   `SetText`. Verificado em `mainmenu.gfx` (menu de pausa): seis botões
   Resume Game / Save Game / Load Game / Options / Player Profile / Exit Game.
   Também corrigido o erro de unidades (matriz em twips vs. pontos em pixels).
-  Para a tela título (`startmenu2.gfx`) faltam os comportamentos
-  `AlignedLayout` e `ScaleToScreen`.
+  Tela título (`startmenu2.gfx`, modo `--mode start`): fundo, logo e os seis
+  rótulos do menu saem do próprio filme/talk table. Corrigidos no caminho os
+  nomes de imagem (duas strings), os 274 frames do root e o color transform
+  (alpha herdado). Faltam máscaras (ClipDepth) — o logo sai com fundo bege —
+  e as faces de botão/estado de foco.
 - Inventário da GUI (Scaleform `.gfx`): a interface são 68 filmes `CFX`
   (`CFX` + zlib + SWF sem cabeçalho, tags padrão + GFx `>=1000`). Índice completo
   da instalação: 225.128 nomes, 55 extensões; **não há `.swf`, `.gui`, `.bik` nem

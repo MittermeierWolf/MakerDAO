@@ -222,9 +222,17 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   `Exit Game`). Pendente: retângulo preto (fill de bitmap sem geometria) e o
   widget de login no canto.
 - **Tela título** é `startmenu2.gfx`: botões New Game/Load Game/Options/DLC/
-  Credits/Quit (`StartMenu.as`), mas os containers usam `AlignedLayout`
-  (bottom-right/bottom-left) e `ScaleToScreen`, que ainda não implementamos —
-  sem esses comportamentos as posições do timeline não são as finais.
+  Credits/Quit (`StartMenu.as`). Verificada por render: fundo (nuvens + espada),
+  logo e rótulos nas posições do timeline. No caminho foram corrigidos: nomes de
+  imagem GPEX (duas strings com tamanho — origem + página do atlas), frames do
+  root (274; o laço reutilizava `frame_count` do `DefineSprite`), e
+  **color transform** (`CXFORMWITHALPHA`: alpha mult/add por placement, herdado).
+  Como a revelação do menu é tween de AS2, o frame estático usa overrides de
+  estado (`BlackContainer` 0, botões/logo 1) documentados no perfil.
+- **Pendências visuais para 1:1**: máscaras (`PlaceObject2` ClipDepth) não
+  implementadas — por isso o logo aparece com um retângulo bege opaco; faltam
+  as faces de botão (`Up_mc`) e o estado de foco/hover; o texto usa a cor do
+  campo, não a do estado.
 - **FFDec como oráculo do quadro estático**: a exportação de frames do
   `mainmenu.gfx` sai como retângulos vermelhos/cinza chapados — o FFDec também
   não resolve as imagens externas da GFx (fills de bitmap viram placeholders).
