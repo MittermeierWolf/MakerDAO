@@ -25,6 +25,7 @@ from dao_port.gfx import (  # noqa: E402
     _draw_display,
     link_imports,
     parse_movie,
+    resize_rgba,
     write_png,
 )
 from dao_port.resource_manager import ResourceManager  # noqa: E402
@@ -46,6 +47,8 @@ PROFILES = {
             "Exit_mc": (336210, "Exit Game"),
         },
         "hidden": {"HitArea_mc"},
+        "layout": {"Background_mc": "scale", "Menu_mc": "bottom-right",
+                   "LoginWidgetContainer_mc": "bottom-left"},
     },
     "start": {
         "gfx": "startmenu2.gfx",
@@ -78,6 +81,9 @@ PROFILES = {
                    "Down_mc", "Cloud2_mc"},
         "only_under": {"Disable_mc": "LoadGameButton"},
         "dimmed": {"LoadGameButton"},
+        "layout": {"BackgroundImageContainer_mc": "scale",
+                   "StartButtons_mc": "bottom-right",
+                   "LoginWidgetContainer_mc": "bottom-left"},
         # Focused row shows the glow clip, which is the last frame of the button art.
         "focus": ("NewGameButton", {140: 13}),
     },
@@ -102,6 +108,8 @@ def main() -> int:
     parser.add_argument("--gfx", default=None, help="override the profile's movie")
     parser.add_argument("--frame", type=int, default=None, help="Menu_mc settle frame")
     parser.add_argument("--root-frame", type=int, default=None, help="root timeline frame")
+    parser.add_argument("--size", default=None, help="output size WxH (stage layout)")
+    parser.add_argument("--stretch", action="store_true", help="resample instead of relayout")
     args = parser.parse_args()
 
     profile = PROFILES[args.mode]
@@ -141,8 +149,12 @@ def main() -> int:
         text = table.lookup(strref) if table is not None else None
         labels[clip] = (text or fallback).rstrip("\x00")
 
+    stage = None
+    if args.size:
+        stage = tuple(int(part) for part in args.size.lower().split("x"))
     width, height = movie.stage_width, movie.stage_height
-    canvas = bytearray([0, 0, 0, 255]) * (width * height)
+    render_width, render_height = stage if stage else (width, height)
+    canvas = bytearray([0, 0, 0, 255]) * (render_width * render_height)
     r, g, b = movie.background
     for index in range(0, len(canvas), 4):
         canvas[index] = r
@@ -153,13 +165,22 @@ def main() -> int:
     if root_frame is not None and movie.frames:
         display = movie.frames[min(len(movie.frames) - 1, max(0, root_frame))]
 
-    _draw_display(movie, display, Matrix(), canvas, width, height,
+
+
+    _draw_display(movie, display, Matrix(), canvas, render_width, render_height,
                   image_loader=loader, frame_overrides=frame_overrides, labels=labels,
                   hidden=set(profile["hidden"]),
                   alpha_overrides=dict(profile.get("alpha_overrides") or {}),
                   only_under=dict(profile.get("only_under") or {}),
                   dimmed=set(profile.get("dimmed") or ()),
-                  focus=profile.get("focus"))
+                  focus=profile.get("focus"), stage=stage,
+                  layout=dict(profile.get("layout") or {}),
+                  blend_overrides=dict(profile.get("blend_overrides") or {}))
+
+    if stage and args.stretch:
+        canvas = resize_rgba(bytes(canvas), render_width, render_height, stage[0], stage[1])
+        render_width, render_height = stage
+    width, height = render_width, render_height
 
     write_png(args.out, width, height, bytes(canvas))
     print(f"{gfx_name}: {width}x{height} mode={args.mode} labels={len(labels)} "

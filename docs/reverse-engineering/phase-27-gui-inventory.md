@@ -272,10 +272,18 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   `140`, frame 13, onde entra o clipe 139). Implementado `focus=(ancestral,
   {char: frame})` e o perfil usa `NewGameButton` → frame 13, reproduzindo o
   realce da primeira entrada.
-- **Camada `Cloud2_mc`**: comparada com screenshot retail (Xbox 360), a retail
-  **não** tem retângulo branco — o logo compõe direto sobre o céu. Como
-  `dxt1_cloud2` é um matte de nuvem sem blend no display list, o perfil oculta
-  `Cloud2_mc`; a faixa branca desaparece e o resultado bate com a referência.
+- **Resolução/16:9**: `menu_shell --size 1920x1080` renderiza no palco alvo com
+  os comportamentos equivalentes a `ScaleToScreen` (fundo esticado) e
+  `AlignedLayout` (`StartButtons` canto inferior direito, login inferior
+  esquerdo), usando o delta entre o palco autorado (1024×768) e o alvo. Sem o
+  `--size` o filme continua nativo. `--stretch` faz reamostragem bilinear
+  (`resize_rgba`) quando se quer apenas escalar.
+- **Comparação com screenshot retail (16:9, grade 48×27)**: diferença média por
+  canal 18/255 com `Cloud2_mc` oculto. Alternativa `multiply` na camada de
+  nuvem baixa para 14,7, mas deixa uma borda retangular visível no céu (a
+  textura não cobre o palco), então a escolha foi ocultar. Regiões: esquerda
+  41 vs 35, topo-direito 58 vs 27 (céu mais claro — provável gamma/vignette do
+  console), base 11 vs 7.
 - **FFDec como oráculo do quadro estático**: a exportação de frames do
   `mainmenu.gfx` sai como retângulos vermelhos/cinza chapados — o FFDec também
   não resolve as imagens externas da GFx (fills de bitmap viram placeholders).

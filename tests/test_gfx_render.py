@@ -191,6 +191,30 @@ def test_style_stream_aligns_line_array() -> None:
     assert reader.read(4) == 0
 
 
+def test_layout_bottom_right_shifts_with_stage(monkeypatch) -> None:
+    import dao_port.gfx as gfx
+
+    captured: list[float] = []
+
+    def fake_fill(canvas, width, height, polygons, colour, alpha):
+        captured.extend(x for polygon in polygons for x, _ in polygon)
+
+    monkeypatch.setattr(gfx, "_fill_polygons", fake_fill)
+    font = gfx.Font(font_id=1, units=20480, ascent=8226)
+    font.glyphs[ord("A")] = gfx.FontGlyph(advance=1000,
+                                          polygons=[[(0.0, 0.0), (100.0, 0.0), (100.0, 100.0)]])
+    movie = gfx.Movie()
+    movie.stage_width, movie.stage_height = 100, 100
+    movie.fonts = {1: font}
+    movie.texts = {1: gfx.EditText(char_id=1, font_id=1, font_height=200,
+                                   bounds=(0.0, 0.0, 100.0, 50.0), text="A")}
+    movie.root = {1: gfx.Placement(character=1, name="Menu_mc")}
+    canvas = bytearray(4 * 200 * 100)
+    gfx._draw_display(movie, movie.root, gfx.Matrix(), canvas, 200, 100,
+                      layout={"Menu_mc": "bottom-right"}, stage=(200, 100))
+    assert captured and min(captured) >= 100.0  # shifted right by the stage delta
+
+
 def test_parse_edit_text() -> None:
     # id=1, zero RECT, flags: hasText|hasTextColor|hasFont, font 6, height 620,
     # white colour, empty variable name, text "Hi".

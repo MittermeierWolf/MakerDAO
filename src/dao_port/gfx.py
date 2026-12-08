@@ -1204,6 +1204,9 @@ def _draw_display(
     only_under: dict[str, str] | None = None,
     dimmed: set[str] | None = None,
     focus: tuple[str, dict[int, int]] | None = None,
+    stage: tuple[int, int] | None = None,
+    layout: dict[str, str] | None = None,
+    blend_overrides: dict[str, str] | None = None,
 ) -> None:
     if depth > 24:
         return
@@ -1234,7 +1237,32 @@ def _draw_display(
         local_opacity = max(0.0, min(1.0, opacity * placement.mult_alpha + placement.add_alpha))
         if alpha_overrides and placement.name in alpha_overrides:
             local_opacity = alpha_overrides[placement.name]
-        world = placement.matrix.then(matrix)
+        forced_blend = ""
+        if blend_overrides:
+            for ancestor in reversed(names):
+                if ancestor in blend_overrides:
+                    forced_blend = blend_overrides[ancestor]
+                    break
+        local_matrix = placement.matrix
+        if stage and layout and placement.name in layout:
+            kind = layout[placement.name]
+            if kind == "scale" and movie.stage_width and movie.stage_height:
+                local_matrix = Matrix(
+                    a=placement.matrix.a * stage[0] / movie.stage_width,
+                    d=placement.matrix.d * stage[1] / movie.stage_height,
+                    b=placement.matrix.b, c=placement.matrix.c,
+                    tx=placement.matrix.tx, ty=placement.matrix.ty)
+            elif kind == "bottom-right":
+                local_matrix = Matrix(a=placement.matrix.a, b=placement.matrix.b,
+                                      c=placement.matrix.c, d=placement.matrix.d,
+                                      tx=placement.matrix.tx + (stage[0] - movie.stage_width) * 20.0,
+                                      ty=placement.matrix.ty + (stage[1] - movie.stage_height) * 20.0)
+            elif kind == "bottom-left":
+                local_matrix = Matrix(a=placement.matrix.a, b=placement.matrix.b,
+                                      c=placement.matrix.c, d=placement.matrix.d,
+                                      tx=placement.matrix.tx,
+                                      ty=placement.matrix.ty + (stage[1] - movie.stage_height) * 20.0)
+        world = local_matrix.then(matrix)
         # Placement matrices carry twips; drawings are done in pixels.
         pixels = Matrix(a=world.a, b=world.b, c=world.c, d=world.d,
                         tx=world.tx / 20.0, ty=world.ty / 20.0)
@@ -1270,12 +1298,12 @@ def _draw_display(
                                          c=mapped.c / 20.0, d=mapped.d / 20.0,
                                          tx=mapped.tx / 20.0, ty=mapped.ty / 20.0)
                     clip = by_style.get(key)
-                    blend = placement.blend or (
+                    blend = placement.blend or forced_blend or (
                         "multiply" if _is_matte_texture(image.name, rgba) else "")
                     if clip:
                         layer = bytearray(width * height * 4)
                         _draw_image(layer, width, height, draw_matrix, rgba, iw, ih, iw, ih,
-                                    1.0, blend, style.repeat)
+                                    local_opacity, blend, style.repeat)
                         stencil = bytearray(width * height * 4)
                         _fill_polygons(stencil, width, height, clip,
                                        (255, 255, 255, 255), 1.0)
@@ -1327,7 +1355,8 @@ def _draw_display(
             child_names = names + (placement.name,) if placement.name else names
             _draw_display(movie, sprite.frames[frame_index], world, canvas, width, height, depth + 1,
                           image_loader, frame_overrides, labels, child_names, hidden, local_opacity,
-                          alpha_overrides, only_under, dimmed, focus)
+                          alpha_overrides, only_under, dimmed, focus, stage, layout,
+                          blend_overrides)
 
 
 def render_frame(data: bytes, width: int = 800, height: int = 600, image_loader=None) -> bytearray:
@@ -1340,6 +1369,39 @@ def render_frame(data: bytes, width: int = 800, height: int = 600, image_loader=
         canvas[index + 2] = b
     _draw_display(movie, movie.root, Matrix(), canvas, width, height, image_loader=image_loader)
     return canvas
+
+def resize_rgba(rgba: bytes, width: int, height: int, new_width: int,
+                new_height: int) -> bytearray:
+    """Bilinear resample of an RGBA canvas (stage scaling for other aspects)."""
+    if new_width == width and new_height == height:
+        return bytearray(rgba)
+    out = bytearray(new_width * new_height * 4)
+    x_ratio = (width - 1) / max(1, new_width - 1) if new_width > 1 else 0.0
+    y_ratio = (height - 1) / max(1, new_height - 1) if new_height > 1 else 0.0
+    for ny in range(new_height):
+        sy = ny * y_ratio
+        y0 = int(sy)
+        y1 = min(height - 1, y0 + 1)
+        fy = sy - y0
+        row0 = y0 * width * 4
+        row1 = y1 * width * 4
+        target_row = ny * new_width * 4
+        for nx in range(new_width):
+            sx = nx * x_ratio
+            x0 = int(sx)
+            x1 = min(width - 1, x0 + 1)
+            fx = sx - x0
+            i00 = row0 + x0 * 4
+            i01 = row0 + x1 * 4
+            i10 = row1 + x0 * 4
+            i11 = row1 + x1 * 4
+            target = target_row + nx * 4
+            for channel in range(4):
+                top = rgba[i00 + channel] * (1 - fx) + rgba[i01 + channel] * fx
+                bottom = rgba[i10 + channel] * (1 - fx) + rgba[i11 + channel] * fx
+                out[target + channel] = int(top * (1 - fy) + bottom * fy + 0.5)
+    return out
+
 
 def write_png(path: str, width: int, height: int, rgba: bytes) -> None:
     raw = bytearray()
