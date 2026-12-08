@@ -1123,12 +1123,15 @@ def _draw_text(canvas: bytearray, width: int, height: int, matrix: Matrix, text:
     scale = text.font_height / float(font.units or 1024)
     pen = text.bounds[0]
     baseline = text.bounds[1] + font.ascent * scale
-    if text.align == 2:  # centre
+    if text.align in (1, 2):  # right / centre
         total = 0.0
         for char in content:
             glyph = font.glyphs.get(ord(char))
             total += glyph.advance * scale if glyph else text.font_height * 0.5
-        pen = (text.bounds[0] + text.bounds[2]) / 2.0 - total / 2.0
+        if text.align == 1:
+            pen = text.bounds[2] - total
+        else:
+            pen = (text.bounds[0] + text.bounds[2]) / 2.0 - total / 2.0
     for char in content:
         glyph = font.glyphs.get(ord(char))
         if glyph is None:
@@ -1198,6 +1201,8 @@ def _draw_display(
     hidden: set[str] | None = None,
     opacity: float = 1.0,
     alpha_overrides: dict[str, float] | None = None,
+    only_under: dict[str, str] | None = None,
+    dimmed: set[str] | None = None,
 ) -> None:
     if depth > 24:
         return
@@ -1207,17 +1212,21 @@ def _draw_display(
             continue
         if hidden and placement.name in hidden:
             continue
+        if only_under and placement.name in only_under:
+            if only_under[placement.name] not in names:
+                continue
         if placement.clip_depth and placement.clip_depth > d:
             group = {depth_key: item for depth_key, item in display.items()
                      if d < depth_key <= placement.clip_depth}
             if group:
                 temp = bytearray(width * height * 4)
                 _draw_display(movie, group, matrix, temp, width, height, depth, image_loader,
-                              frame_overrides, labels, names, hidden, opacity, alpha_overrides)
+                              frame_overrides, labels, names, hidden, opacity, alpha_overrides,
+                              only_under, dimmed)
                 mask_canvas = bytearray(width * height * 4)
                 _draw_display(movie, {d: replace(placement, clip_depth=0)}, matrix, mask_canvas,
                               width, height, depth, image_loader, frame_overrides, labels, names,
-                              hidden, opacity, alpha_overrides)
+                              hidden, opacity, alpha_overrides, only_under, dimmed)
                 _composite_mask(canvas, temp, mask_canvas, width, height)
             skip_until = placement.clip_depth
             continue
@@ -1298,7 +1307,11 @@ def _draw_display(
             font = movie.fonts.get(text.font_id)
             if font is not None:
                 if overlay is not None:
-                    text = replace(text, text=overlay)
+                    # SetText supplies the locale string, not the clip's template markup.
+                    colour = (206, 184, 116, 255)
+                    if dimmed and any(ancestor in dimmed for ancestor in names):
+                        colour = (138, 124, 100, 255)
+                    text = replace(text, text=overlay, color=colour)
                 _draw_text(canvas, width, height, pixels, text, font, local_opacity)
             continue
         sprite = movie.sprites.get(placement.character)
@@ -1311,7 +1324,7 @@ def _draw_display(
             child_names = names + (placement.name,) if placement.name else names
             _draw_display(movie, sprite.frames[frame_index], world, canvas, width, height, depth + 1,
                           image_loader, frame_overrides, labels, child_names, hidden, local_opacity,
-                          alpha_overrides)
+                          alpha_overrides, only_under, dimmed)
 
 
 def render_frame(data: bytes, width: int = 800, height: int = 600, image_loader=None) -> bytearray:

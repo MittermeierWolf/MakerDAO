@@ -260,6 +260,14 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   a cena; nenhum script AS2 menciona `blendMode`. Hipótese: a camada é um matte
   de nuvem usado pelo runtime/shader, não pelo display list. Faixa branca atual:
   bbox 246..1022 × 0..274, coincidindo com a banda de cloud2 esticada.
+- **Estados de botão**: `RollOver_mc` é a arte do estado normal (contém o
+  `ButtonText_MC`); `Down_mc`/`Disable_mc` são sobreposições que o AS2 liga por
+  estado. O render usa `hidden` para Down e `only_under` para desenhar
+  `Disable_mc` apenas sob `LoadGameButton` (sem save), mais `dimmed` para o
+  texto. Também corrigido: `align=1` (direita) agora posiciona o texto (antes só
+  `align=2` era tratado) e o rótulo injetado usa o dourado do tema em vez da cor
+  do markup-template (`#331a00`). Resultado verificado: lista dourada,
+  alinhada à direita dentro das barras, com "Load Game" esmaecido.
 - **Face de botão / foco**: ainda pendente; `Up_mc` existe mas não é desenhado
   porque o estado é dirigido por AS2 (`ShowContents`/tween), não pelo timeline.
 - **FFDec como oráculo do quadro estático**: a exportação de frames do

@@ -72,7 +72,10 @@ PROFILES = {
             "QuitButton": (169426, "Quit"),
             "ResumeButton": (269932, "Resume"),
         },
-        "hidden": {"ResumeButton", "ModuleButton", "ScreenshotsButton", "HitArea_mc"},
+        "hidden": {"ResumeButton", "ModuleButton", "ScreenshotsButton", "HitArea_mc",
+                   "Down_mc"},
+        "only_under": {"Disable_mc": "LoadGameButton"},
+        "dimmed": {"LoadGameButton"},
     },
 }
 
@@ -149,7 +152,9 @@ def main() -> int:
     _draw_display(movie, display, Matrix(), canvas, width, height,
                   image_loader=loader, frame_overrides=frame_overrides, labels=labels,
                   hidden=set(profile["hidden"]),
-                  alpha_overrides=dict(profile.get("alpha_overrides") or {}))
+                  alpha_overrides=dict(profile.get("alpha_overrides") or {}),
+                  only_under=dict(profile.get("only_under") or {}),
+                  dimmed=set(profile.get("dimmed") or ()))
 
     write_png(args.out, width, height, bytes(canvas))
     print(f"{gfx_name}: {width}x{height} mode={args.mode} labels={len(labels)} "

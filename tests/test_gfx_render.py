@@ -154,6 +154,29 @@ def test_labels_override_text_field(monkeypatch) -> None:
     assert captured == ["Exit Game"]
 
 
+def test_text_alignment_right_and_centre(monkeypatch) -> None:
+    import dao_port.gfx as gfx
+
+    captured: list[list[tuple[float, float]]] = []
+
+    def fake_fill(canvas, width, height, polygons, colour, alpha):
+        captured.extend(polygons)
+
+    monkeypatch.setattr(gfx, "_fill_polygons", fake_fill)
+    font = gfx.Font(font_id=1, units=20480, ascent=8226, descent=0)
+    font.glyphs[ord("A")] = gfx.FontGlyph(advance=10000,
+                                          polygons=[[(0.0, 0.0), (500.0, 0.0), (500.0, 500.0)]])
+    base = gfx.EditText(char_id=1, font_id=1, font_height=2000, bounds=(0.0, 0.0, 1000.0, 500.0),
+                        text="A")
+    canvas = bytearray(4 * 400 * 200)
+    positions: dict[int, float] = {}
+    for align in (0, 1, 2):
+        captured.clear()
+        gfx._draw_text(canvas, 400, 200, gfx.Matrix(), gfx.replace(base, align=align), font)
+        positions[align] = min(x for polygon in captured for x, _ in polygon)
+    assert positions[0] < positions[2] < positions[1]
+
+
 def test_style_stream_aligns_line_array() -> None:
     # count=1, kind=0x40 bitmap fill id 2, empty MATRIX (7 bits), 0 lines,
     # then the 4+4 bit counts at the next byte boundary (0x20 -> 2 fills, 0 lines).
