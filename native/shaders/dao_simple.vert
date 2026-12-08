@@ -5,6 +5,11 @@ layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec2 in_uv;
 layout(location = 3) in uvec4 in_bones;
 layout(location = 4) in vec4 in_weights;
+layout(location = 5) in vec4 in_model0;  // per-instance model matrix
+layout(location = 6) in vec4 in_model1;
+layout(location = 7) in vec4 in_model2;
+layout(location = 8) in vec4 in_model3;
+layout(location = 9) in uint in_palette_base;
 
 layout(push_constant) uniform PushConstants {
   mat4 transform;  // view-projection (w carries view depth)
@@ -34,7 +39,7 @@ void main() {
     for (int influence = 0; influence < 4; ++influence) {
       const float weight = in_weights[influence];
       if (weight > 0.0) {
-        const mat4 bone = palette.bones[in_bones[influence]];
+        const mat4 bone = palette.bones[in_palette_base + in_bones[influence]];
         blended += weight * (bone * vec4(in_position, 1.0));
         blended_normal += weight * mat3(bone) * in_normal;
       }
@@ -43,7 +48,8 @@ void main() {
     normal = blended_normal;
   }
 
-  gl_Position = push.transform * position;
+  const mat4 model = mat4(in_model0, in_model1, in_model2, in_model3);
+  gl_Position = push.transform * (model * position);
 
   const vec3 view_normal = normalize((frame.normals * vec4(normal, 0.0)).xyz);
   out_light = mix(1.0, 0.25 + 0.75 * max(0.0, view_normal.z), push.flags.x);

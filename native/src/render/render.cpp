@@ -152,6 +152,24 @@ void SoftwareBackend::draw(const DrawItem& item) {
   }
 }
 
+void SoftwareBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
+                                     const Mat4& view_projection, const Mat4& normals,
+                                     bool lit, Color colour,
+                                     std::span<const Instance> instances) {
+  for (const auto& instance : instances) {
+    DrawItem item;
+    item.mesh = &mesh;
+    item.texture = texture;
+    item.transform = Mat4::multiply(view_projection, instance.transform);
+    item.normals = normals;
+    item.lit = lit;
+    item.colour = colour;
+    item.palette = instance.palette;
+    item.palette_size = instance.palette_size;
+    draw(item);
+  }
+}
+
 void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
                                 const RasterVertex& b, const RasterVertex& c) const {
   const float inv_a = 1.0F / a.w;

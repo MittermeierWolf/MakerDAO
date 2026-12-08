@@ -12,6 +12,7 @@
 using dao::render::Backend;
 using dao::render::Color;
 using dao::render::DrawItem;
+using dao::render::Instance;
 using dao::render::Mat4;
 using dao::render::MeshData;
 using dao::render::SoftwareBackend;
@@ -133,6 +134,41 @@ int main() {
     // The quad shifted right, so the far-left column must be background.
     const auto* left = vulkan_skin.pixel(2, 48);
     CHECK(left != nullptr && left[0] == 0);
+
+    // Instancing: two copies of the skinned quad, shifted left and right, in a
+    // single draw call and with different palettes.
+    Mat4 left_palette[2] = {Mat4::translation(-0.45F, 0.0F, 0.0F), Mat4{}};
+    Mat4 right_palette[2] = {Mat4::translation(0.45F, 0.0F, 0.0F), Mat4{}};
+    const std::array<Instance, 2> instances{
+        Instance{Mat4{}, left_palette, 2},
+        Instance{Mat4{}, right_palette, 2},
+    };
+    const Mat4 identity_vp;
+
+    software.begin_frame(128, 96, Color{0, 0, 0, 255});
+    software.draw_instanced(skinned, nullptr, identity_vp, Mat4{}, true,
+                            Color{200, 120, 40, 255}, instances);
+    const auto software_instances = software.resolve();
+    vulkan->begin_frame(128, 96, Color{0, 0, 0, 255});
+    vulkan->draw_instanced(skinned, nullptr, identity_vp, Mat4{}, true,
+                           Color{200, 120, 40, 255}, instances);
+    const auto vulkan_instances = vulkan->resolve();
+    const auto instance_difference =
+        mean_difference(software_instances.rgba, vulkan_instances.rgba);
+    std::cout << "instanced mean difference " << instance_difference << '\n';
+    CHECK(instance_difference < 2.0);
+    // Both copies must be on screen.
+    std::size_t covered = 0;
+    for (std::int32_t y = 0; y < 96; ++y) {
+      for (std::int32_t x = 0; x < 128; ++x) {
+        const auto* pixel = vulkan_instances.pixel(x, y);
+        if (pixel != nullptr && pixel[0] > 10) {
+          ++covered;
+        }
+      }
+    }
+    std::cout << "instanced covered pixels " << covered << '\n';
+    CHECK(covered > 4000);
 
     // An empty frame must still match the clear colour on both backends.
     vulkan->begin_frame(32, 32, Color{7, 8, 9, 255});

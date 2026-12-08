@@ -75,6 +75,13 @@ struct DrawItem {
   Color colour{255, 255, 255, 255};
 };
 
+/// One instance of a mesh: its placement and (optionally) its own bone palette.
+struct Instance {
+  Mat4 transform{};
+  const Mat4* palette = nullptr;
+  std::size_t palette_size = 0;
+};
+
 /// CPU-visible framebuffer result.
 struct Surface {
   std::int32_t width = 0;
@@ -96,6 +103,11 @@ class Backend {
   /// Submit one draw. Items are rasterised in call order with z-testing.
   virtual void draw(const DrawItem& item) = 0;
 
+  /// Draw one mesh once per instance (one GPU draw where the backend allows).
+  virtual void draw_instanced(const MeshData& mesh, const Texture* texture,
+                              const Mat4& view_projection, const Mat4& normals, bool lit,
+                              Color colour, std::span<const Instance> instances) = 0;
+
   /// Finish the frame and return the colour buffer (backend may move it).
   [[nodiscard]] virtual Surface resolve() = 0;
 
@@ -110,6 +122,9 @@ class SoftwareBackend final : public Backend {
 
   void begin_frame(std::int32_t width, std::int32_t height, Color clear) override;
   void draw(const DrawItem& item) override;
+  void draw_instanced(const MeshData& mesh, const Texture* texture,
+                      const Mat4& view_projection, const Mat4& normals, bool lit,
+                      Color colour, std::span<const Instance> instances) override;
   [[nodiscard]] Surface resolve() override;
   [[nodiscard]] const char* name() const noexcept override { return "software"; }
 

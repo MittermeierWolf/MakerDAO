@@ -65,6 +65,9 @@ class VulkanBackend final : public Backend {
 
   void begin_frame(std::int32_t width, std::int32_t height, Color clear) override;
   void draw(const DrawItem& item) override;
+  void draw_instanced(const MeshData& mesh, const Texture* texture,
+                      const Mat4& view_projection, const Mat4& normals, bool lit,
+                      Color colour, std::span<const Instance> instances) override;
   [[nodiscard]] Surface resolve() override;
   [[nodiscard]] const char* name() const noexcept override { return "vulkan"; }
 
@@ -141,6 +144,7 @@ class VulkanBackend final : public Backend {
   TextureSlot white_{};
   std::map<const Texture*, TextureSlot> textures_;
   std::map<const MeshData*, MeshSlot> meshes_;
+  std::vector<Buffer> frame_buffers_;
   std::uint32_t uniform_slot_ = 0;
 
 
@@ -190,6 +194,10 @@ VulkanBackend::~VulkanBackend() {
     return;
   }
   vkDeviceWaitIdle(device_);
+  for (auto& buffer : frame_buffers_) {
+    destroy_buffer(buffer);
+  }
+  frame_buffers_.clear();
   for (auto& [key, slot] : meshes_) {
     static_cast<void>(key);
     destroy_buffer(slot.vertices);
@@ -512,7 +520,7 @@ void VulkanBackend::create_pipeline() {
 
   VkDescriptorSetLayoutBinding palette_binding{};
   palette_binding.binding = 0;
-  palette_binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+  palette_binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
   palette_binding.descriptorCount = 1;
   palette_binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
   VkDescriptorSetLayoutCreateInfo palette_info{};
@@ -529,7 +537,7 @@ void VulkanBackend::create_pipeline() {
   sizes[0].descriptorCount = 1;
   sizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   sizes[1].descriptorCount = kMaxTextures;
-  sizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+  sizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
   sizes[2].descriptorCount = 1;
   VkDescriptorPoolCreateInfo pool{};
   pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -572,13 +580,13 @@ void VulkanBackend::create_pipeline() {
   VkDescriptorBufferInfo palette_buffer_info{};
   palette_buffer_info.buffer = palettes_.buffer;
   palette_buffer_info.offset = 0;
-  palette_buffer_info.range = kPaletteSlotSize;
+  palette_buffer_info.range = static_cast<std::size_t>(kPaletteSlotSize) * kPaletteSlots;
   VkWriteDescriptorSet palette_write{};
   palette_write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
   palette_write.dstSet = palette_set_;
   palette_write.dstBinding = 0;
   palette_write.descriptorCount = 1;
-  palette_write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+  palette_write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
   palette_write.pBufferInfo = &palette_buffer_info;
   vkUpdateDescriptorSets(device_, 1, &palette_write, 0, nullptr);
 
@@ -618,17 +626,24 @@ void VulkanBackend::create_pipeline() {
     stages[index].module = modules[index];
   }
 
-  VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-  std::array<VkVertexInputAttributeDescription, 5> attributes{};
+  std::array<VkVertexInputBindingDescription, 2> bindings{};
+  bindings[0] = {0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
+  bindings[1] = {1, 80, VK_VERTEX_INPUT_RATE_INSTANCE};
+  std::array<VkVertexInputAttributeDescription, 10> attributes{};
   attributes[0] = {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, px)};
   attributes[1] = {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, nx)};
   attributes[2] = {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, u)};
   attributes[3] = {3, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(Vertex, bones)};
   attributes[4] = {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, weights)};
+  attributes[5] = {5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0};
+  attributes[6] = {6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16};
+  attributes[7] = {7, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32};
+  attributes[8] = {8, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48};
+  attributes[9] = {9, 1, VK_FORMAT_R32_UINT, 64};
   VkPipelineVertexInputStateCreateInfo vertex_input{};
   vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-  vertex_input.vertexBindingDescriptionCount = 1;
-  vertex_input.pVertexBindingDescriptions = &binding;
+  vertex_input.vertexBindingDescriptionCount = static_cast<std::uint32_t>(bindings.size());
+  vertex_input.pVertexBindingDescriptions = bindings.data();
   vertex_input.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(attributes.size());
   vertex_input.pVertexAttributeDescriptions = attributes.data();
 
@@ -902,6 +917,10 @@ void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color c
   if (!targets_ready_ || width != width_ || height != height_) {
     create_targets(width, height);
   }
+  for (auto& buffer : frame_buffers_) {
+    destroy_buffer(buffer);
+  }
+  frame_buffers_.clear();
   for (auto& [key, slot] : meshes_) {
     static_cast<void>(key);
     destroy_buffer(slot.vertices);
@@ -951,52 +970,88 @@ void VulkanBackend::draw(const DrawItem& item) {
   if (!recording_ || item.mesh == nullptr || item.mesh->indices.empty()) {
     return;
   }
-  const auto started = std::chrono::steady_clock::now();
-  const auto& slot = mesh_slot(*item.mesh);
+  const Instance single{item.transform, item.palette, item.palette_size};
+  draw_instanced(*item.mesh, item.texture, Mat4{}, item.normals, item.lit, item.colour,
+                 std::span<const Instance>(&single, 1));
+}
+
+void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
+                                   const Mat4& view_projection, const Mat4& normals,
+                                   bool lit, Color colour,
+                                   std::span<const Instance> instances) {
+  if (!recording_ || mesh.indices.empty() || instances.empty()) {
+    return;
+  }
+  struct InstanceRaw {
+    float model[16];
+    std::uint32_t palette_base = 0;
+    std::uint32_t padding[3] = {0, 0, 0};
+  };
+  std::vector<InstanceRaw> raw(instances.size());
+  std::size_t palette_bones = 0;
+  for (std::size_t index = 0; index < instances.size(); ++index) {
+    std::memcpy(raw[index].model, instances[index].transform.m, sizeof(raw[index].model));
+    raw[index].palette_base = static_cast<std::uint32_t>(palette_bones);
+    const auto count = std::min<std::size_t>(instances[index].palette_size, kPaletteBones);
+    if (instances[index].palette != nullptr && count > 0) {
+      const auto byte_offset = palette_bones * sizeof(Mat4);
+      if (byte_offset + count * sizeof(Mat4) <= palettes_.size) {
+        std::memcpy(static_cast<std::uint8_t*>(palettes_.mapped) + byte_offset,
+                    instances[index].palette, count * sizeof(Mat4));
+      }
+      palette_bones += count;
+    }
+  }
+
+  auto instance_buffer = create_buffer(raw.size() * sizeof(InstanceRaw),
+                                       VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  write_buffer(instance_buffer, raw.data(), raw.size() * sizeof(InstanceRaw));
 
   PushConstants constants{};
-  std::memcpy(constants.transform, item.transform.m, sizeof(constants.transform));
-  constants.colour[0] = item.colour.r / 255.0F;
-  constants.colour[1] = item.colour.g / 255.0F;
-  constants.colour[2] = item.colour.b / 255.0F;
-  constants.colour[3] = item.colour.a / 255.0F;
-  constants.flags[0] = item.lit ? 1.0F : 0.0F;
-  constants.flags[1] = item.texture != nullptr ? 1.0F : 0.0F;
-  if (item.palette != nullptr && item.palette_size > 0 && palette_slot_ < kPaletteSlots) {
-    constants.flags[2] = 1.0F;
-    const auto count = std::min<std::size_t>(item.palette_size, kPaletteBones);
-    auto* target = static_cast<std::uint8_t*>(palettes_.mapped) +
-                   static_cast<std::size_t>(palette_slot_) * kPaletteSlotSize;
-    std::memcpy(target, item.palette, count * sizeof(Mat4));
+  std::memcpy(constants.transform, view_projection.m, sizeof(constants.transform));
+  constants.colour[0] = colour.r / 255.0F;
+  constants.colour[1] = colour.g / 255.0F;
+  constants.colour[2] = colour.b / 255.0F;
+  constants.colour[3] = colour.a / 255.0F;
+  constants.flags[0] = lit ? 1.0F : 0.0F;
+  constants.flags[1] = texture != nullptr ? 1.0F : 0.0F;
+  bool skinned = false;
+  for (const auto& instance : instances) {
+    if (instance.palette != nullptr && instance.palette_size > 0) {
+      skinned = true;
+      break;
+    }
   }
+  constants.flags[2] = skinned ? 1.0F : 0.0F;
   const auto uniform_offset = static_cast<std::uint32_t>(uniform_slot_ * kUniformSlotSize);
   ++uniform_slot_;
-  std::memcpy(uniforms_.normals, item.normals.m, sizeof(uniforms_.normals));
-  auto* mapped = static_cast<std::uint8_t*>(ubo_.mapped) + uniform_offset;
-  std::memcpy(mapped, &uniforms_, sizeof(uniforms_));
+  std::memcpy(uniforms_.normals, normals.m, sizeof(uniforms_.normals));
+  std::memcpy(static_cast<std::uint8_t*>(ubo_.mapped) + uniform_offset, &uniforms_,
+              sizeof(uniforms_));
 
+  const auto& slot = mesh_slot(mesh);
   const VkDeviceSize offset = 0;
   vkCmdBindVertexBuffers(command_, 0, 1, &slot.vertices.buffer, &offset);
+  const VkDeviceSize instance_offset = 0;
+  vkCmdBindVertexBuffers(command_, 1, 1, &instance_buffer.buffer, &instance_offset);
   vkCmdBindIndexBuffer(command_, slot.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
   vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
                           &ubo_set_, 1, &uniform_offset);
-  const auto set = texture_set(item.texture);
+  const auto set = texture_set(texture);
   if (set != VK_NULL_HANDLE) {
     vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 1, 1,
                             &set, 0, nullptr);
   }
-  const std::uint32_t palette_offset = palette_slot_ * kPaletteSlotSize;
-  ++palette_slot_;
   vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 2, 1,
-                          &palette_set_, 1, &palette_offset);
+                          &palette_set_, 0, nullptr);
   vkCmdPushConstants(command_, pipeline_layout_,
                      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                      sizeof(constants), &constants);
-  vkCmdDrawIndexed(command_, static_cast<std::uint32_t>(item.mesh->indices.size()), 1, 0, 0, 0);
-  g_draw_ms += std::chrono::duration<double, std::milli>(
-                   std::chrono::steady_clock::now() - started)
-                   .count();
-
+  vkCmdDrawIndexed(command_, static_cast<std::uint32_t>(mesh.indices.size()),
+                   static_cast<std::uint32_t>(instances.size()), 0, 0, 0);
+  frame_buffers_.push_back(instance_buffer);
 }
 
 Surface VulkanBackend::resolve() {

@@ -486,9 +486,10 @@ struct PreparedScene {
   std::vector<dao::render::Texture> textures;
   std::vector<dao::render::Mat4> palette;
   bool skinned = false;
+  int instances = 1;  // duplicate draws (instancing benchmark)
 };
 
-[[nodiscard]] PreparedScene prepare_scene(const Scene& scene) {
+[[nodiscard]] PreparedScene prepare_scene(const Scene& scene, int instances = 1) {
   PreparedScene prepared;
   auto& meshes = prepared.meshes;
   auto& textures = prepared.textures;
@@ -530,6 +531,7 @@ struct PreparedScene {
   }
   prepared.palette = scene.palette;
   prepared.skinned = !scene.palette.empty();
+  prepared.instances = instances;
   return prepared;
 }
 
@@ -563,6 +565,21 @@ struct PreparedScene {
       item.palette = prepared.palette.data();
       item.palette_size = prepared.palette.size();
     }
+    if (prepared.instances > 1) {
+      std::vector<dao::render::Instance> instances;
+      instances.reserve(static_cast<std::size_t>(prepared.instances));
+      for (int copy = 0; copy < prepared.instances; ++copy) {
+        dao::render::Instance instance;
+        instance.transform = dao::render::Mat4::translation(
+            (static_cast<float>(copy) - (prepared.instances - 1) * 0.5F) * 0.35F, 0.0F, 0.0F);
+        instance.palette = prepared.skinned ? prepared.palette.data() : nullptr;
+        instance.palette_size = prepared.skinned ? prepared.palette.size() : 0;
+        instances.push_back(instance);
+      }
+      backend.draw_instanced(*item.mesh, item.texture, transform, item.normals, item.lit,
+                             item.colour, instances);
+      continue;
+    }
     backend.draw(item);
   }
   return backend.resolve();
@@ -582,11 +599,11 @@ void render_to_argb(dao::render::Backend& backend, const PreparedScene& prepared
 }
 
 int render_offscreen(const Scene& scene, int width, int height, const fs::path& output,
-                     bool prefer_vulkan) {
+                     bool prefer_vulkan, int instance_count) {
   Camera camera;
   compute_camera(scene, height, camera);
   std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height, 0xFF202020u);
-  const auto prepared = prepare_scene(scene);
+  const auto prepared = prepare_scene(scene, instance_count);
   auto backend = make_backend(prefer_vulkan);
   render_to_argb(*backend, prepared, camera, width, height, pixels);
 
@@ -696,6 +713,7 @@ int main(int argc, char** argv) {
     bool prefer_vulkan = false;
     int repeat = 1;
     bool gpu_skin = false;
+    int instance_count = 1;
     std::string pose = "bind";
     std::string anim;
     std::string cut;
@@ -719,6 +737,8 @@ int main(int argc, char** argv) {
         assemble_parts = true;
       } else if (argument == "--backend" && index + 1 < argc) {
         prefer_vulkan = std::string(argv[++index]) == "vulkan";
+      } else if (argument == "--instances" && index + 1 < argc) {
+        instance_count = std::stoi(argv[++index]);
       } else if (argument == "--gpu-skin") {
         gpu_skin = true;
       } else if (argument == "--repeat" && index + 1 < argc) {
@@ -847,7 +867,7 @@ int main(int argc, char** argv) {
       if (repeat > 1) {
         Camera camera;
         compute_camera(scene, height, camera);
-        const auto prepared = prepare_scene(scene);
+        const auto prepared = prepare_scene(scene, instance_count);
         auto backend = make_backend(prefer_vulkan);
         const auto started = std::chrono::steady_clock::now();
         for (int index = 0; index < repeat; ++index) {
@@ -860,7 +880,7 @@ int main(int argc, char** argv) {
                   << elapsed / static_cast<double>(repeat) << " ms/frame, "
                   << (prefer_vulkan ? "vulkan" : "software") << ")\n";
       }
-      return render_offscreen(scene, width, height, offscreen, prefer_vulkan);
+      return render_offscreen(scene, width, height, offscreen, prefer_vulkan, instance_count);
     }
     const std::string title = models.size() > 1 ? "Dragon Age scene" : "Dragon Age model: " + models.front();
     return render_window(scene, width, height, title);

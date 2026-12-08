@@ -95,7 +95,14 @@ Regras:
    2 MB + fence do modo offscreen, que o caminho de tela não paga. O backend
    por software leva 6,8 ms para o quadro inteiro; ou seja, o desenho em GPU já
    é ~16× mais barato que o rasterizador, e o custo visível é a captura.
-3. `DrawList` com instancing + culling por submesh.
+3. **Instancing** (feito): `Backend::draw_instanced` recebe `Instance`
+   (matriz de modelo + paleta própria) e o Vulkan faz **um** `vkCmdDrawIndexed`
+   com `instanceCount`; transform e base de paleta vão como atributos por
+   instância e cada instância indexa sua faixa no storage buffer de ossos.
+   Paridade instanciada software×Vulkan: **0** de diferença (2 instâncias com
+   paletas distintas, 12.288 pixels cobertos). 64 galos animados: 4,6 ms/quadro
+   (dominated pelo readback).
+   Falta ainda culling por submesh.
 4. LOD por distância usando os `_ll`.
 5. Streaming por sala + job system para decode.
 
