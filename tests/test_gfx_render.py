@@ -5,6 +5,8 @@ import struct
 from dao_port.gfx import (
     BitReader,
     Matrix,
+    Placement,
+    _apply,
     _draw_image,
     _fill_polygons,
     _plain_text,
@@ -103,6 +105,19 @@ def test_plain_text_strips_markup() -> None:
     markup = '<p align="left"><font face="$TitleFont" color="#ceb874">?LOGIN?</font></p>'
     assert _plain_text(markup) == "?LOGIN?"
     assert _plain_text("plain") == "plain"
+
+
+def test_apply_move_keeps_character() -> None:
+    display: dict[int, Placement] = {}
+    _apply(display, 1, Placement(character=5, has_character=True,
+                                 matrix=Matrix(tx=10.0, ty=20.0), has_matrix=True), remove=False)
+    assert display[1].character == 5
+    # A PlaceObject2 "move" without a character must update, not replace, the entry.
+    _apply(display, 1, Placement(matrix=Matrix(tx=30.0, ty=40.0), has_matrix=True), remove=False)
+    assert display[1].character == 5
+    assert display[1].matrix.tx == 30.0
+    _apply(display, 1, None, remove=True)
+    assert 1 not in display
 
 
 def test_parse_edit_text() -> None:

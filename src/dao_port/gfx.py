@@ -83,6 +83,9 @@ class Placement:
     character: int = 0
     matrix: Matrix = field(default_factory=Matrix)
     ratio: int = 0
+    has_character: bool = False
+    has_matrix: bool = False
+    has_ratio: bool = False
 
 
 @dataclass
@@ -682,23 +685,22 @@ def _place2(body: bytes, pos: int) -> tuple[int, Placement | None]:
     placement = Placement()
     if flags & 0x02:
         (placement.character,) = struct.unpack_from("<H", body, pos)
+        placement.has_character = True
         pos += 2
     if flags & 0x04:
         placement.matrix, pos = _read_matrix(body, pos)
+        placement.has_matrix = True
     if flags & 0x08:
         pos = _read_color_transform(body, pos)
     if flags & 0x10:
         (placement.ratio,) = struct.unpack_from("<H", body, pos)
+        placement.has_ratio = True
         pos += 2
     if flags & 0x20:
         end = body.find(b"\x00", pos)
         pos = (end + 1) if end >= 0 else pos
     if flags & 0x40:
         pos += 2
-    if flags & 0x80:
-        return depth, placement
-    if flags & 0x01:
-        return depth, placement
     return depth, placement
 
 
@@ -714,13 +716,16 @@ def _place3(body: bytes, pos: int) -> tuple[int, Placement | None]:
         pos = (end + 1) if end >= 0 else pos
     if flags1 & 0x02:
         (placement.character,) = struct.unpack_from("<H", body, pos)
+        placement.has_character = True
         pos += 2
     if flags1 & 0x04:
         placement.matrix, pos = _read_matrix(body, pos)
+        placement.has_matrix = True
     if flags1 & 0x08:
         pos = _read_color_transform(body, pos)
     if flags1 & 0x10:
         (placement.ratio,) = struct.unpack_from("<H", body, pos)
+        placement.has_ratio = True
         pos += 2
     return depth, placement
 
@@ -730,7 +735,25 @@ def _apply(display: dict[int, Placement], depth: int, placement: Placement | Non
     if remove:
         display.pop(depth, None)
     elif placement is not None:
-        display[depth] = placement
+        existing = display.get(depth)
+        if placement.has_character or existing is None:
+            if placement.has_character:
+                display[depth] = placement
+            else:
+                merged = Placement(character=existing.character if existing else 0,
+                                   matrix=placement.matrix if placement.has_matrix else (
+                                       existing.matrix if existing else Matrix()),
+                                   ratio=placement.ratio if placement.has_ratio else (
+                                       existing.ratio if existing else 0))
+                display[depth] = merged
+        else:
+            merged = Placement(character=existing.character, matrix=existing.matrix,
+                               ratio=existing.ratio, has_character=True)
+            if placement.has_matrix:
+                merged.matrix = placement.matrix
+            if placement.has_ratio:
+                merged.ratio = placement.ratio
+            display[depth] = merged
 
 
 def parse_movie(data: bytes) -> Movie:

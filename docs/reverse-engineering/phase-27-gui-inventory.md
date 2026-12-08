@@ -205,12 +205,18 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   provavelmente ocultos no frame 0. Falta tratar alinhamento/margens, kerning e
   `<font size/color>` do markup.
 - **Bug encontrado no caminho**: `DefineSprite` perde o estado entre frames —
-  nos frames ≥ 1 os `PlaceObject2` de modificação aparecem como `char 0`, ou
-  seja, o display list não é herdado do frame anterior.
+  corrigido: `PlaceObject2`/`3` sem personagem (moves) passaram a fazer merge no
+  slot em vez de substituí-lo (`has_character/has_matrix/has_ratio`), e o
+  `char 0` desapareceu (mainmenu 0/407, load_town 0/4728, load_light 0/96).
 - Sobre os ornatos: o `Background` (depth 1) contém os shapes 58/60 (palco
   inteiro, 20480×15361) e o sprite 62 (`DefineShape4`, que ainda não parseamos);
   a arte é compartilhada com as telas de carregamento, então a leitura de
   "spinner de loading" é compatível com os dados.
+- **FFDec como oráculo do quadro estático**: a exportação de frames do
+  `mainmenu.gfx` sai como retângulos vermelhos/cinza chapados — o FFDec também
+  não resolve as imagens externas da GFx (fills de bitmap viram placeholders).
+  Ou seja, a geometria (dois blocos espelhados) bate com o nosso render, mas
+  nenhum dos dois reproduz a arte final: o conteúdo real é montado por AS2.
 
 ## Distância até a tela inicial
 

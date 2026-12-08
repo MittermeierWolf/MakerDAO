@@ -723,9 +723,10 @@ de referência e dados.
   `ImportAssets2` → `gfxfontlib.gfx` resolvido, glifos decodificados (offsets
   relativos à tabela de offsets, Y para baixo; `L` 268 pts) e desenho de texto
   validado numa tela de prova. No frame estático não há texto visível (campos
-  são markup do widget de login). Bug conhecido: `DefineSprite` não herda o
-  display list entre frames (`char 0` no frame ≥ 1). O conteúdo do menu
-  (botões/logo) é montado por ActionScript 2 em runtime — 92 scripts incl.
+  são markup do widget de login). `DefineSprite` corrigido (moves fazem merge;
+  zero `char 0` nos três filmes). FFDec não serve de oráculo de composição: seus
+  frames saem como retângulos chapados. O conteúdo do menu (botões/logo) é
+  montado por ActionScript 2 em runtime — 92 scripts incl.
   `MainMenu extends Scene` e `ExternalCommands`.
 - Fechar a cutscene: associar nós do `.cub` aos atores (modelo vem do template
   de área/objeto, não do `.cut`), câmera `CURV` e reprodução contínua; semântica
