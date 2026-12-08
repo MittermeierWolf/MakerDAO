@@ -726,6 +726,15 @@ de referência e dados.
 
 ### Active
 
+- Corpo humanoide montado por partes: linhas `Human`/`Dwarf` não têm malha
+  única; a cadeia é `Equip_ItemList → .uti (BaseItem/ModelVariation) → tabela
+  *_variation.gda (10007/10008/10009) → <hm|hf>_<slot>_<code><suffix>_<n>.mmh`.
+  Exemplos verificados: `gen_im_cth_cha_a00` → `hf_rob_chaa` (6 malhas em
+  Leliana), `gen_im_arm_bot_lgt_ltr` → `hf_boo_lgta`; Oghren → `hm_boo_hvyd`,
+  `hm_arm_hvyd`, `hm_glv_hvyd`. `bodyparts.gda` é a tabela de slots, não de
+  peças. Varredura de 120 `.cut`: 318 atores `part-model` montados (2.073
+  malhas). Corpo base, cabeça e cabelo ainda não montados; digest nativo
+  permanece sem as partes.
 - Atores de cutscene vinculados: slots são papel (`MASTER`/`PLAYER`/`HENCHMAN n`/
   câmera, `template` `tools_null`), câmera/shot do filme (`final`, `behind`,
   `Camera 2`), ou tag de objeto. Cadeia implementada: `.utc` (direto ou via

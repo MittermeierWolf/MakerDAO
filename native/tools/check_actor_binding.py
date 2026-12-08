@@ -14,6 +14,7 @@ from collections import Counter
 from pathlib import Path
 
 from dao_port.actor_binding import bind_actors
+from dao_port.body_parts import VariationTables
 from dao_port.cut_area import build_area_tag_index, union_template_map
 from dao_port.appearance import AppearanceTable
 from dao_port.cutscene import read_cut_bytes
@@ -31,6 +32,7 @@ def main() -> int:
 
     manager = ResourceManager(args.root, language=args.language, use_cache=True)
     table = AppearanceTable(manager)
+    variations = VariationTables(manager)
     index = build_area_tag_index(manager) if args.infer_area else None
     if index is not None:
         print(f"tag index: {len(index)} tags", file=sys.stderr)
@@ -41,6 +43,8 @@ def main() -> int:
         cuts = cuts[:args.limit]
 
     reasons: Counter[str] = Counter()
+    assembled = 0
+    assembled_meshes = 0
     damaged: list[str] = []
     examples: list[str] = []
     for name in cuts:
@@ -51,8 +55,11 @@ def main() -> int:
             continue
         templates = (union_template_map([actor.tag for actor in scene.actors], index, manager)
                      if index is not None else None)
-        for binding in bind_actors(scene.actors, manager, table, templates):
+        for binding in bind_actors(scene.actors, manager, table, templates, variations):
             reasons[binding.reason] += 1
+            if binding.reason == "part-model" and binding.parts:
+                assembled += 1
+                assembled_meshes += sum(len(getattr(part, "meshes", ())) for part in binding.parts)
             appearance = binding.appearance
             if binding.reason == "bound" and appearance is not None and len(examples) < 5:
                 examples.append(f"{binding.tag} -> {appearance.model} "
@@ -62,6 +69,7 @@ def main() -> int:
     print(f"cuts: {len(cuts)}, actor slots: {total}, unreadable cuts: {len(damaged)}")
     for reason, count in reasons.most_common():
         print(f"  {reason}: {count}")
+    print(f"part-assembled actors: {assembled} ({assembled_meshes} meshes)")
     for example in examples:
         print("  e.g.", example)
     for entry in damaged[:5]:

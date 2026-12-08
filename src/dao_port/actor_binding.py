@@ -26,8 +26,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .appearance import Appearance, AppearanceTable
+from .body_parts import GENDER_CODES, VariationTables, assemble_equipment
 from .cut_area import OBJECT_TAG
 from .cutscene import CutActor
+from .gff3 import GFF3File
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .resource_manager import ResourceManager
@@ -62,6 +64,7 @@ class ActorBinding:
     appearance: Appearance | None
     meshes: tuple[str, ...]
     reason: str
+    parts: tuple[object, ...] = ()
 
     @property
     def bound(self) -> bool:
@@ -82,6 +85,16 @@ def classify_actor(tag: str, template: str) -> tuple[str | None, str | None]:
     return None, stripped or None
 
 
+def _appearance_gender(document: GFF3File) -> int:
+    fields = getattr(document.root, "fields", {})
+    data = fields.get(APPEARANCE_DATA)
+    if data is None:
+        return 0
+    entry = getattr(data.value, "fields", {}).get("Gender")
+    value = entry.value if entry is not None else None
+    return value if isinstance(value, int) else 0
+
+
 def _appearance_type(document: object) -> int | None:
     root = getattr(document, "root", None)
     fields = getattr(root, "fields", {})
@@ -98,7 +111,8 @@ def _appearance_type(document: object) -> int | None:
 
 def bind_actor(actor: CutActor, manager: ResourceManager,
                table: AppearanceTable,
-               area_templates: dict[str, str] | None = None) -> ActorBinding:
+               area_templates: dict[str, str] | None = None,
+               variations: VariationTables | None = None) -> ActorBinding:
     role, target = classify_actor(actor.tag, actor.template)
     if role is not None and target is None:
         return ActorBinding(tag=actor.tag, role=role, target=None,
@@ -147,9 +161,14 @@ def bind_actor(actor: CutActor, manager: ResourceManager,
                             reason="unknown-appearance")
 
     if not appearance.model:
+        parts: tuple[object, ...] = ()
+        if variations is not None:
+            gender = GENDER_CODES.get(_appearance_gender(document), "hm")
+            parts = assemble_equipment(document, gender, manager, variations)
         return ActorBinding(tag=actor.tag, role=role, target=target,
                             template=template, template_found=True,
-                            appearance=appearance, meshes=(), reason="part-model")
+                            appearance=appearance, meshes=(), reason="part-model",
+                            parts=parts)
 
     meshes: list[str] = []
     for index in MESH_INDICES:
@@ -165,8 +184,10 @@ def bind_actor(actor: CutActor, manager: ResourceManager,
 
 def bind_actors(actors: tuple[CutActor, ...], manager: ResourceManager,
                 table: AppearanceTable,
-                area_templates: dict[str, str] | None = None) -> tuple[ActorBinding, ...]:
-    return tuple(bind_actor(actor, manager, table, area_templates) for actor in actors)
+                area_templates: dict[str, str] | None = None,
+                variations: VariationTables | None = None) -> tuple[ActorBinding, ...]:
+    return tuple(bind_actor(actor, manager, table, area_templates, variations)
+                 for actor in actors)
 
 
 _FNV_OFFSET = 1469598103934665603
