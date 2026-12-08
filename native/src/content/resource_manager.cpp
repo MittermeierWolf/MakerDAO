@@ -216,4 +216,58 @@ std::vector<std::string> ResourceManager::list_extension(std::string_view extens
   return {names.begin(), names.end()};
 }
 
+std::vector<std::string> variant_candidates(std::string_view name,
+                                            std::optional<std::string_view> gender,
+                                            std::optional<std::string_view> lod) {
+  std::string lowered = lower_ascii(std::string(name));
+  const auto dot = lowered.rfind('.');
+  if (dot == std::string::npos) {
+    return {lowered};
+  }
+  const std::string stem = lowered.substr(0, dot);
+  const std::string extension = lowered.substr(dot);
+
+  std::string gender_suffix;
+  if (gender && !gender->empty()) {
+    gender_suffix = "_";
+    gender_suffix += static_cast<char>(std::tolower((*gender)[0]));
+  }
+  const bool low_lod = lod && !lod->empty() &&
+                       lower_ascii(std::string(*lod)).rfind("low", 0) == 0;
+
+  std::vector<std::string> ordered;
+  if (low_lod) {
+    for (const auto* suffix : {"_ll", "_lowlod"}) {
+      if (!gender_suffix.empty()) {
+        ordered.push_back(stem + suffix + gender_suffix + extension);
+      }
+      ordered.push_back(stem + suffix + extension);
+    }
+  }
+  if (!gender_suffix.empty()) {
+    ordered.push_back(stem + gender_suffix + extension);
+  }
+  ordered.push_back(lowered);
+
+  std::vector<std::string> unique;
+  for (const auto& candidate : ordered) {
+    if (std::find(unique.begin(), unique.end(), candidate) == unique.end()) {
+      unique.push_back(candidate);
+    }
+  }
+  return unique;
+}
+
+Resolution ResourceManager::resolve_variant(std::string_view name,
+                                            std::optional<std::string_view> gender,
+                                            std::optional<std::string_view> lod) const {
+  for (const auto& candidate : variant_candidates(name, gender, lod)) {
+    auto resolution = resolve(candidate);
+    if (resolution.winner) {
+      return resolution;
+    }
+  }
+  return resolve(name);
+}
+
 }  // namespace dao::content

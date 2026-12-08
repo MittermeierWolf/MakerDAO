@@ -144,7 +144,7 @@ def bind_actor(actor: CutActor, manager: ResourceManager,
         return ActorBinding(tag=actor.tag, role=role, target=target,
                             template=template, template_found=True,
                             appearance=None, meshes=(),
-                            reason="no-appearance" if type_id is None else "unknown-appearance")
+                            reason="unknown-appearance")
 
     if not appearance.model:
         return ActorBinding(tag=actor.tag, role=role, target=target,
@@ -167,6 +167,31 @@ def bind_actors(actors: tuple[CutActor, ...], manager: ResourceManager,
                 table: AppearanceTable,
                 area_templates: dict[str, str] | None = None) -> tuple[ActorBinding, ...]:
     return tuple(bind_actor(actor, manager, table, area_templates) for actor in actors)
+
+
+_FNV_OFFSET = 1469598103934665603
+_FNV_PRIME = 1099511628211
+
+
+def _mix(digest: int, text: str) -> int:
+    for byte in text.encode("utf-8", "replace"):
+        digest ^= byte
+        digest = (digest * _FNV_PRIME) & 0xFFFFFFFFFFFFFFFF
+    digest ^= 0xFF
+    return (digest * _FNV_PRIME) & 0xFFFFFFFFFFFFFFFF
+
+
+def binding_digest(bindings: tuple[ActorBinding, ...]) -> int:
+    """FNV-1a64 over tag/reason/model/mesh fields, matching the native tool."""
+    digest = _FNV_OFFSET
+    for binding in bindings:
+        digest = _mix(digest, binding.tag)
+        digest = _mix(digest, binding.reason)
+        digest = _mix(digest, binding.appearance.model if binding.appearance else "")
+        digest = _mix(digest, str(len(binding.meshes)))
+        for mesh in binding.meshes:
+            digest = _mix(digest, mesh.lower())
+    return digest
 
 
 def area_template_map(objects: object) -> dict[str, str]:

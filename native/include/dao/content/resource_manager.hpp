@@ -68,6 +68,15 @@ class ResourceManager {
   /// Return the kept candidates of one name in precedence order.
   [[nodiscard]] Resolution resolve(std::string_view name) const;
 
+  /// Resolve a resource, preferring an explicitly requested gender/LOD variant.
+  ///
+  /// ``_ll``/``_lowlod`` are the low-LOD spellings and ``_m``/``_f`` the
+  /// gendered ones; an explicit request must win over the generic asset, and
+  /// the plain name is the last fallback.
+  [[nodiscard]] Resolution resolve_variant(
+      std::string_view name, std::optional<std::string_view> gender = std::nullopt,
+      std::optional<std::string_view> lod = std::nullopt) const;
+
   /// Container path of the winning candidate.
   [[nodiscard]] std::filesystem::path path(std::string_view name) const;
 
@@ -93,5 +102,10 @@ class ResourceManager {
 /// Addin directory name of a container path (``Addins/<name>/...``), lowered,
 /// or null when the path is not addin content.
 [[nodiscard]] std::optional<std::string> addin_of(std::string_view container);
+
+/// Ordered names to try for a resource: most specific variant first, plain last.
+[[nodiscard]] std::vector<std::string> variant_candidates(
+    std::string_view name, std::optional<std::string_view> gender = std::nullopt,
+    std::optional<std::string_view> lod = std::nullopt);
 
 }  // namespace dao::content

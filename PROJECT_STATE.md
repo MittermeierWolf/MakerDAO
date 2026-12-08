@@ -741,7 +741,10 @@ de referência e dados.
   Varredura completa: 3698 `.cut`, 39786 slots — 2706 ligados, 15969 papéis,
   10372 `part-model`, 9869 cena, 654 `needs-area`, 96 `no-mesh`, 75
   `unknown-appearance`, 45 `protected-template`, 542 `.cut` V2.2 ilegíveis.
-  Porte nativo dos leitores pendente.
+  Porte nativo feito: `ResourceManager::resolve_variant` (variantes `_ll`/
+  `_lowlod`/`_m`/`_f`), `dao::world::AppearanceTable` (`apr_base.gda`) e
+  `dao::world::bind_actors` + `dao-actors`; `compare_actors.py` compara o digest
+  FNV-1a64 C++ com o oráculo.
 - Variantes de recurso resolvidas: `_ll` (2.581 `.mmh` + 2.581 `.phy`) e
   `_lowlod` (2.928 `.dds`) **não têm** nome sem sufixo no índice, então só são
   alcançáveis pedindo a variante. `variant_candidates()` ordena do mais

@@ -212,6 +212,10 @@ native/build/dao-assemble "<root>" --cut 100082_morrigan_enters.cut --verbose
 native/build/dao-assemble "<root>" --scan --limit 20
 native/build/dao-dialog  "<root>" --dlg alistair_main.dlg --verbose   # grafo .dlg
 native/build/dao-dialog  "<root>" --scan --limit 50
+native/build/dao-actors  "<root>" --cut 100082_morrigan_enters.cut     # ator → .utc → aparência → malha
+native/build/dao-actors  "<root>" --cut 118140_isolde_stop.cut --area arl230ar_castle_upstairs.are
+native/build/dao-actors  "<root>" --scan --verbose --limit 20
+PYTHONPATH=src .venv/bin/python native/tools/compare_actors.py "<root>"   # digest C++ vs oráculo
 
 # renderizador headless (z-buffer em software) e composição de cena
 native/build/dao-view "<root>" --model plc_dwarfcrown --offscreen crown.bmp

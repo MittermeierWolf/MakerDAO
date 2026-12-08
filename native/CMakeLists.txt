@@ -36,6 +36,8 @@ add_library(dao_core STATIC
   src/world/area_collision.cpp
   src/world/area_layout.cpp
   src/world/area_objects.cpp
+  src/world/appearance.cpp
+  src/world/actor_binding.cpp
   src/world/area_templates.cpp
   src/world/area_scene.cpp
   src/world/material.cpp
@@ -176,6 +178,10 @@ add_executable(dao-dialog tools/dao-dialog.cpp)
 target_link_libraries(dao-dialog PRIVATE dao_core)
 dao_enable_warnings(dao-dialog)
 
+add_executable(dao-actors tools/dao-actors.cpp)
+target_link_libraries(dao-actors PRIVATE dao_core)
+dao_enable_warnings(dao-actors)
+
 # The renderer tool is optional: it links SDL2 and is the only presentation
 # binary. The headless runtime and all other tools build without it.
 find_package(SDL2 QUIET)
@@ -301,4 +307,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-dialog-tests PRIVATE dao_core)
   dao_enable_warnings(dao-dialog-tests)
   add_test(NAME dialog COMMAND dao-dialog-tests)
+
+  add_executable(dao-actor-tests tests/actor_binding_tests.cpp)
+  target_link_libraries(dao-actor-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-actor-tests)
+  add_test(NAME actor_binding COMMAND dao-actor-tests)
 endif()
