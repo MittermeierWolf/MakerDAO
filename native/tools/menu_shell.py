@@ -72,10 +72,14 @@ PROFILES = {
             "QuitButton": (169426, "Quit"),
             "ResumeButton": (269932, "Resume"),
         },
+        # Cloud2_mc is the runtime cloud matte; painting it literally produces the
+        # white plate retail never shows (verified against a retail screenshot).
         "hidden": {"ResumeButton", "ModuleButton", "ScreenshotsButton", "HitArea_mc",
-                   "Down_mc"},
+                   "Down_mc", "Cloud2_mc"},
         "only_under": {"Disable_mc": "LoadGameButton"},
         "dimmed": {"LoadGameButton"},
+        # Focused row shows the glow clip, which is the last frame of the button art.
+        "focus": ("NewGameButton", {140: 13}),
     },
 }
 
@@ -154,7 +158,8 @@ def main() -> int:
                   hidden=set(profile["hidden"]),
                   alpha_overrides=dict(profile.get("alpha_overrides") or {}),
                   only_under=dict(profile.get("only_under") or {}),
-                  dimmed=set(profile.get("dimmed") or ()))
+                  dimmed=set(profile.get("dimmed") or ()),
+                  focus=profile.get("focus"))
 
     write_png(args.out, width, height, bytes(canvas))
     print(f"{gfx_name}: {width}x{height} mode={args.mode} labels={len(labels)} "

@@ -1203,6 +1203,7 @@ def _draw_display(
     alpha_overrides: dict[str, float] | None = None,
     only_under: dict[str, str] | None = None,
     dimmed: set[str] | None = None,
+    focus: tuple[str, dict[int, int]] | None = None,
 ) -> None:
     if depth > 24:
         return
@@ -1222,7 +1223,7 @@ def _draw_display(
                 temp = bytearray(width * height * 4)
                 _draw_display(movie, group, matrix, temp, width, height, depth, image_loader,
                               frame_overrides, labels, names, hidden, opacity, alpha_overrides,
-                              only_under, dimmed)
+                              only_under, dimmed, focus)
                 mask_canvas = bytearray(width * height * 4)
                 _draw_display(movie, {d: replace(placement, clip_depth=0)}, matrix, mask_canvas,
                               width, height, depth, image_loader, frame_overrides, labels, names,
@@ -1321,10 +1322,12 @@ def _draw_display(
                 frame_index = min(len(sprite.frames) - 1, placement.ratio * len(sprite.frames) // 65535)
             if frame_overrides and placement.character in frame_overrides:
                 frame_index = min(len(sprite.frames) - 1, frame_overrides[placement.character])
+            if focus and focus[0] in names and placement.character in focus[1]:
+                frame_index = min(len(sprite.frames) - 1, focus[1][placement.character])
             child_names = names + (placement.name,) if placement.name else names
             _draw_display(movie, sprite.frames[frame_index], world, canvas, width, height, depth + 1,
                           image_loader, frame_overrides, labels, child_names, hidden, local_opacity,
-                          alpha_overrides, only_under, dimmed)
+                          alpha_overrides, only_under, dimmed, focus)
 
 
 def render_frame(data: bytes, width: int = 800, height: int = 600, image_loader=None) -> bytearray:

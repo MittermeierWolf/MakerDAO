@@ -268,8 +268,14 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   `align=2` era tratado) e o rótulo injetado usa o dourado do tema em vez da cor
   do markup-template (`#331a00`). Resultado verificado: lista dourada,
   alinhada à direita dentro das barras, com "Load Game" esmaecido.
-- **Face de botão / foco**: ainda pendente; `Up_mc` existe mas não é desenhado
-  porque o estado é dirigido por AS2 (`ShowContents`/tween), não pelo timeline.
+- **Foco/hover**: o brilho dourado é o **último frame** da arte do botão (sprite
+  `140`, frame 13, onde entra o clipe 139). Implementado `focus=(ancestral,
+  {char: frame})` e o perfil usa `NewGameButton` → frame 13, reproduzindo o
+  realce da primeira entrada.
+- **Camada `Cloud2_mc`**: comparada com screenshot retail (Xbox 360), a retail
+  **não** tem retângulo branco — o logo compõe direto sobre o céu. Como
+  `dxt1_cloud2` é um matte de nuvem sem blend no display list, o perfil oculta
+  `Cloud2_mc`; a faixa branca desaparece e o resultado bate com a referência.
 - **FFDec como oráculo do quadro estático**: a exportação de frames do
   `mainmenu.gfx` sai como retângulos vermelhos/cinza chapados — o FFDec também
   não resolve as imagens externas da GFx (fills de bitmap viram placeholders).
