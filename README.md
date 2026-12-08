@@ -240,6 +240,7 @@ PYTHONPATH=src python3 native/tools/render_scene.py      "<root>"
 PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # oráculo .dlg
 PYTHONPATH=src python3 native/tools/scan_gfx.py          "<root>"   # inventário .gfx (Scaleform)
 PYTHONPATH=src python3 native/tools/render_gfx.py        "<root>" mainmenu.gfx menu.png   # 1º quadro
+PYTHONPATH=src python3 native/tools/menu_shell.py        "<root>" start.png  # tela inicial montada
 PYTHONPATH=src python3 native/tools/check_gfx_shapes.py  "<root>"   # harness das formas
 ```
 

@@ -120,6 +120,20 @@ def test_apply_move_keeps_character() -> None:
     assert 1 not in display
 
 
+def test_fill_polygons_even_odd_hole() -> None:
+    width = height = 20
+    canvas = bytearray([0, 0, 0, 255]) * (width * height)
+    outer = [(2.0, 2.0), (18.0, 2.0), (18.0, 18.0), (2.0, 18.0)]
+    inner = [(7.0, 7.0), (13.0, 7.0), (13.0, 13.0), (7.0, 13.0)]
+    _fill_polygons(canvas, width, height, [outer, inner], (255, 255, 255, 255), 1.0)
+
+    def pixel(x: int, y: int) -> int:
+        return canvas[(y * width + x) * 4]
+
+    assert pixel(4, 4) == 255  # inside the ring
+    assert pixel(10, 10) == 0  # counter stays empty
+
+
 def test_parse_edit_text() -> None:
     # id=1, zero RECT, flags: hasText|hasTextColor|hasFont, font 6, height 620,
     # white colour, empty variable name, text "Hi".

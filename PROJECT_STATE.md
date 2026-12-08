@@ -704,6 +704,13 @@ de referência e dados.
   divergências**, 81 V2.2 pulados, 0 erros (`alistair_main.dlg`: 3.327 linhas,
   `digest=bd52c223f03c15c4`).
 
+- Tela inicial: `native/tools/menu_shell.py` compõe um menu a partir dos
+  assets reais (barra de botão do atlas, emblema `ainMenu_I42`, `$TitleFont`) e
+  do nosso próprio layout — não é emulação de AS2 nem de Scaleform. Saída
+  verificada em 1024×768: título "DRAGON AGE: ORIGINS" e os cinco botões
+  Resume/Load Game/Save Game/Options/Exit legíveis. Corrigido no caminho o
+  preenchimento de glifos (even-odd por glifo, não por contorno — o "O" saía
+  como ponto cheio).
 - Inventário da GUI (Scaleform `.gfx`): a interface são 68 filmes `CFX`
   (`CFX` + zlib + SWF sem cabeçalho, tags padrão + GFx `>=1000`). Índice completo
   da instalação: 225.128 nomes, 55 extensões; **não há `.swf`, `.gui`, `.bik` nem

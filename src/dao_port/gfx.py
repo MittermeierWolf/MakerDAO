@@ -1048,10 +1048,9 @@ def _draw_text(canvas: bytearray, width: int, height: int, matrix: Matrix, text:
         if glyph is None:
             pen += text.font_height * 0.5
             continue
-        for polygon in glyph.polygons:
-            points = [matrix.apply((pen + x * scale) / 20.0, (baseline + y * scale) / 20.0)
-                      for x, y in polygon]
-            _fill_polygons(canvas, width, height, [points], text.color, 1.0)
+        outlines = [[matrix.apply((pen + x * scale) / 20.0, (baseline + y * scale) / 20.0)
+                     for x, y in polygon] for polygon in glyph.polygons]
+        _fill_polygons(canvas, width, height, outlines, text.color, 1.0)
         pen += glyph.advance * scale
 
 
