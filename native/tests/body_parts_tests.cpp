@@ -8,7 +8,7 @@
 #include "dao/world/body_parts.hpp"
 
 using dao::world::Appearance;
-using dao::world::head_variation;
+using dao::world::decapitation_head;
 using dao::world::table_candidates;
 using dao::world::Variation;
 
@@ -47,17 +47,17 @@ void test_table_candidates() {
   CHECK(table_candidates("short").empty());
 }
 
-void test_head_variation() {
+void test_decapitation_head() {
   Appearance human{15, "Human", "", "HED_DCPa"};
-  const auto head = head_variation(human);
+  const auto head = decapitation_head(human);
   CHECK(head.has_value());
   CHECK(head->slot == "hed");
   CHECK(head->code == "dcp");
   CHECK(head->suffix == "a");
   CHECK(head->mesh_base("hm") == "hm_hed_dcpa");
 
-  CHECK(!head_variation(Appearance{1, "Blank Model", "", ""}).has_value());
-  CHECK(!head_variation(Appearance{2, "Short", "", "HED"}).has_value());
+  CHECK(!decapitation_head(Appearance{1, "Blank Model", "", ""}).has_value());
+  CHECK(!decapitation_head(Appearance{2, "Short", "", "HED"}).has_value());
 }
 
 }  // namespace
@@ -66,7 +66,7 @@ int main() {
   try {
     test_mesh_names();
     test_table_candidates();
-    test_head_variation();
+    test_decapitation_head();
     std::cout << "body part tests passed\n";
     return 0;
   } catch (const std::exception& error) {

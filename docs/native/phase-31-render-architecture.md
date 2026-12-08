@@ -1,0 +1,73 @@
+# Fase 31 — Arquitetura de renderização (hardware moderno)
+
+## Estado atual (honesto)
+
+- O runtime é C++20 headless; o desenho existe **apenas** como ferramenta de
+  validação (`native/tools/dao-view.cpp`), com rasterizador por software
+  (z-buffer em CPU, culling simples).
+- Não há camada de render no runtime, nem backend de GPU. SDL é usado só para
+  janela/entrada no modo interativo.
+- Consequência: hoje nada usa GPU, threads de desenho, instancing ou streaming.
+  Isso é aceitável para validação determinística, **não** para o jogo.
+
+## Princípio
+
+O rasterizador por software fica como **referência determinística** (golden
+images, testes de imagem sem GPU). O caminho de execução é um backend Vulkan.
+Nada no formato lido deve ditar o desenho: geometria, skinning, materiais e
+culling são dados; o backend decide como submetê-los.
+
+## Camada a criar: `dao::render`
+
+```
+NativeFrame            // swapchain/frame context, fences, image index
+RenderDevice           // backend (vulkan | software)
+PipelineKey            // material + vertex layout + blend/depth state
+MeshHandle             // vertex/index buffers residentes (mmh/msh decodificados)
+SkinningBuffer         // palette por instância (bone matrices) por frame
+DrawList               // itens prontos: mesh, material, matriz, palette
+RenderTarget           // offscreen RGBA16F/8 ou swapchain
+```
+
+Regras:
+- `DrawList` é montada pela cena (área/cutscene) sem conhecer a API gráfica.
+- `SkinningBuffer` sobe paletas por instância; skinning acontece na GPU
+  (compute ou vertex shader), nunca no CPU por frame.
+- `MeshHandle` é imutável e compartilhado: uma malha sobe uma vez por área.
+- `PipelineKey` agrupa por material/estado; o backend ordena e instancia.
+
+## Contorno moderno
+
+- **Frames em voo**: 2–3 frames em paralelo, `vkWaitForFences` em vez de
+  `vkDeviceWaitIdle` (hoje o viewer serializa tudo).
+- **Instancing**: um `vkCmdDrawIndexed` por (mesh, material) com
+  `instanceCount` = número de atores; o cutscene com 7 atores não deve gerar
+  7 binds.
+- **GPU skinning**: paleta em storage buffer; 4 pesos/vértice já vêm do `.msh`.
+- **Culling**: frustum por submesh (AABB do `.mmh`), não por ator.
+- **LOD**: os `_ll`/`_lowlod` (fase 28) entram como `MeshHandle` alternativo;
+  escolha por distância/projeção no `DrawList`, resolvida antes do bind.
+- **Assincronia**: carregar/parsear `.mmh`/`.msh`/`.dds`/`.mao` em pool de
+  threads e subir buffers com staging; nada de decodificar no frame.
+- **Streaming por área**: `RoomLayout`/`AreaLayout` já dão o grafo de salas;
+  carregar por sala visível, liberar por ociosidade.
+- **Texturas**: transcodificar DDS → BCn nativo (BC1/BC3 já é o formato de
+  GPU); sem decode para RGBA na CPU em produção.
+- **Formato de destino**: HDR (RGBA16F) + tonemap; o original é LDR, mas o
+  pipeline moderno não deve ser travado nele.
+
+## Ordem de implementação
+
+1. `dao::render` com interface + backend **software** movendo o código do
+   `dao-view` (golden images preservadas).
+2. Backend **Vulkan**: swapchain, pipeline cache, uma malha + um material,
+   depois skinning em GPU.
+3. `DrawList` com instancing + culling por submesh.
+4. LOD por distância usando os `_ll`.
+5. Streaming por sala + job system para decode.
+
+## Não-objetivos
+
+- Reproduzir o pipeline de 2009 (nem o custo, nem as limitações).
+- Trocar precisão/ordem de decodificação: validar contra o oráculo continua
+  obrigatório; o que muda é só o caminho de desenho.

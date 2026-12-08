@@ -43,6 +43,9 @@ SLOT_FAMILY = {"bot": "boots", "glv": "gloves", "chs": "armor", "cht": "armor",
 QUALITY_WORDS = {"lgt": "light", "med": "medium", "hvy": "heavy", "mas": "massive"}
 QUALITY_ORDER = ("light", "medium", "heavy", "massive", "mage")
 MESH_VARIANTS = (0, 2, 3)
+# A worn piece hides the nude parts of the slots it covers: a robe wraps arms,
+# gloves and boots, so drawing the nude arm underneath makes it clip through.
+SLOT_COVERAGE = {"rob": {"arm", "glv", "boo"}, "arm": {"arm"}, "cth": {"arm", "glv"}}
 GENDER_CODES = {1: "hm", 2: "hf", 0: "hm"}
 
 
@@ -163,8 +166,14 @@ def item_variation(document: GFF3File) -> tuple[int, int] | None:
     return base_item, variation
 
 
-def head_variation(appearance: object) -> Variation | None:
-    """``HED_DCPa`` → ``hed``/``dcp``/``a`` (the appearance row's head model)."""
+def decapitation_head(appearance: object) -> Variation | None:
+    """``HED_DCPa`` → ``hed``/``dcp``/``a``.
+
+    This is the *decapitation stump* (mesh ``hf_hed_dcp_0.msh``, submesh
+    ``HF_HED_DCP_NeckM1``, material ``uh_hed_dcp``), not a living head: the
+    appearance row points at the gore model used when the character is
+    beheaded. Living heads are morph-built (``uh_*`` parts + ``.mor``).
+    """
     head = str(getattr(appearance, "head", "") or "")
     if head.upper().startswith("HED_"):
         head = head[4:]
@@ -181,24 +190,15 @@ def assemble_body(document: GFF3File, appearance: object, gender: str,
     parts = list(assemble_equipment(document, gender, manager, tables))
     covered = {part.variation.slot for part in parts if part.meshes}
 
-    head = head_variation(appearance)
-    if head is not None:
-        meshes = tuple(
-            mesh.winner.name for mesh in
-            (manager.resolve_variant(name, lod="low") for name in head.mesh_names(gender))
-            if mesh.winner is not None
-        )
-        if meshes:
-            parts.append(Part(item="appearance:head", table="apr_base.gda",
-                              variation=head, meshes=meshes))
-            covered.add("hed")
-
     try:
         naked = tables.table("naked_variation.gda")
     except BodyPartsError:
         naked = {}
+    skipped = set(covered)
+    for slot in covered:
+        skipped |= SLOT_COVERAGE.get(slot, set())
     for variation in naked.values():
-        if variation.slot in covered:
+        if variation.slot in skipped:
             continue
         meshes = tuple(
             mesh.winner.name for mesh in

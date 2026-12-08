@@ -17,6 +17,20 @@ constexpr std::uint32_t kRowCodeField = 10008;
 constexpr std::uint32_t kRowSuffixField = 10009;
 
 constexpr const char* kQualityOrder[] = {"light", "medium", "heavy", "massive", "mage"};
+
+/// A worn piece hides the nude parts of the slots it covers.
+[[nodiscard]] std::vector<std::string> coverage_of(std::string_view slot) {
+  if (slot == "rob") {
+    return {"arm", "glv", "boo"};
+  }
+  if (slot == "arm") {
+    return {"arm"};
+  }
+  if (slot == "cth") {
+    return {"arm", "glv"};
+  }
+  return {};
+}
 constexpr int kMeshVariants[] = {0, 2, 3};
 
 [[nodiscard]] std::string lower_ascii(std::string value) {
@@ -220,7 +234,7 @@ std::vector<std::string> table_candidates(std::string_view item_tag) {
   return ordered;
 }
 
-std::optional<Variation> head_variation(const Appearance& appearance) {
+std::optional<Variation> decapitation_head(const Appearance& appearance) {
   std::string head = appearance.head;
   if (head.size() >= 4 && lower_ascii(head.substr(0, 4)) == "hed_") {
     head = head.substr(4);
@@ -319,19 +333,25 @@ std::vector<Part> assemble_body(const gff3::GFF3File& document, const Appearance
     }
   }
 
-  if (const auto head = head_variation(appearance)) {
-    auto meshes = resolve_meshes(*head, gender, manager);
-    if (!meshes.empty()) {
-      parts.push_back(Part{"appearance:head", "apr_base.gda", *head, std::move(meshes)});
-      covered.push_back("hed");
-    }
-  }
+  // apr_base 10050 is the decapitation stump, not a living head; skip it.
+  static_cast<void>(appearance);
 
   try {
     const auto& naked = tables.table("naked_variation.gda");
     for (const auto& [id, variation] : naked) {
       static_cast<void>(id);
       if (std::find(covered.begin(), covered.end(), variation.slot) != covered.end()) {
+        continue;
+      }
+      bool hidden_by_clothing = false;
+      for (const auto& worn : covered) {
+        const auto hides = coverage_of(worn);
+        if (std::find(hides.begin(), hides.end(), variation.slot) != hides.end()) {
+          hidden_by_clothing = true;
+          break;
+        }
+      }
+      if (hidden_by_clothing) {
         continue;
       }
       auto meshes = resolve_meshes(variation, gender, manager);

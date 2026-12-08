@@ -726,6 +726,17 @@ de referência e dados.
 
 ### Active
 
+- Cabeça de `apr_base` `10050` é o **toco de decapitação**
+  (`hf_hed_dcp_0.msh`, submesh `HF_HED_DCP_NeckM1`, material `uh_hed_dcp`), não
+  a cabeça viva — removida da montagem. Cabeças vivas são morfogênicas
+  (`uh_*` + `.mor`), ainda não implementadas.
+- Peças nuas agora respeitam cobertura de roupa (`SLOT_COVERAGE`: `rob` cobre
+  `arm`/`glv`/`boo`, `arm` cobre `arm`, `cth` cobre `arm`/`glv`): sem pele
+  atravessando o tecido no render.
+- Arquitetura de render documentada em `docs/native/phase-31-render-architecture.md`:
+  hoje só existe rasterizador por software no `dao-view`; o caminho de execução
+  é backend Vulkan com GPU skinning, instancing, culling por submesh, LOD e
+  streaming por sala, mantendo o software como referência determinística.
 - Desempenho do renderizador Python medido e corrigido: 60 s de 67 s eram
   decodificação DDS (páginas decodificadas duas vezes + digest FNV por pixel).
   `read_dds_bytes(digest=False)` + cache em disco de páginas decodificadas levam

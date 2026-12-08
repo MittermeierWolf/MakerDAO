@@ -59,8 +59,8 @@ class VariationTables {
 /// Variation tables to try for an item template tag, best guess first.
 [[nodiscard]] std::vector<std::string> table_candidates(std::string_view item_tag);
 
-/// ``HED_DCPa`` -> ``hed``/``dcp``/``a`` (the appearance row's head model).
-[[nodiscard]] std::optional<Variation> head_variation(const Appearance& appearance);
+/// ``HED_DCPa`` -> ``hed``/``dcp``/``a``: the decapitation stump, not a head.
+[[nodiscard]] std::optional<Variation> decapitation_head(const Appearance& appearance);
 
 /// ``(base_item, model_variation)`` from an item template.
 [[nodiscard]] std::optional<std::pair<int, int>> item_variation(
