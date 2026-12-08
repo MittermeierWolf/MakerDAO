@@ -726,6 +726,15 @@ de referência e dados.
 
 ### Active
 
+- Atores de cutscene vinculados: slots são papel (`MASTER`/`PLAYER`/`HENCHMAN n`/
+  câmera, `template` `tools_null`), câmera/shot do filme (`final`, `behind`,
+  `Camera 2`), ou tag de objeto. Cadeia implementada: `.utc` (direto ou via
+  `Tag → TemplateResRef` da área) → `Appearance Data.Appearance_Type` →
+  `apr_base.gda` (`10003`/`10005`/`10006`/`10010`) → `<modelo>_<n>.mmh`.
+  `C_DOGa.mao` é XML de material, não lista de malhas. Varredura de 120 `.cut`
+  com os objetos de `urn200ar_ruined_temple.are`: 104 atores ligados, 300
+  `part-model` (humanoides montados por partes, sem malha única), 23
+  `needs-area`, 1 `no-mesh`. Porte nativo dos leitores pendente.
 - Variantes de recurso resolvidas: `_ll` (2.581 `.mmh` + 2.581 `.phy`) e
   `_lowlod` (2.928 `.dds`) **não têm** nome sem sufixo no índice, então só são
   alcançáveis pedindo a variante. `variant_candidates()` ordena do mais
