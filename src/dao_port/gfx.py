@@ -16,7 +16,7 @@ import re
 import struct
 import zlib
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 CFX_MAGIC = b"CFX"
 
@@ -83,6 +83,7 @@ class Placement:
     character: int = 0
     matrix: Matrix = field(default_factory=Matrix)
     ratio: int = 0
+    name: str = ""
     has_character: bool = False
     has_matrix: bool = False
     has_ratio: bool = False
@@ -698,7 +699,9 @@ def _place2(body: bytes, pos: int) -> tuple[int, Placement | None]:
         pos += 2
     if flags & 0x20:
         end = body.find(b"\x00", pos)
-        pos = (end + 1) if end >= 0 else pos
+        if end >= 0:
+            placement.name = body[pos:end].decode("utf-8", "replace")
+            pos = end + 1
     if flags & 0x40:
         pos += 2
     return depth, placement
@@ -727,6 +730,11 @@ def _place3(body: bytes, pos: int) -> tuple[int, Placement | None]:
         (placement.ratio,) = struct.unpack_from("<H", body, pos)
         placement.has_ratio = True
         pos += 2
+    if flags1 & 0x20:  # HasName
+        end = body.find(b"\x00", pos)
+        if end >= 0:
+            placement.name = body[pos:end].decode("utf-8", "replace")
+            pos = end + 1
     return depth, placement
 
 
@@ -744,11 +752,12 @@ def _apply(display: dict[int, Placement], depth: int, placement: Placement | Non
                                    matrix=placement.matrix if placement.has_matrix else (
                                        existing.matrix if existing else Matrix()),
                                    ratio=placement.ratio if placement.has_ratio else (
-                                       existing.ratio if existing else 0))
+                                       existing.ratio if existing else 0),
+                                   name=placement.name or (existing.name if existing else ""))
                 display[depth] = merged
         else:
             merged = Placement(character=existing.character, matrix=existing.matrix,
-                               ratio=existing.ratio, has_character=True)
+                               ratio=existing.ratio, name=existing.name, has_character=True)
             if placement.has_matrix:
                 merged.matrix = placement.matrix
             if placement.has_ratio:
@@ -970,7 +979,7 @@ def _draw_image(
     if iw <= 0 or ih <= 0 or w <= 0 or h <= 0:
         return
     a, b, c, d = matrix.a, matrix.b, matrix.c, matrix.d
-    tx, ty = matrix.tx / 20.0, matrix.ty / 20.0
+    tx, ty = matrix.tx, matrix.ty
     det = a * d - b * c
     if abs(det) < 1e-9:
         return
@@ -1063,18 +1072,24 @@ def _draw_display(
     height: int,
     depth: int = 0,
     image_loader=None,
+    frame_overrides: dict[int, int] | None = None,
+    labels: dict[str, str] | None = None,
+    names: tuple[str, ...] = (),
 ) -> None:
     if depth > 24:
         return
     for _, placement in sorted(display.items()):
         world = placement.matrix.then(matrix)
+        # Placement matrices carry twips; drawings are done in pixels.
+        pixels = Matrix(a=world.a, b=world.b, c=world.c, d=world.d,
+                        tx=world.tx / 20.0, ty=world.ty / 20.0)
         shape = movie.shapes.get(placement.character)
         if shape is not None:
             by_style: dict[int, list[list[tuple[float, float]]]] = {}
             for index, color, polygon in shape.polygons:
                 points = []
                 for x, y in polygon:
-                    wx, wy = world.apply(x / 20.0, y / 20.0)
+                    wx, wy = pixels.apply(x / 20.0, y / 20.0)
                     points.append((wx, wy))
                 by_style.setdefault(index, []).append(points)
             for index, polygons in by_style.items():
@@ -1097,7 +1112,11 @@ def _draw_display(
                         if loaded is None:
                             continue
                         rgba, iw, ih = loaded
-                        _draw_image(canvas, width, height, local.then(world), rgba, iw, ih,
+                        _draw_image(canvas, width, height, Matrix(a=local.a, b=local.b,
+                                                                  c=local.c, d=local.d,
+                                                                  tx=(local.tx + world.tx) / 20.0,
+                                                                  ty=(local.ty + world.ty) / 20.0),
+                                    rgba, iw, ih,
                                     box_w, box_h)
             continue
         image = movie.images.get(placement.character)
@@ -1105,21 +1124,32 @@ def _draw_display(
             loaded = image_loader(image.name)
             if loaded is not None:
                 rgba, iw, ih = loaded
-                _draw_image(canvas, width, height, world, rgba, iw, ih, image.width, image.height)
+                _draw_image(canvas, width, height, pixels, rgba, iw, ih, image.width, image.height)
             continue
         text = movie.texts.get(placement.character)
         if text is not None:
+            overlay = None
+            if labels:
+                for ancestor in reversed(names):
+                    if ancestor in labels:
+                        overlay = labels[ancestor]
+                        break
             font = movie.fonts.get(text.font_id)
             if font is not None:
-                _draw_text(canvas, width, height, world, text, font)
+                if overlay is not None:
+                    text = replace(text, text=overlay)
+                _draw_text(canvas, width, height, pixels, text, font)
             continue
         sprite = movie.sprites.get(placement.character)
         if sprite is not None and sprite.frames:
             frame_index = 0
             if placement.ratio and len(sprite.frames) > 1:
                 frame_index = min(len(sprite.frames) - 1, placement.ratio * len(sprite.frames) // 65535)
+            if frame_overrides and placement.character in frame_overrides:
+                frame_index = min(len(sprite.frames) - 1, frame_overrides[placement.character])
+            child_names = names + (placement.name,) if placement.name else names
             _draw_display(movie, sprite.frames[frame_index], world, canvas, width, height, depth + 1,
-                          image_loader)
+                          image_loader, frame_overrides, labels, child_names)
 
 
 def render_frame(data: bytes, width: int = 800, height: int = 600, image_loader=None) -> bytearray:
@@ -1132,7 +1162,6 @@ def render_frame(data: bytes, width: int = 800, height: int = 600, image_loader=
         canvas[index + 2] = b
     _draw_display(movie, movie.root, Matrix(), canvas, width, height, image_loader=image_loader)
     return canvas
-
 
 def write_png(path: str, width: int, height: int, rgba: bytes) -> None:
     raw = bytearray()

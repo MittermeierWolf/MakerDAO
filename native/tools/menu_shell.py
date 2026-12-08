@@ -1,9 +1,13 @@
-"""Compose a start-screen shell from the retail main-menu art.
+"""Render a real UI screen straight from the game's own movie timeline.
 
-This is deliberately *not* a Scaleform or ActionScript interpreter: the real
-menu is assembled at runtime by the movie's 92 AS2 scripts, so we lay the
-screen out with our own UI code and the game's own assets (button bars,
-emblem and the $TitleFont glyphs from gfxfontlib).
+The layout is not authored here: the .gfx timeline already places every button
+(clip names such as ``ResumeGame_mc``), and the ActionScript only calls
+``SetText`` with a talk-table string ref. This tool reproduces exactly that
+split — timeline for geometry, talk table for labels — so the result matches
+the retail screen instead of a hand-made mock.
+
+Used on ``mainmenu.gfx`` (the in-game pause menu): the menu slides in during
+frames 6-12 of ``Menu_mc``, hence the default ``--frame 12``.
 """
 
 from __future__ import annotations
@@ -16,38 +20,37 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from dao_port.gfx import (  # noqa: E402
-    EditText,
     Matrix,
     _draw_display,
-    _draw_image,
-    _draw_text,
     link_imports,
     parse_movie,
     write_png,
 )
 from dao_port.resource_manager import ResourceManager  # noqa: E402
+from dao_port.talk_table import read_talk_table  # noqa: E402
 from render_gfx import ImageLoader  # noqa: E402
 
-LABELS = ["Resume", "Load Game", "Save Game", "Options", "Exit"]
-GOLD = (206, 184, 116, 255)
+# strrefs from the movie's Localization class (__Packages/Localization.as)
+LABEL_STRREFS = {
+    "ResumeGame_mc": (336209, "Resume"),
+    "SaveGame_mc": (336194, "Save Game"),
+    "LoadGame_mc": (169422, "Load Game"),
+    "Options_mc": (169423, "Options"),
+    "Screenshots_mc": (378170, "Online Features"),
+    "Exit_mc": (336210, "Exit Game"),
+}
+
+MENU_SPRITE = 79
 
 
-def _fill_background(canvas: bytearray, movie) -> None:
-    r, g, b = movie.background
-    for index in range(0, len(canvas), 4):
-        canvas[index] = r
-        canvas[index + 1] = g
-        canvas[index + 2] = b
-
-
-def _centered_text(canvas, width, height, text, centre_twips, top_twips, height_twips,
-                   font, colour) -> None:
-    half = 3000.0
-    field = EditText(char_id=0, bounds=(centre_twips - half, top_twips,
-                                        centre_twips + half, top_twips + height_twips),
-                     font_id=font.font_id, font_height=int(height_twips * 0.62),
-                     color=colour, align=2, text=text)
-    _draw_text(canvas, width, height, Matrix(), field, font)
+def _talk_table(root: Path):
+    directory = root / "packages" / "core" / "data" / "talktables"
+    if not directory.is_dir():
+        return None
+    for path in sorted(directory.glob("*.tlk")):
+        if "en-us" in path.name.lower() or "en_us" in path.name.lower():
+            return read_talk_table(path)
+    return None
 
 
 def main() -> int:
@@ -55,6 +58,7 @@ def main() -> int:
     parser.add_argument("root")
     parser.add_argument("out")
     parser.add_argument("--gfx", default="mainmenu.gfx")
+    parser.add_argument("--frame", type=int, default=12, help="Menu_mc settle frame")
     args = parser.parse_args()
 
     manager = ResourceManager(args.root, use_cache=True)
@@ -76,55 +80,33 @@ def main() -> int:
 
     link_imports(movie, load_movie)
 
+    table = None
+    try:
+        table = _talk_table(Path(args.root).expanduser())
+    except Exception as error:  # noqa: BLE001 - labels fall back to English
+        print(f"talk table unavailable: {error}", file=sys.stderr)
+
+    labels: dict[str, str] = {}
+    for clip, (strref, fallback) in LABEL_STRREFS.items():
+        text = table.lookup(strref) if table is not None else None
+        labels[clip] = text or fallback
+
     width, height = movie.stage_width, movie.stage_height
     canvas = bytearray([0, 0, 0, 255]) * (width * height)
-    _fill_background(canvas, movie)
-    _draw_display(movie, movie.root, Matrix(), canvas, width, height, image_loader=loader)
+    r, g, b = movie.background
+    for index in range(0, len(canvas), 4):
+        canvas[index] = r
+        canvas[index + 1] = g
+        canvas[index + 2] = b
 
-    font = movie.fonts.get(6)
-    title = "DRAGON AGE: ORIGINS"
-
-    emblem = loader("ainMenu_I42.dds") if movie.images.get(66) else None
-    if emblem is not None:
-        rgba, iw, ih = emblem
-        scale = 0.42
-        _draw_image(canvas, width, height,
-                    Matrix(a=scale, d=scale, tx=(width / 2.0 - iw * scale / 2.0) * 20.0,
-                           ty=70.0 * 20.0),
-                    rgba, iw, ih, iw, ih)
-
-    if font is not None:
-        _centered_text(canvas, width, height, title, width * 10.0, 40.0, 620, font, GOLD)
-
-    face = None
-    for image_id in (32, 28, 43, 51, 47):
-        image = movie.images.get(image_id)
-        if image is None:
-            continue
-        loaded = loader(image.name)
-        if loaded is not None:
-            face = loaded
-            break
-
-    first_top = height * 20 * 0.42
-    spacing = 78.0
-    for index, label in enumerate(LABELS):
-        top = first_top + index * spacing * 20.0
-        if face is not None:
-            rgba, iw, ih = face
-            _draw_image(canvas, width, height,
-                        Matrix(tx=(width / 2.0 - iw / 2.0) * 20.0, ty=top),
-                        rgba, iw, ih, iw, ih)
-            text_height = ih * 20.0
-        else:
-            text_height = 900.0
-        if font is not None:
-            _centered_text(canvas, width, height, label, width * 10.0, top + 60.0,
-                           text_height, font, GOLD)
+    _draw_display(movie, movie.root, Matrix(), canvas, width, height,
+                  image_loader=loader, frame_overrides={MENU_SPRITE: args.frame}, labels=labels)
 
     write_png(args.out, width, height, bytes(canvas))
-    print(f"{args.gfx}: {width}x{height} buttons={len(LABELS)} text={'yes' if font else 'no'} "
-          f"button_art={'yes' if face else 'no'}")
+    print(f"{args.gfx}: {width}x{height} frame={args.frame} labels={len(labels)} "
+          f"talk_table={'yes' if table else 'no'}")
+    for clip, text in labels.items():
+        print(f"  {clip}: {text!r}")
     print(f"wrote {args.out}")
     return 0
 

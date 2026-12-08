@@ -208,10 +208,23 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   corrigido: `PlaceObject2`/`3` sem personagem (moves) passaram a fazer merge no
   slot em vez de substituí-lo (`has_character/has_matrix/has_ratio`), e o
   `char 0` desapareceu (mainmenu 0/407, load_town 0/4728, load_light 0/96).
-- Sobre os ornatos: o `Background` (depth 1) contém os shapes 58/60 (palco
-  inteiro, 20480×15361) e o sprite 62 (`DefineShape4`, que ainda não parseamos);
-  a arte é compartilhada com as telas de carregamento, então a leitura de
-  "spinner de loading" é compatível com os dados.
+- **UI a partir do próprio timeline (rumo ao 1:1)**: as posições não são
+  inventadas — os clipes já estão no filme (`ResumeGame_mc`, `SaveGame_mc`, …) e
+  o AS2 só faz `SetText(Localization.Strings.LOC_*)`. `Placement` agora carrega
+  o **nome de instância** (PlaceObject2/3 `HasName`) e `_draw_display` aceita
+  `labels` (substitui o texto pelo nome do ancestral) e `frame_overrides`
+  (escolhe o frame do sprite, ex. `Menu_mc` frame 12, onde o menu já deslizou).
+  Corrigido também o erro de unidades: matrizes vinham em twips e os pontos já
+  em pixels, o que jogava texto/objetos aninhados para fora da tela.
+  Resultado verificado em `mainmenu.gfx` (é o menu de pausa, não a tela título):
+  seis botões nas posições do timeline, rótulos vindos do **talk table**
+  (`Resume Game`, `Save Game`, `Load Game`, `Options`, `Player Profile`,
+  `Exit Game`). Pendente: retângulo preto (fill de bitmap sem geometria) e o
+  widget de login no canto.
+- **Tela título** é `startmenu2.gfx`: botões New Game/Load Game/Options/DLC/
+  Credits/Quit (`StartMenu.as`), mas os containers usam `AlignedLayout`
+  (bottom-right/bottom-left) e `ScaleToScreen`, que ainda não implementamos —
+  sem esses comportamentos as posições do timeline não são as finais.
 - **FFDec como oráculo do quadro estático**: a exportação de frames do
   `mainmenu.gfx` sai como retângulos vermelhos/cinza chapados — o FFDec também
   não resolve as imagens externas da GFx (fills de bitmap viram placeholders).

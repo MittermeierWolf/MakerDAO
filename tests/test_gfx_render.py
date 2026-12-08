@@ -134,6 +134,26 @@ def test_fill_polygons_even_odd_hole() -> None:
     assert pixel(10, 10) == 0  # counter stays empty
 
 
+def test_labels_override_text_field(monkeypatch) -> None:
+    import dao_port.gfx as gfx
+
+    captured: list[str] = []
+
+    def fake_draw(canvas, width, height, matrix, text, font):
+        captured.append(text.text)
+
+    monkeypatch.setattr(gfx, "_draw_text", fake_draw)
+    movie = gfx.Movie()
+    movie.texts = {1: gfx.EditText(char_id=1, font_id=1, text="Default")}
+    movie.fonts = {1: gfx.Font(font_id=1)}
+    movie.sprites = {2: gfx.Sprite(frames=[{1: gfx.Placement(character=1, name="TextField")}])}
+    movie.root = {1: gfx.Placement(character=2, name="Exit_mc")}
+    canvas = bytearray([0, 0, 0, 255]) * 100
+    gfx._draw_display(movie, movie.root, gfx.Matrix(), canvas, 10, 10,
+                      labels={"Exit_mc": "Exit Game"})
+    assert captured == ["Exit Game"]
+
+
 def test_parse_edit_text() -> None:
     # id=1, zero RECT, flags: hasText|hasTextColor|hasFont, font 6, height 620,
     # white colour, empty variable name, text "Hi".
