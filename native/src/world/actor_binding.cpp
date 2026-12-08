@@ -166,7 +166,8 @@ std::pair<std::optional<std::string>, std::optional<std::string>> classify_actor
 std::vector<ActorBinding> bind_actors(const CutScene& scene,
                                       const content::ResourceManager& manager,
                                       const AppearanceTable& appearances,
-                                      const AreaTemplates& area_templates) {
+                                      const AreaTemplates& area_templates,
+                                      VariationTables* variations) {
   std::vector<ActorBinding> bindings;
   bindings.reserve(scene.actors.size());
   for (const auto& actor : scene.actors) {
@@ -236,6 +237,10 @@ std::vector<ActorBinding> bind_actors(const CutScene& scene,
     binding.appearance = appearance;
     if (appearance->model.empty()) {
       binding.reason = BindingReason::part_model;
+      if (variations != nullptr && document.root) {
+        binding.parts = assemble_body(document, *appearance, gender_code(*document.root),
+                                      manager, *variations);
+      }
       bindings.push_back(std::move(binding));
       continue;
     }
@@ -261,6 +266,18 @@ std::uint64_t binding_digest(const std::vector<ActorBinding>& bindings) {
     mix(digest, std::to_string(binding.meshes.size()));
     for (const auto& mesh : binding.meshes) {
       mix(digest, lower_ascii(mesh));
+    }
+    mix(digest, std::to_string(binding.parts.size()));
+    for (const auto& part : binding.parts) {
+      mix(digest, part.item);
+      mix(digest, part.table);
+      mix(digest, part.variation.slot);
+      mix(digest, part.variation.code);
+      mix(digest, part.variation.suffix);
+      mix(digest, std::to_string(part.meshes.size()));
+      for (const auto& mesh : part.meshes) {
+        mix(digest, lower_ascii(mesh));
+      }
     }
   }
   return digest;

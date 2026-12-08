@@ -735,8 +735,9 @@ de referência e dados.
   peças. Cabeça sai de `apr_base` `10050` (`HED_DCPa` → `hf_hed_dcpa`) e os slots sem
   equipamento usam `naked_variation.gda` (`arm`/`glv`/`boo`, código `nud`).
   Varredura de 120 `.cut`: 318 atores `part-model` montados (4.503 malhas).
-  Cabelo/morph facial seguem fora (o `.mor` só traz morph); digest nativo
-  permanece sem as partes.
+  Cabelo/morph facial seguem fora (o `.mor` só traz morph). Porte nativo
+  (`VariationTables`/`assemble_body`) incluído no digest, com paridade
+  verificada em `compare_actors.py`.
 - Atores de cutscene vinculados: slots são papel (`MASTER`/`PLAYER`/`HENCHMAN n`/
   câmera, `template` `tools_null`), câmera/shot do filme (`final`, `behind`,
   `Camera 2`), ou tag de objeto. Cadeia implementada: `.utc` (direto ou via

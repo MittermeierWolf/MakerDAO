@@ -37,6 +37,7 @@ add_library(dao_core STATIC
   src/world/area_layout.cpp
   src/world/area_objects.cpp
   src/world/appearance.cpp
+  src/world/body_parts.cpp
   src/world/actor_binding.cpp
   src/world/area_templates.cpp
   src/world/area_scene.cpp
@@ -312,4 +313,9 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-actor-tests PRIVATE dao_core)
   dao_enable_warnings(dao-actor-tests)
   add_test(NAME actor_binding COMMAND dao-actor-tests)
+
+  add_executable(dao-body-tests tests/body_parts_tests.cpp)
+  target_link_libraries(dao-body-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-body-tests)
+  add_test(NAME body_parts COMMAND dao-body-tests)
 endif()

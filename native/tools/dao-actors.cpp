@@ -13,6 +13,7 @@
 #include "dao/content/resource_manager.hpp"
 #include "dao/world/actor_binding.hpp"
 #include "dao/world/appearance.hpp"
+#include "dao/world/body_parts.hpp"
 #include "dao/world/area_objects.hpp"
 #include "dao/world/cutscene.hpp"
 
@@ -107,6 +108,7 @@ int main(int argc, char** argv) {
   try {
     const ResourceManager manager(root);
     const auto appearances = load_appearances(manager);
+    dao::world::VariationTables variations(manager);
     AreaTemplates templates;
     for (const auto& area : areas) {
       for (const auto& [tag, template_name] : load_area(manager, area)) {
@@ -117,7 +119,7 @@ int main(int argc, char** argv) {
     if (cut_name) {
       const auto scene = load_cut(manager, *cut_name);
       const auto bindings =
-          dao::world::bind_actors(scene, manager, appearances, templates);
+          dao::world::bind_actors(scene, manager, appearances, templates, &variations);
       print_bindings(bindings);
       std::cout << "digest " << hex_digest(dao::world::binding_digest(bindings)) << '\n';
       return 0;
@@ -142,7 +144,7 @@ int main(int argc, char** argv) {
         const auto scene = dao::world::parse_cut(manager.read_resolution(resolution),
                                                  resolution.winner->name);
         const auto bindings =
-            dao::world::bind_actors(scene, manager, appearances, templates);
+            dao::world::bind_actors(scene, manager, appearances, templates, &variations);
         ++cuts;
         slots += bindings.size();
         std::size_t cut_bound = 0;

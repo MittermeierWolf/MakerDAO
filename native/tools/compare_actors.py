@@ -14,6 +14,7 @@ from pathlib import Path
 
 from dao_port.actor_binding import bind_actors, binding_digest
 from dao_port.appearance import AppearanceTable
+from dao_port.body_parts import VariationTables
 from dao_port.cutscene import read_cut_bytes
 from dao_port.resource_manager import ResourceManager
 
@@ -43,6 +44,7 @@ def main() -> int:
     rows = native_rows(args.binary, args.root, args.limit)
     manager = ResourceManager(args.root, use_cache=True)
     appearances = AppearanceTable(manager)
+    variations = VariationTables(manager)
 
     checked = 0
     mismatches = 0
@@ -58,7 +60,7 @@ def main() -> int:
             print(f"oracle cannot read {name}: {error}")
             mismatches += 1
             continue
-        bindings = bind_actors(scene.actors, manager, appearances)
+        bindings = bind_actors(scene.actors, manager, appearances, None, variations)
         digest = f"{binding_digest(bindings):016x}"
         checked += 1
         if digest != native_digest or len(bindings) != slots:

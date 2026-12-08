@@ -9,6 +9,7 @@
 
 #include "dao/content/resource_manager.hpp"
 #include "dao/world/appearance.hpp"
+#include "dao/world/body_parts.hpp"
 #include "dao/world/cutscene.hpp"
 
 namespace dao::world {
@@ -39,6 +40,7 @@ struct ActorBinding {
   bool template_found = false;
   const Appearance* appearance = nullptr;
   std::vector<std::string> meshes;
+  std::vector<Part> parts;  ///< humanoid assembly (equipment, head, nude slots)
   BindingReason reason = BindingReason::no_template;
 
   [[nodiscard]] bool bound() const noexcept {
@@ -54,7 +56,8 @@ classify_actor(std::string_view tag);
 
 [[nodiscard]] std::vector<ActorBinding> bind_actors(
     const CutScene& scene, const content::ResourceManager& manager,
-    const AppearanceTable& appearances, const AreaTemplates& area_templates = {});
+    const AppearanceTable& appearances, const AreaTemplates& area_templates = {},
+    VariationTables* variations = nullptr);
 
 /// FNV-1a64 over the digest fields of every binding, in order.
 [[nodiscard]] std::uint64_t binding_digest(const std::vector<ActorBinding>& bindings);

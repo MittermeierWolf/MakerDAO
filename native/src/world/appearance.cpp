@@ -12,6 +12,7 @@ constexpr std::uint32_t kRowListField = 10003;
 constexpr std::uint32_t kRowIdField = 10005;
 constexpr std::uint32_t kRowNameField = 10006;
 constexpr std::uint32_t kRowModelField = 10010;
+constexpr std::uint32_t kRowHeadField = 10050;
 
 [[nodiscard]] std::string clean(std::string text) {
   while (!text.empty() && (text.back() == '\0' || text.back() == '\r')) {
@@ -88,7 +89,8 @@ AppearanceTable AppearanceTable::parse(std::span<const std::byte> data,
       continue;
     }
     parsed.push_back(Appearance{*id, text_field(*entry.structure, kRowNameField),
-                                text_field(*entry.structure, kRowModelField)});
+                                text_field(*entry.structure, kRowModelField),
+                                text_field(*entry.structure, kRowHeadField)});
   }
   return AppearanceTable(std::move(parsed));
 }

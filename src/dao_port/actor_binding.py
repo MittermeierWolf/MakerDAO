@@ -212,6 +212,16 @@ def binding_digest(bindings: tuple[ActorBinding, ...]) -> int:
         digest = _mix(digest, str(len(binding.meshes)))
         for mesh in binding.meshes:
             digest = _mix(digest, mesh.lower())
+        digest = _mix(digest, str(len(binding.parts)))
+        for part in binding.parts:
+            digest = _mix(digest, part.item)
+            digest = _mix(digest, part.table)
+            digest = _mix(digest, part.variation.slot)
+            digest = _mix(digest, part.variation.code)
+            digest = _mix(digest, part.variation.suffix)
+            digest = _mix(digest, str(len(part.meshes)))
+            for mesh in part.meshes:
+                digest = _mix(digest, mesh.lower())
     return digest
 
 

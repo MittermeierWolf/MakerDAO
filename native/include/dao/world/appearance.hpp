@@ -20,6 +20,7 @@ struct Appearance {
   std::uint32_t type_id = 0;
   std::string name;
   std::string model;
+  std::string head;  ///< ``HED_DCPa`` (field ``10050``), empty for non-humanoids
 
   /// Meshes for this appearance (``<model>_<n>.mmh``); resolved by the caller.
   [[nodiscard]] std::vector<std::string> mesh_names() const;

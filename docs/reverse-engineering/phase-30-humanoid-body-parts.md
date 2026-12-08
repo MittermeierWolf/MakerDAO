@@ -55,5 +55,14 @@ outras qualidades da mesma família depois (tolerância a tags fora do padrão).
 - Cabelo e morph facial não entram; um ator fica com cabeça base sem cabelo.
 - A ordem de fallback entre qualidades é inferência; nos casos testados a
   tabela da qualidade declarada acerta.
-- O digest de `compare_actors.py` **não** inclui `parts`, para manter a paridade
-  C++/Python enquanto o porte nativo da montagem não existe.
+- O porte nativo (`dao::world::VariationTables`, `assemble_body`) existe e o
+  digest inclui as partes (item, tabela, slot/código/sufixo, malhas), então a
+  paridade cobre a montagem inteira.
+
+
+## Porte nativo
+
+`dao::world::body_parts` espelha o oráculo: `VariationTables` (cache),
+`table_candidates`, `head_variation`, `assemble_equipment`, `assemble_body`,
+`gender_code`. `ActorBinding.parts` alimenta o digest FNV-1a64 depois das malhas
+diretas, e `dao-actors` monta as partes por padrão.
