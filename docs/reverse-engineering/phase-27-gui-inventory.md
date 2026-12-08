@@ -245,15 +245,14 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   Harness: **2.410/2.461 completos (97,9%)**, **2.390 com polígonos** (era 551),
   2.389 fechados; shape 207 agora bate com o SVG do FFDec (quatro faixas com
   bitmaps 2/3/4). Teste unitário cobre o padding.
-- **Compositing por bitmap continua por `shape.bounds`**: o modelo correto
-  (MATRIX do fill + stencil dos polígonos) foi tentado com as três variantes
-  (stencil em twips, stencil em px, tiling `repeat`) e todas perdem o cenário;
-  os polígonos agora trazem o **próprio FillStyle** (não o índice), o que
-  corrige o mapeamento após `StateNewStyles` (antes todos apontavam para a
-  tabela nova). Detalhe útil: a MATRIX do fill já codifica o esticamento — a
-  faixa 5000–7500 px usa escala ≈24,4 (2045 texels × 24,4/20 ≈ 2495 px), então
-  tiling provavelmente não é necessário; falta entender por que o layer não
-  cobre o palco.
+- **Compositing por bitmap agora usa MATRIX + stencil (e funciona)**. O erro
+  final era de unidade: a MATRIX do fill está em twips, então em espaço de
+  pixel ela precisa ser dividida por 20 em **todos** os termos (a,b,c,d,tx,ty),
+  não só na translação. Com isso o fundo do `startmenu2` (quatro faixas de atlas
+  escaladas ≈24,4 para caber em 2.495 px) volta a cobrir o palco, e o cenário
+  (nuvens, penhasco, espada) aparece no frame estático. Resta o retângulo
+  branco atrás do logo (`startmenu2_IB2.dds`), que é arte/blend específico do
+  logo, não do compositing.
 - **Color transform por canal**: só o alpha (mult/add) é aplicado; RGB
   mult/add é lido e ignorado (suficiente para fades, insuficiente para tints).
 - **FFDec como oráculo do quadro estático**: a exportação de frames do

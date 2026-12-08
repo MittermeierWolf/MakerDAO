@@ -1226,31 +1226,37 @@ def _draw_display(
                 if color is not None:
                     _fill_polygons(canvas, width, height, polygons, color, local_opacity)
             if image_loader is not None:
-                x0, y0, x1, y1 = shape.bounds
-                box_w = int(round((x1 - x0) / 20.0))
-                box_h = int(round((y1 - y0) / 20.0))
-                if box_w > 0 and box_h > 0:
-                    local = Matrix(tx=x0, ty=y0)
-                    seen: set[int] = set()
-                    for style in shape.fills:
-                        if id(style) in seen:
+                for key, style in styles.items():
+                    if not style.bitmap:
+                        continue
+                    image = movie.images.get(style.bitmap)
+                    if image is None:
+                        continue
+                    loaded = image_loader(image.name)
+                    if loaded is None:
+                        continue
+                    rgba, iw, ih = loaded
+                    mapped = style.matrix.then(world)
+                    draw_matrix = Matrix(a=mapped.a / 20.0, b=mapped.b / 20.0,
+                                         c=mapped.c / 20.0, d=mapped.d / 20.0,
+                                         tx=mapped.tx / 20.0, ty=mapped.ty / 20.0)
+                    clip = by_style.get(key)
+                    if clip:
+                        layer = bytearray(width * height * 4)
+                        _draw_image(layer, width, height, draw_matrix, rgba, iw, ih, iw, ih,
+                                    1.0, placement.blend, style.repeat)
+                        stencil = bytearray(width * height * 4)
+                        _fill_polygons(stencil, width, height, clip,
+                                       (255, 255, 255, 255), 1.0)
+                        _composite_mask(canvas, layer, stencil, width, height)
+                    else:
+                        x0, y0, x1, y1 = shape.bounds
+                        box_w = int(round((x1 - x0) / 20.0))
+                        box_h = int(round((y1 - y0) / 20.0))
+                        if box_w <= 0 or box_h <= 0:
                             continue
-                        seen.add(id(style))
-                        if not style.bitmap:
-                            continue
-                        image = movie.images.get(style.bitmap)
-                        if image is None:
-                            continue
-                        loaded = image_loader(image.name)
-                        if loaded is None:
-                            continue
-                        rgba, iw, ih = loaded
-                        _draw_image(canvas, width, height,
-                                    Matrix(a=local.a, b=local.b, c=local.c, d=local.d,
-                                           tx=(local.tx + world.tx) / 20.0,
-                                           ty=(local.ty + world.ty) / 20.0),
-                                    rgba, iw, ih, box_w, box_h, local_opacity,
-                                    placement.blend)
+                        _draw_image(canvas, width, height, draw_matrix, rgba, iw, ih,
+                                    box_w, box_h, local_opacity, placement.blend)
             continue
         image = movie.images.get(placement.character)
         if image is not None and image_loader is not None:
