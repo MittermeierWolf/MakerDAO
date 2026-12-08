@@ -12,8 +12,10 @@ This is the first visible-UI milestone; it is deliberately a subset.
 
 from __future__ import annotations
 
+import re
 import struct
 import zlib
+
 from dataclasses import dataclass, field
 
 CFX_MAGIC = b"CFX"
@@ -387,16 +389,18 @@ def parse_font(payload: bytes, version: int) -> Font | None:
         for _ in range(num_glyphs):
             offsets.append(_read_u32_le(reader) if wide_offsets else _read_u16_le(reader))
         code_table_offset = _read_u32_le(reader) if wide_offsets else _read_u16_le(reader)
+        entry = 4 if wide_offsets else 2
+        base = reader.bit // 8 - (num_glyphs * entry + entry)  # start of the offset table
         font = Font(font_id=font_id, units=20480 if version >= 3 else 1024)
         for index in range(num_glyphs):
-            start = offsets[index]
+            start = base + offsets[index]
             if start >= len(payload):
                 continue
             glyph_reader = BitReader(payload, start * 8)
             fill_bits = glyph_reader.read(4)
             line_bits = glyph_reader.read(4)
             font.glyphs[index] = FontGlyph(polygons=_parse_glyph_records(glyph_reader, fill_bits, line_bits))
-        reader = BitReader(payload, code_table_offset * 8)
+        reader = BitReader(payload, (base + code_table_offset) * 8)
         codes = [reader.read(8) if not wide_codes else _read_u16_le(reader) for _ in range(num_glyphs)]
         if has_layout:
             font.ascent = _read_u16_le(reader)
@@ -995,26 +999,34 @@ def link_imports(movie: Movie, load_movie) -> None:
                 break
 
 
+def _plain_text(markup: str) -> str:
+    if "<" not in markup:
+        return markup
+    text = re.sub(r"<[^>]*>", "", markup)
+    return text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+
+
 def _draw_text(canvas: bytearray, width: int, height: int, matrix: Matrix, text: EditText,
                font: Font) -> None:
-    if not text.text:
+    content = _plain_text(text.text)
+    if not content:
         return
     scale = text.font_height / float(font.units or 1024)
     pen = text.bounds[0]
     baseline = text.bounds[1] + font.ascent * scale
     if text.align == 2:  # centre
         total = 0.0
-        for char in text.text:
+        for char in content:
             glyph = font.glyphs.get(ord(char))
             total += glyph.advance * scale if glyph else text.font_height * 0.5
         pen = (text.bounds[0] + text.bounds[2]) / 2.0 - total / 2.0
-    for char in text.text:
+    for char in content:
         glyph = font.glyphs.get(ord(char))
         if glyph is None:
             pen += text.font_height * 0.5
             continue
         for polygon in glyph.polygons:
-            points = [matrix.apply((pen + x * scale) / 20.0, (baseline - y * scale) / 20.0)
+            points = [matrix.apply((pen + x * scale) / 20.0, (baseline + y * scale) / 20.0)
                       for x, y in polygon]
             _fill_polygons(canvas, width, height, [points], text.color, 1.0)
         pen += glyph.advance * scale

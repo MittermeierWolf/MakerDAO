@@ -7,6 +7,7 @@ from dao_port.gfx import (
     Matrix,
     _draw_image,
     _fill_polygons,
+    _plain_text,
     _read_fill_style,
     _read_u32_le,
     parse_edit_text,
@@ -96,6 +97,12 @@ def test_fill_style_gradient_is_skipped() -> None:
 def test_read_u32_le() -> None:
     reader = BitReader(bytes([0x78, 0x56, 0x34, 0x12]))
     assert _read_u32_le(reader) == 0x12345678
+
+
+def test_plain_text_strips_markup() -> None:
+    markup = '<p align="left"><font face="$TitleFont" color="#ceb874">?LOGIN?</font></p>'
+    assert _plain_text(markup) == "?LOGIN?"
+    assert _plain_text("plain") == "plain"
 
 
 def test_parse_edit_text() -> None:

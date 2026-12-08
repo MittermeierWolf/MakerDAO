@@ -196,10 +196,21 @@ Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
   defeito de offsets **UI32 little-endian** (a fonte id 1 não parseava).
 - `parse_font` extrai glifos (shape records, sem arrays de estilo), tabela de
   códigos, avanços e `ascent/descent`; unidade de em = 20480 para `DefineFont3`.
-- **Pendente**: a geometria dos glifos ainda sai errada (ex.: caixa do `L` =
-  −8072..0) e o desenho não produz pixels. Falta acertar o início dos registros
-  do glifo (bits de fill/line e `fillStyle0/1`) contra um glifo exportado pelo
-  FFDec. Também falta tratar markup `<p>`/`<font>` e alinhamento/margens.
+- **Pendente**: a geometria dos glifos está resolvida — os offsets da fonte são
+  relativos ao **início da tabela de offsets** (não ao início da tag) e a tabela
+  de códigos à mesma base; os glifos usam `numFillBits=1/numLineBits=0` e **Y
+  cresce para baixo**. `L` = 268 pontos, `M` = 722; um teste de desenho produz
+  2.098 pixels numa tela de prova. No quadro estático do `mainmenu` não aparece
+  texto: os dois campos alcançáveis são markup (`?LOGIN?`) do widget de login,
+  provavelmente ocultos no frame 0. Falta tratar alinhamento/margens, kerning e
+  `<font size/color>` do markup.
+- **Bug encontrado no caminho**: `DefineSprite` perde o estado entre frames —
+  nos frames ≥ 1 os `PlaceObject2` de modificação aparecem como `char 0`, ou
+  seja, o display list não é herdado do frame anterior.
+- Sobre os ornatos: o `Background` (depth 1) contém os shapes 58/60 (palco
+  inteiro, 20480×15361) e o sprite 62 (`DefineShape4`, que ainda não parseamos);
+  a arte é compartilhada com as telas de carregamento, então a leitura de
+  "spinner de loading" é compatível com os dados.
 
 ## Distância até a tela inicial
 
