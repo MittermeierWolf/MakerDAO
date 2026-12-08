@@ -2,7 +2,15 @@ from __future__ import annotations
 
 import struct
 
-from dao_port.gfx import BitReader, Matrix, _draw_image, _fill_polygons, parse_movie, render_frame
+from dao_port.gfx import (
+    BitReader,
+    Matrix,
+    _draw_image,
+    _fill_polygons,
+    _read_fill_style,
+    parse_movie,
+    render_frame,
+)
 
 
 def _tag(code: int, payload: bytes) -> bytes:
@@ -65,3 +73,19 @@ def test_render_places_external_image() -> None:
     loader = lambda _name: (bytes([200, 100, 50, 255]) * 4, 2, 2)  # noqa: E731
     canvas = render_frame(body, 8, 8, loader)
     assert canvas[0:4] == bytes([200, 100, 50, 255])
+
+
+def test_fill_style_bitmap_id_is_little_endian() -> None:
+    data = bytes([0x42, 0x1C, 0x00, 0x00, 0x00])  # kind, id=28, empty matrix
+    reader = BitReader(data)
+    style = _read_fill_style(reader, 1)
+    assert style.bitmap == 28
+    assert style.color is None
+
+
+def test_fill_style_gradient_is_skipped() -> None:
+    data = bytes([0x10, 0x00, 0x00])  # kind, empty matrix, zero stops
+    reader = BitReader(data)
+    style = _read_fill_style(reader, 3)
+    assert style.bitmap is None
+    assert style.color is None

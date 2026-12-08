@@ -105,9 +105,23 @@ Diagnóstico de um caso isolado (shape 10, quadrado 64×64 verde do
 fb=1, lb=0) e o `MoveTo` decodifica exatamente (1280,1280), o canto inferior
 direito. A primeira aresta deveria ser δx = −1280 (0xB00 em 12 bits), e esse
 padrão aparece no bitstream **exatamente 2 bits depois** de onde o cabeçalho da
-aresta (tipo 1 + reta 1 + `NumBits` 4) termina. Ou seja, há um deslocamento
-sistemático de 2 bits no cabeçalho do registro de aresta (ou na largura do
-índice de preenchimento). É o próximo ajuste a testar.
+aresta (tipo 1 + reta 1 + `NumBits` 4) termina.
+
+Experimento dos 2 bits: aplicado sobre as **2.424** formas das 68 películas.
+Pular 2 bits no cabeçalho da aresta piora o resultado (227 → 171 formas com
+pontos; 40 → 46 fechadas) e alinhar a matriz dos preenchimentos ou usar RGBA na
+v1 não muda nada. Hipótese rejeitada; o desvio visto no shape 10 é local, não
+global.
+
+Pivô pragmático: os **cabeçalhos** de forma (bounds + `FILLSTYLEARRAY`) são
+confiáveis, e os ids de preenchimento bitmap batem com os ids de
+`GfxExternalImage` (ex.: forma 29 → bitmap 28, bounds 5880×1140 = 294×57 px).
+O leitor agora guarda bounds e fills mesmo quando o registros estouram e compõe
+cada bitmap sobre o retângulo de bounds. O primeiro quadro do `mainmenu.gfx`
+passa a mostrar os ornatos laterais espelhados e uma barra inferior, mas ainda
+sem painel central, botões e texto — falta decodificar de fato os registros de
+aresta e a matriz do preenchimento bitmap. Artefato:
+`native/build/scratch/mainmenu.png`.
 
 ## Distância até a tela inicial
 

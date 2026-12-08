@@ -62,10 +62,12 @@ class Matrix:
 @dataclass
 class FillStyle:
     color: tuple[int, int, int, int] | None  # None for gradients/bitmaps
+    bitmap: int | None = None
 
 
 @dataclass
 class Shape:
+    bounds: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     fills: list[FillStyle] = field(default_factory=list)
     # (fill index, color, flattened polygon in twips)
     polygons: list[tuple[int, tuple[int, int, int, int], list[tuple[float, float]]]] = field(
@@ -294,9 +296,11 @@ def _read_fill_style(reader: BitReader, version: int) -> FillStyle:
                 reader.read(8)
         return FillStyle(color=None)
     if kind in (0x40, 0x41, 0x42, 0x43):
-        reader.read(16)  # bitmap id
+        low = reader.read(8)
+        high = reader.read(8)
+        bitmap_id = low | (high << 8)
         _read_matrix_bits(reader)
-        return FillStyle(color=None)
+        return FillStyle(color=None, bitmap=bitmap_id)
     raise GfxError(f"unknown fill style {kind:#x}")
 
 
@@ -318,7 +322,7 @@ def _read_styles_stream(reader: BitReader, version: int) -> list[FillStyle]:
 def parse_shape(body: bytes, version: int, forced_fill_bits: int | None = None,
                 forced_line_bits: int | None = None) -> Shape:
     pos = 2  # shape id
-    _, _, _, _, pos = _read_rect(body, pos)
+    xmin, xmax, ymin, ymax, pos = _read_rect(body, pos)
     reader = BitReader(body, pos * 8)
     fills = _read_styles_stream(reader, version)
     fill_bits = reader.read(4)
@@ -328,7 +332,7 @@ def parse_shape(body: bytes, version: int, forced_fill_bits: int | None = None,
     if forced_line_bits is not None:
         line_bits = forced_line_bits
 
-    shape = Shape(fills=fills)
+    shape = Shape(bounds=(xmin, ymin, xmax, ymax), fills=fills)
     current = (0.0, 0.0)
     fill0 = 0
     fill1 = 0
@@ -346,61 +350,65 @@ def parse_shape(body: bytes, version: int, forced_fill_bits: int | None = None,
         lists.clear()
 
     while True:
-        move_to = False
-        new_styles = False
-        if reader.read(1) == 0:
-            flags = reader.read(5)
-            if flags == 0:
-                break
-            if flags & 0x01:
-                bits = reader.read(5)
-                current = (float(reader.signed(bits)), float(reader.signed(bits)))
-                move_to = True
-            if flags & 0x02:
-                bits = reader.read(fill_bits)
-                fill0 = bits
-                move_to = True
-            if flags & 0x04:
-                bits = reader.read(fill_bits)
-                fill1 = bits
-                move_to = True
-            if flags & 0x08:
-                reader.read(line_bits)
-            if flags & 0x10:
-                new_styles = True
-        else:
-            straight = reader.read(1)
-            bits = reader.read(4)
-            if straight:
-                dx = reader.signed(bits + 2)
-                dy = reader.signed(bits + 2)
-                end = (current[0] + dx, current[1] + dy)
-                for index in (fill0, fill1):
-                    if index:
-                        lists.setdefault(index, []).append(current)
-                        lists[index].append(end)
+        try:
+            move_to = False
+            new_styles = False
+            if reader.read(1) == 0:
+                flags = reader.read(5)
+                if flags == 0:
+                    break
+                if flags & 0x01:
+                    bits = reader.read(5)
+                    current = (float(reader.signed(bits)), float(reader.signed(bits)))
+                    move_to = True
+                if flags & 0x02:
+                    bits = reader.read(fill_bits)
+                    fill0 = bits
+                    move_to = True
+                if flags & 0x04:
+                    bits = reader.read(fill_bits)
+                    fill1 = bits
+                    move_to = True
+                if flags & 0x08:
+                    reader.read(line_bits)
+                if flags & 0x10:
+                    new_styles = True
             else:
-                cdx = reader.signed(bits + 2)
-                cdy = reader.signed(bits + 2)
-                adx = reader.signed(bits + 2)
-                ady = reader.signed(bits + 2)
-                control = (current[0] + cdx, current[1] + cdy)
-                end = (control[0] + adx, control[1] + ady)
-                for index in (fill0, fill1):
-                    if index:
-                        points = lists.setdefault(index, [])
-                        if not points:
-                            points.append(current)
-                        _flatten_quad(points, current, control, end)
-            current = end
-            continue
+                straight = reader.read(1)
+                bits = reader.read(4)
+                if straight:
+                    dx = reader.signed(bits + 2)
+                    dy = reader.signed(bits + 2)
+                    end = (current[0] + dx, current[1] + dy)
+                    for index in (fill0, fill1):
+                        if index:
+                            lists.setdefault(index, []).append(current)
+                            lists[index].append(end)
+                else:
+                    cdx = reader.signed(bits + 2)
+                    cdy = reader.signed(bits + 2)
+                    adx = reader.signed(bits + 2)
+                    ady = reader.signed(bits + 2)
+                    control = (current[0] + cdx, current[1] + cdy)
+                    end = (control[0] + adx, control[1] + ady)
+                    for index in (fill0, fill1):
+                        if index:
+                            points = lists.setdefault(index, [])
+                            if not points:
+                                points.append(current)
+                            _flatten_quad(points, current, control, end)
+                current = end
+                continue
 
-        if new_styles:
-            fills = _read_styles_stream(reader, version)
-            fill_bits = reader.read(4)
-            line_bits = reader.read(4)
-        if move_to:
-            close_all()
+            if new_styles:
+                fills = _read_styles_stream(reader, version)
+                fill_bits = reader.read(4)
+                line_bits = reader.read(4)
+            if move_to:
+                close_all()
+        except (GfxError, IndexError):
+            # Keep the bounds/fills parsed so far (bitmap fills still composite).
+            break
     close_all()
     return shape
 
@@ -705,6 +713,24 @@ def _draw_display(
                 color = shape.fills[index - 1].color if 0 < index <= len(shape.fills) else None
                 if color is not None:
                     _fill_polygons(canvas, width, height, polygons, color, 1.0)
+            if image_loader is not None:
+                x0, y0, x1, y1 = shape.bounds
+                box_w = int(round((x1 - x0) / 20.0))
+                box_h = int(round((y1 - y0) / 20.0))
+                if box_w > 0 and box_h > 0:
+                    local = Matrix(tx=x0, ty=y0)
+                    for style in shape.fills:
+                        if not style.bitmap:
+                            continue
+                        image = movie.images.get(style.bitmap)
+                        if image is None:
+                            continue
+                        loaded = image_loader(image.name)
+                        if loaded is None:
+                            continue
+                        rgba, iw, ih = loaded
+                        _draw_image(canvas, width, height, local.then(world), rgba, iw, ih,
+                                    box_w, box_h)
             continue
         image = movie.images.get(placement.character)
         if image is not None and image_loader is not None:
