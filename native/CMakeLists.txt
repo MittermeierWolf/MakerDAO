@@ -32,6 +32,7 @@ add_library(dao_core STATIC
   src/physics/phy_scene.cpp
   src/physics/pose.cpp
   src/render/dds.cpp
+  src/render/render.cpp
   src/runtime/runtime.cpp
   src/world/area_collision.cpp
   src/world/area_layout.cpp
@@ -313,6 +314,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-actor-tests PRIVATE dao_core)
   dao_enable_warnings(dao-actor-tests)
   add_test(NAME actor_binding COMMAND dao-actor-tests)
+
+  add_executable(dao-render-tests tests/render_tests.cpp)
+  target_link_libraries(dao-render-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-render-tests)
+  add_test(NAME render COMMAND dao-render-tests)
 
   add_executable(dao-body-tests tests/body_parts_tests.cpp)
   target_link_libraries(dao-body-tests PRIVATE dao_core)

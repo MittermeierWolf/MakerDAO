@@ -58,8 +58,9 @@ Regras:
 
 ## Ordem de implementação
 
-1. `dao::render` com interface + backend **software** movendo o código do
-   `dao-view` (golden images preservadas).
+1. `dao::render` com interface + backend **software** (feito: `render.hpp` +
+   `SoftwareBackend` com z-buffer, filtro de textura e testes de determinismo;
+   o `dao-view` ainda usa o rasterizador próprio e migra no passo 2).
 2. Backend **Vulkan**: swapchain, pipeline cache, uma malha + um material,
    depois skinning em GPU.
 3. `DrawList` com instancing + culling por submesh.

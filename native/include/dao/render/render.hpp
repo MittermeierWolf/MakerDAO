@@ -1,0 +1,122 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace dao::render {
+
+/// 8-bit RGBA colour, un-premultiplied.
+struct Color {
+  std::uint8_t r = 0;
+  std::uint8_t g = 0;
+  std::uint8_t b = 0;
+  std::uint8_t a = 255;
+};
+
+/// Column-major 4x4 matrix (the layout Vulkan and GL both take directly).
+struct Mat4 {
+  float m[16] = {1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F,
+                 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F};
+
+  [[nodiscard]] static Mat4 translation(float x, float y, float z);
+  [[nodiscard]] static Mat4 scale(float x, float y, float z);
+  [[nodiscard]] static Mat4 multiply(const Mat4& left, const Mat4& right);
+  [[nodiscard]] Mat4 operator*(const Mat4& other) const { return multiply(*this, other); }
+};
+
+/// Interleaved vertex: position, normal, texture coordinates.
+struct Vertex {
+  float px = 0.0F;
+  float py = 0.0F;
+  float pz = 0.0F;
+  float nx = 0.0F;
+  float ny = 0.0F;
+  float nz = 1.0F;
+  float u = 0.0F;
+  float v = 0.0F;
+};
+
+/// Immutable geometry, shared by every draw that references it.
+struct MeshData {
+  std::vector<Vertex> vertices;
+  std::vector<std::uint32_t> indices;
+};
+
+/// RGBA8 image used for sampling (``dds`` payloads decoded once, uploaded once).
+struct Texture {
+  std::int32_t width = 0;
+  std::int32_t height = 0;
+  std::vector<std::uint8_t> rgba;
+};
+
+/// One draw: geometry, placement and shading inputs. The backend owns no state
+/// of a caller's; the same item can be reused every frame.
+struct DrawItem {
+  const MeshData* mesh = nullptr;
+  const Texture* texture = nullptr;  ///< null shades with ``colour``
+  Mat4 transform{};
+  Color colour{255, 255, 255, 255};
+};
+
+/// CPU-visible framebuffer result.
+struct Surface {
+  std::int32_t width = 0;
+  std::int32_t height = 0;
+  std::vector<std::uint8_t> rgba;
+
+  [[nodiscard]] const std::uint8_t* pixel(std::int32_t x, std::int32_t y) const;
+};
+
+/// Renderer interface. The software backend is the deterministic reference;
+/// the Vulkan backend (phase-31 next step) implements the same contract.
+class Backend {
+ public:
+  virtual ~Backend() = default;
+
+  /// Start a frame, clearing to ``clear``; the depth buffer resets to far.
+  virtual void begin_frame(std::int32_t width, std::int32_t height, Color clear) = 0;
+
+  /// Submit one draw. Items are rasterised in call order with z-testing.
+  virtual void draw(const DrawItem& item) = 0;
+
+  /// Finish the frame and return the colour buffer (backend may move it).
+  [[nodiscard]] virtual Surface resolve() = 0;
+
+  [[nodiscard]] virtual const char* name() const noexcept = 0;
+};
+
+/// Deterministic CPU rasteriser: z-buffered, nearest-sampled, no threading.
+class SoftwareBackend final : public Backend {
+ public:
+  SoftwareBackend() = default;
+  ~SoftwareBackend() override = default;
+
+  void begin_frame(std::int32_t width, std::int32_t height, Color clear) override;
+  void draw(const DrawItem& item) override;
+  [[nodiscard]] Surface resolve() override;
+  [[nodiscard]] const char* name() const noexcept override { return "software"; }
+
+ private:
+  struct RasterVertex {
+    float x = 0.0F;
+    float y = 0.0F;
+    float z = 0.0F;
+    float w = 1.0F;
+    float u = 0.0F;
+    float v = 0.0F;
+  };
+
+  [[nodiscard]] RasterVertex project(const Vertex& vertex, const Mat4& transform) const;
+  void rasterise(const DrawItem& item, const RasterVertex& a, const RasterVertex& b,
+                 const RasterVertex& c) const;
+
+  std::int32_t width_ = 0;
+  std::int32_t height_ = 0;
+  mutable std::vector<std::uint8_t> color_;
+  mutable std::vector<float> depth_;
+};
+
+}  // namespace dao::render
