@@ -44,6 +44,7 @@ add_library(dao_core STATIC
   src/world/animation.cpp
   src/world/cutscene.cpp
   src/world/cub.cpp
+  src/world/assembly.cpp
   src/world/model_collision.cpp
   src/world/navigation.cpp
   src/world/room_layout.cpp
@@ -165,6 +166,10 @@ dao_enable_warnings(dao-cut)
 add_executable(dao-cub tools/dao-cub.cpp)
 target_link_libraries(dao-cub PRIVATE dao_core)
 dao_enable_warnings(dao-cub)
+
+add_executable(dao-assemble tools/dao-assemble.cpp)
+target_link_libraries(dao-assemble PRIVATE dao_core)
+dao_enable_warnings(dao-assemble)
 
 # The renderer tool is optional: it links SDL2 and is the only presentation
 # binary. The headless runtime and all other tools build without it.

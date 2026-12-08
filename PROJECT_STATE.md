@@ -680,10 +680,20 @@ de referência e dados.
   `compare_cub.py` com 0 divergências de digest.
   `docs/reverse-engineering/phase-25-cub.md`.
 
+- Montagem de cutscene (`.cut`→`.cub`→`.ani`): `src/dao_port/cutscene_assembly.py`
+  e `native/src/world/assembly.cpp` resolvem o stage, o blend tree e cada clipe,
+  montam um plano (nós com clipe/peso/links, atores, `missing`) e amostram os
+  canais num instante `t`. Dois digests FNV-1a64 (plano e amostras@0.5 s)
+  idênticos entre Python e nativo. `dao-assemble` (`--cut`/`--scan`) e
+  `compare_assembly.py`. Exemplo `100082_morrigan_enters.cut`: 63 nós, 62 clipes,
+  0 ausentes, 7 atores, 7.129 amostras@0.5, `plan=0475b5ed5e9441cb`,
+  `samples=e9d5929601196718`. `docs/native/phase-26-cutscene-assembly.md`.
+
 ### Active
 
-- Montar/interpolar a cena de cutscene (`.cut`→`.cub`→`.ani`); semântica dos
-  ids de trilha, da flag `0x1398` e da ordem dos quatro links do `.cub`.
+- Tocar a cena montada: compor o bind do esqueleto, associar nós do `.cub` aos
+  atores e renderizar offscreen; semântica dos ids de trilha, da flag `0x1398` e
+  da ordem dos quatro links do `.cub`.
 - Portar o leitor `.dlg` para `native/src/dialog` com digest idêntico ao oracle
   (a serialização `canonical` já está definida em `dialog.py`).
 - Portar `index_cache.py` só se a construção nativa do índice (~0,5 s) deixar de
@@ -743,7 +753,7 @@ variante de 48 bits `kind=3`), em Python e C++, com paridade de clipes
 
 Próximo passo: `.cut` estrutural **pronto** (Python+C++, 3.156 checks, 0
 divergências, curvas `CURV` decodificadas) e `.cub` **pronto** (blend tree).
-A seguir: montar e interpolar a cena (`.cut`→`.cub`→`.ani`); depois LODs
+A seguir: tocar/renderizar a cena montada (bind, nós↔atores, offscreen); depois LODs
 (`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de busca de
 containers (as duas últimas corroboradas estaticamente, ver
 `docs/reverse-engineering/phase-21-recomp-cross-check.md`).
