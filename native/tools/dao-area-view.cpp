@@ -267,11 +267,15 @@ struct Accumulator {
     box[5] = std::max(box[5], z);
   }
 
-  void append(const RenderModel& model, const Mat4& world) {
+  void append(const RenderModel& model, const Mat4& world,
+              const dao::world::SkinData* skin = nullptr,
+              const dao::world::ModelHierarchy* hierarchy = nullptr) {
+    std::size_t appended = 0;
     for (const auto& submesh : model.submeshes) {
       auto& batch = batches[submesh.material];
       batch.material = submesh.material;
       const auto base = static_cast<std::uint32_t>(vertices.size());
+      std::size_t vertex_index = 0;
       for (const auto& source : submesh.vertices) {
         dao::render::Vertex vertex;
         vertex.px = world.m[0] * source.px + world.m[4] * source.py + world.m[8] * source.pz +
@@ -294,7 +298,23 @@ struct Accumulator {
         vertex.nz = nz;
         vertex.u = source.u;
         vertex.v = source.v;
+        if (skin != nullptr && appended < skin->chunks.size() &&
+            vertex_index < skin->chunks[appended].vertices.size()) {
+          const auto& blend = skin->chunks[appended].vertices[vertex_index];
+          const auto* mapping = hierarchy != nullptr ? hierarchy->palette_for(submesh.name)
+                                                     : nullptr;
+          for (int slot = 0; slot < 4; ++slot) {
+            std::int32_t bone = blend.indices[slot];
+            if (mapping != nullptr && bone >= 0 &&
+                static_cast<std::size_t>(bone) < mapping->size()) {
+              bone = static_cast<std::int32_t>((*mapping)[static_cast<std::size_t>(bone)]);
+            }
+            vertex.bones[slot] = static_cast<std::uint16_t>(bone >= 0 ? bone : 0);
+            vertex.weights[slot] = blend.weights[slot];
+          }
+        }
         vertices.push_back(vertex);
+        ++vertex_index;
         grow_actor(vertex.px, vertex.py, vertex.pz);
         minimum[0] = std::min(minimum[0], vertex.px);
         minimum[1] = std::min(minimum[1], vertex.py);
@@ -306,6 +326,7 @@ struct Accumulator {
       for (const auto index : submesh.indices) {
         indices.push_back(base + index);
       }
+      ++appended;
       // Same geometry, one bucket per material for texturing.
       const auto offset = static_cast<std::uint32_t>(batch.vertices.size());
       batch.vertices.insert(batch.vertices.end(), vertices.begin() + base, vertices.end());
@@ -589,7 +610,10 @@ int main(int argc, char** argv) {
           }
         }
 
-        accumulator.append(model, world);
+        // Carry skin weights and the mapped bone ids per vertex so the same
+        // geometry can be posed on the GPU later (bind pose draws unchanged).
+        const auto skin = dao::world::read_skin_data(mesh);
+        accumulator.append(model, world, &skin, &hierarchy);
         any = true;
       }
       if (any) {

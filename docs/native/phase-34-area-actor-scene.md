@@ -75,6 +75,17 @@ errado, era o recorte/ângulo; o usuário abriu a imagem e o rosto está lá. Li
 registrada: não afirmar geometria faltando a partir de recorte pequeno; medir
 (neste caso o contador de morphs) antes de declarar.
 
+## Pesos de skin por vértice
+
+A geometria acumulada agora carrega `bones[4]`/`weights[4]` por vértice, com os
+índices de blend mapeados pelo palette do sub-mesh (`palette_for`) — é o que o
+caminho de skinning em GPU consome (`DrawItem.palette`).
+
+Verificação: em bind pose o desenho tem de continuar idêntico. Medido
+`area_heads.bmp` (antes) × `area_skin.bmp` (depois), 1000×760: diferença média
+**0,0000**. Ou seja, o formato de vértice mudou sem alterar um pixel — a
+próxima etapa (paleta de pose por ator) usa exatamente esse dado.
+
 ## Limitações (explícitas)
 
 - **Sem skin**: ver abaixo.
