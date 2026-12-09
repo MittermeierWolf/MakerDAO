@@ -111,6 +111,7 @@ struct MaterialTexture {
   bool alpha_test = false;
   /// Hair shell: tinted by the ``.tnt`` palette instead of drawn white.
   bool hair = false;
+  bool tint_luminance = false;
   float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
 };
 
@@ -167,6 +168,16 @@ struct Scene {
     }
   }
   const auto* diffuse = material.diffuse_resname();
+  if (diffuse == nullptr) {
+    // Hair shells carry no ``mml_tDiffuse``: the strand map is the packed
+    // texture, tinted by ``mml_tTintMask`` at draw time.
+    for (const auto& binding : material.textures) {
+      if (binding.name == "mml_tPackedTexture") {
+        diffuse = &binding.resname;
+        break;
+      }
+    }
+  }
   if (diffuse == nullptr) {
     return result;
   }
@@ -563,6 +574,7 @@ struct PreparedScene {
   std::vector<Bounds> bounds;  // per submesh, bind space
   std::vector<bool> alpha_test;  // per submesh, from the material declaration
   std::vector<std::array<float, 4>> tint;  // per submesh texture tint
+  std::vector<bool> tint_luminance;
   std::vector<dao::render::Texture> textures;
   std::vector<dao::render::Mat4> palette;
   bool skinned = false;
@@ -624,6 +636,7 @@ struct PreparedScene {
       prepared.alpha_test.push_back(scene.materials[index].alpha_test);
       prepared.tint.push_back({scene.materials[index].tint[0], scene.materials[index].tint[1],
                                scene.materials[index].tint[2], scene.materials[index].tint[3]});
+      prepared.tint_luminance.push_back(scene.materials[index].tint_luminance);
       const auto& image = scene.materials[index].image;
       texture.width = image.width;
       texture.height = image.height;
@@ -700,6 +713,8 @@ struct PreparedScene {
     if (index < prepared.tint.size()) {
       std::copy(prepared.tint[index].begin(), prepared.tint[index].end(), item.tint);
     }
+    item.tint_luminance =
+        index < prepared.tint_luminance.size() ? prepared.tint_luminance[index] : false;
     if (prepared.skinned) {
       item.palette = prepared.palette.data();
       item.palette_size = prepared.palette.size();
@@ -1075,6 +1090,7 @@ int main(int argc, char** argv) {
           continue;
         }
         std::copy(std::begin(tint), std::end(tint), material.tint);
+        material.tint_luminance = true;
         ++tinted;
       }
       std::cerr << "hair tint " << hair_tint << " applied to " << tinted << " material(s)\n";

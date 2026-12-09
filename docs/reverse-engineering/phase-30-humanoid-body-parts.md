@@ -212,6 +212,36 @@ ator vivo; a cabeça vem da família `cn_hed_*`, escolhida pelo arquétipo/perso
 (provavelmente dados de chargen/genética), não pela linha de aparência. Onde
 essa escolha é gravada continua desconhecido.
 
+## O `.mor` é a receita da cabeça (fase 35)
+
+Correção da fase 30 ("`.mor` carrega só morph facial"). O `.mor` tem **a mesma
+estrutura do `.mop`**: meshes, tints e sliders. `hf_genfl_leliana.mor`
+(`MORP V0.1`, `packages/core/data/face.erf`):
+
+```
+23000 = [HF_UHM_BASa_0, hf_uem_basa_0, hf_har_hb3a_0, '', '', hf_ulm_basa_0]
+23001 = [t1_skn_003, t1_mul_br1, t3_eye_ice, t3_har_org, t1_mue_ro3, t1_mub_re1,
+         '', '', '', '', t1_stb_org, t1_stb_org]
+23002 = 19 sliders de morph (ex. "Sneer"), com 8013/8024/23004..23006
+```
+
+Ou seja: o `.mor` **diz qual cabelo** o ator usa — Leliana é `hf_har_hb3a_0` com
+tint `t3_har_org`. Isso fecha a pergunta "onde está o cabelo de cada ator":
+está no `.mor` apontado por `Appearance Data.HeadMorph` do `.utc` (e
+`HairColor = 0` no mesmo bloco).
+
+Render conferido com `--model hf_har_hb3a_0 --hair-tint t3_har_org`: cabelo
+vermelho-acobreado com mechas, rosto com pele — a personagem é reconhecível como
+Leliana.
+
+### Shading do cabelo
+
+`pn_har_all` não tem `mml_tDiffuse`: o mapa é `mml_tPackedTexture` e o texel
+**não** é cor (multiplicar texel×tint deu magenta). O correto é usar a
+**luminância** do texel como detalhe de mecha e a cor do `tint` como matiz
+(`DrawItem.tint_luminance`). Com `t1_skn_*`/`t3_har_*` vindo do `.mor`, cor e
+detalhe batem.
+
 ## Cor de cabelo: `.tnt` (fase 35)
 
 Os ids de textura do preset (`.mop` campo `23001`: `t3_har_bln`, `t1_skn_001`,
