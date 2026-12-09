@@ -254,9 +254,9 @@ native/build/dao-view "<root>" --model c_chickena_0 --anim c_chicken.wkf.ani \
 # colocação pela área (posição + quaternion do objeto) e vista de frente
 native/build/dao-view "<root>" --assemble --model hf_rob_chaa_0 --model hf_boo_lgta_0 \
   --area urn200ar_ruined_temple --object 3 --offscreen placed.bmp
-native/build/dao-view "<root>" --assemble --model hf_rob_chaa_0 --model hf_uhm_basa_0 \
-  --model hf_uem_basa_0 --model hf_ulm_basa_0 --model hf_har_ha3a_0 \
-  --yaw 3.74 --offscreen head.bmp   # cabeça viva completa (face+olhos+cílios+cabelo)
+native/build/dao-view "<root>" --assemble --model hf_rob_chaa_0 \
+  --morph hf_genfl_leliana.mor --yaw 3.74 --offscreen leliana.bmp
+# ^ cabeça vinda do .mor: meshes (face/olhos/cílios/cabelo) e tint do cabelo
 # cena de área: creatures colocados, montados e texturizados por material
 native/build/dao-area-view "<root>" --area urn200ar_ruined_temple --limit 25 \
   --distance 6 --offscreen area.bmp

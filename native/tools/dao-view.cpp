@@ -103,6 +103,60 @@ struct Camera {
   return true;
 }
 
+/// Head recipe from a ``.mor``: the meshes it composes plus the tint ids that
+/// name its skin, eye and hair palettes (``.tnt``).
+struct HeadMorph {
+  std::vector<std::string> meshes;
+  std::string hair_tint;
+  std::string skin_tint;
+  std::string eye_tint;
+};
+
+[[nodiscard]] HeadMorph load_head_morph(const ResourceManager& manager, std::string_view name) {
+  HeadMorph morph;
+  auto resolution = manager.resolve(name);
+  if (!resolution.winner) {
+    throw std::runtime_error("head morph not found: " + std::string(name));
+  }
+  if (resolution.winner->version && *resolution.winner->version == "V2.2") {
+    throw std::runtime_error("head morph is in protected V2.2 content");
+  }
+  const auto bytes = dao::content::read_entry_payload(manager.root() / resolution.winner->container,
+                                                      resolution.winner->name);
+  const auto document = dao::gff4::parse_gff4(bytes, resolution.winner->name);
+  if (!document.top_level) {
+    return morph;
+  }
+  const auto trim = [](std::string text) {
+    const auto end = text.find('\0');
+    if (end != std::string::npos) {
+      text.resize(end);
+    }
+    return text;
+  };
+  if (const auto* meshes = document.top_level->get(23000); meshes != nullptr) {
+    for (const auto& value : meshes->value.list) {
+      const auto text = trim(value.text);
+      if (!text.empty()) {
+        morph.meshes.push_back(text);
+      }
+    }
+  }
+  if (const auto* textures = document.top_level->get(23001); textures != nullptr) {
+    for (const auto& value : textures->value.list) {
+      const auto text = trim(value.text);
+      if (text.rfind("t3_har_", 0) == 0 && morph.hair_tint.empty()) {
+        morph.hair_tint = text;
+      } else if (text.rfind("t1_skn_", 0) == 0 && morph.skin_tint.empty()) {
+        morph.skin_tint = text;
+      } else if (text.rfind("t3_eye_", 0) == 0 && morph.eye_tint.empty()) {
+        morph.eye_tint = text;
+      }
+    }
+  }
+  return morph;
+}
+
 struct MaterialTexture {
   Image image;
   /// Cutout material (``*Alpha.mat`` or the ``Eyelash`` semantic): zero-alpha
@@ -918,6 +972,7 @@ int main(int argc, char** argv) {
     bool gpu_skin = false;
     int instance_count = 1;
     std::optional<float> yaw_override;
+    std::string morph_name;
     std::string hair_tint;
     std::string area_name;
     int object_index = 0;
@@ -946,6 +1001,8 @@ int main(int argc, char** argv) {
         prefer_vulkan = std::string(argv[++index]) == "vulkan";
       } else if (argument == "--yaw" && index + 1 < argc) {
         yaw_override = std::stof(argv[++index]);
+      } else if (argument == "--morph" && index + 1 < argc) {
+        morph_name = argv[++index];
       } else if (argument == "--hair-tint" && index + 1 < argc) {
         hair_tint = argv[++index];
       } else if (argument == "--area" && index + 1 < argc) {
@@ -1065,6 +1122,18 @@ int main(int argc, char** argv) {
       anim = chosen->clip;
       std::cout << "cutscene " << stage.tag << " cub " << stage.cub << " node " << chosen->name
                 << " clip " << chosen->clip << '\n';
+    }
+    if (!morph_name.empty()) {
+      const auto morph = load_head_morph(manager, morph_name);
+      for (const auto& mesh : morph.meshes) {
+        models.push_back(mesh);
+      }
+      if (hair_tint.empty()) {
+        hair_tint = morph.hair_tint;
+      }
+      std::cerr << "morph " << morph_name << ": " << morph.meshes.size() << " meshes, hair tint "
+                << (morph.hair_tint.empty() ? "-" : morph.hair_tint) << ", skin "
+                << (morph.skin_tint.empty() ? "-" : morph.skin_tint) << '\n';
     }
     std::vector<Scene> scenes;
     scenes.reserve(models.size());

@@ -234,6 +234,12 @@ Render conferido com `--model hf_har_hb3a_0 --hair-tint t3_har_org`: cabelo
 vermelho-acobreado com mechas, rosto com pele — a personagem é reconhecível como
 Leliana.
 
+Consumo no runtime: `dao-view --morph <nome>.mor` lê `23000` (meshes), `23001`
+(tints) e aplica o cabelo e a cor automaticamente —
+`--model hf_rob_chaa_0 --morph hf_genfl_leliana.mor` produz Leliana com cabelo
+vermelho sem passar nada à mão. Tints ainda aplicados só ao cabelo; pele/olhos
+(`t1_skn_*`, `t3_eye_*`) ficam registrados para a próxima passada.
+
 ### Shading do cabelo
 
 `pn_har_all` não tem `mml_tDiffuse`: o mapa é `mml_tPackedTexture` e o texel
