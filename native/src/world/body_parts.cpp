@@ -392,6 +392,20 @@ std::vector<Part> assemble_body(const gff3::GFF3File& document, const Appearance
   } catch (const BodyPartsError&) {
     // No nude table: equipment and head still stand.
   }
+
+  // ``arm`` nude already contains the hands; drawing ``glv`` nude on top
+  // duplicates them (one copy untextured/white in practice).
+  const bool has_arm_skin = std::any_of(parts.begin(), parts.end(), [](const Part& part) {
+    return part.variation.slot == "arm" && !part.meshes.empty();
+  });
+  if (has_arm_skin) {
+    parts.erase(std::remove_if(parts.begin(), parts.end(),
+                               [](const Part& part) {
+                                 return part.variation.slot == "glv" &&
+                                        part.item.rfind("naked:", 0) == 0;
+                               }),
+                parts.end());
+  }
   return parts;
 }
 

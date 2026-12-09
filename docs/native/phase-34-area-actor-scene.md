@@ -104,6 +104,20 @@ Verificação: em bind pose o desenho tem de continuar idêntico. Medido
 **0,0000**. Ou seja, o formato de vértice mudou sem alterar um pixel — a
 próxima etapa (paleta de pose por ator) usa exatamente esse dado.
 
+## Problemas abertos no render do ator (medidos, não resolvidos)
+
+- **Mãos brancas**: continuam sem tom de pele mesmo com o tint aplicado
+  (material `hf_arm_nuda`/`Character.mat`, difusa `hf_arm_nuda_0d.dds`). Não é
+  falta de textura resolvida — é preciso descobrir qual sub-mesh/material
+  desenha a mão (a malha `arm` cobre braço; as mãos podem vir de `glv`
+  equipado, cujo material pode ser outro atlas).
+- **Perna atravessando a bota** (lado direito): geometria de perna aparecendo
+  por cima do tecido/bota; provavelmente peça nua não coberta pela cobertura de
+  roupa (`SLOT_COVERAGE`) ou clip de bind entre partes.
+- Duplicação de luvas nuas: `assemble_body` agora descarta `glv` nu quando há
+  `arm` nu (arm já inclui mão); contagem de vértices do ator testado não mudou
+  (9.572), então esse não era o caso desse ator — mantido como guarda.
+
 ## Limitações (explícitas)
 
 - **Sem skin**: ver abaixo.
