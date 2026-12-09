@@ -45,8 +45,9 @@ Regras:
   7 binds.
 - **GPU skinning**: paleta em storage buffer; 4 pesos/vértice já vêm do `.msh`.
 - **Culling**: frustum por submesh (AABB do `.mmh`), não por ator.
-- **LOD**: os `_ll`/`_lowlod` (fase 28) entram como `MeshHandle` alternativo;
-  escolha por distância/projeção no `DrawList`, resolvida antes do bind.
+- **LOD**: ~~`_ll`/`_lowlod`~~ — corrigido na fase 28: não há pares
+  `X`/`X_ll`, então esses nomes não são níveis de LOD. Troca de LOD precisa de
+  outra fonte (provavelmente dados de área/streaming), ainda não encontrada.
 - **Assincronia**: carregar/parsear `.mmh`/`.msh`/`.dds`/`.mao` em pool de
   threads e subir buffers com staging; nada de decodificar no frame.
 - **Streaming por área**: `RoomLayout`/`AreaLayout` já dão o grafo de salas;
@@ -102,11 +103,14 @@ Regras:
    Paridade instanciada software×Vulkan: **0** de diferença (2 instâncias com
    paletas distintas, 12.288 pixels cobertos). 64 galos animados: 4,6 ms/quadro
    (dominated pelo readback).
+   **Enquadramento por conjunto**: a câmera passa a considerar a fileira de
+   instâncias (`distance >= focal * (spread + modelo) * 1,6 / largura`) — com 64
+   galos, **64 desenhados e 0 descartados**.
    **Culling** no draw list: AABB por submesh (espaço bind) testado contra o
    volume de clip, e o mesmo teste por instância depois de aplicar a matriz do
    modelo. Com 64 galos pedidos, **19 desenhados e 45 descartados**
    (`DAO_VIEW_STATS=1`), sem mudança de imagem dentro do quadro.
-4. LOD por distância usando os `_ll`.
+4. ~~LOD por distância usando os `_ll`~~ (premissa inválida; ver fase 28).
 5. Streaming por sala + job system para decode.
 
 ## Não-objetivos

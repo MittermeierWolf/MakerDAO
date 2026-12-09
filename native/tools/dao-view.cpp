@@ -395,6 +395,18 @@ struct Scene {
   return combined;
 }
 
+[[nodiscard]] float scene_extent(const Scene& scene) {
+  float minimum = std::numeric_limits<float>::max();
+  float maximum = std::numeric_limits<float>::lowest();
+  for (const auto& submesh : scene.model.submeshes) {
+    for (const auto& vertex : submesh.vertices) {
+      minimum = std::min({minimum, vertex.px, vertex.py, vertex.pz});
+      maximum = std::max({maximum, vertex.px, vertex.py, vertex.pz});
+    }
+  }
+  return std::max(maximum - minimum, 1e-3F);
+}
+
 void compute_camera(const Scene& scene, int height, Camera& camera) {
   Vec3 minimum{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
                std::numeric_limits<float>::max()};
@@ -653,6 +665,7 @@ struct PreparedScene {
   }
   const auto surface = backend.resolve();
   if (std::getenv("DAO_VIEW_STATS") != nullptr) {
+    std::cerr << "camera distance " << camera.distance << " focal " << camera.focal << '\n';
     std::cerr << "submeshes " << meshes.size() << " (culled " << submeshes_culled
               << "), instances drawn " << instances_drawn << " (culled " << instances_culled
               << ")\n";
@@ -677,6 +690,13 @@ int render_offscreen(const Scene& scene, int width, int height, const fs::path& 
                      bool prefer_vulkan, int instance_count) {
   Camera camera;
   compute_camera(scene, height, camera);
+  if (instance_count > 1) {
+    // Instance row width plus one model, with a small margin.
+    const float spread = static_cast<float>(instance_count - 1) * 0.35F +
+                         scene_extent(scene);
+    camera.distance = std::max(camera.distance,
+                               camera.focal * spread * 1.6F / static_cast<float>(width));
+  }
   std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height, 0xFF202020u);
   const auto prepared = prepare_scene(scene, instance_count);
   auto backend = make_backend(prefer_vulkan);
@@ -942,6 +962,11 @@ int main(int argc, char** argv) {
       if (repeat > 1) {
         Camera camera;
         compute_camera(scene, height, camera);
+        if (instance_count > 1) {
+          const float spread = static_cast<float>(instance_count - 1) * 0.35F;
+          camera.distance = std::max(camera.distance,
+                                     camera.focal * spread * 1.2F / static_cast<float>(width));
+        }
         const auto prepared = prepare_scene(scene, instance_count);
         auto backend = make_backend(prefer_vulkan);
         const auto started = std::chrono::steady_clock::now();

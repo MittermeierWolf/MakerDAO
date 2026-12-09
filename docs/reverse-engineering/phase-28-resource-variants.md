@@ -16,6 +16,16 @@ contrapartida sem sufixo no índice. Esses 5.509 recursos só são alcançáveis
 pedindo explicitamente a variante; um resolvedor que só tenta o nome literal
 reporta "não encontrado" para todos eles.
 
+## Correção (fase 31)
+
+A hipótese de "LOD baixo" para `_ll` **não se sustenta**: não existe nenhum par
+`X.mmh`/`X_ll.mmh` na instalação — 2.581 `_ll.mmh` sem base e 16.529 `.mmh`
+sem `_ll`, zero interseções nas duas direções. `_ll` é um nome distinto (outra
+classe de asset, provavelmente props já de detalhe reduzido), não uma variante
+alternativa de outra malha. O mesmo vale para as 2.928 `_lowlod.dds`
+(verificado do mesmo jeito). O resolvedor continua útil — sem ele esses
+recursos são inalcançáveis — mas **não** implementa troca de LOD.
+
 ## Implementação
 
 - `variant_candidates(name, gender, lod)` devolve a ordem mais específica →

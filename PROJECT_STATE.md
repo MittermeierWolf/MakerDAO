@@ -735,7 +735,7 @@ de referência e dados.
   atravessando o tecido no render.
 - Arquitetura de render documentada em `docs/native/phase-31-render-architecture.md`:
   hoje só existe rasterizador por software no `dao-view`; o caminho de execução
-  é backend Vulkan com GPU skinning, instancing, culling por submesh, LOD e
+  é backend Vulkan com GPU skinning, instancing, culling por submesh e
   streaming por sala, mantendo o software como referência determinística. Passo 1 completo:
   `dao::render` (`Mat4`, `MeshData`, `Texture`, `DrawItem`, `Backend`) com
   `SoftwareBackend` (z-buffer, perspectiva-correta, luz por vértice, UV repeat)
@@ -756,8 +756,9 @@ de referência e dados.
   Instancing entregue (`draw_instanced`, matriz+paleta por instância, um
   `vkCmdDrawIndexed`): paridade 0 com software em 2 instâncias e 64 galos a
   4,6 ms/quadro. Culling por submesh e por instância implementado no draw list (64 instâncias →
-  19 desenhadas, 45 descartadas). Falta LOD (`_ll`) e enquadramento da câmera
-  pelo conjunto de instâncias.
+  19 desenhadas, 45 descartadas). Correção importante: `_ll` **não** é LOD (0 pares nas duas direções); fase 28
+  e 31 atualizadas. Câmera passa a enquadrar a fileira de instâncias (64/64 desenhados, 0
+  descartados).
 - Desempenho do renderizador Python medido e corrigido: 60 s de 67 s eram
   decodificação DDS (páginas decodificadas duas vezes + digest FNV por pixel).
   `read_dds_bytes(digest=False)` + cache em disco de páginas decodificadas levam
@@ -831,7 +832,8 @@ de referência e dados.
   `emplace` depois de varrer `packages/core/data` e só então `modules/<m>/data`,
   então `packages/core/data` vence `modules` no empate — mas não cobre
   `textures`/`Addins`/camadas, que seguem inferidas.
-- Confirmar o tratamento de `_ll`, `_m`/`_f` e `_a`/`_a2`/`_v`/LODs.
+- Confirmar o tratamento de `_m`/`_f` e `_a`/`_a2`/`_v`; `_ll` já verificado
+  como nome distinto (não é LOD: 0 pares).
 - Confirmar a prioridade entre `modelhierarchies.erf` de módulos/DLCs com o
   mesmo nome `.phy` e verificar essa ordem no runtime nativo.
 - Confirmar por observação a ordem de merge das talk tables (módulo, pacote,
@@ -881,7 +883,7 @@ divergências, curvas `CURV` decodificadas), `.cub` **pronto** (blend tree) e
 `.dlg` **pronto** (1.754 checks, digest idêntico) e GUI **inventariada** (68
 `.gfx` Scaleform, `CFX`+SWF, 38.459 tags; sem `.bik`/áudio indexados).
 A seguir: renderizar um quadro do `mainmenu.gfx` (formas/sprites/texto/atlas).
-Depois LODs (`_ll`), ordem de merge das talk tables, escolha base/`_f` e ordem de
+Depois ordem de merge das talk tables, escolha base/`_f` e ordem de
 busca de containers (as duas últimas corroboradas estaticamente, ver
 `docs/reverse-engineering/phase-21-recomp-cross-check.md`).
 
