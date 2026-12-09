@@ -177,7 +177,24 @@ Recorte de 25 creatures com `--idle --distance 12`, 1100×800: **25/25 com
 geometria, 23 com `.mor`** (os outros 2 não são humanoides), 283.481 vértices /
 365.978 triângulos, **2,17 s** de execução total (índice + parse + deform + raster).
 
-Artefato aberto: nesse enquadramento a imagem sai como **ruído pontilhado**
+**Causa do artefato: câmera dentro da geometria.** Com `--distance 8` na mesma
+cena o quadro sai limpo assim que a distância cresce: `distance 12 → 0.986` de
+pixels extremos (ruído), `25 → 0.002`, `60 → 0.001`. Ou seja, não era o
+rasterizador nem os atores: a câmera ficava dentro da malha e o interior de um
+mesh (atlas esticado) parece "glifos". Medições que sustentam:
+
+- 1..6 atores: 0.003–0.007; 8+ atores: 0.986 — o salto coincide com o alvo da
+  câmera passar a ser um ator grande.
+- `--idle`, `--time 0` e bind pose dão o mesmo resultado → não é skinning.
+- culling (dois sentidos) e supersampling 2× não mudam → não é aliasing.
+
+**Correção**: sem `--distance`, a distância agora vem da altura do ator alvo
+(`2.4 × altura`, mínimo 3) em vez do 6 fixo. Quadro de 8 e 12 atores passa a sair
+limpo (1 figura sólida; sem pontilhado).
+
+Anomalia aberta: no quadro automático de 12 a figura aparece **de cabeça para
+baixo** (com `--distance 5` o mesmo ator saía em pé) — orientação ainda não
+explicada. Abaixo o registro original do artefato:
 (1-bit, dither). Investigado até aqui: (a) **não** há dois atores na mesma
 posição (0 duplicatas em 25), (b) aumentar a resolução de 900×700 para 1800×1400
 reduz mas não elimina, (c) `--supersample 2` (render em dobro + box filter,

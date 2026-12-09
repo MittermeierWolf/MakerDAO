@@ -424,7 +424,9 @@ int main(int argc, char** argv) {
   int width = 1024;
   int height = 768;
   float distance = 6.0F;
+  bool distance_given = false;
   int supersample = 1;
+  std::string tag_filter;
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
@@ -432,6 +434,8 @@ int main(int argc, char** argv) {
     const std::string_view argument = argv[index];
     if (argument == "--area" && index + 1 < argc) {
       area_name = argv[++index];
+    } else if (argument == "--tag" && index + 1 < argc) {
+      tag_filter = argv[++index];
     } else if (argument == "--limit" && index + 1 < argc) {
       limit = std::stoi(argv[++index]);
     } else if (argument == "--offscreen" && index + 1 < argc) {
@@ -442,6 +446,7 @@ int main(int argc, char** argv) {
       height = std::stoi(argv[++index]);
     } else if (argument == "--distance" && index + 1 < argc) {
       distance = std::stof(argv[++index]);
+      distance_given = true;
     } else if (argument == "--supersample" && index + 1 < argc) {
       supersample = std::max(1, std::stoi(argv[++index]));
     } else if (argument == "--idle") {
@@ -918,6 +923,15 @@ int main(int argc, char** argv) {
         nearest_distance = square;
         nearest = index;
       }
+    }
+    // Frame the whole cluster: a fixed distance parks the camera inside a big
+    // actor's geometry (seen from the inside it looks like a glyph stipple).
+    if (!distance_given && !centers.empty()) {
+      // Frame the target actor, not the whole map: pull back by its own height
+      // so the camera never ends up inside its geometry.
+      const auto& box = accumulator.actor_bounds[nearest];
+      const float height = std::max(0.5F, box[4] - box[1]);
+      distance = std::max(3.0F, 2.4F * height);
     }
     const float center_x = centers.empty() ? centroid[0] : centers[nearest][0];
     const float center_y = centers.empty() ? centroid[1] : centers[nearest][1];
