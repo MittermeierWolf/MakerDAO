@@ -171,6 +171,18 @@ roupa com as cores corretas (verificado no quadro).
   `arm` nu (arm já inclui mão); contagem de vértices do ator testado não mudou
   (9.572), então esse não era o caso desse ator — mantido como guarda.
 
+## Carga e artefato (medido)
+
+Recorte de 25 creatures com `--idle --distance 12`, 1100×800: **25/25 com
+geometria, 23 com `.mor`** (os outros 2 não são humanoides), 283.481 vértices /
+365.978 triângulos, **2,17 s** de execução total (índice + parse + deform + raster).
+
+Artefato aberto: nesse enquadramento a imagem sai como **ruído pontilhado**
+(monocromático, tipo dither) em vez de figuras — 0 personagens identificáveis na
+leitura visual. Hipótese: superfícies coincidentes/depth de muitos atores
+sobrepostos no rasterizador por software (a cena de 1 ator renderiza normal).
+Não investigado; registrar antes de usar essa vista como referência.
+
 ## Limitações (explícitas)
 
 - **Sem skin**: ver abaixo.
