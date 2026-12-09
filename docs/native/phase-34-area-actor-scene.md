@@ -33,10 +33,23 @@ creatures 79, tried 25, bound 25, part models 23, vertices 279796, triangles 308
   criaturas mortas colocadas no chão pela própria área, não por erro de
   transformação.
 
+## Texturas (mesma fase)
+
+Cada sub-mesh traz `RenderSubmesh.material` (ex.: `uh_hed_dcp`). A geometria é
+agrupada em **batches por material** e, para cada batch, o `--` agora resolve
+`<material>.mao` → `<Texture Name="mml_tDiffuse" ResName=...>` → `.dds` →
+`decode_rgba8`, desenhando um `DrawItem` por batch com a textura.
+
+Medição no mesmo recorte: **40 materiais, 40 com difusa resolvida**, e o
+cultista central sai com tecido, couro, metal e pele em vez de cinza chapado.
+Payload V2.2 continua sendo recusado (retorna sem textura).
+
 ## Limitações (explícitas)
 
-- **Sem textura**: o quadro é clay render; material/DDS por parte ainda não
-  entra aqui.
+- **Sem skin**: ver abaixo.
+- **Câmera**: a projeção do viewer olha ao longo de -Z (de cima); serve para
+  layout, não é a câmera de jogo. Falta aplicar pitch para um enquadramento
+  horizontal.
 - **Sem skin**: cada malha é desenhada em bind pose; o corpo não é deformado por
   osso (o clip de roupa da fase 30 continua em aberto).
 - **Sem props**: só `creature`; `placeable` (baús, tochas) fica para depois.

@@ -18,9 +18,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <map>
 #include <vector>
 
+#include "dao/content/container.hpp"
 #include "dao/content/resource_manager.hpp"
+#include "dao/render/dds.hpp"
+#include "dao/world/material.hpp"
 #include "dao/gff3/gff3.hpp"
 #include "dao/render/placement.hpp"
 #include "dao/render/render.hpp"
@@ -75,6 +79,49 @@ namespace {
   return static_cast<std::uint32_t>(*number);
 }
 
+/// Resolve ``.mao`` by name and decode its diffuse ``.dds`` once.
+[[nodiscard]] bool load_diffuse(const ResourceManager& manager, std::string_view material_name,
+                                dao::render::Texture& texture) {
+  const auto material_resolution = manager.resolve(std::string(material_name) + ".mao");
+  if (material_resolution.missing()) {
+    return false;
+  }
+  const auto& material_candidate = *material_resolution.winner;
+  if (material_candidate.version && *material_candidate.version == "V2.2") {
+    return false;
+  }
+  const auto material_bytes = dao::content::read_entry_payload(
+      manager.root() / material_candidate.container, material_candidate.name);
+  const auto material = dao::world::parse_mao(material_bytes, material_candidate.name);
+  const auto* diffuse = material.diffuse_resname();
+  if (diffuse == nullptr) {
+    return false;
+  }
+  const auto texture_resolution = manager.resolve(*diffuse);
+  if (texture_resolution.missing()) {
+    return false;
+  }
+  const auto& texture_candidate = *texture_resolution.winner;
+  if (texture_candidate.version && *texture_candidate.version == "V2.2") {
+    return false;
+  }
+  const auto texture_bytes = dao::content::read_entry_payload(
+      manager.root() / texture_candidate.container, texture_candidate.name);
+  const auto dds = dao::render::parse_dds(texture_bytes, texture_candidate.name);
+  texture.width = static_cast<std::int32_t>(dds.header.width);
+  texture.height = static_cast<std::int32_t>(dds.header.height);
+  texture.rgba = dao::render::decode_rgba8(dds);
+  return texture.width > 0 && texture.height > 0;
+}
+
+/// One draw batch: every sub-mesh that shares a material.
+struct Batch {
+  std::string material;
+  dao::render::Texture texture;
+  std::vector<dao::render::Vertex> vertices;
+  std::vector<std::uint32_t> indices;
+};
+
 struct Accumulator {
   std::vector<dao::render::Vertex> vertices;
   std::vector<std::uint32_t> indices;
@@ -86,6 +133,7 @@ struct Accumulator {
                                std::numeric_limits<float>::lowest()};
 
   std::vector<std::array<float, 6>> actor_bounds;  // per-actor world AABB
+  std::map<std::string, Batch> batches;
 
   void begin_actor() { actor_bounds.push_back({std::numeric_limits<float>::max(),
                                                std::numeric_limits<float>::max(),
@@ -106,6 +154,8 @@ struct Accumulator {
 
   void append(const RenderModel& model, const Mat4& world) {
     for (const auto& submesh : model.submeshes) {
+      auto& batch = batches[submesh.material];
+      batch.material = submesh.material;
       const auto base = static_cast<std::uint32_t>(vertices.size());
       for (const auto& source : submesh.vertices) {
         dao::render::Vertex vertex;
@@ -140,6 +190,12 @@ struct Accumulator {
       }
       for (const auto index : submesh.indices) {
         indices.push_back(base + index);
+      }
+      // Same geometry, one bucket per material for texturing.
+      const auto offset = static_cast<std::uint32_t>(batch.vertices.size());
+      batch.vertices.insert(batch.vertices.end(), vertices.begin() + base, vertices.end());
+      for (const auto index : submesh.indices) {
+        batch.indices.push_back(offset + index);
       }
     }
   }
@@ -340,14 +396,24 @@ int main(int argc, char** argv) {
       return 1;
     }
 
-    dao::render::MeshData mesh;
-    mesh.vertices = accumulator.vertices;
-    mesh.indices = accumulator.indices;
     dao::render::SoftwareBackend backend;
     backend.begin_frame(width, height, dao::render::Color{24, 26, 30, 255});
 
-    // Areas scatter actors over hundreds of units; frame the cluster near the
-    // centroid so the render shows a readable group instead of specks.
+    std::vector<dao::render::MeshData> meshes;
+    meshes.reserve(accumulator.batches.size());
+    std::size_t textured = 0;
+    for (auto& [name, batch] : accumulator.batches) {
+      dao::render::MeshData mesh;
+      mesh.vertices = std::move(batch.vertices);
+      mesh.indices = std::move(batch.indices);
+      meshes.push_back(std::move(mesh));
+      if (load_diffuse(manager, name, batch.texture)) {
+        ++textured;
+      }
+    }
+
+    // Areas scatter actors over hundreds of units; frame the actor nearest the
+    // centroid so the render shows a readable character instead of specks.
     std::vector<std::array<float, 3>> centers;
     for (const auto& box : accumulator.actor_bounds) {
       centers.push_back({(box[0] + box[3]) * 0.5F, (box[1] + box[4]) * 0.5F,
@@ -363,59 +429,30 @@ int main(int argc, char** argv) {
     centroid[0] /= count;
     centroid[1] /= count;
     centroid[2] /= count;
-    std::vector<std::size_t> order(centers.size());
-    for (std::size_t index = 0; index < order.size(); ++index) {
-      order[index] = index;
-    }
-    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-      const auto da = (centers[a][0] - centroid[0]) * (centers[a][0] - centroid[0]) +
-                      (centers[a][1] - centroid[1]) * (centers[a][1] - centroid[1]);
-      const auto db = (centers[b][0] - centroid[0]) * (centers[b][0] - centroid[0]) +
-                      (centers[b][1] - centroid[1]) * (centers[b][1] - centroid[1]);
-      return da < db;
-    });
-    std::array<float, 3> minimum{std::numeric_limits<float>::max(),
-                                 std::numeric_limits<float>::max(),
-                                 std::numeric_limits<float>::max()};
-    std::array<float, 3> maximum{std::numeric_limits<float>::lowest(),
-                                 std::numeric_limits<float>::lowest(),
-                                 std::numeric_limits<float>::lowest()};
-    const std::size_t framed = std::min<std::size_t>(8, accumulator.actor_bounds.size());
-    for (std::size_t index = 0; index < framed; ++index) {
-      const auto& box = accumulator.actor_bounds[order[index]];
-      for (int axis = 0; axis < 3; ++axis) {
-        minimum[axis] = std::min(minimum[axis], box[axis]);
-        maximum[axis] = std::max(maximum[axis], box[axis + 3]);
+    std::size_t nearest = 0;
+    float nearest_distance = std::numeric_limits<float>::max();
+    for (std::size_t index = 0; index < centers.size(); ++index) {
+      const auto dx = centers[index][0] - centroid[0];
+      const auto dy = centers[index][1] - centroid[1];
+      const auto square = dx * dx + dy * dy;
+      if (square < nearest_distance) {
+        nearest_distance = square;
+        nearest = index;
       }
     }
-    // Look at the actor nearest the cluster centroid.
-    const auto& target = centers[order.front()];
-    const float center_x = target[0];
-    const float center_y = target[1];
-    const float center_z = target[2];
-    // Frame like a gameplay camera: ~5 world units back from the cluster, which
-    // makes a 1.8-unit actor fill a good part of the frame.
-    const float extent =
-        std::max({maximum[0] - minimum[0], maximum[1] - minimum[1], maximum[2] - minimum[2]});
-    // Same focal/depth projection as dao-view: three-quarter view over the area.
-    const float focal = static_cast<float>(height) * 1.4F;
-    // Areas are large; frame the placed actors rather than the whole map.
+    const float center_x = centers.empty() ? centroid[0] : centers[nearest][0];
+    const float center_y = centers.empty() ? centroid[1] : centers[nearest][1];
+    const float center_z = centers.empty() ? centroid[2] : centers[nearest][2];
 
-    dao::render::Mat4 pitch;
-    const float pitch_angle = 0.0F;
-    pitch.m[5] = std::cos(pitch_angle);
-    pitch.m[6] = std::sin(pitch_angle);
-    pitch.m[9] = -std::sin(pitch_angle);
-    pitch.m[10] = std::cos(pitch_angle);
+    const float focal = static_cast<float>(height) * 1.4F;
     dao::render::Mat4 yaw;
     const float yaw_angle = 0.6F;
     yaw.m[0] = std::cos(yaw_angle);
     yaw.m[2] = -std::sin(yaw_angle);
     yaw.m[8] = std::sin(yaw_angle);
     yaw.m[10] = std::cos(yaw_angle);
-    const auto rotation = Mat4::multiply(yaw, pitch);
     const auto shift = Mat4::translation(-center_x, -center_y, -center_z);
-    const auto model_view = Mat4::multiply(rotation, shift);
+    const auto model_view = Mat4::multiply(yaw, shift);
 
     const float scale_x = 2.0F * focal / static_cast<float>(width);
     const float scale_y = 2.0F * focal / static_cast<float>(height);
@@ -435,14 +472,20 @@ int main(int argc, char** argv) {
     projection.m[10] = projection.m[11];
     projection.m[14] = projection.m[15] - near_plane;
 
-    dao::render::DrawItem item;
-    item.mesh = &mesh;
-    item.texture = nullptr;
-    item.transform = projection;
-    item.normals = Mat4{};
-    item.lit = true;
-    item.colour = dao::render::Color{214, 208, 196, 255};
-    backend.draw(item);
+    std::size_t batch_index = 0;
+    for (auto& [name, batch] : accumulator.batches) {
+      dao::render::DrawItem item;
+      item.mesh = &meshes[batch_index];
+      item.texture = batch.texture.width > 0 ? &batch.texture : nullptr;
+      item.transform = projection;
+      item.normals = Mat4{};
+      item.lit = true;
+      item.colour = dao::render::Color{214, 208, 196, 255};
+      backend.draw(item);
+      ++batch_index;
+    }
+    std::cout << "materials " << accumulator.batches.size() << " (" << textured
+              << " with diffuse texture)\n";
     const auto surface = backend.resolve();
     if (write_bmp(surface, output)) {
       std::cout << "wrote \"" << output << "\" (" << width << 'x' << height << ")\n";

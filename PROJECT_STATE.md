@@ -866,8 +866,8 @@ de referência e dados.
 **Advance feito — `dao-area-view`**: junta área + aparência + corpo + backend.
 `urn200ar_ruined_temple.are`: 79 creatures, 25 tentados, **25 com geometria**
 (23 humanos montados por partes), 279.796 vértices / 308.244 triângulos;
-ver `docs/native/phase-34-area-actor-scene.md`. Faltam textura, skin por ator e
-props (`placeable`).
+ver `docs/native/phase-34-area-actor-scene.md`. Texturas por material entraram (40 materiais, 40 difusas resolvidas, um batch
+por material). Faltam skin por ator, câmera horizontal e props (`placeable`).
 
 Próximo recorte: textura por parte na cena de área (materiais já decodificados
 desde a fase 17) e, em seguida, `placeable`.
