@@ -254,6 +254,31 @@ void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
           color_[offset * 4 + 3] = 255;
           continue;
         }
+        if (item.tint_mask != nullptr && item.tint_mask->width > 0) {
+          const int mx = std::clamp(
+              static_cast<int>(wrapped_u * static_cast<float>(item.tint_mask->width)), 0,
+              item.tint_mask->width - 1);
+          const int my = std::clamp(
+              static_cast<int>(wrapped_v * static_cast<float>(item.tint_mask->height)), 0,
+              item.tint_mask->height - 1);
+          const auto* mask = item.tint_mask->rgba.data() +
+                             (static_cast<std::size_t>(my) * item.tint_mask->width + mx) * 4;
+          const float weight = static_cast<float>(mask[0]) / 255.0F;
+          const auto blend = [&](std::uint8_t channel, int slot) {
+            const float raw = static_cast<float>(channel) * light;
+            const float tinted_value =
+                static_cast<float>(channel) * item.tint[slot] * light;
+            return static_cast<std::uint8_t>(
+                std::clamp(raw + (tinted_value - raw) * weight, 0.0F, 255.0F));
+          };
+          colour = Color{blend(texel[0], 0), blend(texel[1], 1), blend(texel[2], 2), 255};
+          depth_[offset] = depth;
+          color_[offset * 4 + 0] = colour.r;
+          color_[offset * 4 + 1] = colour.g;
+          color_[offset * 4 + 2] = colour.b;
+          color_[offset * 4 + 3] = 255;
+          continue;
+        }
         const auto tinted = [&](std::uint8_t channel, int slot) {
           return static_cast<std::uint8_t>(
               std::clamp(static_cast<float>(channel) * item.tint[slot], 0.0F, 255.0F));

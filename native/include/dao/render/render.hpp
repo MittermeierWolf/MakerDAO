@@ -60,6 +60,9 @@ struct Texture {
 struct DrawItem {
   const MeshData* mesh = nullptr;
   const Texture* texture = nullptr;  ///< null shades with ``colour``
+  /// Optional tint mask sampled with the same UVs: its red channel is the blend
+  /// weight between the raw texel and the tinted texel (skin on clothing atlases).
+  const Texture* tint_mask = nullptr;
   Mat4 transform{};
   /// Rotation applied to normals for shading (translation/perspective excluded).
   Mat4 normals{};

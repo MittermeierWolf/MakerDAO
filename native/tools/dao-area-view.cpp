@@ -87,7 +87,7 @@ namespace {
 /// Resolve ``.mao`` by name and decode its diffuse ``.dds`` once.
 [[nodiscard]] bool load_diffuse(const ResourceManager& manager, std::string_view material_name,
                                 dao::render::Texture& texture, bool& alpha_test,
-                                int& alpha_class) {
+                                int& alpha_class, dao::render::Texture& mask) {
   const auto material_resolution = manager.resolve(std::string(material_name) + ".mao");
   if (material_resolution.missing()) {
     return false;
@@ -134,6 +134,13 @@ namespace {
       alpha_test = true;
     }
   }
+  // Skin regions on clothing atlases are selected by ``mml_tTintMask``.
+  std::string mask_name;
+  for (const auto& binding : material.textures) {
+    if (binding.name == "mml_tTintMask") {
+      mask_name = binding.resname;
+    }
+  }
   const auto* diffuse = material.diffuse_resname();
   if (diffuse == nullptr) {
     return false;
@@ -152,6 +159,17 @@ namespace {
   texture.width = static_cast<std::int32_t>(dds.header.width);
   texture.height = static_cast<std::int32_t>(dds.header.height);
   texture.rgba = dao::render::decode_rgba8(dds);
+  if (!mask_name.empty()) {
+    const auto mask_resolution = manager.resolve(mask_name);
+    if (!mask_resolution.missing()) {
+      const auto mask_bytes = dao::content::read_entry_payload(
+          manager.root() / mask_resolution.winner->container, mask_resolution.winner->name);
+      const auto mask_dds = dao::render::parse_dds(mask_bytes, mask_name);
+      mask.width = static_cast<std::int32_t>(mask_dds.header.width);
+      mask.height = static_cast<std::int32_t>(mask_dds.header.height);
+      mask.rgba = dao::render::decode_rgba8(mask_dds);
+    }
+  }
   return texture.width > 0 && texture.height > 0;
 }
 
@@ -243,6 +261,7 @@ struct Batch {
   std::string material;
   dao::render::Texture texture;
   bool alpha_test = false;
+  dao::render::Texture tint_mask;
   int tint_class = 0;  // 0 none, 1 hair, 2 skin, 3 eyes
   float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
   bool tint_luminance = false;
@@ -766,7 +785,8 @@ int main(int argc, char** argv) {
       mesh.vertices = std::move(batch.vertices);
       mesh.indices = std::move(batch.indices);
       meshes.push_back(std::move(mesh));
-      if (load_diffuse(manager, name, batch.texture, batch.alpha_test, batch.tint_class)) {
+      if (load_diffuse(manager, name, batch.texture, batch.alpha_test, batch.tint_class,
+                       batch.tint_mask)) {
         ++textured;
       }
       const float* source = nullptr;
@@ -779,7 +799,9 @@ int main(int argc, char** argv) {
         auto material_name = name;
         std::transform(material_name.begin(), material_name.end(), material_name.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (material_name.find("_nud") != std::string::npos ||
+        // With a tint mask the atlas itself decides which texels are skin, so
+        // the whole ``Character.mat`` family can take the tint safely.
+        if (batch.tint_mask.width > 0 || material_name.find("_nud") != std::string::npos ||
             material_name.find("_hed") != std::string::npos ||
             material_name.find("_hnd") != std::string::npos) {
           source = skin_colour;
@@ -875,6 +897,7 @@ int main(int argc, char** argv) {
       item.alpha_test = batch.alpha_test;
       std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
       item.tint_luminance = batch.tint_luminance;
+      item.tint_mask = batch.tint_mask.width > 0 ? &batch.tint_mask : nullptr;
       item.colour = dao::render::Color{214, 208, 196, 255};
       backend.draw(item);
       ++batch_index;

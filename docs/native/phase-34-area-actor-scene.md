@@ -122,9 +122,14 @@ pálidas. Sobre as mãos: o traje `hm_cth_comc_0` tem **uma** sub-mesh
 (`HM_CTH_COM_ClothesM1`, material `pm_cth_comc`, `Character.mat`, difusa
 `pm_cth_comc_0d.dds`) — as mãos estão **pintadas no atlas da roupa**, não numa
 malha separada. Tingir aquele material inteiro recoloriria o tecido; o correto é
-multiplicar pelo canal de máscara de tint (`mml_tTintMask`), que o backend ainda
-não aplica. Ou seja: hoje as mãos herdam a cor do atlas (pálida) e devem ficar
-assim até existir o caminho de máscara.
+multiplicar pelo canal de máscara de tint (`mml_tTintMask`).
+
+**Implementado**: `DrawItem.tint_mask` (amostra no mesmo UV; canal R é o peso do
+blend entre texel cru e texel tingido, no backend de software), e o
+`dao-area-view` carrega `mml_tTintMask` do material e aplica em toda a família
+`Character.mat` — a máscara decide quais texels são pele, então o tecido fica
+intacto. Resultado: 6 materiais tintados no ator, mãos em tom de pele pálida e
+roupa com as cores corretas (verificado no quadro).
 
 ## Problemas abertos no render do ator (medidos, não resolvidos)
 
