@@ -47,9 +47,14 @@ Payload V2.2 continua sendo recusado (retorna sem textura).
 ## Limitações (explícitas)
 
 - **Sem skin**: ver abaixo.
-- **Câmera**: a projeção do viewer olha ao longo de -Z (de cima); serve para
-  layout, não é a câmera de jogo. Falta aplicar pitch para um enquadramento
-  horizontal.
+- **Câmera/orientação**: o enquadramento ganhou pitch e yaw, e a troca de eixos
+  do modelo passou a ser `(x, y, z) -> (x, -z, y)` — com `(x, z, -y)` o ator
+  saía **de ponta-cabeça** na cena de área. Isso foi medido por render, não
+  deduzido: as duas variantes foram desenhadas e comparadas. Suspeita em
+  aberto: a troca pode estar compensando a convenção do quaternion de
+  colocação (se a matriz de `placement_matrix` estiver transposta, ela aplica a
+  rotação inversa). Não verificado — o teste de colocação só comparou
+  identidade (0,0,0,1) e "a imagem mudou" para 160°, não o sentido do giro.
 - **Sem skin**: cada malha é desenhada em bind pose; o corpo não é deformado por
   osso (o clip de roupa da fase 30 continua em aberto).
 - **Sem props**: só `creature`; `placeable` (baús, tochas) fica para depois.

@@ -53,9 +53,9 @@ namespace {
   matrix.m[2] = 0.0F;
   matrix.m[4] = 0.0F;
   matrix.m[5] = 0.0F;
-  matrix.m[6] = 1.0F;
+  matrix.m[6] = -1.0F;
   matrix.m[8] = 0.0F;
-  matrix.m[9] = -1.0F;
+  matrix.m[9] = 1.0F;
   matrix.m[10] = 0.0F;
   return matrix;
 }
@@ -468,8 +468,15 @@ int main(int argc, char** argv) {
     yaw.m[2] = -std::sin(yaw_angle);
     yaw.m[8] = std::sin(yaw_angle);
     yaw.m[10] = std::cos(yaw_angle);
+    dao::render::Mat4 pitch;
+    const float pitch_angle = -0.35F;
+    pitch.m[5] = std::cos(pitch_angle);
+    pitch.m[6] = std::sin(pitch_angle);
+    pitch.m[9] = -std::sin(pitch_angle);
+    pitch.m[10] = std::cos(pitch_angle);
+    const auto rotation = Mat4::multiply(yaw, pitch);
     const auto shift = Mat4::translation(-center_x, -center_y, -center_z);
-    const auto model_view = Mat4::multiply(yaw, shift);
+    const auto model_view = Mat4::multiply(rotation, shift);
 
     const float scale_x = 2.0F * focal / static_cast<float>(width);
     const float scale_y = 2.0F * focal / static_cast<float>(height);
