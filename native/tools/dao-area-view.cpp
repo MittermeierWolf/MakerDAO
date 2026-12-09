@@ -32,6 +32,7 @@
 #include "dao/world/appearance.hpp"
 #include "dao/world/area_objects.hpp"
 #include "dao/world/body_parts.hpp"
+#include "dao/gff4/gff4.hpp"
 #include "dao/world/animation.hpp"
 #include "dao/world/model.hpp"
 #include "dao/world/skinning.hpp"
@@ -84,7 +85,8 @@ namespace {
 
 /// Resolve ``.mao`` by name and decode its diffuse ``.dds`` once.
 [[nodiscard]] bool load_diffuse(const ResourceManager& manager, std::string_view material_name,
-                                dao::render::Texture& texture, bool& alpha_test) {
+                                dao::render::Texture& texture, bool& alpha_test,
+                                int& alpha_class) {
   const auto material_resolution = manager.resolve(std::string(material_name) + ".mao");
   if (material_resolution.missing()) {
     return false;
@@ -102,8 +104,16 @@ namespace {
     return text;
   };
   for (const auto& declaration : material.materials) {
-    if (lower(declaration).find("alpha") != std::string::npos) {
+    const auto lowered = lower(declaration);
+    if (lowered.find("alpha") != std::string::npos) {
       alpha_test = true;
+    }
+    if (lowered.find("hair") != std::string::npos) {
+      alpha_class = 1;
+    } else if (lowered.find("face") != std::string::npos && alpha_class == 0) {
+      alpha_class = 2;
+    } else if (lowered.find("eye") != std::string::npos && alpha_class == 0) {
+      alpha_class = 3;
     }
   }
   for (const auto& semantic : material.semantics) {
@@ -132,11 +142,97 @@ namespace {
   return texture.width > 0 && texture.height > 0;
 }
 
+/// Head recipe (``.mor``) of one actor: meshes plus the tint ids of its skin,
+/// eyes and hair.
+struct HeadMorph {
+  std::vector<std::string> meshes;
+  std::string skin_tint;
+  std::string eye_tint;
+  std::string hair_tint;
+};
+
+[[nodiscard]] std::string trim_nul(std::string text) {
+  const auto end = text.find('\0');
+  if (end != std::string::npos) {
+    text.resize(end);
+  }
+  return text;
+}
+
+[[nodiscard]] HeadMorph read_head_morph(const ResourceManager& manager, std::string_view name) {
+  HeadMorph morph;
+  const std::string entry =
+      std::string(name).find('.') == std::string::npos ? std::string(name) + ".mor"
+                                                       : std::string(name);
+  const auto resolution = manager.resolve(entry);
+  if (resolution.missing() || (resolution.winner->version &&
+                               *resolution.winner->version == "V2.2")) {
+    return morph;
+  }
+  const auto bytes =
+      dao::content::read_entry_payload(manager.root() / resolution.winner->container,
+                                       resolution.winner->name);
+  const auto document = dao::gff4::parse_gff4(bytes, resolution.winner->name);
+  if (!document.top_level) {
+    return morph;
+  }
+  if (const auto* meshes = document.top_level->get(23000); meshes != nullptr) {
+    for (const auto& value : meshes->value.list) {
+      const auto text = trim_nul(value.text);
+      if (!text.empty()) {
+        morph.meshes.push_back(text);
+      }
+    }
+  }
+  if (const auto* textures = document.top_level->get(23001); textures != nullptr) {
+    for (const auto& value : textures->value.list) {
+      const auto text = trim_nul(value.text);
+      if (text.rfind("t3_har_", 0) == 0 && morph.hair_tint.empty()) {
+        morph.hair_tint = text;
+      } else if (text.rfind("t1_skn_", 0) == 0 && morph.skin_tint.empty()) {
+        morph.skin_tint = text;
+      } else if (text.rfind("t3_eye_", 0) == 0 && morph.eye_tint.empty()) {
+        morph.eye_tint = text;
+      }
+    }
+  }
+  return morph;
+}
+
+/// Tint palette in a ``.tnt``; hair/eyes use ``14000``, skin carries its tone in
+/// ``14006``.
+[[nodiscard]] bool read_tint(const ResourceManager& manager, std::string_view id,
+                             std::uint32_t field_label, float out[4]) {
+  const auto resolution = manager.resolve(std::string(id) + ".tnt");
+  if (resolution.missing() || (resolution.winner->version &&
+                               *resolution.winner->version == "V2.2")) {
+    return false;
+  }
+  const auto bytes =
+      dao::content::read_entry_payload(manager.root() / resolution.winner->container,
+                                       resolution.winner->name);
+  const auto document = dao::gff4::parse_gff4(bytes, resolution.winner->name);
+  if (!document.top_level) {
+    return false;
+  }
+  const auto* field = document.top_level->get(field_label);
+  if (field == nullptr || field->value.numbers.size() < 4) {
+    return false;
+  }
+  for (int index = 0; index < 4; ++index) {
+    out[index] = static_cast<float>(field->value.numbers[static_cast<std::size_t>(index)]);
+  }
+  return true;
+}
+
 /// One draw batch: every sub-mesh that shares a material.
 struct Batch {
   std::string material;
   dao::render::Texture texture;
   bool alpha_test = false;
+  int tint_class = 0;  // 0 none, 1 hair, 2 skin, 3 eyes
+  float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+  bool tint_luminance = false;
   std::vector<dao::render::Vertex> vertices;
   std::vector<std::uint32_t> indices;
 };
@@ -349,6 +445,9 @@ int main(int argc, char** argv) {
         creatures.push_back(&object);
       }
     }
+    std::string hair_tint;
+    std::string skin_tint;
+    std::string eye_tint;
     std::size_t placed = 0;
     std::size_t bound = 0;
     std::size_t parts = 0;
@@ -376,6 +475,23 @@ int main(int argc, char** argv) {
       if (appearance == nullptr) {
         continue;
       }
+      HeadMorph morph;
+      if (const auto* appearance_data = document.root->find("Appearance Data");
+          appearance_data != nullptr) {
+        if (const auto* structure =
+                std::get_if<dao::gff3::StructPtr>(&appearance_data->value.storage);
+            structure != nullptr && *structure) {
+          if (const auto* head_morph = (*structure)->find("HeadMorph"); head_morph != nullptr) {
+            morph = read_head_morph(manager,
+                                    trim_nul(std::get<std::string>(head_morph->value.storage)));
+          }
+        }
+      }
+      if (hair_tint.empty()) {
+        hair_tint = morph.hair_tint;
+        skin_tint = morph.skin_tint;
+        eye_tint = morph.eye_tint;
+      }
       std::vector<std::string> meshes = appearance->mesh_names();
       if (appearance->model.empty()) {
         const auto body = dao::world::assemble_body(document, *appearance,
@@ -383,7 +499,16 @@ int main(int argc, char** argv) {
                                                     manager, tables);
         meshes.clear();
         for (const auto& part : body) {
+          // A ``.mor`` replaces the generic face/eye/lash placeholders.
+          if (!morph.meshes.empty() && part.item.rfind("head:", 0) == 0) {
+            continue;
+          }
           meshes.insert(meshes.end(), part.meshes.begin(), part.meshes.end());
+        }
+        if (!morph.meshes.empty()) {
+          for (const auto& mesh : morph.meshes) {
+            meshes.push_back(mesh + ".mmh");
+          }
         }
         ++parts;
       }
@@ -482,14 +607,34 @@ int main(int argc, char** argv) {
 
     std::vector<dao::render::MeshData> meshes;
     meshes.reserve(accumulator.batches.size());
+    float hair_colour[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+    float skin_colour[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+    float eye_colour[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+    const bool hair_ok = read_tint(manager, hair_tint, 14000, hair_colour);
+    const bool skin_ok = read_tint(manager, skin_tint, 14006, skin_colour);
+    const bool eye_ok = read_tint(manager, eye_tint, 14000, eye_colour);
+    std::size_t tinted = 0;
     std::size_t textured = 0;
     for (auto& [name, batch] : accumulator.batches) {
       dao::render::MeshData mesh;
       mesh.vertices = std::move(batch.vertices);
       mesh.indices = std::move(batch.indices);
       meshes.push_back(std::move(mesh));
-      if (load_diffuse(manager, name, batch.texture, batch.alpha_test)) {
+      if (load_diffuse(manager, name, batch.texture, batch.alpha_test, batch.tint_class)) {
         ++textured;
+      }
+      const float* source = nullptr;
+      if (batch.tint_class == 1 && hair_ok) {
+        source = hair_colour;
+        batch.tint_luminance = true;
+      } else if (batch.tint_class == 2 && skin_ok) {
+        source = skin_colour;
+      } else if (batch.tint_class == 3 && eye_ok) {
+        source = eye_colour;
+      }
+      if (source != nullptr) {
+        std::copy(source, source + 4, batch.tint);
+        ++tinted;
       }
     }
 
@@ -569,12 +714,14 @@ int main(int argc, char** argv) {
       item.normals = Mat4{};
       item.lit = true;
       item.alpha_test = batch.alpha_test;
+      std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
+      item.tint_luminance = batch.tint_luminance;
       item.colour = dao::render::Color{214, 208, 196, 255};
       backend.draw(item);
       ++batch_index;
     }
     std::cout << "materials " << accumulator.batches.size() << " (" << textured
-              << " with diffuse texture)\n";
+              << " with diffuse texture, " << tinted << " tinted)\n";
     const auto surface = backend.resolve();
     if (write_bmp(surface, output)) {
       std::cout << "wrote \"" << output << "\" (" << width << 'x' << height << ")\n";

@@ -57,6 +57,21 @@ nomes de osso do rig de chargen — em `t=20` a diferença média contra o bind 
 cutscene (fase 26), não de um `.ani` avulso; os `.ani` humanoides "de verdade"
 (`hmm1.*`) estão em container protegido V2.2 e não podem ser lidos.
 
+## Cabeça por ator a partir do `.mor`
+
+Cada `.utc` traz `Appearance Data.HeadMorph` (ex.: `hm_urn000_cultist_archer`,
+sem extensão — é preciso acrescentar `.mor`). O `dao-area-view` lê esse `.mor`
+(`23000` meshes, `23001` tints), **substitui** as malhas genéricas de face/olhos/
+cílios e aplica os tints por classe de material (cabelo `14000` com luminância,
+pele `14006`, olhos `14000`).
+
+Medição no mesmo recorte: 35 materiais, 34 texturizados, **5 tintados** — antes
+eram 33 materiais e 0 tintados. Efeito visível: os atores ganham cabelo próprio
+e pele; num deles o capuz/elmo esconde o cabelo, o que é esperado.
+
+Ressalva: um dos 4 atores apareceu **sem cabeça** no quadro — pode ser morph
+ausente/protegido ou cabeça fora do enquadramento; não investigado ainda.
+
 ## Limitações (explícitas)
 
 - **Sem skin**: ver abaixo.
