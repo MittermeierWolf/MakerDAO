@@ -211,3 +211,26 @@ Conclusão: o campo `10050` (`HED_DCPa`) de `apr_base.gda` **não** é a cabeça
 ator vivo; a cabeça vem da família `cn_hed_*`, escolhida pelo arquétipo/personagem
 (provavelmente dados de chargen/genética), não pela linha de aparência. Onde
 essa escolha é gravada continua desconhecido.
+
+## Cor de cabelo: `.tnt` (fase 35)
+
+Os ids de textura do preset (`.mop` campo `23001`: `t3_har_bln`, `t1_skn_001`,
+`t3_eye_lbl`, …) **não** são DDS: são **`.tnt`** (441 na instalação). Um `.tnt`
+é GFF4 tipo `GFF ` com listas de RGBA em `float`:
+
+```
+t3_har_bln.tnt (336 bytes)
+  14000 = (0.753, 0.710, 0.615, 1.0)   <- cor base (loiro)
+  14001 = (0.380, 0.319, 0.243, 1.0)   <- tom escuro
+  ...
+  14009 = (0.509, 1.000, 0.363, 0.0)
+```
+
+Implementado: `DrawItem.tint[4]` (multiplicado no texel pelo backend software),
+`load_tint()` no viewer lendo `<id>.tnt` → campo `14000`, e
+`dao-view --hair-tint t3_har_bln`. Aplicado apenas a materiais de cabelo
+(declaração com `hair`, ex. `HairAlpha.mat`): cabelo sai loiro em vez de branco,
+pele intacta. Vulkan ainda não aplica o tint (o caminho software é a referência).
+
+`hair_tints.gda` é resíduo de desenvolvimento (Red/Green/Blue → `.tnt`), não a
+tabela de cores.

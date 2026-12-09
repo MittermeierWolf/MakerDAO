@@ -41,6 +41,7 @@
 #include "dao/world/animation.hpp"
 #include "dao/world/cub.hpp"
 #include "dao/world/cutscene.hpp"
+#include "dao/gff4/gff4.hpp"
 #include "dao/render/render.hpp"
 #include "dao/render/vulkan.hpp"
 #include "dao/world/skinning.hpp"
@@ -75,12 +76,42 @@ struct Camera {
   float focal = 400.0F;
 };
 
+/// ``.tnt`` tint palette: GFF4 ``14000``.. are RGBA ramps; ``14000`` is the base.
+[[nodiscard]] bool load_tint(const ResourceManager& manager, std::string_view id,
+                             float out[4]) {
+  const auto resolution = manager.resolve(std::string(id) + ".tnt");
+  if (resolution.missing()) {
+    return false;
+  }
+  const auto& candidate = *resolution.winner;
+  if (candidate.version && *candidate.version == "V2.2") {
+    return false;
+  }
+  const auto bytes = dao::content::read_entry_payload(manager.root() / candidate.container,
+                                                      candidate.name);
+  const auto document = dao::gff4::parse_gff4(bytes, candidate.name);
+  if (!document.top_level) {
+    return false;
+  }
+  const auto* field = document.top_level->get(14000);
+  if (field == nullptr || field->value.numbers.size() < 4) {
+    return false;
+  }
+  for (int index = 0; index < 4; ++index) {
+    out[index] = static_cast<float>(field->value.numbers[static_cast<std::size_t>(index)]);
+  }
+  return true;
+}
+
 struct MaterialTexture {
   Image image;
   /// Cutout material (``*Alpha.mat`` or the ``Eyelash`` semantic): zero-alpha
   /// texels must be dropped instead of drawn, or hair and lashes render as
   /// opaque shells over the face.
   bool alpha_test = false;
+  /// Hair shell: tinted by the ``.tnt`` palette instead of drawn white.
+  bool hair = false;
+  float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
 };
 
 struct Scene {
@@ -122,8 +153,12 @@ struct Scene {
     return text;
   };
   for (const auto& declaration : material.materials) {
-    if (lower(declaration).find("alpha") != std::string::npos) {
+    const auto lowered = lower(declaration);
+    if (lowered.find("alpha") != std::string::npos) {
       result.alpha_test = true;
+    }
+    if (lowered.find("hair") != std::string::npos) {
+      result.hair = true;
     }
   }
   for (const auto& semantic : material.semantics) {
@@ -527,6 +562,7 @@ struct PreparedScene {
   std::vector<dao::render::MeshData> meshes;
   std::vector<Bounds> bounds;  // per submesh, bind space
   std::vector<bool> alpha_test;  // per submesh, from the material declaration
+  std::vector<std::array<float, 4>> tint;  // per submesh texture tint
   std::vector<dao::render::Texture> textures;
   std::vector<dao::render::Mat4> palette;
   bool skinned = false;
@@ -586,6 +622,8 @@ struct PreparedScene {
     dao::render::Texture texture;
     if (index < scene.materials.size()) {
       prepared.alpha_test.push_back(scene.materials[index].alpha_test);
+      prepared.tint.push_back({scene.materials[index].tint[0], scene.materials[index].tint[1],
+                               scene.materials[index].tint[2], scene.materials[index].tint[3]});
       const auto& image = scene.materials[index].image;
       texture.width = image.width;
       texture.height = image.height;
@@ -659,6 +697,9 @@ struct PreparedScene {
     item.normals = rotation;
     item.lit = true;
     item.alpha_test = index < prepared.alpha_test.size() ? prepared.alpha_test[index] : false;
+    if (index < prepared.tint.size()) {
+      std::copy(prepared.tint[index].begin(), prepared.tint[index].end(), item.tint);
+    }
     if (prepared.skinned) {
       item.palette = prepared.palette.data();
       item.palette_size = prepared.palette.size();
@@ -862,6 +903,7 @@ int main(int argc, char** argv) {
     bool gpu_skin = false;
     int instance_count = 1;
     std::optional<float> yaw_override;
+    std::string hair_tint;
     std::string area_name;
     int object_index = 0;
     std::string pose = "bind";
@@ -889,6 +931,8 @@ int main(int argc, char** argv) {
         prefer_vulkan = std::string(argv[++index]) == "vulkan";
       } else if (argument == "--yaw" && index + 1 < argc) {
         yaw_override = std::stof(argv[++index]);
+      } else if (argument == "--hair-tint" && index + 1 < argc) {
+        hair_tint = argv[++index];
       } else if (argument == "--area" && index + 1 < argc) {
         area_name = argv[++index];
       } else if (argument == "--object" && index + 1 < argc) {
@@ -1017,6 +1061,23 @@ int main(int argc, char** argv) {
                                                        : combine(std::move(scenes), 0.2F));
     if (scene.model.submeshes.empty()) {
       throw std::runtime_error("model has no renderable sub-meshes");
+    }
+
+    if (!hair_tint.empty()) {
+      float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+      if (!load_tint(manager, hair_tint, tint)) {
+        std::cerr << "dao-view: tint not found or unusable: " << hair_tint << '\n';
+        return 1;
+      }
+      std::size_t tinted = 0;
+      for (auto& material : scene.materials) {
+        if (!material.hair) {
+          continue;
+        }
+        std::copy(std::begin(tint), std::end(tint), material.tint);
+        ++tinted;
+      }
+      std::cerr << "hair tint " << hair_tint << " applied to " << tinted << " material(s)\n";
     }
 
     if (!area_name.empty()) {

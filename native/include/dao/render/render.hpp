@@ -65,6 +65,9 @@ struct DrawItem {
   Mat4 normals{};
   /// ``false`` uses ``colour`` flat; ``true`` shades by the view-space normal.
   bool lit = false;
+  /// Multiplied into sampled texels (hair/skin tint). White leaves the texture
+  /// untouched; the software backend applies it, the Vulkan path does not yet.
+  float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
   /// Drop texels with zero alpha. DAO materials decide blending by state, and
   /// many diffuse maps carry a fully zero alpha channel that must be ignored.
   bool alpha_test = false;

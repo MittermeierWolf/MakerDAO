@@ -237,9 +237,11 @@ void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
         if (item.alpha_test && texel[3] == 0) {
           continue;
         }
-        colour = Color{static_cast<std::uint8_t>(texel[0] * light),
-                       static_cast<std::uint8_t>(texel[1] * light),
-                       static_cast<std::uint8_t>(texel[2] * light), 255};
+        const auto tinted = [&](std::uint8_t channel, int slot) {
+          return static_cast<std::uint8_t>(
+              std::clamp(static_cast<float>(channel) * item.tint[slot], 0.0F, 255.0F));
+        };
+        colour = Color{tinted(texel[0], 0), tinted(texel[1], 1), tinted(texel[2], 2), 255};
       } else {
         colour = Color{static_cast<std::uint8_t>(item.colour.r * light),
                        static_cast<std::uint8_t>(item.colour.g * light),
