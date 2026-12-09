@@ -178,6 +178,13 @@ geometria, 23 com `.mor`** (os outros 2 não são humanoides), 283.481 vértices
 365.978 triângulos, **2,17 s** de execução total (índice + parse + deform + raster).
 
 Artefato aberto: nesse enquadramento a imagem sai como **ruído pontilhado**
+(1-bit, dither). Investigado até aqui: (a) **não** há dois atores na mesma
+posição (0 duplicatas em 25), (b) aumentar a resolução de 900×700 para 1800×1400
+reduz mas não elimina, (c) `--supersample 2` (render em dobro + box filter,
+implementado) **também não elimina** — logo não é só aliasing de triângulos
+pequenos. Suspeita restante: cobertura/depth do rasterizador por software com
+muitos triângulos sub-pixel; falta instrumentar contagem de fragmentos por
+pixel. Abaixo o registro original:
 (monocromático, tipo dither) em vez de figuras — 0 personagens identificáveis na
 leitura visual. Hipótese: superfícies coincidentes/depth de muitos atores
 sobrepostos no rasterizador por software (a cena de 1 ator renderiza normal).

@@ -424,6 +424,7 @@ int main(int argc, char** argv) {
   int width = 1024;
   int height = 768;
   float distance = 6.0F;
+  int supersample = 1;
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
@@ -441,6 +442,8 @@ int main(int argc, char** argv) {
       height = std::stoi(argv[++index]);
     } else if (argument == "--distance" && index + 1 < argc) {
       distance = std::stof(argv[++index]);
+    } else if (argument == "--supersample" && index + 1 < argc) {
+      supersample = std::max(1, std::stoi(argv[++index]));
     } else if (argument == "--idle") {
       idle = true;
     } else if (argument == "--anim" && index + 1 < argc) {
@@ -832,8 +835,12 @@ int main(int argc, char** argv) {
       return 1;
     }
 
+    // Small triangles alias badly in the software rasteriser (stipple at
+    // distance). Render at ``supersample`` times the size and box-filter down.
+    const int render_width = width * supersample;
+    const int render_height = height * supersample;
     dao::render::SoftwareBackend backend;
-    backend.begin_frame(width, height, dao::render::Color{24, 26, 30, 255});
+    backend.begin_frame(render_width, render_height, dao::render::Color{24, 26, 30, 255});
 
     std::vector<dao::render::MeshData> meshes;
     meshes.reserve(accumulator.batches.size());
@@ -916,7 +923,7 @@ int main(int argc, char** argv) {
     const float center_y = centers.empty() ? centroid[1] : centers[nearest][1];
     const float center_z = centers.empty() ? centroid[2] : centers[nearest][2];
 
-    const float focal = static_cast<float>(height) * 1.4F;
+    const float focal = static_cast<float>(render_height) * 1.4F;
     dao::render::Mat4 yaw;
     const float yaw_angle = 0.6F;
     yaw.m[0] = std::cos(yaw_angle);
@@ -933,8 +940,8 @@ int main(int argc, char** argv) {
     const auto shift = Mat4::translation(-center_x, -center_y, -center_z);
     const auto model_view = Mat4::multiply(rotation, shift);
 
-    const float scale_x = 2.0F * focal / static_cast<float>(width);
-    const float scale_y = 2.0F * focal / static_cast<float>(height);
+    const float scale_x = 2.0F * focal / static_cast<float>(render_width);
+    const float scale_y = 2.0F * focal / static_cast<float>(render_height);
     dao::render::Mat4 projection;
     for (int column = 0; column < 4; ++column) {
       projection.m[column * 4 + 0] = scale_x * model_view.m[column * 4 + 0];
@@ -969,7 +976,33 @@ int main(int argc, char** argv) {
     }
     std::cout << "materials " << accumulator.batches.size() << " (" << textured
               << " with diffuse texture, " << tinted << " tinted)\n";
-    const auto surface = backend.resolve();
+    auto surface = backend.resolve();
+    if (supersample > 1) {
+      dao::render::Surface reduced;
+      reduced.width = width;
+      reduced.height = height;
+      reduced.rgba.assign(static_cast<std::size_t>(width) * height * 4, 0);
+      for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+          int sums[4] = {0, 0, 0, 0};
+          for (int sy = 0; sy < supersample; ++sy) {
+            for (int sx = 0; sx < supersample; ++sx) {
+              const auto* pixel =
+                  surface.pixel(x * supersample + sx, y * supersample + sy);
+              for (int channel = 0; channel < 4; ++channel) {
+                sums[channel] += pixel[channel];
+              }
+            }
+          }
+          auto* target = reduced.rgba.data() + (static_cast<std::size_t>(y) * width + x) * 4;
+          for (int channel = 0; channel < 4; ++channel) {
+            target[channel] =
+                static_cast<std::uint8_t>(sums[channel] / (supersample * supersample));
+          }
+        }
+      }
+      surface = std::move(reduced);
+    }
     if (write_bmp(surface, output)) {
       std::cout << "wrote \"" << output << "\" (" << width << 'x' << height << ")\n";
     } else {
