@@ -69,8 +69,11 @@ Medição no mesmo recorte: 35 materiais, 34 texturizados, **5 tintados** — an
 eram 33 materiais e 0 tintados. Efeito visível: os atores ganham cabelo próprio
 e pele; num deles o capuz/elmo esconde o cabelo, o que é esperado.
 
-Ressalva: um dos 4 atores apareceu **sem cabeça** no quadro — pode ser morph
-ausente/protegido ou cabeça fora do enquadramento; não investigado ainda.
+Cobertura medida: `morphs 6/6` nos 6 atores do recorte, com 103.318 vértices.
+**Correção**: eu havia relatado um ator "sem cabeça" num quadro anterior — estava
+errado, era o recorte/ângulo; o usuário abriu a imagem e o rosto está lá. Lição
+registrada: não afirmar geometria faltando a partir de recorte pequeno; medir
+(neste caso o contador de morphs) antes de declarar.
 
 ## Limitações (explícitas)
 

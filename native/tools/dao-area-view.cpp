@@ -448,6 +448,7 @@ int main(int argc, char** argv) {
     std::string hair_tint;
     std::string skin_tint;
     std::string eye_tint;
+    std::size_t morphs = 0;
     std::size_t placed = 0;
     std::size_t bound = 0;
     std::size_t parts = 0;
@@ -486,6 +487,9 @@ int main(int argc, char** argv) {
                                     trim_nul(std::get<std::string>(head_morph->value.storage)));
           }
         }
+      }
+      if (!morph.meshes.empty()) {
+        ++morphs;
       }
       if (hair_tint.empty()) {
         hair_tint = morph.hair_tint;
@@ -594,8 +598,8 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "area " << area_entry << ": creatures " << creatures.size() << ", tried "
-              << placed << ", bound " << bound << ", part models " << parts << ", vertices "
-              << accumulator.vertices.size() << ", triangles "
+              << placed << ", bound " << bound << ", part models " << parts << ", morphs "
+              << morphs << ", vertices " << accumulator.vertices.size() << ", triangles "
               << accumulator.indices.size() / 3 << '\n';
     if (accumulator.vertices.empty()) {
       std::cerr << "dao-area-view: nothing to render\n";
