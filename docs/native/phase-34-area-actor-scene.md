@@ -192,6 +192,15 @@ mesh (atlas esticado) parece "glifos". Medições que sustentam:
 (`2.4 × altura`, mínimo 3) em vez do 6 fixo. Quadro de 8 e 12 atores passa a sair
 limpo (1 figura sólida; sem pontilhado).
 
+**Cabelo × elmo (resolvido).** O elmo do arqueiro cultista é a peça
+`hm_hlh_l01b_0` — slot **`hlh`**, não `hlm`; a guarda só olhava `hlm` e por isso
+não disparava. Agora `hlh` também esconde o cabelo do `.mor`: o arqueiro aparece
+com o elmo fechado, sem cabelo atravessando e sem camada branca. Nota: a camada
+de mechas `PN_HAR_ALL` (material `pn_har_all`, `mml_tPackedTexture =
+uh_har_0d.dds`) sai com textura 0×0 neste ator — o DDS resolve
+(`packages/core/textures/high/chargentexturepack.gpu.rim`) mas a decodificação
+falha; fica registrado como pendência separada.
+
 Anomalia aberta: no quadro automático de 12 a figura aparece **de cabeça para
 baixo** (com `--distance 5` o mesmo ator saía em pé) — orientação ainda não
 explicada. Abaixo o registro original do artefato:

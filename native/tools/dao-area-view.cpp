@@ -535,6 +535,10 @@ int main(int argc, char** argv) {
       if (static_cast<int>(placed) >= limit) {
         break;
       }
+      if (!tag_filter.empty() &&
+          object->tag.value_or("").find(tag_filter) == std::string::npos) {
+        continue;
+      }
       const auto template_resolution = manager.resolve(*object->template_resref + ".utc");
       ++placed;
       if (template_resolution.missing()) {
@@ -590,7 +594,8 @@ int main(int argc, char** argv) {
         }
         bool wears_helmet = false;
         for (const auto& part : body) {
-          if (part.variation.slot == "hlm" && !part.meshes.empty()) {
+          if ((part.variation.slot == "hlm" || part.variation.slot == "hlh") &&
+              !part.meshes.empty()) {
             wears_helmet = true;
             break;
           }
