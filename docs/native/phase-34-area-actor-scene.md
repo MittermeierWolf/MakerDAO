@@ -57,5 +57,11 @@ Payload V2.2 continua sendo recusado (retorna sem textura).
   identidade (0,0,0,1) e "a imagem mudou" para 160°, não o sentido do giro.
 - **Sem skin**: cada malha é desenhada em bind pose; o corpo não é deformado por
   osso (o clip de roupa da fase 30 continua em aberto).
-- **Sem props**: só `creature`; `placeable` (baús, tochas) fica para depois.
+- **Sem props**: só `creature`. Sondagem feita para `placeable`:
+  `urn200ip_to_village.utp` traz `Appearance = 225`, mas `apr_base.gda` tem
+  **91 linhas** e nenhuma 225 — ou seja, placeables usam **outra tabela de
+  aparência**, ainda não localizada. Nomes de template também não batem com
+  malhas (`urn200ip_to_village.mmh` não existe; 0 de 40 testados). Próxima
+  sonda: achar a tabela `Appearance` de placeables (candidatos: um `.gda` com
+  linhas `plc_*`, ou a tabela usada por `placeable_types_*`).
 - O enquadramento é heurístico (centróide + distância), não uma câmera de jogo.
