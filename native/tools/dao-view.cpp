@@ -43,6 +43,8 @@
 #include "dao/render/render.hpp"
 #include "dao/render/vulkan.hpp"
 #include "dao/world/skinning.hpp"
+#include "dao/render/placement.hpp"
+#include "dao/world/area_objects.hpp"
 
 namespace fs = std::filesystem;
 using dao::content::ResourceManager;
@@ -77,6 +79,9 @@ struct MaterialTexture {
 };
 
 struct Scene {
+  /// World placement from an area object (identity when not placed).
+  bool placed = false;
+  dao::render::Mat4 placement{};
   dao::world::RenderModel model;
   std::vector<MaterialTexture> materials;  // indexed like model.submeshes
   /// Per-submesh blend data, filled only for the GPU skinning path.
@@ -505,6 +510,8 @@ struct PreparedScene {
   std::vector<dao::render::Mat4> palette;
   bool skinned = false;
   int instances = 1;  // duplicate draws (instancing benchmark)
+  bool placed = false;
+  dao::render::Mat4 placement{};
 };
 
 [[nodiscard]] PreparedScene prepare_scene(const Scene& scene, int instances = 1) {
@@ -567,6 +574,8 @@ struct PreparedScene {
   prepared.palette = scene.palette;
   prepared.skinned = !scene.palette.empty();
   prepared.instances = instances;
+  prepared.placed = scene.placed;
+  prepared.placement = scene.placement;
   return prepared;
 }
 
@@ -613,9 +622,11 @@ struct PreparedScene {
   std::size_t instances_drawn = 0;
 
   backend.begin_frame(width, height, dao::render::Color{32, 32, 32, 255});
+  const auto cull_transform =
+      prepared.placed ? dao::render::Mat4::multiply(transform, prepared.placement) : transform;
   for (std::size_t index = 0; index < meshes.size(); ++index) {
     if (index < prepared.bounds.size() &&
-        !visible(prepared.bounds[index], transform)) {
+        !visible(prepared.bounds[index], cull_transform)) {
       ++submeshes_culled;
       continue;
     }
@@ -628,6 +639,15 @@ struct PreparedScene {
     if (prepared.skinned) {
       item.palette = prepared.palette.data();
       item.palette_size = prepared.palette.size();
+    }
+    if (prepared.placed && prepared.instances <= 1) {
+      dao::render::Instance instance;
+      instance.transform = prepared.placement;
+      instance.palette = prepared.skinned ? prepared.palette.data() : nullptr;
+      instance.palette_size = prepared.skinned ? prepared.palette.size() : 0;
+      backend.draw_instanced(*item.mesh, item.texture, transform, item.normals, item.lit,
+                             item.colour, std::span<const dao::render::Instance>(&instance, 1));
+      continue;
     }
     if (prepared.instances > 1) {
       std::vector<dao::render::Instance> instances;
@@ -690,6 +710,11 @@ int render_offscreen(const Scene& scene, int width, int height, const fs::path& 
                      bool prefer_vulkan, int instance_count) {
   Camera camera;
   compute_camera(scene, height, camera);
+  if (scene.placed) {
+    camera.center_x = scene.placement.m[12];
+    camera.center_y = scene.placement.m[13];
+    camera.center_z = scene.placement.m[14];
+  }
   if (instance_count > 1) {
     // Instance row width plus one model, with a small margin.
     const float spread = static_cast<float>(instance_count - 1) * 0.35F +
@@ -809,6 +834,8 @@ int main(int argc, char** argv) {
     int repeat = 1;
     bool gpu_skin = false;
     int instance_count = 1;
+    std::string area_name;
+    int object_index = 0;
     std::string pose = "bind";
     std::string anim;
     std::string cut;
@@ -832,6 +859,10 @@ int main(int argc, char** argv) {
         assemble_parts = true;
       } else if (argument == "--backend" && index + 1 < argc) {
         prefer_vulkan = std::string(argv[++index]) == "vulkan";
+      } else if (argument == "--area" && index + 1 < argc) {
+        area_name = argv[++index];
+      } else if (argument == "--object" && index + 1 < argc) {
+        object_index = std::stoi(argv[++index]);
       } else if (argument == "--instances" && index + 1 < argc) {
         instance_count = std::stoi(argv[++index]);
       } else if (argument == "--gpu-skin") {
@@ -958,14 +989,52 @@ int main(int argc, char** argv) {
       throw std::runtime_error("model has no renderable sub-meshes");
     }
 
+    if (!area_name.empty()) {
+      const std::string area_entry =
+          area_name.find('.') == std::string::npos ? area_name + ".are" : area_name;
+      const auto resolved = manager.resolve(area_entry);
+      if (resolved.missing()) {
+        std::cerr << "dao-view: area not found: " << area_name << '\n';
+        return 1;
+      }
+      const auto area = dao::world::read_area_objects_from_rim(
+          manager.root() / resolved.winner->container, resolved.winner->name);
+      std::vector<const dao::world::AreaObject*> candidates;
+      for (const auto& object : area.objects) {
+        if (object.kind == "creature" || object.kind == "placeable") {
+          candidates.push_back(&object);
+        }
+      }
+      if (candidates.empty()) {
+        std::cerr << "dao-view: area has no placed creatures: " << area_name << '\n';
+        return 1;
+      }
+      const auto chosen =
+          static_cast<std::size_t>(std::max(0, object_index)) % candidates.size();
+      const auto& object = *candidates[chosen];
+      scene.placed = true;
+      scene.placement = dao::render::placement_matrix(object.position, object.orientation);
+      std::cerr << "placed " << object.kind << " #" << chosen << " tag "
+                << object.tag.value_or("-") << " at (" << object.position[0] << ", "
+                << object.position[1] << ", " << object.position[2] << ") yaw quaternion ("
+                << object.orientation[0] << ", " << object.orientation[1] << ", "
+                << object.orientation[2] << ", " << object.orientation[3] << ")\n";
+    }
+
     if (!offscreen.empty()) {
       if (repeat > 1) {
         Camera camera;
         compute_camera(scene, height, camera);
+        if (scene.placed) {
+          camera.center_x = scene.placement.m[12];
+          camera.center_y = scene.placement.m[13];
+          camera.center_z = scene.placement.m[14];
+        }
         if (instance_count > 1) {
-          const float spread = static_cast<float>(instance_count - 1) * 0.35F;
+          const float spread =
+              static_cast<float>(instance_count - 1) * 0.35F + scene_extent(scene);
           camera.distance = std::max(camera.distance,
-                                     camera.focal * spread * 1.2F / static_cast<float>(width));
+                                     camera.focal * spread * 1.6F / static_cast<float>(width));
         }
         const auto prepared = prepare_scene(scene, instance_count);
         auto backend = make_backend(prefer_vulkan);

@@ -32,6 +32,7 @@ add_library(dao_core STATIC
   src/physics/phy_scene.cpp
   src/physics/pose.cpp
   src/render/dds.cpp
+  src/render/placement.cpp
   src/render/render.cpp
   src/runtime/runtime.cpp
   src/world/area_collision.cpp
@@ -238,6 +239,10 @@ endif()
 
 if(DAO_BUILD_TESTS)
   enable_testing()
+  add_executable(dao-placement-tests tests/placement_tests.cpp)
+  target_link_libraries(dao-placement-tests PRIVATE dao_core)
+  add_test(NAME placement COMMAND dao-placement-tests)
+
   add_executable(dao-container-tests tests/container_tests.cpp)
   target_link_libraries(dao-container-tests PRIVATE dao_core)
   dao_enable_warnings(dao-container-tests)

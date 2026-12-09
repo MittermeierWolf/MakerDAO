@@ -863,6 +863,12 @@ de referência e dados.
 
 ## Next Move
 
+Colocar vários atores de uma área ao mesmo tempo: ler os creatures colocados,
+resolver `TemplateResRef` → `.utc` → aparência → partes, montar cada corpo e
+desenhá-los com as matrizes de colocação (instancing por malha repetida,
+culling por ator). O caminho de dados já existe (`bind_actors`,
+`assemble_body`, `placement_matrix`); falta um `dao-area-view` que una os três.
+
 Esqueleto, skinning e deformação de **bind** prontos e validados. Animação de
 **32 bits resolvida**: o decoder lia os três campos de 10 bits de baixo para
 cima; a regra correta (fonte: ThedasIO, `ani/description.py:decode_quat32`) é

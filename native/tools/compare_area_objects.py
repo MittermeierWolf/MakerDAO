@@ -22,6 +22,7 @@ import zlib
 from pathlib import Path
 
 from dao_port.area_objects import read_area_objects
+from dao_port.placement import placement_matrix
 from dao_port.gff3 import Struct3
 from dao_port.resource_container import read_entry
 from dao_port.resource_inventory import inspect_table
@@ -48,6 +49,9 @@ class Hasher:
 
     def i64(self, value: int) -> None:
         self.add(struct.pack("<q", value))
+
+    def f32(self, value: float) -> None:
+        self.add(struct.pack("<f", value))
 
     def f64(self, value: float) -> None:
         self.add(struct.pack("<d", value))
@@ -146,6 +150,8 @@ def digest(area) -> int:
             hasher.f64(component)
         for component in item.orientation:
             hasher.f64(component)
+        for component in placement_matrix(item.position, item.orientation):
+            hasher.f32(component)
         hash_optional_boolean(hasher, item.active)
         hash_optional_integer(hasher, item.room_id)
         hash_optional_text(hasher, item.sound)

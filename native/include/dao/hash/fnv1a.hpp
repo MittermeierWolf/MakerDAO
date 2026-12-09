@@ -48,6 +48,7 @@ class Fnv1a64 {
   }
 
   void i64(std::int64_t value) { u64(std::bit_cast<std::uint64_t>(value)); }
+  void f32(float value) { u32(std::bit_cast<std::uint32_t>(value)); }
   void f64(double value) { u64(std::bit_cast<std::uint64_t>(value)); }
 
   void str(std::string_view text) {

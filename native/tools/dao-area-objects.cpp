@@ -16,6 +16,7 @@
 
 #include "dao/content/container.hpp"
 #include "dao/hash/fnv1a.hpp"
+#include "dao/render/placement.hpp"
 #include "dao/world/area_objects.hpp"
 
 namespace fs = std::filesystem;
@@ -158,6 +159,11 @@ void hash_object(Fnv1a64& hasher, const AreaObject& object) {
   }
   for (const auto component : object.orientation) {
     hasher.f64(component);
+  }
+  // Placement transform: what the runtime actually builds from the quaternion.
+  const auto placement = dao::render::placement_matrix(object.position, object.orientation);
+  for (const auto component : placement.m) {
+    hasher.f32(component);
   }
   hash_optional_boolean(hasher, object.active);
   hash_optional_integer(hasher, object.room_id);
