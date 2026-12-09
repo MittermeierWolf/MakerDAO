@@ -114,6 +114,15 @@ próxima etapa (paleta de pose por ator) usa exatamente esse dado.
 - **Perna atravessando a bota** (lado direito): geometria de perna aparecendo
   por cima do tecido/bota; provavelmente peça nua não coberta pela cobertura de
   roupa (`SLOT_COVERAGE`) ou clip de bind entre partes.
+- **Cabelo através do elmo/capuz**: o `.mor` do cultista dá
+  `hm_har_hc1a_0` + `hm_ulm_basa_0`, mas o elmo/capuz não vem como peça `hlm`
+  separada — vem embutido na malha de armadura, então a guarda "esconde cabelo
+  quando `hlm` existe" (implementada) **não dispara** e o cabelo aparece por
+  cima do capuz. Também descartei malhas genéricas `_uhm_/_uem_/_ulm_` e
+  duplicatas quando o `.mor` existe (contagem de vértices do ator testado não
+  mudou: 9.572, ou seja não havia genéricas nesse caso).
+  Próxima pista: identificar a peça que cobre a cabeça pelo `.uti`
+  (`BaseItem` de armadura/`hlm`) em vez do tipo da parte montada.
 - Duplicação de luvas nuas: `assemble_body` agora descarta `glv` nu quando há
   `arm` nu (arm já inclui mão); contagem de vértices do ator testado não mudou
   (9.572), então esse não era o caso desse ator — mantido como guarda.

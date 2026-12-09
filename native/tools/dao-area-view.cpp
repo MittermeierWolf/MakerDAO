@@ -110,7 +110,9 @@ namespace {
     }
     if (lowered.find("hair") != std::string::npos) {
       alpha_class = 1;
-    } else if (lowered.find("face") != std::string::npos && alpha_class == 0) {
+    } else if ((lowered.find("face") != std::string::npos ||
+                lowered.find("character") != std::string::npos) &&
+               alpha_class == 0) {
       alpha_class = 2;
     } else if (lowered.find("eye") != std::string::npos && alpha_class == 0) {
       alpha_class = 3;
@@ -548,9 +550,35 @@ int main(int argc, char** argv) {
           }
           meshes.insert(meshes.end(), part.meshes.begin(), part.meshes.end());
         }
+        bool wears_helmet = false;
+        for (const auto& part : body) {
+          if (part.variation.slot == "hlm" && !part.meshes.empty()) {
+            wears_helmet = true;
+            break;
+          }
+        }
         if (!morph.meshes.empty()) {
+          std::vector<std::string> morph_entries;
           for (const auto& mesh : morph.meshes) {
-            meshes.push_back(mesh + ".mmh");
+            // Hair would poke through a helmet/hood that covers the head.
+            if (wears_helmet && mesh.find("_har_") != std::string::npos) {
+              continue;
+            }
+            morph_entries.push_back(mesh + ".mmh");
+          }
+          // The ``.mor`` owns the head: drop any generic face/eye/lash mesh and
+          // anything the morph already names, then de-duplicate.
+          const auto is_generic_head = [](const std::string& entry) {
+            return entry.find("_uhm_") != std::string::npos ||
+                   entry.find("_uem_") != std::string::npos ||
+                   entry.find("_ulm_") != std::string::npos;
+          };
+          meshes.erase(std::remove_if(meshes.begin(), meshes.end(), is_generic_head),
+                       meshes.end());
+          for (const auto& entry : morph_entries) {
+            if (std::find(meshes.begin(), meshes.end(), entry) == meshes.end()) {
+              meshes.push_back(entry);
+            }
           }
         }
         ++parts;
@@ -700,7 +728,16 @@ int main(int argc, char** argv) {
         source = hair_colour;
         batch.tint_luminance = true;
       } else if (batch.tint_class == 2 && skin_ok) {
-        source = skin_colour;
+        // Only bare skin (nude parts and the face), never the robe: tinting
+        // ``Character.mat`` wholesale would recolour clothing too.
+        auto material_name = name;
+        std::transform(material_name.begin(), material_name.end(), material_name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (material_name.find("_nud") != std::string::npos ||
+            material_name.find("_hed") != std::string::npos ||
+            material_name.find("_hnd") != std::string::npos) {
+          source = skin_colour;
+        }
       } else if (batch.tint_class == 3 && eye_ok) {
         source = eye_colour;
       }
