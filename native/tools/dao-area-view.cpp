@@ -103,8 +103,18 @@ namespace {
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return text;
   };
+  // Hair is named by the material resource (``pn_har_*``/``PN_HAR_ALL``), not by
+  // its declaration: both hair layers declare ``Face.mat``.
+  const auto material_lower = lower(std::string(material_name));
+  if (material_lower.find("_har") != std::string::npos ||
+      material_lower.rfind("har", 0) == 0) {
+    alpha_class = 1;
+  }
   for (const auto& declaration : material.materials) {
     const auto lowered = lower(declaration);
+    if (alpha_class == 1) {
+      continue;
+    }
     if (lowered.find("alpha") != std::string::npos) {
       alpha_test = true;
     }

@@ -121,6 +121,9 @@ próxima etapa (paleta de pose por ator) usa exatamente esse dado.
   (`tint_class 2`), porque a declaração dele é `Face.mat`. Ou seja: falta a
   segunda sub-mesh do cabelo e a classificação de cabelo precisa ser por
   **material/tag** (`har`), não pela declaração `Face.mat`.
+  Falta ainda confirmar por que a camada `PN_HAR_ALL` (sub-mesh
+  `HM_HAR_HC1_HairM2`, presente no `.msh` e no `.mmh`) não aparece no draw list —
+  provável descasamento no binding chunk→sub-mesh dentro de `build_render_model`.
   Registro anterior (hipótese de capuz) mantido abaixo apenas como histórico:
   o `.mor` do cultista dá
   `hm_har_hc1a_0` + `hm_ulm_basa_0`, mas o elmo/capuz não vem como peça `hlm`
