@@ -1,0 +1,458 @@
+// Headless render of the placed creatures of one area, without textures.
+//
+// Joins three things that already exist: area objects (position + quaternion),
+// appearance/body-part assembly, and the software render backend. The purpose
+// is layout validation: are the creatures that the area places actually
+// resolvable to geometry, and do they stand where the area says?
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "dao/content/resource_manager.hpp"
+#include "dao/gff3/gff3.hpp"
+#include "dao/render/placement.hpp"
+#include "dao/render/render.hpp"
+#include "dao/world/appearance.hpp"
+#include "dao/world/area_objects.hpp"
+#include "dao/world/body_parts.hpp"
+#include "dao/world/model.hpp"
+
+namespace fs = std::filesystem;
+using dao::content::ResourceManager;
+using dao::render::Mat4;
+using dao::world::AppearanceTable;
+using dao::world::AreaObject;
+using dao::world::Part;
+using dao::world::RenderModel;
+using dao::world::VariationTables;
+
+namespace {
+
+/// Area world is Z-up; part skeletons are authored Y-up.
+[[nodiscard]] Mat4 y_up_to_z_up() {
+  Mat4 matrix;
+  matrix.m[0] = 1.0F;
+  matrix.m[1] = 0.0F;
+  matrix.m[2] = 0.0F;
+  matrix.m[4] = 0.0F;
+  matrix.m[5] = 0.0F;
+  matrix.m[6] = 1.0F;
+  matrix.m[8] = 0.0F;
+  matrix.m[9] = -1.0F;
+  matrix.m[10] = 0.0F;
+  return matrix;
+}
+
+[[nodiscard]] std::optional<std::uint32_t> appearance_type(const dao::gff3::Struct3& root) {
+  const auto* data = root.find("Appearance Data");
+  if (data == nullptr) {
+    return std::nullopt;
+  }
+  const auto* structure = std::get_if<dao::gff3::StructPtr>(&data->value.storage);
+  if (structure == nullptr || !*structure) {
+    return std::nullopt;
+  }
+  const auto* entry = (*structure)->find("Appearance_Type");
+  if (entry == nullptr) {
+    return std::nullopt;
+  }
+  const auto* number = std::get_if<std::int64_t>(&entry->value.storage);
+  if (number == nullptr) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint32_t>(*number);
+}
+
+struct Accumulator {
+  std::vector<dao::render::Vertex> vertices;
+  std::vector<std::uint32_t> indices;
+  std::array<float, 3> minimum{std::numeric_limits<float>::max(),
+                               std::numeric_limits<float>::max(),
+                               std::numeric_limits<float>::max()};
+  std::array<float, 3> maximum{std::numeric_limits<float>::lowest(),
+                               std::numeric_limits<float>::lowest(),
+                               std::numeric_limits<float>::lowest()};
+
+  std::vector<std::array<float, 6>> actor_bounds;  // per-actor world AABB
+
+  void begin_actor() { actor_bounds.push_back({std::numeric_limits<float>::max(),
+                                               std::numeric_limits<float>::max(),
+                                               std::numeric_limits<float>::max(),
+                                               std::numeric_limits<float>::lowest(),
+                                               std::numeric_limits<float>::lowest(),
+                                               std::numeric_limits<float>::lowest()}); }
+
+  void grow_actor(float x, float y, float z) {
+    auto& box = actor_bounds.back();
+    box[0] = std::min(box[0], x);
+    box[1] = std::min(box[1], y);
+    box[2] = std::min(box[2], z);
+    box[3] = std::max(box[3], x);
+    box[4] = std::max(box[4], y);
+    box[5] = std::max(box[5], z);
+  }
+
+  void append(const RenderModel& model, const Mat4& world) {
+    for (const auto& submesh : model.submeshes) {
+      const auto base = static_cast<std::uint32_t>(vertices.size());
+      for (const auto& source : submesh.vertices) {
+        dao::render::Vertex vertex;
+        vertex.px = world.m[0] * source.px + world.m[4] * source.py + world.m[8] * source.pz +
+                    world.m[12];
+        vertex.py = world.m[1] * source.px + world.m[5] * source.py + world.m[9] * source.pz +
+                    world.m[13];
+        vertex.pz = world.m[2] * source.px + world.m[6] * source.py + world.m[10] * source.pz +
+                    world.m[14];
+        float nx = world.m[0] * source.nx + world.m[4] * source.ny + world.m[8] * source.nz;
+        float ny = world.m[1] * source.nx + world.m[5] * source.ny + world.m[9] * source.nz;
+        float nz = world.m[2] * source.nx + world.m[6] * source.ny + world.m[10] * source.nz;
+        const float length = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (length > 0.0F) {
+          nx /= length;
+          ny /= length;
+          nz /= length;
+        }
+        vertex.nx = nx;
+        vertex.ny = ny;
+        vertex.nz = nz;
+        vertex.u = source.u;
+        vertex.v = source.v;
+        vertices.push_back(vertex);
+        grow_actor(vertex.px, vertex.py, vertex.pz);
+        minimum[0] = std::min(minimum[0], vertex.px);
+        minimum[1] = std::min(minimum[1], vertex.py);
+        minimum[2] = std::min(minimum[2], vertex.pz);
+        maximum[0] = std::max(maximum[0], vertex.px);
+        maximum[1] = std::max(maximum[1], vertex.py);
+        maximum[2] = std::max(maximum[2], vertex.pz);
+      }
+      for (const auto index : submesh.indices) {
+        indices.push_back(base + index);
+      }
+    }
+  }
+};
+
+/// Minimal 24-bit BMP writer (the viewer keeps its own copy for the same reason).
+bool write_bmp(const dao::render::Surface& surface, const std::string& path) {
+  const int width = surface.width;
+  const int height = surface.height;
+  const int row = ((width * 3 + 3) / 4) * 4;
+  const int size = row * height;
+  std::vector<std::uint8_t> data(54 + size, 0);
+  data[0] = 'B';
+  data[1] = 'M';
+  const std::int32_t file_size = size + 54;
+  const std::int32_t payload_offset = 54;
+  const std::int32_t header_size = 40;
+  std::memcpy(&data[2], &file_size, 4);
+  std::memcpy(&data[10], &payload_offset, 4);
+  std::memcpy(&data[14], &header_size, 4);
+  std::memcpy(&data[18], &width, 4);
+  std::memcpy(&data[22], &height, 4);
+  std::uint16_t planes = 1;
+  std::uint16_t bits = 24;
+  std::memcpy(&data[26], &planes, 2);
+  std::memcpy(&data[28], &bits, 2);
+  std::memcpy(&data[34], &size, 4);
+  for (int y = 0; y < height; ++y) {
+    const std::uint8_t* source = surface.pixel(0, height - 1 - y);
+    std::uint8_t* target = &data[54 + y * row];
+    for (int x = 0; x < width; ++x) {
+      target[x * 3 + 0] = source[x * 4 + 2];
+      target[x * 3 + 1] = source[x * 4 + 1];
+      target[x * 3 + 2] = source[x * 4 + 0];
+    }
+  }
+  std::FILE* file = std::fopen(path.c_str(), "wb");
+  if (file == nullptr) {
+    return false;
+  }
+  std::fwrite(data.data(), 1, data.size(), file);
+  std::fclose(file);
+  return true;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 3) {
+    std::cerr << "usage: dao-area-view <root> --area <name> [--limit N] [--offscreen out.bmp]"
+                 " [--width W] [--height H]\n";
+    return 2;
+  }
+  const fs::path root = argv[1];
+  std::string area_name;
+  std::string output;
+  int limit = 40;
+  int width = 1024;
+  int height = 768;
+  float distance = 6.0F;
+  for (int index = 2; index < argc; ++index) {
+    const std::string_view argument = argv[index];
+    if (argument == "--area" && index + 1 < argc) {
+      area_name = argv[++index];
+    } else if (argument == "--limit" && index + 1 < argc) {
+      limit = std::stoi(argv[++index]);
+    } else if (argument == "--offscreen" && index + 1 < argc) {
+      output = argv[++index];
+    } else if (argument == "--width" && index + 1 < argc) {
+      width = std::stoi(argv[++index]);
+    } else if (argument == "--height" && index + 1 < argc) {
+      height = std::stoi(argv[++index]);
+    } else if (argument == "--distance" && index + 1 < argc) {
+      distance = std::stof(argv[++index]);
+    } else {
+      std::cerr << "dao-area-view: unknown argument " << argument << '\n';
+      return 2;
+    }
+  }
+  if (area_name.empty() || output.empty()) {
+    std::cerr << "dao-area-view: --area and --offscreen are required\n";
+    return 2;
+  }
+
+  try {
+    ResourceManager manager(root);
+    const std::string area_entry =
+        area_name.find('.') == std::string::npos ? area_name + ".are" : area_name;
+    const auto area_resolution = manager.resolve(area_entry);
+    if (area_resolution.missing()) {
+      std::cerr << "dao-area-view: area not found: " << area_entry << '\n';
+      return 1;
+    }
+    const auto area = dao::world::read_area_objects_from_rim(
+        manager.root() / area_resolution.winner->container, area_resolution.winner->name);
+
+    const auto appearance_resolution = manager.resolve("apr_base.gda");
+    if (appearance_resolution.missing()) {
+      std::cerr << "dao-area-view: apr_base.gda not found\n";
+      return 1;
+    }
+    const auto appearance_bytes = manager.read_resolution(appearance_resolution);
+    const auto appearances = AppearanceTable::parse(appearance_bytes, "apr_base.gda");
+    VariationTables tables(manager);
+
+    Accumulator accumulator;
+    std::vector<const AreaObject*> creatures;
+    for (const auto& object : area.objects) {
+      if (object.kind == "creature" && object.template_resref) {
+        creatures.push_back(&object);
+      }
+    }
+    std::size_t placed = 0;
+    std::size_t bound = 0;
+    std::size_t parts = 0;
+    for (const auto* object : creatures) {
+      if (static_cast<int>(placed) >= limit) {
+        break;
+      }
+      const auto template_resolution = manager.resolve(*object->template_resref + ".utc");
+      ++placed;
+      if (template_resolution.missing()) {
+        continue;
+      }
+      dao::gff3::GFF3File document;
+      try {
+        document = dao::gff3::parse_gff3(manager.read_resolution(template_resolution),
+                                         template_resolution.winner->name);
+      } catch (const std::exception&) {
+        continue;
+      }
+      if (!document.root) {
+        continue;
+      }
+      const auto type_id = appearance_type(*document.root);
+      const auto* appearance = type_id ? appearances.lookup(*type_id) : nullptr;
+      if (appearance == nullptr) {
+        continue;
+      }
+      std::vector<std::string> meshes = appearance->mesh_names();
+      if (appearance->model.empty()) {
+        const auto body = dao::world::assemble_body(document, *appearance,
+                                                    dao::world::gender_code(*document.root),
+                                                    manager, tables);
+        meshes.clear();
+        for (const auto& part : body) {
+          meshes.insert(meshes.end(), part.meshes.begin(), part.meshes.end());
+        }
+        ++parts;
+      }
+      const auto placement =
+          dao::render::placement_matrix(object->position, object->orientation);
+      const auto world = Mat4::multiply(placement, y_up_to_z_up());
+      accumulator.begin_actor();
+      bool any = false;
+      for (const auto& mesh_name : meshes) {
+        const auto hierarchy_resolution = manager.resolve(mesh_name);
+        if (std::getenv("DAO_AREA_DEBUG") != nullptr && bound < 3) {
+          std::cerr << "  mesh " << mesh_name << " -> "
+                    << (hierarchy_resolution.winner ? hierarchy_resolution.winner->name
+                                                    : std::string("MISSING"))
+                    << '\n';
+        }
+        if (hierarchy_resolution.missing()) {
+          continue;
+        }
+        const auto hierarchy_bytes = manager.read_resolution(hierarchy_resolution);
+        const auto hierarchy = dao::world::parse_mmh(hierarchy_bytes, mesh_name);
+        const std::string mesh_entry = hierarchy.mesh_name.find('.') == std::string::npos
+                                           ? hierarchy.mesh_name + ".msh"
+                                           : hierarchy.mesh_name;
+        const auto mesh_resolution = manager.resolve(mesh_entry);
+        if (std::getenv("DAO_AREA_DEBUG") != nullptr && bound < 3) {
+          std::cerr << "    msh " << mesh_entry << " -> "
+                    << (mesh_resolution.winner ? mesh_resolution.winner->name
+                                               : std::string("MISSING"))
+                    << '\n';
+        }
+        if (mesh_resolution.missing()) {
+          continue;
+        }
+        const auto mesh_bytes = manager.read_resolution(mesh_resolution);
+        const auto model = dao::world::read_render_model(hierarchy_bytes, mesh_bytes);
+        accumulator.append(model, world);
+        any = true;
+      }
+      if (any) {
+        ++bound;
+      }
+    }
+
+    std::cout << "area " << area_entry << ": creatures " << creatures.size() << ", tried "
+              << placed << ", bound " << bound << ", part models " << parts << ", vertices "
+              << accumulator.vertices.size() << ", triangles "
+              << accumulator.indices.size() / 3 << '\n';
+    if (accumulator.vertices.empty()) {
+      std::cerr << "dao-area-view: nothing to render\n";
+      return 1;
+    }
+
+    dao::render::MeshData mesh;
+    mesh.vertices = accumulator.vertices;
+    mesh.indices = accumulator.indices;
+    dao::render::SoftwareBackend backend;
+    backend.begin_frame(width, height, dao::render::Color{24, 26, 30, 255});
+
+    // Areas scatter actors over hundreds of units; frame the cluster near the
+    // centroid so the render shows a readable group instead of specks.
+    std::vector<std::array<float, 3>> centers;
+    for (const auto& box : accumulator.actor_bounds) {
+      centers.push_back({(box[0] + box[3]) * 0.5F, (box[1] + box[4]) * 0.5F,
+                         (box[2] + box[5]) * 0.5F});
+    }
+    std::array<float, 3> centroid{0.0F, 0.0F, 0.0F};
+    for (const auto& center : centers) {
+      centroid[0] += center[0];
+      centroid[1] += center[1];
+      centroid[2] += center[2];
+    }
+    const float count = std::max<float>(1.0F, static_cast<float>(centers.size()));
+    centroid[0] /= count;
+    centroid[1] /= count;
+    centroid[2] /= count;
+    std::vector<std::size_t> order(centers.size());
+    for (std::size_t index = 0; index < order.size(); ++index) {
+      order[index] = index;
+    }
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      const auto da = (centers[a][0] - centroid[0]) * (centers[a][0] - centroid[0]) +
+                      (centers[a][1] - centroid[1]) * (centers[a][1] - centroid[1]);
+      const auto db = (centers[b][0] - centroid[0]) * (centers[b][0] - centroid[0]) +
+                      (centers[b][1] - centroid[1]) * (centers[b][1] - centroid[1]);
+      return da < db;
+    });
+    std::array<float, 3> minimum{std::numeric_limits<float>::max(),
+                                 std::numeric_limits<float>::max(),
+                                 std::numeric_limits<float>::max()};
+    std::array<float, 3> maximum{std::numeric_limits<float>::lowest(),
+                                 std::numeric_limits<float>::lowest(),
+                                 std::numeric_limits<float>::lowest()};
+    const std::size_t framed = std::min<std::size_t>(8, accumulator.actor_bounds.size());
+    for (std::size_t index = 0; index < framed; ++index) {
+      const auto& box = accumulator.actor_bounds[order[index]];
+      for (int axis = 0; axis < 3; ++axis) {
+        minimum[axis] = std::min(minimum[axis], box[axis]);
+        maximum[axis] = std::max(maximum[axis], box[axis + 3]);
+      }
+    }
+    // Look at the actor nearest the cluster centroid.
+    const auto& target = centers[order.front()];
+    const float center_x = target[0];
+    const float center_y = target[1];
+    const float center_z = target[2];
+    // Frame like a gameplay camera: ~5 world units back from the cluster, which
+    // makes a 1.8-unit actor fill a good part of the frame.
+    const float extent =
+        std::max({maximum[0] - minimum[0], maximum[1] - minimum[1], maximum[2] - minimum[2]});
+    // Same focal/depth projection as dao-view: three-quarter view over the area.
+    const float focal = static_cast<float>(height) * 1.4F;
+    // Areas are large; frame the placed actors rather than the whole map.
+
+    dao::render::Mat4 pitch;
+    const float pitch_angle = 0.0F;
+    pitch.m[5] = std::cos(pitch_angle);
+    pitch.m[6] = std::sin(pitch_angle);
+    pitch.m[9] = -std::sin(pitch_angle);
+    pitch.m[10] = std::cos(pitch_angle);
+    dao::render::Mat4 yaw;
+    const float yaw_angle = 0.6F;
+    yaw.m[0] = std::cos(yaw_angle);
+    yaw.m[2] = -std::sin(yaw_angle);
+    yaw.m[8] = std::sin(yaw_angle);
+    yaw.m[10] = std::cos(yaw_angle);
+    const auto rotation = Mat4::multiply(yaw, pitch);
+    const auto shift = Mat4::translation(-center_x, -center_y, -center_z);
+    const auto model_view = Mat4::multiply(rotation, shift);
+
+    const float scale_x = 2.0F * focal / static_cast<float>(width);
+    const float scale_y = 2.0F * focal / static_cast<float>(height);
+    dao::render::Mat4 projection;
+    for (int column = 0; column < 4; ++column) {
+      projection.m[column * 4 + 0] = scale_x * model_view.m[column * 4 + 0];
+      projection.m[column * 4 + 1] = scale_y * model_view.m[column * 4 + 1];
+      projection.m[column * 4 + 3] = -model_view.m[column * 4 + 2];
+    }
+    projection.m[3] = -model_view.m[2];
+    projection.m[7] = -model_view.m[6];
+    projection.m[11] = -model_view.m[10];
+    projection.m[15] = -model_view.m[14] + distance;
+    const float near_plane = 0.05F * distance + 1e-4F;
+    projection.m[2] = projection.m[3];
+    projection.m[6] = projection.m[7];
+    projection.m[10] = projection.m[11];
+    projection.m[14] = projection.m[15] - near_plane;
+
+    dao::render::DrawItem item;
+    item.mesh = &mesh;
+    item.texture = nullptr;
+    item.transform = projection;
+    item.normals = Mat4{};
+    item.lit = true;
+    item.colour = dao::render::Color{214, 208, 196, 255};
+    backend.draw(item);
+    const auto surface = backend.resolve();
+    if (write_bmp(surface, output)) {
+      std::cout << "wrote \"" << output << "\" (" << width << 'x' << height << ")\n";
+    } else {
+      std::cerr << "dao-area-view: failed to write " << output << '\n';
+      return 1;
+    }
+  } catch (const std::exception& error) {
+    std::cerr << "dao-area-view: " << error.what() << '\n';
+    return 1;
+  }
+  return 0;
+}

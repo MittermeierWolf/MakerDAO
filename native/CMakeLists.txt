@@ -232,7 +232,10 @@ dao_enable_warnings(dao-actors)
 # binary. The headless runtime and all other tools build without it.
 find_package(SDL2 QUIET)
 if(SDL2_FOUND)
-  add_executable(dao-view tools/dao-view.cpp)
+  add_executable(dao-area-view tools/dao-area-view.cpp)
+target_link_libraries(dao-area-view PRIVATE dao_core)
+
+add_executable(dao-view tools/dao-view.cpp)
   target_link_libraries(dao-view PRIVATE dao_core SDL2::SDL2)
   dao_enable_warnings(dao-view)
 endif()

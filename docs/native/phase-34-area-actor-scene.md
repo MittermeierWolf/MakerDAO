@@ -1,0 +1,43 @@
+# Fase 34 — Cena de atores de uma área (`dao-area-view`)
+
+Primeira ferramenta que junta os três caminhos de dados num só quadro: objetos
+colocados de uma área, montagem de corpo humanoide e o backend de render.
+
+## O que faz
+
+1. resolve `<nome>.are` e lê os objetos colocados (`read_area_objects_from_rim`);
+2. filtra `kind == "creature"` com `TemplateResRef`;
+3. resolve `<template>.utc` → `Appearance Data.Appearance_Type` →
+   `apr_base.gda`;
+4. se a aparência tem `model`, usa `mesh_names()`; se é humanoide (model vazio),
+   `assemble_body` (equipamento + cabeça + slots nus);
+5. para cada malha: `<nome>.mmh` → `mesh_name` → `.msh` → `read_render_model`;
+6. aplica `placement_matrix` **e** a troca Y-up → Z-up, acumula tudo num único
+   `MeshData` e desenha com `SoftwareBackend` (lit, sem textura);
+7. enquadra o ator mais próximo do centróide da área e olha para ele
+   (`--distance`, padrão 6 unidades ≈ altura de um personagem).
+
+## Medição (`urn200ar_ruined_temple.are`)
+
+```
+creatures 79, tried 25, bound 25, part models 23, vertices 279796, triangles 308244
+```
+
+- 79 creatures colocados, 25 tentados, **25 resolveram geometria** (23 deles
+  são humanoides montados por partes);
+- 279.796 vértices / 308.244 triângulos num só buffer — 11k vértices por ator,
+  coerente com equipamento + cabeça + slots nus;
+- com `--distance 6` o ator central aparece inteiro e ereto (verificado na
+  imagem: cultista com elmo, ombreiras, saia de placas, botas);
+- `--distance 14` mostra os vizinhos; dois deles aparecem deitados porque são
+  criaturas mortas colocadas no chão pela própria área, não por erro de
+  transformação.
+
+## Limitações (explícitas)
+
+- **Sem textura**: o quadro é clay render; material/DDS por parte ainda não
+  entra aqui.
+- **Sem skin**: cada malha é desenhada em bind pose; o corpo não é deformado por
+  osso (o clip de roupa da fase 30 continua em aberto).
+- **Sem props**: só `creature`; `placeable` (baús, tochas) fica para depois.
+- O enquadramento é heurístico (centróide + distância), não uma câmera de jogo.

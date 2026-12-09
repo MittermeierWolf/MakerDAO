@@ -863,6 +863,17 @@ de referência e dados.
 
 ## Next Move
 
+**Advance feito — `dao-area-view`**: junta área + aparência + corpo + backend.
+`urn200ar_ruined_temple.are`: 79 creatures, 25 tentados, **25 com geometria**
+(23 humanos montados por partes), 279.796 vértices / 308.244 triângulos;
+ver `docs/native/phase-34-area-actor-scene.md`. Faltam textura, skin por ator e
+props (`placeable`).
+
+Próximo recorte: textura por parte na cena de área (materiais já decodificados
+desde a fase 17) e, em seguida, `placeable`.
+
+## Next Move (anterior)
+
 Colocar vários atores de uma área ao mesmo tempo: ler os creatures colocados,
 resolver `TemplateResRef` → `.utc` → aparência → partes, montar cada corpo e
 desenhá-los com as matrizes de colocação (instancing por malha repetida,
