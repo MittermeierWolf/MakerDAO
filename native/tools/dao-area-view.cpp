@@ -455,11 +455,10 @@ int main(int argc, char** argv) {
         hash ^= static_cast<std::uint8_t>(character);
         hash *= 1099511628211ULL;
       }
-      const int clip = static_cast<int>(hash % 11ULL) + 1;
+      // Only ``idle01`` is verified as a plausible standing idle; the other
+      // ``cs_crowd`` clips are unchecked, so they are not used automatically.
       const double phase = static_cast<double>((hash >> 8) % 6000ULL) / 1000.0;
-      char name[32];
-      std::snprintf(name, sizeof(name), "cs_crowd.idle%02d.ani", clip);
-      return {name, phase};
+      return {"cs_crowd.idle01.ani", phase};
     };
 
     std::optional<dao::world::Animation> animation;
