@@ -32,7 +32,9 @@
 #include "dao/world/appearance.hpp"
 #include "dao/world/area_objects.hpp"
 #include "dao/world/body_parts.hpp"
+#include "dao/world/animation.hpp"
 #include "dao/world/model.hpp"
+#include "dao/world/skinning.hpp"
 
 namespace fs = std::filesystem;
 using dao::content::ResourceManager;
@@ -273,6 +275,8 @@ int main(int argc, char** argv) {
   int width = 1024;
   int height = 768;
   float distance = 6.0F;
+  std::string anim_name;
+  double anim_time = 0.0;
   for (int index = 2; index < argc; ++index) {
     const std::string_view argument = argv[index];
     if (argument == "--area" && index + 1 < argc) {
@@ -287,6 +291,10 @@ int main(int argc, char** argv) {
       height = std::stoi(argv[++index]);
     } else if (argument == "--distance" && index + 1 < argc) {
       distance = std::stof(argv[++index]);
+    } else if (argument == "--anim" && index + 1 < argc) {
+      anim_name = argv[++index];
+    } else if (argument == "--time" && index + 1 < argc) {
+      anim_time = std::stod(argv[++index]);
     } else {
       std::cerr << "dao-area-view: unknown argument " << argument << '\n';
       return 2;
@@ -317,6 +325,22 @@ int main(int argc, char** argv) {
     const auto appearance_bytes = manager.read_resolution(appearance_resolution);
     const auto appearances = AppearanceTable::parse(appearance_bytes, "apr_base.gda");
     VariationTables tables(manager);
+
+    std::optional<dao::world::Animation> animation;
+    if (!anim_name.empty()) {
+      const auto anim_resolution = manager.resolve(anim_name);
+      if (anim_resolution.missing()) {
+        std::cerr << "dao-area-view: animation not found: " << anim_name << '\n';
+        return 1;
+      }
+      animation = dao::world::parse_ani(
+          dao::content::read_entry_payload(manager.root() / anim_resolution.winner->container,
+                                           anim_resolution.winner->name),
+          anim_name);
+      std::cout << "animation " << animation->name << " t=" << anim_time << '/'
+                << animation->length << '\n';
+    }
+    std::map<std::string, dao::world::Skeleton> skeletons;
 
     Accumulator accumulator;
     std::vector<const AreaObject*> creatures;
@@ -395,7 +419,47 @@ int main(int argc, char** argv) {
           continue;
         }
         const auto mesh_bytes = manager.read_resolution(mesh_resolution);
-        const auto model = dao::world::read_render_model(hierarchy_bytes, mesh_bytes);
+        const auto mesh = dao::world::parse_msh(mesh_bytes, hierarchy.mesh_name);
+        auto model = dao::world::build_render_model(mesh, hierarchy);
+
+        if (animation) {
+          auto it = skeletons.find(mesh_name);
+          if (it == skeletons.end()) {
+            it = skeletons.emplace(mesh_name,
+                                   dao::world::parse_skeleton(hierarchy_bytes, mesh_name))
+                     .first;
+          }
+          const auto& skeleton = it->second;
+          if (skeleton.bone_count > 0) {
+            const auto worlds = dao::world::node_world_poses(
+                skeleton, dao::world::sample_poses(*animation, skeleton, anim_time));
+            const auto skin = dao::world::read_skin_data(mesh);
+            const auto positions = dao::world::deform(model, skin, hierarchy, skeleton, worlds);
+            const auto normals =
+                dao::world::deform_normals(model, skin, hierarchy, skeleton, worlds);
+            for (std::size_t submesh_index = 0; submesh_index < model.submeshes.size();
+                 ++submesh_index) {
+              if (submesh_index >= positions.size()) {
+                break;
+              }
+              auto& vertices = model.submeshes[submesh_index].vertices;
+              const auto& xyz = positions[submesh_index];
+              for (std::size_t vertex = 0; vertex < vertices.size() && vertex * 3 + 2 < xyz.size();
+                   ++vertex) {
+                vertices[vertex].px = xyz[vertex * 3];
+                vertices[vertex].py = xyz[vertex * 3 + 1];
+                vertices[vertex].pz = xyz[vertex * 3 + 2];
+                if (submesh_index < normals.size() &&
+                    vertex * 3 + 2 < normals[submesh_index].size()) {
+                  vertices[vertex].nx = normals[submesh_index][vertex * 3];
+                  vertices[vertex].ny = normals[submesh_index][vertex * 3 + 1];
+                  vertices[vertex].nz = normals[submesh_index][vertex * 3 + 2];
+                }
+              }
+            }
+          }
+        }
+
         accumulator.append(model, world);
         any = true;
       }

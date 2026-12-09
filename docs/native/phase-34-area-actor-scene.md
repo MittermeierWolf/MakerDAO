@@ -44,6 +44,19 @@ Medição no mesmo recorte: **40 materiais, 40 com difusa resolvida**, e o
 cultista central sai com tecido, couro, metal e pele em vez de cinza chapado.
 Payload V2.2 continua sendo recusado (retorna sem textura).
 
+## Animação (mesma fase)
+
+`dao-area-view --anim <clipe>.ani --time <t>` deforma cada ator em CPU
+(`dao::world::deform` / `deform_normals` sobre `sample_poses` + `node_world_poses`)
+antes de acumular a geometria. O caminho funciona de ponta a ponta: o clipe é
+lido, o esqueleto é cacheado por malha, a pele é deformada e o quadro muda.
+
+Limite medido: clipes de cutscene (`cs_alistair.*`, V2.0) só casam **parte** dos
+nomes de osso do rig de chargen — em `t=20` a diferença média contra o bind é
+1,11/255, ou seja movimento pequeno. O clipe correto por ator vem do `.cub` da
+cutscene (fase 26), não de um `.ani` avulso; os `.ani` humanoides "de verdade"
+(`hmm1.*`) estão em container protegido V2.2 e não podem ser lidos.
+
 ## Limitações (explícitas)
 
 - **Sem skin**: ver abaixo.
