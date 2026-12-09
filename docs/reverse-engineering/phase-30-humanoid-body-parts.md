@@ -113,7 +113,55 @@ nada: todas essas cabeças compartilham o rig humanoide, então qualquer uma
 Outros códigos seguem o mesmo padrão (`OGR` = Oghren/ogro, `DGL`/`DHL` =
 genlock/hurlock, `SKL` = esqueleto, `WER` = werewolf, `REV` = revenant, …).
 
-## Onde está a cabeça humana? (varredura, sem resposta ainda)
+## Onde está a cabeça humana? RESOLVIDO (fase 35): `.mop` + UHM/UEM/ULM/HAR
+
+`packages/core/data/misc.erf` traz **`chargenmorphcfg.xml`**, que lista as
+cabeças de personagem jogável por raça/sexo como **`.mop`**:
+
+```xml
+<human_female>
+  <resource name="HF_CPS_P01.mop"/> ... <resource name="HF_PCC_B01.mop"/>
+</human_female>
+```
+
+São **84 `.mop`** em `packages/core/data/chargen.rim`, versão **GFF V4.0, tipo
+`MOP `, V1.0`**. Estrutura decodificada de `hf_cps_p01.mop`:
+
+| campo | conteúdo |
+|---|---|
+| `23008` (str) | nome do preset (`hf_cps_p01`) |
+| `23000` (list) | **malhas da cabeça**: `HF_UHM_BASa_0` (face), `hf_uem_basa_0` (olhos), `hf_har_ha3a_0` (cabelo), `hf_ulm_basa_0` (cílios) |
+| `23001` (list) | **texturas**: `t1_skn_001` (pele), `t3_eye_lbl`, `t3_har_bln`, `t1_mue_bl1`, `t1_mub_ro2` … |
+| `23014` (structs) | sliders: `23009` nome, `23010` tipo, `23011` int, `23012` float |
+| `23015` (structs, 78) | sliders com **cor/valor `vec4`** (`23013`) |
+| `23018` (structs) | nome + float (valores escalares) |
+| `23022` (structs) | três strings (referências de cor/olho/cabelo) |
+
+As malhas citadas existem e são legíveis (`V2.0`), 27 variantes `*_uhm_*`
+(raça × sexo × `_0/_2/_3`):
+
+```
+hf_uhm_basa_0 -> hf_uhm_bas_0.msh   sub-mesh HF_UHM_BAS_FaceM1   (face)
+hf_uem_basa_0 -> hf_uem_bas_0.msh   sub-mesh HF_UEM_BAS_EyesM1   (olhos)
+hf_ulm_basa_0 -> hf_ulm_bas_0.msh   sub-mesh HF_ULM_BAS_LashesM1 (cílios)
+hf_har_ha3a_0 -> hf_har_ha3_0.msh   sub-mesh HF_HAR_HA3_HairM1/2 (cabelo)
+```
+
+Renderizado `hf_rob_chaa_0` + UHM + UEM + ULM + HAR: aparece uma cabeça humana
+com cabelo escultural assentada no corpo (vista de costas). A cabeça sai
+**branca** porque a difusa vem da textura de preset (`t1_skn_001`) e o caminho
+de material ainda não aplica o preset; o corpo tem textura porque o material
+dele é direto.
+
+Resposta à pergunta "como funciona para o jogador?": a cabeça do personagem
+jogável **não** é uma malha única nem a `cn_hed_*` — é a composição
+UHM (face) + UEM (olhos) + ULM (cílios) + HAR (cabelo), escolhida por um preset
+`.mop` por raça/sexo, com os sliders do editor de personagem guardados nos
+campos `23014`/`23015`/`23018` do mesmo `.mop` (ou no save, no caso do jogador).
+NPCs de cutscene usam cabeças **pré-cozidas** (`cn_hed_*`), e o coto de
+decapitação é `*_hed_dcp_*`.
+
+## Varredura que descartou as alternativas
 
 - **988** malhas com prefixo humano (`hf_`/`hm_`): as **únicas** com geometria
   de cabeça são as 6 `*_hed_dcp_*` — o coto de decapitação.
