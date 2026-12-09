@@ -56,6 +56,28 @@ O inventário da interface está feito: a UI é Scaleform GFx (68 `.gfx`, contê
 `CFX` + SWF sem cabeçalho), sem `.bik` nem áudio indexados
 ([`docs/reverse-engineering/phase-27-gui-inventory.md`](docs/reverse-engineering/phase-27-gui-inventory.md)).
 
+O mundo jogável começa a se montar sozinho: variantes de recurso (`_m`/`_f`,
+`_ll`, `_lowlod`) resolvidas com preferência explícita
+([`phase-28`](docs/reverse-engineering/phase-28-resource-variants.md)); atores de
+cutscene ligados por `Tag → TemplateResRef → .utc → aparência`
+([`phase-29`](docs/reverse-engineering/phase-29-cutscene-actor-binding.md));
+corpos humanos montados a partir do equipamento (`.uti` → tabela de variação →
+malhas, mais cabeça e slots nus)
+([`phase-30`](docs/reverse-engineering/phase-30-humanoid-body-parts.md));
+colocação de objetos de área com posição + quaternion
+([`phase-33`](docs/reverse-engineering/phase-33-area-placement.md)); e a primeira
+cena de área renderizada — creatures resolvidos, montados, texturizados por
+material e desenhados nas posições da área
+([`phase-34`](docs/native/phase-34-area-actor-scene.md)).
+
+Duas correções de premissa ficaram registradas com evidência: `_ll`/`_lowlod`
+**não** são níveis de LOD (não existe um único par `X`/`X_ll` na instalação) e a
+ordem de containers de patch é por número (patch003 vence patch002). A cabeça
+viva também foi resolvida: não é `apr_base` `10050` (esse é o toco de
+decapitação), e sim a composição **UHM (face) + UEM (olhos) + ULM (cílios)** mais
+o cabelo escolhido, descrita nos presets `.mop` listados por
+`chargenmorphcfg.xml`.
+
 ## Núcleo nativo
 
 O port é C++20. O Python não vai para o runtime: ele permanece como ferramenta
@@ -226,6 +248,18 @@ native/build/dao-view "<root>" --model c_chickena_0 --model c_doga_0 \
 native/build/dao-view "<root>" --model c_chickena_0 --pose demo --offscreen pose.bmp
 native/build/dao-view "<root>" --model c_chickena_0 --anim c_chicken.wkf.ani \
   --time 1.0 --offscreen anim.bmp   # animação de 32 bits (animais)
+# skinning na GPU com a paleta real do esqueleto (software ou Vulkan)
+native/build/dao-view "<root>" --model c_chickena_0 --anim c_chicken.wkf.ani \
+  --time 0.4 --gpu-skin --backend vulkan --offscreen anim_gpu.bmp
+# colocação pela área (posição + quaternion do objeto) e vista de frente
+native/build/dao-view "<root>" --assemble --model hf_rob_chaa_0 --model hf_boo_lgta_0 \
+  --area urn200ar_ruined_temple --object 3 --offscreen placed.bmp
+native/build/dao-view "<root>" --assemble --model hf_rob_chaa_0 --model hf_uhm_basa_0 \
+  --model hf_uem_basa_0 --model hf_ulm_basa_0 --model hf_har_ha3a_0 \
+  --yaw 3.74 --offscreen head.bmp   # cabeça viva completa (face+olhos+cílios+cabelo)
+# cena de área: creatures colocados, montados e texturizados por material
+native/build/dao-area-view "<root>" --area urn200ar_ruined_temple --limit 25 \
+  --distance 6 --offscreen area.bmp
 ```
 
 Validadores (saem diferente de 0 em qualquer divergência):
@@ -285,12 +319,15 @@ As ferramentas foram instaladas fora deste repositório, em
 
 ## Próximas etapas
 
-1. Renderizar um quadro do menu inicial (Scaleform `.gfx`): formas, sprites,
-   texto e atlas → PNG.
-2. Ligar o grafo `.dlg` ao talk table/vozes (`strref`) e às linhas de stage para
-   diálogo jogável.
-3. Fechar a cutscene: associar nós↔atores, câmera `CURV` e reprodução contínua.
-4. Implementar a máquina virtual de `.ncs` e o sistema de eventos/quests.
-5. Passo de física/colisão (alimentar Jolt/Bullet com `.phy`/`.opf`) e
-   pathfinding sobre a grade `NAVI`.
-6. IA/combate, áudio, save/load e o restante da UI.
+1. Skin por ator na cena de área: hoje cada malha é desenhada em bind pose; falta
+   aplicar o esqueleto e a paleta de pose por ator (o caminho de GPU skinning já
+   existe e está validado no `dao-view`).
+2. Props (`placeable`): o `.utp` usa `Appearance = 225`, que não existe em
+   `apr_base.gda` (91 linhas) — é preciso achar a tabela de aparência de
+   placeables antes de desenhá-los.
+3. Cor de cabelo: o cabelo é desenhado com `mml_tPackedTexture` + `mml_tTintMask`
+   e sai branco sem o tint do preset `.mop`.
+4. Cutscene jogável: nós↔atores, câmera `CURV` e reprodução contínua.
+5. Máquina virtual de `.ncs` e o sistema de eventos/quests.
+6. Física/colisão (`.phy`/`.opf` → Jolt/Bullet) e pathfinding sobre `NAVI`.
+7. IA/combate, áudio, save/load e o restante da UI.

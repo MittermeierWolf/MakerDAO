@@ -727,9 +727,11 @@ de referência e dados.
 ### Active
 
 - Cabeça de `apr_base` `10050` é o **toco de decapitação**
-  (`hf_hed_dcp_0.msh`, submesh `HF_HED_DCP_NeckM1`, material `uh_hed_dcp`), não
-  a cabeça viva — removida da montagem. Cabeças vivas são morfogênicas
-  (`uh_*` + `.mor`), ainda não implementadas.
+  (`hf_hed_dcp_0.msh`, submesh `HF_HED_DCP_NeckM1`, material `uh_hed_dcp`) e
+  fica **fora** da montagem — incluí-la foi um erro meu, corrigido: aparecia um
+  coto sobre o rosto. Cabeça viva = **UHM (face) + UEM (olhos) + ULM (cílios)**
+  + cabelo, provada por render e implementada em Python e C++
+  (`_head_parts` / `assemble_body`).
 - Peças nuas agora respeitam cobertura de roupa (`SLOT_COVERAGE`: `rob` cobre
   `arm`/`glv`/`boo`, `arm` cobre `arm`, `cth` cobre `arm`/`glv`): sem pele
   atravessando o tecido no render.
@@ -863,17 +865,35 @@ de referência e dados.
 
 ## Next Move
 
-**Advance feito — `dao-area-view`**: junta área + aparência + corpo + backend.
-`urn200ar_ruined_temple.are`: 79 creatures, 25 tentados, **25 com geometria**
-(23 humanos montados por partes), 279.796 vértices / 308.244 triângulos;
-ver `docs/native/phase-34-area-actor-scene.md`. Verificado: as 4 malhas de Leliana compartilham o **mesmo esqueleto** (104 ossos,
-`Root`/`Neck` idênticos), então o merge em bind pose está correto; a "cabeça
-deslocada" é o asset `HED_DCPa`, um coto de pescoço. Fase 30 corrigida.
-Texturas por material entraram (40 materiais, 40 difusas resolvidas, um batch
-por material). Faltam skin por ator, câmera horizontal e props (`placeable`).
+Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
+área/objetos → aparência → corpo → materiais/texturas → backend — e existe um
+quadro de área com creatures texturizados, eretos e com rosto. O que falta é
+**animar/deformar esses atores**, **props** e o **tint de cabelo**.
 
-Próximo recorte: textura por parte na cena de área (materiais já decodificados
-desde a fase 17) e, em seguida, `placeable`.
+Ordem recomendada:
+
+1. **Skin por ator na cena de área.** `dao-view --gpu-skin` já aplica a paleta
+   real (`skin_matrices`) com índices mapeados pelo palette do submesh e bate
+   0,000 contra o deform de CPU; falta o `dao-area-view` manter esqueleto+skin
+   por ator e escolher uma pose (bind por enquanto, depois `.ani`, depois
+   clip de cutscene). Armadilhas já conhecidas: o blend **não** renormaliza e a
+   câmera/culling precisam considerar a pose.
+2. **Props (`placeable`).** Sondado e bloqueado por dados: `.utp` traz
+   `Appearance = 225`, `apr_base.gda` tem 91 linhas (sem 225) e o template não
+   corresponde a malha (0 de 40). Achar a tabela de aparência de placeables é o
+   primeiro passo; candidatos: algum `.gda` com linhas `plc_*` ou a tabela
+   referenciada por `placeable_types_*`.
+3. **Cor de cabelo.** `pn_har_all` usa `mml_tPackedTexture` + `mml_tTintMask`
+   (sem `mml_tDiffuse`); o alpha cutout já está ligado
+   (`HairAlpha.mat`/`Eyelash`), falta multiplicar pelo tint do preset `.mop`
+   (campos `23001`/`23022`).
+4. Suspeita registrada para fechar: a troca de eixos `(x,-z,y)` do
+   `dao-area-view` foi escolhida por render e pode estar compensando a
+   convenção do quaternion em `placement_matrix`. Um objeto com giro conhecido
+   e face frontal distinta resolve isso numa imagem.
+
+Depois disso: cutscene jogável (nós↔atores, câmera `CURV`), `.ncs`, física,
+IA/combate.
 
 ## Next Move (anterior)
 
@@ -1091,6 +1111,17 @@ decifrada, não novas buscas no arquivo em disco.
 - `PROJECT_STATE.md`
 
 ## Important Context
+
+- Cabeça do jogador: `chargenmorphcfg.xml` (`packages/core/data/misc.erf`)
+  lista 84 `.mop` em `packages/core/data/chargen.rim` (GFF4 `MOP ` V1.0,
+  `23008` nome, `23000` malhas, `23001` texturas `t1_skn_*`/`t3_*`, `23014`/
+  `23015`/`23018` sliders, `23022` três strings). Todos referenciam
+  `<raça><sexo>_uhm_basa_0`, `_uem_basa_0`, `_ulm_basa_0`; só o cabelo varia.
+  `apr_base` `10050` = `*_hed_dcp_*` é decapitação, não cabeça viva.
+- Ordem de containers: precedência de camada → `Priority` → **maior número de
+  patch** → caminho. 792 nomes aparecem em mais de um patch `.erf`; 169 de 201
+  amostrados têm conteúdo diferente entre o mais antigo e o mais novo.
+- `_ll`/`_lowlod` **não** são LOD: 0 pares `X`/`X_ll` nas duas direções.
 
 - Jogo analisado: `DAOrigins.exe`, SHA-256
   `400c2c9e97bb1a534121553be66f202429ef6f7320c93c86f9b7a491864647bd`.
