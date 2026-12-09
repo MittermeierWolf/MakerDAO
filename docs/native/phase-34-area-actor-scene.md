@@ -182,9 +182,14 @@ Artefato aberto: nesse enquadramento a imagem sai como **ruído pontilhado**
 posição (0 duplicatas em 25), (b) aumentar a resolução de 900×700 para 1800×1400
 reduz mas não elimina, (c) `--supersample 2` (render em dobro + box filter,
 implementado) **também não elimina** — logo não é só aliasing de triângulos
-pequenos. Suspeita restante: cobertura/depth do rasterizador por software com
-muitos triângulos sub-pixel; falta instrumentar contagem de fragmentos por
-pixel. Abaixo o registro original:
+pequenos. (d) **back-face culling** (implementado e testado nos **dois** sentidos de
+winding) também não elimina, então não é frente/verso coincidentes; a mudança foi
+revertida para não deixar comportamento não verificado no backend.
+O padrão visual lembra **glifos repetidos** ("0"/"O" em linhas), o que aponta
+para uma malha/ator específico cobrindo a tela com uma textura de atlas (por
+exemplo, skinning quebrado gerando triângulos gigantes). Próximo passo:
+renderizar os 12 atores **um a um** e comparar, para achar o culpado, em vez de
+mexer no rasterizador. Abaixo o registro original:
 (monocromático, tipo dither) em vez de figuras — 0 personagens identificáveis na
 leitura visual. Hipótese: superfícies coincidentes/depth de muitos atores
 sobrepostos no rasterizador por software (a cena de 1 ator renderiza normal).
