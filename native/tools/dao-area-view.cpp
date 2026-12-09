@@ -394,6 +394,7 @@ int main(int argc, char** argv) {
   float distance = 6.0F;
   std::string anim_name;
   double anim_time = 0.0;
+  bool idle = false;
   for (int index = 2; index < argc; ++index) {
     const std::string_view argument = argv[index];
     if (argument == "--area" && index + 1 < argc) {
@@ -408,6 +409,8 @@ int main(int argc, char** argv) {
       height = std::stoi(argv[++index]);
     } else if (argument == "--distance" && index + 1 < argc) {
       distance = std::stof(argv[++index]);
+    } else if (argument == "--idle") {
+      idle = true;
     } else if (argument == "--anim" && index + 1 < argc) {
       anim_name = argv[++index];
     } else if (argument == "--time" && index + 1 < argc) {
@@ -442,6 +445,22 @@ int main(int argc, char** argv) {
     const auto appearance_bytes = manager.read_resolution(appearance_resolution);
     const auto appearances = AppearanceTable::parse(appearance_bytes, "apr_base.gda");
     VariationTables tables(manager);
+
+    // Idle clips per actor: ``cs_crowd.idleNN`` is the readable humanoid family;
+    // tag hash picks the clip and the phase so a group does not move in lockstep.
+    std::map<std::string, dao::world::Animation> idle_cache;
+    const auto idle_for = [&](std::string_view tag) -> std::pair<std::string, double> {
+      std::uint64_t hash = 1469598103934665603ULL;
+      for (const char character : tag) {
+        hash ^= static_cast<std::uint8_t>(character);
+        hash *= 1099511628211ULL;
+      }
+      const int clip = static_cast<int>(hash % 11ULL) + 1;
+      const double phase = static_cast<double>((hash >> 8) % 6000ULL) / 1000.0;
+      char name[32];
+      std::snprintf(name, sizeof(name), "cs_crowd.idle%02d.ani", clip);
+      return {name, phase};
+    };
 
     std::optional<dao::world::Animation> animation;
     if (!anim_name.empty()) {
@@ -572,7 +591,33 @@ int main(int argc, char** argv) {
         const auto mesh = dao::world::parse_msh(mesh_bytes, hierarchy.mesh_name);
         auto model = dao::world::build_render_model(mesh, hierarchy);
 
-        if (animation) {
+        const dao::world::Animation* active = animation ? &*animation : nullptr;
+        double active_time = anim_time;
+        std::string active_clip = anim_name;
+        if (idle && !animation && object->tag) {
+          const auto [clip, phase] = idle_for(*object->tag);
+          auto cached = idle_cache.find(clip);
+          if (cached == idle_cache.end()) {
+            const auto resolution = manager.resolve(clip);
+            if (resolution.missing()) {
+              active = nullptr;
+            } else {
+              cached = idle_cache
+                           .emplace(clip, dao::world::parse_ani(
+                                              dao::content::read_entry_payload(
+                                                  manager.root() / resolution.winner->container,
+                                                  resolution.winner->name),
+                                              clip))
+                           .first;
+              active = &cached->second;
+            }
+          } else {
+            active = &cached->second;
+          }
+          active_time = phase;
+          active_clip = clip;
+        }
+        if (active != nullptr) {
           auto it = skeletons.find(mesh_name);
           if (it == skeletons.end()) {
             it = skeletons.emplace(mesh_name,
@@ -582,7 +627,7 @@ int main(int argc, char** argv) {
           const auto& skeleton = it->second;
           if (skeleton.bone_count > 0) {
             const auto worlds = dao::world::node_world_poses(
-                skeleton, dao::world::sample_poses(*animation, skeleton, anim_time));
+                skeleton, dao::world::sample_poses(*active, skeleton, active_time));
             const auto skin = dao::world::read_skin_data(mesh);
             const auto positions = dao::world::deform(model, skin, hierarchy, skeleton, worlds);
             const auto normals =

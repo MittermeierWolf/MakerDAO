@@ -61,7 +61,13 @@ Clipes achados e testados:
   São 11 clipes `cs_crowd` legíveis, a família de idle humanoide utilizável.
 - Os `.ani` humanoides "de verdade" (`hmm1.*`) estão em container protegido V2.2.
 
-Portanto o caminho para pose de NPC de área é `--anim cs_crowd.idleNN.ani`,
+`--idle` escolhe **por ator**: hash FNV-1a do `Tag` dá o clipe
+(`cs_crowd.idle01..11`) e a fase (`(hash>>8) % 6000` ms), então um grupo não
+anda em lockstep. Medido contra o quadro em bind: **14.572 pixels mudam** e a
+pose lida é idle (braços ao lado do corpo, base afastada), não A-pose.
+
+Portanto o caminho para pose de NPC de área é `--anim cs_crowd.idleNN.ani` ou
+`--idle` (padrão por ator),
 não o `.cub` (os tags de creature da área **não** aparecem em cutscene: 0
 ocorrências em 250 `.cut` amostrados).
 

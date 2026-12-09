@@ -260,6 +260,8 @@ native/build/dao-view "<root>" --assemble --model hf_rob_chaa_0 \
 # cena de área: creatures colocados, montados e texturizados por material
 native/build/dao-area-view "<root>" --area urn200ar_ruined_temple --limit 25 \
   --distance 6 --offscreen area.bmp
+native/build/dao-area-view "<root>" --area urn200ar_ruined_temple --limit 6 \
+  --idle --distance 9 --offscreen area_idle.bmp   # idle por ator (clipe+fase)
 ```
 
 Validadores (saem diferente de 0 em qualquer divergência):
