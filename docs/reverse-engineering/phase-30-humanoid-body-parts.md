@@ -244,8 +244,18 @@ conferir tints de pele/olho, que antes eram 2–3 pixels.
 Consumo no runtime: `dao-view --morph <nome>.mor` lê `23000` (meshes), `23001`
 (tints) e aplica o cabelo e a cor automaticamente —
 `--model hf_rob_chaa_0 --morph hf_genfl_leliana.mor` produz Leliana com cabelo
-vermelho sem passar nada à mão. Tints ainda aplicados só ao cabelo; pele/olhos
-(`t1_skn_*`, `t3_eye_*`) ficam registrados para a próxima passada.
+vermelho sem passar nada à mão. Tints aplicados por classe de material: cabelo (`hair`, luminância), pele
+(declaração de face) e olhos (`eye`), cada um pelo id do `.mor`.
+
+Verificação da cor dos olhos (o caso que parecia impossível no plano aberto):
+com `--focus-top 1` a 640×640, comparar antes/depois do tint muda **407
+pixels**, todos em `x 299–405 / y 190–218` (a faixa dos olhos), com delta máximo
+de 221/255 — e o recorte mostra íris **azul-gelo**, de `t3_eye_ice`
+(`14000 = (0.456, 0.530, 0.559)`). Ou seja: dá sim para medir a mudança.
+
+Pele: `t1_skn_003` é **tudo branco** (`14000..14005 = 1,1,1`) — multiplicar não
+muda nada e o render fica idêntico, então a cor de pele não vem desse índice
+como multiplicador; fica registrado que a seleção de pele não está resolvida.
 
 ### Shading do cabelo
 

@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <cstdlib>
@@ -165,6 +166,8 @@ struct MaterialTexture {
   bool alpha_test = false;
   /// Hair shell: tinted by the ``.tnt`` palette instead of drawn white.
   bool hair = false;
+  bool skin = false;
+  bool eye = false;
   bool tint_luminance = false;
   float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
 };
@@ -214,6 +217,12 @@ struct Scene {
     }
     if (lowered.find("hair") != std::string::npos) {
       result.hair = true;
+    }
+    if (lowered.find("face") != std::string::npos) {
+      result.skin = true;
+    }
+    if (lowered.find("eye") != std::string::npos) {
+      result.eye = true;
     }
   }
   for (const auto& semantic : material.semantics) {
@@ -1012,6 +1021,8 @@ int main(int argc, char** argv) {
     int instance_count = 1;
     std::optional<float> yaw_override;
     std::string morph_name;
+    std::string morph_skin_tint;
+    std::string morph_eye_tint;
     float focus_top = 0.0F;  // >0 frames the top fraction of the model (head)
     std::string hair_tint;
     std::string area_name;
@@ -1173,6 +1184,8 @@ int main(int argc, char** argv) {
       if (hair_tint.empty()) {
         hair_tint = morph.hair_tint;
       }
+      morph_skin_tint = morph.skin_tint;
+      morph_eye_tint = morph.eye_tint;
       std::cerr << "morph " << morph_name << ": " << morph.meshes.size() << " meshes, hair tint "
                 << (morph.hair_tint.empty() ? "-" : morph.hair_tint) << ", skin "
                 << (morph.skin_tint.empty() ? "-" : morph.skin_tint) << '\n';
@@ -1189,23 +1202,35 @@ int main(int argc, char** argv) {
       throw std::runtime_error("model has no renderable sub-meshes");
     }
 
-    if (!hair_tint.empty()) {
+    // Tints from the head recipe: hair uses the strand map's luminance, skin and
+    // eyes multiply their diffuse.
+    const auto apply_tint = [&](const std::string& tint_id, const char* what,
+                                const std::function<bool(const MaterialTexture&)>& match,
+                                bool luminance) {
+      if (tint_id.empty()) {
+        return;
+      }
       float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
-      if (!load_tint(manager, hair_tint, tint)) {
-        std::cerr << "dao-view: tint not found or unusable: " << hair_tint << '\n';
-        return 1;
+      if (!load_tint(manager, tint_id, tint)) {
+        std::cerr << "dao-view: " << what << " tint unusable: " << tint_id << '\n';
+        return;
       }
       std::size_t tinted = 0;
       for (auto& material : scene.materials) {
-        if (!material.hair) {
+        if (!match(material)) {
           continue;
         }
         std::copy(std::begin(tint), std::end(tint), material.tint);
-        material.tint_luminance = true;
+        material.tint_luminance = luminance;
         ++tinted;
       }
-      std::cerr << "hair tint " << hair_tint << " applied to " << tinted << " material(s)\n";
-    }
+      std::cerr << what << " tint " << tint_id << " applied to " << tinted
+                << " material(s)\n";
+    };
+    apply_tint(hair_tint, "hair", [](const MaterialTexture& m) { return m.hair; }, true);
+    apply_tint(morph_skin_tint, "skin",
+               [](const MaterialTexture& m) { return m.skin; }, false);
+    apply_tint(morph_eye_tint, "eye", [](const MaterialTexture& m) { return m.eye; }, false);
 
     if (!area_name.empty()) {
       const std::string area_entry =
