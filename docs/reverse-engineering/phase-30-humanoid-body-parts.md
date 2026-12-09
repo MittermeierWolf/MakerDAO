@@ -99,7 +99,38 @@ da fase 30 continua de pé: o campo `10050` de `apr_base.gda` aponta para um
 asset de decapitação, e o modelo do ator vivo vem de outro lugar (hipótese em
 aberto: a família `uh_*`).
 
-## Cabeças vivas: família `cn_hed_*` (fase 35)
+## Cabeças: correção (fase 35) — `cn_hed_*` são cabeças de criatura, não humanas
+
+**Correção de uma conclusão errada nesta mesma fase.** A varredura encontrou 108
+cabeças `cn_hed_<código>_{0,2,3}` com ossos de rosto (`jaw`, `left_brow_in`,
+`left_eyelid`, 133 nós) e eu as tratei como "biblioteca de cabeças". Não são:
+os códigos nomeiam **criaturas e NPCs específicos**. `cn_hed_adma_0`, que eu
+renderizei sobre o corpo de Leliana, é a cabeça do **Archdemon** (`ADM`), o chefe
+final — confirmado pelo usuário, não por mim. Encaixar no esqueleto não prova
+nada: todas essas cabeças compartilham o rig humanoide, então qualquer uma
+"assenta" em qualquer corpo.
+
+Outros códigos seguem o mesmo padrão (`OGR` = Oghren/ogro, `DGL`/`DHL` =
+genlock/hurlock, `SKL` = esqueleto, `WER` = werewolf, `REV` = revenant, …).
+
+## Onde está a cabeça humana? (varredura, sem resposta ainda)
+
+- **988** malhas com prefixo humano (`hf_`/`hm_`): as **únicas** com geometria
+  de cabeça são as 6 `*_hed_dcp_*` — o coto de decapitação.
+- **330** malhas `*_har_*` são **cabelo** (sub-mesh `HF_HAR_HA1_HairM1`), não
+  cabeça; boa parte delas só existe em containers protegidos V2.2.
+- **170** malhas `uh_*` são peças de morfologia facial (`nos`, `mth`, `ear`,
+  `tee`, `jaw`, `chm`/`cem`/`cdf`/`cdm`/`chk`/`cef`/`chf`), ou seja o sistema de
+  customização, não uma cabeça completa.
+
+Conclusão atual: a cabeça humana **não** é uma malha única legível — ela vem da
+composição de `uh_*` sobre uma base que não aparece com esse nome (possivelmente
+protegida em V2.2) ou de dados de `.mor`. Isso continua **não resolvido**; o que
+está resolvido é que `cn_hed_*` não é o caminho.
+
+## Nota anterior (mantida só como registro do erro)
+
+
 
 Varrendo todas as `.mmh` candidatas e inspecionando o esqueleto, existem **108
 cabeças** `cn_hed_<código>_{0,2,3}` com ossos de rosto (`jaw`, `left_brow_in`,
