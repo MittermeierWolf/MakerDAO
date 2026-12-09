@@ -98,3 +98,21 @@ cilíndrico e sem rosto, encaixado no colarinho — não é um erro de transform
 da fase 30 continua de pé: o campo `10050` de `apr_base.gda` aponta para um
 asset de decapitação, e o modelo do ator vivo vem de outro lugar (hipótese em
 aberto: a família `uh_*`).
+
+## Cabeças vivas: família `cn_hed_*` (fase 35)
+
+Varrendo todas as `.mmh` candidatas e inspecionando o esqueleto, existem **108
+cabeças** `cn_hed_<código>_{0,2,3}` com ossos de rosto (`jaw`, `left_brow_in`,
+`left_eyelid`, …) e 133 nós — o mesmo esqueleto dos corpos. Exemplos dos códigos:
+`adma`/`admb` (adulto), `ogra` (ogro), `dgla`/`dhla` (genlock/hurlock),
+`sklaa`/`sklfa`/`sklsa` (esqueletos), `graa`, `hdga`, `wera`, `wsva`, `snga`,
+`corda`/`corea`/`corsa`, `glk1a`..`glk3a`, `hlk1a`..`hlk3a`.
+
+Verificação de encaixe: `hf_rob_chaa_0` + `cn_hed_adma_0` montados em bind pose
+produzem um corpo com **cabeça (cabelo e face) assentada entre os ombros**, sem
+deslocamento — coerente com o esqueleto compartilhado de 104 ossos.
+
+Conclusão: o campo `10050` (`HED_DCPa`) de `apr_base.gda` **não** é a cabeça do
+ator vivo; a cabeça vem da família `cn_hed_*`, escolhida pelo arquétipo/personagem
+(provavelmente dados de chargen/genética), não pela linha de aparência. Onde
+essa escolha é gravada continua desconhecido.
