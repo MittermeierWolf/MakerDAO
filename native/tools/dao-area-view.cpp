@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <map>
+#include <set>
 #include <vector>
 
 #include "dao/content/container.hpp"
@@ -598,6 +599,41 @@ int main(int argc, char** argv) {
       const auto world = Mat4::multiply(placement, y_up_to_z_up());
       accumulator.begin_actor();
       bool any = false;
+      if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+        std::cerr << "actor " << object->tag.value_or("-") << " meshes:";
+        for (const auto& entry : meshes) {
+          std::cerr << ' ' << entry;
+        }
+        std::cerr << '\n';
+      }
+      // ``mesh_names`` lists every variant (``_0``, ``_2``, ``_3``): they are the
+      // same geometry at different detail levels, and drawing all of them at
+      // once doubles surfaces (clipping, "two hands"). Keep the first per base.
+      {
+        std::vector<std::string> unique;
+        std::set<std::string> seen;
+        for (const auto& entry : meshes) {
+          std::string base = entry;
+          const auto dot = base.rfind(".mmh");
+          if (dot != std::string::npos) {
+            base.resize(dot);
+          }
+          const auto underscore = base.rfind('_');
+          if (underscore != std::string::npos) {
+            const auto suffix = base.substr(underscore + 1);
+            if (!suffix.empty() &&
+                std::all_of(suffix.begin(), suffix.end(),
+                            [](unsigned char c) { return std::isdigit(c) != 0; })) {
+              base.resize(underscore);
+            }
+          }
+          if (!seen.insert(base).second) {
+            continue;
+          }
+          unique.push_back(entry);
+        }
+        meshes = std::move(unique);
+      }
       for (const auto& mesh_name : meshes) {
         const auto hierarchy_resolution = manager.resolve(mesh_name);
         if (std::getenv("DAO_AREA_DEBUG") != nullptr && bound < 3) {

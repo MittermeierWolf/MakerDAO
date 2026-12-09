@@ -104,6 +104,23 @@ Verificação: em bind pose o desenho tem de continuar idêntico. Medido
 **0,0000**. Ou seja, o formato de vértice mudou sem alterar um pixel — a
 próxima etapa (paleta de pose por ator) usa exatamente esse dado.
 
+## Correção importante: variantes desenhadas juntas (fase 35)
+
+`Variation.mesh_names()` devolve **todas** as variantes (`_0`, `_2`, `_3`), que são
+o mesmo modelo em níveis de detalhe diferentes. O `dao-area-view` desenhava as
+três ao mesmo tempo — daí superfícies dobradas ("duas mãos por lado") e
+interpenetração. Agora o viewer mantém **uma por base** (a primeira):
+
+- ator `urn110cr_genitivi`: vértices **9.572 → 7.236**, triângulos 12.684 →
+  10.476, sem membros dobrados no quadro.
+- Era isso, e não `glv` nu, a origem do "duplicado" — a dedupe de `glv` que eu
+  havia adicionado foi **revertida** (medida: `hm_arm_nuda_0` não tem mãos, então
+  descartar `glv` removia a peça certa).
+
+Ainda aberto (mesmo ator): perna atravessando a bota à direita, e mãos
+pálidas — elas vêm do atlas do traje (`pm_cth_comc`, `Character.mat`), que não
+recebe o tint de pele (a regra atual só cobre `_nud`/`_hed`/`_hnd`).
+
 ## Problemas abertos no render do ator (medidos, não resolvidos)
 
 - **Mãos brancas**: continuam sem tom de pele mesmo com o tint aplicado
