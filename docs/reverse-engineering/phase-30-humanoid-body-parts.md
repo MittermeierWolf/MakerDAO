@@ -277,3 +277,23 @@ pele intacta. Vulkan ainda não aplica o tint (o caminho software é a referênc
 
 `hair_tints.gda` é resíduo de desenvolvimento (Red/Green/Blue → `.tnt`), não a
 tabela de cores.
+
+## Sobrancelhas: geometria separada, seleção desconhecida (fase 35)
+
+Exportando a difusa da face (`uh_hed_fema_0d.dds`, 512×512) e olhando o mapa em
+`native/build/scratch/face_tex.bmp`: **não há sobrancelha pintada**. O mapa tem
+pele, olhos pintados, nariz, lábios, orelha e dentes; a região da sobrancelha é
+pele lisa. Ou seja, a ausência de sobrancelha no render **não** é falha de
+textura nem de material.
+
+As sobrancelhas são **malhas** `uh_brw_{01,02,04,05}a_0` (4 arquivos; não existe
+`03`), sub-mesh `UH_BRW_01_FaceM1`, material `uh_hed_masa` (`Face.mat`) — o mesmo
+material de face masculino, com difusa `uh_hed_masa_0d.dds`, ou seja geometria
+extra usando o atlas da face.
+
+Onde o jogo escolhe qual delas: **não localizado**. Não está no `.mor`
+(`23000` tem slot vazio, `23001` não tem id de sobrancelha) nem no
+`chargenmorphcfg.xml` (que só lista `.mop`). Hipótese: vem da UI de chargen e é
+salva no save do jogador; para NPCs pode vir de dados de personagem não lidos
+ainda. Não adicionei por conta própria — escolher `01a` sem evidência seria
+inventar asset.
