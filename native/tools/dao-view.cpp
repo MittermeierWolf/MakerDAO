@@ -79,7 +79,7 @@ struct Camera {
 
 /// ``.tnt`` tint palette: GFF4 ``14000``.. are RGBA ramps; ``14000`` is the base.
 [[nodiscard]] bool load_tint(const ResourceManager& manager, std::string_view id,
-                             float out[4]) {
+                             float out[4], std::uint32_t field_label = 14000) {
   const auto resolution = manager.resolve(std::string(id) + ".tnt");
   if (resolution.missing()) {
     return false;
@@ -94,7 +94,7 @@ struct Camera {
   if (!document.top_level) {
     return false;
   }
-  const auto* field = document.top_level->get(14000);
+  const auto* field = document.top_level->get(field_label);
   if (field == nullptr || field->value.numbers.size() < 4) {
     return false;
   }
@@ -1206,12 +1206,12 @@ int main(int argc, char** argv) {
     // eyes multiply their diffuse.
     const auto apply_tint = [&](const std::string& tint_id, const char* what,
                                 const std::function<bool(const MaterialTexture&)>& match,
-                                bool luminance) {
+                                bool luminance, std::uint32_t field_label) {
       if (tint_id.empty()) {
         return;
       }
       float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
-      if (!load_tint(manager, tint_id, tint)) {
+      if (!load_tint(manager, tint_id, tint, field_label)) {
         std::cerr << "dao-view: " << what << " tint unusable: " << tint_id << '\n';
         return;
       }
@@ -1227,10 +1227,13 @@ int main(int argc, char** argv) {
       std::cerr << what << " tint " << tint_id << " applied to " << tinted
                 << " material(s)\n";
     };
-    apply_tint(hair_tint, "hair", [](const MaterialTexture& m) { return m.hair; }, true);
+    // The colour slot depends on the tint family: hair uses ``14000`` while skin
+    // carries its tone in ``14006`` (``14000..14005`` are white on skin tints).
+    apply_tint(hair_tint, "hair", [](const MaterialTexture& m) { return m.hair; }, true, 14000);
     apply_tint(morph_skin_tint, "skin",
-               [](const MaterialTexture& m) { return m.skin; }, false);
-    apply_tint(morph_eye_tint, "eye", [](const MaterialTexture& m) { return m.eye; }, false);
+               [](const MaterialTexture& m) { return m.skin; }, false, 14006);
+    apply_tint(morph_eye_tint, "eye", [](const MaterialTexture& m) { return m.eye; }, false,
+               14000);
 
     if (!area_name.empty()) {
       const std::string area_entry =

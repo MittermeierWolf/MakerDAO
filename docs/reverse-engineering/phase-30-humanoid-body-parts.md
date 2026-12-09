@@ -253,9 +253,12 @@ pixels**, todos em `x 299–405 / y 190–218` (a faixa dos olhos), com delta m�
 de 221/255 — e o recorte mostra íris **azul-gelo**, de `t3_eye_ice`
 (`14000 = (0.456, 0.530, 0.559)`). Ou seja: dá sim para medir a mudança.
 
-Pele: `t1_skn_003` é **tudo branco** (`14000..14005 = 1,1,1`) — multiplicar não
-muda nada e o render fica idêntico, então a cor de pele não vem desse índice
-como multiplicador; fica registrado que a seleção de pele não está resolvida.
+Pele: o slot de cor **não** é o mesmo do cabelo. Em `t1_skn_004.tnt`,
+`14000..14005` são brancos e **`14006 = (0.74, 0.56, 0.45)`** é o tom de pele.
+Passando o multiplicador a ler `14006` para tints de pele, o close do rosto
+muda **31.461 pixels** (x 236–414, y 127–471) e a pele sai em tom quente de
+pêssego, sem estourar para laranja. Regra registrada: cabelo/olho → `14000`,
+pele → `14006`.
 
 ### Shading do cabelo
 
