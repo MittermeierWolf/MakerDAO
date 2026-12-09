@@ -114,7 +114,15 @@ próxima etapa (paleta de pose por ator) usa exatamente esse dado.
 - **Perna atravessando a bota** (lado direito): geometria de perna aparecendo
   por cima do tecido/bota; provavelmente peça nua não coberta pela cobertura de
   roupa (`SLOT_COVERAGE`) ou clip de bind entre partes.
-- **Cabelo através do elmo/capuz**: o `.mor` do cultista dá
+- **Correção: não há capuz.** O head close mostra cabeça **careca**, sem elmo e
+  sem capuz — o "duplo" era o escalpe (`pn_har_bld`, `Face.mat`) contra a gola.
+  Diagnóstico real, pelos batches: aparece `pn_har_bld` mas **não** `pn_har_all`
+  (a camada de mechas), e `pn_har_bld` está classificado como pele
+  (`tint_class 2`), porque a declaração dele é `Face.mat`. Ou seja: falta a
+  segunda sub-mesh do cabelo e a classificação de cabelo precisa ser por
+  **material/tag** (`har`), não pela declaração `Face.mat`.
+  Registro anterior (hipótese de capuz) mantido abaixo apenas como histórico:
+  o `.mor` do cultista dá
   `hm_har_hc1a_0` + `hm_ulm_basa_0`, mas o elmo/capuz não vem como peça `hlm`
   separada — vem embutido na malha de armadura, então a guarda "esconde cabelo
   quando `hlm` existe" (implementada) **não dispara** e o cabelo aparece por

@@ -741,6 +741,10 @@ int main(int argc, char** argv) {
       } else if (batch.tint_class == 3 && eye_ok) {
         source = eye_colour;
       }
+      if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+        std::cerr << "  batch " << name << " tex " << batch.texture.width << 'x'
+                  << batch.texture.height << " tint_class " << batch.tint_class << '\n';
+      }
       if (source != nullptr) {
         std::copy(source, source + 4, batch.tint);
         ++tinted;
