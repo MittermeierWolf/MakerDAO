@@ -51,11 +51,19 @@ Payload V2.2 continua sendo recusado (retorna sem textura).
 antes de acumular a geometria. O caminho funciona de ponta a ponta: o clipe é
 lido, o esqueleto é cacheado por malha, a pele é deformada e o quadro muda.
 
-Limite medido: clipes de cutscene (`cs_alistair.*`, V2.0) só casam **parte** dos
-nomes de osso do rig de chargen — em `t=20` a diferença média contra o bind é
-1,11/255, ou seja movimento pequeno. O clipe correto por ator vem do `.cub` da
-cutscene (fase 26), não de um `.ani` avulso; os `.ani` humanoides "de verdade"
-(`hmm1.*`) estão em container protegido V2.2 e não podem ser lidos.
+Clipes achados e testados:
+
+- `cs_alistair.*` casam **parte** dos ossos: em `t=20` a diferença contra o bind
+  é só 1,11/255 (movimento pequeno).
+- **`cs_crowd.*idle*.ani` funciona**: `cs_crowd.idle01.ani` em `t=1,0` (clipe de
+  6 s) tira o ator da A-pose — braços caem ao lado do corpo, peso deslocado, um
+  pé à frente. Diferença média 1,24/255 no quadro, mas verificada visualmente.
+  São 11 clipes `cs_crowd` legíveis, a família de idle humanoide utilizável.
+- Os `.ani` humanoides "de verdade" (`hmm1.*`) estão em container protegido V2.2.
+
+Portanto o caminho para pose de NPC de área é `--anim cs_crowd.idleNN.ani`,
+não o `.cub` (os tags de creature da área **não** aparecem em cutscene: 0
+ocorrências em 250 `.cut` amostrados).
 
 ## Cabeça por ator a partir do `.mor`
 
