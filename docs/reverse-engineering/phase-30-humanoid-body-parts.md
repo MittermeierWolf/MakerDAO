@@ -81,3 +81,20 @@ posição certa: a malha `hf_hed_dcpa_0` existe, mas é autorada relativa ao oss
 `hed`, então a fusão crua (sem a transformação de bind do osso) a deixa fora do
 lugar. O próximo passo é aplicar a transformação de bind por osso antes de
 fundir.
+
+## Correção (fase 34): o merge de bind está certo
+
+A hipótese de que a cabeça estava "fora de lugar" porque foi autorada relativa ao
+osso `hed` (e por isso o merge cru a deslocaria) **está errada**. Medição: as
+quatro malhas de Leliana (`hf_rob_chaa_0`, `hf_hed_dcpa_0`, `hf_boo_lgta_0`) têm
+o **mesmo esqueleto** — 104 ossos, 133 nós, e `Root`/`Neck` com translações de
+repouso idênticas (`Root (0, 0.007, 1.027)`, `Neck (0.096, 0, -0.005)`).
+Ou seja, mesclar as partes em bind pose é correto; nada precisa ser
+reposicionado por osso.
+
+O `hf_hed_dcpa_0` renderizado com o corpo aparece como um **coto de pescoço**
+cilíndrico e sem rosto, encaixado no colarinho — não é um erro de transformação,
+é o próprio asset (`HED_DCPa`, sub-mesh `HF_HED_DCP_NeckM1`). Portanto a leitura
+da fase 30 continua de pé: o campo `10050` de `apr_base.gda` aponta para um
+asset de decapitação, e o modelo do ator vivo vem de outro lugar (hipótese em
+aberto: a família `uh_*`).

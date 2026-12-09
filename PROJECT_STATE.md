@@ -866,7 +866,10 @@ de referência e dados.
 **Advance feito — `dao-area-view`**: junta área + aparência + corpo + backend.
 `urn200ar_ruined_temple.are`: 79 creatures, 25 tentados, **25 com geometria**
 (23 humanos montados por partes), 279.796 vértices / 308.244 triângulos;
-ver `docs/native/phase-34-area-actor-scene.md`. Texturas por material entraram (40 materiais, 40 difusas resolvidas, um batch
+ver `docs/native/phase-34-area-actor-scene.md`. Verificado: as 4 malhas de Leliana compartilham o **mesmo esqueleto** (104 ossos,
+`Root`/`Neck` idênticos), então o merge em bind pose está correto; a "cabeça
+deslocada" é o asset `HED_DCPa`, um coto de pescoço. Fase 30 corrigida.
+Texturas por material entraram (40 materiais, 40 difusas resolvidas, um batch
 por material). Faltam skin por ator, câmera horizontal e props (`placeable`).
 
 Próximo recorte: textura por parte na cena de área (materiais já decodificados
