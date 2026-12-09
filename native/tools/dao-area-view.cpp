@@ -653,6 +653,52 @@ int main(int argc, char** argv) {
         }
         meshes = std::move(unique);
       }
+      // A floor-length robe already covers the boots; drawing them makes the
+      // boot poke through the hem. Decide from the actual meshes: if some
+      // ``rob``/``cth`` mesh reaches as low as a ``boo`` mesh, drop the boots.
+      double lowest_cover = 1e9;
+      double lowest_boot = 1e9;
+      for (const auto& candidate : meshes) {
+        const bool is_boot = candidate.find("_boo_") != std::string::npos;
+        const bool is_cover = candidate.find("_rob_") != std::string::npos ||
+                              candidate.find("_cth_") != std::string::npos;
+        if (!is_boot && !is_cover) {
+          continue;
+        }
+        const auto resolution = manager.resolve(candidate);
+        if (resolution.missing()) {
+          continue;
+        }
+        const auto bytes = manager.read_resolution(resolution);
+        const auto hierarchy = dao::world::parse_mmh(bytes, candidate);
+        const auto mesh_resolution = manager.resolve(hierarchy.mesh_name);
+        if (mesh_resolution.missing()) {
+          continue;
+        }
+        const auto mesh_bytes = manager.read_resolution(mesh_resolution);
+        const auto mesh = dao::world::parse_msh(mesh_bytes, hierarchy.mesh_name);
+        // Cheap bound: both meshes live in the same rig space, so the stored
+        // chunk bounds are directly comparable.
+        double low = 1e9;
+        for (const auto& chunk : mesh.chunks) {
+          if (chunk.bounds.has_value()) {
+            const double candidate_low = chunk.bounds->minimum[1];
+            low = std::min(low, candidate_low);
+          }
+        }
+        if (is_boot) {
+          lowest_boot = std::min(lowest_boot, low);
+        } else {
+          lowest_cover = std::min(lowest_cover, low);
+        }
+      }
+      if (lowest_cover <= lowest_boot + 0.05) {
+        meshes.erase(std::remove_if(meshes.begin(), meshes.end(),
+                                    [](const std::string& entry) {
+                                      return entry.find("_boo_") != std::string::npos;
+                                    }),
+                     meshes.end());
+      }
       for (const auto& mesh_name : meshes) {
         const auto hierarchy_resolution = manager.resolve(mesh_name);
         if (std::getenv("DAO_AREA_DEBUG") != nullptr && bound < 3) {
@@ -750,6 +796,25 @@ int main(int argc, char** argv) {
         // Carry skin weights and the mapped bone ids per vertex so the same
         // geometry can be posed on the GPU later (bind pose draws unchanged).
         const auto skin = dao::world::read_skin_data(mesh);
+        if (std::getenv("DAO_AREA_DEBUG") != nullptr && bound < 1) {
+          float lo[3] = {1e9F, 1e9F, 1e9F};
+          float hi[3] = {-1e9F, -1e9F, -1e9F};
+          for (const auto& submesh : model.submeshes) {
+            for (const auto& vertex : submesh.vertices) {
+              const float px = world.m[0] * vertex.px + world.m[4] * vertex.py +
+                               world.m[8] * vertex.pz + world.m[12];
+              const float py = world.m[1] * vertex.px + world.m[5] * vertex.py +
+                               world.m[9] * vertex.pz + world.m[13];
+              const float pz = world.m[2] * vertex.px + world.m[6] * vertex.py +
+                               world.m[10] * vertex.pz + world.m[14];
+              lo[0] = std::min(lo[0], px); hi[0] = std::max(hi[0], px);
+              lo[1] = std::min(lo[1], py); hi[1] = std::max(hi[1], py);
+              lo[2] = std::min(lo[2], pz); hi[2] = std::max(hi[2], pz);
+            }
+          }
+          std::cerr << "  aabb " << mesh_name << " x[" << lo[0] << ',' << hi[0] << "] y["
+                    << lo[1] << ',' << hi[1] << "] z[" << lo[2] << ',' << hi[2] << "]\n";
+        }
         accumulator.append(model, world, &skin, &hierarchy);
         any = true;
       }

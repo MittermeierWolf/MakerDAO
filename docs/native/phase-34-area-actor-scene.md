@@ -117,7 +117,15 @@ interpenetração. Agora o viewer mantém **uma por base** (a primeira):
   havia adicionado foi **revertida** (medida: `hm_arm_nuda_0` não tem mãos, então
   descartar `glv` removia a peça certa).
 
-Ainda aberto (mesmo ator): perna atravessando a bota à direita, e mãos
+**Perna × bota (resolvido):** o traje `hm_cth_comc_0` desce até o chão
+(y[-12.04,-10.43]) e a bota nua ocupa o mesmo intervalo (y[-12.03,-11.55]) — as
+duas eram desenhadas juntas, daí a "perna atravessando". O viewer agora compara
+os limites das malhas (`boo` × `rob`/`cth`) e descarta as botas quando o traje
+chega tão baixo quanto elas: vértices 7.236 → **6.757**, sem clipping no quadro.
+Ressalva: usa os bounds por chunk (mesmo espaço de rig), não a AABB deformada —
+aproximação, suficiente para este caso mas não geral.
+
+Ainda aberto (mesmo ator): mãos, e mãos
 pálidas. Sobre as mãos: o traje `hm_cth_comc_0` tem **uma** sub-mesh
 (`HM_CTH_COM_ClothesM1`, material `pm_cth_comc`, `Character.mat`, difusa
 `pm_cth_comc_0d.dds`) — as mãos estão **pintadas no atlas da roupa**, não numa
@@ -138,9 +146,7 @@ roupa com as cores corretas (verificado no quadro).
   falta de textura resolvida — é preciso descobrir qual sub-mesh/material
   desenha a mão (a malha `arm` cobre braço; as mãos podem vir de `glv`
   equipado, cujo material pode ser outro atlas).
-- **Perna atravessando a bota** (lado direito): geometria de perna aparecendo
-  por cima do tecido/bota; provavelmente peça nua não coberta pela cobertura de
-  roupa (`SLOT_COVERAGE`) ou clip de bind entre partes.
+- ~~Perna atravessando a bota~~ resolvido acima (botas descartadas por medida).
 - **Correção: não há capuz.** O head close mostra cabeça **careca**, sem elmo e
   sem capuz — o "duplo" era o escalpe (`pn_har_bld`, `Face.mat`) contra a gola.
   Diagnóstico real, pelos batches: aparece `pn_har_bld` mas **não** `pn_har_all`
