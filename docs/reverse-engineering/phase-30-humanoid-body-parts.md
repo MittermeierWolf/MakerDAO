@@ -148,10 +148,20 @@ hf_har_ha3a_0 -> hf_har_ha3_0.msh   sub-mesh HF_HAR_HA3_HairM1/2 (cabelo)
 ```
 
 Renderizado `hf_rob_chaa_0` + UHM + UEM + ULM + HAR: aparece uma cabeça humana
-com cabelo escultural assentada no corpo (vista de costas). A cabeça sai
-**branca** porque a difusa vem da textura de preset (`t1_skn_001`) e o caminho
-de material ainda não aplica o preset; o corpo tem textura porque o material
-dele é direto.
+assentada no corpo. Dois detalhes medidos depois:
+
+- a **face tem textura** (`uh_hed_fema` → `uh_hed_fema_0d.dds`, pele, lábios,
+  sobrancelha), então o material não precisa do preset para a pele;
+- o que deixava a cabeça branca era o **cabelo**: `pn_har_all` declara
+  `<Material Name="HairAlpha.mat">` e usa `mml_tPackedTexture` + `mml_tTintMask`
+  (sem `mml_tDiffuse`), e nós desenhávamos o cabelo **sem alpha test** — uma
+  casca branca opaca cobrindo o rosto.
+
+Regra implementada: material com `alpha` no nome da declaração
+(`HairAlpha.mat`) ou semântica `Eyelash` liga `alpha_test` por sub-mesh no
+viewer; `dao-view --yaw` permite olhar de frente. Resultado: rosto visível com
+pele, cabelo recortado (mas ainda **branco** — a cor vem do tint, não da difusa,
+e isso segue pendente).
 
 Resposta à pergunta "como funciona para o jogador?": a cabeça do personagem
 jogável **não** é uma malha única nem a `cn_hed_*` — é a composição

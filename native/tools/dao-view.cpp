@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <chrono>
@@ -76,6 +77,10 @@ struct Camera {
 
 struct MaterialTexture {
   Image image;
+  /// Cutout material (``*Alpha.mat`` or the ``Eyelash`` semantic): zero-alpha
+  /// texels must be dropped instead of drawn, or hair and lashes render as
+  /// opaque shells over the face.
+  bool alpha_test = false;
 };
 
 struct Scene {
@@ -111,6 +116,21 @@ struct Scene {
   const auto material_bytes = dao::content::read_entry_payload(
       manager.root() / material_candidate.container, material_candidate.name);
   const auto material = dao::world::parse_mao(material_bytes, material_candidate.name);
+  const auto lower = [](std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+  };
+  for (const auto& declaration : material.materials) {
+    if (lower(declaration).find("alpha") != std::string::npos) {
+      result.alpha_test = true;
+    }
+  }
+  for (const auto& semantic : material.semantics) {
+    if (lower(semantic) == "eyelash") {
+      result.alpha_test = true;
+    }
+  }
   const auto* diffuse = material.diffuse_resname();
   if (diffuse == nullptr) {
     return result;
@@ -506,6 +526,7 @@ struct Bounds {
 struct PreparedScene {
   std::vector<dao::render::MeshData> meshes;
   std::vector<Bounds> bounds;  // per submesh, bind space
+  std::vector<bool> alpha_test;  // per submesh, from the material declaration
   std::vector<dao::render::Texture> textures;
   std::vector<dao::render::Mat4> palette;
   bool skinned = false;
@@ -564,6 +585,7 @@ struct PreparedScene {
 
     dao::render::Texture texture;
     if (index < scene.materials.size()) {
+      prepared.alpha_test.push_back(scene.materials[index].alpha_test);
       const auto& image = scene.materials[index].image;
       texture.width = image.width;
       texture.height = image.height;
@@ -636,6 +658,7 @@ struct PreparedScene {
     item.transform = transform;
     item.normals = rotation;
     item.lit = true;
+    item.alpha_test = index < prepared.alpha_test.size() ? prepared.alpha_test[index] : false;
     if (prepared.skinned) {
       item.palette = prepared.palette.data();
       item.palette_size = prepared.palette.size();
@@ -707,9 +730,13 @@ void render_to_argb(dao::render::Backend& backend, const PreparedScene& prepared
 }
 
 int render_offscreen(const Scene& scene, int width, int height, const fs::path& output,
-                     bool prefer_vulkan, int instance_count) {
+                     bool prefer_vulkan, int instance_count,
+                     const std::optional<float>& yaw_override) {
   Camera camera;
   compute_camera(scene, height, camera);
+  if (yaw_override) {
+    camera.yaw = *yaw_override;
+  }
   if (scene.placed) {
     camera.center_x = scene.placement.m[12];
     camera.center_y = scene.placement.m[13];
@@ -834,6 +861,7 @@ int main(int argc, char** argv) {
     int repeat = 1;
     bool gpu_skin = false;
     int instance_count = 1;
+    std::optional<float> yaw_override;
     std::string area_name;
     int object_index = 0;
     std::string pose = "bind";
@@ -859,6 +887,8 @@ int main(int argc, char** argv) {
         assemble_parts = true;
       } else if (argument == "--backend" && index + 1 < argc) {
         prefer_vulkan = std::string(argv[++index]) == "vulkan";
+      } else if (argument == "--yaw" && index + 1 < argc) {
+        yaw_override = std::stof(argv[++index]);
       } else if (argument == "--area" && index + 1 < argc) {
         area_name = argv[++index];
       } else if (argument == "--object" && index + 1 < argc) {
@@ -1025,6 +1055,9 @@ int main(int argc, char** argv) {
       if (repeat > 1) {
         Camera camera;
         compute_camera(scene, height, camera);
+        if (yaw_override) {
+          camera.yaw = *yaw_override;
+        }
         if (scene.placed) {
           camera.center_x = scene.placement.m[12];
           camera.center_y = scene.placement.m[13];
@@ -1049,7 +1082,8 @@ int main(int argc, char** argv) {
                   << elapsed / static_cast<double>(repeat) << " ms/frame, "
                   << (prefer_vulkan ? "vulkan" : "software") << ")\n";
       }
-      return render_offscreen(scene, width, height, offscreen, prefer_vulkan, instance_count);
+      return render_offscreen(scene, width, height, offscreen, prefer_vulkan, instance_count,
+                              yaw_override);
     }
     const std::string title = models.size() > 1 ? "Dragon Age scene" : "Dragon Age model: " + models.front();
     return render_window(scene, width, height, title);
