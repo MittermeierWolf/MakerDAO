@@ -7,9 +7,53 @@ from dao_port.body_parts import (
     GENDER_CODES,
     QUALITY_ORDER,
     Variation,
+    _head_parts,
     decapitation_head,
     table_candidates,
 )
+
+
+class _StubResolution:
+    def __init__(self, name: str | None) -> None:
+        self.winner = None if name is None else type("W", (), {"name": name})()
+
+
+class _StubManager:
+    """Resolves only the meshes a living humanoid head is allowed to use."""
+
+    def __init__(self, allowed: set[str]) -> None:
+        self.allowed = allowed
+        self.asked: list[str] = []
+
+    def resolve(self, name: str) -> _StubResolution:
+        self.asked.append(name)
+        return _StubResolution(name if name in self.allowed else None)
+
+
+def test_living_head_is_face_eyes_and_lashes_without_the_stump() -> None:
+    """``*_hed_dcp_*`` is the decapitation prop; a living head must not use it."""
+
+    manager = _StubManager({
+        "ef_hed_dcpa_0.mmh",
+        "ef_uhm_basa_0.mmh",
+        "ef_uem_basa_0.mmh",
+        "ef_ulm_basa_0.mmh",
+    })
+    parts = _head_parts(Appearance(type_id=2, name="Elf", model="", head="HED_DCPa"),
+                        "ef", manager)
+    meshes = [mesh for part in parts for mesh in part.meshes]
+    assert meshes == ["ef_uhm_basa_0.mmh", "ef_uem_basa_0.mmh", "ef_ulm_basa_0.mmh"]
+    assert not any("hed_dcp" in mesh for mesh in meshes)
+
+
+def test_head_prefix_follows_race_and_gender() -> None:
+    manager = _StubManager({"dm_uhm_basa_0.mmh", "qm_uhm_basa_0.mmh"})
+    dwarf = _head_parts(Appearance(type_id=3, name="Dwarf", model="", head="HED_DCPa"),
+                        "dm", manager)
+    assert dwarf[0].meshes == ("dm_uhm_basa_0.mmh",)
+    qunari = _head_parts(Appearance(type_id=13, name="Qunari", model="", head="HED_DCPa"),
+                         "qm", manager)
+    assert qunari[0].meshes == ("qm_uhm_basa_0.mmh",)
 
 
 def test_mesh_names_use_hm_hf_prefix() -> None:

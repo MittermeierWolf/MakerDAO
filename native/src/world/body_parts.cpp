@@ -333,8 +333,36 @@ std::vector<Part> assemble_body(const gff3::GFF3File& document, const Appearance
     }
   }
 
-  // apr_base 10050 is the decapitation stump, not a living head; skip it.
-  static_cast<void>(appearance);
+  // apr_base 10050 (``*_hed_dcp_*``) is the decapitation stump, not a living
+  // head: skip it. The living head is face + eyes + lashes, which every ``.mop``
+  // preset references with a fixed name; only the hair varies per character.
+  {
+    const auto name = lower_ascii(appearance.name);
+    char race = 'h';
+    if (name.rfind("elf", 0) == 0) {
+      race = 'e';
+    } else if (name.rfind("dwarf", 0) == 0) {
+      race = 'd';
+    } else if (name.rfind("qunari", 0) == 0) {
+      race = 'q';
+    }
+    const std::string prefix{race, lower_ascii(std::string(gender)).back()};
+    const std::pair<std::string_view, std::string_view> wanted[] = {
+        {"_uhm_basa_0.mmh", "head:face"},
+        {"_uem_basa_0.mmh", "head:eyes"},
+        {"_ulm_basa_0.mmh", "head:lashes"},
+    };
+    for (const auto& [suffix, item] : wanted) {
+      const std::string mesh_name = prefix + std::string(suffix);
+      if (!manager.resolve(mesh_name).winner.has_value()) {
+        continue;
+      }
+      Variation variation;
+      variation.label = std::string(item);
+      variation.slot = "hed";
+      parts.push_back(Part{std::string(item), "head", variation, {mesh_name}});
+    }
+  }
 
   try {
     const auto& naked = tables.table("naked_variation.gda");

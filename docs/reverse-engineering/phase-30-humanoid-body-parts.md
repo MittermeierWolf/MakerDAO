@@ -157,6 +157,12 @@ assentada no corpo. Dois detalhes medidos depois:
   (sem `mml_tDiffuse`), e nós desenhávamos o cabelo **sem alpha test** — uma
   casca branca opaca cobrindo o rosto.
 
+**Correção**: eu havia incluído o `*_hed_dcp_*` na composição ("base do
+pescoço/crânio") — está errado, é o adorno de decapitação e aparecia como coto
+por cima do rosto. A cabeça viva é **UHM + UEM + ULM (+ HAR escolhido pelo
+personagem)** e o `10050` fica fora. Render de conferência sem o `hed_dcp`:
+cabeça normal assentada no colarinho, sem coto nem sangue.
+
 Regra implementada: material com `alpha` no nome da declaração
 (`HairAlpha.mat`) ou semântica `Eyelash` liga `alpha_test` por sub-mesh no
 viewer; `dao-view --yaw` permite olhar de frente. Resultado: rosto visível com

@@ -190,6 +190,12 @@ def assemble_body(document: GFF3File, appearance: object, gender: str,
     parts = list(assemble_equipment(document, gender, manager, tables))
     covered = {part.variation.slot for part in parts if part.meshes}
 
+    # Living head = face + eyes + lashes. Every ``.mop`` preset references
+    # ``<race><gender>_uhm_basa_0``, ``_uem_basa_0`` and ``_ulm_basa_0``; only
+    # the hair varies, so these three are fixed. ``10050`` / ``*_hed_dcp_*`` is
+    # the decapitation stump and must NOT be part of a living head.
+    parts.extend(_head_parts(appearance, gender, manager))
+
     try:
         naked = tables.table("naked_variation.gda")
     except BodyPartsError:
@@ -211,6 +217,30 @@ def assemble_body(document: GFF3File, appearance: object, gender: str,
                               table="naked_variation.gda", variation=variation,
                               meshes=meshes))
     return tuple(parts)
+
+
+HEAD_PREFIXES = {"human": "h", "elf": "e", "dwarf": "d", "qunari": "q"}
+
+
+def _head_parts(appearance: object, gender: str, manager: ResourceManager) -> list[Part]:
+    """Head base + face + eyes + lashes for a humanoid appearance row."""
+
+    race = HEAD_PREFIXES.get(str(getattr(appearance, "name", "")).strip().lower(), "h")
+    prefix = f"{race}{gender[-1]}"  # 'hm'/'hf' -> 'hm'/'hf', 'em'/'ef', ...
+    wanted = [
+        (f"{prefix}_uhm_basa_0.mmh", "head:face"),
+        (f"{prefix}_uem_basa_0.mmh", "head:eyes"),
+        (f"{prefix}_ulm_basa_0.mmh", "head:lashes"),
+    ]
+    parts: list[Part] = []
+    for name, item in wanted:
+        resolution = manager.resolve(name)
+        if resolution.winner is None:
+            continue
+        variation = Variation(variation_id=0, label=item, slot="hed", code="", suffix="")
+        parts.append(Part(item=item, table="head", variation=variation,
+                          meshes=(resolution.winner.name,)))
+    return parts
 
 
 def assemble_equipment(document: GFF3File, gender: str, manager: ResourceManager,

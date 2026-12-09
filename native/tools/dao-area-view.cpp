@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstdint>
@@ -81,7 +82,7 @@ namespace {
 
 /// Resolve ``.mao`` by name and decode its diffuse ``.dds`` once.
 [[nodiscard]] bool load_diffuse(const ResourceManager& manager, std::string_view material_name,
-                                dao::render::Texture& texture) {
+                                dao::render::Texture& texture, bool& alpha_test) {
   const auto material_resolution = manager.resolve(std::string(material_name) + ".mao");
   if (material_resolution.missing()) {
     return false;
@@ -93,6 +94,21 @@ namespace {
   const auto material_bytes = dao::content::read_entry_payload(
       manager.root() / material_candidate.container, material_candidate.name);
   const auto material = dao::world::parse_mao(material_bytes, material_candidate.name);
+  const auto lower = [](std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+  };
+  for (const auto& declaration : material.materials) {
+    if (lower(declaration).find("alpha") != std::string::npos) {
+      alpha_test = true;
+    }
+  }
+  for (const auto& semantic : material.semantics) {
+    if (lower(semantic) == "eyelash") {
+      alpha_test = true;
+    }
+  }
   const auto* diffuse = material.diffuse_resname();
   if (diffuse == nullptr) {
     return false;
@@ -118,6 +134,7 @@ namespace {
 struct Batch {
   std::string material;
   dao::render::Texture texture;
+  bool alpha_test = false;
   std::vector<dao::render::Vertex> vertices;
   std::vector<std::uint32_t> indices;
 };
@@ -407,7 +424,7 @@ int main(int argc, char** argv) {
       mesh.vertices = std::move(batch.vertices);
       mesh.indices = std::move(batch.indices);
       meshes.push_back(std::move(mesh));
-      if (load_diffuse(manager, name, batch.texture)) {
+      if (load_diffuse(manager, name, batch.texture, batch.alpha_test)) {
         ++textured;
       }
     }
@@ -480,6 +497,7 @@ int main(int argc, char** argv) {
       item.transform = projection;
       item.normals = Mat4{};
       item.lit = true;
+      item.alpha_test = batch.alpha_test;
       item.colour = dao::render::Color{214, 208, 196, 255};
       backend.draw(item);
       ++batch_index;
