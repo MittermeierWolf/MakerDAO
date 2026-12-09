@@ -61,6 +61,11 @@ Verificação:
 
 `pytest`: 303. `compare_actors --limit 20`: 0 divergências.
 
+O mesmo critério foi portado para o runtime (`candidate_order_less` em
+`native/src/content/resource_index.cpp`, `patch_number()`): 25 nomes
+multi-patch resolvidos pelos dois lados produzem **239 linhas idênticas**
+(`diff` vazio entre `dao-resource-manager` e `compare_resource_manager.py`).
+
 ## O que continua desconhecido
 
 - Se `Addins` deve mesmo vencer `packages_patch` (hoje vence por precedência

@@ -175,6 +175,31 @@ std::vector<ResourceCandidate> select_for_language(
   return result;
 }
 
+namespace {
+
+/// Patch index of a container path, or -1 when it is not a patch ``.erf``.
+/// Patches are cumulative, so the newest one must win the tie.
+int patch_number(const std::string& container) {
+  const auto lower = lower_ascii(container);
+  const auto slash = lower.find_last_of('/');
+  const auto name = slash == std::string::npos ? lower : lower.substr(slash + 1);
+  const auto marker = name.find("patch");
+  if (marker == std::string::npos) {
+    return -1;
+  }
+  std::size_t index = marker + 5;
+  int value = 0;
+  bool digits = false;
+  while (index < name.size() && name[index] >= '0' && name[index] <= '9') {
+    value = value * 10 + (name[index] - '0');
+    digits = true;
+    ++index;
+  }
+  return digits ? value : -1;
+}
+
+}  // namespace
+
 bool candidate_order_less(const ResourceCandidate& left, const ResourceCandidate& right) {
   if (left.precedence != right.precedence) {
     return left.precedence > right.precedence;
@@ -183,6 +208,11 @@ bool candidate_order_less(const ResourceCandidate& left, const ResourceCandidate
   const auto right_priority = -(right.manifest_priority.value_or(-1));
   if (left_priority != right_priority) {
     return left_priority < right_priority;
+  }
+  const auto left_patch = patch_number(left.container);
+  const auto right_patch = patch_number(right.container);
+  if (left_patch != right_patch) {
+    return left_patch > right_patch;
   }
   return lower_ascii(left.container) < lower_ascii(right.container);
 }
