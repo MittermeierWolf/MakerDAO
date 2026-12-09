@@ -234,6 +234,13 @@ Render conferido com `--model hf_har_hb3a_0 --hair-tint t3_har_org`: cabelo
 vermelho-acobreado com mechas, rosto com pele — a personagem é reconhecível como
 Leliana.
 
+Verificação visual: `--focus-top 1` enquadra a **sub-mesh de rosto pelo nome**
+(`*_FaceM1`), não por "topo do modelo" — tentar achar o topo pelo eixo falhou
+duas vezes (enquadrou os pés e depois o tecido), porque o eixo vertical varia
+com a montagem. Com o enquadramento por nome a 640×640 os olhos, cílios,
+sobrancelhas, nariz, lábios e cabelo ficam legíveis — é a referência para
+conferir tints de pele/olho, que antes eram 2–3 pixels.
+
 Consumo no runtime: `dao-view --morph <nome>.mor` lê `23000` (meshes), `23001`
 (tints) e aplica o cabelo e a cor automaticamente —
 `--model hf_rob_chaa_0 --morph hf_genfl_leliana.mor` produz Leliana com cabelo

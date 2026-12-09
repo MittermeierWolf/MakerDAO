@@ -520,6 +520,41 @@ struct Scene {
   return combined;
 }
 
+/// Frame the face: find the head sub-mesh by name instead of guessing which
+/// axis is up. ``HF_UHM_BAS_FaceM1``/``CN_HED_*_FaceM1`` are the faces.
+void focus_head(const Scene& scene, Camera& camera) {
+  Vec3 minimum{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
+               std::numeric_limits<float>::max()};
+  Vec3 maximum{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
+               std::numeric_limits<float>::lowest()};
+  bool found = false;
+  for (const auto& submesh : scene.model.submeshes) {
+    const auto name = submesh.name;
+    const bool is_face = name.find("FaceM") != std::string::npos;
+    if (!is_face || submesh.vertices.empty()) {
+      continue;
+    }
+    found = true;
+    for (const auto& vertex : submesh.vertices) {
+      minimum.x = std::min(minimum.x, vertex.px);
+      minimum.y = std::min(minimum.y, vertex.py);
+      minimum.z = std::min(minimum.z, vertex.pz);
+      maximum.x = std::max(maximum.x, vertex.px);
+      maximum.y = std::max(maximum.y, vertex.py);
+      maximum.z = std::max(maximum.z, vertex.pz);
+    }
+  }
+  if (!found) {
+    return;
+  }
+  camera.center_x = (minimum.x + maximum.x) * 0.5F;
+  camera.center_y = (minimum.y + maximum.y) * 0.5F;
+  camera.center_z = (minimum.z + maximum.z) * 0.5F;
+  const float size =
+      std::max({maximum.x - minimum.x, maximum.y - minimum.y, maximum.z - minimum.z});
+  camera.distance = std::max(size * 2.6F, 0.05F);
+}
+
 [[nodiscard]] float scene_extent(const Scene& scene) {
   float minimum = std::numeric_limits<float>::max();
   float maximum = std::numeric_limits<float>::lowest();
@@ -841,12 +876,16 @@ void render_to_argb(dao::render::Backend& backend, const PreparedScene& prepared
 
 int render_offscreen(const Scene& scene, int width, int height, const fs::path& output,
                      bool prefer_vulkan, int instance_count,
-                     const std::optional<float>& yaw_override) {
+                     const std::optional<float>& yaw_override, float focus_top) {
   Camera camera;
   compute_camera(scene, height, camera);
   if (yaw_override) {
     camera.yaw = *yaw_override;
   }
+  if (focus_top > 0.0F) {
+    focus_head(scene, camera);
+  }
+
   if (scene.placed) {
     camera.center_x = scene.placement.m[12];
     camera.center_y = scene.placement.m[13];
@@ -973,6 +1012,7 @@ int main(int argc, char** argv) {
     int instance_count = 1;
     std::optional<float> yaw_override;
     std::string morph_name;
+    float focus_top = 0.0F;  // >0 frames the top fraction of the model (head)
     std::string hair_tint;
     std::string area_name;
     int object_index = 0;
@@ -1001,6 +1041,8 @@ int main(int argc, char** argv) {
         prefer_vulkan = std::string(argv[++index]) == "vulkan";
       } else if (argument == "--yaw" && index + 1 < argc) {
         yaw_override = std::stof(argv[++index]);
+      } else if (argument == "--focus-top" && index + 1 < argc) {
+        focus_top = std::stof(argv[++index]);
       } else if (argument == "--morph" && index + 1 < argc) {
         morph_name = argv[++index];
       } else if (argument == "--hair-tint" && index + 1 < argc) {
@@ -1229,7 +1271,7 @@ int main(int argc, char** argv) {
                   << (prefer_vulkan ? "vulkan" : "software") << ")\n";
       }
       return render_offscreen(scene, width, height, offscreen, prefer_vulkan, instance_count,
-                              yaw_override);
+                              yaw_override, focus_top);
     }
     const std::string title = models.size() > 1 ? "Dragon Age scene" : "Dragon Age model: " + models.front();
     return render_window(scene, width, height, title);
