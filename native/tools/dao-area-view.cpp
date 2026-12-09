@@ -141,11 +141,22 @@ namespace {
       mask_name = binding.resname;
     }
   }
-  const auto* diffuse = material.diffuse_resname();
-  if (diffuse == nullptr) {
+  std::string diffuse_name;
+  if (const auto* diffuse = material.diffuse_resname()) {
+    diffuse_name = *diffuse;
+  } else {
+    // Hair strands and skin overlays bind their colour through the packed map.
+    for (const auto& binding : material.textures) {
+      if (binding.name == "mml_tPackedTexture") {
+        diffuse_name = binding.resname;
+        break;
+      }
+    }
+  }
+  if (diffuse_name.empty()) {
     return false;
   }
-  const auto texture_resolution = manager.resolve(*diffuse);
+  const auto texture_resolution = manager.resolve(diffuse_name);
   if (texture_resolution.missing()) {
     return false;
   }

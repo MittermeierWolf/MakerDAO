@@ -195,11 +195,13 @@ limpo (1 figura sólida; sem pontilhado).
 **Cabelo × elmo (resolvido).** O elmo do arqueiro cultista é a peça
 `hm_hlh_l01b_0` — slot **`hlh`**, não `hlm`; a guarda só olhava `hlm` e por isso
 não disparava. Agora `hlh` também esconde o cabelo do `.mor`: o arqueiro aparece
-com o elmo fechado, sem cabelo atravessando e sem camada branca. Nota: a camada
-de mechas `PN_HAR_ALL` (material `pn_har_all`, `mml_tPackedTexture =
-uh_har_0d.dds`) sai com textura 0×0 neste ator — o DDS resolve
-(`packages/core/textures/high/chargentexturepack.gpu.rim`) mas a decodificação
-falha; fica registrado como pendência separada.
+com o elmo fechado, sem cabelo atravessando e sem camada branca. A camada de mechas
+`pn_har_all` também estava sem textura **no viewer de área**: ele só usava
+`mml_tDiffuse` e não tinha o fallback para `mml_tPackedTexture` que o `dao-view`
+já tinha. Com o fallback (resolvendo `uh_har_0d.dds`, 1024×1024, RGBA4444 sem
+compressão — o decodificador já suportava via máscaras), o batch passa a
+`pn_har_all tex 1024x1024` e o cabelo do mago cultista aparece com mechas
+castanho-acinzentadas em vez de branco chapado.
 
 Anomalia aberta: no quadro automático de 12 a figura aparece **de cabeça para
 baixo** (com `--distance 5` o mesmo ator saía em pé) — orientação ainda não
