@@ -84,6 +84,33 @@ def test_resolve_orders_addins_by_manifest_priority() -> None:
     assert [item.container for item in resolved] == ["Addins/high/a.erf", "Addins/low/a.erf"]
 
 
+def test_newest_patch_wins_between_patch_erfs() -> None:
+    """Patches are cumulative: patch003 supersedes patch002 supersedes patch001."""
+
+    candidates = [
+        make_candidate("packages/core/patch/patch001.erf", layer="packages_patch", precedence=150),
+        make_candidate("packages/core/patch/patch003.erf", layer="packages_patch", precedence=150),
+        make_candidate("packages/core/patch/patch002.erf", layer="packages_patch", precedence=150),
+    ]
+    assert resolve_candidates(candidates)[0].container == "packages/core/patch/patch003.erf"
+
+
+def test_patch_order_is_numeric_not_lexicographic() -> None:
+    candidates = [
+        make_candidate("modules/single player/patch/patch9.erf", layer="modules_patch", precedence=250),
+        make_candidate("modules/single player/patch/patch10.erf", layer="modules_patch", precedence=250),
+    ]
+    assert resolve_candidates(candidates)[0].container.endswith("patch10.erf")
+
+
+def test_patches_still_outrank_base_containers() -> None:
+    candidates = [
+        make_candidate("packages/core/data/2da.erf", layer="packages", precedence=100),
+        make_candidate("packages/core/patch/patch000.erf", layer="packages_patch", precedence=150),
+    ]
+    assert resolve_candidates(candidates)[0].container.endswith("patch000.erf")
+
+
 def test_layer_precedence_is_explicit() -> None:
     assert layer_for(Path("packages/core/data/a.erf")) == ("packages", 100)
     assert layer_for(Path("modules/single player/data/a.rim")) == ("modules", 200)

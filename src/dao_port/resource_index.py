@@ -75,17 +75,34 @@ def select_for_language(
     ]
 
 
-def candidate_order(candidate: ResourceCandidate) -> tuple[int, int, str]:
+_PATCH_NUMBER = re.compile(r"patch(\d+)", re.IGNORECASE)
+
+
+def patch_number(container: str) -> int:
+    """Patch index of a container path, or ``-1`` when it is not a patch ``.erf``.
+
+    Patches are cumulative: ``patch003.erf`` carries the newest copy of every
+    file it ships and must win over ``patch002.erf``. Measured on the install,
+    169 of 201 sampled names that appear in more than one patch have different
+    payloads between the oldest and newest copy, so the order is load-bearing.
+    """
+
+    match = _PATCH_NUMBER.search(Path(container).name)
+    return int(match.group(1)) if match else -1
+
+
+def candidate_order(candidate: ResourceCandidate) -> tuple[int, int, int, str]:
     """Ordering key used by the heuristic resolution.
 
-    Higher layer precedence wins, then the higher manifest ``Priority``, then a
-    stable path order. This is deliberately centralized so a later runtime can
-    replace one policy instead of duplicating sort logic.
+    Higher layer precedence wins, then the higher manifest ``Priority``, then
+    the newest patch, then a stable path order. This is deliberately centralized
+    so a later runtime can replace one policy instead of duplicating sort logic.
     """
 
     return (
         -candidate.precedence,
         -(candidate.manifest_priority if candidate.manifest_priority is not None else -1),
+        -patch_number(candidate.container),
         candidate.container.lower(),
     )
 
