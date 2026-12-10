@@ -167,6 +167,15 @@ namespace {
   const auto texture_bytes = dao::content::read_entry_payload(
       manager.root() / texture_candidate.container, texture_candidate.name);
   const auto dds = dao::render::parse_dds(texture_bytes, texture_candidate.name);
+  // A malformed or unsupported header must not turn into a huge allocation.
+  if (dds.header.width == 0 || dds.header.height == 0 || dds.header.width > 8192 ||
+      dds.header.height > 8192) {
+    if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+      std::cerr << "  texture " << diffuse_name << " rejected " << dds.header.width << 'x'
+                << dds.header.height << '\n';
+    }
+    return false;
+  }
   texture.width = static_cast<std::int32_t>(dds.header.width);
   texture.height = static_cast<std::int32_t>(dds.header.height);
   texture.rgba = dao::render::decode_rgba8(dds);
@@ -265,6 +274,54 @@ struct HeadMorph {
     out[index] = static_cast<float>(field->value.numbers[static_cast<std::size_t>(index)]);
   }
   return true;
+}
+
+
+/// ``placeable_types.gda`` (GFF4): appearance id -> model base, e.g. ``225`` ->
+/// ``PLC_LrgWdDrR_01``. Rows carry ``10005`` id, ``10006`` name, ``10008``
+/// model, ``10009`` anb.
+struct PlaceableTable {
+  std::map<std::uint32_t, std::string> models;
+};
+
+[[nodiscard]] PlaceableTable load_placeable_table(const ResourceManager& manager) {
+  PlaceableTable table;
+  const auto resolution = manager.resolve("placeable_types.gda");
+  if (resolution.missing()) {
+    return table;
+  }
+  dao::gff4::GFF4File document;
+  try {
+    document = dao::gff4::parse_gff4(manager.read_resolution(resolution), "placeable_types.gda");
+  } catch (const std::exception&) {
+    return table;
+  }
+  if (!document.top_level) {
+    return table;
+  }
+  const auto* rows = document.top_level->get(10003);
+  if (rows == nullptr || rows->value.kind != dao::gff4::ValueKind::list) {
+    return table;
+  }
+  for (const auto& entry : rows->value.list) {
+    if (entry.kind != dao::gff4::ValueKind::struct_value || !entry.structure) {
+      continue;
+    }
+    const auto* id_field = entry.structure->get(10005);
+    const auto* model_field = entry.structure->get(10008);
+    if (id_field == nullptr || model_field == nullptr) {
+      continue;
+    }
+    std::string model = model_field->value.text;
+    while (!model.empty() && (model.back() == '\0' || model.back() == ' ')) {
+      model.pop_back();
+    }
+    if (model.empty()) {
+      continue;
+    }
+    table.models[static_cast<std::uint32_t>(id_field->value.integer)] = std::move(model);
+  }
+  return table;
 }
 
 /// One draw batch: every sub-mesh that shares a material.
@@ -438,6 +495,7 @@ int main(int argc, char** argv) {
   bool distance_given = false;
   int supersample = 1;
   std::string tag_filter;
+  bool render_props = false;
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
@@ -445,6 +503,8 @@ int main(int argc, char** argv) {
     const std::string_view argument = argv[index];
     if (argument == "--area" && index + 1 < argc) {
       area_name = argv[++index];
+    } else if (argument == "--props") {
+      render_props = true;
     } else if (argument == "--tag" && index + 1 < argc) {
       tag_filter = argv[++index];
     } else if (argument == "--limit" && index + 1 < argc) {
@@ -856,6 +916,173 @@ int main(int argc, char** argv) {
       return 1;
     }
 
+    if (render_props) {
+      const auto placeables = load_placeable_table(manager);
+      if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+        std::cerr << "placeable table rows " << placeables.models.size() << '\n';
+      }
+      std::size_t prop_count = 0;
+      std::size_t prop_models = 0;
+      if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+        std::set<std::string> kinds;
+        for (const auto& object : area.objects) {
+          kinds.insert(object.kind);
+        }
+        std::size_t with_template = 0;
+        for (const auto& object : area.objects) {
+          if (object.kind == "placeable" && object.template_resref) {
+            ++with_template;
+          }
+        }
+        std::cerr << "placeables with template " << with_template << '\n';
+        std::cerr << "kinds:";
+        for (const auto& kind : kinds) {
+          std::cerr << ' ' << kind;
+        }
+        std::cerr << '\n';
+      }
+      for (const auto& object : area.objects) {
+        if (object.kind != "placeable" || !object.template_resref) {
+          continue;
+        }
+        if (!tag_filter.empty() &&
+            object.tag.value_or("").find(tag_filter) == std::string::npos) {
+          continue;
+        }
+        if (static_cast<int>(prop_count) >= limit) {
+          break;
+        }
+        const auto template_resolution = manager.resolve(*object.template_resref + ".utp");
+        if (template_resolution.missing()) {
+          if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+            std::cerr << "  prop " << object.tag.value_or("-") << " utp missing\n";
+          }
+          continue;
+        }
+        dao::gff3::GFF3File document;
+        try {
+          document = dao::gff3::parse_gff3(manager.read_resolution(template_resolution),
+                                           *object.template_resref + ".utp");
+        } catch (const std::exception&) {
+          continue;
+        }
+        if (!document.root) {
+          if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+            std::cerr << "  prop " << object.tag.value_or("-") << " no root\n";
+          }
+          continue;
+        }
+        const auto* appearance = document.root->find("Appearance");
+        if (appearance == nullptr) {
+          if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+            std::cerr << "  prop " << object.tag.value_or("-") << " no Appearance\n";
+          }
+          continue;
+        }
+        const auto* appearance_id = std::get_if<std::int64_t>(&appearance->value.storage);
+        if (appearance_id == nullptr) {
+          if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+            std::cerr << "  prop " << object.tag.value_or("-") << " Appearance not int\n";
+          }
+          continue;
+        }
+        const auto found = placeables.models.find(static_cast<std::uint32_t>(*appearance_id));
+        if (found == placeables.models.end()) {
+          if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+            std::cerr << "  prop " << object.tag.value_or("-") << " appearance "
+                      << *appearance_id << " not in table\n";
+          }
+          continue;
+        }
+        ++prop_count;
+        std::string mesh_name = found->second;
+        std::transform(mesh_name.begin(), mesh_name.end(), mesh_name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        // ``10008`` already carries the variant suffix (``PLC_rowboat01_0``);
+        // only add one when the table row omits it.
+        if (mesh_name.back() < '0' || mesh_name.back() > '9') {
+          mesh_name += "_0";
+        }
+        mesh_name += ".mmh";
+        const auto hierarchy_resolution = manager.resolve(mesh_name);
+        if (hierarchy_resolution.missing()) {
+          if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+            std::cerr << "  prop " << object.tag.value_or("-") << " mesh missing "
+                      << mesh_name << '\n';
+          }
+          continue;
+        }
+        const auto hierarchy =
+            dao::world::parse_mmh(manager.read_resolution(hierarchy_resolution), mesh_name);
+        const auto mesh_resolution = manager.resolve(hierarchy.mesh_name);
+        if (mesh_resolution.missing()) {
+          continue;
+        }
+        const auto mesh = dao::world::parse_msh(manager.read_resolution(mesh_resolution),
+                                               hierarchy.mesh_name);
+        if (std::getenv("DAO_DUMP_PROPS") != nullptr) {
+          std::cout << "PROP " << object.tag.value_or("-") << ' ' << *appearance_id << ' '
+                    << found->second << '\n';
+        }
+        const auto model = dao::world::build_render_model(mesh, hierarchy);
+        std::size_t prop_vertices = 0;
+        bool finite = true;
+        for (const auto& submesh : model.submeshes) {
+          prop_vertices += submesh.vertices.size();
+          for (const auto& vertex : submesh.vertices) {
+            if (!std::isfinite(vertex.px) || !std::isfinite(vertex.py) ||
+                !std::isfinite(vertex.pz)) {
+              finite = false;
+              break;
+            }
+          }
+          if (!finite) {
+            break;
+          }
+        }
+        if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+          std::cerr << "  prop " << object.tag.value_or("-") << ' ' << mesh_name << " verts "
+                    << prop_vertices << " finite " << finite << '\n';
+        }
+        // Index streams must stay inside the vertex range: a corrupt chunk
+        // would otherwise reach the renderer as a 32-bit runaway index.
+        bool indices_ok = true;
+        for (const auto& submesh : model.submeshes) {
+          for (const auto index : submesh.indices) {
+            if (index >= submesh.vertices.size()) {
+              indices_ok = false;
+              break;
+            }
+          }
+          if (!indices_ok) {
+            break;
+          }
+        }
+        if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+          std::cerr << "  prop " << object.tag.value_or("-") << " indices ok " << indices_ok
+                    << '\n';
+        }
+        if (!finite || prop_vertices == 0 || !indices_ok) {
+          continue;
+        }
+        const auto placement =
+            dao::render::placement_matrix(object.position, object.orientation);
+        const auto world = Mat4::multiply(y_up_to_z_up(), placement);
+        accumulator.begin_actor();
+        accumulator.append(model, world, nullptr, nullptr);
+        if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+          const auto& box = accumulator.actor_bounds.back();
+          std::cerr << "  prop box " << mesh_name << " size "
+                    << (box[3] - box[0]) << ' ' << (box[4] - box[1]) << ' '
+                    << (box[5] - box[2]) << '\n';
+        }
+        ++prop_models;
+      }
+      std::cout << "props " << prop_count << " with model " << prop_models << '\n';
+      if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+        std::cerr << "props appended, batches " << accumulator.batches.size() << '\n';
+      }
+    }
     // Small triangles alias badly in the software rasteriser (stipple at
     // distance). Render at ``supersample`` times the size and box-filter down.
     const int render_width = width * supersample;

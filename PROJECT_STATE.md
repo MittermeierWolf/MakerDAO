@@ -878,11 +878,12 @@ Ordem recomendada:
    por ator e escolher uma pose (bind por enquanto, depois `.ani`, depois
    clip de cutscene). Armadilhas já conhecidas: o blend **não** renormaliza e a
    câmera/culling precisam considerar a pose.
-2. **Props (`placeable`).** Sondado e bloqueado por dados: `.utp` traz
-   `Appearance = 225`, `apr_base.gda` tem 91 linhas (sem 225) e o template não
-   corresponde a malha (0 de 40). Achar a tabela de aparência de placeables é o
-   primeiro passo; candidatos: algum `.gda` com linhas `plc_*` ou a tabela
-   referenciada por `placeable_types_*`.
+2. ~~**Props (`placeable`)**~~ **resolvido** (fase 35). O `.utp` é GFF3
+   `UTP V3.28` e `Appearance` indexa **`placeable_types.gda`** (GFF4, 527
+   linhas, 525 com modelo): `10005` id, `10006` nome, `10008` modelo **já com
+   sufixo de variante** (`PLC_LrgWdDrR_01_0`), `10009` `.anb`. `dao-area-view
+   --props` desenha portas/baús/braseiros; paridade C++×Python 64/64 na área de
+   teste. Pendente: props fora do enquadramento automático e `.anb` sem animar.
 3. **Cor de cabelo.** `pn_har_all` usa `mml_tPackedTexture` + `mml_tTintMask`
    (sem `mml_tDiffuse`); o alpha cutout já está ligado
    (`HairAlpha.mat`/`Eyelash`), falta multiplicar pelo tint do preset `.mop`
