@@ -639,7 +639,7 @@ int main(int argc, char** argv) {
       }
       const auto placement =
           dao::render::placement_matrix(object->position, object->orientation);
-      const auto world = Mat4::multiply(placement, y_up_to_z_up());
+      const auto world = Mat4::multiply(y_up_to_z_up(), placement);
       accumulator.begin_actor();
       bool any = false;
       if (std::getenv("DAO_AREA_DEBUG") != nullptr) {

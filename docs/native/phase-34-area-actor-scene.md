@@ -203,8 +203,13 @@ compressão — o decodificador já suportava via máscaras), o batch passa a
 `pn_har_all tex 1024x1024` e o cabelo do mago cultista aparece com mechas
 castanho-acinzentadas em vez de branco chapado.
 
-Anomalia aberta: no quadro automático de 12 a figura aparece **de cabeça para
-baixo** (com `--distance 5` o mesmo ator saía em pé) — orientação ainda não
+**De cabeça para baixo (resolvido).** A ordem estava invertida:
+`placement * y_up_to_z_up()` gira o ator em torno do eixo errado depois da troca
+de eixos. O correto é `y_up_to_z_up() * placement` (converter Y-up→Z-up e só
+então aplicar o yaw do posicionamento). Verificado com o arqueiro cultista
+(`quat z≈-0.985`, yaw ≈ -160°): passa a ficar em pé, cabeça no topo.
+
+Registro anterior: (com `--distance 5` o mesmo ator saía em pé) — orientação ainda não
 explicada. Abaixo o registro original do artefato:
 (1-bit, dither). Investigado até aqui: (a) **não** há dois atores na mesma
 posição (0 duplicatas em 25), (b) aumentar a resolução de 900×700 para 1800×1400
