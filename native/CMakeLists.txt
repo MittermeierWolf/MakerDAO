@@ -235,6 +235,9 @@ if(SDL2_FOUND)
   add_executable(dao-area-view tools/dao-area-view.cpp)
 target_link_libraries(dao-area-view PRIVATE dao_core)
 
+add_executable(dao-room-view tools/dao-room-view.cpp)
+target_link_libraries(dao-room-view PRIVATE dao_core)
+
 add_executable(dao-view tools/dao-view.cpp)
   target_link_libraries(dao-view PRIVATE dao_core SDL2::SDL2)
   dao_enable_warnings(dao-view)

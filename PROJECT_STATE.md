@@ -894,6 +894,14 @@ Ordem recomendada:
    convenção do quaternion em `placement_matrix`. Um objeto com giro conhecido
    e face frontal distinta resolve isso numa imagem.
 
+5. ~~**Geometria de nível**~~ **primeiro quadro pronto** (fase 36):
+   `dao-room-view --env <env>` lê os `.rml` de `core/env/<env>/<env>.rim` e
+   desenha o cenário. Medido em `kcc000d`: 359 salas, 2.866 modelos, 33 sem
+   malha, 4.516.214 vértices, 5,07 s (1200×800, sem textura). Pendente:
+   texturas, frustum, juntar atores+props+cenário e descobrir o ambiente de
+   `urn200ar_ruined_temple` (não existe `.rml`/`.arl` para ele nos pacotes
+   indexados; `packages/core/env` não tem nenhum `urn*`).
+
 Depois disso: cutscene jogável (nós↔atores, câmera `CURV`), `.ncs`, física,
 IA/combate.
 

@@ -1,0 +1,78 @@
+# Fase 36 — Geometria de nível (RML / `core/env`)
+
+Objetivo: desenhar o *cenário* de uma área (paredes, terreno, água, árvores), o
+que faltava para a cena deixar de ser atores flutuando no vazio.
+
+## Onde a geometria mora
+
+- O layout de geometria de um ambiente fica em
+  `packages/core/env/<env>/<env>.rim` (base) ou
+  `Addins/<addin>/core/env/<env>/<env>.rim` (DLC). Exemplo medido:
+  `Addins/dao_prc_cp_1/core/env/kcc000d/kcc000d.rim`.
+- O container guarda um `.rml` por sala, com nomes `<env>_<x>_<y>_<z>.rml`
+  (`kcc000d_10_10_0.rml`) mais o layout raiz `<env>.rml`.
+  Medido: **359 `.rml`** em `kcc000d.rim`.
+- Cada `RML V4.0` (GFF4) lista modelos colocados: `file` (base da malha),
+  `position`, `orientation`, `scale`, além de `bounds_center`/`bounds_radius`.
+  A malha é `<file>.mmh`.
+- `kcc000d.rml` (raiz) medido: **41 modelos**, `position (0,0,0)`, escala 1.0;
+  exemplos: `kcc000d_water_10325`, `prp_treeline1_1` (com `name`
+  `prp_treeline1_0`).
+
+Convenção de eixos usada no tool: `y_up_to_z_up() * placement`, a mesma que
+resolveu a orientação dos atores na fase 34. O modelo é escalado por `scale`
+(1.0 na esmagadora maioria).
+
+## Ferramenta
+
+`native/tools/dao-room-view.cpp` → binário `dao-room-view`:
+
+```
+dao-room-view "<root>" --env kcc000d --offscreen out.bmp --width 1200 --height 800
+```
+
+- Descobre os containers do ambiente pelo índice de recursos (nomes `.rml` com
+  prefixo `<env>`), lê cada layout, resolve cada modelo e acumula tudo num único
+  mesh para o backend de software (luz por normal, sem textura por enquanto).
+- `--limit N` limita o número de modelos colocados (útil para depurar).
+- Câmera: enquadra a AABB de toda a geometria (`1.1 × extensão`), yaw 0.6,
+  pitch -0.5.
+- Guarda: modelos com mais de 200 mil vértices são descartados (cabeçalho de
+  chunk corrompido não deve virar alocação absurda).
+
+## Medições
+
+`kcc000d` (DLC, ambiente com terreno, água e árvores):
+
+| métrica | valor |
+| --- | --- |
+| salas (`.rml`) | 359 |
+| modelos colocados | 2.866 |
+| modelos sem malha | 33 |
+| vértices acumulados | 4.516.214 |
+| tempo total (índice + parse + raster 1200×800) | 5,07 s |
+
+Verificação visual: o quadro mostra massas de terreno rochoso, faixas e pedaços
+de malha coerentes (não ruído), ainda **sem textura** e sem recorte por frustum.
+
+## Achado negativo: a área do templo não tem geometria nos pacotes indexados
+
+`urn200ar_ruined_temple` (o templo das cinzas) tem `.are` no módulo
+(`al_urn200ar_ruined_temple.rim`) mas **nenhum `.rml`/`.arl`**:
+
+- `packages/core/env` tem 448 entradas e **nenhuma** começa com `urn`;
+- o índice inteiro tem **0** `.arl` e **nenhum** `.rml` com prefixo `urn`;
+- o `RoomList` não existe no `.are` lido (GFF3), então nem há lista de salas.
+
+Conclusão registrada: para essa área a geometria não vem de `core/env`; ou usa
+um ambiente compartilhado com outro nome, ou está num pacote que o índice não
+cobre. Não é bloqueio do leitor — é preciso descobrir o nome do ambiente.
+
+## Pendências
+
+- Texturas e materiais dos modelos de sala (o caminho de material já existe no
+  `dao-area-view`, falta ligar aqui).
+- Recorte por frustum/oclusão: hoje tudo entra no mesmo buffer.
+- Integrar com o `dao-area-view` (atores + props + cenário no mesmo quadro),
+  escolhendo o ambiente correto por área em vez de `--env` manual.
+- Descobrir o ambiente do templo (item acima).
