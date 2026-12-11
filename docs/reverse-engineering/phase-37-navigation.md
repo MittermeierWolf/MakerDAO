@@ -107,6 +107,14 @@ os dois lados e compara campo a campo.
 Resultado em `packages/core/env/lak401d.arl`: **ok**, `405 x 598`,
 `walkable 67001`, digest `4c9fa44690b1b929` nos dois lados.
 
+Sweep nas **158** `.arl` soltas de `packages/core/env`:
+
+- **157** com grid, todas com digest idêntico entre C++ e oráculo;
+- **1** sem navegação (`den510c.arl`): o ARL não tem `3020` — os dois leitores
+  concordam (o C++ lança "ARL has no navigation wrapper (3020)" e o Python
+  retorna ausência); o comparador passou a marcar isso como *skipped*, não como
+  erro.
+
 Erro encontrado no caminho: a base do FNV-1a 64 no C++ estava com um dígito a
 menos (`1469598103934665603` em vez de `14695981039346656037`), o que fazia os
 digests divergirem com os mesmos dados — corrigido.

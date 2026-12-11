@@ -24,10 +24,16 @@ DEFAULT_BINARY = Path("native/build/dao-nav-dump")
 DEFAULT_ARLS = ("packages/core/env/lak401d.arl",)
 
 
-def python_values(root: Path, relative: str) -> dict[str, object]:
+def python_values(root: Path, relative: str) -> dict[str, object] | None:
     data = (root / relative).read_bytes()
     document = read_gff4_bytes(data, max_elements=5_000_000)
-    grid = parse_nav_grid(document.top_level.get(3020).value.get(3110).value)
+    wrapper = document.top_level.get(3020)
+    if wrapper is None:
+        return None  # area without navigation (e.g. cinematic-only layouts)
+    grid_field = wrapper.value.get(3110)
+    if grid_field is None:
+        return None
+    grid = parse_nav_grid(grid_field.value)
     return {
         "columns": grid.columns,
         "rows": grid.rows,
@@ -40,11 +46,13 @@ def python_values(root: Path, relative: str) -> dict[str, object]:
     }
 
 
-def cpp_values(binary: Path, root: Path, relative: str) -> dict[str, object]:
+def cpp_values(binary: Path, root: Path, relative: str) -> dict[str, object] | None:
     completed = subprocess.run(
         [str(binary), str(root), relative], capture_output=True, text=True, check=False
     )
     if completed.returncode != 0:
+        if "no navigation wrapper" in completed.stderr or "no area grid" in completed.stderr:
+            return None
         raise SystemExit(f"dao-nav-dump failed: {completed.stderr.strip()}")
     text = completed.stdout
     nav = re.search(r"columns (\d+) rows (\d+) cell ([\d.]+) clearance ([\d.]+)", text)
@@ -78,6 +86,13 @@ def main(argv: list[str] | None = None) -> int:
             actual = cpp_values(arguments.binary, arguments.root, relative)
         except Exception as error:  # noqa: BLE001 - report and keep going
             print(f"{relative}: ERROR {error}")
+            mismatched += 1
+            continue
+        if expected is None and actual is None:
+            print(f"{relative}: skipped (no navigation grid)")
+            continue
+        if expected is None or actual is None:
+            print(f"{relative}: MISMATCH python {expected} cpp {actual}")
             mismatched += 1
             continue
         differing = {key: (expected[key], actual[key])

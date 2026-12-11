@@ -914,7 +914,9 @@ geometria cortou 12,4 s → 1,87 s). **Nav grid decodificado** (fase 37): o ARL 
    `dao::world::NavGrid` (`native/src/world/nav_grid.cpp`), com
    `dao-nav-dump` + `native/tools/compare_nav.py` para paridade por digest
    (`lak401d`: 405x598, walkable 67001, digest `4c9fa44690b1b929` nos dois
-   lados). Doc em `phase-37-navigation.md`.
+   lados). Sweep das 158 `.arl` de `core/env`: 157 com grid e digest
+   idêntico C++×Python, 1 sem navegação (`den510c.arl`, sem `3020`; os dois
+   leitores concordam). Doc em `phase-37-navigation.md`.
    `dao-area-view` já usa o grid: `nav 405x598 walkable 79/79` na área do templo
    (todos os creatures em células caminháveis).
 
