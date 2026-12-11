@@ -68,7 +68,9 @@ Com isso, `dao-area-view --rooms` resolve o cenário sozinho: lê `Layout` do
 creatures/props, com os materiais/diffuse do caminho normal.
 
 Medido (`urn200ar_ruined_temple --rooms --limit 3`, 1000×700): **30 salas,
-2.765 modelos, 32 sem malha, 12,4 s**; o quadro sai como vista aérea das ruínas
+2.765 modelos, 212 malhas únicas, 2.553 reaproveitadas, 32 sem malha, 1,87 s**
+(antes do cache de geometria: 12,4 s — o mesmo mesh era re-parseado uma vez por
+colocação); o quadro sai como vista aérea das ruínas
 do templo (pedra/texturas corretas), personagens pequenos demais na escala da
 área. Enquadramento automático com `--rooms` passa a usar o centro e a extensão
 da cena inteira (`1.6 × extensão`), em vez do ator mais próximo — antes a câmera

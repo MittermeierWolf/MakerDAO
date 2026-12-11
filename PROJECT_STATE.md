@@ -900,7 +900,8 @@ Ordem recomendada:
    malha, 4.516.214 vértices, 5,07 s (1200×800, sem textura). Ambiente
    descoberto: o `.are` traz `Layout` (não `RoomList`) — o templo usa
    **`lak401d`**. `dao-area-view --rooms` já desenha atores + props + cenário no
-   mesmo quadro (30 salas, 2.765 modelos, 12,4 s a 1000×700). Pendente:
+   mesmo quadro (30 salas, 2.765 modelos, 212 malhas únicas, 1,87 s a 1000×700 — cache de
+geometria cortou 12,4 s → 1,87 s). Pendente:
    frustum/culling e uma câmera de jogo (hoje é vista aérea da área toda).
 
 Depois disso: cutscene jogável (nós↔atores, câmera `CURV`), `.ncs`, física,

@@ -1163,6 +1163,11 @@ int main(int argc, char** argv) {
       std::size_t rooms = 0;
       std::size_t room_models = 0;
       std::size_t room_missing = 0;
+      // The same prop mesh is placed hundreds of times per environment; parsing
+      // it once and reusing the geometry is the difference between seconds and
+      // minutes here.
+      std::map<std::string, dao::world::RenderModel> room_geometry;
+      std::size_t cache_hits = 0;
       if (!env.empty()) {
         for (const auto& [container, entries] : room_layouts_of(manager, env)) {
           for (const auto& entry : entries) {
@@ -1182,6 +1187,17 @@ int main(int argc, char** argv) {
                              [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
               if (mesh_name.size() < 4 || mesh_name.compare(mesh_name.size() - 4, 4, ".mmh") != 0) {
                 mesh_name += ".mmh";
+              }
+              const auto cached = room_geometry.find(mesh_name);
+              if (cached != room_geometry.end()) {
+                ++cache_hits;
+                accumulator.begin_actor();
+                accumulator.append(cached->second,
+                                   Mat4::multiply(y_up_to_z_up(),
+                                                  room_model_matrix(layout, model)),
+                                   nullptr, nullptr);
+                ++room_models;
+                continue;
               }
               const auto resolution = manager.resolve(mesh_name);
               if (resolution.missing()) {
@@ -1203,17 +1219,19 @@ int main(int argc, char** argv) {
                 ++room_missing;
                 continue;
               }
-              const auto geometry = dao::world::build_render_model(mesh, hierarchy);
+              auto geometry = dao::world::build_render_model(mesh, hierarchy);
               const auto world = Mat4::multiply(y_up_to_z_up(), room_model_matrix(layout, model));
               accumulator.begin_actor();
               accumulator.append(geometry, world, nullptr, nullptr);
+              room_geometry.emplace(mesh_name, std::move(geometry));
               ++room_models;
             }
           }
         }
       }
       std::cout << "rooms " << rooms << " models " << room_models << " missing " << room_missing
-                << " env " << (env.empty() ? "-" : env) << std::endl;
+                << " unique " << room_geometry.size() << " cache " << cache_hits << " env "
+                << (env.empty() ? "-" : env) << std::endl;
     }
     // Small triangles alias badly in the software rasteriser (stipple at
     // distance). Render at ``supersample`` times the size and box-filter down.
