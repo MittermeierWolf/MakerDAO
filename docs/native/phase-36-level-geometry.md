@@ -221,6 +221,25 @@ Corrigidos nesta rodada (higiene real, mas **sem mudar a divergência**):
   eram escritas no offset 0 (o último draw vencia);
 - `white_set_` cacheado (um set por draw sem textura).
 
+**A bisseção por contagem enganava**: o problema é por *lote*, não por número. Com
+`DAO_ONLY_BATCH`:
+
+| lote | diff |
+| --- | --- |
+| `trashpile` | 0,0% |
+| `prp_pot01` | 0,0% |
+| `snowpack` | **21,1%** |
+
+Ou seja, os 21,5% de "34 lotes" são só o `snowpack` entrando na lista (índice 33), e
+os 54,6% de 36+ somam os lotes grandes (`tti_master` 4096×1024, `tvi_master`
+4096×512). O backend passa no teste sintético de **64 draws com texturas 256×256**
+(diferença 0), então não é limite de draws, de descritores nem de textura.
+
+Hipótese aberta: `snowpack` são patches quase coplanares — a diferença tem cara de
+z-fighting/ordem de profundidade entre backends (software e GPU empatam em z e
+escolhem pixels diferentes). Precisa de teste com dois quads coplanares para
+confirmar.
+
 Medido depois: 34 lotes → **21,5%**, 40 → **54,6%** — idêntico. Ou seja, o defeito
 não é churn de alocação nem cursor: `vkAllocateDescriptorSets` não falha
 (`DAO_VK_DIAG=1` mostra as 34 alocações ok) e cada draw recebe sua textura.
@@ -432,6 +451,25 @@ Corrigidos nesta rodada (higiene real, mas **sem mudar a divergência**):
   wrapava depois de ~13 frames com 40 draws, e todas as instâncias de paleta
   eram escritas no offset 0 (o último draw vencia);
 - `white_set_` cacheado (um set por draw sem textura).
+
+**A bisseção por contagem enganava**: o problema é por *lote*, não por número. Com
+`DAO_ONLY_BATCH`:
+
+| lote | diff |
+| --- | --- |
+| `trashpile` | 0,0% |
+| `prp_pot01` | 0,0% |
+| `snowpack` | **21,1%** |
+
+Ou seja, os 21,5% de "34 lotes" são só o `snowpack` entrando na lista (índice 33), e
+os 54,6% de 36+ somam os lotes grandes (`tti_master` 4096×1024, `tvi_master`
+4096×512). O backend passa no teste sintético de **64 draws com texturas 256×256**
+(diferença 0), então não é limite de draws, de descritores nem de textura.
+
+Hipótese aberta: `snowpack` são patches quase coplanares — a diferença tem cara de
+z-fighting/ordem de profundidade entre backends (software e GPU empatam em z e
+escolhem pixels diferentes). Precisa de teste com dois quads coplanares para
+confirmar.
 
 Medido depois: 34 lotes → **21,5%**, 40 → **54,6%** — idêntico. Ou seja, o defeito
 não é churn de alocação nem cursor: `vkAllocateDescriptorSets` não falha

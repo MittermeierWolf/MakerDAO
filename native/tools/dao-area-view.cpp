@@ -1569,6 +1569,28 @@ int main(int argc, char** argv) {
       dao::render::MeshData mesh;
       mesh.vertices = std::move(batch.vertices);
       mesh.indices = std::move(batch.indices);
+      if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+        std::size_t bad_values = 0;
+        float low[3] = {1e30F, 1e30F, 1e30F};
+        float high[3] = {-1e30F, -1e30F, -1e30F};
+        for (const auto& vertex : mesh.vertices) {
+          const float position[3] = {vertex.px, vertex.py, vertex.pz};
+          for (int axis = 0; axis < 3; ++axis) {
+            if (!std::isfinite(position[axis])) {
+              ++bad_values;
+            } else {
+              low[axis] = std::min(low[axis], position[axis]);
+              high[axis] = std::max(high[axis], position[axis]);
+            }
+          }
+        }
+        if (bad_values > 0 || high[0] - low[0] > 500.0F || high[1] - low[1] > 500.0F ||
+            high[2] - low[2] > 500.0F) {
+          std::cerr << "suspect mesh " << name << " verts " << mesh.vertices.size() << " nonfinite "
+                    << bad_values << " extent " << (high[0] - low[0]) << ' ' << (high[1] - low[1])
+                    << ' ' << (high[2] - low[2]) << std::endl;
+        }
+      }
       meshes.push_back(std::move(mesh));
       if (load_diffuse(manager, name, batch.texture, batch.alpha_test, batch.tint_class,
                        batch.tint_mask)) {
@@ -1595,7 +1617,7 @@ int main(int argc, char** argv) {
         source = eye_colour;
       }
       if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
-        std::cerr << "  batch " << name << " tex " << batch.texture.width << 'x'
+        std::cerr << "  batch " << name << (batch.alpha_test ? " ALPHA" : "") << " tex " << batch.texture.width << 'x'
                   << batch.texture.height << " tint_class " << batch.tint_class << '\n';
       }
       if (source != nullptr) {

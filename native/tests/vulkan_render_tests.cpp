@@ -51,6 +51,17 @@ namespace {
   return total / static_cast<double>(left.size());
 }
 
+[[nodiscard]] Mat4 clip_tile(float centre_x, float centre_y, float half_size) {
+  Mat4 matrix{};
+  matrix.m[0] = half_size;
+  matrix.m[5] = half_size;
+  matrix.m[10] = 1.0F;
+  matrix.m[12] = centre_x;
+  matrix.m[13] = centre_y;
+  matrix.m[15] = 1.0F;
+  return matrix;
+}
+
 }  // namespace
 
 int main() {
@@ -169,6 +180,53 @@ int main() {
     }
     std::cout << "instanced covered pixels " << covered << '\n';
     CHECK(covered > 4000);
+
+    // Many draws, each with its own texture: a level frame issues dozens of
+    // batches, and the area viewer loses colours once it passes ~32 of them. Tile
+    // the quads so every draw owns a distinct region and a wrong texture binding
+    // cannot hide behind overlapping geometry.
+    {
+      std::vector<Texture> textures;
+      textures.reserve(64);
+      for (std::size_t index = 0; index < 64; ++index) {
+        Texture tile;
+        tile.width = 256;
+        tile.height = 256;
+        tile.rgba.resize(256 * 256 * 4);
+        for (std::size_t pixel = 0; pixel < 256 * 256; ++pixel) {
+          tile.rgba[pixel * 4 + 0] = static_cast<std::uint8_t>(30 + (index * 37) % 200);
+          tile.rgba[pixel * 4 + 1] = static_cast<std::uint8_t>(30 + (index * 71) % 200);
+          tile.rgba[pixel * 4 + 2] = static_cast<std::uint8_t>(30 + (index * 113) % 200);
+          tile.rgba[pixel * 4 + 3] = 255;
+        }
+        textures.push_back(textures.empty() ? Texture{} : Texture{});
+        textures.back() = tile;
+      }
+
+      for (const int count : {4, 16, 32, 40, 56, 64}) {
+        const int columns = 8;
+        software.begin_frame(256, 256, Color{0, 0, 0, 255});
+        vulkan->begin_frame(256, 256, Color{0, 0, 0, 255});
+        for (int index = 0; index < count; ++index) {
+          const int column = index % columns;
+          const int row = index / columns;
+          DrawItem tile_item;
+          tile_item.mesh = &mesh;
+          tile_item.texture = &textures[static_cast<std::size_t>(index)];
+          tile_item.lit = false;
+          tile_item.transform = clip_tile((static_cast<float>(column) - 3.5F) * 0.24F,
+                                          (static_cast<float>(row) - 2.0F) * 0.24F, 0.11F);
+          software.draw(tile_item);
+          vulkan->draw(tile_item);
+        }
+        const auto software_tiles = software.resolve();
+        const auto vulkan_tiles = vulkan->resolve();
+        const auto tile_difference =
+            mean_difference(software_tiles.rgba, vulkan_tiles.rgba);
+        std::cout << "tiled draws " << count << " mean difference " << tile_difference << '\n';
+        CHECK(tile_difference < 8.0);
+      }
+    }
 
     // An empty frame must still match the clear colour on both backends.
     vulkan->begin_frame(32, 32, Color{7, 8, 9, 255});

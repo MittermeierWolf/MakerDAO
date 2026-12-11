@@ -886,7 +886,9 @@ sumindo). Causas: (1) descriptor set por draw sem textura — corrigido com
 `white_set_`; (2) **`VkBuffer` de instâncias criado por draw e nunca liberado** —
 falta arena com offset (mesmo padrão do UBO dinâmico). Corrigido: arena de instâncias, reset de `uniform_slot_`/cursor de paleta por
 frame (antes o UBO wrapava em ~13 frames e a paleta era escrita sempre no offset
-0) e `white_set_` cacheado. **Divergência não mudou** (34 lotes 21,5%; 40 54,6%);
+0) e `white_set_` cacheado. **Divergência é por lote, não por contagem**: `snowpack` sozinho = 21,1%
+(`trashpile`, `prp_pot01` = 0,0%); teste sintético com 64 draws e texturas 256²
+passa com diferença 0. Hipótese: z-fighting em patches coplanares.
 `vkAllocateDescriptorSets` não falha. Próximo passo: repro sintético em
 `native/tests/vulkan_render_tests.cpp`. Software segue referência.
 
@@ -1025,7 +1027,9 @@ sumindo). Causas: (1) descriptor set por draw sem textura — corrigido com
 `white_set_`; (2) **`VkBuffer` de instâncias criado por draw e nunca liberado** —
 falta arena com offset (mesmo padrão do UBO dinâmico). Corrigido: arena de instâncias, reset de `uniform_slot_`/cursor de paleta por
 frame (antes o UBO wrapava em ~13 frames e a paleta era escrita sempre no offset
-0) e `white_set_` cacheado. **Divergência não mudou** (34 lotes 21,5%; 40 54,6%);
+0) e `white_set_` cacheado. **Divergência é por lote, não por contagem**: `snowpack` sozinho = 21,1%
+(`trashpile`, `prp_pot01` = 0,0%); teste sintético com 64 draws e texturas 256²
+passa com diferença 0. Hipótese: z-fighting em patches coplanares.
 `vkAllocateDescriptorSets` não falha. Próximo passo: repro sintético em
 `native/tests/vulkan_render_tests.cpp`. Software segue referência.
 

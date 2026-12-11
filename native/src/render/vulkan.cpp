@@ -478,7 +478,21 @@ bool VulkanBackend::upload_texture(const Texture& texture, TextureSlot& slot) {
   allocate.allocationSize = requirements.size;
   allocate.memoryTypeIndex = memory_type(requirements.memoryTypeBits,
                                          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-  vkAllocateMemory(device_, &allocate, nullptr, &slot.memory);
+  const auto image_allocate =
+      vkAllocateMemory(device_, &allocate, nullptr, &slot.memory);
+  if (image_allocate != VK_SUCCESS) {
+    if (std::getenv("DAO_VK_DIAG") != nullptr) {
+      std::fprintf(stderr, "texture image allocation failed: %s (%dx%d, %llu bytes)\n",
+                   error_text("vkAllocateMemory", image_allocate).c_str(), texture.width,
+                   texture.height,
+                   static_cast<unsigned long long>(requirements.size));
+    }
+    vkDestroyImage(device_, slot.image, nullptr);
+    slot.image = VK_NULL_HANDLE;
+    slot.memory = VK_NULL_HANDLE;
+    destroy_buffer(staging);
+    return false;
+  }
   vkBindImageMemory(device_, slot.image, slot.memory, 0);
 
   one_time([&](VkCommandBuffer buffer) {
