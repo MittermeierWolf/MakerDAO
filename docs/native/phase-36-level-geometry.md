@@ -235,7 +235,30 @@ os 54,6% de 36+ somam os lotes grandes (`tti_master` 4096×1024, `tvi_master`
 4096×512). O backend passa no teste sintético de **64 draws com texturas 256×256**
 (diferença 0), então não é limite de draws, de descritores nem de textura.
 
-Hipótese aberta: `snowpack` são patches quase coplanares — a diferença tem cara de
+Por lote isolado (`DAO_ONLY_BATCH`, 320×240):
+
+| lote | diff | lit software | lit vulkan |
+| --- | --- | --- | --- |
+| `trashpile` | 0,0% | — | — |
+| `prp_pot01` | 0,0% | — | — |
+| `tti_master` (4096×1024) | 0,0% | 76.800 | 76.800 |
+| `snowpack` | 21,1% | 76.800 | 76.800 |
+| `tvi_master` (4096×512) | **44,8%** | 76.523 | **60.460** |
+
+Dois sintomas distintos, ambos por lote:
+
+- `snowpack`: cobertura idêntica, só **cor** difere → hipótese de sombreamento/
+  interpolação em superfícies quase coplanares.
+- `tvi_master`: a GPU **desenha ~16k pixels a menos** → geometria sendo cortada
+  ou descartada (suspeita de clipping de plano distante/próximo, já que o software
+  desenha o piso distante).
+- `tti_master`, `trashpile`, `prp_pot01` batem exatamente → não é limite de
+  draws, descritores nem tamanho de textura; o teste sintético (64 draws, 256²)
+  também passa com 0.
+
+Hipótese antiga (z-fighting) foi testada e **descartada**: dois quads coplanares
+escolhem o mesmo vencedor nos dois backends (teste `coplanar` em
+`vulkan_render_tests.cpp`). — a diferença tem cara de
 z-fighting/ordem de profundidade entre backends (software e GPU empatam em z e
 escolhem pixels diferentes). Precisa de teste com dois quads coplanares para
 confirmar.
@@ -466,7 +489,30 @@ os 54,6% de 36+ somam os lotes grandes (`tti_master` 4096×1024, `tvi_master`
 4096×512). O backend passa no teste sintético de **64 draws com texturas 256×256**
 (diferença 0), então não é limite de draws, de descritores nem de textura.
 
-Hipótese aberta: `snowpack` são patches quase coplanares — a diferença tem cara de
+Por lote isolado (`DAO_ONLY_BATCH`, 320×240):
+
+| lote | diff | lit software | lit vulkan |
+| --- | --- | --- | --- |
+| `trashpile` | 0,0% | — | — |
+| `prp_pot01` | 0,0% | — | — |
+| `tti_master` (4096×1024) | 0,0% | 76.800 | 76.800 |
+| `snowpack` | 21,1% | 76.800 | 76.800 |
+| `tvi_master` (4096×512) | **44,8%** | 76.523 | **60.460** |
+
+Dois sintomas distintos, ambos por lote:
+
+- `snowpack`: cobertura idêntica, só **cor** difere → hipótese de sombreamento/
+  interpolação em superfícies quase coplanares.
+- `tvi_master`: a GPU **desenha ~16k pixels a menos** → geometria sendo cortada
+  ou descartada (suspeita de clipping de plano distante/próximo, já que o software
+  desenha o piso distante).
+- `tti_master`, `trashpile`, `prp_pot01` batem exatamente → não é limite de
+  draws, descritores nem tamanho de textura; o teste sintético (64 draws, 256²)
+  também passa com 0.
+
+Hipótese antiga (z-fighting) foi testada e **descartada**: dois quads coplanares
+escolhem o mesmo vencedor nos dois backends (teste `coplanar` em
+`vulkan_render_tests.cpp`). — a diferença tem cara de
 z-fighting/ordem de profundidade entre backends (software e GPU empatam em z e
 escolhem pixels diferentes). Precisa de teste com dois quads coplanares para
 confirmar.

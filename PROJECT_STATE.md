@@ -888,7 +888,10 @@ falta arena com offset (mesmo padrão do UBO dinâmico). Corrigido: arena de ins
 frame (antes o UBO wrapava em ~13 frames e a paleta era escrita sempre no offset
 0) e `white_set_` cacheado. **Divergência é por lote, não por contagem**: `snowpack` sozinho = 21,1%
 (`trashpile`, `prp_pot01` = 0,0%); teste sintético com 64 draws e texturas 256²
-passa com diferença 0. Hipótese: z-fighting em patches coplanares.
+passa com diferença 0. Por lote isolado: `tti_master` 0,0%, `trashpile`/`prp_pot01` 0,0%,
+`snowpack` 21,1% (só cor, cobertura igual), `tvi_master` 44,8% com **16k pixels a
+menos** (geometria cortada — suspeita de clipping de plano). z-fighting foi
+testado e descartado (quads coplanares empatam igual nos dois backends).
 `vkAllocateDescriptorSets` não falha. Próximo passo: repro sintético em
 `native/tests/vulkan_render_tests.cpp`. Software segue referência.
 
@@ -1029,7 +1032,10 @@ falta arena com offset (mesmo padrão do UBO dinâmico). Corrigido: arena de ins
 frame (antes o UBO wrapava em ~13 frames e a paleta era escrita sempre no offset
 0) e `white_set_` cacheado. **Divergência é por lote, não por contagem**: `snowpack` sozinho = 21,1%
 (`trashpile`, `prp_pot01` = 0,0%); teste sintético com 64 draws e texturas 256²
-passa com diferença 0. Hipótese: z-fighting em patches coplanares.
+passa com diferença 0. Por lote isolado: `tti_master` 0,0%, `trashpile`/`prp_pot01` 0,0%,
+`snowpack` 21,1% (só cor, cobertura igual), `tvi_master` 44,8% com **16k pixels a
+menos** (geometria cortada — suspeita de clipping de plano). z-fighting foi
+testado e descartado (quads coplanares empatam igual nos dois backends).
 `vkAllocateDescriptorSets` não falha. Próximo passo: repro sintético em
 `native/tests/vulkan_render_tests.cpp`. Software segue referência.
 

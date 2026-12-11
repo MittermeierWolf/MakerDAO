@@ -228,6 +228,39 @@ int main() {
       }
     }
 
+    // Coplanar draws: two quads at identical depth. Whichever wins decides
+    // whether the backends agree on the depth tie-break, which matters for the
+    // snow patches in the area viewer.
+    {
+      DrawItem first;
+      first.mesh = &mesh;
+      first.lit = false;
+      first.colour = Color{220, 30, 30, 255};
+      DrawItem second = first;
+      second.colour = Color{30, 220, 30, 255};
+
+      software.begin_frame(64, 64, Color{0, 0, 0, 255});
+      software.draw(first);
+      software.draw(second);
+      const auto software_coplanar = software.resolve();
+
+      vulkan->begin_frame(64, 64, Color{0, 0, 0, 255});
+      vulkan->draw(first);
+      vulkan->draw(second);
+      const auto vulkan_coplanar = vulkan->resolve();
+
+      const auto centre_software = software_coplanar.pixel(32, 32);
+      const auto centre_vulkan = vulkan_coplanar.pixel(32, 32);
+      std::cout << "coplanar software rgb " << static_cast<int>(centre_software[0]) << ' '
+                << static_cast<int>(centre_software[1]) << ' '
+                << static_cast<int>(centre_software[2]) << " vulkan "
+                << static_cast<int>(centre_vulkan[0]) << ' '
+                << static_cast<int>(centre_vulkan[1]) << ' '
+                << static_cast<int>(centre_vulkan[2]) << '\n';
+      CHECK(centre_software[0] == centre_vulkan[0]);
+      CHECK(centre_software[1] == centre_vulkan[1]);
+    }
+
     // An empty frame must still match the clear colour on both backends.
     vulkan->begin_frame(32, 32, Color{7, 8, 9, 255});
     const auto cleared = vulkan->resolve();
