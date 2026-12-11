@@ -863,6 +863,11 @@ de referência e dados.
   quebrar a proteção. O índice de templates também tem 868 vencedores `.utc`,
   `.utp`, `.utt` e `.utm` em V2.2; eles são pulados sem ler nem descriptografar.
 
+Movimento inicial: `dao-walk` anda sobre o nav grid (`yaw 0` → 32 m livres;
+`yaw −π/2` → bloqueado a 2,72 m; `yaw π` → 29,28 m com 17 passos bloqueados).
+Armadilha: slide com `cos(π/2)` andava 4e-6 m e contava como progresso — limiar
+agora é 0,1% do passo. Altura por célula (`3093`) ainda sem semântica provada.
+
 ## Next Move
 
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
@@ -974,6 +979,11 @@ passo: extrair vértices/índices de um `TriangleMesh`.
 
 Depois disso: cutscene jogável (nós↔atores, câmera `CURV`), `.ncs`, física,
 IA/combate.
+
+Movimento inicial: `dao-walk` anda sobre o nav grid (`yaw 0` → 32 m livres;
+`yaw −π/2` → bloqueado a 2,72 m; `yaw π` → 29,28 m com 17 passos bloqueados).
+Armadilha: slide com `cos(π/2)` andava 4e-6 m e contava como progresso — limiar
+agora é 0,1% do passo. Altura por célula (`3093`) ainda sem semântica provada.
 
 ## Next Move (anterior)
 

@@ -134,6 +134,37 @@ nav 405x598 walkable 79/79 cells 67001
 fecha a validação de colocação com dado do jogo, não com inspeção visual: as
 posições do `.are` são consistentes com o navmesh.
 
+## Movimento sobre o grid (`dao-walk`)
+
+Primeiro passo do personagem controlável, sem janela: `native/tools/dao-walk.cpp`
+anda um ponto pelo grid, aceitando só células caminháveis, com slide em um eixo
+quando a diagonal está bloqueada.
+
+```
+dao-walk "<root>" --arl packages/core/env/lak401d.arl --from 0.53 -11.0 \
+  --yaw 0 --steps 200 --speed 1.6
+```
+
+Medições a partir da posição do genitivi:
+
+| direção | aceitos | recusados | distância | velocidade |
+| --- | --- | --- | --- | --- |
+| yaw 0 (norte) | 200 | 0 | 32,00 m | 1,60 m/s |
+| yaw ±π (sul) | 183 | 17 | 29,28 m | 1,46 m/s |
+| yaw −π/2 (oeste) | 17 | 183 | 2,72 m | 0,14 m/s |
+
+Ou seja: a oeste há parede a ~2,7 m, norte/sul são corredor livre — coerente com
+a praça do templo.
+
+**Armadilha registrada**: o teste de "deslizar" não pode usar a célula atual como
+sucesso. `cos(π/2)` deixa ~4e-6 de deslocamento, então o passo "andava" 4e-6 m e
+contava como aceito (200 aceitos, 0 recusados, 2,7 m andados). O limiar agora é
+0,1% de um passo (`1e-3 * speed * dt`).
+
+O campo `3093` (altura por célula) aparece na saída (ex.: `height -58 … -6` ao
+longo de 9,6 m), mas a **semântica não está provada** — por isso o movimento
+ainda não usa altura; ele decide só por walkability.
+
 ## Pendências
 
 - Ligar `room id` da navegação ao `room_id` do RML.

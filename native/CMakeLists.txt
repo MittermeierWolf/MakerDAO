@@ -242,6 +242,9 @@ target_link_libraries(dao-room-view PRIVATE dao_core)
 add_executable(dao-nav-dump tools/dao-nav-dump.cpp)
 target_link_libraries(dao-nav-dump PRIVATE dao_core)
 
+add_executable(dao-walk tools/dao-walk.cpp)
+target_link_libraries(dao-walk PRIVATE dao_core)
+
 add_executable(dao-view tools/dao-view.cpp)
   target_link_libraries(dao-view PRIVATE dao_core SDL2::SDL2)
   dao_enable_warnings(dao-view)
