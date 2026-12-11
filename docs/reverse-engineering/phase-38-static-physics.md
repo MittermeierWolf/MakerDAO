@@ -70,6 +70,27 @@ Cabeçalho de payload dos `TriangleMesh`: primeiros `u32` idênticos entre meshe
 que indica flags + contagens antes dos vértices/índices. Extrair a geometria é o
 passo seguinte; ainda **não** foi feito.
 
+## Oráculo em Python
+
+`src/dao_port/physics_stream.py`:
+
+- `stream_header(blob)` → `total_size`, `payload_size`, `version` (`0x00011000`),
+  `count` (**26.368** — significado ainda desconhecido; não é número de registros,
+  que são 2.367);
+- `parse_objects(blob)` → lista de `PhysicsObject(offset, type_id, size, name)`;
+- `summarise(...)`.
+
+Validação contra o blob real de `lak401d`: **2.367 registros**, `{'physics': 1,
+'triangle-mesh': 246, 'scene': 1, 'actor': 1873, 'box/capsule': 246}`.
+
+Armadilha encontrada: o marcador `ef cd ab 00` também aparece por acaso dentro
+dos payloads binários; sem validar o nome (ASCII identificador) aparecem 23
+registros falsos com "nome" como `Ó¿,?ò}!?`. O parser agora exige
+`^[A-Za-z0-9_.:\- ]{1,64}$` no nome.
+
+Testes: `tests/test_physics_stream.py` (8), incluindo ruído binário que imita o
+marcador e nome longo demais.
+
 ## Próximos passos
 
 1. Ler o cabeçalho NxuStream completo (versão, contagem de seções) e a tabela de

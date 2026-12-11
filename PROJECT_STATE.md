@@ -934,8 +934,9 @@ Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    naquela sala. Tabela de objetos já decodificada (`ef cd ab 00` + tipo + tamanho +
 `67 45 23 01` + nome): **2.367 registros** — 1.873 `Actor_#`, 246
 `TriangleMesh_#`, 246 `Box`/`Capsule`, 1 `Scene_0`, 1 `Physics`; colisores
-nomeados por malha (`ColNWBox_TVI_smwall_01_0_#`). Próximo passo: extrair
-vértices/índices de um `TriangleMesh`.
+nomeados por malha (`ColNWBox_TVI_smwall_01_0_#`). Oráculo em `src/dao_port/physics_stream.py` (8 testes) valida 2.367
+registros; nomes falsos do marcador são filtrados por padrão ASCII. Próximo
+passo: extrair vértices/índices de um `TriangleMesh`.
 
 Depois disso: cutscene jogável (nós↔atores, câmera `CURV`), `.ncs`, física,
 IA/combate.
