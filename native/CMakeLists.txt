@@ -247,6 +247,8 @@ target_link_libraries(dao-walk PRIVATE dao_core)
 
 add_executable(dao-view tools/dao-view.cpp)
   target_link_libraries(dao-view PRIVATE dao_core SDL2::SDL2)
+  target_link_libraries(dao-area-view PRIVATE SDL2::SDL2)
+  target_compile_definitions(dao-area-view PRIVATE DAO_HAVE_SDL=1)
   dao_enable_warnings(dao-view)
 endif()
 

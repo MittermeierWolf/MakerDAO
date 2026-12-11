@@ -152,6 +152,29 @@ Efeito colateral registrado: com o recorte ligado e a câmera em modo
 quadro vira um patch pequeno no vazio — o recorte é para a vista de perto
 (`--eye`/`--distance`), não para a vista aérea.
 
+## Primeiro viewer controlável (`--interactive`)
+
+`dao-area-view --interactive` abre uma janela SDL2 e deixa **andar de verdade**:
+
+- `W`/`S` frente/trás, `A`/`D` lateral, `←`/`→` gira a câmera, `↑`/`↓` inclina,
+  `Esc` sai.
+- Movimento a 1,6 m/s, aceito só quando a célula de destino é caminhável no nav
+  grid (`nav_grid::is_walkable`); passos recusados são contados.
+- Câmera em terceira pessoa a 6 m, alvo 1,5 m acima dos pés; conversão
+  área→render `(x, y, z) → (x, z, −y)`.
+- `--frames N` (loop finito) e `--auto-forward` existem para testar sem display:
+  com `SDL_VIDEODRIVER=dummy` a verificação passou (60 quadros, 0,29 m andados,
+  posição final `(0.69, −10.76)`), e `--offscreen` grava o último quadro.
+
+Limite medido: com o backend **software** e `--room-radius 120` o quadro custa
+centenas de ms (grade completa ≈ 1,5–2 s), então isso serve para validar a
+lógica, não para jogar. Para uso real falta **swapchain Vulkan** (hoje o backend
+Vulkan é só offscreen).
+
+O quadro interno reproduz o defeito já aberto: perto de `(0.53, −11.0, −3.83)`
+aparece um ator e um pedaço de alvenaria, **sem piso** — é a mesma falta de piso
+já registrada (a célula é caminhável; o problema é geometria, não navegação).
+
 ## Câmera livre (`--at`) e o problema aberto do enquadramento de perto
 
 Foi adicionado `--at x y z` (ponto de vista explícito, sem precisar de ator) e o
@@ -261,6 +284,29 @@ porque o alvo estava acima do nível. Corrigido o mapeamento, `--at (-16, 44, 2)
 a 18 unidades cai **dentro** de uma parede (faixas planas) — o próximo passo para
 "olhar de dentro" é um teste de colisão de câmera (`afastar até sair da malha`)
 ou usar a altura do grid de navegação como referência de piso.
+
+## Primeiro viewer controlável (`--interactive`)
+
+`dao-area-view --interactive` abre uma janela SDL2 e deixa **andar de verdade**:
+
+- `W`/`S` frente/trás, `A`/`D` lateral, `←`/`→` gira a câmera, `↑`/`↓` inclina,
+  `Esc` sai.
+- Movimento a 1,6 m/s, aceito só quando a célula de destino é caminhável no nav
+  grid (`nav_grid::is_walkable`); passos recusados são contados.
+- Câmera em terceira pessoa a 6 m, alvo 1,5 m acima dos pés; conversão
+  área→render `(x, y, z) → (x, z, −y)`.
+- `--frames N` (loop finito) e `--auto-forward` existem para testar sem display:
+  com `SDL_VIDEODRIVER=dummy` a verificação passou (60 quadros, 0,29 m andados,
+  posição final `(0.69, −10.76)`), e `--offscreen` grava o último quadro.
+
+Limite medido: com o backend **software** e `--room-radius 120` o quadro custa
+centenas de ms (grade completa ≈ 1,5–2 s), então isso serve para validar a
+lógica, não para jogar. Para uso real falta **swapchain Vulkan** (hoje o backend
+Vulkan é só offscreen).
+
+O quadro interno reproduz o defeito já aberto: perto de `(0.53, −11.0, −3.83)`
+aparece um ator e um pedaço de alvenaria, **sem piso** — é a mesma falta de piso
+já registrada (a célula é caminhável; o problema é geometria, não navegação).
 
 ## Câmera: convenção final (três bugs reais corrigidos)
 

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstdint>
@@ -42,6 +43,10 @@
 #include "dao/world/room_layout.hpp"
 #include "dao/world/nav_grid.hpp"
 #include "dao/world/skinning.hpp"
+
+#ifdef DAO_HAVE_SDL
+#include <SDL.h>
+#endif
 
 namespace fs = std::filesystem;
 using dao::content::ResourceManager;
@@ -649,6 +654,9 @@ int main(int argc, char** argv) {
   bool has_pitch = false;
   std::vector<std::string> exclude_models;
   bool debug_ids = false;
+  bool interactive = false;
+  int frames = 0;
+  bool auto_forward = false;
   double room_scale = 1.0;
   std::vector<std::int64_t> exclude_flags;
   std::string anim_name;
@@ -685,6 +693,12 @@ int main(int argc, char** argv) {
       for (const char* needle : {"snow", "icicle", "treeline", "fxe_", "snowpack"}) {
         exclude_models.emplace_back(needle);
       }
+    } else if (argument == "--interactive") {
+      interactive = true;
+    } else if (argument == "--frames" && index + 1 < argc) {
+      frames = std::stoi(argv[++index]);
+    } else if (argument == "--auto-forward") {
+      auto_forward = true;
     } else if (argument == "--debug-ids") {
       debug_ids = true;
     } else if (argument == "--exclude" && index + 1 < argc) {
@@ -720,8 +734,8 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
-  if (area_name.empty() || output.empty()) {
-    std::cerr << "dao-area-view: --area and --offscreen are required\n";
+  if (area_name.empty() || (output.empty() && !interactive)) {
+    std::cerr << "dao-area-view: --area and (--offscreen or --interactive) are required\n";
     return 2;
   }
 
@@ -1687,11 +1701,29 @@ int main(int argc, char** argv) {
       }
     }
     const double pitch_angle = has_pitch ? pitch_override : (eye_view ? 0.0 : 0.35);
+    const double aspect_ratio = static_cast<double>(render_width) / render_height;
+    // The render space is Y-up: with ``up = +Y`` the actors stand upright and the
+    // level reads correctly from above; ``up = +Z`` laid the characters on their
+    // side. ``DAO_UP_Z=1`` is kept only to reproduce that.
+    const std::array<double, 3> world_up = std::getenv("DAO_UP_Z") != nullptr
+                                               ? std::array<double, 3>{0.0, 0.0, 1.0}
+                                               : std::array<double, 3>{0.0, 1.0, 0.0};
     const std::array<double, 3> target{center_x, center_y, center_z};
     const std::array<double, 3> eye{
         target[0] + distance * std::cos(pitch_angle) * std::sin(yaw_angle),
         target[1] - distance * std::cos(pitch_angle) * std::cos(yaw_angle),
         target[2] + distance * std::sin(pitch_angle)};
+    // Same camera for the single frame and the interactive loop.
+    const auto build_projection = [&](const std::array<double, 3>& look_target, double look_yaw,
+                                      double look_pitch, double look_distance) {
+      const std::array<double, 3> eye_position{
+          look_target[0] + look_distance * std::cos(look_pitch) * std::sin(look_yaw),
+          look_target[1] - look_distance * std::cos(look_pitch) * std::cos(look_yaw),
+          look_target[2] + look_distance * std::sin(look_pitch)};
+      const auto view_local = make_look_at(eye_position, look_target, world_up);
+      const float near_local = std::max(0.02F, 0.02F * static_cast<float>(look_distance));
+      return Mat4::multiply(make_perspective(0.9, aspect_ratio, near_local, 20000.0), view_local);
+    };
     if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
       std::cerr << "camera eye " << eye[0] << ' ' << eye[1] << ' ' << eye[2] << " target "
                 << target[0] << ' ' << target[1] << ' ' << target[2] << " distance "
@@ -1700,12 +1732,6 @@ int main(int argc, char** argv) {
                 << accumulator.minimum[2] << " .. " << accumulator.maximum[0] << ' '
                 << accumulator.maximum[1] << ' ' << accumulator.maximum[2] << std::endl;
     }
-    // The render space is Y-up: with ``up = +Y`` the actors stand upright and the
-    // level reads correctly from above; ``up = +Z`` laid the characters on their
-    // side. ``DAO_UP_Z=1`` is kept only to reproduce that.
-    const std::array<double, 3> world_up = std::getenv("DAO_UP_Z") != nullptr
-                                               ? std::array<double, 3>{0.0, 0.0, 1.0}
-                                               : std::array<double, 3>{0.0, 1.0, 0.0};
     const auto view = make_look_at(eye, target, world_up);
     const float near_plane = std::max(0.02F, 0.02F * distance);
     // The rasteriser transforms points as ``M * p`` (see ``project``: it reads
@@ -1729,6 +1755,8 @@ int main(int argc, char** argv) {
                 << y << ' ' << z << ' ' << w << std::endl;
     }
     const char* only_batch = std::getenv("DAO_ONLY_BATCH");
+    std::vector<dao::render::DrawItem> items;
+    items.reserve(accumulator.batches.size());
     std::size_t batch_index = 0;
     for (auto& [name, batch] : accumulator.batches) {
       if (only_batch != nullptr && name != only_batch) {
@@ -1765,11 +1793,150 @@ int main(int argc, char** argv) {
         std::cerr << "draw " << name << " indices " << item.mesh->indices.size() << " tex "
                   << (item.texture != nullptr ? "yes" : "no") << std::endl;
       }
-      backend.draw(item);
+      items.push_back(item);
       ++batch_index;
     }
     std::cout << "materials " << accumulator.batches.size() << " (" << textured
               << " with diffuse texture, " << tinted << " tinted)\n";
+
+    auto draw_scene = [&](const dao::render::Mat4& view_projection) {
+      backend.begin_frame(render_width, render_height, dao::render::Color{24, 26, 30, 255});
+      for (auto& entry : items) {
+        entry.transform = view_projection;
+        backend.draw(entry);
+      }
+    };
+    draw_scene(projection);
+
+    if (interactive) {
+#ifdef DAO_HAVE_SDL
+      if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        std::cerr << "dao-area-view: SDL_Init failed: " << SDL_GetError() << '\n';
+        return 1;
+      }
+      SDL_Window* window =
+          SDL_CreateWindow("Dragon Age area walk", SDL_WINDOWPOS_CENTERED,
+                           SDL_WINDOWPOS_CENTERED, width, height, SDL_WINDOW_SHOWN);
+      SDL_Renderer* renderer = window != nullptr
+                                   ? SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED)
+                                   : nullptr;
+      SDL_Texture* texture =
+          renderer != nullptr
+              ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+                                  SDL_TEXTUREACCESS_STREAMING, width, height)
+              : nullptr;
+      if (window == nullptr || renderer == nullptr || texture == nullptr) {
+        std::cerr << "dao-area-view: SDL window setup failed: " << SDL_GetError() << '\n';
+        if (texture != nullptr) SDL_DestroyTexture(texture);
+        if (renderer != nullptr) SDL_DestroyRenderer(renderer);
+        if (window != nullptr) SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+      }
+
+      double player_x = has_look_at ? look_at[0] : static_cast<double>(center_x);
+      double player_y = has_look_at ? look_at[1] : static_cast<double>(center_y);
+      const double player_z = has_look_at ? look_at[2] : static_cast<double>(center_z);
+      double cam_yaw = yaw_angle;
+      double cam_pitch = pitch_angle;
+      bool forward = false;
+      bool backward = false;
+      bool strafe_left = false;
+      bool strafe_right = false;
+      bool running = true;
+      int frame = 0;
+      auto last = std::chrono::steady_clock::now();
+      std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height);
+      double travelled = 0.0;
+      double blocked = 0.0;
+
+      while (running && (frames <= 0 || frame < frames)) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+          if (event.type == SDL_QUIT) {
+            running = false;
+          } else if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
+            const bool down = event.type == SDL_KEYDOWN;
+            switch (event.key.keysym.sym) {
+              case SDLK_ESCAPE: running = false; break;
+              case SDLK_w: forward = down; break;
+              case SDLK_s: backward = down; break;
+              case SDLK_a: strafe_left = down; break;
+              case SDLK_d: strafe_right = down; break;
+              case SDLK_LEFT: if (down) cam_yaw += 0.08; break;
+              case SDLK_RIGHT: if (down) cam_yaw -= 0.08; break;
+              case SDLK_UP: if (down) cam_pitch += 0.05; break;
+              case SDLK_DOWN: if (down) cam_pitch -= 0.05; break;
+              default: break;
+            }
+          }
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        double dt = std::chrono::duration<double>(now - last).count();
+        last = now;
+        dt = std::clamp(dt, 0.001, 0.05);
+
+        const double move_forward = (forward ? 1.0 : 0.0) - (backward ? 1.0 : 0.0) +
+                                    (auto_forward ? 1.0 : 0.0);
+        const double move_side = (strafe_right ? 1.0 : 0.0) - (strafe_left ? 1.0 : 0.0);
+        const double walk_speed = 1.6;
+        const double dx =
+            (std::sin(cam_yaw) * move_forward + std::cos(cam_yaw) * move_side) * walk_speed * dt;
+        const double dy =
+            (std::cos(cam_yaw) * move_forward - std::sin(cam_yaw) * move_side) * walk_speed * dt;
+        if (dx != 0.0 || dy != 0.0) {
+          const bool allowed =
+              !navigation.has_value() || navigation->is_walkable(player_x + dx, player_y + dy);
+          if (allowed) {
+            player_x += dx;
+            player_y += dy;
+            travelled += std::hypot(dx, dy);
+          } else {
+            blocked += 1.0;
+          }
+        }
+
+        // Area (x, y, z) -> render (x, z, -y); look a little above the feet.
+        const std::array<double, 3> walk_target{player_x, player_z + 1.5, -player_y};
+        draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, 6.0));
+
+        const auto live = backend.resolve();
+        for (int y = 0; y < height; ++y) {
+          for (int x = 0; x < width; ++x) {
+            const auto* pixel = live.pixel(x, y);
+            pixels[static_cast<std::size_t>(y) * width + x] =
+                0xFF000000U | (static_cast<std::uint32_t>(pixel[0]) << 16) |
+                (static_cast<std::uint32_t>(pixel[1]) << 8) |
+                static_cast<std::uint32_t>(pixel[2]);
+          }
+        }
+        SDL_UpdateTexture(texture, nullptr, pixels.data(), width * 4);
+        SDL_RenderClear(renderer);
+        SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+        SDL_RenderPresent(renderer);
+        ++frame;
+        // ``--offscreen`` together with ``--interactive`` keeps the last frame,
+        // which is how the loop is verified without a display.
+        if (!output.empty() && frames > 0 && frame == frames) {
+          write_bmp(live, output);
+        }
+      }
+
+      std::printf("interactive frames %d travelled %.2f m blocked %.0f final (%.2f, %.2f)\n",
+                  frame, travelled, blocked, player_x, player_y);
+      SDL_DestroyTexture(texture);
+      SDL_DestroyRenderer(renderer);
+      SDL_DestroyWindow(window);
+      SDL_Quit();
+      return 0;
+#else
+      std::cerr << "dao-area-view: built without SDL2, --interactive unavailable\n";
+      return 1;
+#endif
+    }
+
+
     auto surface = backend.resolve();
     if (supersample > 1) {
       dao::render::Surface reduced;

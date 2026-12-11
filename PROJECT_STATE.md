@@ -868,6 +868,14 @@ Movimento inicial: `dao-walk` anda sobre o nav grid (`yaw 0` → 32 m livres;
 Armadilha: slide com `cos(π/2)` andava 4e-6 m e contava como progresso — limiar
 agora é 0,1% do passo. Altura por célula (`3093`) ainda sem semântica provada.
 
+Viewer controlável: `dao-area-view --interactive` (SDL2) anda com WASD sobre o nav
+grid (1,6 m/s, célula de destino precisa ser caminhável), câmera em terceira pessoa
+a 6 m. Verificado sem display via `SDL_VIDEODRIVER=dummy`: 60 quadros, 0,29 m,
+final `(0.69, −10.76)`; `--frames`/`--auto-forward`/`--offscreen` para teste.
+Backend software custa ~1,5–2 s por quadro na grade completa → uso real exige
+swapchain Vulkan (backend Vulkan hoje é offscreen apenas). Quadro interno mostra
+o buraco de piso já aberto perto de `(0.53, −11, −3.83)`.
+
 ## Next Move
 
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
@@ -984,6 +992,14 @@ Movimento inicial: `dao-walk` anda sobre o nav grid (`yaw 0` → 32 m livres;
 `yaw −π/2` → bloqueado a 2,72 m; `yaw π` → 29,28 m com 17 passos bloqueados).
 Armadilha: slide com `cos(π/2)` andava 4e-6 m e contava como progresso — limiar
 agora é 0,1% do passo. Altura por célula (`3093`) ainda sem semântica provada.
+
+Viewer controlável: `dao-area-view --interactive` (SDL2) anda com WASD sobre o nav
+grid (1,6 m/s, célula de destino precisa ser caminhável), câmera em terceira pessoa
+a 6 m. Verificado sem display via `SDL_VIDEODRIVER=dummy`: 60 quadros, 0,29 m,
+final `(0.69, −10.76)`; `--frames`/`--auto-forward`/`--offscreen` para teste.
+Backend software custa ~1,5–2 s por quadro na grade completa → uso real exige
+swapchain Vulkan (backend Vulkan hoje é offscreen apenas). Quadro interno mostra
+o buraco de piso já aberto perto de `(0.53, −11, −3.83)`.
 
 ## Next Move (anterior)
 
