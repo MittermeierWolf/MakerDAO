@@ -9,6 +9,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdlib>
 #include <cstdint>
@@ -1956,13 +1957,33 @@ int main(int argc, char** argv) {
         draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, 6.0));
 
         const auto live = backend.resolve();
-        for (int y = 0; y < height; ++y) {
-          for (int x = 0; x < width; ++x) {
-            const auto* pixel = live.pixel(x, y);
-            pixels[static_cast<std::size_t>(y) * width + x] =
-                0xFF000000U | (static_cast<std::uint32_t>(pixel[0]) << 16) |
-                (static_cast<std::uint32_t>(pixel[1]) << 8) |
-                static_cast<std::uint32_t>(pixel[2]);
+        // Packing to ARGB is a full-frame pass; split it across cores too.
+        {
+          const std::size_t packers =
+              std::min<std::size_t>(std::thread::hardware_concurrency() == 0
+                                        ? 1
+                                        : std::thread::hardware_concurrency(),
+                                    static_cast<std::size_t>(height));
+          const int rows = std::max(1, height / static_cast<int>(packers));
+          std::vector<std::thread> packing;
+          packing.reserve(packers);
+          for (std::size_t worker = 0; worker < packers; ++worker) {
+            const int first = static_cast<int>(worker) * rows;
+            const int last = worker + 1 == packers ? height : first + rows;
+            packing.emplace_back([&live, &pixels, first, last, width] {
+              for (int y = first; y < last; ++y) {
+                for (int x = 0; x < width; ++x) {
+                  const auto* pixel = live.pixel(x, y);
+                  pixels[static_cast<std::size_t>(y) * width + x] =
+                      0xFF000000U | (static_cast<std::uint32_t>(pixel[0]) << 16) |
+                      (static_cast<std::uint32_t>(pixel[1]) << 8) |
+                      static_cast<std::uint32_t>(pixel[2]);
+                }
+              }
+            });
+          }
+          for (auto& thread : packing) {
+            thread.join();
           }
         }
         SDL_UpdateTexture(texture, nullptr, pixels.data(), width * 4);

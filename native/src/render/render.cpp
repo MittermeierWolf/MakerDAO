@@ -124,6 +124,7 @@ SoftwareBackend::RasterVertex SoftwareBackend::project(const Vertex& vertex,
   if (std::fabs(out.w) < 1e-6F) {
     out.w = out.w < 0.0F ? -1e-6F : 1e-6F;
   }
+  out.inv_w = 1.0F / out.w;
   out.u = vertex.u;
   out.v = vertex.v;
   if (!lit) {
@@ -152,27 +153,38 @@ void SoftwareBackend::draw(const DrawItem& item) {
   queued_.push_back(item);
 }
 
-void SoftwareBackend::project_item(const DrawItem& item,
-                                   std::vector<RasterVertex>& projected) const {
+void SoftwareBackend::project_item(const DrawItem& item, ProjectedItem& projected) const {
   const auto& mesh = *item.mesh;
-  projected.clear();
-  projected.reserve(mesh.vertices.size());
+  projected.vertices.clear();
+  projected.vertices.reserve(mesh.vertices.size());
+  float low = std::numeric_limits<float>::infinity();
+  float high = -std::numeric_limits<float>::infinity();
   for (const auto& vertex : mesh.vertices) {
-    projected.push_back(project(vertex, item.transform, item.normals, item.lit, item));
+    const auto raster = project(vertex, item.transform, item.normals, item.lit, item);
+    if (raster.w > 1e-6F) {
+      const float screen_y =
+          (0.5F - raster.y / raster.w * 0.5F) * static_cast<float>(height_);
+      low = std::min(low, screen_y);
+      high = std::max(high, screen_y);
+    }
+    projected.vertices.push_back(raster);
   }
+  projected.min_y = low;
+  projected.max_y = high;
 }
 
 void SoftwareBackend::rasterise_item(const DrawItem& item,
-                                     const std::vector<RasterVertex>& projected) const {
+                                     const ProjectedItem& projected) const {
   const auto& mesh = *item.mesh;
   for (std::size_t index = 0; index + 2 < mesh.indices.size(); index += 3) {
     const auto ia = mesh.indices[index];
     const auto ib = mesh.indices[index + 1];
     const auto ic = mesh.indices[index + 2];
-    if (ia >= projected.size() || ib >= projected.size() || ic >= projected.size()) {
+    if (ia >= projected.vertices.size() || ib >= projected.vertices.size() ||
+        ic >= projected.vertices.size()) {
       continue;
     }
-    rasterise(item, projected[ia], projected[ib], projected[ic]);
+    rasterise(item, projected.vertices[ia], projected.vertices[ib], projected.vertices[ic]);
   }
 }
 
@@ -218,6 +230,7 @@ void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
       cut.x = current.x + (next.x - current.x) * t;
       cut.y = current.y + (next.y - current.y) * t;
       cut.w = kNearEpsilon;
+      cut.inv_w = 1.0F / kNearEpsilon;
       cut.u = current.u + (next.u - current.u) * t;
       cut.v = current.v + (next.v - current.v) * t;
       cut.light = current.light + (next.light - current.light) * t;
@@ -232,15 +245,14 @@ void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
 void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVertex& a,
                                          const RasterVertex& b, const RasterVertex& c) const {
   ++tls_triangles;
-  const float inv_a = 1.0F / a.w;
-  const float inv_b = 1.0F / b.w;
-  const float inv_c = 1.0F / c.w;
+  const float inv_a = a.inv_w;
+  const float inv_b = b.inv_w;
+  const float inv_c = c.inv_w;
 
   auto to_screen = [this](const RasterVertex& vertex) {
-    const float inv_w = 1.0F / vertex.w;
-    return std::array<float, 4>{(vertex.x * inv_w * 0.5F + 0.5F) * static_cast<float>(width_),
-                                (0.5F - vertex.y * inv_w * 0.5F) * static_cast<float>(height_),
-                                vertex.u, vertex.v};
+    return std::array<float, 4>{
+        (vertex.x * vertex.inv_w * 0.5F + 0.5F) * static_cast<float>(width_),
+        (0.5F - vertex.y * vertex.inv_w * 0.5F) * static_cast<float>(height_), vertex.u, vertex.v};
   };
   const auto pa = to_screen(a);
   const auto pb = to_screen(b);
@@ -396,9 +408,23 @@ Surface SoftwareBackend::resolve() {
     const int band_height = std::max(1, height_ / static_cast<int>(workers));
     // Projection is the expensive per-vertex step and does not depend on the
     // band, so it happens once per item instead of once per band.
-    std::vector<std::vector<RasterVertex>> projected(queued_.size());
-    for (std::size_t index = 0; index < queued_.size(); ++index) {
-      project_item(queued_[index], projected[index]);
+    std::vector<ProjectedItem> projected(queued_.size());
+    // Projection is per-item and independent, so it parallelises too; the band
+    // pass then reads the finished buffers.
+    {
+      const std::size_t projectors = std::min(workers, queued_.size());
+      std::vector<std::thread> projection_pool;
+      projection_pool.reserve(projectors);
+      for (std::size_t worker = 0; worker < projectors; ++worker) {
+        projection_pool.emplace_back([this, worker, projectors, &projected] {
+          for (std::size_t index = worker; index < queued_.size(); index += projectors) {
+            project_item(queued_[index], projected[index]);
+          }
+        });
+      }
+      for (auto& thread : projection_pool) {
+        thread.join();
+      }
     }
     std::vector<std::thread> pool;
     pool.reserve(workers);
@@ -411,6 +437,11 @@ Surface SoftwareBackend::resolve() {
         tls_band_last = last;
         tls_triangles = tls_fragments = tls_depth_passed = 0;
         for (std::size_t index = 0; index < queued_.size(); ++index) {
+          // Skip whole items that cannot touch this band.
+          if (projected[index].max_y < static_cast<float>(first) ||
+              projected[index].min_y >= static_cast<float>(last)) {
+            continue;
+          }
           rasterise_item(queued_[index], projected[index]);
         }
         counters[worker] = {tls_triangles, tls_fragments, tls_depth_passed};

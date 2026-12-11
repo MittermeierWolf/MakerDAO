@@ -900,7 +900,10 @@ e distribui as faixas entre `hardware_concurrency()` threads): 1024×768 com 40
 lotes cai de **62,6 ms → 24,7 ms** de raster; saída **byte-idêntica** entre 1 e 12
 threads (verificado com `cmp`). Escalas: `DAO_SOFTWARE_THREADS`, timing em
 `DAO_SOFTWARE_TIMING`. Loop interativo 640×480, 40 quadros: 2997 ms → 2466 ms
-(resto é build da cena + conversão ARGB).
+(resto é build da cena). Depois: projeção paralela, culling por bbox de tela por
+faixa, `1/w` cacheado e empacotamento ARGB paralelo → raster 640×480 de
+**32,0 ms para 13,5–16,4 ms**, saída byte-idêntica (640×480 e 800×600). Próximo
+ganho exige binning de triângulos por faixa.
 
 ## Next Move
 
@@ -1051,7 +1054,10 @@ e distribui as faixas entre `hardware_concurrency()` threads): 1024×768 com 40
 lotes cai de **62,6 ms → 24,7 ms** de raster; saída **byte-idêntica** entre 1 e 12
 threads (verificado com `cmp`). Escalas: `DAO_SOFTWARE_THREADS`, timing em
 `DAO_SOFTWARE_TIMING`. Loop interativo 640×480, 40 quadros: 2997 ms → 2466 ms
-(resto é build da cena + conversão ARGB).
+(resto é build da cena). Depois: projeção paralela, culling por bbox de tela por
+faixa, `1/w` cacheado e empacotamento ARGB paralelo → raster 640×480 de
+**32,0 ms para 13,5–16,4 ms**, saída byte-idêntica (640×480 e 800×600). Próximo
+ganho exige binning de triângulos por faixa.
 
 ## Next Move (anterior)
 

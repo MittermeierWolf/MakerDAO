@@ -150,6 +150,7 @@ class SoftwareBackend final : public Backend {
     float x = 0.0F;  ///< clip-space x
     float y = 0.0F;  ///< clip-space y
     float w = 1.0F;  ///< clip-space w (view depth)
+    float inv_w = 1.0F;  ///< cached 1/w: recomputing it per band per triangle was hot
     float u = 0.0F;
     float v = 0.0F;
     float light = 1.0F;
@@ -157,8 +158,13 @@ class SoftwareBackend final : public Backend {
 
   /// Project every vertex of ``item`` once (main thread); the band workers then
   /// only rasterise triangles against the shared, read-only projection.
-  void project_item(const DrawItem& item, std::vector<RasterVertex>& projected) const;
-  void rasterise_item(const DrawItem& item, const std::vector<RasterVertex>& projected) const;
+  struct ProjectedItem {
+    std::vector<RasterVertex> vertices;
+    float min_y = 0.0F;  ///< screen-space y range, so a band can skip the item
+    float max_y = 0.0F;
+  };
+  void project_item(const DrawItem& item, ProjectedItem& projected) const;
+  void rasterise_item(const DrawItem& item, const ProjectedItem& projected) const;
   [[nodiscard]] RasterVertex project(const Vertex& vertex, const Mat4& transform,
                                      const Mat4& normals, bool lit,
                                      const DrawItem& item) const;
