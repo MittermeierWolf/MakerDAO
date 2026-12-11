@@ -1202,8 +1202,22 @@ int main(int argc, char** argv) {
                 ++room_models;
                 continue;
               }
-              const auto resolution = manager.resolve(mesh_name);
+              // Room models name their mesh literally (``lak401d_0_ll``); the
+              // ``_0``/``_2``/``_3`` variant only exists for some props, so try
+              // the literal name first and the variant second.
+              auto resolution = manager.resolve(mesh_name);
+              if (resolution.missing() && mesh_name.size() > 4) {
+                const auto second =
+                    manager.resolve(mesh_name.substr(0, mesh_name.size() - 4) + "_0.mmh");
+                if (!second.missing()) {
+                  mesh_name = mesh_name.substr(0, mesh_name.size() - 4) + "_0.mmh";
+                  resolution = second;
+                }
+              }
               if (resolution.missing()) {
+                if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+                  std::cerr << "  room miss " << mesh_name << std::endl;
+                }
                 ++room_missing;
                 continue;
               }

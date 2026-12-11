@@ -109,6 +109,30 @@ colocado (provavelmente outras salas/`.rml` ou um modelo de piso separado), e o
 `DAO_CULL` ainda é experimental (os dois sinais de winding não foram
 classificados como "certo").
 
+## Os arquivos `*_ll` e `*_lc` não são geometria
+
+Cada sala também aparece no RML como `<resref>_ll` (e uma como `_lc`). Esses
+`.mmh` **não têm `mesh_name` e têm 0 sub-meshes** — são stubs de layout/LOD, não
+malhas. Medido: `lak401d_0_ll`, `lak401d_8_ll`, `lak401d_13885_lc` todos com
+`mesh_name=''`, `submeshes=0`. O loader agora tenta o nome literal primeiro
+(`<file>.mmh`) e só depois a variante `_0`; os stubs continuam sendo pulados
+porque não têm geometria.
+
+## Piso: os dados dizem o que existe, e não há piso embaixo daquele ator
+
+Verificação com os dados (não com a imagem):
+
+- Pisos existem como **props**: 103 instâncias (`TVI_Floor_01_0`,
+  `Tvi_DomeFloor_*`, `prp_rockfloor0{1,2,3}_0`) nas 30 salas.
+- Para o ator em `(0.53, -11.00, -3.83)` (genitivi), o piso mais próximo está a
+  **27,3 m** (`Tvi_DomeFloor_1_0`, sala `lak401d_8`), e **nenhum** modelo com
+  `bounds_center`/`bounds_radius` cobre a coluna do ator — o único que cobre é o
+  stub `lak401d_13885_lc` (raio 294, sem geometria).
+
+Ou seja: naquele ponto o RML realmente não coloca piso. Antes de chamar isso de
+defeito do renderer é preciso decidir qual é a fonte do chão ali — collision
+(`.opf`/`.phy`) ou um `blk_*` sem metadados de bounds. Registrado como aberto.
+
 ## Pendências
 
 - Texturas e materiais dos modelos de sala (o caminho de material já existe no
