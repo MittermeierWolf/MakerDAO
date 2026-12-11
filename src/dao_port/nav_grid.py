@@ -5,7 +5,10 @@ The ARL keeps one grid per area:
 * ``3086``/``3087`` columns and rows, ``3088`` cell size (metres),
   ``3089`` clearance (agent radius the grid was built for),
 * ``3090`` base position, ``3091`` normal (``(0,0,1)`` for flat areas),
-* ``3092`` per-cell flags (``1`` walkable, ``9``/``10`` other classes),
+* ``3092`` per-cell flags (measured on ``lak401d``: ``10`` = 178,220,
+  ``1`` = 43,567, ``9`` = 20,403; every flag-1 cell has a room id, but 23,434
+  room cells carry flag ``10`` instead, so ``1`` is a *subset*, not the whole
+  walkable set — the difference is not yet explained),
 * ``3093`` per-cell height value, ``3114`` per-cell room id (``-1`` = none),
 * ``3117`` per-cell link id.
 

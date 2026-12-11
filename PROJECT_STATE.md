@@ -903,8 +903,10 @@ Ordem recomendada:
    mesmo quadro (30 salas, 2.765 modelos, 212 malhas únicas, 1,87 s a 1000×700 — cache de
 geometria cortou 12,4 s → 1,87 s). **Nav grid decodificado** (fase 37): o ARL traz `3020 -> 3110` com
    `405 x 598` células de 0.5 m, clearance 2.1, `base (-85.83,-41.33,41.25)`,
-   `normal (0,0,1)`; flags `1/9/10`, room id e link por célula, mais física
-   estática. Caminháveis: **67.001 de 242.190**. O genitivi está em célula
+   `normal (0,0,1)`; flags por célula (`10` = 178.220, `1` = 43.567, `9` = 20.403), room id
+   e link, mais física estática. Células com sala: **67.001 de 242.190**;
+   `flag==1` (43.567) é subconjunto das células de sala — 23.434 células de sala
+   têm flag `10`, e a diferença não está explicada. O genitivi está em célula
    caminhável (`172,60, room 5`) — logo o ponto é alcançável e o que falta ali é
    malha de piso, não walkability. Aberto: room ids do grid ≠ room ids do RML
    (não existe `lak401d_5.rml`). Oráculo em `src/dao_port/nav_grid.py`

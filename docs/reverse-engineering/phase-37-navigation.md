@@ -14,14 +14,27 @@ jogador consegue ficar aqui?".
 | `3089` | clearance | 2.1 (raio do agente) |
 | `3090` | base | `(-85.83, -41.33, 41.25)` |
 | `3091` | normal | `(0, 0, 1)` |
-| `3092` | flag por célula | `1` = 178.220, `10` = 43.567, `9` = 20.403 |
+| `3092` | flag por célula | `10` = **178.220**, `1` = **43.567**, `9` = 20.403 |
 | `3093` | altura por célula | valores inteiros |
 | `3114` | room id por célula | `-1` = sem sala |
 | `3117` | link por célula | `255` predominante |
 | `3744` → `3745` | física estática | lista de 1.062.929 inteiros |
 
-Total de células: `405 × 598 = 242.190`. Células com room id (ou seja,
-caminháveis pelo grid): **67.001 (27,7%)**.
+Total de células: `405 × 598 = 242.190`.
+
+Relação entre as duas fontes de "caminhável" (medida, não suposta):
+
+| critério | células |
+| --- | --- |
+| `flag == 1` | 43.567 |
+| `room >= 0` | 67.001 (27,7%) |
+| `flag == 1` **e** `room >= 0` | **43.567** (todo flag 1 tem sala) |
+| `room >= 0` com outro flag | 23.434 (todas flag `10`) |
+
+Ou seja, `flag == 1` é um **subconjunto** das células com sala: existem 23.434
+células de sala marcadas com flag `10`, e o significado da diferença (água?
+escada? área só de IA?) **não está provado**. A API usa `flag == 1 e room >= 0`
+como hipótese de trabalho — os dois pontos amostrados abaixo têm flag 1.
 
 ## Amostras
 
