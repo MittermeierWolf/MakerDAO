@@ -111,6 +111,21 @@ Erro encontrado no caminho: a base do FNV-1a 64 no C++ estava com um dígito a
 menos (`1469598103934665603` em vez de `14695981039346656037`), o que fazia os
 digests divergirem com os mesmos dados — corrigido.
 
+## Uso: validar a colocação dos atores
+
+`dao-area-view` agora resolve o `.arl` do ambiente (via `Layout` do `.are`,
+procurando `packages/core/env/<env>.arl` e `Addins/*/core/env/<env>.arl`) e
+imprime a checagem de walkability de todos os creatures da área:
+
+```
+area urn200ar_ruined_temple.are: creatures 79, tried 40, ...
+nav 405x598 walkable 79/79 cells 67001
+```
+
+**79 de 79** creatures do templo caem em células caminháveis do nav grid. Isso
+fecha a validação de colocação com dado do jogo, não com inspeção visual: as
+posições do `.are` são consistentes com o navmesh.
+
 ## Pendências
 
 - Ligar `room id` da navegação ao `room_id` do RML.

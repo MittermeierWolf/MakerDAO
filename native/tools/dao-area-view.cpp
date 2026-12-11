@@ -14,6 +14,9 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <span>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -37,6 +40,7 @@
 #include "dao/world/animation.hpp"
 #include "dao/world/model.hpp"
 #include "dao/world/room_layout.hpp"
+#include "dao/world/nav_grid.hpp"
 #include "dao/world/skinning.hpp"
 
 namespace fs = std::filesystem;
@@ -379,6 +383,33 @@ struct PlaceableTable {
   return transform;
 }
 
+
+/// The navigation grid lives in a loose ``.arl`` next to the env directory, not
+/// in a container, so it is looked up on disk (base game and Addins).
+[[nodiscard]] std::optional<std::string> find_area_layout(const fs::path& root,
+                                                          const std::string& env) {
+  if (env.empty()) {
+    return std::nullopt;
+  }
+  const auto direct = root / "packages" / "core" / "env" / (env + ".arl");
+  if (fs::exists(direct)) {
+    return direct.string();
+  }
+  const auto addins = root / "Addins";
+  if (fs::exists(addins)) {
+    for (const auto& entry : fs::directory_iterator(addins)) {
+      if (!entry.is_directory()) {
+        continue;
+      }
+      const auto candidate = entry.path() / "core" / "env" / (env + ".arl");
+      if (fs::exists(candidate)) {
+        return candidate.string();
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 /// One draw batch: every sub-mesh that shares a material.
 struct Batch {
   std::string material;
@@ -647,6 +678,38 @@ int main(int argc, char** argv) {
       std::cout << "animation " << animation->name << " t=" << anim_time << '/'
                 << animation->length << '\n';
     }
+    // The ARE names its environment (``Layout``); it drives both the room
+    // geometry and the navigation grid lookup.
+    std::string area_env;
+    try {
+      const auto document = dao::gff3::parse_gff3(
+          manager.read_resolution(area_resolution), area_resolution.winner->name);
+      if (document.root) {
+        if (const auto* layout = document.root->find("Layout")) {
+          if (const auto* text = std::get_if<std::string>(&layout->value.storage)) {
+            area_env = *text;
+            while (!area_env.empty() && (area_env.back() == '\0' || area_env.back() == ' ')) {
+              area_env.pop_back();
+            }
+          }
+        }
+      }
+    } catch (const std::exception&) {
+      area_env.clear();
+    }
+    std::optional<dao::world::NavGrid> navigation;
+    if (const auto layout_path = find_area_layout(manager.root(), area_env)) {
+      try {
+        std::ifstream input(*layout_path, std::ios::binary);
+        std::vector<char> bytes((std::istreambuf_iterator<char>(input)),
+                                std::istreambuf_iterator<char>());
+        navigation = dao::world::NavGrid::parse_from_arl(
+            std::as_bytes(std::span(bytes.data(), bytes.size())), *layout_path);
+      } catch (const std::exception&) {
+        navigation.reset();
+      }
+    }
+
     std::map<std::string, dao::world::Skeleton> skeletons;
 
     Accumulator accumulator;
@@ -972,6 +1035,23 @@ int main(int argc, char** argv) {
               << placed << ", bound " << bound << ", part models " << parts << ", morphs "
               << morphs << ", vertices " << accumulator.vertices.size() << ", triangles "
               << accumulator.indices.size() / 3 << '\n';
+    if (navigation.has_value()) {
+      std::size_t walkable = 0;
+      std::size_t checked = 0;
+      for (const auto* object : creatures) {
+        ++checked;
+        if (navigation->is_walkable(object->position[0], object->position[1])) {
+          ++walkable;
+        } else if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+          std::cerr << "  off-nav " << object->tag.value_or("-") << " at " << object->position[0]
+                    << ',' << object->position[1] << std::endl;
+        }
+      }
+      std::cout << "nav " << navigation->columns() << 'x' << navigation->rows() << " walkable "
+                << walkable << '/' << checked << " cells "
+                << navigation->walkable_count() << std::endl;
+    }
+
     if (accumulator.vertices.empty()) {
       std::cerr << "dao-area-view: nothing to render\n";
       return 1;
@@ -1148,21 +1228,7 @@ int main(int argc, char** argv) {
       // The ARE names its environment (``Layout``); the rooms are
       // ``<env>_*.rml`` inside the env container. Geometry is static, so it is
       // appended once, before the mesh batches are cut.
-      std::string env;
-      {
-        const auto document = dao::gff3::parse_gff3(
-            manager.read_resolution(area_resolution), area_resolution.winner->name);
-        if (document.root) {
-          if (const auto* layout = document.root->find("Layout")) {
-            if (const auto* text = std::get_if<std::string>(&layout->value.storage)) {
-              env = *text;
-              while (!env.empty() && (env.back() == '\0' || env.back() == ' ')) {
-                env.pop_back();
-              }
-            }
-          }
-        }
-      }
+      const std::string& env = area_env;
       std::size_t rooms = 0;
       std::size_t room_models = 0;
       std::size_t room_missing = 0;
