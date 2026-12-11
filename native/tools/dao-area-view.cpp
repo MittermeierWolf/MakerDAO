@@ -358,8 +358,9 @@ struct PlaceableTable {
 
 /// Area (Z-up) <- room <- model, with the model's own scale.
 [[nodiscard]] Mat4 room_model_matrix(const dao::world::RoomLayout& room,
-                                    const dao::world::RoomModel& model) {
-  const float scale = static_cast<float>(model.scale.value_or(1.0));
+                                    const dao::world::RoomModel& model,
+                                    double extra_scale = 1.0) {
+  const float scale = static_cast<float>(model.scale.value_or(1.0) * extra_scale);
   Mat4 transform;
   transform.m[0] = scale;
   transform.m[5] = scale;
@@ -647,6 +648,8 @@ int main(int argc, char** argv) {
   double pitch_override = 0.35;
   bool has_pitch = false;
   std::vector<std::string> exclude_models;
+  bool debug_ids = false;
+  double room_scale = 1.0;
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
@@ -666,6 +669,10 @@ int main(int argc, char** argv) {
     } else if (argument == "--pitch" && index + 1 < argc) {
       pitch_override = std::stod(argv[++index]);
       has_pitch = true;
+    } else if (argument == "--room-scale" && index + 1 < argc) {
+      room_scale = std::stod(argv[++index]);
+    } else if (argument == "--debug-ids") {
+      debug_ids = true;
     } else if (argument == "--exclude" && index + 1 < argc) {
       exclude_models.emplace_back(argv[++index]);
     } else if (argument == "--at" && index + 3 < argc) {
@@ -1376,7 +1383,7 @@ int main(int argc, char** argv) {
                 accumulator.begin_actor();
                 accumulator.append(cached->second,
                                    Mat4::multiply(y_up_to_z_up(),
-                                                  room_model_matrix(layout, model)),
+                                                  room_model_matrix(layout, model, room_scale)),
                                    nullptr, nullptr);
                 ++room_models;
                 continue;
@@ -1416,6 +1423,20 @@ int main(int argc, char** argv) {
                 continue;
               }
               auto geometry = dao::world::build_render_model(mesh, hierarchy);
+              // ``BLK_Master``/``black`` are blockout materials with no texture
+              // bindings at all (``BLK_Master.mao`` has zero texture entries):
+              // they are collision/blocking volumes, not visible geometry.
+              {
+                const bool blockout = std::any_of(
+                    geometry.submeshes.begin(), geometry.submeshes.end(),
+                    [](const auto& submesh) {
+                      return submesh.material == "BLK_Master" || submesh.material == "black";
+                    });
+                if (blockout && std::getenv("DAO_SHOW_BLOCKOUT") == nullptr) {
+                  ++room_missing;
+                  continue;
+                }
+              }
               // A bad scale/orientation in one row must not paint over the whole
               // frame (a stretched water or "sky" plane does exactly that).
               float lo[3] = {1e9F, 1e9F, 1e9F};
@@ -1447,8 +1468,16 @@ int main(int argc, char** argv) {
                 const float world_diagonal = diagonal * static_cast<float>(model.scale.value_or(1.0));
                 std::cerr << "  room mesh " << mesh_name << " diag " << diagonal << " world "
                           << world_diagonal << std::endl;
+                if (world_diagonal > 200.0F) {
+                  std::cerr << "LARGE " << mesh_name << " world " << world_diagonal << " pos "
+                            << model.position.value_or(std::array<double, 3>{0, 0, 0})[0] << ' '
+                            << model.position.value_or(std::array<double, 3>{0, 0, 0})[1] << ' '
+                            << model.position.value_or(std::array<double, 3>{0, 0, 0})[2]
+                            << std::endl;
+                }
               }
-              const auto world = Mat4::multiply(y_up_to_z_up(), room_model_matrix(layout, model));
+              const auto world =
+                  Mat4::multiply(y_up_to_z_up(), room_model_matrix(layout, model, room_scale));
               accumulator.begin_actor();
               accumulator.append(geometry, world, nullptr, nullptr);
               room_geometry.emplace(mesh_name, std::move(geometry));
@@ -1647,8 +1676,13 @@ int main(int argc, char** argv) {
         Mat4::multiply(view, make_perspective(0.9, static_cast<double>(render_width) / render_height,
                                               near_plane, 20000.0));
 
+    const char* only_batch = std::getenv("DAO_ONLY_BATCH");
     std::size_t batch_index = 0;
     for (auto& [name, batch] : accumulator.batches) {
+      if (only_batch != nullptr && name != only_batch) {
+        ++batch_index;
+        continue;
+      }
       dao::render::DrawItem item;
       item.mesh = &meshes[batch_index];
       item.texture = batch.texture.width > 0 ? &batch.texture : nullptr;
@@ -1659,6 +1693,21 @@ int main(int argc, char** argv) {
       std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
       item.tint_luminance = batch.tint_luminance;
       item.tint_mask = batch.tint_mask.width > 0 ? &batch.tint_mask : nullptr;
+      if (debug_ids) {
+        // Flat colour per material (no texture, no lighting): the fast way to
+        // tell walls apart from meshes glued to the camera.
+        item.texture = nullptr;
+        item.lit = false;
+        std::uint32_t hash = 2166136261U;
+        for (const char character : name) {
+          hash ^= static_cast<std::uint8_t>(character);
+          hash *= 16777619U;
+        }
+        item.colour = dao::render::Color{static_cast<std::uint8_t>(64 + (hash & 0x7F)),
+                                         static_cast<std::uint8_t>(64 + ((hash >> 8) & 0x7F)),
+                                         static_cast<std::uint8_t>(64 + ((hash >> 16) & 0x7F)),
+                                         255};
+      }
       item.colour = dao::render::Color{214, 208, 196, 255};
       backend.draw(item);
       ++batch_index;

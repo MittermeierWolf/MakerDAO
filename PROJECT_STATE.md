@@ -932,7 +932,10 @@ Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    provavelmente dentro de uma superfície grande; aberto. Achei e corrigi um defeito real: modelos de sala com extensão
    degenerada de ~3,46e9 unidades (`prp_collision_wall`, `fxe_*`) envolviam a
    câmera e produziam as "faixas planas"; agora são descartados (diagonal >
-   5.000). Materiais de sala resolvem (11/13 com difusa). Ferramentas de
+   5.000). Materiais de sala resolvem (11/13 com difusa). `BLK_Master`/`black` são
+   materiais de **bloqueio sem textura** (`BLK_Master.mao` tem lista de texturas
+   vazia) e passaram a ser descartados (escape `DAO_SHOW_BLOCKOUT=1`). Vista de
+   área inteira/overhead é a confiável; enquadramentos internos seguem abertos. Ferramentas de
    diagnóstico já disponíveis: `--yaw`, `--pitch`,
    `--exclude <substr>` e contadores `raster triangles/fragments/drawn` sob
    `DAO_AREA_DEBUG=1`. Pendente: piso do interior (vazio no chão em `lak401d`), culling por

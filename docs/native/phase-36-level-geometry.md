@@ -213,6 +213,20 @@ Depois disso o quadro continua sendo preenchido por geometria próxima (parede a
 material, e sim de enquadramento/oclusão — falta uma câmera de inspeção em
 wireframe/ID por material para separar "parede real" de "malha colada na lente".
 
+**Materiais de bloqueio**: `BLK_Master.mao` e `black.mao` (em `global.rim`) têm
+**zero bindings de textura** — são volumes de bloqueio/colisão, não geometria
+visível. Paredes, pilares e domos que usam `BLK_Master` (medido: `tvi_wall_01_0`,
+`tvi_smdoorw_02_0`, `tvi_pil_06/10_0`, `tvi_dome_01/02_0`, `blk_05_0`) apareciam
+como superfície chapada cobrindo a câmera. Agora o viewer **descarta modelos cujo
+material é `BLK_Master`/`black`** (escape: `DAO_SHOW_BLOCKOUT=1`):
+`models 147 → 88`, `missing 13 → 74`.
+
+Com isso o ponto `(-16, 44, 4)` deixa de ser uma parede uniforme, mas o quadro
+continua dominado por superfície próxima. A vista que **funciona de forma
+confiável** é a de área inteira/overhead (é a que tem sido usada como
+referência); enquadramentos "de dentro" em pontos arbitrários ainda não são
+confiáveis, e não vou declarar o contrário.
+
 O que **não** está resolvido: mesmo desenhando 1,17 M fragmentos, o quadro em
 `(-16, 44, 2)` a `distance 22` sai como faixas planas — ou seja, a câmera
 provavelmente está dentro/colada de uma superfície grande, e não há como
