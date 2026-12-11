@@ -78,10 +78,10 @@ props aparecem na linha separada `props N with model M`.
 
 ## Pendências
 
-- Props não entram no cálculo de enquadramento automático (o alvo continua sendo
-  o creature mais próximo do centroide); com `--distance` fixo pequeno a câmera
-  pode ficar dentro de uma porta — foi o que produziu um quadro de "glifos"
-  durante o desenvolvimento.
+- ~~Props fora do enquadramento automático~~: agora a distância automática
+  também considera os objetos num raio de 10 unidades do alvo e se afasta o
+  suficiente para não ficar dentro deles (`max(2.4*altura, raio+1)`). O alvo
+  continua sendo o creature mais próximo do centroide.
 - `10009` (`.anb`) é lido para a tabela mas ainda não anima nada: portas e baús
   ficam estáticos.
 - Placeables também existem como `sound`/`stage`/`waypoint`; só `placeable` foi

@@ -1175,6 +1175,28 @@ int main(int argc, char** argv) {
       const auto& box = accumulator.actor_bounds[nearest];
       const float height = std::max(0.5F, box[4] - box[1]);
       distance = std::max(3.0F, 2.4F * height);
+      // A prop standing next to the target (door, cabinet, brazier) can swallow
+      // the camera at that distance, so also clear the objects that surround
+      // it: the radius of their bounding boxes around the target centre.
+      float occluder_radius = 0.0F;
+      for (const auto& other : accumulator.actor_bounds) {
+        const float dx = 0.5F * (other[0] + other[3]) - centers[nearest][0];
+        const float dz = 0.5F * (other[2] + other[5]) - centers[nearest][2];
+        if (std::sqrt(dx * dx + dz * dz) > 10.0F) {
+          continue;
+        }
+        for (const float x : {other[0], other[3]}) {
+          for (const float y : {other[1], other[4]}) {
+            for (const float z : {other[2], other[5]}) {
+              const float ex = x - centers[nearest][0];
+              const float ey = y - centers[nearest][1];
+              const float ez = z - centers[nearest][2];
+              occluder_radius = std::max(occluder_radius, std::sqrt(ex * ex + ey * ey + ez * ez));
+            }
+          }
+        }
+      }
+      distance = std::max(distance, occluder_radius + 1.0F);
     }
     const float center_x = centers.empty() ? centroid[0] : centers[nearest][0];
     const float center_y = centers.empty() ? centroid[1] : centers[nearest][1];

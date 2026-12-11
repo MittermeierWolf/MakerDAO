@@ -883,7 +883,8 @@ Ordem recomendada:
    linhas, 525 com modelo): `10005` id, `10006` nome, `10008` modelo **já com
    sufixo de variante** (`PLC_LrgWdDrR_01_0`), `10009` `.anb`. `dao-area-view
    --props` desenha portas/baús/braseiros; paridade C++×Python 64/64 na área de
-   teste. Pendente: props fora do enquadramento automático e `.anb` sem animar.
+   teste. Enquadramento automático já considera os props (raio de 10 do alvo); pendente
+`.anb` sem animar.
 3. **Cor de cabelo.** `pn_har_all` usa `mml_tPackedTexture` + `mml_tTintMask`
    (sem `mml_tDiffuse`); o alpha cutout já está ligado
    (`HairAlpha.mat`/`Eyelash`), falta multiplicar pelo tint do preset `.mop`
