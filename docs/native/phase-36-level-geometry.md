@@ -175,6 +175,25 @@ O quadro interno perto de `(0.53, −11.0, −3.83)` mostra um ator, esqueletos 
 patches de neve **sem piso contínuo**. Investigado (ver "Sem piso no pátio"
 abaixo): não é bug de carregamento — o dado não tem esse piso.
 
+## Backend Vulkan no viewer (`--backend vulkan`)
+
+`dao-area-view` agora aceita `--backend vulkan` e usa `create_vulkan_backend()`
+(offscreen; o resultado é resolvido e apresentado pelo chamador). Roda: a cena do
+salão renderiza com o backend Vulkan e grava BMP.
+
+**Mas ainda não é equivalente ao software.** Mesma vista, mesmo tamanho
+(640×480), mesmos argumentos:
+
+```
+mean abs diff 116.7   pixels differing >12: 167,629 (54.6%)
+```
+
+Ou seja: o caminho GPU no viewer de área está com problema (o software continua
+sendo a referência e é o que está commitado como correto). O `tint` já era
+sabidamente ignorado no Vulkan; 54,6% de pixels diferentes é mais do que isso —
+provavelmente textura/ordenção por item. Fica aberto como defeito conhecido, com
+a medição registrada para não afirmar paridade que não existe.
+
 ## Sem piso no pátio (verificado, não é bug nosso)
 
 Ponto do genitivi `(0.53, −11.0, −3.83)`:
@@ -327,6 +346,25 @@ Vulkan é só offscreen).
 O quadro interno perto de `(0.53, −11.0, −3.83)` mostra um ator, esqueletos e
 patches de neve **sem piso contínuo**. Investigado (ver "Sem piso no pátio"
 abaixo): não é bug de carregamento — o dado não tem esse piso.
+
+## Backend Vulkan no viewer (`--backend vulkan`)
+
+`dao-area-view` agora aceita `--backend vulkan` e usa `create_vulkan_backend()`
+(offscreen; o resultado é resolvido e apresentado pelo chamador). Roda: a cena do
+salão renderiza com o backend Vulkan e grava BMP.
+
+**Mas ainda não é equivalente ao software.** Mesma vista, mesmo tamanho
+(640×480), mesmos argumentos:
+
+```
+mean abs diff 116.7   pixels differing >12: 167,629 (54.6%)
+```
+
+Ou seja: o caminho GPU no viewer de área está com problema (o software continua
+sendo a referência e é o que está commitado como correto). O `tint` já era
+sabidamente ignorado no Vulkan; 54,6% de pixels diferentes é mais do que isso —
+provavelmente textura/ordenção por item. Fica aberto como defeito conhecido, com
+a medição registrada para não afirmar paridade que não existe.
 
 ## Sem piso no pátio (verificado, não é bug nosso)
 

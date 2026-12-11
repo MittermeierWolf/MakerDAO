@@ -879,6 +879,10 @@ piso ali (42 modelos contêm o ponto, todos decorativos de `lak401d_0.rml`;
 `lak401d_0_ll` é shell **vazio**: `6005` vazio, `6306` sem filhos). Lacuna de
 dado (terreno por outro sistema?), não bug de carregamento.
 
+`--backend vulkan` no viewer de área: roda e grava quadro, mas **não é
+equivalente** ao software (640×480: diff média 116.7, 54.6% dos pixels diferentes)
+— defeito conhecido, software segue como referência.
+
 ## Next Move
 
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
@@ -1006,6 +1010,10 @@ swapchain Vulkan (backend Vulkan hoje é offscreen apenas). Quadro interno perto
 piso ali (42 modelos contêm o ponto, todos decorativos de `lak401d_0.rml`;
 `lak401d_0_ll` é shell **vazio**: `6005` vazio, `6306` sem filhos). Lacuna de
 dado (terreno por outro sistema?), não bug de carregamento.
+
+`--backend vulkan` no viewer de área: roda e grava quadro, mas **não é
+equivalente** ao software (640×480: diff média 116.7, 54.6% dos pixels diferentes)
+— defeito conhecido, software segue como referência.
 
 ## Next Move (anterior)
 

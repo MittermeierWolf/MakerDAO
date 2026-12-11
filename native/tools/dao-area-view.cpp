@@ -42,6 +42,7 @@
 #include "dao/world/model.hpp"
 #include "dao/world/room_layout.hpp"
 #include "dao/world/nav_grid.hpp"
+#include "dao/render/vulkan.hpp"
 #include "dao/world/skinning.hpp"
 
 #ifdef DAO_HAVE_SDL
@@ -654,6 +655,7 @@ int main(int argc, char** argv) {
   bool has_pitch = false;
   std::vector<std::string> exclude_models;
   bool debug_ids = false;
+  bool use_vulkan = false;
   bool interactive = false;
   int frames = 0;
   bool auto_forward = false;
@@ -693,6 +695,9 @@ int main(int argc, char** argv) {
       for (const char* needle : {"snow", "icicle", "treeline", "fxe_", "snowpack"}) {
         exclude_models.emplace_back(needle);
       }
+    } else if (argument == "--backend" && index + 1 < argc) {
+      const std::string value = argv[++index];
+      use_vulkan = value == "vulkan";
     } else if (argument == "--interactive") {
       interactive = true;
     } else if (argument == "--frames" && index + 1 < argc) {
@@ -1534,7 +1539,20 @@ int main(int argc, char** argv) {
     // distance). Render at ``supersample`` times the size and box-filter down.
     const int render_width = width * supersample;
     const int render_height = height * supersample;
-    dao::render::SoftwareBackend backend;
+    // The software backend is the reference; ``--backend vulkan`` uses the GPU
+    // when the build has it (offscreen: the result is resolved and presented by
+    // the caller, so no swapchain is involved yet).
+    std::unique_ptr<dao::render::Backend> gpu_backend;
+    dao::render::SoftwareBackend software_backend;
+    if (use_vulkan) {
+      gpu_backend = dao::render::create_vulkan_backend();
+      if (!gpu_backend) {
+        std::cerr << "dao-area-view: Vulkan backend unavailable, using software\n";
+      } else if (!accumulator.batches.empty()) {
+        std::cout << "backend " << gpu_backend->name() << " (tint is not applied on the GPU path)\n";
+      }
+    }
+    dao::render::Backend& backend = gpu_backend ? *gpu_backend : software_backend;
     backend.begin_frame(render_width, render_height, dao::render::Color{24, 26, 30, 255});
 
     std::vector<dao::render::MeshData> meshes;
@@ -1965,8 +1983,8 @@ int main(int argc, char** argv) {
       surface = std::move(reduced);
     }
     if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
-      std::cerr << "raster triangles " << backend.stats().triangles << " fragments "
-                << backend.stats().fragments << " drawn " << backend.stats().depth_passed
+      std::cerr << "raster triangles " << software_backend.stats().triangles << " fragments "
+                << software_backend.stats().fragments << " drawn " << software_backend.stats().depth_passed
                 << std::endl;
     }
     if (write_bmp(surface, output)) {
