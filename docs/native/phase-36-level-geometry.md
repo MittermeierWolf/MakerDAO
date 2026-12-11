@@ -284,6 +284,28 @@ isolado no `lak401d`, o que bate com a análise dos dados (sala 8 tem 323 modelo
 quase todos props de neve/gelo e terreno, e a busca por piso achou o mais próximo
 a 27 m).
 
+## Primeiro quadro legível do templo (receita)
+
+Com a câmera corrigida, a sala maior (`lak401d_15030`, 304 modelos, caixa
+`[-103.3,-36.6,-99.9]..[109.3,196,112.7]`) mostra arquitetura de verdade:
+
+```
+dao-area-view "<root>" --area urn200ar_ruined_temple --rooms --room-radius 120 \
+  --limit 1 --at 3 79.7 6.4 --distance 70 --pitch 0.5 --yaw 0.6 \
+  --offscreen hall.bmp --width 1000 --height 700
+```
+
+Resultado observado: piso de laje com medalhão central (anéis concêntricos,
+motivos repetidos), plataformas retangulares com bordas, colunas/capitéis,
+arcos e frisos com rosetas — a ruína do templo. `models 463`, `unique 73`,
+`cache 390`.
+
+O que ainda atrapalha o quadro: massas brancas de **neve/gelo** (props de
+exterior) cobrem partes do piso e da arquitetura; são geometria colocada pelo
+`.rml`, não falha de render. Para uma vista limpa de interior seria preciso
+filtrar props por tipo/uso (ex.: excluir `prp_snow*`/`snowpack`) ou usar a lista
+de objetos "interior/exterior" da sala.
+
 ## Registro anterior
 
 O `--at` recebia coordenadas na mesma ordem da área (`.are`/`.rml`/nav grid:

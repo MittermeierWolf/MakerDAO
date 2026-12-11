@@ -943,6 +943,9 @@ Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    não +Z — com +Z o personagem saía deitado). Verificado: personagem em pé e
    texturizado a 5 unidades; área coerente de cima. Em `(-16,44,1.5)` só existem
    malhas de neve/terreno isoladas — é o dado do `lak401d`, não falha de render.
+   **Primeiro quadro legível do templo**: `--at 3 79.7 6.4 --distance 70 --pitch
+   0.5` (sala `lak401d_15030`, 463 modelos) mostra piso com medalhão, colunas,
+   arcos e frisos; neve/gelo de props externos ainda cobre parte da vista.
    Tentativa de usar câmera de `.cut` como oráculo: 0 de 400 cuts casam com tags
    do templo (atores de cutscene não usam `urn200cr_*`), então esse atalho não
    existe; o vínculo é por `CutActor.tag`/`index`. Ferramentas de
