@@ -36,6 +36,7 @@
 #include "dao/gff4/gff4.hpp"
 #include "dao/world/animation.hpp"
 #include "dao/world/model.hpp"
+#include "dao/world/room_layout.hpp"
 #include "dao/world/skinning.hpp"
 
 namespace fs = std::filesystem;
@@ -324,6 +325,60 @@ struct PlaceableTable {
   return table;
 }
 
+
+/// Containers holding the room layouts of one environment (``<env>_*.rml``).
+[[nodiscard]] std::map<std::string, std::vector<std::string>> room_layouts_of(
+    const ResourceManager& manager, std::string prefix) {
+  std::transform(prefix.begin(), prefix.end(), prefix.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  std::map<std::string, std::vector<std::string>> layouts;
+  for (const auto& [name0, candidates] : manager.index()) {
+    std::string name = name0;
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (name.size() < 5 || name.compare(name.size() - 4, 4, ".rml") != 0) {
+      continue;
+    }
+    if (name.rfind(prefix, 0) != 0) {
+      continue;
+    }
+    for (const auto& candidate : candidates) {
+      auto& entries = layouts[candidate.container];
+      if (std::find(entries.begin(), entries.end(), candidate.name) == entries.end()) {
+        entries.push_back(candidate.name);
+      }
+    }
+  }
+  return layouts;
+}
+
+/// Area (Z-up) <- room <- model, with the model's own scale.
+[[nodiscard]] Mat4 room_model_matrix(const dao::world::RoomLayout& room,
+                                    const dao::world::RoomModel& model) {
+  const float scale = static_cast<float>(model.scale.value_or(1.0));
+  Mat4 transform;
+  transform.m[0] = scale;
+  transform.m[5] = scale;
+  transform.m[10] = scale;
+  transform.m[15] = 1.0F;
+  if (model.position) {
+    transform.m[12] = static_cast<float>((*model.position)[0]);
+    transform.m[13] = static_cast<float>((*model.position)[1]);
+    transform.m[14] = static_cast<float>((*model.position)[2]);
+  }
+  if (model.orientation) {
+    transform = Mat4::multiply(
+        dao::render::placement_matrix({0.0, 0.0, 0.0}, *model.orientation), transform);
+  }
+  if (room.position) {
+    const std::array<double, 4> identity{0.0, 0.0, 0.0, 1.0};
+    transform = Mat4::multiply(
+        dao::render::placement_matrix(*room.position, room.orientation.value_or(identity)),
+        transform);
+  }
+  return transform;
+}
+
 /// One draw batch: every sub-mesh that shares a material.
 struct Batch {
   std::string material;
@@ -496,6 +551,7 @@ int main(int argc, char** argv) {
   int supersample = 1;
   std::string tag_filter;
   bool render_props = false;
+  bool render_rooms = false;
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
@@ -505,6 +561,8 @@ int main(int argc, char** argv) {
       area_name = argv[++index];
     } else if (argument == "--props") {
       render_props = true;
+    } else if (argument == "--rooms") {
+      render_rooms = true;
     } else if (argument == "--tag" && index + 1 < argc) {
       tag_filter = argv[++index];
     } else if (argument == "--limit" && index + 1 < argc) {
@@ -1083,6 +1141,80 @@ int main(int argc, char** argv) {
         std::cerr << "props appended, batches " << accumulator.batches.size() << '\n';
       }
     }
+    if (render_rooms) {
+      // The ARE names its environment (``Layout``); the rooms are
+      // ``<env>_*.rml`` inside the env container. Geometry is static, so it is
+      // appended once, before the mesh batches are cut.
+      std::string env;
+      {
+        const auto document = dao::gff3::parse_gff3(
+            manager.read_resolution(area_resolution), area_resolution.winner->name);
+        if (document.root) {
+          if (const auto* layout = document.root->find("Layout")) {
+            if (const auto* text = std::get_if<std::string>(&layout->value.storage)) {
+              env = *text;
+              while (!env.empty() && (env.back() == '\0' || env.back() == ' ')) {
+                env.pop_back();
+              }
+            }
+          }
+        }
+      }
+      std::size_t rooms = 0;
+      std::size_t room_models = 0;
+      std::size_t room_missing = 0;
+      if (!env.empty()) {
+        for (const auto& [container, entries] : room_layouts_of(manager, env)) {
+          for (const auto& entry : entries) {
+            dao::world::RoomLayout layout;
+            try {
+              layout = dao::world::read_room_layout(manager.root() / container, entry);
+            } catch (const std::exception&) {
+              continue;
+            }
+            ++rooms;
+            for (const auto& model : layout.models) {
+              if (model.file.empty()) {
+                continue;
+              }
+              std::string mesh_name = model.file;
+              std::transform(mesh_name.begin(), mesh_name.end(), mesh_name.begin(),
+                             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+              if (mesh_name.size() < 4 || mesh_name.compare(mesh_name.size() - 4, 4, ".mmh") != 0) {
+                mesh_name += ".mmh";
+              }
+              const auto resolution = manager.resolve(mesh_name);
+              if (resolution.missing()) {
+                ++room_missing;
+                continue;
+              }
+              dao::world::ModelHierarchy hierarchy;
+              dao::world::Mesh mesh;
+              try {
+                hierarchy = dao::world::parse_mmh(manager.read_resolution(resolution), mesh_name);
+                const auto mesh_resolution = manager.resolve(hierarchy.mesh_name);
+                if (mesh_resolution.missing()) {
+                  ++room_missing;
+                  continue;
+                }
+                mesh = dao::world::parse_msh(manager.read_resolution(mesh_resolution),
+                                             hierarchy.mesh_name);
+              } catch (const std::exception&) {
+                ++room_missing;
+                continue;
+              }
+              const auto geometry = dao::world::build_render_model(mesh, hierarchy);
+              const auto world = Mat4::multiply(y_up_to_z_up(), room_model_matrix(layout, model));
+              accumulator.begin_actor();
+              accumulator.append(geometry, world, nullptr, nullptr);
+              ++room_models;
+            }
+          }
+        }
+      }
+      std::cout << "rooms " << rooms << " models " << room_models << " missing " << room_missing
+                << " env " << (env.empty() ? "-" : env) << std::endl;
+    }
     // Small triangles alias badly in the software rasteriser (stipple at
     // distance). Render at ``supersample`` times the size and box-filter down.
     const int render_width = width * supersample;
@@ -1198,9 +1330,20 @@ int main(int argc, char** argv) {
       }
       distance = std::max(distance, occluder_radius + 1.0F);
     }
-    const float center_x = centers.empty() ? centroid[0] : centers[nearest][0];
-    const float center_y = centers.empty() ? centroid[1] : centers[nearest][1];
-    const float center_z = centers.empty() ? centroid[2] : centers[nearest][2];
+    float center_x = centers.empty() ? centroid[0] : centers[nearest][0];
+    float center_y = centers.empty() ? centroid[1] : centers[nearest][1];
+    float center_z = centers.empty() ? centroid[2] : centers[nearest][2];
+    if (render_rooms && !distance_given) {
+      // With level geometry the target actor is usually indoors: frame the whole
+      // scene from outside instead of standing inside a wall.
+      center_x = 0.5F * (accumulator.minimum[0] + accumulator.maximum[0]);
+      center_y = 0.5F * (accumulator.minimum[1] + accumulator.maximum[1]);
+      center_z = 0.5F * (accumulator.minimum[2] + accumulator.maximum[2]);
+      const float extent = std::max({accumulator.maximum[0] - accumulator.minimum[0],
+                                     accumulator.maximum[1] - accumulator.minimum[1],
+                                     accumulator.maximum[2] - accumulator.minimum[2]});
+      distance = std::max(distance, 1.6F * extent);
+    }
 
     const float focal = static_cast<float>(render_height) * 1.4F;
     dao::render::Mat4 yaw;

@@ -897,10 +897,11 @@ Ordem recomendada:
 5. ~~**Geometria de nível**~~ **primeiro quadro pronto** (fase 36):
    `dao-room-view --env <env>` lê os `.rml` de `core/env/<env>/<env>.rim` e
    desenha o cenário. Medido em `kcc000d`: 359 salas, 2.866 modelos, 33 sem
-   malha, 4.516.214 vértices, 5,07 s (1200×800, sem textura). Pendente:
-   texturas, frustum, juntar atores+props+cenário e descobrir o ambiente de
-   `urn200ar_ruined_temple` (não existe `.rml`/`.arl` para ele nos pacotes
-   indexados; `packages/core/env` não tem nenhum `urn*`).
+   malha, 4.516.214 vértices, 5,07 s (1200×800, sem textura). Ambiente
+   descoberto: o `.are` traz `Layout` (não `RoomList`) — o templo usa
+   **`lak401d`**. `dao-area-view --rooms` já desenha atores + props + cenário no
+   mesmo quadro (30 salas, 2.765 modelos, 12,4 s a 1000×700). Pendente:
+   frustum/culling e uma câmera de jogo (hoje é vista aérea da área toda).
 
 Depois disso: cutscene jogável (nós↔atores, câmera `CURV`), `.ncs`, física,
 IA/combate.

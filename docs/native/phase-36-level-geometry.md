@@ -55,7 +55,26 @@ dao-room-view "<root>" --env kcc000d --offscreen out.bmp --width 1200 --height 8
 Verificação visual: o quadro mostra massas de terreno rochoso, faixas e pedaços
 de malha coerentes (não ruído), ainda **sem textura** e sem recorte por frustum.
 
-## Achado negativo: a área do templo não tem geometria nos pacotes indexados
+## O elo que faltava: `Layout` no `.are`
+
+O `.are` (GFF3) **não** tem `RoomList`; ele tem um único campo **`Layout`** com o
+resref do ambiente. Para `urn200ar_ruined_temple`: `Layout = 'lak401d'`, e
+`packages/core/env/lak401d/` existe (com `lak401d.arl`, `.opf` e o `.rim`).
+Ou seja, a área do templo **usa o ambiente `lak401d`** — o nome do ambiente não
+tem relação com o nome da área.
+
+Com isso, `dao-area-view --rooms` resolve o cenário sozinho: lê `Layout` do
+`.are`, coleta os `<env>_*.rml`, monta a geometria e desenha no mesmo buffer dos
+creatures/props, com os materiais/diffuse do caminho normal.
+
+Medido (`urn200ar_ruined_temple --rooms --limit 3`, 1000×700): **30 salas,
+2.765 modelos, 32 sem malha, 12,4 s**; o quadro sai como vista aérea das ruínas
+do templo (pedra/texturas corretas), personagens pequenos demais na escala da
+área. Enquadramento automático com `--rooms` passa a usar o centro e a extensão
+da cena inteira (`1.6 × extensão`), em vez do ator mais próximo — antes a câmera
+ficava dentro de uma parede e o quadro virava ruído.
+
+## Achado negativo (histórico): a área do templo não tem geometria nos pacotes indexados
 
 `urn200ar_ruined_temple` (o templo das cinzas) tem `.are` no módulo
 (`al_urn200ar_ruined_temple.rim`) mas **nenhum `.rml`/`.arl`**:
