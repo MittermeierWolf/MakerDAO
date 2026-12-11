@@ -880,8 +880,11 @@ piso ali (42 modelos contêm o ponto, todos decorativos de `lak401d_0.rml`;
 dado (terreno por outro sistema?), não bug de carregamento.
 
 `--backend vulkan` no viewer de área: roda e grava quadro, mas **não é
-equivalente** ao software (640×480: diff média 116.7, 54.6% dos pixels diferentes)
-— defeito conhecido, software segue como referência.
+equivalente** ao software. Bisseção por lotes (`DAO_MAX_BATCHES`): até 32 lotes
+diff 1,3–1,4%; 34 → 21,5% (erro de cor); 36+ → 54,6% e lit cai ~15k (geometria
+sumindo). Causas: (1) descriptor set por draw sem textura — corrigido com
+`white_set_`; (2) **`VkBuffer` de instâncias criado por draw e nunca liberado** —
+falta arena com offset (mesmo padrão do UBO dinâmico). Software segue referência.
 
 ## Next Move
 
@@ -1012,8 +1015,11 @@ piso ali (42 modelos contêm o ponto, todos decorativos de `lak401d_0.rml`;
 dado (terreno por outro sistema?), não bug de carregamento.
 
 `--backend vulkan` no viewer de área: roda e grava quadro, mas **não é
-equivalente** ao software (640×480: diff média 116.7, 54.6% dos pixels diferentes)
-— defeito conhecido, software segue como referência.
+equivalente** ao software. Bisseção por lotes (`DAO_MAX_BATCHES`): até 32 lotes
+diff 1,3–1,4%; 34 → 21,5% (erro de cor); 36+ → 54,6% e lit cai ~15k (geometria
+sumindo). Causas: (1) descriptor set por draw sem textura — corrigido com
+`white_set_`; (2) **`VkBuffer` de instâncias criado por draw e nunca liberado** —
+falta arena com offset (mesmo padrão do UBO dinâmico). Software segue referência.
 
 ## Next Move (anterior)
 

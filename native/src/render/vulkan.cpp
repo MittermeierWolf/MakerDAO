@@ -142,6 +142,10 @@ class VulkanBackend final : public Backend {
   Buffer ubo_{};
   FrameUniforms uniforms_{};
   TextureSlot white_{};
+  /// Descriptor set that samples the white texture, reused by every untextured
+  /// draw. Allocating one per draw exhausted the descriptor pool once a frame had
+  /// a few dozen batches, and the draws that lost the race sampled stale state.
+  VkDescriptorSet white_set_ = VK_NULL_HANDLE;
   std::map<const Texture*, TextureSlot> textures_;
   std::map<const MeshData*, MeshSlot> meshes_;
   std::vector<Buffer> frame_buffers_;
@@ -870,6 +874,8 @@ VkDescriptorSet VulkanBackend::texture_set(const Texture* texture) {
     if (found != textures_.end()) {
       return found->second.set;
     }
+  } else if (white_set_ != VK_NULL_HANDLE) {
+    return white_set_;
   }
   VkDescriptorSet set = VK_NULL_HANDLE;
   VkDescriptorSetAllocateInfo allocate{};
@@ -901,6 +907,8 @@ VkDescriptorSet VulkanBackend::texture_set(const Texture* texture) {
   slot.set = set;
   if (texture != nullptr) {
     textures_[texture] = slot;
+  } else {
+    white_set_ = set;
   }
   return set;
 }

@@ -188,6 +188,32 @@ salão renderiza com o backend Vulkan e grava BMP.
 mean abs diff 116.7   pixels differing >12: 167,629 (54.6%)
 ```
 
+### Onde a divergência começa (medido)
+
+Bisseção por número de lotes (`DAO_MAX_BATCHES`, 320×240, mesma vista):
+
+| lotes | diff | lit software | lit vulkan |
+| --- | --- | --- | --- |
+| 28 | 1,3% | 76.796 | 76.735 |
+| 32 | 1,4% | 76.794 | 76.721 |
+| 34 | **21,5%** | 76.794 | 76.736 |
+| 36 | **54,6%** | 76.543 | 61.078 |
+| 40 | **54,6%** | 76.541 | 61.054 |
+
+Ou seja: até 32 lotes a GPU bate (1,3–1,4%, ruído de amostragem); em 34 começa
+erro **de cor** (cobertura igual, 21,5%); em 36+ some geometria (lit cai ~15k).
+
+Duas causas encontradas no código do backend, ambas de alocação por draw:
+
+1. `texture_set()` alocava **um descriptor set por draw sem textura** e não
+   reusava — corrigido com `white_set_` (cache do set branco).
+2. `draw_instanced()` cria **um `VkBuffer` de instâncias por draw** e nunca
+   libera; com dezenas de lotes isso estoura alocações e os draws passam a ler
+   estado errado. Correto é uma arena de instâncias com offset por draw (como já
+   é feito com o UBO via `STORAGE_BUFFER_DYNAMIC`), não um buffer por chamada.
+
+O item 2 fica aberto — é a correção que falta para a GPU ser utilizável.
+
 Ou seja: o caminho GPU no viewer de área está com problema (o software continua
 sendo a referência e é o que está commitado como correto). O `tint` já era
 sabidamente ignorado no Vulkan; 54,6% de pixels diferentes é mais do que isso —
@@ -359,6 +385,32 @@ salão renderiza com o backend Vulkan e grava BMP.
 ```
 mean abs diff 116.7   pixels differing >12: 167,629 (54.6%)
 ```
+
+### Onde a divergência começa (medido)
+
+Bisseção por número de lotes (`DAO_MAX_BATCHES`, 320×240, mesma vista):
+
+| lotes | diff | lit software | lit vulkan |
+| --- | --- | --- | --- |
+| 28 | 1,3% | 76.796 | 76.735 |
+| 32 | 1,4% | 76.794 | 76.721 |
+| 34 | **21,5%** | 76.794 | 76.736 |
+| 36 | **54,6%** | 76.543 | 61.078 |
+| 40 | **54,6%** | 76.541 | 61.054 |
+
+Ou seja: até 32 lotes a GPU bate (1,3–1,4%, ruído de amostragem); em 34 começa
+erro **de cor** (cobertura igual, 21,5%); em 36+ some geometria (lit cai ~15k).
+
+Duas causas encontradas no código do backend, ambas de alocação por draw:
+
+1. `texture_set()` alocava **um descriptor set por draw sem textura** e não
+   reusava — corrigido com `white_set_` (cache do set branco).
+2. `draw_instanced()` cria **um `VkBuffer` de instâncias por draw** e nunca
+   libera; com dezenas de lotes isso estoura alocações e os draws passam a ler
+   estado errado. Correto é uma arena de instâncias com offset por draw (como já
+   é feito com o UBO via `STORAGE_BUFFER_DYNAMIC`), não um buffer por chamada.
+
+O item 2 fica aberto — é a correção que falta para a GPU ser utilizável.
 
 Ou seja: o caminho GPU no viewer de área está com problema (o software continua
 sendo a referência e é o que está commitado como correto). O `tint` já era

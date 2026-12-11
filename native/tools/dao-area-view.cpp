@@ -1773,10 +1773,17 @@ int main(int argc, char** argv) {
                 << y << ' ' << z << ' ' << w << std::endl;
     }
     const char* only_batch = std::getenv("DAO_ONLY_BATCH");
+    const char* max_batches_env = std::getenv("DAO_MAX_BATCHES");
+    const std::size_t max_batches =
+        max_batches_env != nullptr ? static_cast<std::size_t>(std::stoul(max_batches_env))
+                                   : accumulator.batches.size();
     std::vector<dao::render::DrawItem> items;
     items.reserve(accumulator.batches.size());
     std::size_t batch_index = 0;
     for (auto& [name, batch] : accumulator.batches) {
+      if (batch_index >= max_batches) {
+        break;
+      }
       if (only_batch != nullptr && name != only_batch) {
         ++batch_index;
         continue;
