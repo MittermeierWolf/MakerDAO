@@ -184,6 +184,21 @@ eye numa esfera ao redor do alvo). Dois defeitos reais apareceram na troca:
 Depois das duas correções a rasterização acontece de fato:
 `triangles 81.144, fragments 1.391.788, drawn 1.170.004`.
 
+Para investigar, foram adicionados `--yaw`, `--pitch` e `--exclude <substr>`
+(descarta modelos de sala cujo nome contém o texto). Varredura orbital em
+`(-16, 44, 2)` com `--distance 18 --pitch 0.15`:
+
+| yaw | resultado |
+| --- | --- |
+| 0.0 | faixas planas |
+| 1.57 | vazio |
+| 3.14 | (idem, sem geometria legível) |
+| 4.71 | (idem) |
+
+Ou seja, a cobertura é assimétrica: numa direção há uma superfície enorme, na
+oposta o vazio. Isso é consistente com a câmera estar **colada/entrando** numa
+malha grande (terreno/`blk*`) e não com falta de geometria.
+
 O que **não** está resolvido: mesmo desenhando 1,17 M fragmentos, o quadro em
 `(-16, 44, 2)` a `distance 22` sai como faixas planas — ou seja, a câmera
 provavelmente está dentro/colada de uma superfície grande, e não há como

@@ -642,6 +642,11 @@ int main(int argc, char** argv) {
   float room_radius = 0.0F;
   std::array<double, 3> look_at{0.0, 0.0, 0.0};
   bool has_look_at = false;
+  double yaw_override = 0.6;
+  bool has_yaw = false;
+  double pitch_override = 0.35;
+  bool has_pitch = false;
+  std::vector<std::string> exclude_models;
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
@@ -655,6 +660,14 @@ int main(int argc, char** argv) {
       render_rooms = true;
     } else if (argument == "--eye") {
       eye_view = true;
+    } else if (argument == "--yaw" && index + 1 < argc) {
+      yaw_override = std::stod(argv[++index]);
+      has_yaw = true;
+    } else if (argument == "--pitch" && index + 1 < argc) {
+      pitch_override = std::stod(argv[++index]);
+      has_pitch = true;
+    } else if (argument == "--exclude" && index + 1 < argc) {
+      exclude_models.emplace_back(argv[++index]);
     } else if (argument == "--at" && index + 3 < argc) {
       look_at = {std::stod(argv[++index]), std::stod(argv[++index]), std::stod(argv[++index])};
       has_look_at = true;
@@ -1341,6 +1354,16 @@ int main(int argc, char** argv) {
               if (model.file.empty()) {
                 continue;
               }
+              if (!exclude_models.empty()) {
+                const bool skipped = std::any_of(
+                    exclude_models.begin(), exclude_models.end(), [&](const std::string& needle) {
+                      return model.file.find(needle) != std::string::npos;
+                    });
+                if (skipped) {
+                  ++culled;
+                  continue;
+                }
+              }
               std::string mesh_name = model.file;
               std::transform(mesh_name.begin(), mesh_name.end(), mesh_name.begin(),
                              [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -1573,7 +1596,7 @@ int main(int argc, char** argv) {
     // Canonical camera: eye on a sphere around the target, Z up (the area is
     // Z-up after ``y_up_to_z_up``). The previous hand-rolled projection placed
     // the eye in a way that could not frame close geometry.
-    double yaw_angle = 0.6;
+    double yaw_angle = has_yaw ? yaw_override : 0.6;
     if (eye_view) {
       // Stand where the actor stands and look where it faces.
       const auto& box = accumulator.actor_bounds[nearest];
@@ -1585,9 +1608,11 @@ int main(int argc, char** argv) {
       distance = 0.6F;
       const auto& target_actor =
           *creatures[std::min<std::size_t>(nearest, creatures.size() - 1)];
-      yaw_angle = 2.0 * std::atan2(target_actor.orientation[2], target_actor.orientation[3]);
+      if (!has_yaw) {
+        yaw_angle = 2.0 * std::atan2(target_actor.orientation[2], target_actor.orientation[3]);
+      }
     }
-    const double pitch_angle = eye_view ? 0.0 : 0.35;
+    const double pitch_angle = has_pitch ? pitch_override : (eye_view ? 0.0 : 0.35);
     const std::array<double, 3> target{center_x, center_y, center_z};
     const std::array<double, 3> eye{
         target[0] + distance * std::cos(pitch_angle) * std::sin(yaw_angle),

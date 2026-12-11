@@ -929,7 +929,9 @@ Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    (era `projection * view`, 0 fragmentos) e `m[15]` da perspectiva (identidade
    deixava `w = -z + 1`). Agora desenha (81.144 triângulos, 1,39 M fragmentos,
    1,17 M pixels), mas a vista de perto ainda sai em faixas planas — câmera
-   provavelmente dentro de uma superfície grande; aberto. Pendente: piso do interior (vazio no chão em `lak401d`), culling por
+   provavelmente dentro de uma superfície grande; aberto. Ferramentas de diagnóstico já disponíveis: `--yaw`, `--pitch`,
+   `--exclude <substr>` e contadores `raster triangles/fragments/drawn` sob
+   `DAO_AREA_DEBUG=1`. Pendente: piso do interior (vazio no chão em `lak401d`), culling por
    frustum e decidir o winding de `DAO_CULL`.
 
 6. **Física estática** (fase 38): o blob `3745` do ARL é **PhysX NxuStream**
