@@ -26,6 +26,8 @@ struct RoomModel {
   std::string instance_id;
   std::string default_animation;
   std::string blend_tree;
+  /// Per-model flag (``3109``); ``2`` is used by FX, snow props and hangings.
+  std::optional<std::int64_t> flag;
 };
 
 /// Fog metadata of a room. Values are optional because the template may omit

@@ -36,6 +36,7 @@ MODEL_SCALE = 3059
 MODEL_ID = 3061
 MODEL_NAME = 3062
 MODEL_FILE = 3063
+MODEL_FLAG = 3109
 MODEL_INSTANCE_ID = 3320
 MODEL_BOUNDS_CENTER = 3321
 MODEL_BOUNDS_RADIUS = 3322
@@ -76,6 +77,9 @@ class RoomModel:
     instance_id: str
     default_animation: str
     blend_tree: str
+    #: Per-model flag (``3109``): observed values are ``0`` and ``2``, the latter
+    #: used by FX, snow props and wall hangings. Semantics not proven.
+    flag: int | None = None
 
 
 @dataclass(frozen=True)
@@ -152,6 +156,7 @@ def _read_model(struct: Struct) -> RoomModel:
         instance_id=_text(_value(struct, MODEL_INSTANCE_ID, "")),
         default_animation=_text(_value(struct, MODEL_DEFAULT_ANIMATION, "")),
         blend_tree=_text(_value(struct, MODEL_BLEND_TREE, "")),
+        flag=_integer(struct, MODEL_FLAG),
     )
 
 

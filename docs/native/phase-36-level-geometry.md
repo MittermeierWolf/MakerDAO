@@ -323,6 +323,21 @@ Conclusão: o filtro `--interior` **é heurística por nome**, porque o dado nã
 carrega essa distinção. O sinal mais próximo (`3109 == 2`) seleciona efeitos e
 decoração, não "externo".
 
+### Filtro por flag (dirigido por dado): `--exclude-flag 2`
+
+O campo `3109` agora é exposto como `RoomModel.flag` (Python e C++), e o viewer
+ganhou `--exclude-flag <n>`. Uso medido na vista do salão:
+
+```
+--interior --exclude-flag 2   ->  models 255, unique 67
+```
+
+Resultado visual: arquitetura (laje, medalhão, paredes arruinadas, arcos, colunas,
+contrafortes) permanece legível e **sem perda estrutural** — o que sai são
+sobreposições de neve/FX/tapeçaria. Como o dado diz explicitamente o que sai
+(`flag == 2`), essa é a opção preferível ao filtro por nome quando se quer
+justificativa nos dados; `--interior` continua como conveniência.
+
 ### Filtro de interior (heurístico): `--interior` adiciona exclusões
 (`snow`, `icicle`, `treeline`, `fxe_`, `snowpack`) porque o mesmo `.rml` coloca
 adereços de exterior dentro das salas. Medido na mesma vista: `models 463 → 266`,

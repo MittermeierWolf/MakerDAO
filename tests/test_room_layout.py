@@ -59,6 +59,7 @@ def test_model_fields_are_mapped() -> None:
         _field(3320, "instance\x00"),
         _field(3504, "idle\x00"),
         _field(3505, "tree\x00"),
+        _field(3109, 2),
     )
 
     result = _read_model(model)
@@ -74,6 +75,14 @@ def test_model_fields_are_mapped() -> None:
     assert result.instance_id == "instance"
     assert result.default_animation == "idle"
     assert result.blend_tree == "tree"
+    # Per-model flag (``3109``): 0 for ordinary props, 2 for FX/snow/hangings.
+    assert result.flag == 2
+
+
+def test_model_without_flag_leaves_it_empty() -> None:
+    result = _read_model(_struct(_field(3063, "prp_plain_0\x00")))
+
+    assert result.flag is None
 
 
 def test_fog_fields_are_mapped() -> None:

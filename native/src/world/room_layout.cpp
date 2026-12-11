@@ -130,6 +130,13 @@ template <std::size_t Count>
   model.instance_id = text_of(field_value(structure, kModelInstanceId));
   model.default_animation = text_of(field_value(structure, kModelDefaultAnimation));
   model.blend_tree = text_of(field_value(structure, kModelBlendTree));
+  if (const auto* flag = field_value(structure, 3109); flag != nullptr) {
+    if (flag->kind == gff4::ValueKind::integer) {
+      model.flag = flag->integer;
+    } else if (flag->kind == gff4::ValueKind::number) {
+      model.flag = static_cast<std::int64_t>(flag->number);
+    }
+  }
   return model;
 }
 

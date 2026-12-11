@@ -947,7 +947,10 @@ Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    0.5` (sala `lak401d_15030`, 463 modelos) mostra piso com medalhão, colunas,
    arcos e frisos; neve/gelo de props externos ainda cobre parte da vista — `--interior` filtra
    por nome (`snow`, `icicle`, `treeline`, `fxe_`, `snowpack`) e reduz
-   463 → 266 modelos, desobstruindo medalhão e capitéis (heurística **justificada por dados**: RML/ARL/ARE não têm campo de
+   463 → 266 modelos, desobstruindo medalhão e capitéis Flag `3109` exposta como `RoomModel.flag` (Python+C++) e novo
+   `--exclude-flag 2` (dirigido por dado: tira FX/neve/tapeçaria, mantém
+   arquitetura) — `models 463 → 255` com `--interior --exclude-flag 2`. Filtro
+   por nome segue disponível (heurística **justificada por dados**: RML/ARL/ARE não têm campo de
    interior; a flag `3109` só distingue 0/2 e o valor 2 cai em FX/neve/tapeçaria,
    não em "externo").
    Tentativa de usar câmera de `.cut` como oráculo: 0 de 400 cuts casam com tags

@@ -650,6 +650,7 @@ int main(int argc, char** argv) {
   std::vector<std::string> exclude_models;
   bool debug_ids = false;
   double room_scale = 1.0;
+  std::vector<std::int64_t> exclude_flags;
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
@@ -671,6 +672,8 @@ int main(int argc, char** argv) {
       has_pitch = true;
     } else if (argument == "--room-scale" && index + 1 < argc) {
       room_scale = std::stod(argv[++index]);
+    } else if (argument == "--exclude-flag" && index + 1 < argc) {
+      exclude_flags.push_back(std::stoll(argv[++index]));
     } else if (argument == "--interior") {
       // Exterior dressing that the room layouts also place indoors. No field in
       // the data says "interior": RML model rows only carry position, orientation,
@@ -1375,6 +1378,12 @@ int main(int argc, char** argv) {
                 }
               }
               if (model.file.empty()) {
+                continue;
+              }
+              if (!exclude_flags.empty() && model.flag.has_value() &&
+                  std::find(exclude_flags.begin(), exclude_flags.end(), *model.flag) !=
+                      exclude_flags.end()) {
+                ++culled;
                 continue;
               }
               if (!exclude_models.empty()) {
