@@ -931,7 +931,11 @@ Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    (magic `NXUSTREAM`)** — 1.062.929 bytes em `lak401d`, com tamanho total e
    contagem (`0x67`=103) no cabeçalho. Não é lista de triângulos e não dá para
    tratar como colisão sem ler o stream. Provável fonte do piso sólido que falta
-   naquela sala. Próximo passo: cabeçalho + tabela de seções + *shape* do terreno.
+   naquela sala. Tabela de objetos já decodificada (`ef cd ab 00` + tipo + tamanho +
+`67 45 23 01` + nome): **2.367 registros** — 1.873 `Actor_#`, 246
+`TriangleMesh_#`, 246 `Box`/`Capsule`, 1 `Scene_0`, 1 `Physics`; colisores
+nomeados por malha (`ColNWBox_TVI_smwall_01_0_#`). Próximo passo: extrair
+vértices/índices de um `TriangleMesh`.
 
 Depois disso: cutscene jogável (nós↔atores, câmera `CURV`), `.ncs`, física,
 IA/combate.
