@@ -48,13 +48,30 @@ Conclusão prática: a posição do genitivi **está** no navmesh — aquele pon
 alcançável pelo jogador. O que falta ali não é walkability, é a **malha de
 chão**: o RML da sala correspondente não coloca piso naquela coluna (fase 36).
 
-## O que ainda não fecha: os room ids não são os do RML
+## O id do grid é **região**, não sala (resolvido)
 
-O grid diz "room 5" para o genitivi, mas o conjunto de salas do RML é
-`0, 8, 11994, 12065, 12236, …` e **não existe** `lak401d_5.rml`. Ou seja, há
-dois espaços de ids (navegação × sala de geometria) que ainda precisam ser
-ligados. Candidatos: a lista `3016` traz `room_id` + `file`, e o grid pode usar
-um índice local por "ilha" de navegação, não o id da sala.
+O campo `3114` **não** é id de sala. Medido em `lak401d`: o grid usa apenas
+`{0, 1, 5, 6, 11, 15}` enquanto o conjunto RML tem 30 salas
+(`0, 8, 11994, 12065, 12236, …`), e **uma região cobre várias salas**. Join
+espacial (célula → sala cujos bounds contêm o centro da célula), topo da tabela:
+
+| região | sala | células |
+| --- | --- | --- |
+| 5 | 13885 | 34.032 |
+| 5 | 8 | 9.447 |
+| 11 | 8 | 4.471 |
+| 5 | 12236 | 4.123 |
+| 0 | 13885 | 2.390 |
+| 15 | 13885 | 2.260 |
+| 5 | 12468 | 2.010 |
+| 5 | 11994 | 1.657 |
+
+Células caminháveis fora de qualquer sala: **0 de 67.001**. Ou seja: o join
+espacial funciona (1:1 por posição), o join por id não existe — e a região 5 é
+basicamente o exterior/terreno (sala 13885 é a do `_lc` gigante).
+
+Na API, `NavCell.region` é o nome correto (`NavCell.room` fica como alias) e
+`NavGrid.cell_center(col,row)` devolve o centro da célula em mundo.
 
 ## API (oráculo)
 

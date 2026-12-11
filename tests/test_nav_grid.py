@@ -91,7 +91,24 @@ def test_walkable_requires_flag_and_a_room_id() -> None:
     assert orphan.is_walkable(-0.1, -0.4) is False
 
 
-def test_walkable_count_uses_room_ids_when_present() -> None:
+def test_cell_center_maps_back_to_the_same_cell() -> None:
+    grid = parse_nav_grid(_grid_struct())
+
+    x, y = grid.cell_center(1, 1)
+    cell = grid.cell_at(x, y)
+    assert cell is not None
+    assert (cell.column, cell.row) == (1, 1)
+
+
+def test_room_is_an_alias_for_region() -> None:
+    grid = parse_nav_grid(_grid_struct())
+
+    cell = grid.cell_at(-0.1, -0.4)
+    assert cell is not None
+    assert cell.region == cell.room == 5
+
+
+def test_walkable_count_uses_region_ids_when_present() -> None:
     grid = parse_nav_grid(_grid_struct())
 
     assert grid.walkable_count() == 3
@@ -116,7 +133,7 @@ def test_nav_grid_accepts_plain_sequences() -> None:
         base_position=(0.0, 0.0, 0.0),
         normal=(0.0, 0.0, 1.0),
         flags=[1, 9],
-        rooms=[3, -1],
+        regions=[3, -1],
     )
 
     assert grid.is_walkable(0.5, 0.5) is True

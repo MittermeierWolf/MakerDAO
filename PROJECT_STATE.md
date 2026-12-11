@@ -908,8 +908,9 @@ geometria cortou 12,4 s → 1,87 s). **Nav grid decodificado** (fase 37): o ARL 
    `flag==1` (43.567) é subconjunto das células de sala — 23.434 células de sala
    têm flag `10`, e a diferença não está explicada. O genitivi está em célula
    caminhável (`172,60, room 5`) — logo o ponto é alcançável e o que falta ali é
-   malha de piso, não walkability. Aberto: room ids do grid ≠ room ids do RML
-   (não existe `lak401d_5.rml`). Oráculo em `src/dao_port/nav_grid.py`
+   malha de piso, não walkability. Resolvido: o id `3114` é **região**, não sala —
+   o grid usa `{0,1,5,6,11,15}` e a região 5 cobre 34.032 células na sala 13885,
+   9.447 na 8, etc.; join espacial cobre 67.001/67.001 células. Oráculo em `src/dao_port/nav_grid.py`
    (9 testes) e doc em `phase-37-navigation.md`.
 
 Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora

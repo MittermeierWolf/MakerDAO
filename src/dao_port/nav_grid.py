@@ -15,10 +15,13 @@ The ARL keeps one grid per area:
 Sizes are ``columns * rows``; ``lak401d`` measures 405 x 598 = 242,190 cells at
 0.5 m, of which 67,001 carry a room id (walkable).
 
-Room ids here are the *navigation* room ids. They are not guaranteed to match
-the ``RoomInfo.room_id`` of the RML set: ``lak401d`` walks reference room ``5``
-while the RML rooms are ``0, 8, 11994, 12065, ...``, so the two id spaces still
-need to be tied together.
+The ``3114`` ids are **regions**, not rooms. Measured on ``lak401d`` the grid
+uses only ``{0, 1, 5, 6, 11, 15}`` while the RML set has 30 rooms
+(``0, 8, 11994, ...``), and one region spans several rooms: region ``5`` covers
+34,032 cells inside room ``13885``, 9,447 inside ``8``, 4,123 inside ``12236``,
+plus six more rooms. Every walkable cell does fall inside some room's bounds
+(0 unmapped), so the spatial join is 1:1 by position even though the id spaces
+differ.
 """
 
 from __future__ import annotations
@@ -47,12 +50,17 @@ class NavCell:
     row: int
     flag: int
     height: int
-    room: int
+    region: int
     link: int
 
     @property
+    def room(self) -> int:
+        """Backwards-compatible alias for :attr:`region`."""
+        return self.region
+
+    @property
     def walkable(self) -> bool:
-        return self.flag == WALKABLE and self.room >= 0
+        return self.flag == WALKABLE and self.region >= 0
 
 
 @dataclass
@@ -65,7 +73,7 @@ class NavGrid:
     normal: tuple[float, float, float]
     flags: Sequence[int]
     heights: Sequence[int] = ()
-    rooms: Sequence[int] = ()
+    regions: Sequence[int] = ()
     links: Sequence[int] = ()
 
     def __post_init__(self) -> None:
@@ -90,8 +98,15 @@ class NavGrid:
             row=flat // self.columns,
             flag=self.flags[flat],
             height=self.heights[flat] if self.heights else 0,
-            room=self.rooms[flat] if self.rooms else -1,
+            region=self.regions[flat] if self.regions else -1,
             link=self.links[flat] if self.links else 0,
+        )
+
+    def cell_center(self, column: int, row: int) -> tuple[float, float]:
+        """World ``(x, y)`` of a cell centre."""
+        return (
+            self.base_position[0] + (column + 0.5) * self.cell_size,
+            self.base_position[1] + (row + 0.5) * self.cell_size,
         )
 
     def is_walkable(self, x: float, y: float) -> bool:
@@ -99,9 +114,9 @@ class NavGrid:
         return cell is not None and cell.walkable
 
     def walkable_count(self) -> int:
-        if not self.rooms:
+        if not self.regions:
             return sum(1 for flag in self.flags if flag == WALKABLE)
-        return sum(1 for room in self.rooms if room >= 0)
+        return sum(1 for region in self.regions if region >= 0)
 
 
 def _value(grid: Any, label: int, default: Any = None) -> Any:
@@ -128,6 +143,6 @@ def parse_nav_grid(grid: object) -> NavGrid:
         normal=normal,  # type: ignore[arg-type]
         flags=[int(v) for v in _value(grid, CELL_FLAGS, [])],
         heights=[int(v) for v in _value(grid, CELL_HEIGHT, [])],
-        rooms=[int(v) for v in _value(grid, CELL_ROOM, [])],
+        regions=[int(v) for v in _value(grid, CELL_ROOM, [])],
         links=[int(v) for v in _value(grid, CELL_LINK, [])],
     )
