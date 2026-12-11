@@ -585,6 +585,8 @@ int main(int argc, char** argv) {
   bool render_rooms = false;
   bool eye_view = false;
   float room_radius = 0.0F;
+  std::array<double, 3> look_at{0.0, 0.0, 0.0};
+  bool has_look_at = false;
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
@@ -598,6 +600,9 @@ int main(int argc, char** argv) {
       render_rooms = true;
     } else if (argument == "--eye") {
       eye_view = true;
+    } else if (argument == "--at" && index + 3 < argc) {
+      look_at = {std::stod(argv[++index]), std::stod(argv[++index]), std::stod(argv[++index])};
+      has_look_at = true;
     } else if (argument == "--room-radius" && index + 1 < argc) {
       room_radius = std::stof(argv[++index]);
     } else if (argument == "--tag" && index + 1 < argc) {
@@ -1235,8 +1240,12 @@ int main(int argc, char** argv) {
       // Distance culling around the first placed creature: a level has tens of
       // thousands of models and only the ones near the viewpoint matter.
       std::optional<std::array<double, 3>> room_anchor;
-      if (room_radius > 0.0F && !creatures.empty()) {
-        room_anchor = creatures.front()->position;
+      if (room_radius > 0.0F) {
+        if (has_look_at) {
+          room_anchor = look_at;
+        } else if (!creatures.empty()) {
+          room_anchor = creatures.front()->position;
+        }
       }
       std::size_t rooms = 0;
       std::size_t culled = 0;
@@ -1478,10 +1487,23 @@ int main(int argc, char** argv) {
       }
       distance = std::max(distance, occluder_radius + 1.0F);
     }
+    if (has_look_at) {
+      // Explicit viewpoint: lets a caller inspect any place the area data names
+      // (a room centre, a door, a cutscene node) without an actor being there.
+      centers.clear();
+    }
     float center_x = centers.empty() ? centroid[0] : centers[nearest][0];
     float center_y = centers.empty() ? centroid[1] : centers[nearest][1];
     float center_z = centers.empty() ? centroid[2] : centers[nearest][2];
-    if (render_rooms && !distance_given) {
+    if (has_look_at) {
+      center_x = static_cast<float>(look_at[0]);
+      center_y = static_cast<float>(look_at[1]);
+      center_z = static_cast<float>(look_at[2]);
+      if (!distance_given) {
+        distance = 6.0F;
+      }
+    }
+    if (render_rooms && !distance_given && !has_look_at) {
       // With level geometry the target actor is usually indoors: frame the whole
       // scene from outside instead of standing inside a wall.
       center_x = 0.5F * (accumulator.minimum[0] + accumulator.maximum[0]);

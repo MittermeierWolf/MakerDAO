@@ -152,6 +152,29 @@ Efeito colateral registrado: com o recorte ligado e a câmera em modo
 quadro vira um patch pequeno no vazio — o recorte é para a vista de perto
 (`--eye`/`--distance`), não para a vista aérea.
 
+## Câmera livre (`--at`) e o problema aberto do enquadramento de perto
+
+Foi adicionado `--at x y z` (ponto de vista explícito, sem precisar de ator) e o
+culling por `--room-radius` passa a ancorar nesse ponto quando ele existe.
+
+Medições ao tentar enquadrar o interior:
+
+| alvo | resultado |
+| --- | --- |
+| ator genitivi `(0.53, -11.0)` | vazio + props passando perto |
+| centro da sala 8 `(0, 30)` | vazio (só um fragmento de neve no canto) |
+| cluster denso da sala 8 `(-16, 44)` | vazio (1 fragmento) |
+
+Ou seja: com distância pequena a câmera atual **não enquadra** a geometria que
+existe — e os dados confirmam que há geometria ali (22 modelos num raio de 5
+unidades em `(-16, 44, 0)`; a sala 8 tem 323 modelos e pisos `TVI_Floor_01/02_0`).
+
+Conclusão registrada: o problema agora é a **câmera**, não o carregamento. A
+projeção é montada à mão (yaw/pitch + deslocamento em `z`), sem `look_at`/`up`
+explícitos nem planos near/far padronizados; a vista aérea funciona, a de perto
+não. Próximo passo técnico: trocar a montagem manual por uma câmera `look_at` +
+perspectiva canônica e revalidar os três alvos acima.
+
 ## Pendências
 
 - Texturas e materiais dos modelos de sala (o caminho de material já existe no
