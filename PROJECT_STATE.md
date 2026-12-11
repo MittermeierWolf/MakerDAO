@@ -924,10 +924,12 @@ Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    **recorta no plano próximo** (`w > 1e-3`) antes de rasterizar — sem isso,
    triângulos que cruzam a câmera pintavam a tela inteira. `--eye` põe a câmera
    no ator. `--room-radius R` já faz culling por distância
-   (2.765 → 40 modelos com R=25; 1,87 s → ~1,07 s). `--at x y z` (ponto de vista livre) e culling ancorado nele. **Aberto**: a câmera
-   de perto não enquadra a geometria (vazio em `(0,30)` e `(-16,44)`, mesmo com 22
-   modelos a menos de 5 unidades); a projeção é montada à mão, sem `look_at`/`up`
-   explícitos. Pendente: piso do interior (vazio no chão em `lak401d`), culling por
+   (2.765 → 40 modelos com R=25; 1,87 s → ~1,07 s). `--at x y z` (ponto de vista livre) e culling ancorado nele. Câmera canônica (`look_at` + perspectiva, up `+Z`) substituiu a projeção
+   manual; dois bugs reais corrigidos no caminho: ordem `view * projection`
+   (era `projection * view`, 0 fragmentos) e `m[15]` da perspectiva (identidade
+   deixava `w = -z + 1`). Agora desenha (81.144 triângulos, 1,39 M fragmentos,
+   1,17 M pixels), mas a vista de perto ainda sai em faixas planas — câmera
+   provavelmente dentro de uma superfície grande; aberto. Pendente: piso do interior (vazio no chão em `lak401d`), culling por
    frustum e decidir o winding de `DAO_CULL`.
 
 6. **Física estática** (fase 38): o blob `3745` do ARL é **PhysX NxuStream**

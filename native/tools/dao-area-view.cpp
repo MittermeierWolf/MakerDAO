@@ -410,6 +410,61 @@ struct PlaceableTable {
   return std::nullopt;
 }
 
+
+/// Standard look-at view matrix (row-vector convention, matching Mat4).
+[[nodiscard]] Mat4 make_look_at(const std::array<double, 3>& eye,
+                                const std::array<double, 3>& target,
+                                const std::array<double, 3>& up) {
+  std::array<double, 3> forward{target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]};
+  const double forward_length =
+      std::sqrt(forward[0] * forward[0] + forward[1] * forward[1] + forward[2] * forward[2]);
+  if (forward_length > 1e-9) {
+    forward = {forward[0] / forward_length, forward[1] / forward_length,
+               forward[2] / forward_length};
+  }
+  std::array<double, 3> right{forward[1] * up[2] - forward[2] * up[1],
+                             forward[2] * up[0] - forward[0] * up[2],
+                             forward[0] * up[1] - forward[1] * up[0]};
+  const double right_length =
+      std::sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]);
+  if (right_length > 1e-9) {
+    right = {right[0] / right_length, right[1] / right_length, right[2] / right_length};
+  }
+  const std::array<double, 3> true_up{right[1] * forward[2] - right[2] * forward[1],
+                                      right[2] * forward[0] - right[0] * forward[2],
+                                      right[0] * forward[1] - right[1] * forward[0]};
+  Mat4 view;
+  view.m[0] = static_cast<float>(right[0]);
+  view.m[4] = static_cast<float>(right[1]);
+  view.m[8] = static_cast<float>(right[2]);
+  view.m[1] = static_cast<float>(true_up[0]);
+  view.m[5] = static_cast<float>(true_up[1]);
+  view.m[9] = static_cast<float>(true_up[2]);
+  view.m[2] = static_cast<float>(-forward[0]);
+  view.m[6] = static_cast<float>(-forward[1]);
+  view.m[10] = static_cast<float>(-forward[2]);
+  view.m[12] = static_cast<float>(-(right[0] * eye[0] + right[1] * eye[1] + right[2] * eye[2]));
+  view.m[13] = static_cast<float>(
+      -(true_up[0] * eye[0] + true_up[1] * eye[1] + true_up[2] * eye[2]));
+  view.m[14] = static_cast<float>(forward[0] * eye[0] + forward[1] * eye[1] + forward[2] * eye[2]);
+  return view;
+}
+
+/// Canonical perspective projection; ``w`` ends up as the view depth, which is
+/// what the software rasteriser interpolates for its depth test.
+[[nodiscard]] Mat4 make_perspective(double fov_y_radians, double aspect, double near_plane,
+                                    double far_plane) {
+  const double f = 1.0 / std::tan(0.5 * fov_y_radians);
+  Mat4 projection;
+  projection.m[0] = static_cast<float>(f / aspect);
+  projection.m[5] = static_cast<float>(f);
+  projection.m[10] = static_cast<float>((far_plane + near_plane) / (near_plane - far_plane));
+  projection.m[11] = -1.0F;
+  projection.m[14] = static_cast<float>((2.0 * far_plane * near_plane) / (near_plane - far_plane));
+  projection.m[15] = 0.0F;  // w row is (0, 0, -1, 0); the identity default would add 1
+  return projection;
+}
+
 /// One draw batch: every sub-mesh that shares a material.
 struct Batch {
   std::string material;
@@ -1515,55 +1570,45 @@ int main(int argc, char** argv) {
       distance = std::max(distance, 1.6F * extent);
     }
 
-    const float focal = static_cast<float>(render_height) * 1.4F;
-    dao::render::Mat4 yaw;
-    float yaw_angle = 0.6F;
+    // Canonical camera: eye on a sphere around the target, Z up (the area is
+    // Z-up after ``y_up_to_z_up``). The previous hand-rolled projection placed
+    // the eye in a way that could not frame close geometry.
+    double yaw_angle = 0.6;
     if (eye_view) {
-      // Stand where the actor stands and look where it faces: the level is then
-      // around the camera instead of the camera being inside a wall.
+      // Stand where the actor stands and look where it faces.
       const auto& box = accumulator.actor_bounds[nearest];
       center_x = 0.5F * (box[0] + box[3]);
       center_y = 0.5F * (box[1] + box[4]);
       center_z = 0.5F * (box[2] + box[5]);
       const float height = std::max(0.5F, box[4] - box[1]);
-      center_y += 0.45F * height;
+      center_z += 0.45F * height;
       distance = 0.6F;
-      const auto& target = *creatures[std::min<std::size_t>(nearest, creatures.size() - 1)];
-      const double qz = target.orientation[2];
-      const double qw = target.orientation[3];
-      yaw_angle = static_cast<float>(2.0 * std::atan2(qz, qw));
+      const auto& target_actor =
+          *creatures[std::min<std::size_t>(nearest, creatures.size() - 1)];
+      yaw_angle = 2.0 * std::atan2(target_actor.orientation[2], target_actor.orientation[3]);
     }
-    yaw.m[0] = std::cos(yaw_angle);
-    yaw.m[2] = -std::sin(yaw_angle);
-    yaw.m[8] = std::sin(yaw_angle);
-    yaw.m[10] = std::cos(yaw_angle);
-    dao::render::Mat4 pitch;
-    const float pitch_angle = eye_view ? 0.0F : -0.35F;
-    pitch.m[5] = std::cos(pitch_angle);
-    pitch.m[6] = std::sin(pitch_angle);
-    pitch.m[9] = -std::sin(pitch_angle);
-    pitch.m[10] = std::cos(pitch_angle);
-    const auto rotation = Mat4::multiply(yaw, pitch);
-    const auto shift = Mat4::translation(-center_x, -center_y, -center_z);
-    const auto model_view = Mat4::multiply(rotation, shift);
-
-    const float scale_x = 2.0F * focal / static_cast<float>(render_width);
-    const float scale_y = 2.0F * focal / static_cast<float>(render_height);
-    dao::render::Mat4 projection;
-    for (int column = 0; column < 4; ++column) {
-      projection.m[column * 4 + 0] = scale_x * model_view.m[column * 4 + 0];
-      projection.m[column * 4 + 1] = scale_y * model_view.m[column * 4 + 1];
-      projection.m[column * 4 + 3] = -model_view.m[column * 4 + 2];
+    const double pitch_angle = eye_view ? 0.0 : 0.35;
+    const std::array<double, 3> target{center_x, center_y, center_z};
+    const std::array<double, 3> eye{
+        target[0] + distance * std::cos(pitch_angle) * std::sin(yaw_angle),
+        target[1] - distance * std::cos(pitch_angle) * std::cos(yaw_angle),
+        target[2] + distance * std::sin(pitch_angle)};
+    if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+      std::cerr << "camera eye " << eye[0] << ' ' << eye[1] << ' ' << eye[2] << " target "
+                << target[0] << ' ' << target[1] << ' ' << target[2] << " distance "
+                << distance << std::endl;
+      std::cerr << "scene aabb " << accumulator.minimum[0] << ' ' << accumulator.minimum[1] << ' '
+                << accumulator.minimum[2] << " .. " << accumulator.maximum[0] << ' '
+                << accumulator.maximum[1] << ' ' << accumulator.maximum[2] << std::endl;
     }
-    projection.m[3] = -model_view.m[2];
-    projection.m[7] = -model_view.m[6];
-    projection.m[11] = -model_view.m[10];
-    projection.m[15] = -model_view.m[14] + distance;
-    const float near_plane = 0.05F * distance + 1e-4F;
-    projection.m[2] = projection.m[3];
-    projection.m[6] = projection.m[7];
-    projection.m[10] = projection.m[11];
-    projection.m[14] = projection.m[15] - near_plane;
+    const auto view = make_look_at(eye, target, {0.0, 0.0, 1.0});
+    const float near_plane = std::max(0.02F, 0.02F * distance);
+    // Row-vector convention: a point is transformed as ``p * view * projection``,
+    // so the combined matrix is ``view * projection`` (the reverse reads as the
+    // column-vector product and sends every triangle off-screen).
+    const auto projection =
+        Mat4::multiply(view, make_perspective(0.9, static_cast<double>(render_width) / render_height,
+                                              near_plane, 20000.0));
 
     std::size_t batch_index = 0;
     for (auto& [name, batch] : accumulator.batches) {
@@ -1609,6 +1654,11 @@ int main(int argc, char** argv) {
         }
       }
       surface = std::move(reduced);
+    }
+    if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+      std::cerr << "raster triangles " << backend.stats().triangles << " fragments "
+                << backend.stats().fragments << " drawn " << backend.stats().depth_passed
+                << std::endl;
     }
     if (write_bmp(surface, output)) {
       std::cout << "wrote \"" << output << "\" (" << width << 'x' << height << ")\n";

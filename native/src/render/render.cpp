@@ -208,6 +208,7 @@ void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
 
 void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVertex& a,
                                          const RasterVertex& b, const RasterVertex& c) const {
+  ++stats_.triangles;
   const float inv_a = 1.0F / a.w;
   const float inv_b = 1.0F / b.w;
   const float inv_c = 1.0F / c.w;
@@ -255,10 +256,12 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
       }
       const float inv_w = w0 * inv_a + w1 * inv_b + w2 * inv_c;
       const float depth = 1.0F / inv_w;
+      ++stats_.fragments;
       const auto offset = static_cast<std::size_t>(y) * width_ + x;
       if (depth >= depth_[offset]) {
         continue;
       }
+      ++stats_.depth_passed;
 
       const float u = (w0 * pa[2] * inv_a + w1 * pb[2] * inv_b + w2 * pc[2] * inv_c) / inv_w;
       const float v = (w0 * pa[3] * inv_a + w1 * pb[3] * inv_b + w2 * pc[3] * inv_c) / inv_w;

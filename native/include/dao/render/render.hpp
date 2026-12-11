@@ -135,6 +135,14 @@ class SoftwareBackend final : public Backend {
                       const Mat4& view_projection, const Mat4& normals, bool lit,
                       Color colour, std::span<const Instance> instances) override;
   [[nodiscard]] Surface resolve() override;
+
+  /// Rasteriser counters, useful when a frame comes out empty.
+  struct Stats {
+    std::size_t triangles = 0;
+    std::size_t fragments = 0;
+    std::size_t depth_passed = 0;
+  };
+  [[nodiscard]] const Stats& stats() const noexcept { return stats_; }
   [[nodiscard]] const char* name() const noexcept override { return "software"; }
 
  private:
@@ -155,6 +163,7 @@ class SoftwareBackend final : public Backend {
   void rasterise_triangle(const DrawItem& item, const RasterVertex& a, const RasterVertex& b,
                           const RasterVertex& c) const;
 
+  mutable Stats stats_;
   std::int32_t width_ = 0;
   std::int32_t height_ = 0;
   mutable std::vector<std::uint8_t> color_;

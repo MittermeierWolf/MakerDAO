@@ -169,11 +169,26 @@ Ou seja: com distância pequena a câmera atual **não enquadra** a geometria qu
 existe — e os dados confirmam que há geometria ali (22 modelos num raio de 5
 unidades em `(-16, 44, 0)`; a sala 8 tem 323 modelos e pisos `TVI_Floor_01/02_0`).
 
-Conclusão registrada: o problema agora é a **câmera**, não o carregamento. A
-projeção é montada à mão (yaw/pitch + deslocamento em `z`), sem `look_at`/`up`
-explícitos nem planos near/far padronizados; a vista aérea funciona, a de perto
-não. Próximo passo técnico: trocar a montagem manual por uma câmera `look_at` +
-perspectiva canônica e revalidar os três alvos acima.
+Conclusão registrada: o problema agora é a **câmera**, não o carregamento.
+
+**Câmera canônica implementada** (`make_look_at` + `make_perspective`, up `+Z`,
+eye numa esfera ao redor do alvo). Dois defeitos reais apareceram na troca:
+
+1. **Ordem de multiplicação**: com convenção de vetor-linha o combinado é
+   `view * projection`; eu usava `projection * view`, o que mandava todo
+   triângulo para fora da tela (12.104 triângulos processados, **0 fragmentos**).
+2. **`m[15]` do `Mat4`**: a matriz identidade deixa `m[15] = 1`, então a linha
+   `w` ficava `(0,0,-1,1)` e `w = -z + 1`. Com a profundidade do nível em
+   unidades grandes isso também jogava tudo fora. Agora `m[15] = 0`.
+
+Depois das duas correções a rasterização acontece de fato:
+`triangles 81.144, fragments 1.391.788, drawn 1.170.004`.
+
+O que **não** está resolvido: mesmo desenhando 1,17 M fragmentos, o quadro em
+`(-16, 44, 2)` a `distance 22` sai como faixas planas — ou seja, a câmera
+provavelmente está dentro/colada de uma superfície grande, e não há como
+distinguir isso hoje sem testar culling (feito: `DAO_CULL=1/2` não muda) nem
+sem uma câmera de inspeção orbital. Registrado como aberto.
 
 ## Pendências
 
