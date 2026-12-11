@@ -923,7 +923,8 @@ geometria cortou 12,4 s → 1,87 s). **Nav grid decodificado** (fase 37): o ARL 
 Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    **recorta no plano próximo** (`w > 1e-3`) antes de rasterizar — sem isso,
    triângulos que cruzam a câmera pintavam a tela inteira. `--eye` põe a câmera
-   no ator. Pendente: piso do interior (vazio no chão em `lak401d`), culling por
+   no ator. `--room-radius R` já faz culling por distância
+   (2.765 → 40 modelos com R=25; 1,87 s → ~1,07 s). Pendente: piso do interior (vazio no chão em `lak401d`), culling por
    frustum e decidir o winding de `DAO_CULL`.
 
 Depois disso: cutscene jogável (nós↔atores, câmera `CURV`), `.ncs`, física,

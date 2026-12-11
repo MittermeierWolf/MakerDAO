@@ -584,6 +584,7 @@ int main(int argc, char** argv) {
   bool render_props = false;
   bool render_rooms = false;
   bool eye_view = false;
+  float room_radius = 0.0F;
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
@@ -597,6 +598,8 @@ int main(int argc, char** argv) {
       render_rooms = true;
     } else if (argument == "--eye") {
       eye_view = true;
+    } else if (argument == "--room-radius" && index + 1 < argc) {
+      room_radius = std::stof(argv[++index]);
     } else if (argument == "--tag" && index + 1 < argc) {
       tag_filter = argv[++index];
     } else if (argument == "--limit" && index + 1 < argc) {
@@ -1229,7 +1232,14 @@ int main(int argc, char** argv) {
       // ``<env>_*.rml`` inside the env container. Geometry is static, so it is
       // appended once, before the mesh batches are cut.
       const std::string& env = area_env;
+      // Distance culling around the first placed creature: a level has tens of
+      // thousands of models and only the ones near the viewpoint matter.
+      std::optional<std::array<double, 3>> room_anchor;
+      if (room_radius > 0.0F && !creatures.empty()) {
+        room_anchor = creatures.front()->position;
+      }
       std::size_t rooms = 0;
+      std::size_t culled = 0;
       std::size_t room_models = 0;
       std::size_t room_missing = 0;
       // The same prop mesh is placed hundreds of times per environment; parsing
@@ -1248,6 +1258,22 @@ int main(int argc, char** argv) {
             }
             ++rooms;
             for (const auto& model : layout.models) {
+              if (room_anchor.has_value()) {
+                const auto& anchor = *room_anchor;
+                const auto center = model.bounds_center.value_or(
+                    model.position.value_or(std::array<double, 3>{0.0, 0.0, 0.0}));
+                const auto dx = center[0] + (layout.position ? (*layout.position)[0] : 0.0) -
+                                anchor[0];
+                const auto dy = center[1] + (layout.position ? (*layout.position)[1] : 0.0) -
+                                anchor[1];
+                const auto dz = center[2] + (layout.position ? (*layout.position)[2] : 0.0) -
+                                anchor[2];
+                const auto reach = room_radius + static_cast<float>(model.bounds_radius.value_or(0.0));
+                if (dx * dx + dy * dy + dz * dz > static_cast<double>(reach) * reach) {
+                  ++culled;
+                  continue;
+                }
+              }
               if (model.file.empty()) {
                 continue;
               }
@@ -1332,7 +1358,8 @@ int main(int argc, char** argv) {
           }
         }
       }
-      std::cout << "rooms " << rooms << " models " << room_models << " missing " << room_missing
+      std::cout << "rooms " << rooms << " models " << room_models << " culled " << culled
+                << " missing " << room_missing
                 << " unique " << room_geometry.size() << " cache " << cache_hits << " env "
                 << (env.empty() ? "-" : env) << std::endl;
     }

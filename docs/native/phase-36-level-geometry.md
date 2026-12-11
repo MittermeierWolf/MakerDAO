@@ -133,6 +133,25 @@ Ou seja: naquele ponto o RML realmente não coloca piso. Antes de chamar isso de
 defeito do renderer é preciso decidir qual é a fonte do chão ali — collision
 (`.opf`/`.phy`) ou um `blk_*` sem metadados de bounds. Registrado como aberto.
 
+## Culling por distância (`--room-radius`)
+
+O nível inteiro tem 2.765 modelos; só os que estão perto do ponto de vista
+importam. `--room-radius R` mantém apenas modelos cujo
+`bounds_center`/`bounds_radius` (mais a posição da sala) está a `R + raio` do
+primeiro creature colocado:
+
+| recorte | modelos | únicos | tempo (900×650) |
+| --- | --- | --- | --- |
+| sem culling | 2.765 | 212 | 1,87 s |
+| `--room-radius 25` | 40 | 17 | ~1,07 s |
+| `--room-radius 30` | 48 | 18 | ~1,1 s |
+
+Continua sendo culling **por distância**, não por frustum: não usa a câmera.
+Efeito colateral registrado: com o recorte ligado e a câmera em modo
+"área inteira", o enquadramento passa a usar só a geometria que sobrou, então o
+quadro vira um patch pequeno no vazio — o recorte é para a vista de perto
+(`--eye`/`--distance`), não para a vista aérea.
+
 ## Pendências
 
 - Texturas e materiais dos modelos de sala (o caminho de material já existe no
