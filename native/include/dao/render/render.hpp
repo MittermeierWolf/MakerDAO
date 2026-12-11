@@ -155,6 +155,10 @@ class SoftwareBackend final : public Backend {
     float light = 1.0F;
   };
 
+  /// Project every vertex of ``item`` once (main thread); the band workers then
+  /// only rasterise triangles against the shared, read-only projection.
+  void project_item(const DrawItem& item, std::vector<RasterVertex>& projected) const;
+  void rasterise_item(const DrawItem& item, const std::vector<RasterVertex>& projected) const;
   [[nodiscard]] RasterVertex project(const Vertex& vertex, const Mat4& transform,
                                      const Mat4& normals, bool lit,
                                      const DrawItem& item) const;
@@ -164,6 +168,9 @@ class SoftwareBackend final : public Backend {
                           const RasterVertex& c) const;
 
   mutable Stats stats_;
+  /// Draws are queued and rasterised band-parallel in ``resolve``; each band
+  /// owns whole scanlines, so the result is identical to the serial order.
+  std::vector<DrawItem> queued_;
   std::int32_t width_ = 0;
   std::int32_t height_ = 0;
   mutable std::vector<std::uint8_t> color_;

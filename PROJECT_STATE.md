@@ -895,6 +895,13 @@ testado e descartado (quads coplanares empatam igual nos dois backends).
 `vkAllocateDescriptorSets` não falha. Próximo passo: repro sintético em
 `native/tests/vulkan_render_tests.cpp`. Software segue referência.
 
+Rasterizador software **paralelo por faixas de scanline** (`resolve` projeta uma vez
+e distribui as faixas entre `hardware_concurrency()` threads): 1024×768 com 40
+lotes cai de **62,6 ms → 24,7 ms** de raster; saída **byte-idêntica** entre 1 e 12
+threads (verificado com `cmp`). Escalas: `DAO_SOFTWARE_THREADS`, timing em
+`DAO_SOFTWARE_TIMING`. Loop interativo 640×480, 40 quadros: 2997 ms → 2466 ms
+(resto é build da cena + conversão ARGB).
+
 ## Next Move
 
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
@@ -1038,6 +1045,13 @@ menos** (geometria cortada — suspeita de clipping de plano). z-fighting foi
 testado e descartado (quads coplanares empatam igual nos dois backends).
 `vkAllocateDescriptorSets` não falha. Próximo passo: repro sintético em
 `native/tests/vulkan_render_tests.cpp`. Software segue referência.
+
+Rasterizador software **paralelo por faixas de scanline** (`resolve` projeta uma vez
+e distribui as faixas entre `hardware_concurrency()` threads): 1024×768 com 40
+lotes cai de **62,6 ms → 24,7 ms** de raster; saída **byte-idêntica** entre 1 e 12
+threads (verificado com `cmp`). Escalas: `DAO_SOFTWARE_THREADS`, timing em
+`DAO_SOFTWARE_TIMING`. Loop interativo 640×480, 40 quadros: 2997 ms → 2466 ms
+(resto é build da cena + conversão ARGB).
 
 ## Next Move (anterior)
 

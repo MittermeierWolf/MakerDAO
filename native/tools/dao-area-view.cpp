@@ -1762,7 +1762,11 @@ int main(int argc, char** argv) {
           look_target[2] + look_distance * std::sin(look_pitch)};
       const auto view_local = make_look_at(eye_position, look_target, world_up);
       const float near_local = std::max(0.02F, 0.02F * static_cast<float>(look_distance));
-      return Mat4::multiply(make_perspective(0.9, aspect_ratio, near_local, 20000.0), view_local);
+      const double far_plane = std::getenv("DAO_FAR") != nullptr
+                                   ? std::stod(std::getenv("DAO_FAR"))
+                                   : 20000.0;
+      return Mat4::multiply(make_perspective(0.9, aspect_ratio, near_local, far_plane),
+                            view_local);
     };
     if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
       std::cerr << "camera eye " << eye[0] << ' ' << eye[1] << ' ' << eye[2] << " target "
@@ -1779,9 +1783,12 @@ int main(int argc, char** argv) {
     // column-vector product ``projection * view`` — with ``view * projection``
     // the clip ``w`` came straight from the perspective row and every triangle
     // behind the camera plane was discarded.
+    const double far_plane = std::getenv("DAO_FAR") != nullptr
+                                 ? std::stod(std::getenv("DAO_FAR"))
+                                 : 20000.0;
     const auto projection =
         Mat4::multiply(make_perspective(0.9, static_cast<double>(render_width) / render_height,
-                                        near_plane, 20000.0),
+                                        near_plane, far_plane),
                        view);
 
     if (std::getenv("DAO_PROBE") != nullptr && !accumulator.vertices.empty()) {
@@ -1815,7 +1822,7 @@ int main(int argc, char** argv) {
       item.texture = batch.texture.width > 0 ? &batch.texture : nullptr;
       item.transform = projection;
       item.normals = Mat4{};
-      item.lit = true;
+      item.lit = std::getenv("DAO_UNLIT") == nullptr;
       item.alpha_test = batch.alpha_test;
       std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
       item.tint_luminance = batch.tint_luminance;

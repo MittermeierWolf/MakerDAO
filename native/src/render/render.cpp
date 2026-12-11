@@ -7,9 +7,22 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <chrono>
+#include <cstdio>
+#include <thread>
 
 namespace dao::render {
 namespace {
+
+/// Rasteriser counters per worker thread, merged after the band pass: bumping a
+/// shared counter per fragment would cost more than the shading.
+thread_local std::size_t tls_triangles = 0;
+thread_local std::size_t tls_fragments = 0;
+thread_local std::size_t tls_depth_passed = 0;
+/// Scanline range owned by the current worker. It has to be thread-local: as
+/// instance members the workers overwrote each other's bounds.
+thread_local int tls_band_first = 0;
+thread_local int tls_band_last = 0;
 
 }  // namespace
 
@@ -136,12 +149,22 @@ void SoftwareBackend::draw(const DrawItem& item) {
   if (item.mesh == nullptr || item.mesh->indices.size() < 3) {
     return;
   }
+  queued_.push_back(item);
+}
+
+void SoftwareBackend::project_item(const DrawItem& item,
+                                   std::vector<RasterVertex>& projected) const {
   const auto& mesh = *item.mesh;
-  std::vector<RasterVertex> projected;
+  projected.clear();
   projected.reserve(mesh.vertices.size());
   for (const auto& vertex : mesh.vertices) {
     projected.push_back(project(vertex, item.transform, item.normals, item.lit, item));
   }
+}
+
+void SoftwareBackend::rasterise_item(const DrawItem& item,
+                                     const std::vector<RasterVertex>& projected) const {
+  const auto& mesh = *item.mesh;
   for (std::size_t index = 0; index + 2 < mesh.indices.size(); index += 3) {
     const auto ia = mesh.indices[index];
     const auto ib = mesh.indices[index + 1];
@@ -208,7 +231,7 @@ void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
 
 void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVertex& a,
                                          const RasterVertex& b, const RasterVertex& c) const {
-  ++stats_.triangles;
+  ++tls_triangles;
   const float inv_a = 1.0F / a.w;
   const float inv_b = 1.0F / b.w;
   const float inv_c = 1.0F / c.w;
@@ -239,9 +262,10 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
   const int min_x = std::max(0, static_cast<int>(std::floor(std::min({pa[0], pb[0], pc[0]}))));
   const int max_x =
       std::min(width_ - 1, static_cast<int>(std::ceil(std::max({pa[0], pb[0], pc[0]}))));
-  const int min_y = std::max(0, static_cast<int>(std::floor(std::min({pa[1], pb[1], pc[1]}))));
-  const int max_y =
-      std::min(height_ - 1, static_cast<int>(std::ceil(std::max({pa[1], pb[1], pc[1]}))));
+  const int min_y =
+      std::max(tls_band_first, static_cast<int>(std::floor(std::min({pa[1], pb[1], pc[1]}))));
+  const int max_y = std::min(tls_band_last - 1,
+                             static_cast<int>(std::ceil(std::max({pa[1], pb[1], pc[1]}))));
 
   for (int y = min_y; y <= max_y; ++y) {
     for (int x = min_x; x <= max_x; ++x) {
@@ -256,12 +280,12 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
       }
       const float inv_w = w0 * inv_a + w1 * inv_b + w2 * inv_c;
       const float depth = 1.0F / inv_w;
-      ++stats_.fragments;
+      ++tls_fragments;
       const auto offset = static_cast<std::size_t>(y) * width_ + x;
       if (depth >= depth_[offset]) {
         continue;
       }
-      ++stats_.depth_passed;
+      ++tls_depth_passed;
 
       const float u = (w0 * pa[2] * inv_a + w1 * pb[2] * inv_b + w2 * pc[2] * inv_c) / inv_w;
       const float v = (w0 * pa[3] * inv_a + w1 * pb[3] * inv_b + w2 * pc[3] * inv_c) / inv_w;
@@ -353,6 +377,62 @@ bool vulkan_available() { return false; }
 #endif
 
 Surface SoftwareBackend::resolve() {
+  // Rasterise the queued draws in horizontal bands, one thread per band. Every
+  // band owns whole scanlines, so the image is identical to the serial order
+  // while modern cores actually get used.
+  const auto raster_started = std::chrono::steady_clock::now();
+  if (!queued_.empty() && height_ > 0) {
+    std::size_t workers = std::thread::hardware_concurrency();
+    if (const char* override_count = std::getenv("DAO_SOFTWARE_THREADS")) {
+      const int requested = std::atoi(override_count);
+      if (requested > 0) {
+        workers = static_cast<std::size_t>(requested);
+      }
+    }
+    if (workers == 0) {
+      workers = 1;
+    }
+    workers = std::min<std::size_t>(workers, static_cast<std::size_t>(height_));
+    const int band_height = std::max(1, height_ / static_cast<int>(workers));
+    // Projection is the expensive per-vertex step and does not depend on the
+    // band, so it happens once per item instead of once per band.
+    std::vector<std::vector<RasterVertex>> projected(queued_.size());
+    for (std::size_t index = 0; index < queued_.size(); ++index) {
+      project_item(queued_[index], projected[index]);
+    }
+    std::vector<std::thread> pool;
+    pool.reserve(workers);
+    std::vector<std::array<std::size_t, 3>> counters(workers, {0, 0, 0});
+    for (std::size_t worker = 0; worker < workers; ++worker) {
+      const int first = static_cast<int>(worker) * band_height;
+      const int last = worker + 1 == workers ? height_ : first + band_height;
+      pool.emplace_back([this, first, last, worker, &counters, &projected] {
+        tls_band_first = first;
+        tls_band_last = last;
+        tls_triangles = tls_fragments = tls_depth_passed = 0;
+        for (std::size_t index = 0; index < queued_.size(); ++index) {
+          rasterise_item(queued_[index], projected[index]);
+        }
+        counters[worker] = {tls_triangles, tls_fragments, tls_depth_passed};
+      });
+    }
+    for (auto& thread : pool) {
+      thread.join();
+    }
+    stats_.triangles = stats_.fragments = stats_.depth_passed = 0;
+    for (const auto& counter : counters) {
+      stats_.triangles += counter[0];
+      stats_.fragments += counter[1];
+      stats_.depth_passed += counter[2];
+    }
+    queued_.clear();
+  }
+  if (std::getenv("DAO_SOFTWARE_TIMING") != nullptr) {
+    const double elapsed =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - raster_started)
+            .count();
+    std::fprintf(stderr, "software raster %.2f ms\n", elapsed);
+  }
   Surface surface;
   surface.width = width_;
   surface.height = height_;

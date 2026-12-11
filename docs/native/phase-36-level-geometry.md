@@ -256,6 +256,10 @@ Dois sintomas distintos, ambos por lote:
   draws, descritores nem tamanho de textura; o teste sintético (64 draws, 256²)
   também passa com 0.
 
+Plano distante testado e **descartado** como causa do `tvi_master`: com
+`DAO_FAR=20000` e `DAO_FAR=1000000` o resultado é idêntico (diff 44,8%, lit
+76.523 vs 60.460 nos dois casos).
+
 Hipótese antiga (z-fighting) foi testada e **descartada**: dois quads coplanares
 escolhem o mesmo vencedor nos dois backends (teste `coplanar` em
 `vulkan_render_tests.cpp`). — a diferença tem cara de
@@ -509,6 +513,10 @@ Dois sintomas distintos, ambos por lote:
 - `tti_master`, `trashpile`, `prp_pot01` batem exatamente → não é limite de
   draws, descritores nem tamanho de textura; o teste sintético (64 draws, 256²)
   também passa com 0.
+
+Plano distante testado e **descartado** como causa do `tvi_master`: com
+`DAO_FAR=20000` e `DAO_FAR=1000000` o resultado é idêntico (diff 44,8%, lit
+76.523 vs 60.460 nos dois casos).
 
 Hipótese antiga (z-fighting) foi testada e **descartada**: dois quads coplanares
 escolhem o mesmo vencedor nos dois backends (teste `coplanar` em
