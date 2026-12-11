@@ -927,6 +927,12 @@ Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    (2.765 → 40 modelos com R=25; 1,87 s → ~1,07 s). Pendente: piso do interior (vazio no chão em `lak401d`), culling por
    frustum e decidir o winding de `DAO_CULL`.
 
+6. **Física estática** (fase 38): o blob `3745` do ARL é **PhysX NxuStream**
+   (magic `NXUSTREAM`)** — 1.062.929 bytes em `lak401d`, com tamanho total e
+   contagem (`0x67`=103) no cabeçalho. Não é lista de triângulos e não dá para
+   tratar como colisão sem ler o stream. Provável fonte do piso sólido que falta
+   naquela sala. Próximo passo: cabeçalho + tabela de seções + *shape* do terreno.
+
 Depois disso: cutscene jogável (nós↔atores, câmera `CURV`), `.ncs`, física,
 IA/combate.
 
