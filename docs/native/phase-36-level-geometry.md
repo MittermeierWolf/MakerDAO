@@ -247,6 +247,20 @@ Também testado: isolar a sala 8 (`--room-radius 12`, 13 modelos) e olhar de 30
 unidades com pitch 0.6 → quadro vazio; a câmera/orientação nesse ponto continua
 não confiável. A vista de **área inteira** segue sendo a única reprodutível.
 
+## `--at` agora usa coordenadas de área (bug de espaço corrigido)
+
+O `--at` recebia coordenadas na mesma ordem da área (`.are`/`.rml`/nav grid:
+X, Y, Z), mas o renderer trabalha no espaço trocado por `y_up_to_z_up`
+(``(x, y, z) -> (x, -z, y)``). Resultado: alvo e culling caíam em lugares
+diferentes (chegou a `models 0` com `room-radius`). Agora a conversão é feita
+uma vez, na entrada, e vale para os dois: `center = (x, -z, y)`.
+
+Verificação: a vista de área inteira continua renderizando
+(`triangles 1.141.914, fragments 1.480.518`, tela 800×600 coberta), e com
+`--at -16 44 2` o culling volta a manter geometria (44 modelos). Mesmo assim o
+quadro em close continua preto — a câmera de perto segue não confiável, e essa é
+a pendência real, não o espaço de coordenadas.
+
 ## Pendências
 
 - Texturas e materiais dos modelos de sala (o caminho de material já existe no

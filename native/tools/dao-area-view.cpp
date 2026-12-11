@@ -1615,9 +1615,13 @@ int main(int argc, char** argv) {
     float center_y = centers.empty() ? centroid[1] : centers[nearest][1];
     float center_z = centers.empty() ? centroid[2] : centers[nearest][2];
     if (has_look_at) {
+      // ``--at`` is given in area/RML coordinates (the same space the ``.are``,
+      // ``.rml`` and navigation grid use). The renderer works in the swapped
+      // space (``y_up_to_z_up``), so convert here — once, for both the camera
+      // and the culling anchor.
       center_x = static_cast<float>(look_at[0]);
-      center_y = static_cast<float>(look_at[1]);
-      center_z = static_cast<float>(look_at[2]);
+      center_y = static_cast<float>(-look_at[2]);
+      center_z = static_cast<float>(look_at[1]);
       if (!distance_given) {
         distance = 6.0F;
       }
