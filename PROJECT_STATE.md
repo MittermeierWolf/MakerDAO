@@ -901,7 +901,16 @@ Ordem recomendada:
    descoberto: o `.are` traz `Layout` (não `RoomList`) — o templo usa
    **`lak401d`**. `dao-area-view --rooms` já desenha atores + props + cenário no
    mesmo quadro (30 salas, 2.765 modelos, 212 malhas únicas, 1,87 s a 1000×700 — cache de
-geometria cortou 12,4 s → 1,87 s). Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
+geometria cortou 12,4 s → 1,87 s). **Nav grid decodificado** (fase 37): o ARL traz `3020 -> 3110` com
+   `405 x 598` células de 0.5 m, clearance 2.1, `base (-85.83,-41.33,41.25)`,
+   `normal (0,0,1)`; flags `1/9/10`, room id e link por célula, mais física
+   estática. Caminháveis: **67.001 de 242.190**. O genitivi está em célula
+   caminhável (`172,60, room 5`) — logo o ponto é alcançável e o que falta ali é
+   malha de piso, não walkability. Aberto: room ids do grid ≠ room ids do RML
+   (não existe `lak401d_5.rml`). Oráculo em `src/dao_port/nav_grid.py`
+   (9 testes) e doc em `phase-37-navigation.md`.
+
+Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    **recorta no plano próximo** (`w > 1e-3`) antes de rasterizar — sem isso,
    triângulos que cruzam a câmera pintavam a tela inteira. `--eye` põe a câmera
    no ator. Pendente: piso do interior (vazio no chão em `lak401d`), culling por
