@@ -152,6 +152,8 @@ class SoftwareBackend final : public Backend {
                                      const DrawItem& item) const;
   void rasterise(const DrawItem& item, const RasterVertex& a, const RasterVertex& b,
                  const RasterVertex& c) const;
+  void rasterise_triangle(const DrawItem& item, const RasterVertex& a, const RasterVertex& b,
+                          const RasterVertex& c) const;
 
   std::int32_t width_ = 0;
   std::int32_t height_ = 0;

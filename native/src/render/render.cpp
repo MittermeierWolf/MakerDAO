@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -172,6 +173,41 @@ void SoftwareBackend::draw_instanced(const MeshData& mesh, const Texture* textur
 
 void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
                                 const RasterVertex& b, const RasterVertex& c) const {
+  // Near-plane clip (``w > 0``). A triangle that straddles the camera plane
+  // projects inside-out and paints a wedge across the whole frame, which is what
+  // made interior views look like shattered glass.
+  constexpr float kNearEpsilon = 1e-3F;
+  const std::array<RasterVertex, 3> input{a, b, c};
+  std::array<RasterVertex, 4> polygon{};
+  std::size_t count = 0;
+  for (std::size_t index = 0; index < 3; ++index) {
+    const auto& current = input[index];
+    const auto& next = input[(index + 1) % 3];
+    const bool current_inside = current.w > kNearEpsilon;
+    const bool next_inside = next.w > kNearEpsilon;
+    if (current_inside) {
+      polygon[count++] = current;
+    }
+    if (current_inside != next_inside) {
+      const float span = next.w - current.w;
+      const float t = span == 0.0F ? 0.0F : (kNearEpsilon - current.w) / span;
+      RasterVertex cut;
+      cut.x = current.x + (next.x - current.x) * t;
+      cut.y = current.y + (next.y - current.y) * t;
+      cut.w = kNearEpsilon;
+      cut.u = current.u + (next.u - current.u) * t;
+      cut.v = current.v + (next.v - current.v) * t;
+      cut.light = current.light + (next.light - current.light) * t;
+      polygon[count++] = cut;
+    }
+  }
+  for (std::size_t index = 1; index + 1 < count; ++index) {
+    rasterise_triangle(item, polygon[0], polygon[index], polygon[index + 1]);
+  }
+}
+
+void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVertex& a,
+                                         const RasterVertex& b, const RasterVertex& c) const {
   const float inv_a = 1.0F / a.w;
   const float inv_b = 1.0F / b.w;
   const float inv_c = 1.0F / c.w;
@@ -189,6 +225,15 @@ void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
   const float area = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
   if (std::fabs(area) < 1e-5F) {
     return;
+  }
+  // Optional back-face culling, selected by ``DAO_CULL`` (1: keep negative area,
+  // 2: keep positive). Interior views need it; the meshes' winding decides which
+  // sign is "front".
+  if (const char* cull = std::getenv("DAO_CULL")) {
+    const int mode = std::atoi(cull);
+    if ((mode == 1 && area >= 0.0F) || (mode == 2 && area <= 0.0F)) {
+      return;
+    }
   }
   const int min_x = std::max(0, static_cast<int>(std::floor(std::min({pa[0], pb[0], pc[0]}))));
   const int max_x =

@@ -89,6 +89,26 @@ Conclusão registrada: para essa área a geometria não vem de `core/env`; ou us
 um ambiente compartilhado com outro nome, ou está num pacote que o índice não
 cobre. Não é bloqueio do leitor — é preciso descobrir o nome do ambiente.
 
+## Clip de plano próximo (o "vidro quebrado")
+
+Vistas de dentro do cenário saíam como estilhaços: triângulos que **atravessam**
+o plano da câmera projetam-se invertidos e pintam uma cunha na tela inteira. O
+rasterizador de software não recortava nada. Agora `SoftwareBackend::rasterise`
+recorta o triângulo contra `w > 1e-3` (Sutherland-Hodgman no plano próximo,
+interpolando `x/y/w/u/v/light`) e triangulariza o polígono resultante em
+`rasterise_triangle`. Depois disso o interior passa a mostrar paredes de pedra,
+arcos e texturas em vez de ruído.
+
+Também foi adicionada a câmera `--eye` (fica na posição do ator alvo, um pouco
+acima do centro, olhando para onde ele está virado — yaw vem do quaternion do
+`.are`), para olhar o nível por dentro em vez da vista aérea.
+
+Observado ainda: nesse ponto (`lak401d`, `urn200ar_ruined_temple`) o quadro por
+dentro mostra paredes/arcos e **vazio no chão** — falta descobrir onde o piso é
+colocado (provavelmente outras salas/`.rml` ou um modelo de piso separado), e o
+`DAO_CULL` ainda é experimental (os dois sinais de winding não foram
+classificados como "certo").
+
 ## Pendências
 
 - Texturas e materiais dos modelos de sala (o caminho de material já existe no

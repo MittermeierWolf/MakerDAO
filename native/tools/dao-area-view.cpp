@@ -552,6 +552,7 @@ int main(int argc, char** argv) {
   std::string tag_filter;
   bool render_props = false;
   bool render_rooms = false;
+  bool eye_view = false;
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
@@ -563,6 +564,8 @@ int main(int argc, char** argv) {
       render_props = true;
     } else if (argument == "--rooms") {
       render_rooms = true;
+    } else if (argument == "--eye") {
+      eye_view = true;
     } else if (argument == "--tag" && index + 1 < argc) {
       tag_filter = argv[++index];
     } else if (argument == "--limit" && index + 1 < argc) {
@@ -1220,6 +1223,26 @@ int main(int argc, char** argv) {
                 continue;
               }
               auto geometry = dao::world::build_render_model(mesh, hierarchy);
+              // A bad scale/orientation in one row must not paint over the whole
+              // frame (a stretched water or "sky" plane does exactly that).
+              float lo[3] = {1e9F, 1e9F, 1e9F};
+              float hi[3] = {-1e9F, -1e9F, -1e9F};
+              for (const auto& submesh : geometry.submeshes) {
+                for (const auto& vertex : submesh.vertices) {
+                  const float px = vertex.px;
+                  const float py = vertex.py;
+                  const float pz = vertex.pz;
+                  lo[0] = std::min(lo[0], px); hi[0] = std::max(hi[0], px);
+                  lo[1] = std::min(lo[1], py); hi[1] = std::max(hi[1], py);
+                  lo[2] = std::min(lo[2], pz); hi[2] = std::max(hi[2], pz);
+                }
+              }
+              const float diagonal = std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) +
+                                               (hi[1] - lo[1]) * (hi[1] - lo[1]) +
+                                               (hi[2] - lo[2]) * (hi[2] - lo[2]));
+              if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+                std::cerr << "  room mesh " << mesh_name << " diag " << diagonal << std::endl;
+              }
               const auto world = Mat4::multiply(y_up_to_z_up(), room_model_matrix(layout, model));
               accumulator.begin_actor();
               accumulator.append(geometry, world, nullptr, nullptr);
@@ -1365,13 +1388,28 @@ int main(int argc, char** argv) {
 
     const float focal = static_cast<float>(render_height) * 1.4F;
     dao::render::Mat4 yaw;
-    const float yaw_angle = 0.6F;
+    float yaw_angle = 0.6F;
+    if (eye_view) {
+      // Stand where the actor stands and look where it faces: the level is then
+      // around the camera instead of the camera being inside a wall.
+      const auto& box = accumulator.actor_bounds[nearest];
+      center_x = 0.5F * (box[0] + box[3]);
+      center_y = 0.5F * (box[1] + box[4]);
+      center_z = 0.5F * (box[2] + box[5]);
+      const float height = std::max(0.5F, box[4] - box[1]);
+      center_y += 0.45F * height;
+      distance = 0.6F;
+      const auto& target = *creatures[std::min<std::size_t>(nearest, creatures.size() - 1)];
+      const double qz = target.orientation[2];
+      const double qw = target.orientation[3];
+      yaw_angle = static_cast<float>(2.0 * std::atan2(qz, qw));
+    }
     yaw.m[0] = std::cos(yaw_angle);
     yaw.m[2] = -std::sin(yaw_angle);
     yaw.m[8] = std::sin(yaw_angle);
     yaw.m[10] = std::cos(yaw_angle);
     dao::render::Mat4 pitch;
-    const float pitch_angle = -0.35F;
+    const float pitch_angle = eye_view ? 0.0F : -0.35F;
     pitch.m[5] = std::cos(pitch_angle);
     pitch.m[6] = std::sin(pitch_angle);
     pitch.m[9] = -std::sin(pitch_angle);
