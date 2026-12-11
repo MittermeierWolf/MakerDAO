@@ -171,9 +171,29 @@ centenas de ms (grade completa ≈ 1,5–2 s), então isso serve para validar a
 lógica, não para jogar. Para uso real falta **swapchain Vulkan** (hoje o backend
 Vulkan é só offscreen).
 
-O quadro interno reproduz o defeito já aberto: perto de `(0.53, −11.0, −3.83)`
-aparece um ator e um pedaço de alvenaria, **sem piso** — é a mesma falta de piso
-já registrada (a célula é caminhável; o problema é geometria, não navegação).
+O quadro interno perto de `(0.53, −11.0, −3.83)` mostra um ator, esqueletos e
+patches de neve **sem piso contínuo**. Investigado (ver "Sem piso no pátio"
+abaixo): não é bug de carregamento — o dado não tem esse piso.
+
+## Sem piso no pátio (verificado, não é bug nosso)
+
+Ponto do genitivi `(0.53, −11.0, −3.83)`:
+
+- **42 modelos** de todas as `.rml` têm bounds que contêm o ponto — e **todos**
+  vêm de `lak401d_0.rml`, que tem só **76 modelos**: `prp_snow*`, `prp_icicle*`,
+  `TVI_Smstair_01_0`, `blk_05_0`, `fxe_swampcloud_p`.
+- `lak401d_0_ll` (o "shell" do nível) **não tem malha**: GFF4 com `6000` nome,
+  `6005` vazio, `6306` lista de filhos vazia, escalas 0. Ou seja, o shell é um
+  marcador vazio, não geometria.
+- Com o filtro de interior desligado a vista enche de **neve** (o chão do pátio é
+  feito de `prp_snow*`), e mesmo assim não forma superfície contínua.
+
+Conclusão: o piso do pátio **não está nas `rml`** (nem em modelo grande de outra
+sala — a varredura por bounds cobre todas as 30). O que existe ali é neve/gelo e
+adereços. Ou o terreno vem de outro sistema (heightmap/terrain ainda não
+decodificado), ou a sala 0 é só decoração sobre um piso que o jogo monta por
+outro caminho. Fica registrado como **lacuna de dado**, não como defeito de
+carregamento — e é por isso que `--interior` piora justamente essa vista.
 
 ## Câmera livre (`--at`) e o problema aberto do enquadramento de perto
 
@@ -304,9 +324,29 @@ centenas de ms (grade completa ≈ 1,5–2 s), então isso serve para validar a
 lógica, não para jogar. Para uso real falta **swapchain Vulkan** (hoje o backend
 Vulkan é só offscreen).
 
-O quadro interno reproduz o defeito já aberto: perto de `(0.53, −11.0, −3.83)`
-aparece um ator e um pedaço de alvenaria, **sem piso** — é a mesma falta de piso
-já registrada (a célula é caminhável; o problema é geometria, não navegação).
+O quadro interno perto de `(0.53, −11.0, −3.83)` mostra um ator, esqueletos e
+patches de neve **sem piso contínuo**. Investigado (ver "Sem piso no pátio"
+abaixo): não é bug de carregamento — o dado não tem esse piso.
+
+## Sem piso no pátio (verificado, não é bug nosso)
+
+Ponto do genitivi `(0.53, −11.0, −3.83)`:
+
+- **42 modelos** de todas as `.rml` têm bounds que contêm o ponto — e **todos**
+  vêm de `lak401d_0.rml`, que tem só **76 modelos**: `prp_snow*`, `prp_icicle*`,
+  `TVI_Smstair_01_0`, `blk_05_0`, `fxe_swampcloud_p`.
+- `lak401d_0_ll` (o "shell" do nível) **não tem malha**: GFF4 com `6000` nome,
+  `6005` vazio, `6306` lista de filhos vazia, escalas 0. Ou seja, o shell é um
+  marcador vazio, não geometria.
+- Com o filtro de interior desligado a vista enche de **neve** (o chão do pátio é
+  feito de `prp_snow*`), e mesmo assim não forma superfície contínua.
+
+Conclusão: o piso do pátio **não está nas `rml`** (nem em modelo grande de outra
+sala — a varredura por bounds cobre todas as 30). O que existe ali é neve/gelo e
+adereços. Ou o terreno vem de outro sistema (heightmap/terrain ainda não
+decodificado), ou a sala 0 é só decoração sobre um piso que o jogo monta por
+outro caminho. Fica registrado como **lacuna de dado**, não como defeito de
+carregamento — e é por isso que `--interior` piora justamente essa vista.
 
 ## Câmera: convenção final (três bugs reais corrigidos)
 

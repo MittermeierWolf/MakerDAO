@@ -873,8 +873,11 @@ grid (1,6 m/s, célula de destino precisa ser caminhável), câmera em terceira 
 a 6 m. Verificado sem display via `SDL_VIDEODRIVER=dummy`: 60 quadros, 0,29 m,
 final `(0.69, −10.76)`; `--frames`/`--auto-forward`/`--offscreen` para teste.
 Backend software custa ~1,5–2 s por quadro na grade completa → uso real exige
-swapchain Vulkan (backend Vulkan hoje é offscreen apenas). Quadro interno mostra
-o buraco de piso já aberto perto de `(0.53, −11, −3.83)`.
+swapchain Vulkan (backend Vulkan hoje é offscreen apenas). Quadro interno perto de
+`(0.53, −11, −3.83)` não tem piso contínuo — investigado: as 30 `.rml` não têm
+piso ali (42 modelos contêm o ponto, todos decorativos de `lak401d_0.rml`;
+`lak401d_0_ll` é shell **vazio**: `6005` vazio, `6306` sem filhos). Lacuna de
+dado (terreno por outro sistema?), não bug de carregamento.
 
 ## Next Move
 
@@ -998,8 +1001,11 @@ grid (1,6 m/s, célula de destino precisa ser caminhável), câmera em terceira 
 a 6 m. Verificado sem display via `SDL_VIDEODRIVER=dummy`: 60 quadros, 0,29 m,
 final `(0.69, −10.76)`; `--frames`/`--auto-forward`/`--offscreen` para teste.
 Backend software custa ~1,5–2 s por quadro na grade completa → uso real exige
-swapchain Vulkan (backend Vulkan hoje é offscreen apenas). Quadro interno mostra
-o buraco de piso já aberto perto de `(0.53, −11, −3.83)`.
+swapchain Vulkan (backend Vulkan hoje é offscreen apenas). Quadro interno perto de
+`(0.53, −11, −3.83)` não tem piso contínuo — investigado: as 30 `.rml` não têm
+piso ali (42 modelos contêm o ponto, todos decorativos de `lak401d_0.rml`;
+`lak401d_0_ll` é shell **vazio**: `6005` vazio, `6306` sem filhos). Lacuna de
+dado (terreno por outro sistema?), não bug de carregamento.
 
 ## Next Move (anterior)
 
