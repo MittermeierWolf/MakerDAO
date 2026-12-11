@@ -52,6 +52,7 @@ add_library(dao_core STATIC
   src/world/assembly.cpp
   src/world/dialog.cpp
   src/world/model_collision.cpp
+  src/world/nav_grid.cpp
   src/world/navigation.cpp
   src/world/room_layout.cpp
   src/world/skinning.cpp
@@ -237,6 +238,9 @@ target_link_libraries(dao-area-view PRIVATE dao_core)
 
 add_executable(dao-room-view tools/dao-room-view.cpp)
 target_link_libraries(dao-room-view PRIVATE dao_core)
+
+add_executable(dao-nav-dump tools/dao-nav-dump.cpp)
+target_link_libraries(dao-nav-dump PRIVATE dao_core)
 
 add_executable(dao-view tools/dao-view.cpp)
   target_link_libraries(dao-view PRIVATE dao_core SDL2::SDL2)

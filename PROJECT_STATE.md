@@ -910,8 +910,11 @@ geometria cortou 12,4 s → 1,87 s). **Nav grid decodificado** (fase 37): o ARL 
    caminhável (`172,60, room 5`) — logo o ponto é alcançável e o que falta ali é
    malha de piso, não walkability. Resolvido: o id `3114` é **região**, não sala —
    o grid usa `{0,1,5,6,11,15}` e a região 5 cobre 34.032 células na sala 13885,
-   9.447 na 8, etc.; join espacial cobre 67.001/67.001 células. Oráculo em `src/dao_port/nav_grid.py`
-   (9 testes) e doc em `phase-37-navigation.md`.
+   9.447 na 8, etc.; join espacial cobre 67.001/67.001 células. Oráculo em `src/dao_port/nav_grid.py` (11 testes) e port em
+   `dao::world::NavGrid` (`native/src/world/nav_grid.cpp`), com
+   `dao-nav-dump` + `native/tools/compare_nav.py` para paridade por digest
+   (`lak401d`: 405x598, walkable 67001, digest `4c9fa44690b1b929` nos dois
+   lados). Doc em `phase-37-navigation.md`.
 
 Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    **recorta no plano próximo** (`w > 1e-3`) antes de rasterizar — sem isso,

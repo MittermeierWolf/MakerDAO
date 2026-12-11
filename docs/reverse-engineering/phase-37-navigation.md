@@ -90,6 +90,27 @@ ponto fora do grid e flag sem room id.
 Medido com o ARL real: `grid 405 x 598 cell 0.5 clearance 2.1`,
 `walkable 67001 of 242190`.
 
+## Port para C++ e paridade
+
+`native/include/dao/world/nav_grid.hpp` + `native/src/world/nav_grid.cpp`:
+
+- `NavGrid::parse(grid_struct)` e `NavGrid::parse_from_arl(bytes)` (lê
+  `3020 -> 3110`, com limite de 5 milhões de elementos por lista),
+- `index`, `cell_at`, `cell_center`, `is_walkable`, `walkable_count`,
+- `digest()` FNV-1a 64 sobre `columns`, `rows`, `flags.size()`, `flags[]` e
+  `regions[]` — mesmo cálculo do oráculo Python (`NavGrid.digest`).
+
+Ferramentas: `dao-nav-dump <root> <arl>` (colunas, linhas, célula, clearance,
+base, normal, flags, walkable, digest) e `native/tools/compare_nav.py`, que roda
+os dois lados e compara campo a campo.
+
+Resultado em `packages/core/env/lak401d.arl`: **ok**, `405 x 598`,
+`walkable 67001`, digest `4c9fa44690b1b929` nos dois lados.
+
+Erro encontrado no caminho: a base do FNV-1a 64 no C++ estava com um dígito a
+menos (`1469598103934665603` em vez de `14695981039346656037`), o que fazia os
+digests divergirem com os mesmos dados — corrigido.
+
 ## Pendências
 
 - Ligar `room id` da navegação ao `room_id` do RML.

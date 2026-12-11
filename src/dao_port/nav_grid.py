@@ -113,10 +113,28 @@ class NavGrid:
         cell = self.cell_at(x, y)
         return cell is not None and cell.walkable
 
+    def digest(self) -> int:
+        """FNV-1a 64 over dimensions, flags and regions (matches the C++ side)."""
+        hash_value = 0xCBF29CE484222325
+        for value in (self.columns, self.rows, len(self.flags)):
+            hash_value = _fnv_u32(hash_value, value)
+        for flag in self.flags:
+            hash_value = _fnv_u32(hash_value, flag)
+        for region in self.regions:
+            hash_value = _fnv_u32(hash_value, region)
+        return hash_value
+
     def walkable_count(self) -> int:
         if not self.regions:
             return sum(1 for flag in self.flags if flag == WALKABLE)
         return sum(1 for region in self.regions if region >= 0)
+
+
+def _fnv_u32(hash_value: int, value: int) -> int:
+    for shift in range(0, 32, 8):
+        hash_value ^= (int(value) >> shift) & 0xFF
+        hash_value = (hash_value * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return hash_value
 
 
 def _value(grid: Any, label: int, default: Any = None) -> Any:
