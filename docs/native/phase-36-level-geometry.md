@@ -212,7 +212,21 @@ Duas causas encontradas no código do backend, ambas de alocação por draw:
    estado errado. Correto é uma arena de instâncias com offset por draw (como já
    é feito com o UBO via `STORAGE_BUFFER_DYNAMIC`), não um buffer por chamada.
 
-O item 2 fica aberto — é a correção que falta para a GPU ser utilizável.
+Corrigidos nesta rodada (higiene real, mas **sem mudar a divergência**):
+
+- arena de instâncias por frame (`instance_arena_` + offset por draw), com
+  fallback de buffer avulso quando a previsão de capacidade erra;
+- `uniform_slot_` e cursor de paleta **resetados a cada frame** — antes o UBO
+  wrapava depois de ~13 frames com 40 draws, e todas as instâncias de paleta
+  eram escritas no offset 0 (o último draw vencia);
+- `white_set_` cacheado (um set por draw sem textura).
+
+Medido depois: 34 lotes → **21,5%**, 40 → **54,6%** — idêntico. Ou seja, o defeito
+não é churn de alocação nem cursor: `vkAllocateDescriptorSets` não falha
+(`DAO_VK_DIAG=1` mostra as 34 alocações ok) e cada draw recebe sua textura.
+Próximo passo para atacar de verdade: reprodução sintética em
+`native/tests/vulkan_render_tests.cpp` (N meshes com texturas distintas, comparar
+contra o software), onde o caso é isolável fora da cena da área.
 
 Ou seja: o caminho GPU no viewer de área está com problema (o software continua
 sendo a referência e é o que está commitado como correto). O `tint` já era
@@ -410,7 +424,21 @@ Duas causas encontradas no código do backend, ambas de alocação por draw:
    estado errado. Correto é uma arena de instâncias com offset por draw (como já
    é feito com o UBO via `STORAGE_BUFFER_DYNAMIC`), não um buffer por chamada.
 
-O item 2 fica aberto — é a correção que falta para a GPU ser utilizável.
+Corrigidos nesta rodada (higiene real, mas **sem mudar a divergência**):
+
+- arena de instâncias por frame (`instance_arena_` + offset por draw), com
+  fallback de buffer avulso quando a previsão de capacidade erra;
+- `uniform_slot_` e cursor de paleta **resetados a cada frame** — antes o UBO
+  wrapava depois de ~13 frames com 40 draws, e todas as instâncias de paleta
+  eram escritas no offset 0 (o último draw vencia);
+- `white_set_` cacheado (um set por draw sem textura).
+
+Medido depois: 34 lotes → **21,5%**, 40 → **54,6%** — idêntico. Ou seja, o defeito
+não é churn de alocação nem cursor: `vkAllocateDescriptorSets` não falha
+(`DAO_VK_DIAG=1` mostra as 34 alocações ok) e cada draw recebe sua textura.
+Próximo passo para atacar de verdade: reprodução sintética em
+`native/tests/vulkan_render_tests.cpp` (N meshes com texturas distintas, comparar
+contra o software), onde o caso é isolável fora da cena da área.
 
 Ou seja: o caminho GPU no viewer de área está com problema (o software continua
 sendo a referência e é o que está commitado como correto). O `tint` já era

@@ -884,7 +884,11 @@ equivalente** ao software. Bisseção por lotes (`DAO_MAX_BATCHES`): até 32 lot
 diff 1,3–1,4%; 34 → 21,5% (erro de cor); 36+ → 54,6% e lit cai ~15k (geometria
 sumindo). Causas: (1) descriptor set por draw sem textura — corrigido com
 `white_set_`; (2) **`VkBuffer` de instâncias criado por draw e nunca liberado** —
-falta arena com offset (mesmo padrão do UBO dinâmico). Software segue referência.
+falta arena com offset (mesmo padrão do UBO dinâmico). Corrigido: arena de instâncias, reset de `uniform_slot_`/cursor de paleta por
+frame (antes o UBO wrapava em ~13 frames e a paleta era escrita sempre no offset
+0) e `white_set_` cacheado. **Divergência não mudou** (34 lotes 21,5%; 40 54,6%);
+`vkAllocateDescriptorSets` não falha. Próximo passo: repro sintético em
+`native/tests/vulkan_render_tests.cpp`. Software segue referência.
 
 ## Next Move
 
@@ -1019,7 +1023,11 @@ equivalente** ao software. Bisseção por lotes (`DAO_MAX_BATCHES`): até 32 lot
 diff 1,3–1,4%; 34 → 21,5% (erro de cor); 36+ → 54,6% e lit cai ~15k (geometria
 sumindo). Causas: (1) descriptor set por draw sem textura — corrigido com
 `white_set_`; (2) **`VkBuffer` de instâncias criado por draw e nunca liberado** —
-falta arena com offset (mesmo padrão do UBO dinâmico). Software segue referência.
+falta arena com offset (mesmo padrão do UBO dinâmico). Corrigido: arena de instâncias, reset de `uniform_slot_`/cursor de paleta por
+frame (antes o UBO wrapava em ~13 frames e a paleta era escrita sempre no offset
+0) e `white_set_` cacheado. **Divergência não mudou** (34 lotes 21,5%; 40 54,6%);
+`vkAllocateDescriptorSets` não falha. Próximo passo: repro sintético em
+`native/tests/vulkan_render_tests.cpp`. Software segue referência.
 
 ## Next Move (anterior)
 

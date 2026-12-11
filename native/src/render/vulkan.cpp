@@ -149,7 +149,16 @@ class VulkanBackend final : public Backend {
   std::map<const Texture*, TextureSlot> textures_;
   std::map<const MeshData*, MeshSlot> meshes_;
   std::vector<Buffer> frame_buffers_;
+  /// Instance data for the whole frame in one buffer, one offset per draw.
+  /// Allocating a buffer per draw does not scale to a level's batch count.
+  Buffer instance_arena_{};
+  std::size_t instance_cursor_ = 0;
+  std::size_t instance_demand_ = 0;
   std::uint32_t uniform_slot_ = 0;
+  /// Next free bone matrix slot in the palette buffer, reset every frame.
+  /// Without this every draw wrote at offset 0 and all draws sampled the last
+  /// palette that happened to be uploaded.
+  std::size_t palette_cursor_ = 0;
 
 
   std::int32_t width_ = 0;
@@ -202,6 +211,22 @@ VulkanBackend::~VulkanBackend() {
     destroy_buffer(buffer);
   }
   frame_buffers_.clear();
+
+  // Grow the instance arena to cover the previous frame with headroom. Growth
+  // must happen before recording: recorded commands reference the buffer handle.
+  const std::size_t needed = instance_demand_ + instance_demand_ / 2 + (1U << 20U);
+  if (instance_arena_.buffer == VK_NULL_HANDLE || instance_arena_.size < needed) {
+    destroy_buffer(instance_arena_);
+    instance_arena_ = create_buffer(
+        needed, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  }
+  instance_cursor_ = 0;
+  instance_demand_ = 0;
+  // Per-frame cursors: without these the uniform and palette arenas wrap into
+  // stale slots once a frame has enough draws (or after a dozen frames).
+  uniform_slot_ = 0;
+  palette_cursor_ = 0;
   for (auto& [key, slot] : meshes_) {
     static_cast<void>(key);
     destroy_buffer(slot.vertices);
@@ -869,6 +894,13 @@ const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
 }
 
 VkDescriptorSet VulkanBackend::texture_set(const Texture* texture) {
+  const bool diag = std::getenv("DAO_VK_DIAG") != nullptr;
+  if (diag) {
+    static int calls = 0;
+    std::fprintf(stderr, "texture_set call %d ptr %p size %dx%d\n", ++calls,
+                 static_cast<const void*>(texture), texture ? texture->width : 0,
+                 texture ? texture->height : 0);
+  }
   if (texture != nullptr) {
     const auto found = textures_.find(texture);
     if (found != textures_.end()) {
@@ -883,7 +915,13 @@ VkDescriptorSet VulkanBackend::texture_set(const Texture* texture) {
   allocate.descriptorPool = descriptor_pool_;
   allocate.descriptorSetCount = 1;
   allocate.pSetLayouts = &texture_layout_;
-  if (vkAllocateDescriptorSets(device_, &allocate, &set) != VK_SUCCESS) {
+  const auto allocate_result = vkAllocateDescriptorSets(device_, &allocate, &set);
+  if (allocate_result != VK_SUCCESS) {
+    if (std::getenv("DAO_VK_DIAG") != nullptr) {
+      std::fprintf(stderr, "descriptor set allocation failed: %s (ptr %p)\n",
+                   error_text("vkAllocateDescriptorSets", allocate_result).c_str(),
+                   static_cast<const void*>(texture));
+    }
     return VK_NULL_HANDLE;
   }
   TextureSlot slot;
@@ -929,6 +967,22 @@ void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color c
     destroy_buffer(buffer);
   }
   frame_buffers_.clear();
+
+  // Grow the instance arena to cover the previous frame with headroom. Growth
+  // must happen before recording: recorded commands reference the buffer handle.
+  const std::size_t needed = instance_demand_ + instance_demand_ / 2 + (1U << 20U);
+  if (instance_arena_.buffer == VK_NULL_HANDLE || instance_arena_.size < needed) {
+    destroy_buffer(instance_arena_);
+    instance_arena_ = create_buffer(
+        needed, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  }
+  instance_cursor_ = 0;
+  instance_demand_ = 0;
+  // Per-frame cursors: without these the uniform and palette arenas wrap into
+  // stale slots once a frame has enough draws (or after a dozen frames).
+  uniform_slot_ = 0;
+  palette_cursor_ = 0;
   for (auto& [key, slot] : meshes_) {
     static_cast<void>(key);
     destroy_buffer(slot.vertices);
@@ -996,7 +1050,7 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
     std::uint32_t padding[3] = {0, 0, 0};
   };
   std::vector<InstanceRaw> raw(instances.size());
-  std::size_t palette_bones = 0;
+  std::size_t palette_bones = palette_cursor_;
   for (std::size_t index = 0; index < instances.size(); ++index) {
     std::memcpy(raw[index].model, instances[index].transform.m, sizeof(raw[index].model));
     raw[index].palette_base = static_cast<std::uint32_t>(palette_bones);
@@ -1010,12 +1064,29 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
       palette_bones += count;
     }
   }
+  palette_cursor_ = palette_bones;
 
-  auto instance_buffer = create_buffer(raw.size() * sizeof(InstanceRaw),
-                                       VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-  write_buffer(instance_buffer, raw.data(), raw.size() * sizeof(InstanceRaw));
+  const std::size_t instance_bytes = raw.size() * sizeof(InstanceRaw);
+  instance_demand_ += instance_bytes;
+  VkBuffer instance_handle = VK_NULL_HANDLE;
+  VkDeviceSize instance_bind_offset = 0;
+  if (instance_arena_.buffer != VK_NULL_HANDLE &&
+      instance_cursor_ + instance_bytes <= instance_arena_.size) {
+    std::memcpy(static_cast<std::uint8_t*>(instance_arena_.mapped) + instance_cursor_, raw.data(),
+                instance_bytes);
+    instance_handle = instance_arena_.buffer;
+    instance_bind_offset = instance_cursor_;
+    instance_cursor_ += instance_bytes;
+  } else {
+    // The prediction from the previous frame ran out. Pay for a one-off buffer
+    // now; the next ``begin_frame`` grows the arena so this stops happening.
+    Buffer temporary = create_buffer(
+        instance_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    write_buffer(temporary, raw.data(), instance_bytes);
+    instance_handle = temporary.buffer;
+    frame_buffers_.push_back(temporary);
+  }
 
   PushConstants constants{};
   std::memcpy(constants.transform, view_projection.m, sizeof(constants.transform));
@@ -1042,8 +1113,7 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
   const auto& slot = mesh_slot(mesh);
   const VkDeviceSize offset = 0;
   vkCmdBindVertexBuffers(command_, 0, 1, &slot.vertices.buffer, &offset);
-  const VkDeviceSize instance_offset = 0;
-  vkCmdBindVertexBuffers(command_, 1, 1, &instance_buffer.buffer, &instance_offset);
+  vkCmdBindVertexBuffers(command_, 1, 1, &instance_handle, &instance_bind_offset);
   vkCmdBindIndexBuffer(command_, slot.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
   vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
                           &ubo_set_, 1, &uniform_offset);
@@ -1059,7 +1129,6 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
                      sizeof(constants), &constants);
   vkCmdDrawIndexed(command_, static_cast<std::uint32_t>(mesh.indices.size()),
                    static_cast<std::uint32_t>(instances.size()), 0, 0, 0);
-  frame_buffers_.push_back(instance_buffer);
 }
 
 Surface VulkanBackend::resolve() {
