@@ -672,9 +672,13 @@ int main(int argc, char** argv) {
     } else if (argument == "--room-scale" && index + 1 < argc) {
       room_scale = std::stod(argv[++index]);
     } else if (argument == "--interior") {
-      // Exterior dressing that the room layouts also place indoors. This is a
-      // heuristic filter, not a rule from the data: snow/ice props, trees and
-      // weather FX are dropped so the architecture is visible.
+      // Exterior dressing that the room layouts also place indoors. No field in
+      // the data says "interior": RML model rows only carry position, orientation,
+      // scale, model id, two file names, a bounds sphere and a flag (``3109``,
+      // values 0/2); ARL rooms only carry id, file and bounds; the ARE has no such
+      // key either. ``3109 == 2`` selects FX, snow and wall hangings, so it reads
+      // as an effect/shadow bit, not indoor/outdoor. Filtering by name is
+      // therefore a heuristic and is labelled as one.
       for (const char* needle : {"snow", "icicle", "treeline", "fxe_", "snowpack"}) {
         exclude_models.emplace_back(needle);
       }

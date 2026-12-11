@@ -300,7 +300,30 @@ motivos repetidos), plataformas retangulares com bordas, colunas/capitéis,
 arcos e frisos com rosetas — a ruína do templo. `models 463`, `unique 73`,
 `cache 390`.
 
-Filtro de interior: `--interior` adiciona exclusões heurísticas
+### Não existe flag de "interior" no dado (verificado)
+
+Campos conferidos, para não repetir a dúvida:
+
+- **RML, por modelo** (`3050` → struct): `4` posição, `5` orientação, `3059`
+  escala, `3061` id do modelo, `3062`/`3063` nomes de arquivo, `3109` flag,
+  `3320` nome alternativo, `3321`/`3322` centro/raio dos bounds, `3326`, `3504`,
+  `3505`, `3506`. **Nenhum campo de interior/exterior.**
+- **Flag `3109`**: valores só `0` (2.704 modelos) e `2` (93). Os 93 com valor `2`
+  são `prp_wallhang_01/03/04` (43), `fxe_moonbm_*` (22), `PRP_Snow02` (12),
+  `prp_snowp01/03` (10), `fxe_tree_beam_blur` (4), `prp_icicle07` (2) — ou seja,
+  FX, neve e tapeçaria: cara de flag de efeito/sombra, **não** de interior.
+- **ARL, por sala** (`3016` → struct): só `3031` id, `3033` arquivo, `3140`/`3141`
+  bounds.
+- **ARE** (GFF3): 20 chaves (`Name`, `Tag`, `Layout`, `Map`, listas de objetos…),
+  nenhuma de interior.
+- **RML topo**: `3047`/`3099`/`3164` são listas de ids de sala (visibilidade/
+  vizinhança), `3165`-`3167` são cor/alcance de fog, `3168`/`3169` = 0.
+
+Conclusão: o filtro `--interior` **é heurística por nome**, porque o dado não
+carrega essa distinção. O sinal mais próximo (`3109 == 2`) seleciona efeitos e
+decoração, não "externo".
+
+### Filtro de interior (heurístico): `--interior` adiciona exclusões
 (`snow`, `icicle`, `treeline`, `fxe_`, `snowpack`) porque o mesmo `.rml` coloca
 adereços de exterior dentro das salas. Medido na mesma vista: `models 463 → 266`,
 `unique 73 → 67`; o medalhão do piso, as bases de coluna e os capitéis/arcos

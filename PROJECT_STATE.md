@@ -947,7 +947,9 @@ Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    0.5` (sala `lak401d_15030`, 463 modelos) mostra piso com medalhão, colunas,
    arcos e frisos; neve/gelo de props externos ainda cobre parte da vista — `--interior` filtra
    por nome (`snow`, `icicle`, `treeline`, `fxe_`, `snowpack`) e reduz
-   463 → 266 modelos, desobstruindo medalhão e capitéis (heurística, não regra).
+   463 → 266 modelos, desobstruindo medalhão e capitéis (heurística **justificada por dados**: RML/ARL/ARE não têm campo de
+   interior; a flag `3109` só distingue 0/2 e o valor 2 cai em FX/neve/tapeçaria,
+   não em "externo").
    Tentativa de usar câmera de `.cut` como oráculo: 0 de 400 cuts casam com tags
    do templo (atores de cutscene não usam `urn200cr_*`), então esse atalho não
    existe; o vínculo é por `CutActor.tag`/`index`. Ferramentas de
