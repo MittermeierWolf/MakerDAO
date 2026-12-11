@@ -91,6 +91,31 @@ registros falsos com "nome" como `Ó¿,?ò}!?`. O parser agora exige
 Testes: `tests/test_physics_stream.py` (8), incluindo ruído binário que imita o
 marcador e nome longo demais.
 
+## Onde estão os vértices (parcial)
+
+Os 246 registros `TriangleMesh_#` **não** contêm floats crus: o payload de 633
+bytes (registro de 667 menos cabeçalho/nome) é descritor — os três primeiros
+(`TriangleMesh_0/1/2`) começam com os mesmos bytes, e a maior sequência de
+floats "de coordenada" encontrada neles é de 3 valores com magnitudes absurdas
+(`0.0233`, `4e-20`, `-9e-10`).
+
+O objeto **`Physics`** (payload de 1.001.787 bytes) é outro caso: há triplas de
+floats em passo de 12 bytes, por exemplo em offset 5.328:
+
+```
+(-4.04, 4.04, 0.15)  (-4.04, -4.04, 0.15)  (-3.02, -2.18, 0.15)
+```
+
+Valores dentro da faixa do nível (metros), no mesmo plano (z constante) — cara de
+malha de colisão. Conclusão parcial: **a geometria está no objeto `Physics`, e os
+`TriangleMesh_#` são descritores**, possivelmente com vértices quantizados
+(PhysX *cooked mesh* usa vértices quantizados + páginas de BVH), o que também
+explica por que a varredura por floats nos descritores falha.
+
+Ainda não decodificado: início/contagem do array de vértices, formato dos
+índices, e o mapeamento descritor → offset no `Physics`. É o próximo passo, e
+não vou afirmar "colisão resolvida" antes disso.
+
 ## Próximos passos
 
 1. Ler o cabeçalho NxuStream completo (versão, contagem de seções) e a tabela de
