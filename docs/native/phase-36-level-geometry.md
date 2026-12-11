@@ -262,6 +262,28 @@ a 18 unidades cai **dentro** de uma parede (faixas planas) — o próximo passo 
 "olhar de dentro" é um teste de colisão de câmera (`afastar até sair da malha`)
 ou usar a altura do grid de navegação como referência de piso.
 
+## Câmera: convenção final (três bugs reais corrigidos)
+
+1. **`m[15]` da perspectiva**: a matriz de identidade deixa `m[15] = 1`, então a
+   linha `w` virava `(0,0,-1,1)` e `w = -z + 1`. Agora `m[15] = 0`.
+2. **Ordem do produto**: `project()` lê `m[3]/m[7]/m[11]/m[15]` para `w`, ou seja o
+   rasterizador usa **coluna-vetor** (`M * p`). O combinado correto é
+   `projection * view`; eu havia trocado para `view * projection`, e aí `w` vinha
+   direto da linha da perspectiva (`w = -z_world`), descartando quase tudo:
+   `triangles 16, fragments 0`. Depois da correção: `w = 20.5` para um vértice a
+   20 unidades ✓.
+3. **Eixo "up"**: é **+Y**, não +Z. Com `up = +Z` o personagem saía **deitado**;
+   com `up = +Y` ele fica em pé e a área continua coerente vista de cima.
+   `DAO_UP_Z=1` mantém o modo antigo para reproduzir o defeito.
+
+Estado verificado: personagem em pé e texturizado a 5 unidades
+(`--tag urn110cr_genitivi --distance 5`), área inteira renderizando de cima, e
+`--at (-16, 44, 1.5) --yaw 1.57` mostrando as malhas de neve/terreno que ali
+existem. O que **não** existe naquele ponto são paredes/estruturas — é terreno
+isolado no `lak401d`, o que bate com a análise dos dados (sala 8 tem 323 modelos,
+quase todos props de neve/gelo e terreno, e a busca por piso achou o mais próximo
+a 27 m).
+
 ## Registro anterior
 
 O `--at` recebia coordenadas na mesma ordem da área (`.are`/`.rml`/nav grid:

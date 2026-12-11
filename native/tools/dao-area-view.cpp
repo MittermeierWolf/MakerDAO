@@ -1140,6 +1140,11 @@ int main(int argc, char** argv) {
       return 1;
     }
 
+    // Framing must only consider the creatures: props and room geometry append
+    // their own bounds, and letting them into the centroid pulled the camera
+    // away from the actor it was supposed to show.
+    const std::size_t creature_bounds = accumulator.actor_bounds.size();
+
     if (render_props) {
       const auto placeables = load_placeable_table(manager);
       if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
@@ -1550,7 +1555,8 @@ int main(int argc, char** argv) {
     // Areas scatter actors over hundreds of units; frame the actor nearest the
     // centroid so the render shows a readable character instead of specks.
     std::vector<std::array<float, 3>> centers;
-    for (const auto& box : accumulator.actor_bounds) {
+    for (std::size_t index = 0; index < creature_bounds; ++index) {
+      const auto& box = accumulator.actor_bounds[index];
       centers.push_back({(box[0] + box[3]) * 0.5F, (box[1] + box[4]) * 0.5F,
                          (box[2] + box[5]) * 0.5F});
     }
@@ -1629,7 +1635,7 @@ int main(int argc, char** argv) {
         distance = 6.0F;
       }
     }
-    if (render_rooms && !distance_given && !has_look_at) {
+    if (render_rooms && !distance_given && !has_look_at && tag_filter.empty()) {
       // With level geometry the target actor is usually indoors: frame the whole
       // scene from outside instead of standing inside a wall.
       center_x = 0.5F * (accumulator.minimum[0] + accumulator.maximum[0]);
@@ -1674,15 +1680,34 @@ int main(int argc, char** argv) {
                 << accumulator.minimum[2] << " .. " << accumulator.maximum[0] << ' '
                 << accumulator.maximum[1] << ' ' << accumulator.maximum[2] << std::endl;
     }
-    const auto view = make_look_at(eye, target, {0.0, 0.0, 1.0});
+    // The render space is Y-up: with ``up = +Y`` the actors stand upright and the
+    // level reads correctly from above; ``up = +Z`` laid the characters on their
+    // side. ``DAO_UP_Z=1`` is kept only to reproduce that.
+    const std::array<double, 3> world_up = std::getenv("DAO_UP_Z") != nullptr
+                                               ? std::array<double, 3>{0.0, 0.0, 1.0}
+                                               : std::array<double, 3>{0.0, 1.0, 0.0};
+    const auto view = make_look_at(eye, target, world_up);
     const float near_plane = std::max(0.02F, 0.02F * distance);
-    // Row-vector convention: a point is transformed as ``p * view * projection``,
-    // so the combined matrix is ``view * projection`` (the reverse reads as the
-    // column-vector product and sends every triangle off-screen).
+    // The rasteriser transforms points as ``M * p`` (see ``project``: it reads
+    // ``m[3]/m[7]/m[11]/m[15]`` for ``w``), so the combined matrix is the
+    // column-vector product ``projection * view`` — with ``view * projection``
+    // the clip ``w`` came straight from the perspective row and every triangle
+    // behind the camera plane was discarded.
     const auto projection =
-        Mat4::multiply(view, make_perspective(0.9, static_cast<double>(render_width) / render_height,
-                                              near_plane, 20000.0));
+        Mat4::multiply(make_perspective(0.9, static_cast<double>(render_width) / render_height,
+                                        near_plane, 20000.0),
+                       view);
 
+    if (std::getenv("DAO_PROBE") != nullptr && !accumulator.vertices.empty()) {
+      const auto& v = accumulator.vertices.front();
+      const auto& m = projection;
+      const float x = m.m[0] * v.px + m.m[4] * v.py + m.m[8] * v.pz + m.m[12];
+      const float y = m.m[1] * v.px + m.m[5] * v.py + m.m[9] * v.pz + m.m[13];
+      const float z = m.m[2] * v.px + m.m[6] * v.py + m.m[10] * v.pz + m.m[14];
+      const float w = m.m[3] * v.px + m.m[7] * v.py + m.m[11] * v.pz + m.m[15];
+      std::cerr << "probe vertex " << v.px << ' ' << v.py << ' ' << v.pz << " -> " << x << ' '
+                << y << ' ' << z << ' ' << w << std::endl;
+    }
     const char* only_batch = std::getenv("DAO_ONLY_BATCH");
     std::size_t batch_index = 0;
     for (auto& [name, batch] : accumulator.batches) {
@@ -1716,6 +1741,10 @@ int main(int argc, char** argv) {
                                          255};
       }
       item.colour = dao::render::Color{214, 208, 196, 255};
+      if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+        std::cerr << "draw " << name << " indices " << item.mesh->indices.size() << " tex "
+                  << (item.texture != nullptr ? "yes" : "no") << std::endl;
+      }
       backend.draw(item);
       ++batch_index;
     }
