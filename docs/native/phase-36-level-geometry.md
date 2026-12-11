@@ -300,6 +300,12 @@ motivos repetidos), plataformas retangulares com bordas, colunas/capitéis,
 arcos e frisos com rosetas — a ruína do templo. `models 463`, `unique 73`,
 `cache 390`.
 
+Filtro de interior: `--interior` adiciona exclusões heurísticas
+(`snow`, `icicle`, `treeline`, `fxe_`, `snowpack`) porque o mesmo `.rml` coloca
+adereços de exterior dentro das salas. Medido na mesma vista: `models 463 → 266`,
+`unique 73 → 67`; o medalhão do piso, as bases de coluna e os capitéis/arcos
+ficam desobstruídos. É heurística por nome, **não** uma regra do dado.
+
 O que ainda atrapalha o quadro: massas brancas de **neve/gelo** (props de
 exterior) cobrem partes do piso e da arquitetura; são geometria colocada pelo
 `.rml`, não falha de render. Para uma vista limpa de interior seria preciso

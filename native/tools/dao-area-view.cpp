@@ -671,6 +671,13 @@ int main(int argc, char** argv) {
       has_pitch = true;
     } else if (argument == "--room-scale" && index + 1 < argc) {
       room_scale = std::stod(argv[++index]);
+    } else if (argument == "--interior") {
+      // Exterior dressing that the room layouts also place indoors. This is a
+      // heuristic filter, not a rule from the data: snow/ice props, trees and
+      // weather FX are dropped so the architecture is visible.
+      for (const char* needle : {"snow", "icicle", "treeline", "fxe_", "snowpack"}) {
+        exclude_models.emplace_back(needle);
+      }
     } else if (argument == "--debug-ids") {
       debug_ids = true;
     } else if (argument == "--exclude" && index + 1 < argc) {
