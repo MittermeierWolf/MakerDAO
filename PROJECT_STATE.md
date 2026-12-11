@@ -929,7 +929,11 @@ Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    (era `projection * view`, 0 fragmentos) e `m[15]` da perspectiva (identidade
    deixava `w = -z + 1`). Agora desenha (81.144 triângulos, 1,39 M fragmentos,
    1,17 M pixels), mas a vista de perto ainda sai em faixas planas — câmera
-   provavelmente dentro de uma superfície grande; aberto. Ferramentas de diagnóstico já disponíveis: `--yaw`, `--pitch`,
+   provavelmente dentro de uma superfície grande; aberto. Achei e corrigi um defeito real: modelos de sala com extensão
+   degenerada de ~3,46e9 unidades (`prp_collision_wall`, `fxe_*`) envolviam a
+   câmera e produziam as "faixas planas"; agora são descartados (diagonal >
+   5.000). Materiais de sala resolvem (11/13 com difusa). Ferramentas de
+   diagnóstico já disponíveis: `--yaw`, `--pitch`,
    `--exclude <substr>` e contadores `raster triangles/fragments/drawn` sob
    `DAO_AREA_DEBUG=1`. Pendente: piso do interior (vazio no chão em `lak401d`), culling por
    frustum e decidir o winding de `DAO_CULL`.

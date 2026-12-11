@@ -199,6 +199,20 @@ Ou seja, a cobertura é assimétrica: numa direção há uma superfície enorme,
 oposta o vazio. Isso é consistente com a câmera estar **colada/entrando** numa
 malha grande (terreno/`blk*`) e não com falta de geometria.
 
+**Bug real encontrado no caminho**: alguns modelos de sala decodificam com
+extensão degenerada de **3,4641e9 unidades** (`prp_collision_wall_0`,
+`fxe_tree_beam_blur`, `fxe_swampcloud_p`, `fxe_snow_light`, `fxe_moonbm_s_p`,
+`fxe_fire_*`). Desenhados assim, eles envolvem a câmera e o quadro vira uma
+parede chapada — era isso que produzia as "faixas planas" em qualquer ângulo.
+Agora o viewer **descarta modelos com diagonal > 5.000 unidades** (contados em
+`missing`): `models 133` em vez de 147, `missing` sobe de 13 para 27.
+
+Depois disso o quadro continua sendo preenchido por geometria próxima (parede a
+18 unidades com FOV 0,9 cobre a tela), mas os materiais resolvem: `13` materiais,
+**11 com difusa**, 5 tintados. Ou seja: não é mais problema de projeção nem de
+material, e sim de enquadramento/oclusão — falta uma câmera de inspeção em
+wireframe/ID por material para separar "parede real" de "malha colada na lente".
+
 O que **não** está resolvido: mesmo desenhando 1,17 M fragmentos, o quadro em
 `(-16, 44, 2)` a `distance 22` sai como faixas planas — ou seja, a câmera
 provavelmente está dentro/colada de uma superfície grande, e não há como

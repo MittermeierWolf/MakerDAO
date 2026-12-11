@@ -1433,8 +1433,20 @@ int main(int argc, char** argv) {
               const float diagonal = std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) +
                                                (hi[1] - lo[1]) * (hi[1] - lo[1]) +
                                                (hi[2] - lo[2]) * (hi[2] - lo[2]));
+              // Some room models (FX and ``prp_collision_wall``) decode to a
+              // degenerate extent of ~3.5e9 units; drawn as-is they envelop the
+              // camera and the frame becomes a flat wall. Skip them by extent.
+              if (!std::isfinite(diagonal) || diagonal > 5000.0F) {
+                if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+                  std::cerr << "  degenerate " << mesh_name << " diag " << diagonal << std::endl;
+                }
+                ++room_missing;
+                continue;
+              }
               if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
-                std::cerr << "  room mesh " << mesh_name << " diag " << diagonal << std::endl;
+                const float world_diagonal = diagonal * static_cast<float>(model.scale.value_or(1.0));
+                std::cerr << "  room mesh " << mesh_name << " diag " << diagonal << " world "
+                          << world_diagonal << std::endl;
               }
               const auto world = Mat4::multiply(y_up_to_z_up(), room_model_matrix(layout, model));
               accumulator.begin_actor();
