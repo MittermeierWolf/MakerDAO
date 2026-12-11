@@ -151,6 +151,8 @@ class SoftwareBackend final : public Backend {
     float y = 0.0F;  ///< clip-space y
     float w = 1.0F;  ///< clip-space w (view depth)
     float inv_w = 1.0F;  ///< cached 1/w: recomputing it per band per triangle was hot
+    float sx = 0.0F;     ///< cached screen x (pixels)
+    float sy = 0.0F;     ///< cached screen y (pixels)
     float u = 0.0F;
     float v = 0.0F;
     float light = 1.0F;

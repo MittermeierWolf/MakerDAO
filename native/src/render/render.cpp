@@ -125,6 +125,8 @@ SoftwareBackend::RasterVertex SoftwareBackend::project(const Vertex& vertex,
     out.w = out.w < 0.0F ? -1e-6F : 1e-6F;
   }
   out.inv_w = 1.0F / out.w;
+  out.sx = (out.x * out.inv_w * 0.5F + 0.5F) * static_cast<float>(width_);
+  out.sy = (0.5F - out.y * out.inv_w * 0.5F) * static_cast<float>(height_);
   out.u = vertex.u;
   out.v = vertex.v;
   if (!lit) {
@@ -231,6 +233,8 @@ void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
       cut.y = current.y + (next.y - current.y) * t;
       cut.w = kNearEpsilon;
       cut.inv_w = 1.0F / kNearEpsilon;
+      cut.sx = (cut.x * cut.inv_w * 0.5F + 0.5F) * static_cast<float>(width_);
+      cut.sy = (0.5F - cut.y * cut.inv_w * 0.5F) * static_cast<float>(height_);
       cut.u = current.u + (next.u - current.u) * t;
       cut.v = current.v + (next.v - current.v) * t;
       cut.light = current.light + (next.light - current.light) * t;
@@ -249,14 +253,9 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
   const float inv_b = b.inv_w;
   const float inv_c = c.inv_w;
 
-  auto to_screen = [this](const RasterVertex& vertex) {
-    return std::array<float, 4>{
-        (vertex.x * vertex.inv_w * 0.5F + 0.5F) * static_cast<float>(width_),
-        (0.5F - vertex.y * vertex.inv_w * 0.5F) * static_cast<float>(height_), vertex.u, vertex.v};
-  };
-  const auto pa = to_screen(a);
-  const auto pb = to_screen(b);
-  const auto pc = to_screen(c);
+  const std::array<float, 4> pa{a.sx, a.sy, a.u, a.v};
+  const std::array<float, 4> pb{b.sx, b.sy, b.u, b.v};
+  const std::array<float, 4> pc{c.sx, c.sy, c.u, c.v};
 
   const float area = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
   if (std::fabs(area) < 1e-5F) {
@@ -437,7 +436,9 @@ Surface SoftwareBackend::resolve() {
         tls_band_last = last;
         tls_triangles = tls_fragments = tls_depth_passed = 0;
         for (std::size_t index = 0; index < queued_.size(); ++index) {
-          // Skip whole items that cannot touch this band.
+          // Skip whole items that cannot touch this band. Binning individual
+          // triangles was measured and is slower: the pass costs more than the
+          // setup it saves.
           if (projected[index].max_y < static_cast<float>(first) ||
               projected[index].min_y >= static_cast<float>(last)) {
             continue;

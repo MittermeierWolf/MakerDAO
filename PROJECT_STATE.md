@@ -902,8 +902,9 @@ threads (verificado com `cmp`). Escalas: `DAO_SOFTWARE_THREADS`, timing em
 `DAO_SOFTWARE_TIMING`. Loop interativo 640×480, 40 quadros: 2997 ms → 2466 ms
 (resto é build da cena). Depois: projeção paralela, culling por bbox de tela por
 faixa, `1/w` cacheado e empacotamento ARGB paralelo → raster 640×480 de
-**32,0 ms para 13,5–16,4 ms**, saída byte-idêntica (640×480 e 800×600). Próximo
-ganho exige binning de triângulos por faixa.
+**32,0 ms para 13,5–16,4 ms**, saída byte-idêntica (640×480 e 800×600). Binning por triângulo foi tentado e **é mais lento** (36,0 ms serial / 21,5–23,8
+paralelo) — revertido com o número registrado. Próximo ganho provável: pool de
+threads persistente (spawn custa ~1,4 ms/quadro).
 
 ## Next Move
 
@@ -1056,8 +1057,9 @@ threads (verificado com `cmp`). Escalas: `DAO_SOFTWARE_THREADS`, timing em
 `DAO_SOFTWARE_TIMING`. Loop interativo 640×480, 40 quadros: 2997 ms → 2466 ms
 (resto é build da cena). Depois: projeção paralela, culling por bbox de tela por
 faixa, `1/w` cacheado e empacotamento ARGB paralelo → raster 640×480 de
-**32,0 ms para 13,5–16,4 ms**, saída byte-idêntica (640×480 e 800×600). Próximo
-ganho exige binning de triângulos por faixa.
+**32,0 ms para 13,5–16,4 ms**, saída byte-idêntica (640×480 e 800×600). Binning por triângulo foi tentado e **é mais lento** (36,0 ms serial / 21,5–23,8
+paralelo) — revertido com o número registrado. Próximo ganho provável: pool de
+threads persistente (spawn custa ~1,4 ms/quadro).
 
 ## Next Move (anterior)
 
