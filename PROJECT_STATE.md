@@ -935,7 +935,10 @@ Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    5.000). Materiais de sala resolvem (11/13 com difusa). `BLK_Master`/`black` são
    materiais de **bloqueio sem textura** (`BLK_Master.mao` tem lista de texturas
    vazia) e passaram a ser descartados (escape `DAO_SHOW_BLOCKOUT=1`). Vista de
-   área inteira/overhead é a confiável; enquadramentos internos seguem abertos. Ferramentas de
+   área inteira/overhead é a confiável; enquadramentos internos seguem abertos.
+   Tentativa de usar câmera de `.cut` como oráculo: 0 de 400 cuts casam com tags
+   do templo (atores de cutscene não usam `urn200cr_*`), então esse atalho não
+   existe; o vínculo é por `CutActor.tag`/`index`. Ferramentas de
    diagnóstico já disponíveis: `--yaw`, `--pitch`,
    `--exclude <substr>` e contadores `raster triangles/fragments/drawn` sob
    `DAO_AREA_DEBUG=1`. Pendente: piso do interior (vazio no chão em `lak401d`), culling por

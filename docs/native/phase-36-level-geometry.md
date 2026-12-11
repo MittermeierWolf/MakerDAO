@@ -233,6 +233,20 @@ provavelmente está dentro/colada de uma superfície grande, e não há como
 distinguir isso hoje sem testar culling (feito: `DAO_CULL=1/2` não muda) nem
 sem uma câmera de inspeção orbital. Registrado como aberto.
 
+## Tentativa de usar câmera de cutscene como oráculo (negativa)
+
+A ideia era pegar uma posição de câmera **autorada** num `.cut` em vez de chutar
+coordenadas. Sondagem: varrer os primeiros 400 dos 3.698 `.cut` procurando atores
+com tag do templo (`urn200*`, `genitivi`, `cultist`).
+
+Resultado: **0 de 400**. Ou seja, os atores de cutscene não usam as tags da área
+(`urn200cr_*`), então esse casamento não serve como atalho — o vínculo correto é
+por `CutActor.tag`/`index` mapeado no `.cut` + `.cut` de área, não por prefixo.
+
+Também testado: isolar a sala 8 (`--room-radius 12`, 13 modelos) e olhar de 30
+unidades com pitch 0.6 → quadro vazio; a câmera/orientação nesse ponto continua
+não confiável. A vista de **área inteira** segue sendo a única reprodutível.
+
 ## Pendências
 
 - Texturas e materiais dos modelos de sala (o caminho de material já existe no
