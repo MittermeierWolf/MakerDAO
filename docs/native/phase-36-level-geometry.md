@@ -247,7 +247,22 @@ Também testado: isolar a sala 8 (`--room-radius 12`, 13 modelos) e olhar de 30
 unidades com pitch 0.6 → quadro vazio; a câmera/orientação nesse ponto continua
 não confiável. A vista de **área inteira** segue sendo a única reprodutível.
 
-## `--at` agora usa coordenadas de área (bug de espaço corrigido)
+## `--at` agora usa coordenadas de área (mapeamento correto)
+
+O `y_up_to_z_up` mapeia área `(x, y, z)` para **`(x, z, -y)`** (conferido na
+própria matriz), e não `(x, -z, y)` como eu havia escrito antes. Com o par
+trocado, um alvo em `(-16, 44, 2)` caía em `z = 44` enquanto **toda** a geometria
+da área vive em `z ∈ [-96.9, 11.2]` — resultado: quadro preto, sem nenhum
+fragmento. Corrigido, o mesmo `--at` passa a rasterizar de verdade
+(`triangles 32.776, fragments 1.160.451`).
+
+O que isso mostra: as vistas internas anteriores não falhavam por projeção, e sim
+porque o alvo estava acima do nível. Corrigido o mapeamento, `--at (-16, 44, 2)`
+a 18 unidades cai **dentro** de uma parede (faixas planas) — o próximo passo para
+"olhar de dentro" é um teste de colisão de câmera (`afastar até sair da malha`)
+ou usar a altura do grid de navegação como referência de piso.
+
+## Registro anterior
 
 O `--at` recebia coordenadas na mesma ordem da área (`.are`/`.rml`/nav grid:
 X, Y, Z), mas o renderer trabalha no espaço trocado por `y_up_to_z_up`

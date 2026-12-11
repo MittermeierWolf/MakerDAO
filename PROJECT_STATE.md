@@ -936,9 +936,11 @@ Corrigido o "vidro quebrado" das vistas internas: o rasterizador agora
    materiais de **bloqueio sem textura** (`BLK_Master.mao` tem lista de texturas
    vazia) e passaram a ser descartados (escape `DAO_SHOW_BLOCKOUT=1`). Vista de
    área inteira/overhead é a confiável; enquadramentos internos seguem abertos.
-   Corrigido: `--at` estava em espaço de área e o renderer em espaço trocado
-   (`y_up_to_z_up`), então alvo e culling discordavam; agora converte uma vez
-   (`(x,-z,y)`) e o culling volta a manter geometria. Close ainda preto — aberto.
+   Corrigido: `--at` estava em espaço de área e o renderer em espaço trocado;
+   o mapeamento certo é `(x, z, -y)` (era `(x,-z,y)`), que colocava o alvo ~40-90
+   unidades acima do nível (geometria vive em z ∈ [-96.9, 11.2]) → quadro preto.
+   Agora renderiza; `--at (-16,44,2)` a 18 unidades fica **dentro** de uma parede,
+   então o próximo passo é colisão de câmera / usar altura do nav grid.
    Tentativa de usar câmera de `.cut` como oráculo: 0 de 400 cuts casam com tags
    do templo (atores de cutscene não usam `urn200cr_*`), então esse atalho não
    existe; o vínculo é por `CutActor.tag`/`index`. Ferramentas de

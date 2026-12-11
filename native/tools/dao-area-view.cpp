@@ -1619,9 +1619,12 @@ int main(int argc, char** argv) {
       // ``.rml`` and navigation grid use). The renderer works in the swapped
       // space (``y_up_to_z_up``), so convert here — once, for both the camera
       // and the culling anchor.
+      // ``y_up_to_z_up`` maps area ``(x, y, z)`` to ``(x, z, -y)`` (see the
+      // matrix in ``y_up_to_z_up``), not ``(x, -z, y)``; using the wrong pair
+      // put the target 40-90 units above the level and the frame came out black.
       center_x = static_cast<float>(look_at[0]);
-      center_y = static_cast<float>(-look_at[2]);
-      center_z = static_cast<float>(look_at[1]);
+      center_y = static_cast<float>(look_at[2]);
+      center_z = static_cast<float>(-look_at[1]);
       if (!distance_given) {
         distance = 6.0F;
       }
