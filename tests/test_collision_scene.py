@@ -127,3 +127,38 @@ def test_static_world_bits_separate_level_geometry_from_actors():
     assert is_static_world(SimpleNamespace(collision_mask=0x80010000))
     assert not is_static_world(SimpleNamespace(collision_mask=0x81000002))
     assert not is_static_world(SimpleNamespace(collision_mask=0))
+
+
+def _quad_soup(z: float):
+    from array import array
+
+    from dao_port.collision_scene import TriangleSoup
+
+    vertices = array("f", [-1.0, -1.0, z, 1.0, -1.0, z, 1.0, 1.0, z, -1.0, 1.0, z])
+    triangles = array("i", [0, 1, 2, 0, 2, 3])
+    return TriangleSoup(vertices, triangles, array("i", [0, 0]), (-1.0, -1.0, z), (1.0, 1.0, z))
+
+
+def test_height_at_finds_the_floor_under_a_point():
+    from dao_port.collision_scene import height_at
+
+    soup = _quad_soup(5.0)
+    assert height_at(soup, 0.0, 0.0) == pytest.approx(5.0)
+    assert height_at(soup, 0.9, -0.9) == pytest.approx(5.0)
+    # Outside the quad there is no support at all.
+    assert height_at(soup, 2.0, 0.0) is None
+
+
+def test_height_at_picks_the_highest_surface_below_the_ceiling():
+    from array import array
+
+    from dao_port.collision_scene import TriangleSoup, height_at
+
+    lower = _quad_soup(1.0)
+    upper = _quad_soup(3.0)
+    vertices = array("f", list(lower.vertices) + list(upper.vertices))
+    triangles = array("i", list(lower.triangles) + [i + 4 for i in upper.triangles])
+    soup = TriangleSoup(vertices, triangles, array("i", [0] * 4), (-1.0, -1.0, 1.0), (1.0, 1.0, 3.0))
+    assert height_at(soup, 0.0, 0.0) == pytest.approx(3.0)
+    # A ceiling below the upper slab leaves only the lower one.
+    assert height_at(soup, 0.0, 0.0, ceiling=2.0) == pytest.approx(1.0)

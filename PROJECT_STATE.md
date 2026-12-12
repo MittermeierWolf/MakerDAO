@@ -802,6 +802,12 @@ de referência e dados.
   personagem `0x2`, grupo sempre 0. `is_static_world()` separa 84 formas estáticas
   de 1 não estática em 170 `.phy` de duas áreas. O significado de cada bit continua
   não decodificado, então a regra é correlação, não formato.
+- **Consulta de piso por colisão** (`height_at` em `collision_scene.py`): raio para
+  baixo contra o soup de triângulos em espaço de mundo, com `--floor X Y` em
+  `dao_port.area_collision`. Medido em `lak401d` (19.466 triângulos):
+  `(-11.52, 16.40)` → altura **1,256**, suportado; `(3.0, 79.70)` → **sem apoio**.
+  É o primeiro teste que responde "existe chão aqui?" a partir da geometria, e não
+  de uma célula de nav grid.
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.

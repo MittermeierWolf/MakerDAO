@@ -460,6 +460,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-models", action="store_true", help="skip the .phy models")
     parser.add_argument("--no-model-list", action="store_true", help="omit per-model rows")
     parser.add_argument("--max-triangles", type=int, default=DEFAULT_MAX_TRIANGLES)
+    parser.add_argument(
+        "--floor",
+        nargs=2,
+        type=float,
+        metavar=("X", "Y"),
+        help="print the floor height under this point instead of the whole scene",
+    )
+    parser.add_argument("--ceiling", type=float, default=None, help="ignore surfaces above Z")
     parser.add_argument("--pretty", action="store_true", help="indent JSON output")
     parser.add_argument("-v", "--verbose", action="store_true", help="log assembly details")
     args = parser.parse_args(argv)
@@ -475,6 +483,25 @@ def main(argv: list[str] | None = None) -> int:
         include_models=not args.no_models,
         root=args.root,
     )
+    if args.floor is not None:
+        from .collision_scene import height_at
+
+        x, y = args.floor
+        height = height_at(collision.soup, x, y, args.ceiling)
+        print(
+            json.dumps(
+                {
+                    "x": x,
+                    "y": y,
+                    "height": height,
+                    "supported": height is not None,
+                    "triangles": collision.triangle_count,
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0 if height is not None else 1
+
     print(
         json.dumps(
             to_dict(collision, not args.no_model_list),

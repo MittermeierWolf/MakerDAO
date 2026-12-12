@@ -339,6 +339,43 @@ def build_triangle_soup(
     )
 
 
+def height_at(soup: TriangleSoup, x: float, y: float,
+              ceiling: float | None = None) -> float | None:
+    """Highest triangle surface under ``(x, y)``, ignoring anything above ``ceiling``.
+
+    Straight-down ray against the world-space soup: a triangle counts when the point
+    is inside it in the XY plane, and its interpolated Z is the floor height there.
+    Returns ``None`` when nothing is under the point, which is what makes it usable
+    as a support query rather than a blind "assume ground" test.
+    """
+    vertices = soup.vertices
+    triangles = soup.triangles
+    best: float | None = None
+    for index in range(0, len(triangles) - 2, 3):
+        a = triangles[index] * 3
+        b = triangles[index + 1] * 3
+        c = triangles[index + 2] * 3
+        ax, ay, az = vertices[a], vertices[a + 1], vertices[a + 2]
+        bx, by, bz = vertices[b], vertices[b + 1], vertices[b + 2]
+        cx, cy, cz = vertices[c], vertices[c + 1], vertices[c + 2]
+        # Barycentric test in the XY plane; degenerate (vertical) triangles are
+        # skipped because they cannot support anything.
+        determinant = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+        if -1e-9 < determinant < 1e-9:
+            continue
+        weight_a = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / determinant
+        weight_b = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / determinant
+        weight_c = 1.0 - weight_a - weight_b
+        if weight_a < -1e-6 or weight_b < -1e-6 or weight_c < -1e-6:
+            continue
+        z = weight_a * az + weight_b * bz + weight_c * cz
+        if ceiling is not None and z > ceiling:
+            continue
+        if best is None or z > best:
+            best = z
+    return best
+
+
 def group_histogram(scene: CollisionScene) -> dict[str, int]:
     counts: dict[str, int] = {}
     for actor in scene.actors:
