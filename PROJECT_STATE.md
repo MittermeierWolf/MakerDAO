@@ -907,6 +907,11 @@ direção do olhar, Q/E desce/sobe, Shift 4×, botão direito + mouse gira. Veri
 headless: 600 quadros de `--auto-forward` movem a câmera paralela ao vetor de visão
 (`(-7,61,14,76,-64,19)` → `(-3,95,12,39,-69,54)`).
 
+Entrada de teclado corrigida: rotação por estado (não por auto-repeat), `D`/`F`
+usavam a variável errada, yaw invertido, strafe `(cos yaw, 0, sin yaw)` e sinais do
+mouse. WASD "não fazia nada" no modo walk porque a célula do salão não é
+caminhável — `F` (agora funcionando) alterna para a câmera livre.
+
 ## Next Move
 
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
@@ -1083,6 +1088,11 @@ Câmera livre: `--fly` (ou tecla `F`) desacopla a câmera do jogador — WASD na
 direção do olhar, Q/E desce/sobe, Shift 4×, botão direito + mouse gira. Verificado
 headless: 600 quadros de `--auto-forward` movem a câmera paralela ao vetor de visão
 (`(-7,61,14,76,-64,19)` → `(-3,95,12,39,-69,54)`).
+
+Entrada de teclado corrigida: rotação por estado (não por auto-repeat), `D`/`F`
+usavam a variável errada, yaw invertido, strafe `(cos yaw, 0, sin yaw)` e sinais do
+mouse. WASD "não fazia nada" no modo walk porque a célula do salão não é
+caminhável — `F` (agora funcionando) alterna para a câmera livre.
 
 ## Next Move (anterior)
 

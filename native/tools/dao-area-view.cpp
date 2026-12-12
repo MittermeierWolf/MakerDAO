@@ -2002,6 +2002,13 @@ int main(int argc, char** argv) {
       bool backward = false;
       bool strafe_left = false;
       bool strafe_right = false;
+      // Turning is driven by held state, not by key-repeat events: rotation used
+      // to advance only on OS auto-repeat, so pressing any other key stole the
+      // repeat and the camera stopped.
+      bool turn_left = false;
+      bool turn_right = false;
+      bool tilt_up = false;
+      bool tilt_down = false;
       bool running = true;
       int frame = 0;
       auto last = std::chrono::steady_clock::now();
@@ -2022,8 +2029,9 @@ int main(int argc, char** argv) {
             mouse_look = false;
             SDL_SetRelativeMouseMode(SDL_FALSE);
           } else if (event.type == SDL_MOUSEMOTION && mouse_look) {
-            cam_yaw -= static_cast<double>(event.motion.xrel) * 0.0035;
-            cam_pitch -= static_cast<double>(event.motion.yrel) * 0.0035;
+            // Mouse right turns right; mouse up looks up (pitch decreases).
+            cam_yaw += static_cast<double>(event.motion.xrel) * 0.0035;
+            cam_pitch += static_cast<double>(event.motion.yrel) * 0.0035;
           } else if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
             const bool down_state = event.type == SDL_KEYDOWN;
             switch (event.key.keysym.sym) {
@@ -2031,11 +2039,11 @@ int main(int argc, char** argv) {
               case SDLK_w: forward = down_state; break;
               case SDLK_s: backward = down_state; break;
               case SDLK_a: strafe_left = down_state; break;
-              case SDLK_d: strafe_right = down; break;
+              case SDLK_d: strafe_right = down_state; break;
               case SDLK_q: down = down_state; break;
               case SDLK_e: up = down_state; break;
               case SDLK_f:
-                if (down) {
+                if (down_state) {
                   fly_mode = !fly_mode;
                   if (fly_mode) {
                     fly_eye = orbit_eye({player_x, player_z + 1.5, -player_y}, cam_yaw,
@@ -2047,20 +2055,27 @@ int main(int argc, char** argv) {
                 break;
               case SDLK_LSHIFT:
               case SDLK_RSHIFT: boost = down_state; break;
-              case SDLK_LEFT: if (down_state) cam_yaw += 0.08; break;
-              case SDLK_RIGHT: if (down_state) cam_yaw -= 0.08; break;
-              case SDLK_UP: if (down_state) cam_pitch += 0.05; break;
-              case SDLK_DOWN: if (down_state) cam_pitch -= 0.05; break;
+              // Yaw grows to the right (forward is (sin yaw, cos yaw)).
+              case SDLK_LEFT: turn_left = down_state; break;
+              case SDLK_RIGHT: turn_right = down_state; break;
+              // Pitch grows downwards (forward.y is -sin pitch).
+              case SDLK_UP: tilt_up = down_state; break;
+              case SDLK_DOWN: tilt_down = down_state; break;
               default: break;
             }
           }
         }
 
-        cam_pitch = std::clamp(cam_pitch, -1.35, 1.35);
         const auto now = std::chrono::steady_clock::now();
         double dt = std::chrono::duration<double>(now - last).count();
         last = now;
         dt = std::clamp(dt, 0.001, 0.05);
+
+        const double turn_rate = 1.9;  // radians per second
+        const double tilt_rate = 1.2;  // radians per second
+        cam_yaw += ((turn_right ? 1.0 : 0.0) - (turn_left ? 1.0 : 0.0)) * turn_rate * dt;
+        cam_pitch += ((tilt_down ? 1.0 : 0.0) - (tilt_up ? 1.0 : 0.0)) * tilt_rate * dt;
+        cam_pitch = std::clamp(cam_pitch, -1.35, 1.35);
 
         const double move_forward = (forward ? 1.0 : 0.0) - (backward ? 1.0 : 0.0) +
                                     (auto_forward ? 1.0 : 0.0);
@@ -2073,7 +2088,9 @@ int main(int argc, char** argv) {
           const double cp = std::cos(cam_pitch);
           const std::array<double, 3> look{
               cp * std::sin(cam_yaw), -std::sin(cam_pitch), -cp * std::cos(cam_yaw)};
-          const std::array<double, 3> right{-std::cos(cam_yaw), 0.0, std::sin(cam_yaw)};
+          // Right of the look direction in the Y-up render space: yaw 0 looks
+          // along -z, so right is +x.
+          const std::array<double, 3> right{std::cos(cam_yaw), 0.0, std::sin(cam_yaw)};
           const double step = fly_speed * (boost ? 4.0 : 1.0) * dt;
           for (int axis = 0; axis < 3; ++axis) {
             fly_eye[axis] += look[axis] * move_forward * step + right[axis] * move_side * step;

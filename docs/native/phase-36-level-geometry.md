@@ -250,6 +250,14 @@ nela e `F` alterna em tempo real. Controles: **W/S** para frente/trás na direç
 do olhar, **A/D** strafe, **Q/E** desce/sobe no eixo do mundo, **Shift** acelera
 (4×), **botão direito + mouse** gira (mouse relativo), setas continuam girando.
 
+Giros agora vêm do **estado das teclas**, não do auto-repeat do SO: antes a
+rotação só avançava a cada evento repetido, então apertar qualquer outra tecla
+roubava o repeat e a câmera parava. `D` e `F` liam a variável errada (`down`, que
+é o flag de descida do Q), o que deixava D inoperante e F morto; corrigido para
+`down_state`. O sinal do yaw foi invertido para "seta esquerda gira para a
+esquerda" (forward é `(sin yaw, cos yaw)`), o vetor de strafe virou
+`(cos yaw, 0, sin yaw)` e o mouse passou a somar em vez de subtrair.
+
 Verificado sem janela (driver dummy): partindo de `(-7,61, 14,76, -64,19)` com
 `--auto-forward`, após 600 quadros a câmera está em `(-3,95, 12,39, -69,54)` —
 deslocamento paralelo ao vetor de visão `(cosP·sinY, −sinP, −cosP·cosY)` e com
