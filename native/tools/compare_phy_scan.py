@@ -105,7 +105,11 @@ def attrs_digest(scene) -> int:
             hasher.u8(0)
         else:
             hasher.u8(1)
-            hasher.u64(int(shape.group) & 0xFFFFFFFFFFFFFFFF)
+            # The hasher has no 64-bit write, so the value goes as two halves; the
+            # native side does exactly the same.
+            group = int(shape.group) & 0xFFFFFFFFFFFFFFFF
+            hasher.u32(group & 0xFFFFFFFF)
+            hasher.u32((group >> 32) & 0xFFFFFFFF)
         hasher.u32(int(shape.collision_mask) & 0xFFFFFFFF)
         hasher.u8(1 if shape.allow_emitter_spawn else 0)
         hasher.u8(1 if shape.fadeable else 0)

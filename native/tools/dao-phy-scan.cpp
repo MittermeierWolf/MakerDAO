@@ -148,7 +148,11 @@ struct Totals {
       hasher.u8(0);
     } else {
       hasher.u8(1);
-      hasher.u64(static_cast<std::uint64_t>(*shape.group));
+      // Two 32-bit halves: the hasher has no 64-bit write, and the oracle spends
+      // the same two words.
+      const auto group = static_cast<std::uint64_t>(*shape.group);
+      hasher.u32(static_cast<std::uint32_t>(group & 0xFFFFFFFFU));
+      hasher.u32(static_cast<std::uint32_t>((group >> 32) & 0xFFFFFFFFU));
     }
     hasher.u32(shape.collision_mask);
     hasher.u8(shape.allow_emitter_spawn.value_or(false) ? 1 : 0);
