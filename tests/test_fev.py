@@ -96,3 +96,67 @@ def test_retail_event_file_decodes():
     assert fev.wave_banks
     assert fev.categories[0].name
     assert fev.unparsed_bytes > 0  # the event section is documented as undecoded
+
+
+def build_sound_table(records: list[tuple[str, str, int, int, int]]) -> bytes:
+    """Build the trailing wave -> event table (16-byte preamble, then records)."""
+    table = struct.pack("<IIII", 0, len(records), 0, 100)
+    for wave, event, index, duration, volume in records:
+        table += make_string(wave) + make_string(event)
+        table += struct.pack("<IIII", index, duration, 0, volume)
+    return table
+
+
+def test_extracts_wave_event_table_when_it_matches_the_bank():
+    from dao_port.fev import extract_sound_table
+
+    root = build_category("master", [])
+    table = build_sound_table(
+        [
+            ("a.wav", "vo_line", 0, 1200, 100),
+            ("b.wav", "vo_line", 1, 2400, 100),
+        ]
+    )
+    payload = build_fev([("bank_one", 4, 2)], root) + table
+    entries, bank = extract_sound_table(payload, {"bank_one": ["b.wav", "a.wav"]})
+    # The bank order is b, a; the table claims a=0 which is b.wav, so it must reject.
+    assert entries == ()
+    assert bank is None
+
+    entries, bank = extract_sound_table(payload, {"bank_one": ["a.wav", "b.wav"]})
+    assert bank == "bank_one"
+    assert [entry.event for entry in entries] == ["vo_line", "vo_line"]
+    assert [entry.sample_index for entry in entries] == [0, 1]
+    assert entries[0].duration_ms == 1200
+
+
+def test_table_without_matching_bank_is_rejected():
+    from dao_port.fev import extract_sound_table
+
+    payload = build_fev([("bank_one", 4, 2)], build_category("master", [])) + build_sound_table(
+        [("a.wav", "vo_line", 0, 1200, 100)]
+    )
+    entries, bank = extract_sound_table(payload, {"bank_one": ["c.wav"]})
+    assert (entries, bank) == ((), None)
+
+
+@pytest.mark.skipif(not INSTALL.is_dir(), reason="retail installation not present")
+def test_retail_voice_file_maps_waves_to_events():
+    from dao_port.fev import extract_sound_table
+    from dao_port.fsb import read_fsb_bytes
+    from dao_port.loose_files import LooseFileIndex
+
+    index = LooseFileIndex(INSTALL, extensions={"fev", "fsb"})
+    name = "Addins/dao_prc_cp_1/module/audio/vo/en-us/vo/kcc000_dog.fev"
+    payload = index.read(name)
+    bank = read_fsb_bytes(index.read("Addins/dao_prc_cp_1/module/audio/vo/en-us/vo/kcc000_dog.fsb"))
+    entries, bank_name = extract_sound_table(payload, {bank_name_of(name): [s.name for s in bank.samples]})
+    assert bank_name == bank_name_of(name)
+    assert len(entries) == 10
+    for entry in entries:
+        assert bank.samples[entry.sample_index].name == entry.wave
+        assert entry.event == "kcc000_dog"
+
+
+def bank_name_of(fev_path: str) -> str:
+    return fev_path.rsplit("/", 1)[-1][:-4]

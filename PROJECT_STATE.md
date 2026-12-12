@@ -761,10 +761,13 @@ de referência e dados.
   13859 failed 0`, digest `97985aba486a4dab`, `diff` = 0 linhas; 2.450 wave banks
   resolvem para `.fsb` existente e 11 não (nomes de barramento como
   `master_reverb`/`audio_categories`, que não são bancos de amostra).
-  **Eventos não decodificados**: o layout do FEV1 passa 2–6 bytes do fim dos
-  arquivos e o primeiro evento diverge com word de modo zero; o rabo do arquivo
-  tem pares nome-de-wave ↔ nome-de-evento (`416700_m.wav` ↔ `kcc000_dog`), que é a
-  ligação que falta.
+  **Mapeamento evento → amostra derivado** (`extract_sound_table`): tabela final
+  com `(wave, evento, índice da amostra, duração_ms, volume)`, localizada por
+  conteúdo e **validada contra o `.fsb`** (nome tem de casar e índice tem de
+  apontar para a mesma amostra). Cobertura: **2.336 de 2.417 arquivos (96,6%)**,
+  **45.091 entradas**; 12 sem banco de amostras, 69 não verificados (variantes de
+  idioma de VO). Os objetos de evento em si (parâmetros, camadas) continuam sem
+  decodificação: o layout herdado do FEV1 passa 2–6 bytes do fim de todo arquivo.
 - Doc: `docs/native/phase-40-audio-fsb.md`; origem dos layouts registrada em
   `THIRD_PARTY.md` (xoreos `6774724`, GPLv3).
 

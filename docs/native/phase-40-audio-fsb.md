@@ -95,13 +95,47 @@ Varredura completa: `files 2417 categories 13859 failed 0`, digest
 (`master_reverb`, `audio_categories`, `conv_TEMPLATE_SOUND_BANK_NAME`) e um banco
 que não vem nesta edição (`pre440cs_ogre_bank01`) — não são erro de parsing.
 
-**A seção de eventos NÃO foi decodificada, e isso é uma decisão medida.** Aplicar o
+**Eventos: estrutura dos objetos não decodificada** (fora a tabela abaixo). Aplicar o
 layout do FEV1 (xoreos) ao que vem depois da árvore de categorias faz o cursor
 passar 2–6 bytes do fim de *todos* os arquivos, e o primeiro evento diverge com
 `mode == 0`. O rabo de um `.fev` de voz mostra pares nome-de-wave ↔ nome-de-evento
 (`416700_m.wav` ↔ `kcc000_dog`), então a ligação existe e é recuperável — mas exige
 derivação própria, não layout herdado. `unparsed_bytes` expõe quanto ficou sem ler
 em cada arquivo, e a projeção do digest **não** inclui bytes não verificados.
+
+## Evento → amostra (derivado dos arquivos, verificado contra o banco)
+
+O `.fev` guarda uma tabela final que liga cada amostra do wave bank a um evento.
+Estrutura, medida nos arquivos:
+
+```
+u32 0
+u32 count
+u32 0
+u32 volume padrão (100)
+por registro: string wave, string evento, u32 índice da amostra,
+              u32 duração em ms, u32 0, u32 volume
+```
+
+Como não há um header estável entre arquivos, a tabela é **localizada por conteúdo e
+validada contra o `.fsb`**: só é aceita quando cada nome de wave casa com o banco
+declarado **e** o índice do registro aponta exatamente para a amostra de mesmo
+nome. Um acerto por coincidência não satisfaz as duas condições ao mesmo tempo.
+
+Verificação nos 2.417 `.fev` do install:
+
+```
+tabelas verificadas 2336 (96,6%)   entradas 45091
+sem banco de amostras 12           não verificadas 69 (2,9%)
+```
+
+Os 69 restantes são quase todos variantes de idioma de VO (`pl-pl`, `ru-ru`) cujo
+banco tem nomes divergentes do que o `.fev` cita — ficam sem tabela em vez de
+serem adivinhados. Numa amostra conferida à mão (`kcc000_dog.fev`), os 10 registros
+usam os índices 0–9 numa permutação completa e `duration_ms` bate com
+`length / frequency` dentro do atraso do encoder MP3 (ex.: 4.231 ms medidos contra
+4.272 ms de 102.528 amostras a 24 kHz), por isso a duração fica marcada como
+**inferida**, não provada.
 
 ## Limites e próximo passo
 

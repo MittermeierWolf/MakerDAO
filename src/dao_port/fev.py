@@ -201,6 +201,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", help="installation root (opened read-only)")
     parser.add_argument("--limit", type=int, default=0, help="stop after N files")
+    parser.add_argument(
+        "--sounds",
+        action="store_true",
+        help="also extract the wave -> event table (validated against the .fsb banks)",
+    )
     args = parser.parse_args(argv)
 
     manager = ResourceManager(args.root, use_cache=False)
@@ -212,8 +217,12 @@ def main(argv: list[str] | None = None) -> int:
         path.rsplit("/", 1)[-1].lower() for path in manager.list_loose_extension("fsb")
     }
 
+    from .fsb import read_fsb_bytes
+
     files = 0
     categories = 0
+    tables = 0
+    sound_entries = 0
     resolved = 0
     unresolved: list[str] = []
     failures: list[str] = []
@@ -227,6 +236,20 @@ def main(argv: list[str] | None = None) -> int:
             continue
         files += 1
         categories += len(fev.all_categories())
+        if args.sounds and fev.wave_banks:
+            banks: dict[str, list[str]] = {}
+            for wave_bank in fev.wave_banks:
+                try:
+                    parsed = read_fsb_bytes(manager.read_loose(wave_bank.name + ".fsb"))
+                except (OSError, ValueError):
+                    continue
+                if parsed.samples:
+                    banks[wave_bank.name] = [sample.name for sample in parsed.samples]
+            if banks:
+                table, _bank = extract_sound_table(manager.read_loose(name), banks)
+                if table:
+                    tables += 1
+                    sound_entries += len(table)
         for bank in fev.wave_banks:
             if f"{bank.name.lower()}.fsb" in banks_on_disk:
                 resolved += 1
@@ -239,10 +262,134 @@ def main(argv: list[str] | None = None) -> int:
         f"files {files} categories {categories} wavebanks resolved {resolved} "
         f"unresolved {len(unresolved)} failed {len(failures)}"
     )
+    if args.sounds:
+        print(f"sound tables {tables} entries {sound_entries}")
     print(f"digest {total:016x}")
     for item in (failures + unresolved)[:10]:
         print("  !", item)
     return 0 if not failures else 1
+
+
+
+
+@dataclass(frozen=True)
+class FevSoundEntry:
+    """One wave → event mapping of a ``.fev``.
+
+    ``sample_index`` was verified against the wave bank: the named sample at that
+    index carries the same base name. ``duration_ms`` matches the bank's sample
+    length / frequency to within the MP3 encoder delay and is therefore inferred,
+    not proven.
+    """
+
+    wave: str
+    event: str
+    sample_index: int
+    duration_ms: int
+    volume: int
+
+
+def _read_prefixed(view: memoryview, cursor: int, limit: int = 200) -> tuple[str, int] | None:
+    import struct as _struct
+
+    if cursor + 4 > len(view):
+        return None
+    length = _struct.unpack_from("<I", view, cursor)[0]
+    if not 2 <= length <= limit or cursor + 4 + length > len(view):
+        return None
+    raw = bytes(view[cursor + 4 : cursor + 4 + length])
+    if not raw.endswith(b"\x00"):
+        return None
+    text = raw[:-1].decode("ascii", "replace")
+    if any(ord(character) < 32 for character in text):
+        return None
+    return text, cursor + 4 + length
+
+
+def extract_sound_table(
+    data: bytes | bytearray | memoryview,
+    bank_samples: dict[str, list[str]],
+) -> tuple[tuple[FevSoundEntry, ...], str | None]:
+    """Locate the wave → event table and validate it against the wave banks.
+
+    The table has no self-describing header that survives across files, so it is
+    found by matching its wave names to the sample names of the banks the file
+    declares. A candidate is accepted only when *every* record's name resolves in
+    the same bank **and** the record's index points at that exact sample — a
+    coincidence cannot satisfy both. ``bank_samples`` maps bank name to its sample
+    names in table order.
+    """
+    import os
+    import struct as _struct
+
+    fev = read_fev_bytes(data)
+    view = memoryview(data)
+    wanted: dict[str, set[str]] = {
+        name: {os.path.basename(sample).lower() for sample in samples}
+        for name, samples in bank_samples.items()
+        if samples
+    }
+    if not wanted:
+        return (), None
+    everything = set().union(*wanted.values())
+
+    cursor = len(view) - fev.unparsed_bytes
+    limit = len(view) - 4
+    while cursor < limit:
+        head = _read_prefixed(view, cursor)
+        if head is None:
+            cursor += 1
+            continue
+        text, after = head
+        if os.path.basename(text).lower() not in everything:
+            cursor += 1
+            continue
+        preamble = cursor - 16
+        if preamble < 0:
+            cursor += 1
+            continue
+        count = _struct.unpack_from("<I", view, preamble + 4)[0]
+        if not 1 <= count <= 5000:
+            cursor += 1
+            continue
+        records: list[tuple[str, str, int, int, int]] = []
+        walk = cursor
+        for _ in range(count):
+            wave = _read_prefixed(view, walk)
+            if wave is None:
+                break
+            event = _read_prefixed(view, wave[1])
+            if event is None:
+                break
+            walk = event[1]
+            if walk + 16 > len(view):
+                break
+            index, duration, _unused, volume = _struct.unpack_from("<IIII", view, walk)
+            walk += 16
+            records.append((wave[0], event[0], index, duration, volume))
+        for bank_name, samples in wanted.items():
+            ordered = bank_samples[bank_name]
+            if not records:
+                continue
+            if all(
+                os.path.basename(record[0]).lower() in samples
+                and record[2] < len(ordered)
+                and os.path.basename(ordered[record[2]]).lower() == os.path.basename(record[0]).lower()
+                for record in records
+            ):
+                entries = tuple(
+                    FevSoundEntry(
+                        wave=record[0],
+                        event=record[1],
+                        sample_index=record[2],
+                        duration_ms=record[3],
+                        volume=record[4],
+                    )
+                    for record in records
+                )
+                return entries, bank_name
+        cursor += 1
+    return (), None
 
 
 if __name__ == "__main__":  # pragma: no cover - CLI entry point
