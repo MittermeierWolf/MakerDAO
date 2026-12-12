@@ -60,7 +60,7 @@ bool g_available = false;
 
 class VulkanBackend final : public Backend {
  public:
-  VulkanBackend();
+  explicit VulkanBackend(const WindowTarget* target);
   ~VulkanBackend() override;
 
   void begin_frame(std::int32_t width, std::int32_t height, Color clear) override;
@@ -163,15 +163,42 @@ class VulkanBackend final : public Backend {
   std::size_t palette_cursor_ = 0;
 
 
+  // Optional window target: when present, frames are blitted to a swapchain and
+  // presented instead of being copied back to host memory.
+  const WindowTarget* target_ = nullptr;
+  VkSurfaceKHR surface_ = VK_NULL_HANDLE;
+  VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
+  VkFormat swap_format_ = VK_FORMAT_B8G8R8A8_UNORM;
+  VkExtent2D swap_extent_{0, 0};
+  std::vector<VkImage> swap_images_;
+  std::vector<VkImageView> swap_views_;
+  VkSemaphore image_available_ = VK_NULL_HANDLE;
+  VkSemaphore render_finished_ = VK_NULL_HANDLE;
+  std::uint32_t swap_index_ = 0;
+  bool swap_acquired_ = false;
+
+  [[nodiscard]] bool presenting() const noexcept { return swapchain_ != VK_NULL_HANDLE; }
+  void create_swapchain();
+  void destroy_swapchain();
+
   std::int32_t width_ = 0;
   std::int32_t height_ = 0;
   bool recording_ = false;
 };
 
-VulkanBackend::VulkanBackend() {
+VulkanBackend::VulkanBackend(const WindowTarget* target) : target_(target) {
   create_instance();
+  if (target_ != nullptr) {
+    surface_ = target_->create_surface(instance_);
+    if (surface_ == VK_NULL_HANDLE) {
+      throw std::runtime_error("vulkan surface creation failed");
+    }
+  }
   create_device();
   create_command_resources();
+  if (target_ != nullptr) {
+    create_swapchain();
+  }
 
   VkSamplerCreateInfo sampler{};
   sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -260,6 +287,11 @@ VulkanBackend::~VulkanBackend() {
   vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
   vkDestroyPipeline(device_, pipeline_, nullptr);
   vkDestroyPipelineLayout(device_, pipeline_layout_, nullptr);
+  destroy_swapchain();
+  if (surface_ != VK_NULL_HANDLE) {
+    vkDestroySurfaceKHR(instance_, surface_, nullptr);
+    surface_ = VK_NULL_HANDLE;
+  }
   vkDestroyRenderPass(device_, render_pass_, nullptr);
   vkDestroyDescriptorSetLayout(device_, ubo_layout_, nullptr);
   vkDestroyDescriptorSetLayout(device_, texture_layout_, nullptr);
@@ -281,11 +313,17 @@ void VulkanBackend::create_instance() {
       has_layer("VK_LAYER_KHRONOS_validation")) {
     layers.push_back("VK_LAYER_KHRONOS_validation");
   }
+  std::vector<const char*> extensions;
+  if (target_ != nullptr) {
+    extensions = target_->instance_extensions;
+  }
   VkInstanceCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   info.pApplicationInfo = &app;
   info.enabledLayerCount = static_cast<std::uint32_t>(layers.size());
   info.ppEnabledLayerNames = layers.empty() ? nullptr : layers.data();
+  info.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
+  info.ppEnabledExtensionNames = extensions.empty() ? nullptr : extensions.data();
   const auto result = vkCreateInstance(&info, nullptr, &instance_);
   if (result != VK_SUCCESS) {
     throw std::runtime_error(error_text("vkCreateInstance", result));
@@ -324,10 +362,16 @@ void VulkanBackend::create_device() {
   queue.queueFamilyIndex = queue_family_;
   queue.queueCount = 1;
   queue.pQueuePriorities = &priority;
+  std::vector<const char*> device_extensions;
+  if (target_ != nullptr) {
+    device_extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+  }
   VkDeviceCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
   info.queueCreateInfoCount = 1;
   info.pQueueCreateInfos = &queue;
+  info.enabledExtensionCount = static_cast<std::uint32_t>(device_extensions.size());
+  info.ppEnabledExtensionNames = device_extensions.empty() ? nullptr : device_extensions.data();
   const auto result = vkCreateDevice(physical_, &info, nullptr, &device_);
   if (result != VK_SUCCESS) {
     throw std::runtime_error(error_text("vkCreateDevice", result));
@@ -787,6 +831,103 @@ void VulkanBackend::create_pipeline() {
   vkDestroyShaderModule(device_, modules[1], nullptr);
 }
 
+void VulkanBackend::create_swapchain() {
+  VkSurfaceCapabilitiesKHR caps{};
+  if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps) != VK_SUCCESS) {
+    throw std::runtime_error("vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed");
+  }
+  std::uint32_t format_count = 0;
+  vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &format_count, nullptr);
+  std::vector<VkSurfaceFormatKHR> formats(format_count);
+  vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &format_count, formats.data());
+  VkSurfaceFormatKHR chosen = formats.empty() ? VkSurfaceFormatKHR{VK_FORMAT_B8G8R8A8_UNORM,
+                                                                    VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}
+                                              : formats.front();
+  // Prefer a format the offscreen image can be blitted into without conversion
+  // surprises; fall back to whatever the surface offers.
+  for (const auto& candidate : formats) {
+    if (candidate.format == VK_FORMAT_R8G8B8A8_UNORM) {
+      chosen = candidate;
+      break;
+    }
+    if (candidate.format == VK_FORMAT_B8G8R8A8_UNORM) {
+      chosen = candidate;
+    }
+  }
+
+  const VkExtent2D extent =
+      caps.currentExtent.width != 0xFFFFFFFFU
+          ? caps.currentExtent
+          : VkExtent2D{static_cast<std::uint32_t>(width_ > 0 ? width_ : 1280),
+                       static_cast<std::uint32_t>(height_ > 0 ? height_ : 720)};
+
+  std::uint32_t image_count = caps.minImageCount + 1;
+  if (caps.maxImageCount > 0 && image_count > caps.maxImageCount) {
+    image_count = caps.maxImageCount;
+  }
+
+  VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+  info.surface = surface_;
+  info.minImageCount = image_count;
+  info.imageFormat = chosen.format;
+  info.imageColorSpace = chosen.colorSpace;
+  info.imageExtent = extent;
+  info.imageArrayLayers = 1;
+  info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  info.preTransform = caps.currentTransform;
+  info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+  info.presentMode = VK_PRESENT_MODE_FIFO_KHR;  // always supported; vsync
+  info.clipped = VK_TRUE;
+  if (vkCreateSwapchainKHR(device_, &info, nullptr, &swapchain_) != VK_SUCCESS) {
+    throw std::runtime_error("vkCreateSwapchainKHR failed");
+  }
+  swap_format_ = chosen.format;
+  swap_extent_ = extent;
+
+  std::uint32_t actual = 0;
+  vkGetSwapchainImagesKHR(device_, swapchain_, &actual, nullptr);
+  swap_images_.resize(actual);
+  vkGetSwapchainImagesKHR(device_, swapchain_, &actual, swap_images_.data());
+  swap_views_.resize(actual, VK_NULL_HANDLE);
+  for (std::size_t index = 0; index < swap_images_.size(); ++index) {
+    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    view.image = swap_images_[index];
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view.format = swap_format_;
+    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (vkCreateImageView(device_, &view, nullptr, &swap_views_[index]) != VK_SUCCESS) {
+      throw std::runtime_error("swapchain image view failed");
+    }
+  }
+
+  VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+  vkCreateSemaphore(device_, &semaphore, nullptr, &image_available_);
+  vkCreateSemaphore(device_, &semaphore, nullptr, &render_finished_);
+}
+
+void VulkanBackend::destroy_swapchain() {
+  if (image_available_ != VK_NULL_HANDLE) {
+    vkDestroySemaphore(device_, image_available_, nullptr);
+    image_available_ = VK_NULL_HANDLE;
+  }
+  if (render_finished_ != VK_NULL_HANDLE) {
+    vkDestroySemaphore(device_, render_finished_, nullptr);
+    render_finished_ = VK_NULL_HANDLE;
+  }
+  for (auto view : swap_views_) {
+    if (view != VK_NULL_HANDLE) {
+      vkDestroyImageView(device_, view, nullptr);
+    }
+  }
+  swap_views_.clear();
+  swap_images_.clear();
+  if (swapchain_ != VK_NULL_HANDLE) {
+    vkDestroySwapchainKHR(device_, swapchain_, nullptr);
+    swapchain_ = VK_NULL_HANDLE;
+  }
+}
+
 void VulkanBackend::create_targets(std::int32_t width, std::int32_t height) {
   destroy_targets();
   width_ = width;
@@ -982,6 +1123,18 @@ bool timing() { return std::getenv("DAO_VULKAN_TIMING") != nullptr; }
 
 void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color clear) {
   const auto started = std::chrono::steady_clock::now();
+  if (presenting()) {
+    const auto acquired = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX,
+                                                image_available_, VK_NULL_HANDLE, &swap_index_);
+    if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+      vkDeviceWaitIdle(device_);
+      destroy_swapchain();
+      create_swapchain();
+      vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, image_available_, VK_NULL_HANDLE,
+                            &swap_index_);
+    }
+    swap_acquired_ = true;
+  }
   if (!targets_ready_ || width != width_ || height != height_) {
     create_targets(width, height);
   }
@@ -1158,12 +1311,64 @@ Surface VulkanBackend::resolve() {
   recording_ = false;
   vkCmdEndRenderPass(command_);
 
-  VkBufferImageCopy region{};
-  region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  region.imageExtent = {static_cast<std::uint32_t>(width_), static_cast<std::uint32_t>(height_),
-                        1};
-  vkCmdCopyImageToBuffer(command_, color_image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                         readback_.buffer, 1, &region);
+  if (presenting() && swap_acquired_) {
+    // Move the rendered image to a blit source, blit it into the acquired
+    // swapchain image and hand that to the presentation engine.
+    VkImageMemoryBarrier to_source{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    to_source.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    to_source.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    to_source.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    to_source.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    to_source.image = color_image_;
+    to_source.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    to_source.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    to_source.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                         &to_source);
+
+    VkImageMemoryBarrier to_destination{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    to_destination.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    to_destination.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    to_destination.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    to_destination.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    to_destination.image = swap_images_[swap_index_];
+    to_destination.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    to_destination.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                         &to_destination);
+
+    VkImageBlit blit{};
+    blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.srcOffsets[1] = {width_, height_, 1};
+    blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.dstOffsets[1] = {static_cast<std::int32_t>(swap_extent_.width),
+                          static_cast<std::int32_t>(swap_extent_.height), 1};
+    vkCmdBlitImage(command_, color_image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                   swap_images_[swap_index_], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                   VK_FILTER_NEAREST);
+
+    VkImageMemoryBarrier to_present{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    to_present.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    to_present.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    to_present.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    to_present.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    to_present.image = swap_images_[swap_index_];
+    to_present.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    to_present.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    to_present.dstAccessMask = 0;
+    vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                         &to_present);
+  } else {
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {static_cast<std::uint32_t>(width_), static_cast<std::uint32_t>(height_),
+                          1};
+    vkCmdCopyImageToBuffer(command_, color_image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           readback_.buffer, 1, &region);
+  }
   VkBufferMemoryBarrier to_host{};
   to_host.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
   to_host.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -1179,8 +1384,16 @@ Surface VulkanBackend::resolve() {
   if (end_result != VK_SUCCESS) {
     throw std::runtime_error(error_text("vkEndCommandBuffer", end_result));
   }
-  const VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1,
-                            &command_, 0, nullptr};
+  const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+  const VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                            nullptr,
+                            presenting() && swap_acquired_ ? 1U : 0U,
+                            presenting() && swap_acquired_ ? &image_available_ : nullptr,
+                            presenting() && swap_acquired_ ? &wait_stage : nullptr,
+                            1,
+                            &command_,
+                            presenting() && swap_acquired_ ? 1U : 0U,
+                            presenting() && swap_acquired_ ? &render_finished_ : nullptr};
   vkResetFences(device_, 1, &fence_);
   const auto submit_result = vkQueueSubmit(queue_, 1, &submit, fence_);
   if (submit_result != VK_SUCCESS) {
@@ -1188,6 +1401,17 @@ Surface VulkanBackend::resolve() {
   }
   vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX);
 
+  if (presenting() && swap_acquired_) {
+    VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+    present.waitSemaphoreCount = 1;
+    present.pWaitSemaphores = &render_finished_;
+    present.swapchainCount = 1;
+    present.pSwapchains = &swapchain_;
+    present.pImageIndices = &swap_index_;
+    vkQueuePresentKHR(queue_, &present);
+    swap_acquired_ = false;
+    return surface;  // presented: no pixels to hand back
+  }
   surface.rgba.resize(static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_) * 4);
   VkMappedMemoryRange range{};
   range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
@@ -1208,9 +1432,9 @@ Surface VulkanBackend::resolve() {
 
 }  // namespace
 
-std::unique_ptr<Backend> create_vulkan_backend() {
+std::unique_ptr<Backend> create_vulkan_backend(const WindowTarget* target) {
   try {
-    return std::make_unique<VulkanBackend>();
+    return std::make_unique<VulkanBackend>(target);
   } catch (const std::exception&) {
     return nullptr;
   }

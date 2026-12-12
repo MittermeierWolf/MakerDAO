@@ -891,6 +891,11 @@ Viewer interativo na GPU: `--interactive --backend vulkan` apresenta via textura
 `begin_frame` caiu de ~5,8 ms para 0,01 ms; `resolve` (readback) 2,46 ms a 480×360.
 Câmera interativa agora usa `--distance` (antes fixa em 6 m, entrava na parede).
 
+`--present`: janela Vulkan real (swapchain + blit + present FIFO). Verificado sob
+**Xvfb/X11** (captura de tela com geometria renderizada; ~5 ms/quadro a 640×480 sem
+vsync). Pendente: exercitar no WSI Wayland do desktop, e recriar swapchain em
+resize de forma mais ampla (hoje só em `VK_ERROR_OUT_OF_DATE_KHR`).
+
 ## Next Move
 
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
@@ -1051,6 +1056,11 @@ Viewer interativo na GPU: `--interactive --backend vulkan` apresenta via textura
 (sem swapchain). Buffers de malha agora ficam **cacheados entre quadros**:
 `begin_frame` caiu de ~5,8 ms para 0,01 ms; `resolve` (readback) 2,46 ms a 480×360.
 Câmera interativa agora usa `--distance` (antes fixa em 6 m, entrava na parede).
+
+`--present`: janela Vulkan real (swapchain + blit + present FIFO). Verificado sob
+**Xvfb/X11** (captura de tela com geometria renderizada; ~5 ms/quadro a 640×480 sem
+vsync). Pendente: exercitar no WSI Wayland do desktop, e recriar swapchain em
+resize de forma mais ampla (hoje só em `VK_ERROR_OUT_OF_DATE_KHR`).
 
 ## Next Move (anterior)
 

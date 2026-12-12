@@ -48,6 +48,7 @@
 
 #ifdef DAO_HAVE_SDL
 #include <SDL.h>
+#include <SDL_vulkan.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -657,6 +658,7 @@ int main(int argc, char** argv) {
   std::vector<std::string> exclude_models;
   bool debug_ids = false;
   bool use_vulkan = false;
+  bool present_to_window = false;
   bool interactive = false;
   int frames = 0;
   bool auto_forward = false;
@@ -699,6 +701,9 @@ int main(int argc, char** argv) {
     } else if (argument == "--backend" && index + 1 < argc) {
       const std::string value = argv[++index];
       use_vulkan = value == "vulkan";
+    } else if (argument == "--present") {
+      present_to_window = true;
+      use_vulkan = true;
     } else if (argument == "--interactive") {
       interactive = true;
     } else if (argument == "--frames" && index + 1 < argc) {
@@ -1545,8 +1550,46 @@ int main(int argc, char** argv) {
     // the caller, so no swapchain is involved yet).
     std::unique_ptr<dao::render::Backend> gpu_backend;
     dao::render::SoftwareBackend software_backend;
+#ifdef DAO_HAVE_SDL
+    SDL_Window* present_window = nullptr;
+    dao::render::WindowTarget window_target;
+    if (use_vulkan && present_to_window) {
+      // A Vulkan window must exist before the backend creates its instance, so
+      // the caller supplies the surface (and the instance extensions SDL needs).
+      if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        std::cerr << "dao-area-view: SDL_Init failed: " << SDL_GetError() << '\n';
+        return 1;
+      }
+      present_window = SDL_CreateWindow("Dragon Age area walk", SDL_WINDOWPOS_CENTERED,
+                                        SDL_WINDOWPOS_CENTERED, width, height,
+                                        SDL_WINDOW_VULKAN | SDL_WINDOW_SHOWN);
+      if (present_window == nullptr) {
+        std::cerr << "dao-area-view: Vulkan window failed: " << SDL_GetError() << '\n';
+        SDL_Quit();
+        return 1;
+      }
+      unsigned int extension_count = 0;
+      SDL_Vulkan_GetInstanceExtensions(present_window, &extension_count, nullptr);
+      std::vector<const char*> extensions(extension_count);
+      SDL_Vulkan_GetInstanceExtensions(present_window, &extension_count, extensions.data());
+      window_target.instance_extensions = extensions;
+      window_target.create_surface = [present_window](VkInstance instance) {
+        VkSurfaceKHR surface = VK_NULL_HANDLE;
+        if (!SDL_Vulkan_CreateSurface(present_window, instance, &surface)) {
+          return static_cast<VkSurfaceKHR>(VK_NULL_HANDLE);
+        }
+        return surface;
+      };
+    }
+#endif
     if (use_vulkan) {
-      gpu_backend = dao::render::create_vulkan_backend();
+      gpu_backend = dao::render::create_vulkan_backend(
+#ifdef DAO_HAVE_SDL
+          present_window != nullptr ? &window_target : nullptr
+#else
+          nullptr
+#endif
+      );
       if (!gpu_backend) {
         std::cerr << "dao-area-view: Vulkan backend unavailable, using software\n";
       } else if (!accumulator.batches.empty()) {
@@ -1870,22 +1913,26 @@ int main(int argc, char** argv) {
 
     if (interactive) {
 #ifdef DAO_HAVE_SDL
-      if (SDL_Init(SDL_INIT_VIDEO) != 0) {
-        std::cerr << "dao-area-view: SDL_Init failed: " << SDL_GetError() << '\n';
-        return 1;
+      SDL_Window* window = present_window;
+      if (window == nullptr) {
+        if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+          std::cerr << "dao-area-view: SDL_Init failed: " << SDL_GetError() << '\n';
+          return 1;
+        }
+        window = SDL_CreateWindow("Dragon Age area walk", SDL_WINDOWPOS_CENTERED,
+                                  SDL_WINDOWPOS_CENTERED, width, height, SDL_WINDOW_SHOWN);
       }
-      SDL_Window* window =
-          SDL_CreateWindow("Dragon Age area walk", SDL_WINDOWPOS_CENTERED,
-                           SDL_WINDOWPOS_CENTERED, width, height, SDL_WINDOW_SHOWN);
-      SDL_Renderer* renderer = window != nullptr
-                                   ? SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED)
-                                   : nullptr;
+      const bool presenting = present_window != nullptr;
+      SDL_Renderer* renderer =
+          presenting || window == nullptr
+              ? nullptr
+              : SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
       SDL_Texture* texture =
           renderer != nullptr
               ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
                                   SDL_TEXTUREACCESS_STREAMING, width, height)
               : nullptr;
-      if (window == nullptr || renderer == nullptr || texture == nullptr) {
+      if (window == nullptr || (!presenting && (renderer == nullptr || texture == nullptr))) {
         std::cerr << "dao-area-view: SDL window setup failed: " << SDL_GetError() << '\n';
         if (texture != nullptr) SDL_DestroyTexture(texture);
         if (renderer != nullptr) SDL_DestroyRenderer(renderer);
@@ -1964,6 +2011,15 @@ int main(int argc, char** argv) {
         const double follow_distance = std::max(2.0, static_cast<double>(distance));
         draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, follow_distance));
 
+        if (presenting) {
+          // The backend blits to the swapchain and presents inside resolve().
+          backend.resolve();
+          ++frame;
+          if (!output.empty() && frames > 0 && frame == frames) {
+            // Presenting gives no pixels back; nothing to write.
+          }
+          continue;
+        }
         const auto live = backend.resolve();
         // Packing to ARGB is a full-frame pass; split it across cores too.
         {

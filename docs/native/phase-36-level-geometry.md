@@ -205,6 +205,26 @@ Diagnósticos que ficaram no caminho e que agora servem para o futuro:
 Resíduo de 0,3%: `alpha_test` (só o software descarta alfa) e `tint` por material
 (o Vulkan ignora `item.tint`, usa só `item.colour`).
 
+### Swapchain e apresentação (`--present`)
+
+`--present` cria uma janela Vulkan (SDL + `SDL_Vulkan_CreateSurface`) e o backend
+apresenta direto na swapchain: o quadro é renderizado no alvo offscreen, copiado
+por **blit** para a imagem adquirida e entregue ao presentation engine (`FIFO`,
+vsync). O caminho antigo (readback + textura SDL) continua sendo o padrão.
+
+Verificado com **Xvfb** (`:99`) e WSI X11: captura de tela mostra o quadro
+renderizado dentro da janela, e 200 quadros a 640×480 levam ~2,55 s de parede
+(incluindo ~1,5 s de montagem da cena) — ou seja ~5 ms/quadro sem vsync.
+
+Ressalvas honestas:
+
+- testado apenas em **X11/Xvfb**; no desktop Wayland do usuário o SDL usa WSI
+  Wayland, que não foi exercitado aqui;
+- `resolve()` retorna `Surface` vazia quando está apresentando (não há pixels para
+  o chamador);
+- resize da janela recria a swapchain apenas quando `vkAcquireNextImageKHR`
+  devolve `VK_ERROR_OUT_OF_DATE_KHR`.
+
 ### Viewer interativo na GPU
 
 `--interactive --backend vulkan` funciona: os quadros do Vulkan são resolvidos e

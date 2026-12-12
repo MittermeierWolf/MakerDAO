@@ -488,7 +488,7 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
 }
 
 #ifndef DAO_HAS_VULKAN
-std::unique_ptr<Backend> create_vulkan_backend() { return nullptr; }
+std::unique_ptr<Backend> create_vulkan_backend(const WindowTarget*) { return nullptr; }
 
 bool vulkan_available() { return false; }
 #endif

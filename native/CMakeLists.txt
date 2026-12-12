@@ -93,7 +93,9 @@ if(Vulkan_FOUND AND GLSLC_EXECUTABLE AND Python3_Interpreter_FOUND)
 
   target_sources(dao_core PRIVATE src/render/vulkan.cpp ${DAO_SPIRV_VERT} ${DAO_SPIRV_FRAG}
                                  ${DAO_SHADERS_HEADER})
-  target_compile_definitions(dao_core PRIVATE DAO_HAS_VULKAN=1)
+  # PUBLIC: tools that present through the backend need the Vulkan types from
+  # dao/render/vulkan.hpp.
+  target_compile_definitions(dao_core PUBLIC DAO_HAS_VULKAN=1)
   target_include_directories(dao_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
   target_link_libraries(dao_core PUBLIC Vulkan::Vulkan)
   message(STATUS "Vulkan backend enabled")
