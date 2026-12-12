@@ -672,7 +672,8 @@ int main(int argc, char** argv) {
   bool debug_ids = false;
   bool use_vulkan = false;
   bool present_to_window = false;
-  bool fly_camera = false;
+  bool fly_camera = true;
+  bool walk_camera = false;
   bool interactive = false;
   int frames = 0;
   bool auto_forward = false;
@@ -715,6 +716,9 @@ int main(int argc, char** argv) {
     } else if (argument == "--backend" && index + 1 < argc) {
       const std::string value = argv[++index];
       use_vulkan = value == "vulkan";
+    } else if (argument == "--walk") {
+      walk_camera = true;
+      interactive = true;
     } else if (argument == "--fly") {
       fly_camera = true;
       interactive = true;
@@ -1992,7 +1996,10 @@ int main(int argc, char** argv) {
       std::array<double, 3> fly_eye = orbit_eye(
           {player_x, player_z + 1.5, -player_y}, cam_yaw, cam_pitch,
           std::max(2.0, static_cast<double>(distance)));
-      bool fly_mode = fly_camera;
+      // The viewer starts in the free camera: walking needs a walkable nav cell
+      // and a silently refused step looks like broken input. ``F`` still toggles,
+      // and ``--walk`` starts on foot.
+      bool fly_mode = !walk_camera;
       double fly_speed = 8.0;
       bool up = false;
       bool down = false;
@@ -2013,10 +2020,55 @@ int main(int argc, char** argv) {
       int frame = 0;
       auto last = std::chrono::steady_clock::now();
       std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height);
+      std::printf("camera mode: %s (F toggles, WASD moves, Q/E down-up, Shift boost)\n",
+                  fly_mode ? "fly" : "walk");
       double travelled = 0.0;
       double blocked = 0.0;
 
+      // ``DAO_SIM_INPUT`` injects synthetic key events into the real handler, so
+      // the input path can be exercised without a keyboard: "5:f:1,6:f:0".
+      struct SimKey {
+        int frame = 0;
+        SDL_Keycode key = 0;
+        bool down = false;
+      };
+      std::vector<SimKey> simulated;
+      if (const char* script = std::getenv("DAO_SIM_INPUT")) {
+        const std::string text = script;
+        std::size_t position = 0;
+        while (position < text.size()) {
+          const auto comma = text.find(',', position);
+          const std::string token =
+              text.substr(position, comma == std::string::npos ? std::string::npos
+                                                              : comma - position);
+          const auto first = token.find(':');
+          const auto second = token.find(':', first + 1);
+          if (first != std::string::npos && second != std::string::npos) {
+            SimKey entry;
+            entry.frame = std::stoi(token.substr(0, first));
+            entry.key = static_cast<SDL_Keycode>(token[first + 1]);
+            entry.down = token.substr(second + 1) == "1";
+            simulated.push_back(entry);
+          }
+          if (comma == std::string::npos) {
+            break;
+          }
+          position = comma + 1;
+        }
+      }
+
       while (running && (frames <= 0 || frame < frames)) {
+        for (const auto& entry : simulated) {
+          if (entry.frame == frame) {
+            SDL_Event injected{};
+            injected.type = entry.down ? SDL_KEYDOWN : SDL_KEYUP;
+            injected.key.type = injected.type;
+            injected.key.state = entry.down ? SDL_PRESSED : SDL_RELEASED;
+            injected.key.repeat = 0;
+            injected.key.keysym.sym = entry.key;
+            SDL_PushEvent(&injected);
+          }
+        }
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
           if (event.type == SDL_QUIT) {
@@ -2034,6 +2086,13 @@ int main(int argc, char** argv) {
             cam_pitch += static_cast<double>(event.motion.yrel) * 0.0035;
           } else if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
             const bool down_state = event.type == SDL_KEYDOWN;
+            if (down_state && std::getenv("DAO_KEY_DEBUG") != nullptr) {
+              std::printf("key sym 0x%x scancode %d name '%s'\n",
+                          static_cast<unsigned>(event.key.keysym.sym),
+                          static_cast<int>(event.key.keysym.scancode),
+                          SDL_GetKeyName(event.key.keysym.sym));
+              std::fflush(stdout);
+            }
             switch (event.key.keysym.sym) {
               case SDLK_ESCAPE: running = false; break;
               case SDLK_w: forward = down_state; break;
@@ -2051,6 +2110,10 @@ int main(int argc, char** argv) {
                                         std::max(2.0, static_cast<double>(distance)));
                   }
                   std::printf("camera mode: %s\n", fly_mode ? "fly" : "walk");
+                  if (window != nullptr) {
+                    SDL_SetWindowTitle(window, fly_mode ? "Dragon Age area walk - fly (F: walk)"
+                                                        : "Dragon Age area walk - walk (F: fly)");
+                  }
                 }
                 break;
               case SDLK_LSHIFT:
@@ -2113,6 +2176,12 @@ int main(int argc, char** argv) {
               player_y += dy;
               travelled += std::hypot(dx, dy);
             } else {
+              if (blocked == 0.0) {
+                std::printf(
+                    "walk blocked: (%.2f, %.2f) is not a walkable nav cell here - press F for the "
+                    "free camera\n",
+                    player_x + dx, player_y + dy);
+              }
               blocked += 1.0;
             }
           }
@@ -2166,6 +2235,12 @@ int main(int argc, char** argv) {
         SDL_RenderCopy(renderer, texture, nullptr, nullptr);
         SDL_RenderPresent(renderer);
         ++frame;
+        if (frame % 120 == 0) {
+          std::printf("t=%d mode %s camera (%.2f, %.2f, %.2f) yaw %.2f pitch %.2f\n", frame,
+                      fly_mode ? "fly" : "walk", fly_eye[0], fly_eye[1], fly_eye[2], cam_yaw,
+                      cam_pitch);
+          std::fflush(stdout);
+        }
         // ``--offscreen`` together with ``--interactive`` keeps the last frame,
         // which is how the loop is verified without a display.
         if (!output.empty() && frames > 0 && frame == frames) {
