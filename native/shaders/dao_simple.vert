@@ -51,7 +51,12 @@ void main() {
   const mat4 model = mat4(in_model0, in_model1, in_model2, in_model3);
   gl_Position = push.transform * (model * position);
 
-  const vec3 view_normal = normalize((frame.normals * vec4(normal, 0.0)).xyz);
+  // Guard the normalise: level meshes carry zero-length normals, and GLSL
+  // normalize(vec3(0.0)) is NaN, which turned whole batches black. The CPU
+  // reference leaves such normals untouched, so light becomes the ambient term.
+  const vec3 transformed_normal = (frame.normals * vec4(normal, 0.0)).xyz;
+  const float normal_length = length(transformed_normal);
+  const vec3 view_normal = normal_length > 1e-5 ? transformed_normal / normal_length : vec3(0.0);
   out_light = mix(1.0, 0.25 + 0.75 * max(0.0, view_normal.z), push.flags.x);
   out_uv = in_uv;
 }

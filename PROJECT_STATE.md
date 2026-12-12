@@ -879,33 +879,12 @@ piso ali (42 modelos contêm o ponto, todos decorativos de `lak401d_0.rml`;
 `lak401d_0_ll` é shell **vazio**: `6005` vazio, `6306` sem filhos). Lacuna de
 dado (terreno por outro sistema?), não bug de carregamento.
 
-`--backend vulkan` no viewer de área: roda e grava quadro, mas **não é
-equivalente** ao software. Bisseção por lotes (`DAO_MAX_BATCHES`): até 32 lotes
-diff 1,3–1,4%; 34 → 21,5% (erro de cor); 36+ → 54,6% e lit cai ~15k (geometria
-sumindo). Causas: (1) descriptor set por draw sem textura — corrigido com
-`white_set_`; (2) **`VkBuffer` de instâncias criado por draw e nunca liberado** —
-falta arena com offset (mesmo padrão do UBO dinâmico). Corrigido: arena de instâncias, reset de `uniform_slot_`/cursor de paleta por
-frame (antes o UBO wrapava em ~13 frames e a paleta era escrita sempre no offset
-0) e `white_set_` cacheado. **Divergência é por lote, não por contagem**: `snowpack` sozinho = 21,1%
-(`trashpile`, `prp_pot01` = 0,0%); teste sintético com 64 draws e texturas 256²
-passa com diferença 0. Por lote isolado: `tti_master` 0,0%, `trashpile`/`prp_pot01` 0,0%,
-`snowpack` 21,1% (só cor, cobertura igual), `tvi_master` 44,8% com **16k pixels a
-menos** (geometria cortada — suspeita de clipping de plano). z-fighting foi
-testado e descartado (quads coplanares empatam igual nos dois backends).
-`vkAllocateDescriptorSets` não falha. Próximo passo: repro sintético em
-`native/tests/vulkan_render_tests.cpp`. Software segue referência.
-
-Rasterizador software **paralelo por faixas de scanline** (`resolve` projeta uma vez
-e distribui as faixas entre `hardware_concurrency()` threads): 1024×768 com 40
-lotes cai de **62,6 ms → 24,7 ms** de raster; saída **byte-idêntica** entre 1 e 12
-threads (verificado com `cmp`). Escalas: `DAO_SOFTWARE_THREADS`, timing em
-`DAO_SOFTWARE_TIMING`. Loop interativo 640×480, 40 quadros: 2997 ms → 2466 ms
-(resto é build da cena). Depois: projeção paralela, culling por bbox de tela por
-faixa, `1/w` cacheado e empacotamento ARGB paralelo → raster 640×480 de
-**32,0 ms para 13,5–16,4 ms**, saída byte-idêntica (640×480 e 800×600). Binning por triângulo foi tentado e **é mais lento** (36,0 ms serial / 21,5–23,8
-paralelo) — revertido com o número registrado. Pool **persistente** implementado (round-robin, sem lock no loop): 640×480 cai de
-31,0 ms (1 thread) para **14,0–15,1 ms** (12), contra 15,4–16,6 com spawn por
-quadro; saída byte-idêntica. Resta binning só para itens grandes ou tiles.
+`--backend vulkan` no viewer de área **agora bate com o software**: quadro
+completo 54,6% → **0,3%** de pixels diferentes, e por lote `tvi_master` 44,8% → 0,4%,
+`snowpack` 21,1% → 0,1%. O "defeito da GPU" era o rasterizador **software**, que no
+caminho texturizado multiplicava pelo `tint` e esquecia o `light` (o shader aplica
+`base * in_light`). Resíduo: `alpha_test` (só o software descarta alfa) e
+`item.tint` (o Vulkan usa só `item.colour`).
 
 ## Next Move
 

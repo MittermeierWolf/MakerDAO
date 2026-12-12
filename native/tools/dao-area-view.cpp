@@ -1585,6 +1585,11 @@ int main(int argc, char** argv) {
             }
           }
         }
+        if (std::getenv("DAO_NORMAL_DEBUG") != nullptr && !mesh.vertices.empty()) {
+          const auto& first = mesh.vertices.front();
+          std::cerr << "normals " << name << " first " << first.nx << ' ' << first.ny << ' '
+                    << first.nz << '\n';
+        }
         if (bad_values > 0 || high[0] - low[0] > 500.0F || high[1] - low[1] > 500.0F ||
             high[2] - low[2] > 500.0F) {
           std::cerr << "suspect mesh " << name << " verts " << mesh.vertices.size() << " nonfinite "

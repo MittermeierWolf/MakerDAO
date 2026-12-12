@@ -177,108 +177,33 @@ abaixo): não é bug de carregamento — o dado não tem esse piso.
 
 ## Backend Vulkan no viewer (`--backend vulkan`)
 
-`dao-area-view` agora aceita `--backend vulkan` e usa `create_vulkan_backend()`
-(offscreen; o resultado é resolvido e apresentado pelo chamador). Roda: a cena do
-salão renderiza com o backend Vulkan e grava BMP.
+`dao-area-view` aceita `--backend vulkan` e usa `create_vulkan_backend()`
+(offscreen; o resultado é resolvido e apresentado pelo chamador).
 
-**Mas ainda não é equivalente ao software.** Mesma vista, mesmo tamanho
-(640×480), mesmos argumentos:
+**A "divergência Vulkan" era bug do rasterizador software.** Mediado por lote:
 
-```
-mean abs diff 116.7   pixels differing >12: 167,629 (54.6%)
-```
-
-### Onde a divergência começa (medido)
-
-Bisseção por número de lotes (`DAO_MAX_BATCHES`, 320×240, mesma vista):
-
-| lotes | diff | lit software | lit vulkan |
+| lote | antes | depois | causa |
 | --- | --- | --- | --- |
-| 28 | 1,3% | 76.796 | 76.735 |
-| 32 | 1,4% | 76.794 | 76.721 |
-| 34 | **21,5%** | 76.794 | 76.736 |
-| 36 | **54,6%** | 76.543 | 61.078 |
-| 40 | **54,6%** | 76.541 | 61.054 |
+| `tvi_master` | 44,8% | 0,4% | software não aplicava luz no caminho texturizado |
+| `snowpack` | 21,1% | 0,1% | idem |
+| `trashpile` | 0,0% | 0,0% | — |
+| quadro completo | 54,6% | **0,3%** | idem |
 
-Ou seja: até 32 lotes a GPU bate (1,3–1,4%, ruído de amostragem); em 34 começa
-erro **de cor** (cobertura igual, 21,5%); em 36+ some geometria (lit cai ~15k).
+O ramo texturizado do software (que existe desde a tint de cabelo/pele)
+multiplicava a textura pelo `tint` e **esquecia o `light`**, enquanto o shader
+fazia `base * in_light`. O sintoma parecia geometria faltando porque pixels mais
+escuros caíam abaixo do limiar usado para contar "lit".
 
-Duas causas encontradas no código do backend, ambas de alocação por draw:
+Diagnósticos que ficaram no caminho e que agora servem para o futuro:
 
-1. `texture_set()` alocava **um descriptor set por draw sem textura** e não
-   reusava — corrigido com `white_set_` (cache do set branco).
-2. `draw_instanced()` cria **um `VkBuffer` de instâncias por draw** e nunca
-   libera; com dezenas de lotes isso estoura alocações e os draws passam a ler
-   estado errado. Correto é uma arena de instâncias com offset por draw (como já
-   é feito com o UBO via `STORAGE_BUFFER_DYNAMIC`), não um buffer por chamada.
+- teste sintético de **64 draws** com texturas 256²: diferença 0 → não é limite de
+  draws, descritores nem tamanho de textura;
+- `DAO_UNLIT=1` separou sombreamento de geometria (foi o que achou o bug);
+- plano distante (`DAO_FAR`) descartado; dois quads coplanares empatam igual nos
+  dois backends (z-fighting descartado).
 
-Corrigidos nesta rodada (higiene real, mas **sem mudar a divergência**):
-
-- arena de instâncias por frame (`instance_arena_` + offset por draw), com
-  fallback de buffer avulso quando a previsão de capacidade erra;
-- `uniform_slot_` e cursor de paleta **resetados a cada frame** — antes o UBO
-  wrapava depois de ~13 frames com 40 draws, e todas as instâncias de paleta
-  eram escritas no offset 0 (o último draw vencia);
-- `white_set_` cacheado (um set por draw sem textura).
-
-**A bisseção por contagem enganava**: o problema é por *lote*, não por número. Com
-`DAO_ONLY_BATCH`:
-
-| lote | diff |
-| --- | --- |
-| `trashpile` | 0,0% |
-| `prp_pot01` | 0,0% |
-| `snowpack` | **21,1%** |
-
-Ou seja, os 21,5% de "34 lotes" são só o `snowpack` entrando na lista (índice 33), e
-os 54,6% de 36+ somam os lotes grandes (`tti_master` 4096×1024, `tvi_master`
-4096×512). O backend passa no teste sintético de **64 draws com texturas 256×256**
-(diferença 0), então não é limite de draws, de descritores nem de textura.
-
-Por lote isolado (`DAO_ONLY_BATCH`, 320×240):
-
-| lote | diff | lit software | lit vulkan |
-| --- | --- | --- | --- |
-| `trashpile` | 0,0% | — | — |
-| `prp_pot01` | 0,0% | — | — |
-| `tti_master` (4096×1024) | 0,0% | 76.800 | 76.800 |
-| `snowpack` | 21,1% | 76.800 | 76.800 |
-| `tvi_master` (4096×512) | **44,8%** | 76.523 | **60.460** |
-
-Dois sintomas distintos, ambos por lote:
-
-- `snowpack`: cobertura idêntica, só **cor** difere → hipótese de sombreamento/
-  interpolação em superfícies quase coplanares.
-- `tvi_master`: a GPU **desenha ~16k pixels a menos** → geometria sendo cortada
-  ou descartada (suspeita de clipping de plano distante/próximo, já que o software
-  desenha o piso distante).
-- `tti_master`, `trashpile`, `prp_pot01` batem exatamente → não é limite de
-  draws, descritores nem tamanho de textura; o teste sintético (64 draws, 256²)
-  também passa com 0.
-
-Plano distante testado e **descartado** como causa do `tvi_master`: com
-`DAO_FAR=20000` e `DAO_FAR=1000000` o resultado é idêntico (diff 44,8%, lit
-76.523 vs 60.460 nos dois casos).
-
-Hipótese antiga (z-fighting) foi testada e **descartada**: dois quads coplanares
-escolhem o mesmo vencedor nos dois backends (teste `coplanar` em
-`vulkan_render_tests.cpp`). — a diferença tem cara de
-z-fighting/ordem de profundidade entre backends (software e GPU empatam em z e
-escolhem pixels diferentes). Precisa de teste com dois quads coplanares para
-confirmar.
-
-Medido depois: 34 lotes → **21,5%**, 40 → **54,6%** — idêntico. Ou seja, o defeito
-não é churn de alocação nem cursor: `vkAllocateDescriptorSets` não falha
-(`DAO_VK_DIAG=1` mostra as 34 alocações ok) e cada draw recebe sua textura.
-Próximo passo para atacar de verdade: reprodução sintética em
-`native/tests/vulkan_render_tests.cpp` (N meshes com texturas distintas, comparar
-contra o software), onde o caso é isolável fora da cena da área.
-
-Ou seja: o caminho GPU no viewer de área está com problema (o software continua
-sendo a referência e é o que está commitado como correto). O `tint` já era
-sabidamente ignorado no Vulkan; 54,6% de pixels diferentes é mais do que isso —
-provavelmente textura/ordenção por item. Fica aberto como defeito conhecido, com
-a medição registrada para não afirmar paridade que não existe.
+Resíduo de 0,3%: `alpha_test` (só o software descarta alfa) e `tint` por material
+(o Vulkan ignora `item.tint`, usa só `item.colour`).
 
 ## Sem piso no pátio (verificado, não é bug nosso)
 

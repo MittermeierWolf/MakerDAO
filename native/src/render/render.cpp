@@ -465,9 +465,12 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
           color_[offset * 4 + 3] = 255;
           continue;
         }
+        // Lighting belongs here too: this branch used to multiply by the tint
+        // only, so every textured surface came out unlit while the GPU path
+        // shaded it. That mismatch looked like a Vulkan bug in the area viewer.
         const auto tinted = [&](std::uint8_t channel, int slot) {
-          return static_cast<std::uint8_t>(
-              std::clamp(static_cast<float>(channel) * item.tint[slot], 0.0F, 255.0F));
+          return static_cast<std::uint8_t>(std::clamp(
+              static_cast<float>(channel) * item.tint[slot] * light, 0.0F, 255.0F));
         };
         colour = Color{tinted(texel[0], 0), tinted(texel[1], 1), tinted(texel[2], 2), 255};
       } else {
