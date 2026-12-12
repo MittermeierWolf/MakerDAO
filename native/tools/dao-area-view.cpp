@@ -1967,6 +1967,12 @@ int main(int argc, char** argv) {
                                   SDL_WINDOWPOS_CENTERED, width, height, SDL_WINDOW_SHOWN);
       }
       const bool presenting = present_window != nullptr;
+      std::printf("SDL video driver: %s\n", SDL_GetCurrentVideoDriver());
+      if (std::string(SDL_GetCurrentVideoDriver()) == "wayland") {
+        std::printf(
+            "note: if letter keys do nothing while arrows work, the Wayland keymap is not "
+            "reaching SDL; retry with SDL_VIDEODRIVER=x11\n");
+      }
       SDL_Renderer* renderer =
           presenting || window == nullptr
               ? nullptr
@@ -2069,6 +2075,11 @@ int main(int argc, char** argv) {
             SDL_PushEvent(&injected);
           }
         }
+        // Held state is recomputed every frame: event flags first, then the
+        // keyboard-state array. SDL on Wayland can fail to resolve letter keysyms
+        // (arrows still arrive), so polling scancodes keeps movement working.
+        forward = backward = strafe_left = strafe_right = false;
+        up = down = boost = turn_left = turn_right = tilt_up = tilt_down = false;
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
           if (event.type == SDL_QUIT) {
@@ -2093,7 +2104,10 @@ int main(int argc, char** argv) {
                           SDL_GetKeyName(event.key.keysym.sym));
               std::fflush(stdout);
             }
-            switch (event.key.keysym.sym) {
+            const SDL_Keycode sym = event.key.keysym.sym != 0
+                                        ? event.key.keysym.sym
+                                        : static_cast<SDL_Keycode>(event.key.keysym.scancode);
+            switch (sym) {
               case SDLK_ESCAPE: running = false; break;
               case SDLK_w: forward = down_state; break;
               case SDLK_s: backward = down_state; break;
@@ -2101,7 +2115,10 @@ int main(int argc, char** argv) {
               case SDLK_d: strafe_right = down_state; break;
               case SDLK_q: down = down_state; break;
               case SDLK_e: up = down_state; break;
+              // Tab is the fallback toggle: it is layout independent, so it works
+              // even when letter keysyms never reach SDL.
               case SDLK_f:
+              case SDLK_TAB:
                 if (down_state) {
                   fly_mode = !fly_mode;
                   if (fly_mode) {
@@ -2111,8 +2128,8 @@ int main(int argc, char** argv) {
                   }
                   std::printf("camera mode: %s\n", fly_mode ? "fly" : "walk");
                   if (window != nullptr) {
-                    SDL_SetWindowTitle(window, fly_mode ? "Dragon Age area walk - fly (F: walk)"
-                                                        : "Dragon Age area walk - walk (F: fly)");
+                    SDL_SetWindowTitle(window, fly_mode ? "Dragon Age area walk - fly (F/Tab)"
+                                                        : "Dragon Age area walk - walk (F/Tab)");
                   }
                 }
                 break;
@@ -2129,6 +2146,22 @@ int main(int argc, char** argv) {
           }
         }
 
+        if (const Uint8* key_state = SDL_GetKeyboardState(nullptr)) {
+          const auto held = [key_state](SDL_Scancode code) {
+            return key_state[code] != 0;
+          };
+          forward = forward || held(SDL_SCANCODE_W);
+          backward = backward || held(SDL_SCANCODE_S);
+          strafe_left = strafe_left || held(SDL_SCANCODE_A);
+          strafe_right = strafe_right || held(SDL_SCANCODE_D);
+          up = up || held(SDL_SCANCODE_E);
+          down = down || held(SDL_SCANCODE_Q);
+          boost = boost || held(SDL_SCANCODE_LSHIFT) || held(SDL_SCANCODE_RSHIFT);
+          turn_left = turn_left || held(SDL_SCANCODE_LEFT);
+          turn_right = turn_right || held(SDL_SCANCODE_RIGHT);
+          tilt_up = tilt_up || held(SDL_SCANCODE_UP);
+          tilt_down = tilt_down || held(SDL_SCANCODE_DOWN);
+        }
         const auto now = std::chrono::steady_clock::now();
         double dt = std::chrono::duration<double>(now - last).count();
         last = now;
