@@ -903,8 +903,9 @@ threads (verificado com `cmp`). Escalas: `DAO_SOFTWARE_THREADS`, timing em
 (resto é build da cena). Depois: projeção paralela, culling por bbox de tela por
 faixa, `1/w` cacheado e empacotamento ARGB paralelo → raster 640×480 de
 **32,0 ms para 13,5–16,4 ms**, saída byte-idêntica (640×480 e 800×600). Binning por triângulo foi tentado e **é mais lento** (36,0 ms serial / 21,5–23,8
-paralelo) — revertido com o número registrado. Próximo ganho provável: pool de
-threads persistente (spawn custa ~1,4 ms/quadro).
+paralelo) — revertido com o número registrado. Pool **persistente** implementado (round-robin, sem lock no loop): 640×480 cai de
+31,0 ms (1 thread) para **14,0–15,1 ms** (12), contra 15,4–16,6 com spawn por
+quadro; saída byte-idêntica. Resta binning só para itens grandes ou tiles.
 
 ## Next Move
 
@@ -1058,8 +1059,9 @@ threads (verificado com `cmp`). Escalas: `DAO_SOFTWARE_THREADS`, timing em
 (resto é build da cena). Depois: projeção paralela, culling por bbox de tela por
 faixa, `1/w` cacheado e empacotamento ARGB paralelo → raster 640×480 de
 **32,0 ms para 13,5–16,4 ms**, saída byte-idêntica (640×480 e 800×600). Binning por triângulo foi tentado e **é mais lento** (36,0 ms serial / 21,5–23,8
-paralelo) — revertido com o número registrado. Próximo ganho provável: pool de
-threads persistente (spawn custa ~1,4 ms/quadro).
+paralelo) — revertido com o número registrado. Pool **persistente** implementado (round-robin, sem lock no loop): 640×480 cai de
+31,0 ms (1 thread) para **14,0–15,1 ms** (12), contra 15,4–16,6 com spawn por
+quadro; saída byte-idêntica. Resta binning só para itens grandes ou tiles.
 
 ## Next Move (anterior)
 

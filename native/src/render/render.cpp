@@ -9,6 +9,10 @@
 #include <limits>
 #include <chrono>
 #include <cstdio>
+#include <atomic>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
 #include <thread>
 
 namespace dao::render {
@@ -23,6 +27,105 @@ thread_local std::size_t tls_depth_passed = 0;
 /// instance members the workers overwrote each other's bounds.
 thread_local int tls_band_first = 0;
 thread_local int tls_band_last = 0;
+
+/// Persistent worker pool for the band pass. Spawning ~24 threads per frame cost
+/// about 1.4 ms of overhead; the pool parks them between frames instead. Work is
+/// handed out round-robin (worker ``w`` takes ``w, w+n, w+2n, ...``) so the hot
+/// loop never touches a lock.
+class BandPool {
+ public:
+  explicit BandPool(std::size_t workers) : workers_(workers) {
+    threads_.reserve(workers);
+    for (std::size_t index = 0; index < workers; ++index) {
+      threads_.emplace_back([this, index] { work(index); });
+    }
+  }
+
+  ~BandPool() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stopping_ = true;
+      ++generation_;
+    }
+    wake_.notify_all();
+    for (auto& thread : threads_) {
+      thread.join();
+    }
+  }
+
+  BandPool(const BandPool&) = delete;
+  BandPool& operator=(const BandPool&) = delete;
+
+  void run(std::size_t count, const std::function<void(std::size_t)>& task) {
+    if (count == 0) {
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      task_ = &task;
+      count_ = count;
+      remaining_.store(workers_, std::memory_order_relaxed);
+      ++generation_;
+    }
+    wake_.notify_all();
+    std::unique_lock<std::mutex> lock(mutex_);
+    finished_.wait(lock, [this] {
+      return remaining_.load(std::memory_order_acquire) == 0;
+    });
+    task_ = nullptr;
+  }
+
+  [[nodiscard]] std::size_t size() const noexcept { return workers_; }
+
+ private:
+  void work(std::size_t index) {
+    std::uint64_t seen = 0;
+    while (true) {
+      const std::function<void(std::size_t)>* task = nullptr;
+      std::size_t count = 0;
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        wake_.wait(lock, [this, &seen] { return stopping_ || generation_ != seen; });
+        if (stopping_) {
+          return;
+        }
+        seen = generation_;
+        task = task_;
+        count = count_;
+      }
+      if (task != nullptr) {
+        for (std::size_t task_index = index; task_index < count; task_index += workers_) {
+          (*task)(task_index);
+        }
+      }
+      if (remaining_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        finished_.notify_all();
+      }
+    }
+  }
+
+  std::size_t workers_ = 1;
+  std::vector<std::thread> threads_;
+  std::mutex mutex_;
+  std::condition_variable wake_;
+  std::condition_variable finished_;
+  const std::function<void(std::size_t)>* task_ = nullptr;
+  std::size_t count_ = 0;
+  std::atomic<std::size_t> remaining_{0};
+  std::uint64_t generation_ = 0;
+  bool stopping_ = false;
+};
+
+BandPool& band_pool(std::size_t workers) {
+  static std::unique_ptr<BandPool> pool;
+  static std::size_t pool_workers = 0;
+  if (!pool || pool_workers != workers) {
+    pool = std::make_unique<BandPool>(workers);
+    pool_workers = workers;
+  }
+  return *pool;
+}
 
 }  // namespace
 
@@ -409,48 +512,32 @@ Surface SoftwareBackend::resolve() {
     // band, so it happens once per item instead of once per band.
     std::vector<ProjectedItem> projected(queued_.size());
     // Projection is per-item and independent, so it parallelises too; the band
-    // pass then reads the finished buffers.
-    {
-      const std::size_t projectors = std::min(workers, queued_.size());
-      std::vector<std::thread> projection_pool;
-      projection_pool.reserve(projectors);
-      for (std::size_t worker = 0; worker < projectors; ++worker) {
-        projection_pool.emplace_back([this, worker, projectors, &projected] {
-          for (std::size_t index = worker; index < queued_.size(); index += projectors) {
-            project_item(queued_[index], projected[index]);
-          }
-        });
-      }
-      for (auto& thread : projection_pool) {
-        thread.join();
-      }
-    }
-    std::vector<std::thread> pool;
-    pool.reserve(workers);
+    // pass then reads the finished buffers. Both phases go through the persistent
+    // pool, so a frame costs two wake-ups instead of two dozen thread spawns.
+    auto& pool = band_pool(workers);
+    pool.run(queued_.size(), [this, &projected](std::size_t index) {
+      project_item(queued_[index], projected[index]);
+    });
     std::vector<std::array<std::size_t, 3>> counters(workers, {0, 0, 0});
-    for (std::size_t worker = 0; worker < workers; ++worker) {
+    pool.run(workers, [this, workers, band_height, &counters, &projected](std::size_t worker) {
       const int first = static_cast<int>(worker) * band_height;
-      const int last = worker + 1 == workers ? height_ : first + band_height;
-      pool.emplace_back([this, first, last, worker, &counters, &projected] {
-        tls_band_first = first;
-        tls_band_last = last;
-        tls_triangles = tls_fragments = tls_depth_passed = 0;
-        for (std::size_t index = 0; index < queued_.size(); ++index) {
-          // Skip whole items that cannot touch this band. Binning individual
-          // triangles was measured and is slower: the pass costs more than the
-          // setup it saves.
-          if (projected[index].max_y < static_cast<float>(first) ||
-              projected[index].min_y >= static_cast<float>(last)) {
-            continue;
-          }
-          rasterise_item(queued_[index], projected[index]);
+      const int last =
+          worker + 1 == workers ? height_ : first + band_height;
+      tls_band_first = first;
+      tls_band_last = last;
+      tls_triangles = tls_fragments = tls_depth_passed = 0;
+      for (std::size_t index = 0; index < queued_.size(); ++index) {
+        // Skip whole items that cannot touch this band. Binning individual
+        // triangles was measured and is slower: the pass costs more than the
+        // setup it saves.
+        if (projected[index].max_y < static_cast<float>(first) ||
+            projected[index].min_y >= static_cast<float>(last)) {
+          continue;
         }
-        counters[worker] = {tls_triangles, tls_fragments, tls_depth_passed};
-      });
-    }
-    for (auto& thread : pool) {
-      thread.join();
-    }
+        rasterise_item(queued_[index], projected[index]);
+      }
+      counters[worker] = {tls_triangles, tls_fragments, tls_depth_passed};
+    });
     stats_.triangles = stats_.fragments = stats_.depth_passed = 0;
     for (const auto& counter : counters) {
       stats_.triangles += counter[0];
