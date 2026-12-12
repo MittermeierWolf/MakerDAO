@@ -1837,16 +1837,31 @@ int main(int argc, char** argv) {
                                    look_target[2] + look_distance * std::sin(look_pitch)};
     };
     const std::array<double, 3> eye = orbit_eye(target, yaw_angle, pitch_angle, distance);
+    // Depth range from the scene itself. A fixed 20 km far plane against a
+    // sub-metre near plane gives a ~50,000:1 ratio, and coplanar surfaces then
+    // fight for pixels: that reads as lit textures flickering while you move.
+    double scene_radius = 0.0;
+    for (int corner = 0; corner < 8; ++corner) {
+      const double corner_point[3] = {
+          (corner & 1) != 0 ? accumulator.maximum[0] : accumulator.minimum[0],
+          (corner & 2) != 0 ? accumulator.maximum[1] : accumulator.minimum[1],
+          (corner & 4) != 0 ? accumulator.maximum[2] : accumulator.minimum[2]};
+      const double dx = corner_point[0] - target[0];
+      const double dy = corner_point[1] - target[1];
+      const double dz = corner_point[2] - target[2];
+      scene_radius = std::max(scene_radius, std::sqrt(dx * dx + dy * dy + dz * dz));
+    }
+    const double auto_far = std::clamp(scene_radius * 3.0, 200.0, 20000.0);
     // Same camera for the single frame and the interactive loop.
     const auto build_projection = [&](const std::array<double, 3>& look_target, double look_yaw,
                                       double look_pitch, double look_distance) {
       const std::array<double, 3> eye_position =
           orbit_eye(look_target, look_yaw, look_pitch, look_distance);
       const auto view_local = make_look_at(eye_position, look_target, world_up);
-      const float near_local = std::max(0.02F, 0.02F * static_cast<float>(look_distance));
+      const float near_local = std::max(0.05F, 0.01F * static_cast<float>(look_distance));
       const double far_plane = std::getenv("DAO_FAR") != nullptr
                                    ? std::stod(std::getenv("DAO_FAR"))
-                                   : 20000.0;
+                                   : auto_far;
       return Mat4::multiply(make_perspective(0.9, aspect_ratio, near_local, far_plane),
                             view_local);
     };
@@ -1857,7 +1872,7 @@ int main(int argc, char** argv) {
       const float near_local = 0.05F;
       const double far_plane = std::getenv("DAO_FAR") != nullptr
                                    ? std::stod(std::getenv("DAO_FAR"))
-                                   : 20000.0;
+                                   : auto_far;
       return Mat4::multiply(make_perspective(0.9, aspect_ratio, near_local, far_plane),
                             view_local);
     };
@@ -1870,7 +1885,7 @@ int main(int argc, char** argv) {
                 << accumulator.maximum[1] << ' ' << accumulator.maximum[2] << std::endl;
     }
     const auto view = make_look_at(eye, target, world_up);
-    const float near_plane = std::max(0.02F, 0.02F * distance);
+    const float near_plane = std::max(0.05F, 0.01F * static_cast<float>(distance));
     // The rasteriser transforms points as ``M * p`` (see ``project``: it reads
     // ``m[3]/m[7]/m[11]/m[15]`` for ``w``), so the combined matrix is the
     // column-vector product ``projection * view`` — with ``view * projection``
@@ -1878,7 +1893,7 @@ int main(int argc, char** argv) {
     // behind the camera plane was discarded.
     const double far_plane = std::getenv("DAO_FAR") != nullptr
                                  ? std::stod(std::getenv("DAO_FAR"))
-                                 : 20000.0;
+                                 : auto_far;
     const auto projection =
         Mat4::multiply(make_perspective(0.9, static_cast<double>(render_width) / render_height,
                                         near_plane, far_plane),

@@ -816,6 +816,10 @@ void VulkanBackend::create_pipeline() {
   depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
   depth.depthTestEnable = VK_TRUE;
   depth.depthWriteEnable = VK_TRUE;
+  // Reversed-Z: the viewport below maps NDC z to [1..0] and the depth buffer is
+  // cleared to 0, so "greater" wins. Float depth keeps most of its precision near
+  // the camera instead of smearing it across the whole far plane, which is what
+  // made nearly coplanar surfaces fight for pixels.
   depth.depthCompareOp = VK_COMPARE_OP_LESS;
   depth.minDepthBounds = 0.0F;
   depth.maxDepthBounds = 1.0F;
