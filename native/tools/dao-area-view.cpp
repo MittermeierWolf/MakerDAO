@@ -1417,10 +1417,19 @@ int main(int argc, char** argv) {
             for (const auto& model : layout.models) {
               {
                 const auto& p = model.position.value_or(std::array<double, 3>{0.0, 0.0, 0.0});
-                const auto& q = model.orientation.value_or(std::array<double, 4>{0.0, 0.0, 0.0, 1.0});
-                char placement[256];
-                std::snprintf(placement, sizeof(placement), "%s|%.4f,%.4f,%.4f|%.3f,%.3f,%.3f,%.3f",
-                              model.file.c_str(), p[0], p[1], p[2], q[0], q[1], q[2], q[3]);
+                auto q = model.orientation.value_or(std::array<double, 4>{0.0, 0.0, 0.0, 1.0});
+                const auto& room = layout.position.value_or(std::array<double, 3>{0.0, 0.0, 0.0});
+                // q and -q are the same rotation, and the room offset belongs in the
+                // key: the same model placed by two rooms at one world position is
+                // still double geometry.
+                if (q[3] < 0.0) {
+                  q = {-q[0], -q[1], -q[2], -q[3]};
+                }
+                char placement[320];
+                std::snprintf(placement, sizeof(placement),
+                              "%s|%.3f,%.3f,%.3f|%.2f,%.2f,%.2f,%.2f", model.file.c_str(),
+                              p[0] + room[0], p[1] + room[1], p[2] + room[2], q[0], q[1], q[2],
+                              q[3]);
                 if (!placed_once.insert(placement).second) {
                   ++culled;
                   if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
