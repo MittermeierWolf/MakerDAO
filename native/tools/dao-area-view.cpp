@@ -636,6 +636,19 @@ int main(int argc, char** argv) {
     return 2;
   }
   const fs::path root = argv[1];
+  // An empty or wrong root used to surface as "area not found", which sent the
+  // search in the wrong direction (a fish shell expands "$ROOT" before ``env``
+  // sets it, so the binary receives an empty string).
+  if (root.empty()) {
+    std::cerr << "dao-area-view: no install root given; pass the Dragon Age install "
+                 "directory as the first argument (fish: use `set ROOT /path`, not "
+                 "`env ROOT=... cmd $ROOT`)\n";
+    return 2;
+  }
+  if (!fs::is_directory(root)) {
+    std::cerr << "dao-area-view: install root not found: " << root << '\n';
+    return 2;
+  }
   std::string area_name;
   std::string output;
   int limit = 40;
