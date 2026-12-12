@@ -235,6 +235,12 @@ personagem (`c_`/`uh_`/`hm_`): geometria de nível traz **0x20 ou 0x10000** (má
 é 0 em todos**. Nas duas áreas medidas (`lak401d`, `kcc000d`, 170 arquivos) a regra
 separa 84 formas estáticas de 1 não estática.
 
+Convenção conferida por extensão do soup em `lak401d`: `x −74,6..116,0`,
+`y −30,9..248,0`, `z −10,3..41,2` — `z` é a altura, então a consulta está no eixo
+certo. A casca do nível não contribui colisão: os 31 `lak401d_*.phy` (`_ll`, `_lc`)
+são GFF4 PHY válidos com **0 formas**; os 19.466 triângulos vêm dos modelos
+posicionados (tiles e props).
+
 Isso vira `is_static_world()` em `collision_scene.py` — um filtro **opt-in**: o
 significado oficial de cada bit não está decodificado, então a regra é uma
 correlação medida, não uma verdade do formato, e nunca é aplicada em silêncio.

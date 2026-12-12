@@ -808,6 +808,19 @@ de referência e dados.
   `(-11.52, 16.40)` → altura **1,256**, suportado; `(3.0, 79.70)` → **sem apoio**.
   É o primeiro teste que responde "existe chão aqui?" a partir da geometria, e não
   de uma célula de nav grid.
+- **Convenção do soup de colisão conferida por extensão**: `x −74,6..116,0`,
+  `y −30,9..248,0`, `z −10,3..41,2` em `lak401d` — os dois eixos longos são
+  horizontais e `z` é a altura, ou seja `height_at` está no eixo certo. A câmera do
+  usuário estava em `y = 4,95` (espaço de render) sobre um piso de colisão em
+  `z = 1,256`: **3,7 m de folga, coerente** — não há divergência entre visual e
+  colisão, ao contrário do que a primeira leitura sugeriu.
+- **Sondagem esparsa é do dado, não do leitor**: dos 9 pontos amostrados em volta de
+  `(-11.52, 16.40)`, só 3 têm superfície (1,256 / 24,69 / 24,33) e o soup tem 19.466
+  triângulos cobrindo 190 × 279 m — a ruína é oca em vários trechos.
+- **Os `.phy` da casca do nível são vazios**: os 31 `lak401d_*.phy` do índice
+  (`_ll`/`_lc`) parseiam como GFF4 PHY válido com **0 formas** (2 KB cada). A
+  colisão do nível vem dos **modelos posicionados** (tiles, props), não da casca —
+  é o que explica os 19.466 triângulos sem nenhuma das 31 cascas contribuir.
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.

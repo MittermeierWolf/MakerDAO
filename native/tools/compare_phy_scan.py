@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import struct
 import sys
-import zlib
 from pathlib import Path
 
 from dao_port.phy_scene import PhyScene, read_phy_bytes
@@ -142,22 +141,6 @@ def line_for(label: str, data: bytes) -> str | None:
             f"{attrs_digest(scene):016x}",
         ]
     )
-
-
-def read_entry_bytes(stream, entry, container: Path) -> bytes:
-    stream.seek(entry.offset)
-    data = stream.read(entry.stored_bytes)
-    if len(data) != entry.stored_bytes:
-        raise ValueError(f"short read in {container}")
-    if (
-        entry.unpacked_bytes is not None
-        and entry.unpacked_bytes != entry.stored_bytes
-        and len(data) >= 2
-        and data[0] == 0x78
-        and data[1] in (0x01, 0x9C, 0xDA)
-    ):
-        data = zlib.decompress(data)
-    return data
 
 
 def main(argv: list[str] | None = None) -> int:
