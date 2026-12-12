@@ -944,6 +944,46 @@ descartados. Falta identificar o par exato de pisos (pedir coordenadas ao usuár
 
 ## Next Move
 
+Estado curto (fase 39): o mundo se monta dos dados (containers → GFF → área →
+objetos → aparência → corpo → materiais → backend) e existe um quadro de área com
+creatures, props e cenário. O bloqueio deixa de ser "o que o formato quer dizer" e
+passa a ser **colisão, semântica de material e gameplay**. Ver
+`docs/reverse-engineering/phase-39-oraculos-externos.md` para as fontes externas
+(DAODecomp como oráculo de especificação; regra: só fatos, nunca código).
+
+Ordem recomendada:
+
+1. **`.phy` — física estática real (desbloqueado).** O `.phy` é GFF4, não blob
+   opaco. Implementar o leitor nos dois lados a partir do schema verificado
+   (root `0x1770` nome / `0x185d` volume / `0x1b57` filhos; nó `0x1770` nome;
+   forma `0x17aa` tipo 1..5 com `0x17ab..0x18a1`; sub-struct `0x1b56` com
+   `0x17b7` caixa, `0x17b8/0x17b9` esfera/cápsula, `0x17bd` malha cozida
+   `u32 count` + payload PhysX 2.8.1). Validar com digest sobre os 19.090 `.phy`,
+   contando como `skipped` os de `Addins/` com payload protegido (`e3 d2 2f 9a`).
+2. **Semântica de material, não nome.** Ler a semântica do `.mao` e aplicar
+   `punchthrough` (alpha test), `hair`/`MultipassHair` (passe extra de fios),
+   `transparent`/`additive` (blend), `LowLOD`, `terrain`, `occluder` como regras do
+   engine. Isso substitui as heurísticas de nome (inclusive `--interior`) e é o
+   caminho correto para a cintilação de piso: as faces internas de slabs
+   empilhados (`Tvi_DomeFloor_1_0` z 0,00–0,18 sobre `_2_0` z −0,20–0,00) são
+   descartadas por semântica, não por culling global — que já foi testado e
+   **apagou o piso** porque o nível mistura winding.
+3. **Colisão no modo `walk`/`fly`.** Trocar o teste de célula caminhável por
+   varredura de formas do `.phy` (caixa/esfera/cápsula primeiro, malha cozida
+   depois), mantendo o nav grid como fallback e informando qual dos dois recusou o
+   passo.
+4. **VM de scripts.** Decoder `NCS` + tabela de opcodes (NWScript `0x01`–`0x2D` e
+   extensões DAO `0x2E`–`0x39`: `WaitFor`, `WaitUntil`, arrays, `Stop`,
+   `SetWaitTimeout`). Efeitos colaterais de `SHRIGHTII`/`USHRIGHTII` estão
+   documentados no oráculo (arredondamento para zero e `sar` com sinal).
+5. **Personagem controlável por modo** (`GameModeExplore`): estado de modo +
+   entrada + câmera de terceira pessoa sobre a colisão real; depois
+   `GameModeDialog`/`GameModeCutscene` reaproveitando o que já existe de `.dlg`/`.cut`.
+
+Itens anteriores (fase 38 e antes, mantidos como histórico):
+
+## Next Move (anterior)
+
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
 área/objetos → aparência → corpo → materiais/texturas → backend — e existe um
 quadro de área com creatures texturizados, eretos e com rosto. O que falta é
