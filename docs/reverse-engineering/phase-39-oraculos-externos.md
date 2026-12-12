@@ -9,15 +9,15 @@ no plano**.
 
 | Projeto | Licença | O que é | O que podemos tirar |
 |---|---|---|---|
-| DAODecomp | GPLv3 | Decompilação byte-a-byte de `DAOrigins.exe` (GOG 1.05.13263.0, VC8) | **Fatos**: nomes de classes, schemas de formato, ids de campo, tabelas de opcode, semânticas. Nunca código. |
-| xoreos | GPLv3 | Reimplementação da Aurora (KotOR → DA:O) | **Fatos** de formato e semântica de motor. Nunca código. |
-| nwnxee/unified | GPLv3 | Extensor de servidor (NWN:EE) com headers RE da Aurora | **Fatos** de modelo de objetos, script, área. Nunca código. |
-| fnv_decomp | CC0 | Decompilação do Fallout: New Vegas | **Estratégia** de projeto/verificação (domínio público, pode ser adaptada). |
+| DAODecomp | GPLv3 | Decompilação byte-a-byte de `DAOrigins.exe` (GOG 1.05.13263.0, VC8) | **Só fatos**: a licença cobre o trabalho dos contribuidores, não o binário da BioWare. |
+| xoreos | GPLv3 | Reimplementação da Aurora (KotOR → DA:O) | **Fatos e código** — o projeto adotou GPLv3; código usado entra em `THIRD_PARTY.md`. |
+| nwnxee/unified | GPLv3 | Extensor de servidor (NWN:EE) com headers RE da Aurora | **Fatos e código** (GPLv3), respeitando que os bytes são do NWN:EE, não do DAO. |
+| fnv_decomp | CC0 | Decompilação do Fallout: New Vegas | **Só estratégia** — CC0 cobre o trabalho dos contribuidores, não o binário. |
 
-Continua valendo a regra do projeto (`AGENTS.md`): código derivado do executável
-original fica estritamente separado da nossa implementação. Aqui isso significa:
-**ler para obter fatos, reimplementar do zero, verificar contra o nosso próprio
-install**. Um id de campo ou um nome de enum é fato; uma função copiada não é.
+Continua valendo a regra do projeto (`AGENTS.md` → "Third-party code policy"):
+código derivado de executável original (decompilações) nunca é copiado, em qualquer
+licença; código original copyleft é reutilizável porque o port é GPLv3. Todo
+componente usado é registrado em `THIRD_PARTY.md` com arquivo, commit e adaptação.
 
 ## DAODecomp — o que ele é
 
@@ -33,46 +33,53 @@ mapa do que cada subsistema faz. Serve para responder "existe campo para isso?" 
 de qualquer heurística — exatamente o tipo de pergunta que já custou tempo aqui
 (`--interior` por nome, `_ll` como LOD, `10050` como cabeça).
 
-### Achado 1 — `.phy` é GFF4 (desbloqueia a física)
+### Achado 1 — `.phy`: o leitor já existia; o que faltava era a camada semântica
 
-O item "physics mesh vertex array / index format undecoded" estava errado na
-premissa: o `.phy` **não é um blob opaco**, é um GFF4 (`GFF ` V4.0) com árvore de
-nós, cada nó com formas de colisão. Schema lido de `src/Physics/PHYLoader.cpp`
-(`ReadPHYRoot`, `ReadPHYNode`, `ReadPHYShape`, `ReadPhyCookedData`):
+**Correção de uma afirmação errada deste documento na primeira versão**: o `.phy`
+não estava bloqueado. `src/dao_port/phy_scene.py` já lê `PHY V0.1` como GFF4,
+percorre a árvore de nós, extrai formas (esfera/caixa/cápsula/malha) e decodifica o
+stream PhysX `NXS`/`MESH` com vértices e índices, com testes
+(`tests/test_phy_scene.py`, `test_physics_scene.py`, `test_physics_stream.py`,
+`test_model_collision.py`, `test_area_collision.py`). O que o DAODecomp acrescenta é
+a **semântica** dos campos, não o parsing.
 
-| Label | Dec | Conteúdo |
-|---|---|---|
-| `0x1770` | 6000 | nome do objeto (o `.mmh` dono, ex. `c_berkbeara_0.mmh`) |
-| `0x185d` | 6237 | volume do objeto (float) |
-| `0x1b57` | 6999 | filhos (struct indexada: nós e `cobj`) |
-| `0x1770` | 6000 | nome do nó (`SpineControl`, `Spine05`, …) |
-| `0x17aa` | 6058 | **tipo da forma**: 1 esfera, 2 caixa, 3 cápsula, 4 malha cozida, 5 heightfield |
-| `0x17ab` | 6059 | nome do material físico |
-| `0x17ac` | 6060 | rotação (quaternion, default 0,0,0,1) |
-| `0x17ad` | 6061 | posição (vetor4, w=1) |
-| `0x17af`–`0x17b6`, `0x1885`, `0x1897`, `0x18a1` | 6063–6070, 6277, 6295, 6305 | bits de máscara de colisão (byte cada) |
-| `0x1860` | 6240 | volume da forma (float) |
-| `0x1861` | 6241 | nome da forma (`CollisionBox03`) |
-| `0x1864` | 6244 | permite spawn de emissor (byte) |
-| `0x1865` | 6245 | grupo de colisão (default `0x1f`) |
-| `0x186c` | 6252 | fadeable (byte) |
-| `0x1b56` | 6998 | sub-struct por tipo |
-| `0x17b7` | 6071 | dimensões da caixa (vec3) |
-| `0x17b8` | 6072 | raio (esfera/cápsula) |
-| `0x17b9` | 6073 | altura (cápsula) |
-| `0x17bb` / `0x17bc` | 6075 / 6076 | eixo e extensão do heightfield |
-| `0x17bd` | 6077 | **malha cozida**: lista → `u32 count` + payload PhysX 2.8.1 |
+Schema lido de `src/Physics/PHYLoader.cpp` (`ReadPHYRoot`, `ReadPHYNode`,
+`ReadPHYShape`, `ReadPhyCookedData`):
 
-Labels `0x65646f6e` (`node`/`mshh`), `0x6a626f63` (`cobj`) marcam o tipo de filho.
+| Label | Dec | Conteúdo | Lemos hoje? |
+|---|---|---|---|
+| `0x1770` | 6000 | nome do objeto (o `.mmh` dono) | sim |
+| `0x185d` | 6237 | volume do objeto (float) | não |
+| `0x1b57` | 6999 | filhos (struct indexada) | sim |
+| `0x17aa` | 6058 | tipo da forma | sim (rótulo divergente, ver abaixo) |
+| `0x17ab` | 6059 | nome do material físico | como `SHAPE_NAME` |
+| `0x17ac` | 6060 | rotação (quaternion) | sim |
+| `0x17ad` | 6061 | posição (vetor4, w=1) | sim |
+| `0x17af`–`0x17b6`, `0x1885`, `0x1897`, `0x18a1` | 6063–6070, 6277, 6295, 6305 | bits de máscara de colisão | **não** |
+| `0x1860` | 6240 | volume da forma (float) | como `SHAPE_PARAMETER` |
+| `0x1861` | 6241 | nome da forma | como `SHAPE_ALT_NAME` |
+| `0x1864` | 6244 | permite spawn de emissor | **não** |
+| `0x1865` | 6245 | grupo de colisão (default `0x1f`) | **não** |
+| `0x186c` | 6252 | fadeable | **não** |
+| `0x1b56` | 6998 | sub-struct por tipo | parcial |
+| `0x17b7` | 6071 | dimensões da caixa | sim |
+| `0x17b8` / `0x17b9` | 6072 / 6073 | raio / altura | sim |
+| `0x17bb` / `0x17bc` | 6075 / 6076 | eixo e extensão do heightfield | 6076 lido como "escala" |
+| `0x17bd` | 6077 | malha cozida (`u32 count` + PhysX) | sim |
 
-**Verificado no nosso install** (`packages/core/data/abilities/bearform.rim`,
-`c_berkbeara_0.phy`, 8.220 bytes): `GFF ` presente, topo com `0x1770`
-(`c_berkbeara_0.mmh`) e `0x1b57`; descendo: `SpineControl` → `Spine05` →
-forma tipo `2` (`0x17aa`) com `0x1861` = `CollisionBox03`, `0x1860` = 0,0897,
-`0x1864` = 1, máscaras em `0x17b1..0x17b6`. O schema fecha.
+**Divergência medida (não resolvida).** O DAODecomp mapeia tipo **4 = malha cozida**
+e **5 = heightfield**. Varredura no nosso install (1.200 `.phy` de base, 0 falhas)
+dá a distribuição `{1: 10, 2: 292, 3: 6.129, 5: 126}` — **não existe tipo 4** — e o
+label `6077` aparece **somente** em tipo 5 (126 formas). Ou o enum do DAO difere do
+que o DAODecomp deduziu, ou tipo 5 é heightfield e é ele que carrega o payload
+cozido. Nosso `SHAPE_KINDS` diz `5: "mesh"`, o que descreve o dado observado; trocar
+para o rótulo do DAODecomp sem essa verificação seria pior. Fica registrado como
+divergência aberta, com o número.
 
-Observação: os 19.090 `.phy` do install incluem cópias em `Addins/...` cujo
-payload é protegido (`e3 d2 2f 9a …`) — são DLC V2.2, seguem opacos.
+Verificado no install: `c_berkbeara_0.phy` (`packages/core/data/abilities/bearform.rim`)
+tem topo `0x1770` = `c_berkbeara_0.mmh`, nó `SpineControl` → `Spine05` → forma tipo 2
+(`CollisionBox03`, `0x1860` = 0,0897, `0x1864` = 1). Os 19.090 `.phy` incluem cópias
+em `Addins/` com payload protegido (`e3 d2 2f 9a …`) — DLC V2.2, seguem opacos.
 
 ### Achado 2 — VM de scripts (opcodes)
 
@@ -257,9 +264,14 @@ o que o gate foi feito para eliminar.
 
 ## O que muda no plano
 
-1. **Física deixa de ser bloqueio.** `.phy` vira leitor (GFF4 + formas + payload
-   PhysX por forma, tipo 4). Isso habilita colisão real (chão, degraus, paredes) e
-   tira o modo `walk` da dependência exclusiva do grid de navegação.
+1. **Física: o leitor existe; faltam os campos semânticos.** `phy_scene.py` já lê a
+   árvore GFF4 e o payload PhysX `NXS`/`MESH`. O que o schema do DAODecomp revela é
+   o que ainda não lemos: grupo de colisão (`0x1865`/6245), máscara de 10 bits
+   (`0x17af`–`0x18a1`), `allowEmitterSpawn` (`0x1864`), `fadeable` (`0x186c`) e
+   volume (`0x185d`). Adicionar esses campos nos dois lados e usá-los para filtrar
+   colisão por grupo. Antes disso, resolver a divergência medida de rótulo:
+   DAODecomp diz 4 = malha / 5 = heightfield, mas em 1.200 `.phy` de base não há
+   tipo 4 e o payload `6077` só aparece em tipo 5.
 2. **Materiais passam a ser por semântica.** Ler a semântica do `.mao` e aplicar
    `punchthrough`/`hair`/`transparent`/`LowLOD` como regras do engine, substituindo
    as heurísticas por nome (inclusive o filtro `--interior`).

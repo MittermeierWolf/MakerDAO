@@ -1,7 +1,12 @@
 # Third-party code — registro e licenças
 
-Fonte da verdade do que está **em uso** no projeto e sob qual licença. Regra completa em
-`AGENTS.md` → "Third-party code policy".
+Fonte da verdade do que está **em uso** no projeto e sob qual licença.
+Regra completa em `AGENTS.md` → "Third-party code policy".
+
+**Licença do projeto: GPL-3.0-only** (`LICENSE`). Isso permite usar código original
+de projetos copyleft (xoreos, nwnxee) desde que registrado aqui. Código de
+**decompilação** (DAODecomp, fnv_decomp) permanece fora: a licença desses repositórios
+cobre o trabalho dos contribuidores, não o binário do jogo.
 
 ## Em uso
 
@@ -9,26 +14,30 @@ Fonte da verdade do que está **em uso** no projeto e sob qual licença. Regra c
 |---|---|---|---|
 | SDL2 | zlib | janela, entrada, superfície Vulkan | sistema |
 | Vulkan loader + headers | Apache-2.0 | backend gráfico | sistema |
-| FFmpeg (`libavcodec`/`libavformat`) | LGPL-2.1+ | planejado: `.bik` (binkvideo/binkaudio) e `.fsb` (demuxer `fsb`) | verificado na máquina: decoders `binkvideo`, `binkaudio_dct`, `binkaudio_rdft`; demuxers `bink`, `fsb` |
+| FFmpeg (`libavcodec`/`libavformat`) | LGPL-2.1+ | opcional para `.bik`/`.fsb`: decoders `binkvideo`, `binkaudio_dct`, `binkaudio_rdft`; demuxers `bink`, `fsb` — verificados na máquina | sistema |
 
-Nada de código do xoreos, nwnxee, DAODecomp ou fnv_decomp está incorporado. Eles são
-consultados para **fatos** (ver `docs/reverse-engineering/phase-39-oraculos-externos.md`).
+## Disponível sob GPLv3 (apto a incorporar)
 
-## Avaliados e não incorporados
+Origem local: `/home/mittermeier/development/dragonagedecomp/<projeto>` (não versionado).
+Ao incorporar, registrar abaixo **arquivo de origem + adaptação**, e manter o aviso de
+copyright do xoreos/nwnxee no topo do arquivo derivado.
 
-| Projeto | Licença | O que tem de útil | Por que não está em uso |
+| Componente xoreos | Commit | Por que é útil | Estado |
 |---|---|---|---|
-| xoreos | GPLv3 | `video/bink.cpp`, `sound/fmodsamplebank.cpp`, `sound/fmodeventfile.cpp`, `aurora/erffile.cpp`, `gff4file.cpp`, `script/function_tables.h` (863 funções) | Copyleft: exigiria o projeto inteiro em GPLv3. Coberto por FFmpeg (mídia) e por leitores próprios já validados. |
-| nwnxee/unified | GPLv3 | semânticas de motor (objeto, VM, efeitos, área, pathfinding) | Copyleft + bytes de NWN:EE não transferem para o DAO; usado como desenho, não código. |
-| DAODecomp | GPLv3 | schema de `.phy`, tabela de opcodes da VM, semânticas de material, mapa de subsistemas | Código derivado de `DAOrigins.exe`: a licença não cobre o binário da BioWare. Fatos apenas. |
-| fnv_decomp | CC0 | disciplina de verificação e progresso | Idem: derivado de binário proprietário (Fallout: New Vegas). Estratégia apenas. |
+| `src/video/bink.cpp` + `binkdata.h` | `6774724` | decodificar `.bik` (57 arquivos, cutscenes) sem depender de FFmpeg | candidato |
+| `src/sound/fmodsamplebank.cpp` | `6774724` | `.fsb` (2.449 arquivos: voz e SFX) | candidato |
+| `src/sound/fmodeventfile.cpp` | `6774724` | `.fev` (2.417 arquivos: eventos FMOD) | candidato |
+| `src/aurora/gff4file.cpp` | `6774724` | 2ª implementação de GFF4 (nossa já validada) | referência |
+| `src/engines/dragonage/script/function_tables.h` | `6774724` | 863 assinaturas de função do DAO | candidato |
+| `src/aurora/erffile.cpp` | `6774724` | ERF V1–V3 com Blowfish DAO/DA2 | referência |
 
-## Se o projeto adotar GPLv3
+| Componente nwnxee | Commit | Por que é útil | Estado |
+|---|---|---|---|
+| `NWNXLib/API/API/CVirtualMachine*.hpp` | — | contrato de VM (tipos de pilha, tabela de comandos, limites) | desenho, não código |
 
-Passos, nesta ordem:
+## Avaliados e não incorporáveis
 
-1. `LICENSE` na raiz com GPLv3 e aviso de copyright do projeto.
-2. Registrar aqui cada arquivo do xoreos/nwnxee usado: caminho de origem, commit,
-   adaptação feita, e a nota de que o runtime inteiro passa a ser GPLv3.
-3. Manter a separação de `AGENTS.md`: mesmo sob GPL, **código de decompilação**
-   (DAODecomp/fnv) continua fora — a GPL dele não alcança o binário do jogo.
+| Projeto | Licença | O que tem de útil | Por que fica de fora |
+|---|---|---|---|
+| DAODecomp | GPLv3 | schema de `.phy`, opcodes da VM, semânticas de material | código derivado de `DAOrigins.exe`; licença não alcança o binário |
+| fnv_decomp | CC0 | disciplina de verificação e progresso | idem (binário de Fallout: New Vegas) |

@@ -45,6 +45,10 @@ de referência e dados.
   como **fatos**: nomes, ids de campo, enums, constantes. Nenhum código é copiado;
   cada leitor é reimplementado e validado contra o install. Ver
   `docs/reverse-engineering/phase-39-oraculos-externos.md` e `THIRD_PARTY.md`.
+- **Licença do projeto: GPLv3** (decisão do usuário, fase 39). Isso habilita
+  reutilizar código **original** de projetos copyleft (xoreos, nwnxee) com registro
+  em `THIRD_PARTY.md`. Código de **decompilação** (DAODecomp, fnv_decomp) continua
+  proibido: a GPL/CC0 desses repositórios não alcança o binário do jogo.
   Ressalva (fase 39): a restrição de copiar código vale para **decompilações**
   (DAODecomp, fnv_decomp), cuja licença não alcança o binário do jogo. Código
   original de projeto copyleft (xoreos, nwnxee) é reutilizável **se** o projeto
@@ -970,13 +974,15 @@ passa a ser **colisão, semântica de material e gameplay**. Ver
 
 Ordem recomendada:
 
-1. **`.phy` — física estática real (desbloqueado).** O `.phy` é GFF4, não blob
-   opaco. Implementar o leitor nos dois lados a partir do schema verificado
-   (root `0x1770` nome / `0x185d` volume / `0x1b57` filhos; nó `0x1770` nome;
-   forma `0x17aa` tipo 1..5 com `0x17ab..0x18a1`; sub-struct `0x1b56` com
-   `0x17b7` caixa, `0x17b8/0x17b9` esfera/cápsula, `0x17bd` malha cozida
-   `u32 count` + payload PhysX 2.8.1). Validar com digest sobre os 19.090 `.phy`,
-   contando como `skipped` os de `Addins/` com payload protegido (`e3 d2 2f 9a`).
+1. **`.phy` — completar a semântica (o leitor já existe).** `phy_scene.py` decodifica
+   a árvore GFF4 e o payload PhysX `NXS`/`MESH` com testes. Falta ler o que o schema
+   do engine nomeia e hoje ignoramos: grupo de colisão (`0x1865`), máscara de
+   colisão (`0x17af`–`0x17b6`, `0x1885`, `0x1897`, `0x18a1`), `allowEmitterSpawn`
+   (`0x1864`), `fadeable` (`0x186c`) e volume do objeto (`0x185d`); depois usar o
+   grupo para filtrar colisão. Divergência aberta a resolver antes: DAODecomp rotula
+   4 = malha e 5 = heightfield, mas em 1.200 `.phy` de base **não existe tipo 4** e o
+   payload `6077` só aparece em tipo 5. Contar como `skipped` os `.phy` de `Addins/`
+   com payload protegido (`e3 d2 2f 9a`).
 2. **Semântica de material, não nome.** Ler a semântica do `.mao` e aplicar
    `punchthrough` (alpha test), `hair`/`MultipassHair` (passe extra de fios),
    `transparent`/`additive` (blend), `LowLOD`, `terrain`, `occluder` como regras do
