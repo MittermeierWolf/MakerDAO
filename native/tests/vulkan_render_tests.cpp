@@ -66,6 +66,9 @@ namespace {
 
 int main() {
   try {
+    // The reference comparison is exact only with nearest sampling and no mips;
+    // the default sampler is trilinear for on-screen quality.
+    setenv("DAO_VK_NEAREST", "1", 1);
     if (!dao::render::vulkan_available() && dao::render::create_vulkan_backend() == nullptr) {
       std::cout << "vulkan tests skipped (no device)\n";
       return 0;

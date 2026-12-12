@@ -205,6 +205,21 @@ Diagnósticos que ficaram no caminho e que agora servem para o futuro:
 Resíduo de 0,3%: `alpha_test` (só o software descarta alfa) e `tint` por material
 (o Vulkan ignora `item.tint`, usa só `item.colour`).
 
+### Filtragem de textura (mipmaps + anisotropia)
+
+O sampler da GPU era `NEAREST` com `maxLod = 0` e uma única mip: superfícies
+texturizadas "fervilhavam" ao mover a câmera. Agora:
+
+- `upload_texture` gera a **cadeia de mips** por blit linear (imagem criada com
+  `TRANSFER_SRC | TRANSFER_DST | SAMPLED`, `mipLevels = floor(log2(max(w,h))) + 1`);
+- sampler padrão com `LINEAR`/`LINEAR`/`MIPMAP_MODE_LINEAR`, `maxLod` livre e
+  **anisotropia** até 8 (limitada por `maxSamplerAnisotropy` do device).
+
+`DAO_VK_NEAREST=1` volta ao modo exato (nearest, sem mips) que os testes de paridade
+usam — `native/tests/vulkan_render_tests.cpp` liga esse modo no início. Medido:
+quadro padrão vs `DAO_VK_NEAREST=1` difere em 15,3% dos pixels, ou seja a cadeia
+de mips está de fato em uso.
+
 ### Swapchain e apresentação (`--present`)
 
 `--present` cria uma janela Vulkan (SDL + `SDL_Vulkan_CreateSurface`) e o backend

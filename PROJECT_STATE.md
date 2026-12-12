@@ -917,6 +917,15 @@ Teclado no Wayland: o SDL do usuário entrega setas/Tab/numérico mas **não let
 scancode, e `Tab` alterna fly/walk; `SDL_VIDEODRIVER=x11` é a solução quando as
 letras não chegam (verificado em Xvfb).
 
+Filtragem GPU: mipmaps gerados por blit + sampler trilinear com anisotropia até 8
+(antes: nearest, 1 mip, `maxLod = 0` → texturas fervilhando ao andar).
+`DAO_VK_NEAREST=1` mantém o modo exato dos testes de paridade (diferença medida
+entre os dois modos: 15,3% dos pixels).
+
+**Conhecido, adiado**: no Wayland o SDL não entrega keysym de letras/espaço (só
+setas, Tab, numérico e modificadores); não é bug do viewer — `SDL_VIDEODRIVER=x11`
+funciona. Movimento já usa scancodes para reduzir o impacto.
+
 ## Next Move
 
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
@@ -1103,6 +1112,15 @@ Teclado no Wayland: o SDL do usuário entrega setas/Tab/numérico mas **não let
 (keysym não resolvido). Movimento passou a ser lido de `SDL_GetKeyboardState` por
 scancode, e `Tab` alterna fly/walk; `SDL_VIDEODRIVER=x11` é a solução quando as
 letras não chegam (verificado em Xvfb).
+
+Filtragem GPU: mipmaps gerados por blit + sampler trilinear com anisotropia até 8
+(antes: nearest, 1 mip, `maxLod = 0` → texturas fervilhando ao andar).
+`DAO_VK_NEAREST=1` mantém o modo exato dos testes de paridade (diferença medida
+entre os dois modos: 15,3% dos pixels).
+
+**Conhecido, adiado**: no Wayland o SDL não entrega keysym de letras/espaço (só
+setas, Tab, numérico e modificadores); não é bug do viewer — `SDL_VIDEODRIVER=x11`
+funciona. Movimento já usa scancodes para reduzir o impacto.
 
 ## Next Move (anterior)
 

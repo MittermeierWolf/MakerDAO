@@ -130,6 +130,7 @@ class VulkanBackend final : public Backend {
   Buffer palettes_{};
   std::uint32_t palette_slot_ = 0;
   VkSampler sampler_ = VK_NULL_HANDLE;
+  float max_anisotropy_ = 1.0F;
 
   VkImage color_image_ = VK_NULL_HANDLE;
   VkDeviceMemory color_memory_ = VK_NULL_HANDLE;
@@ -200,14 +201,23 @@ VulkanBackend::VulkanBackend(const WindowTarget* target) : target_(target) {
     create_swapchain();
   }
 
+  // Nearest/no-mips is the parity mode used by the reference tests; the default
+  // is trilinear + anisotropy, without which textured surfaces crawl and flicker
+  // while the camera moves.
+  const bool nearest_only = std::getenv("DAO_VK_NEAREST") != nullptr;
   VkSamplerCreateInfo sampler{};
   sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-  sampler.magFilter = VK_FILTER_NEAREST;
-  sampler.minFilter = VK_FILTER_NEAREST;
+  sampler.magFilter = nearest_only ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+  sampler.minFilter = nearest_only ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+  sampler.mipmapMode = nearest_only ? VK_SAMPLER_MIPMAP_MODE_NEAREST
+                                    : VK_SAMPLER_MIPMAP_MODE_LINEAR;
   sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
   sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
   sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-  sampler.maxLod = 0.0F;
+  sampler.maxLod = nearest_only ? 0.0F : VK_LOD_CLAMP_NONE;
+  sampler.minLod = 0.0F;
+  sampler.anisotropyEnable = !nearest_only && max_anisotropy_ > 1.0F;
+  sampler.maxAnisotropy = sampler.anisotropyEnable ? std::min(8.0F, max_anisotropy_) : 1.0F;
   if (vkCreateSampler(device_, &sampler, nullptr, &sampler_) != VK_SUCCESS) {
     throw std::runtime_error("vkCreateSampler failed");
   }
@@ -377,6 +387,9 @@ void VulkanBackend::create_device() {
     throw std::runtime_error(error_text("vkCreateDevice", result));
   }
   vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+  VkPhysicalDeviceProperties device_properties{};
+  vkGetPhysicalDeviceProperties(physical_, &device_properties);
+  max_anisotropy_ = device_properties.limits.maxSamplerAnisotropy;
 }
 
 void VulkanBackend::create_command_resources() {
@@ -502,11 +515,18 @@ bool VulkanBackend::upload_texture(const Texture& texture, TextureSlot& slot) {
   image.format = VK_FORMAT_R8G8B8A8_UNORM;
   image.extent = {static_cast<std::uint32_t>(texture.width),
                   static_cast<std::uint32_t>(texture.height), 1};
-  image.mipLevels = 1;
+  const auto max_dimension =
+      static_cast<std::uint32_t>(std::max(texture.width, texture.height));
+  std::uint32_t mip_levels = 1;
+  while ((1U << mip_levels) <= max_dimension) {
+    ++mip_levels;
+  }
+  image.mipLevels = mip_levels;
   image.arrayLayers = 1;
   image.samples = VK_SAMPLE_COUNT_1_BIT;
   image.tiling = VK_IMAGE_TILING_OPTIMAL;
-  image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                VK_IMAGE_USAGE_SAMPLED_BIT;
   if (vkCreateImage(device_, &image, nullptr, &slot.image) != VK_SUCCESS) {
     destroy_buffer(staging);
     return false;
@@ -554,10 +574,52 @@ bool VulkanBackend::upload_texture(const Texture& texture, TextureSlot& slot) {
                           static_cast<std::uint32_t>(texture.height), 1};
     vkCmdCopyBufferToImage(buffer, staging.buffer, slot.image,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    // Mip chain: without it, distant and grazing surfaces crawl as the camera
+    // moves (the sampler has a single level and picks aliasing-prone texels).
+    std::uint32_t previous_width = static_cast<std::uint32_t>(texture.width);
+    std::uint32_t previous_height = static_cast<std::uint32_t>(texture.height);
+    for (std::uint32_t level = 1; level < mip_levels; ++level) {
+      VkImageMemoryBarrier to_source = barrier;
+      to_source.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 1, 0, 1};
+      to_source.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+      to_source.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+      to_source.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+      to_source.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+      vkCmdPipelineBarrier(buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                           &to_source);
+
+      const std::uint32_t next_width = std::max(1U, previous_width >> 1U);
+      const std::uint32_t next_height = std::max(1U, previous_height >> 1U);
+      VkImageBlit blit{};
+      blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
+      blit.srcOffsets[1] = {static_cast<std::int32_t>(previous_width),
+                            static_cast<std::int32_t>(previous_height), 1};
+      blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+      blit.dstOffsets[1] = {static_cast<std::int32_t>(next_width),
+                            static_cast<std::int32_t>(next_height), 1};
+      vkCmdBlitImage(buffer, slot.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slot.image,
+                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+
+      VkImageMemoryBarrier to_final = to_source;
+      to_final.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, 1};
+      to_final.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+      to_final.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+      to_final.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+      to_final.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+      vkCmdPipelineBarrier(buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                           &to_final);
+      previous_width = next_width;
+      previous_height = next_height;
+    }
+
     barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip_levels > 1 ? mip_levels - 1 : 0, 1,
+                                0, 1};
     vkCmdPipelineBarrier(buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
                          &barrier);
@@ -569,7 +631,7 @@ bool VulkanBackend::upload_texture(const Texture& texture, TextureSlot& slot) {
   view.image = slot.image;
   view.viewType = VK_IMAGE_VIEW_TYPE_2D;
   view.format = VK_FORMAT_R8G8B8A8_UNORM;
-  view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mip_levels, 0, 1};
   return vkCreateImageView(device_, &view, nullptr, &slot.view) == VK_SUCCESS;
 }
 
