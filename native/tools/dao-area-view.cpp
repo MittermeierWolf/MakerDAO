@@ -1399,6 +1399,11 @@ int main(int argc, char** argv) {
       // minutes here.
       std::map<std::string, dao::world::RenderModel> room_geometry;
       std::size_t cache_hits = 0;
+      // Rooms list some models twice at the identical transform (21 in this
+      // environment). Drawing both leaves two coincident surfaces fighting for
+      // pixels, which shows up as flickering floor. The key is file + position +
+      // orientation, so distinct placements are never dropped.
+      std::set<std::string> placed_once;
       if (!env.empty()) {
         for (const auto& [container, entries] : room_layouts_of(manager, env)) {
           for (const auto& entry : entries) {
@@ -1410,6 +1415,20 @@ int main(int argc, char** argv) {
             }
             ++rooms;
             for (const auto& model : layout.models) {
+              {
+                const auto& p = model.position.value_or(std::array<double, 3>{0.0, 0.0, 0.0});
+                const auto& q = model.orientation.value_or(std::array<double, 4>{0.0, 0.0, 0.0, 1.0});
+                char placement[256];
+                std::snprintf(placement, sizeof(placement), "%s|%.4f,%.4f,%.4f|%.3f,%.3f,%.3f,%.3f",
+                              model.file.c_str(), p[0], p[1], p[2], q[0], q[1], q[2], q[3]);
+                if (!placed_once.insert(placement).second) {
+                  ++culled;
+                  if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+                    std::cerr << "duplicate placement skipped: " << model.file << '\n';
+                  }
+                  continue;
+                }
+              }
               if (room_anchor.has_value()) {
                 const auto& anchor = *room_anchor;
                 const auto center = model.bounds_center.value_or(

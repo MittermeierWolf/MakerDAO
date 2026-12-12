@@ -205,6 +205,26 @@ Diagnósticos que ficaram no caminho e que agora servem para o futuro:
 Resíduo de 0,3%: `alpha_test` (só o software descarta alfa) e `tint` por material
 (o Vulkan ignora `item.tint`, usa só `item.colour`).
 
+### Cintilação de piso sobreposto (em investigação, com correções)
+
+Sintoma relatado com `--present`: superfícies texturizadas cintilam ao andar, e
+**desaparecem com `DAO_VK_NODEPTH=1`** — logo é disputa de profundidade, não
+sombreamento. O usuário localizou como "dois pisos sobrepostos".
+
+Medições feitas aqui:
+
+- quadros **parados** na GPU são idênticos (0% de diferença em 4 capturas) → não é
+  instabilidade temporal;
+- girar 0,0005 rad muda 0,32% dos pixels, em manchas, não em silhuetas;
+- reversed-Z e `GREATER_OR_EQUAL` **não** mudaram esse número (revertidos);
+- a `.rml` lista **21 modelos duplicados** no mesmo arquivo/posição/orientação —
+  agora descartados (`placed_once`), com aviso em `DAO_AREA_DEBUG`.
+
+Correção opcional para superfícies quase coincidentes: `DAO_VK_DEPTHBIAS=1` aplica
+um viés de profundidade monotônico por draw (`-1e-6 * (índice % 64)`, via
+`VK_DYNAMIC_STATE_DEPTH_BIAS`), de modo que o último draw vence de forma
+determinística em vez de por ruído de float.
+
 ### Filtragem de textura (mipmaps + anisotropia)
 
 O sampler da GPU era `NEAREST` com `maxLod = 0` e uma única mip: superfícies

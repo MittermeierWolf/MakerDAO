@@ -926,6 +926,12 @@ entre os dois modos: 15,3% dos pixels).
 setas, Tab, numérico e modificadores); não é bug do viewer — `SDL_VIDEODRIVER=x11`
 funciona. Movimento já usa scancodes para reduzir o impacto.
 
+Piso sobreposto cintilando: confirmado como disputa de profundidade (some com
+`DAO_VK_NODEPTH=1`). Já: remoção de **21 placements duplicados** (mesmo arquivo +
+posição + orientação) e viés de profundidade opcional por draw
+(`DAO_VK_DEPTHBIAS=1`). Reversed-Z e tie-break `GREATER_OR_EQUAL` foram medidos e
+descartados. Falta identificar o par exato de pisos (pedir coordenadas ao usuário).
+
 ## Next Move
 
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
@@ -1121,6 +1127,12 @@ entre os dois modos: 15,3% dos pixels).
 **Conhecido, adiado**: no Wayland o SDL não entrega keysym de letras/espaço (só
 setas, Tab, numérico e modificadores); não é bug do viewer — `SDL_VIDEODRIVER=x11`
 funciona. Movimento já usa scancodes para reduzir o impacto.
+
+Piso sobreposto cintilando: confirmado como disputa de profundidade (some com
+`DAO_VK_NODEPTH=1`). Já: remoção de **21 placements duplicados** (mesmo arquivo +
+posição + orientação) e viés de profundidade opcional por draw
+(`DAO_VK_DEPTHBIAS=1`). Reversed-Z e tie-break `GREATER_OR_EQUAL` foram medidos e
+descartados. Falta identificar o par exato de pisos (pedir coordenadas ao usuário).
 
 ## Next Move (anterior)
 

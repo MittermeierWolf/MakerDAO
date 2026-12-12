@@ -158,6 +158,7 @@ class VulkanBackend final : public Backend {
   std::size_t instance_cursor_ = 0;
   std::size_t instance_demand_ = 0;
   std::uint32_t uniform_slot_ = 0;
+  std::uint32_t draw_index_ = 0;
   /// Next free bone matrix slot in the palette buffer, reset every frame.
   /// Without this every draw wrote at offset 0 and all draws sampled the last
   /// palette that happened to be uploaded.
@@ -262,6 +263,7 @@ VulkanBackend::~VulkanBackend() {
   }
   instance_cursor_ = 0;
   instance_demand_ = 0;
+  draw_index_ = 0;
   // Per-frame cursors: without these the uniform and palette arenas wrap into
   // stale slots once a frame has enough draws (or after a dozen frames).
   uniform_slot_ = 0;
@@ -834,7 +836,8 @@ void VulkanBackend::create_pipeline() {
   blend.attachmentCount = 1;
   blend.pAttachments = &blend_attachment;
 
-  const VkDynamicState dynamic_states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+  const VkDynamicState dynamic_states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                                           VK_DYNAMIC_STATE_DEPTH_BIAS};
   VkPipelineDynamicStateCreateInfo dynamic{};
   dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
   dynamic.dynamicStateCount = 2;
@@ -1222,6 +1225,7 @@ void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color c
   }
   instance_cursor_ = 0;
   instance_demand_ = 0;
+  draw_index_ = 0;
   // Per-frame cursors: without these the uniform and palette arenas wrap into
   // stale slots once a frame has enough draws (or after a dozen frames).
   uniform_slot_ = 0;
@@ -1346,6 +1350,16 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
   std::memcpy(uniforms_.normals, normals.m, sizeof(uniforms_.normals));
   std::memcpy(static_cast<std::uint8_t*>(ubo_.mapped) + uniform_offset, &uniforms_,
               sizeof(uniforms_));
+
+  // Optional per-draw depth bias: coincident or near-coincident surfaces (two
+  // floor pieces at the same height) otherwise resolve by float noise, which
+  // flickers while the camera moves. Nudging each successive draw towards the
+  // viewer by a tiny, monotonic amount makes the last draw win deterministically.
+  if (std::getenv("DAO_VK_DEPTHBIAS") != nullptr) {
+    const float bias = -1.0e-6F * static_cast<float>(draw_index_ % 64);
+    vkCmdSetDepthBias(command_, bias, 0.0F, 0.0F);
+  }
+  ++draw_index_;
 
   const auto& slot = mesh_slot(mesh);
   const VkDeviceSize offset = 0;
