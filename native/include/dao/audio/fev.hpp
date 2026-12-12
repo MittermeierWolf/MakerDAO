@@ -37,6 +37,17 @@ struct FevFile {
   [[nodiscard]] std::size_t category_count() const;
 };
 
+/// One wave -> event mapping of a ``.fev``. ``sample_index`` is verified against
+/// the wave bank; ``duration_ms`` agrees with the bank's sample length within the
+/// MP3 encoder delay and is therefore inferred metadata, not a proven field.
+struct FevSoundEntry {
+  std::string wave;
+  std::string event;
+  std::uint32_t sample_index = 0;
+  std::uint32_t duration_ms = 0;
+  std::uint32_t volume = 0;
+};
+
 class FevError : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
@@ -48,5 +59,20 @@ class FevError : public std::runtime_error {
 [[nodiscard]] std::vector<std::byte> canonical_bytes(const FevFile& file);
 
 [[nodiscard]] std::uint64_t fev_digest(const FevFile& file);
+
+/// Locate the wave -> event table and validate it against the wave banks.
+///
+/// The table has no self-describing header that survives across files, so it is
+/// found by matching its wave names to the banks' sample names. A candidate is
+/// accepted only when every record names a sample of the SAME bank and its index
+/// points at that exact sample. ``banks`` keeps the declaration order; the first
+/// bank that validates wins. Returns an empty vector when nothing validates.
+[[nodiscard]] std::pair<std::vector<FevSoundEntry>, std::string> extract_sound_table(
+    std::span<const std::byte> data,
+    const std::vector<std::pair<std::string, std::vector<std::string>>>& banks);
+
+/// Canonical projection of an extracted table, shared with the Python oracle.
+[[nodiscard]] std::vector<std::byte> sound_table_bytes(
+    const std::vector<FevSoundEntry>& entries, const std::string& bank_name);
 
 }  // namespace dao::audio

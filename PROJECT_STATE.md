@@ -764,9 +764,11 @@ de referência e dados.
   **Mapeamento evento → amostra derivado** (`extract_sound_table`): tabela final
   com `(wave, evento, índice da amostra, duração_ms, volume)`, localizada por
   conteúdo e **validada contra o `.fsb`** (nome tem de casar e índice tem de
-  apontar para a mesma amostra). Cobertura: **2.336 de 2.417 arquivos (96,6%)**,
-  **45.091 entradas**; 12 sem banco de amostras, 69 não verificados (variantes de
-  idioma de VO). Os objetos de evento em si (parâmetros, camadas) continuam sem
+  apontar para a mesma amostra). Cobertura: **2.314 de 2.417 arquivos (95,7%)**,
+  **45.054 entradas**; 12 sem banco de amostras, 69 não verificados (variantes de
+  idioma de VO). Paridade C++×Python: `diff` = 0 linhas. Foi a paridade que achou o
+  defeito: o oráculo aceitava parse parcial de tabela (2.336 tabelas, contagens
+  divergentes); exigir o `count` completo alinhou os dois lados. Os objetos de evento em si (parâmetros, camadas) continuam sem
   decodificação: o layout herdado do FEV1 passa 2–6 bytes do fim de todo arquivo.
 - Doc: `docs/native/phase-40-audio-fsb.md`; origem dos layouts registrada em
   `THIRD_PARTY.md` (xoreos `6774724`, GPLv3).

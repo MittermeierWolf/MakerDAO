@@ -125,13 +125,25 @@ nome. Um acerto por coincidência não satisfaz as duas condições ao mesmo tem
 Verificação nos 2.417 `.fev` do install:
 
 ```
-tabelas verificadas 2336 (96,6%)   entradas 45091
+tabelas verificadas 2314 (95,7%)   entradas 45054
 sem banco de amostras 12           não verificadas 69 (2,9%)
 ```
 
 Os 69 restantes são quase todos variantes de idioma de VO (`pl-pl`, `ru-ru`) cujo
 banco tem nomes divergentes do que o `.fev` cita — ficam sem tabela em vez de
-serem adivinhados. Numa amostra conferida à mão (`kcc000_dog.fev`), os 10 registros
+serem adivinhados.
+
+**A paridade C++×Python corrigiu a regra de aceitação.** Na primeira versão o
+oráculo aceitava uma tabela **parcialmente** parseada (parava no primeiro registro
+inválido e validava o que tinha): 2.336 tabelas, 22 a mais, com contagens
+divergentes das do runtime (`glo_fly_bf.fev`: 5 contra 8 registros). Exigir que o
+parse consuma exatamente `count` registros derrubou para 2.314 nos dois lados e
+deixou `diff` em **0 linhas** — um parse parcial é candidato errado, não tabela
+curta. Números finais:
+
+```
+bancos 2314 (95,7%)   entradas 45054   diff python×C++ 0 linhas
+``` Numa amostra conferida à mão (`kcc000_dog.fev`), os 10 registros
 usam os índices 0–9 numa permutação completa e `duration_ms` bate com
 `length / frequency` dentro do atraso do encoder MP3 (ex.: 4.231 ms medidos contra
 4.272 ms de 102.528 amostras a 24 kHz), por isso a duração fica marcada como

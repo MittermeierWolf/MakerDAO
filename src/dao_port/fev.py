@@ -354,19 +354,27 @@ def extract_sound_table(
             continue
         records: list[tuple[str, str, int, int, int]] = []
         walk = cursor
+        complete = True
         for _ in range(count):
             wave = _read_prefixed(view, walk)
             if wave is None:
+                complete = False
                 break
             event = _read_prefixed(view, wave[1])
             if event is None:
+                complete = False
                 break
             walk = event[1]
             if walk + 16 > len(view):
+                complete = False
                 break
             index, duration, _unused, volume = _struct.unpack_from("<IIII", view, walk)
             walk += 16
             records.append((wave[0], event[0], index, duration, volume))
+        if not complete:
+            # A partial parse is a wrong candidate, not a short table.
+            cursor += 1
+            continue
         for bank_name, samples in wanted.items():
             ordered = bank_samples[bank_name]
             if not records:
@@ -392,5 +400,25 @@ def extract_sound_table(
     return (), None
 
 
+def sound_table_bytes(entries: "tuple[FevSoundEntry, ...] | list[FevSoundEntry]",
+                      bank_name: str) -> bytes:
+    """Canonical projection of an extracted table, shared with the native reader."""
+    parts: list[bytes] = []
+
+    def add_string(text: str) -> None:
+        encoded = text.encode("ascii", "replace")
+        parts.append(struct.pack("<H", len(encoded)))
+        parts.append(encoded)
+
+    add_string(bank_name)
+    parts.append(struct.pack("<I", len(entries)))
+    for entry in entries:
+        add_string(entry.wave)
+        add_string(entry.event)
+        parts.append(struct.pack("<III", entry.sample_index, entry.duration_ms, entry.volume))
+    return b"".join(parts)
+
+
 if __name__ == "__main__":  # pragma: no cover - CLI entry point
     raise SystemExit(main())
+

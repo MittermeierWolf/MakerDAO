@@ -1,5 +1,7 @@
 #include "dao/audio/fev.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -114,7 +116,167 @@ void append_category(std::vector<std::byte>& out, const FevCategory& category) {
   }
 }
 
+[[nodiscard]] std::string lower(std::string text) {
+  std::transform(text.begin(), text.end(), text.begin(),
+                 [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+  return text;
+}
+
+[[nodiscard]] std::string basename_of(const std::string& path) {
+  const auto slash = path.find_last_of('/');
+  return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+/// Read a length-prefixed ASCII string; returns false when the candidate is not one.
+[[nodiscard]] bool read_prefixed(std::span<const std::byte> data, std::size_t cursor,
+                                 std::string& text, std::size_t& next,
+                                 std::size_t limit = 200) {
+  if (cursor + 4 > data.size()) {
+    return false;
+  }
+  const std::uint32_t length = static_cast<std::uint32_t>(
+      std::to_integer<unsigned char>(data[cursor]) |
+      (std::to_integer<unsigned char>(data[cursor + 1]) << 8) |
+      (std::to_integer<unsigned char>(data[cursor + 2]) << 16) |
+      (static_cast<std::uint32_t>(std::to_integer<unsigned char>(data[cursor + 3])) << 24));
+  if (length < 2 || length > limit || cursor + 4 + length > data.size()) {
+    return false;
+  }
+  const char* raw = reinterpret_cast<const char*>(data.data() + cursor + 4);
+  if (raw[length - 1] != '\0') {
+    return false;
+  }
+  text.assign(raw, length - 1);
+  for (const char character : text) {
+    if (static_cast<unsigned char>(character) < 32) {
+      return false;
+    }
+  }
+  next = cursor + 4 + length;
+  return true;
+}
+
 }  // namespace
+
+std::pair<std::vector<FevSoundEntry>, std::string> extract_sound_table(
+    std::span<const std::byte> data,
+    const std::vector<std::pair<std::string, std::vector<std::string>>>& banks) {
+  std::vector<std::pair<std::string, std::vector<std::string>>> wanted;
+  for (const auto& [name, samples] : banks) {
+    if (samples.empty()) {
+      continue;
+    }
+    std::vector<std::string> lowered;
+    lowered.reserve(samples.size());
+    for (const auto& sample : samples) {
+      lowered.push_back(lower(basename_of(sample)));
+    }
+    wanted.emplace_back(name, std::move(lowered));
+  }
+  if (wanted.empty()) {
+    return {};
+  }
+
+  const FevFile file = read_fev(data);
+  const std::size_t start = data.size() - file.unparsed_bytes;
+  if (start >= data.size()) {
+    return {};
+  }
+
+  for (std::size_t cursor = start; cursor + 4 < data.size(); ++cursor) {
+    std::string text;
+    std::size_t after = 0;
+    if (!read_prefixed(data, cursor, text, after)) {
+      continue;
+    }
+    const std::string base = lower(basename_of(text));
+    bool belongs = false;
+    for (const auto& [name, samples] : wanted) {
+      if (std::find(samples.begin(), samples.end(), base) != samples.end()) {
+        belongs = true;
+        break;
+      }
+    }
+    if (!belongs || cursor < 16) {
+      continue;
+    }
+    const std::size_t preamble = cursor - 16;
+    const std::uint32_t count = static_cast<std::uint32_t>(
+        std::to_integer<unsigned char>(data[preamble + 4]) |
+        (std::to_integer<unsigned char>(data[preamble + 5]) << 8) |
+        (std::to_integer<unsigned char>(data[preamble + 6]) << 16) |
+        (static_cast<std::uint32_t>(std::to_integer<unsigned char>(data[preamble + 7])) << 24));
+    if (count < 1 || count > 5000) {
+      continue;
+    }
+
+    std::vector<FevSoundEntry> records;
+    std::size_t walk = cursor;
+    bool ok = true;
+    for (std::uint32_t index = 0; index < count; ++index) {
+      std::string wave;
+      std::string event;
+      if (!read_prefixed(data, walk, wave, walk) || !read_prefixed(data, walk, event, walk)) {
+        ok = false;
+        break;
+      }
+      if (walk + 16 > data.size()) {
+        ok = false;
+        break;
+      }
+      auto read_word = [&](std::size_t offset) {
+        return static_cast<std::uint32_t>(
+            std::to_integer<unsigned char>(data[offset]) |
+            (std::to_integer<unsigned char>(data[offset + 1]) << 8) |
+            (std::to_integer<unsigned char>(data[offset + 2]) << 16) |
+            (static_cast<std::uint32_t>(std::to_integer<unsigned char>(data[offset + 3])) << 24));
+      };
+      FevSoundEntry entry;
+      entry.wave = wave;
+      entry.event = event;
+      entry.sample_index = read_word(walk);
+      entry.duration_ms = read_word(walk + 4);
+      entry.volume = read_word(walk + 12);
+      walk += 16;
+      records.push_back(std::move(entry));
+    }
+    if (!ok || records.empty()) {
+      continue;
+    }
+
+    for (const auto& [bank_name, samples] : wanted) {
+      bool valid = true;
+      for (const auto& record : records) {
+        if (record.sample_index >= samples.size() ||
+            samples[record.sample_index] != lower(basename_of(record.wave)) ||
+            std::find(samples.begin(), samples.end(), lower(basename_of(record.wave))) ==
+                samples.end()) {
+          valid = false;
+          break;
+        }
+      }
+      if (valid) {
+        return {std::move(records), bank_name};
+      }
+    }
+  }
+  return {};
+}
+
+std::vector<std::byte> sound_table_bytes(const std::vector<FevSoundEntry>& entries,
+                                         const std::string& bank_name) {
+  std::vector<std::byte> out;
+  append_string(out, bank_name);
+  append_u32(out, static_cast<std::uint32_t>(entries.size()));
+  for (const auto& entry : entries) {
+    append_string(out, entry.wave);
+    append_string(out, entry.event);
+    append_u32(out, entry.sample_index);
+    append_u32(out, entry.duration_ms);
+    append_u32(out, entry.volume);
+  }
+  return out;
+}
 
 std::size_t FevFile::category_count() const {
   std::size_t count = 0;
