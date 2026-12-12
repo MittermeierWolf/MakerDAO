@@ -902,6 +902,11 @@ espaço Y-up, então as setas laterais subiam/desciam a câmera em elipse. Agora
 verificada em 4 yaws; pitch limitado a ±1,35 rad. Usuário confirmou 120 fps a
 1080p com `--present` antes desta correção.
 
+Câmera livre: `--fly` (ou tecla `F`) desacopla a câmera do jogador — WASD na
+direção do olhar, Q/E desce/sobe, Shift 4×, botão direito + mouse gira. Verificado
+headless: 600 quadros de `--auto-forward` movem a câmera paralela ao vetor de visão
+(`(-7,61,14,76,-64,19)` → `(-3,95,12,39,-69,54)`).
+
 ## Next Move
 
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
@@ -1073,6 +1078,11 @@ espaço Y-up, então as setas laterais subiam/desciam a câmera em elipse. Agora
 `eye = (t.x − d·cosP·sinY, t.y + d·sinP, t.z + d·cosP·cosY)`; altura constante
 verificada em 4 yaws; pitch limitado a ±1,35 rad. Usuário confirmou 120 fps a
 1080p com `--present` antes desta correção.
+
+Câmera livre: `--fly` (ou tecla `F`) desacopla a câmera do jogador — WASD na
+direção do olhar, Q/E desce/sobe, Shift 4×, botão direito + mouse gira. Verificado
+headless: 600 quadros de `--auto-forward` movem a câmera paralela ao vetor de visão
+(`(-7,61,14,76,-64,19)` → `(-3,95,12,39,-69,54)`).
 
 ## Next Move (anterior)
 

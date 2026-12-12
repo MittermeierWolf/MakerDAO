@@ -243,6 +243,18 @@ Verificado por medição (altura constante 13,258 em yaw 0/90/180/270) e por qua
 (medalhão do piso e colunas em pé). O pitch do modo interativo agora é limitado a
 ±1,35 rad.
 
+### Câmera livre (`--fly`, tecla `F`)
+
+Além de andar (WASD preso ao nav grid), agora existe câmera livre: `--fly` começa
+nela e `F` alterna em tempo real. Controles: **W/S** para frente/trás na direção
+do olhar, **A/D** strafe, **Q/E** desce/sobe no eixo do mundo, **Shift** acelera
+(4×), **botão direito + mouse** gira (mouse relativo), setas continuam girando.
+
+Verificado sem janela (driver dummy): partindo de `(-7,61, 14,76, -64,19)` com
+`--auto-forward`, após 600 quadros a câmera está em `(-3,95, 12,39, -69,54)` —
+deslocamento paralelo ao vetor de visão `(cosP·sinY, −sinP, −cosP·cosY)` e com
+componente vertical negativa, como esperado para pitch 0,35.
+
 A câmera do modo interativo agora respeita `--distance` (antes ficava fixa em 6 m
 e entrava nas paredes).
 

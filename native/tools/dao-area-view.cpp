@@ -672,6 +672,7 @@ int main(int argc, char** argv) {
   bool debug_ids = false;
   bool use_vulkan = false;
   bool present_to_window = false;
+  bool fly_camera = false;
   bool interactive = false;
   int frames = 0;
   bool auto_forward = false;
@@ -714,6 +715,9 @@ int main(int argc, char** argv) {
     } else if (argument == "--backend" && index + 1 < argc) {
       const std::string value = argv[++index];
       use_vulkan = value == "vulkan";
+    } else if (argument == "--fly") {
+      fly_camera = true;
+      interactive = true;
     } else if (argument == "--present") {
       present_to_window = true;
       use_vulkan = true;
@@ -1842,6 +1846,17 @@ int main(int argc, char** argv) {
       return Mat4::multiply(make_perspective(0.9, aspect_ratio, near_local, far_plane),
                             view_local);
     };
+    // Free camera: project from an explicit eye, no orbit around a target.
+    const auto build_view = [&](const std::array<double, 3>& eye_position,
+                                const std::array<double, 3>& look_target) {
+      const auto view_local = make_look_at(eye_position, look_target, world_up);
+      const float near_local = 0.05F;
+      const double far_plane = std::getenv("DAO_FAR") != nullptr
+                                   ? std::stod(std::getenv("DAO_FAR"))
+                                   : 20000.0;
+      return Mat4::multiply(make_perspective(0.9, aspect_ratio, near_local, far_plane),
+                            view_local);
+    };
     if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
       std::cerr << "camera eye " << eye[0] << ' ' << eye[1] << ' ' << eye[2] << " target "
                 << target[0] << ' ' << target[1] << ' ' << target[2] << " distance "
@@ -1971,6 +1986,18 @@ int main(int argc, char** argv) {
       const double player_z = has_look_at ? look_at[2] : static_cast<double>(center_z);
       double cam_yaw = yaw_angle;
       double cam_pitch = pitch_angle;
+      // Free-fly state: the camera detaches from the player and moves along its
+      // own view direction. ``orbit_eye`` gives the initial pose so ``--fly``
+      // starts where the walking camera would be.
+      std::array<double, 3> fly_eye = orbit_eye(
+          {player_x, player_z + 1.5, -player_y}, cam_yaw, cam_pitch,
+          std::max(2.0, static_cast<double>(distance)));
+      bool fly_mode = fly_camera;
+      double fly_speed = 8.0;
+      bool up = false;
+      bool down = false;
+      bool boost = false;
+      bool mouse_look = false;
       bool forward = false;
       bool backward = false;
       bool strafe_left = false;
@@ -1987,18 +2014,43 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&event)) {
           if (event.type == SDL_QUIT) {
             running = false;
+          } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_RIGHT) {
+            mouse_look = true;
+            SDL_SetRelativeMouseMode(SDL_TRUE);
+          } else if (event.type == SDL_MOUSEBUTTONUP &&
+                     event.button.button == SDL_BUTTON_RIGHT) {
+            mouse_look = false;
+            SDL_SetRelativeMouseMode(SDL_FALSE);
+          } else if (event.type == SDL_MOUSEMOTION && mouse_look) {
+            cam_yaw -= static_cast<double>(event.motion.xrel) * 0.0035;
+            cam_pitch -= static_cast<double>(event.motion.yrel) * 0.0035;
           } else if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
-            const bool down = event.type == SDL_KEYDOWN;
+            const bool down_state = event.type == SDL_KEYDOWN;
             switch (event.key.keysym.sym) {
               case SDLK_ESCAPE: running = false; break;
-              case SDLK_w: forward = down; break;
-              case SDLK_s: backward = down; break;
-              case SDLK_a: strafe_left = down; break;
+              case SDLK_w: forward = down_state; break;
+              case SDLK_s: backward = down_state; break;
+              case SDLK_a: strafe_left = down_state; break;
               case SDLK_d: strafe_right = down; break;
-              case SDLK_LEFT: if (down) cam_yaw += 0.08; break;
-              case SDLK_RIGHT: if (down) cam_yaw -= 0.08; break;
-              case SDLK_UP: if (down) cam_pitch += 0.05; break;
-              case SDLK_DOWN: if (down) cam_pitch -= 0.05; break;
+              case SDLK_q: down = down_state; break;
+              case SDLK_e: up = down_state; break;
+              case SDLK_f:
+                if (down) {
+                  fly_mode = !fly_mode;
+                  if (fly_mode) {
+                    fly_eye = orbit_eye({player_x, player_z + 1.5, -player_y}, cam_yaw,
+                                        cam_pitch,
+                                        std::max(2.0, static_cast<double>(distance)));
+                  }
+                  std::printf("camera mode: %s\n", fly_mode ? "fly" : "walk");
+                }
+                break;
+              case SDLK_LSHIFT:
+              case SDLK_RSHIFT: boost = down_state; break;
+              case SDLK_LEFT: if (down_state) cam_yaw += 0.08; break;
+              case SDLK_RIGHT: if (down_state) cam_yaw -= 0.08; break;
+              case SDLK_UP: if (down_state) cam_pitch += 0.05; break;
+              case SDLK_DOWN: if (down_state) cam_pitch -= 0.05; break;
               default: break;
             }
           }
@@ -2013,29 +2065,45 @@ int main(int argc, char** argv) {
         const double move_forward = (forward ? 1.0 : 0.0) - (backward ? 1.0 : 0.0) +
                                     (auto_forward ? 1.0 : 0.0);
         const double move_side = (strafe_right ? 1.0 : 0.0) - (strafe_left ? 1.0 : 0.0);
-        const double walk_speed = 1.6;
-        const double dx =
-            (std::sin(cam_yaw) * move_forward + std::cos(cam_yaw) * move_side) * walk_speed * dt;
-        const double dy =
-            (std::cos(cam_yaw) * move_forward - std::sin(cam_yaw) * move_side) * walk_speed * dt;
-        if (dx != 0.0 || dy != 0.0) {
-          const bool allowed =
-              !navigation.has_value() || navigation->is_walkable(player_x + dx, player_y + dy);
-          if (allowed) {
-            player_x += dx;
-            player_y += dy;
-            travelled += std::hypot(dx, dy);
-          } else {
-            blocked += 1.0;
-          }
-        }
+        const double lift = (up ? 1.0 : 0.0) - (down ? 1.0 : 0.0);
 
-        // Area (x, y, z) -> render (x, z, -y); look a little above the feet. The
-        // distance comes from ``--distance`` so the camera is not glued to the
-        // player's back (which parked it inside walls).
-        const std::array<double, 3> walk_target{player_x, player_z + 1.5, -player_y};
-        const double follow_distance = std::max(2.0, static_cast<double>(distance));
-        draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, follow_distance));
+        if (fly_mode) {
+          // Free camera: forward follows the look direction (Y-up render space),
+          // right is its cross with world up, Q/E slide along world up.
+          const double cp = std::cos(cam_pitch);
+          const std::array<double, 3> look{
+              cp * std::sin(cam_yaw), -std::sin(cam_pitch), -cp * std::cos(cam_yaw)};
+          const std::array<double, 3> right{-std::cos(cam_yaw), 0.0, std::sin(cam_yaw)};
+          const double step = fly_speed * (boost ? 4.0 : 1.0) * dt;
+          for (int axis = 0; axis < 3; ++axis) {
+            fly_eye[axis] += look[axis] * move_forward * step + right[axis] * move_side * step;
+          }
+          fly_eye[1] += lift * step;
+          const std::array<double, 3> look_target{fly_eye[0] + look[0], fly_eye[1] + look[1],
+                                                  fly_eye[2] + look[2]};
+          draw_scene(build_view(fly_eye, look_target));
+        } else {
+          const double walk_speed = 1.6 * (boost ? 3.0 : 1.0);
+          const double dx =
+              (std::sin(cam_yaw) * move_forward + std::cos(cam_yaw) * move_side) * walk_speed * dt;
+          const double dy =
+              (std::cos(cam_yaw) * move_forward - std::sin(cam_yaw) * move_side) * walk_speed * dt;
+          if (dx != 0.0 || dy != 0.0) {
+            const bool allowed =
+                !navigation.has_value() || navigation->is_walkable(player_x + dx, player_y + dy);
+            if (allowed) {
+              player_x += dx;
+              player_y += dy;
+              travelled += std::hypot(dx, dy);
+            } else {
+              blocked += 1.0;
+            }
+          }
+          // Area (x, y, z) -> render (x, z, -y); look a little above the feet.
+          const std::array<double, 3> walk_target{player_x, player_z + 1.5, -player_y};
+          const double follow_distance = std::max(2.0, static_cast<double>(distance));
+          draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, follow_distance));
+        }
 
         if (presenting) {
           // The backend blits to the swapchain and presents inside resolve().
@@ -2088,8 +2156,10 @@ int main(int argc, char** argv) {
         }
       }
 
-      std::printf("interactive frames %d travelled %.2f m blocked %.0f final (%.2f, %.2f)\n",
-                  frame, travelled, blocked, player_x, player_y);
+      std::printf("interactive frames %d travelled %.2f m blocked %.0f final (%.2f, %.2f)"
+                  " camera (%.2f, %.2f, %.2f) mode %s\n",
+                  frame, travelled, blocked, player_x, player_y, fly_eye[0], fly_eye[1],
+                  fly_eye[2], fly_mode ? "fly" : "walk");
       SDL_DestroyTexture(texture);
       SDL_DestroyRenderer(renderer);
       SDL_DestroyWindow(window);
