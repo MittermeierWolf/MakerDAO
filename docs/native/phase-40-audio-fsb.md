@@ -224,6 +224,30 @@ amostra (`amb_medfire_wnd_lp` vs `amb_ext_medfire1_lp`), então a ligação depe
 seção de eventos do `.fev`. Os mais frequentes: `amb_medfire_wnd_lp` (99),
 `amb_ext_treemv_sgl` (53), `sfx_flies` (48), `amb_vent_lp` (47).
 
+## Por que o elo evento → amostra para em 86,6 %
+
+O motor **não lê o `.fev`**: `src/Audio/CContent_FMOD.cpp` do DAODecomp entrega o
+arquivo ao `FMOD::EventSystem` (`g_fmodEventSystem`), e a árvore de eventos é o
+formato compilado do FMOD Ex, não um formato da BioWare. Ou seja: decodificar a
+seção de eventos equivale a reimplementar o compilador de projetos do FMOD, não a
+um leitor de formato do jogo.
+
+Tentativas medidas antes de concluir isso:
+
+- layout do FEV1 do xoreos: passa 2–6 bytes do fim de todos os arquivos e o primeiro
+  evento lê `mode == 0`;
+- variante com um **GUID de 16 bytes** depois do nome do evento (a hipótese que
+  parecia certa pelos bytes): chega mais longe, mas desalinha em ~457–498 em ambos
+  os arquivos testados, sempre ao ler um comprimento de string absurdo;
+- somar as ondas declaradas nas tabelas dos `.fev` (37.337 caminhos) ao índice de
+  famílias: **não muda a cobertura** (4.713/729 antes e depois) — os nomes de evento
+  simplesmente não são os nomes de onda (`amb_medfire_wnd_lp` vs
+  `amb_ext_medfire1_lp` / `area_load_sound/…`).
+
+Conclusão honesta: os 4.713 objetos resolvidos são o teto do que o nome permite; os
+729 restantes exigiriam o mapeamento interno do FMOD. Fica registrado com números em
+vez de virar uma busca aberta.
+
 ## Limites e próximo passo
 
 - Decodifica **só a tabela**: nenhum sample é decodificado nem tocado.

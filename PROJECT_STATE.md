@@ -760,6 +760,12 @@ de referência e dados.
   `.fsb` (variantes numeradas). Corpus: **5.442 objetos de som, 4.713 resolvidos
   (86,6%)**, 310.967 variantes; os 729 restantes dependem da seção de eventos do
   `.fev` (nome do evento ≠ nome da amostra), não de um bug.
+- **`.fev` é formato do FMOD, não do jogo**: o DAODecomp mostra o engine entregando o
+  arquivo ao `FMOD::EventSystem` (`CContent_FMOD.cpp`), então decodificar a árvore de
+  eventos = reimplementar o compilador do FMOD Ex. Três caminhos foram medidos e
+  abandonados com números (layout do FEV1, variante com GUID de 16 bytes, somar as
+  37.337 ondas declaradas nos `.fev` ao índice): nenhum passa de 4.713/729.
+  Ver `docs/native/phase-40-audio-fsb.md`.
 - **Correção de rótulo**: a tabela final do `.fev` liga amostra → **banco**, não
   amostra → evento (confirmado num `.fev` de dois bancos).
 - **GPU: alpha cutout + tint no shader.** `flags.w` (cutout), `info.xyz` (tint) e
