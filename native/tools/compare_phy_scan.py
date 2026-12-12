@@ -22,6 +22,7 @@ import zlib
 from pathlib import Path
 
 from dao_port.phy_scene import PhyScene, read_phy_bytes
+from dao_port.resource_container import read_entry_payload
 from dao_port.resource_inventory import inspect_table
 
 FNV_OFFSET = 14695981039346656037
@@ -199,7 +200,11 @@ def main(argv: list[str] | None = None) -> int:
                 if not entry.name.lower().endswith(".phy"):
                     continue
                 try:
-                    data = read_entry_bytes(stream, entry, path)
+                    # Use the shared payload reader: ERF V2.0/V2.1 entries can be
+                    # zlib-compressed too, and the local reader only inflated when
+                    # an unpacked size was declared (V2.2), so compressed payloads
+                    # silently fell out of the scan.
+                    data = read_entry_payload(str(path), entry.name)
                     line = line_for(f"{relative}:{entry.name}", data)
                 except Exception:
                     continue

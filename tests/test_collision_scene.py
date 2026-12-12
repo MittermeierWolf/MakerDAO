@@ -115,3 +115,15 @@ def test_triangle_limit_is_enforced(tmp_path: Path) -> None:
 
     with pytest.raises(CollisionSceneError, match="exceed the caller limit"):
         read_collision_scene(path, max_triangles=1)
+
+
+def test_static_world_bits_separate_level_geometry_from_actors():
+    from types import SimpleNamespace
+
+    from dao_port.collision_scene import is_static_world
+
+    # Measured masks: level meshes carry 0x20 or 0x10000, character shapes 0x2.
+    assert is_static_world(SimpleNamespace(collision_mask=0x82002020))
+    assert is_static_world(SimpleNamespace(collision_mask=0x80010000))
+    assert not is_static_world(SimpleNamespace(collision_mask=0x81000002))
+    assert not is_static_world(SimpleNamespace(collision_mask=0))

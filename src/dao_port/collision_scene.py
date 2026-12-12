@@ -28,6 +28,19 @@ IDENTITY: Pose = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
 DEFAULT_MAX_TRIANGLES = 4_000_000
 
 
+#: Mask bits observed on static level geometry (measured: 40 area ``.phy`` files
+#: carry 0x20 or 0x10000; 40 character files carry 0x2 and neither). The engine's
+#: own meaning for each bit is not decoded, so this is a measured correlation and
+#: is offered as an opt-in filter, never applied silently.
+STATIC_WORLD_BITS = 0x20 | 0x10000
+CHARACTER_BIT = 0x2
+
+
+def is_static_world(shape) -> bool:
+    """Whether a shape looks like static level collision rather than an actor's."""
+    return bool(getattr(shape, "collision_mask", 0) & STATIC_WORLD_BITS)
+
+
 class CollisionSceneError(ValueError):
     """Raised when an ``.opf`` scene cannot be converted safely."""
 

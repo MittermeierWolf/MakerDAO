@@ -798,6 +798,13 @@ de referência e dados.
   19.451 linhas e o oráculo 9.403: o harness Python rejeita containers **V2.2**
   (`.rim` sob `Addins/`), então 10.048 rótulos só existem do lado nativo — lacuna
   do harness, não divergência de leitura.
+- **Filtro de colisão estática (opt-in)**: máscara medida — nível `0x20`/`0x10000`,
+  personagem `0x2`, grupo sempre 0. `is_static_world()` separa 84 formas estáticas
+  de 1 não estática em 170 `.phy` de duas áreas. O significado de cada bit continua
+  não decodificado, então a regra é correlação, não formato.
+- **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
+  inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
+  comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.
 
 ### Completed (fase 40 — áudio)
 

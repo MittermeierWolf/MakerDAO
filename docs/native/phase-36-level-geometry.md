@@ -229,6 +229,16 @@ de colisão (10 campos de byte + as duas derivações do engine), `allowEmitterS
 6241 (`CollisionBox03`) e 6059 ficou como material — antes o leitor usava 6059 como
 nome.
 
+Bits da máscara, medidos em 40 `.phy` de área (`lak`/`kcc`/`dfi`) contra 40 de
+personagem (`c_`/`uh_`/`hm_`): geometria de nível traz **0x20 ou 0x10000** (máscaras
+`0x82002020`, `0x80010000`), personagens trazem **0x2** (`0x81000002`), e o **grupo
+é 0 em todos**. Nas duas áreas medidas (`lak401d`, `kcc000d`, 170 arquivos) a regra
+separa 84 formas estáticas de 1 não estática.
+
+Isso vira `is_static_world()` em `collision_scene.py` — um filtro **opt-in**: o
+significado oficial de cada bit não está decodificado, então a regra é uma
+correlação medida, não uma verdade do formato, e nunca é aplicada em silêncio.
+
 Paridade com uma coluna de digest semântico (`attrs_digest`) no scan dos dois lados:
 **9.403 rótulos comuns, 0 diferenças**. O nativo lista 19.451 `.phy` e o oráculo
 9.403 porque o harness Python rejeita containers V2.2 (`Addins/*.rim`); a diferença
