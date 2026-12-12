@@ -43,6 +43,7 @@
 #include "dao/world/model.hpp"
 #include "dao/world/room_layout.hpp"
 #include "dao/world/nav_grid.hpp"
+#include "dao/physics/phy_scene.hpp"
 #include "dao/render/vulkan.hpp"
 #include "dao/world/skinning.hpp"
 
@@ -448,6 +449,217 @@ struct PlaceableTable {
 }
 
 
+/// World-space collision triangles, assembled from the ``.phy`` of the placed
+/// models (the level shell's own ``.phy`` payloads carry no shapes).
+struct CollisionSoup {
+  std::vector<float> vertices;
+  std::vector<std::uint32_t> triangles;
+  std::size_t models = 0;
+  std::size_t shapes = 0;
+
+  /// Highest triangle surface under ``(x, y)``; nothing above ``ceiling`` counts.
+  [[nodiscard]] std::optional<float> height_at(double x, double y,
+                                               std::optional<double> ceiling = std::nullopt) const {
+    std::optional<float> best;
+    for (std::size_t index = 0; index + 2 < triangles.size(); index += 3) {
+      const std::uint32_t ia = triangles[index] * 3;
+      const std::uint32_t ib = triangles[index + 1] * 3;
+      const std::uint32_t ic = triangles[index + 2] * 3;
+      if (ic + 2 >= vertices.size()) {
+        continue;
+      }
+      const double ax = vertices[ia], ay = vertices[ia + 1], az = vertices[ia + 2];
+      const double bx = vertices[ib], by = vertices[ib + 1], bz = vertices[ib + 2];
+      const double cx = vertices[ic], cy = vertices[ic + 1], cz = vertices[ic + 2];
+      // Barycentric containment in the XY plane; vertical triangles support nothing.
+      const double determinant = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (determinant > -1e-9 && determinant < 1e-9) {
+        continue;
+      }
+      const double wa = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / determinant;
+      const double wb = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / determinant;
+      const double wc = 1.0 - wa - wb;
+      if (wa < -1e-6 || wb < -1e-6 || wc < -1e-6) {
+        continue;
+      }
+      const double z = wa * az + wb * bz + wc * cz;
+      if (ceiling && z > *ceiling) {
+        continue;
+      }
+      if (!best || z > *best) {
+        best = static_cast<float>(z);
+      }
+    }
+    return best;
+  }
+};
+
+/// One stair step in metres: a move is refused when the floor under the
+/// destination is higher than this above the floor under the feet.
+constexpr double kStepLimit = 0.45;
+
+/// Decides whether a walking player may step from ``(cx, cy)`` to ``(cx+dx, cy+dy)``.
+struct WalkGate {
+  const CollisionSoup* soup = nullptr;
+  const dao::world::NavGrid* navigation = nullptr;
+
+  /// Floor height under the destination, or nothing when no surface is there.
+  [[nodiscard]] std::optional<double> floor_at(double x, double y) const {
+    if (!soup || soup->triangles.empty()) {
+      return std::nullopt;
+    }
+    const auto height = soup->height_at(x, y);
+    if (!height) {
+      return std::nullopt;
+    }
+    return static_cast<double>(*height);
+  }
+
+  [[nodiscard]] bool uses_collision() const {
+    return soup != nullptr && !soup->triangles.empty();
+  }
+
+  [[nodiscard]] bool allowed(double cx, double cy, double dx, double dy) const {
+    if (!uses_collision()) {
+      return navigation == nullptr || navigation->is_walkable(cx + dx, cy + dy);
+    }
+    const auto next = floor_at(cx + dx, cy + dy);
+    if (!next) {
+      return false;
+    }
+    const auto here = floor_at(cx, cy);
+    return !here || std::abs(*next - *here) <= kStepLimit;
+  }
+};
+
+/// Row-major 3x4 pose, the same shape the Python oracle uses, so both sides
+/// compose placements with identical arithmetic.
+struct Pose {
+  double r[9] = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+  double t[3] = {0.0, 0.0, 0.0};
+};
+
+[[nodiscard]] Pose pose_from(const std::optional<std::array<double, 3>>* position,
+                             const std::optional<std::array<double, 4>>* orientation,
+                             double scale) {
+  Pose pose;
+  if (*orientation) {
+    double x = (**orientation)[0];
+    double y = (**orientation)[1];
+    double z = (**orientation)[2];
+    double w = (**orientation)[3];
+    const double length = std::sqrt(x * x + y * y + z * z + w * w);
+    if (length != 0.0) {
+      x /= length;
+      y /= length;
+      z /= length;
+      w /= length;
+      pose.r[0] = 1.0 - 2.0 * (y * y + z * z) * scale;
+      pose.r[1] = 2.0 * (x * y - z * w) * scale;
+      pose.r[2] = 2.0 * (x * z + y * w) * scale;
+      pose.r[3] = 2.0 * (x * y + z * w) * scale;
+      pose.r[4] = 1.0 - 2.0 * (x * x + z * z) * scale;
+      pose.r[5] = 2.0 * (y * z - x * w) * scale;
+      pose.r[6] = 2.0 * (x * z - y * w) * scale;
+      pose.r[7] = 2.0 * (y * z + x * w) * scale;
+      pose.r[8] = 1.0 - 2.0 * (x * x + y * y) * scale;
+    }
+  } else if (scale != 1.0) {
+    pose.r[0] = pose.r[4] = pose.r[8] = scale;
+  }
+  if (*position) {
+    pose.t[0] = (**position)[0];
+    pose.t[1] = (**position)[1];
+    pose.t[2] = (**position)[2];
+  }
+  return pose;
+}
+
+[[nodiscard]] Pose compose_pose(const Pose& outer, const Pose& inner) {
+  Pose result;
+  for (int row = 0; row < 3; ++row) {
+    for (int column = 0; column < 3; ++column) {
+      result.r[row * 3 + column] = outer.r[row * 3] * inner.r[column] +
+                                   outer.r[row * 3 + 1] * inner.r[3 + column] +
+                                   outer.r[row * 3 + 2] * inner.r[6 + column];
+    }
+    result.t[row] = outer.r[row * 3] * inner.t[0] + outer.r[row * 3 + 1] * inner.t[1] +
+                    outer.r[row * 3 + 2] * inner.t[2] + outer.t[row];
+  }
+  return result;
+}
+
+/// Add one placed model's static collision meshes to the soup.
+void append_phy_soup(CollisionSoup& soup, const ResourceManager& manager,
+                     const std::string& model_file, const Pose& world) {
+  std::string stem = model_file;
+  const auto slash = stem.find_last_of("/\\");
+  if (slash != std::string::npos) {
+    stem = stem.substr(slash + 1);
+  }
+  const auto dot = stem.find_last_of('.');
+  if (dot != std::string::npos) {
+    stem = stem.substr(0, dot);
+  }
+  if (stem.empty()) {
+    return;
+  }
+  const std::string phy_name = stem + ".phy";
+  const auto resolution = manager.resolve(phy_name);
+  if (std::getenv("DAO_COLLISION_DEBUG") != nullptr) {
+    std::cerr << "collision: " << phy_name
+              << (resolution.missing() ? " missing" : " found") << std::endl;
+  }
+  if (resolution.missing()) {
+    return;
+  }
+  dao::physics::PhyScene scene;
+  try {
+    scene = dao::physics::parse_phy(manager.read_resolution(resolution), phy_name);
+  } catch (const std::exception&) {
+    return;
+  }
+  bool contributed = false;
+  for (const auto& shape : scene.shapes) {
+    if (!shape.mesh || shape.mesh->vertices.empty() || shape.mesh->triangles.empty()) {
+      continue;
+    }
+    // Static level collision only: measured bits are 0x20/0x10000 for level
+    // geometry and 0x2 for actor shapes.
+    if ((shape.collision_mask & (0x20U | 0x10000U)) == 0) {
+      continue;
+    }
+    const auto shape_orientation = shape.rotation;
+    const auto shape_position = shape.position;
+    const Pose placed =
+        compose_pose(world, pose_from(&shape_position, &shape_orientation, 1.0));
+    const auto base = static_cast<std::uint32_t>(soup.vertices.size() / 3);
+    const auto& source = shape.mesh->vertices;
+    for (std::size_t v = 0; v + 2 < source.size(); v += 3) {
+      const double x = source[v];
+      const double y = source[v + 1];
+      const double z = source[v + 2];
+      const double wx = placed.r[0] * x + placed.r[1] * y + placed.r[2] * z + placed.t[0];
+      const double wy = placed.r[3] * x + placed.r[4] * y + placed.r[5] * z + placed.t[1];
+      const double wz = placed.r[6] * x + placed.r[7] * y + placed.r[8] * z + placed.t[2];
+      if (!std::isfinite(wx) || !std::isfinite(wy) || !std::isfinite(wz)) {
+        continue;
+      }
+      soup.vertices.insert(soup.vertices.end(),
+                           {static_cast<float>(wx), static_cast<float>(wy),
+                            static_cast<float>(wz)});
+    }
+    for (const auto index : shape.mesh->triangles) {
+      soup.triangles.push_back(base + index);
+    }
+    ++soup.shapes;
+    contributed = true;
+  }
+  if (contributed) {
+    ++soup.models;
+  }
+}
+
 /// Standard look-at view matrix (row-vector convention, matching Mat4).
 [[nodiscard]] Mat4 make_look_at(const std::array<double, 3>& eye,
                                 const std::array<double, 3>& target,
@@ -728,6 +940,10 @@ int main(int argc, char** argv) {
   bool distance_given = false;
   int supersample = 1;
   std::string tag_filter;
+  std::vector<std::array<double, 2>> floor_probes;
+  int walk_test_steps = 0;
+  // Accumulated across the area's rooms and placements; a run normally visits one.
+  CollisionSoup collision;
   bool render_props = false;
   bool render_rooms = false;
   bool eye_view = false;
@@ -819,6 +1035,10 @@ int main(int argc, char** argv) {
       has_look_at = true;
     } else if (argument == "--room-radius" && index + 1 < argc) {
       room_radius = std::stof(argv[++index]);
+    } else if (argument == "--walk-test" && index + 1 < argc) {
+      walk_test_steps = std::stoi(argv[++index]);
+    } else if (argument == "--floor" && index + 2 < argc) {
+      floor_probes.push_back({std::stod(argv[++index]), std::stod(argv[++index])});
     } else if (argument == "--tag" && index + 1 < argc) {
       tag_filter = argv[++index];
     } else if (argument == "--limit" && index + 1 < argc) {
@@ -845,8 +1065,14 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
-  if (area_name.empty() || (output.empty() && !interactive)) {
-    std::cerr << "dao-area-view: --area and (--offscreen or --interactive) are required\n";
+  // A floor query needs the placed models, which are only walked when room
+  // geometry is enabled.
+  if (!floor_probes.empty() || walk_test_steps > 0) {
+    render_rooms = true;
+  }
+  if (area_name.empty() ||
+      (output.empty() && !interactive && floor_probes.empty() && walk_test_steps <= 0)) {
+    std::cerr << "dao-area-view: --area and (--offscreen, --interactive or --floor) are required\n";
     return 2;
   }
 
@@ -1546,6 +1772,25 @@ int main(int argc, char** argv) {
                   continue;
                 }
               }
+              // Collision is assembled for every placement, cached geometry or
+              // not, because the cache only reuses the mesh while the transform
+              // (and therefore the collision) differs per placement.
+              {
+                // The oracle's composition, not the render matrix: room pose then
+                // model pose, with neither tile shrink nor the stacked offset
+                // (both are render workarounds, and the oracle does not know them).
+                const std::optional<std::array<double, 3>>* room_position = &layout.position;
+                const std::optional<std::array<double, 4>>* room_orientation =
+                    &layout.orientation;
+                const auto room_pose = pose_from(room_position, room_orientation, 1.0);
+                const std::optional<std::array<double, 3>>* model_position = &model.position;
+                const std::optional<std::array<double, 4>>* model_orientation =
+                    &model.orientation;
+                const auto model_pose =
+                    pose_from(model_position, model_orientation, model.scale.value_or(1.0));
+                append_phy_soup(collision, manager, model.file,
+                                compose_pose(room_pose, model_pose));
+              }
               if (room_anchor.has_value()) {
                 const auto& anchor = *room_anchor;
                 const auto center = model.bounds_center.value_or(
@@ -1759,6 +2004,48 @@ int main(int argc, char** argv) {
       };
     }
 #endif
+    if (walk_test_steps > 0) {
+      WalkGate gate;
+      gate.soup = &collision;
+      gate.navigation = navigation ? &*navigation : nullptr;
+      std::printf("walk-test collision %zu triangles, %zu models\n",
+                  collision.triangles.size() / 3, collision.models);
+      double px = look_at[0];
+      double py = look_at[1];
+      double pz = collision.height_at(px, py).value_or(0.0F);
+      std::printf("start %.3f %.3f floor %.3f\n", px, py, pz);
+      int moved = 0;
+      int refused = 0;
+      for (int step = 0; step < walk_test_steps; ++step) {
+        const bool ok = gate.allowed(px, py, 0.0, -0.1);
+        if (!ok) {
+          ++refused;
+          continue;
+        }
+        py -= 0.1;
+        ++moved;
+        if (const auto next = gate.floor_at(px, py)) {
+          pz = *next;
+        }
+      }
+      std::printf("walk-test moved %d refused %d end %.3f %.3f floor %.3f\n", moved, refused, px,
+                  py, pz);
+      return 0;
+    }
+    if (!floor_probes.empty()) {
+      std::cout << "collision models " << collision.models << " shapes " << collision.shapes
+                << " triangles " << collision.triangles.size() / 3 << std::endl;
+      for (const auto& probe : floor_probes) {
+        const auto height = collision.height_at(probe[0], probe[1]);
+        if (height) {
+          std::printf("floor %.3f %.3f %.3f\n", probe[0], probe[1],
+                      static_cast<double>(*height));
+        } else {
+          std::printf("floor %.3f %.3f none\n", probe[0], probe[1]);
+        }
+      }
+      return 0;
+    }
     if (use_vulkan) {
       gpu_backend = dao::render::create_vulkan_backend(
 #ifdef DAO_HAVE_SDL
@@ -2167,7 +2454,7 @@ int main(int argc, char** argv) {
 
       double player_x = has_look_at ? look_at[0] : static_cast<double>(center_x);
       double player_y = has_look_at ? look_at[1] : static_cast<double>(center_y);
-      const double player_z = has_look_at ? look_at[2] : static_cast<double>(center_z);
+      double player_z = has_look_at ? look_at[2] : static_cast<double>(center_z);
       double cam_yaw = yaw_angle;
       double cam_pitch = pitch_angle;
       // Free-fly state: the camera detaches from the player and moves along its
@@ -2376,18 +2663,28 @@ int main(int argc, char** argv) {
           const double dy =
               (std::cos(cam_yaw) * move_forward - std::sin(cam_yaw) * move_side) * walk_speed * dt;
           if (dx != 0.0 || dy != 0.0) {
-            const bool allowed =
-                !navigation.has_value() || navigation->is_walkable(player_x + dx, player_y + dy);
+            // Collision first: the nav grid is a coarse precomputed map, while the
+            // placed models' .phy is the geometry the player actually stands on.
+            WalkGate gate;
+            gate.soup = &collision;
+            gate.navigation = navigation ? &*navigation : nullptr;
+            const bool allowed = gate.allowed(player_x, player_y, dx, dy);
             if (allowed) {
               player_x += dx;
               player_y += dy;
               travelled += std::hypot(dx, dy);
+              // Follow the floor instead of keeping the spawn height: walking up a
+              // ramp through collision should raise the camera.
+              if (const auto next = gate.floor_at(player_x, player_y)) {
+                player_z = *next;
+              }
             } else {
               if (blocked == 0.0) {
                 std::printf(
-                    "walk blocked: (%.2f, %.2f) is not a walkable nav cell here - press F for the "
+                    "walk blocked: (%.2f, %.2f) is not walkable here (%s) - press F for the "
                     "free camera\n",
-                    player_x + dx, player_y + dy);
+                    player_x + dx, player_y + dy,
+                    gate.uses_collision() ? "no floor or too high a step" : "no nav cell");
               }
               blocked += 1.0;
             }

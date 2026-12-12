@@ -241,6 +241,28 @@ certo. A casca do nível não contribui colisão: os 31 `lak401d_*.phy` (`_ll`, 
 são GFF4 PHY válidos com **0 formas**; os 19.466 triângulos vêm dos modelos
 posicionados (tiles e props).
 
+### Andar sobre colisão, não sobre o nav grid
+
+`dao-area-view` monta um `CollisionSoup` em espaço de mundo com os `.phy` dos
+**modelos posicionados** (não a casca, que não tem formas) e uma `WalkGate` decide
+o passo: existe piso no destino e a diferença de altura é ≤ **0,45 m** (um degrau);
+o pé segue `height_at`, então rampa sobe a câmera. Sem soup, cai no nav grid — o
+comportamento antigo.
+
+A composição é a do oráculo (`pose_from` + `compose` da sala e do modelo, mais a
+pose própria de cada forma), **não** a matriz de render: `tile_shrink` e o
+`stacked_offset` são remendos de desenho e não entram na colisão.
+
+Paridade com o oráculo em `lak401d` (`--no-static`, só `.phy`): **9.877 triângulos
+nos dois lados** e as mesmas alturas — `(-11.52, 16.40)` → **1,2559571577512898**
+nativo `1.256`, e os outros quatro pontos "sem apoio" nos dois. Sem `--no-static`
+o oráculo tem 19.466 triângulos porque soma o **`.opf` estático**, que o nativo
+ainda não lê: as superfícies em 24,69/24,33 vêm dali.
+
+Teste headless do caminhar (`--at -11.52 16.40 1.256 --walk-test 60`): 36 passos
+andados, 24 recusados, fim em `y = 12.80` com piso 1,360 — a borda da ilha de
+colisão, não uma célula de nav grid.
+
 Isso vira `is_static_world()` em `collision_scene.py` — um filtro **opt-in**: o
 significado oficial de cada bit não está decodificado, então a regra é uma
 correlação medida, não uma verdade do formato, e nunca é aplicada em silêncio.

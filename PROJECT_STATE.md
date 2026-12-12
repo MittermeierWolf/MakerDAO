@@ -819,6 +819,13 @@ de referência e dados.
   (`_ll`/`_lc`) parseiam como GFF4 PHY válido com **0 formas** (2 KB cada). A
   colisão do nível vem dos **modelos posicionados** (tiles, props), não da casca —
   é o que explica os 19.466 triângulos sem nenhuma das 31 cascas contribuir.
+- **Caminhar sobre colisão** (`dao-area-view`): `CollisionSoup` world-space dos
+  `.phy` dos modelos posicionados + `WalkGate` (piso no destino e degrau ≤ 0,45 m;
+  pé segue a altura, sem soup cai no nav grid). Composição idêntica à do oráculo
+  (pose da sala × modelo × forma), sem `tile_shrink`/`stacked_offset`.
+  Paridade `--no-static`: **9.877 triângulos nos dois lados** e as mesmas alturas.
+  Headless `--walk-test 60`: 36 passos, 24 recusados, fim `y = 12.80` piso 1,360.
+  Falta o **`.opf` estático** no nativo — o oráculo tem 19.466 triângulos com ele.
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.
