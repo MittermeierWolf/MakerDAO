@@ -824,7 +824,14 @@ de referência e dados.
   pé segue a altura, sem soup cai no nav grid). Composição idêntica à do oráculo
   (pose da sala × modelo × forma), sem `tile_shrink`/`stacked_offset`.
   Paridade `--no-static`: **9.877 triângulos nos dois lados** e as mesmas alturas.
-  Headless `--walk-test 60`: 36 passos, 24 recusados, fim `y = 12.80` piso 1,360.
+  Headless `--walk-test`: leque de 16 rumos, colisão × nav grid lado a lado.
+  Do spawn do templo, com **só colisão** o jogador fica numa ilha de **6 m**
+  (14 rumos param num buraco, não numa parede) enquanto o nav grid abre 20 m.
+  **Correção de rumo**: o nav grid é a fonte de caminhabilidade (modelo do motor
+  de 2009); a colisão entra como altura e como veto de degrau > 0,45 m, e buraco
+  significa altura desconhecida, não parede. Com o portão invertido, colisão e nav
+  coincidem em 13 dos 16 rumos, a colisão veta 1 (90°: 13,80 × 20,00 m, degrau
+  real) e 270° fica aberto por 20 m.
 - **`.opf` estático no nativo**: 9.589 triângulos somados aos 9.877 dos modelos dão
   **19.466, o mesmo número do oráculo**. O `.opf` **não está no índice de recursos**
   (envia solto: `packages/core/env/lak401d.opf`, 8,3 MB, como os áudios), então o

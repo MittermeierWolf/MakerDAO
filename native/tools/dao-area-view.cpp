@@ -576,13 +576,26 @@ struct WalkGate {
     return soup != nullptr && !soup->triangles.empty();
   }
 
+  /// Walkability is the nav grid's job — that is the engine's own model, and the
+  /// measurement backs it: on all 16 headings from the temple spawn the grid opens
+  /// more ground than the collision does (nav 20 m vs collision 0.5 m on two of
+  /// them). The `.phy`/`.opf` geometry covers a fraction of the floor, so treating
+  /// a hole as a wall confines the player to a 6 m island.
+  ///
+  /// Collision then contributes what the grid cannot: a hole means "unknown
+  /// height", not "no floor", while a floor that is more than one step above the
+  /// feet does block.
   [[nodiscard]] bool allowed(double cx, double cy, double dx, double dy) const {
+    const bool nav_ok = navigation == nullptr || navigation->is_walkable(cx + dx, cy + dy);
+    if (!nav_ok) {
+      return false;
+    }
     if (!uses_collision()) {
-      return navigation == nullptr || navigation->is_walkable(cx + dx, cy + dy);
+      return true;
     }
     const auto next = floor_at(cx + dx, cy + dy);
     if (!next) {
-      return false;
+      return true;
     }
     const auto here = floor_at(cx, cy);
     return !here || std::abs(*next - *here) <= kStepLimit;
@@ -2068,26 +2081,86 @@ int main(int argc, char** argv) {
       gate.navigation = navigation ? &*navigation : nullptr;
       std::printf("walk-test collision %zu triangles, %zu models\n",
                   collision.triangles.size() / 3, collision.models);
-      double px = look_at[0];
-      double py = look_at[1];
-      double pz = collision.height_at(px, py).value_or(0.0F);
-      std::printf("start %.3f %.3f floor %.3f\n", px, py, pz);
-      int moved = 0;
-      int refused = 0;
-      for (int step = 0; step < walk_test_steps; ++step) {
-        const bool ok = gate.allowed(px, py, 0.0, -0.1);
-        if (!ok) {
-          ++refused;
-          continue;
-        }
-        py -= 0.1;
-        ++moved;
-        if (const auto next = gate.floor_at(px, py)) {
-          pz = *next;
-        }
+      // Start where the player would: the requested point, else the first placed
+      // creature (the party's spawn).
+      double origin_x = look_at[0];
+      double origin_y = look_at[1];
+      if (!has_look_at && !creatures.empty()) {
+        origin_x = creatures.front()->position[0];
+        origin_y = creatures.front()->position[1];
       }
-      std::printf("walk-test moved %d refused %d end %.3f %.3f floor %.3f\n", moved, refused, px,
-                  py, pz);
+      const auto origin_floor = gate.floor_at(origin_x, origin_y);
+      std::printf("start %.3f %.3f floor %s\n", origin_x, origin_y,
+                  origin_floor ? std::to_string(*origin_floor).c_str() : "none");
+      if (!origin_floor) {
+        std::printf("walk-test: no floor at the start point, nothing to walk\n");
+        return 1;
+      }
+      // Fan out: walking a real path means knowing which directions the player can
+      // actually leave the spawn in, so each heading is walked until it is refused.
+      constexpr int kHeadings = 16;
+      constexpr double kStep = 0.1;
+      double best = 0.0;
+      int reachable = 0;
+      for (int heading = 0; heading < kHeadings; ++heading) {
+        const double angle = 2.0 * 3.14159265358979323846 *
+                             static_cast<double>(heading) / static_cast<double>(kHeadings);
+        const double dx = std::cos(angle) * kStep;
+        const double dy = std::sin(angle) * kStep;
+        double px = origin_x;
+        double py = origin_y;
+        double pz = *origin_floor;
+        int moved = 0;
+        double refused_at = -1.0;
+        const char* reason = "open";
+        for (int step = 0; step < walk_test_steps; ++step) {
+          if (!gate.allowed(px, py, dx, dy)) {
+            refused_at = static_cast<double>(moved) * kStep;
+            // Three distinct refusals: the nav grid says it is not walkable, the
+            // collision has a hole there (unknown height, not a wall), or the floor
+            // is more than one step above the feet.
+            if (gate.navigation != nullptr && !gate.navigation->is_walkable(px + dx, py + dy)) {
+              reason = "nav";
+            } else {
+              reason = gate.floor_at(px + dx, py + dy) ? "step" : "hole";
+            }
+            break;
+          }
+          px += dx;
+          py += dy;
+          ++moved;
+          if (const auto next = gate.floor_at(px, py)) {
+            pz = *next;
+          }
+        }
+        // The same heading walked on the nav grid alone, to see which source is
+        // the binding constraint.
+        double nav_px = origin_x;
+        double nav_py = origin_y;
+        int nav_moved = 0;
+        if (gate.navigation != nullptr) {
+          for (int step = 0; step < walk_test_steps; ++step) {
+            if (!gate.navigation->is_walkable(nav_px + dx, nav_py + dy)) {
+              break;
+            }
+            nav_px += dx;
+            nav_py += dy;
+            ++nav_moved;
+          }
+        }
+        const double nav_distance = static_cast<double>(nav_moved) * kStep;
+        const double distance = static_cast<double>(moved) * kStep;
+        best = std::max(best, distance);
+        if (moved > 0) {
+          ++reachable;
+        }
+        std::printf(
+            "heading %2d %6.2f deg collision %5.2f m (%s) nav %5.2f m end %.3f %.3f floor %.3f\n",
+            heading, angle * 180.0 / 3.14159265358979323846, distance, reason, nav_distance, px,
+            py, pz);
+      }
+      std::printf("walk-test reachable %d/%d headings, best %.2f m, step limit %.2f m\n",
+                  reachable, kHeadings, best, kStepLimit);
       return 0;
     }
     if (!floor_probes.empty()) {

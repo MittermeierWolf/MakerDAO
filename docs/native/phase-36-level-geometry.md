@@ -270,6 +270,31 @@ Teste headless do caminhar (`--at -11.52 16.40 1.256 --walk-test 60`): 36 passos
 andados, 24 recusados, fim em `y = 12.80` com piso 1,360 — a borda da ilha de
 colisão, não uma célula de nav grid.
 
+### Correção: o nav grid é a fonte de caminhabilidade, não a colisão
+
+O `--walk-test` virou um leque de 16 rumos com **os dois portões lado a lado**, e
+o resultado desfez a conclusão anterior. Do spawn do templo (`0.533, -10.996`,
+piso −4.045), 200 passos de 0,1 m:
+
+```
+headings 0..15  collision 0.50–6.00 m   nav 2.00–20.00 m
+```
+
+Com só a colisão o jogador fica numa **ilha de 6 m**: 14 dos 16 rumos param num
+**buraco** (sem superfície), não numa parede. O nav grid abre 20 m em dois rumos
+onde a colisão para em 0,5 m. Ou seja: a geometria `.phy`/`.opf` cobre 19.466
+triângulos num terreno de 190 × 279 m — é esparsa por natureza, e o motor de 2009
+anda no **grid pré-computado do ARL**, usando a colisão para física e altura.
+
+Depois de inverter o portão (`nav` decide, colisão só veta degrau > 0,45 m e dá a
+altura, buraco = altura desconhecida e não parede), os dois coincidem em 13 dos 16
+rumos; a colisão veta **um** (90°, 13,80 m contra 20,00 m do nav — um degrau real) e
+o rumo 270° fica totalmente aberto (20 m, piso descendo de −4.04 para −10.14).
+
+Teste de paridade à parte: em 9 pontos da grade de alturas, nativo × oráculo batem
+(`24.690` × `24.68977297655432`, `1.256` × `1.2559571577512898`, seis "sem apoio"
+nos dois) e o total de triângulos é o mesmo (19.466).
+
 Isso vira `is_static_world()` em `collision_scene.py` — um filtro **opt-in**: o
 significado oficial de cada bit não está decodificado, então a regra é uma
 correlação medida, não uma verdade do formato, e nunca é aplicada em silêncio.
