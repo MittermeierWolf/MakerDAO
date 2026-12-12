@@ -103,9 +103,15 @@ passar 2–6 bytes do fim de *todos* os arquivos, e o primeiro evento diverge co
 derivação própria, não layout herdado. `unparsed_bytes` expõe quanto ficou sem ler
 em cada arquivo, e a projeção do digest **não** inclui bytes não verificados.
 
-## Evento → amostra (derivado dos arquivos, verificado contra o banco)
+## Amostra → banco (derivado dos arquivos, verificado contra o banco)
 
-O `.fev` guarda uma tabela final que liga cada amostra do wave bank a um evento.
+**Correção**: a tabela final do `.fev` não liga amostra a evento; o segundo campo é
+o **nome do wave bank** daquela amostra. Confirmado num `.fev` com dois bancos
+(`glo_prc_kcc.fev`: bancos `glo_prc_kcc` e `glo_prc_kcc_strm`, e a tabela traz
+`glo_prc_kcc_strm` nos registros). O elo evento→amostra vive na seção de eventos,
+que continua sem decodificação.
+
+O `.fev` guarda uma tabela final que liga cada amostra ao seu banco.
 Estrutura, medida nos arquivos:
 
 ```
@@ -192,6 +198,31 @@ Escuta: `dao_port.adpcm --export <bank.fsb> <índice|nome> <saida.wav>` escreve 
 s16. Conferido com `ffprobe`/`volumedetect`: mono 8 kHz 1,584 s (média −23,6 dB,
 pico −10,8 dB) e estéreo 32 kHz 16,5 s (média −16,2 dB, pico −0,2 dB) — áudio real,
 não silêncio.
+
+## Objetos de som do `ARE` → famílias de amostras
+
+O `SoundList` do `ARE` não traz nome de recurso: traz um caminho lógico de evento
+(``global_amb_glo/sea_lakeside/3d_placeables/3d_areaeffect/amb_wallcrk_sgl``). O
+motor casa esse caminho na árvore de eventos do `.fev`; as amostras por trás dele
+são as entradas do `.fsb` com o mesmo nome-base, em **variantes numeradas**
+(`amb_wallcrk1_sgl` … `amb_wallcrk4_sgl`).
+
+`src/dao_port/sounds.py` resolve o que é verificável hoje: normaliza o nome
+removendo só os **números de variante** (dígitos colados a uma letra e seguidos de
+`_` ou fim — `amb_wallcrk1_sgl` → `amb_wallcrk_sgl`), preservando os dígitos que
+fazem parte do nome (linhas de voz são `416698_m`).
+
+Corpus (303 áreas, índice de 70.052 famílias em 2.449 bancos):
+
+```
+sound objects 5442   ativos 5313   resolvidos 4713 (86,6%)   não resolvidos 729
+variantes 310.967    codecs {'ima_adpcm': 310961, 'mp3': 6}
+```
+
+Os 729 restantes não são erro de parsing: o nome do evento não coincide com o da
+amostra (`amb_medfire_wnd_lp` vs `amb_ext_medfire1_lp`), então a ligação depende da
+seção de eventos do `.fev`. Os mais frequentes: `amb_medfire_wnd_lp` (99),
+`amb_ext_treemv_sgl` (53), `sfx_flies` (48), `amb_vent_lp` (47).
 
 ## Limites e próximo passo
 

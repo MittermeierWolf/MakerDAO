@@ -755,6 +755,13 @@ de referência e dados.
   1.250 stages.
 - Paridade GPU: marcadores idênticos em software e Vulkan (0,02 % de pixels
   diferentes, mesma contagem de pixels de marcador).
+- **Som colocado → amostras** (`src/dao_port/sounds.py`): o `SoundList` traz um
+  caminho de evento; resolvemos o nome-base contra as famílias de amostras dos
+  `.fsb` (variantes numeradas). Corpus: **5.442 objetos de som, 4.713 resolvidos
+  (86,6%)**, 310.967 variantes; os 729 restantes dependem da seção de eventos do
+  `.fev` (nome do evento ≠ nome da amostra), não de um bug.
+- **Correção de rótulo**: a tabela final do `.fev` liga amostra → **banco**, não
+  amostra → evento (confirmado num `.fev` de dois bancos).
 
 ### Completed (fase 40 — áudio)
 
