@@ -74,6 +74,8 @@ struct DrawItem {
   /// Hair shells store a strand/luminance map, not a diffuse: use the texel's
   /// brightness as detail and take the hue from ``tint``.
   bool tint_luminance = false;
+  /// Optional label for diagnostics (``DAO_PIXEL_DEBUG``), never used for shading.
+  const char* debug_name = nullptr;
   /// Drop texels with zero alpha. DAO materials decide blending by state, and
   /// many diffuse maps carry a fully zero alpha channel that must be ignored.
   bool alpha_test = false;
@@ -179,6 +181,9 @@ class SoftwareBackend final : public Backend {
   /// Draws are queued and rasterised band-parallel in ``resolve``; each band
   /// owns whole scanlines, so the result is identical to the serial order.
   std::vector<DrawItem> queued_;
+  /// Diagnostics only: which item last wrote each pixel, so near-equal-depth
+  /// overwrites (z-fighting) can be attributed to a pair of materials.
+  mutable std::vector<const char*> writers_;
   std::int32_t width_ = 0;
   std::int32_t height_ = 0;
   mutable std::vector<std::uint8_t> color_;
