@@ -48,9 +48,12 @@ int main(int argc, char** argv) {
   }
   const fs::path root = argv[1];
   std::size_t limit = 0;
+  std::size_t stride = 1;
   for (int index = 2; index + 1 < argc; ++index) {
     if (std::string_view(argv[index]) == "--limit") {
       limit = static_cast<std::size_t>(std::stoul(argv[index + 1]));
+    } else if (std::string_view(argv[index]) == "--stride") {
+      stride = std::max<std::size_t>(1, std::stoul(argv[index + 1]));
     }
   }
   if (!fs::is_directory(root)) {
@@ -71,7 +74,8 @@ int main(int argc, char** argv) {
   std::size_t sample_count = 0;
   std::size_t mismatched = 0;
 
-  for (const auto& path : banks) {
+  for (std::size_t bank_index = 0; bank_index < banks.size(); bank_index += stride) {
+    const auto& path = banks[bank_index];
     const std::string relative = fs::relative(path, root).generic_string();
     std::string raw;
     dao::audio::FsbBank bank;

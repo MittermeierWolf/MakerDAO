@@ -745,6 +745,17 @@ de referência e dados.
   `native/tools/scan_gfx.py` (varredura: 68 arquivos, 0 erros, 38.459 tags) e
   `tests/test_gfx.py`. `docs/reverse-engineering/phase-27-gui-inventory.md`.
 
+### Completed (fase 39.1 — colocação de objetos)
+
+- **Todos os seis tipos do `ARE` colocados**: `--markers` desenha waypoint (azul),
+  som (verde), trigger (vermelho) e stage (amarelo) como octaedros unlit; criaturas
+  e placeables já tinham modelo. Contagens do templo batem com o oráculo
+  (`waypoint 14, sound 49, trigger 60, stage 4`); corpus: 303 áreas, 8.760
+  criaturas, 7.299 placeables, 6.076 waypoints, 5.442 sons, 4.366 triggers,
+  1.250 stages.
+- Paridade GPU: marcadores idênticos em software e Vulkan (0,02 % de pixels
+  diferentes, mesma contagem de pixels de marcador).
+
 ### Completed (fase 40 — áudio)
 
 - **Arquivos soltos**: `src/dao_port/loose_files.py` + `ResourceManager.loose`

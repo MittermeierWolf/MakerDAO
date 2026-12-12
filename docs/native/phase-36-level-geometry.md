@@ -205,6 +205,22 @@ Diagnósticos que ficaram no caminho e que agora servem para o futuro:
 Resíduo de 0,3%: `alpha_test` (só o software descarta alfa) e `tint` por material
 (o Vulkan ignora `item.tint`, usa só `item.colour`).
 
+### Marcadores de objetos sem geometria (`--markers`)
+
+O `ARE` lista seis tipos de objeto; criaturas e placeables têm modelo, os outros
+quatro não. `--markers` desenha um octaedro por waypoint (azul), emissor de som
+(verde), trigger (vermelho) e stage (amarelo), sem entrar no enquadramento
+automático.
+
+Contagens no templo batem com o oráculo: `waypoint 14, sound 49, trigger 60,
+stage 4` (oráculo: 14/49/60/4, além de 79 criaturas e 64 placeables). No corpus
+inteiro: 303 áreas com 8.760 criaturas, 7.299 placeables, 6.076 waypoints, 5.442
+sons, 4.366 triggers e 1.250 stages.
+
+Os marcadores usam um lote por cor com `unlit` explícito, senão a iluminação
+escurece a cor de depuração; software×Vulkan nesse caminho fica em **0,02 %** de
+pixels diferentes, com a mesma contagem de pixels de marcador nos dois backends.
+
 ### Cintilação do piso: causa encontrada (backface culling)
 
 O usuário deu a posição da câmera e o material: `tvi_master | tvi_master` — o mesmo

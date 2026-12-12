@@ -81,6 +81,8 @@ def decode_ima_adpcm(
 
     out = array.array("h", bytes(total * 2))
     position = 0
+    steps = STEP_TABLE
+    adjusts = INDEX_TABLE
 
     for start in range(0, usable, block):
         predictors = [0] * channels
@@ -88,44 +90,79 @@ def decode_ima_adpcm(
         for channel in range(channels):
             header = start + channel * HEADER_SIZE_PER_CHANNEL
             predictors[channel] = struct.unpack_from("<h", view, header)[0]
-            indexes[channel] = view[header + 2]
-            if indexes[channel] > 88:
-                indexes[channel] = 88
+            step_index = view[header + 2]
+            indexes[channel] = 88 if step_index > 88 else step_index
 
-        # Data is consumed in 4-byte groups per channel, cycling the channels.
-        data_start = start + HEADER_SIZE_PER_CHANNEL * channels
+        cursor = start + HEADER_SIZE_PER_CHANNEL * channels
         remaining = block - HEADER_SIZE_PER_CHANNEL * channels
         channel = 0
-        cursor = data_start
         while remaining > 0:
-            group = min(4, remaining)
+            group = 4 if remaining >= 4 else remaining
+            predictor = predictors[channel]
+            index = indexes[channel]
+            write = position
             for byte_index in range(group):
                 packed = view[cursor + byte_index]
-                for nibble in (packed & 0x0F, packed >> 4):
-                    predictor = predictors[channel]
-                    index = indexes[channel]
-                    step = STEP_TABLE[index]
-                    difference = step >> 3
-                    if nibble & 0x01:
-                        difference += step >> 2
-                    if nibble & 0x02:
-                        difference += step >> 1
-                    if nibble & 0x04:
-                        difference += step
-                    if nibble & 0x08:
-                        predictor -= difference
-                    else:
-                        predictor += difference
-                    predictor = max(-32768, min(32767, predictor))
-                    predictors[channel] = predictor
-                    index += INDEX_TABLE[nibble]
-                    indexes[channel] = max(0, min(88, index))
-                    if position < total:
-                        out[position] = predictor
-                        position += 1
+                # Two nibbles per byte, low first; unrolled to keep the hot loop tight.
+                nibble = packed & 0x0F
+                step = steps[index]
+                difference = step >> 3
+                if nibble & 0x01:
+                    difference += step >> 2
+                if nibble & 0x02:
+                    difference += step >> 1
+                if nibble & 0x04:
+                    difference += step
+                if nibble & 0x08:
+                    predictor -= difference
+                else:
+                    predictor += difference
+                if predictor > 32767:
+                    predictor = 32767
+                elif predictor < -32768:
+                    predictor = -32768
+                index += adjusts[nibble]
+                if index < 0:
+                    index = 0
+                elif index > 88:
+                    index = 88
+                if write < total:
+                    out[write] = predictor
+                    write += 1
+
+                nibble = packed >> 4
+                step = steps[index]
+                difference = step >> 3
+                if nibble & 0x01:
+                    difference += step >> 2
+                if nibble & 0x02:
+                    difference += step >> 1
+                if nibble & 0x04:
+                    difference += step
+                if nibble & 0x08:
+                    predictor -= difference
+                else:
+                    predictor += difference
+                if predictor > 32767:
+                    predictor = 32767
+                elif predictor < -32768:
+                    predictor = -32768
+                index += adjusts[nibble]
+                if index < 0:
+                    index = 0
+                elif index > 88:
+                    index = 88
+                if write < total:
+                    out[write] = predictor
+                    write += 1
+            position = write
+            predictors[channel] = predictor
+            indexes[channel] = index
             cursor += group
             remaining -= group
-            channel = (channel + 1) % channels
+            channel += 1
+            if channel >= channels:
+                channel = 0
         if position >= total:
             break
 

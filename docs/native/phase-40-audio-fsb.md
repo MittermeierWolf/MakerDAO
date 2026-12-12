@@ -182,9 +182,11 @@ samples 16839   pcm 1461655104   mismatched 0
 ```
 
 `mismatched 0` aqui significa que os frames decodificados batem com o `length`
-declarado em **todos** os 16.839 samples. A paridade Python×C++ rodou numa amostra
-de 150 samples (o oráculo em Python puro é lento): `diff` = **0 linhas**, incluindo
-estéreo.
+declarado em **todos** os 16.839 samples. A paridade Python×C++ roda sobre amostras **estratificadas por banco**
+(`--stride`): 484 samples de 98 bancos, 26.009.600 samples de PCM, 12 s no oráculo,
+`diff` = **0 linhas**. O laço por nibble foi reescrito com as tabelas em locais e
+duas nibbles desenroladas (mesmo resultado, ~3× mais rápido), porque a primeira
+versão era lenta demais para varrer o corpus.
 
 Escuta: `dao_port.adpcm --export <bank.fsb> <índice|nome> <saida.wav>` escreve WAV
 s16. Conferido com `ffprobe`/`volumedetect`: mono 8 kHz 1,584 s (média −23,6 dB,

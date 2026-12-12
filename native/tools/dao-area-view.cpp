@@ -511,6 +511,10 @@ struct Batch {
   int tint_class = 0;  // 0 none, 1 hair, 2 skin, 3 eyes
   float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
   bool tint_luminance = false;
+  /// Flat colour used when the batch has no texture (debug markers).
+  dao::render::Color colour{214, 208, 196, 255};
+  /// Debug markers keep their exact colour instead of being shaded.
+  bool unlit = false;
   std::vector<dao::render::Vertex> vertices;
   std::vector<std::uint32_t> indices;
 };
@@ -543,6 +547,44 @@ struct Accumulator {
     box[3] = std::max(box[3], x);
     box[4] = std::max(box[4], y);
     box[5] = std::max(box[5], z);
+  }
+
+  /// Add an axis-aligned octahedron marker for objects that carry no geometry
+  /// (waypoints, sound emitters, triggers, stages). Written straight into its own
+  /// batch so it never enters the actor bounds used for framing.
+  void append_marker(const Mat4& world, const std::string& material,
+                     dao::render::Color colour, float radius) {
+    auto& batch = batches[material];
+    batch.material = material;
+    batch.colour = colour;
+    batch.unlit = true;
+    const auto base = static_cast<std::uint32_t>(batch.vertices.size());
+    const float unit[6][3] = {{radius, 0.0F, 0.0F},  {-radius, 0.0F, 0.0F},
+                              {0.0F, radius, 0.0F},  {0.0F, -radius, 0.0F},
+                              {0.0F, 0.0F, radius},  {0.0F, 0.0F, -radius}};
+    for (const auto& corner : unit) {
+      dao::render::Vertex vertex;
+      vertex.px = world.m[0] * corner[0] + world.m[4] * corner[1] + world.m[8] * corner[2] +
+                  world.m[12];
+      vertex.py = world.m[1] * corner[0] + world.m[5] * corner[1] + world.m[9] * corner[2] +
+                  world.m[13];
+      vertex.pz = world.m[2] * corner[0] + world.m[6] * corner[1] + world.m[10] * corner[2] +
+                  world.m[14];
+      const float length = radius > 0.0F ? radius : 1.0F;
+      vertex.nx = corner[0] / length;
+      vertex.ny = corner[1] / length;
+      vertex.nz = corner[2] / length;
+      vertex.u = 0.0F;
+      vertex.v = 0.0F;
+      batch.vertices.push_back(vertex);
+    }
+    static const std::uint32_t kFaces[8][3] = {{0, 2, 4}, {2, 1, 4}, {1, 3, 4}, {3, 0, 4},
+                                               {2, 0, 5}, {1, 2, 5}, {3, 1, 5}, {0, 3, 5}};
+    for (const auto& face : kFaces) {
+      batch.indices.push_back(base + face[0]);
+      batch.indices.push_back(base + face[1]);
+      batch.indices.push_back(base + face[2]);
+    }
   }
 
   void append(const RenderModel& model, const Mat4& world,
@@ -702,6 +744,7 @@ int main(int argc, char** argv) {
   bool present_to_window = false;
   bool fly_camera = true;
   double tile_shrink = 1.0;
+  bool show_markers = false;
   int dump_every = 0;
   bool walk_camera = false;
   bool interactive = false;
@@ -757,6 +800,8 @@ int main(int argc, char** argv) {
       use_vulkan = true;
     } else if (argument == "--interactive") {
       interactive = true;
+    } else if (argument == "--markers") {
+      show_markers = true;
     } else if (argument == "--tile-shrink" && index + 1 < argc) {
       tile_shrink = std::stod(argv[++index]);
     } else if (argument == "--dump-every" && index + 1 < argc) {
@@ -1402,6 +1447,38 @@ int main(int argc, char** argv) {
         ++prop_models;
       }
       std::cout << "props " << prop_count << " with model " << prop_models << '\n';
+    }
+    if (show_markers) {
+      // Waypoints, sound emitters, triggers and stages carry no model: draw an
+      // octahedron per object so the placement is visible and countable.
+      struct MarkerStyle {
+        const char* kind;
+        const char* material;
+        dao::render::Color colour;
+      };
+      static const MarkerStyle kStyles[] = {
+          {"waypoint", "marker_waypoint", dao::render::Color{80, 150, 255, 255}},
+          {"sound", "marker_sound", dao::render::Color{80, 220, 110, 255}},
+          {"trigger", "marker_trigger", dao::render::Color{235, 90, 70, 255}},
+          {"stage", "marker_stage", dao::render::Color{240, 215, 70, 255}},
+      };
+      std::size_t marker_counts[4] = {0, 0, 0, 0};
+      for (const auto& object : area.objects) {
+        for (std::size_t style_index = 0; style_index < 4; ++style_index) {
+          if (object.kind != kStyles[style_index].kind) {
+            continue;
+          }
+          const auto placement =
+              dao::render::placement_matrix(object.position, object.orientation);
+          const auto world = Mat4::multiply(y_up_to_z_up(), placement);
+          accumulator.append_marker(world, kStyles[style_index].material,
+                                    kStyles[style_index].colour, 0.60F);
+          ++marker_counts[style_index];
+          break;
+        }
+      }
+      std::cout << "markers waypoint " << marker_counts[0] << " sound " << marker_counts[1]
+                << " trigger " << marker_counts[2] << " stage " << marker_counts[3] << '\n';
       if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
         std::cerr << "props appended, batches " << accumulator.batches.size() << '\n';
       }
@@ -2009,7 +2086,7 @@ int main(int argc, char** argv) {
       item.texture = batch.texture.width > 0 ? &batch.texture : nullptr;
       item.transform = projection;
       item.normals = Mat4{};
-      item.lit = std::getenv("DAO_UNLIT") == nullptr;
+      item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit;
       item.alpha_test = batch.alpha_test;
       item.debug_name = name.c_str();
       std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
@@ -2030,7 +2107,9 @@ int main(int argc, char** argv) {
                                          static_cast<std::uint8_t>(64 + ((hash >> 16) & 0x7F)),
                                          255};
       }
-      item.colour = dao::render::Color{214, 208, 196, 255};
+      if (!debug_ids) {
+        item.colour = batch.colour;
+      }
       if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
         std::cerr << "draw " << name << " indices " << item.mesh->indices.size() << " tex "
                   << (item.texture != nullptr ? "yes" : "no") << std::endl;

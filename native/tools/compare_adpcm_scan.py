@@ -25,10 +25,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", help="installation root (opened read-only)")
     parser.add_argument("--limit", type=int, default=0, help="stop after N samples")
+    parser.add_argument("--stride", type=int, default=1, help="decode every Nth bank")
     args = parser.parse_args()
 
     index = LooseFileIndex(args.root, extensions={"fsb"})
-    names = index.names("fsb")
+    names = index.names("fsb")[:: max(1, args.stride)]
 
     samples = 0
     pcm_total = 0
