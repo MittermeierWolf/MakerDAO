@@ -912,6 +912,11 @@ usavam a variável errada, yaw invertido, strafe `(cos yaw, 0, sin yaw)` e sinai
 mouse. WASD "não fazia nada" no modo walk porque a célula do salão não é
 caminhável — `F` (agora funcionando) alterna para a câmera livre.
 
+Teclado no Wayland: o SDL do usuário entrega setas/Tab/numérico mas **não letras**
+(keysym não resolvido). Movimento passou a ser lido de `SDL_GetKeyboardState` por
+scancode, e `Tab` alterna fly/walk; `SDL_VIDEODRIVER=x11` é a solução quando as
+letras não chegam (verificado em Xvfb).
+
 ## Next Move
 
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
@@ -1093,6 +1098,11 @@ Entrada de teclado corrigida: rotação por estado (não por auto-repeat), `D`/`
 usavam a variável errada, yaw invertido, strafe `(cos yaw, 0, sin yaw)` e sinais do
 mouse. WASD "não fazia nada" no modo walk porque a célula do salão não é
 caminhável — `F` (agora funcionando) alterna para a câmera livre.
+
+Teclado no Wayland: o SDL do usuário entrega setas/Tab/numérico mas **não letras**
+(keysym não resolvido). Movimento passou a ser lido de `SDL_GetKeyboardState` por
+scancode, e `Tab` alterna fly/walk; `SDL_VIDEODRIVER=x11` é a solução quando as
+letras não chegam (verificado em Xvfb).
 
 ## Next Move (anterior)
 

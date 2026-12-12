@@ -258,6 +258,13 @@ roubava o repeat e a câmera parava. `D` e `F` liam a variável errada (`down`, 
 esquerda" (forward é `(sin yaw, cos yaw)`), o vetor de strafe virou
 `(cos yaw, 0, sin yaw)` e o mouse passou a somar em vez de subtrair.
 
+Teclas de movimento agora também vêm de `SDL_GetKeyboardState` (por **scancode**),
+não só de eventos: no Wayland do usuário o SDL não resolve keysym de letras
+(setas e teclado numérico chegam, letras e espaço não), e o polling mantém WASD/QE
+funcionando nesse caso. `Tab` alterna fly/walk como atalho independente de layout
+(as letras podem não chegar). Se o teclado continuar mudo, `SDL_VIDEODRIVER=x11`
+resolve — verificado com Xvfb: no driver x11 as letras chegam normalmente.
+
 Verificado sem janela (driver dummy): partindo de `(-7,61, 14,76, -64,19)` com
 `--auto-forward`, após 600 quadros a câmera está em `(-3,95, 12,39, -69,54)` —
 deslocamento paralelo ao vetor de visão `(cosP·sinY, −sinP, −cosP·cosY)` e com
