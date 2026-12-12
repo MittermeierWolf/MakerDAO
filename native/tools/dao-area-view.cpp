@@ -44,6 +44,7 @@
 #include "dao/world/room_layout.hpp"
 #include "dao/world/nav_grid.hpp"
 #include "dao/physics/phy_scene.hpp"
+#include "dao/physics/opf_scene.hpp"
 #include "dao/render/vulkan.hpp"
 #include "dao/world/skinning.hpp"
 
@@ -456,6 +457,7 @@ struct CollisionSoup {
   std::vector<std::uint32_t> triangles;
   std::size_t models = 0;
   std::size_t shapes = 0;
+  std::size_t static_scenes = 0;
 
   /// Highest triangle surface under ``(x, y)``; nothing above ``ceiling`` counts.
   [[nodiscard]] std::optional<float> height_at(double x, double y,
@@ -493,6 +495,61 @@ struct CollisionSoup {
     return best;
   }
 };
+
+/// Add the environment's static PhysX scene (``<env>.opf``) to the soup.
+void append_opf_soup(CollisionSoup& soup, const ResourceManager& manager,
+                     const std::string& env) {
+  if (env.empty()) {
+    return;
+  }
+  const std::string opf_name = env + ".opf";
+  // The `.opf` ships loose beside the environment, not inside a container, so the
+  // resource index never lists it. Fall back to the known path before giving up.
+  std::vector<std::byte> payload;
+  const auto resolution = manager.resolve(opf_name);
+  if (!resolution.missing()) {
+    payload = manager.read_resolution(resolution);
+  } else {
+    const auto loose = manager.root() / "packages" / "core" / "env" / opf_name;
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(loose, ec);
+    if (ec || size == 0) {
+      if (std::getenv("DAO_COLLISION_DEBUG") != nullptr) {
+        std::cerr << "collision: " << opf_name << " missing (index and loose)" << std::endl;
+      }
+      return;
+    }
+    payload.resize(size);
+    std::ifstream stream(loose, std::ios::binary);
+    stream.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(size));
+    if (std::getenv("DAO_COLLISION_DEBUG") != nullptr) {
+      std::cerr << "collision: " << opf_name << " loose " << size << " bytes" << std::endl;
+    }
+  }
+  dao::physics::TriangleSoup static_soup;
+  try {
+    const auto scene = dao::physics::parse_collision_scene(payload, opf_name);
+    static_soup = dao::physics::build_triangle_soup(scene);
+  } catch (const std::exception& error) {
+    std::cerr << "dao-area-view: cannot read " << opf_name << ": " << error.what()
+              << std::endl;
+    return;
+  }
+  if (static_soup.triangles.empty()) {
+    return;
+  }
+  const auto base = static_cast<std::uint32_t>(soup.vertices.size() / 3);
+  soup.vertices.insert(soup.vertices.end(), static_soup.vertices.begin(),
+                       static_soup.vertices.end());
+  for (const auto index : static_soup.triangles) {
+    soup.triangles.push_back(base + static_cast<std::uint32_t>(index));
+  }
+  ++soup.static_scenes;
+  if (std::getenv("DAO_COLLISION_DEBUG") != nullptr) {
+    std::cerr << "collision: " << opf_name << " static triangles "
+              << static_soup.triangle_count() << std::endl;
+  }
+}
 
 /// One stair step in metres: a move is refused when the floor under the
 /// destination is higher than this above the floor under the feet.
@@ -1731,6 +1788,7 @@ int main(int argc, char** argv) {
       // The same prop mesh is placed hundreds of times per environment; parsing
       // it once and reusing the geometry is the difference between seconds and
       // minutes here.
+      append_opf_soup(collision, manager, area_env);
       std::map<std::string, dao::world::RenderModel> room_geometry;
       std::size_t cache_hits = 0;
       // Rooms list some models twice at the identical transform (21 in this
@@ -2034,7 +2092,8 @@ int main(int argc, char** argv) {
     }
     if (!floor_probes.empty()) {
       std::cout << "collision models " << collision.models << " shapes " << collision.shapes
-                << " triangles " << collision.triangles.size() / 3 << std::endl;
+                << " static scenes " << collision.static_scenes << " triangles "
+                << collision.triangles.size() / 3 << std::endl;
       for (const auto& probe : floor_probes) {
         const auto height = collision.height_at(probe[0], probe[1]);
         if (height) {

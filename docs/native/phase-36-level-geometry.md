@@ -259,6 +259,13 @@ nativo `1.256`, e os outros quatro pontos "sem apoio" nos dois. Sem `--no-static
 o oráculo tem 19.466 triângulos porque soma o **`.opf` estático**, que o nativo
 ainda não lê: as superfícies em 24,69/24,33 vêm dali.
 
+O **`.opf` estático** agora entra no soup nativo via `parse_collision_scene` +
+`build_triangle_soup` (que já existiam e já tinham paridade própria): 9.589
+triângulos, somando **19.466** com os modelos — o número exato do oráculo. Ele
+**não está no índice de recursos**: os `.opf` são soltos no disco (8,3 MB em
+`packages/core/env/lak401d.opf`), como os áudios, então o viewer cai para o caminho
+solto quando o índice não lista o nome.
+
 Teste headless do caminhar (`--at -11.52 16.40 1.256 --walk-test 60`): 36 passos
 andados, 24 recusados, fim em `y = 12.80` com piso 1,360 — a borda da ilha de
 colisão, não uma célula de nav grid.
