@@ -158,8 +158,11 @@ class ResourceManager:
         max_entries: int = 100_000,
         use_cache: bool = True,
         cache_dir: Path | None = None,
+        index_loose: bool = True,
     ) -> None:
         self.root = Path(root).expanduser().resolve()
+        self._loose = None
+        self._index_loose = index_loose
         self.language = None if language is None else language.lower()
         self.include_disabled = include_disabled
         self.active_addins = (
@@ -182,6 +185,27 @@ class ResourceManager:
             self.include_disabled,
             "all" if self.active_addins is None else sorted(self.active_addins),
         )
+
+    @property
+    def loose(self):
+        """Loose-file index (media lives on disk, not in containers). Lazy."""
+        if not self._index_loose:
+            raise RuntimeError("this ResourceManager was built with index_loose=False")
+        if self._loose is None:
+            from .loose_files import LooseFileIndex
+
+            self._loose = LooseFileIndex(self.root)
+        return self._loose
+
+    def read_loose(self, name: str) -> bytes:
+        """Read a file that ships loose on disk."""
+        return self.loose.read(name)
+
+    def find_loose(self, name: str):
+        return self.loose.find(name)
+
+    def list_loose_extension(self, extension: str) -> list[str]:
+        return self.loose.names(extension)
 
     def _in_scope(self, candidate: ResourceCandidate) -> bool:
         if self.active_addins is None:

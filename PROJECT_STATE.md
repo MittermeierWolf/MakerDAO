@@ -745,6 +745,20 @@ de referência e dados.
   `native/tools/scan_gfx.py` (varredura: 68 arquivos, 0 erros, 38.459 tags) e
   `tests/test_gfx.py`. `docs/reverse-engineering/phase-27-gui-inventory.md`.
 
+### Completed (fase 40 — áudio)
+
+- **Arquivos soltos**: `src/dao_port/loose_files.py` + `ResourceManager.loose`
+  (`read_loose`/`find_loose`/`list_loose_extension`). Motivo: 2.449 `.fsb`,
+  2.417 `.fev` e 57 `.bik` estão no disco e **zero** no índice de containers.
+- **FSB4**: `src/dao_port/fsb.py` (oráculo) e `native/src/audio/fsb.cpp` +
+  `native/tools/dao-fsb-scan.cpp`; paridade byte a byte em varredura completa:
+  `banks 2449 samples 103439 failed 0`, codecs `mp3 86600` / `ima_adpcm 16839`,
+  digest `ec84b140fbdc2fd7`, `diff` das saídas = 0 linhas.
+- Armadilhas registradas: `recordSize` conta o registro inteiro (avançar
+  `2+recordSize` desalinha); `channels` está em `+60`, não `+58`.
+- Doc: `docs/native/phase-40-audio-fsb.md`; origem do layout registrada em
+  `THIRD_PARTY.md` (xoreos `6774724`, GPLv3).
+
 ### Active
 
 - Cabeça de `apr_base` `10050` é o **toco de decapitação**
