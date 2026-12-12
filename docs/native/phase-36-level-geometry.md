@@ -205,6 +205,22 @@ Diagnósticos que ficaram no caminho e que agora servem para o futuro:
 Resíduo de 0,3%: `alpha_test` (só o software descarta alfa) e `tint` por material
 (o Vulkan ignora `item.tint`, usa só `item.colour`).
 
+### Viewer interativo na GPU
+
+`--interactive --backend vulkan` funciona: os quadros do Vulkan são resolvidos e
+apresentados via textura SDL (sem swapchain). Custo por quadro a 480×360:
+`begin 0,01 ms` + `resolve 2,46 ms` depois de **cachear os buffers de malha entre
+quadros** — antes o `begin_frame` reenviava a geometria toda e custava ~5,8 ms.
+O cache é indexado pelo endereço da `MeshData` + contagens de vértice/índice;
+válido porque a animação passa por paletas, não por reescrever vértices.
+
+A câmera do modo interativo agora respeita `--distance` (antes ficava fixa em 6 m
+e entrava nas paredes).
+
+Observação de dado: a partir do spawn do genitivi a vista é o ator + ossos sobre
+fundo vazio — é a lacuna já registrada (a `.rml` da sala 0 não tem piso/estrutura
+nesse ponto).
+
 ## Sem piso no pátio (verificado, não é bug nosso)
 
 Ponto do genitivi `(0.53, −11.0, −3.83)`:

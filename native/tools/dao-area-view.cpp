@@ -1957,9 +1957,12 @@ int main(int argc, char** argv) {
           }
         }
 
-        // Area (x, y, z) -> render (x, z, -y); look a little above the feet.
+        // Area (x, y, z) -> render (x, z, -y); look a little above the feet. The
+        // distance comes from ``--distance`` so the camera is not glued to the
+        // player's back (which parked it inside walls).
         const std::array<double, 3> walk_target{player_x, player_z + 1.5, -player_y};
-        draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, 6.0));
+        const double follow_distance = std::max(2.0, static_cast<double>(distance));
+        draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, follow_distance));
 
         const auto live = backend.resolve();
         // Packing to ARGB is a full-frame pass; split it across cores too.

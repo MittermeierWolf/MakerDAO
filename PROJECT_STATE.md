@@ -886,6 +886,11 @@ caminho texturizado multiplicava pelo `tint` e esquecia o `light` (o shader apli
 `base * in_light`). Resíduo: `alpha_test` (só o software descarta alfa) e
 `item.tint` (o Vulkan usa só `item.colour`).
 
+Viewer interativo na GPU: `--interactive --backend vulkan` apresenta via textura SDL
+(sem swapchain). Buffers de malha agora ficam **cacheados entre quadros**:
+`begin_frame` caiu de ~5,8 ms para 0,01 ms; `resolve` (readback) 2,46 ms a 480×360.
+Câmera interativa agora usa `--distance` (antes fixa em 6 m, entrava na parede).
+
 ## Next Move
 
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
@@ -1041,6 +1046,11 @@ faixa, `1/w` cacheado e empacotamento ARGB paralelo → raster 640×480 de
 paralelo) — revertido com o número registrado. Pool **persistente** implementado (round-robin, sem lock no loop): 640×480 cai de
 31,0 ms (1 thread) para **14,0–15,1 ms** (12), contra 15,4–16,6 com spawn por
 quadro; saída byte-idêntica. Resta binning só para itens grandes ou tiles.
+
+Viewer interativo na GPU: `--interactive --backend vulkan` apresenta via textura SDL
+(sem swapchain). Buffers de malha agora ficam **cacheados entre quadros**:
+`begin_frame` caiu de ~5,8 ms para 0,01 ms; `resolve` (readback) 2,46 ms a 480×360.
+Câmera interativa agora usa `--distance` (antes fixa em 6 m, entrava na parede).
 
 ## Next Move (anterior)
 

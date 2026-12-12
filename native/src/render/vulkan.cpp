@@ -87,6 +87,8 @@ class VulkanBackend final : public Backend {
   struct MeshSlot {
     Buffer vertices;
     Buffer indices;
+    std::size_t vertex_count = 0;
+    std::size_t index_count = 0;
   };
 
   void create_instance();
@@ -227,12 +229,6 @@ VulkanBackend::~VulkanBackend() {
   // stale slots once a frame has enough draws (or after a dozen frames).
   uniform_slot_ = 0;
   palette_cursor_ = 0;
-  for (auto& [key, slot] : meshes_) {
-    static_cast<void>(key);
-    destroy_buffer(slot.vertices);
-    destroy_buffer(slot.indices);
-  }
-  meshes_.clear();
   for (auto& [key, slot] : textures_) {
     static_cast<void>(key);
     if (slot.set != VK_NULL_HANDLE) {
@@ -889,11 +885,23 @@ void VulkanBackend::destroy_targets() {
 }
 
 const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
+  // Mesh buffers survive across frames: re-uploading a whole level every frame
+  // cost ~6 ms. The cache is keyed by the MeshData address plus its sizes, which
+  // is valid because callers keep their meshes alive and do not resize them;
+  // animation is expressed through palettes, not by rewriting vertices.
   const auto found = meshes_.find(&mesh);
-  if (found != meshes_.end()) {
+  if (found != meshes_.end() && found->second.vertex_count == mesh.vertices.size() &&
+      found->second.index_count == mesh.indices.size()) {
     return found->second;
   }
+  if (found != meshes_.end()) {
+    destroy_buffer(found->second.vertices);
+    destroy_buffer(found->second.indices);
+    meshes_.erase(found);
+  }
   MeshSlot slot;
+  slot.vertex_count = mesh.vertices.size();
+  slot.index_count = mesh.indices.size();
   const auto vertex_bytes = mesh.vertices.size() * sizeof(Vertex);
   const auto index_bytes = mesh.indices.size() * sizeof(std::uint32_t);
   slot.vertices = create_buffer(vertex_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
@@ -997,12 +1005,6 @@ void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color c
   // stale slots once a frame has enough draws (or after a dozen frames).
   uniform_slot_ = 0;
   palette_cursor_ = 0;
-  for (auto& [key, slot] : meshes_) {
-    static_cast<void>(key);
-    destroy_buffer(slot.vertices);
-    destroy_buffer(slot.indices);
-  }
-  meshes_.clear();
 
   VkCommandBufferBeginInfo begin{};
   begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
