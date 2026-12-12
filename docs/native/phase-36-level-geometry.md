@@ -221,6 +221,26 @@ Os marcadores usam um lote por cor com `unlit` explícito, senão a iluminação
 escurece a cor de depuração; software×Vulkan nesse caminho fica em **0,02 %** de
 pixels diferentes, com a mesma contagem de pixels de marcador nos dois backends.
 
+### Shader: alpha cutout e tint no caminho GPU
+
+O fragment shader só amostrava a textura e multiplicava pela luz: `alpha_test`,
+`tint` e `tint_luminance` do `DrawItem` existiam apenas no rasterizador de software.
+O `push_constant` levava `flags` e `info` sem uso, então a correção usou campos que já
+estavam no bloco (sem crescer os 112 bytes): `flags.w` = cutout, `info.xyz` = tint e
+`info.w` = modo luminância (cabelo).
+
+Resultado medido no templo, `DAO_VK_NEAREST=1` (filtragem igual nos dois lados):
+
+```
+1 criatura, 480x360:  0,02 % de pixels diferentes
+5 criaturas (56.753 vértices, 72.812 triângulos): 0,09 %
+```
+
+Os números antigos de 0,3 % foram medidos noutro enquadramento, então não são
+comparáveis linha a linha; o que dá para afirmar é que o caminho de tint/cutout
+agora existe no GPU e que a diferença restante tem causa conhecida: o **blend por
+`tint_mask`** (pele pintada dentro do atlas da roupa) continua só no software.
+
 ### Cintilação do piso: causa encontrada (backface culling)
 
 O usuário deu a posição da câmera e o material: `tvi_master | tvi_master` — o mesmo

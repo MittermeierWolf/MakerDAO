@@ -762,6 +762,11 @@ de referência e dados.
   `.fev` (nome do evento ≠ nome da amostra), não de um bug.
 - **Correção de rótulo**: a tabela final do `.fev` liga amostra → **banco**, não
   amostra → evento (confirmado num `.fev` de dois bancos).
+- **GPU: alpha cutout + tint no shader.** `flags.w` (cutout), `info.xyz` (tint) e
+  `info.w` (luminância de cabelo) usados no `dao_simple.frag`; paridade no templo
+  `0,02 %` (1 ator) e `0,09 %` (5 atores, 72.812 triângulos) com
+  `DAO_VK_NEAREST=1`. Gap restante conhecido e nomeado: **`tint_mask`** (blend de
+  pele dentro do atlas da roupa) só existe no software.
 
 ### Completed (fase 40 — áudio)
 

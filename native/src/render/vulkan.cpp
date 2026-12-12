@@ -158,6 +158,11 @@ class VulkanBackend final : public Backend {
   std::size_t instance_cursor_ = 0;
   std::size_t instance_demand_ = 0;
   std::uint32_t uniform_slot_ = 0;
+  /// Per-draw shading state taken from the DrawItem: the shader applies the same
+  /// tint and alpha cutout as the software reference.
+  bool pending_alpha_test_ = false;
+  bool pending_luminance_ = false;
+  float pending_tint_[4] = {1.0F, 1.0F, 1.0F, 1.0F};
   std::uint32_t draw_index_ = 0;
   /// Next free bone matrix slot in the palette buffer, reset every frame.
   /// Without this every draw wrote at offset 0 and all draws sampled the last
@@ -1282,8 +1287,18 @@ void VulkanBackend::draw(const DrawItem& item) {
     return;
   }
   const Instance single{item.transform, item.palette, item.palette_size};
+  pending_alpha_test_ = item.alpha_test;
+  pending_luminance_ = item.tint_luminance;
+  for (int slot = 0; slot < 4; ++slot) {
+    pending_tint_[slot] = item.tint[slot];
+  }
   draw_instanced(*item.mesh, item.texture, Mat4{}, item.normals, item.lit, item.colour,
                  std::span<const Instance>(&single, 1));
+  pending_alpha_test_ = false;
+  pending_luminance_ = false;
+  for (float& component : pending_tint_) {
+    component = 1.0F;
+  }
 }
 
 void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
@@ -1353,6 +1368,11 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
     }
   }
   constants.flags[2] = skinned ? 1.0F : 0.0F;
+  constants.flags[3] = pending_alpha_test_ ? 1.0F : 0.0F;
+  constants.info[0] = pending_tint_[0];
+  constants.info[1] = pending_tint_[1];
+  constants.info[2] = pending_tint_[2];
+  constants.info[3] = pending_luminance_ ? 1.0F : 0.0F;
   const auto uniform_offset = static_cast<std::uint32_t>(uniform_slot_ * kUniformSlotSize);
   ++uniform_slot_;
   std::memcpy(uniforms_.normals, normals.m, sizeof(uniforms_.normals));
