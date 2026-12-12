@@ -44,7 +44,16 @@ de referência e dados.
 - Fontes externas de engenharia reversa (DAODecomp, xoreos, nwnxee) servem apenas
   como **fatos**: nomes, ids de campo, enums, constantes. Nenhum código é copiado;
   cada leitor é reimplementado e validado contra o install. Ver
-  `docs/reverse-engineering/phase-39-oraculos-externos.md`.
+  `docs/reverse-engineering/phase-39-oraculos-externos.md` e `THIRD_PARTY.md`.
+  Ressalva (fase 39): a restrição de copiar código vale para **decompilações**
+  (DAODecomp, fnv_decomp), cuja licença não alcança o binário do jogo. Código
+  original de projeto copyleft (xoreos, nwnxee) é reutilizável **se** o projeto
+  adotar GPLv3 — decisão em aberto; hoje o projeto não tem licença.
+- Mídia do jogo é **arquivo solto**, não entrada de container: 57 `.bik`,
+  2.449 `.fsb`, 2.417 `.fev` no disco (`Addins/*/core/data/movies`,
+  `*/module/audio/{sound,vo}`) e **zero** no índice de containers. Falta uma fonte
+  de diretório no resolvedor antes de vídeo/voz. Decodificação planejada via
+  FFmpeg (LGPL): `binkvideo`/`binkaudio` + demuxer `fsb` verificados na máquina.
 - O port é **C++20**; o Python é o oráculo de engenharia reversa e validação e
   não será embutido no runtime.
 - A migração para C++ é por camada: containers, GFF3 (`ARE`), GFF4
