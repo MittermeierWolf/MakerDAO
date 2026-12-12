@@ -130,15 +130,130 @@ atributos e smart objects (`SmartObject`, `Attribute`, `TokenStringReplacer`).
 
 ## xoreos
 
-(a preencher — análise em curso)
+Reimplementação da Aurora em C++ (GPLv3). **Não é dumper**: o único binário é o
+engine (precisa de GPU/janela); não há CLI headless. O valor é ser uma **segunda
+implementação independente** cujas constantes e semânticas podemos confrontar.
+
+O que cobre / o que não cobre:
+
+| Nosso leitor | xoreos | Valor |
+|---|---|---|
+| ERF/containers | V1.0/1.1/2.0/2.1/2.2/3.0, Blowfish DAO/DA2, zlib | **Alto** — layout por versão |
+| GFF4/GFF3 | V4.0 + V4.1 (tabela de strings compartilhada), 19 tipos de campo | **Alto** |
+| `.msh`/`.mmh` | geometria completa, **sem pesos de skin** | Alto p/ geometria, nulo p/ skinning |
+| materiais + DDS | MAO (GFF4 e XML), DXT1/3/5, RGB(A)8, RGB5(A1) | Médio-alto |
+| `.phy` | **ausente** (só o mapa de extensão) | nenhum |
+| `.arl` nav | só `ID/Name/SkydomeModel/StartPointName/LayoutName/RoomList`; **sem navmesh** | baixo |
+| `.cut`/`.cub` | **sem leitor**; 146 labels `kGFF4Cutscene*` (5000–5750) em `gff4fields.h` | médio (nomes de campo) |
+| GFx/.gfx | leitor SWF/GFX parcial (30 tags, `DefineShape2/3/4`, AVM1 `DoAction`) | médio |
+| índice de recursos | completo: FNV64, camadas por prioridade, `.rim`→ERF | **alto** (ver armadilha) |
+
+Fatos que valem correção nossa:
+
+- **Prioridades de camada** (`dragonage.cpp:210-245`, `game.cpp:105-122`):
+  `packages/core` 0; RIMs fixos 450–463; `modules/single player` 500; ERFs em
+  `data` +100/+200; **`/patch` `0x40000000|p`**; **`/override` `0x40000000|(p+499)`**;
+  texture packs +300; RIMs de área 11000/11001-2; room RIMs 12000-12003.
+  Isso responde o defeito aberto "empate de prioridade 150 / ordem de patch": o
+  patch NÃO é uma camada plana com prioridade 150 — é `0x40000000 | número do patch`,
+  e override fica **+499 acima** do patch correspondente.
+- **Divisão GFF3 × GFF4 confirmada**: o ARE é GFF3; ARL/RML/CIF/MOR/VAR/MMH/MSH/MAO/GDA
+  são GFF4 (concorda com o que medimos).
+- **ERF V2.2**: `flags` codifica encriptação nos bits 4–7 e compressão nos 29–31;
+  header tem `moduleID` e um digest MD5 de 16 bytes; resList em `0x38`.
+- **MAO**: cadeia de fallback é `mml_tDiffuse` → `mml_tPackedTexture` → `LowLodMap`
+  (é exatamente por isso que o cabelo funciona com o packed map).
+- **GDA**: colunas são CRC32 do nome em UTF-16LE minúsculo (`gdafile.cpp:124`) —
+  2.205 nomes de coluna já catalogados lá.
+- **Scripts**: `engines/dragonage/script/function_tables.h` traz **863 funções**
+  (ids 0–862) com nome, assinatura e defaults. É a tabela que falta para a VM;
+  o decoder NCS deles aceita só `V1.0`.
+
+**Armadilha**: o "FNV" do xoreos é **FNV-1**, não FNV-1a
+(`hash = hash*prime ^ byte`). Comparar os hashes deles com os nossos digests
+FNV-1a nunca bate — usar só como conferência de nomes, nunca de digest.
 
 ## nwnxee/unified
 
-(a preencher — análise em curso)
+Não é decompilação: é a plataforma de plugins do NWN:EE sobre **layouts de classe
+feitos à mão** (`NWNXLib/API/API/*.hpp`, 325 headers) + documentação de
+comportamento (`Plugins/*/README.md`, 364 hooks `NWNX_ON_*`). Mesma linhagem Aurora,
+mas build de 2002–2018 — os *bytes* não transferem, as **semânticas** sim.
+
+Contratos que valem copiar conceitualmente:
+
+1. **Identidade de objeto**: `OBJECT_INVALID = 0x7F000000`, ids de criatura em
+   `0x7F000001..0x7FFFFFFF`, não-criaturas em `0..0x7EFFFFFF`; sem RTTI — tag de tipo
+   + downcasts virtuais (`AsNWSObject`, `AsNWSCreature`); tabela de ponteiros
+   indexada por id com contadores de reciclagem.
+2. **Contexto de evento é estado do objeto**, não argumento: `LastAttacker`,
+   `LastDamager`, `LastSpeaker` etc. ficam no objeto e o script os lê.
+3. **VM**: pilha com tag de tipo (`0x03` int, `0x04` float, `0x05` string, `0x06`
+   object, `0x10–0x19` estruturas); estruturas do engine são **opacas** para a VM
+   (create/destroy/copy por id numérico); comandos por tabela densa
+   `(commandId, nParameters)`; **8 contextos aninhados**, pilha de IP de **128**,
+   orçamento de instruções por execução; erros são **strrefs negativos** da TLK.
+   Um script suspenso é serializável (nome, IP, pilha, objeto dono).
+4. **Fila de ações**: nó genérico com `actionId` + **12 pares (tipo, valor)** + id de
+   grupo + flag interrompível; grupos permitem interromper uma sequência atomicamente.
+5. **Efeitos são dados**: tipo, subtipo **bit-packed** (bits 0–2 duração, 3–5
+   potência/classe), expiração absoluta (`calendarDay`+`timeOfDay`), criador, spell,
+   nível, payload genérico; aplicar/remover por duas tabelas paralelas indexadas por
+   tipo; persistidos em GFF (com a assimetria conhecida: efeito `EQUIPPED` não vai
+   para o TURD e é re-derivado dos itens equipados).
+6. **Relógio**: tempo é (dia do calendário, hora do dia) **inteiro**, não wall clock;
+   eventos agendados em fila única delta/absoluta, persistida em GFF; dia/noite é
+   máquina de estados por área; pausa é troca de timer, não flag.
+7. **Área**: **mundo de colisão estático à parte** (structure-of-arrays: faixas de
+   vértices, faixas de índices, AABBs) — consultas de andabilidade por interseção de
+   segmento, independentes do A*. Pathfinding em **dois níveis** (grafo inter-células
+   + A* intra-célula), **fatiado no tempo e retomável** (`PlotPath(..., nTimeSlice)`,
+   cursor `CNWGridSearchPath`), caminho suavizado em pós-processamento, criaturas
+   como obstáculos **moles** (empurrar), não geometria.
+8. **Recursos**: chave é o par **(nome, tipo)**; proveniência é `RESID{source, fileId,
+   tableId, itemId}`; tabelas em ordem de prioridade **primeiro que casa vence**, com
+   override acima de tudo; cache com demand/release sob orçamento de memória.
+9. **Save**: lista fixa de sub-estruturas nomeadas (`ObjectState`, `ActionQueue`,
+   `VarTable`, `EffectList`, `ListenData`, `VisualTransform`, `MaterialOverrides`) —
+   serve de checklist para não perder estado de IA no save.
+
+O que **não** transfere: regras de D&D (rounds de 6 s, tabelas de classe/talento),
+ids de comando da VM do NWN, tilesets, KEY/BIF/hak, separação ARE+GIT e os 22 slots
+de script de módulo.
+
+Pontos a **verificar** no DAO antes de assumir: convenção `0x7F000000`, ordem do enum
+de tipos de objeto, empacotamento `0x7`/`0x38` de efeito, limites 8/128 da VM.
 
 ## fnv_decomp (estratégia)
 
-(a preencher — análise em curso)
+CC0, 2.989 unidades de tradução; `build/units.json` (26 MB) é a receita que amarra
+cada unidade a compilador, flags e funções (endereço, tamanho, símbolo, EH, literais).
+Placar fechado: "70.611 of 70.611 in scope, 11.537.067 of 11.537.067 bytes", com a
+lista de exclusões escrita.
+
+Práticas que adaptamos (e o nosso equivalente):
+
+| Prática do fnv_decomp | No nosso port |
+|---|---|
+| Receita por unidade com invariantes válidos por máquina (`units.json`, flags de lista fechada) | Manifesto por leitor (`oracle/manifest.json`): arquivo, amostra do corpus, digest FNV-1a, contagens, ordem, campos congelados |
+| Gate binário: bytes idênticos no endereço original, sem julgamento | Gate de digest: saída C++ **idêntica** à do oráculo Python na amostra congelada; nada de "parece certo" |
+| `plan` → `shard` → `report` (conjunto afetado por grafo de includes, shards paralelos, resultado com SHA de base) | Mesmo trio para leitores: diff → quais leitores amostras precisam re-digestar → executar em paralelo → veredito único |
+| Progresso com denominador defendido (`funções/bytes`, exclusões escritas) | Tabela por subsistema/format com `artefatos feitos/total` e `bytes feitos/total`; exclusões = regras duras (V2.2 DLC, CEG, instaladores) |
+| `staging/` para implementar antes de decidir arquitetura | Camada `provisional/` por família de formato, com dívida no caminho e script gerador nomeado |
+| Ambigüidade como eixo nomeado (`_ob1_variant`, `_rtm_variant`), nunca palpite | Leitor parametrizado por eixo (versão/endianness/variante DLC) e o valor que reproduz o digest **é** o achado |
+| Proveniência com vocabulário fechado e revogável (`// src: TAG 0xADDR`, `GUESS(confidence: low)`) | `// ev: EXE_BYTES | ORACLE_DIGEST | DOC | COMMUNITY_NAME | GUESS(c)` por campo; nome `GUESS` nunca entra em API/schema público |
+| Confiança medida com holdout e rebaixamento em discordância | Amostra de corpus não usada no desenvolvimento; divergência entre oráculo/observação rebaixa, não escolhe vencedor |
+| Registro "por que não" + riscos conhecidos, com contagens | Duas tabelas no `PROJECT_STATE` (não modelado e por quê; riscos com raio de dano) |
+| Regras legais como teste, não prosa (allow-list por SHA, CI rejeitando binários) | Teste que verifica o install não modificado (stat/digest antes/depois), scan pré-commit/CI rejeitando assets/binários/saves no repo, corpus como hashes + contagens |
+| Escape hatch auditado para o que o check não prova | Registro de "fatos verificados": fato, evidência, verificador, data, baseline do oráculo; invalidado quando o baseline muda |
+
+**A ressalva que decide a adaptação**: o gate do fnv_decomp é barato porque o alvo é
+um binário fixo. Nós não temos binário fixo — então o "binário" é **o nosso oráculo
+Python congelado**, e fabricá-lo é o primeiro milestone: manifesto de corpus
+(amostra → hash), conjunto de digests de base e **uma execução ponta a ponta validada
+à mão** contra o install somente-leitura. Depois disso §2–§3 valem sem mudança.
+Pular esse passo degrada tudo para "roda os testes e olha o diff", que é exatamente
+o que o gate foi feito para eliminar.
 
 ## O que muda no plano
 
@@ -154,3 +269,20 @@ atributos e smart objects (`SmartObject`, `Attribute`, `TokenStringReplacer`).
 4. **Script VM entra no roadmap** com tabela de opcodes verificada, começando por
    `WaitFor`/`WaitUntil`/arrays (extensões DAO) que um VM de NWScript padrão não tem.
 5. **Gameplay por modos** (`Explore` primeiro), em vez de um loop de câmera livre.
+6. **Precedência de recursos resolvida por dado de engine**: `/patch` é
+   `0x40000000 | número do patch` e `/override` é `0x40000000 | (patch + 499)` —
+   não existe "prioridade 150 empatada". O defeito aberto (7.795 nomes que mudariam
+   de vencedor) deve ser re-medido contra essa regra antes de qualquer mudança de
+   ordenação.
+7. **VM cedo, não depois**: as 863 assinaturas de função do xoreos
+   (`function_tables.h`) + a tabela de opcodes do DAODecomp dão um VM implementável
+   ponta a ponta; o decoder NCS é `V1.0` com cabeçalho `NCS Vx.y`.
+8. **Infraestrutura de verificação antes do próximo leitor** (adaptação do
+   fnv_decomp): manifesto de corpus + conjunto de digests de base + uma execução
+   ponta a ponta validada à mão, e **progresso com denominador** por subsistema
+   (artefatos e bytes). Sem isso o gate continua sendo "rodar pytest e olhar".
+9. **Contratos de gameplay do nwnxee** (identidade de objeto, contexto de evento
+   como estado, fila de ações de 12 slots, efeitos como dados, tempo inteiro
+   calendário/hora, colisão estática separada do A*, pathfinding fatiado e
+   retomável) entram como desenho quando o `GameModeExplore` começar — com a lista
+   explícita de pontos a verificar no DAO, não assumidos.

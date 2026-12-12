@@ -37,6 +37,14 @@ de referência e dados.
 - A resolução de recursos aplica camada, `Priority`, idioma, `Enabled` e escopo
   de Addin. Camada + `Priority` empatam em 63,6% das colisões e o desempate
   restante depende da ordem de busca dentro do pacote, ainda não modelada.
+  **Atualização (fase 39)**: o engine não usa "prioridade 150" para patches —
+  `/patch` é `0x40000000 | número do patch` e `/override` é
+  `0x40000000 | (patch + 499)` (xoreos, `dragonage.cpp`/`game.cpp`). Re-medir o
+  defeito dos 7.795 nomes contra essa regra antes de mexer na ordenação.
+- Fontes externas de engenharia reversa (DAODecomp, xoreos, nwnxee) servem apenas
+  como **fatos**: nomes, ids de campo, enums, constantes. Nenhum código é copiado;
+  cada leitor é reimplementado e validado contra o install. Ver
+  `docs/reverse-engineering/phase-39-oraculos-externos.md`.
 - O port é **C++20**; o Python é o oráculo de engenharia reversa e validação e
   não será embutido no runtime.
 - A migração para C++ é por camada: containers, GFF3 (`ARE`), GFF4
@@ -979,6 +987,18 @@ Ordem recomendada:
 5. **Personagem controlável por modo** (`GameModeExplore`): estado de modo +
    entrada + câmera de terceira pessoa sobre a colisão real; depois
    `GameModeDialog`/`GameModeCutscene` reaproveitando o que já existe de `.dlg`/`.cut`.
+6. **Infraestrutura de verificação (antes do próximo leitor).** Adaptação do
+   fnv_decomp: `oracle/manifest.json` (leitor → arquivo → amostra do corpus →
+   digest FNV-1a → contagens → ordem), conjunto de digests de base e tabela de
+   progresso com denominador por subsistema (artefatos e bytes). O "binário fixo"
+   que o fnv_decomp usa é, aqui, o oráculo Python congelado — fabricá-lo primeiro
+   é o que permite que todo merge só precise ser idêntico ao baseline.
+7. **Precedência de recursos, re-medida.** Aplicar a regra do engine
+   (`/patch` = `0x40000000|n`, `/override` = `0x40000000|(n+499)`) e re-rodar o
+   sweep dos nomes empatados; só então decidir se a ordenação muda.
+8. **VM de scripts com as 863 assinaturas** (xoreos `function_tables.h`) e a
+   tabela de opcodes (DAODecomp `VMOpcodes.h`), incluindo `WaitFor`/`WaitUntil`/
+   arrays e os detalhes de `SHRIGHTII`/`USHRIGHTII`.
 
 Itens anteriores (fase 38 e antes, mantidos como histórico):
 
