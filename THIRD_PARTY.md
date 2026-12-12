@@ -15,6 +15,7 @@ cobre o trabalho dos contribuidores, não o binário do jogo.
 | SDL2 | zlib | janela, entrada, superfície Vulkan | sistema |
 | Vulkan loader + headers | Apache-2.0 | backend gráfico | sistema |
 | **xoreos `src/sound/fmodsamplebank.cpp`** (adaptado) | GPLv3 | layout do FSB4 em `src/dao_port/fsb.py` e `native/src/audio/fsb.cpp` | commit `6774724`; reimplementado nas duas linguagens, sem copiar estrutura de classes; paridade FNV-1a64 em 2.449 bancos |
+| **xoreos `src/sound/fmodeventfile.cpp`** (adaptado, parte verificada) | GPLv3 | header, tabela de wave banks e árvore de categorias do `.fev`, em `src/dao_port/fev.py` e `native/src/audio/fev.cpp` | commit `6774724`; a seção de eventos foi medida e **não** segue esse layout (ver fase 40) |
 | FFmpeg (`libavcodec`/`libavformat`) | LGPL-2.1+ | opcional para `.bik`/`.fsb`: decoders `binkvideo`, `binkaudio_dct`, `binkaudio_rdft`; demuxers `bink`, `fsb` — verificados na máquina | sistema |
 
 ## Disponível sob GPLv3 (apto a incorporar)
@@ -27,7 +28,7 @@ copyright do xoreos/nwnxee no topo do arquivo derivado.
 |---|---|---|---|
 | `src/video/bink.cpp` + `binkdata.h` | `6774724` | decodificar `.bik` (57 arquivos, cutscenes) sem depender de FFmpeg | candidato |
 | `src/sound/fmodsamplebank.cpp` | `6774724` | `.fsb` (2.449 arquivos: voz e SFX) | **em uso** (adaptado; ver acima) |
-| `src/sound/fmodeventfile.cpp` | `6774724` | `.fev` (2.417 arquivos: eventos FMOD) | candidato |
+| `src/sound/fmodeventfile.cpp` | `6774724` | `.fev` (2.417 arquivos: eventos FMOD) | **em uso parcial** (header/banks/categorias; eventos não decodificados) |
 | `src/aurora/gff4file.cpp` | `6774724` | 2ª implementação de GFF4 (nossa já validada) | referência |
 | `src/engines/dragonage/script/function_tables.h` | `6774724` | 863 assinaturas de função do DAO | candidato |
 | `src/aurora/erffile.cpp` | `6774724` | ERF V1–V3 com Blowfish DAO/DA2 | referência |

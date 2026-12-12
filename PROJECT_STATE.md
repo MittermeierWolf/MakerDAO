@@ -756,7 +756,16 @@ de referência e dados.
   digest `ec84b140fbdc2fd7`, `diff` das saídas = 0 linhas.
 - Armadilhas registradas: `recordSize` conta o registro inteiro (avançar
   `2+recordSize` desalinha); `channels` está em `+60`, não `+58`.
-- Doc: `docs/native/phase-40-audio-fsb.md`; origem do layout registrada em
+- **FEV1 (parte verificada)**: `src/dao_port/fev.py` + `native/src/audio/fev.cpp`
+  + `native/tools/dao-fev-scan.cpp`; paridade completa: `files 2417 categories
+  13859 failed 0`, digest `97985aba486a4dab`, `diff` = 0 linhas; 2.450 wave banks
+  resolvem para `.fsb` existente e 11 não (nomes de barramento como
+  `master_reverb`/`audio_categories`, que não são bancos de amostra).
+  **Eventos não decodificados**: o layout do FEV1 passa 2–6 bytes do fim dos
+  arquivos e o primeiro evento diverge com word de modo zero; o rabo do arquivo
+  tem pares nome-de-wave ↔ nome-de-evento (`416700_m.wav` ↔ `kcc000_dog`), que é a
+  ligação que falta.
+- Doc: `docs/native/phase-40-audio-fsb.md`; origem dos layouts registrada em
   `THIRD_PARTY.md` (xoreos `6774724`, GPLv3).
 
 ### Active

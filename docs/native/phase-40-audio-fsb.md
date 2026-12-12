@@ -78,9 +78,35 @@ O layout veio de xoreos `src/sound/fmodsamplebank.cpp` (GPLv3, commit `6774724`)
 reimplementado aqui; o projeto é GPLv3 e o componente está registrado em
 `THIRD_PARTY.md`. O texto acima é a nossa leitura, confirmada contra os arquivos.
 
+## Eventos (`.fev`)
+
+Um `.fev` diz quais wave banks um módulo usa e agrupa os eventos. Decodificado e
+validado até a árvore de categorias:
+
+```
+'FEV1' (big-endian) + 12 bytes + string bankName + u32 numWaveBanks
+  por banco: u32 maxStreams, u32 streamingType, string nome
+árvore de categorias: string nome, f32 volume, f32 pitch, 8 bytes, u32 subcategorias
+```
+
+Varredura completa: `files 2417 categories 13859 failed 0`, digest
+`97985aba486a4dab`, `diff` Python×C++ = **0 linhas**. Dos 2.461 wave banks citados,
+2.450 resolvem para um `.fsb` do install; os 11 restantes são barramentos lógicos
+(`master_reverb`, `audio_categories`, `conv_TEMPLATE_SOUND_BANK_NAME`) e um banco
+que não vem nesta edição (`pre440cs_ogre_bank01`) — não são erro de parsing.
+
+**A seção de eventos NÃO foi decodificada, e isso é uma decisão medida.** Aplicar o
+layout do FEV1 (xoreos) ao que vem depois da árvore de categorias faz o cursor
+passar 2–6 bytes do fim de *todos* os arquivos, e o primeiro evento diverge com
+`mode == 0`. O rabo de um `.fev` de voz mostra pares nome-de-wave ↔ nome-de-evento
+(`416700_m.wav` ↔ `kcc000_dog`), então a ligação existe e é recuperável — mas exige
+derivação própria, não layout herdado. `unparsed_bytes` expõe quanto ficou sem ler
+em cada arquivo, e a projeção do digest **não** inclui bytes não verificados.
+
 ## Limites e próximo passo
 
 - Decodifica **só a tabela**: nenhum sample é decodificado nem tocado.
-- `.fev` (eventos FMOD) ainda não; `.bik` (vídeo) ainda não.
+- `.fev`: header/banks/categorias sim; eventos ainda não (ver acima).
+- `.bik` (vídeo) ainda não.
 - O caminho de reprodução precisa de decodificador (MP3 e IMA ADPCM) e de mistura;
   `ffmpeg` no sistema já decodifica ambos, e o xoreos tem as implementações.

@@ -28,6 +28,7 @@ add_library(dao_core STATIC
   src/content/talk_table_set.cpp
   src/gff3/gff3.cpp
   src/gff4/gff4.cpp
+  src/audio/fev.cpp
   src/audio/fsb.cpp
   src/physics/opf_scene.cpp
   src/physics/phy_scene.cpp
@@ -127,6 +128,10 @@ dao_enable_warnings(dao-gff4-scan)
 add_executable(dao-gff4-values tools/dao-gff4-values.cpp)
 target_link_libraries(dao-gff4-values PRIVATE dao_core)
 dao_enable_warnings(dao-gff4-values)
+
+add_executable(dao-fev-scan tools/dao-fev-scan.cpp)
+target_link_libraries(dao-fev-scan PRIVATE dao_core)
+dao_enable_warnings(dao-fev-scan)
 
 add_executable(dao-fsb-scan tools/dao-fsb-scan.cpp)
 target_link_libraries(dao-fsb-scan PRIVATE dao_core)
