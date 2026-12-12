@@ -149,6 +149,48 @@ usam os índices 0–9 numa permutação completa e `duration_ms` bate com
 4.272 ms de 102.528 amostras a 24 kHz), por isso a duração fica marcada como
 **inferida**, não provada.
 
+## Decodificação IMA ADPCM
+
+16.839 das ~103 mil amostras usam IMA ADPCM (o resto é MP3). O payload é MS-IMA
+cru: blocos de 36 bytes por canal — header de 4 bytes (preditor int16, índice de
+passo, 1 byte reservado) e 64 nibbles por bloco, nibble baixo primeiro; dados
+intercalados em grupos de 4 bytes por canal.
+
+Implementado em `src/dao_port/adpcm.py` (oráculo) e `native/src/audio/adpcm.cpp`
+(runtime), com testes unitários dos dois lados usando blocos com saída derivável à
+mão (`native/tests/adpcm_tests.cpp`, `tests/test_adpcm.py`).
+
+**`length` do banco conta FRAMES, não amostras intercaladas.** Num bloco estéreo de
+72 bytes saem 128 amostras = 64 frames; o campo declara 64 por bloco. Comparar
+`len(pcm)` direto com `length` acusa erro em todo sample estéreo — o correto é
+`len(pcm) // channels == length`.
+
+Três defeitos encontrados, todos por verificação e não por leitura:
+
+1. **O oráculo não gravava o preditor de volta** (`predictors[channel] = predictor`
+   ausente): cada nibble partia do seed do bloco e a saída ficava constante
+   (`0x11` repetido dava `1,1,1,1…` em vez de `1,2,3,4…`).
+2. **Amostras por bloco dividiam pelo número de canais**, cortando metade do áudio
+   estéreo (528.000 amostras em vez de 1.056.000).
+3. **Comparação de `length` sem dividir por canais**, que acusava todo sample
+   estéreo como inválido.
+
+Verificação completa (lado C++, rápido):
+
+```
+samples 16839   pcm 1461655104   mismatched 0
+```
+
+`mismatched 0` aqui significa que os frames decodificados batem com o `length`
+declarado em **todos** os 16.839 samples. A paridade Python×C++ rodou numa amostra
+de 150 samples (o oráculo em Python puro é lento): `diff` = **0 linhas**, incluindo
+estéreo.
+
+Escuta: `dao_port.adpcm --export <bank.fsb> <índice|nome> <saida.wav>` escreve WAV
+s16. Conferido com `ffprobe`/`volumedetect`: mono 8 kHz 1,584 s (média −23,6 dB,
+pico −10,8 dB) e estéreo 32 kHz 16,5 s (média −16,2 dB, pico −0,2 dB) — áudio real,
+não silêncio.
+
 ## Limites e próximo passo
 
 - Decodifica **só a tabela**: nenhum sample é decodificado nem tocado.

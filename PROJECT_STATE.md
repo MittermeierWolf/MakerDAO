@@ -770,6 +770,15 @@ de referência e dados.
   defeito: o oráculo aceitava parse parcial de tabela (2.336 tabelas, contagens
   divergentes); exigir o `count` completo alinhou os dois lados. Os objetos de evento em si (parâmetros, camadas) continuam sem
   decodificação: o layout herdado do FEV1 passa 2–6 bytes do fim de todo arquivo.
+- **IMA ADPCM decodificado**: `src/dao_port/adpcm.py` + `native/src/audio/adpcm.cpp`
+  + `native/tools/dao-adpcm-scan.cpp`, testes `tests/test_adpcm.py` e
+  `native/tests/adpcm_tests.cpp`. Varredura completa: **16.839 samples, 0
+  divergências** entre frames decodificados e `length` declarado; paridade
+  Python×C++ em 150 samples com `diff` = 0 linhas. `length` conta **frames**
+  (não amostras intercaladas) — foi o erro que a verificação pegou, junto com o
+  preditor não gravado no oráculo e a divisão indevida por canais.
+  Export para escuta: `dao_port.adpcm --export <bank> <sample> <out.wav>`
+  (conferido com `ffprobe`/`volumedetect`).
 - Doc: `docs/native/phase-40-audio-fsb.md`; origem dos layouts registrada em
   `THIRD_PARTY.md` (xoreos `6774724`, GPLv3).
 

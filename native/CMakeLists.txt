@@ -28,6 +28,7 @@ add_library(dao_core STATIC
   src/content/talk_table_set.cpp
   src/gff3/gff3.cpp
   src/gff4/gff4.cpp
+  src/audio/adpcm.cpp
   src/audio/fev.cpp
   src/audio/fsb.cpp
   src/physics/opf_scene.cpp
@@ -128,6 +129,15 @@ dao_enable_warnings(dao-gff4-scan)
 add_executable(dao-gff4-values tools/dao-gff4-values.cpp)
 target_link_libraries(dao-gff4-values PRIVATE dao_core)
 dao_enable_warnings(dao-gff4-values)
+
+add_executable(dao-adpcm-tests tests/adpcm_tests.cpp)
+target_link_libraries(dao-adpcm-tests PRIVATE dao_core)
+dao_enable_warnings(dao-adpcm-tests)
+add_test(NAME adpcm COMMAND dao-adpcm-tests)
+
+add_executable(dao-adpcm-scan tools/dao-adpcm-scan.cpp)
+target_link_libraries(dao-adpcm-scan PRIVATE dao_core)
+dao_enable_warnings(dao-adpcm-scan)
 
 add_executable(dao-fev-scan tools/dao-fev-scan.cpp)
 target_link_libraries(dao-fev-scan PRIVATE dao_core)
