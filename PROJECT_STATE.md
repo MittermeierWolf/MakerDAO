@@ -777,6 +777,21 @@ de referência e dados.
   **0,09 % → 0,03 %**. Sem caminho de sombreamento só-software restante no viewer;
   o resíduo é arredondamento de amostragem.
 
+### Completed (fase 39.2 — física: semântica das formas)
+
+- `phy_scene.py` passou a ler os campos que o schema do engine nomeia e que
+  estavam sendo descartados: material físico (6059), **grupo de colisão** (6245),
+  **máscara de colisão** montada dos 10 bytes (6063, 6065–6070, 6277, 6295, 6305)
+  com as duas derivações do engine (bit alto quando há qualquer bit; 0x2000 quando
+  não é fadeable e tem 0x20), `allowEmitterSpawn` (6244), `fadeable` (6252) e o
+  volume do objeto (6237).
+- Correção de rótulo: 6241 é o **nome da forma** (`CollisionBox03`) e 6059 é o
+  **material**; o leitor usava 6059 como nome primário.
+- Amostra (`c_berkbeara_0.phy`, 17 formas): todas caixa, grupo 0, máscara
+  `0x81000002`, `allowEmitterSpawn` verdadeiro, `fadeable` falso, material vazio.
+- Teste unitário cobre a montagem da máscara. **C++ ainda não espelhado** — é o
+  próximo item de lockstep.
+
 ### Completed (fase 40 — áudio)
 
 - **Arquivos soltos**: `src/dao_port/loose_files.py` + `ResourceManager.loose`

@@ -253,3 +253,20 @@ def test_summary_and_to_dict_report_shapes() -> None:
     assert first["mesh_flags"] == 8
     assert second["dimensions"] == [1.0, 2.0, 3.0]
     assert third["radius"] == 0.5
+
+
+def test_collision_mask_assembles_the_engine_bits():
+    from dao_port.phy_scene import _collision_mask
+
+    # No bits set at all: zero, and no high bit added.
+    assert _collision_mask({}) == 0
+    # Bit 0x2 from 6066, 0x1000000 from 6070; the high bit is added because the
+    # mask is non-zero.
+    mask = _collision_mask({6066: 1, 6070: 1})
+    assert mask == 0x81000002
+    # 6063 makes every bit set; the high bit is then already included.
+    assert _collision_mask({6063: 1}) == 0xFFFFFFFF
+    # A non-fadeable shape with bit 0x20 also gains the 0x2000 bit.
+    assert _collision_mask({6069: 1, 6252: 0}) == 0x80002020
+    # A fadeable one does not.
+    assert _collision_mask({6069: 1, 6252: 1}) == 0x80000020

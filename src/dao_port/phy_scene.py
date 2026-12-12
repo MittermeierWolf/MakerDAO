@@ -29,12 +29,21 @@ from .resource_container import ResourcePayloadError, list_entries, read_entry
 # is preserved as metadata and must not be applied as a geometric scale.
 PHY_NAME = 6000
 PHY_CHILDREN = 6999
+PHY_VOLUME = 6237
 SHAPE_KIND = 6058
 SHAPE_NAME = 6059
 SHAPE_QUATERNION = 6060
 SHAPE_POSITION = 6061
 SHAPE_PARAMETER = 6240
 SHAPE_ALT_NAME = 6241
+SHAPE_ALLOW_EMITTER = 6244
+SHAPE_GROUP = 6245
+SHAPE_FADEABLE = 6252
+#: Collision-mask bytes and the bit each one contributes, in the engine's order
+#: (DAODecomp ``ReadPHYShape``).
+MASK_BITS = ((6063, 0xFFFFFFFF), (6065, 0x1), (6066, 0x2), (6067, 0x4), (6068, 0x8),
+             (6069, 0x20), (6070, 0x1000000), (6305, 0x2000000), (6277, 0x100),
+             (6295, 0x10000))
 MESH_SCALE = 6076
 MESH_DATA = 6077
 CAPSULE_RADIUS = 6072
@@ -80,6 +89,15 @@ class PhyShape:
     height: float | None
     dimensions: Vector | None
     mesh: PhyMesh | None
+    #: 6059, the physics material the shape collides as.
+    material: str | None = None
+    #: 6245, the collision group (0x1f by default in the engine).
+    group: int | None = None
+    #: Bits assembled from the mask byte fields; the high bit is set whenever any
+    #: bit is, and a non-fadeable shape with bit 0x20 also gets 0x2000.
+    collision_mask: int = 0
+    allow_emitter_spawn: bool | None = None
+    fadeable: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +105,8 @@ class PhyScene:
     name: str
     entry: str
     shapes: tuple[PhyShape, ...]
+    #: 6237, the object volume the engine stores on the root.
+    volume: float | None = None
 
     @property
     def mesh_shapes(self) -> tuple[PhyShape, ...]:
@@ -199,6 +219,20 @@ def _template_tag(struct: Struct, document) -> str | None:
     return document.template_by_index(struct.template_index).label_tag
 
 
+def _collision_mask(values: dict) -> int:
+    """Assemble the mask bits and apply the engine's two derived bits."""
+    mask = 0
+    for field, bit in MASK_BITS:
+        if values.get(field):
+            mask |= bit
+    if mask != 0:
+        mask |= 0x80000000
+    fadeable = bool(values.get(SHAPE_FADEABLE))
+    if not fadeable and (mask & 0x20):
+        mask |= 0x2000
+    return mask
+
+
 def _read_shape(struct: Struct, document, data: bytes) -> PhyShape:
     values = _values(struct)
     kind = SHAPE_KINDS.get(values.get(SHAPE_KIND))
@@ -228,7 +262,16 @@ def _read_shape(struct: Struct, document, data: bytes) -> PhyShape:
 
     return PhyShape(
         kind=kind,
-        name=_text(values.get(SHAPE_NAME)) or _text(values.get(SHAPE_ALT_NAME)),
+        # 6241 carries the real shape name ("CollisionBox03"); 6059 is the physics
+        # material and is empty on most shapes.
+        name=_text(values.get(SHAPE_ALT_NAME)) or _text(values.get(SHAPE_NAME)),
+        material=_text(values.get(SHAPE_NAME)) or None,
+        group=int(values[SHAPE_GROUP]) if SHAPE_GROUP in values else None,
+        collision_mask=_collision_mask(values),
+        allow_emitter_spawn=bool(values.get(SHAPE_ALLOW_EMITTER))
+        if SHAPE_ALLOW_EMITTER in values
+        else None,
+        fadeable=bool(values.get(SHAPE_FADEABLE)) if SHAPE_FADEABLE in values else None,
         rotation=_vector(values.get(SHAPE_QUATERNION), 4),
         position=_vector(values.get(SHAPE_POSITION), 3),
         parameter=_number(values.get(SHAPE_PARAMETER)),
@@ -263,6 +306,9 @@ def read_phy_bytes(data: bytes, entry: str = "", warn: bool = True) -> PhyScene:
         else "",
         entry=entry,
         shapes=shapes,
+        volume=_number(document.top_level.get(PHY_VOLUME).value)
+        if document.top_level.get(PHY_VOLUME)
+        else None,
     )
     logger.debug(
         "read %s: %d shapes, %d meshes, %d triangles",
