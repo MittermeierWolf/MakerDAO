@@ -673,6 +673,7 @@ int main(int argc, char** argv) {
   bool use_vulkan = false;
   bool present_to_window = false;
   bool fly_camera = true;
+  int dump_every = 0;
   bool walk_camera = false;
   bool interactive = false;
   int frames = 0;
@@ -727,6 +728,8 @@ int main(int argc, char** argv) {
       use_vulkan = true;
     } else if (argument == "--interactive") {
       interactive = true;
+    } else if (argument == "--dump-every" && index + 1 < argc) {
+      dump_every = std::stoi(argv[++index]);
     } else if (argument == "--frames" && index + 1 < argc) {
       frames = std::stoi(argv[++index]);
     } else if (argument == "--auto-forward") {
@@ -2277,6 +2280,11 @@ int main(int argc, char** argv) {
           for (auto& thread : packing) {
             thread.join();
           }
+        }
+        if (dump_every > 0 && frame % dump_every == 0) {
+          char name[512];
+          std::snprintf(name, sizeof(name), "native/build/scratch/seq_%04d.bmp", frame);
+          write_bmp(live, name);
         }
         SDL_UpdateTexture(texture, nullptr, pixels.data(), width * 4);
         SDL_RenderClear(renderer);

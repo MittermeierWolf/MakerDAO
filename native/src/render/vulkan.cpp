@@ -814,8 +814,10 @@ void VulkanBackend::create_pipeline() {
 
   VkPipelineDepthStencilStateCreateInfo depth{};
   depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-  depth.depthTestEnable = VK_TRUE;
-  depth.depthWriteEnable = VK_TRUE;
+  // DAO_VK_NODEPTH isolates depth-fighting from shading when something flickers.
+  const bool depth_test = std::getenv("DAO_VK_NODEPTH") == nullptr;
+  depth.depthTestEnable = depth_test ? VK_TRUE : VK_FALSE;
+  depth.depthWriteEnable = depth_test ? VK_TRUE : VK_FALSE;
   // Reversed-Z: the viewport below maps NDC z to [1..0] and the depth buffer is
   // cleared to 0, so "greater" wins. Float depth keeps most of its precision near
   // the camera instead of smearing it across the whole far plane, which is what
