@@ -133,6 +133,31 @@ struct Totals {
   return stream.str();
 }
 
+/// Digest of the semantic fields the geometry digest does not cover.
+[[nodiscard]] std::uint64_t attrs_digest(const dao::physics::PhyScene& scene) {
+  dao::hash::Fnv1a64 hasher;
+  if (!scene.volume) {
+    hasher.u8(0);
+  } else {
+    hasher.u8(1);
+    hasher.f64(*scene.volume);
+  }
+  hasher.u32(static_cast<std::uint32_t>(scene.shapes.size()));
+  for (const auto& shape : scene.shapes) {
+    if (!shape.group) {
+      hasher.u8(0);
+    } else {
+      hasher.u8(1);
+      hasher.u64(static_cast<std::uint64_t>(*shape.group));
+    }
+    hasher.u32(shape.collision_mask);
+    hasher.u8(shape.allow_emitter_spawn.value_or(false) ? 1 : 0);
+    hasher.u8(shape.fadeable.value_or(false) ? 1 : 0);
+    hasher.str(shape.material);
+  }
+  return hasher.value();
+}
+
 void emit(std::vector<std::string>& lines, Totals& totals, std::span<const std::byte> data,
           const std::string& label, bool verbose) {
   if (!looks_like_gff4(data)) {
@@ -150,7 +175,7 @@ void emit(std::vector<std::string>& lines, Totals& totals, std::span<const std::
     line << label << '\t' << scene.name << '\t' << scene.shapes.size() << '\t'
          << scene.mesh_count() << '\t' << scene.vertex_count() << '\t' << scene.triangle_count()
          << '\t' << counts_for(scene) << '\t' << std::hex << std::setw(16) << std::setfill('0')
-         << digest(scene);
+         << digest(scene) << '\t' << std::setw(16) << attrs_digest(scene);
     lines.push_back(line.str());
   } catch (const std::exception& exception) {
     ++totals.errors;

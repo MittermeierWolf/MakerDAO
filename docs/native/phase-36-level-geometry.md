@@ -221,6 +221,19 @@ Os marcadores usam um lote por cor com `unlit` explícito, senão a iluminação
 escurece a cor de depuração; software×Vulkan nesse caminho fica em **0,02 %** de
 pixels diferentes, com a mesma contagem de pixels de marcador nos dois backends.
 
+### Física: campos semânticos das formas (oráculo × runtime)
+
+`PhyShape` passou a expor material físico (6059), grupo de colisão (6245), máscara
+de colisão (10 campos de byte + as duas derivações do engine), `allowEmitterSpawn`
+(6244), `fadeable` (6252), e `PhyScene.volume` (6237); o **nome** passou a vir de
+6241 (`CollisionBox03`) e 6059 ficou como material — antes o leitor usava 6059 como
+nome.
+
+Paridade com uma coluna de digest semântico (`attrs_digest`) no scan dos dois lados:
+**9.403 rótulos comuns, 0 diferenças**. O nativo lista 19.451 `.phy` e o oráculo
+9.403 porque o harness Python rejeita containers V2.2 (`Addins/*.rim`); a diferença
+é de ferramenta, não de leitura.
+
 ### Shader: alpha cutout e tint no caminho GPU
 
 O fragment shader só amostrava a textura e multiplicava pela luz: `alpha_test`,

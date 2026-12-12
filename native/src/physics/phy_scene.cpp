@@ -27,6 +27,11 @@ constexpr std::uint32_t kShapeQuaternion = 6060;
 constexpr std::uint32_t kShapePosition = 6061;
 constexpr std::uint32_t kShapeParameter = 6240;
 constexpr std::uint32_t kShapeAltName = 6241;
+constexpr std::uint32_t kPhyVolume = 6237;
+constexpr std::uint32_t kShapeAllowEmitter = 6244;
+constexpr std::uint32_t kShapeGroup = 6245;
+constexpr std::uint32_t kShapeFadeable = 6252;
+
 constexpr std::uint32_t kMeshData = 6077;
 constexpr std::uint32_t kCapsuleRadius = 6072;
 constexpr std::uint32_t kCapsuleHeight = 6073;
@@ -69,6 +74,31 @@ constexpr std::uint32_t kMaxMeshElements = 10'000'000;
     return static_cast<double>(value->integer);
   }
   return std::nullopt;
+}
+
+/// Mask byte fields and the bit each contributes, in the engine's order.
+constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 10> kMaskBits = {{
+    {6063, 0xFFFFFFFFU}, {6065, 0x1U}, {6066, 0x2U}, {6067, 0x4U}, {6068, 0x8U},
+    {6069, 0x20U}, {6070, 0x1000000U}, {6305, 0x2000000U}, {6277, 0x100U},
+    {6295, 0x10000U},
+}};
+
+[[nodiscard]] std::uint32_t collision_mask(const gff4::Struct4& structure) {
+  std::uint32_t mask = 0;
+  for (const auto& [field, bit] : kMaskBits) {
+    const auto value = number_of(last_value(structure, field));
+    if (value && static_cast<std::int64_t>(*value) != 0) {
+      mask |= bit;
+    }
+  }
+  if (mask != 0) {
+    mask |= 0x80000000U;
+  }
+  const auto fadeable = number_of(last_value(structure, kShapeFadeable));
+  if ((!fadeable || static_cast<std::int64_t>(*fadeable) == 0) && (mask & 0x20U) != 0) {
+    mask |= 0x2000U;
+  }
+  return mask;
 }
 
 [[nodiscard]] std::optional<double> number_at(const gff4::Value4& value, std::size_t index) {
@@ -296,6 +326,7 @@ PhyScene parse_phy(std::span<const std::byte> data, std::string entry) {
   if (const auto* name = document.top_level->get(kPhyName)) {
     scene.name = text_of(&name->value);
   }
+  scene.volume = number_of(last_value(*document.top_level, kPhyVolume));
   scene.entry = std::move(entry);
 
   for (const auto* structure : descendants(*document.top_level)) {
@@ -314,9 +345,20 @@ PhyScene parse_phy(std::span<const std::byte> data, std::string entry) {
 
     PhyShape shape;
     shape.kind = *kind;
-    shape.name = text_of(last_value(*structure, kShapeName));
+    // 6241 carries the shape name ("CollisionBox03"); 6059 is the physics
+    // material and is empty on most shapes.
+    shape.name = text_of(last_value(*structure, kShapeAltName));
     if (shape.name.empty()) {
-      shape.name = text_of(last_value(*structure, kShapeAltName));
+      shape.name = text_of(last_value(*structure, kShapeName));
+    }
+    shape.material = text_of(last_value(*structure, kShapeName));
+    shape.group = number_of(last_value(*structure, kShapeGroup));
+    shape.collision_mask = collision_mask(*structure);
+    if (const auto emitter = number_of(last_value(*structure, kShapeAllowEmitter))) {
+      shape.allow_emitter_spawn = static_cast<std::int64_t>(*emitter) != 0;
+    }
+    if (const auto fade = number_of(last_value(*structure, kShapeFadeable))) {
+      shape.fadeable = static_cast<std::int64_t>(*fade) != 0;
     }
     shape.rotation = vector_of<4>(last_value(*structure, kShapeQuaternion));
     shape.position = vector_of<3>(last_value(*structure, kShapePosition));

@@ -789,8 +789,15 @@ de referência e dados.
   **material**; o leitor usava 6059 como nome primário.
 - Amostra (`c_berkbeara_0.phy`, 17 formas): todas caixa, grupo 0, máscara
   `0x81000002`, `allowEmitterSpawn` verdadeiro, `fadeable` falso, material vazio.
-- Teste unitário cobre a montagem da máscara. **C++ ainda não espelhado** — é o
-  próximo item de lockstep.
+- Teste unitário cobre a montagem da máscara.
+- **Espelhado no C++** (`native/src/physics/phy_scene.cpp`, `PhyShape::material`,
+  `group`, `collision_mask`, `allow_emitter_spawn`, `fadeable`, `PhyScene::volume`),
+  incluindo a troca de rótulo do nome (6241 antes de 6059).
+- Paridade: `dao-phy-scan` × `compare_phy_scan.py` com uma coluna nova de digest
+  semântico (`attrs_digest`). **9.403 rótulos comuns, 0 diferenças.** O nativo emite
+  19.451 linhas e o oráculo 9.403: o harness Python rejeita containers **V2.2**
+  (`.rim` sob `Addins/`), então 10.048 rótulos só existem do lado nativo — lacuna
+  do harness, não divergência de leitura.
 
 ### Completed (fase 40 — áudio)
 

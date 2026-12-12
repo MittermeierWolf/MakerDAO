@@ -39,12 +39,22 @@ struct PhyShape {
   std::optional<double> height;
   std::optional<std::array<double, 3>> dimensions;
   std::optional<PhyMesh> mesh;
+  /// 6059: the physics material the shape collides as.
+  std::string material;
+  /// 6245: collision group (the engine defaults to 0x1f).
+  std::optional<std::int64_t> group;
+  /// Bits from the mask byte fields, with the engine's two derived bits.
+  std::uint32_t collision_mask = 0;
+  std::optional<bool> allow_emitter_spawn;
+  std::optional<bool> fadeable;
 };
 
 struct PhyScene {
   std::string name;
   std::string entry;
   std::vector<PhyShape> shapes;
+  /// 6237: object volume stored on the root struct.
+  std::optional<double> volume;
 
   [[nodiscard]] std::size_t mesh_count() const noexcept;
   [[nodiscard]] std::size_t vertex_count() const noexcept;

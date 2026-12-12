@@ -90,6 +90,30 @@ def digest(scene: PhyScene) -> int:
     return hasher.value
 
 
+def attrs_digest(scene) -> int:
+    """Digest of the semantic fields the geometry digest does not cover."""
+    hasher = Hasher()
+    if scene.volume is None:
+        hasher.u8(0)
+    else:
+        hasher.u8(1)
+        hasher.f64(float(scene.volume))
+    hasher.u32(len(scene.shapes))
+    for shape in scene.shapes:
+        if shape.group is None:
+            hasher.u8(0)
+        else:
+            hasher.u8(1)
+            hasher.u64(int(shape.group) & 0xFFFFFFFFFFFFFFFF)
+        hasher.u32(int(shape.collision_mask) & 0xFFFFFFFF)
+        hasher.u8(1 if shape.allow_emitter_spawn else 0)
+        hasher.u8(1 if shape.fadeable else 0)
+        material = (shape.material or "").encode("utf-8")
+        hasher.u32(len(material))
+        hasher.add(material)
+    return hasher.value
+
+
 def line_for(label: str, data: bytes) -> str | None:
     if len(data) < 16 or not data.startswith(b"GFF "):
         return None
@@ -110,6 +134,7 @@ def line_for(label: str, data: bytes) -> str | None:
             str(counts["capsule"]),
             str(counts["mesh"]),
             f"{digest(scene):016x}",
+            f"{attrs_digest(scene):016x}",
         ]
     )
 
