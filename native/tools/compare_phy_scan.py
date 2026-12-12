@@ -161,19 +161,20 @@ def main(argv: list[str] | None = None) -> int:
         elif suffix == ".phy":
             files.append(path)
 
+    skipped: list[tuple[str, str]] = []
     for path in files:
         try:
             label = str(path.relative_to(root))
             line = line_for(label, path.read_bytes())
             if line is not None:
                 lines.append(line)
-        except Exception:
-            continue
+        except (OSError, ValueError) as exc:
+            skipped.append((str(path), f"{type(exc).__name__}: {exc}"))
 
     for path in containers:
         try:
             table = inspect_table(path, root)
-        except Exception:
+        except (OSError, ValueError):
             continue
         if not table.supported:
             continue
@@ -187,16 +188,27 @@ def main(argv: list[str] | None = None) -> int:
                 if not entry.name.lower().endswith(".phy"):
                     continue
                 try:
+                    # Only expected decode/IO failures are tolerated here: a broad
+                    # ``except`` used to swallow a real bug in the digest (an
+                    # AttributeError on every shape that carried a group), which
+                    # quietly dropped every Addins entry and looked like a reader
+                    # disagreement.
                     # Use the shared payload reader: ERF V2.0/V2.1 entries can be
                     # zlib-compressed too, and the local reader only inflated when
                     # an unpacked size was declared (V2.2), so compressed payloads
                     # silently fell out of the scan.
                     data = read_entry_payload(str(path), entry.name)
                     line = line_for(f"{relative}:{entry.name}", data)
-                except Exception:
+                except (OSError, ValueError) as exc:
+                    skipped.append((f"{relative}:{entry.name}", f"{type(exc).__name__}: {exc}"))
                     continue
                 if line is not None:
                     lines.append(line)
+
+    if skipped:
+        sys.stderr.write(f"skipped {len(skipped)} payloads (expected decode/IO errors)\n")
+        for label, reason in skipped[:5]:
+            sys.stderr.write(f"  {label}: {reason}\n")
 
     for line in sorted(lines):
         sys.stdout.write(line + "\n")

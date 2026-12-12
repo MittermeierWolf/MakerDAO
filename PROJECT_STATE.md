@@ -824,6 +824,11 @@ de referência e dados.
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.
+- **O motivo real dos 10 mil ausentes era um `except Exception`**: o digest novo
+  estourava `AttributeError` em toda forma com grupo e o harness engolia por
+  entrada, então 6.688 `.phy` de `Addins/` evaporavam sem uma linha de log. O
+  `except` agora é estreito (`OSError`, `ValueError`) e conta o que pulou — lacuna
+  silenciosa em harness é pior que harness lento.
 
 ### Completed (fase 40 — áudio)
 
