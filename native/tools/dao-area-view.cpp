@@ -1811,17 +1811,29 @@ int main(int argc, char** argv) {
                                                ? std::array<double, 3>{0.0, 0.0, 1.0}
                                                : std::array<double, 3>{0.0, 1.0, 0.0};
     const std::array<double, 3> target{center_x, center_y, center_z};
-    const std::array<double, 3> eye{
-        target[0] + distance * std::cos(pitch_angle) * std::sin(yaw_angle),
-        target[1] - distance * std::cos(pitch_angle) * std::cos(yaw_angle),
-        target[2] + distance * std::sin(pitch_angle)};
+    // Spherical camera around the target. The render space is Y-up, so yaw has to
+    // sweep the X/Z plane and pitch lift Y: the old Z-up order made an arrow-key
+    // turn swing the camera up and down (an ellipse) instead of walking around
+    // the character. ``DAO_UP_Z`` keeps the old behaviour for comparison.
+    const bool y_up = std::getenv("DAO_UP_Z") == nullptr;
+    const auto orbit_eye = [y_up](const std::array<double, 3>& look_target, double look_yaw,
+                                  double look_pitch, double look_distance) {
+      const double horizontal = look_distance * std::cos(look_pitch);
+      if (y_up) {
+        return std::array<double, 3>{look_target[0] - horizontal * std::sin(look_yaw),
+                                     look_target[1] + look_distance * std::sin(look_pitch),
+                                     look_target[2] + horizontal * std::cos(look_yaw)};
+      }
+      return std::array<double, 3>{look_target[0] + horizontal * std::sin(look_yaw),
+                                   look_target[1] - horizontal * std::cos(look_yaw),
+                                   look_target[2] + look_distance * std::sin(look_pitch)};
+    };
+    const std::array<double, 3> eye = orbit_eye(target, yaw_angle, pitch_angle, distance);
     // Same camera for the single frame and the interactive loop.
     const auto build_projection = [&](const std::array<double, 3>& look_target, double look_yaw,
                                       double look_pitch, double look_distance) {
-      const std::array<double, 3> eye_position{
-          look_target[0] + look_distance * std::cos(look_pitch) * std::sin(look_yaw),
-          look_target[1] - look_distance * std::cos(look_pitch) * std::cos(look_yaw),
-          look_target[2] + look_distance * std::sin(look_pitch)};
+      const std::array<double, 3> eye_position =
+          orbit_eye(look_target, look_yaw, look_pitch, look_distance);
       const auto view_local = make_look_at(eye_position, look_target, world_up);
       const float near_local = std::max(0.02F, 0.02F * static_cast<float>(look_distance));
       const double far_plane = std::getenv("DAO_FAR") != nullptr
@@ -1992,6 +2004,7 @@ int main(int argc, char** argv) {
           }
         }
 
+        cam_pitch = std::clamp(cam_pitch, -1.35, 1.35);
         const auto now = std::chrono::steady_clock::now();
         double dt = std::chrono::duration<double>(now - last).count();
         last = now;

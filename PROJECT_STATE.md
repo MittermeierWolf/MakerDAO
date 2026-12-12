@@ -896,6 +896,12 @@ Câmera interativa agora usa `--distance` (antes fixa em 6 m, entrava na parede)
 vsync). Pendente: exercitar no WSI Wayland do desktop, e recriar swapchain em
 resize de forma mais ampla (hoje só em `VK_ERROR_OUT_OF_DATE_KHR`).
 
+Órbita da câmera corrigida: a fórmula ainda era Z-up (plano x/y, altura z) num
+espaço Y-up, então as setas laterais subiam/desciam a câmera em elipse. Agora
+`eye = (t.x − d·cosP·sinY, t.y + d·sinP, t.z + d·cosP·cosY)`; altura constante
+verificada em 4 yaws; pitch limitado a ±1,35 rad. Usuário confirmou 120 fps a
+1080p com `--present` antes desta correção.
+
 ## Next Move
 
 Estado curto: o mundo já se monta a partir dos dados — containers → GFF →
@@ -1061,6 +1067,12 @@ Câmera interativa agora usa `--distance` (antes fixa em 6 m, entrava na parede)
 **Xvfb/X11** (captura de tela com geometria renderizada; ~5 ms/quadro a 640×480 sem
 vsync). Pendente: exercitar no WSI Wayland do desktop, e recriar swapchain em
 resize de forma mais ampla (hoje só em `VK_ERROR_OUT_OF_DATE_KHR`).
+
+Órbita da câmera corrigida: a fórmula ainda era Z-up (plano x/y, altura z) num
+espaço Y-up, então as setas laterais subiam/desciam a câmera em elipse. Agora
+`eye = (t.x − d·cosP·sinY, t.y + d·sinP, t.z + d·cosP·cosY)`; altura constante
+verificada em 4 yaws; pitch limitado a ±1,35 rad. Usuário confirmou 120 fps a
+1080p com `--present` antes desta correção.
 
 ## Next Move (anterior)
 

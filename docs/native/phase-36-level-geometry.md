@@ -234,6 +234,15 @@ quadros** — antes o `begin_frame` reenviava a geometria toda e custava ~5,8 ms
 O cache é indexado pelo endereço da `MeshData` + contagens de vértice/índice;
 válido porque a animação passa por paletas, não por reescrever vértices.
 
+A órbita da câmera estava com a base errada: a fórmula esférica ainda assumia
+**Z-up** (`x/y` no plano, `z` como altura), enquanto o espaço de render é **Y-up**.
+Resultado: seta esquerda/direita girava a câmera para **cima/baixo** (movimento em
+elipse) em vez de orbitar o personagem. Corrigido: `eye = (t.x − d·cosP·sinY,
+t.y + d·sinP, t.z + d·cosP·cosY)`; `DAO_UP_Z=1` mantém a variante antiga.
+Verificado por medição (altura constante 13,258 em yaw 0/90/180/270) e por quadro
+(medalhão do piso e colunas em pé). O pitch do modo interativo agora é limitado a
+±1,35 rad.
+
 A câmera do modo interativo agora respeita `--distance` (antes ficava fixa em 6 m
 e entrava nas paredes).
 
