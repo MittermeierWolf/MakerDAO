@@ -12,7 +12,9 @@
 #include <atomic>
 #include <condition_variable>
 #include <functional>
+#include <map>
 #include <mutex>
+#include <string>
 #include <thread>
 
 namespace dao::render {
@@ -27,6 +29,8 @@ thread_local std::size_t tls_depth_passed = 0;
 /// instance members the workers overwrote each other's bounds.
 thread_local int tls_band_first = 0;
 thread_local int tls_band_last = 0;
+/// Material pairs that fought for the same pixel with near-equal depth.
+thread_local std::map<std::string, std::size_t> tls_zfight;
 
 /// Persistent worker pool for the band pass. Spawning ~24 threads per frame cost
 /// about 1.4 ms of overhead; the pool parks them between frames instead. Work is
@@ -172,6 +176,11 @@ void SoftwareBackend::begin_frame(std::int32_t width, std::int32_t height, Color
   const auto pixels = static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_);
   color_.assign(pixels * 4, 0);
   depth_.assign(pixels, std::numeric_limits<float>::infinity());
+  if (std::getenv("DAO_ZFIGHT_DEBUG") != nullptr) {
+    writers_.assign(pixels, nullptr);
+  } else {
+    writers_.clear();
+  }
   for (std::size_t index = 0; index < pixels; ++index) {
     color_[index * 4 + 0] = clear.r;
     color_[index * 4 + 1] = clear.g;
@@ -367,8 +376,12 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
   // Optional back-face culling, selected by ``DAO_CULL`` (1: keep negative area,
   // 2: keep positive). Interior views need it; the meshes' winding decides which
   // sign is "front".
-  if (const char* cull = std::getenv("DAO_CULL")) {
-    const int mode = std::atoi(cull);
+  // Back-face culling is on by default, matching the original engine. Without it
+  // the underside of one floor piece and the top of another (exactly coplanar)
+  // are both rasterised and fight for pixels. ``DAO_CULL=0`` disables it.
+  {
+    const char* cull = std::getenv("DAO_CULL");
+    const int mode = cull != nullptr ? std::atoi(cull) : 2;
     if ((mode == 1 && area >= 0.0F) || (mode == 2 && area <= 0.0F)) {
       return;
     }
@@ -400,6 +413,26 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
         continue;
       }
       ++tls_depth_passed;
+      if (!writers_.empty()) {
+        const auto* previous = writers_[offset];
+        if (previous != nullptr && item.debug_name != nullptr &&
+            std::fabs(depth - depth_[offset]) < 2.0e-4F) {
+          std::string key(previous);
+          key += " | ";
+          key += item.debug_name;
+          ++tls_zfight[key];
+        }
+        writers_[offset] = item.debug_name;
+      }
+      if (const char* probe = std::getenv("DAO_PIXEL_DEBUG")) {
+        const int probe_x = std::atoi(probe);
+        const char* comma = std::strchr(probe, ',');
+        const int probe_y = comma != nullptr ? std::atoi(comma + 1) : -1;
+        if (x == probe_x && y == probe_y && item.debug_name != nullptr) {
+          std::fprintf(stderr, "pixel (%d,%d) written by %s depth %.9f\n", x, y,
+                       item.debug_name, static_cast<double>(depth));
+        }
+      }
 
       const float u = (w0 * pa[2] * inv_a + w1 * pb[2] * inv_b + w2 * pc[2] * inv_c) / inv_w;
       const float v = (w0 * pa[3] * inv_a + w1 * pb[3] * inv_b + w2 * pc[3] * inv_c) / inv_w;
@@ -522,7 +555,10 @@ Surface SoftwareBackend::resolve() {
       project_item(queued_[index], projected[index]);
     });
     std::vector<std::array<std::size_t, 3>> counters(workers, {0, 0, 0});
-    pool.run(workers, [this, workers, band_height, &counters, &projected](std::size_t worker) {
+    std::map<std::string, std::size_t> zfight;
+    std::mutex zfight_mutex;
+    pool.run(workers, [this, workers, band_height, &counters, &projected, &zfight,
+                       &zfight_mutex](std::size_t worker) {
       const int first = static_cast<int>(worker) * band_height;
       const int last =
           worker + 1 == workers ? height_ : first + band_height;
@@ -540,7 +576,26 @@ Surface SoftwareBackend::resolve() {
         rasterise_item(queued_[index], projected[index]);
       }
       counters[worker] = {tls_triangles, tls_fragments, tls_depth_passed};
+      if (!tls_zfight.empty()) {
+        std::lock_guard<std::mutex> lock(zfight_mutex);
+        for (const auto& [key, count] : tls_zfight) {
+          zfight[key] += count;
+        }
+        tls_zfight.clear();
+      }
     });
+    if (std::getenv("DAO_ZFIGHT_DEBUG") != nullptr && !zfight.empty()) {
+      std::vector<std::pair<std::size_t, std::string>> ranked;
+      ranked.reserve(zfight.size());
+      for (const auto& [key, count] : zfight) {
+        ranked.emplace_back(count, key);
+      }
+      std::sort(ranked.begin(), ranked.end(), std::greater<>());
+      for (std::size_t index = 0; index < std::min<std::size_t>(ranked.size(), 10); ++index) {
+        std::fprintf(stderr, "zfight x%-6zu %s\n", ranked[index].first,
+                     ranked[index].second.c_str());
+      }
+    }
     stats_.triangles = stats_.fragments = stats_.depth_passed = 0;
     for (const auto& counter : counters) {
       stats_.triangles += counter[0];

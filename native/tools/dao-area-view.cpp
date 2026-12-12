@@ -364,6 +364,19 @@ struct PlaceableTable {
   return layouts;
 }
 
+/// Floor tiles are modelled 8.23 wide but placed on an 8.00 grid, so neighbours
+/// overlap at the same height and z-fight. ``--tile-shrink`` scales them back to
+/// the grid cell; every other model is left alone.
+[[nodiscard]] double tile_shrink_for(const std::string& file, double shrink) {
+  if (shrink == 1.0) {
+    return 1.0;
+  }
+  std::string lower = file;
+  std::transform(lower.begin(), lower.end(), lower.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return lower.find("floor") != std::string::npos ? shrink : 1.0;
+}
+
 /// Area (Z-up) <- room <- model, with the model's own scale.
 [[nodiscard]] Mat4 room_model_matrix(const dao::world::RoomLayout& room,
                                     const dao::world::RoomModel& model,
@@ -673,6 +686,7 @@ int main(int argc, char** argv) {
   bool use_vulkan = false;
   bool present_to_window = false;
   bool fly_camera = true;
+  double tile_shrink = 1.0;
   int dump_every = 0;
   bool walk_camera = false;
   bool interactive = false;
@@ -728,6 +742,8 @@ int main(int argc, char** argv) {
       use_vulkan = true;
     } else if (argument == "--interactive") {
       interactive = true;
+    } else if (argument == "--tile-shrink" && index + 1 < argc) {
+      tile_shrink = std::stod(argv[++index]);
     } else if (argument == "--dump-every" && index + 1 < argc) {
       dump_every = std::stoi(argv[++index]);
     } else if (argument == "--frames" && index + 1 < argc) {
@@ -1567,7 +1583,20 @@ int main(int argc, char** argv) {
                 continue;
               }
               if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
-                const float world_diagonal = diagonal * static_cast<float>(model.scale.value_or(1.0));
+                // Floor tiles in this environment are 8.23 wide on an 8.00 grid, so
+                // neighbours overlap by 23 cm at identical height and fight for
+                // pixels. ``--tile-shrink 0.97`` trims them back to the grid cell.
+                double extra_scale = 1.0;
+                if (tile_shrink != 1.0) {
+                  std::string lower = model.file;
+                  std::transform(lower.begin(), lower.end(), lower.begin(),
+                                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                  if (lower.find("floor") != std::string::npos) {
+                    extra_scale = tile_shrink;
+                  }
+                }
+                const float world_diagonal = diagonal * static_cast<float>(model.scale.value_or(1.0)) *
+                                             static_cast<float>(extra_scale);
                 std::cerr << "  room mesh " << mesh_name << " diag " << diagonal << " world "
                           << world_diagonal << std::endl;
                 if (world_diagonal > 200.0F) {
@@ -1579,7 +1608,9 @@ int main(int argc, char** argv) {
                 }
               }
               const auto world =
-                  Mat4::multiply(y_up_to_z_up(), room_model_matrix(layout, model, room_scale));
+                  Mat4::multiply(y_up_to_z_up(),
+                                 room_model_matrix(layout, model,
+                                                   room_scale * tile_shrink_for(model.file, tile_shrink)));
               accumulator.begin_actor();
               accumulator.append(geometry, world, nullptr, nullptr);
               room_geometry.emplace(mesh_name, std::move(geometry));
@@ -1963,6 +1994,7 @@ int main(int argc, char** argv) {
       item.normals = Mat4{};
       item.lit = std::getenv("DAO_UNLIT") == nullptr;
       item.alpha_test = batch.alpha_test;
+      item.debug_name = name.c_str();
       std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
       item.tint_luminance = batch.tint_luminance;
       item.tint_mask = batch.tint_mask.width > 0 ? &batch.tint_mask : nullptr;

@@ -806,8 +806,14 @@ void VulkanBackend::create_pipeline() {
   VkPipelineRasterizationStateCreateInfo raster{};
   raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
   raster.polygonMode = VK_POLYGON_MODE_FILL;
-  raster.cullMode = VK_CULL_MODE_NONE;
-  raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  // The software reference keeps triangles with positive screen area; with the
+  // flipped viewport that is clockwise in framebuffer space, so cull the rest.
+  const char* cull_setting = std::getenv("DAO_CULL");
+  const int cull_mode = cull_setting != nullptr ? std::atoi(cull_setting) : 2;
+  raster.cullMode = cull_mode == 0
+                        ? VK_CULL_MODE_NONE
+                        : (cull_mode == 2 ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_FRONT_BIT);
+  raster.frontFace = VK_FRONT_FACE_CLOCKWISE;
   raster.lineWidth = 1.0F;
 
   VkPipelineMultisampleStateCreateInfo multisample{};

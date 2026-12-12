@@ -136,6 +136,9 @@ void test_determinism() {
 }  // namespace
 
 int main() {
+  // These cases check rasterisation mechanics on hand-made triangles, so winding
+  // based culling must not interfere.
+  setenv("DAO_CULL", "0", 1);
   try {
     test_clear_color();
     test_quad_fills_and_z_orders();

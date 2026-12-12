@@ -926,7 +926,13 @@ entre os dois modos: 15,3% dos pixels).
 setas, Tab, numérico e modificadores); não é bug do viewer — `SDL_VIDEODRIVER=x11`
 funciona. Movimento já usa scancodes para reduzir o impacto.
 
-Piso sobreposto cintilando: confirmado como disputa de profundidade (some com
+Piso cintilando: **causa achada** — `Tvi_DomeFloor_1_0` (z 0,00..0,18) e
+`Tvi_DomeFloor_2_0` (z −0,20..0,00) no mesmo lugar: face de baixo de um e de cima do
+outro coplanares em z=0. Faltava **backface culling**. Agora ligado por padrão nos
+dois backends (GPU: frontFace CW + CULL_MODE_BACK; `DAO_CULL=0` desliga): disputa
+cai de 1600 → 33 pixels e software×Vulkan fica em 0,29%.
+
+Histórico:: confirmado como disputa de profundidade (some com
 `DAO_VK_NODEPTH=1`). Já: remoção de **21 placements duplicados** (mesmo arquivo +
 posição + orientação) e viés de profundidade opcional por draw
 (`DAO_VK_DEPTHBIAS=1`). Reversed-Z e tie-break `GREATER_OR_EQUAL` foram medidos e
@@ -1128,7 +1134,13 @@ entre os dois modos: 15,3% dos pixels).
 setas, Tab, numérico e modificadores); não é bug do viewer — `SDL_VIDEODRIVER=x11`
 funciona. Movimento já usa scancodes para reduzir o impacto.
 
-Piso sobreposto cintilando: confirmado como disputa de profundidade (some com
+Piso cintilando: **causa achada** — `Tvi_DomeFloor_1_0` (z 0,00..0,18) e
+`Tvi_DomeFloor_2_0` (z −0,20..0,00) no mesmo lugar: face de baixo de um e de cima do
+outro coplanares em z=0. Faltava **backface culling**. Agora ligado por padrão nos
+dois backends (GPU: frontFace CW + CULL_MODE_BACK; `DAO_CULL=0` desliga): disputa
+cai de 1600 → 33 pixels e software×Vulkan fica em 0,29%.
+
+Histórico:: confirmado como disputa de profundidade (some com
 `DAO_VK_NODEPTH=1`). Já: remoção de **21 placements duplicados** (mesmo arquivo +
 posição + orientação) e viés de profundidade opcional por draw
 (`DAO_VK_DEPTHBIAS=1`). Reversed-Z e tie-break `GREATER_OR_EQUAL` foram medidos e

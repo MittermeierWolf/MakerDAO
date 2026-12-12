@@ -205,7 +205,25 @@ Diagnósticos que ficaram no caminho e que agora servem para o futuro:
 Resíduo de 0,3%: `alpha_test` (só o software descarta alfa) e `tint` por material
 (o Vulkan ignora `item.tint`, usa só `item.colour`).
 
-### Cintilação de piso sobreposto (em investigação, com correções)
+### Cintilação do piso: causa encontrada (backface culling)
+
+O usuário deu a posição da câmera e o material: `tvi_master | tvi_master` — o mesmo
+material desenhado duas vezes no mesmo pixel (`DAO_ZFIGHT_DEBUG`). Investigando a
+geometria no ponto:
+
+- `Tvi_DomeFloor_1_0` vai de **z = 0,00 a 0,18**; `Tvi_DomeFloor_2_0` vai de
+  **z = −0,20 a 0,00**, no mesmo lugar. Ou seja: a **face de baixo** de um piso e a
+  **face de cima** do outro são exatamente coplanares em z = 0.
+- O motor original descarta faces traseiras; nós não descartávamos nada, então as
+  duas faces eram rasterizadas e disputavam o pixel.
+
+Correção: **backface culling ligado por padrão** nos dois backends (software mantém
+área de tela positiva; GPU usa `frontFace = CLOCKWISE` + `CULL_MODE_BACK`).
+Medido no ponto do usuário: pixels em disputa caem de **1600 → 33**. Paridade
+software×Vulkan com culling e amostragem nearest: **0,29%** de diferença.
+`DAO_CULL=0` desliga (os testes unitários de rasterização usam isso).
+
+### Cintilação de piso sobreposto (investigação anterior)
 
 Sintoma relatado com `--present`: superfícies texturizadas cintilam ao andar, e
 **desaparecem com `DAO_VK_NODEPTH=1`** — logo é disputa de profundidade, não
