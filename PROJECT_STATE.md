@@ -794,10 +794,8 @@ de referência e dados.
   `group`, `collision_mask`, `allow_emitter_spawn`, `fadeable`, `PhyScene::volume`),
   incluindo a troca de rótulo do nome (6241 antes de 6059).
 - Paridade: `dao-phy-scan` × `compare_phy_scan.py` com uma coluna nova de digest
-  semântico (`attrs_digest`). **9.403 rótulos comuns, 0 diferenças.** O nativo emite
-  19.451 linhas e o oráculo 9.403: o harness Python rejeita containers **V2.2**
-  (`.rim` sob `Addins/`), então 10.048 rótulos só existem do lado nativo — lacuna
-  do harness, não divergência de leitura.
+  semântico (`attrs_digest`). **19.451 rótulos nos dois lados, `diff 0`** — o
+  corpus inteiro, incluindo os 6.688 `.phy` dentro dos containers de `Addins/`.
 - **Filtro de colisão estática (opt-in)**: máscara medida — nível `0x20`/`0x10000`,
   personagem `0x2`, grupo sempre 0. `is_static_world()` separa 84 formas estáticas
   de 1 não estática em 170 `.phy` de duas áreas. O significado de cada bit continua

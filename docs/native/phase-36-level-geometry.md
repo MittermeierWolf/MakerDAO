@@ -246,9 +246,11 @@ significado oficial de cada bit não está decodificado, então a regra é uma
 correlação medida, não uma verdade do formato, e nunca é aplicada em silêncio.
 
 Paridade com uma coluna de digest semântico (`attrs_digest`) no scan dos dois lados:
-**9.403 rótulos comuns, 0 diferenças**. O nativo lista 19.451 `.phy` e o oráculo
-9.403 porque o harness Python rejeita containers V2.2 (`Addins/*.rim`); a diferença
-é de ferramenta, não de leitura.
+**19.451 rótulos, `diff 0`** sobre o corpus inteiro, `Addins/` incluído. O caminho até
+esse número está registrado porque cada etapa escondeu a seguinte: o leitor local do
+harness não inflava payload comprimido de V2.0/V2.1; corrigido isso, o digest novo
+estourava `AttributeError` em toda forma com grupo e um `except Exception` por entrada
+engolia 6.688 arquivos sem log; corrigidos os dois, o scan fechou em 19.451.
 
 ### Shader: alpha cutout e tint no caminho GPU
 
