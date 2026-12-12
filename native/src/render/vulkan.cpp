@@ -105,7 +105,7 @@ class VulkanBackend final : public Backend {
   void write_buffer(Buffer& buffer, const void* data, std::size_t size);
   void one_time(const std::function<void(VkCommandBuffer)>& record);
   [[nodiscard]] bool upload_texture(const Texture& texture, TextureSlot& slot);
-  [[nodiscard]] VkDescriptorSet texture_set(const Texture* texture);
+  [[nodiscard]] VkDescriptorSet texture_set(const Texture* texture, const Texture* mask);
   [[nodiscard]] const MeshSlot& mesh_slot(const MeshData& mesh);
 
   VkInstance instance_ = VK_NULL_HANDLE;
@@ -150,6 +150,9 @@ class VulkanBackend final : public Backend {
   /// a few dozen batches, and the draws that lost the race sampled stale state.
   VkDescriptorSet white_set_ = VK_NULL_HANDLE;
   std::map<const Texture*, TextureSlot> textures_;
+  /// Pairs that need a second sampler for the tint mask (skin inside a clothing
+  /// atlas). Keyed by both textures so the plain map stays untouched.
+  std::map<std::pair<const Texture*, const Texture*>, TextureSlot> masked_textures_;
   std::map<const MeshData*, MeshSlot> meshes_;
   std::vector<Buffer> frame_buffers_;
   /// Instance data for the whole frame in one buffer, one offset per draw.
@@ -162,6 +165,7 @@ class VulkanBackend final : public Backend {
   /// tint and alpha cutout as the software reference.
   bool pending_alpha_test_ = false;
   bool pending_luminance_ = false;
+  const Texture* pending_tint_mask_ = nullptr;
   float pending_tint_[4] = {1.0F, 1.0F, 1.0F, 1.0F};
   std::uint32_t draw_index_ = 0;
   /// Next free bone matrix slot in the palette buffer, reset every frame.
@@ -656,15 +660,19 @@ void VulkanBackend::create_pipeline() {
     throw std::runtime_error("vkCreateDescriptorSetLayout (ubo) failed");
   }
 
-  VkDescriptorSetLayoutBinding texture_binding{};
-  texture_binding.binding = 0;
-  texture_binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  texture_binding.descriptorCount = 1;
-  texture_binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  std::array<VkDescriptorSetLayoutBinding, 2> texture_bindings{};
+  texture_bindings[0].binding = 0;  // diffuse
+  texture_bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  texture_bindings[0].descriptorCount = 1;
+  texture_bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  texture_bindings[1].binding = 1;  // tint mask
+  texture_bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  texture_bindings[1].descriptorCount = 1;
+  texture_bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
   VkDescriptorSetLayoutCreateInfo texture_info{};
   texture_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-  texture_info.bindingCount = 1;
-  texture_info.pBindings = &texture_binding;
+  texture_info.bindingCount = static_cast<std::uint32_t>(texture_bindings.size());
+  texture_info.pBindings = texture_bindings.data();
   if (vkCreateDescriptorSetLayout(device_, &texture_info, nullptr, &texture_layout_) !=
       VK_SUCCESS) {
     throw std::runtime_error("vkCreateDescriptorSetLayout (texture) failed");
@@ -688,7 +696,7 @@ void VulkanBackend::create_pipeline() {
   sizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
   sizes[0].descriptorCount = 1;
   sizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  sizes[1].descriptorCount = kMaxTextures;
+  sizes[1].descriptorCount = kMaxTextures * 2;
   sizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
   sizes[2].descriptorCount = 1;
   VkDescriptorPoolCreateInfo pool{};
@@ -1140,7 +1148,7 @@ const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
   return meshes_.emplace(&mesh, std::move(slot)).first->second;
 }
 
-VkDescriptorSet VulkanBackend::texture_set(const Texture* texture) {
+VkDescriptorSet VulkanBackend::texture_set(const Texture* texture, const Texture* mask) {
   const bool diag = std::getenv("DAO_VK_DIAG") != nullptr;
   if (diag) {
     static int calls = 0;
@@ -1148,7 +1156,13 @@ VkDescriptorSet VulkanBackend::texture_set(const Texture* texture) {
                  static_cast<const void*>(texture), texture ? texture->width : 0,
                  texture ? texture->height : 0);
   }
-  if (texture != nullptr) {
+  const auto masked = std::make_pair(texture, mask);
+  if (mask != nullptr) {
+    const auto found = masked_textures_.find(masked);
+    if (found != masked_textures_.end()) {
+      return found->second.set;
+    }
+  } else if (texture != nullptr) {
     const auto found = textures_.find(texture);
     if (found != textures_.end()) {
       return found->second.set;
@@ -1177,20 +1191,38 @@ VkDescriptorSet VulkanBackend::texture_set(const Texture* texture) {
     view = slot.view;
   }
 
-  VkDescriptorImageInfo image_info{};
-  image_info.sampler = sampler_;
-  image_info.imageView = view;
-  image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-  VkWriteDescriptorSet write{};
-  write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-  write.dstSet = set;
-  write.dstBinding = 0;
-  write.descriptorCount = 1;
-  write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  write.pImageInfo = &image_info;
-  vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+  VkImageView mask_view = white_.view;
+  if (mask != nullptr) {
+    // The mask upload gets its own slot: reusing ``slot`` would overwrite the
+    // diffuse image handles and leak the diffuse texture.
+    TextureSlot mask_slot;
+    if (upload_texture(*mask, mask_slot) && mask_slot.view != VK_NULL_HANDLE) {
+      mask_view = mask_slot.view;
+    }
+  }
+
+  std::array<VkDescriptorImageInfo, 2> images{};
+  images[0].sampler = sampler_;
+  images[0].imageView = view;
+  images[0].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  images[1].sampler = sampler_;
+  images[1].imageView = mask_view;
+  images[1].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  std::array<VkWriteDescriptorSet, 2> writes{};
+  for (std::size_t binding = 0; binding < writes.size(); ++binding) {
+    writes[binding].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[binding].dstSet = set;
+    writes[binding].dstBinding = static_cast<std::uint32_t>(binding);
+    writes[binding].descriptorCount = 1;
+    writes[binding].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[binding].pImageInfo = &images[binding];
+  }
+  vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(writes.size()), writes.data(), 0,
+                         nullptr);
   slot.set = set;
-  if (texture != nullptr) {
+  if (mask != nullptr) {
+    masked_textures_[masked] = slot;
+  } else if (texture != nullptr) {
     textures_[texture] = slot;
   } else {
     white_set_ = set;
@@ -1289,6 +1321,7 @@ void VulkanBackend::draw(const DrawItem& item) {
   const Instance single{item.transform, item.palette, item.palette_size};
   pending_alpha_test_ = item.alpha_test;
   pending_luminance_ = item.tint_luminance;
+  pending_tint_mask_ = item.tint_mask;
   for (int slot = 0; slot < 4; ++slot) {
     pending_tint_[slot] = item.tint[slot];
   }
@@ -1296,6 +1329,7 @@ void VulkanBackend::draw(const DrawItem& item) {
                  std::span<const Instance>(&single, 1));
   pending_alpha_test_ = false;
   pending_luminance_ = false;
+  pending_tint_mask_ = nullptr;
   for (float& component : pending_tint_) {
     component = 1.0F;
   }
@@ -1372,7 +1406,7 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
   constants.info[0] = pending_tint_[0];
   constants.info[1] = pending_tint_[1];
   constants.info[2] = pending_tint_[2];
-  constants.info[3] = pending_luminance_ ? 1.0F : 0.0F;
+  constants.info[3] = pending_luminance_ ? 1.0F : (pending_tint_mask_ != nullptr ? 2.0F : 0.0F);
   const auto uniform_offset = static_cast<std::uint32_t>(uniform_slot_ * kUniformSlotSize);
   ++uniform_slot_;
   std::memcpy(uniforms_.normals, normals.m, sizeof(uniforms_.normals));
@@ -1396,7 +1430,7 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
   vkCmdBindIndexBuffer(command_, slot.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
   vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
                           &ubo_set_, 1, &uniform_offset);
-  const auto set = texture_set(texture);
+  const auto set = texture_set(texture, pending_tint_mask_);
   if (set != VK_NULL_HANDLE) {
     vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 1, 1,
                             &set, 0, nullptr);

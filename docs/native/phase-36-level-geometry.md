@@ -236,10 +236,29 @@ Resultado medido no templo, `DAO_VK_NEAREST=1` (filtragem igual nos dois lados):
 5 criaturas (56.753 vértices, 72.812 triângulos): 0,09 %
 ```
 
+O **blend por `tint_mask`** (pele pintada dentro do atlas da roupa) também passou
+para o GPU: o set 1 ganhou um segundo sampler (binding 1) e o modo de sombreamento
+vai empacotado em `info.w` (0 tint simples, 1 luminância, 2 máscara):
+
+```
+peso = textura(máscara).r
+base = texel * (1 + (tint - 1) * peso)
+```
+
+Um detalhe que importava: o upload da máscara usa um `TextureSlot` **próprio** —
+reaproveitar o slot do diffuse sobrescrevia os handles da imagem principal e
+vazava a textura de diffuse.
+
+Paridade depois disso, mesmo enquadramento:
+
+```
+1 ator: 0,02 %     5 atores (72.812 triângulos): 0,09 % → 0,03 %
+```
+
 Os números antigos de 0,3 % foram medidos noutro enquadramento, então não são
-comparáveis linha a linha; o que dá para afirmar é que o caminho de tint/cutout
-agora existe no GPU e que a diferença restante tem causa conhecida: o **blend por
-`tint_mask`** (pele pintada dentro do atlas da roupa) continua só no software.
+comparáveis linha a linha — o que dá para afirmar é que tint, cutout e máscara
+existem agora nos dois backends e que a diferença restante é de arredondamento de
+amostragem, não de caminho ausente.
 
 ### Cintilação do piso: causa encontrada (backface culling)
 

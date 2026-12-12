@@ -11,6 +11,7 @@ layout(push_constant) uniform PushConstants {
 } push;
 
 layout(set = 1, binding = 0) uniform sampler2D diffuse;
+layout(set = 1, binding = 1) uniform sampler2D tint_mask;
 
 layout(location = 0) out vec4 out_colour;
 
@@ -25,7 +26,12 @@ void main() {
       discard;
     }
     vec3 tint = push.info.xyz;
-    if (push.info.w > 0.5) {
+    if (push.info.w > 1.5) {
+      // Skin is painted inside the clothing atlas: the mask says how much of the
+      // tint applies per texel, exactly as the software reference blends it.
+      float weight = texture(tint_mask, fract(in_uv)).r;
+      base = texel.rgb * (vec3(1.0) + (tint - vec3(1.0)) * weight);
+    } else if (push.info.w > 0.5) {
       // Hair shells carry a mask, not a diffuse: brightness is the strand
       // detail and the tint supplies the hue.
       float luminance = dot(texel.rgb, vec3(0.299, 0.587, 0.114));

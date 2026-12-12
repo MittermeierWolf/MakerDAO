@@ -765,8 +765,11 @@ de referência e dados.
 - **GPU: alpha cutout + tint no shader.** `flags.w` (cutout), `info.xyz` (tint) e
   `info.w` (luminância de cabelo) usados no `dao_simple.frag`; paridade no templo
   `0,02 %` (1 ator) e `0,09 %` (5 atores, 72.812 triângulos) com
-  `DAO_VK_NEAREST=1`. Gap restante conhecido e nomeado: **`tint_mask`** (blend de
-  pele dentro do atlas da roupa) só existe no software.
+  `DAO_VK_NEAREST=1`.
+- **GPU: `tint_mask` também no shader** (segundo sampler no set 1; modo em
+  `info.w`: 0 tint, 1 luminância, 2 máscara). Mesmo enquadramento: 5 atores
+  **0,09 % → 0,03 %**. Sem caminho de sombreamento só-software restante no viewer;
+  o resíduo é arredondamento de amostragem.
 
 ### Completed (fase 40 — áudio)
 
