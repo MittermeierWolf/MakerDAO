@@ -932,6 +932,10 @@ outro coplanares em z=0. Faltava **backface culling**. Agora ligado por padrão 
 dois backends (GPU: frontFace CW + CULL_MODE_BACK; `DAO_CULL=0` desliga): disputa
 cai de 1600 → 33 pixels e software×Vulkan fica em 0,29%.
 
+Culling global **revertido** (o nível mistura winding: o piso sumia). Ficou:
+modelos empilhados no mesmo XY descem 1 mm → disputa 1600 → 558 pixels; falta o par
+restante (mesmo material, placements diferentes). Culling agora é opt-in.
+
 Histórico:: confirmado como disputa de profundidade (some com
 `DAO_VK_NODEPTH=1`). Já: remoção de **21 placements duplicados** (mesmo arquivo +
 posição + orientação) e viés de profundidade opcional por draw
@@ -1139,6 +1143,10 @@ Piso cintilando: **causa achada** — `Tvi_DomeFloor_1_0` (z 0,00..0,18) e
 outro coplanares em z=0. Faltava **backface culling**. Agora ligado por padrão nos
 dois backends (GPU: frontFace CW + CULL_MODE_BACK; `DAO_CULL=0` desliga): disputa
 cai de 1600 → 33 pixels e software×Vulkan fica em 0,29%.
+
+Culling global **revertido** (o nível mistura winding: o piso sumia). Ficou:
+modelos empilhados no mesmo XY descem 1 mm → disputa 1600 → 558 pixels; falta o par
+restante (mesmo material, placements diferentes). Culling agora é opt-in.
 
 Histórico:: confirmado como disputa de profundidade (some com
 `DAO_VK_NODEPTH=1`). Já: remoção de **21 placements duplicados** (mesmo arquivo +

@@ -808,8 +808,10 @@ void VulkanBackend::create_pipeline() {
   raster.polygonMode = VK_POLYGON_MODE_FILL;
   // The software reference keeps triangles with positive screen area; with the
   // flipped viewport that is clockwise in framebuffer space, so cull the rest.
+  // Off by default: the environment mixes windings, so a global rule hides whole
+  // groups of surfaces (see the software rasteriser's comment).
   const char* cull_setting = std::getenv("DAO_CULL");
-  const int cull_mode = cull_setting != nullptr ? std::atoi(cull_setting) : 2;
+  const int cull_mode = cull_setting != nullptr ? std::atoi(cull_setting) : 0;
   raster.cullMode = cull_mode == 0
                         ? VK_CULL_MODE_NONE
                         : (cull_mode == 2 ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_FRONT_BIT);

@@ -376,12 +376,12 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
   // Optional back-face culling, selected by ``DAO_CULL`` (1: keep negative area,
   // 2: keep positive). Interior views need it; the meshes' winding decides which
   // sign is "front".
-  // Back-face culling is on by default, matching the original engine. Without it
-  // the underside of one floor piece and the top of another (exactly coplanar)
-  // are both rasterised and fight for pixels. ``DAO_CULL=0`` disables it.
-  {
-    const char* cull = std::getenv("DAO_CULL");
-    const int mode = cull != nullptr ? std::atoi(cull) : 2;
+  // Culling is opt-in. The level mixes windings between assets (floor tiles and
+  // walls disagree), so a global rule deletes whichever group is wound the other
+  // way; it is only a diagnostic until culling becomes per-material.
+  // ``DAO_CULL``: 0 off (default), 1 keep negative area, 2 keep positive area.
+  if (const char* cull = std::getenv("DAO_CULL")) {
+    const int mode = std::atoi(cull);
     if ((mode == 1 && area >= 0.0F) || (mode == 2 && area <= 0.0F)) {
       return;
     }

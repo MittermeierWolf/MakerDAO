@@ -217,7 +217,21 @@ geometria no ponto:
 - O motor original descarta faces traseiras; nós não descartávamos nada, então as
   duas faces eram rasterizadas e disputavam o pixel.
 
-Correção: **backface culling ligado por padrão** nos dois backends (software mantém
+Culling global foi testado e **revertido**: o nível mistura orientação entre assets
+(piso e paredes discordam), então uma regra global apaga um dos grupos — o usuário
+relatou "quase todo o piso sumiu". Culling agora é opt-in (`DAO_CULL=1|2`).
+
+Correção que ficou: **modelos empilhados no mesmo XY recebem 1 mm de descida**
+(`stacked_offset`), separando faces encostadas. Medido no ponto do usuário:
+disputa cai de **1600 → 558** pixels. Combinar com `--tile-shrink 0.97` leva a 539;
+os ~539 restantes são entre placements diferentes do mesmo material e ainda não
+têm par identificado — o batch junta vários modelos, então a identidade se perde.
+
+Registro do que foi tentado antes (tudo medido, tudo revertido): `backface culling`
+global (resolve 1600→33 mas apaga o piso), reversed-Z, `GREATER_OR_EQUAL`,
+`DAO_VK_DEPTHBIAS`, `--tile-shrink`.
+
+Trecho antigo (mantido como histórico): **backface culling ligado por padrão** nos dois backends (software mantém
 área de tela positiva; GPU usa `frontFace = CLOCKWISE` + `CULL_MODE_BACK`).
 Medido no ponto do usuário: pixels em disputa caem de **1600 → 33**. Paridade
 software×Vulkan com culling e amostragem nearest: **0,29%** de diferença.

@@ -364,6 +364,20 @@ struct PlaceableTable {
   return layouts;
 }
 
+/// Models stacked at the same spot with touching faces (a floor slab above another
+/// slab) share an exactly coplanar plane, which flickers. Each repeat at the same
+/// footprint is nudged down a millimetre: invisible, and enough to separate them.
+[[nodiscard]] double stacked_offset(const dao::world::RoomModel& model) {
+  static std::map<std::string, int> seen;
+  if (!model.position) {
+    return 0.0;
+  }
+  char key[160];
+  std::snprintf(key, sizeof(key), "%.1f,%.1f", (*model.position)[0], (*model.position)[1]);
+  const int count = seen[key]++;
+  return count == 0 ? 0.0 : -0.001 * static_cast<double>(count);
+}
+
 /// Floor tiles are modelled 8.23 wide but placed on an 8.00 grid, so neighbours
 /// overlap at the same height and z-fight. ``--tile-shrink`` scales them back to
 /// the grid cell; every other model is left alone.
@@ -380,7 +394,8 @@ struct PlaceableTable {
 /// Area (Z-up) <- room <- model, with the model's own scale.
 [[nodiscard]] Mat4 room_model_matrix(const dao::world::RoomLayout& room,
                                     const dao::world::RoomModel& model,
-                                    double extra_scale = 1.0) {
+                                    double extra_scale = 1.0,
+                                    double z_offset = 0.0) {
   const float scale = static_cast<float>(model.scale.value_or(1.0) * extra_scale);
   Mat4 transform;
   transform.m[0] = scale;
@@ -390,7 +405,7 @@ struct PlaceableTable {
   if (model.position) {
     transform.m[12] = static_cast<float>((*model.position)[0]);
     transform.m[13] = static_cast<float>((*model.position)[1]);
-    transform.m[14] = static_cast<float>((*model.position)[2]);
+    transform.m[14] = static_cast<float>((*model.position)[2] + z_offset);
   }
   if (model.orientation) {
     transform = Mat4::multiply(
@@ -1609,8 +1624,10 @@ int main(int argc, char** argv) {
               }
               const auto world =
                   Mat4::multiply(y_up_to_z_up(),
-                                 room_model_matrix(layout, model,
-                                                   room_scale * tile_shrink_for(model.file, tile_shrink)));
+                                 room_model_matrix(
+                                     layout, model,
+                                     room_scale * tile_shrink_for(model.file, tile_shrink),
+                                     stacked_offset(model)));
               accumulator.begin_actor();
               accumulator.append(geometry, world, nullptr, nullptr);
               room_geometry.emplace(mesh_name, std::move(geometry));
