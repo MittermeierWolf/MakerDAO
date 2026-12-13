@@ -298,6 +298,10 @@ add_executable(dao-view tools/dao-view.cpp)
   target_link_libraries(dao-area-view PRIVATE SDL2::SDL2)
   target_compile_definitions(dao-area-view PRIVATE DAO_HAVE_SDL=1)
   dao_enable_warnings(dao-view)
+
+  add_executable(dao-game tools/dao-game.cpp)
+  target_link_libraries(dao-game PRIVATE SDL2::SDL2)
+  dao_enable_warnings(dao-game)
 endif()
 
 if(DAO_BUILD_TESTS)

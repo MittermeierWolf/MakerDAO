@@ -325,3 +325,50 @@ texturas; a saída PNG é idêntica byte a byte.
 
 Nota: isto é o oráculo/ferramenta de validação, não o runtime. O caminho de
 execução é C++; qualquer requisito de desempenho pertence a ele.
+
+## 10. O primeiro shell jogável (`dao-game`)
+
+O menu já era desenhado corretamente por `native/tools/menu_shell.py`, mas apenas
+como um quadro estático produzido por uma ferramenta Python. Para **jogar** falta
+um aplicativo: uma janela que mostra o menu, aceita teclado e entra no mundo.
+
+Foi adotado um **bake** explícito (decisão registrada): o runtime ainda não tem
+interpretador Scaleform, então `native/tools/bake_menu.py` desenha o quadro com o
+próprio `menu_shell.py` e grava três arquivos que o C++ carrega sem GFx:
+
+```
+<prefixo>.png    quadro legível, para inspeção humana
+<prefixo>.rgba   RGBA8 no tamanho do palco (1024x768)
+<prefixo>.rows   estágio + uma linha por botão: clipe|texto|x|y|w|h
+<prefixo>.json   o mesmo, em JSON, para ferramentas
+```
+
+As linhas **não** são detectadas nos pixels: a primeira tentativa fez isso e
+falhou — o logo e o campo de batalha são tão claros quanto o texto dourado, e o
+`LoadGameButton` (esmaecido) caía abaixo de qualquer limiar que preservasse os
+demais. As posições vêm do próprio filme: caminhada na lista de exibição com
+composição de matrizes até o quadro raiz do perfil, registrando os clipes
+nomeados.
+
+Medido em `startmenu2.gfx` (quadro raiz 40): os seis botões ficam em x = 604 e
+y = 388 (`NewGameButton`), 422 (`LoadGameButton`), 490
+(`DownloadableContentButton`), 558 (`OptionsButton`), 592 (`CreditsButton`) e
+626 (`QuitButton`, em twips/20). `ResumeButton` (y = 354) não aparece porque o
+perfil o esconde sem save.
+
+O runtime é `native/tools/dao-game.cpp`:
+
+```
+dao-game <root> --menu native/build/menu/title [--area <nome>] [--shot out.bmp] [--frames N]
+```
+
+- desenha o quadro do menu numa textura SDL e compõe a marca de foco **na CPU**
+  (para `--shot` registrar exatamente o que a janela mostra, inclusive no driver
+  `dummy`);
+- ↑/↓ (ou W/S) movem o foco, Enter ativa, Esc sai;
+- **New Game** inicia `dao-area-view --area <nome> --interactive` na mesma tela;
+  as demais entradas ainda não estão ligadas e dizem isso no stdout.
+
+Verificação: `SDL_VIDEODRIVER=dummy` + `--frames 2 --shot native/build/scratch/game_menu.bmp`
+produz o título com a marca dourada à esquerda de *New Game*. Este ambiente não
+tem driver X11 no SDL, por isso a verificação é por imagem, não por janela real.

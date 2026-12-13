@@ -1,0 +1,348 @@
+// The game shell: a window, the real menu, and a way into the world.
+//
+// The menu artwork and its button rows are baked from the shipped movie by
+// ``native/tools/bake_menu.py`` — the runtime has no Scaleform interpreter yet, so the
+// frame is a texture and the rows come from the movie's own button clips. Everything
+// else here is real: the window is SDL, focus moves with the keyboard, and the entries
+// that are wired start the existing viewers in this same display.
+//
+//   dao-game <root> --menu <prefix> [--area <name>] [--shot out.bmp] [--frames N]
+
+#include <SDL2/SDL.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct Row {
+  std::string clip;
+  std::string text;
+  float x = 0.0F;
+  float y = 0.0F;
+  float w = 0.0F;
+  float h = 0.0F;
+};
+
+struct Menu {
+  int stage_width = 1024;
+  int stage_height = 768;
+  std::vector<Row> rows;
+  std::vector<std::uint8_t> pixels;  // RGBA8, stage sized
+};
+
+bool read_rows(const std::filesystem::path& path, Menu& menu) {
+  std::ifstream handle(path);
+  if (!handle) {
+    std::fprintf(stderr, "dao-game: cannot read %s\n", path.string().c_str());
+    return false;
+  }
+  std::string line;
+  while (std::getline(handle, line)) {
+    if (line.empty()) {
+      continue;
+    }
+    std::istringstream fields(line);
+    std::string kind;
+    std::getline(fields, kind, '|');
+    if (kind == "stage") {
+      std::string width;
+      std::string height;
+      std::getline(fields, width, '|');
+      std::getline(fields, height, '|');
+      menu.stage_width = std::stoi(width);
+      menu.stage_height = std::stoi(height);
+      continue;
+    }
+    Row row;
+    row.clip = kind;
+    std::string value;
+    std::getline(fields, row.text, '|');
+    std::getline(fields, value, '|');
+    row.x = std::stof(value);
+    std::getline(fields, value, '|');
+    row.y = std::stof(value);
+    std::getline(fields, value, '|');
+    row.w = std::stof(value);
+    std::getline(fields, value, '|');
+    row.h = std::stof(value);
+    menu.rows.push_back(row);
+  }
+  return !menu.rows.empty();
+}
+
+bool read_pixels(const std::filesystem::path& path, Menu& menu) {
+  std::ifstream handle(path, std::ios::binary);
+  if (!handle) {
+    std::fprintf(stderr, "dao-game: cannot read %s\n", path.string().c_str());
+    return false;
+  }
+  std::streamsize expected =
+      static_cast<std::streamsize>(menu.stage_width) * menu.stage_height * 4;
+  menu.pixels.resize(static_cast<std::size_t>(expected));
+  handle.read(reinterpret_cast<char*>(menu.pixels.data()), expected);
+  if (handle.gcount() != expected) {
+    std::fprintf(stderr, "dao-game: %s is %lld bytes, expected %lld\n",
+                 path.string().c_str(), static_cast<long long>(handle.gcount()),
+                 static_cast<long long>(expected));
+    return false;
+  }
+  return true;
+}
+
+bool write_bmp(const std::uint8_t* rgba, int width, int height, const std::string& path) {
+  const int row_bytes = width * 3;
+  const int padded = (row_bytes + 3) & ~3;
+  const int image_size = padded * height;
+  std::ofstream handle(path, std::ios::binary);
+  if (!handle) {
+    return false;
+  }
+  std::uint8_t header[54] = {'B', 'M'};
+  const std::uint32_t file_size = 54 + static_cast<std::uint32_t>(image_size);
+  std::memcpy(header + 2, &file_size, 4);
+  const std::uint32_t offset = 54;
+  std::memcpy(header + 10, &offset, 4);
+  const std::uint32_t dib = 40;
+  std::memcpy(header + 14, &dib, 4);
+  std::memcpy(header + 18, &width, 4);
+  std::memcpy(header + 22, &height, 4);
+  const std::uint16_t planes = 1;
+  const std::uint16_t bits = 24;
+  std::memcpy(header + 26, &planes, 2);
+  std::memcpy(header + 28, &bits, 2);
+  std::memcpy(header + 34, &image_size, 4);
+  handle.write(reinterpret_cast<const char*>(header), 54);
+  std::vector<std::uint8_t> line(static_cast<std::size_t>(padded), 0);
+  for (int y = height - 1; y >= 0; --y) {
+    for (int x = 0; x < width; ++x) {
+      const std::size_t source = (static_cast<std::size_t>(y) * width + x) * 4;
+      line[x * 3 + 0] = rgba[source + 2];
+      line[x * 3 + 1] = rgba[source + 1];
+      line[x * 3 + 2] = rgba[source + 0];
+    }
+    handle.write(reinterpret_cast<const char*>(line.data()), padded);
+  }
+  return true;
+}
+
+void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y, int w,
+               int h, const std::uint8_t colour[4]) {
+  for (int row = y; row < y + h; ++row) {
+    if (row < 0 || row >= height) {
+      continue;
+    }
+    for (int column = x; column < x + w; ++column) {
+      if (column < 0 || column >= width) {
+        continue;
+      }
+      const std::size_t index = (static_cast<std::size_t>(row) * width + column) * 4;
+      for (int channel = 0; channel < 4; ++channel) {
+        canvas[index + channel] = colour[channel];
+      }
+    }
+  }
+}
+
+// The focus marks are composited on the CPU rather than with SDL draw calls: the frame
+// is already a CPU image, and doing it here means ``--shot`` records exactly what the
+// window shows even on the dummy video driver.
+void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t focus) {
+  canvas = menu.pixels;
+  if (focus >= menu.rows.size()) {
+    return;
+  }
+  const Row& row = menu.rows[focus];
+  const std::uint8_t bar[4] = {214, 190, 120, 255};
+  const std::uint8_t underline[4] = {150, 130, 84, 255};
+  fill_rect(canvas, menu.stage_width, menu.stage_height, static_cast<int>(row.x) - 18,
+            static_cast<int>(row.y) + 2, 10, static_cast<int>(row.h) - 4, bar);
+  fill_rect(canvas, menu.stage_width, menu.stage_height, static_cast<int>(row.x),
+            static_cast<int>(row.y + row.h), static_cast<int>(row.w), 1, underline);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 2) {
+    std::fprintf(stderr,
+                 "usage: dao-game <root> --menu <prefix> [--area <name>] [--shot out.bmp] "
+                 "[--frames N]\n");
+    return 2;
+  }
+  const std::filesystem::path root = argv[1];
+  std::filesystem::path menu_prefix;
+  std::string area = "urn110ar_origins_kolcari";
+  std::string shot;
+  int frames = 0;
+  for (int index = 2; index < argc; ++index) {
+    const std::string_view argument = argv[index];
+    if (argument == "--menu" && index + 1 < argc) {
+      menu_prefix = argv[++index];
+    } else if (argument == "--area" && index + 1 < argc) {
+      area = argv[++index];
+    } else if (argument == "--shot" && index + 1 < argc) {
+      shot = argv[++index];
+    } else if (argument == "--frames" && index + 1 < argc) {
+      frames = std::stoi(argv[++index]);
+    } else {
+      std::fprintf(stderr, "dao-game: unknown argument %s\n", argv[index]);
+      return 2;
+    }
+  }
+  if (menu_prefix.empty()) {
+    std::fprintf(stderr, "dao-game: --menu <prefix> is required\n");
+    return 2;
+  }
+
+  Menu menu;
+  if (!read_rows(menu_prefix.string() + ".rows", menu) ||
+      !read_pixels(menu_prefix.string() + ".rgba", menu)) {
+    std::fprintf(stderr,
+                 "dao-game: bake the menu first:\n"
+                 "  PYTHONPATH=src .venv/bin/python native/tools/bake_menu.py <root> %s\n",
+                 menu_prefix.string().c_str());
+    return 1;
+  }
+
+  if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+    std::fprintf(stderr, "dao-game: SDL_Init: %s\n", SDL_GetError());
+    return 1;
+  }
+  SDL_Window* window = SDL_CreateWindow("Dragon Age: Origins — native runtime",
+                                        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                        menu.stage_width, menu.stage_height,
+                                        SDL_WINDOW_SHOWN);
+  SDL_Renderer* renderer = window != nullptr ? SDL_CreateRenderer(window, -1, 0) : nullptr;
+  if (window == nullptr || renderer == nullptr) {
+    std::fprintf(stderr, "dao-game: %s\n", SDL_GetError());
+    SDL_Quit();
+    return 1;
+  }
+  SDL_SetWindowMinimumSize(window, menu.stage_width / 2, menu.stage_height / 2);
+
+  SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                           SDL_TEXTUREACCESS_STATIC, menu.stage_width,
+                                           menu.stage_height);
+  if (texture == nullptr) {
+    std::fprintf(stderr, "dao-game: texture: %s\n", SDL_GetError());
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 1;
+  }
+
+  bool running = true;
+  std::size_t focus = 0;
+  for (std::size_t index = 0; index < menu.rows.size(); ++index) {
+    if (menu.rows[index].clip == "NewGameButton") {
+      focus = index;  // DAO starts the menu on New Game
+      break;
+    }
+  }
+  std::printf("dao-game: menu has %zu rows, focus starts on %s\n", menu.rows.size(),
+              menu.rows[focus].text.c_str());
+  std::vector<std::uint8_t> canvas;
+  compose(canvas, menu, focus);
+  SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
+  bool dirty = false;
+
+  std::string status;
+  int frame_count = 0;
+  while (running) {
+    SDL_Event event;
+    while (SDL_PollEvent(&event) != 0) {
+      if (event.type == SDL_QUIT) {
+        running = false;
+      } else if (event.type == SDL_KEYDOWN) {
+        switch (event.key.keysym.sym) {
+          case SDLK_ESCAPE:
+            running = false;
+            break;
+          case SDLK_UP:
+          case SDLK_w:
+            focus = focus == 0 ? menu.rows.size() - 1 : focus - 1;
+            dirty = true;
+            break;
+          case SDLK_DOWN:
+          case SDLK_s:
+            focus = (focus + 1) % menu.rows.size();
+            dirty = true;
+            break;
+          case SDLK_RETURN:
+          case SDLK_KP_ENTER:
+          case SDLK_SPACE: {
+            const Row& row = menu.rows[focus];
+            if (row.clip == "NewGameButton") {
+              std::printf("dao-game: New Game -> area %s\n", area.c_str());
+              std::fflush(stdout);
+              std::vector<std::string> parts = {"dao-area-view", root.string(), "--area",
+                                                area, "--interactive"};
+              std::string line;
+              for (const std::string& part : parts) {
+                line += '"';
+                line += part;
+                line += "\" ";
+              }
+              running = false;
+              std::system(line.c_str());
+            } else {
+              status = row.text + ": not wired yet";
+              std::printf("dao-game: %s\n", status.c_str());
+              std::fflush(stdout);
+            }
+            break;
+          }
+          default:
+            break;
+        }
+      }
+    }
+    if (dirty) {
+      compose(canvas, menu, focus);
+      SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
+      std::printf("dao-game: focus -> %s\n", menu.rows[focus].text.c_str());
+      std::fflush(stdout);
+      dirty = false;
+    }
+
+    int output_width = 0;
+    int output_height = 0;
+    SDL_GetRendererOutputSize(renderer, &output_width, &output_height);
+    const float scale = std::min(static_cast<float>(output_width) / menu.stage_width,
+                                 static_cast<float>(output_height) / menu.stage_height);
+
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+    SDL_RenderClear(renderer);
+    SDL_Rect destination{0, 0, static_cast<int>(menu.stage_width * scale),
+                         static_cast<int>(menu.stage_height * scale)};
+    SDL_RenderCopy(renderer, texture, nullptr, &destination);
+    SDL_RenderPresent(renderer);
+    ++frame_count;
+
+    if (frames > 0 && frame_count >= frames) {
+      running = false;
+    }
+    SDL_Delay(16);
+  }
+
+  if (!shot.empty()) {
+    if (write_bmp(canvas.data(), menu.stage_width, menu.stage_height, shot)) {
+      std::printf("dao-game: wrote %s (focus on %s)\n", shot.c_str(),
+                  menu.rows[focus].text.c_str());
+    }
+  }
+
+  SDL_DestroyTexture(texture);
+  SDL_DestroyRenderer(renderer);
+  SDL_DestroyWindow(window);
+  SDL_Quit();
+  return 0;
+}

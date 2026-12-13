@@ -1093,6 +1093,33 @@ de referência e dados.
 - Doc: `docs/native/phase-40-audio-fsb.md`; origem dos layouts registrada em
   `THIRD_PARTY.md` (xoreos `6774724`, GPLv3).
 
+### Completed (fase 41 — primeiro shell jogável)
+
+- Correção de registro: o menu **não** estava quebrado. O quadro em branco veio de
+  eu ter chamado `native/tools/render_gfx.py` (quadro 0, só formas, sem rótulos)
+  em vez de `menu_shell.py` (quadro 40 do perfil, rótulos via talk table, clipes
+  escondidos, layout). `--mode start` = `startmenu2.gfx`, `--mode pause` =
+  `mainmenu.gfx`.
+- `native/tools/bake_menu.py`: grava `<prefixo>.png/.rgba/.rows/.json` a partir do
+  quadro que o `menu_shell.py` desenha. As linhas de botão vêm do filme (matrizes
+  compostas dos clipes nomeados), não dos pixels — a detecção por cor foi tentada
+  antes e falhou (logo e cenário tão claros quanto o texto; `LoadGameButton`
+  esmaecido). Medido: x=604; y=388/422/490/558/592/626 para New Game, Load Game,
+  Downloadable Content, Options, Credits, Quit.
+- `native/tools/dao-game.cpp` (novo binário `dao-game`, opcional como os demais
+  que usam SDL): janela, quadro do menu como textura, foco por teclado (↑/↓ ou
+  W/S), Enter ativa, Esc sai; a marca de foco é composta na CPU para que `--shot`
+  registre exatamente o que a janela mostra. **New Game** inicia
+  `dao-area-view --area <nome> --interactive`; as outras entradas apenas avisam que
+  ainda não estão ligadas.
+- `read_png` em `src/dao_port/gfx.py` (8 bits, RGB/RGBA, filtros 0–4) com teste de
+  ida-e-volta; não havia decodificador de PNG no ambiente e o bake precisava ler o
+  próprio quadro.
+- Verificado: `SDL_VIDEODRIVER=dummy ./native/build/dao-game <root> --menu
+  native/build/menu/title --frames 2 --shot native/build/scratch/game_menu.bmp`
+  produz o título com a marca dourada em *New Game* (checagem por imagem; este
+  ambiente não tem driver X11 no SDL). `pytest` **424**, `ctest` **33**.
+
 ### Active
 
 - Cabeça de `apr_base` `10050` é o **toco de decapitação**
@@ -1313,14 +1340,31 @@ descartados. Falta identificar o par exato de pisos (pedir coordenadas ao usuár
 
 ## Next Move
 
-Estado curto (fase 39): o mundo se monta dos dados (containers → GFF → área →
-objetos → aparência → corpo → materiais → backend) e existe um quadro de área com
-creatures, props e cenário. O bloqueio deixa de ser "o que o formato quer dizer" e
-passa a ser **colisão, semântica de material e gameplay**. Ver
-`docs/reverse-engineering/phase-39-oraculos-externos.md` para as fontes externas
-(DAODecomp como oráculo de especificação; regra: só fatos, nunca código).
+Prioridade atual (declarada pelo usuário): **jogar**. Menos formato de arquivo por
+si, mais "o jogo funciona": menu inicial vivo, áreas corretas, objetos no lugar.
+O caminho curto é o shell (`native/tools/dao-game.cpp`) e o que ele destrava.
 
-Ordem recomendada:
+1. **Ligar o resto do menu.** `Options`, `Credits` e `Downloadable Content` ainda
+   só avisam no stdout; `Load Game` precisa de save (não existe). O mínimo útil:
+   `Options` abrir um painel de configuração do runtime (resolução, backend,
+   sensibilidade) e `Credits`/`DLC` mostrarem uma tela real do jogo em vez de
+   mensagem. `Quit` fecha a janela em vez de sair em silêncio.
+2. **New Game → origem correta.** Hoje o shell aceita `--area` e o padrão é
+   `urn110ar_origins_kolcari`. O certo é a origem escolhida no menu (6 origens)
+   com a área, o `.cut` de abertura e o herói. Enquanto isso, escolher pelo
+   terminal é honesto.
+3. **Uma volta de jogo dentro da área.** `dao-area-view --interactive` já move a
+   câmera; falta o mínimo de gameplay: criatura do jogador, WASD/no clique,
+   colisão já gateada pela nav, e interação com props/portas/creatures
+   (o estado de objetos e o pipeline de triggers já existem).
+4. **Menu sem bake.** Quando a jogabilidade básica fechar, portar o caminho de
+   desenho GFx para C++ (formas, quads de atlas, rótulos, layout de palco) e
+   aposentar `<prefixo>.rgba`/`.rows`. O bake é ponte, não destino.
+
+Fora do caminho crítico agora: cabelo, mãos claras, `.phy` completo, semântica de
+material.
+
+Ordem recomendada (fase 39, histórico):
 
 1. **`.phy` — completar a semântica (o leitor já existe).** `phy_scene.py` decodifica
    a árvore GFF4 e o payload PhysX `NXS`/`MESH` com testes. Falta ler o que o schema

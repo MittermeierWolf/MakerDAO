@@ -231,3 +231,18 @@ def test_parse_edit_text() -> None:
     assert text.font_height == 620
     assert text.color == (255, 255, 255, 255)
     assert text.text == "Hi"
+
+
+def test_png_roundtrip_recovers_pixels(tmp_path) -> None:
+    from dao_port.gfx import read_png, write_png
+
+    width, height = 7, 5
+    pixels = bytearray()
+    for y in range(height):
+        for x in range(width):
+            pixels += bytes([(x * 37) % 256, (y * 53) % 256, (x * y) % 256, 255])
+    path = str(tmp_path / "frame.png")
+    write_png(path, width, height, bytes(pixels))
+    got_width, got_height, decoded = read_png(path)
+    assert (got_width, got_height) == (width, height)
+    assert decoded == bytes(pixels)

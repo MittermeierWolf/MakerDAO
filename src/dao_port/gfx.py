@@ -1419,3 +1419,80 @@ def write_png(path: str, width: int, height: int, rgba: bytes) -> None:
         handle.write(chunk(b"IHDR", header))
         handle.write(chunk(b"IDAT", zlib.compress(bytes(raw), 6)))
         handle.write(chunk(b"IEND", b""))
+
+def read_png(path: str) -> tuple[int, int, bytes]:
+    """Decode a PNG written by :func:`write_png` (8-bit RGB/RGBA, filters 0-4).
+
+    Only what the project writes is supported — the bake reads its own frames back to
+    locate the menu rows, and the environment has no image library to lean on.
+    """
+    with open(path, "rb") as handle:
+        data = handle.read()
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("not a PNG")
+
+    offset = 8
+    width = height = 0
+    channels = 4
+    compressed = bytearray()
+    while offset + 8 <= len(data):
+        length = struct.unpack(">I", data[offset:offset + 4])[0]
+        tag = data[offset + 4:offset + 8]
+        payload = data[offset + 8:offset + 8 + length]
+        offset += 12 + length
+        if tag == b"IHDR":
+            width, height, depth, colour = struct.unpack(">IIBB", payload[:10])
+            if depth != 8 or colour not in (2, 6):
+                raise ValueError(f"unsupported PNG depth {depth} colour {colour}")
+            channels = 4 if colour == 6 else 3
+        elif tag == b"IDAT":
+            compressed += payload
+        elif tag == b"IEND":
+            break
+
+    raw = zlib.decompress(bytes(compressed))
+    stride = width * channels
+    pixels = bytearray(stride * height)
+    previous = bytearray(stride)
+    for y in range(height):
+        base = y * (stride + 1)
+        kind = raw[base]
+        line = bytearray(raw[base + 1:base + 1 + stride])
+        if kind == 1:
+            for i in range(channels, stride):
+                line[i] = (line[i] + line[i - channels]) & 0xFF
+        elif kind == 2:
+            for i in range(stride):
+                line[i] = (line[i] + previous[i]) & 0xFF
+        elif kind == 3:
+            for i in range(stride):
+                left = line[i - channels] if i >= channels else 0
+                line[i] = (line[i] + ((left + previous[i]) >> 1)) & 0xFF
+        elif kind == 4:
+            for i in range(stride):
+                left = line[i - channels] if i >= channels else 0
+                up = previous[i]
+                upper_left = previous[i - channels] if i >= channels else 0
+                estimate = left + up - upper_left
+                distance_left = abs(estimate - left)
+                distance_up = abs(estimate - up)
+                distance_corner = abs(estimate - upper_left)
+                if distance_left <= distance_up and distance_left <= distance_corner:
+                    nearest = left
+                elif distance_up <= distance_corner:
+                    nearest = up
+                else:
+                    nearest = upper_left
+                line[i] = (line[i] + nearest) & 0xFF
+        elif kind != 0:
+            raise ValueError(f"unsupported PNG filter {kind}")
+        pixels[y * stride:(y + 1) * stride] = line
+        previous = line
+
+    if channels == 4:
+        return width, height, bytes(pixels)
+    rgba = bytearray(width * height * 4)
+    for index in range(width * height):
+        rgba[index * 4:index * 4 + 3] = pixels[index * 3:index * 3 + 3]
+        rgba[index * 4 + 3] = 255
+    return width, height, bytes(rgba)
