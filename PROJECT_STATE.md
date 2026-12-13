@@ -908,6 +908,15 @@ de referência e dados.
   nativo imprime a mesma tabela ao cruzar o gatilho (`--path`).
   Recuperação de argumento é **heurística de proximidade**, não uma VM: diz o que é
   lido e com que valor, não decide ramificações.
+- **VM de pilha (parcial, honesta)**: `script_vm.py` executa o subconjunto provado —
+  pilha tipada, aritmética/comparação/lógica/shifts, saltos, chamadas, retornos e as
+  movimentações de frame (`cptopsp`/`cpdownsp`/`movsp`/`bp`) — e **duas** funções de
+  motor (`GetLocalInt`/`GetLocalString`, cujo comportamento as tabelas de variáveis
+  demonstram). Qualquer outra função levanta `UnimplementedRoutine` com o id: melhor
+  parar do que inventar semântica.
+  Medido: `gen00tr_talk.ncs` executa **21 instruções** e para em **`GetCurrentEvent()`
+  (id 108)** — o primeiro ponto onde o script precisa do evento que o motor passa ao
+  disparar o gatilho. 7 testes (sintéticos + o retail acima).
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.

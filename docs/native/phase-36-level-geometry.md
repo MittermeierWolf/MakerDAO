@@ -420,6 +420,25 @@ decide ramificação nenhuma. Duas chamadas (offsets 5986 e 6161) ficam sem nome
 porque nenhuma string as precede no trecho linear — registrado como tal, não
 inventado.
 
+### Executar em vez de ler: a VM de pilha
+
+`script_vm.py` executa o subconjunto que o dado prova: pilha tipada, aritmética,
+comparações, lógica, shifts, saltos (`jmp`/`jz`/`jnz`/`jsr`/`retn`), `rsadd`, as
+movimentações de frame (`cptopsp`/`cpdownsp`/`movsp`/`cpdownbp`) e uma pilha de base
+pointer (`savebp`/`restorebp`/`incbp`/`decbp`). Dois detalhes custaram correções:
+`cpdownsp`/`cptopsp` contam **bytes** (palavra = 4 bytes), não slots; e o `const`
+tem o tipo em `+1` e o valor em `+2`.
+
+De funções de motor, só duas: `GetLocalInt`/`GetLocalString`, cujo comportamento as
+tabelas de variáveis demostram (ausente → padrão tipado). Qualquer outra levanta
+`UnimplementedRoutine` com o id, e o relatório diz onde parou.
+
+Rodando o script do Genitivi com as 17 variáveis do template: **21 instruções** e
+parada em **`GetCurrentEvent()` (id 108)**. É o limite honesto — o script precisa do
+evento que o motor entrega ao disparar o gatilho, e esse contexto ainda não existe.
+Implementar `IsFollower` ou `SendGameEventRunDatabase` sem esse modelo daria uma
+resposta confiante e sem evidência.
+
 ### Varredura do corpus de scripts
 
 `packages/` tem 2.884 `.ncs` no índice: **2.744 andam até o comprimento declarado** e

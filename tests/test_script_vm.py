@@ -1,0 +1,106 @@
+"""The small NWScript stack machine: opcodes, locals, and honest limits."""
+
+from __future__ import annotations
+
+import struct
+from pathlib import Path
+
+import pytest
+
+from dao_port.ncs import read_ncs_bytes
+from dao_port.script_vm import (
+    GET_LOCAL_INT,
+    GET_LOCAL_STRING,
+    Machine,
+    ScriptVmError,
+    UnimplementedRoutine,
+)
+
+INSTALL = Path("/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition")
+
+
+def _wrap(body: bytes) -> bytes:
+    return b"NCS V1.0" + bytes([0x42]) + struct.pack(">I", 13 + len(body)) + body
+
+
+def _const_int(value: int) -> bytes:
+    return bytes([0x04, 0x03]) + struct.pack(">i", value)
+
+
+def _const_string(text: str) -> bytes:
+    encoded = text.encode("latin-1")
+    return bytes([0x04, 0x05]) + struct.pack(">H", len(encoded)) + encoded
+
+
+def _run(body: bytes, variables: dict[str, object] | None = None):
+    data = _wrap(body + bytes([0x20, 0x00]))  # retn
+    script = read_ncs_bytes(data, "synthetic.ncs")
+    machine = Machine(script, variables or {})
+    return machine, machine.run(data)
+
+
+def test_equality_is_recorded_as_a_decision():
+    machine, result = _run(_const_int(5) + _const_int(5) + bytes([0x0B, 0x00]))
+    assert result.halted == "retn"
+    assert len(result.decisions) == 1
+    assert result.decisions[0].taken is True
+    assert machine.stack[-1].data == 1
+
+
+def test_rsadd_reserves_a_typed_default():
+    machine, _ = _run(bytes([0x02, 0x05]))  # rsadd string
+    assert machine.stack[-1].data == ""
+
+
+def test_get_local_int_reads_the_table_and_defaults_when_absent():
+    body = (_const_string("TRIG_TALK_REPEAT")
+            + bytes([0x05, 0x00]) + struct.pack(">H", GET_LOCAL_INT) + bytes([0x01]))
+    machine, _ = _run(body, {"TRIG_TALK_REPEAT": 0})
+    assert machine.stack[-1].data == 0
+
+    body = (_const_string("MISSING")
+            + bytes([0x05, 0x00]) + struct.pack(">H", GET_LOCAL_INT) + bytes([0x01]))
+    machine, _ = _run(body, {})
+    assert machine.stack[-1].data == 0
+
+
+def test_get_local_string_answers_empty_when_absent():
+    body = (_const_string("MISSING")
+            + bytes([0x05, 0x00]) + struct.pack(">H", GET_LOCAL_STRING) + bytes([0x01]))
+    machine, _ = _run(body, {})
+    assert machine.stack[-1].data == ""
+
+
+def test_an_unimplemented_engine_function_names_itself():
+    body = bytes([0x05, 0x00]) + struct.pack(">H", 108) + bytes([0x00])
+    with pytest.raises(UnimplementedRoutine) as error:
+        _run(body)
+    assert error.value.routine == 108
+    assert "108" in str(error.value)
+
+
+def test_a_jump_moves_the_program_counter_relative_to_the_instruction():
+    # The jump is six bytes and the const int it skips is six more, so +12 lands on
+    # the trailing retn.
+    body = bytes([0x1D, 0x00]) + struct.pack(">i", 12) + _const_int(99)
+    machine, result = _run(body)
+    assert result.halted == "retn"
+    assert machine.stack == []
+
+
+@pytest.mark.skipif(not INSTALL.exists(), reason="install not available")
+def test_the_temple_script_runs_until_it_needs_the_engine():
+    from dao_port.resource_manager import ResourceManager
+    from dao_port.trigger_state import trigger_report
+
+    manager = ResourceManager(str(INSTALL), use_cache=False)
+    report = trigger_report(manager, "urn200ar_ruined_temple.are", "urn200tr_genitivi_intro")
+    payload = manager.read_resolution(manager.resolve("gen00tr_talk.ncs"))
+    script = read_ncs_bytes(payload, "gen00tr_talk.ncs")
+    machine = Machine(script, {name: variable.value
+                              for name, variable in report.variables.items()})
+    with pytest.raises(UnimplementedRoutine) as error:
+        machine.run(payload)
+    # It walks the prologue and stops at the first engine call: GetCurrentEvent.
+    assert error.value.routine == 108
+    assert machine.result.instructions > 10
