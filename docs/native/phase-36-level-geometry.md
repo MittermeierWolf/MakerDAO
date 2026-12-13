@@ -1201,3 +1201,32 @@ Python aceitava `\s*\(`. Não era diferença de semântica, era sensibilidade a
 formatação — o mesmo tipo de perda silenciosa que já apareceu na pilha da VM. Corrigido
 com `skip_spaces` antes do teste do parêntese; agora os dois lados dão o mesmo
 conjunto e o mesmo digest.
+
+
+## A VM no C++ e a varredura comportamental
+
+O runtime agora executa scripts: `native/src/content/script_vm.cpp` repete o modelo de
+pilha do oráculo (slots pré-alocados, `sp`/`bp`, `cpdownsp` escrevendo sem liberar,
+`movsp` liberando, `jsr`/`retn`), a aritmética/comparação/lógica/bitwise e as rotinas de
+motor sobre `GameState`.
+
+A verificação não é "roda um script e parece certo": os dois lados rodam **todos** os
+scripts de `designerscripts.rim` com a mesma tabela (vazia) e sem evento, e comparam
+instruções executadas, motivo da parada, decisões (offset, operandos, operador, ramo) e
+escritas de variáveis locais.
+
+```
+scripts 253  mismatched 1
+gen00tr_talk.ncs  168 instruções  retn  1 decisão (8 == 8)  0 escritas
+```
+
+**Uma divergência, registrada e não escondida**: `ai_enable.ncs`. O Python escreve como
+nome de variável o `repr` de um `ObjectRef`; o C++ escreve vazio. A hipótese é ordem de
+argumentos em `SetLocalInt(oObject, sVarName, nValue)` — o nome **não** é o último
+argumento empilhado, ao contrário de `GetLocalInt`, onde é — combinada com o `argc`
+desse script. Não mudei a semântica por palpite: fica aberto até a medição.
+
+Um defeito real apareceu na varredura e foi corrigido nos dois lados: um script do jogo
+aplica `neg` a uma string, e o oráculo morria com `TypeError`. Agora ambos param no
+mesmo offset com `ScriptVmError` — aritmética sobre não numérico é falha do script, não
+zero silencioso.

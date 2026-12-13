@@ -26,6 +26,7 @@ add_library(dao_core STATIC
   src/content/resource_manager.cpp
   src/content/ncs.cpp
   src/content/script_ldf.cpp
+  src/content/script_vm.cpp
   src/content/talk_table.cpp
   src/content/talk_table_set.cpp
   src/gff3/gff3.cpp
@@ -201,6 +202,10 @@ dao_enable_warnings(dao-campaign)
 add_executable(dao-runtime tools/dao-runtime.cpp)
 target_link_libraries(dao-runtime PRIVATE dao_core)
 dao_enable_warnings(dao-runtime)
+
+add_executable(dao-script-run tools/dao-script-run.cpp)
+target_link_libraries(dao-script-run PRIVATE dao_core)
+dao_enable_warnings(dao-script-run)
 
 add_executable(dao-script-ldf tools/dao-script-ldf.cpp)
 target_link_libraries(dao-script-ldf PRIVATE dao_core)

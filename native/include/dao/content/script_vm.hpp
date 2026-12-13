@@ -1,0 +1,171 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "dao/content/ncs.hpp"
+
+namespace dao::content {
+
+/// Raised when a script asks for something the runtime cannot answer.
+class ScriptVmError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+/// Raised when a script calls an engine routine the VM does not implement.
+class UnimplementedRoutine : public ScriptVmError {
+ public:
+  UnimplementedRoutine(std::uint16_t routine, std::string_view where);
+
+  [[nodiscard]] std::uint16_t routine() const { return routine_; }
+
+ private:
+  std::uint16_t routine_ = 0;
+};
+
+/// ``OBJECT_TYPE_*`` from ``script.ldf``; only what the area data can answer.
+inline constexpr std::uint32_t kObjectTypeInvalid = 0;
+inline constexpr std::uint32_t kObjectTypeArea = 8;
+inline constexpr std::uint32_t kObjectTypeCreature = 32;
+inline constexpr std::uint32_t kObjectTypeTrigger = 128;
+inline constexpr std::uint32_t kObjectTypePlaceable = 512;
+inline constexpr std::uint32_t kObjectTypeWaypoint = 4096;
+inline constexpr std::uint32_t kObjectTypeSound = 16384;
+
+struct ObjectRef {
+  std::string tag;
+  std::string kind;
+
+  [[nodiscard]] bool operator==(const ObjectRef& other) const {
+    return tag == other.tag && kind == other.kind;
+  }
+};
+
+struct GameEvent {
+  std::string kind;
+  ObjectRef creator;
+  std::optional<std::int32_t> type_id;
+};
+
+enum class ValueKind : std::uint8_t { integer, floating, text, object, event };
+
+struct Value {
+  ValueKind kind = ValueKind::integer;
+  std::int64_t integer = 0;
+  double floating = 0.0;
+  std::string text;
+  ObjectRef object;
+  GameEvent event;
+
+  [[nodiscard]] bool truthy() const;
+  [[nodiscard]] bool same_as(const Value& other) const;
+};
+
+[[nodiscard]] Value make_int(std::int64_t value);
+[[nodiscard]] Value make_text(std::string value);
+[[nodiscard]] Value make_object(ObjectRef value);
+[[nodiscard]] Value make_event(GameEvent value);
+
+/// What the runtime knows about one game object.
+struct ObjectState {
+  std::string tag;
+  std::string kind = "invalid";
+  bool active = true;
+  std::map<std::string, std::string> variables;
+
+  [[nodiscard]] std::uint32_t type_id() const;
+};
+
+/// The parts of the game the runtime has to own to answer engine calls.
+struct GameState {
+  std::string hero_tag;
+  std::set<std::string> followers;
+  std::map<std::string, std::set<std::int32_t>> modal_abilities;
+  std::string module;
+
+  [[nodiscard]] bool modal_active(const std::string& tag, std::int32_t ability) const;
+};
+
+struct Decision {
+  std::size_t offset = 0;
+  Value left;
+  std::string op;
+  Value right;
+  bool taken = false;
+};
+
+struct ExecutionResult {
+  std::size_t instructions = 0;
+  std::vector<Decision> decisions;
+  std::vector<std::pair<std::string, std::string>> writes;
+  std::string halted = "end";
+  std::size_t stopped_at = 0;
+};
+
+/// A local variable's stored value: the game's VarTable holds ints and strings.
+struct VariableValue {
+  bool is_text = false;
+  std::int64_t integer = 0;
+  std::string text;
+
+  static VariableValue from_int(std::int64_t value);
+  static VariableValue from_text(std::string value);
+
+  /// ``GetLocalInt`` semantics: text that does not parse as a number reads as 0.
+  [[nodiscard]] std::int64_t as_int() const;
+  [[nodiscard]] const std::string& as_text() const;
+};
+
+class Machine {
+ public:
+  Machine(const NcsScript& script, std::map<std::string, VariableValue> variables,
+          std::size_t max_instructions = 200'000);
+
+  void set_event(GameEvent event);
+  void set_objects(std::map<std::string, ObjectState> objects);
+  void set_state(GameState state);
+
+  /// Execute from the first instruction until ``retn`` at the top frame.
+  [[nodiscard]] ExecutionResult run(std::span<const std::byte> data);
+
+  /// Progress of the last ``run``, including when it raised part-way through.
+  [[nodiscard]] const ExecutionResult& result() const { return result_; }
+
+ private:
+  [[nodiscard]] Value default_for(std::uint16_t routine) const;
+  [[nodiscard]] Value read_local(std::uint16_t routine, const std::string& name) const;
+  [[nodiscard]] const ObjectState* object_state(const Value& value) const;
+  void push(Value value);
+  [[nodiscard]] Value pop();
+  [[nodiscard]] Value call_routine(std::uint16_t routine, std::uint32_t argc);
+  void constant(std::span<const std::byte> data, std::size_t start);
+  void arithmetic(std::uint8_t opcode);
+  void compare(std::uint8_t opcode, std::size_t offset);
+  void logical(std::uint8_t opcode);
+
+  const NcsScript& script_;
+  std::map<std::string, VariableValue> variables_;
+  std::optional<GameEvent> event_;
+  std::map<std::string, ObjectState> objects_;
+  GameState state_;
+  std::size_t max_instructions_ = 200'000;
+
+  std::vector<Value> stack_;
+  std::int64_t sp_ = 0;
+  std::int64_t bp_ = 0;
+  std::vector<std::size_t> returns_;
+  std::vector<std::int64_t> saved_bps_;
+  std::size_t pc_ = 0;
+  ExecutionResult result_;
+  std::map<std::size_t, const NcsInstruction*> instructions_;
+};
+
+}  // namespace dao::content

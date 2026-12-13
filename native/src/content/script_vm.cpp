@@ -1,0 +1,736 @@
+#include "dao/content/script_vm.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace dao::content {
+namespace {
+
+constexpr std::uint16_t kGetCurrentEvent = 108;
+constexpr std::uint16_t kGetEventCreator = 109;
+constexpr std::uint16_t kGetEventType = 111;
+constexpr std::uint16_t kIsFollower = 129;
+constexpr std::uint16_t kGetObjectActive = 141;
+constexpr std::uint16_t kGetModule = 224;
+constexpr std::uint16_t kGetHero = 502;
+constexpr std::uint16_t kIsModalAbilityActive = 726;
+constexpr std::uint16_t kIsObjectValid = 206;
+constexpr std::uint16_t kGetObjectType = 207;
+constexpr std::uint16_t kGetTag = 209;
+constexpr std::uint16_t kGetLocalResource = 736;
+constexpr std::uint16_t kGetLocalInt = 63;
+constexpr std::uint16_t kGetLocalString = 69;
+constexpr std::uint16_t kSetLocalInt = 64;
+constexpr std::uint16_t kSetLocalString = 70;
+
+constexpr std::uint8_t kOpCpdownsp = 0x01;
+constexpr std::uint8_t kOpRsadd = 0x02;
+constexpr std::uint8_t kOpCptopsp = 0x03;
+constexpr std::uint8_t kOpConst = 0x04;
+constexpr std::uint8_t kOpAction = 0x05;
+constexpr std::uint8_t kOpMovsp = 0x1B;
+constexpr std::uint8_t kOpJmp = 0x1D;
+constexpr std::uint8_t kOpJsr = 0x1E;
+constexpr std::uint8_t kOpJz = 0x1F;
+constexpr std::uint8_t kOpRetn = 0x20;
+constexpr std::uint8_t kOpDestruct = 0x21;
+constexpr std::uint8_t kOpNot = 0x22;
+constexpr std::uint8_t kOpJnz = 0x25;
+constexpr std::uint8_t kOpEq = 0x0B;
+constexpr std::uint8_t kOpNeq = 0x0C;
+constexpr std::uint8_t kOpCpdownbp = 0x26;
+constexpr std::uint8_t kOpCptopbp = 0x27;
+constexpr std::uint8_t kOpDecbp = 0x28;
+constexpr std::uint8_t kOpIncbp = 0x29;
+constexpr std::uint8_t kOpSavebp = 0x2A;
+constexpr std::uint8_t kOpRestorebp = 0x2B;
+constexpr std::uint8_t kOpComp = 0x1A;
+
+constexpr std::uint8_t kTypeInt = 0x03;
+constexpr std::uint8_t kTypeFloat = 0x04;
+constexpr std::uint8_t kTypeString = 0x05;
+constexpr std::uint8_t kTypeObject = 0x06;
+constexpr std::uint8_t kTypeResource = 0x60;
+
+[[nodiscard]] std::int32_t read_i32(std::span<const std::byte> data, std::size_t offset) {
+  std::uint32_t value = 0;
+  for (std::size_t index = 0; index < 4; ++index) {
+    value = (value << 8) | std::to_integer<std::uint8_t>(data[offset + index]);
+  }
+  return static_cast<std::int32_t>(value);
+}
+
+[[nodiscard]] std::int16_t read_i16(std::span<const std::byte> data, std::size_t offset) {
+  const auto value = static_cast<std::uint16_t>(
+      (static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(data[offset])) << 8) |
+      static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(data[offset + 1])));
+  return static_cast<std::int16_t>(value);
+}
+
+[[nodiscard]] double read_f32(std::span<const std::byte> data, std::size_t offset) {
+  const auto bits = static_cast<std::uint32_t>(read_i32(data, offset));
+  float value = 0.0F;
+  static_assert(sizeof(value) == sizeof(bits));
+  std::memcpy(&value, &bits, sizeof(value));
+  return static_cast<double>(value);
+}
+
+[[nodiscard]] std::uint16_t read_u16(std::span<const std::byte> data, std::size_t offset) {
+  return static_cast<std::uint16_t>(
+      (static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(data[offset])) << 8) |
+      static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(data[offset + 1])));
+}
+
+[[nodiscard]] bool as_bool(const Value& value) { return value.truthy(); }
+
+[[nodiscard]] std::int64_t as_int(const Value& value) {
+  switch (value.kind) {
+    case ValueKind::floating:
+      return static_cast<std::int64_t>(value.floating);
+    case ValueKind::text:
+      return 0;
+    default:
+      return value.integer;
+  }
+}
+
+[[nodiscard]] double as_double(const Value& value) {
+  if (value.kind == ValueKind::floating) {
+    return value.floating;
+  }
+  return static_cast<double>(value.integer);
+}
+
+[[nodiscard]] bool any_float(const Value& left, const Value& right) {
+  return left.kind == ValueKind::floating || right.kind == ValueKind::floating;
+}
+
+}  // namespace
+
+UnimplementedRoutine::UnimplementedRoutine(std::uint16_t routine, std::string_view where)
+    : ScriptVmError("unimplemented engine function routine " + std::to_string(routine) +
+                    std::string(where)),
+      routine_(routine) {}
+
+bool Value::truthy() const {
+  switch (kind) {
+    case ValueKind::integer:
+      return integer != 0;
+    case ValueKind::floating:
+      return floating != 0.0;
+    case ValueKind::text:
+      return !text.empty();
+    case ValueKind::object:
+    case ValueKind::event:
+      // Python's ``bool(data)`` on a dataclass instance is always true; mirror it.
+      return true;
+  }
+  return false;
+}
+
+bool Value::same_as(const Value& other) const {
+  if (kind != other.kind) {
+    return false;
+  }
+  switch (kind) {
+    case ValueKind::integer:
+      return integer == other.integer;
+    case ValueKind::floating:
+      return floating == other.floating;
+    case ValueKind::text:
+      return text == other.text;
+    case ValueKind::object:
+      return object == other.object;
+    case ValueKind::event:
+      return event.kind == other.event.kind && event.creator == other.event.creator &&
+             event.type_id == other.event.type_id;
+  }
+  return false;
+}
+
+Value make_int(std::int64_t value) {
+  Value result;
+  result.kind = ValueKind::integer;
+  result.integer = value;
+  return result;
+}
+
+Value make_text(std::string value) {
+  Value result;
+  result.kind = ValueKind::text;
+  result.text = std::move(value);
+  return result;
+}
+
+Value make_object(ObjectRef value) {
+  Value result;
+  result.kind = ValueKind::object;
+  result.object = std::move(value);
+  return result;
+}
+
+Value make_event(GameEvent value) {
+  Value result;
+  result.kind = ValueKind::event;
+  result.event = std::move(value);
+  return result;
+}
+
+std::uint32_t ObjectState::type_id() const {
+  if (kind == "invalid") {
+    return kObjectTypeInvalid;
+  }
+  if (kind == "area") {
+    return kObjectTypeArea;
+  }
+  if (kind == "creature") {
+    return kObjectTypeCreature;
+  }
+  if (kind == "trigger") {
+    return kObjectTypeTrigger;
+  }
+  if (kind == "placeable") {
+    return kObjectTypePlaceable;
+  }
+  if (kind == "waypoint") {
+    return kObjectTypeWaypoint;
+  }
+  if (kind == "sound") {
+    return kObjectTypeSound;
+  }
+  return kObjectTypeInvalid;
+}
+
+bool GameState::modal_active(const std::string& tag, std::int32_t ability) const {
+  const auto entry = modal_abilities.find(tag);
+  if (entry == modal_abilities.end()) {
+    return false;
+  }
+  return entry->second.count(ability) != 0;
+}
+
+VariableValue VariableValue::from_int(std::int64_t value) {
+  VariableValue variable;
+  variable.integer = value;
+  return variable;
+}
+
+VariableValue VariableValue::from_text(std::string value) {
+  VariableValue variable;
+  variable.is_text = true;
+  variable.text = std::move(value);
+  return variable;
+}
+
+std::int64_t VariableValue::as_int() const {
+  if (!is_text) {
+    return integer;
+  }
+  try {
+    std::size_t consumed = 0;
+    const auto parsed = std::stoll(text, &consumed);
+    if (consumed != text.size()) {
+      return 0;
+    }
+    return parsed;
+  } catch (const std::exception&) {
+    return 0;
+  }
+}
+
+const std::string& VariableValue::as_text() const {
+  static const std::string empty;
+  return is_text ? text : empty;
+}
+
+Machine::Machine(const NcsScript& script, std::map<std::string, VariableValue> variables,
+                 std::size_t max_instructions)
+    : script_(script),
+      variables_(std::move(variables)),
+      max_instructions_(max_instructions) {
+  for (const auto& instruction : script_.instructions) {
+    instructions_[instruction.offset] = &instruction;
+  }
+}
+
+void Machine::set_event(GameEvent event) { event_ = std::move(event); }
+
+void Machine::set_objects(std::map<std::string, ObjectState> objects) {
+  objects_ = std::move(objects);
+}
+
+void Machine::set_state(GameState state) { state_ = std::move(state); }
+
+void Machine::push(Value value) {
+  if (sp_ >= 0 && static_cast<std::size_t>(sp_) < stack_.size()) {
+    stack_[static_cast<std::size_t>(sp_)] = std::move(value);
+  } else {
+    stack_.push_back(std::move(value));
+  }
+  ++sp_;
+}
+
+Value Machine::pop() {
+  if (sp_ <= 0) {
+    return make_int(0);
+  }
+  --sp_;
+  return stack_[static_cast<std::size_t>(sp_)];
+}
+
+Value Machine::default_for(std::uint16_t routine) const {
+  if (routine == kGetLocalString || routine == kGetLocalResource) {
+    return make_text("");
+  }
+  return make_int(0);
+}
+
+Value Machine::read_local(std::uint16_t routine, const std::string& name) const {
+  const auto entry = variables_.find(name);
+  if (entry == variables_.end()) {
+    return default_for(routine);
+  }
+  if (routine == kGetLocalString || routine == kGetLocalResource) {
+    return make_text(entry->second.as_text());
+  }
+  return make_int(entry->second.as_int());
+}
+
+const ObjectState* Machine::object_state(const Value& value) const {
+  if (value.kind == ValueKind::object) {
+    const auto entry = objects_.find(value.object.tag);
+    if (entry != objects_.end()) {
+      return &entry->second;
+    }
+    // A reference the runtime has not registered still answers for tag/type, the same
+    // way the oracle does: the tag is what the script asked about.
+    return nullptr;
+  }
+  return nullptr;
+}
+
+void Machine::constant(std::span<const std::byte> data, std::size_t start) {
+  const auto kind = std::to_integer<std::uint8_t>(data[start + 1]);
+  if (kind == kTypeInt) {
+    push(make_int(read_i32(data, start + 2)));
+  } else if (kind == kTypeFloat) {
+    Value value;
+    value.kind = ValueKind::floating;
+    value.floating = read_f32(data, start + 2);
+    push(std::move(value));
+  } else if (kind == kTypeString || kind == kTypeResource) {
+    const auto length = read_u16(data, start + 2);
+    std::string text(length, '\0');
+    for (std::size_t index = 0; index < length; ++index) {
+      text[index] = static_cast<char>(std::to_integer<std::uint8_t>(data[start + 4 + index]));
+    }
+    push(make_text(std::move(text)));
+  } else if (kind == kTypeObject) {
+    push(make_int(read_i32(data, start + 2)));
+  } else {
+    throw ScriptVmError("const with unknown type 0x" + std::to_string(kind) + " at " +
+                        std::to_string(start));
+  }
+}
+
+void Machine::arithmetic(std::uint8_t opcode) {
+  const Value right = pop();
+  const Value left = pop();
+  // Arithmetic on a non-numeric operand is a script fault, not a zero: a shipped
+  // script does negate a string, and inventing 0 there would hide the fault.
+  if ((left.kind != ValueKind::integer && left.kind != ValueKind::floating) ||
+      (right.kind != ValueKind::integer && right.kind != ValueKind::floating)) {
+    throw ScriptVmError("arithmetic opcode " + std::to_string(opcode) + " at offset " +
+                        std::to_string(pc_) + ": operand is not numeric");
+  }
+  const bool floating = any_float(left, right);
+  if (floating) {
+    const double a = as_double(left);
+    const double b = as_double(right);
+    double value = 0.0;
+    switch (opcode) {
+      case 0x14: value = a + b; break;
+      case 0x15: value = a - b; break;
+      case 0x16: value = a * b; break;
+      case 0x17: value = b != 0.0 ? a / b : 0.0; break;
+      case 0x18: value = b != 0.0 ? std::fmod(a, b) : 0.0; break;
+      default: value = -a; break;
+    }
+    Value result;
+    result.kind = ValueKind::floating;
+    result.floating = value;
+    push(std::move(result));
+    return;
+  }
+  const std::int64_t a = as_int(left);
+  const std::int64_t b = as_int(right);
+  std::int64_t value = 0;
+  switch (opcode) {
+    case 0x14: value = a + b; break;
+    case 0x15: value = a - b; break;
+    case 0x16: value = a * b; break;
+    // Python's ``a / b`` on ints truncates toward negative infinity; use integer
+    // division and keep the sign behaviour explicit.
+    case 0x17: value = b != 0 ? a / b : 0; break;
+    case 0x18: value = b != 0 ? a % b : 0; break;
+    default: value = -a; break;
+  }
+  push(make_int(value));
+}
+
+void Machine::compare(std::uint8_t opcode, std::size_t offset) {
+  const Value right = pop();
+  const Value left = pop();
+  const bool floating = any_float(left, right);
+  bool result = false;
+  std::string op;
+  if (floating) {
+    const double a = as_double(left);
+    const double b = as_double(right);
+    switch (opcode) {
+      case 0x0D: op = ">="; result = a >= b; break;
+      case 0x0E: op = ">"; result = a > b; break;
+      case 0x0F: op = "<"; result = a < b; break;
+      default: op = "<="; result = a <= b; break;
+    }
+  } else {
+    const std::int64_t a = as_int(left);
+    const std::int64_t b = as_int(right);
+    switch (opcode) {
+      case 0x0D: op = ">="; result = a >= b; break;
+      case 0x0E: op = ">"; result = a > b; break;
+      case 0x0F: op = "<"; result = a < b; break;
+      default: op = "<="; result = a <= b; break;
+    }
+  }
+  Decision decision;
+  decision.offset = offset;
+  decision.left = left;
+  decision.op = op;
+  decision.right = right;
+  decision.taken = result;
+  result_.decisions.push_back(std::move(decision));
+  push(make_int(result ? 1 : 0));
+}
+
+void Machine::logical(std::uint8_t opcode) {
+  const Value right = pop();
+  const Value left = pop();
+  const auto a = as_int(left);
+  const auto b = as_int(right);
+  std::int64_t value = 0;
+  switch (opcode) {
+    case 0x06: value = (as_bool(left) && as_bool(right)) ? 1 : 0; break;
+    case 0x07: value = (as_bool(left) || as_bool(right)) ? 1 : 0; break;
+    case 0x08: value = a | b; break;
+    case 0x09: value = a ^ b; break;
+    default: value = a & b; break;
+  }
+  push(make_int(value));
+}
+
+Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
+  std::vector<Value> arguments;
+  arguments.reserve(argc);
+  for (std::uint32_t index = 0; index < argc; ++index) {
+    arguments.push_back(pop());
+  }
+  auto argument = [&arguments](std::size_t index) {
+    return index < arguments.size() ? arguments[index] : make_int(0);
+  };
+
+  if (routine == kGetLocalInt || routine == kGetLocalString || routine == kGetLocalResource) {
+    const auto name = argument(0).kind == ValueKind::text ? argument(0).text : std::string();
+    return read_local(routine, name);
+  }
+  if (routine == kSetLocalInt || routine == kSetLocalString) {
+    const auto name = argument(0).kind == ValueKind::text ? argument(0).text : std::string();
+    const Value value = argument(1);
+    variables_[name] = routine == kSetLocalString
+                           ? VariableValue::from_text(value.kind == ValueKind::text ? value.text
+                                                                                   : std::string())
+                           : VariableValue::from_int(as_int(value));
+    result_.writes.emplace_back(routine == kSetLocalString ? "SetLocalString" : "SetLocalInt",
+                                name);
+    return make_int(1);
+  }
+  if (routine == kIsObjectValid || routine == kGetObjectType || routine == kGetTag ||
+      routine == kGetObjectActive) {
+    const Value target = argument(0);
+    const ObjectState* state = object_state(target);
+    const bool known = state != nullptr || target.kind == ValueKind::object;
+    if (routine == kIsObjectValid) {
+      return make_int(known && target.kind == ValueKind::object && !target.object.tag.empty()
+                          ? 1
+                          : 0);
+    }
+    if (routine == kGetObjectType) {
+      if (state != nullptr) {
+        return make_int(state->type_id());
+      }
+      if (target.kind == ValueKind::object) {
+        // An unregistered reference still names its kind.
+        ObjectState probe;
+        probe.kind = target.object.kind;
+        probe.tag = target.object.tag;
+        return make_int(probe.type_id());
+      }
+      return make_int(0);
+    }
+    if (routine == kGetTag) {
+      if (state != nullptr) {
+        return make_text(state->tag);
+      }
+      return make_text(target.kind == ValueKind::object ? target.object.tag : std::string());
+    }
+    if (state != nullptr) {
+      return make_int(state->active ? 1 : 0);
+    }
+    return make_int(0);
+  }
+  if (routine == kIsFollower) {
+    const ObjectState* state = object_state(argument(0));
+    std::string tag = state != nullptr ? state->tag
+                                       : (argument(0).kind == ValueKind::object
+                                              ? argument(0).object.tag
+                                              : std::string());
+    return make_int(state_.followers.count(tag) != 0 ? 1 : 0);
+  }
+  if (routine == kGetHero) {
+    if (state_.hero_tag.empty()) {
+      return make_object(ObjectRef{});
+    }
+    return make_object(ObjectRef{state_.hero_tag, "creature"});
+  }
+  if (routine == kGetModule) {
+    if (state_.module.empty()) {
+      return make_object(ObjectRef{});
+    }
+    return make_object(ObjectRef{state_.module, "module"});
+  }
+  if (routine == kIsModalAbilityActive) {
+    const ObjectState* state = object_state(argument(0));
+    std::string tag = state != nullptr ? state->tag
+                                       : (argument(0).kind == ValueKind::object
+                                              ? argument(0).object.tag
+                                              : std::string());
+    const auto ability = static_cast<std::int32_t>(as_int(argument(1)));
+    return make_int(state_.modal_active(tag, ability) ? 1 : 0);
+  }
+  if (routine == kGetCurrentEvent) {
+    GameEvent event;
+    if (event_.has_value()) {
+      event = *event_;
+    } else {
+      event.kind = "none";
+    }
+    return make_event(std::move(event));
+  }
+  if (routine == kGetEventCreator) {
+    const Value event_value = argument(0);
+    if (event_value.kind == ValueKind::event) {
+      return make_object(event_value.event.creator);
+    }
+    return make_object(ObjectRef{});
+  }
+  if (routine == kGetEventType) {
+    const Value event_value = argument(0);
+    if (event_value.kind != ValueKind::event || !event_value.event.type_id.has_value()) {
+      throw ScriptVmError("GetEventType at offset " + std::to_string(pc_) +
+                          ": the event carries no numeric type");
+    }
+    return make_int(*event_value.event.type_id);
+  }
+  throw UnimplementedRoutine(routine, " at offset " + std::to_string(pc_));
+}
+
+ExecutionResult Machine::run(std::span<const std::byte> data) {
+  pc_ = kNcsHeaderSize;
+  std::size_t steps = 0;
+  while (steps < max_instructions_) {
+    const auto entry = instructions_.find(pc_);
+    if (entry == instructions_.end()) {
+      result_.halted = "no instruction at " + std::to_string(pc_);
+      result_.stopped_at = pc_;
+      return result_;
+    }
+    const NcsInstruction& instruction = *entry->second;
+    ++steps;
+    result_.instructions = steps;
+    result_.stopped_at = pc_;
+    const std::size_t start = pc_;
+    const auto opcode = instruction.opcode;
+
+    if (opcode == kOpCpdownsp) {
+      const auto offset_bytes = read_i32(data, start + 2);
+      const auto size_bytes = read_i16(data, start + 6);
+      const std::int64_t words = size_bytes / 4;
+      const std::int64_t source = sp_ - words;
+      const std::int64_t destination = sp_ + offset_bytes / 4;
+      for (std::int64_t index = 0; index < words; ++index) {
+        if (destination + index < 0 || destination + index >= sp_) {
+          throw ScriptVmError("cpdownsp at " + std::to_string(start) + ": destination slot " +
+                              std::to_string(destination + index) + " is outside the live stack");
+        }
+        stack_[static_cast<std::size_t>(destination + index)] =
+            stack_[static_cast<std::size_t>(source + index)];
+      }
+    } else if (opcode == kOpCptopsp) {
+      const auto offset_bytes = read_i32(data, start + 2);
+      const auto size_bytes = read_i16(data, start + 6);
+      const std::int64_t words = size_bytes / 4;
+      const std::int64_t base = sp_ + offset_bytes / 4;
+      for (std::int64_t index = 0; index < words; ++index) {
+        if (base + index < 0 || base + index >= static_cast<std::int64_t>(stack_.size())) {
+          throw ScriptVmError("cptopsp at " + std::to_string(start) + ": source slot " +
+                              std::to_string(base + index) + " is outside the stack");
+        }
+        push(stack_[static_cast<std::size_t>(base + index)]);
+      }
+    } else if (opcode == kOpRsadd) {
+      const auto kind = std::to_integer<std::uint8_t>(data[start + 1]);
+      if (kind == kTypeFloat) {
+        Value value;
+        value.kind = ValueKind::floating;
+        push(std::move(value));
+      } else if (kind == kTypeString || kind == kTypeResource) {
+        push(make_text(""));
+      } else if (kind == kTypeObject) {
+        push(make_object(ObjectRef{}));
+      } else {
+        push(make_int(0));
+      }
+    } else if (opcode == kOpConst) {
+      constant(data, start);
+    } else if (opcode == kOpAction) {
+      const auto routine = read_u16(data, start + 2);
+      const auto argc = std::to_integer<std::uint8_t>(data[start + 4]);
+      push(call_routine(routine, argc));
+    } else if (opcode == kOpMovsp) {
+      const auto delta = read_i32(data, start + 2) / 4;
+      sp_ = std::max<std::int64_t>(0, sp_ + delta);
+    } else if (opcode == kOpJmp) {
+      pc_ = static_cast<std::size_t>(static_cast<std::int64_t>(start) + read_i32(data, start + 2));
+      continue;
+    } else if (opcode == kOpJz || opcode == kOpJnz) {
+      const auto target =
+          static_cast<std::size_t>(static_cast<std::int64_t>(start) + read_i32(data, start + 2));
+      const Value value = pop();
+      const bool jump = opcode == kOpJz ? !value.truthy() : value.truthy();
+      if (jump) {
+        pc_ = target;
+        continue;
+      }
+    } else if (opcode == kOpJsr) {
+      const auto target =
+          static_cast<std::size_t>(static_cast<std::int64_t>(start) + read_i32(data, start + 2));
+      returns_.push_back(pc_ + 6);
+      pc_ = target;
+      continue;
+    } else if (opcode == kOpRetn) {
+      if (!returns_.empty()) {
+        pc_ = returns_.back();
+        returns_.pop_back();
+        continue;
+      }
+      result_.halted = "retn";
+      result_.stopped_at = start;
+      return result_;
+    } else if (opcode == kOpEq || opcode == kOpNeq) {
+      const Value right = pop();
+      const Value left = pop();
+      const bool equal = left.same_as(right);
+      const bool value = opcode == kOpEq ? equal : !equal;
+      Decision decision;
+      decision.offset = start;
+      decision.left = left;
+      decision.op = opcode == kOpEq ? "==" : "!=";
+      decision.right = right;
+      decision.taken = value;
+      result_.decisions.push_back(std::move(decision));
+      push(make_int(value ? 1 : 0));
+    } else if (opcode == kOpNot) {
+      push(make_int(pop().truthy() ? 0 : 1));
+    } else if (opcode == kOpDestruct) {
+      // Nothing to release: values are held by value.
+    } else if (opcode >= 0x14 && opcode <= 0x19) {
+      arithmetic(opcode);
+    } else if (opcode >= 0x0D && opcode <= 0x10) {
+      compare(opcode, start);
+    } else if (opcode == 0x06 || opcode == 0x07 || opcode == 0x08 || opcode == 0x09 ||
+               opcode == 0x0A) {
+      logical(opcode);
+    } else if (opcode == 0x11 || opcode == 0x12 || opcode == 0x13) {
+      const Value right = pop();
+      const Value left = pop();
+      const auto shift = as_int(right) & 0x1F;
+      std::int64_t value = 0;
+      if (opcode == 0x11) {
+        value = as_int(left) << shift;
+      } else if (opcode == 0x12) {
+        value = as_int(left) >> shift;
+      } else {
+        value = static_cast<std::int64_t>((static_cast<std::uint64_t>(as_int(left)) &
+                                          0xFFFFFFFFULL) >>
+                                          shift);
+      }
+      push(make_int(value));
+    } else if (opcode == kOpComp) {
+      push(make_int(~as_int(pop())));
+    } else if (opcode == kOpSavebp) {
+      saved_bps_.push_back(bp_);
+    } else if (opcode == kOpRestorebp) {
+      bp_ = saved_bps_.empty() ? 0 : saved_bps_.back();
+      if (!saved_bps_.empty()) {
+        saved_bps_.pop_back();
+      }
+    } else if (opcode == kOpDecbp || opcode == kOpIncbp) {
+      const auto delta = read_i32(data, start + 2);
+      bp_ += opcode == kOpDecbp ? -delta : delta;
+    } else if (opcode == kOpCpdownbp || opcode == kOpCptopbp) {
+      const auto offset_bytes = read_i32(data, start + 2);
+      const auto size_bytes = read_i16(data, start + 6);
+      const std::int64_t words = size_bytes / 4;
+      const std::int64_t base = bp_ + offset_bytes / 4;
+      if (opcode == kOpCptopbp) {
+        for (std::int64_t index = 0; index < words; ++index) {
+          if (base + index < 0 || base + index >= static_cast<std::int64_t>(stack_.size())) {
+            throw ScriptVmError("cptopbp at " + std::to_string(start) + ": source slot " +
+                                std::to_string(base + index) + " is outside the stack");
+          }
+          push(stack_[static_cast<std::size_t>(base + index)]);
+        }
+      } else {
+        const std::int64_t source = sp_ - words;
+        for (std::int64_t index = 0; index < words; ++index) {
+          if (source + index < 0 ||
+              source + index >= static_cast<std::int64_t>(stack_.size())) {
+            throw ScriptVmError("cpdownbp at " + std::to_string(start) + ": source slot " +
+                                std::to_string(source + index) + " is outside the stack");
+          }
+          stack_[static_cast<std::size_t>(base + index)] =
+              stack_[static_cast<std::size_t>(source + index)];
+        }
+      }
+    } else {
+      result_.halted = "unimplemented opcode 0x" + std::to_string(opcode);
+      return result_;
+    }
+    pc_ = start + instruction.size;
+  }
+  result_.halted = "instruction budget exhausted";
+  return result_;
+}
+
+}  // namespace dao::content

@@ -516,9 +516,25 @@ class Machine:
         else:
             raise ScriptVmError(f"const with unknown type 0x{kind:02x} at {start}")
 
+    @staticmethod
+    def _require_numeric(opcode: int, offset: int, *values: Value) -> None:
+        """Arithmetic on a non-numeric operand is a script fault, not a zero.
+
+        A shipped script does negate a string, and silently treating it as 0 would
+        invent a result. Failing loudly keeps the two VMs comparable: both stop at the
+        same offset.
+        """
+        for value in values:
+            if value.kind not in (TYPE_INT, TYPE_FLOAT):
+                raise ScriptVmError(
+                    f"arithmetic opcode 0x{opcode:02x} at offset {offset}: "
+                    f"operand of type 0x{value.kind:02x} is not numeric"
+                )
+
     def _arithmetic(self, opcode: int) -> None:
         right = self._pop()
         left = self._pop()
+        self._require_numeric(opcode, self.pc, left, right)
         a, b = left.data, right.data
         if opcode == 0x14:
             value: int | float = a + b

@@ -969,6 +969,21 @@ de referência e dados.
   nos dois lados. **Fato medido**: 11 declarações do arquivo da BioWare têm espaço
   entre o nome e o `(`, e um scanner que exigia `nome(` perdia exatamente essas 11
   (642 em vez de 653) — o mesmo tipo de perda silenciosa que já mordeu na pilha.
+- **VM no C++**: `native/{include,src}/content/script_vm.{hpp,cpp}` (pilha SP/BP,
+  `cpdownsp` sem liberar, `movsp` liberando, aritmética/comparação/lógica/bitwise,
+  `jsr`/`retn`, `GameState`) + `native/tools/dao-script-run.cpp` +
+  `native/tools/compare_script_run.py`. Varredura comportamental em
+  `designerscripts.rim`: **253 scripts, 252 idênticos** (instruções, motivo da parada,
+  decisões e escritas). `gen00tr_talk.ncs`: **168 instruções, `retn`, decisão
+  `8 == 8` tomada, 0 escritas** — igual ao oráculo.
+  **1 divergência aberta**: `ai_enable.ncs` — o Python escreve um nome de variável
+  vindo de um `ObjectRef` (repr) e o C++ escreve vazio. A causa provável é ordem de
+  argumentos em `SetLocalInt(oObject, sVarName, nValue)` (o nome não é o último
+  argumento empilhado, ao contrário de `GetLocalInt`), e o `argc` real desse script.
+  Não mexi na semântica sem medir: fica registrado como aberto.
+- **Aritmética com operando não numérico falha nos dois lados**: um script do jogo
+  (`neg` sobre string) derrubava o oráculo com `TypeError`; agora ambos param no
+  mesmo offset com `ScriptVmError`, em vez de inventar zero.
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do
