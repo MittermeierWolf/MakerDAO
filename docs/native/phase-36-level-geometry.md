@@ -1179,3 +1179,25 @@ O teste nativo (`dao-ncs-tests`) fixa um script sintético com o mesmo digest do
 oráculo (`0c8af765a972e9c1`) e rejeita assinatura errada, comprimento declarado além
 do payload e opcode desconhecido. A VM em C++ ainda não existe; o walker é o primeiro
 pedaço dela.
+
+
+## `script.ldf` no C++, e as 11 declarações que o scanner perdia
+
+A tabela de ações agora existe no runtime: `native/src/content/script_ldf.cpp` lê
+`<tipo> <nome>( <params> ) = <id>;`, com "a última declaração vence" e merge que
+preserva o primário.
+
+Paridade medida:
+
+```
+script.ldf    653 ações  digest 7f69b6c4edc6b8e4
+cscript.ldf   160 ações  digest b1c7b52809757e9a
+```
+
+O primeiro scanner em C++ devolveu **642** ações contra 653 do oráculo. A causa: 11
+declarações do arquivo da BioWare põem **espaço entre o nome e o parêntese**
+(`int Foo (int a)`), e o scanner exigia `'('` imediatamente após o nome. O regex do
+Python aceitava `\s*\(`. Não era diferença de semântica, era sensibilidade a
+formatação — o mesmo tipo de perda silenciosa que já apareceu na pilha da VM. Corrigido
+com `skip_spaces` antes do teste do parêntese; agora os dois lados dão o mesmo
+conjunto e o mesmo digest.

@@ -68,6 +68,39 @@ def parse_script_ldf(data: bytes | str) -> dict[int, ScriptAction]:
     return actions
 
 
+def ldf_digest(actions: dict[int, ScriptAction]) -> int:
+    """FNV-1a 64 over the declarations in id order, so C++ and Python can agree.
+
+    Only the parsed facts go in: id, name, return type, parameter list. Formatting and
+    comments in the source file cannot change the value.
+    """
+
+    value = 0xCBF29CE484222325
+
+    def mix(number: int) -> None:
+        nonlocal value
+        for shift in range(0, 64, 8):
+            value ^= (number >> shift) & 0xFF
+            value = (value * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+
+    def mix_text(text: str) -> None:
+        encoded = text.encode("latin-1")
+        mix(len(encoded))
+        for byte in encoded:
+            mix(byte)
+
+    mix(len(actions))
+    for action_id in sorted(actions):
+        action = actions[action_id]
+        mix(action_id)
+        mix_text(action.name)
+        mix_text(action.return_type)
+        mix(len(action.parameters))
+        for parameter in action.parameters:
+            mix_text(parameter)
+    return value
+
+
 def merge_definitions(*tables: dict[int, ScriptAction]) -> dict[int, ScriptAction]:
     """Union of several ``script.ldf`` copies.
 

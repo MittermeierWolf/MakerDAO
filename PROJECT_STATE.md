@@ -962,6 +962,13 @@ de referência e dados.
   `length 9106, 1363 instruções, 88 strings, digest bbbcd842c51c2b03` nos dois lados.
   Teste nativo `dao-ncs-tests` fixa o mesmo digest sintético do oráculo
   (`0c8af765a972e9c1`). ctest agora 31.
+- **`script.ldf` no C++**: `native/{include,src}/content/script_ldf.{hpp,cpp}` +
+  `native/tools/dao-script-ldf.cpp` + `native/tools/compare_script_ldf.py` +
+  `dao-script-ldf-tests`. Paridade: `script.ldf` **653 ações, digest
+  7f69b6c4edc6b8e4**; `cscript.ldf` **160 ações, digest b1c7b52809757e9a** — iguais
+  nos dois lados. **Fato medido**: 11 declarações do arquivo da BioWare têm espaço
+  entre o nome e o `(`, e um scanner que exigia `nome(` perdia exatamente essas 11
+  (642 em vez de 653) — o mesmo tipo de perda silenciosa que já mordeu na pilha.
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do

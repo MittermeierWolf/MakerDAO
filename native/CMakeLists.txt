@@ -25,6 +25,7 @@ add_library(dao_core STATIC
   src/content/resource_index.cpp
   src/content/resource_manager.cpp
   src/content/ncs.cpp
+  src/content/script_ldf.cpp
   src/content/talk_table.cpp
   src/content/talk_table_set.cpp
   src/gff3/gff3.cpp
@@ -201,6 +202,10 @@ add_executable(dao-runtime tools/dao-runtime.cpp)
 target_link_libraries(dao-runtime PRIVATE dao_core)
 dao_enable_warnings(dao-runtime)
 
+add_executable(dao-script-ldf tools/dao-script-ldf.cpp)
+target_link_libraries(dao-script-ldf PRIVATE dao_core)
+dao_enable_warnings(dao-script-ldf)
+
 add_executable(dao-ncs-scan tools/dao-ncs-scan.cpp)
 target_link_libraries(dao-ncs-scan PRIVATE dao_core)
 dao_enable_warnings(dao-ncs-scan)
@@ -360,6 +365,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-runtime-tests PRIVATE dao_core)
   dao_enable_warnings(dao-runtime-tests)
   add_test(NAME runtime-shell COMMAND dao-runtime-tests)
+
+  add_executable(dao-script-ldf-tests tests/script_ldf_tests.cpp)
+  target_link_libraries(dao-script-ldf-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-script-ldf-tests)
+  add_test(NAME script-ldf COMMAND dao-script-ldf-tests)
 
   add_executable(dao-ncs-tests tests/ncs_tests.cpp)
   target_link_libraries(dao-ncs-tests PRIVATE dao_core)
