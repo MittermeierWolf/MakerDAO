@@ -167,8 +167,11 @@ modo interativo o quadro vai para a tela, não para o arquivo. A lista completa 
 opções sai com `dao-area-view` sem argumentos.
 
 O HUD (área, modo, quadro, posição do olho e do jogador, distância viajada,
-bloqueios e a linha de controles) é desenhado com a fonte 5x7 do runtime e aparece
-tanto na janela quanto no `--offscreen`.
+bloqueios, alvo mais próximo e a linha de controles) é desenhado como geometria em
+espaço de tela — quads de glifo com blending e sem teste de profundidade —, então
+aparece igual na janela, no `--offscreen` e no caminho `--present`, onde os pixels
+nunca voltam para a CPU. `DAO_HUD_DEBUG=1` imprime viewport, escala e o primeiro
+vértice do HUD.
 
 **Custo por quadro.** O caminho por software rasteriza na CPU e copia o quadro
 inteiro para a textura a cada frame; o caminho `--present` entrega o quadro à

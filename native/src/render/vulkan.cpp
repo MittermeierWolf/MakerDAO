@@ -11,6 +11,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -107,6 +108,7 @@ class VulkanBackend final : public Backend {
   [[nodiscard]] bool upload_texture(const Texture& texture, TextureSlot& slot);
   [[nodiscard]] VkDescriptorSet texture_set(const Texture* texture, const Texture* mask);
   [[nodiscard]] const MeshSlot& mesh_slot(const MeshData& mesh);
+  void mark_dynamic(const MeshData& mesh) override;
 
   VkInstance instance_ = VK_NULL_HANDLE;
   VkPhysicalDevice physical_ = VK_NULL_HANDLE;
@@ -124,6 +126,10 @@ class VulkanBackend final : public Backend {
   VkDescriptorSetLayout palette_layout_ = VK_NULL_HANDLE;
   VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
   VkPipeline pipeline_ = VK_NULL_HANDLE;
+  /// Blend-enabled, depth-test-off variant for screen-space overlays (the HUD).
+  VkPipeline pipeline_alpha_ = VK_NULL_HANDLE;
+  /// Blend mode of the draw currently being recorded (``draw`` -> ``draw_instanced``).
+  bool pending_alpha_ = false;
   VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
   VkDescriptorSet ubo_set_ = VK_NULL_HANDLE;
   VkDescriptorSet palette_set_ = VK_NULL_HANDLE;
@@ -154,6 +160,8 @@ class VulkanBackend final : public Backend {
   /// atlas). Keyed by both textures so the plain map stays untouched.
   std::map<std::pair<const Texture*, const Texture*>, TextureSlot> masked_textures_;
   std::map<const MeshData*, MeshSlot> meshes_;
+  /// Meshes whose contents change every frame; never trusted to the cache.
+  std::set<const MeshData*> dynamic_meshes_;
   std::vector<Buffer> frame_buffers_;
   /// Instance data for the whole frame in one buffer, one offset per draw.
   /// Allocating a buffer per draw does not scale to a level's batch count.
@@ -306,6 +314,7 @@ VulkanBackend::~VulkanBackend() {
   destroy_buffer(palettes_);
   vkDestroySampler(device_, sampler_, nullptr);
   vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
+  vkDestroyPipeline(device_, pipeline_alpha_, nullptr);
   vkDestroyPipeline(device_, pipeline_, nullptr);
   vkDestroyPipelineLayout(device_, pipeline_layout_, nullptr);
   destroy_swapchain();
@@ -915,10 +924,37 @@ void VulkanBackend::create_pipeline() {
   pipeline.layout = pipeline_layout_;
   pipeline.renderPass = render_pass_;
   pipeline.subpass = 0;
-  if (vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pipeline, nullptr, &pipeline_) !=
-      VK_SUCCESS) {
-    throw std::runtime_error("vkCreateGraphicsPipelines failed");
-  }
+  // Two pipelines share everything except the overlay-friendly state: the opaque one
+  // writes depth, the alpha one blends source-over and ignores depth, which is what
+  // screen-space text needs.
+  const auto build_pipeline = [&](bool alpha) -> VkPipeline {
+    VkPipelineDepthStencilStateCreateInfo depth_state = depth;
+    VkPipelineColorBlendAttachmentState attachment = blend_attachment;
+    if (alpha) {
+      depth_state.depthTestEnable = VK_FALSE;
+      depth_state.depthWriteEnable = VK_FALSE;
+      attachment.blendEnable = VK_TRUE;
+      attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+      attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+      attachment.colorBlendOp = VK_BLEND_OP_ADD;
+      attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+      attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+      attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    }
+    VkPipelineColorBlendStateCreateInfo blend_state = blend;
+    blend_state.pAttachments = &attachment;
+    VkGraphicsPipelineCreateInfo info = pipeline;
+    info.pDepthStencilState = &depth_state;
+    info.pColorBlendState = &blend_state;
+    VkPipeline created = VK_NULL_HANDLE;
+    if (vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &created) !=
+        VK_SUCCESS) {
+      throw std::runtime_error("vkCreateGraphicsPipelines failed");
+    }
+    return created;
+  };
+  pipeline_ = build_pipeline(false);
+  pipeline_alpha_ = build_pipeline(true);
   vkDestroyShaderModule(device_, modules[0], nullptr);
   vkDestroyShaderModule(device_, modules[1], nullptr);
 }
@@ -1117,13 +1153,17 @@ void VulkanBackend::destroy_targets() {
   targets_ready_ = false;
 }
 
+void VulkanBackend::mark_dynamic(const MeshData& mesh) { dynamic_meshes_.insert(&mesh); }
+
 const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
   // Mesh buffers survive across frames: re-uploading a whole level every frame
   // cost ~6 ms. The cache is keyed by the MeshData address plus its sizes, which
   // is valid because callers keep their meshes alive and do not resize them;
   // animation is expressed through palettes, not by rewriting vertices.
   const auto found = meshes_.find(&mesh);
-  if (found != meshes_.end() && found->second.vertex_count == mesh.vertices.size() &&
+  const bool dynamic = dynamic_meshes_.count(&mesh) != 0;
+  if (!dynamic && found != meshes_.end() &&
+      found->second.vertex_count == mesh.vertices.size() &&
       found->second.index_count == mesh.indices.size()) {
     return found->second;
   }
@@ -1319,6 +1359,7 @@ void VulkanBackend::draw(const DrawItem& item) {
     return;
   }
   const Instance single{item.transform, item.palette, item.palette_size};
+  pending_alpha_ = item.blend == Blend::Alpha;
   pending_alpha_test_ = item.alpha_test;
   pending_luminance_ = item.tint_luminance;
   pending_tint_mask_ = item.tint_mask;
@@ -1327,6 +1368,7 @@ void VulkanBackend::draw(const DrawItem& item) {
   }
   draw_instanced(*item.mesh, item.texture, Mat4{}, item.normals, item.lit, item.colour,
                  std::span<const Instance>(&single, 1));
+  pending_alpha_ = false;
   pending_alpha_test_ = false;
   pending_luminance_ = false;
   pending_tint_mask_ = nullptr;
@@ -1440,6 +1482,8 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
   vkCmdPushConstants(command_, pipeline_layout_,
                      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                      sizeof(constants), &constants);
+  vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                    pending_alpha_ ? pipeline_alpha_ : pipeline_);
   vkCmdDrawIndexed(command_, static_cast<std::uint32_t>(mesh.indices.size()),
                    static_cast<std::uint32_t>(instances.size()), 0, 0, 0);
 }

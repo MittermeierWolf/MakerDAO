@@ -325,6 +325,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-placement-tests PRIVATE dao_core)
   add_test(NAME placement COMMAND dao-placement-tests)
 
+  add_executable(dao-hud-tests tests/hud_tests.cpp)
+  target_link_libraries(dao-hud-tests PRIVATE dao_core)
+  add_test(NAME hud COMMAND dao-hud-tests)
+  dao_enable_warnings(dao-hud-tests)
+
   add_executable(dao-container-tests tests/container_tests.cpp)
   target_link_libraries(dao-container-tests PRIVATE dao_core)
   dao_enable_warnings(dao-container-tests)

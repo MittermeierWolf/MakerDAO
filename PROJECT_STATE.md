@@ -1136,6 +1136,32 @@ de referência e dados.
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
   `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
 
+### Completed (fase 41.9 — HUD desenhado pela GPU)
+
+- O HUD do visualizador existia só no caminho por software: o texto era misturado
+  nos pixels devolvidos por `resolve()`, e no `--present` não voltam pixels. Agora o
+  texto é **geometria**: `dao/ui/hud.hpp` monta quads por glifo a partir de um atlas
+  128×32 do font5x7 e os desenha em espaço de tela, com o mesmo código nos dois
+  backends.
+- Dois recursos novos no renderizador, ambos necessários para overlay:
+  `DrawItem::blend` (`Opaque`/`Alpha`, source-over no rasterizador por software e
+  segundo pipeline com blending no Vulkan) e `DrawItem::depth_test` (overlay não
+  deve ser testado contra a parede que está na frente).
+- `Backend::mark_dynamic` resolve o cache de malhas do Vulkan (indexado pelo
+  endereço da `MeshData`): o HUD muda de texto a cada quadro, então essa malha é
+  sempre reenviada em vez de virar cache velho.
+- Defeito encontrado no caminho: a `MeshData` do HUD precisa sobreviver ao
+  `resolve()` — o backend só guarda um ponteiro e rasteriza depois. Uma malha local
+  de escopo corrompia o quadro (o primeiro glifo de cada linha desaparecia). Agora a
+  malha vive no escopo do laço/do frame.
+- Verificado nos dois backends: `--offscreen` por software (`hud_fixed.bmp`) e
+  `--backend vulkan --offscreen` (`hud_vk.bmp`), ambos com "AREA …/MODE …/EYE …/
+  PLAYER …/TARGET …" legíveis e dourado/branco corretos. `DAO_HUD_DEBUG=1` mostra
+  viewport, escala e o primeiro vértice do HUD.
+- Regressão coberta por `native/tests/hud_tests.cpp` (ctest `hud`): geometria dos
+  quads em espaço de tela, caractere fora da fonte, mistura source-over conferida
+  pixel a pixel, e overlay ignorando o depth buffer.
+
 ### Completed (fase 41.8 — GPU como padrão no jogo)
 
 - `dao-game` passou a iniciar o visualizador com `--present` por **padrão**; o

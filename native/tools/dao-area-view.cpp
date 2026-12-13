@@ -36,6 +36,7 @@
 #include "dao/hash/fnv1a.hpp"
 #include "dao/input/keyboard.hpp"
 #include "dao/ui/font5x7.hpp"
+#include "dao/ui/hud.hpp"
 #include "dao/render/placement.hpp"
 #include "dao/render/render.hpp"
 #include "dao/world/appearance.hpp"
@@ -983,53 +984,99 @@ struct Accumulator {
 /// Text is the runtime's own 5x7 font (``dao/ui/font5x7.hpp``). The engine's glyphs live
 /// inside Scaleform movies this port cannot execute yet, and without any text there is
 /// no way to tell the player which area they are in or what the controls are.
-void draw_hud(dao::render::Surface& surface, std::string_view area, std::string_view mode,
-              const double* eye, const double* player, double travelled, double blocked,
-              int frame, std::string_view target = {}) {
-  const auto white = std::array<std::uint8_t, 4>{235, 235, 235, 255};
-  const auto gold = std::array<std::uint8_t, 4>{214, 190, 120, 255};
+/// Reusable geometry for the HUD: one mesh per colour, rebuilt every frame and marked
+/// dynamic so the Vulkan path re-uploads instead of trusting a stale cache entry.
+struct HudMeshes {
+  dao::render::MeshData gold;
+  dao::render::MeshData white;
+  bool registered = false;
+
+  void register_with(dao::render::Backend& backend) {
+    if (registered) {
+      return;
+    }
+    backend.mark_dynamic(gold);
+    backend.mark_dynamic(white);
+    registered = true;
+  }
+};
+
+/// Draws the in-area HUD as blended, screen-space quads through the backend.
+///
+/// It used to blend text into the returned surface on the CPU, which is why the HUD
+/// simply did not exist on the presenting path (no pixels come back from the swapchain).
+void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int width, int height,
+                      std::string_view area, std::string_view mode, const double* eye,
+                      const double* player, double travelled, double blocked, int frame,
+                      std::string_view target = {}, int pixel_scale = 1) {
+  meshes.gold.vertices.clear();
+  meshes.gold.indices.clear();
+  meshes.white.vertices.clear();
+  meshes.white.indices.clear();
+
   const int line = dao::ui::kGlyphHeight + 4;
   const int margin = 8;
-  // ``Surface::rgba`` is top-down (``write_bmp`` flips it when writing, since BMP rows
-  // are bottom-up), so HUD coordinates are already measured from the top.
-  const auto row = [](int from_top) { return from_top; };
   int y = margin;
 
   char buffer[256];
-  std::snprintf(buffer, sizeof(buffer), "AREA %.*s", static_cast<int>(area.size()),
-                area.data());
-  dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
-                             row(y), buffer, 2, gold.data());
-  y += line * 2;
+  std::snprintf(buffer, sizeof(buffer), "AREA %.*s", static_cast<int>(area.size()), area.data());
+  dao::ui::append_text(meshes.gold, buffer, margin, y, 2 * pixel_scale, width, height);
+  y += line * 2 * pixel_scale;
 
-  std::snprintf(buffer, sizeof(buffer), "MODE %.*s  FRAME %d",
-                static_cast<int>(mode.size()), mode.data(), frame);
-  dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
-                             row(y), buffer, 1, white.data());
-  y += line;
+  std::snprintf(buffer, sizeof(buffer), "MODE %.*s  FRAME %d", static_cast<int>(mode.size()),
+                mode.data(), frame);
+  dao::ui::append_text(meshes.white, buffer, margin, y, pixel_scale, width, height);
+  y += line * pixel_scale;
 
   if (eye != nullptr) {
     std::snprintf(buffer, sizeof(buffer), "EYE %.1f %.1f %.1f", eye[0], eye[1], eye[2]);
-    dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
-                               row(y), buffer, 1, white.data());
-    y += line;
+    dao::ui::append_text(meshes.white, buffer, margin, y, pixel_scale, width, height);
+    y += line * pixel_scale;
   }
   if (player != nullptr) {
     std::snprintf(buffer, sizeof(buffer), "PLAYER %.1f %.1f  TRAVEL %.1f M  BLOCKED %.0f",
                   player[0], player[1], travelled, blocked);
-    dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
-                               row(y), buffer, 1, white.data());
-    y += line;
+    dao::ui::append_text(meshes.white, buffer, margin, y, pixel_scale, width, height);
+    y += line * pixel_scale;
   }
   if (!target.empty()) {
-    dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
-                               row(y), target, 1, gold.data());
+    dao::ui::append_text(meshes.gold, target, margin, y, pixel_scale, width, height);
   }
+  dao::ui::append_text(meshes.white, "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  SHIFT BOOST  ESC QUIT",
+                       margin, height / pixel_scale - margin - dao::ui::kGlyphHeight,
+                       pixel_scale, width, height);
 
-  dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
-                             row(surface.height - margin - dao::ui::kGlyphHeight),
-                             "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  SHIFT BOOST  ESC QUIT", 1,
-                             white.data());
+  meshes.register_with(backend);
+  if (std::getenv("DAO_HUD_DEBUG") != nullptr) {
+    std::fprintf(stderr, "hud: viewport %dx%d scale %d gold %zu verts white %zu verts\n", width,
+                 height, pixel_scale, meshes.gold.vertices.size(), meshes.white.vertices.size());
+    if (!meshes.gold.vertices.empty()) {
+      std::fprintf(stderr, "hud: first gold vertex px %.4f py %.4f u %.4f v %.4f\n",
+                   meshes.gold.vertices[0].px, meshes.gold.vertices[0].py,
+                   meshes.gold.vertices[0].u, meshes.gold.vertices[0].v);
+    }
+  }
+  const dao::render::Texture& atlas = dao::ui::glyph_atlas();
+  const auto draw = [&](dao::render::MeshData& mesh, float red, float green, float blue) {
+    if (mesh.vertices.empty()) {
+      return;
+    }
+    dao::render::DrawItem item;
+    item.mesh = &mesh;
+    item.texture = &atlas;
+    item.transform = dao::render::Mat4{};
+    item.normals = dao::render::Mat4{};
+    item.lit = false;
+    item.blend = dao::render::Blend::Alpha;
+    item.depth_test = false;
+    item.tint[0] = red;
+    item.tint[1] = green;
+    item.tint[2] = blue;
+    item.tint[3] = 1.0F;
+    backend.draw(item);
+  };
+  draw(meshes.white, 0.92F, 0.92F, 0.92F);
+  draw(meshes.gold, 0.84F, 0.75F, 0.47F);
 }
 
 /// Minimal 24-bit BMP writer (the viewer keeps its own copy for the same reason).
@@ -2561,7 +2608,7 @@ int main(int argc, char** argv) {
       if (!gpu_backend) {
         std::cerr << "dao-area-view: Vulkan backend unavailable, using software\n";
       } else if (!accumulator.batches.empty()) {
-        std::cout << "backend " << gpu_backend->name() << " (tint is not applied on the GPU path)\n";
+        std::cout << "backend " << gpu_backend->name() << '\n';
       }
     }
     dao::render::Backend& backend = gpu_backend ? *gpu_backend : software_backend;
@@ -2991,6 +3038,7 @@ int main(int argc, char** argv) {
       bool tilt_down = false;
       bool running = true;
       int frame = 0;
+      HudMeshes hud_meshes;
       auto last = std::chrono::steady_clock::now();
       // Milliseconds since an arbitrary origin; used for pacing and the stats line.
       const auto now_ms = [] {
@@ -3003,9 +3051,7 @@ int main(int argc, char** argv) {
       // goes; with ``--present`` the swapchain's FIFO mode paces the loop instead.
       const bool stats_on = std::getenv("DAO_FRAME_STATS") != nullptr;
       if (presenting) {
-        std::printf(
-            "presenting through Vulkan: vsync paces the loop; the HUD is drawn only on "
-            "the software path for now\n");
+        std::printf("presenting through Vulkan: vsync paces the loop\n");
       }
       double section_draw = 0.0;
       double section_resolve = 0.0;
@@ -3242,22 +3288,6 @@ int main(int argc, char** argv) {
           draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, follow_distance));
         }
 
-        if (presenting) {
-          // The backend blits to the swapchain and presents inside resolve().
-          const double resolve_begin = now_ms();
-          backend.resolve();
-          section_resolve += now_ms() - resolve_begin;
-          ++frame;
-          if (!output.empty() && frames > 0 && frame == frames) {
-            // Presenting gives no pixels back; nothing to write.
-          }
-          finish_frame();
-          continue;
-        }
-        section_draw += now_ms() - draw_begin;
-        const double resolve_begin = now_ms();
-        auto live = backend.resolve();
-        section_resolve += now_ms() - resolve_begin;
         {
           // Nearest creature to the player, so the HUD answers "who is that?" without a
           // name table: tags are always present even when ``FirstName`` is empty.
@@ -3279,9 +3309,27 @@ int main(int argc, char** argv) {
           }
           const double eye[3] = {fly_eye[0], fly_eye[1], fly_eye[2]};
           const double player[2] = {player_x, player_y};
-          draw_hud(live, area_name, fly_mode ? "FLY" : "WALK", eye, player, travelled,
-                   blocked, frame, target);
+          draw_hud_overlay(backend, hud_meshes, width, height, area_name,
+                           fly_mode ? "FLY" : "WALK", eye, player, travelled, blocked, frame,
+                           target);
         }
+
+        if (presenting) {
+          // The backend blits to the swapchain and presents inside resolve().
+          const double resolve_begin = now_ms();
+          backend.resolve();
+          section_resolve += now_ms() - resolve_begin;
+          ++frame;
+          if (!output.empty() && frames > 0 && frame == frames) {
+            // Presenting gives no pixels back; nothing to write.
+          }
+          finish_frame();
+          continue;
+        }
+        section_draw += now_ms() - draw_begin;
+        const double resolve_begin = now_ms();
+        auto live = backend.resolve();
+        section_resolve += now_ms() - resolve_begin;
         if (dump_every > 0 && frame % dump_every == 0) {
           char name[512];
           std::snprintf(name, sizeof(name), "native/build/scratch/seq_%04d.bmp", frame);
@@ -3326,6 +3374,11 @@ int main(int argc, char** argv) {
     }
 
 
+    // The mesh must outlive ``resolve()``: the backend rasterises queued draws there and
+    // only holds a pointer to the vertices. A scope-local mesh here corrupted the frame.
+    HudMeshes still_hud;
+    draw_hud_overlay(backend, still_hud, width * supersample, height * supersample, area_name,
+                     "STILL", nullptr, nullptr, 0.0, 0.0, 0, {}, supersample);
     auto surface = backend.resolve();
     if (supersample > 1) {
       dao::render::Surface reduced;
@@ -3358,7 +3411,6 @@ int main(int argc, char** argv) {
                 << software_backend.stats().fragments << " drawn " << software_backend.stats().depth_passed
                 << std::endl;
     }
-    draw_hud(surface, area_name, "STILL", nullptr, nullptr, 0.0, 0.0, 0);
     if (write_bmp(surface, output)) {
       std::cout << "wrote \"" << output << "\" (" << width << 'x' << height << ")\n";
     } else {

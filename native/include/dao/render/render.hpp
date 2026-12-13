@@ -55,6 +55,12 @@ struct Texture {
   std::vector<std::uint8_t> rgba;
 };
 
+/// How a draw combines with what is already in the colour buffer.
+enum class Blend {
+  Opaque,  ///< overwrite
+  Alpha,   ///< source-over: texel alpha (times ``colour.a``) fades into the target
+};
+
 /// One draw: geometry, placement and shading inputs. The backend owns no state
 /// of a caller's; the same item can be reused every frame.
 struct DrawItem {
@@ -68,8 +74,8 @@ struct DrawItem {
   Mat4 normals{};
   /// ``false`` uses ``colour`` flat; ``true`` shades by the view-space normal.
   bool lit = false;
-  /// Multiplied into sampled texels (hair/skin tint). White leaves the texture
-  /// untouched; the software backend applies it, the Vulkan path does not yet.
+  /// Multiplied into sampled texels (hair/skin tint, and the HUD's text colour).
+  /// White leaves the texture untouched. Both backends apply it.
   float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
   /// Hair shells store a strand/luminance map, not a diffuse: use the texel's
   /// brightness as detail and take the hue from ``tint``.
@@ -84,6 +90,10 @@ struct DrawItem {
   const Mat4* palette = nullptr;
   std::size_t palette_size = 0;
   Color colour{255, 255, 255, 255};
+  /// Blending mode; ``Alpha`` is what the HUD (and later transparency) needs.
+  Blend blend = Blend::Opaque;
+  /// Screen-space overlays sit on top of the 3D pass and must not be depth-tested.
+  bool depth_test = true;
 };
 
 /// One instance of a mesh: its placement and (optionally) its own bone palette.
@@ -113,6 +123,10 @@ class Backend {
 
   /// Submit one draw. Items are rasterised in call order with z-testing.
   virtual void draw(const DrawItem& item) = 0;
+
+  /// Tell the backend this mesh's vertices/indices change every frame (HUD text), so a
+  /// caching backend must re-upload it instead of trusting its contents.
+  virtual void mark_dynamic(const MeshData& mesh) { static_cast<void>(mesh); }
 
   /// Draw one mesh once per instance (one GPU draw where the backend allows).
   virtual void draw_instanced(const MeshData& mesh, const Texture* texture,

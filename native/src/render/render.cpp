@@ -409,10 +409,12 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
       const float depth = 1.0F / inv_w;
       ++tls_fragments;
       const auto offset = static_cast<std::size_t>(y) * width_ + x;
-      if (depth >= depth_[offset]) {
-        continue;
+      if (item.depth_test) {
+        if (depth >= depth_[offset]) {
+          continue;
+        }
+        ++tls_depth_passed;
       }
-      ++tls_depth_passed;
       if (!writers_.empty()) {
         const auto* previous = writers_[offset];
         if (previous != nullptr && item.debug_name != nullptr &&
@@ -442,6 +444,7 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
                               : 1.0F;
 
       Color colour = item.colour;
+      std::uint8_t texel_alpha = 255;
       if (item.texture != nullptr && item.texture->width > 0 && item.texture->height > 0) {
         const float wrapped_u = u - std::floor(u);
         const float wrapped_v = v - std::floor(v);
@@ -456,6 +459,7 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
         if (item.alpha_test && texel[3] == 0) {
           continue;
         }
+        texel_alpha = texel[3];
         if (item.tint_luminance) {
           const float lum = (0.299F * static_cast<float>(texel[0]) +
                              0.587F * static_cast<float>(texel[1]) +
@@ -511,7 +515,29 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
                        static_cast<std::uint8_t>(item.colour.g * light),
                        static_cast<std::uint8_t>(item.colour.b * light), 255};
       }
-      depth_[offset] = depth;
+      if (item.blend == Blend::Alpha) {
+        // Source-over. The alpha comes from the texel (the HUD's glyph atlas has a
+        // transparent background) multiplied by the item colour's own alpha.
+        const float source_alpha =
+            static_cast<float>(texel_alpha) / 255.0F * static_cast<float>(item.colour.a) / 255.0F;
+        if (source_alpha <= 0.0F) {
+          continue;
+        }
+        auto* target = color_.data() + offset * 4;
+        for (int channel = 0; channel < 3; ++channel) {
+          const std::uint8_t source_channel =
+              channel == 0 ? colour.r : (channel == 1 ? colour.g : colour.b);
+          target[channel] = static_cast<std::uint8_t>(std::clamp(
+              static_cast<float>(source_channel) * source_alpha +
+                  static_cast<float>(target[channel]) * (1.0F - source_alpha),
+              0.0F, 255.0F));
+        }
+        target[3] = 255;
+        continue;
+      }
+      if (item.depth_test) {
+        depth_[offset] = depth;
+      }
       color_[offset * 4 + 0] = colour.r;
       color_[offset * 4 + 1] = colour.g;
       color_[offset * 4 + 2] = colour.b;
