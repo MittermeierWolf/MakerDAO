@@ -140,7 +140,10 @@ def read_talk_table_gff4(data: bytes, path: Path | None = None) -> TalkTable:
     """
     from .gff4 import read_gff4_bytes
 
-    document = read_gff4_bytes(data)
+    # ``singleplayer_en-us.tlk`` legitimately declares **194,753** entries, so the
+    # generic 100k list guard has to be lifted for talk tables. The count is checked
+    # against the payload by the reader itself; this only relaxes the plausibility cap.
+    document = read_gff4_bytes(data, max_elements=1_000_000)
     entries: list[TalkEntry] = []
     for field in document.top_level.fields:
         if getattr(field, "label", None) != 19001:

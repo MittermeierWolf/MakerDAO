@@ -10,6 +10,7 @@ from dao_port.speaker import SpeakerError, read_conversation, read_creature
 
 INSTALL = Path("/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition")
 TALK = INSTALL / "packages/core/data/talktables/core_en-us.tlk"
+MODULE_TALK = INSTALL / "modules/single player/data/talktables/singleplayer_en-us.tlk"
 
 
 @pytest.mark.skipif(not INSTALL.exists(), reason="install not available")
@@ -22,14 +23,18 @@ def test_the_speaker_resolves_to_a_creature_and_its_conversation():
     assert creature.dialog_resref == "urn110_genitivi"
     assert creature.plot == 1
 
-    conversation = read_conversation(manager, creature.dialog_resref, opening=3)
+    conversation = read_conversation(manager, creature.dialog_resref, opening=3,
+                                     owner_tag=creature.tag)
     assert conversation.resref == "urn110_genitivi"
     assert conversation.total_lines > 500
     assert len(conversation.roots) >= 5
-    # The nodes are real: they carry talk-table references and outgoing links.
+    # The opening line is real shipped text, spoken by the creature itself.
     assert conversation.opening
-    assert conversation.opening[0].strref > 0
-    assert conversation.opening[0].links
+    first = conversation.opening[0]
+    assert first.strref == 62240
+    assert "My own expedition" in first.text
+    assert first.speaker == "urn110cr_genitivi"
+    assert first.links
 
 
 @pytest.mark.skipif(not INSTALL.exists(), reason="install not available")
@@ -57,3 +62,21 @@ def test_the_talk_table_is_gff4_not_tlk_v3():
     first = table.entries[0]
     assert first.string_id > 0
     assert len(first.text) > 10
+
+
+@pytest.mark.skipif(not MODULE_TALK.exists(), reason="module talk table not available")
+def test_dialogue_text_lives_in_the_module_table():
+    """Conversation strrefs index the module table, not the core one.
+
+    62240 is the Genitivi opener. It is absent from ``core_en-us.tlk`` (51,846 ids,
+    codex/UI) and present in ``singleplayer_en-us.tlk`` — which declares 194,753
+    entries, above the generic GFF4 list guard, so the talk-table reader lifts it.
+    """
+    from dao_port.talk_table import read_talk_table_any
+
+    module = read_talk_table_any(MODULE_TALK).text_map()
+    core = read_talk_table_any(TALK).text_map()
+    assert 62240 in module
+    assert "My own expedition" in module[62240].replace("\x00", "")
+    assert 62240 not in core
+    assert len(module) > 140_000

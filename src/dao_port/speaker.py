@@ -115,24 +115,34 @@ def read_creature(manager, tag: str) -> Creature:
     return creature
 
 
-def find_talk_table(manager) -> str | None:
-    """Locate the English talk table.
+def talk_table_paths(manager) -> list[str]:
+    """Locate the English talk tables, **core first and the module table last**.
 
-    DAO ships the talk tables **loose** — ``packages/core/data/talktables/core_en-us.tlk``
-    — so the resource index never lists them (zero ``.tlk`` names in 225k). The base
-    table is the one a conversation's ``strref`` values point into; the ``_ep1`` and
-    Addins tables are add-ons with their own id spaces.
+    DAO ships the talk tables **loose** — the resource index lists zero ``.tlk``
+    names — so they are found by path. Order matters: a conversation's ``strref``
+    values index into the **module** table
+    (``modules/single player/data/talktables/singleplayer_en-us.tlk``, 146,066 ids),
+    while the core table (``packages/core/data/talktables/core_en-us.tlk``, 51,846
+    ids) holds codex and UI strings. Merging core first makes the module table win
+    where the two overlap, which is what the engine does for module content.
     """
-    root = manager.root() if callable(manager.root) else manager.root
-    base = root / "packages" / "core" / "data" / "talktables" / "core_en-us.tlk"
-    if base.exists():
-        return str(base)
-    for candidate in sorted((root / "packages").glob("*/data/talktables/*_en-us.tlk")):
-        return str(candidate)
-    return None
+    root = manager.root if not callable(manager.root) else manager.root()
+    paths: list[str] = []
+    core = root / "packages" / "core" / "data" / "talktables" / "core_en-us.tlk"
+    if core.exists():
+        paths.append(str(core))
+    for candidate in sorted((root / "modules").glob("*/data/talktables/*_en-us.tlk")):
+        paths.append(str(candidate))
+    return paths
 
 
-def read_conversation(manager, resref: str, opening: int = 8) -> Conversation:
+def _clean(text: str) -> str:
+    """Strings in these tables are NUL-terminated in place; drop the padding."""
+    return text.replace("\x00", "").strip()
+
+
+def read_conversation(manager, resref: str, opening: int = 8,
+                      owner_tag: str = "") -> Conversation:
     """Read a ``.dlg`` and resolve its root lines through the talk table."""
     from .dialog import read_dlg_bytes
     from .talk_table import read_talk_table_any
@@ -143,9 +153,8 @@ def read_conversation(manager, resref: str, opening: int = 8) -> Conversation:
     dialog = read_dlg_bytes(manager.read_resolution(resolution))
 
     texts: dict[int, str] = {}
-    talk_path = find_talk_table(manager)
-    if talk_path is not None:
-        texts = read_talk_table_any(talk_path).text_map()
+    for talk_path in talk_table_paths(manager):
+        texts.update(read_talk_table_any(talk_path).text_map())
 
     conversation = Conversation(resref=resref, container=str(resolution.winner.container),
                                 roots=dialog.roots, total_lines=len(dialog.lines))
@@ -153,9 +162,14 @@ def read_conversation(manager, resref: str, opening: int = 8) -> Conversation:
         if index >= len(dialog.lines):
             continue
         line = dialog.lines[index]
+        # ``OWNER`` is the creature that owns the conversation, ``PLAYER`` the hero;
+        # the node stores the role, not the tag.
+        speaker = _clean(line.speaker)
+        if speaker == "OWNER" and owner_tag:
+            speaker = owner_tag
         conversation.opening.append(
-            ConversationLine(index=index, speaker=line.speaker, strref=line.strref,
-                             text=texts.get(line.strref, UNDECODED), links=line.links))
+            ConversationLine(index=index, speaker=speaker, strref=line.strref,
+                             text=_clean(texts.get(line.strref, "")), links=line.links))
     return conversation
 
 
@@ -163,7 +177,8 @@ def speaker_report(manager, tag: str, opening: int = 8) -> tuple[Creature, Conve
     creature = read_creature(manager, tag)
     if not creature.has_conversation:
         return creature, None
-    return creature, read_conversation(manager, creature.dialog_resref, opening)
+    return creature, read_conversation(manager, creature.dialog_resref, opening,
+                                      owner_tag=creature.tag)
 
 
 def main(argv: list[str] | None = None) -> int:

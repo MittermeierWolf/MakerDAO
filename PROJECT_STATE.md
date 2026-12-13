@@ -929,10 +929,16 @@ de referência e dados.
 - **Tabelas de fala são GFF4 `TLK `, não TLK V3**: o leitor V3 lia lixo
   (`core_en-us.tlk`: ids 274524, 18.060 × `0xFFFFFFFF`). O leitor GFF4 correto dá
   **69.126 entradas** (campo 19001 = lista de `STRN`, id 19002, texto 19003).
-  `read_talk_table_any` escolhe pelo magic. **Aberto**: os strref do diálogo do
-  Genitivi (ex. 62240) não existem em nenhuma tabela `en-us` do jogo — falta
-  descobrir de onde o `.dlg` tira o texto (campo errado no nosso leitor, ou outro
-  espaço de ids).
+  `read_talk_table_any` escolhe pelo magic.
+- **O texto do diálogo vem da tabela do MÓDULO**, não da `core`: os strref indexam
+  `modules/single player/data/talktables/singleplayer_en-us.tlk` (**146.066 ids**,
+  declara 194.753 entradas — acima do limite genérico de 100k do leitor GFF4, que é
+  levantado só para tabelas de fala). A `core` (51.846 ids) tem codex/UI.
+  Resultado medido no Genitivi: raiz 0 (strref 62240) = *"My own expedition! My own
+  team... I can't wait to get going!"*, raiz 9 = *"If it isn't the champion who
+  succeeded in the quest for the Sacred Urn!"*, raiz 21 = *"I didn't expect to see
+  you so soon, my friend. Do you bring good news?"*. `OWNER`/`PLAYER` no nó são
+  papéis, não tags: `OWNER` resolve para a tag da criatura.
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do

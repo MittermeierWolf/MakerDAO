@@ -1090,8 +1090,21 @@ Duas correções de fato apareceram no caminho, e ambas custaram tempo:
 2. **As tabelas são arquivos soltos** em `packages/<pacote>/data/talktables/` — o
    índice de recursos lista **zero** `.tlk`, o mesmo padrão dos `.bik`/`.fsb`.
 
-**Continua aberto**: os `strref` do diálogo (62240, 62222, …) não estão em nenhuma
-das 57 tabelas `en-us` do jogo com a leitura atual de id. Ou o nosso leitor tira o
-`strref` do campo errado do `.dlg`, ou os diálogos usam outro espaço de ids. Não vou
-adivinhar qual: o próximo passo é comparar o conjunto de campos de um nó do `.dlg`
-com o que o motor expõe, e medir.
+**Resolvido**: o `strref` estava certo; a tabela errada. O nó do `.dlg` guarda o par
+`{'strref': 62240, 'text': ''}` (campo 12201), e esses ids indexam a **tabela do
+módulo** — `modules/single player/data/talktables/singleplayer_en-us.tlk`, com
+**146.066 ids** e 194.753 entradas declaradas (acima do limite genérico de 100k do
+leitor GFF4; a tabela de fala levanta esse limite). A `core_en-us.tlk` (51.846 ids)
+carrega codex e UI — 62240 simplesmente não está lá.
+
+O que o gatilho do Genitivi diz, medido:
+
+```
+[0]  urn110cr_genitivi  "My own expedition! My own team... I can't wait to get going!"
+[9]  urn110cr_genitivi  "If it isn't the champion who succeeded in the quest for the Sacred Urn!"
+[21] urn110cr_genitivi  "I didn't expect to see you so soon, my friend. Do you bring good news?"
+```
+
+`OWNER` e `PLAYER` no nó são **papéis**, não tags: `OWNER` resolve para a tag da
+criatura que possui a conversa. As tabelas são arquivos soltos e as strings vêm com
+NUL de terminação, então o leitor limpa.
