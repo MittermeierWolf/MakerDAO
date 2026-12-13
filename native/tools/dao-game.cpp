@@ -11,6 +11,7 @@
 #include <SDL2/SDL.h>
 
 #include "dao/input/keyboard.hpp"
+#include "dao/ui/font5x7.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -194,15 +195,28 @@ void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, 
 void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t focus,
              Screen screen, int origin) {
   canvas = menu.pixels;
+  const std::uint8_t white[4] = {235, 235, 235, 255};
+  const std::uint8_t gold[4] = {214, 190, 120, 255};
+  const std::uint8_t dim[4] = {150, 150, 150, 255};
   if (screen == Screen::Origins) {
-    // No font in the runtime yet, so the picker shows one bar per origin: the filled
-    // one is the choice, and the window title carries the name.
-    const std::uint8_t idle[4] = {70, 62, 46, 255};
-    const std::uint8_t active[4] = {214, 190, 120, 255};
+    // The origin list is drawn with the runtime's own 5x7 font; the frame behind it is
+    // the game's title screen, dimmed by the panel.
+    const int left = 90;
+    int y = 150;
+    dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left,
+                               y, "CHOOSE YOUR ORIGIN", 3, gold);
+    y += 60;
     for (int index = 0; index < kOriginCount; ++index) {
-      fill_rect(canvas, menu.stage_width, menu.stage_height, 40 + index * 26, 40, 18, 18,
-                index == origin ? active : idle);
+      char line[96];
+      std::snprintf(line, sizeof(line), "%d  %-16s %s", index + 1, kOrigins[index].name,
+                    kOrigins[index].area);
+      dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left,
+                                 y, line, 2, index == origin ? gold : dim);
+      y += 34;
     }
+    dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left,
+                               y + 20, "1-6 OR UP-DOWN SELECT   ENTER START   ESC BACK", 1,
+                               white);
     return;
   }
   if (focus >= menu.rows.size()) {

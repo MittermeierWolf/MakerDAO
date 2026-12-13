@@ -127,9 +127,9 @@ abre a escolha de origem (as seis, com a área onde cada história começa):
 6 Dwarf Commoner   bdc200ar_slums
 ```
 
-`1`-`6` (ou `↑`/`↓`) escolhem, `Enter` abre a área, `Esc` volta ao menu. O nome da
-origem aparece no título da janela, e seis quadrados no canto superior esquerdo
-marcam a escolha — o runtime ainda não desenha texto próprio. `Quit` fecha,
+`1`-`6` (ou `↑`/`↓`) escolhem, `Enter` abre a área, `Esc` volta ao menu. A lista de
+origens é desenhada com a fonte 5x7 do runtime
+(`native/include/dao/ui/font5x7.hpp`), com a escolha em dourado; `Quit` fecha,
 `Load Game` avisa que não há save. `--area <nome>` pula a escolha e vai direto,
 `--dry-run` só imprime o comando, `--activate`/`--pick N` injetam teclas para
 testar sem janela.
@@ -165,6 +165,10 @@ foi interpretado.
 descem/sobem, `Shift` acelera) e por isso são exclusivos com `--offscreen` — em
 modo interativo o quadro vai para a tela, não para o arquivo. A lista completa de
 opções sai com `dao-area-view` sem argumentos.
+
+O HUD (área, modo, quadro, posição do olho e do jogador, distância viajada,
+bloqueios e a linha de controles) é desenhado com a fonte 5x7 do runtime e aparece
+tanto na janela quanto no `--offscreen`.
 
 Não force `SDL_VIDEODRIVER` na sessão gráfica: sem a variável o SDL escolhe
 sozinho (nesta máquina, `wayland`). Use `SDL_VIDEODRIVER=dummy` apenas para

@@ -1136,6 +1136,22 @@ de referência e dados.
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
   `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
 
+### Completed (fase 41.5 — fonte própria, HUD e menu com texto)
+
+- O runtime passou a **escrever texto**: `native/include/dao/ui/font5x7.hpp` (5x7,
+  avanço 6, `draw_text` e `draw_text_blended`). Antes, o menu só tinha texto porque o
+  quadro vinha assado do `menu_shell.py`; agora o HUD e o menu desenham letras.
+- `dao-area-view`: HUD com área, modo, quadro, olho, posição do jogador, distância
+  viajada e bloqueios, mais a linha de controles; desenhado antes do empacotamento da
+  textura, então aparece igual na janela e no `--offscreen`.
+- `dao-game`: a escolha de origem virou lista legível
+  (`1 HUMAN NOBLE bhn100ar_castle_cousland` …) com a escolha em dourado, no lugar dos
+  seis quadrados; o título da janela deixou de ser o único canal.
+- Armadilha registrada: `Surface::rgba` é top-down (o `write_bmp` inverte para BMP);
+  o primeiro HUD saiu de cabeça para baixo.
+- Teste novo `dao-font-tests` (ctest **35**): bits do glifo, dobra de minúsculas,
+  avanço por escala, clipping e caractere desconhecido.
+
 ### Completed (fase 41.4 — cabeça de quem usa modelo de corpo único)
 
 - `bhn100cr_duncan` aparecia **sem cabeça**: a linha de aparência dele nomeia um

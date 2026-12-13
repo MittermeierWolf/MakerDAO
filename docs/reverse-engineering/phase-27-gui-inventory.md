@@ -379,3 +379,33 @@ produz o título com a marca dourada à esquerda de *New Game*; `--activate --dr
 imprime `dao-area-view … --area bhn100ar_castle_cousland --interactive`. A janela
 real usa o driver que o SDL escolher (aqui, `wayland`); a verificação headless
 existe para não depender de sessão gráfica.
+
+## 11. Texto no runtime: fonte própria (`dao/ui/font5x7.hpp`)
+
+O jogo desenha texto com glifos **dentro** das películas Scaleform, que este port não
+executa. Até aqui o runtime não escrevia uma única letra — o menu só mostrava texto
+porque o quadro vinha assado do `menu_shell.py`, e a escolha de origem se comunicava
+com quadrados e título de janela.
+
+Agora existe uma fonte 5x7 do próprio projeto (`native/include/dao/ui/font5x7.hpp`):
+tabela de glifos, avanço de 6 colunas, `draw_text` opaco e `draw_text_blended`
+(alpha sobre a cena). Cobre `A-Z`, `0-9`, espaço e a pontuação que o HUD usa;
+minúsculas dobram para maiúsculas.
+
+Uso hoje:
+
+- `dao-area-view`: HUD com área, modo (FLY/WALK), quadro, posição do olho, posição do
+  jogador, distância viajada e bloqueios, mais a linha de controles no rodapé. Sai
+  tanto no `--offscreen` (MODE STILL) quanto na janela interativa, e entra **antes** do
+  empacotamento da textura, então o que se vê na janela é o que sai no BMP.
+- `dao-game`: a escolha de origem deixou de ser seis quadrados e passou a listar
+  `1 HUMAN NOBLE bhn100ar_castle_cousland` … com a escolha em dourado e o resto em
+  cinza.
+
+Detalhe que custou uma iteração: `Surface::rgba` é **top-down** (o `write_bmp` inverte
+ao gravar, porque BMP é bottom-up); o primeiro HUD saiu com a linha dourada no rodapé.
+
+Teste `dao-font-tests` (ctest) fixa o essencial de uma fonte escrita à mão: glifo
+acende exatamente os bits da tabela, minúsculas dobram, avanço escala com o tamanho,
+texto clipado não escreve fora da imagem e caractere desconhecido avança em vez de
+travar.

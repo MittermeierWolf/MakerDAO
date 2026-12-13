@@ -35,6 +35,7 @@
 #include "dao/gff3/gff3.hpp"
 #include "dao/hash/fnv1a.hpp"
 #include "dao/input/keyboard.hpp"
+#include "dao/ui/font5x7.hpp"
 #include "dao/render/placement.hpp"
 #include "dao/render/render.hpp"
 #include "dao/world/appearance.hpp"
@@ -976,6 +977,55 @@ struct Accumulator {
     }
   }
 };
+
+/// Draws the on-screen HUD: area, mode, position and the control reminder.
+///
+/// Text is the runtime's own 5x7 font (``dao/ui/font5x7.hpp``). The engine's glyphs live
+/// inside Scaleform movies this port cannot execute yet, and without any text there is
+/// no way to tell the player which area they are in or what the controls are.
+void draw_hud(dao::render::Surface& surface, std::string_view area, std::string_view mode,
+              const double* eye, const double* player, double travelled, double blocked,
+              int frame) {
+  const auto white = std::array<std::uint8_t, 4>{235, 235, 235, 255};
+  const auto gold = std::array<std::uint8_t, 4>{214, 190, 120, 255};
+  const int line = dao::ui::kGlyphHeight + 4;
+  const int margin = 8;
+  // ``Surface::rgba`` is top-down (``write_bmp`` flips it when writing, since BMP rows
+  // are bottom-up), so HUD coordinates are already measured from the top.
+  const auto row = [](int from_top) { return from_top; };
+  int y = margin;
+
+  char buffer[256];
+  std::snprintf(buffer, sizeof(buffer), "AREA %.*s", static_cast<int>(area.size()),
+                area.data());
+  dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
+                             row(y), buffer, 2, gold.data());
+  y += line * 2;
+
+  std::snprintf(buffer, sizeof(buffer), "MODE %.*s  FRAME %d",
+                static_cast<int>(mode.size()), mode.data(), frame);
+  dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
+                             row(y), buffer, 1, white.data());
+  y += line;
+
+  if (eye != nullptr) {
+    std::snprintf(buffer, sizeof(buffer), "EYE %.1f %.1f %.1f", eye[0], eye[1], eye[2]);
+    dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
+                               row(y), buffer, 1, white.data());
+    y += line;
+  }
+  if (player != nullptr) {
+    std::snprintf(buffer, sizeof(buffer), "PLAYER %.1f %.1f  TRAVEL %.1f M  BLOCKED %.0f",
+                  player[0], player[1], travelled, blocked);
+    dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
+                               row(y), buffer, 1, white.data());
+  }
+
+  dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
+                             row(surface.height - margin - dao::ui::kGlyphHeight),
+                             "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  SHIFT BOOST  ESC QUIT", 1,
+                             white.data());
+}
 
 /// Minimal 24-bit BMP writer (the viewer keeps its own copy for the same reason).
 bool write_bmp(const dao::render::Surface& surface, const std::string& path) {
@@ -3120,7 +3170,13 @@ int main(int argc, char** argv) {
           }
           continue;
         }
-        const auto live = backend.resolve();
+        auto live = backend.resolve();
+        {
+          const double eye[3] = {fly_eye[0], fly_eye[1], fly_eye[2]};
+          const double player[2] = {player_x, player_y};
+          draw_hud(live, area_name, fly_mode ? "FLY" : "WALK", eye, player, travelled,
+                   blocked, frame);
+        }
         // Packing to ARGB is a full-frame pass; split it across cores too.
         {
           const std::size_t packers =
@@ -3221,6 +3277,7 @@ int main(int argc, char** argv) {
                 << software_backend.stats().fragments << " drawn " << software_backend.stats().depth_passed
                 << std::endl;
     }
+    draw_hud(surface, area_name, "STILL", nullptr, nullptr, 0.0, 0.0, 0);
     if (write_bmp(surface, output)) {
       std::cout << "wrote \"" << output << "\" (" << width << 'x' << height << ")\n";
     } else {

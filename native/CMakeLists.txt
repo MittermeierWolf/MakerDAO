@@ -313,6 +313,11 @@ endif()
 if(DAO_BUILD_TESTS)
   enable_testing()
 
+  add_executable(dao-font-tests tests/font_tests.cpp)
+  target_include_directories(dao-font-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  add_test(NAME font COMMAND dao-font-tests)
+  dao_enable_warnings(dao-font-tests)
+
   if(TARGET dao-input-tests)
     add_test(NAME input COMMAND dao-input-tests)
   endif()
