@@ -1151,6 +1151,9 @@ de referência e dados.
   o primeiro HUD saiu de cabeça para baixo.
 - Teste novo `dao-font-tests` (ctest **35**): bits do glifo, dobra de minúsculas,
   avanço por escala, clipping e caractere desconhecido.
+- HUD mostra `TARGET <tag> <d> M` da criatura mais próxima do jogador (raio de 12 m).
+  Nomes localizados não servem ainda: `bhn100cr_duncan.utc` não tem `FirstName`
+  nem `LocalizedName`, então o canal é o `Tag` — sempre presente.
 
 ### Completed (fase 41.4 — cabeça de quem usa modelo de corpo único)
 
