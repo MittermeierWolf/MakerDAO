@@ -60,6 +60,23 @@ def parse_script_ldf(data: bytes | str) -> dict[int, ScriptAction]:
     return actions
 
 
+def merge_definitions(*tables: dict[int, ScriptAction]) -> dict[int, ScriptAction]:
+    """Union of several ``script.ldf`` copies.
+
+    The patch files are not a simple superset chain: measured on this install,
+    ``patch002`` declares 657 actions and ``patch003`` only 653, with ``patch003``
+    missing four that ``patch002`` has (443 ``GetConversationEntryParameter``, 860
+    ``RequestTarget``, 861 ``SetPlotActionCooldown``, 862 ``IsPackageLoaded``). Taking
+    "the newest patch wins" therefore loses declarations, so every copy is merged and
+    later tables fill in what earlier ones lack.
+    """
+    merged: dict[int, ScriptAction] = {}
+    for table in tables:
+        for action_id, action in table.items():
+            merged.setdefault(action_id, action)
+    return merged
+
+
 def describe(actions: dict[int, ScriptAction], action_id: int) -> str:
     """Human-readable name for an id, or a marker when it is not declared."""
     action = actions.get(action_id)

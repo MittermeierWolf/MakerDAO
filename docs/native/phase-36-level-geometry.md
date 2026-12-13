@@ -395,6 +395,21 @@ o herói, e dispara um evento pelo banco de eventos
 (`SendGameEventRunDatabase`) — é um gatilho de conversa dirigido por variáveis, não
 uma cena.
 
+### A tabela de ações tem lacuna, e os patches se contradizem
+
+Quatro cópias de `script.ldf`: base **651** ações, patch001 **653**, patch002 **657**,
+patch003 **653**. O patch003 não é superset do patch002 — perdem-se 443
+`GetConversationEntryParameter`, 860 `RequestTarget`, 861 `SetPlotActionCooldown`,
+862 `IsPackageLoaded`. Por isso a resolução usa a **união** das quatro (657), e não
+"o patch mais novo vence" (que é justamente o defeito de precedência já registrado
+para o índice de recursos).
+
+Mesmo com a união, **20 ids são chamados e não declarados em nenhuma cópia** (691
+chamadas no total), com `712` em **268** chamadas, `673` em 113, `504` em 109,
+`180` em 56. `cscript.ldf` não resolve: são 160 ações num espaço de ids próprio
+(0..171). O `504` do script do Genitivi é um desses vinte, então o nome dele fica em
+aberto por enquanto — o que se sabe é que o script o chama uma vez.
+
 O segundo gatilho cruzado **não é de script**: não tem `TemplateResRef` nem `Tag`;
 tem `Type = 4`, `ReverbPreset = "DA custom large chamber"` e `SoundList` — é uma
 região de som/reverb. Ou seja, "gatilho cruzado" não implica transição de área, e

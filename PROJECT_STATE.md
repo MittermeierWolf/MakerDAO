@@ -882,6 +882,14 @@ de referência e dados.
   `GetLocalInt` ×11, `GetLocalString` ×7, `IsFollower`/`GetHero`/`ToString` ×5,
   `SendGameEventRunDatabase` ×4 — gatilho de conversa guiado por variáveis locais.
   4 testes (`tests/test_script_ldf.py`), um varrendo o `script.ldf` retail.
+- **Os patches não são superset, e a tabela tem lacuna**: quatro cópias de
+  `script.ldf` — base 651, patch001 653, **patch002 657**, patch003 653. O patch003
+  **não** contém tudo do patch002: faltam 443 `GetConversationEntryParameter`, 860
+  `RequestTarget`, 861 `SetPlotActionCooldown`, 862 `IsPackageLoaded`. Escolher "o
+  patch mais novo" perde declarações; agora a resolução é a **união** (657).
+  Ainda assim sobram **20 ids chamados e não declarados** (691 chamadas), com
+  `712` sozinho em **268** chamadas — `cscript.ldf` é outro espaço de ids (160
+  ações, 0..171) e não cobre. 7 testes, incluindo a união e a lacuna medida.
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.
