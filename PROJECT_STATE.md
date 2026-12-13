@@ -850,6 +850,13 @@ de referência e dados.
   paridade não pegaria: teto lido como piso (19,133 m acima do piso em
   `(0.42, 2.72)`), altura seguindo para o telhado, e revalidar o nav a cada 10 cm
   recusando caminho legal (canto diagonal).
+- **Caminho × gatilhos do cenário**: andar um caminho agora testa os **60 triggers**
+  do templo contra a rota andada (raio 1,5 m, que é a largura de um vão de porta).
+  Rota do spawn ao fundo do templo (91,97 m) cruza **2 de 60**:
+  `urn200tr_genitivi_intro` em `(0.26, -4.40, -1.52)`, passo 70, 0,16 m da rota; e um
+  trigger **sem tag** em `(0.09, 26.49, 0.50)`, passo 403, 0,33 m. Ou seja: o caminho
+  entra na cena de abertura — é o primeiro dado de transição de área ligado ao
+  movimento.
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.

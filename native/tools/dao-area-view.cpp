@@ -2129,6 +2129,10 @@ int main(int argc, char** argv) {
       double py = query[1];
       double pz = gate.floor_at(px, py).value_or(0.0);
       double travelled = 0.0;
+      // The route as walked, so gameplay objects can be tested against the exact
+      // line the player takes rather than the straight line between endpoints.
+      std::vector<std::array<double, 2>> route;
+      route.push_back({px, py});
       float floor_min = static_cast<float>(pz);
       float floor_max = static_cast<float>(pz);
       int refused = 0;
@@ -2162,6 +2166,7 @@ int main(int argc, char** argv) {
           px += dx;
           py += dy;
           travelled += std::hypot(dx, dy);
+          route.push_back({px, py});
           // Follow the floor, but never jump onto the roof: only a surface within
           // one step of the current height is the floor being walked on.
           if (const auto next = gate.floor_at(px, py, pz + kStepLimit)) {
@@ -2174,6 +2179,51 @@ int main(int argc, char** argv) {
       std::printf("walk path travelled %.2f m refused %d end %.2f %.2f floor %.2f (%.2f..%.2f)\n",
                   travelled, refused, px, py, pz, static_cast<double>(floor_min),
                   static_cast<double>(floor_max));
+      // Which gameplay objects the route actually passes: a trigger is what turns a
+      // walk into an area transition, so knowing the route crosses none is a result.
+      struct Crossing {
+        std::size_t step = 0;
+        double distance = 0.0;
+        std::string label;
+        std::array<double, 3> position{0.0, 0.0, 0.0};
+      };
+      std::vector<Crossing> crossings;
+      std::size_t triggers = 0;
+      for (const auto& object : area.objects) {
+        if (object.kind != "trigger") {
+          continue;
+        }
+        ++triggers;
+        double best = 1e9;
+        std::size_t best_step = 0;
+        for (std::size_t step = 0; step < route.size(); ++step) {
+          const double ddx = route[step][0] - object.position[0];
+          const double ddy = route[step][1] - object.position[1];
+          const double distance = std::hypot(ddx, ddy);
+          if (distance < best) {
+            best = distance;
+            best_step = step;
+          }
+        }
+        // Trigger volumes are boxes the size of a doorway, so 1.5 m is the radius
+        // within which passing the centre counts as crossing.
+        if (best <= 1.5) {
+          crossings.push_back({best_step, best,
+                               !object.tag.value_or("").empty()
+                                   ? *object.tag
+                                   : (object.template_resref.value_or("<no tag>")),
+
+                               object.position});
+        }
+      }
+      std::sort(crossings.begin(), crossings.end(),
+                [](const Crossing& left, const Crossing& right) { return left.step < right.step; });
+      std::printf("triggers %zu crossed %zu\n", triggers, crossings.size());
+      for (const auto& crossing : crossings) {
+        std::printf("  trigger %s at (%.2f, %.2f, %.2f) step %zu distance %.2f\n",
+                    crossing.label.c_str(), crossing.position[0], crossing.position[1],
+                    crossing.position[2], crossing.step, crossing.distance);
+      }
       return 0;
     }
     if (walk_test_steps > 0) {

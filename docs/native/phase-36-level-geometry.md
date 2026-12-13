@@ -330,6 +330,13 @@ Resultado no templo, do spawn `(0.533, -10.996)`:
 
 Piso ao longo dos dois caminhos: −4,04 a −3,97 (plano; a colisão só cobre trechos).
 
+A rota também é testada contra os **gatilhos do cenário** (`TriggerList`): os 60 do
+templo, com raio de 1,5 m (a largura de um vão de porta). Dos 60, a rota de 91,97 m
+cruza **2**: `urn200tr_genitivi_intro` em `(0.26, -4.40, -1.52)` no passo 70 (0,16 m
+da rota) e um gatilho **sem tag** em `(0.09, 26.49, 0.50)` no passo 403 (0,33 m).
+O primeiro é a cena de abertura do templo — o caminho que o jogador anda aciona o
+início da área, que é o elo entre movimento e transição de área.
+
 Isso vira `is_static_world()` em `collision_scene.py` — um filtro **opt-in**: o
 significado oficial de cada bit não está decodificado, então a regra é uma
 correlação medida, não uma verdade do formato, e nunca é aplicada em silêncio.
