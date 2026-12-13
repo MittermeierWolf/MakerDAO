@@ -38,6 +38,26 @@ struct Menu {
   std::vector<std::uint8_t> pixels;  // RGBA8, stage sized
 };
 
+// The six origins, in the order the menu offers them, each with the area where its
+// story opens. All six areas were opened with dao-area-view before being listed here —
+// a picker that launches a missing area would just be a nicer way to fail.
+struct Origin {
+  const char* name;
+  const char* area;
+};
+
+constexpr Origin kOrigins[] = {
+    {"Human Noble", "bhn100ar_castle_cousland"},
+    {"Dalish Elf", "bed200ar_dalish_camp"},
+    {"City Elf", "den300ar_elven_alienage"},
+    {"Mage", "bhm500ar_tower_harrowing"},
+    {"Dwarf Noble", "bdn120ar_royal_palace"},
+    {"Dwarf Commoner", "bdc200ar_slums"},
+};
+constexpr int kOriginCount = static_cast<int>(sizeof(kOrigins) / sizeof(kOrigins[0]));
+
+enum class Screen { Menu, Origins };
+
 bool read_rows(const std::filesystem::path& path, Menu& menu) {
   std::ifstream handle(path);
   if (!handle) {
@@ -154,8 +174,20 @@ void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, 
 // The focus marks are composited on the CPU rather than with SDL draw calls: the frame
 // is already a CPU image, and doing it here means ``--shot`` records exactly what the
 // window shows even on the dummy video driver.
-void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t focus) {
+void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t focus,
+             Screen screen, int origin) {
   canvas = menu.pixels;
+  if (screen == Screen::Origins) {
+    // No font in the runtime yet, so the picker shows one bar per origin: the filled
+    // one is the choice, and the window title carries the name.
+    const std::uint8_t idle[4] = {70, 62, 46, 255};
+    const std::uint8_t active[4] = {214, 190, 120, 255};
+    for (int index = 0; index < kOriginCount; ++index) {
+      fill_rect(canvas, menu.stage_width, menu.stage_height, 40 + index * 26, 40, 18, 18,
+                index == origin ? active : idle);
+    }
+    return;
+  }
   if (focus >= menu.rows.size()) {
     return;
   }
@@ -179,17 +211,20 @@ int main(int argc, char** argv) {
   }
   const std::filesystem::path root = argv[1];
   std::filesystem::path menu_prefix;
-  std::string area = "bhn100ar_castle_cousland";
+  std::string area = kOrigins[0].area;
+  bool area_override = false;
   std::string shot;
   int frames = 0;
   bool dry_run = false;
   bool activate = false;
+  int pick = 0;
   for (int index = 2; index < argc; ++index) {
     const std::string_view argument = argv[index];
     if (argument == "--menu" && index + 1 < argc) {
       menu_prefix = argv[++index];
     } else if (argument == "--area" && index + 1 < argc) {
       area = argv[++index];
+      area_override = true;
     } else if (argument == "--shot" && index + 1 < argc) {
       shot = argv[++index];
     } else if (argument == "--frames" && index + 1 < argc) {
@@ -198,6 +233,8 @@ int main(int argc, char** argv) {
       dry_run = true;  // print what New Game would launch, do not start it
     } else if (argument == "--activate") {
       activate = true;  // press Enter once, so the menu path can be tested
+    } else if (argument == "--pick" && index + 1 < argc) {
+      pick = std::stoi(argv[++index]);  // Enter, digit, Enter: exercise the picker
     } else {
       std::fprintf(stderr, "dao-game: unknown argument %s\n", argv[index]);
       return 2;
@@ -255,8 +292,10 @@ int main(int argc, char** argv) {
   }
   std::printf("dao-game: menu has %zu rows, focus starts on %s\n", menu.rows.size(),
               menu.rows[focus].text.c_str());
+  Screen screen = Screen::Menu;
+  int origin = 0;
   std::vector<std::uint8_t> canvas;
-  compose(canvas, menu, focus);
+  compose(canvas, menu, focus, screen, origin);
   SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
   bool dirty = false;
 
@@ -267,6 +306,13 @@ int main(int argc, char** argv) {
     press.type = SDL_KEYDOWN;
     press.key.keysym.sym = SDLK_RETURN;
     SDL_PushEvent(&press);
+    if (pick > 0) {
+      SDL_Event digit{};
+      digit.type = SDL_KEYDOWN;
+      digit.key.keysym.sym = SDLK_1 + (pick - 1);
+      SDL_PushEvent(&digit);
+      SDL_PushEvent(&press);
+    }
   }
   while (running) {
     SDL_Event event;
@@ -274,7 +320,60 @@ int main(int argc, char** argv) {
       if (event.type == SDL_QUIT) {
         running = false;
       } else if (event.type == SDL_KEYDOWN) {
-        switch (event.key.keysym.sym) {
+        // Same Wayland caveat as the area viewer: keysym can be 0 for letters, so go
+        // through the keyboard map instead of trusting the raw keysym.
+        const SDL_Keycode key =
+            event.key.keysym.sym != SDLK_UNKNOWN
+                ? event.key.keysym.sym
+                : SDL_GetKeyFromScancode(event.key.keysym.scancode);
+        if (screen == Screen::Origins) {
+          if (key >= SDLK_1 && key < SDLK_1 + kOriginCount) {
+            origin = static_cast<int>(key - SDLK_1);
+            dirty = true;
+          } else if (key == SDLK_UP || key == SDLK_w) {
+            origin = (origin + kOriginCount - 1) % kOriginCount;
+            dirty = true;
+          } else if (key == SDLK_DOWN || key == SDLK_s) {
+            origin = (origin + 1) % kOriginCount;
+            dirty = true;
+          } else if (key == SDLK_ESCAPE) {
+            screen = Screen::Menu;
+            dirty = true;
+          } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
+            area = kOrigins[origin].area;
+            std::vector<std::string> parts = {"dao-area-view", root.string(), "--area",
+                                              area, "--interactive"};
+            std::string line;
+            for (const std::string& part : parts) {
+              line += '"';
+              line += part;
+              line += "\" ";
+            }
+            if (dry_run) {
+              std::printf("dao-game: would run %s\n", line.c_str());
+              std::fflush(stdout);
+              running = false;
+              break;
+            }
+            std::printf("dao-game: %s -> area %s\n", kOrigins[origin].name, area.c_str());
+            std::fflush(stdout);
+            running = false;
+            std::system(line.c_str());
+          }
+          if (dirty) {
+            std::string title = "Dragon Age: Origins — ";
+            title += kOrigins[origin].name;
+            title += " (";
+            title += kOrigins[origin].area;
+            title += ") — Enter starts, Esc goes back";
+            SDL_SetWindowTitle(window, title.c_str());
+            std::printf("dao-game: origin %d of %d: %s (%s)\n", origin + 1, kOriginCount,
+                        kOrigins[origin].name, kOrigins[origin].area);
+            std::fflush(stdout);
+          }
+          continue;
+        }
+        switch (key) {
           case SDLK_ESCAPE:
             running = false;
             break;
@@ -293,24 +392,35 @@ int main(int argc, char** argv) {
           case SDLK_SPACE: {
             const Row& row = menu.rows[focus];
             if (row.clip == "NewGameButton") {
-              std::vector<std::string> parts = {"dao-area-view", root.string(), "--area",
-                                                area, "--interactive"};
-              std::string line;
-              for (const std::string& part : parts) {
-                line += '"';
-                line += part;
-                line += "\" ";
-              }
-              if (dry_run) {
-                std::printf("dao-game: would run %s\n", line.c_str());
+              if (area_override) {
+                // An explicit --area skips the picker: the caller already chose.
+                std::vector<std::string> parts = {"dao-area-view", root.string(), "--area",
+                                                  area, "--interactive"};
+                std::string line;
+                for (const std::string& part : parts) {
+                  line += '"';
+                  line += part;
+                  line += "\" ";
+                }
+                if (dry_run) {
+                  std::printf("dao-game: would run %s\n", line.c_str());
+                  std::fflush(stdout);
+                  running = false;
+                  break;
+                }
+                std::printf("dao-game: New Game -> area %s\n", area.c_str());
                 std::fflush(stdout);
                 running = false;
+                std::system(line.c_str());
                 break;
               }
-              std::printf("dao-game: New Game -> area %s\n", area.c_str());
+              // New Game is the origin choice, not a jump into a fixed area.
+              screen = Screen::Origins;
+              origin = 0;
+              dirty = true;
+              std::printf("dao-game: choose an origin (1-%d), Enter starts, Esc goes back\n",
+                          kOriginCount);
               std::fflush(stdout);
-              running = false;
-              std::system(line.c_str());
             } else if (row.clip == "QuitButton") {
               running = false;
             } else if (row.clip == "LoadGameButton") {
@@ -330,7 +440,7 @@ int main(int argc, char** argv) {
       }
     }
     if (dirty) {
-      compose(canvas, menu, focus);
+      compose(canvas, menu, focus, screen, origin);
       SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
       std::printf("dao-game: focus -> %s\n", menu.rows[focus].text.c_str());
       std::fflush(stdout);

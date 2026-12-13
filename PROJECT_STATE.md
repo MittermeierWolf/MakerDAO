@@ -1113,6 +1113,28 @@ de referência e dados.
   `dao-area-view --area bhn100ar_castle_cousland --interactive` (origem Nobre
   Humano; `--area` troca), `Quit` fecha, `Load Game` avisa que não há save;
   `--dry-run`/`--activate` tornam o caminho menu → área verificável por stdout.
+
+### Completed (fase 41.1 — escolha de origem e teclado no Wayland)
+
+- `dao-game`: `New Game` passou a abrir a escolha das seis origens, cada uma com a
+  área onde a história começa, todas abertas antes com `dao-area-view` para não
+  oferecer um caminho que já falha: Human Noble `bhn100ar_castle_cousland`,
+  Dalish Elf `bed200ar_dalish_camp`, City Elf `den300ar_elven_alienage`, Mage
+  `bhm500ar_tower_harrowing`, Dwarf Noble `bdn120ar_royal_palace`, Dwarf Commoner
+  `bdc200ar_slums`. `1`-`6`/setas escolhem, `Enter` abre, `Esc` volta; o nome vai
+  para o título da janela e seis quadrados marcam a escolha, porque o runtime ainda
+  não desenha texto. `--area` pula a escolha; `--pick N` injeta as teclas para
+  testar sem janela.
+- Corrigido um defeito real de teclado: o fallback era
+  `static_cast<SDL_Keycode>(scancode)`, que compara números de scancode com valores
+  `SDLK_*` (scancode 26 não é `SDLK_w`). No Wayland o `keysym` chega 0 para letras
+  (setas e modificadores chegam), então WASD não andava. Agora o fallback usa
+  `SDL_GetKeyFromScancode` — que consulta o mapa de teclado do compositor — nos dois
+  binários. Verificado por build + `ctest` 33; a confirmação em Wayland real ficou
+  com o usuário, que roda na sessão gráfica.
+- Verificado por imagem: `--activate --frames 3 --shot` mostra os seis quadrados
+  com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
+  `dao-area-view … --area bed200ar_dalish_camp --interactive`.
 - `read_png` em `src/dao_port/gfx.py` (8 bits, RGB/RGBA, filtros 0–4) com teste de
   ida-e-volta; não havia decodificador de PNG no ambiente e o bake precisava ler o
   próprio quadro.
@@ -1350,11 +1372,10 @@ O caminho curto é o shell (`native/tools/dao-game.cpp`) e o que ele destrava.
    só avisam no stdout; `Load Game` precisa de save (não existe). O mínimo útil:
    `Options` abrir um painel de configuração do runtime (resolução, backend,
    sensibilidade) e `Credits`/`DLC` mostrarem uma tela real do jogo em vez de
-   mensagem. `Quit` fecha a janela em vez de sair em silêncio.
-2. **New Game → origem correta.** Hoje o shell aceita `--area` e o padrão é
-   `urn110ar_origins_kolcari`. O certo é a origem escolhida no menu (6 origens)
-   com a área, o `.cut` de abertura e o herói. Enquanto isso, escolher pelo
-   terminal é honesto.
+   mensagem.
+2. **Texto no shell.** A escolha de origem já existe, mas se comunica por título de
+   janela e quadrados porque não há fonte no runtime. Desenhar texto (glifos do
+   `.gfx` ou uma fonte própria) destrava origem, opções e HUD de uma vez.
 3. **Uma volta de jogo dentro da área.** `dao-area-view --interactive` já move a
    câmera; falta o mínimo de gameplay: criatura do jogador, WASD/no clique,
    colisão já gateada pela nav, e interação com props/portas/creatures

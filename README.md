@@ -116,23 +116,44 @@ PYTHONPATH=src .venv/bin/python native/tools/bake_menu.py "$ROOT" native/build/m
 ```
 
 Teclas: `↑`/`↓` (ou `W`/`S`) movem o foco, `Enter` ativa, `Esc` sai. `New Game`
-inicia o visualizador de área na origem Nobre Humano
-(`bhn100ar_castle_cousland`); `--area` troca a área, `--dry-run` só imprime o
-comando que seria executado e `--activate` injeta um `Enter` (serve para testar
-sem janela).
+abre a escolha de origem (as seis, com a área onde cada história começa):
+
+```
+1 Human Noble      bhn100ar_castle_cousland
+2 Dalish Elf       bed200ar_dalish_camp
+3 City Elf         den300ar_elven_alienage
+4 Mage             bhm500ar_tower_harrowing
+5 Dwarf Noble      bdn120ar_royal_palace
+6 Dwarf Commoner   bdc200ar_slums
+```
+
+`1`-`6` (ou `↑`/`↓`) escolhem, `Enter` abre a área, `Esc` volta ao menu. O nome da
+origem aparece no título da janela, e seis quadrados no canto superior esquerdo
+marcam a escolha — o runtime ainda não desenha texto próprio. `Quit` fecha,
+`Load Game` avisa que não há save. `--area <nome>` pula a escolha e vai direto,
+`--dry-run` só imprime o comando, `--activate`/`--pick N` injetam teclas para
+testar sem janela.
 
 ### Ver uma área (`dao-area-view`)
 
 ```bash
+# imagem parada (1920x1080) em native/build/scratch/area.bmp
+./native/build/dao-area-view "$ROOT" --area urn200ar_ruined_temple \
+  --rooms --room-radius 60 --interior --limit 1 \
+  --at 3 79.7 6.4 --distance 20 --width 1920 --height 1080 \
+  --offscreen native/build/scratch/area.bmp
+
+# janela ao vivo (Vulkan), com câmera livre
 ./native/build/dao-area-view "$ROOT" --area urn200ar_ruined_temple \
   --rooms --room-radius 60 --interior --limit 1 \
   --at 3 79.7 6.4 --distance 20 --fly --present --width 1920 --height 1080
 ```
 
-`--present` abre a janela Vulkan ao vivo; para gravar uma imagem em vez de abrir
-janela, troque por `--offscreen native/build/scratch/area.bmp`. `--interactive`
-liga a câmera livre (`F` alterna fly/walk, `WASD` move, `Q`/`E` descem/sobem,
-`Shift` acelera). A lista completa sai com `dao-area-view` sem argumentos.
+`--offscreen` grava a imagem; `--present` abre a janela Vulkan. `--fly` e
+`--interactive` ligam a câmera livre (`F` alterna fly/walk, `WASD` move, `Q`/`E`
+descem/sobem, `Shift` acelera) e por isso são exclusivos com `--offscreen` — em
+modo interativo o quadro vai para a tela, não para o arquivo. A lista completa de
+opções sai com `dao-area-view` sem argumentos.
 
 Não force `SDL_VIDEODRIVER` na sessão gráfica: sem a variável o SDL escolhe
 sozinho (nesta máquina, `wayland`). Use `SDL_VIDEODRIVER=dummy` apenas para

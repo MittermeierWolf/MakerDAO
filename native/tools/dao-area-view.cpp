@@ -2942,9 +2942,14 @@ int main(int argc, char** argv) {
                           SDL_GetKeyName(event.key.keysym.sym));
               std::fflush(stdout);
             }
-            const SDL_Keycode sym = event.key.keysym.sym != 0
-                                        ? event.key.keysym.sym
-                                        : static_cast<SDL_Keycode>(event.key.keysym.scancode);
+            // SDL on Wayland can report keysym 0 for letter keys (arrows and modifiers
+            // still resolve). Fall back to the scancode *through the keyboard map* —
+            // casting the scancode straight to a keycode compares against SDLK_*
+            // values that mean something else entirely (scancode 26 is not SDLK_w).
+            const SDL_Keycode sym =
+                event.key.keysym.sym != SDLK_UNKNOWN
+                    ? event.key.keysym.sym
+                    : SDL_GetKeyFromScancode(event.key.keysym.scancode);
             switch (sym) {
               case SDLK_ESCAPE: running = false; break;
               case SDLK_w: forward = down_state; break;
