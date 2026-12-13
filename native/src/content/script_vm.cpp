@@ -263,9 +263,8 @@ std::int64_t VariableValue::as_int() const {
   }
 }
 
-const std::string& VariableValue::as_text() const {
-  static const std::string empty;
-  return is_text ? text : empty;
+std::string VariableValue::as_text() const {
+  return is_text ? text : std::to_string(integer);
 }
 
 Machine::Machine(const NcsScript& script, std::map<std::string, VariableValue> variables,

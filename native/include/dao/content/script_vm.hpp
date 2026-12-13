@@ -140,7 +140,10 @@ struct VariableValue {
 
   /// ``GetLocalInt`` semantics: text that does not parse as a number reads as 0.
   [[nodiscard]] std::int64_t as_int() const;
-  [[nodiscard]] const std::string& as_text() const;
+  /// The textual form. An int-stored variable reads back as its decimal digits, which
+  /// is what the oracle's ``str(stored)`` produces — returning empty here made
+  /// ``GetLocalString`` disagree with the oracle on every integer variable.
+  [[nodiscard]] std::string as_text() const;
 };
 
 class Machine {

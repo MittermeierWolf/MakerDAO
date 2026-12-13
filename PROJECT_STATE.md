@@ -1034,9 +1034,13 @@ de referência e dados.
   **Formatação**: a mensagem de opcode desconhecido no C++ imprimia o valor decimal sob
   o prefixo `0x` (`0x32` saía como `0x50`), o que parecia instrução diferente.
   Com contexto de evento: **63 de 253** scripts completam.
-  **Divergência aberta (1 de 253)**: `astest.ncs` — a escrita `SetLocalString`
-  coincide, mas a leitura em 504 dá `"1"` no oráculo e `""` no runtime. Registrado com
-  evidência; não fechado.
+  **Divergência aberta (1 de 253)**: `astest.ncs`. Rastreado até a instrução: em 500 um
+  `const` de string **vazia** é empilhado, e em 504 o `neq` compara contra o slot
+  abaixo, cujo valor é `"1"` no oráculo e `""` no runtime; o `jz` de 506 então salta em
+  um lado e não no outro. A tabela de variáveis do próprio oráculo termina com
+  `RUNSCRIPT_VAR = ''`, ou seja, **aquele `"1"` não tem origem no dado do script** — o
+  lado errado pode ser o oráculo. Não mexi em nenhum dos dois para "fazer bater" sem
+  entender; segue aberto com esta evidência.
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do
