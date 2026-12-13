@@ -10,6 +10,23 @@ option(DAO_BUILD_TESTS "Build the native test executables" ON)
 
 find_package(ZLIB REQUIRED)
 
+# Jolt Physics (MIT) — rigid-body solver, vendored under third_party/JoltPhysics.
+# Only the core library is built: GPU compute (hair/cloth shaders), samples,
+# tests, install rules, LTO and -Werror are all off so it stays a plain C++17
+# static library. Rigid bodies are all DAO needs.
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(GENERATE_DEBUG_SYMBOLS OFF CACHE BOOL "" FORCE)
+set(JPH_USE_VK OFF CACHE BOOL "" FORCE)
+set(JPH_USE_DX12 OFF CACHE BOOL "" FORCE)
+set(JPH_USE_MTL OFF CACHE BOOL "" FORCE)
+set(JPH_USE_WGPU OFF CACHE BOOL "" FORCE)
+set(JPH_USE_CPU_COMPUTE OFF CACHE BOOL "" FORCE)
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/JoltPhysics/Build)
+
 function(dao_enable_warnings target)
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4 /permissive-)
@@ -39,6 +56,7 @@ add_library(dao_core STATIC
   src/physics/opf_scene.cpp
   src/physics/phy_scene.cpp
   src/physics/pose.cpp
+  src/physics/world.cpp
   src/render/dds.cpp
   src/render/placement.cpp
   src/render/render.cpp
@@ -128,6 +146,7 @@ endif()
 
 target_include_directories(dao_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(dao_core PUBLIC ZLIB::ZLIB)
+target_link_libraries(dao_core PRIVATE Jolt)
 dao_enable_warnings(dao_core)
 
 add_executable(dao-container-scan tools/dao-container-scan.cpp)
@@ -377,6 +396,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-physics-tests PRIVATE dao_core)
   dao_enable_warnings(dao-physics-tests)
   add_test(NAME physics COMMAND dao-physics-tests)
+
+  add_executable(dao-physics-world-tests tests/physics_world_tests.cpp)
+  target_link_libraries(dao-physics-world-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-physics-world-tests)
+  add_test(NAME physics-world COMMAND dao-physics-world-tests)
 
   add_executable(dao-room-layout-tests tests/room_layout_tests.cpp)
   target_link_libraries(dao-room-layout-tests PRIVATE dao_core)

@@ -33,7 +33,9 @@ Próximos passos, em ordem:
 1. ~~`dao-physics-probe`: despejar `.phy`/`.opf`/`.arl` em JSON e comparar com o
    oráculo (fase 42, etapa 1).~~ **feito** — `dao-physics-probe` +
    `compare_physics_probe.py`, paridade em `lak401d` e `den510c` (fase 42.1).
-2. Interface `dao::physics::World` com backend nulo + backend Jolt (etapa 2).
+2. ~~Interface `dao::physics::World` com backend nulo + backend Jolt (etapa 2).~~
+   **feito** — Jolt vendido (MIT), backends nulo/Jolt, teste de queda de caixa
+   hermético (fase 42.2).
 3. Estática da área no Jolt e o teste da caixa em `lak401d` (etapa 3) — é o que
    resolve o piso 1,256 vs 3,83 já registrado.
 
@@ -1433,6 +1435,38 @@ de referência e dados.
   já validadas (`dao-opf-scan`/`dao-area-collision-scan`) no nível de forma, que
   é o que alimenta o Jolt na etapa 2.
 
+### Completed (fase 42.2 — Jolt atrás da interface de física)
+
+- **Jolt Physics vendido** em `native/third_party/JoltPhysics/` (MIT, commit
+  `188b780e`, v5.7.0, `LICENSE` preservada; linha em `THIRD_PARTY.md`). O
+  `native/CMakeLists.txt` compila só o núcleo: compute/hair/cloth desligado
+  (`JPH_USE_VK`/`DX12`/`MTL`/`WGPU`/`CPU_COMPUTE`), profiler, debug renderer,
+  instalação, LTO e `-Werror` desligados. Linkado `PRIVATE` a `dao_core` —
+  nenhum tipo Jolt vaza na interface pública.
+- Interface `dao::physics::World` (`native/include/dao/physics/world.hpp`):
+  `BodyDesc` (shape caixa/esfera/cápsula/malha, estático/dinâmico, `Pose`
+  mundo Z-up, meias-extensões, raio, altura, densidade, atrito, restituição),
+  `add_body`/`remove_body`/`step`/`body_pose`/`body_active`/gravidade/
+  `body_count`/`backend_name`. Dois backends: `make_null_world()` (o jogo
+  continua nele, sem mudança de comportamento) e `make_jolt_world()`.
+- `JoltWorld` (`native/src/physics/world.cpp`): registra alocador/Factory/tipos
+  uma vez por processo (`std::call_once`), `TempAllocatorImpl` de 10 MB,
+  `JobSystemThreadPool` (núcleos - 1), `PhysicsSystem` com 2 camadas de objeto
+  (estático/móvel) e 2 de broadphase; shapes do jogo viram
+  `BoxShapeSettings`/`SphereShapeSettings`/`CapsuleShapeSettings`/
+  `MeshShapeSettings`; pose row-major vira `Quat` via `Mat44::GetQuaternion`.
+  Gravidade padrão Z-up `(0,0,-9,81)`.
+- **Armadilha registrada**: `TempAllocatorImpl` como membro com inicializador
+  de lista roda **antes** do corpo do construtor, isto é, antes de
+  `RegisterDefaultAllocator()` — `AlignedAllocate` ainda nulo, chamada a `0x0`
+  (segfault). Corrigido movendo-o para `unique_ptr` criado no corpo, após o
+  registro.
+- Teste hermético `dao-physics-world-tests` (ctest `physics-world`), sem tocar
+  na instalação: backend nulo (ids, contagem, pose inalterada) e backend Jolt
+  com uma caixa dinâmica caindo de z=5 sobre um piso-caixa e sobre um
+  piso-malha (2 triângulos) — repousa em **1,5 m** (topo do piso 1,0 +
+  meia-extensão 0,5) nos dois casos e dorme. **ctest 38/38**, `pytest` 425.
+
 ### Active
 
 - Cabeça de `apr_base` `10050` é o **toco de decapitação**
@@ -1654,16 +1688,15 @@ descartados. Falta identificar o par exato de pisos (pedir coordenadas ao usuár
 ## Next Move
 
 Prioridade atual: **física**, etapa a etapa do plano em
-`docs/native/phase-42-fisica-e-estado.md`. A sonda (etapa 1) está pronta; o
-próximo passo é colocar o motor atrás de uma interface e ligar a estática.
+`docs/native/phase-42-fisica-e-estado.md`. Etapas 1 (sonda) e 2 (Jolt atrás de
+`dao::physics::World`) prontas; falta alimentar o Jolt com a estática da área.
 
-1. **Etapa 2 — Jolt atrás de `dao::physics::World`.** Backend nulo (o jogo
-   continua nele) + backend Jolt; o build passa a linkar o Jolt (linha em
-   `THIRD_PARTY.md` neste commit). Custo baixo: três tipos de shape + um
-   controlador.
-2. **Etapa 3 — estática da área no Jolt.** `ARL` `NxuStream` → triangle
-   mesh/convexos no Jolt; teste: soltar uma caixa em `lak401d` e conferir que
-   repousa no piso visual (3,83 m), não no 1,256 do nav.
+1. ~~**Etapa 2 — Jolt atrás de `dao::physics::World`.**~~ **feito** (fase 42.2):
+   backends nulo/Jolt, Jolt linkado, teste hermético de queda de caixa.
+2. **Etapa 3 — estática da área no Jolt.** `ARL` `NxuStream` + o `.opf`/`.phy`
+   já lidos → triangle mesh/convexos no Jolt; teste: soltar uma caixa em
+   `lak401d` e conferir que repousa no piso visual (3,83 m), não no 1,256 do
+   nav.
 3. **Etapa 4 — controlador de personagem.** Trocar o veto por passo pelo
    `CharacterVirtual`, mantendo o nav como fonte de "é andável".
 4. **Etapa 5 — corpos dinâmicos por ator** (cápsula + empurrão), depois props.

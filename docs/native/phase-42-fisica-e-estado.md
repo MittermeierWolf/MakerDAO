@@ -133,6 +133,9 @@ anterior estar verde.
 2. **Jolt atrás de uma interface nossa** (`dao::physics::World`), com backend
    "nulo" e backend Jolt. O jogo continua no backend nulo; o build passa a linkar
    Jolt (linha em `THIRD_PARTY.md` neste commit).
+   **Feito (fase 42.2):** Jolt vendido em `native/third_party/JoltPhysics/`
+   (MIT, `188b780e`), backends `make_null_world()`/`make_jolt_world()`, teste
+   hermético `dao-physics-world-tests` (queda de caixa em piso caixa/malha).
 3. **Estática da área no Jolt.** ARL `NxuStream` (fase 38 já decodifica a tabela de
    objetos) → triangle mesh/convexos no Jolt; teste: soltar uma caixa em
    `lak401d` e conferir que ela repousa no piso **visual** (3,83 m), não no 1,256 do

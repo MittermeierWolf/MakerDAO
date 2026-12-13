@@ -18,6 +18,7 @@ cobre o trabalho dos contribuidores, não o binário do jogo.
 | **xoreos `src/sound/fmodeventfile.cpp`** (adaptado, parte verificada) | GPLv3 | header, tabela de wave banks e árvore de categorias do `.fev`, em `src/dao_port/fev.py` e `native/src/audio/fev.cpp` | commit `6774724`; a seção de eventos foi medida e **não** segue esse layout (ver fase 40) |
 | FreeType | FreeType License (BSD-style) / GPLv2 dual | opcional para texto da HUD: rasteriza um TTF do sistema num atlas; sem ele o runtime usa a fonte 5x7 embutida (`native/src/ui/font_face.cpp`, `DAO_HAVE_FREETYPE`) | sistema |
 | FFmpeg (`libavcodec`/`libavformat`) | LGPL-2.1+ | opcional para `.bik`/`.fsb`: decoders `binkvideo`, `binkaudio_dct`, `binkaudio_rdft`; demuxers `bink`, `fsb` — verificados na máquina | sistema |
+| **Jolt Physics** (`native/third_party/JoltPhysics/`) | MIT | solver de corpo rígido atrás de `dao::physics::World` (`native/src/physics/world.cpp`): shapes caixa/esfera/cápsula/malha, `step`, consulta de pose; `CharacterVirtual` planejado | commit `188b780ec42eeb4f70464864e7f16dee7ea98968` (v5.7.0); `LICENSE` preservada; só o núcleo é compilado (compute/hair/cloth, samples, testes, instalação, LTO e `-Werror` desligados) |
 
 ## Disponível sob GPLv3 (apto a incorporar)
 
