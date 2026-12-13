@@ -77,12 +77,13 @@ def test_get_local_string_answers_empty_when_absent():
 
 
 def test_an_unimplemented_engine_function_names_itself():
-    # 486 is SetMusicIntensity: it needs the audio state machine, so it stays out.
-    body = bytes([0x05, 0x00]) + struct.pack(">H", 486) + bytes([0x00])
+    # 399 is GetFollowerState: it needs follower state semantics the runtime does not
+    # model, so it stays out.
+    body = bytes([0x05, 0x00]) + struct.pack(">H", 399) + bytes([0x00])
     with pytest.raises(UnimplementedRoutine) as error:
         _run(body)
-    assert error.value.routine == 486
-    assert "486" in str(error.value)
+    assert error.value.routine == 399
+    assert "399" in str(error.value)
 
 
 def test_get_event_type_refuses_without_a_numeric_type():
