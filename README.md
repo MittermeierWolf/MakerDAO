@@ -174,6 +174,13 @@ nunca voltam para a CPU. A escala acompanha a altura do quadro (1x a cada 480
 linhas), então 1080p sai em 2x. `DAO_HUD_DEBUG=1` imprime viewport, escala e o
 primeiro vértice do HUD.
 
+**Física (decidido, ainda não integrado).** O solver será o **Jolt Physics** (MIT),
+alimentado pelos nossos leitores do dado cozido do jogo — `.phy` (GFF4 `PHY V0.1`
+com chunks `NXS`/`MESH`), `.opf` e o blob `NXUSTREAM` do `.arl`. Nenhum PhysX atual
+abre essa serialização 2.8, então o leitor é nosso com qualquer motor; o que se evita
+é reescrever o solver. Justificativa, alternativas e plano em etapas:
+`docs/native/phase-42-fisica-e-estado.md`.
+
 **Fonte.** O texto da HUD usa um TTF do sistema via FreeType (opcional no build):
 19 px a 1080p, sem blocos. `--font <arquivo.ttf>` escolhe outro arquivo e `--no-font`
 volta para a fonte 5x7 embutida. Sem FreeType instalado o build continua, só com a 5x7.

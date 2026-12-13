@@ -1,5 +1,41 @@
 # Project State
 
+## Estado atual (handoff — leia isto primeiro)
+
+O port joga o começo do jogo: menu real → escolher origem → área com atores
+texturizados → andar com nav+colisão → conversar e escolher respostas. Física de
+verdade ainda **não** existe; a decisão de usar **Jolt Physics** (MIT) com os nossos
+leitores de `.phy`/`.opf`/`.arl` está registrada em
+`docs/native/phase-42-fisica-e-estado.md`.
+
+Números deste estado: `ctest` 37/37, `pytest` 425, paridade do VM 253/253.
+Quadro por software 1080p com 40 criaturas: 19,6 ms (`draw` 2,8 + `resolve` 15,9).
+
+Comandos (fish):
+
+```fish
+set -x ROOT '/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition'
+cmake --build native/build
+.venv/bin/pytest -q                    # oráculo
+ctest --test-dir native/build          # runtime
+./native/build/dao-game "$ROOT" --menu native/build/menu/title
+```
+
+Verificação sem janela (não abre nada no desktop):
+
+```fish
+SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castle_cousland \
+    --limit 40 --offscreen native/build/scratch/check.bmp --width 1920 --height 1080
+```
+
+Próximos três passos, em ordem:
+
+1. `dao-physics-probe`: despejar `.phy`/`.opf`/`.arl` em JSON e comparar com o oráculo
+   (fase 42, etapa 1).
+2. Interface `dao::physics::World` com backend nulo + backend Jolt (etapa 2).
+3. Estática da área no Jolt e o teste da caixa em `lak401d` (etapa 3) — é o que
+   resolve o piso 1,256 vs 3,83 já registrado.
+
 ## Objective
 
 Construir uma reimplementação nativa e multiplataforma de Dragon Age:
@@ -22,6 +58,12 @@ de referência e dados.
 ## Decisions
 
 - Primeiro alvo: Linux x86_64.
+- **Física**: motor pronto, não reescrito. **Jolt Physics (MIT)** como solver, alimentado
+  pelos nossos leitores do dado cozido do jogo (`.phy` GFF4 `PHY V0.1` com chunks
+  `NXS`/`MESH`, `.opf`, blob `NXUSTREAM` do `.arl`) — nenhum PhysX atual lê essa
+  serialização 2.8, então o leitor é nosso de qualquer forma. PhysX 5 (BSD-3) fica
+  documentado como alternativa; sua vantagem (GPU/CUDA) não resolve o gargalo medido,
+  que é rasterização. Ver `docs/native/phase-42-fisica-e-estado.md`.
 - Arquitetura futura: core multiplataforma com backends Linux/Windows.
 - REA: 6.9.0; Ghidra: 12.2; Temurin JDK: 25.0.5.
 - O launcher e os instaladores Windows não serão portados literalmente.
