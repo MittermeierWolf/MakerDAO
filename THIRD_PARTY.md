@@ -37,6 +37,15 @@ copyright do xoreos/nwnxee no topo do arquivo derivado.
 |---|---|---|---|
 | `NWNXLib/API/API/CVirtualMachine*.hpp` | — | contrato de VM (tipos de pilha, tabela de comandos, limites) | desenho, não código |
 
+### Fatos extraídos, sem código copiado
+
+- **xoreos** (`6774724d5c05e09ce0d01e00b8b62f956ddcb74b`), GPLv3:
+  `src/aurora/nwscript/ncsfile.cpp` e `ncsfile.h` foram lidos para a tabela de
+  opcodes do NWScript, os códigos de tipo de instrução (0 nenhum, 1 direto, 3 int,
+  4 float, 5 string, 6 objeto, 96 recurso, 16–19 tipos do motor) e os tamanhos de
+  operando por opcode. Nenhuma linha copiada: `src/dao_port/ncs.py` é implementação
+  própria guiada por esses fatos.
+
 ## Avaliados e não incorporáveis
 
 | Projeto | Licença | O que tem de útil | Por que fica de fora |
