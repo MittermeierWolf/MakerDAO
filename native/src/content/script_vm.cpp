@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,6 +23,12 @@ constexpr std::uint16_t kGetEventCreator = 109;
 constexpr std::uint16_t kGetEventType = 111;
 constexpr std::uint16_t kIsFollower = 129;
 constexpr std::uint16_t kGetObjectActive = 141;
+constexpr std::uint16_t kGetStringLength = 96;
+constexpr std::uint16_t kStringToInt = 51;
+constexpr std::uint16_t kGetEventInteger = 113;
+constexpr std::uint16_t kIsStringEmpty = 104;
+constexpr std::uint16_t kGetEventString = 119;
+constexpr std::uint16_t kSetMusicIntensity = 486;
 constexpr std::uint16_t kGetEventObject = 117;
 constexpr std::uint16_t kGetModule = 224;
 constexpr std::uint16_t kGetHero = 502;
@@ -489,10 +496,35 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     const Value& name_value = arguments[arguments.size() - 2];
     const auto name = name_value.kind == ValueKind::text ? name_value.text : std::string();
     const Value value = arguments.back();
-    variables_[name] = routine == kSetLocalString
-                           ? VariableValue::from_text(value.kind == ValueKind::text ? value.text
-                                                                                   : std::string())
-                           : VariableValue::from_int(as_int(value));
+    // ``SetLocalString`` stores the textual form of whatever arrived: the oracle keeps
+    // the raw value and stringifies on read, so an integer written this way must read
+    // back as "1", not as an empty string.
+    if (routine == kSetLocalString) {
+      std::string text;
+      switch (value.kind) {
+        case ValueKind::text:
+          text = value.text;
+          break;
+        case ValueKind::integer:
+          text = std::to_string(value.integer);
+          break;
+        case ValueKind::floating: {
+          std::ostringstream formatted;
+          formatted << value.floating;
+          text = formatted.str();
+          break;
+        }
+        case ValueKind::object:
+          text = value.object.tag;
+          break;
+        case ValueKind::event:
+          text = value.event.kind;
+          break;
+      }
+      variables_[name] = VariableValue::from_text(std::move(text));
+    } else {
+      variables_[name] = VariableValue::from_int(as_int(value));
+    }
     result_.writes.emplace_back(routine == kSetLocalString ? "SetLocalString" : "SetLocalInt",
                                 name);
     return make_int(1);
@@ -644,6 +676,48 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       event.kind = "none";
     }
     return make_event(std::move(event));
+  }
+  if (routine == kStringToInt) {
+    // int StringToInt(string sNumber): leading integer, 0 when it is not a number.
+    const std::string text =
+        !arguments.empty() && arguments[0].kind == ValueKind::text ? arguments[0].text
+                                                                  : std::string();
+    try {
+      std::size_t consumed = 0;
+      const auto value = std::stoll(text, &consumed);
+      return make_int(consumed == 0 ? 0 : value);
+    } catch (const std::exception&) {
+      return make_int(0);
+    }
+  }
+  if (routine == kGetEventInteger) {
+    // This runtime's events carry no integers besides their type, and the index the
+    // engine assigns to it is not measured: answer 0 rather than guess.
+    return make_int(0);
+  }
+  if (routine == kGetStringLength) {
+    const std::string text =
+        !arguments.empty() && arguments[0].kind == ValueKind::text ? arguments[0].text
+                                                                  : std::string();
+    return make_int(static_cast<std::int64_t>(text.size()));
+  }
+  if (routine == kIsStringEmpty) {
+    const std::string text =
+        !arguments.empty() && arguments[0].kind == ValueKind::text ? arguments[0].text
+                                                                  : std::string();
+    return make_int(text.empty() ? 1 : 0);
+  }
+  if (routine == kGetEventString) {
+    // This runtime's events carry no strings; empty is the honest answer.
+    return make_text("");
+  }
+  if (routine == kSetMusicIntensity) {
+    DispatchedEvent event;
+    event.event_id = 0;
+    event.param1 = static_cast<std::int32_t>(as_int(argument(0)));
+    event.event_type = "music_intensity";
+    result_.dispatched.push_back(std::move(event));
+    return make_int(1);
   }
   if (routine == kGetEventObject) {
     const Value event_value = argument(0);
@@ -851,7 +925,15 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
         }
       }
     } else {
-      result_.halted = "unimplemented opcode 0x" + std::to_string(opcode);
+      // Hex, matching the oracle: printing the decimal value under a "0x" prefix is
+      // how 0x32 (50) came out as "0x50" and looked like a different instruction.
+      {
+        const char* digits = "0123456789abcdef";
+        std::string hex = "unimplemented opcode 0x";
+        hex.push_back(digits[(opcode >> 4) & 0x0F]);
+        hex.push_back(digits[opcode & 0x0F]);
+        result_.halted = hex;
+      }
       return result_;
     }
     pc_ = start + instruction.size;

@@ -55,6 +55,12 @@ GET_EVENT_TYPE = 111
 
 IS_FOLLOWER = 129
 GET_OBJECT_ACTIVE = 141
+GET_STRING_LENGTH = 96
+STRING_TO_INT = 51
+GET_EVENT_INTEGER = 113
+IS_STRING_EMPTY = 104
+GET_EVENT_STRING = 119
+SET_MUSIC_INTENSITY = 486
 GET_EVENT_OBJECT = 117
 GET_MODULE = 224
 GET_HERO = 502
@@ -76,6 +82,12 @@ SET_LOCAL_STRING = 70
 ROUTINE_NAMES = {
     IS_FOLLOWER: "IsFollower",
     GET_OBJECT_ACTIVE: "GetObjectActive",
+    GET_STRING_LENGTH: "GetStringLength",
+    STRING_TO_INT: "StringToInt",
+    GET_EVENT_INTEGER: "GetEventInteger",
+    IS_STRING_EMPTY: "IsStringEmpty",
+    GET_EVENT_STRING: "GetEventString",
+    SET_MUSIC_INTENSITY: "SetMusicIntensity",
     GET_EVENT_OBJECT: "GetEventObject",
     GET_MODULE: "GetModule",
     GET_HERO: "GetHero",
@@ -377,12 +389,14 @@ class Machine:
             text = str(arguments[0].data) if arguments else ""
             start = int(arguments[1].data) if len(arguments) > 1 else 0
             count = int(arguments[2].data) if len(arguments) > 2 else 0
-            return _text(text[max(0, start):max(0, start) + max(0, count)])
+            encoded = text.encode("utf-8")
+            begin = max(0, start)
+            return _text(encoded[begin:begin + max(0, count)].decode("utf-8", "replace"))
         if routine == FIND_SUBSTRING:
             # int FindSubString(string sString, string sSubString, int nStart = 0) —
             # the first parameter is popped first, so the text comes first here.
-            haystack = str(arguments[0].data) if arguments else ""
-            needle = str(arguments[1].data) if len(arguments) > 1 else ""
+            haystack = (str(arguments[0].data) if arguments else "").encode("utf-8")
+            needle = (str(arguments[1].data) if len(arguments) > 1 else "").encode("utf-8")
             start = int(arguments[2].data) if len(arguments) > 2 else 0
             return _int(haystack.find(needle, max(0, start)))
         if routine == GET_OBJECT_BY_TAG:
@@ -421,6 +435,41 @@ class Machine:
             return _int(1)
         if routine == GET_CURRENT_EVENT:
             return Value(TYPE_EVENT, self.event or GameEvent(kind="none", creator=ObjectRef()))
+        if routine == STRING_TO_INT:
+            # int StringToInt(string sNumber) — leading integer, 0 when it is not a
+            # number, which is what the language's conversion does.
+            text = str(arguments[0].data) if arguments else ""
+            try:
+                return _int(int(text.strip()))
+            except ValueError:
+                return _int(0)
+        if routine == GET_EVENT_INTEGER:
+            # int GetEventInteger(event evEvent, int nIndex) — this runtime's events
+            # carry no integers besides their type, and which index the engine assigns
+            # to that is not measured, so the answer is 0 rather than a guess.
+            return _int(0)
+        if routine == GET_STRING_LENGTH:
+            # The engine counts **bytes** in its UTF-8 buffer, not code points: text
+            # from the talk table carries accents, and counting characters made this
+            # routine disagree with the runtime on every accented line.
+            text = str(arguments[0].data) if arguments else ""
+            return _int(len(text.encode("utf-8")))
+        if routine == IS_STRING_EMPTY:
+            text = str(arguments[0].data) if arguments else ""
+            return _int(1 if not text else 0)
+        if routine == GET_EVENT_STRING:
+            # string GetEventString(event evEvent, int nIndex) — this runtime's events
+            # carry no strings, so the answer is empty rather than invented.
+            return _text("")
+        if routine == SET_MUSIC_INTENSITY:
+            # void SetMusicIntensity(int nIntensity): recorded for the audio layer, not
+            # simulated here.
+            intensity = int(arguments[0].data) if arguments else 0
+            self.result.dispatched.append(
+                DispatchedEvent(event_id=0, object_tag="", target_tag="", param1=intensity,
+                                param2=0, string1="", string2="",
+                                event_type="music_intensity"))
+            return _int(1)
         if routine == GET_EVENT_OBJECT:
             event_value = arguments[0] if arguments else Value(TYPE_EVENT, GameEvent())
             index = int(arguments[1].data) if len(arguments) > 1 else 0

@@ -1026,6 +1026,17 @@ de referência e dados.
   Medido com contexto de evento (`trigger_enter`, tipo 8): **57 de 253** scripts
   completam (`retn`), contra 5 sem evento. Cauda restante: 104 (28), 399 (28), 96 (16)
   — rotinas de IA/efeitos/música que exigem estado que o runtime ainda não tem.
+- **Rotinas de texto e de evento (lote 2)**: `GetStringLength` (96), `StringToInt` (51),
+  `IsStringEmpty` (104), `GetEventInteger` (113), `GetEventString` (119) e
+  `SetMusicIntensity` (486, registrado como `music_intensity` em `dispatched`).
+  **Fato medido**: `GetStringLength` conta **bytes UTF-8**, não caracteres — contar
+  caracteres fazia o oráculo divergir do runtime em toda linha acentuada.
+  **Formatação**: a mensagem de opcode desconhecido no C++ imprimia o valor decimal sob
+  o prefixo `0x` (`0x32` saía como `0x50`), o que parecia instrução diferente.
+  Com contexto de evento: **63 de 253** scripts completam.
+  **Divergência aberta (1 de 253)**: `astest.ncs` — a escrita `SetLocalString`
+  coincide, mas a leitura em 504 dá `"1"` no oráculo e `""` no runtime. Registrado com
+  evidência; não fechado.
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do

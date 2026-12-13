@@ -1358,3 +1358,27 @@ dizem 0: referência sem tag não é válida.
 
 A cauda restante é IA, efeitos, música e temporizadores — estado que o runtime não
 possui, e implementar por palpite seria pior do que parar aqui.
+
+
+## Rotinas de texto, e duas divergências que valeram achado
+
+Segundo lote, todas determinadas por `script.ldf`: `GetStringLength` (96),
+`StringToInt` (51), `IsStringEmpty` (104), `GetEventInteger` (113),
+`GetEventString` (119) e `SetMusicIntensity` (486, registrada como evento
+`music_intensity` para a camada de áudio).
+
+Dois defeitos apareceram na varredura e foram corrigidos:
+
+1. **`GetStringLength` conta bytes, não caracteres.** O oráculo usava `len(str)` e o
+   runtime, bytes; em qualquer linha acentuada o resultado divergia e o script tomava
+   outro ramo. Agora o oráculo mede `len(text.encode("utf-8"))`, como o motor.
+2. **A mensagem de opcode desconhecido imprimia decimal com prefixo hexadecimal** —
+   `0x32` (50) saía como `"0x50"`, o que me fez caçar instrução inexistente por várias
+   medições. Formatado em hexadecimal nos dois lados.
+
+Com contexto de evento: **63 de 253** scripts completam.
+
+**Aberto, com evidência**: `astest.ncs`. A escrita `SetLocalString(oObject,
+"RUNSCRIPT_VAR", <valor>)` acontece nos dois lados, mas a leitura em 504 devolve `"1"`
+no oráculo e `""` no runtime — ou seja, o valor gravado difere. Não fechei isso; fica
+registrado em vez de escondido atrás de um número arredondado.
