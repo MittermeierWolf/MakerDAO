@@ -15,16 +15,17 @@ and the argument count, followed by that many variable-length arguments, and
 The walk is only accepted when it consumes exactly the declared program length: a
 partial parse is a wrong table, not a short script.
 
-STATUS — **not yet complete**. The header, the opcode list, the per-instruction type
-byte and the fixed operand sizes are established and tested, but the retail script
-``gen00tr_talk.ncs`` stops walking at offset 165, right after the ``action`` at 158.
-The bytes there are ``05 00 00 6f 01 01 01 | ff ff ff f8 00 04``: reading the
-``action`` as type + u16 routine + u8 argc + one sized argument (7 bytes) leaves
-0xFF where an opcode must be, while 5 bytes (type + u16 + u8, no arguments) lands
-exactly on a ``cpdownsp`` whose operands (u32 −8, u16 4) decode cleanly. So the
-argument-count byte at 162 is not being interpreted the way this reader assumes;
-that single byte is the open question. Nothing downstream should rely on this
-module until it walks a retail script end to end.
+**``action`` never carries inline arguments.** It is always five bytes: type byte,
+``u16`` routine, ``u8`` argument count. The values were pushed by the preceding
+instructions, which is what the argument count refers to. Reading xoreos' layout
+(type + routine + count + inline arguments) desynchronises the walk after the first
+call — that cost one wrong turn, and the evidence that settled it is four tiny
+scripts (``merchant_core``, ``zz_upgrade``, ``zz_test_restriction``, ``fillstamina``,
+``georg``) where a five-byte ``action`` lands exactly on the trailing ``retn`` while
+seven bytes lands on garbage.
+
+With that, **all 253 scripts of ``packages/core/data/designerscripts.rim`` walk to
+exactly their declared length**; ``gen00tr_talk.ncs`` included.
 """
 
 from __future__ import annotations
@@ -173,25 +174,15 @@ class NcsScript:
 def _read_action(data: bytes, offset: int, script: NcsScript) -> int:
     """Parse an ``action`` body after its type byte; returns the total size.
 
-    Layout: ``u16`` routine, ``u8`` argument count, then per argument a ``u8`` size
-    followed by that many bytes. There is **no** declared instruction size — the
-    argument count is what bounds the instruction.
+    Layout: ``u16`` routine, ``u8`` argument count — and nothing else. The arguments
+    themselves were pushed by the preceding instructions; this engine's compiler does
+    not inline them.
     """
     if offset + 3 > len(data):
         raise NcsError(f"truncated action header at {offset}")
-    action_id = struct.unpack_from(">H", data, offset)[0]
-    argument_count = data[offset + 2]
-    cursor = offset + 3
-    for _ in range(argument_count):
-        if cursor >= len(data):
-            raise NcsError(f"truncated action argument at {cursor}")
-        argument_size = data[cursor]
-        cursor += 1 + argument_size
-        if cursor > len(data):
-            raise NcsError(f"action argument overruns at {cursor}")
-    script.instructions[-1].action_id = action_id
-    script.instructions[-1].arguments = argument_count
-    return 2 + 3 + (cursor - (offset + 3))
+    script.instructions[-1].action_id = struct.unpack_from(">H", data, offset)[0]
+    script.instructions[-1].arguments = data[offset + 2]
+    return 2 + 3
 
 
 def _read_const(data: bytes, type_byte: int, offset: int, script: NcsScript) -> int:

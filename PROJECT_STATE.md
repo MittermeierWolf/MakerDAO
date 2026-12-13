@@ -864,15 +864,17 @@ de referência e dados.
   o FNV do oráculo sobre os mesmos bytes. O outro gatilho cruzado é **região de
   som** (`Type = 4`, `ReverbPreset "DA custom large chamber"`, `SoundList`), sem
   `TemplateResRef` — nem todo gatilho é transição.
-- **NWScript (`.ncs`) — parcial e registrado como tal**: `src/dao_port/ncs.py` lê
-  cabeçalho (`NCS V1.0`, `0x42`, u32 com o tamanho **do arquivo inteiro**), a lista
-  de opcodes, o byte de tipo por instrução e os tamanhos fixos de operando. O
-  `gen00tr_talk.ncs` (9.106 bytes) para em **offset 165**, logo depois do `action`
-  em 158: ler tipo + u16 rotina + u8 argc + 1 argumento (7 bytes) deixa `0xFF` onde
-  devia haver opcode, enquanto 5 bytes caem exatamente num `cpdownsp` cujos
-  operandos (u32 −8, u16 4) decodificam limpos. O byte 162 (argc) é a pergunta
-  aberta. 8 testes fixam cabeçalho, tipos e a recusa; **nada a jusante deve confiar
-  neste leitor** até ele andar um script retail inteiro.
+- **NWScript (`.ncs`) decodificado**: `src/dao_port/ncs.py` lê cabeçalho
+  (`NCS V1.0`, `0x42`, u32 com o tamanho **do arquivo inteiro**), opcode + byte de
+  tipo por instrução, e **`action` tem sempre 5 bytes** (tipo, u16 rotina, u8
+  contagem de argumentos) — os argumentos **não** vêm embutidos, foram empilhados
+  pelas instruções anteriores; foi o layout do xoreos (com argumentos inline) que
+  desalinhava a leitura em offset 165. Com isso, **253/253 scripts de
+  `designerscripts.rim` andam até o comprimento declarado**, incluindo
+  `gen00tr_talk.ncs`: **1.363 instruções**, 56 rotinas distintas, e as strings do
+  gatilho — `TRIG_TALK_SPEAKER`, `TRIG_TALK_REPEAT`, `TRIG_TALK_DIALOG_OVERRIDE`,
+  `TRIG_TALK_SET_PLOT`, `TRIG_TALK_SET_FLAG`, `TRIG_TALK_SET_PLOT2`.
+  10 testes no oráculo (2 deles varrem o corpus retail).
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.

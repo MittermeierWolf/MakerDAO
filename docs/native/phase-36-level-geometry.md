@@ -353,6 +353,24 @@ O digest do `.ncs` bate com o FNV-1a 64 calculado no oráculo Python sobre os me
 9.106 bytes — o caminho canalizado (ARE → `.utt` → `.ncs`) está verificado dos dois
 lados.
 
+### O script do gatilho, decodificado
+
+`gen00tr_talk.ncs` agora é lido por inteiro: **1.363 instruções**, 56 rotinas de
+motor distintas, digest `bbbcd842c51c2b03`. A tabela de opcodes, os códigos de tipo
+(0 nenhum, 1 direto, 3 int, 4 float, 5 string, 6 objeto, 96 recurso) e os tamanhos
+de operando vieram de fatos do xoreos (GPLv3, registrado em `THIRD_PARTY.md`), mas o
+layout do `action` **não**: o xoreos lê argumentos embutidos, e essa leitura
+desalinha a varredura em offset 165. Nos scripts pequenos do jogo
+(`merchant_core`, `zz_upgrade`, `zz_test_restriction`, `fillstamina`, `georg`) o
+`action` cai sempre em 5 bytes e a instrução seguinte é o `retn` final; com 5 bytes,
+**253/253 scripts do `designerscripts.rim` andam até o comprimento declarado**.
+
+As strings do gatilho dizem o que ele faz: `TRIG_TALK_SPEAKER`, `TRIG_TALK_REPEAT`,
+`TRIG_TALK_DIALOG_OVERRIDE`, `TRIG_TALK_SET_PLOT`, `TRIG_TALK_SET_FLAG`,
+`TRIG_TALK_SET_PLOT2` — é o gatilho de conversa do Genitivi, não uma cena: o
+"intro" no nome se refere à conversa de entrada, e o script lê variáveis locais do
+objeto para decidir se fala, repete ou abre um diálogo específico.
+
 O segundo gatilho cruzado **não é de script**: não tem `TemplateResRef` nem `Tag`;
 tem `Type = 4`, `ReverbPreset = "DA custom large chamber"` e `SoundList` — é uma
 região de som/reverb. Ou seja, "gatilho cruzado" não implica transição de área, e
