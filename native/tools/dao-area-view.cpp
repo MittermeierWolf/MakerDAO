@@ -36,7 +36,10 @@
 #include "dao/hash/fnv1a.hpp"
 #include "dao/input/keyboard.hpp"
 #include "dao/ui/font5x7.hpp"
+#include "dao/content/dialog.hpp"
+#include "dao/content/talk_table.hpp"
 #include "dao/ui/hud.hpp"
+#include "dao/world/area_templates.hpp"
 #include "dao/render/placement.hpp"
 #include "dao/render/render.hpp"
 #include "dao/world/appearance.hpp"
@@ -989,6 +992,7 @@ struct Accumulator {
 struct HudMeshes {
   dao::render::MeshData gold;
   dao::render::MeshData white;
+  dao::render::MeshData panel;
   bool registered = false;
 
   void register_with(dao::render::Backend& backend) {
@@ -997,6 +1001,7 @@ struct HudMeshes {
     }
     backend.mark_dynamic(gold);
     backend.mark_dynamic(white);
+    backend.mark_dynamic(panel);
     registered = true;
   }
 };
@@ -1014,37 +1019,38 @@ void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int widt
   meshes.white.vertices.clear();
   meshes.white.indices.clear();
 
-  const int line = dao::ui::kGlyphHeight + 4;
-  const int margin = 8;
+  const int unit = dao::ui::hud_scale(height, pixel_scale);
+  const int line = (dao::ui::kGlyphHeight + 4) * unit;
+  const int margin = 8 * unit;
   int y = margin;
 
   char buffer[256];
   std::snprintf(buffer, sizeof(buffer), "AREA %.*s", static_cast<int>(area.size()), area.data());
-  dao::ui::append_text(meshes.gold, buffer, margin, y, 2 * pixel_scale, width, height);
-  y += line * 2 * pixel_scale;
+  dao::ui::append_text(meshes.gold, buffer, margin, y, 2 * unit, width, height);
+  y += line * 2;
 
   std::snprintf(buffer, sizeof(buffer), "MODE %.*s  FRAME %d", static_cast<int>(mode.size()),
                 mode.data(), frame);
-  dao::ui::append_text(meshes.white, buffer, margin, y, pixel_scale, width, height);
-  y += line * pixel_scale;
+  dao::ui::append_text(meshes.white, buffer, margin, y, unit, width, height);
+  y += line;
 
   if (eye != nullptr) {
     std::snprintf(buffer, sizeof(buffer), "EYE %.1f %.1f %.1f", eye[0], eye[1], eye[2]);
-    dao::ui::append_text(meshes.white, buffer, margin, y, pixel_scale, width, height);
-    y += line * pixel_scale;
+    dao::ui::append_text(meshes.white, buffer, margin, y, unit, width, height);
+    y += line;
   }
   if (player != nullptr) {
     std::snprintf(buffer, sizeof(buffer), "PLAYER %.1f %.1f  TRAVEL %.1f M  BLOCKED %.0f",
                   player[0], player[1], travelled, blocked);
-    dao::ui::append_text(meshes.white, buffer, margin, y, pixel_scale, width, height);
-    y += line * pixel_scale;
+    dao::ui::append_text(meshes.white, buffer, margin, y, unit, width, height);
+    y += line;
   }
   if (!target.empty()) {
-    dao::ui::append_text(meshes.gold, target, margin, y, pixel_scale, width, height);
+    dao::ui::append_text(meshes.gold, target, margin, y, unit, width, height);
   }
-  dao::ui::append_text(meshes.white, "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  SHIFT BOOST  ESC QUIT",
-                       margin, height / pixel_scale - margin - dao::ui::kGlyphHeight,
-                       pixel_scale, width, height);
+  dao::ui::append_text(meshes.white, "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  SHIFT BOOST  T TALK",
+                       margin, height / pixel_scale - margin - dao::ui::kGlyphHeight * unit,
+                       unit, width, height);
 
   meshes.register_with(backend);
   if (std::getenv("DAO_HUD_DEBUG") != nullptr) {
@@ -1077,6 +1083,224 @@ void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int widt
   };
   draw(meshes.white, 0.92F, 0.92F, 0.92F);
   draw(meshes.gold, 0.84F, 0.75F, 0.47F);
+}
+
+/// Talk-table text, merged once: core first, module second, because the module table owns
+/// the ids a conversation actually uses.
+using TalkTexts = std::map<std::uint32_t, std::string>;
+
+void merge_talk_table(const std::filesystem::path& path, TalkTexts& texts) {
+  if (!std::filesystem::exists(path)) {
+    return;
+  }
+  const auto table = dao::content::read_talk_table(path);
+  for (const auto& entry : table.entries) {
+    texts[entry.string_id] = entry.text;
+  }
+}
+
+/// Resolves every ``.tlk`` the install ships, the way the game layers them.
+[[nodiscard]] TalkTexts load_talk_tables(const std::filesystem::path& root) {
+  TalkTexts texts;
+  const auto core = root / "packages" / "core" / "data" / "talktables";
+  if (std::filesystem::exists(core)) {
+    for (const auto& entry : std::filesystem::directory_iterator(core)) {
+      if (entry.is_regular_file() && entry.path().extension() == ".tlk") {
+        merge_talk_table(entry.path(), texts);
+      }
+    }
+  }
+  const auto modules = root / "modules";
+  if (std::filesystem::exists(modules)) {
+    for (const auto& module : std::filesystem::directory_iterator(modules)) {
+      const auto tables = module.path() / "data" / "talktables";
+      if (!std::filesystem::exists(tables)) {
+        continue;
+      }
+      for (const auto& entry : std::filesystem::directory_iterator(tables)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".tlk") {
+          merge_talk_table(entry.path(), texts);
+        }
+      }
+    }
+  }
+  return texts;
+}
+
+/// A conversation as the player sees it: one line at a time, ``Space`` advancing.
+struct Dialogue {
+  std::string title;  ///< e.g. ``bhn100cr_duncan``
+  std::vector<dao::content::DialogStep> steps;
+  std::size_t index = 0;
+  bool active = false;
+
+  [[nodiscard]] const dao::content::DialogStep* current() const {
+    return index < steps.size() ? &steps[index] : nullptr;
+  }
+  /// Returns true while there is still a line to show.
+  bool advance() {
+    if (!active) {
+      return false;
+    }
+    if (index + 1 >= steps.size()) {
+      active = false;
+      return false;
+    }
+    ++index;
+    return true;
+  }
+};
+
+/// Loads ``<template>.utc``, follows its ``Conversation`` resref and walks the graph.
+/// Returns false with ``reason`` set when the creature simply has nothing to say.
+bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& texts,
+                    const AreaObject& object, Dialogue& dialogue, std::string& reason) {
+  if (!object.template_resref.has_value()) {
+    reason = "creature has no template";
+    return false;
+  }
+  const std::string template_name = *object.template_resref + ".utc";
+  const auto payload = manager.read(template_name);
+  const auto area_template =
+      dao::world::read_area_template_bytes(payload, template_name, template_name);
+  // Creatures carry ``DialogResRef``; ``Conversation`` is the placeable (UTP) field. Both
+  // point at a ``.dlg``, so accept either and let the field name say which it was.
+  const auto& resref = area_template.dialog_resref.has_value() ? area_template.dialog_resref
+                                                              : area_template.conversation;
+  if (!resref.has_value() || resref->empty()) {
+    reason = "creature has no dialog resref";
+    return false;
+  }
+  const std::string& conversation = *resref;
+  const auto dialog_payload = manager.read(conversation + ".dlg");
+  const auto dialog = dao::content::read_dlg_bytes(dialog_payload, conversation);
+  const std::string owner = object.tag.value_or(std::string{"OWNER"});
+  // Nodes without text are direction/animation cues, not lines: a blank box is worse than
+  // skipping them. Unresolved strrefs also land here, which the terminal report makes
+  // visible instead of hiding.
+  const auto walk = dao::content::walk_dialog(dialog, texts, 0, owner, 6, 60);
+  std::size_t blank = 0;
+  for (const auto& step : walk) {
+    if (step.text.empty()) {
+      ++blank;
+      continue;
+    }
+    dialogue.steps.push_back(step);
+  }
+  if (blank > 0) {
+    std::printf("talk: %s: %zu line(s) with no text (unresolved strref or silent node)\n",
+                conversation.c_str(), blank);
+  }
+  dialogue.index = 0;
+  dialogue.title = conversation;
+  dialogue.active = !dialogue.steps.empty();
+  if (!dialogue.active) {
+    reason = "conversation has no text";
+    return false;
+  }
+  return true;
+}
+
+/// Picks the creature closest to ``(x, y)`` that actually has something to say.
+bool begin_nearest_dialogue(dao::content::ResourceManager& manager, const TalkTexts& texts,
+                            const std::vector<const AreaObject*>& creatures, double x, double y,
+                            Dialogue& dialogue) {
+  std::vector<std::pair<double, const AreaObject*>> ordered;
+  ordered.reserve(creatures.size());
+  for (const auto* creature : creatures) {
+    const double dx = creature->position[0] - x;
+    const double dy = creature->position[1] - y;
+    ordered.emplace_back(std::sqrt(dx * dx + dy * dy), creature);
+  }
+  std::sort(ordered.begin(), ordered.end(),
+            [](const auto& left, const auto& right) { return left.first < right.first; });
+  // Nearest first, but every creature is a candidate: in most areas the ones with a
+  // conversation are a small minority and not necessarily the closest.
+  std::string last_reason;
+  for (std::size_t index = 0; index < ordered.size(); ++index) {
+    if (ordered[index].second->template_resref.has_value() &&
+        begin_dialogue(manager, texts, *ordered[index].second, dialogue, last_reason)) {
+      return true;
+    }
+  }
+  std::printf("talk: no conversation among %zu creature(s) (%s)\n", ordered.size(),
+              last_reason.empty() ? "no template" : last_reason.c_str());
+  std::fflush(stdout);
+  return false;
+}
+
+/// Prints one line to stdout so a conversation is verifiable from the terminal.
+void report_line(const Dialogue& dialogue) {
+  const auto* line = dialogue.current();
+  if (line == nullptr) {
+    return;
+  }
+  std::printf("dao: %s: %s\n", line->speaker.empty() ? "?" : line->speaker.c_str(),
+              line->text.c_str());
+  std::fflush(stdout);
+}
+
+/// Dialogue box: a translucent panel across the bottom, speaker in gold, text wrapped.
+void draw_dialogue_overlay(dao::render::Backend& backend, HudMeshes& meshes, int width,
+                           int height, const Dialogue& dialogue, int pixel_scale = 1) {
+  const auto* line = dialogue.current();
+  if (!dialogue.active || line == nullptr) {
+    return;
+  }
+  meshes.gold.vertices.clear();
+  meshes.gold.indices.clear();
+  meshes.white.vertices.clear();
+  meshes.white.indices.clear();
+  meshes.panel.vertices.clear();
+  meshes.panel.indices.clear();
+
+  const int scale = dao::ui::hud_scale(height, pixel_scale);
+  const int margin = 8 * scale;
+  const int line_height = (dao::ui::kGlyphHeight + 2) * scale;
+  const int panel_height = line_height * 5 + margin;
+  const int panel_y = height - panel_height - margin;
+  const int panel_width = width - margin * 2;
+  const int max_characters = (panel_width - margin * 2) / (dao::ui::kGlyphAdvance * scale);
+
+  dao::ui::append_solid_rect(meshes.panel, margin, panel_y, panel_width, panel_height, width,
+                             height);
+
+  int y = panel_y + margin / 2;
+  char header[256];
+  std::snprintf(header, sizeof(header), "%s  %s", dialogue.title.c_str(),
+                line->speaker.empty() ? "SPEAKER" : line->speaker.c_str());
+  dao::ui::append_text(meshes.gold, header, margin * 2, y, scale, width, height);
+  y += line_height + (2 * scale);
+
+  dao::ui::append_text_wrapped(meshes.white, line->text, margin * 2, y, scale, max_characters,
+                               width, height);
+
+  char footer[128];
+  std::snprintf(footer, sizeof(footer), "%zu/%zu  SPACE NEXT  ESC CLOSE", dialogue.index + 1,
+                dialogue.steps.size());
+  dao::ui::append_text(meshes.white, footer, margin * 2, panel_y + panel_height - margin * 2,
+                       scale, width, height);
+
+  meshes.register_with(backend);
+  const auto draw = [&](dao::render::MeshData& mesh, const dao::render::Texture* texture,
+                        float red, float green, float blue, float alpha) {
+    if (mesh.vertices.empty()) {
+      return;
+    }
+    dao::render::DrawItem item;
+    item.mesh = &mesh;
+    item.texture = texture;
+    item.blend = dao::render::Blend::Alpha;
+    item.depth_test = false;
+    item.tint[0] = red;
+    item.tint[1] = green;
+    item.tint[2] = blue;
+    item.tint[3] = alpha;
+    backend.draw(item);
+  };
+  draw(meshes.panel, &dao::ui::solid_texture(), 0.04F, 0.05F, 0.06F, 0.78F);
+  draw(meshes.white, &dao::ui::glyph_atlas(), 0.92F, 0.92F, 0.92F, 1.0F);
+  draw(meshes.gold, &dao::ui::glyph_atlas(), 0.84F, 0.75F, 0.47F, 1.0F);
 }
 
 /// Minimal 24-bit BMP writer (the viewer keeps its own copy for the same reason).
@@ -1183,6 +1407,11 @@ int main(int argc, char** argv) {
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
+  // ``--talk`` starts the conversation with the nearest creature that has one, and
+  // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
+  // verified in a still frame without a keyboard.
+  bool talk_requested = false;
+  int talk_advance = 0;
   for (int index = 2; index < argc; ++index) {
     const std::string_view argument = argv[index];
     if (argument == "--area" && index + 1 < argc) {
@@ -1228,6 +1457,11 @@ int main(int argc, char** argv) {
       use_vulkan = true;
     } else if (argument == "--interactive") {
       interactive = true;
+    } else if (argument == "--talk") {
+      talk_requested = true;
+    } else if (argument == "--talk-advance" && index + 1 < argc) {
+      talk_advance = std::stoi(argv[++index]);
+      talk_requested = true;
     } else if (argument == "--markers") {
       show_markers = true;
     } else if (argument == "--tile-shrink" && index + 1 < argc) {
@@ -3039,6 +3273,34 @@ int main(int argc, char** argv) {
       bool running = true;
       int frame = 0;
       HudMeshes hud_meshes;
+      // Separate meshes: the dialogue box clears the buffers it draws into, and the
+      // backends rasterise after the whole frame is recorded, so sharing them erased the
+      // status HUD.
+      HudMeshes dialogue_meshes;
+      Dialogue dialogue;
+      TalkTexts talk_texts;
+      bool talk_texts_loaded = false;
+      const auto load_texts = [&]() -> const TalkTexts& {
+        if (!talk_texts_loaded) {
+          std::printf("talk: loading talk tables\n");
+          std::fflush(stdout);
+          talk_texts = load_talk_tables(root);
+          talk_texts_loaded = true;
+          std::printf("talk: %zu strings\n", talk_texts.size());
+          std::fflush(stdout);
+        }
+        return talk_texts;
+      };
+      // Starting a conversation needs the player's position, which the walk logic owns;
+      // the lambda reads it at call time.
+      const auto start_talk = [&]() {
+        if (begin_nearest_dialogue(manager, load_texts(), creatures, player_x, player_y,
+                                   dialogue)) {
+          std::printf("talk: %s (%zu lines)\n", dialogue.title.c_str(), dialogue.steps.size());
+          std::fflush(stdout);
+          report_line(dialogue);
+        }
+      };
       auto last = std::chrono::steady_clock::now();
       // Milliseconds since an arbitrary origin; used for pacing and the stats line.
       const auto now_ms = [] {
@@ -3161,7 +3423,35 @@ int main(int argc, char** argv) {
             // for why the scancode table is the reliable source.
             const SDL_Keycode sym = dao::input::effective_key(event.key);
             switch (sym) {
-              case SDLK_ESCAPE: running = false; break;
+              case SDLK_ESCAPE:
+                // Esc closes a conversation first; a second press leaves the area.
+                if (dialogue.active) {
+                  dialogue.active = false;
+                } else {
+                  running = false;
+                }
+                break;
+              case SDLK_t:
+                if (down_state) {
+                  if (dialogue.active) {
+                    if (dialogue.advance()) {
+                      report_line(dialogue);
+                    }
+                  } else {
+                    start_talk();
+                  }
+                }
+                break;
+              case SDLK_SPACE:
+                if (down_state && dialogue.active) {
+                  if (dialogue.advance()) {
+                    report_line(dialogue);
+                  } else {
+                    std::printf("talk: end of conversation\n");
+                    std::fflush(stdout);
+                  }
+                }
+                break;
               case SDLK_w: forward = down_state; break;
               case SDLK_s: backward = down_state; break;
               case SDLK_a: strafe_left = down_state; break;
@@ -3312,6 +3602,9 @@ int main(int argc, char** argv) {
           draw_hud_overlay(backend, hud_meshes, width, height, area_name,
                            fly_mode ? "FLY" : "WALK", eye, player, travelled, blocked, frame,
                            target);
+          if (dialogue.active) {
+            draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue);
+          }
         }
 
         if (presenting) {
@@ -3377,8 +3670,25 @@ int main(int argc, char** argv) {
     // The mesh must outlive ``resolve()``: the backend rasterises queued draws there and
     // only holds a pointer to the vertices. A scope-local mesh here corrupted the frame.
     HudMeshes still_hud;
+    HudMeshes still_dialogue;
     draw_hud_overlay(backend, still_hud, width * supersample, height * supersample, area_name,
                      "STILL", nullptr, nullptr, 0.0, 0.0, 0, {}, supersample);
+    if (talk_requested) {
+      const TalkTexts texts = load_talk_tables(root);
+      Dialogue dialogue;
+      // Render space is (x, z, -y) of area space, so the camera maps back to (x, -z).
+      if (begin_nearest_dialogue(manager, texts, creatures, eye[0], -eye[2], dialogue)) {
+        std::printf("talk: %s (%zu lines)\n", dialogue.title.c_str(), dialogue.steps.size());
+        report_line(dialogue);
+        for (int step = 0; step < talk_advance; ++step) {
+          if (dialogue.advance()) {
+            report_line(dialogue);
+          }
+        }
+        draw_dialogue_overlay(backend, still_dialogue, width * supersample,
+                              height * supersample, dialogue, supersample);
+      }
+    }
     auto surface = backend.resolve();
     if (supersample > 1) {
       dao::render::Surface reduced;

@@ -1136,6 +1136,26 @@ de referência e dados.
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
   `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
 
+### Completed (fase 41.10 — conversas dentro da área)
+
+- `dao-area-view` agora conversa: `T` procura a criatura mais próxima que tenha
+  diálogo e abre a caixa; `Espaço` avança, `Esc` fecha. Cada linha vai também para o
+  terminal (`dao: <falante>: <texto>`), que é como isso é verificado sem teclado:
+  `--talk` abre a conversa no quadro parado e `--talk-advance N` anda N linhas.
+- Campo certo: criaturas usam **`DialogResRef`** no `.utc`; **`Conversation`** é campo
+  de *placeable* (`.utp`). Ler só `conversation` resultava em "no conversation" para
+  todas as 57 criaturas do castelo — o dado estava lá, no campo vizinho.
+- Nós sem texto (cues de direção/animação, ou strref não resolvido) são pulados e
+  contados no terminal, em vez de virarem uma caixa vazia.
+- Conferido em `bhn100ar_castle_cousland`: `bhn100cr_servant_m` → 6 nós, 3 com texto
+  ("We must get out! They're slaughtering everyone!", "Maker help us all! We're
+  going to die!"), caixa desenhada com painel translúcido, `2/3 SPACE NEXT ESC CLOSE`.
+- HUD e caixa passaram a escalar com a altura do quadro (1x a cada 480 linhas): a
+  1080p o texto sai 2x. Antes era 1x em qualquer resolução e ilegível a 1080p.
+- Defeito encontrado: a caixa e o HUD compartilhavam as malhas; a caixa limpa os
+  buffers e os backends rasterizam depois de gravar o quadro inteiro, então o HUD do
+  topo desaparecia. Agora são malhas separadas.
+
 ### Completed (fase 41.9 — HUD desenhado pela GPU)
 
 - O HUD do visualizador existia só no caminho por software: o texto era misturado

@@ -125,4 +125,107 @@ inline void append_text(render::MeshData& mesh, std::string_view text, int x, in
   }
 }
 
+
+/// Text scale for a viewport: one HUD pixel per 480 lines, so 1080p gets 2x and 720p 1x.
+/// Fixed-size text at 1080p is unreadable, which is how the first HUD ended up.
+[[nodiscard]] inline int hud_scale(int viewport_height, int pixel_scale = 1) {
+  const int logical = viewport_height / (pixel_scale > 0 ? pixel_scale : 1);
+  return (pixel_scale > 0 ? pixel_scale : 1) * std::max(1, logical / 480);
+}
+
+/// One opaque white texel, for solid panels (the dialogue box background).
+[[nodiscard]] inline const render::Texture& solid_texture() {
+  static const render::Texture texture = [] {
+    render::Texture value;
+    value.width = 1;
+    value.height = 1;
+    value.rgba = {255, 255, 255, 255};
+    return value;
+  }();
+  return texture;
+}
+
+/// Fills a pixel rectangle in clip space; used for panels behind text.
+inline void append_solid_rect(render::MeshData& mesh, int x, int y, int width, int height,
+                              int viewport_width, int viewport_height) {
+  if (width <= 0 || height <= 0 || viewport_width <= 0 || viewport_height <= 0) {
+    return;
+  }
+  const auto to_clip_x = [viewport_width](float pixel) {
+    return pixel / static_cast<float>(viewport_width) * 2.0F - 1.0F;
+  };
+  const auto to_clip_y = [viewport_height](float pixel) {
+    return 1.0F - pixel / static_cast<float>(viewport_height) * 2.0F;
+  };
+  const float xs[2] = {to_clip_x(static_cast<float>(x)),
+                       to_clip_x(static_cast<float>(x + width))};
+  const float ys[2] = {to_clip_y(static_cast<float>(y)),
+                       to_clip_y(static_cast<float>(y + height))};
+  const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+  for (int row = 0; row < 2; ++row) {
+    for (int column = 0; column < 2; ++column) {
+      render::Vertex vertex;
+      vertex.px = xs[column];
+      vertex.py = ys[row];
+      vertex.pz = 0.0F;
+      vertex.nz = 1.0F;
+      vertex.u = 0.5F;
+      vertex.v = 0.5F;
+      mesh.vertices.push_back(vertex);
+    }
+  }
+  mesh.indices.insert(mesh.indices.end(),
+                      {base + 0, base + 1, base + 2, base + 2, base + 1, base + 3});
+}
+
+/// Word-wrapped variant of ``append_text``: breaks on spaces and newlines, never in the
+/// middle of a word, and returns the number of lines it used.
+inline int append_text_wrapped(render::MeshData& mesh, std::string_view text, int x, int y,
+                               int scale, int max_characters, int viewport_width,
+                               int viewport_height) {
+  if (max_characters <= 0) {
+    return 0;
+  }
+  int lines = 0;
+  int cursor = 0;   // characters already placed on the current line
+  std::size_t index = 0;
+  while (index <= text.size()) {
+    // Take the next chunk: up to a newline, then split it on spaces.
+    std::size_t end = text.find_first_of("\n", index);
+    if (end == std::string_view::npos) {
+      end = text.size();
+    }
+    std::string_view chunk = text.substr(index, end - index);
+    while (!chunk.empty() || lines == 0) {
+      std::string_view line;
+      if (chunk.size() <= static_cast<std::size_t>(max_characters - cursor)) {
+        line = chunk;
+        chunk = {};
+      } else {
+        std::size_t take = chunk.rfind(' ', static_cast<std::size_t>(max_characters - cursor));
+        if (take == std::string_view::npos || take == 0) {
+          take = static_cast<std::size_t>(max_characters - cursor);
+        }
+        line = chunk.substr(0, take);
+        chunk = chunk.substr(take);
+        while (!chunk.empty() && chunk.front() == ' ') {
+          chunk.remove_prefix(1);
+        }
+      }
+      append_text(mesh, line, x, y + lines * (kGlyphHeight + 2) * scale, scale, viewport_width,
+                  viewport_height);
+      ++lines;
+      cursor = 0;
+      if (chunk.empty()) {
+        break;
+      }
+    }
+    if (end == text.size()) {
+      break;
+    }
+    index = end + 1;
+  }
+  return lines;
+}
+
 }  // namespace dao::ui

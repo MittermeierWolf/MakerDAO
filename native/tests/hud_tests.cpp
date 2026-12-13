@@ -52,6 +52,24 @@ void test_text_geometry() {
   check(mesh.indices[0] == 0 && mesh.indices[5] == 3, "index pairs address one quad");
 }
 
+/// Wrapping breaks on spaces, honours explicit newlines and never exceeds the width.
+void test_wrapping() {
+  dao::render::MeshData mesh;
+  const int lines = dao::ui::append_text_wrapped(
+      mesh, "We must get out! They are slaughtering everyone here.", 0, 0, 1, 16, 640, 360);
+  check(lines >= 3, "long sentence wraps to several lines");
+  // 16 characters is the limit, so six vertices per glyph means at most 16 glyphs a line.
+  const auto per_line = mesh.vertices.size() / static_cast<std::size_t>(lines) / 4;
+  check(per_line <= 16, "no line exceeds the character budget");
+
+  dao::render::MeshData explicit_lines;
+  const int forced = dao::ui::append_text_wrapped(explicit_lines, "one\ntwo", 0, 0, 1, 40, 640, 360);
+  check(forced == 2, "an explicit newline starts a new line");
+
+  dao::render::MeshData empty;
+  check(dao::ui::append_text_wrapped(empty, "", 0, 0, 1, 10, 64, 64) <= 1, "empty text is one line");
+}
+
 /// A blank glyph must not throw and must not emit geometry.
 void test_unknown_character() {
   dao::render::MeshData mesh;
@@ -159,6 +177,7 @@ void test_overlay_ignores_depth() {
 
 int main() {
   test_text_geometry();
+  test_wrapping();
   test_unknown_character();
   test_alpha_blend();
   test_overlay_ignores_depth();

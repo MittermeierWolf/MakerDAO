@@ -170,8 +170,16 @@ O HUD (área, modo, quadro, posição do olho e do jogador, distância viajada,
 bloqueios, alvo mais próximo e a linha de controles) é desenhado como geometria em
 espaço de tela — quads de glifo com blending e sem teste de profundidade —, então
 aparece igual na janela, no `--offscreen` e no caminho `--present`, onde os pixels
-nunca voltam para a CPU. `DAO_HUD_DEBUG=1` imprime viewport, escala e o primeiro
-vértice do HUD.
+nunca voltam para a CPU. A escala acompanha a altura do quadro (1x a cada 480
+linhas), então 1080p sai em 2x. `DAO_HUD_DEBUG=1` imprime viewport, escala e o
+primeiro vértice do HUD.
+
+**Conversas.** `T` abre o diálogo da criatura mais próxima que tenha um
+(`DialogResRef` no `.utc`; `Conversation` é o campo de placeable), `Espaço` avança e
+`Esc` fecha. As linhas também vão para o terminal, e `--talk` / `--talk-advance N`
+abrem e avançam uma conversa no quadro parado, que é como isso se verifica sem
+teclado. Nós sem texto (cues de direção ou strref não resolvido) são pulados e
+contados.
 
 **Custo por quadro.** O caminho por software rasteriza na CPU e copia o quadro
 inteiro para a textura a cada frame; o caminho `--present` entrega o quadro à
