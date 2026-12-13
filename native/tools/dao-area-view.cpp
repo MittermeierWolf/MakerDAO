@@ -1129,6 +1129,7 @@ int main(int argc, char** argv) {
   bool walk_camera = false;
   bool interactive = false;
   int frames = 0;
+  int fps_arg = -1;
   bool auto_forward = false;
   double room_scale = 1.0;
   std::vector<std::int64_t> exclude_flags;
@@ -1188,6 +1189,8 @@ int main(int argc, char** argv) {
       dump_every = std::stoi(argv[++index]);
     } else if (argument == "--frames" && index + 1 < argc) {
       frames = std::stoi(argv[++index]);
+    } else if (argument == "--fps" && index + 1 < argc) {
+      fps_arg = std::stoi(argv[++index]);  // 0 = unlimited, default 60 (0 when presenting)
     } else if (argument == "--auto-forward") {
       auto_forward = true;
     } else if (argument == "--debug-ids") {
@@ -2910,7 +2913,7 @@ int main(int argc, char** argv) {
               : SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
       SDL_Texture* texture =
           renderer != nullptr
-              ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+              ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
                                   SDL_TEXTUREACCESS_STREAMING, width, height)
               : nullptr;
       if (window == nullptr || (!presenting && (renderer == nullptr || texture == nullptr))) {
@@ -2956,7 +2959,46 @@ int main(int argc, char** argv) {
       bool running = true;
       int frame = 0;
       auto last = std::chrono::steady_clock::now();
-      std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height);
+      // Milliseconds since an arbitrary origin; used for pacing and the stats line.
+      const auto now_ms = [] {
+        return std::chrono::duration<double, std::milli>(
+                   std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+      };
+      // Frame pacing and timing. Without a cap the software path spins as fast as the CPU
+      // allows (one core pegged, laptop hot) and there is no way to tell where the time
+      // goes; with ``--present`` the swapchain's FIFO mode paces the loop instead.
+      const bool stats_on = std::getenv("DAO_FRAME_STATS") != nullptr;
+      if (presenting) {
+        std::printf(
+            "presenting through Vulkan: vsync paces the loop; the HUD is drawn only on "
+            "the software path for now\n");
+      }
+      double section_draw = 0.0;
+      double section_resolve = 0.0;
+      int stats_frames = 0;
+      const int fps_cap = fps_arg >= 0 ? fps_arg : (presenting ? 0 : 60);
+      double frame_begin = now_ms();
+      const auto finish_frame = [&] {
+        const double spent = now_ms() - frame_begin;
+        const double budget = fps_cap > 0 ? 1000.0 / fps_cap : 0.0;
+        if (fps_cap > 0 && spent < budget) {
+          // Sleep the remainder instead of burning it in a spin.
+          SDL_Delay(static_cast<Uint32>(std::ceil((budget - spent) * 0.9)));
+        }
+        if (stats_on) {
+          ++stats_frames;
+          if (stats_frames % 120 == 0) {
+            std::printf(
+                "frame %.2f ms (draw %.2f + resolve %.2f) ~%.0f fps  [budget %.0f]\n",
+                spent, section_draw / 120.0, section_resolve / 120.0,
+                spent > 0.0 ? 1000.0 / spent : 0.0, budget);
+            std::fflush(stdout);
+            section_draw = section_resolve = 0.0;
+          }
+        }
+        frame_begin = now_ms();
+      };
       std::printf("camera mode: %s (F toggles, WASD moves, Q/E down-up, Shift boost)\n",
                   fly_mode ? "fly" : "walk");
       double travelled = 0.0;
@@ -3110,6 +3152,7 @@ int main(int argc, char** argv) {
         const double move_side = (strafe_right ? 1.0 : 0.0) - (strafe_left ? 1.0 : 0.0);
         const double lift = (up ? 1.0 : 0.0) - (down ? 1.0 : 0.0);
 
+        const double draw_begin = now_ms();
         if (fly_mode) {
           // Free camera: forward follows the look direction (Y-up render space),
           // right is its cross with world up, Q/E slide along world up.
@@ -3168,14 +3211,20 @@ int main(int argc, char** argv) {
 
         if (presenting) {
           // The backend blits to the swapchain and presents inside resolve().
+          const double resolve_begin = now_ms();
           backend.resolve();
+          section_resolve += now_ms() - resolve_begin;
           ++frame;
           if (!output.empty() && frames > 0 && frame == frames) {
             // Presenting gives no pixels back; nothing to write.
           }
+          finish_frame();
           continue;
         }
+        section_draw += now_ms() - draw_begin;
+        const double resolve_begin = now_ms();
         auto live = backend.resolve();
+        section_resolve += now_ms() - resolve_begin;
         {
           // Nearest creature to the player, so the HUD answers "who is that?" without a
           // name table: tags are always present even when ``FirstName`` is empty.
@@ -3200,41 +3249,16 @@ int main(int argc, char** argv) {
           draw_hud(live, area_name, fly_mode ? "FLY" : "WALK", eye, player, travelled,
                    blocked, frame, target);
         }
-        // Packing to ARGB is a full-frame pass; split it across cores too.
-        {
-          const std::size_t packers =
-              std::min<std::size_t>(std::thread::hardware_concurrency() == 0
-                                        ? 1
-                                        : std::thread::hardware_concurrency(),
-                                    static_cast<std::size_t>(height));
-          const int rows = std::max(1, height / static_cast<int>(packers));
-          std::vector<std::thread> packing;
-          packing.reserve(packers);
-          for (std::size_t worker = 0; worker < packers; ++worker) {
-            const int first = static_cast<int>(worker) * rows;
-            const int last = worker + 1 == packers ? height : first + rows;
-            packing.emplace_back([&live, &pixels, first, last, width] {
-              for (int y = first; y < last; ++y) {
-                for (int x = 0; x < width; ++x) {
-                  const auto* pixel = live.pixel(x, y);
-                  pixels[static_cast<std::size_t>(y) * width + x] =
-                      0xFF000000U | (static_cast<std::uint32_t>(pixel[0]) << 16) |
-                      (static_cast<std::uint32_t>(pixel[1]) << 8) |
-                      static_cast<std::uint32_t>(pixel[2]);
-                }
-              }
-            });
-          }
-          for (auto& thread : packing) {
-            thread.join();
-          }
-        }
         if (dump_every > 0 && frame % dump_every == 0) {
           char name[512];
           std::snprintf(name, sizeof(name), "native/build/scratch/seq_%04d.bmp", frame);
           write_bmp(live, name);
         }
-        SDL_UpdateTexture(texture, nullptr, pixels.data(), width * 4);
+        // ``ABGR8888`` is byte order R,G,B,A, which is exactly ``Surface::rgba``: the
+        // frame is uploaded as-is. The old path converted a full frame to BGRA on the CPU
+        // every frame — a million pixel swizzles for nothing, and the reason the software
+        // window ran hot.
+        SDL_UpdateTexture(texture, nullptr, live.rgba.data(), width * 4);
         SDL_RenderClear(renderer);
         SDL_RenderCopy(renderer, texture, nullptr, nullptr);
         SDL_RenderPresent(renderer);
@@ -3250,6 +3274,7 @@ int main(int argc, char** argv) {
         if (!output.empty() && frames > 0 && frame == frames) {
           write_bmp(live, output);
         }
+        finish_frame();
       }
 
       std::printf("interactive frames %d travelled %.2f m blocked %.0f final (%.2f, %.2f)"

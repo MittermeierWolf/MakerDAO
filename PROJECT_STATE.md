@@ -1136,6 +1136,28 @@ de referência e dados.
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
   `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
 
+### Completed (fase 41.6 — custo por quadro: cópia desnecessária e loop sem ritmo)
+
+- Diagnóstico do "50% de CPU e temperatura": o loop interativo **não tinha
+  limitação** — no caminho por software ele girava o mais rápido que a CPU
+  permitisse, e cada quadro passava por uma conversão RGBA→BGRA de 1 M pixels
+  (threads por linha) antes do upload da textura.
+- Correção 1: a textura passou a ser `SDL_PIXELFORMAT_ABGR8888`, cuja ordem de
+  bytes em memória é R,G,B,A (verificado com `SDL_MapRGBA`/`SDL_GetRGBA`, não por
+  leitura de render target), então o quadro é enviado **como está** e a passagem de
+  conversão foi removida.
+- Correção 2: `--fps N` (padrão **60** no software, **0** com `--present`, onde o
+  vsync manda); o laço dorme o resto do orçamento em vez de girar.
+- Instrumentação: `DAO_FRAME_STATS=1` imprime a cada 120 quadros o tempo do quadro,
+  o que foi desenho e o que foi resolve, mais o fps estimado.
+- Medido (20 criaturas): 1280×720 → draw 1,34 ms + resolve 1,01 ms, quadro 3,2 ms;
+  1920×1080 → draw 2,88 ms + resolve 1,08 ms, quadro 5,6 ms. CPU de 200 quadros caiu
+  de 3,01 s (3,0 s antes, com a conversão) para **2,51 s** a 720p; sem limite o
+  mesmo trabalho rende ~105 fps a 720p e ~179 fps a 1080p.
+- `dao-game --gpu` inicia o visualizador com `--present` (GPU, sem readback).
+  Nota registrada: o HUD ainda só é desenhado no caminho por software; em
+  `--present` o quadro vai direto para a swapchain.
+
 ### Completed (fase 41.5 — fonte própria, HUD e menu com texto)
 
 - O runtime passou a **escrever texto**: `native/include/dao/ui/font5x7.hpp` (5x7,

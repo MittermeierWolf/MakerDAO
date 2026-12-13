@@ -170,6 +170,22 @@ O HUD (área, modo, quadro, posição do olho e do jogador, distância viajada,
 bloqueios e a linha de controles) é desenhado com a fonte 5x7 do runtime e aparece
 tanto na janela quanto no `--offscreen`.
 
+**Custo por quadro.** O caminho por software rasteriza na CPU e copia o quadro
+inteiro para a textura a cada frame; o caminho `--present` entrega o quadro à
+swapchain na GPU, sem readback. Medido nesta máquina (20 criaturas):
+
+```
+1280x720   draw 1,34 ms + resolve 1,01 ms   quadro 3,2 ms   ~312 fps (sem limite)
+1920x1080  draw 2,88 ms + resolve 1,08 ms   quadro 5,6 ms   ~179 fps (sem limite)
+```
+
+Para ver isso na sua máquina: `DAO_FRAME_STATS=1`. Para limitar (e parar de
+esquentar), `--fps N`; o padrão é **60** no caminho por software e **0** (vsync)
+quando `--present`. `--fps 0` remove o limite.
+
+`dao-game ... --gpu` inicia o visualizador com `--present`; sem essa flag ele usa
+o caminho por software (funciona em qualquer lugar, mais CPU).
+
 Não force `SDL_VIDEODRIVER` na sessão gráfica: sem a variável o SDL escolhe
 sozinho (nesta máquina, `wayland`). Use `SDL_VIDEODRIVER=dummy` apenas para
 testes headless, junto de `--frames N`.

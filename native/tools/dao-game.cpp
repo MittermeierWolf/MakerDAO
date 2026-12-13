@@ -250,6 +250,7 @@ int main(int argc, char** argv) {
   bool dry_run = false;
   bool activate = false;
   int pick = 0;
+  bool gpu = false;
   for (int index = 2; index < argc; ++index) {
     const std::string_view argument = argv[index];
     if (argument == "--menu" && index + 1 < argc) {
@@ -261,6 +262,8 @@ int main(int argc, char** argv) {
       shot = argv[++index];
     } else if (argument == "--frames" && index + 1 < argc) {
       frames = std::stoi(argv[++index]);
+    } else if (argument == "--gpu") {
+      gpu = true;
     } else if (argument == "--viewer" && index + 1 < argc) {
       viewer = argv[++index];  // explicit path to dao-area-view
     } else if (argument == "--dry-run") {
@@ -286,8 +289,13 @@ int main(int argc, char** argv) {
   // The viewer takes the root and an area; quoting every part keeps paths with spaces
   // (the install path has two) intact through the shell.
   const auto launch_command = [&](const std::string& target) {
-    const std::vector<std::string> parts = {viewer.string(), root.string(), "--area",
-                                            target, "--interactive"};
+    std::vector<std::string> parts = {viewer.string(), root.string(), "--area", target,
+                                      "--interactive"};
+    if (gpu) {
+      // Vulkan presents straight to the swapchain and vsync paces the loop; the
+      // software path has to be paced by hand (see --fps in dao-area-view).
+      parts.push_back("--present");
+    }
     std::string line;
     for (const std::string& part : parts) {
       line += '"';
