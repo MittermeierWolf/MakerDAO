@@ -1300,3 +1300,27 @@ Medido com `dao-dialog-walk <root> urn110_genitivi --start 0 --owner urn110cr_ge
 As mesmas linhas, na mesma ordem, que o oráculo produz. O que continua fora: as
 **condições** dos nós não são avaliadas em nenhum dos dois lados, então o passeio
 mostra todas as respostas alcançáveis, não as que um save específico veria.
+
+
+## Onde estão as condições do diálogo (medição sobre 1.835 `.dlg`)
+
+Antes de inventar um sistema de condições, varri **todos os 1.835 `.dlg`** do jogo
+procurando por qualquer referência a script ou condição nos nós:
+
+```
+marcadores b'SCRP' / b'cond'     0 arquivos
+strings não-GUID nos nós         12100 (rótulo da linha, 15.667)
+                                 12202/12203 (falante/ouvinte, 4.853 / 1.023)
+                                 12218 (retrato .dds, 40)
+```
+
+Nenhum `.dlg` carrega condição nem script. O que existe é: rótulo de linha, papel ou
+**tag** do falante, ouvinte, fala (referência de talk), links, VO e um retrato. As
+condições que decidem quais respostas aparecem **não estão no payload** — elas vivem na
+lógica de módulo (flags de plot e os scripts que conversam com o `SendGameEventRunDatabase`),
+fora do `.dlg`.
+
+Consequência prática, e é a razão de registrar isto em vez de implementar: o passeio
+que o runtime faz hoje é **tão completo quanto o dado permite**. Não falta um campo por
+decodificar; não há campo. Implementar "condições de diálogo" exigiria o modelo de plot
+e de eventos do módulo, que é outro trabalho — e é onde o próximo passo realmente está.

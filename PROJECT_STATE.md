@@ -1009,6 +1009,12 @@ de referência e dados.
   do nó 0: **624 nós, 9 raízes, 4 respostas** no nó 0 e as mesmas linhas do oráculo
   (*"My own expedition! My own team..."* → *"Why are you still here then?"* → *"Oh, so
   much preparation!..."*) — com os nós de continuação vazios, como no dado.
+- **Condições de diálogo: não existem no `.dlg`** — varredura dos **1.835 `.dlg`**:
+  zero marcadores `SCRP`/`cond`; os nós carregam rótulo (12100), falante/ouvinte
+  (12202/12203, às vezes **tags** reais como `aoa100cr_survivor_1`), fala (12201),
+  links (12400), VO e retrato (12218, 40 nós). O passeio atual é tão completo quanto o
+  dado permite; o que decide quais respostas aparecem vive na lógica de plot/eventos
+  do módulo, fora do `.dlg`.
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do
