@@ -250,7 +250,9 @@ int main(int argc, char** argv) {
   bool dry_run = false;
   bool activate = false;
   int pick = 0;
-  bool gpu = false;
+  // GPU by default: the software path rasterises on the CPU, which is the difference
+  // between a quiet machine and a hot one. ``--software`` forces the CPU renderer.
+  bool gpu = true;
   for (int index = 2; index < argc; ++index) {
     const std::string_view argument = argv[index];
     if (argument == "--menu" && index + 1 < argc) {
@@ -264,6 +266,8 @@ int main(int argc, char** argv) {
       frames = std::stoi(argv[++index]);
     } else if (argument == "--gpu") {
       gpu = true;
+    } else if (argument == "--software") {
+      gpu = false;
     } else if (argument == "--viewer" && index + 1 < argc) {
       viewer = argv[++index];  // explicit path to dao-area-view
     } else if (argument == "--dry-run") {
@@ -303,6 +307,29 @@ int main(int argc, char** argv) {
       line += "\" ";
     }
     return line;
+  };
+
+  // Runs the viewer and, when the GPU window cannot be created (driver, compositor,
+  // no Vulkan), retries once on the software renderer instead of leaving the player
+  // with nothing. ``system`` returns the child's wait status, so any non-zero exit is
+  // treated as "the viewer could not run".
+  const auto run_viewer = [&](const std::string& target) {
+    std::string line = launch_command(target);
+    if (dry_run) {
+      std::printf("dao-game: would run %s\n", line.c_str());
+      std::fflush(stdout);
+      return;
+    }
+    const int status = std::system(line.c_str());
+    if (gpu && status != 0) {
+      std::printf(
+          "dao-game: GPU window failed (status %d); retrying with the software renderer\n",
+          status);
+      std::fflush(stdout);
+      gpu = false;
+      line = launch_command(target);
+      std::system(line.c_str());
+    }
   };
 
   Menu menu;
@@ -403,17 +430,10 @@ int main(int argc, char** argv) {
             dirty = true;
           } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
             area = kOrigins[origin].area;
-            const std::string line = launch_command(area);
-            if (dry_run) {
-              std::printf("dao-game: would run %s\n", line.c_str());
-              std::fflush(stdout);
-              running = false;
-              break;
-            }
             std::printf("dao-game: %s -> area %s\n", kOrigins[origin].name, area.c_str());
             std::fflush(stdout);
             running = false;
-            std::system(line.c_str());
+            run_viewer(area);
           }
           if (dirty) {
             std::string title = "Dragon Age: Origins — ";
@@ -449,17 +469,10 @@ int main(int argc, char** argv) {
             if (row.clip == "NewGameButton") {
               if (area_override) {
                 // An explicit --area skips the picker: the caller already chose.
-                const std::string line = launch_command(area);
-                if (dry_run) {
-                  std::printf("dao-game: would run %s\n", line.c_str());
-                  std::fflush(stdout);
-                  running = false;
-                  break;
-                }
                 std::printf("dao-game: New Game -> area %s\n", area.c_str());
                 std::fflush(stdout);
                 running = false;
-                std::system(line.c_str());
+                run_viewer(area);
                 break;
               }
               // New Game is the origin choice, not a jump into a fixed area.

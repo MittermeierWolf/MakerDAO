@@ -183,8 +183,10 @@ Para ver isso na sua máquina: `DAO_FRAME_STATS=1`. Para limitar (e parar de
 esquentar), `--fps N`; o padrão é **60** no caminho por software e **0** (vsync)
 quando `--present`. `--fps 0` remove o limite.
 
-`dao-game ... --gpu` inicia o visualizador com `--present`; sem essa flag ele usa
-o caminho por software (funciona em qualquer lugar, mais CPU).
+`dao-game` inicia o visualizador com `--present` (GPU) por padrão: o caminho por
+software rasteriza na CPU, e é isso que esquenta a máquina. `--software` força o
+caminho por CPU; se a janela Vulkan falhar, o `dao-game` repete a execução no
+software em vez de deixar o jogador sem nada.
 
 Não force `SDL_VIDEODRIVER` na sessão gráfica: sem a variável o SDL escolhe
 sozinho (nesta máquina, `wayland`). Use `SDL_VIDEODRIVER=dummy` apenas para

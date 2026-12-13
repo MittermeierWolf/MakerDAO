@@ -1136,6 +1136,15 @@ de referência e dados.
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
   `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
 
+### Completed (fase 41.8 — GPU como padrão no jogo)
+
+- `dao-game` passou a iniciar o visualizador com `--present` por **padrão**; o
+  caminho por software é o de validação, não o de jogar. `--software` força a CPU.
+- Se a janela Vulkan não abrir (driver/compositor), o `dao-game` repete a execução
+  no software e diz por quê (`GPU window failed (status N); retrying...`) em vez de
+  deixar o jogador sem nada. Verificado com `--viewer /bin/false`, que faz a
+  primeira execução falhar de propósito.
+
 ### Completed (fase 41.7 — o custo é rasterização; e um modelo protegido não derruba a área)
 
 - Medido com 40 criaturas em 1920×1080 no caminho por software: quadro **19,6 ms**
