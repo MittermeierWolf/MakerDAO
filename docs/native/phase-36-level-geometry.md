@@ -443,6 +443,14 @@ Rodando o script do Genitivi com as 17 variáveis do template e esse evento:
 **`IsModalAbilityActive` (id 726)**, que precisa de estado vivo da criatura: é o
 limite honesto de hoje.
 
+Depois disso entraram as consultas de objeto (`GetTag` 209, `GetObjectType` 207,
+`IsObjectValid` 206, `GetObjectActive` 141) sobre um `ObjectState` (tag, tipo, ativo,
+variáveis), com os tipos vindo de `script.ldf` (trigger 128, creature 32, placeable
+512, area 8). Elas **não moveram a fronteira**: o script segue parando na instrução
+140, em `IsModalAbilityActive` (726), que pergunta por habilidades modais de uma
+criatura — estado que o runtime ainda não tem. Registrar isso é melhor que responder
+zero e fingir que a decisão foi tomada.
+
 **A pilha estava modelada errado**, e isso custou três iterações. O motor pré-aloca
 slots e move um ponteiro: `cpdownsp` escreve o slot **sem liberar** a origem, e
 `movsp` (operando em **bytes**, `-4` = um slot) é quem libera. Modelada como lista

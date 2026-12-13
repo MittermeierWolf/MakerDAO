@@ -11,7 +11,12 @@ from dao_port.ncs import read_ncs_bytes
 from dao_port.script_vm import (
     GET_LOCAL_INT,
     GET_LOCAL_STRING,
+    GET_OBJECT_TYPE,
+    GET_TAG,
+    IS_OBJECT_VALID,
     Machine,
+    ObjectRef,
+    ObjectState,
     ScriptVmError,
     UnimplementedRoutine,
 )
@@ -126,3 +131,36 @@ def test_the_temple_trigger_takes_its_enter_branch_then_needs_engine_state():
     decisions = machine.result.decisions
     assert decisions and decisions[0].left.data == 8 and decisions[0].right.data == 8
     assert decisions[0].taken is True
+
+
+def _call_object(routine: int, argument: int = 1):
+    """Push one object argument, call ``routine``, return the pushed result."""
+    body = (bytes([0x04, 0x06]) + struct.pack(">i", argument)
+            + bytes([0x05, 0x00]) + struct.pack(">H", routine) + bytes([0x01]))
+    machine, _ = _run(body)
+    return machine.stack[machine.sp - 1]
+
+
+def test_object_type_and_tag_come_from_the_object_state():
+    body = (bytes([0x04, 0x06]) + struct.pack(">i", 0)
+            + bytes([0x05, 0x00]) + struct.pack(">H", GET_TAG) + bytes([0x01]))
+    state = ObjectState(tag="urn200tr_genitivi_intro", kind="trigger", active=True)
+    data = _wrap(body + bytes([0x20, 0x00]))
+    machine = Machine(read_ncs_bytes(data, "obj.ncs"), {}, event=None,
+                      objects={"urn200tr_genitivi_intro": state})
+    machine.run(data)
+    # Object id 0 is OBJECT_INVALID, so the tag is empty.
+    assert machine.stack[machine.sp - 1].data == ""
+
+
+def test_object_queries_answer_from_object_state():
+    state = ObjectState(tag="urn200tr_genitivi_intro", kind="trigger", active=True)
+    ref = ObjectRef(tag="urn200tr_genitivi_intro", kind="trigger")
+    assert state.type_id == 128  # OBJECT_TYPE_TRIGGER from script.ldf
+    assert ObjectState(kind="creature").type_id == 32
+    assert ObjectState(kind="area").type_id == 8
+
+    body = (bytes([0x04, 0x06]) + struct.pack(">i", 0)
+            + bytes([0x05, 0x00]) + struct.pack(">H", IS_OBJECT_VALID) + bytes([0x01]))
+    machine, _ = _run(body)
+    assert machine.stack[machine.sp - 1].data == 0

@@ -53,6 +53,10 @@ GET_CURRENT_EVENT = 108
 GET_EVENT_CREATOR = 109
 GET_EVENT_TYPE = 111
 
+GET_OBJECT_ACTIVE = 141
+IS_OBJECT_VALID = 206
+GET_OBJECT_TYPE = 207
+GET_TAG = 209
 GET_LOCAL_RESOURCE = 736
 
 GET_LOCAL_INT = 63
@@ -61,6 +65,10 @@ SET_LOCAL_INT = 64
 SET_LOCAL_STRING = 70
 
 ROUTINE_NAMES = {
+    GET_OBJECT_ACTIVE: "GetObjectActive",
+    IS_OBJECT_VALID: "IsObjectValid",
+    GET_OBJECT_TYPE: "GetObjectType",
+    GET_TAG: "GetTag",
     GET_LOCAL_RESOURCE: "GetLocalResource",
     GET_CURRENT_EVENT: "GetCurrentEvent",
     GET_EVENT_CREATOR: "GetEventCreator",
@@ -91,6 +99,32 @@ class ObjectRef:
 
     tag: str = ""
     kind: str = "object"
+
+
+#: ``OBJECT_TYPE_*`` from ``script.ldf``; only what the area data can answer.
+OBJECT_TYPES = {
+    "invalid": 0,
+    "area": 8,
+    "creature": 32,
+    "trigger": 128,
+    "placeable": 512,
+    "waypoint": 4096,
+    "sound": 16384,
+}
+
+
+@dataclass
+class ObjectState:
+    """What the runtime knows about a game object: enough for the simple queries."""
+
+    tag: str = ""
+    kind: str = "invalid"
+    active: bool | None = None
+    variables: dict[str, object] = field(default_factory=dict)
+
+    @property
+    def type_id(self) -> int:
+        return OBJECT_TYPES.get(self.kind, OBJECT_TYPES["invalid"])
 
 
 @dataclass(frozen=True)
@@ -155,11 +189,13 @@ class Machine:
 
     def __init__(self, script: NcsScript, variables: dict[str, object],
                  max_instructions: int = 200_000,
-                 event: GameEvent | None = None) -> None:
+                 event: GameEvent | None = None,
+                 objects: dict[str, ObjectState] | None = None) -> None:
         self.script = script
         self.data = b""  # filled by run() from the caller's payload
         self.variables = dict(variables)
         self.event = event
+        self.objects = dict(objects or {})
         self.max_instructions = max_instructions
         # The engine keeps a preallocated stack and moves a pointer: ``cpdownsp``
         # writes a slot without freeing, and ``movsp`` is what frees. Modelling the
@@ -210,11 +246,37 @@ class Machine:
         self.sp -= 1
         return self.stack[self.sp]
 
+    def _object_state(self, value: Value) -> ObjectState | None:
+        """Resolve a script object value to what the runtime knows about it."""
+        data = value.data
+        if isinstance(data, ObjectRef):
+            if data.tag in self.objects:
+                return self.objects[data.tag]
+            return ObjectState(tag=data.tag, kind=data.kind, active=True)
+        if isinstance(data, int):
+            if data == 0:
+                return None
+            # A bare integer object id other than invalid: nothing in the data maps it.
+            raise ScriptVmError(f"object id {data} cannot be resolved to a tag")
+        return None
+
     def _call(self, routine: int, argc: int) -> Value:
         arguments = [self._pop() for _ in range(argc)] if argc else []
         if routine in (GET_LOCAL_INT, GET_LOCAL_STRING, GET_LOCAL_RESOURCE):
             name = str(arguments[0].data) if arguments else ""
             return self._read_local(routine, name)
+        if routine in (GET_OBJECT_ACTIVE, IS_OBJECT_VALID, GET_OBJECT_TYPE, GET_TAG):
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            state = self._object_state(target)
+            if routine == IS_OBJECT_VALID:
+                return _int(1 if state is not None else 0)
+            if state is None:
+                return _int(0) if routine == GET_OBJECT_TYPE else _text("")
+            if routine == GET_OBJECT_TYPE:
+                return _int(state.type_id)
+            if routine == GET_TAG:
+                return _text(state.tag)
+            return _int(1 if state.active else 0)
         if routine == GET_CURRENT_EVENT:
             return Value(TYPE_EVENT, self.event or GameEvent(kind="none", creator=ObjectRef()))
         if routine == GET_EVENT_CREATOR:

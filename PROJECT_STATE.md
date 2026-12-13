@@ -922,6 +922,12 @@ de referência e dados.
   escreve sem liberar e `movsp` é quem libera. Tratá-la como lista que apaga na
   cópia perdia o evento (ele virava um zero reservado), e o sintoma foi o guarda
   nunca enxergar o evento. 8 testes sintéticos + o retail.
+- **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
+  tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
+  `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do
+  objeto. **Não avançou a fronteira**: o script do Genitivi para na mesma instrução
+  140 em `IsModalAbilityActive` (726), que precisa de estado de criatura (habilidades
+  modais) — que o runtime ainda não modela. 10 testes sintéticos + o retail.
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.
