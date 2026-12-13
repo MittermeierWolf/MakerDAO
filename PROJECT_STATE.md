@@ -954,6 +954,14 @@ de referência e dados.
   escritas**, com ou sem herói no estado. Antes parava na instrução 140.
   Semântica declarada: um runtime novo **não tem** partido nem habilidade modal ativa,
   e diz isso; não inventa "stealth ligado".
+- **NCS no C++ com paridade byte a byte**: `native/{include,src}/content/ncs.{hpp,cpp}`
+  (cabeçalho, tabela de 51 opcodes com larguras, `read_ncs_bytes`, `script_digest`) +
+  `native/tools/dao-ncs-scan.cpp` + `native/tools/compare_ncs_scan.py`. Varredura:
+  **253 scripts / comparados 253 / falhas 0 / divergências 0** em
+  `packages/core/data/designerscripts.rim`; `gen00tr_talk.ncs` =
+  `length 9106, 1363 instruções, 88 strings, digest bbbcd842c51c2b03` nos dois lados.
+  Teste nativo `dao-ncs-tests` fixa o mesmo digest sintético do oráculo
+  (`0c8af765a972e9c1`). ctest agora 31.
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do

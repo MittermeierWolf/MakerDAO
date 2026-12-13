@@ -24,6 +24,7 @@ add_library(dao_core STATIC
   src/content/container.cpp
   src/content/resource_index.cpp
   src/content/resource_manager.cpp
+  src/content/ncs.cpp
   src/content/talk_table.cpp
   src/content/talk_table_set.cpp
   src/gff3/gff3.cpp
@@ -200,6 +201,10 @@ add_executable(dao-runtime tools/dao-runtime.cpp)
 target_link_libraries(dao-runtime PRIVATE dao_core)
 dao_enable_warnings(dao-runtime)
 
+add_executable(dao-ncs-scan tools/dao-ncs-scan.cpp)
+target_link_libraries(dao-ncs-scan PRIVATE dao_core)
+dao_enable_warnings(dao-ncs-scan)
+
 add_executable(dao-talk-table tools/dao-talk-table.cpp)
 target_link_libraries(dao-talk-table PRIVATE dao_core)
 dao_enable_warnings(dao-talk-table)
@@ -355,6 +360,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-runtime-tests PRIVATE dao_core)
   dao_enable_warnings(dao-runtime-tests)
   add_test(NAME runtime-shell COMMAND dao-runtime-tests)
+
+  add_executable(dao-ncs-tests tests/ncs_tests.cpp)
+  target_link_libraries(dao-ncs-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-ncs-tests)
+  add_test(NAME ncs COMMAND dao-ncs-tests)
 
   add_executable(dao-talk-table-tests tests/talk_table_tests.cpp)
   target_link_libraries(dao-talk-table-tests PRIVATE dao_core)

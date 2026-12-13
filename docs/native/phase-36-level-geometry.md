@@ -1158,3 +1158,24 @@ A semântica aqui é honesta e precisa ser lida assim: **este runtime não tem p
 nem habilidade modal ligada**, então `IsFollower` é falso e `IsModalAbilityActive` é
 zero porque nada foi ligado — não porque o jogo diga isso. Quando o runtime ganhar
 habilidades e partido de verdade, essas respostas passam a vir da simulação.
+
+
+## O walker de NCS no C++, com paridade exata
+
+O oráculo em Python já andava os scripts; a regra do projeto exige que o runtime
+faça o mesmo, byte a byte. `native/src/content/ncs.cpp` repete o walker com a tabela
+de **51 opcodes** e as mesmas larguras de operando, e `script_digest` reproduz o
+`mix` do Python (cada valor vira oito bytes little-endian de FNV-1a 64; strings
+entram tamanho + byte a byte).
+
+Varredura medida em `packages/core/data/designerscripts.rim`:
+
+```
+scripts 253  compared 253  failed 0  mismatched 0
+gen00tr_talk.ncs  length 9106  instruções 1363  strings 88  digest bbbcd842c51c2b03
+```
+
+O teste nativo (`dao-ncs-tests`) fixa um script sintético com o mesmo digest do
+oráculo (`0c8af765a972e9c1`) e rejeita assinatura errada, comprimento declarado além
+do payload e opcode desconhecido. A VM em C++ ainda não existe; o walker é o primeiro
+pedaço dela.
