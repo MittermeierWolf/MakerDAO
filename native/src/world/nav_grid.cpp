@@ -95,6 +95,20 @@ NavGrid NavGrid::parse(const gff4::Struct4& grid, std::string /*source*/) {
   return nav;
 }
 
+NavGrid NavGrid::make(std::int32_t columns, std::int32_t rows, double cell_size,
+                      std::array<double, 3> base_position,
+                      std::vector<std::int32_t> flags,
+                      std::vector<std::int32_t> regions) {
+  NavGrid grid;
+  grid.columns_ = columns;
+  grid.rows_ = rows;
+  grid.cell_size_ = cell_size;
+  grid.base_position_ = base_position;
+  grid.flags_ = std::move(flags);
+  grid.regions_ = std::move(regions);
+  return grid;
+}
+
 NavGrid NavGrid::parse_from_arl(std::span<const std::byte> data, std::string source) {
   const auto document = gff4::parse_gff4(data, source, 5'000'000);
   if (!document.top_level) {

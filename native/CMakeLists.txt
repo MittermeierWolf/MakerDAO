@@ -56,6 +56,7 @@ add_library(dao_core STATIC
   src/world/dialog.cpp
   src/world/model_collision.cpp
   src/world/nav_grid.cpp
+  src/world/nav_path.cpp
   src/world/navigation.cpp
   src/world/room_layout.cpp
   src/world/skinning.cpp
@@ -329,6 +330,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-area-scene-tests PRIVATE dao_core)
   dao_enable_warnings(dao-area-scene-tests)
   add_test(NAME area-scene COMMAND dao-area-scene-tests)
+
+  add_executable(dao-nav-path-tests tests/nav_path_tests.cpp)
+  target_link_libraries(dao-nav-path-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-nav-path-tests)
+  add_test(NAME nav-path COMMAND dao-nav-path-tests)
 
   add_executable(dao-area-objects-tests tests/area_objects_tests.cpp)
   target_link_libraries(dao-area-objects-tests PRIVATE dao_core)

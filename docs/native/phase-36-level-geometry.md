@@ -295,6 +295,41 @@ Teste de paridade à parte: em 9 pontos da grade de alturas, nativo × oráculo 
 (`24.690` × `24.68977297655432`, `1.256` × `1.2559571577512898`, seis "sem apoio"
 nos dois) e o total de triângulos é o mesmo (19.466).
 
+### Busca de caminho (A*) e o que andar de verdade revelou
+
+`find_path` existe agora nos dois lados: A* de 8 vizinhos com **custos inteiros**
+(1000 reto, 1414 diagonal), ordem de expansão fixa e proibição de cortar quina. Os
+custos são inteiros de propósito — caminhos de custo igual precisam resolver nas
+mesmas células em C++ e Python, e custo em ponto flutuante faria o desempate
+depender de arredondamento. `tests/test_nav_path.py` (5 casos) e
+`native/tests/nav_path_tests.cpp` fixam **os mesmos digests** (`3ec7b5cbec5a687e`,
+`ef02bba37673068b`, `fb6f1fc6bd05f058`); se as implementações divergirem, uma das
+duas suítes cai. O oráculo roda em grids sintéticos porque o leitor de ARL do Python
+pula as listas `NAVI` em massa de propósito (nunca carregar 242 mil células).
+
+Andar um caminho real (`--path`) achou três defeitos que nenhuma paridade mostraria:
+
+1. **O teto era lido como piso.** `height_at` devolve a superfície *mais alta* sob o
+   ponto; em `(0.42, 2.72)` o piso está em 0.018 e o telhado em **19.133**, então o
+   portão via um degrau de 19 m e recusava tudo. Agora a consulta leva um teto de
+   `altura_dos_pés + 0,45`.
+2. **Seguir a altura subia no telhado.** O mesmo problema, um passo adiante: a
+   posição vertical passou a só aceitar superfície dentro de um degrau da altura
+   atual.
+3. **Recalcular o nav a cada 10 cm recusava caminho legal.** Interpolar entre dois
+   centros de célula na diagonal passa pelo canto compartilhado, que pode cair numa
+   célula bloqueada; seguir caminho agora usa só a metade de colisão
+   (`step_ok`), porque a rota já foi validada célula a célula.
+
+Resultado no templo, do spawn `(0.533, -10.996)`:
+
+```
+183 células, custo 184070, digest 046f5e0cb1b01c57 -> andou 91.97 m, 0 recusas
+103 células, custo 102000, digest 14c0a0659470b6ea -> andou 50.93 m, 0 recusas
+```
+
+Piso ao longo dos dois caminhos: −4,04 a −3,97 (plano; a colisão só cobre trechos).
+
 Isso vira `is_static_world()` em `collision_scene.py` — um filtro **opt-in**: o
 significado oficial de cada bit não está decodificado, então a regra é uma
 correlação medida, não uma verdade do formato, e nunca é aplicada em silêncio.

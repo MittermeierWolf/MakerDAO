@@ -840,6 +840,16 @@ de referência e dados.
   oráculo **24,68977297655432**; `(-7.52, 12.40)` → **24,334** × **24,33407840893511**;
   `(-11.52, 16.40)` → **1,256** × **1,2559571577512898**; os outros seis "sem apoio"
   nos dois.
+- **A* nos dois lados** (`nav_path.py`, `src/world/nav_path.cpp`): 8 vizinhos,
+  custos inteiros (1000/1414), ordem fixa, sem cortar quina; mesmos digests fixados
+  nas duas suítes (`3ec7b5cbec5a687e`, `ef02bba37673068b`, `fb6f1fc6bd05f058`).
+  Oráculo em grids sintéticos porque o leitor de ARL do Python pula as listas
+  `NAVI` em massa de propósito.
+- **Andar caminho real** (`--path`): 183 células → **91,97 m, 0 recusas**; 103
+  células → **50,93 m, 0 recusas**; piso −4,04..−3,97. Achou três defeitos que a
+  paridade não pegaria: teto lido como piso (19,133 m acima do piso em
+  `(0.42, 2.72)`), altura seguindo para o telhado, e revalidar o nav a cada 10 cm
+  recusando caminho legal (canto diagonal).
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.

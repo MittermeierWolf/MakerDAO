@@ -43,6 +43,7 @@
 #include "dao/world/model.hpp"
 #include "dao/world/room_layout.hpp"
 #include "dao/world/nav_grid.hpp"
+#include "dao/world/nav_path.hpp"
 #include "dao/physics/phy_scene.hpp"
 #include "dao/physics/opf_scene.hpp"
 #include "dao/render/vulkan.hpp"
@@ -560,12 +561,18 @@ struct WalkGate {
   const CollisionSoup* soup = nullptr;
   const dao::world::NavGrid* navigation = nullptr;
 
-  /// Floor height under the destination, or nothing when no surface is there.
-  [[nodiscard]] std::optional<double> floor_at(double x, double y) const {
+  /// Floor height under ``(x, y)``, or nothing when no surface is there.
+  ///
+  /// ``ceiling`` matters: ``height_at`` takes the *highest* surface under the point,
+  /// and a temple room has a roof 19 m above the floor. Without a ceiling the gate
+  /// compares the feet with the roof and refuses every step — measured at
+  /// ``(0.42, 2.72)``: floor 0.018, one step further the highest surface is 19.133.
+  [[nodiscard]] std::optional<double> floor_at(double x, double y,
+                                               std::optional<double> ceiling = std::nullopt) const {
     if (!soup || soup->triangles.empty()) {
       return std::nullopt;
     }
-    const auto height = soup->height_at(x, y);
+    const auto height = soup->height_at(x, y, ceiling);
     if (!height) {
       return std::nullopt;
     }
@@ -585,20 +592,32 @@ struct WalkGate {
   /// Collision then contributes what the grid cannot: a hole means "unknown
   /// height", not "no floor", while a floor that is more than one step above the
   /// feet does block.
-  [[nodiscard]] bool allowed(double cx, double cy, double dx, double dy) const {
+  [[nodiscard]] bool allowed(double cx, double cy, double dx, double dy,
+                             double reference) const {
     const bool nav_ok = navigation == nullptr || navigation->is_walkable(cx + dx, cy + dy);
-    if (!nav_ok) {
-      return false;
-    }
+    return nav_ok && step_ok(cx, cy, dx, dy, reference);
+  }
+
+  /// The collision half of :meth:`allowed`, without consulting the grid.
+  ///
+  /// Following a path must use this instead: the route is already validated cell by
+  /// cell, and interpolating between two diagonal cell centres clips the shared
+  /// corner, so re-testing the grid at every 10 cm would refuse a legal path.
+  [[nodiscard]] bool step_ok(double cx, double cy, double dx, double dy,
+                             double reference) const {
     if (!uses_collision()) {
       return true;
     }
-    const auto next = floor_at(cx + dx, cy + dy);
-    if (!next) {
+    // ``reference`` is the height the player is standing at, not the highest surface
+    // under their feet: in a temple the roof is 19 m above the floor, and using the
+    // unconstrained query made every step look like a four-storey drop. Measured at
+    // (0.419, 3.336): the roof reads 18.201 while the floor is 0.018.
+    const auto ahead = floor_at(cx + dx, cy + dy, reference + kStepLimit);
+    if (!ahead) {
+      // A hole ahead means the height is unknown, not that a wall is there.
       return true;
     }
-    const auto here = floor_at(cx, cy);
-    return !here || std::abs(*next - *here) <= kStepLimit;
+    return std::abs(*ahead - reference) <= kStepLimit;
   }
 };
 
@@ -1012,6 +1031,7 @@ int main(int argc, char** argv) {
   std::string tag_filter;
   std::vector<std::array<double, 2>> floor_probes;
   int walk_test_steps = 0;
+  std::optional<std::array<double, 4>> path_query;
   // Accumulated across the area's rooms and placements; a run normally visits one.
   CollisionSoup collision;
   bool render_props = false;
@@ -1105,6 +1125,9 @@ int main(int argc, char** argv) {
       has_look_at = true;
     } else if (argument == "--room-radius" && index + 1 < argc) {
       room_radius = std::stof(argv[++index]);
+    } else if (argument == "--path" && index + 4 < argc) {
+      path_query = {std::stod(argv[++index]), std::stod(argv[++index]), std::stod(argv[++index]),
+                    std::stod(argv[++index])};
     } else if (argument == "--walk-test" && index + 1 < argc) {
       walk_test_steps = std::stoi(argv[++index]);
     } else if (argument == "--floor" && index + 2 < argc) {
@@ -1137,11 +1160,12 @@ int main(int argc, char** argv) {
   }
   // A floor query needs the placed models, which are only walked when room
   // geometry is enabled.
-  if (!floor_probes.empty() || walk_test_steps > 0) {
+  if (!floor_probes.empty() || walk_test_steps > 0 || path_query) {
     render_rooms = true;
   }
   if (area_name.empty() ||
-      (output.empty() && !interactive && floor_probes.empty() && walk_test_steps <= 0)) {
+      (output.empty() && !interactive && floor_probes.empty() && walk_test_steps <= 0 &&
+       !path_query)) {
     std::cerr << "dao-area-view: --area and (--offscreen, --interactive or --floor) are required\n";
     return 2;
   }
@@ -2075,6 +2099,83 @@ int main(int argc, char** argv) {
       };
     }
 #endif
+    if (path_query) {
+      if (!navigation) {
+        std::printf("path: no nav grid for this area\n");
+        return 1;
+      }
+      const auto& query = *path_query;
+      std::optional<dao::world::NavPath> path;
+      try {
+        path = dao::world::find_path(*navigation, query[0], query[1], query[2], query[3]);
+      } catch (const dao::world::NavGridError& error) {
+        std::printf("path: %s\n", error.what());
+        return 2;
+      }
+      if (!path) {
+        std::printf("path: none between (%.2f, %.2f) and (%.2f, %.2f)\n", query[0], query[1],
+                    query[2], query[3]);
+        return 1;
+      }
+      std::printf("path cells %zu cost %lld digest %016llx\n", path->cells.size(),
+                  static_cast<long long>(path->cost),
+                  static_cast<unsigned long long>(dao::world::path_digest(*path)));
+      // Walk the path through the gate, so the height comes from collision while the
+      // route comes from the grid.
+      WalkGate gate;
+      gate.soup = &collision;
+      gate.navigation = navigation ? &*navigation : nullptr;
+      double px = query[0];
+      double py = query[1];
+      double pz = gate.floor_at(px, py).value_or(0.0);
+      double travelled = 0.0;
+      float floor_min = static_cast<float>(pz);
+      float floor_max = static_cast<float>(pz);
+      int refused = 0;
+      for (std::size_t index = 1; index < path->cells.size(); ++index) {
+        const auto target = navigation->cell_center(path->cells[index].first,
+                                                    path->cells[index].second);
+        // Step the segment in 10 cm increments so the gate sees every cell edge.
+        double dx = target[0] - px;
+        double dy = target[1] - py;
+        const double length = std::hypot(dx, dy);
+        if (length <= 0.0) {
+          continue;
+        }
+        const int steps = std::max(1, static_cast<int>(std::ceil(length / 0.1)));
+        dx /= static_cast<double>(steps);
+        dy /= static_cast<double>(steps);
+        for (int step = 0; step < steps; ++step) {
+          if (!gate.step_ok(px, py, dx, dy, pz)) {
+            if (refused == 0 && std::getenv("DAO_WALK_DEBUG") != nullptr) {
+              const auto here = gate.floor_at(px, py);
+              const auto ahead = gate.floor_at(px + dx, py + dy,
+                                               here ? std::optional<double>(*here + kStepLimit)
+                                                    : std::nullopt);
+              std::printf("first refusal at (%.3f, %.3f): here %s ahead %s\n", px, py,
+                          here ? std::to_string(*here).c_str() : "none",
+                          ahead ? std::to_string(*ahead).c_str() : "none");
+            }
+            ++refused;
+            break;
+          }
+          px += dx;
+          py += dy;
+          travelled += std::hypot(dx, dy);
+          // Follow the floor, but never jump onto the roof: only a surface within
+          // one step of the current height is the floor being walked on.
+          if (const auto next = gate.floor_at(px, py, pz + kStepLimit)) {
+            pz = *next;
+            floor_min = std::min(floor_min, static_cast<float>(pz));
+            floor_max = std::max(floor_max, static_cast<float>(pz));
+          }
+        }
+      }
+      std::printf("walk path travelled %.2f m refused %d end %.2f %.2f floor %.2f (%.2f..%.2f)\n",
+                  travelled, refused, px, py, pz, static_cast<double>(floor_min),
+                  static_cast<double>(floor_max));
+      return 0;
+    }
     if (walk_test_steps > 0) {
       WalkGate gate;
       gate.soup = &collision;
@@ -2114,7 +2215,7 @@ int main(int argc, char** argv) {
         double refused_at = -1.0;
         const char* reason = "open";
         for (int step = 0; step < walk_test_steps; ++step) {
-          if (!gate.allowed(px, py, dx, dy)) {
+          if (!gate.allowed(px, py, dx, dy, pz)) {
             refused_at = static_cast<double>(moved) * kStep;
             // Three distinct refusals: the nav grid says it is not walkable, the
             // collision has a hole there (unknown height, not a wall), or the floor
@@ -2129,7 +2230,7 @@ int main(int argc, char** argv) {
           px += dx;
           py += dy;
           ++moved;
-          if (const auto next = gate.floor_at(px, py)) {
+          if (const auto next = gate.floor_at(px, py, pz + kStepLimit)) {
             pz = *next;
           }
         }
@@ -2800,14 +2901,14 @@ int main(int argc, char** argv) {
             WalkGate gate;
             gate.soup = &collision;
             gate.navigation = navigation ? &*navigation : nullptr;
-            const bool allowed = gate.allowed(player_x, player_y, dx, dy);
+            const bool allowed = gate.allowed(player_x, player_y, dx, dy, player_z);
             if (allowed) {
               player_x += dx;
               player_y += dy;
               travelled += std::hypot(dx, dy);
               // Follow the floor instead of keeping the spawn height: walking up a
               // ramp through collision should raise the camera.
-              if (const auto next = gate.floor_at(player_x, player_y)) {
+              if (const auto next = gate.floor_at(player_x, player_y, player_z + kStepLimit)) {
                 player_z = *next;
               }
             } else {

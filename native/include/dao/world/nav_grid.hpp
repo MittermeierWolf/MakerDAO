@@ -56,6 +56,13 @@ class NavGrid {
   [[nodiscard]] static NavGrid parse_from_arl(std::span<const std::byte> data,
                                               std::string source = {});
 
+  /// Build a grid from explicit cell arrays. Used by synthetic tests, where a real
+  /// ARL would be far more data than the case needs.
+  [[nodiscard]] static NavGrid make(std::int32_t columns, std::int32_t rows,
+                                    double cell_size, std::array<double, 3> base_position,
+                                    std::vector<std::int32_t> flags,
+                                    std::vector<std::int32_t> regions);
+
   [[nodiscard]] int columns() const noexcept { return columns_; }
   [[nodiscard]] int rows() const noexcept { return rows_; }
   [[nodiscard]] double cell_size() const noexcept { return cell_size_; }
