@@ -922,6 +922,17 @@ de referência e dados.
   escreve sem liberar e `movsp` é quem libera. Tratá-la como lista que apaga na
   cópia perdia o evento (ele virava um zero reservado), e o sintoma foi o guarda
   nunca enxergar o evento. 8 testes sintéticos + o retail.
+- **Cadeia do falante**: `TRIG_TALK_SPEAKER` → `.utc` (`DialogResRef`, `Plot`,
+  `TeamId`, `IsPlotGiver`) → `.dlg`. Medido em `urn110cr_genitivi`:
+  `DialogResRef = urn110_genitivi`, `Plot = 1`, diálogo com **624 nós** e 9 raízes.
+  Novo `dao_port/speaker.py` + CLI (`python -m dao_port.speaker <root> <tag>`), 3 testes.
+- **Tabelas de fala são GFF4 `TLK `, não TLK V3**: o leitor V3 lia lixo
+  (`core_en-us.tlk`: ids 274524, 18.060 × `0xFFFFFFFF`). O leitor GFF4 correto dá
+  **69.126 entradas** (campo 19001 = lista de `STRN`, id 19002, texto 19003).
+  `read_talk_table_any` escolhe pelo magic. **Aberto**: os strref do diálogo do
+  Genitivi (ex. 62240) não existem em nenhuma tabela `en-us` do jogo — falta
+  descobrir de onde o `.dlg` tira o texto (campo errado no nosso leitor, ou outro
+  espaço de ids).
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do

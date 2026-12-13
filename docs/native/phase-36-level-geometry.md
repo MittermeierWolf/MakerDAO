@@ -1067,3 +1067,31 @@ a pendência real, não o espaço de coordenadas.
 - Integrar com o `dao-area-view` (atores + props + cenário no mesmo quadro),
   escolhendo o ambiente correto por área em vez de `--env` manual.
 - Descobrir o ambiente do templo (item acima).
+
+
+## Quem o gatilho chama (cadeia do falante)
+
+O gatilho do Genitivi guarda `TRIG_TALK_SPEAKER = urn110cr_genitivi` numa variável
+local, então a pergunta seguinte é respondível por dado: **quem é esse falante e o
+que ele diz.**
+
+* `urn110cr_genitivi.utc` → `DialogResRef = urn110_genitivi`, `Plot = 1`,
+  `IsPlotGiver = 1`, `TeamId = 1`.
+* `urn110_genitivi.dlg` → **624 nós**, 9 raízes, cada nó com `strref` e links.
+
+Duas correções de fato apareceram no caminho, e ambas custaram tempo:
+
+1. **As tabelas de fala do DAO são GFF4 `TLK `**, não TLK V3 — o arquivo começa com
+   `GFF V4.0` e o leitor V3 devolvia lixo (ids como 274524, 18.060 entradas
+   `0xFFFFFFFF`). Lido como GFF4 (campo **19001** = lista de `STRN`; **19002** = id;
+   **19003** = texto), `core_en-us.tlk` tem **69.126 entradas** com texto real
+   ("Between the Tevinter Imperium, Rivain, and the Free Marches sits the nation of
+   Antiva…").
+2. **As tabelas são arquivos soltos** em `packages/<pacote>/data/talktables/` — o
+   índice de recursos lista **zero** `.tlk`, o mesmo padrão dos `.bik`/`.fsb`.
+
+**Continua aberto**: os `strref` do diálogo (62240, 62222, …) não estão em nenhuma
+das 57 tabelas `en-us` do jogo com a leitura atual de id. Ou o nosso leitor tira o
+`strref` do campo errado do `.dlg`, ou os diálogos usam outro espaço de ids. Não vou
+adivinhar qual: o próximo passo é comparar o conjunto de campos de um nó do `.dlg`
+com o que o motor expõe, e medir.

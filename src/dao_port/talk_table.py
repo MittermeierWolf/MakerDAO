@@ -129,6 +129,48 @@ def read_talk_table_bytes(
     return TalkTable(path=path, entries=entries)
 
 
+def read_talk_table_gff4(data: bytes, path: Path | None = None) -> TalkTable:
+    """Read a DAO talk table, which is a **GFF4** payload of type ``TLK ``, not TLK V3.
+
+    Measured on ``packages/core/data/talktables/core_en-us.tlk``: the file starts with
+    ``GFF V4.0`` and its top-level field **19001** is a list of ``STRN`` structs, each
+    carrying **19002** (the string id) and **19003** (the text) — 69,126 entries. The
+    TLK V3 reader therefore reads garbage on these files (ids like 274524, tens of
+    thousands of ``0xFFFFFFFF``), which is why dialogue text came out empty.
+    """
+    from .gff4 import read_gff4_bytes
+
+    document = read_gff4_bytes(data)
+    entries: list[TalkEntry] = []
+    for field in document.top_level.fields:
+        if getattr(field, "label", None) != 19001:
+            continue
+        for struct in field.value or []:
+            string_id: int | None = None
+            text = ""
+            for inner in getattr(struct, "fields", ()):
+                label = getattr(inner, "label", None)
+                if label == 19002:
+                    string_id = int(getattr(inner, "value", 0))
+                elif label == 19003:
+                    text = str(getattr(inner, "value", ""))
+            if string_id is not None:
+                entries.append(TalkEntry(string_id=string_id, text=text))
+        break
+    if not entries:
+        raise TalkTableError("no STRN list in the GFF4 talk table")
+    return TalkTable(path=path, entries=tuple(entries))
+
+
+def read_talk_table_any(path: str | Path, max_elements: int = MAX_TALK_ELEMENTS) -> TalkTable:
+    """Read a talk table whichever container it uses (GFF4 ``TLK `` or TLK V3)."""
+    file_path = Path(path)
+    data = file_path.read_bytes()
+    if data[:4] == b"GFF ":
+        return read_talk_table_gff4(data, file_path)
+    return read_talk_table(file_path, max_elements)
+
+
 def read_talk_table(path: str | Path, max_elements: int = MAX_TALK_ELEMENTS) -> TalkTable:
     """Read one talk table from disk without modifying it."""
 
