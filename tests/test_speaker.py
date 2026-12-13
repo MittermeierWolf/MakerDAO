@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from dao_port.speaker import SpeakerError, read_conversation, read_creature
+from dao_port.speaker import (
+    SpeakerError,
+    read_conversation,
+    read_creature,
+    walk_conversation,
+)
 
 INSTALL = Path("/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition")
 TALK = INSTALL / "packages/core/data/talktables/core_en-us.tlk"
@@ -80,3 +85,24 @@ def test_dialogue_text_lives_in_the_module_table():
     assert "My own expedition" in module[62240].replace("\x00", "")
     assert 62240 not in core
     assert len(module) > 140_000
+
+
+@pytest.mark.skipif(not INSTALL.exists(), reason="install not available")
+def test_walking_the_graph_produces_the_actual_conversation():
+    """From the first node, the links give the exchange a player would have."""
+    from dao_port.resource_manager import ResourceManager
+
+    manager = ResourceManager(str(INSTALL), use_cache=False)
+    steps = walk_conversation(manager, "urn110_genitivi", start=0,
+                              owner_tag="urn110cr_genitivi", max_steps=12)
+    assert len(steps) >= 8
+    first = steps[0]
+    assert first.speaker == "urn110cr_genitivi"
+    assert "My own expedition" in first.text
+    # The node offers four replies, and the first of them is the player asking why.
+    assert first.choices == 4
+    replies = [step for step in steps if step.speaker == "player"]
+    assert replies
+    assert any("Why are you still here then?" in step.text for step in replies)
+    # A DFS with a visited set terminates: no node appears twice.
+    assert len({step.index for step in steps}) == len(steps)

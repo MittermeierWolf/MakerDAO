@@ -1108,3 +1108,30 @@ O que o gatilho do Genitivi diz, medido:
 `OWNER` e `PLAYER` no nó são **papéis**, não tags: `OWNER` resolve para a tag da
 criatura que possui a conversa. As tabelas são arquivos soltos e as strings vêm com
 NUL de terminação, então o leitor limpa.
+
+
+## O grafo do diálogo, percorrido
+
+Cada nó do `.dlg` guarda seus links de saída no campo **12400**; um nó com mais de um
+link é onde o jogador escolhe. `walk_conversation` percorre em profundidade a partir
+de uma raiz, com conjunto de visitados (grafo com laço termina) e traduz o papel do
+nó: `OWNER` → tag da criatura, `PLAYER` → "player".
+
+Trecho medido, Genitivi a partir do nó 0 (que oferece **4** réplicas):
+
+```
+[0]   urn110cr_genitivi  My own expedition! My own team... I can't wait to get going!
+  [267]  player         Why are you still here then?
+    [1]  urn110cr_genitivi  Oh, so much preparation! I have to gather the right team...
+      [268] player         (vazio)
+        [2] urn110cr_genitivi  And with this Blight and the trouble in Denerim...
+  [270]  player         Have you learned anything more about the Urn?
+    [4]  urn110cr_genitivi  No, I haven't been able to go back. I am re-reading all the books...
+```
+
+As réplicas vazias (168847, 168848, 168850) **existem** na tabela com texto vazio:
+são os nós "continuar" do editor, não falha de leitura — vale registrar para não
+caçar defeito onde não há.
+
+Ainda não avaliado no percurso: as **condições e scripts** presos aos nós. Isso
+precisa da VM no laço, e é o que decide quais réplicas o jogador realmente vê.

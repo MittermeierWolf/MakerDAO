@@ -939,6 +939,14 @@ de referência e dados.
   succeeded in the quest for the Sacred Urn!"*, raiz 21 = *"I didn't expect to see
   you so soon, my friend. Do you bring good news?"*. `OWNER`/`PLAYER` no nó são
   papéis, não tags: `OWNER` resolve para a tag da criatura.
+- **Percurso do grafo de diálogo**: `walk_conversation` segue os links de cada nó
+  (campo 12400) a partir de uma raiz, com conjunto de visitados (termina em laço) e
+  mapeamento de papel → falante. Medido no Genitivi a partir do nó 0 (4 réplicas):
+  nó 0 → *"My own expedition! My own team..."*, réplica 267 *"Why are you still here
+  then?"* → nó 1 *"Oh, so much preparation!..."* → … 12 linhas reais. **Fato do
+  dado**: réplicas como 168847/168848 existem na tabela com texto **vazio** — são os
+  nós "continuar" do editor, não falta de leitura. Condições/scripts dos nós ainda
+  não são avaliados (precisa da VM no laço).
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do

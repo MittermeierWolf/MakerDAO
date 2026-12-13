@@ -173,6 +173,61 @@ def read_conversation(manager, resref: str, opening: int = 8,
     return conversation
 
 
+@dataclass
+class WalkStep:
+    """One line of a conversation as it would be played."""
+
+    index: int
+    depth: int
+    speaker: str
+    text: str
+    choices: int = 0
+
+
+def walk_conversation(manager, resref: str, start: int = 0, owner_tag: str = "",
+                      max_depth: int = 6, max_steps: int = 60) -> list[WalkStep]:
+    """Walk the conversation graph from one node, following its links.
+
+    Each node stores its outgoing links (``EntryList``/``ReplyList``: field 12400);
+    a node with more than one of them is a point where the player picks a reply.
+    Nodes are visited once, so a graph with loops terminates. Conditions and scripts
+    attached to nodes are **not** evaluated here — that needs the VM in the loop.
+    """
+    from .dialog import read_dlg_bytes
+    from .talk_table import read_talk_table_any
+
+    resolution = manager.resolve(resref + ".dlg")
+    if resolution.winner is None:
+        raise SpeakerError(f"conversation {resref!r} has no .dlg")
+    dialog = read_dlg_bytes(manager.read_resolution(resolution))
+
+    texts: dict[int, str] = {}
+    for talk_path in talk_table_paths(manager):
+        texts.update(read_talk_table_any(talk_path).text_map())
+
+    steps: list[WalkStep] = []
+    seen: set[int] = set()
+
+    def visit(index: int, depth: int) -> None:
+        if index < 0 or index >= len(dialog.lines) or index in seen:
+            return
+        if len(steps) >= max_steps or depth > max_depth:
+            return
+        seen.add(index)
+        line = dialog.lines[index]
+        role = _clean(line.speaker)
+        speaker = owner_tag if role == "OWNER" and owner_tag else (
+            "player" if role == "PLAYER" else role.lower())
+        steps.append(WalkStep(index=index, depth=depth, speaker=speaker,
+                              text=_clean(texts.get(line.strref, "")),
+                              choices=len(line.links)))
+        for link in line.links:
+            visit(link, depth + 1)
+
+    visit(start, 0)
+    return steps
+
+
 def speaker_report(manager, tag: str, opening: int = 8) -> tuple[Creature, Conversation | None]:
     creature = read_creature(manager, tag)
     if not creature.has_conversation:
@@ -191,11 +246,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("root", help="installation root")
     parser.add_argument("tag", help="creature tag, e.g. urn110cr_genitivi")
     parser.add_argument("--lines", type=int, default=8, help="opening lines to resolve")
+    parser.add_argument("--walk", type=int, metavar="NODE",
+                        help="walk the conversation graph from NODE instead of listing roots")
+    parser.add_argument("--steps", type=int, default=20, help="lines to walk")
     parser.add_argument("--pretty", action="store_true")
     args = parser.parse_args(argv)
 
-    creature, conversation = speaker_report(ResourceManager(args.root, use_cache=False),
-                                            args.tag, args.lines)
+    manager = ResourceManager(args.root, use_cache=False)
+    creature, conversation = speaker_report(manager, args.tag, args.lines)
     payload: dict[str, object] = {
         "tag": creature.tag,
         "container": creature.container,
@@ -216,6 +274,14 @@ def main(argv: list[str] | None = None) -> int:
                 for line in conversation.opening
             ],
         }
+    if args.walk is not None and conversation is not None:
+        steps = walk_conversation(manager, conversation.resref, start=args.walk,
+                                  owner_tag=creature.tag, max_steps=args.steps)
+        payload["walk"] = [
+            {"index": step.index, "depth": step.depth, "speaker": step.speaker,
+             "text": step.text, "choices": step.choices}
+            for step in steps
+        ]
     print(json.dumps(payload, indent=2 if args.pretty else None, ensure_ascii=False))
     return 0
 
