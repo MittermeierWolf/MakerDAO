@@ -308,6 +308,12 @@ int main(int argc, char** argv) {
     return 1;
   }
   SDL_SetWindowMinimumSize(window, menu.stage_width / 2, menu.stage_height / 2);
+  // Same as the area viewer: under Wayland the compositor can route character keys to
+  // the input method while arrows and modifiers still arrive, which leaves WASD dead.
+  // The shell types no text, so text input is switched off and the keys come back.
+  if (std::getenv("DAO_TEXT_INPUT") == nullptr) {
+    SDL_StopTextInput();
+  }
 
   SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
                                            SDL_TEXTUREACCESS_STATIC, menu.stage_width,

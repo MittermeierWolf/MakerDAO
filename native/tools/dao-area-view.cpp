@@ -2807,10 +2807,12 @@ int main(int argc, char** argv) {
       }
       const bool presenting = present_window != nullptr;
       std::printf("SDL video driver: %s\n", SDL_GetCurrentVideoDriver());
-      if (std::string(SDL_GetCurrentVideoDriver()) == "wayland") {
-        std::printf(
-            "note: if letter keys do nothing while arrows work, the Wayland keymap is not "
-            "reaching SDL; retry with SDL_VIDEODRIVER=x11\n");
+      // Character keys can be swallowed before they reach the key event: SDL enables
+      // text input for the window, and under Wayland the compositor then routes letters
+      // to the input method, so only arrows, modifiers and shortcuts arrive. Nothing
+      // here types text, so switch text input off — that hands the keyboard back.
+      if (std::getenv("DAO_TEXT_INPUT") == nullptr) {
+        SDL_StopTextInput();
       }
       SDL_Renderer* renderer =
           presenting || window == nullptr
