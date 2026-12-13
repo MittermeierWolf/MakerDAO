@@ -1136,6 +1136,19 @@ de referência e dados.
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
   `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
 
+### Completed (fase 41.11 — janela em 1080p e raiz checada)
+
+- `dao-game` abria a janela em 1024×768 (o tamanho do próprio filme do menu) e não
+  repassava tamanho nenhum ao `dao-area-view`, que caía no seu padrão. Agora abre em
+  1920×1080, aceita `--width/--height/--fullscreen` e repassa o mesmo tamanho para a
+  área. O menu continua no espaço de coordenadas do filme (`RenderSetLogicalSize`),
+  porque as posições das linhas vêm das matrizes compostas do `.gfx`.
+- Raiz vazia (variável de shell não definida vira argumento vazio) abria o menu e só
+  falhava ao entrar na área. O `dao-game` agora recusa de imediato, com a dica do
+  fish (`set -x ROOT ...`).
+- O fallback para software não roda mais quando o visualizador sai com código 2
+  (argumento inválido): a mensagem "GPU window failed" escondia a causa real.
+
 ### Completed (fase 41.10 — conversas dentro da área)
 
 - `dao-area-view` agora conversa: `T` procura a criatura mais próxima que tenha

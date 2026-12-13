@@ -197,7 +197,17 @@ quando `--present`. `--fps 0` remove o limite.
 `dao-game` inicia o visualizador com `--present` (GPU) por padrão: o caminho por
 software rasteriza na CPU, e é isso que esquenta a máquina. `--software` força o
 caminho por CPU; se a janela Vulkan falhar, o `dao-game` repete a execução no
-software em vez de deixar o jogador sem nada.
+software em vez de deixar o jogador sem nada (falha por argumento inválido não é
+repetida).
+
+A janela abre em 1920x1080 e o mesmo tamanho é repassado ao visualizador da área;
+`--width`/`--height` mudam isso e `--fullscreen` usa o tamanho do monitor. O menu
+mantém o espaço de coordenadas do próprio filme (1024x768) e é escalado pela SDL,
+porque as posições das linhas vêm das matrizes compostas do `.gfx`.
+
+Sem raiz de instalação o `dao-game` recusa na hora, em vez de abrir o menu e falhar
+só ao entrar na área. Em fish, `"$ROOT"` com `ROOT` não definida vira argumento
+vazio — use `set -x ROOT '/caminho/Dragon Age Ultimate Edition'`.
 
 Não force `SDL_VIDEODRIVER` na sessão gráfica: sem a variável o SDL escolhe
 sozinho (nesta máquina, `wayland`). Use `SDL_VIDEODRIVER=dummy` apenas para

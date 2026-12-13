@@ -236,7 +236,8 @@ void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t fo
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::fprintf(stderr,
-                 "usage: dao-game <root> --menu <prefix> [--area <name>] [--shot out.bmp] "
+                 "usage: dao-game <root> --menu <prefix> [--width W] [--height H] "
+                 "[--fullscreen] [--area <name>] [--software] [--shot out.bmp] "
                  "[--frames N]\n");
     return 2;
   }
@@ -250,6 +251,11 @@ int main(int argc, char** argv) {
   bool dry_run = false;
   bool activate = false;
   int pick = 0;
+  // Window size for the menu and for the area viewer it launches. 1024x768 is the movie's
+  // own size, not a sensible window on a modern display.
+  int width = 1920;
+  int height = 1080;
+  bool fullscreen = false;
   // GPU by default: the software path rasterises on the CPU, which is the difference
   // between a quiet machine and a hot one. ``--software`` forces the CPU renderer.
   bool gpu = true;
@@ -276,6 +282,12 @@ int main(int argc, char** argv) {
       activate = true;  // press Enter once, so the menu path can be tested
     } else if (argument == "--pick" && index + 1 < argc) {
       pick = std::stoi(argv[++index]);  // Enter, digit, Enter: exercise the picker
+    } else if (argument == "--width" && index + 1 < argc) {
+      width = std::stoi(argv[++index]);
+    } else if (argument == "--height" && index + 1 < argc) {
+      height = std::stoi(argv[++index]);
+    } else if (argument == "--fullscreen") {
+      fullscreen = true;
     } else {
       std::fprintf(stderr, "dao-game: unknown argument %s\n", argv[index]);
       return 2;
@@ -283,6 +295,15 @@ int main(int argc, char** argv) {
   }
   if (menu_prefix.empty()) {
     std::fprintf(stderr, "dao-game: --menu <prefix> is required\n");
+    return 2;
+  }
+  // An unset shell variable expands to an empty argument, and then the menu loads from its
+  // baked frames while the area fails later with "no install root given". Say it here.
+  if (root.empty() || !std::filesystem::is_directory(root)) {
+    std::fprintf(stderr,
+                 "dao-game: no install root given; pass the Dragon Age install directory as "
+                 "the first argument (fish: `set ROOT '/path/to/Dragon Age Ultimate "
+                 "Edition'`, then `dao-game \"$ROOT\" ...`)\n");
     return 2;
   }
   if (viewer.empty()) {
@@ -294,7 +315,8 @@ int main(int argc, char** argv) {
   // (the install path has two) intact through the shell.
   const auto launch_command = [&](const std::string& target) {
     std::vector<std::string> parts = {viewer.string(), root.string(), "--area", target,
-                                      "--interactive"};
+                                      "--interactive", "--width", std::to_string(width),
+                                      "--height", std::to_string(height)};
     if (gpu) {
       // Vulkan presents straight to the swapchain and vsync paces the loop; the
       // software path has to be paced by hand (see --fps in dao-area-view).
@@ -321,7 +343,9 @@ int main(int argc, char** argv) {
       return;
     }
     const int status = std::system(line.c_str());
-    if (gpu && status != 0) {
+    // Exit code 2 is the viewer rejecting its arguments (no root, unknown flag); retrying
+    // without --present would fail the same way and hide the real reason.
+    if (gpu && status != 0 && status != 2 * 256) {
       std::printf(
           "dao-game: GPU window failed (status %d); retrying with the software renderer\n",
           status);
@@ -346,17 +370,23 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "dao-game: SDL_Init: %s\n", SDL_GetError());
     return 1;
   }
-  SDL_Window* window = SDL_CreateWindow("Dragon Age: Origins — native runtime",
-                                        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                        menu.stage_width, menu.stage_height,
-                                        SDL_WINDOW_SHOWN);
+  SDL_Window* window =
+      SDL_CreateWindow("Dragon Age: Origins — native runtime", SDL_WINDOWPOS_CENTERED,
+                       SDL_WINDOWPOS_CENTERED, width, height,
+                       SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE |
+                           (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
   SDL_Renderer* renderer = window != nullptr ? SDL_CreateRenderer(window, -1, 0) : nullptr;
   if (window == nullptr || renderer == nullptr) {
     std::fprintf(stderr, "dao-game: %s\n", SDL_GetError());
     SDL_Quit();
     return 1;
   }
+  // Keep the menu's own coordinate space (the movie's 1024x768) and let SDL scale it to
+  // the window: row positions come from the composed matrices and stay valid.
+  SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
   SDL_SetWindowMinimumSize(window, menu.stage_width / 2, menu.stage_height / 2);
+  std::printf("dao-game: window %dx%d, menu stage %dx%d\n", width, height, menu.stage_width,
+              menu.stage_height);
   // Same as the area viewer: under Wayland the compositor can route character keys to
   // the input method while arrows and modifiers still arrive, which leaves WASD dead.
   // The shell types no text, so text input is switched off and the keys come back.
