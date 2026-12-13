@@ -28,10 +28,11 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
     --limit 40 --offscreen native/build/scratch/check.bmp --width 1920 --height 1080
 ```
 
-Próximos três passos, em ordem:
+Próximos passos, em ordem:
 
-1. `dao-physics-probe`: despejar `.phy`/`.opf`/`.arl` em JSON e comparar com o oráculo
-   (fase 42, etapa 1).
+1. ~~`dao-physics-probe`: despejar `.phy`/`.opf`/`.arl` em JSON e comparar com o
+   oráculo (fase 42, etapa 1).~~ **feito** — `dao-physics-probe` +
+   `compare_physics_probe.py`, paridade em `lak401d` e `den510c` (fase 42.1).
 2. Interface `dao::physics::World` com backend nulo + backend Jolt (etapa 2).
 3. Estática da área no Jolt e o teste da caixa em `lak401d` (etapa 3) — é o que
    resolve o piso 1,256 vs 3,83 já registrado.
@@ -1411,6 +1412,27 @@ de referência e dados.
   headless pelo driver `dummy`, já que a janela real depende da sessão gráfica do
   usuário). `pytest` **424**, `ctest` **33**.
 
+### Completed (fase 42.1 — física: sonda de formas da área)
+
+- `native/tools/dao-physics-probe.cpp` (`dao-physics-probe`) despeja a colisão de
+  uma área em JSON, no nível de forma que o Jolt vai consumir: a estática do
+  `.opf` (atores com shapes caixa/cápsula/esfera/malha — pose, grupo, dimensões/
+  raio/altura e a geometria das malhas) e os `.phy` dos modelos colocados em
+  espaço de mundo (meshes com vértices/índices e primitivas). Sem motor.
+  `--no-static`/`--no-models` isolam cada fonte, `--vertices` embute os arrays,
+  `--pretty` indenta; aceita nome de ambiente, diretório, `.arl` ou `.opf`.
+- Digest FNV-1a64 sobre a árvore completa (vértices de malha como float32,
+  poses/dimensões como double, caminhos relativos à raiz), comparado com o
+  oráculo `native/tools/compare_physics_probe.py`. **Paridade nos 4 cenários**:
+  `lak401d` completo `85c14e4479a5b57e`, `--no-static` `d7f0e7428d957d25`,
+  `--no-models` `6173570e45f020ea` e `den510c` sem `.opf` `6d5e418e6daf2409` —
+  digests e contagens idênticos nos dois lados.
+- `lak401d` medido: estática = 246 malhas, 6.128 vértices, 9.589 triângulos,
+  1.873 atores (1.668 caixa, 660 cápsula, 16 esfera, 246 malha); modelos =
+  2.796 instâncias, 1 ausente (`lak401d_19600_ll`). A sonda junta as duas fontes
+  já validadas (`dao-opf-scan`/`dao-area-collision-scan`) no nível de forma, que
+  é o que alimenta o Jolt na etapa 2.
+
 ### Active
 
 - Cabeça de `apr_base` `10050` é o **toco de decapitação**
@@ -1631,28 +1653,20 @@ descartados. Falta identificar o par exato de pisos (pedir coordenadas ao usuár
 
 ## Next Move
 
-Prioridade atual (declarada pelo usuário): **jogar**. Menos formato de arquivo por
-si, mais "o jogo funciona": menu inicial vivo, áreas corretas, objetos no lugar.
-O caminho curto é o shell (`native/tools/dao-game.cpp`) e o que ele destrava.
+Prioridade atual: **física**, etapa a etapa do plano em
+`docs/native/phase-42-fisica-e-estado.md`. A sonda (etapa 1) está pronta; o
+próximo passo é colocar o motor atrás de uma interface e ligar a estática.
 
-1. **Ligar o resto do menu.** `Options`, `Credits` e `Downloadable Content` ainda
-   só avisam no stdout; `Load Game` precisa de save (não existe). O mínimo útil:
-   `Options` abrir um painel de configuração do runtime (resolução, backend,
-   sensibilidade) e `Credits`/`DLC` mostrarem uma tela real do jogo em vez de
-   mensagem.
-2. **Texto no shell.** A escolha de origem já existe, mas se comunica por título de
-   janela e quadrados porque não há fonte no runtime. Desenhar texto (glifos do
-   `.gfx` ou uma fonte própria) destrava origem, opções e HUD de uma vez.
-3. **Uma volta de jogo dentro da área.** `dao-area-view --interactive` já move a
-   câmera; falta o mínimo de gameplay: criatura do jogador, WASD/no clique,
-   colisão já gateada pela nav, e interação com props/portas/creatures
-   (o estado de objetos e o pipeline de triggers já existem).
-4. **Menu sem bake.** Quando a jogabilidade básica fechar, portar o caminho de
-   desenho GFx para C++ (formas, quads de atlas, rótulos, layout de palco) e
-   aposentar `<prefixo>.rgba`/`.rows`. O bake é ponte, não destino.
-
-Fora do caminho crítico agora: cabelo, mãos claras, `.phy` completo, semântica de
-material.
+1. **Etapa 2 — Jolt atrás de `dao::physics::World`.** Backend nulo (o jogo
+   continua nele) + backend Jolt; o build passa a linkar o Jolt (linha em
+   `THIRD_PARTY.md` neste commit). Custo baixo: três tipos de shape + um
+   controlador.
+2. **Etapa 3 — estática da área no Jolt.** `ARL` `NxuStream` → triangle
+   mesh/convexos no Jolt; teste: soltar uma caixa em `lak401d` e conferir que
+   repousa no piso visual (3,83 m), não no 1,256 do nav.
+3. **Etapa 4 — controlador de personagem.** Trocar o veto por passo pelo
+   `CharacterVirtual`, mantendo o nav como fonte de "é andável".
+4. **Etapa 5 — corpos dinâmicos por ator** (cápsula + empurrão), depois props.
 
 Ordem recomendada (fase 39, histórico):
 

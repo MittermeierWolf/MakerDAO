@@ -127,6 +127,9 @@ anterior estar verde.
 1. **`dao-physics-probe` (só leitura).** Carrega `.phy`/`.opf` da área e despeja os
    shapes em JSON (kind, dimensões, vértices) — comparação com o oráculo Python
    existente. Sem motor. Serve para provar que o dado sai completo.
+   **Feito (fase 42.1):** `native/tools/dao-physics-probe.cpp` +
+   `native/tools/compare_physics_probe.py`; paridade de digest nos 4 cenários
+   (`lak401d` completo/`--no-static`/`--no-models` e `den510c` sem `.opf`).
 2. **Jolt atrás de uma interface nossa** (`dao::physics::World`), com backend
    "nulo" e backend Jolt. O jogo continua no backend nulo; o build passa a linkar
    Jolt (linha em `THIRD_PARTY.md` neste commit).

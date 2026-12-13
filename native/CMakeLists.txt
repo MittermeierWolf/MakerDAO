@@ -175,6 +175,10 @@ add_executable(dao-opf-scan tools/dao-opf-scan.cpp)
 target_link_libraries(dao-opf-scan PRIVATE dao_core)
 dao_enable_warnings(dao-opf-scan)
 
+add_executable(dao-physics-probe tools/dao-physics-probe.cpp)
+target_link_libraries(dao-physics-probe PRIVATE dao_core)
+dao_enable_warnings(dao-physics-probe)
+
 add_executable(dao-rml-scan tools/dao-rml-scan.cpp)
 target_link_libraries(dao-rml-scan PRIVATE dao_core)
 dao_enable_warnings(dao-rml-scan)
