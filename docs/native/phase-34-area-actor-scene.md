@@ -276,3 +276,24 @@ caminho certo é uma máscara por região no atlas, não um tint por material.
 **Ressalva**: o quadro é escuro e de baixa resolução; a leitura de "mãos claras" é
 visual, não medida por pixel contra a pele do rosto. Se o seu render mostrar as mãos
 com pele, provavelmente é outro ator/traje — vale registrar qual área e qual criatura.
+
+
+### As mãos existem como malha (medido)
+
+O texto acima supunha que as mãos estavam "pintadas no atlas". Render isolado do
+traje diz outra coisa:
+
+```
+dao-view <root> --model hm_cth_comc_0 --offscreen native/build/scratch/cth.bmp
+wrote "...cth.bmp" (800x800, 3480 vertices, 4990 triangles)
+```
+
+O traje **tem mãos modeladas**, com dedos e polegar visíveis nas pontas das mangas —
+não são mangas fechadas nem geometria ausente. O que aparece errado é a **cor**: as
+mãos saem pálidas (branco-acinzentado), não em tom de pele.
+
+Isso muda a pergunta. Não é "falta geometria" nem "falta material": é preciso medir
+**o que a textura difusa (`pm_cth_comc_0d.dds`) tem nas coordenadas UV desses
+vértices**. Se ali houver pele e o render sair branco, o defeito é nosso (UV, tint ou
+amostragem); se ali for branco, o dado espera um tint de pele que não aplicamos. Essa
+medição (vértice da mão → UV → texel) é o próximo passo, e é barata.

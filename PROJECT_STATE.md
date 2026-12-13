@@ -1387,12 +1387,17 @@ Ordem recomendada:
    --props` desenha portas/baús/braseiros; paridade C++×Python 64/64 na área de
    teste. Enquadramento automático já considera os props (raio de 10 do alvo); pendente
 `.anb` sem animar.
-3. **Reverificação por render (chantry, 13 criaturas)**: cabelo **renderiza** (cinza,
+3. **Mãos: existem como malha.** Render isolado de `hm_cth_comc_0` mostra **mãos
+   modeladas** com dedos nas pontas das mangas, em tom pálido. Isso derruba a hipótese
+   antiga de "mãos só pintadas no atlas": a geometria está lá. Falta medir o texel em
+   `pm_cth_comc_0d.dds` nas UVs desses vértices para saber se o defeito é nosso ou se o
+   dado espera um tint de pele. Quadro em `native/build/scratch/cth.bmp`.
+4. **Reverificação por render (chantry, 13 criaturas)**: cabelo **renderiza** (cinza,
    visível na nuca) e perna × bota está **resolvida**; as **mãos continuam claras**,
    sem tom de pele — o motivo segue o registrado: nesses trajes as mãos são pintadas
    no atlas da roupa, e o tint por material recoloriria o tecido. Quadro em
    `native/build/scratch/hands_check.bmp` (+ recorte `hands_crop.png`).
-4. **Cor de cabelo.** `pn_har_all` usa `mml_tPackedTexture` + `mml_tTintMask`
+5. **Cor de cabelo.** `pn_har_all` usa `mml_tPackedTexture` + `mml_tTintMask`
    (sem `mml_tDiffuse`); o alpha cutout já está ligado
    (`HairAlpha.mat`/`Eyelash`), falta multiplicar pelo tint do preset `.mop`
    (campos `23001`/`23022`).
