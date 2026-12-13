@@ -395,6 +395,17 @@ o herói, e dispara um evento pelo banco de eventos
 (`SendGameEventRunDatabase`) — é um gatilho de conversa dirigido por variáveis, não
 uma cena.
 
+### Varredura do corpus de scripts
+
+`packages/` tem 2.884 `.ncs` no índice: **2.744 andam até o comprimento declarado** e
+**140 falham**, todos com `bad NCS signature` em payloads de `Addins/`
+(`08 5a 34 27 …`) — os DLC V2.2 protegidos, que a política mantém opacos. Nenhuma
+falha de leitura fora desses.
+
+O opcode `0x2E` não existe na tabela do xoreos (`OPCODE0`); medi-lo pela regra do
+"tem de cair exatamente no fim declarado" dá **2 bytes** (opcode + tipo), o único
+tamanho consistente — é o mesmo método que resolveu o `action` de 5 bytes.
+
 ### A tabela de ações tem lacuna, e os patches se contradizem
 
 Quatro cópias de `script.ldf`: base **651** ações, patch001 **653**, patch002 **657**,

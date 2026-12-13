@@ -875,6 +875,12 @@ de referência e dados.
   gatilho — `TRIG_TALK_SPEAKER`, `TRIG_TALK_REPEAT`, `TRIG_TALK_DIALOG_OVERRIDE`,
   `TRIG_TALK_SET_PLOT`, `TRIG_TALK_SET_FLAG`, `TRIG_TALK_SET_PLOT2`.
   10 testes no oráculo (2 deles varrem o corpus retail).
+- **Varredura do corpus inteiro**: 2.884 `.ncs` no índice, **2.744 andam** até o
+  comprimento declarado, **140 falham** — todos com `bad NCS signature` em payloads
+  de `Addins/` (`08 5a 34 27…`): são os DLC V2.2 protegidos, que a política do
+  projeto manda deixar opacos. Opcode `0x2E` (ausente da tabela do xoreos) foi
+  medido como **2 bytes** (opcode + tipo), o único tamanho que faz a varredura cair
+  exatamente no fim declarado.
 - **Ids de ação resolvidos pelo dado do jogo**: `script.ldf` (306 KB em
   `patch003.erf`, BioWare 2007) declara **653 ações** no formato
   `int GetLocalInt( object, string ) = 63;`. O script do gatilho do templo fica

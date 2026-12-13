@@ -26,6 +26,11 @@ seven bytes lands on garbage.
 
 With that, **all 253 scripts of ``packages/core/data/designerscripts.rim`` walk to
 exactly their declared length**; ``gen00tr_talk.ncs`` included.
+
+Opcode ``0x2E`` is not implemented in xoreos' table at all. It appears in scripts
+outside that set (``combat_iteration.ncs``), and it takes **no operand beyond its
+type byte**, settled the same way: zero extra bytes is the only width that lands the
+walk exactly on the declared length.
 """
 
 from __future__ import annotations
@@ -109,6 +114,7 @@ OPCODE_NAMES = {
     0x2B: "restorebp",
     0x2C: "storestate",
     0x2D: "nop2",
+    0x2E: "op2e",
     0x30: "writearray",
     0x32: "readarray",
     0x37: "getref",

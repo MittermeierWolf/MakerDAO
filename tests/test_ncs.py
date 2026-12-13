@@ -57,6 +57,13 @@ def test_action_is_five_bytes_and_has_no_inline_arguments():
     assert [instruction.name for instruction in script.instructions] == ["action", "retn"]
 
 
+def test_opcode_2e_is_two_bytes_like_every_typed_instruction():
+    # 0x2E has no entry in xoreos' table; measured as opcode + type with no operand.
+    body = bytes([0x2E, 0x00, 0x20, 0x00])
+    script = read_ncs_bytes(_script(body), "op2e.ncs")
+    assert [instruction.size for instruction in script.instructions] == [2, 2]
+
+
 def test_bad_signature_and_short_headers_are_rejected():
     with pytest.raises(NcsError):
         read_ncs_bytes(b"NCS V1.1" + bytes([0x42, 0, 0, 0, 9]), "bad.ncs")
