@@ -1136,6 +1136,22 @@ de referência e dados.
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
   `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
 
+### Completed (fase 41.7 — o custo é rasterização; e um modelo protegido não derruba a área)
+
+- Medido com 40 criaturas em 1920×1080 no caminho por software: quadro **19,6 ms**
+  sendo **draw 2,81 ms + resolve 15,94 ms** (~51 fps no limite). O `resolve` do
+  backend por software é a rasterização: custo proporcional a triângulos e pixels
+  cobertos — é exatamente a curva que o usuário viu (5% sem nada na frente, 70% com
+  um modelo). Não é conversão nem upload: é desenhar na CPU.
+  Para jogar: `--present` (GPU, sem readback) ou `dao-game --gpu`.
+- Defeito encontrado ao subir o `--limit`: `house_cat` usa
+  `C_CATa_*` de `Addins/dao_prc_cp_2/.../modelhierarchies.erf`, um payload
+  **protegido** (bytes começam em `98 45 11 b7`, não em assinatura GFF). O `parse_mmh`
+  lançava e a exceção **abortava a área inteira**. Agora cada modelo é lido em
+  `try/catch`: o ator é pulado, o total é informado
+  (`skipped 1 unreadable model(s): protected addin payload, left opaque on purpose`)
+  e a área continua — 57 criaturas carregam, 56 com geometria.
+
 ### Completed (fase 41.6 — custo por quadro: cópia desnecessária e loop sem ritmo)
 
 - Diagnóstico do "50% de CPU e temperatura": o loop interativo **não tinha
