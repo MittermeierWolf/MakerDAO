@@ -1136,6 +1136,25 @@ de referência e dados.
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
   `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
 
+### Completed (fase 41.13 — escolher respostas no diálogo)
+
+- A conversa deixou de ser uma lista linear. `dao::content::DialogSession`
+  (`native/src/content/dialog_session.cpp`) mantém um nó por vez, segue sozinho os nós
+  **sem texto** (cues de direção/animação) e, quando o nó tem mais de um link, oferece
+  as respostas numeradas. `walk_dialog` continua existindo para inspeção linear.
+- No visualizador: `1`–`9` escolhem a resposta, `Espaço` avança (e recusa quando há
+  escolha pendente), `Esc` fecha. A caixa mostra a fala, as opções e o rodapé
+  `PRESS 1-N TO REPLY`; as opções também saem no terminal.
+- Conferido em `bhn100ar_castle_cousland` (`bhn100cr_guard2`, 11 nós): o guarda
+  oferece três respostas — "Those Howe bastards! How dare they!", "Good evening, my
+  lord.", "Good evening, my lady." — e escolher a primeira continua a conversa.
+  `--talk-advance N` escolhe a primeira resposta automaticamente quando há ramo, para
+  que o caminho continue verificável sem teclado.
+- Regressão coberta por `native/tests/dialog_session_tests.cpp` (ctest
+  `dialog-session`), montado com um `DialogFile` sintético: pula nó silencioso, exige
+  escolha quando há ramo, aplica a resposta escolhida, prefere a talk table ao texto
+  embutido e trata conversa vazia.
+
 ### Completed (fase 41.12 — texto de verdade e menu sem zoom)
 
 - A fonte 5x7 escalada em 2x a 1080p vira blocos, não letras. Com FreeType (opcional,

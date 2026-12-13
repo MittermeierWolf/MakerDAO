@@ -179,11 +179,11 @@ primeiro vértice do HUD.
 volta para a fonte 5x7 embutida. Sem FreeType instalado o build continua, só com a 5x7.
 
 **Conversas.** `T` abre o diálogo da criatura mais próxima que tenha um
-(`DialogResRef` no `.utc`; `Conversation` é o campo de placeable), `Espaço` avança e
-`Esc` fecha. As linhas também vão para o terminal, e `--talk` / `--talk-advance N`
-abrem e avançam uma conversa no quadro parado, que é como isso se verifica sem
-teclado. Nós sem texto (cues de direção ou strref não resolvido) são pulados e
-contados.
+(`DialogResRef` no `.utc`; `Conversation` é o campo de placeable), `Espaço` avança,
+`1`–`9` escolhem a resposta quando o nó oferece várias, e `Esc` fecha. As falas e as
+opções vão também para o terminal; `--talk` / `--talk-advance N` abrem e avançam uma
+conversa no quadro parado (escolhendo a primeira resposta quando há ramo), que é como
+isso se verifica sem teclado. Nós sem texto são pulados.
 
 **Custo por quadro.** O caminho por software rasteriza na CPU e copia o quadro
 inteiro para a textura a cada frame; o caminho `--present` entrega o quadro à

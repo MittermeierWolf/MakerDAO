@@ -28,6 +28,7 @@ add_library(dao_core STATIC
   src/content/script_ldf.cpp
   src/content/script_vm.cpp
   src/content/dialog.cpp
+  src/content/dialog_session.cpp
   src/content/talk_table.cpp
   src/content/talk_table_set.cpp
   src/gff3/gff3.cpp
@@ -337,6 +338,11 @@ if(DAO_BUILD_TESTS)
   add_executable(dao-placement-tests tests/placement_tests.cpp)
   target_link_libraries(dao-placement-tests PRIVATE dao_core)
   add_test(NAME placement COMMAND dao-placement-tests)
+
+  add_executable(dao-dialog-session-tests tests/dialog_session_tests.cpp)
+  target_link_libraries(dao-dialog-session-tests PRIVATE dao_core)
+  add_test(NAME dialog-session COMMAND dao-dialog-session-tests)
+  dao_enable_warnings(dao-dialog-session-tests)
 
   add_executable(dao-hud-tests tests/hud_tests.cpp)
   target_link_libraries(dao-hud-tests PRIVATE dao_core)
