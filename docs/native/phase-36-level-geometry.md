@@ -433,11 +433,23 @@ De funções de motor, só duas: `GetLocalInt`/`GetLocalString`, cujo comportame
 tabelas de variáveis demostram (ausente → padrão tipado). Qualquer outra levanta
 `UnimplementedRoutine` com o id, e o relatório diz onde parou.
 
-Rodando o script do Genitivi com as 17 variáveis do template: **21 instruções** e
-parada em **`GetCurrentEvent()` (id 108)**. É o limite honesto — o script precisa do
-evento que o motor entrega ao disparar o gatilho, e esse contexto ainda não existe.
-Implementar `IsFollower` ou `SendGameEventRunDatabase` sem esse modelo daria uma
-resposta confiante e sem evidência.
+O contexto de evento veio do próprio dado: `script.ldf` declara
+**`EVENT_TYPE_ENTER = 8`** (473 constantes, 116 `EVENT_TYPE_*`), então o gatilho
+entrega um evento com `type_id = 8` e criador = o objeto do gatilho.
+
+Rodando o script do Genitivi com as 17 variáveis do template e esse evento:
+**140 instruções** e a **primeira decisão real de jogo** —
+`GetEventType(ev) == EVENT_TYPE_ENTER` → `8 == 8`, verdadeiro. Para em
+**`IsModalAbilityActive` (id 726)**, que precisa de estado vivo da criatura: é o
+limite honesto de hoje.
+
+**A pilha estava modelada errado**, e isso custou três iterações. O motor pré-aloca
+slots e move um ponteiro: `cpdownsp` escreve o slot **sem liberar** a origem, e
+`movsp` (operando em **bytes**, `-4` = um slot) é quem libera. Modelada como lista
+que apaga na cópia, o evento era sobrescrito por um zero reservado e o guarda nunca
+via o evento. Agora há `sp` explícito, `_push`/`_pop`, e `cpdownsp` **falha** em
+destino fora da pilha viva em vez de pular a escrita em silêncio — foi esse silêncio
+que escondeu o defeito.
 
 ### Varredura do corpus de scripts
 

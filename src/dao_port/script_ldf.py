@@ -24,6 +24,14 @@ ACTION_PATTERN = re.compile(
 )
 
 
+#: ``<type> <NAME> = <int>;`` — the "pre-defined constants" half of the same file,
+#: e.g. ``int EVENT_TYPE_AREALOAD_POSTLOADEXIT = 39;``.
+CONSTANT_PATTERN = re.compile(
+    r"^\s*(?P<type>[A-Za-z_]\w*)\s+(?P<name>[A-Za-z_]\w*)\s*=\s*(?P<value>-?\d+)\s*;",
+    re.MULTILINE,
+)
+
+
 @dataclass(frozen=True)
 class ScriptAction:
     action_id: int
@@ -75,6 +83,42 @@ def merge_definitions(*tables: dict[int, ScriptAction]) -> dict[int, ScriptActio
         for action_id, action in table.items():
             merged.setdefault(action_id, action)
     return merged
+
+
+def parse_script_constants(data: bytes | str) -> dict[str, int]:
+    """Named integer constants declared next to the actions.
+
+    The same file also carries the engine's enumerations — the 117 ``EVENT_TYPE_*``
+    values among them — as ``type NAME = value;``. That is the only place the numbers
+    for things like "area post-load" exist outside the executable.
+    """
+    text = data.decode("latin-1") if isinstance(data, bytes) else data
+    constants: dict[str, int] = {}
+    for match in CONSTANT_PATTERN.finditer(text):
+        constants[match.group("name")] = int(match.group("value"))
+    if not constants:
+        raise ScriptLdfError("no constant declarations found")
+    return constants
+
+
+def constant_name(constants: dict[str, int], value: int,
+                  prefix: str | None = None) -> str | None:
+    """A constant name with this value, optionally restricted to a prefix.
+
+    Values collide across enumerations — ``8`` is both ``OBJECT_TYPE_AREA`` and
+    ``EVENT_TYPE_ENTER`` — so a caller that knows which enumeration it means must say
+    so, or the report names the wrong one.
+    """
+    fallback: str | None = None
+    for name, number in constants.items():
+        if number != value:
+            continue
+        if prefix is None:
+            return name
+        if name.startswith(prefix):
+            return name
+        fallback = fallback or name
+    return fallback
 
 
 def describe(actions: dict[int, ScriptAction], action_id: int) -> str:

@@ -914,9 +914,14 @@ de referência e dados.
   motor (`GetLocalInt`/`GetLocalString`, cujo comportamento as tabelas de variáveis
   demonstram). Qualquer outra função levanta `UnimplementedRoutine` com o id: melhor
   parar do que inventar semântica.
-  Medido: `gen00tr_talk.ncs` executa **21 instruções** e para em **`GetCurrentEvent()`
-  (id 108)** — o primeiro ponto onde o script precisa do evento que o motor passa ao
-  disparar o gatilho. 7 testes (sintéticos + o retail acima).
+  Medido: `gen00tr_talk.ncs` executa **140 instruções** e **toma a primeira decisão
+  de jogo**: `GetEventType(ev) == EVENT_TYPE_ENTER` → `8 == 8`, verdadeiro (o número
+  vem de `script.ldf`, `EVENT_TYPE_ENTER = 8`). Para em **`IsModalAbilityActive`
+  (id 726)**, que exige estado vivo da criatura.
+  **Modelo de pilha corrigido**: a pilha é pré-alocada com SP móvel — `cpdownsp`
+  escreve sem liberar e `movsp` é quem libera. Tratá-la como lista que apaga na
+  cópia perdia o evento (ele virava um zero reservado), e o sintoma foi o guarda
+  nunca enxergar o evento. 8 testes sintéticos + o retail.
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.

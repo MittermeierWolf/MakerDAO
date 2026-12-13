@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from .ncs import NcsScript
 
 TYPE_INT = 0x03
+TYPE_EVENT = 0x10
 TYPE_FLOAT = 0x04
 TYPE_STRING = 0x05
 TYPE_OBJECT = 0x06
@@ -48,12 +49,22 @@ OP_NEQ = 0x0C
 OP_DESTRUCT = 0x21
 
 #: Engine routines this machine implements, by id (see ``script.ldf``).
+GET_CURRENT_EVENT = 108
+GET_EVENT_CREATOR = 109
+GET_EVENT_TYPE = 111
+
+GET_LOCAL_RESOURCE = 736
+
 GET_LOCAL_INT = 63
 GET_LOCAL_STRING = 69
 SET_LOCAL_INT = 64
 SET_LOCAL_STRING = 70
 
 ROUTINE_NAMES = {
+    GET_LOCAL_RESOURCE: "GetLocalResource",
+    GET_CURRENT_EVENT: "GetCurrentEvent",
+    GET_EVENT_CREATOR: "GetEventCreator",
+    GET_EVENT_TYPE: "GetEventType",
     GET_LOCAL_INT: "GetLocalInt",
     SET_LOCAL_INT: "SetLocalInt",
     GET_LOCAL_STRING: "GetLocalString",
@@ -75,9 +86,34 @@ class UnimplementedRoutine(ScriptVmError):
 
 
 @dataclass(frozen=True)
+class ObjectRef:
+    """A game object as the script sees it: a tag plus what kind of thing it is."""
+
+    tag: str = ""
+    kind: str = "object"
+
+
+@dataclass(frozen=True)
+class GameEvent:
+    """The event the engine hands a script when it fires.
+
+    ``kind`` is a plain label set by the caller (``"trigger_enter"`` for the walk
+    case); the numeric event type the engine uses is **not** decoded, so it is not
+    invented here.
+    """
+
+    kind: str = "unknown"
+    creator: ObjectRef = ObjectRef()
+    #: Numeric event type from ``script.ldf``'s ``EVENT_TYPE_*`` enumeration. Left
+    #: unset when the caller does not know it, and ``GetEventType`` then refuses:
+    #: guessing a type would silently take the wrong branch.
+    type_id: int | None = None
+
+
+@dataclass(frozen=True)
 class Value:
     kind: int
-    data: int | float | str
+    data: int | float | str | ObjectRef | GameEvent
 
     @property
     def truthy(self) -> bool:
@@ -118,24 +154,37 @@ class Machine:
     """Executes one script with a variable table standing in for the object."""
 
     def __init__(self, script: NcsScript, variables: dict[str, object],
-                 max_instructions: int = 200_000) -> None:
+                 max_instructions: int = 200_000,
+                 event: GameEvent | None = None) -> None:
         self.script = script
         self.data = b""  # filled by run() from the caller's payload
         self.variables = dict(variables)
+        self.event = event
         self.max_instructions = max_instructions
+        # The engine keeps a preallocated stack and moves a pointer: ``cpdownsp``
+        # writes a slot without freeing, and ``movsp`` is what frees. Modelling the
+        # stack as a plain list that deletes on copy loses the value the compiler
+        # stored for a later read — measured on gen00tr_talk, where the event was
+        # overwritten by a reserved zero.
         self.stack: list[Value] = []
+        self.sp = 0
+        self.bp = 0
         self.result = ExecutionResult()
         self._instructions = {instruction.offset: instruction for instruction in script.instructions}
 
     # -- helpers ---------------------------------------------------------
     def _default_for(self, routine: int) -> Value:
-        return _text("") if routine == GET_LOCAL_STRING else _int(0)
+        # ``GetLocalResource`` is a local string that names a resource, so its typed
+        # default is the empty string, exactly like ``GetLocalString``.
+        if routine in (GET_LOCAL_STRING, GET_LOCAL_RESOURCE):
+            return _text("")
+        return _int(0)
 
     def _read_local(self, routine: int, name: str) -> Value:
         if name not in self.variables:
             return self._default_for(routine)
         stored = self.variables[name]
-        if routine == GET_LOCAL_STRING:
+        if routine in (GET_LOCAL_STRING, GET_LOCAL_RESOURCE):
             if hasattr(stored, "value"):
                 stored = stored.value
             return _text(str(stored))
@@ -148,11 +197,39 @@ class Machine:
                 return _int(0)
         return _int(int(stored))
 
+    def _push(self, value: Value) -> None:
+        if self.sp < len(self.stack):
+            self.stack[self.sp] = value
+        else:
+            self.stack.append(value)
+        self.sp += 1
+
+    def _pop(self) -> Value:
+        if self.sp <= 0:
+            return _int(0)
+        self.sp -= 1
+        return self.stack[self.sp]
+
     def _call(self, routine: int, argc: int) -> Value:
-        arguments = [self.stack.pop() for _ in range(argc)] if argc else []
-        if routine in (GET_LOCAL_INT, GET_LOCAL_STRING):
+        arguments = [self._pop() for _ in range(argc)] if argc else []
+        if routine in (GET_LOCAL_INT, GET_LOCAL_STRING, GET_LOCAL_RESOURCE):
             name = str(arguments[0].data) if arguments else ""
             return self._read_local(routine, name)
+        if routine == GET_CURRENT_EVENT:
+            return Value(TYPE_EVENT, self.event or GameEvent(kind="none", creator=ObjectRef()))
+        if routine == GET_EVENT_CREATOR:
+            event_value = arguments[0] if arguments else Value(TYPE_EVENT, GameEvent())
+            event = event_value.data
+            creator = event.creator if isinstance(event, GameEvent) else ObjectRef()
+            return Value(TYPE_OBJECT, creator)
+        if routine == GET_EVENT_TYPE:
+            event_value = arguments[0] if arguments else Value(TYPE_EVENT, GameEvent())
+            event = event_value.data
+            if not isinstance(event, GameEvent) or event.type_id is None:
+                raise ScriptVmError(
+                    f"GetEventType at offset {self.pc}: the event carries no numeric type"
+                )
+            return _int(event.type_id)
         if routine in (SET_LOCAL_INT, SET_LOCAL_STRING):
             name = str(arguments[0].data) if arguments else ""
             value = arguments[1] if len(arguments) > 1 else _int(0)
@@ -181,46 +258,50 @@ class Machine:
             if opcode == OP_RSADD:
                 # ``rsadd`` reserves one value of the type in its type byte: the
                 # compiler's "declare this local as T" for the stack slot.
-                self.stack.append(self._default_value(data[start + 1]))
+                self._push(self._default_value(data[start + 1]))
             elif opcode == OP_CONST:
                 self._const(data, start)
             elif opcode == OP_ACTION:
                 routine = struct.unpack_from(">H", data, start + 2)[0]
                 argc = data[start + 4]
                 value = self._call(routine, argc)
-                self.stack.append(value)
+                self._push(value)
             elif opcode == OP_CPTOPSP:
                 # Both operands are byte counts relative to the stack pointer, so a
                 # 4-byte word is one slot: ``size`` is bytes, not slots.
                 offset_bytes = struct.unpack_from(">i", data, start + 2)[0]
                 size_bytes = struct.unpack_from(">h", data, start + 6)[0]
                 words = size_bytes // 4
-                base = len(self.stack) + offset_bytes // 4
+                base = self.sp + offset_bytes // 4
                 for index in range(words):
-                    self.stack.append(self.stack[base + index])
+                    self._push(self.stack[base + index])
             elif opcode == OP_CPDOWNSP:
                 offset_bytes = struct.unpack_from(">i", data, start + 2)[0]
                 size_bytes = struct.unpack_from(">h", data, start + 6)[0]
                 words = size_bytes // 4
-                source = len(self.stack) - words
-                values = self.stack[source:source + words]
-                destination = len(self.stack) + offset_bytes // 4
-                for index, value in enumerate(values):
-                    if 0 <= destination + index < len(self.stack):
-                        self.stack[destination + index] = value
-                del self.stack[source:]
+                source = self.sp - words
+                destination = self.sp + offset_bytes // 4
+                for index in range(words):
+                    # The destination must be a live slot: the compiler reserves it
+                    # with ``rsadd`` first. Writing outside the live stack would lose
+                    # the value silently, which is how the event went missing.
+                    if not 0 <= destination + index < self.sp:
+                        raise ScriptVmError(
+                            f"cpdownsp at {start}: destination slot "
+                            f"{destination + index} is outside the live stack"
+                        )
+                    self.stack[destination + index] = self.stack[source + index]
             elif opcode == OP_MOVSP:
-                delta = struct.unpack_from(">i", data, start + 2)[0]
-                if delta < 0:
-                    del self.stack[len(self.stack) + delta:]
-                else:
-                    self.stack.extend(_int(0) for _ in range(delta))
+                # The operand is a signed byte count, so -4 is one slot. Moving SP is
+                # what frees (or reserves) stack space.
+                delta = struct.unpack_from(">i", data, start + 2)[0] // 4
+                self.sp = max(0, self.sp + delta)
             elif opcode in (OP_JMP,):
                 self.pc = start + struct.unpack_from(">i", data, start + 2)[0]
                 continue
             elif opcode in (OP_JZ, OP_JNZ):
                 target = start + struct.unpack_from(">i", data, start + 2)[0]
-                value = self.stack.pop() if self.stack else _int(0)
+                value = self._pop()
                 jump = (not value.truthy) if opcode == OP_JZ else value.truthy
                 if jump:
                     self.pc = target
@@ -239,17 +320,17 @@ class Machine:
                 self.result.stopped_at = start
                 return self.result
             elif opcode in (OP_EQ, OP_NEQ):
-                right = self.stack.pop() if self.stack else _int(0)
-                left = self.stack.pop() if self.stack else _int(0)
+                right = self._pop()
+                left = self._pop()
                 equal = (left.data == right.data)
                 value = equal if opcode == OP_EQ else not equal
                 self.result.decisions.append(
                     Decision(offset=start, left=left, operator="==" if opcode == OP_EQ else "!=",
                              right=right, taken=bool(value)))
-                self.stack.append(_int(1 if value else 0))
+                self._push(_int(1 if value else 0))
             elif opcode == OP_NOT:
-                value = self.stack.pop() if self.stack else _int(0)
-                self.stack.append(_int(0 if value.truthy else 1))
+                value = self._pop()
+                self._push(_int(0 if value.truthy else 1))
             elif opcode == OP_DESTRUCT:
                 pass
             elif opcode >= 0x14 and opcode <= 0x19:
@@ -259,16 +340,16 @@ class Machine:
             elif opcode in (0x06, 0x07, 0x08, 0x09, 0x0A):
                 self._logical(opcode)
             elif opcode in (0x11, 0x12, 0x13):
-                right = self.stack.pop() if self.stack else _int(0)
-                left = self.stack.pop() if self.stack else _int(0)
+                right = self._pop()
+                left = self._pop()
                 shift = int(right.data) & 0x1F
                 value = {0x11: int(left.data) << shift,
                          0x12: int(left.data) >> shift,
                          0x13: (int(left.data) & 0xFFFFFFFF) >> shift}[opcode]
-                self.stack.append(_int(value))
+                self._push(_int(value))
             elif opcode == 0x1A:  # comp: bitwise complement
-                value = self.stack.pop() if self.stack else _int(0)
-                self.stack.append(_int(~int(value.data)))
+                value = self._pop()
+                self._push(_int(~int(value.data)))
             elif opcode == 0x2A:  # savebp
                 self._bps = getattr(self, "_bps", [])
                 self._bps.append(getattr(self, "bp", 0))
@@ -285,14 +366,11 @@ class Machine:
                 base = getattr(self, "bp", 0) + offset_bytes // 4
                 if opcode == 0x27:
                     for index in range(words):
-                        self.stack.append(self.stack[base + index])
+                        self._push(self.stack[base + index])
                 else:
-                    source = len(self.stack) - words
-                    values = self.stack[source:source + words]
-                    for index, value in enumerate(values):
-                        if 0 <= base + index < len(self.stack):
-                            self.stack[base + index] = value
-                    del self.stack[source:]
+                    source = self.sp - words
+                    for index in range(words):
+                        self.stack[base + index] = self.stack[source + index]
             else:
                 self.result.halted = f"unimplemented opcode 0x{opcode:02x}"
                 return self.result
@@ -315,20 +393,20 @@ class Machine:
         # opcode at ``start``, type byte at ``start + 1``, payload at ``start + 2``.
         kind = data[start + 1]
         if kind == TYPE_INT:
-            self.stack.append(_int(struct.unpack_from(">i", data, start + 2)[0]))
+            self._push(_int(struct.unpack_from(">i", data, start + 2)[0]))
         elif kind == TYPE_FLOAT:
-            self.stack.append(Value(TYPE_FLOAT, struct.unpack_from(">f", data, start + 2)[0]))
+            self._push(Value(TYPE_FLOAT, struct.unpack_from(">f", data, start + 2)[0]))
         elif kind in (TYPE_STRING, 0x60):
             length = struct.unpack_from(">H", data, start + 2)[0]
-            self.stack.append(_text(data[start + 4:start + 4 + length].decode("latin-1")))
+            self._push(_text(data[start + 4:start + 4 + length].decode("latin-1")))
         elif kind == TYPE_OBJECT:
-            self.stack.append(Value(TYPE_OBJECT, struct.unpack_from(">i", data, start + 2)[0]))
+            self._push(Value(TYPE_OBJECT, struct.unpack_from(">i", data, start + 2)[0]))
         else:
             raise ScriptVmError(f"const with unknown type 0x{kind:02x} at {start}")
 
     def _arithmetic(self, opcode: int) -> None:
-        right = self.stack.pop() if self.stack else _int(0)
-        left = self.stack.pop() if self.stack else _int(0)
+        right = self._pop()
+        left = self._pop()
         a, b = left.data, right.data
         if opcode == 0x14:
             value: int | float = a + b
@@ -343,22 +421,22 @@ class Machine:
         else:
             value = -a
         kind = TYPE_FLOAT if isinstance(value, float) else TYPE_INT
-        self.stack.append(Value(kind, value))
+        self._push(Value(kind, value))
 
     def _compare(self, opcode: int) -> None:
-        right = self.stack.pop() if self.stack else _int(0)
-        left = self.stack.pop() if self.stack else _int(0)
+        right = self._pop()
+        left = self._pop()
         a, b = left.data, right.data
         operators = {0x0D: ">=", 0x0E: ">", 0x0F: "<", 0x10: "<="}
         result = {0x0D: a >= b, 0x0E: a > b, 0x0F: a < b, 0x10: a <= b}[opcode]
         self.result.decisions.append(
             Decision(offset=self.pc, left=left, operator=operators[opcode], right=right,
                      taken=bool(result)))
-        self.stack.append(_int(1 if result else 0))
+        self._push(_int(1 if result else 0))
 
     def _logical(self, opcode: int) -> None:
-        right = self.stack.pop() if self.stack else _int(0)
-        left = self.stack.pop() if self.stack else _int(0)
+        right = self._pop()
+        left = self._pop()
         a, b = int(left.data), int(right.data)
         value = {
             0x06: int(bool(a) and bool(b)),
@@ -367,4 +445,4 @@ class Machine:
             0x09: a ^ b,
             0x0A: a & b,
         }[opcode]
-        self.stack.append(_int(value))
+        self._push(_int(value))

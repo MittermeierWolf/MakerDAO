@@ -44,39 +44,47 @@ def test_equality_is_recorded_as_a_decision():
     assert result.halted == "retn"
     assert len(result.decisions) == 1
     assert result.decisions[0].taken is True
-    assert machine.stack[-1].data == 1
+    assert machine.stack[machine.sp - 1].data == 1
 
 
 def test_rsadd_reserves_a_typed_default():
     machine, _ = _run(bytes([0x02, 0x05]))  # rsadd string
-    assert machine.stack[-1].data == ""
+    assert machine.stack[machine.sp - 1].data == ""
 
 
 def test_get_local_int_reads_the_table_and_defaults_when_absent():
     body = (_const_string("TRIG_TALK_REPEAT")
             + bytes([0x05, 0x00]) + struct.pack(">H", GET_LOCAL_INT) + bytes([0x01]))
     machine, _ = _run(body, {"TRIG_TALK_REPEAT": 0})
-    assert machine.stack[-1].data == 0
+    assert machine.stack[machine.sp - 1].data == 0
 
     body = (_const_string("MISSING")
             + bytes([0x05, 0x00]) + struct.pack(">H", GET_LOCAL_INT) + bytes([0x01]))
     machine, _ = _run(body, {})
-    assert machine.stack[-1].data == 0
+    assert machine.stack[machine.sp - 1].data == 0
 
 
 def test_get_local_string_answers_empty_when_absent():
     body = (_const_string("MISSING")
             + bytes([0x05, 0x00]) + struct.pack(">H", GET_LOCAL_STRING) + bytes([0x01]))
     machine, _ = _run(body, {})
-    assert machine.stack[-1].data == ""
+    assert machine.stack[machine.sp - 1].data == ""
 
 
 def test_an_unimplemented_engine_function_names_itself():
-    body = bytes([0x05, 0x00]) + struct.pack(">H", 108) + bytes([0x00])
+    # 726 is IsModalAbilityActive: it needs live creature state, so it stays out.
+    body = bytes([0x05, 0x00]) + struct.pack(">H", 726) + bytes([0x00])
     with pytest.raises(UnimplementedRoutine) as error:
         _run(body)
-    assert error.value.routine == 108
-    assert "108" in str(error.value)
+    assert error.value.routine == 726
+    assert "726" in str(error.value)
+
+
+def test_get_event_type_refuses_without_a_numeric_type():
+    body = (_const_string("ignored")
+            + bytes([0x05, 0x00]) + struct.pack(">H", 111) + bytes([0x01]))
+    with pytest.raises(ScriptVmError):
+        _run(body, {})
 
 
 def test_a_jump_moves_the_program_counter_relative_to_the_instruction():
@@ -85,22 +93,36 @@ def test_a_jump_moves_the_program_counter_relative_to_the_instruction():
     body = bytes([0x1D, 0x00]) + struct.pack(">i", 12) + _const_int(99)
     machine, result = _run(body)
     assert result.halted == "retn"
-    assert machine.stack == []
+    assert machine.sp == 0
 
 
 @pytest.mark.skipif(not INSTALL.exists(), reason="install not available")
-def test_the_temple_script_runs_until_it_needs_the_engine():
+def test_the_temple_trigger_takes_its_enter_branch_then_needs_engine_state():
+    """The first real decision: GetEventType(ev) == EVENT_TYPE_ENTER (8) is true."""
     from dao_port.resource_manager import ResourceManager
+    from dao_port.script_ldf import parse_script_constants
     from dao_port.trigger_state import trigger_report
+    from dao_port.script_vm import GameEvent, ObjectRef
 
     manager = ResourceManager(str(INSTALL), use_cache=False)
+    constants = parse_script_constants(
+        manager.read_resolution(manager.resolve("script.ldf")))
+    assert constants["EVENT_TYPE_ENTER"] == 8
+
     report = trigger_report(manager, "urn200ar_ruined_temple.are", "urn200tr_genitivi_intro")
     payload = manager.read_resolution(manager.resolve("gen00tr_talk.ncs"))
     script = read_ncs_bytes(payload, "gen00tr_talk.ncs")
+    event = GameEvent(kind="trigger_enter",
+                      creator=ObjectRef("urn200tr_genitivi_intro", "trigger"),
+                      type_id=constants["EVENT_TYPE_ENTER"])
     machine = Machine(script, {name: variable.value
-                              for name, variable in report.variables.items()})
+                               for name, variable in report.variables.items()}, event=event)
     with pytest.raises(UnimplementedRoutine) as error:
         machine.run(payload)
-    # It walks the prologue and stops at the first engine call: GetCurrentEvent.
-    assert error.value.routine == 108
-    assert machine.result.instructions > 10
+    # It walks the prologue, evaluates the event-type guard, then stops at a routine
+    # that needs live creature state (IsModalAbilityActive).
+    assert error.value.routine == 726
+    assert machine.result.instructions > 100
+    decisions = machine.result.decisions
+    assert decisions and decisions[0].left.data == 8 and decisions[0].right.data == 8
+    assert decisions[0].taken is True
