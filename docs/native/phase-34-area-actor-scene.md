@@ -297,3 +297,53 @@ Isso muda a pergunta. Não é "falta geometria" nem "falta material": é preciso
 vértices**. Se ali houver pele e o render sair branco, o defeito é nosso (UV, tint ou
 amostragem); se ali for branco, o dado espera um tint de pele que não aplicamos. Essa
 medição (vértice da mão → UV → texel) é o próximo passo, e é barata.
+
+## Pescoço: o que os números dizem (fase 41.3)
+
+Relato: "os NPCs não têm pescoço, a cabeça parece colada no torso". Medido, não
+estimado.
+
+### Onde as peças estão no espaço do modelo (`.msh`, eixo `z` = altura)
+
+| peça | arquivo | x | y | z |
+|---|---|---|---|---|
+| corpo nú (m) | `nm_bdy_dun_0.msh` | −0,646…+0,647 | −0,212…+0,187 | **−0,007…+1,603** |
+| casaco nobre | `hm_cth_nbl_0.msh` | −0,647…+0,647 | −0,170…+0,159 | **−0,010…+1,633** |
+| cabeça base | `hm_uhm_bas_0.msh` | −0,090…+0,090 | −0,085…+0,154 | **+1,526…+1,817** |
+
+A cabeça começa em 1,526 e o topo do corpo nú está em 1,603: a **base do pescoço
+da cabeça fica 7,7 cm dentro do tronco**, que é como o ativo foi feito (é o
+"stub" do pescoço). O colarinho do casaco nobre chega a 1,633, ou seja **3 cm
+acima do topo do pescoço** — o queixo fica na altura da gola.
+
+### Como isso chega ao render
+
+Com `DAO_ACTOR_BBOX=1`, os limites por peça em espaço de mundo (ator
+`bhn100cr_father`, área `bhn100ar_castle_cousland`):
+
+```
+part pm_cth_nblc   y[+0,037,+1,680]     (corpo/casaco)
+part uh_hed_masa   y[+1,573,+1,864]     (cabeça)
+part pn_eye_nrma   y[+1,768,+1,802]     (olhos)
+part pn_har_bld    y[+1,685,+1,904]     (cabelo)
+part pm_ulm_bas    y[+1,776,+1,792]     (cílios)
+```
+
+Isto é exatamente a relação dos ativos, deslocada por +0,047 (pés no chão):
+1,526 + 0,047 = 1,573 e 1,633 + 0,047 = 1,680. **A montagem não move a cabeça**;
+ela obedece ao arquivo.
+
+### O teste que descarta "cabeça baixa demais"
+
+`DAO_HEAD_LIFT=<metros>` levanta as peças de cabeça/cabelo para medir a hipótese
+de deslocamento. Com 0,06 m aparece um **vão entre o queixo e a gola** (cabeça
+flutuando), não um pescoço. Logo não há offset escondido a corrigir: o pescoço
+visível depende da altura da gola da roupa.
+
+### O que ainda falta medir
+
+Em vista lateral de `bhn100cr_father` (casaco nobre) o queixo está acima da gola
+e há pescoço visível; o relato veio de uma NPC de vestido/gola alta. Falta medir
+essa atriz específica: qual `Tag`/`.utc`, qual peça de torso (`rob`/`cth`) e qual
+altura de gola — e comparar com a imagem do jogo original, que é a única
+referência que diz se a gola deve cobrir o queixo ou não.

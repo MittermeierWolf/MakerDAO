@@ -894,6 +894,7 @@ struct Accumulator {
               const dao::world::SkinData* skin = nullptr,
               const dao::world::ModelHierarchy* hierarchy = nullptr) {
     std::size_t appended = 0;
+    const std::size_t call_begin = vertices.size();
     for (const auto& submesh : model.submeshes) {
       auto& batch = batches[submesh.material];
       batch.material = submesh.material;
@@ -956,6 +957,22 @@ struct Accumulator {
       for (const auto index : submesh.indices) {
         batch.indices.push_back(offset + index);
       }
+    }
+    if (std::getenv("DAO_ACTOR_BBOX") != nullptr && appended > 0) {
+      // Per-part world bounds: this is how a head that sinks into the collar stops
+      // being a guess about axes and becomes a number.
+      float low[3] = {1e9F, 1e9F, 1e9F};
+      float high[3] = {-1e9F, -1e9F, -1e9F};
+      for (std::size_t index = call_begin; index < vertices.size(); ++index) {
+        const float point[3] = {vertices[index].px, vertices[index].py, vertices[index].pz};
+        for (int axis = 0; axis < 3; ++axis) {
+          low[axis] = std::min(low[axis], point[axis]);
+          high[axis] = std::max(high[axis], point[axis]);
+        }
+      }
+      std::printf("  part %-22s x[%+.3f,%+.3f] y[%+.3f,%+.3f] z[%+.3f,%+.3f]\n",
+                  model.submeshes.empty() ? "?" : model.submeshes[0].material.c_str(),
+                  low[0], high[0], low[1], high[1], low[2], high[2]);
     }
   }
 };
@@ -1567,7 +1584,21 @@ int main(int argc, char** argv) {
           std::cerr << "  aabb " << mesh_name << " x[" << lo[0] << ',' << hi[0] << "] y["
                     << lo[1] << ',' << hi[1] << "] z[" << lo[2] << ',' << hi[2] << "]\n";
         }
-        accumulator.append(model, world, &skin, &hierarchy);
+        Mat4 part_world = world;
+        if (const char* lift_env = std::getenv("DAO_HEAD_LIFT")) {
+          // Experiment hook: raise the head parts by N metres to see how much of the
+          // "no neck" is placement and how much is the garment's collar. Not a fix.
+          const bool head_part =
+              mesh_name.find("_hed_") != std::string::npos ||
+              mesh_name.find("_uhm_") != std::string::npos ||
+              mesh_name.find("_uem_") != std::string::npos ||
+              mesh_name.find("_ulm_") != std::string::npos ||
+              mesh_name.find("_har_") != std::string::npos;
+          if (head_part) {
+            part_world.m[13] += std::strtof(lift_env, nullptr);
+          }
+        }
+        accumulator.append(model, part_world, &skin, &hierarchy);
         any = true;
       }
       if (any) {
