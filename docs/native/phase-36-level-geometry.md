@@ -337,6 +337,27 @@ da rota) e um gatilho **sem tag** em `(0.09, 26.49, 0.50)` no passo 403 (0,33 m)
 O primeiro é a cena de abertura do templo — o caminho que o jogador anda aciona o
 início da área, que é o elo entre movimento e transição de área.
 
+### O gatilho não carrega script: ele aponta para um template
+
+A linha do `TriggerList` no `.are` **não tem campo de script**. Os campos dela são
+`TemplateResRef`, posição, orientação, `Active`, `Geometry`, `Importance`,
+`VarTable`, `Tag` (e, nalguns, `Type`, `ReverbPreset`, `SoundList`). O script vem do
+**template `.utt`**:
+
+```
+urn200tr_genitivi_intro.utt -> EventScript gen00tr_talk
+gen00tr_talk.ncs  9106 bytes  digest d22f2cb56276cb32  (packages/core/data/designerscripts.rim)
+```
+
+O digest do `.ncs` bate com o FNV-1a 64 calculado no oráculo Python sobre os mesmos
+9.106 bytes — o caminho canalizado (ARE → `.utt` → `.ncs`) está verificado dos dois
+lados.
+
+O segundo gatilho cruzado **não é de script**: não tem `TemplateResRef` nem `Tag`;
+tem `Type = 4`, `ReverbPreset = "DA custom large chamber"` e `SoundList` — é uma
+região de som/reverb. Ou seja, "gatilho cruzado" não implica transição de área, e
+agora o dado diz qual é qual.
+
 Isso vira `is_static_world()` em `collision_scene.py` — um filtro **opt-in**: o
 significado oficial de cada bit não está decodificado, então a regra é uma
 correlação medida, não uma verdade do formato, e nunca é aplicada em silêncio.

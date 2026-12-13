@@ -33,6 +33,7 @@
 #include "dao/render/dds.hpp"
 #include "dao/world/material.hpp"
 #include "dao/gff3/gff3.hpp"
+#include "dao/hash/fnv1a.hpp"
 #include "dao/render/placement.hpp"
 #include "dao/render/render.hpp"
 #include "dao/world/appearance.hpp"
@@ -2185,6 +2186,7 @@ int main(int argc, char** argv) {
         std::size_t step = 0;
         double distance = 0.0;
         std::string label;
+        std::string template_resref;
         std::array<double, 3> position{0.0, 0.0, 0.0};
       };
       std::vector<Crossing> crossings;
@@ -2212,6 +2214,7 @@ int main(int argc, char** argv) {
                                !object.tag.value_or("").empty()
                                    ? *object.tag
                                    : (object.template_resref.value_or("<no tag>")),
+                               object.template_resref.value_or(""),
 
                                object.position});
         }
@@ -2223,6 +2226,55 @@ int main(int argc, char** argv) {
         std::printf("  trigger %s at (%.2f, %.2f, %.2f) step %zu distance %.2f\n",
                     crossing.label.c_str(), crossing.position[0], crossing.position[1],
                     crossing.position[2], crossing.step, crossing.distance);
+        // A trigger only matters through its template's EventScript: the ARE row
+        // carries no script field at all, so follow the resref and report what would
+        // run, with the script's size and digest.
+        if (crossing.template_resref.empty()) {
+          continue;
+        }
+        const auto text_of = [](const dao::gff3::Field3* field) -> std::string {
+          if (field == nullptr) {
+            return {};
+          }
+          if (const auto* text = std::get_if<std::string>(&field->value.storage)) {
+            return *text;
+          }
+          return {};
+        };
+        const auto template_resolution = manager.resolve(crossing.template_resref + ".utt");
+        if (template_resolution.missing()) {
+          std::printf("    template %s.utt missing\n", crossing.template_resref.c_str());
+          continue;
+        }
+        std::string event_script;
+        try {
+          const auto document = dao::gff3::parse_gff3(
+              manager.read_resolution(template_resolution), crossing.template_resref + ".utt");
+          if (document.root) {
+            event_script = text_of(document.root->find("EventScript"));
+          }
+        } catch (const std::exception& error) {
+          std::printf("    template %s.utt unreadable: %s\n", crossing.template_resref.c_str(),
+                      error.what());
+          continue;
+        }
+        if (event_script.empty()) {
+          std::printf("    template %s.utt has no EventScript\n", crossing.template_resref.c_str());
+          continue;
+        }
+        const auto script_resolution = manager.resolve(event_script + ".ncs");
+        if (script_resolution.missing()) {
+          std::printf("    script %s.ncs missing\n", event_script.c_str());
+          continue;
+        }
+        const auto script_bytes = manager.read_resolution(script_resolution);
+        dao::hash::Fnv1a64 script_hash;
+        script_hash.add(std::span<const std::byte>(script_bytes.data(), script_bytes.size()));
+        std::printf("    script %s.ncs %zu bytes digest %016llx in %s\n", event_script.c_str(),
+                    script_bytes.size(),
+                    static_cast<unsigned long long>(script_hash.value()),
+                    script_resolution.winner->container.c_str());
+
       }
       return 0;
     }

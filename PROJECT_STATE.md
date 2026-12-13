@@ -857,6 +857,13 @@ de referência e dados.
   trigger **sem tag** em `(0.09, 26.49, 0.50)`, passo 403, 0,33 m. Ou seja: o caminho
   entra na cena de abertura — é o primeiro dado de transição de área ligado ao
   movimento.
+- **Cadeia do gatilho resolvida**: a linha do `TriggerList` no `.are` não tem campo
+  de script; ele vem do template `.utt` (`EventScript`). No templo:
+  `urn200tr_genitivi_intro` → `gen00tr_talk.ncs`, 9.106 bytes, digest
+  `d22f2cb56276cb32` em `packages/core/data/designerscripts.rim`; o digest bate com
+  o FNV do oráculo sobre os mesmos bytes. O outro gatilho cruzado é **região de
+  som** (`Type = 4`, `ReverbPreset "DA custom large chamber"`, `SoundList`), sem
+  `TemplateResRef` — nem todo gatilho é transição.
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.
