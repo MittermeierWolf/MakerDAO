@@ -976,11 +976,13 @@ de referência e dados.
   `designerscripts.rim`: **253 scripts, 252 idênticos** (instruções, motivo da parada,
   decisões e escritas). `gen00tr_talk.ncs`: **168 instruções, `retn`, decisão
   `8 == 8` tomada, 0 escritas** — igual ao oráculo.
-  **1 divergência aberta**: `ai_enable.ncs` — o Python escreve um nome de variável
-  vindo de um `ObjectRef` (repr) e o C++ escreve vazio. A causa provável é ordem de
-  argumentos em `SetLocalInt(oObject, sVarName, nValue)` (o nome não é o último
-  argumento empilhado, ao contrário de `GetLocalInt`), e o `argc` real desse script.
-  Não mexi na semântica sem medir: fica registrado como aberto.
+  **253/253 idênticos** após corrigir uma ordem de argumentos errada nos DOIS lados:
+  `arguments` está em **ordem de parâmetro** (o primeiro parâmetro é o primeiro
+  desempilhado), então em `GetLocalInt(oObject, sVarName)` o nome é o **último**
+  argumento, e em `SetLocalInt(oObject, sVarName, nValue)` o nome fica **antes do
+  valor**. Medido em `gen00tr_talk` (320 e 8605) e `ai_enable` (53). Antes disso os
+  dois lados liam `arguments[0]` como nome — o valor do objeto — e acertavam por
+  acidente porque o default era 0.
 - **Aritmética com operando não numérico falha nos dois lados**: um script do jogo
   (`neg` sobre string) derrubava o oráculo com `TypeError`; agora ambos param no
   mesmo offset com `ScriptVmError`, em vez de inventar zero.

@@ -1220,11 +1220,21 @@ scripts 253  mismatched 1
 gen00tr_talk.ncs  168 instruções  retn  1 decisão (8 == 8)  0 escritas
 ```
 
-**Uma divergência, registrada e não escondida**: `ai_enable.ncs`. O Python escreve como
-nome de variável o `repr` de um `ObjectRef`; o C++ escreve vazio. A hipótese é ordem de
-argumentos em `SetLocalInt(oObject, sVarName, nValue)` — o nome **não** é o último
-argumento empilhado, ao contrário de `GetLocalInt`, onde é — combinada com o `argc`
-desse script. Não mudei a semântica por palpite: fica aberto até a medição.
+A varredura acusou **uma** divergência (`ai_enable.ncs`) e ela levou a um defeito real,
+presente nos **dois** lados: a ordem dos argumentos. `arguments` é montado desempilhando,
+o que devolve os parâmetros **em ordem** — o primeiro parâmetro sai primeiro. Logo:
+
+* `GetLocalInt(oObject, sVarName)` → o nome é o **último** argumento;
+* `SetLocalInt(oObject, sVarName, nValue)` → o nome fica **antes do valor**.
+
+Medido no próprio código: em `gen00tr_talk` offset 320 o compilador empilha o nome
+`TRIG_TALK_REPEAT` e **depois** o objeto (const 0), e em 8605 empilha valor, nome e
+objeto; em `ai_enable` offset 53, `GetModule` (224) entra como primeiro parâmetro de
+`SetLocalInt` (64, argc 3). Os dois VMs liam `arguments[0]` como nome — ou seja, o
+objeto — e **acertavam por acidente** porque o valor lido caía no default 0.
+
+Depois da correção: **253 / 253 scripts idênticos**, e o gatilho do Genitivi continua
+em 168 instruções, `retn`, uma decisão e zero escritas.
 
 Um defeito real apareceu na varredura e foi corrigido nos dois lados: um script do jogo
 aplica `neg` a uma string, e o oráculo morria com `TypeError`. Agora ambos param no

@@ -294,7 +294,11 @@ class Machine:
     def _call(self, routine: int, argc: int) -> Value:
         arguments = [self._pop() for _ in range(argc)] if argc else []
         if routine in (GET_LOCAL_INT, GET_LOCAL_STRING, GET_LOCAL_RESOURCE):
-            name = str(arguments[0].data) if arguments else ""
+            # ``arguments`` is in stack-pop order, which is *parameter* order: the
+            # first parameter is popped first. Measured on gen00tr_talk:
+            # ``GetLocalInt`` at 320 pushes the name, then the object, and the object
+            # is popped first — so the name is the LAST argument, not the first.
+            name = str(arguments[-1].data) if arguments else ""
             return self._read_local(routine, name)
         if routine in (GET_OBJECT_ACTIVE, IS_OBJECT_VALID, GET_OBJECT_TYPE, GET_TAG):
             target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
@@ -343,8 +347,10 @@ class Machine:
                 )
             return _int(event.type_id)
         if routine in (SET_LOCAL_INT, SET_LOCAL_STRING):
-            name = str(arguments[0].data) if arguments else ""
-            value = arguments[1] if len(arguments) > 1 else _int(0)
+            # ``SetLocalInt(oObject, sVarName, nValue)``: the name sits just before the
+            # value. Measured on gen00tr_talk at 8605 (argc 3) and ai_enable at 53.
+            name = str(arguments[-2].data) if len(arguments) >= 2 else ""
+            value = arguments[-1] if arguments else _int(0)
             self.variables[name] = value.data
             self.result.writes.append((ROUTINE_NAMES[routine], name))
             return _int(1)
@@ -534,6 +540,11 @@ class Machine:
     def _arithmetic(self, opcode: int) -> None:
         right = self._pop()
         left = self._pop()
+        # ``add`` on two strings is concatenation — the language allows it, so it is not
+        # an operand fault. Everything else must be numeric.
+        if opcode == 0x14 and left.kind == TYPE_STRING and right.kind == TYPE_STRING:
+            self._push(_text(f"{left.data}{right.data}"))
+            return
         self._require_numeric(opcode, self.pc, left, right)
         a, b = left.data, right.data
         if opcode == 0x14:

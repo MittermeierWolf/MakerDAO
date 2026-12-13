@@ -347,8 +347,13 @@ void Machine::constant(std::span<const std::byte> data, std::size_t start) {
 void Machine::arithmetic(std::uint8_t opcode) {
   const Value right = pop();
   const Value left = pop();
-  // Arithmetic on a non-numeric operand is a script fault, not a zero: a shipped
-  // script does negate a string, and inventing 0 there would hide the fault.
+  // ``add`` on two strings is concatenation — the language allows it, so it is not an
+  // operand fault. Everything else must be numeric: a shipped script does negate a
+  // string, and inventing 0 there would hide the fault.
+  if (opcode == 0x14 && left.kind == ValueKind::text && right.kind == ValueKind::text) {
+    push(make_text(left.text + right.text));
+    return;
+  }
   if ((left.kind != ValueKind::integer && left.kind != ValueKind::floating) ||
       (right.kind != ValueKind::integer && right.kind != ValueKind::floating)) {
     throw ScriptVmError("arithmetic opcode " + std::to_string(opcode) + " at offset " +
@@ -451,12 +456,23 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   };
 
   if (routine == kGetLocalInt || routine == kGetLocalString || routine == kGetLocalResource) {
-    const auto name = argument(0).kind == ValueKind::text ? argument(0).text : std::string();
-    return read_local(routine, name);
+    // ``arguments`` is in parameter order: the first parameter is popped first.
+    // ``GetLocalInt(oObject, sVarName)`` therefore carries the name LAST — measured on
+    // gen00tr_talk at 320, where the name is pushed before the object.
+    if (arguments.empty()) {
+      return default_for(routine);
+    }
+    const Value& last = arguments.back();
+    return read_local(routine, last.kind == ValueKind::text ? last.text : std::string());
   }
   if (routine == kSetLocalInt || routine == kSetLocalString) {
-    const auto name = argument(0).kind == ValueKind::text ? argument(0).text : std::string();
-    const Value value = argument(1);
+    // ``SetLocalInt(oObject, sVarName, nValue)``: the name sits just before the value.
+    if (arguments.size() < 2) {
+      return make_int(0);
+    }
+    const Value& name_value = arguments[arguments.size() - 2];
+    const auto name = name_value.kind == ValueKind::text ? name_value.text : std::string();
+    const Value value = arguments.back();
     variables_[name] = routine == kSetLocalString
                            ? VariableValue::from_text(value.kind == ValueKind::text ? value.text
                                                                                    : std::string())
