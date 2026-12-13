@@ -1136,6 +1136,22 @@ de referência e dados.
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
   `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
 
+### Completed (fase 41.14 — o VM já modela a troca de área)
+
+- Transição de área **não** é campo de dado: não existe `LinkedTo`/`Transition` em
+  waypoints, placeables nem nos `.utt` do castelo. É ação de script:
+  `int DoAreaTransition(string sArea, string sWaypointTag)` (ação **745** em
+  `script.ldf`). As assinaturas vieram do próprio `script.ldf`, não de suposição.
+- O VM (C++ e oráculo Python, em lockstep) ganhou três rotinas: `GetParty` (83,
+  devolve a criatura — o runtime tem um ator só), `HandleEvent` (121, **reconhecida e
+  não repassada**: não há registro de script por objeto) e `DoAreaTransition` (745,
+  que **registra o pedido** em `ExecutionResult::transitions` e devolve 1; quem carrega
+  a área é o host). `dao-trigger-run` passou a imprimir `transitions`.
+- Efeito medido: `bhn100tr_start` agora corre até `retn` (parava em `HandleEvent`);
+  `bhn100tr_night_transition` avança até `GetPlotEntryName` (665). Nenhum dos dois
+  pediu transição com o evento 8 — o caminho real desses gatilhos passa por tabela de
+  plot, e essa é a próxima peça de serviço do VM.
+
 ### Completed (fase 41.13 — escolher respostas no diálogo)
 
 - A conversa deixou de ser uma lista linear. `dao::content::DialogSession`

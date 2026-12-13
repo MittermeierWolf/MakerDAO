@@ -44,6 +44,12 @@ constexpr std::uint16_t kGetObjectType = 207;
 constexpr std::uint16_t kGetTag = 209;
 constexpr std::uint16_t kGetLocalResource = 736;
 constexpr std::uint16_t kGetLocalInt = 63;
+/// ``object GetParty(object oCreature)``: the party member that creature belongs to.
+constexpr std::uint16_t kGetParty = 83;
+/// ``void HandleEvent(event evEvent, resource rScriptName)``.
+constexpr std::uint16_t kHandleEvent = 121;
+/// ``int DoAreaTransition(string sArea, string sWaypointTag)``.
+constexpr std::uint16_t kDoAreaTransition = 745;
 constexpr std::uint16_t kGetLocalString = 69;
 constexpr std::uint16_t kSetLocalInt = 64;
 constexpr std::uint16_t kSetLocalString = 70;
@@ -751,6 +757,33 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
                           ": the event carries no numeric type");
     }
     return make_int(*event_value.event.type_id);
+  }
+  if (routine == kGetParty) {
+    // Single-character party: the runtime has one actor, so the party of any creature is
+    // that creature. A multi-member party needs save/party state the runtime does not
+    // have yet, and returning an invented member would be worse than returning the one
+    // that exists.
+    const Value member = argument(0);
+    return member.kind == ValueKind::object ? member : make_object(ObjectRef{});
+  }
+  if (routine == kDoAreaTransition) {
+    // ``DoAreaTransition(sArea, sWaypointTag)`` — recorded for the host, which decides
+    // whether it can load that area and where the player appears.
+    AreaTransitionRequest request;
+    if (arguments.size() >= 2) {
+      const Value& area = arguments[arguments.size() - 2];
+      const Value& waypoint = arguments.back();
+      request.area = area.kind == ValueKind::text ? area.text : std::string();
+      request.waypoint = waypoint.kind == ValueKind::text ? waypoint.text : std::string();
+    }
+    result_.transitions.push_back(request);
+    return make_int(1);
+  }
+  if (routine == kHandleEvent) {
+    // ``HandleEvent(evEvent, rScriptName)`` dispatches to the object's own event script.
+    // The runtime has no object-script registry, so the call is acknowledged and not
+    // forwarded; a script that depends on it stops doing whatever the handler would do.
+    return make_int(0);
   }
   throw UnimplementedRoutine(routine, " at offset " + std::to_string(pc_));
 }

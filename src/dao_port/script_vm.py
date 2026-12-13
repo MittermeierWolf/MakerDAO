@@ -64,6 +64,9 @@ SET_MUSIC_INTENSITY = 486
 GET_EVENT_OBJECT = 117
 GET_MODULE = 224
 GET_HERO = 502
+GET_PARTY = 83
+HANDLE_EVENT = 121
+DO_AREA_TRANSITION = 745
 IS_MODAL_ABILITY_ACTIVE = 726
 SEND_GAME_EVENT_RUN_DATABASE = 175
 FIND_SUBSTRING = 103
@@ -248,6 +251,9 @@ class ExecutionResult:
     decisions: list[Decision] = field(default_factory=list)
     writes: list[tuple[str, str]] = field(default_factory=list)
     dispatched: list[DispatchedEvent] = field(default_factory=list)
+    # ``DoAreaTransition(sArea, sWaypointTag)`` requests, in the order the script made
+    # them; the host decides whether the area can be loaded.
+    transitions: list[tuple[str, str]] = field(default_factory=list)
     halted: str = "end"
     stopped_at: int = 0
 
@@ -374,6 +380,24 @@ class Machine:
         if routine == GET_HERO:
             hero = self.state.hero_tag
             return Value(TYPE_OBJECT, ObjectRef(tag=hero, kind="creature") if hero else ObjectRef())
+        if routine == GET_PARTY:
+            # Single-character party: the runtime has one actor, so a creature's party is
+            # that creature. Mirrors the native Machine.
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            if target.type == TYPE_OBJECT and isinstance(target.data, ObjectRef) and target.data.tag:
+                return target
+            return Value(TYPE_OBJECT, ObjectRef())
+        if routine == DO_AREA_TRANSITION:
+            area = arguments[-2].data if len(arguments) >= 2 else ""
+            waypoint = arguments[-1].data if len(arguments) >= 2 else ""
+            self.result.transitions.append(
+                (area if isinstance(area, str) else "",
+                 waypoint if isinstance(waypoint, str) else "")
+            )
+            return _int(1)
+        if routine == HANDLE_EVENT:
+            # Acknowledged, not forwarded: the runtime has no object-script registry.
+            return _int(0)
         if routine == GET_MODULE:
             module = self.state.module
             return Value(TYPE_OBJECT, ObjectRef(tag=module, kind="module") if module else ObjectRef())

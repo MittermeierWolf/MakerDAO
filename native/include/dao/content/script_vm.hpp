@@ -120,11 +120,19 @@ struct DispatchedEvent {
   std::string event_type;
 };
 
+/// ``DoAreaTransition(sArea, sWaypointTag)`` the script asked for. The VM records the
+/// request instead of performing it: loading another area belongs to the host.
+struct AreaTransitionRequest {
+  std::string area;
+  std::string waypoint;
+};
+
 struct ExecutionResult {
   std::size_t instructions = 0;
   std::vector<Decision> decisions;
   std::vector<std::pair<std::string, std::string>> writes;
   std::vector<DispatchedEvent> dispatched;
+  std::vector<AreaTransitionRequest> transitions;
   std::string halted = "end";
   std::size_t stopped_at = 0;
 };

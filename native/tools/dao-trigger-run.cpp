@@ -170,6 +170,15 @@ int main(int argc, char** argv) {
       std::cout << "[" << quote(result.writes[index].first) << ","
                 << quote(result.writes[index].second) << "]";
     }
+    std::cout << "],\"transitions\":[";
+    for (std::size_t index = 0; index < result.transitions.size(); ++index) {
+      const auto& transition = result.transitions[index];
+      if (index != 0) {
+        std::cout << ",";
+      }
+      std::cout << "{\"area\":" << quote(transition.area)
+                << ",\"waypoint\":" << quote(transition.waypoint) << "}";
+    }
     std::cout << "]}\n";
     return 0;
   } catch (const std::exception& error) {

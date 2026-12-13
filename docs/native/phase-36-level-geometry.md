@@ -1258,6 +1258,25 @@ linha do ARE (que coloca o gatilho e pode sobrescrever variáveis), o template `
 `AreaObject` passou a carregar o `VarTable` do próprio objeto, porque um mesmo `.utt`
 serve gatilhos configurados de formas diferentes.
 
+### Troca de área é script, não dado (fase 41.14)
+
+Nenhum waypoint, placeable ou `.utt` do castelo Cousland carrega `LinkedTo`,
+`Transition` ou `Target`: a troca de área é a ação
+`int DoAreaTransition(string sArea, string sWaypointTag)`, **745** em `script.ldf`.
+O VM registra o pedido (`ExecutionResult::transitions`) e devolve 1; carregar a área
+é decisão do host. `dao-trigger-run` imprime a lista `transitions`.
+
+Estado dos gatilhos medidos com o evento 8 (`EVENT_TYPE_ENTER`):
+
+| gatilho | script | para em |
+|---|---|---|
+| `bhn100tr_start` | `bhn100tr_start` | `retn` (54 instruções) |
+| `bhn100tr_night_transition` | `bhn100tr_night_transition` | `GetPlotEntryName` (665) |
+| `bhn100tr_fergus_init` | `gen00tr_talk` | `retn` (168 instruções) |
+
+`HandleEvent` (121) é reconhecida e **não** repassada — o runtime não tem registro de
+script por objeto, então o que o handler faria continua não acontecendo.
+
 Medido com `dao-trigger-run <root> urn200ar_ruined_temple urn200tr_genitivi_intro`:
 
 ```
