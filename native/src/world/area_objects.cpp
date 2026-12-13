@@ -82,6 +82,28 @@ namespace {
   object.room_id = integer_field(value, "RoomID1");
   object.sound = string_field(value, "Sound");
   object.group = integer_field(value, "Group");
+  // A placed object may carry its own VarTable; on a trigger these override the ones
+  // the template declares, which is how a single .utt serves differently-configured
+  // triggers.
+  if (const auto* table = value.find("VarTable"); table != nullptr) {
+    if (const auto* list = std::get_if<std::vector<gff3::StructPtr>>(&table->value.storage);
+        list != nullptr) {
+      for (const auto& entry : *list) {
+        if (!entry) {
+          continue;
+        }
+        AreaVariable variable;
+        variable.name = string_field(*entry, "Name").value_or("");
+        variable.type = integer_field(*entry, "Type").value_or(0);
+        if (const auto* field = entry->find("Value"); field != nullptr) {
+          variable.value = field->value;
+        }
+        if (!variable.name.empty()) {
+          object.variables.push_back(std::move(variable));
+        }
+      }
+    }
+  }
   return object;
 }
 

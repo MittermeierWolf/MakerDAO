@@ -35,6 +35,13 @@ struct AreaObjectCounts {
   }
 };
 
+/// One entry of a ``VarTable``; the value keeps the raw GFF3 value.
+struct AreaVariable {
+  std::string name;
+  std::int64_t type = 0;
+  gff3::Value value;
+};
+
 /// One placed object with the fields the runtime needs to spawn it.
 struct AreaObject {
   std::string kind;
@@ -46,13 +53,8 @@ struct AreaObject {
   std::optional<std::int64_t> room_id;
   std::optional<std::string> sound;
   std::optional<std::int64_t> group;
-};
-
-/// One entry of the area ``VarTable``; the value keeps the raw GFF3 value.
-struct AreaVariable {
-  std::string name;
-  std::int64_t type = 0;
-  gff3::Value value;
+  /// The object's own ``VarTable``; on a trigger these override the template defaults.
+  std::vector<AreaVariable> variables;
 };
 
 /// Area-wide metadata and placed objects read from one ``ARE`` payload.

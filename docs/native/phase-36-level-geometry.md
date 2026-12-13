@@ -1248,3 +1248,27 @@ Um defeito real apareceu na varredura e foi corrigido nos dois lados: um script 
 aplica `neg` a uma string, e o oráculo morria com `TypeError`. Agora ambos param no
 mesmo offset com `ScriptVmError` — aritmética sobre não numérico é falha do script, não
 zero silencioso.
+
+
+## O gatilho rodando no runtime, sem o oráculo
+
+O último elo era juntar os dados no lado C++: `native/src/world/trigger_state.cpp` lê a
+linha do ARE (que coloca o gatilho e pode sobrescrever variáveis), o template `.utt`
+(defaults mais `EventScript`) e o script compilado, e entrega a `Machine` do runtime.
+`AreaObject` passou a carregar o `VarTable` do próprio objeto, porque um mesmo `.utt`
+serve gatilhos configurados de formas diferentes.
+
+Medido com `dao-trigger-run <root> urn200ar_ruined_temple urn200tr_genitivi_intro`:
+
+```
+template urn200tr_genitivi_intro   script gen00tr_talk
+variáveis 17                       instruções 168   retn
+decisão    8 == 8, tomada          escritas 0
+```
+
+Os mesmos números que o oráculo dá para o mesmo gatilho — mas agora a cadeia inteira é
+do runtime: `ARE` → `.utt` → `.ncs` → VM → `GameState`, sem Python no caminho.
+
+Ainda fora do runtime, para não dar a impressão de que está pronto: o diálogo (`.dlg`
+mais tabela de fala do módulo) é lido só no oráculo, e as condições dentro dos nós do
+diálogo não são avaliadas em lugar nenhum.

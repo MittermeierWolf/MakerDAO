@@ -48,6 +48,7 @@ add_library(dao_core STATIC
   src/world/body_parts.cpp
   src/world/actor_binding.cpp
   src/world/area_templates.cpp
+  src/world/trigger_state.cpp
   src/world/area_scene.cpp
   src/world/material.cpp
   src/world/mesh.cpp
@@ -202,6 +203,10 @@ dao_enable_warnings(dao-campaign)
 add_executable(dao-runtime tools/dao-runtime.cpp)
 target_link_libraries(dao-runtime PRIVATE dao_core)
 dao_enable_warnings(dao-runtime)
+
+add_executable(dao-trigger-run tools/dao-trigger-run.cpp)
+target_link_libraries(dao-trigger-run PRIVATE dao_core)
+dao_enable_warnings(dao-trigger-run)
 
 add_executable(dao-script-run tools/dao-script-run.cpp)
 target_link_libraries(dao-script-run PRIVATE dao_core)

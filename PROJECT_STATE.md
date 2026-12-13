@@ -992,6 +992,14 @@ de referência e dados.
 - **Aritmética com operando não numérico falha nos dois lados**: um script do jogo
   (`neg` sobre string) derrubava o oráculo com `TypeError`; agora ambos param no
   mesmo offset com `ScriptVmError`, em vez de inventar zero.
+- **Gatilho instanciado no runtime**: `native/{include,src}/world/trigger_state.{hpp,cpp}`
+  junta a linha do ARE (que coloca o gatilho e pode sobrescrever variáveis) ao template
+  `.utt` (defaults + `EventScript`) e ao script; `AreaObject` agora carrega o
+  `VarTable` do próprio objeto. Ferramenta `dao-trigger-run <root> <area> <tag>`:
+  medido em `urn200ar_ruined_temple` / `urn200tr_genitivi_intro` →
+  **template `urn200tr_genitivi_intro`, script `gen00tr_talk`, 17 variáveis,
+  168 instruções, `retn`, decisão `8 == 8` tomada, 0 escritas** — exatamente os
+  números do oráculo, agora sem Python no caminho.
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do
