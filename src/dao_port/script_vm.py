@@ -55,9 +55,14 @@ GET_EVENT_TYPE = 111
 
 IS_FOLLOWER = 129
 GET_OBJECT_ACTIVE = 141
+GET_EVENT_OBJECT = 117
 GET_MODULE = 224
 GET_HERO = 502
 IS_MODAL_ABILITY_ACTIVE = 726
+SEND_GAME_EVENT_RUN_DATABASE = 175
+FIND_SUBSTRING = 103
+SUBSTRING = 102
+GET_OBJECT_BY_TAG = 211
 IS_OBJECT_VALID = 206
 GET_OBJECT_TYPE = 207
 GET_TAG = 209
@@ -71,9 +76,14 @@ SET_LOCAL_STRING = 70
 ROUTINE_NAMES = {
     IS_FOLLOWER: "IsFollower",
     GET_OBJECT_ACTIVE: "GetObjectActive",
+    GET_EVENT_OBJECT: "GetEventObject",
     GET_MODULE: "GetModule",
     GET_HERO: "GetHero",
     IS_MODAL_ABILITY_ACTIVE: "IsModalAbilityActive",
+    SEND_GAME_EVENT_RUN_DATABASE: "SendGameEventRunDatabase",
+    FIND_SUBSTRING: "FindSubString",
+    SUBSTRING: "SubString",
+    GET_OBJECT_BY_TAG: "GetObjectByTag",
     IS_OBJECT_VALID: "IsObjectValid",
     GET_OBJECT_TYPE: "GetObjectType",
     GET_TAG: "GetTag",
@@ -171,6 +181,10 @@ class GameEvent:
     #: unset when the caller does not know it, and ``GetEventType`` then refuses:
     #: guessing a type would silently take the wrong branch.
     type_id: int | None = None
+    #: Objects the event carries, in the order the engine passes them. Index 0 is the
+    #: creator; the runtime only fills what it actually knows and answers
+    #: ``GetEventObject`` with OBJECT_INVALID for the rest rather than inventing one.
+    objects: tuple[ObjectRef, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -196,11 +210,32 @@ class Decision:
     taken: bool = False
 
 
+@dataclass(frozen=True)
+class DispatchedEvent:
+    """One ``SendGameEventRunDatabase`` call the script made.
+
+    ``void SendGameEventRunDatabase(int nEventId, object oidObject, object oidTarget,
+    int nParam1, int nParam2, string sParam1, string sParam2, string sType)`` per
+    ``script.ldf``. Recording it is what lets a caller see which game events a script
+    raises, instead of the VM refusing to run the script at all.
+    """
+
+    event_id: int
+    object_tag: str
+    target_tag: str
+    param1: int
+    param2: int
+    string1: str
+    string2: str
+    event_type: str
+
+
 @dataclass
 class ExecutionResult:
     instructions: int = 0
     decisions: list[Decision] = field(default_factory=list)
     writes: list[tuple[str, str]] = field(default_factory=list)
+    dispatched: list[DispatchedEvent] = field(default_factory=list)
     halted: str = "end"
     stopped_at: int = 0
 
@@ -304,6 +339,12 @@ class Machine:
             target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
             state = self._object_state(target)
             if routine == IS_OBJECT_VALID:
+                # OBJECT_INVALID is an object value with an empty tag: it is not valid.
+                # An unregistered-but-named tag still names something, so it reads as
+                # valid — the runtime has no way to prove it absent without the area.
+                data = target.data
+                if isinstance(data, ObjectRef):
+                    return _int(1 if data.tag else 0)
                 return _int(1 if state is not None else 0)
             if state is None:
                 return _int(0) if routine == GET_OBJECT_TYPE else _text("")
@@ -331,8 +372,65 @@ class Machine:
             if resolved is None:
                 return _int(0)
             return _int(1 if self.state.modal_active(resolved.tag, int(ability)) else 0)
+        if routine == SUBSTRING:
+            # string SubString(string sString, int nStart, int nCount)
+            text = str(arguments[0].data) if arguments else ""
+            start = int(arguments[1].data) if len(arguments) > 1 else 0
+            count = int(arguments[2].data) if len(arguments) > 2 else 0
+            return _text(text[max(0, start):max(0, start) + max(0, count)])
+        if routine == FIND_SUBSTRING:
+            # int FindSubString(string sString, string sSubString, int nStart = 0) —
+            # the first parameter is popped first, so the text comes first here.
+            haystack = str(arguments[0].data) if arguments else ""
+            needle = str(arguments[1].data) if len(arguments) > 1 else ""
+            start = int(arguments[2].data) if len(arguments) > 2 else 0
+            return _int(haystack.find(needle, max(0, start)))
+        if routine == GET_OBJECT_BY_TAG:
+            # object GetObjectByTag(string sTag, int nNth = 0) — answered from the
+            # objects this runtime actually has; an unknown tag is OBJECT_INVALID.
+            tag = str(arguments[0].data) if arguments else ""
+            if tag in self.objects:
+                state = self.objects[tag]
+                return Value(TYPE_OBJECT, ObjectRef(tag=state.tag, kind=state.kind))
+            return Value(TYPE_OBJECT, ObjectRef())
+        if routine == SEND_GAME_EVENT_RUN_DATABASE:
+            def tag_of(index: int) -> str:
+                if len(arguments) <= index:
+                    return ""
+                value = arguments[index]
+                if isinstance(value.data, ObjectRef):
+                    return value.data.tag
+                return ""
+
+            def int_of(index: int) -> int:
+                if len(arguments) <= index:
+                    return 0
+                data = arguments[index].data
+                return int(data) if isinstance(data, (int, float)) else 0
+
+            def str_of(index: int) -> str:
+                if len(arguments) <= index:
+                    return ""
+                data = arguments[index].data
+                return data if isinstance(data, str) else ""
+
+            self.result.dispatched.append(
+                DispatchedEvent(event_id=int_of(0), object_tag=tag_of(1),
+                                target_tag=tag_of(2), param1=int_of(3), param2=int_of(4),
+                                string1=str_of(5), string2=str_of(6), event_type=str_of(7)))
+            return _int(1)
         if routine == GET_CURRENT_EVENT:
             return Value(TYPE_EVENT, self.event or GameEvent(kind="none", creator=ObjectRef()))
+        if routine == GET_EVENT_OBJECT:
+            event_value = arguments[0] if arguments else Value(TYPE_EVENT, GameEvent())
+            index = int(arguments[1].data) if len(arguments) > 1 else 0
+            event = event_value.data
+            if not isinstance(event, GameEvent):
+                return Value(TYPE_OBJECT, ObjectRef())
+            objects = event.objects or ((event.creator,) if event.creator.tag else ())
+            if 0 <= index < len(objects):
+                return Value(TYPE_OBJECT, objects[index])
+            return Value(TYPE_OBJECT, ObjectRef())
         if routine == GET_EVENT_CREATOR:
             event_value = arguments[0] if arguments else Value(TYPE_EVENT, GameEvent())
             event = event_value.data
@@ -450,6 +548,10 @@ class Machine:
                 value = self._pop()
                 self._push(_int(0 if value.truthy else 1))
             elif opcode == OP_DESTRUCT:
+                pass
+            elif opcode in (0x2D, 0x2E):
+                # ``nop2`` / ``op2e``: the walker already fixed their width at zero extra
+                # bytes over 253 shipped scripts, so they carry no operand to interpret.
                 pass
             elif opcode >= 0x14 and opcode <= 0x19:
                 self._arithmetic(opcode)

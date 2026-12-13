@@ -170,6 +170,77 @@ void test_game_state_answers_object_and_party_questions() {
   CHECK(!machine.state().modal_active("hero", 8));
 }
 
+// SubString("hello world", 6, 5) -> "world"; arguments push in reverse order.
+constexpr std::string_view kSubString =
+    "4e43532056312e30420000002f0403000000050403000000060405000b68656c6c6f20776f726c64"
+    "05030066032000";
+
+// FindSubString("hello world", "world", 0) -> 6
+constexpr std::string_view kFindSubString =
+    "4e43532056312e30420000003204030000000004050005776f726c640405000b68656c6c6f20776f72"
+    "6c6405030067032000";
+
+// GetObjectByTag("hero", 0) -> the registered object
+constexpr std::string_view kObjectByTag =
+    "4e43532056312e304200000022040300000000040500046865726f050300d3022000";
+
+// SendGameEventRunDatabase(5, "hero", OBJECT_INVALID, 1, 2, "a", "b", "xE")
+constexpr std::string_view kGameEvent =
+    "4e43532056312e304200000044040500027845040500016204050001610403000000020403000000"
+    "01040600000000040500046865726f040300000005050300af082000";
+
+void test_substring_and_findsubstring_are_exact() {
+  const auto substring_bytes = from_hex(kSubString);
+  const auto substring_script =
+      dao::content::read_ncs_bytes(substring_bytes, "substring.ncs");
+  Machine substring_machine(substring_script, {});
+  const auto substring_result = substring_machine.run(substring_bytes);
+  CHECK(substring_result.halted == "retn");
+  CHECK(substring_machine.top().kind == ValueKind::text);
+  CHECK(substring_machine.top().text == "world");
+
+  const auto find_bytes = from_hex(kFindSubString);
+  const auto find_script = dao::content::read_ncs_bytes(find_bytes, "findsubstring.ncs");
+  Machine find_machine(find_script, {});
+  const auto find_result = find_machine.run(find_bytes);
+  CHECK(find_result.halted == "retn");
+  CHECK(find_machine.top().integer == 6);
+}
+
+void test_get_object_by_tag_answers_from_the_registry() {
+  const auto bytes = from_hex(kObjectByTag);
+  const auto script = dao::content::read_ncs_bytes(bytes, "object_by_tag.ncs");
+  Machine machine(script, {});
+  ObjectState hero;
+  hero.tag = "hero";
+  hero.kind = "creature";
+  machine.set_objects({{hero.tag, hero}});
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(machine.top().kind == ValueKind::object);
+  CHECK(machine.top().object.tag == "hero");
+  CHECK(machine.top().object.kind == "creature");
+}
+
+void test_send_game_event_records_the_call() {
+  const auto bytes = from_hex(kGameEvent);
+  const auto script = dao::content::read_ncs_bytes(bytes, "game_event.ncs");
+  Machine machine(script, {});
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(result.dispatched.size() == 1);
+  const auto& event = result.dispatched[0];
+  CHECK(event.event_id == 5);
+  CHECK(event.param1 == 1);
+  CHECK(event.param2 == 2);
+  CHECK(event.string1 == "a");
+  CHECK(event.string2 == "b");
+  CHECK(event.event_type == "xE");
+  // The object argument arrived as a plain id, which names no tag: recorded empty
+  // rather than invented.
+  CHECK(event.object_tag.empty());
+}
+
 }  // namespace
 
 int main() {
@@ -180,7 +251,10 @@ int main() {
     test_writing_outside_the_live_stack_is_an_error();
     test_the_event_type_guard_records_its_decision();
     test_game_state_answers_object_and_party_questions();
-    std::cout << "script-vm: 6 checks passed\n";
+    test_substring_and_findsubstring_are_exact();
+    test_get_object_by_tag_answers_from_the_registry();
+    test_send_game_event_records_the_call();
+    std::cout << "script-vm: 9 checks passed\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "script-vm: " << error.what() << "\n";

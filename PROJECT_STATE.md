@@ -1015,6 +1015,17 @@ de referência e dados.
   links (12400), VO e retrato (12218, 40 nós). O passeio atual é tão completo quanto o
   dado permite; o que decide quais respostas aparecem vive na lógica de plot/eventos
   do módulo, fora do `.dlg`.
+- **Rotinas de motor que faltavam, medidas**: `SubString` (102), `FindSubString` (103),
+  `GetEventObject` (117), `SendGameEventRunDatabase` (175, registrado em
+  `result.dispatched`) e `GetObjectByTag` (211) nos dois VMs, mais `nop2`/`op2e`
+  (0x2D/0x2E) como no-ops (a largura já estava fixada pela varredura de 253 scripts).
+  **Correção de semântica**: `IsObjectValid(OBJECT_INVALID)` era **1** no oráculo (o
+  fallback criava um `ObjectState` para tag vazia) e **0** no C++ — divergência que
+  levou `showstats.ncs` a ramos diferentes. Agora é 0 nos dois: referência sem tag não
+  é válida.
+  Medido com contexto de evento (`trigger_enter`, tipo 8): **57 de 253** scripts
+  completam (`retn`), contra 5 sem evento. Cauda restante: 104 (28), 399 (28), 96 (16)
+  — rotinas de IA/efeitos/música que exigem estado que o runtime ainda não tem.
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do

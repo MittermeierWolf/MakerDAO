@@ -167,6 +167,17 @@ int main(int argc, char** argv) {
       std::cout << "[" << quote(result.writes[index].first) << ","
                 << quote(result.writes[index].second) << "]";
     }
+    std::cout << "],\"dispatched\":[";
+    for (std::size_t index = 0; index < result.dispatched.size(); ++index) {
+      const auto& event = result.dispatched[index];
+      if (index != 0) {
+        std::cout << ",";
+      }
+      std::cout << "[" << event.event_id << "," << quote(event.object_tag) << ","
+                << quote(event.target_tag) << "," << event.param1 << "," << event.param2
+                << "," << quote(event.string1) << "," << quote(event.string2) << ","
+                << quote(event.event_type) << "]";
+    }
     std::cout << "]}\n";
     return 0;
   } catch (const std::exception& error) {

@@ -64,6 +64,11 @@ def python_run(payload: bytes, name: str) -> dict[str, object]:
             for decision in result.decisions
         ],
         "writes": [list(write) for write in result.writes],
+        "dispatched": [
+            [event.event_id, event.object_tag, event.target_tag, event.param1,
+             event.param2, event.string1, event.string2, event.event_type]
+            for event in result.dispatched
+        ],
     }
 
 
@@ -86,6 +91,7 @@ def native_run(tool: Path, path: Path) -> dict[str, object]:
             for decision in native["decisions"]
         ],
         "writes": native["writes"],
+        "dispatched": native["dispatched"],
     }
 
 
@@ -124,8 +130,9 @@ def main(argv: list[str] | None = None) -> int:
                       f"native {got['routine']}")
             continue
         if (expected["instructions"], expected["halted"], expected["decisions"],
-                expected["writes"]) != (got["instructions"], got["halted"], got["decisions"],
-                                        got["writes"]):
+                expected["writes"], expected["dispatched"]) != (
+                    got["instructions"], got["halted"], got["decisions"],
+                    got["writes"], got["dispatched"]):
             mismatched += 1
             print(f"DIFF {entry.name}: python {expected} native {got}")
     print(f"scripts {compared} mismatched {mismatched}")

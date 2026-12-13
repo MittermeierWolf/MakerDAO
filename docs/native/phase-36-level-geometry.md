@@ -1324,3 +1324,37 @@ Consequência prática, e é a razão de registrar isto em vez de implementar: o
 que o runtime faz hoje é **tão completo quanto o dado permite**. Não falta um campo por
 decodificar; não há campo. Implementar "condições de diálogo" exigiria o modelo de plot
 e de eventos do módulo, que é outro trabalho — e é onde o próximo passo realmente está.
+
+
+## O que o script precisa do motor (medido, não suposto)
+
+Com o gatilho rodando, a pergunta virou: **quanto dos 253 scripts o VM consegue
+executar?** A resposta mudou ao implementar só o que o dado determina:
+
+| rotina | assinatura (`script.ldf`) | o que o VM faz |
+|--------|---------------------------|----------------|
+| 102 | `string SubString(string, int, int)` | recorta a string |
+| 103 | `int FindSubString(string, string, int)` | devolve o índice ou −1 |
+| 117 | `object GetEventObject(event, int)` | objeto do evento, ou inválido |
+| 175 | `void SendGameEventRunDatabase(int, object, object, int, int, string, string, string)` | **registra** o evento em `result.dispatched` |
+| 211 | `object GetObjectByTag(string, int)` | objeto registrado, ou inválido |
+
+Mais `nop2`/`op2e` (0x2D/0x2E), que a varredura de bytes já tinha medido com largura
+zero.
+
+Resultado medido em `designerscripts.rim`, com contexto de evento
+(`trigger_enter`, tipo 8, criador preenchido):
+
+```
+completam (retn)        57 de 253      (5 sem evento nenhum)
+cauda: 104 (28)  399 (28)  96 (16)   …
+```
+
+Um defeito real apareceu nessa medição e valeu a correção: `IsObjectValid` de uma
+referência **sem tag** (`OBJECT_INVALID`) dava **1** no oráculo e **0** no C++ — o
+oráculo criava um `ObjectState` de fallback para qualquer `ObjectRef`, até para o
+vazio. Isso fazia `showstats.ncs` tomar ramos diferentes nos dois VMs. Agora os dois
+dizem 0: referência sem tag não é válida.
+
+A cauda restante é IA, efeitos, música e temporizadores — estado que o runtime não
+possui, e implementar por palpite seria pior do que parar aqui.

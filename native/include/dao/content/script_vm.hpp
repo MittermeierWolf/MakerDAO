@@ -53,6 +53,10 @@ struct GameEvent {
   std::string kind;
   ObjectRef creator;
   std::optional<std::int32_t> type_id;
+  /// Objects the event carries, in the order the engine passes them. Index 0 is the
+  /// creator; the runtime fills only what it knows and answers ``GetEventObject`` with
+  /// an invalid reference for the rest rather than inventing one.
+  std::vector<ObjectRef> objects;
 };
 
 enum class ValueKind : std::uint8_t { integer, floating, text, object, event };
@@ -102,10 +106,25 @@ struct Decision {
   bool taken = false;
 };
 
+/// One ``SendGameEventRunDatabase`` call the script made. The routine is
+/// ``void SendGameEventRunDatabase(int nEventId, object oidObject, object oidTarget,
+/// int nParam1, int nParam2, string sParam1, string sParam2, string sType)``.
+struct DispatchedEvent {
+  std::int32_t event_id = 0;
+  std::string object_tag;
+  std::string target_tag;
+  std::int32_t param1 = 0;
+  std::int32_t param2 = 0;
+  std::string string1;
+  std::string string2;
+  std::string event_type;
+};
+
 struct ExecutionResult {
   std::size_t instructions = 0;
   std::vector<Decision> decisions;
   std::vector<std::pair<std::string, std::string>> writes;
+  std::vector<DispatchedEvent> dispatched;
   std::string halted = "end";
   std::size_t stopped_at = 0;
 };

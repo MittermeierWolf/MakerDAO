@@ -22,9 +22,14 @@ constexpr std::uint16_t kGetEventCreator = 109;
 constexpr std::uint16_t kGetEventType = 111;
 constexpr std::uint16_t kIsFollower = 129;
 constexpr std::uint16_t kGetObjectActive = 141;
+constexpr std::uint16_t kGetEventObject = 117;
 constexpr std::uint16_t kGetModule = 224;
 constexpr std::uint16_t kGetHero = 502;
 constexpr std::uint16_t kIsModalAbilityActive = 726;
+constexpr std::uint16_t kSendGameEventRunDatabase = 175;
+constexpr std::uint16_t kFindSubString = 103;
+constexpr std::uint16_t kSubString = 102;
+constexpr std::uint16_t kGetObjectByTag = 211;
 constexpr std::uint16_t kIsObjectValid = 206;
 constexpr std::uint16_t kGetObjectType = 207;
 constexpr std::uint16_t kGetTag = 209;
@@ -555,6 +560,82 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     const auto ability = static_cast<std::int32_t>(as_int(argument(1)));
     return make_int(state_.modal_active(tag, ability) ? 1 : 0);
   }
+  if (routine == kSubString) {
+    // string SubString(string sString, int nStart, int nCount)
+    const std::string text =
+        !arguments.empty() && arguments[0].kind == ValueKind::text ? arguments[0].text
+                                                                  : std::string();
+    const auto start = arguments.size() > 1 ? as_int(arguments[1]) : 0;
+    const auto count = arguments.size() > 2 ? as_int(arguments[2]) : 0;
+    const auto begin = start > 0 ? static_cast<std::size_t>(start) : 0;
+    if (begin >= text.size() || count <= 0) {
+      return make_text("");
+    }
+    return make_text(text.substr(begin, static_cast<std::size_t>(count)));
+  }
+  if (routine == kFindSubString) {
+    // int FindSubString(string sString, string sSubString, int nStart = 0)
+    const std::string haystack =
+        !arguments.empty() && arguments[0].kind == ValueKind::text ? arguments[0].text
+                                                                  : std::string();
+    const std::string needle = arguments.size() > 1 && arguments[1].kind == ValueKind::text
+                                   ? arguments[1].text
+                                   : std::string();
+    const auto start = arguments.size() > 2 ? as_int(arguments[2]) : 0;
+    const auto position = haystack.find(needle, start > 0 ? static_cast<std::size_t>(start) : 0);
+    return make_int(position == std::string::npos ? -1
+                                                  : static_cast<std::int64_t>(position));
+  }
+  if (routine == kGetObjectByTag) {
+    const std::string tag =
+        !arguments.empty() && arguments[0].kind == ValueKind::text ? arguments[0].text
+                                                                  : std::string();
+    const auto entry = objects_.find(tag);
+    if (entry == objects_.end()) {
+      return make_object(ObjectRef{});
+    }
+    return make_object(ObjectRef{entry->second.tag, entry->second.kind});
+  }
+  if (routine == kSendGameEventRunDatabase) {
+    auto int_of = [&arguments](std::size_t index) -> std::int32_t {
+      if (index >= arguments.size()) {
+        return 0;
+      }
+      const Value& value = arguments[index];
+      if (value.kind == ValueKind::integer) {
+        return static_cast<std::int32_t>(value.integer);
+      }
+      if (value.kind == ValueKind::floating) {
+        return static_cast<std::int32_t>(value.floating);
+      }
+      return 0;
+    };
+    auto tag_of = [&arguments](std::size_t index) -> std::string {
+      if (index >= arguments.size()) {
+        return {};
+      }
+      const Value& value = arguments[index];
+      return value.kind == ValueKind::object ? value.object.tag : std::string();
+    };
+    auto text_of = [&arguments](std::size_t index) -> std::string {
+      if (index >= arguments.size()) {
+        return {};
+      }
+      const Value& value = arguments[index];
+      return value.kind == ValueKind::text ? value.text : std::string();
+    };
+    DispatchedEvent event;
+    event.event_id = int_of(0);
+    event.object_tag = tag_of(1);
+    event.target_tag = tag_of(2);
+    event.param1 = int_of(3);
+    event.param2 = int_of(4);
+    event.string1 = text_of(5);
+    event.string2 = text_of(6);
+    event.event_type = text_of(7);
+    result_.dispatched.push_back(std::move(event));
+    return make_int(1);
+  }
   if (routine == kGetCurrentEvent) {
     GameEvent event;
     if (event_.has_value()) {
@@ -563,6 +644,23 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       event.kind = "none";
     }
     return make_event(std::move(event));
+  }
+  if (routine == kGetEventObject) {
+    const Value event_value = argument(0);
+    const auto index = static_cast<std::int64_t>(as_int(argument(1)));
+    if (event_value.kind != ValueKind::event) {
+      return make_object(ObjectRef{});
+    }
+    const GameEvent& event = event_value.event;
+    const std::vector<ObjectRef> objects =
+        !event.objects.empty()
+            ? event.objects
+            : (event.creator.tag.empty() ? std::vector<ObjectRef>{}
+                                         : std::vector<ObjectRef>{event.creator});
+    if (index >= 0 && static_cast<std::size_t>(index) < objects.size()) {
+      return make_object(objects[static_cast<std::size_t>(index)]);
+    }
+    return make_object(ObjectRef{});
   }
   if (routine == kGetEventCreator) {
     const Value event_value = argument(0);
@@ -689,6 +787,8 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
       push(make_int(value ? 1 : 0));
     } else if (opcode == kOpNot) {
       push(make_int(pop().truthy() ? 0 : 1));
+    } else if (opcode == 0x2D || opcode == 0x2E) {
+      // ``nop2`` / ``op2e``: zero extra operand bytes, nothing to interpret.
     } else if (opcode == kOpDestruct) {
       // Nothing to release: values are held by value.
     } else if (opcode >= 0x14 && opcode <= 0x19) {
