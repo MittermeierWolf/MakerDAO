@@ -9,6 +9,8 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <cstdlib>
+#include <iostream>
 #include <sstream>
 #include <string>
 #include <string_view>
