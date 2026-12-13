@@ -1134,7 +1134,26 @@ de referência e dados.
   com o usuário, que roda na sessão gráfica.
 - Verificado por imagem: `--activate --frames 3 --shot` mostra os seis quadrados
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
-  `dao-area-view … --area bed200ar_dalish_camp --interactive`.
+  `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
+
+### Completed (fase 41.2 — lançar o visualizador e teclas por scancode)
+
+- `dao-game` chamava `dao-area-view` pelo `PATH` e falhava com
+  `sh: dao-area-view: command not found` quando iniciado da raiz do repo. Agora
+  resolve o binário **ao lado de si mesmo** (`/proc/self/exe` → `dao-area-view`,
+  com `argv[0]` como reserva e `PATH` por último); `--viewer <caminho>` força
+  outro. Verificado: `--activate --pick 3 --dry-run` imprime o caminho absoluto
+  `/…/native/build/dao-area-view`.
+- Teclas de jogo passaram a ser lidas por **scancode**
+  (`native/include/dao/input/keyboard.hpp`, `dao::input::effective_key`): o
+  `keysym` que o SDL entrega no Wayland chega 0 para letras (setas e modificadores
+  resolvem), e tanto o cast de scancode para `SDL_Keycode` quanto
+  `SDL_GetKeyFromScancode` dependem do mapa de teclado do compositor. Mapa físico
+  é o que interessa para WASD. `DAO_KEY_DEBUG=1` agora imprime também a tecla
+  efetiva. Teste novo `dao-input-tests` (ctest **34**) fixa o caso `sym 0 +
+  scancode`.
+- A confirmação em Wayland real continua sendo do usuário: se as teclas ainda não
+  responderem, `DAO_KEY_DEBUG=1` diz se o evento chega e como foi interpretado.
 - `read_png` em `src/dao_port/gfx.py` (8 bits, RGB/RGBA, filtros 0–4) com teste de
   ida-e-volta; não havia decodificador de PNG no ambiente e o bake precisava ler o
   próprio quadro.

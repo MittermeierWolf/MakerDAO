@@ -34,6 +34,7 @@
 #include "dao/world/material.hpp"
 #include "dao/gff3/gff3.hpp"
 #include "dao/hash/fnv1a.hpp"
+#include "dao/input/keyboard.hpp"
 #include "dao/render/placement.hpp"
 #include "dao/render/render.hpp"
 #include "dao/world/appearance.hpp"
@@ -2936,20 +2937,16 @@ int main(int argc, char** argv) {
           } else if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
             const bool down_state = event.type == SDL_KEYDOWN;
             if (down_state && std::getenv("DAO_KEY_DEBUG") != nullptr) {
-              std::printf("key sym 0x%x scancode %d name '%s'\n",
+              std::printf("key sym 0x%x scancode %d name '%s' -> effective '%s'\n",
                           static_cast<unsigned>(event.key.keysym.sym),
                           static_cast<int>(event.key.keysym.scancode),
-                          SDL_GetKeyName(event.key.keysym.sym));
+                          SDL_GetKeyName(event.key.keysym.sym),
+                          SDL_GetKeyName(dao::input::effective_key(event.key)));
               std::fflush(stdout);
             }
-            // SDL on Wayland can report keysym 0 for letter keys (arrows and modifiers
-            // still resolve). Fall back to the scancode *through the keyboard map* —
-            // casting the scancode straight to a keycode compares against SDLK_*
-            // values that mean something else entirely (scancode 26 is not SDLK_w).
-            const SDL_Keycode sym =
-                event.key.keysym.sym != SDLK_UNKNOWN
-                    ? event.key.keysym.sym
-                    : SDL_GetKeyFromScancode(event.key.keysym.scancode);
+            // Wayland can deliver keysym 0 for character keys; see dao/input/keyboard.hpp
+            // for why the scancode table is the reliable source.
+            const SDL_Keycode sym = dao::input::effective_key(event.key);
             switch (sym) {
               case SDLK_ESCAPE: running = false; break;
               case SDLK_w: forward = down_state; break;

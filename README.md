@@ -134,6 +134,17 @@ marcam a escolha — o runtime ainda não desenha texto próprio. `Quit` fecha,
 `--dry-run` só imprime o comando, `--activate`/`--pick N` injetam teclas para
 testar sem janela.
 
+O `dao-game` procura o `dao-area-view` **ao lado do próprio binário**, não no
+`PATH` (foi o que fez `sh: dao-area-view: command not found`); `--viewer <caminho>`
+força outro.
+
+Teclado: as teclas de jogo são lidas por **scancode**, não por keysym
+(`dao/input/keyboard.hpp`). No Wayland o compositor pode entregar `keysym` 0 para
+letras — setas e modificadores continuam resolvendo —, o que deixava WASD morto.
+Se alguma tecla ainda não responder, rode com `DAO_KEY_DEBUG=1`: cada tecla
+imprime `sym`, `scancode` e a tecla efetiva, o que mostra se o evento chega e como
+foi interpretado.
+
 ### Ver uma área (`dao-area-view`)
 
 ```bash

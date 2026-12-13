@@ -301,11 +301,21 @@ add_executable(dao-view tools/dao-view.cpp)
 
   add_executable(dao-game tools/dao-game.cpp)
   target_link_libraries(dao-game PRIVATE SDL2::SDL2)
+  target_include_directories(dao-game PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   dao_enable_warnings(dao-game)
+
+  add_executable(dao-input-tests tests/input_tests.cpp)
+  target_link_libraries(dao-input-tests PRIVATE SDL2::SDL2)
+  target_include_directories(dao-input-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  dao_enable_warnings(dao-input-tests)
 endif()
 
 if(DAO_BUILD_TESTS)
   enable_testing()
+
+  if(TARGET dao-input-tests)
+    add_test(NAME input COMMAND dao-input-tests)
+  endif()
   add_executable(dao-placement-tests tests/placement_tests.cpp)
   target_link_libraries(dao-placement-tests PRIVATE dao_core)
   add_test(NAME placement COMMAND dao-placement-tests)

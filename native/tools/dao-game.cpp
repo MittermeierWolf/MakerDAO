@@ -10,6 +10,8 @@
 
 #include <SDL2/SDL.h>
 
+#include "dao/input/keyboard.hpp"
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -57,6 +59,21 @@ constexpr Origin kOrigins[] = {
 constexpr int kOriginCount = static_cast<int>(sizeof(kOrigins) / sizeof(kOrigins[0]));
 
 enum class Screen { Menu, Origins };
+
+// The viewer lives next to this binary. Resolving it from our own path beats trusting
+// PATH: `dao-game "$ROOT"` from the repo root found nothing named dao-area-view.
+std::filesystem::path sibling_binary(const char* argv0, const char* name) {
+  std::error_code error;
+  std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", error);
+  if (error) {
+    self = std::filesystem::absolute(argv0, error);
+  }
+  const std::filesystem::path candidate = self.parent_path() / name;
+  if (!error && std::filesystem::exists(candidate, error)) {
+    return candidate;
+  }
+  return name;  // last resort: whatever PATH has
+}
 
 bool read_rows(const std::filesystem::path& path, Menu& menu) {
   std::ifstream handle(path);
@@ -214,6 +231,7 @@ int main(int argc, char** argv) {
   std::string area = kOrigins[0].area;
   bool area_override = false;
   std::string shot;
+  std::filesystem::path viewer;
   int frames = 0;
   bool dry_run = false;
   bool activate = false;
@@ -229,6 +247,8 @@ int main(int argc, char** argv) {
       shot = argv[++index];
     } else if (argument == "--frames" && index + 1 < argc) {
       frames = std::stoi(argv[++index]);
+    } else if (argument == "--viewer" && index + 1 < argc) {
+      viewer = argv[++index];  // explicit path to dao-area-view
     } else if (argument == "--dry-run") {
       dry_run = true;  // print what New Game would launch, do not start it
     } else if (argument == "--activate") {
@@ -244,6 +264,24 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "dao-game: --menu <prefix> is required\n");
     return 2;
   }
+  if (viewer.empty()) {
+    viewer = sibling_binary(argv[0], "dao-area-view");
+  }
+  std::printf("dao-game: viewer %s\n", viewer.string().c_str());
+
+  // The viewer takes the root and an area; quoting every part keeps paths with spaces
+  // (the install path has two) intact through the shell.
+  const auto launch_command = [&](const std::string& target) {
+    const std::vector<std::string> parts = {viewer.string(), root.string(), "--area",
+                                            target, "--interactive"};
+    std::string line;
+    for (const std::string& part : parts) {
+      line += '"';
+      line += part;
+      line += "\" ";
+    }
+    return line;
+  };
 
   Menu menu;
   if (!read_rows(menu_prefix.string() + ".rows", menu) ||
@@ -320,12 +358,8 @@ int main(int argc, char** argv) {
       if (event.type == SDL_QUIT) {
         running = false;
       } else if (event.type == SDL_KEYDOWN) {
-        // Same Wayland caveat as the area viewer: keysym can be 0 for letters, so go
-        // through the keyboard map instead of trusting the raw keysym.
-        const SDL_Keycode key =
-            event.key.keysym.sym != SDLK_UNKNOWN
-                ? event.key.keysym.sym
-                : SDL_GetKeyFromScancode(event.key.keysym.scancode);
+        // Wayland can deliver keysym 0 for character keys; see dao/input/keyboard.hpp.
+        const SDL_Keycode key = dao::input::effective_key(event.key);
         if (screen == Screen::Origins) {
           if (key >= SDLK_1 && key < SDLK_1 + kOriginCount) {
             origin = static_cast<int>(key - SDLK_1);
@@ -341,14 +375,7 @@ int main(int argc, char** argv) {
             dirty = true;
           } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
             area = kOrigins[origin].area;
-            std::vector<std::string> parts = {"dao-area-view", root.string(), "--area",
-                                              area, "--interactive"};
-            std::string line;
-            for (const std::string& part : parts) {
-              line += '"';
-              line += part;
-              line += "\" ";
-            }
+            const std::string line = launch_command(area);
             if (dry_run) {
               std::printf("dao-game: would run %s\n", line.c_str());
               std::fflush(stdout);
@@ -394,14 +421,7 @@ int main(int argc, char** argv) {
             if (row.clip == "NewGameButton") {
               if (area_override) {
                 // An explicit --area skips the picker: the caller already chose.
-                std::vector<std::string> parts = {"dao-area-view", root.string(), "--area",
-                                                  area, "--interactive"};
-                std::string line;
-                for (const std::string& part : parts) {
-                  line += '"';
-                  line += part;
-                  line += "\" ";
-                }
+                const std::string line = launch_command(area);
                 if (dry_run) {
                   std::printf("dao-game: would run %s\n", line.c_str());
                   std::fflush(stdout);
