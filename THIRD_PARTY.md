@@ -16,6 +16,7 @@ cobre o trabalho dos contribuidores, não o binário do jogo.
 | Vulkan loader + headers | Apache-2.0 | backend gráfico | sistema |
 | **xoreos `src/sound/fmodsamplebank.cpp`** (adaptado) | GPLv3 | layout do FSB4 em `src/dao_port/fsb.py` e `native/src/audio/fsb.cpp` | commit `6774724`; reimplementado nas duas linguagens, sem copiar estrutura de classes; paridade FNV-1a64 em 2.449 bancos |
 | **xoreos `src/sound/fmodeventfile.cpp`** (adaptado, parte verificada) | GPLv3 | header, tabela de wave banks e árvore de categorias do `.fev`, em `src/dao_port/fev.py` e `native/src/audio/fev.cpp` | commit `6774724`; a seção de eventos foi medida e **não** segue esse layout (ver fase 40) |
+| FreeType | FreeType License (BSD-style) / GPLv2 dual | opcional para texto da HUD: rasteriza um TTF do sistema num atlas; sem ele o runtime usa a fonte 5x7 embutida (`native/src/ui/font_face.cpp`, `DAO_HAVE_FREETYPE`) | sistema |
 | FFmpeg (`libavcodec`/`libavformat`) | LGPL-2.1+ | opcional para `.bik`/`.fsb`: decoders `binkvideo`, `binkaudio_dct`, `binkaudio_rdft`; demuxers `bink`, `fsb` — verificados na máquina | sistema |
 
 ## Disponível sob GPLv3 (apto a incorporar)

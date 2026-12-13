@@ -1136,6 +1136,19 @@ de referência e dados.
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
   `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
 
+### Completed (fase 41.12 — texto de verdade e menu sem zoom)
+
+- A fonte 5x7 escalada em 2x a 1080p vira blocos, não letras. Com FreeType (opcional,
+  `find_package` no CMake) o runtime rasteriza um TTF do sistema num atlas no tamanho
+  que o quadro precisa (`--font <ttf>`, `--no-font` para forçar a 5x7): 19 px a 1080p,
+  11–13 px em telas menores. Sem FreeType ou sem fonte, cai na 5x7 sem quebrar o build.
+- O menu "dava zoom e o texto sumia": `dao-game` escalava a textura levando em conta
+  `SDL_GetRendererOutputSize` **e** `SDL_RenderSetLogicalSize`, aplicando o fator duas
+  vezes — a 1920x1080 o destino saía 1440x1080 em espaço lógico, isto é, 2700x2025
+  pixels de janela. Agora o blit é o retângulo lógico inteiro.
+- Verificado: quadro 1920x1080 com `AREA …`/`MODE …` no topo e caixa de diálogo
+  legíveis em fonte suave (`bhn100cr_guard2`: "Good evening, my lord.").
+
 ### Completed (fase 41.11 — janela em 1080p e raiz checada)
 
 - `dao-game` abria a janela em 1024×768 (o tamanho do próprio filme do menu) e não

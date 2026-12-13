@@ -538,16 +538,12 @@ int main(int argc, char** argv) {
       dirty = false;
     }
 
-    int output_width = 0;
-    int output_height = 0;
-    SDL_GetRendererOutputSize(renderer, &output_width, &output_height);
-    const float scale = std::min(static_cast<float>(output_width) / menu.stage_width,
-                                 static_cast<float>(output_height) / menu.stage_height);
-
+    // The renderer already works in the menu's own coordinate space (logical size above),
+    // so a full-rect blit is a full-frame blit. Scaling here as well applied the factor
+    // twice: the menu zoomed with the window and the labels fell outside the frame.
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
-    SDL_Rect destination{0, 0, static_cast<int>(menu.stage_width * scale),
-                         static_cast<int>(menu.stage_height * scale)};
+    SDL_Rect destination{0, 0, menu.stage_width, menu.stage_height};
     SDL_RenderCopy(renderer, texture, nullptr, &destination);
     SDL_RenderPresent(renderer);
     ++frame_count;

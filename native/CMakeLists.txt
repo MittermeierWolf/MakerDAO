@@ -41,6 +41,7 @@ add_library(dao_core STATIC
   src/render/dds.cpp
   src/render/placement.cpp
   src/render/render.cpp
+  src/ui/font_face.cpp
   src/runtime/runtime.cpp
   src/world/area_collision.cpp
   src/world/area_layout.cpp
@@ -67,6 +68,18 @@ add_library(dao_core STATIC
   src/world/skinning.cpp
   src/xml/xml.cpp
 )
+
+# FreeType is optional: it gives the overlays a real typeface at any resolution, and the
+# build falls back to the bitmap font when it is not installed.
+find_package(Freetype QUIET)
+if(Freetype_FOUND)
+  target_compile_definitions(dao_core PUBLIC DAO_HAVE_FREETYPE=1)
+  target_link_libraries(dao_core PUBLIC Freetype::Freetype)
+  message(STATUS "dao: FreeType ${FREETYPE_VERSION_STRING} found, overlay text uses a real font")
+else()
+  message(STATUS "dao: FreeType not found, overlay text falls back to the 5x7 bitmap font")
+endif()
+
 
 # Vulkan backend is optional: the software backend always builds, and the GPU
 # path only compiles when a Vulkan loader, glslc and python are available.

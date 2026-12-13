@@ -5,6 +5,7 @@
 
 #include "dao/render/render.hpp"
 #include "dao/ui/font5x7.hpp"
+#include "dao/ui/font_face.hpp"
 
 namespace dao::ui {
 
@@ -226,6 +227,116 @@ inline int append_text_wrapped(render::MeshData& mesh, std::string_view text, in
     index = end + 1;
   }
   return lines;
+}
+
+
+/// Draws text with a real typeface: glyph quads at the pen position, ink offset by the
+/// glyph bearings, baseline at ``baseline_y``. Returns the pen advance in pixels.
+inline int append_face_text(render::MeshData& mesh, const FontFace& face, std::string_view text,
+                            int x, int baseline_y, int viewport_width, int viewport_height) {
+  if (viewport_width <= 0 || viewport_height <= 0) {
+    return 0;
+  }
+  const render::Texture& atlas = face.atlas();
+  if (atlas.width <= 0 || atlas.height <= 0) {
+    return 0;
+  }
+  const float atlas_width = static_cast<float>(atlas.width);
+  const float atlas_height = static_cast<float>(atlas.height);
+  const auto to_clip_x = [viewport_width](float pixel) {
+    return pixel / static_cast<float>(viewport_width) * 2.0F - 1.0F;
+  };
+  const auto to_clip_y = [viewport_height](float pixel) {
+    return 1.0F - pixel / static_cast<float>(viewport_height) * 2.0F;
+  };
+
+  int pen = x;
+  for (const char character : text) {
+    if (character == '\n') {
+      continue;  // callers place their own lines
+    }
+    const GlyphMetric& glyph = face.glyph(character);
+    if (glyph.width > 0 && glyph.height > 0) {
+      const float left = static_cast<float>(pen + glyph.bearing_x);
+      const float top = static_cast<float>(baseline_y - glyph.bearing_y);
+      const float right = left + static_cast<float>(glyph.width);
+      const float bottom = top + static_cast<float>(glyph.height);
+      const float u0 = static_cast<float>(glyph.x) / atlas_width;
+      const float u1 = static_cast<float>(glyph.x + glyph.width) / atlas_width;
+      const float v0 = static_cast<float>(glyph.y) / atlas_height;
+      const float v1 = static_cast<float>(glyph.y + glyph.height) / atlas_height;
+      const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+      const float xs[2] = {to_clip_x(left), to_clip_x(right)};
+      const float ys[2] = {to_clip_y(top), to_clip_y(bottom)};
+      const float us[2] = {u0, u1};
+      const float vs[2] = {v0, v1};
+      for (int row = 0; row < 2; ++row) {
+        for (int column = 0; column < 2; ++column) {
+          render::Vertex vertex;
+          vertex.px = xs[column];
+          vertex.py = ys[row];
+          vertex.pz = 0.0F;
+          vertex.nz = 1.0F;
+          vertex.u = us[column];
+          vertex.v = vs[row];
+          mesh.vertices.push_back(vertex);
+        }
+      }
+      mesh.indices.insert(mesh.indices.end(),
+                          {base + 0, base + 1, base + 2, base + 2, base + 1, base + 3});
+    }
+    pen += glyph.advance;
+  }
+  return pen - x;
+}
+
+/// Word wrap for a real face: measured in pixels, so proportional widths behave.
+inline int append_face_text_wrapped(render::MeshData& mesh, const FontFace& face,
+                                    std::string_view text, int x, int baseline_y,
+                                    int max_pixels, int viewport_width, int viewport_height) {
+  if (max_pixels <= 0) {
+    return 0;
+  }
+  const int line_step = face.line_height() + std::max(1, face.pixel_height() / 8);
+  int lines = 0;
+  std::size_t index = 0;
+  while (index <= text.size()) {
+    std::size_t end = text.find('\n', index);
+    if (end == std::string_view::npos) {
+      end = text.size();
+    }
+    std::string_view chunk = text.substr(index, end - index);
+    while (!chunk.empty()) {
+      std::size_t take = chunk.size();
+      if (face.text_width(chunk) > max_pixels) {
+        // Break at the last space that still fits.
+        take = 0;
+        for (std::size_t cursor = 1; cursor <= chunk.size(); ++cursor) {
+          if (face.text_width(chunk.substr(0, cursor)) > max_pixels) {
+            break;
+          }
+          if (chunk[cursor - 1] == ' ') {
+            take = cursor - 1;
+          }
+        }
+        if (take == 0) {
+          take = chunk.size();  // a single word wider than the panel: let it overflow
+        }
+      }
+      append_face_text(mesh, face, chunk.substr(0, take), x, baseline_y + lines * line_step,
+                       viewport_width, viewport_height);
+      ++lines;
+      chunk.remove_prefix(std::min(take, chunk.size()));
+      while (!chunk.empty() && chunk.front() == ' ') {
+        chunk.remove_prefix(1);
+      }
+    }
+    if (end == text.size()) {
+      break;
+    }
+    index = end + 1;
+  }
+  return lines == 0 ? 1 : lines;
 }
 
 }  // namespace dao::ui

@@ -1013,11 +1013,65 @@ struct HudMeshes {
 void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int width, int height,
                       std::string_view area, std::string_view mode, const double* eye,
                       const double* player, double travelled, double blocked, int frame,
-                      std::string_view target = {}, int pixel_scale = 1) {
+                      std::string_view target = {}, int pixel_scale = 1,
+                      const dao::ui::FontFace* face = nullptr) {
   meshes.gold.vertices.clear();
   meshes.gold.indices.clear();
   meshes.white.vertices.clear();
   meshes.white.indices.clear();
+
+  if (face != nullptr && face->valid()) {
+    // Real typeface: one size, measured in pixels instead of glyph cells.
+    const int margin = 8 * pixel_scale;
+    const int step = face->line_height() + 4 * pixel_scale;
+    const int ascent = face->ascent();
+    int baseline = margin + ascent;
+    char text[256];
+    std::snprintf(text, sizeof(text), "AREA %.*s", static_cast<int>(area.size()), area.data());
+    dao::ui::append_face_text(meshes.gold, *face, text, margin, baseline, width, height);
+    baseline += step + step / 2;
+    std::snprintf(text, sizeof(text), "MODE %.*s  FRAME %d", static_cast<int>(mode.size()),
+                  mode.data(), frame);
+    dao::ui::append_face_text(meshes.white, *face, text, margin, baseline, width, height);
+    baseline += step;
+    if (eye != nullptr) {
+      std::snprintf(text, sizeof(text), "EYE %.1f %.1f %.1f", eye[0], eye[1], eye[2]);
+      dao::ui::append_face_text(meshes.white, *face, text, margin, baseline, width, height);
+      baseline += step;
+    }
+    if (player != nullptr) {
+      std::snprintf(text, sizeof(text), "PLAYER %.1f %.1f  TRAVEL %.1f M  BLOCKED %.0f",
+                    player[0], player[1], travelled, blocked);
+      dao::ui::append_face_text(meshes.white, *face, text, margin, baseline, width, height);
+      baseline += step;
+    }
+    if (!target.empty()) {
+      dao::ui::append_face_text(meshes.gold, *face, target, margin, baseline, width, height);
+    }
+    dao::ui::append_face_text(meshes.white, *face,
+                              "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  SHIFT BOOST  T TALK", margin,
+                              height - margin - (face->line_height() - ascent), width, height);
+
+    meshes.register_with(backend);
+    const auto draw_text = [&](dao::render::MeshData& mesh, float red, float green, float blue) {
+      if (mesh.vertices.empty()) {
+        return;
+      }
+      dao::render::DrawItem item;
+      item.mesh = &mesh;
+      item.texture = &face->atlas();
+      item.blend = dao::render::Blend::Alpha;
+      item.depth_test = false;
+      item.tint[0] = red;
+      item.tint[1] = green;
+      item.tint[2] = blue;
+      item.tint[3] = 1.0F;
+      backend.draw(item);
+    };
+    draw_text(meshes.white, 0.92F, 0.92F, 0.92F);
+    draw_text(meshes.gold, 0.84F, 0.75F, 0.47F);
+    return;
+  }
 
   const int unit = dao::ui::hud_scale(height, pixel_scale);
   const int line = (dao::ui::kGlyphHeight + 4) * unit;
@@ -1242,7 +1296,8 @@ void report_line(const Dialogue& dialogue) {
 
 /// Dialogue box: a translucent panel across the bottom, speaker in gold, text wrapped.
 void draw_dialogue_overlay(dao::render::Backend& backend, HudMeshes& meshes, int width,
-                           int height, const Dialogue& dialogue, int pixel_scale = 1) {
+                           int height, const Dialogue& dialogue, int pixel_scale = 1,
+                           const dao::ui::FontFace* face = nullptr) {
   const auto* line = dialogue.current();
   if (!dialogue.active || line == nullptr) {
     return;
@@ -1253,6 +1308,54 @@ void draw_dialogue_overlay(dao::render::Backend& backend, HudMeshes& meshes, int
   meshes.white.indices.clear();
   meshes.panel.vertices.clear();
   meshes.panel.indices.clear();
+
+  if (face != nullptr && face->valid()) {
+    const int margin = 8 * pixel_scale;
+    const int step = face->line_height() + 3 * pixel_scale;
+    const int ascent = face->ascent();
+    const int body_lines = 3;
+    const int panel_height = step * (body_lines + 2) + margin;
+    const int panel_y = height - panel_height - margin;
+    const int panel_width = width - margin * 2;
+    dao::ui::append_solid_rect(meshes.panel, margin, panel_y, panel_width, panel_height, width,
+                               height);
+    char header[320];
+    std::snprintf(header, sizeof(header), "%s   %s", dialogue.title.c_str(),
+                  line->speaker.empty() ? "SPEAKER" : line->speaker.c_str());
+    int baseline = panel_y + margin / 2 + ascent;
+    dao::ui::append_face_text(meshes.gold, *face, header, margin * 2, baseline, width, height);
+    baseline += step + step / 2;
+    dao::ui::append_face_text_wrapped(meshes.white, *face, line->text, margin * 2, baseline,
+                                      panel_width - margin * 2, width, height);
+    char footer[128];
+    std::snprintf(footer, sizeof(footer), "%zu/%zu   SPACE NEXT   ESC CLOSE", dialogue.index + 1,
+                  dialogue.steps.size());
+    dao::ui::append_face_text(meshes.white, *face, footer, margin * 2,
+                              panel_y + panel_height - margin / 2, width, height);
+
+    meshes.register_with(backend);
+    const auto draw_piece = [&](dao::render::MeshData& mesh,
+                                const dao::render::Texture* texture, float red, float green,
+                                float blue, float alpha) {
+      if (mesh.vertices.empty()) {
+        return;
+      }
+      dao::render::DrawItem item;
+      item.mesh = &mesh;
+      item.texture = texture;
+      item.blend = dao::render::Blend::Alpha;
+      item.depth_test = false;
+      item.tint[0] = red;
+      item.tint[1] = green;
+      item.tint[2] = blue;
+      item.tint[3] = alpha;
+      backend.draw(item);
+    };
+    draw_piece(meshes.panel, &dao::ui::solid_texture(), 0.04F, 0.05F, 0.06F, 0.85F);
+    draw_piece(meshes.white, &face->atlas(), 0.92F, 0.92F, 0.92F, 1.0F);
+    draw_piece(meshes.gold, &face->atlas(), 0.84F, 0.75F, 0.47F, 1.0F);
+    return;
+  }
 
   const int scale = dao::ui::hud_scale(height, pixel_scale);
   const int margin = 8 * scale;
@@ -1412,6 +1515,9 @@ int main(int argc, char** argv) {
   // verified in a still frame without a keyboard.
   bool talk_requested = false;
   int talk_advance = 0;
+  // Overlay typeface: empty means "find a system font"; ``--no-font`` keeps the bitmap font.
+  std::string font_path;
+  bool font_disabled = false;
   for (int index = 2; index < argc; ++index) {
     const std::string_view argument = argv[index];
     if (argument == "--area" && index + 1 < argc) {
@@ -1457,6 +1563,10 @@ int main(int argc, char** argv) {
       use_vulkan = true;
     } else if (argument == "--interactive") {
       interactive = true;
+    } else if (argument == "--font" && index + 1 < argc) {
+      font_path = argv[++index];
+    } else if (argument == "--no-font") {
+      font_disabled = true;
     } else if (argument == "--talk") {
       talk_requested = true;
     } else if (argument == "--talk-advance" && index + 1 < argc) {
@@ -1530,6 +1640,21 @@ int main(int argc, char** argv) {
 
   try {
     ResourceManager manager(root);
+
+    // Overlay text: a real typeface sized to the frame, or the 5x7 bitmap font as fallback.
+    // ~19 px at 1080p reads cleanly without swallowing the scene.
+    std::unique_ptr<dao::ui::FontFace> hud_face;
+    if (!font_disabled) {
+      const int font_pixels = std::clamp(height / 56, 11, 30);
+      hud_face = font_path.empty() ? dao::ui::FontFace::load_default(font_pixels)
+                                   : dao::ui::FontFace::load(font_path, font_pixels);
+      if (hud_face != nullptr) {
+        std::printf("text: %d px face (%s)\n", font_pixels,
+                    font_path.empty() ? "system font" : font_path.c_str());
+      } else {
+        std::printf("text: no typeface available, using the 5x7 bitmap font\n");
+      }
+    }
     const std::string area_entry =
         area_name.find('.') == std::string::npos ? area_name + ".are" : area_name;
     const auto area_resolution = manager.resolve(area_entry);
@@ -3601,9 +3726,10 @@ int main(int argc, char** argv) {
           const double player[2] = {player_x, player_y};
           draw_hud_overlay(backend, hud_meshes, width, height, area_name,
                            fly_mode ? "FLY" : "WALK", eye, player, travelled, blocked, frame,
-                           target);
+                           target, 1, hud_face.get());
           if (dialogue.active) {
-            draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue);
+            draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue, 1,
+                                  hud_face.get());
           }
         }
 
@@ -3672,7 +3798,7 @@ int main(int argc, char** argv) {
     HudMeshes still_hud;
     HudMeshes still_dialogue;
     draw_hud_overlay(backend, still_hud, width * supersample, height * supersample, area_name,
-                     "STILL", nullptr, nullptr, 0.0, 0.0, 0, {}, supersample);
+                     "STILL", nullptr, nullptr, 0.0, 0.0, 0, {}, supersample, hud_face.get());
     if (talk_requested) {
       const TalkTexts texts = load_talk_tables(root);
       Dialogue dialogue;
@@ -3686,7 +3812,7 @@ int main(int argc, char** argv) {
           }
         }
         draw_dialogue_overlay(backend, still_dialogue, width * supersample,
-                              height * supersample, dialogue, supersample);
+                              height * supersample, dialogue, supersample, hud_face.get());
       }
     }
     auto surface = backend.resolve();

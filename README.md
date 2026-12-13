@@ -174,6 +174,10 @@ nunca voltam para a CPU. A escala acompanha a altura do quadro (1x a cada 480
 linhas), então 1080p sai em 2x. `DAO_HUD_DEBUG=1` imprime viewport, escala e o
 primeiro vértice do HUD.
 
+**Fonte.** O texto da HUD usa um TTF do sistema via FreeType (opcional no build):
+19 px a 1080p, sem blocos. `--font <arquivo.ttf>` escolhe outro arquivo e `--no-font`
+volta para a fonte 5x7 embutida. Sem FreeType instalado o build continua, só com a 5x7.
+
 **Conversas.** `T` abre o diálogo da criatura mais próxima que tenha um
 (`DialogResRef` no `.utc`; `Conversation` é o campo de placeable), `Espaço` avança e
 `Esc` fecha. As linhas também vão para o terminal, e `--talk` / `--talk-advance N`
