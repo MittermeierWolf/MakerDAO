@@ -875,6 +875,13 @@ de referência e dados.
   gatilho — `TRIG_TALK_SPEAKER`, `TRIG_TALK_REPEAT`, `TRIG_TALK_DIALOG_OVERRIDE`,
   `TRIG_TALK_SET_PLOT`, `TRIG_TALK_SET_FLAG`, `TRIG_TALK_SET_PLOT2`.
   10 testes no oráculo (2 deles varrem o corpus retail).
+- **Ids de ação resolvidos pelo dado do jogo**: `script.ldf` (306 KB em
+  `patch003.erf`, BioWare 2007) declara **653 ações** no formato
+  `int GetLocalInt( object, string ) = 63;`. O script do gatilho do templo fica
+  legível: 56 rotinas, **55 declaradas** (só `504` não), com
+  `GetLocalInt` ×11, `GetLocalString` ×7, `IsFollower`/`GetHero`/`ToString` ×5,
+  `SendGameEventRunDatabase` ×4 — gatilho de conversa guiado por variáveis locais.
+  4 testes (`tests/test_script_ldf.py`), um varrendo o `script.ldf` retail.
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.

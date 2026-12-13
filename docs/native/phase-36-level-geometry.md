@@ -371,6 +371,30 @@ As strings do gatilho dizem o que ele faz: `TRIG_TALK_SPEAKER`, `TRIG_TALK_REPEA
 "intro" no nome se refere à conversa de entrada, e o script lê variáveis locais do
 objeto para decidir se fala, repete ou abre um diálogo específico.
 
+### Os números viraram nomes: `script.ldf`
+
+O próprio jogo traz a tabela: `script.ldf` (306.005 bytes, dentro de
+`packages/core/patch/patch003.erf`, "(c) BioWare Corp, 2007", "The list of actions
+and pre-defined constants") declara cada ação no formato que o compilador vê —
+`int GetLocalInt( object oObject, string sVarName ) = 63;`. São **653 ações**
+declaradas, e o `= <id>` é exatamente o id que a instrução `action` guarda.
+
+Com isso o script do gatilho fica legível: 56 rotinas distintas, **55 declaradas**,
+uma não (`504`). As mais chamadas:
+
+```
+11x int GetLocalInt(object, string)          7x string GetLocalString(object, string)
+ 5x int IsFollower(object)                   5x object GetHero()
+ 5x string ToString(any)                     4x string GetTag(object)
+ 4x int GetObjectActive(object)              4x void SendGameEventRunDatabase(...)
+ 4x object GetModule()                       3x int IsObjectValid(object)
+```
+
+Ou seja: o gatilho lê variáveis locais do objeto, checa se quem pisou é seguidor /
+o herói, e dispara um evento pelo banco de eventos
+(`SendGameEventRunDatabase`) — é um gatilho de conversa dirigido por variáveis, não
+uma cena.
+
 O segundo gatilho cruzado **não é de script**: não tem `TemplateResRef` nem `Tag`;
 tem `Type = 4`, `ReverbPreset = "DA custom large chamber"` e `SoundList` — é uma
 região de som/reverb. Ou seja, "gatilho cruzado" não implica transição de área, e
