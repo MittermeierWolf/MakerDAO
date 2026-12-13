@@ -376,6 +376,6 @@ dao-game <root> --menu native/build/menu/title [--area <nome>] [--shot out.bmp] 
 
 Verificação: `SDL_VIDEODRIVER=dummy` + `--frames 2 --shot native/build/scratch/game_menu.bmp`
 produz o título com a marca dourada à esquerda de *New Game*; `--activate --dry-run`
-imprime `dao-area-view … --area bhn100ar_castle_cousland --interactive`. Este
-ambiente não tem driver X11 no SDL, por isso a verificação é por imagem e por
-stdout, não por janela real.
+imprime `dao-area-view … --area bhn100ar_castle_cousland --interactive`. A janela
+real usa o driver que o SDL escolher (aqui, `wayland`); a verificação headless
+existe para não depender de sessão gráfica.

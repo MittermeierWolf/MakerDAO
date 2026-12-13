@@ -1118,8 +1118,9 @@ de referência e dados.
   próprio quadro.
 - Verificado: `SDL_VIDEODRIVER=dummy ./native/build/dao-game <root> --menu
   native/build/menu/title --frames 2 --shot native/build/scratch/game_menu.bmp`
-  produz o título com a marca dourada em *New Game* (checagem por imagem; este
-  ambiente não tem driver X11 no SDL). `pytest` **424**, `ctest` **33**.
+  produz o título com a marca dourada em *New Game* (checagem por imagem;
+  headless pelo driver `dummy`, já que a janela real depende da sessão gráfica do
+  usuário). `pytest` **424**, `ctest` **33**.
 
 ### Active
 

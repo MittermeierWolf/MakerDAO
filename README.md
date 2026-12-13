@@ -78,6 +78,66 @@ decapitação), e sim a composição **UHM (face) + UEM (olhos) + ULM (cílios)*
 o cabelo escolhido, descrita nos presets `.mop` listados por
 `chargenmorphcfg.xml`.
 
+## Como executar
+
+A instalação do jogo nunca é escrita; todo caminho abaixo só lê dela. O primeiro
+argumento de toda ferramenta é o diretório da instalação.
+
+Em **fish** (o shell desta sessão), defina a variável antes de usar — `$ROOT`
+vazio é o erro `no install root given`:
+
+```fish
+set -gx ROOT "/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition"
+```
+
+Em **bash/zsh**, o equivalente:
+
+```bash
+export ROOT="/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition"
+```
+
+Build (uma vez, e depois a cada mudança):
+
+```bash
+cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build native/build
+```
+
+### O jogo (`dao-game`)
+
+O shell do jogo: mostra o menu inicial real, navega por teclado e entra no mundo.
+
+```bash
+# 1. assa o quadro do menu (uma vez por mudança de resolução/modo)
+PYTHONPATH=src .venv/bin/python native/tools/bake_menu.py "$ROOT" native/build/menu/title --mode start
+
+# 2. abre a janela do jogo
+./native/build/dao-game "$ROOT" --menu native/build/menu/title
+```
+
+Teclas: `↑`/`↓` (ou `W`/`S`) movem o foco, `Enter` ativa, `Esc` sai. `New Game`
+inicia o visualizador de área na origem Nobre Humano
+(`bhn100ar_castle_cousland`); `--area` troca a área, `--dry-run` só imprime o
+comando que seria executado e `--activate` injeta um `Enter` (serve para testar
+sem janela).
+
+### Ver uma área (`dao-area-view`)
+
+```bash
+./native/build/dao-area-view "$ROOT" --area urn200ar_ruined_temple \
+  --rooms --room-radius 60 --interior --limit 1 \
+  --at 3 79.7 6.4 --distance 20 --fly --present --width 1920 --height 1080
+```
+
+`--present` abre a janela Vulkan ao vivo; para gravar uma imagem em vez de abrir
+janela, troque por `--offscreen native/build/scratch/area.bmp`. `--interactive`
+liga a câmera livre (`F` alterna fly/walk, `WASD` move, `Q`/`E` descem/sobem,
+`Shift` acelera). A lista completa sai com `dao-area-view` sem argumentos.
+
+Não force `SDL_VIDEODRIVER` na sessão gráfica: sem a variável o SDL escolhe
+sozinho (nesta máquina, `wayland`). Use `SDL_VIDEODRIVER=dummy` apenas para
+testes headless, junto de `--frames N`.
+
 ## Núcleo nativo
 
 O port é C++20. O Python não vai para o runtime: ele permanece como ferramenta
