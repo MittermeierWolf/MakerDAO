@@ -366,9 +366,16 @@ dao-game <root> --menu native/build/menu/title [--area <nome>] [--shot out.bmp] 
   (para `--shot` registrar exatamente o que a janela mostra, inclusive no driver
   `dummy`);
 - ↑/↓ (ou W/S) movem o foco, Enter ativa, Esc sai;
-- **New Game** inicia `dao-area-view --area <nome> --interactive` na mesma tela;
-  as demais entradas ainda não estão ligadas e dizem isso no stdout.
+- **New Game** inicia `dao-area-view --area <nome> --interactive` na mesma tela
+  (área padrão `bhn100ar_castle_cousland`, a origem Nobre Humano — as duas áreas
+  de origem medidas carregam: 57 criaturas em Castle Cousland, 5 na Harrowing
+  `bhm500ar_tower_harrowing`); `Quit` fecha a janela; `Load Game` avisa que ainda
+  não existe save; as demais dizem que não estão ligadas.
+- `--dry-run` imprime o comando que New Game executaria e `--activate` injeta um
+  Enter — assim o caminho menu → área é verificável sem janela.
 
 Verificação: `SDL_VIDEODRIVER=dummy` + `--frames 2 --shot native/build/scratch/game_menu.bmp`
-produz o título com a marca dourada à esquerda de *New Game*. Este ambiente não
-tem driver X11 no SDL, por isso a verificação é por imagem, não por janela real.
+produz o título com a marca dourada à esquerda de *New Game*; `--activate --dry-run`
+imprime `dao-area-view … --area bhn100ar_castle_cousland --interactive`. Este
+ambiente não tem driver X11 no SDL, por isso a verificação é por imagem e por
+stdout, não por janela real.

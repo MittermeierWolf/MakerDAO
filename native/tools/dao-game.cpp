@@ -179,9 +179,11 @@ int main(int argc, char** argv) {
   }
   const std::filesystem::path root = argv[1];
   std::filesystem::path menu_prefix;
-  std::string area = "urn110ar_origins_kolcari";
+  std::string area = "bhn100ar_castle_cousland";
   std::string shot;
   int frames = 0;
+  bool dry_run = false;
+  bool activate = false;
   for (int index = 2; index < argc; ++index) {
     const std::string_view argument = argv[index];
     if (argument == "--menu" && index + 1 < argc) {
@@ -192,6 +194,10 @@ int main(int argc, char** argv) {
       shot = argv[++index];
     } else if (argument == "--frames" && index + 1 < argc) {
       frames = std::stoi(argv[++index]);
+    } else if (argument == "--dry-run") {
+      dry_run = true;  // print what New Game would launch, do not start it
+    } else if (argument == "--activate") {
+      activate = true;  // press Enter once, so the menu path can be tested
     } else {
       std::fprintf(stderr, "dao-game: unknown argument %s\n", argv[index]);
       return 2;
@@ -256,6 +262,12 @@ int main(int argc, char** argv) {
 
   std::string status;
   int frame_count = 0;
+  if (activate) {
+    SDL_Event press{};
+    press.type = SDL_KEYDOWN;
+    press.key.keysym.sym = SDLK_RETURN;
+    SDL_PushEvent(&press);
+  }
   while (running) {
     SDL_Event event;
     while (SDL_PollEvent(&event) != 0) {
@@ -281,8 +293,6 @@ int main(int argc, char** argv) {
           case SDLK_SPACE: {
             const Row& row = menu.rows[focus];
             if (row.clip == "NewGameButton") {
-              std::printf("dao-game: New Game -> area %s\n", area.c_str());
-              std::fflush(stdout);
               std::vector<std::string> parts = {"dao-area-view", root.string(), "--area",
                                                 area, "--interactive"};
               std::string line;
@@ -291,8 +301,22 @@ int main(int argc, char** argv) {
                 line += part;
                 line += "\" ";
               }
+              if (dry_run) {
+                std::printf("dao-game: would run %s\n", line.c_str());
+                std::fflush(stdout);
+                running = false;
+                break;
+              }
+              std::printf("dao-game: New Game -> area %s\n", area.c_str());
+              std::fflush(stdout);
               running = false;
               std::system(line.c_str());
+            } else if (row.clip == "QuitButton") {
+              running = false;
+            } else if (row.clip == "LoadGameButton") {
+              status = "Load Game: no save yet";
+              std::printf("dao-game: %s\n", status.c_str());
+              std::fflush(stdout);
             } else {
               status = row.text + ": not wired yet";
               std::printf("dao-game: %s\n", status.c_str());

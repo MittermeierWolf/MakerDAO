@@ -1110,8 +1110,9 @@ de referência e dados.
   que usam SDL): janela, quadro do menu como textura, foco por teclado (↑/↓ ou
   W/S), Enter ativa, Esc sai; a marca de foco é composta na CPU para que `--shot`
   registre exatamente o que a janela mostra. **New Game** inicia
-  `dao-area-view --area <nome> --interactive`; as outras entradas apenas avisam que
-  ainda não estão ligadas.
+  `dao-area-view --area bhn100ar_castle_cousland --interactive` (origem Nobre
+  Humano; `--area` troca), `Quit` fecha, `Load Game` avisa que não há save;
+  `--dry-run`/`--activate` tornam o caminho menu → área verificável por stdout.
 - `read_png` em `src/dao_port/gfx.py` (8 bits, RGB/RGBA, filtros 0–4) com teste de
   ida-e-volta; não havia decodificador de PNG no ambiente e o bake precisava ler o
   próprio quadro.
