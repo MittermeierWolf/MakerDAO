@@ -325,7 +325,25 @@ std::vector<Part> assemble_body(const gff3::GFF3File& document, const Appearance
                                 std::string_view gender,
                                 const content::ResourceManager& manager,
                                 VariationTables& tables) {
-  auto parts = assemble_equipment(document, gender, manager, tables);
+  // Race and gender both live in the mesh prefix: ``hf`` is a human woman, ``ef`` an
+  // elf woman. The ``.utc`` gender field only carries male/female, so using it alone
+  // gave elves human clothing — the human collar tops at z 1.567 while the elf head
+  // ends at 1.612, which is what made heads look like they had no neck.
+  const auto race_letter = [&appearance]() -> char {
+    const auto name = lower_ascii(appearance.name);
+    if (name.rfind("elf", 0) == 0) {
+      return 'e';
+    }
+    if (name.rfind("dwarf", 0) == 0) {
+      return 'd';
+    }
+    if (name.rfind("qunari", 0) == 0) {
+      return 'q';
+    }
+    return 'h';
+  };
+  const std::string prefix{race_letter(), lower_ascii(std::string(gender)).back()};
+  auto parts = assemble_equipment(document, prefix, manager, tables);
   std::vector<std::string> covered;
   for (const auto& part : parts) {
     if (!part.meshes.empty()) {
@@ -337,16 +355,6 @@ std::vector<Part> assemble_body(const gff3::GFF3File& document, const Appearance
   // head: skip it. The living head is face + eyes + lashes, which every ``.mop``
   // preset references with a fixed name; only the hair varies per character.
   {
-    const auto name = lower_ascii(appearance.name);
-    char race = 'h';
-    if (name.rfind("elf", 0) == 0) {
-      race = 'e';
-    } else if (name.rfind("dwarf", 0) == 0) {
-      race = 'd';
-    } else if (name.rfind("qunari", 0) == 0) {
-      race = 'q';
-    }
-    const std::string prefix{race, lower_ascii(std::string(gender)).back()};
     const std::pair<std::string_view, std::string_view> wanted[] = {
         {"_uhm_basa_0.mmh", "head:face"},
         {"_uem_basa_0.mmh", "head:eyes"},
@@ -382,7 +390,7 @@ std::vector<Part> assemble_body(const gff3::GFF3File& document, const Appearance
       if (hidden_by_clothing) {
         continue;
       }
-      auto meshes = resolve_meshes(variation, gender, manager);
+      auto meshes = resolve_meshes(variation, prefix, manager);
       if (meshes.empty()) {
         continue;
       }

@@ -1136,6 +1136,25 @@ de referência e dados.
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
   `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
 
+### Completed (fase 41.3 — pescoço: a causa era o prefixo de raça)
+
+- "NPCs sem pescoço" medido antes de mexer: cada peça foi medida no espaço do modelo
+  e no espaço de mundo (`DAO_ACTOR_BBOX=1`). A cabeça **não** estava deslocada — a
+  montagem reproduzia o ativo. `DAO_HEAD_LIFT=0.06` produz vão, não pescoço, o que
+  descartou offset escondido.
+- Causa real: as peças de corpo usavam só o gênero do `.utc` (`hf`/`hm`), então
+  **elfos e anões vestiam roupa humana**. Medido: `hf_cth_comk` topo 1,567,
+  `ef_cth_comk` 1,442, `df_cth_comk` 1,311, cabeça élfica 1,372–1,612 → a elfa
+  `bhn100cr_iona` tinha 19,5 cm de cabeça dentro do casaco. O humano
+  `bhn100cr_father` tinha 10,7 cm e parecia certo, por isso só parte dos NPCs
+  denunciava o defeito.
+- Correção: prefixo `<raça><gênero>` derivado da aparência (Python `body_prefix`,
+  C++ `assemble_body`), aplicado a equipamento, peças nuas e cabeça. Verificado em
+  `iona`: peças `ef_*`, topo do casaco 7,529 → 7,404 (mundo), cabeça 7,334 → 7,574,
+  pescoço visível no render. `pytest` **425**, `ctest` **34**.
+- Ferramentas permanentes: `DAO_ACTOR_BBOX` (limites por peça) e `DAO_HEAD_LIFT`
+  (experimento de deslocamento, não correção).
+
 ### Completed (fase 41.2 — lançar o visualizador e teclas por scancode)
 
 - `dao-game` chamava `dao-area-view` pelo `PATH` e falhava com

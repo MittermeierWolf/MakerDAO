@@ -183,11 +183,28 @@ def decapitation_head(appearance: object) -> Variation | None:
                      code=head[:-1].lower(), suffix=head[-1].lower())
 
 
+HEAD_PREFIXES = {"human": "h", "elf": "e", "dwarf": "d", "qunari": "q"}
+
+
+def body_prefix(appearance: object, gender: str) -> str:
+    """Race and gender letter for body-part mesh names, e.g. ``ef`` for an elf woman.
+
+    The ``.utc`` gender field only says male/female; the race comes from the
+    appearance row. Using the gender alone (``hf``) gave an elf woman **human**
+    clothing: the human collar tops out at z 1.567 while the elf head ends at 1.612,
+    which is what made heads look like they had no neck.
+    """
+
+    race = HEAD_PREFIXES.get(str(getattr(appearance, "name", "")).strip().lower(), "h")
+    return f"{race}{gender[-1]}"
+
+
 def assemble_body(document: GFF3File, appearance: object, gender: str,
                   manager: ResourceManager,
                   tables: VariationTables) -> tuple[Part, ...]:
     """Equipment parts, plus the head and nude parts for uncovered slots."""
-    parts = list(assemble_equipment(document, gender, manager, tables))
+    prefix = body_prefix(appearance, gender)
+    parts = list(assemble_equipment(document, prefix, manager, tables))
     covered = {part.variation.slot for part in parts if part.meshes}
 
     # Living head = face + eyes + lashes. Every ``.mop`` preset references
@@ -209,7 +226,7 @@ def assemble_body(document: GFF3File, appearance: object, gender: str,
         meshes = tuple(
             mesh.winner.name for mesh in
             (manager.resolve_variant(name, lod="low")
-             for name in variation.mesh_names(gender))
+             for name in variation.mesh_names(prefix))
             if mesh.winner is not None
         )
         if meshes:
@@ -219,14 +236,10 @@ def assemble_body(document: GFF3File, appearance: object, gender: str,
     return tuple(parts)
 
 
-HEAD_PREFIXES = {"human": "h", "elf": "e", "dwarf": "d", "qunari": "q"}
-
-
 def _head_parts(appearance: object, gender: str, manager: ResourceManager) -> list[Part]:
     """Head base + face + eyes + lashes for a humanoid appearance row."""
 
-    race = HEAD_PREFIXES.get(str(getattr(appearance, "name", "")).strip().lower(), "h")
-    prefix = f"{race}{gender[-1]}"  # 'hm'/'hf' -> 'hm'/'hf', 'em'/'ef', ...
+    prefix = body_prefix(appearance, gender)
     wanted = [
         (f"{prefix}_uhm_basa_0.mmh", "head:face"),
         (f"{prefix}_uem_basa_0.mmh", "head:eyes"),

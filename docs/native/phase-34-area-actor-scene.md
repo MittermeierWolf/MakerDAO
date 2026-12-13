@@ -340,10 +340,34 @@ de deslocamento. Com 0,06 m aparece um **vão entre o queixo e a gola** (cabeça
 flutuando), não um pescoço. Logo não há offset escondido a corrigir: o pescoço
 visível depende da altura da gola da roupa.
 
-### O que ainda falta medir
+### A causa: prefixo de raça, não altura de gola
 
-Em vista lateral de `bhn100cr_father` (casaco nobre) o queixo está acima da gola
-e há pescoço visível; o relato veio de uma NPC de vestido/gola alta. Falta medir
-essa atriz específica: qual `Tag`/`.utc`, qual peça de torso (`rob`/`cth`) e qual
-altura de gola — e comparar com a imagem do jogo original, que é a única
-referência que diz se a gola deve cobrir o queixo ou não.
+Comparando as peças por raça no espaço do modelo (topo em `z`):
+
+| peça | humano | elfo | anão |
+|---|---|---|---|
+| casaco `?f_cth_comk` | `hf_` **1,567** | `ef_` **1,442** | `df_` **1,311** |
+| cabeça `?F_UHM_BASa` | 1,817 | **1,612** | — |
+
+A montagem usava **só o gênero** do `.utc` (`hf`/`hm`) em todas as peças de corpo,
+inclusive para elfos e anões. Resultado: a `iona` (elfa, `bhn100cr_iona`) recebia
+`hf_cth_comk` — casaco **humano**, gola em 1,567 — com cabeça élfica terminando em
+1,612 e começando em 1,372. Ou seja **19,5 cm da cabeça dentro do casaco**: exatamente
+"sem pescoço, cabeça colada no torso". O pai (`bhn100cr_father`, humano) tinha
+apenas 10,7 cm de sobreposição — por isso só algumas figuras pareciam erradas.
+
+Correção: o prefixo das peças passa a ser `<raça><gênero>` (`ef`, `df`, `qm`…),
+derivado da linha de aparência, como o prefixo da cabeça já fazia
+(`body_prefix` no Python, o mesmo cálculo em `assemble_body` no C++).
+
+Verificação em `bhn100cr_iona`: as peças viraram `ef_cth_comk`, `ef_boo_nuda`,
+`ef_uem_basa`…, o topo do casaco caiu de 7,529 para **7,404** (mundo) e a base da
+cabeça ficou em 7,334 — sobreposição de **7 cm**, a mesma ordem do caso masculino.
+No render, o pescoço aparece acima da gola. `pytest` 425, `ctest` 34.
+
+### Ferramentas que ficaram
+
+- `DAO_ACTOR_BBOX=1`: limites por peça em espaço de mundo (é o que permitiu ver a
+  cabeça enterrada sem adivinhar eixo).
+- `DAO_HEAD_LIFT=<metros>`: levanta cabeça/cabelo — usado para descartar "offset
+  escondido" (com 0,06 m aparece vão, não pescoço). Não é correção, é experimento.

@@ -101,3 +101,22 @@ def test_missing_head_model_is_not_invented() -> None:
 def test_gender_codes() -> None:
     assert GENDER_CODES[1] == "hm"
     assert GENDER_CODES[2] == "hf"
+
+
+def test_body_prefix_uses_race_not_only_gender() -> None:
+    """Elves and dwarves get their own clothing; the gender letter alone is not enough.
+
+    Measured: the human coat ``hf_cth_comk`` tops at z 1.567, the elf one at 1.442 and
+    the dwarf one at 1.311, while the elf head ends at 1.612. Using ``hf`` for an elf
+    woman buried her chin in a human collar — the "no neck" defect.
+    """
+
+    from types import SimpleNamespace
+
+    from dao_port.body_parts import body_prefix
+
+    assert body_prefix(SimpleNamespace(name="elf"), "hf") == "ef"
+    assert body_prefix(SimpleNamespace(name="dwarf"), "hm") == "dm"
+    assert body_prefix(SimpleNamespace(name="human"), "hf") == "hf"
+    assert body_prefix(SimpleNamespace(name="Qunari"), "hm") == "qm"
+    assert body_prefix(SimpleNamespace(name=""), "hf") == "hf"
