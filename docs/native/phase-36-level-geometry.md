@@ -1135,3 +1135,26 @@ caçar defeito onde não há.
 
 Ainda não avaliado no percurso: as **condições e scripts** presos aos nós. Isso
 precisa da VM no laço, e é o que decide quais réplicas o jogador realmente vê.
+
+
+## O gatilho roda até o fim
+
+O que faltava não era decodificação: era **estado que o runtime precisa possuir**.
+`GameState` carrega herói, seguidores, habilidades modais ativas e o módulo, e com
+isso quatro chamadas param de derrubar o script:
+
+| id | assinatura (`script.ldf`) | resposta |
+|----|---------------------------|----------|
+| 129 | `int IsFollower(object)` | 1 se a criatura está em `followers` |
+| 502 | `object GetHero()` | o herói do estado, ou objeto inválido |
+| 224 | `object GetModule()` | o módulo do estado |
+| 726 | `int IsModalAbilityActive(object, int)` | 1 se a habilidade está ativa para aquela criatura |
+
+Resultado medido em `gen00tr_talk.ncs`: **`halted retn`, 168 instruções, 1 decisão
+(`8 == 8` → verdadeiro), 0 escritas** — e o mesmo com ou sem herói no estado. Antes o
+script morria na instrução 140.
+
+A semântica aqui é honesta e precisa ser lida assim: **este runtime não tem partido
+nem habilidade modal ligada**, então `IsFollower` é falso e `IsModalAbilityActive` é
+zero porque nada foi ligado — não porque o jogo diga isso. Quando o runtime ganhar
+habilidades e partido de verdade, essas respostas passam a vir da simulação.

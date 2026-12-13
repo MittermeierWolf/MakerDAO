@@ -947,6 +947,13 @@ de referência e dados.
   dado**: réplicas como 168847/168848 existem na tabela com texto **vazio** — são os
   nós "continuar" do editor, não falta de leitura. Condições/scripts dos nós ainda
   não são avaliados (precisa da VM no laço).
+- **O script do gatilho roda até o fim**: com `GameState` (herói, seguidores,
+  habilidades modais, módulo) respondendo `IsFollower` (129), `GetHero` (502),
+  `GetModule` (224) e `IsModalAbilityActive` (726), `gen00tr_talk.ncs` **completa**
+  — `halted retn`, **168 instruções**, 1 decisão (`8 == 8`, verdadeiro), **0
+  escritas**, com ou sem herói no estado. Antes parava na instrução 140.
+  Semântica declarada: um runtime novo **não tem** partido nem habilidade modal ativa,
+  e diz isso; não inventa "stealth ligado".
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do

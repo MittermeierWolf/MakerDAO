@@ -53,7 +53,11 @@ GET_CURRENT_EVENT = 108
 GET_EVENT_CREATOR = 109
 GET_EVENT_TYPE = 111
 
+IS_FOLLOWER = 129
 GET_OBJECT_ACTIVE = 141
+GET_MODULE = 224
+GET_HERO = 502
+IS_MODAL_ABILITY_ACTIVE = 726
 IS_OBJECT_VALID = 206
 GET_OBJECT_TYPE = 207
 GET_TAG = 209
@@ -65,7 +69,11 @@ SET_LOCAL_INT = 64
 SET_LOCAL_STRING = 70
 
 ROUTINE_NAMES = {
+    IS_FOLLOWER: "IsFollower",
     GET_OBJECT_ACTIVE: "GetObjectActive",
+    GET_MODULE: "GetModule",
+    GET_HERO: "GetHero",
+    IS_MODAL_ABILITY_ACTIVE: "IsModalAbilityActive",
     IS_OBJECT_VALID: "IsObjectValid",
     GET_OBJECT_TYPE: "GetObjectType",
     GET_TAG: "GetTag",
@@ -111,6 +119,27 @@ OBJECT_TYPES = {
     "waypoint": 4096,
     "sound": 16384,
 }
+
+
+@dataclass
+class GameState:
+    """The parts of the game the runtime has to *own* to answer engine calls.
+
+    Everything here is state our runtime maintains, not data read from a file: the
+    party, the hero, and which modal abilities are switched on. A fresh runtime has
+    no party and no active modal ability, and says so instead of guessing — a script
+    that asks whether the hero is stealthed gets "no", because nothing turned
+    stealth on. That is a truthful answer about this runtime, not about the retail
+    game, and it is the reason these routines can run at all.
+    """
+
+    hero_tag: str = ""
+    followers: set[str] = field(default_factory=set)
+    modal_abilities: dict[str, set[int]] = field(default_factory=dict)
+    module: str = ""
+
+    def modal_active(self, tag: str, ability: int) -> bool:
+        return ability in self.modal_abilities.get(tag, set())
 
 
 @dataclass
@@ -190,12 +219,14 @@ class Machine:
     def __init__(self, script: NcsScript, variables: dict[str, object],
                  max_instructions: int = 200_000,
                  event: GameEvent | None = None,
-                 objects: dict[str, ObjectState] | None = None) -> None:
+                 objects: dict[str, ObjectState] | None = None,
+                 state: GameState | None = None) -> None:
         self.script = script
         self.data = b""  # filled by run() from the caller's payload
         self.variables = dict(variables)
         self.event = event
         self.objects = dict(objects or {})
+        self.state = state or GameState()
         self.max_instructions = max_instructions
         # The engine keeps a preallocated stack and moves a pointer: ``cpdownsp``
         # writes a slot without freeing, and ``movsp`` is what frees. Modelling the
@@ -277,6 +308,25 @@ class Machine:
             if routine == GET_TAG:
                 return _text(state.tag)
             return _int(1 if state.active else 0)
+        if routine == IS_FOLLOWER:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            resolved = self._object_state(target)
+            if resolved is None:
+                return _int(0)
+            return _int(1 if resolved.tag in self.state.followers else 0)
+        if routine == GET_HERO:
+            hero = self.state.hero_tag
+            return Value(TYPE_OBJECT, ObjectRef(tag=hero, kind="creature") if hero else ObjectRef())
+        if routine == GET_MODULE:
+            module = self.state.module
+            return Value(TYPE_OBJECT, ObjectRef(tag=module, kind="module") if module else ObjectRef())
+        if routine == IS_MODAL_ABILITY_ACTIVE:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            ability = arguments[1].data if len(arguments) > 1 else 0
+            resolved = self._object_state(target)
+            if resolved is None:
+                return _int(0)
+            return _int(1 if self.state.modal_active(resolved.tag, int(ability)) else 0)
         if routine == GET_CURRENT_EVENT:
             return Value(TYPE_EVENT, self.event or GameEvent(kind="none", creator=ObjectRef()))
         if routine == GET_EVENT_CREATOR:

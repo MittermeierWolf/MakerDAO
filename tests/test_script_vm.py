@@ -77,12 +77,12 @@ def test_get_local_string_answers_empty_when_absent():
 
 
 def test_an_unimplemented_engine_function_names_itself():
-    # 726 is IsModalAbilityActive: it needs live creature state, so it stays out.
-    body = bytes([0x05, 0x00]) + struct.pack(">H", 726) + bytes([0x00])
+    # 175 is SendGameEventRunDatabase: it needs the event dispatch system, so it stays out.
+    body = bytes([0x05, 0x00]) + struct.pack(">H", 175) + bytes([0x00])
     with pytest.raises(UnimplementedRoutine) as error:
         _run(body)
-    assert error.value.routine == 726
-    assert "726" in str(error.value)
+    assert error.value.routine == 175
+    assert "175" in str(error.value)
 
 
 def test_get_event_type_refuses_without_a_numeric_type():
@@ -122,13 +122,13 @@ def test_the_temple_trigger_takes_its_enter_branch_then_needs_engine_state():
                       type_id=constants["EVENT_TYPE_ENTER"])
     machine = Machine(script, {name: variable.value
                                for name, variable in report.variables.items()}, event=event)
-    with pytest.raises(UnimplementedRoutine) as error:
-        machine.run(payload)
-    # It walks the prologue, evaluates the event-type guard, then stops at a routine
-    # that needs live creature state (IsModalAbilityActive).
-    assert error.value.routine == 726
-    assert machine.result.instructions > 100
-    decisions = machine.result.decisions
+    # It now runs to the end: the game-state calls it needs are answered by GameState,
+    # and on this data the script returns without writing any local variable.
+    result = machine.run(payload)
+    assert result.halted == "retn"
+    assert result.instructions > 150
+    assert result.writes == []
+    decisions = result.decisions
     assert decisions and decisions[0].left.data == 8 and decisions[0].right.data == 8
     assert decisions[0].taken is True
 
@@ -164,3 +164,18 @@ def test_object_queries_answer_from_object_state():
             + bytes([0x05, 0x00]) + struct.pack(">H", IS_OBJECT_VALID) + bytes([0x01]))
     machine, _ = _run(body)
     assert machine.stack[machine.sp - 1].data == 0
+
+
+def test_game_state_answers_party_and_modal_questions():
+    """The routines that need state answer from GameState, not from a guess."""
+    from dao_port.script_vm import GameState
+
+    state = GameState(hero_tag="hero", followers={"alistair"}, module="lak401d")
+    machine = Machine(read_ncs_bytes(_wrap(bytes([0x20, 0x00])), "x.ncs"), {}, event=None,
+                      objects={"hero": ObjectState(tag="hero", kind="creature"),
+                               "alistair": ObjectState(tag="alistair", kind="creature")},
+                      state=state)
+    assert machine.state.modal_active("hero", 7) is False
+    state.modal_abilities["hero"] = {7}
+    assert machine.state.modal_active("hero", 7) is True
+    assert "alistair" in state.followers and "morrigan" not in state.followers
