@@ -1136,6 +1136,20 @@ de referência e dados.
   com o primeiro aceso; `--activate --pick 2 --dry-run` imprime
   `dao-area-view … --area bed200ar_dalish_camp --interactive`. Feito.
 
+### Completed (fase 41.4 — cabeça de quem usa modelo de corpo único)
+
+- `bhn100cr_duncan` aparecia **sem cabeça**: a linha de aparência dele nomeia um
+  modelo de corpo (`nm_bdy_duna`) e o merge do `.mor` (face/olhos/cílios/cabelo/barba)
+  estava **dentro** do ramo `appearance->model.empty()`, então quem vinha de modelo
+  único nunca recebia cabeça. O `.mor` é independente do corpo ser modular ou inteiro:
+  o merge passou a valer para os dois casos. Verificado em `duncan`: meshes
+  `nm_bdy_duna_0..3` + `HM_UHM_BASa_0`, `hm_uem_basa_0`, `hm_har_duca_0`,
+  `hm_brd_duca_0`, `hm_ulm_basa_0`; render com cabeça e barba, pescoço sem costura.
+- Divergência conhecida e registrada: o oráculo Python (`actor_binding.py`) tem o mesmo
+  ramo e não tem leitor de `.mor`, então ali esses atores continuam sem cabeça. Fechar
+  exige implementar o leitor de `.mor` em Python; por ora a paridade de digest não cobre
+  cabeça de morfologia.
+
 ### Completed (fase 41.3 — pescoço: a causa era o prefixo de raça)
 
 - "NPCs sem pescoço" medido antes de mexer: cada peça foi medida no espaço do modelo

@@ -1336,6 +1336,7 @@ int main(int argc, char** argv) {
         eye_tint = morph.eye_tint;
       }
       std::vector<std::string> meshes = appearance->mesh_names();
+      bool wears_helmet = false;
       if (appearance->model.empty()) {
         const auto body = dao::world::assemble_body(document, *appearance,
                                                     dao::world::gender_code(*document.root),
@@ -1348,7 +1349,6 @@ int main(int argc, char** argv) {
           }
           meshes.insert(meshes.end(), part.meshes.begin(), part.meshes.end());
         }
-        bool wears_helmet = false;
         for (const auto& part : body) {
           if ((part.variation.slot == "hlm" || part.variation.slot == "hlh") &&
               !part.meshes.empty()) {
@@ -1356,31 +1356,35 @@ int main(int argc, char** argv) {
             break;
           }
         }
-        if (!morph.meshes.empty()) {
-          std::vector<std::string> morph_entries;
-          for (const auto& mesh : morph.meshes) {
-            // Hair would poke through a helmet/hood that covers the head.
-            if (wears_helmet && mesh.find("_har_") != std::string::npos) {
-              continue;
-            }
-            morph_entries.push_back(mesh + ".mmh");
+        ++parts;
+      }
+      // The ``.mor`` owns the head whether the body came from modular parts or from a
+      // single pre-modelled body. ``bhn100cr_duncan`` names ``nm_bdy_duna`` as its body
+      // and ``hm_gen_duncan.mor`` as its head; keeping this inside the parts branch left
+      // him headless, which is how he was reported.
+      if (!morph.meshes.empty()) {
+        std::vector<std::string> morph_entries;
+        for (const auto& mesh : morph.meshes) {
+          // Hair would poke through a helmet/hood that covers the head.
+          if (wears_helmet && mesh.find("_har_") != std::string::npos) {
+            continue;
           }
-          // The ``.mor`` owns the head: drop any generic face/eye/lash mesh and
-          // anything the morph already names, then de-duplicate.
-          const auto is_generic_head = [](const std::string& entry) {
-            return entry.find("_uhm_") != std::string::npos ||
-                   entry.find("_uem_") != std::string::npos ||
-                   entry.find("_ulm_") != std::string::npos;
-          };
-          meshes.erase(std::remove_if(meshes.begin(), meshes.end(), is_generic_head),
-                       meshes.end());
-          for (const auto& entry : morph_entries) {
-            if (std::find(meshes.begin(), meshes.end(), entry) == meshes.end()) {
-              meshes.push_back(entry);
-            }
+          morph_entries.push_back(mesh + ".mmh");
+        }
+        // Drop any generic face/eye/lash mesh and anything the morph already names,
+        // then de-duplicate.
+        const auto is_generic_head = [](const std::string& entry) {
+          return entry.find("_uhm_") != std::string::npos ||
+                 entry.find("_uem_") != std::string::npos ||
+                 entry.find("_ulm_") != std::string::npos;
+        };
+        meshes.erase(std::remove_if(meshes.begin(), meshes.end(), is_generic_head),
+                     meshes.end());
+        for (const auto& entry : morph_entries) {
+          if (std::find(meshes.begin(), meshes.end(), entry) == meshes.end()) {
+            meshes.push_back(entry);
           }
         }
-        ++parts;
       }
       const auto placement =
           dao::render::placement_matrix(object->position, object->orientation);

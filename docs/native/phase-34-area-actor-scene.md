@@ -371,3 +371,31 @@ No render, o pescoço aparece acima da gola. `pytest` 425, `ctest` 34.
   cabeça enterrada sem adivinhar eixo).
 - `DAO_HEAD_LIFT=<metros>`: levanta cabeça/cabelo — usado para descartar "offset
   escondido" (com 0,06 m aparece vão, não pescoço). Não é correção, é experimento.
+
+## Cabeça ausente quando o corpo é um modelo único (fase 41.4)
+
+Relato: o NPC `bhn100cr_duncan` aparece sem cabeça (dá para reconhecer pela armadura).
+Dado do `.utc`: `Appearance_Type` 46, `HeadMorph hm_gen_duncan.mor`, `Gender` 1. A
+linha de aparência nomeia **um modelo de corpo** (`nm_bdy_duna`), e o renderizador
+tratava isso como "não é humanóide modular": no ramo do modelo único ele usava só
+`mesh_names()` e **nunca olhava o `.mor`**.
+
+Ou seja, a cabeça (face, olhos, cílios, cabelo, barba) é independente de o corpo ser
+montado por peças ou vir inteiro num modelo. Corrigido: o merge do `.mor` saiu de
+dentro do ramo `appearance->model.empty()` e vale para os dois casos.
+
+Verificado em `bhn100cr_duncan` (área `bhn100ar_castle_cousland`):
+
+```
+antes: nm_bdy_duna_0..3.mmh
+depois: nm_bdy_duna_0..3.mmh HM_UHM_BASa_0.mmh hm_uem_basa_0.mmh
+        hm_har_duca_0.mmh hm_brd_duca_0.mmh hm_ulm_basa_0.mmh
+```
+
+Render: cabeça com cabelo e barba assentada no corpo, sem costura visível no
+pescoço.
+
+**Divergência conhecida:** o oráculo Python (`actor_binding.py`) tem o mesmo ramo e
+**não** tem leitor de `.mor`, então ali atores com modelo de corpo continuam sem
+cabeça. Fechar isso exige um leitor de `.mor` em Python; até lá, a paridade de
+digests de `bind_actor` não cobre cabeça de morfologia.
