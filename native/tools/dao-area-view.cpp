@@ -985,7 +985,7 @@ struct Accumulator {
 /// no way to tell the player which area they are in or what the controls are.
 void draw_hud(dao::render::Surface& surface, std::string_view area, std::string_view mode,
               const double* eye, const double* player, double travelled, double blocked,
-              int frame) {
+              int frame, std::string_view target = {}) {
   const auto white = std::array<std::uint8_t, 4>{235, 235, 235, 255};
   const auto gold = std::array<std::uint8_t, 4>{214, 190, 120, 255};
   const int line = dao::ui::kGlyphHeight + 4;
@@ -1019,6 +1019,11 @@ void draw_hud(dao::render::Surface& surface, std::string_view area, std::string_
                   player[0], player[1], travelled, blocked);
     dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
                                row(y), buffer, 1, white.data());
+    y += line;
+  }
+  if (!target.empty()) {
+    dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
+                               row(y), target, 1, gold.data());
   }
 
   dao::ui::draw_text_blended(surface.rgba.data(), surface.width, surface.height, margin,
@@ -3172,10 +3177,28 @@ int main(int argc, char** argv) {
         }
         auto live = backend.resolve();
         {
+          // Nearest creature to the player, so the HUD answers "who is that?" without a
+          // name table: tags are always present even when ``FirstName`` is empty.
+          std::string target;
+          double best = 12.0;
+          for (const auto* creature : creatures) {
+            if (!creature->tag.has_value()) {
+              continue;
+            }
+            const double dx = creature->position[0] - player_x;
+            const double dy = creature->position[1] - player_y;
+            const double distance = std::sqrt(dx * dx + dy * dy);
+            if (distance < best) {
+              best = distance;
+              char line_buffer[128];
+              std::snprintf(line_buffer, sizeof(line_buffer), "NEAREST %.1f M", distance);
+              target = std::string("TARGET ") + *creature->tag + " " + line_buffer;
+            }
+          }
           const double eye[3] = {fly_eye[0], fly_eye[1], fly_eye[2]};
           const double player[2] = {player_x, player_y};
           draw_hud(live, area_name, fly_mode ? "FLY" : "WALK", eye, player, travelled,
-                   blocked, frame);
+                   blocked, frame, target);
         }
         // Packing to ARGB is a full-frame pass; split it across cores too.
         {
