@@ -2247,11 +2247,13 @@ int main(int argc, char** argv) {
           continue;
         }
         std::string event_script;
+        dao::gff3::StructPtr document_root;
         try {
           const auto document = dao::gff3::parse_gff3(
               manager.read_resolution(template_resolution), crossing.template_resref + ".utt");
-          if (document.root) {
-            event_script = text_of(document.root->find("EventScript"));
+          document_root = document.root;
+          if (document_root) {
+            event_script = text_of(document_root->find("EventScript"));
           }
         } catch (const std::exception& error) {
           std::printf("    template %s.utt unreadable: %s\n", crossing.template_resref.c_str(),
@@ -2274,6 +2276,46 @@ int main(int argc, char** argv) {
                     script_bytes.size(),
                     static_cast<unsigned long long>(script_hash.value()),
                     script_resolution.winner->container.c_str());
+        // The template's variable table is what the script will read: the trigger's
+        // speaker, its plot gate and its repeat flag all live here, not in the ARE.
+        if (document_root != nullptr) {
+          const auto* table = document_root->find("VarTable");
+          if (table != nullptr) {
+            if (const auto* list = std::get_if<std::vector<dao::gff3::StructPtr>>(
+                    &table->value.storage)) {
+              std::printf("    variables %zu\n", list->size());
+              for (const auto& entry : *list) {
+                if (!entry) {
+                  continue;
+                }
+                const auto name = text_of(entry->find("Name"));
+                const auto* type_field = entry->find("Type");
+                const auto type = type_field != nullptr
+                                      ? std::get_if<std::int64_t>(&type_field->value.storage)
+                                      : nullptr;
+                // ``Value`` is stored with the field's own type: integers are
+                // int64, floats are double, text is a string. Printing only text
+                // made every integer variable look empty.
+                std::string value;
+                if (const auto* field = entry->find("Value")) {
+                  if (const auto* number =
+                          std::get_if<std::int64_t>(&field->value.storage)) {
+                    value = std::to_string(*number);
+                  } else if (const auto* real = std::get_if<double>(&field->value.storage)) {
+                    char buffer[64];
+                    std::snprintf(buffer, sizeof(buffer), "%g", *real);
+                    value = buffer;
+                  } else {
+                    value = text_of(field);
+                  }
+                }
+                std::printf("      %-40s type %lld = %s\n", name.c_str(),
+                            type != nullptr ? static_cast<long long>(*type) : -1LL,
+                            value.c_str());
+              }
+            }
+          }
+        }
 
       }
       return 0;

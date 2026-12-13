@@ -191,8 +191,9 @@ def _read_action(data: bytes, offset: int, script: NcsScript) -> int:
     return 2 + 3
 
 
-def _read_const(data: bytes, type_byte: int, offset: int, script: NcsScript) -> int:
-    """Consume a ``const`` payload; returns the payload size after the type byte."""
+def _read_const(data: bytes, type_byte: int, offset: int,
+                script: NcsScript) -> tuple[int, str | None]:
+    """Consume a ``const`` payload; returns its size after the type byte and its text."""
     if type_byte in CONST_STRING_TYPES:
         if offset + 2 > len(data):
             raise NcsError(f"truncated const string header at {offset}")
@@ -200,12 +201,13 @@ def _read_const(data: bytes, type_byte: int, offset: int, script: NcsScript) -> 
         start = offset + 2
         if start + text_length > len(data):
             raise NcsError(f"const string overruns at {start}")
-        script.strings.append(data[start:start + text_length].decode("latin-1"))
-        return 2 + text_length
+        text = data[start:start + text_length].decode("latin-1")
+        script.strings.append(text)
+        return 2 + text_length, text
     if type_byte in CONST_FIXED_TYPES:
         if offset + 4 > len(data):
             raise NcsError(f"truncated const value at {offset}")
-        return 4
+        return 4, None
     raise NcsError(f"const with unknown type 0x{type_byte:02x} at {offset}")
 
 
@@ -239,7 +241,9 @@ def read_ncs_bytes(data: bytes, path: str = "<memory>") -> NcsScript:
         if opcode == 0x05:
             instruction.size = _read_action(data, offset + 2, script)
         elif opcode == 0x04:
-            instruction.size = 2 + _read_const(data, type_byte, offset + 2, script)
+            payload, text = _read_const(data, type_byte, offset + 2, script)
+            instruction.size = 2 + payload
+            instruction.text = text
         else:
             instruction.size = 2 + EXTRA_OPERANDS.get(opcode, 0)
         offset += instruction.size

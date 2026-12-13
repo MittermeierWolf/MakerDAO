@@ -395,6 +395,31 @@ o herói, e dispara um evento pelo banco de eventos
 (`SendGameEventRunDatabase`) — é um gatilho de conversa dirigido por variáveis, não
 uma cena.
 
+### O gatilho, lido: variáveis, leituras e a escrita
+
+Cruzando `urn200tr_genitivi_intro`, o que o objeto responde não vem do `.are` — a
+`VarTable` da linha está **vazia**. Vem do template `.utt`, **17 variáveis**:
+
+```
+TRIG_TALK_SPEAKER          3 = urn110cr_genitivi
+TRIG_TALK_REPEAT           1 = 0
+TRIG_TALK_DIALOG_OVERRIDE 12 = NONE
+TRIG_TALK_ACTIVE_FOR_PLOT  3 = 8CE4023E92AE438DABFA2CDAB9A8290E
+TRIG_TALK_ACTIVE_FOR_FLAG  1 = 12
+TRIG_TALK_NO_TALK_IF_STEALTH 1 = 0
+```
+
+O script lê 18 variáveis locais nessa ordem — começando pelo falante e pelo gate de
+plot — e escreve **uma**: `CREATURE_RULES_FLAG0` (que o objeto não declara). Quatro
+das leituras são de nomes ausentes no template, logo respondem o padrão tipado (0),
+o que já é comportamento: o script está preparado para objeto sem essas variáveis.
+
+O leitor de argumentos é **heurística de proximidade** (a constante empilhada antes
+da chamada), não uma máquina virtual: ele diz o que é lido e com que valor, e não
+decide ramificação nenhuma. Duas chamadas (offsets 5986 e 6161) ficam sem nome
+porque nenhuma string as precede no trecho linear — registrado como tal, não
+inventado.
+
 ### Varredura do corpus de scripts
 
 `packages/` tem 2.884 `.ncs` no índice: **2.744 andam até o comprimento declarado** e

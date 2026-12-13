@@ -896,6 +896,18 @@ de referência e dados.
   Ainda assim sobram **20 ids chamados e não declarados** (691 chamadas), com
   `712` sozinho em **268** chamadas — `cscript.ldf` é outro espaço de ids (160
   ações, 0..171) e não cobre. 7 testes, incluindo a união e a lacuna medida.
+- **Gatilho "dispara" em análise**: `trigger_state.py` junta a linha do ARE, o
+  template `.utt` e o script, e responde o que o objeto leria ao ser cruzado. As
+  variáveis **não estão no ARE** (a `VarTable` da linha está vazia) e sim no
+  template, 17 entradas. Para `urn200tr_genitivi_intro`:
+  `TRIG_TALK_SPEAKER = urn110cr_genitivi`, `TRIG_TALK_REPEAT = 0`,
+  `TRIG_TALK_ACTIVE_FOR_PLOT = 8CE4023E92AE438DABFA2CDAB9A8290E`,
+  `TRIG_TALK_ACTIVE_FOR_FLAG = 12`, `TRIG_TALK_NO_TALK_IF_STEALTH = 0`.
+  O script faz **18 leituras** de variáveis locais (4 delas de nomes que o objeto
+  não declara, logo respondem 0) e **1 escrita** (`CREATURE_RULES_FLAG0`). O leitor
+  nativo imprime a mesma tabela ao cruzar o gatilho (`--path`).
+  Recuperação de argumento é **heurística de proximidade**, não uma VM: diz o que é
+  lido e com que valor, não decide ramificações.
 - **Harness de `.phy` corrigido**: `compare_phy_scan.py` usava um leitor local que só
   inflava payload quando havia tamanho descomprimido declarado (V2.2), então entradas
   comprimidas de V2.0/V2.1 saíam do scan. Agora usa `read_entry_payload`.
