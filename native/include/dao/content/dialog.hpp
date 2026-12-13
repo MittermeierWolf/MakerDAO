@@ -1,0 +1,71 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace dao::content {
+
+/// Raised when a conversation payload is not a well-formed ``.dlg``.
+class DialogError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+/// GFF4 labels of the dialogue payload.
+inline constexpr std::uint32_t kDialogRoots = 12000;
+inline constexpr std::uint32_t kDialogNodes = 12002;
+/// 12100 is the line's own label (``"2p_100"``), not a speaker.
+inline constexpr std::uint32_t kDialogLabel = 12100;
+inline constexpr std::uint32_t kDialogSpeaker = 12202;
+inline constexpr std::uint32_t kDialogListener = 12203;
+inline constexpr std::uint32_t kDialogTalk = 12201;
+inline constexpr std::uint32_t kDialogLinks = 12400;
+
+/// One node of the conversation graph.
+///
+/// ``speaker`` holds the node's **role** — ``OWNER`` (the creature that owns the
+/// conversation) or ``PLAYER`` — not a tag. ``strref`` indexes the module talk table.
+struct DialogLine {
+  std::string speaker;
+  std::string listener;
+  std::uint32_t strref = 0;
+  std::string text;
+  std::vector<std::uint32_t> links;
+};
+
+struct DialogFile {
+  std::string source;
+  std::vector<std::uint32_t> roots;
+  std::vector<DialogLine> lines;
+};
+
+/// Decode one already-inflated ``.dlg`` payload.
+[[nodiscard]] DialogFile read_dlg_bytes(std::span<const std::byte> data,
+                                        std::string source = {});
+
+/// One line of a conversation as it would be played.
+struct DialogStep {
+  std::uint32_t index = 0;
+  std::size_t depth = 0;
+  std::string speaker;
+  std::string text;
+  std::size_t choices = 0;
+};
+
+/// Walk the conversation graph from one node, following its links.
+///
+/// A node with more than one link is a point where the player picks a reply; nodes
+/// are visited once, so a graph with loops terminates. ``texts`` is the merged talk
+/// table, and ``owner_tag`` replaces the ``OWNER`` role with the creature's tag.
+[[nodiscard]] std::vector<DialogStep> walk_dialog(
+    const DialogFile& dialog, const std::map<std::uint32_t, std::string>& texts,
+    std::uint32_t start = 0, std::string_view owner_tag = {}, std::size_t max_depth = 6,
+    std::size_t max_steps = 60);
+
+}  // namespace dao::content

@@ -1000,6 +1000,15 @@ de referência e dados.
   **template `urn200tr_genitivi_intro`, script `gen00tr_talk`, 17 variáveis,
   168 instruções, `retn`, decisão `8 == 8` tomada, 0 escritas** — exatamente os
   números do oráculo, agora sem Python no caminho.
+- **Diálogo no runtime**: `native/{include,src}/content/dialog.{hpp,cpp}` (GFF4 `.dlg`:
+  raízes 0x2EE0, nós 0x2EE2, fala 0x2FA9 como **referência de talk** — `ValueKind::tlk`,
+  só o `strref`; falante 0x2FAA com papel `OWNER`/`PLAYER`; links 0x3070) e
+  `walk_dialog` em profundidade com conjunto de visitados. Ferramenta
+  `dao-dialog-walk <root> <resref> [--start --owner --steps]` resolve o texto pelas
+  tabelas de fala (core primeiro, módulo depois). Medido em `urn110_genitivi` a partir
+  do nó 0: **624 nós, 9 raízes, 4 respostas** no nó 0 e as mesmas linhas do oráculo
+  (*"My own expedition! My own team..."* → *"Why are you still here then?"* → *"Oh, so
+  much preparation!..."*) — com os nós de continuação vazios, como no dado.
 - **Consultas de objeto** (`ObjectState`): `GetTag` (209), `GetObjectType` (207,
   tipos de `script.ldf`: trigger 128, creature 32, placeable 512, area 8),
   `IsObjectValid` (206) e `GetObjectActive` (141) respondem a partir do estado do

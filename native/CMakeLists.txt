@@ -27,6 +27,7 @@ add_library(dao_core STATIC
   src/content/ncs.cpp
   src/content/script_ldf.cpp
   src/content/script_vm.cpp
+  src/content/dialog.cpp
   src/content/talk_table.cpp
   src/content/talk_table_set.cpp
   src/gff3/gff3.cpp
@@ -203,6 +204,10 @@ dao_enable_warnings(dao-campaign)
 add_executable(dao-runtime tools/dao-runtime.cpp)
 target_link_libraries(dao-runtime PRIVATE dao_core)
 dao_enable_warnings(dao-runtime)
+
+add_executable(dao-dialog-walk tools/dao-dialog-walk.cpp)
+target_link_libraries(dao-dialog-walk PRIVATE dao_core)
+dao_enable_warnings(dao-dialog-walk)
 
 add_executable(dao-trigger-run tools/dao-trigger-run.cpp)
 target_link_libraries(dao-trigger-run PRIVATE dao_core)

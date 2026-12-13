@@ -1272,3 +1272,31 @@ do runtime: `ARE` → `.utt` → `.ncs` → VM → `GameState`, sem Python no ca
 Ainda fora do runtime, para não dar a impressão de que está pronto: o diálogo (`.dlg`
 mais tabela de fala do módulo) é lido só no oráculo, e as condições dentro dos nós do
 diálogo não são avaliadas em lugar nenhum.
+
+
+## O diálogo no runtime
+
+`native/src/content/dialog.cpp` lê o `.dlg` (GFF4) e `walk_dialog` percorre o grafo a
+partir de uma raiz, resolvendo cada linha pela tabela de fala do **módulo** (com a
+`core` como base, o módulo vencendo). Rótulos medidos: raízes **0x2EE0**, nós
+**0x2EE2**, fala **0x2FA9**, falante **0x2FAA**, ouvinte **0x2FAB**, links **0x3070**.
+
+Uma correção de leitura custou três tentativas e vale registrar: o campo de fala
+**não** é um struct genérico com `strref`/`text` — é uma **referência de talk**
+(`ValueKind::tlk`), que carrega só o id; o texto mora na tabela do módulo. O oráculo
+expõe o mesmo campo como `{"strref": n, "text": ""}`, o que sugeria um struct e me fez
+procurar campos nomeados que não existem.
+
+Medido com `dao-dialog-walk <root> urn110_genitivi --start 0 --owner urn110cr_genitivi`:
+
+```
+624 nós, 9 raízes        nó 0: 4 respostas
+[0]   urn110cr_genitivi  "My own expedition! My own team... I can't wait to get going!"
+[267] player            "Why are you still here then?"
+[1]   urn110cr_genitivi  "Oh, so much preparation! I have to gather the right team..."
+[268] player            (vazio — nó de continuação)
+```
+
+As mesmas linhas, na mesma ordem, que o oráculo produz. O que continua fora: as
+**condições** dos nós não são avaliadas em nenhum dos dois lados, então o passeio
+mostra todas as respostas alcançáveis, não as que um save específico veria.
