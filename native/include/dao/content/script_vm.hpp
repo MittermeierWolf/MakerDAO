@@ -139,6 +139,12 @@ class Machine {
   /// Progress of the last ``run``, including when it raised part-way through.
   [[nodiscard]] const ExecutionResult& result() const { return result_; }
 
+  [[nodiscard]] const GameState& state() const { return state_; }
+
+  /// Live stack depth and the value on top, for checking a script's result.
+  [[nodiscard]] std::size_t stack_depth() const;
+  [[nodiscard]] Value top() const;
+
  private:
   [[nodiscard]] Value default_for(std::uint16_t routine) const;
   [[nodiscard]] Value read_local(std::uint16_t routine, const std::string& name) const;

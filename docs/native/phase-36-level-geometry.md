@@ -1236,6 +1236,14 @@ objeto — e **acertavam por acidente** porque o valor lido caía no default 0.
 Depois da correção: **253 / 253 scripts idênticos**, e o gatilho do Genitivi continua
 em 168 instruções, `retn`, uma decisão e zero escritas.
 
+Além da varredura — que depende da instalação — a VM tem teste **hermético**
+(`native/tests/script_vm_tests.cpp`, ctest `script-vm`): seis payloads montados byte a
+byte, com os mesmos valores que o oráculo produz. Ele fixa o que a varredura só
+encontra por acidente: qual argumento é o nome numa leitura de local, que escrita de
+local registra e devolve o valor, que `add` de duas strings concatena, que `cpdownsp`
+fora da pilha viva falha, e que a guarda de evento grava a decisão `8 == 8` com o ramo
+tomado.
+
 Um defeito real apareceu na varredura e foi corrigido nos dois lados: um script do jogo
 aplica `neg` a uma string, e o oráculo morria com `TypeError`. Agora ambos param no
 mesmo offset com `ScriptVmError` — aritmética sobre não numérico é falha do script, não

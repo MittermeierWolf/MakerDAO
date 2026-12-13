@@ -272,6 +272,17 @@ void Machine::set_objects(std::map<std::string, ObjectState> objects) {
 
 void Machine::set_state(GameState state) { state_ = std::move(state); }
 
+std::size_t Machine::stack_depth() const {
+  return sp_ > 0 ? static_cast<std::size_t>(sp_) : 0;
+}
+
+Value Machine::top() const {
+  if (sp_ <= 0 || stack_.empty()) {
+    return make_int(0);
+  }
+  return stack_[static_cast<std::size_t>(sp_ - 1)];
+}
+
 void Machine::push(Value value) {
   if (sp_ >= 0 && static_cast<std::size_t>(sp_) < stack_.size()) {
     stack_[static_cast<std::size_t>(sp_)] = std::move(value);

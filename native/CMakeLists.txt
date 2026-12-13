@@ -371,6 +371,11 @@ if(DAO_BUILD_TESTS)
   dao_enable_warnings(dao-runtime-tests)
   add_test(NAME runtime-shell COMMAND dao-runtime-tests)
 
+  add_executable(dao-script-vm-tests tests/script_vm_tests.cpp)
+  target_link_libraries(dao-script-vm-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-script-vm-tests)
+  add_test(NAME script-vm COMMAND dao-script-vm-tests)
+
   add_executable(dao-script-ldf-tests tests/script_ldf_tests.cpp)
   target_link_libraries(dao-script-ldf-tests PRIVATE dao_core)
   dao_enable_warnings(dao-script-ldf-tests)

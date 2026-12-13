@@ -983,6 +983,12 @@ de referência e dados.
   valor**. Medido em `gen00tr_talk` (320 e 8605) e `ai_enable` (53). Antes disso os
   dois lados liam `arguments[0]` como nome — o valor do objeto — e acertavam por
   acidente porque o default era 0.
+- **Teste hermético da VM nativa**: `native/tests/script_vm_tests.cpp`
+  (`dao-script-vm-tests`, ctest `script-vm`) — 6 checagens com scripts montados à mão
+  (bytes fixos): leitura de local pelo **último** argumento, escrita+leitura de local
+  (registra `SetLocalInt`/`XY` e devolve 7), `add` de duas strings → `"ab"`,
+  `cpdownsp` fora da pilha viva → erro, guarda de evento (`GetEventType == 8`, decisão
+  registrada, resultado 1) e consultas sobre `GameState`. Não depende da instalação.
 - **Aritmética com operando não numérico falha nos dois lados**: um script do jogo
   (`neg` sobre string) derrubava o oráculo com `TypeError`; agora ambos param no
   mesmo offset com `ScriptVmError`, em vez de inventar zero.
