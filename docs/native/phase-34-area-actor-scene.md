@@ -249,3 +249,30 @@ Não investigado; registrar antes de usar essa vista como referência.
   sonda: achar a tabela `Appearance` de placeables (candidatos: um `.gda` com
   linhas `plc_*`, ou a tabela usada por `placeable_types_*`).
 - O enquadramento é heurístico (centróide + distância), não uma câmera de jogo.
+
+
+### Reverificação por render (depois do tint na GPU)
+
+Render de `urn110ar_chantry` (13 criaturas, 19 materiais, todos tintados):
+
+```
+dao-area-view <root> --area urn110ar_chantry --offscreen native/build/scratch/hands_check.bmp
+area urn110ar_chantry.are: creatures 13, bound 13, part models 12, morphs 13
+materials 19 (19 with diffuse texture, 19 tinted)
+```
+
+O que o quadro mostra, visto de costas e ampliado 3×:
+
+* **cabelo: renderiza** — há cabelo cinza/escuro na nuca; o cutout e a cor do
+  material estão funcionando;
+* **perna × bota: resolvido**, sem tecido atravessando nem perna saindo da bota;
+* **mãos: continuam claras** nas pontas dos braços, sem tom de pele.
+
+Então, do trio que ficou aberto, dois caíram (cabelo, bota) e um permanece (mãos). A
+explicação antiga continua válida para o caso observado: nesses trajes as mãos estão
+**pintadas no atlas da roupa**, e tingir o material inteiro recoloriria o tecido — o
+caminho certo é uma máscara por região no atlas, não um tint por material.
+
+**Ressalva**: o quadro é escuro e de baixa resolução; a leitura de "mãos claras" é
+visual, não medida por pixel contra a pele do rosto. Se o seu render mostrar as mãos
+com pele, provavelmente é outro ator/traje — vale registrar qual área e qual criatura.
