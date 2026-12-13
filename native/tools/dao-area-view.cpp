@@ -1344,6 +1344,7 @@ int main(int argc, char** argv) {
     std::size_t morphs = 0;
     std::size_t placed = 0;
     std::size_t bound = 0;
+    int unreadable_models = 0;
     std::size_t parts = 0;
     for (const auto* object : creatures) {
       if (static_cast<int>(placed) >= limit) {
@@ -1501,13 +1502,28 @@ int main(int argc, char** argv) {
           continue;
         }
         const auto bytes = manager.read_resolution(resolution);
-        const auto hierarchy = dao::world::parse_mmh(bytes, candidate);
+        dao::world::ModelHierarchy hierarchy;
+        try {
+          hierarchy = dao::world::parse_mmh(bytes, candidate);
+        } catch (const std::exception&) {
+          // Addin containers carry protected payloads (the ``dao_prc_cp_2`` ones start
+          // with a hash, not a GFF signature). One unreadable model must not abort the
+          // whole area: skip it and count it.
+          ++unreadable_models;
+          continue;
+        }
         const auto mesh_resolution = manager.resolve(hierarchy.mesh_name);
         if (mesh_resolution.missing()) {
           continue;
         }
         const auto mesh_bytes = manager.read_resolution(mesh_resolution);
-        const auto mesh = dao::world::parse_msh(mesh_bytes, hierarchy.mesh_name);
+        dao::world::Mesh mesh;
+        try {
+          mesh = dao::world::parse_msh(mesh_bytes, hierarchy.mesh_name);
+        } catch (const std::exception&) {
+          ++unreadable_models;
+          continue;
+        }
         // Cheap bound: both meshes live in the same rig space, so the stored
         // chunk bounds are directly comparable.
         double low = 1e9;
@@ -1542,7 +1558,13 @@ int main(int argc, char** argv) {
           continue;
         }
         const auto hierarchy_bytes = manager.read_resolution(hierarchy_resolution);
-        const auto hierarchy = dao::world::parse_mmh(hierarchy_bytes, mesh_name);
+        dao::world::ModelHierarchy hierarchy;
+        try {
+          hierarchy = dao::world::parse_mmh(hierarchy_bytes, mesh_name);
+        } catch (const std::exception&) {
+          ++unreadable_models;
+          continue;
+        }
         const std::string mesh_entry = hierarchy.mesh_name.find('.') == std::string::npos
                                            ? hierarchy.mesh_name + ".msh"
                                            : hierarchy.mesh_name;
@@ -1557,7 +1579,13 @@ int main(int argc, char** argv) {
           continue;
         }
         const auto mesh_bytes = manager.read_resolution(mesh_resolution);
-        const auto mesh = dao::world::parse_msh(mesh_bytes, hierarchy.mesh_name);
+        dao::world::Mesh mesh;
+        try {
+          mesh = dao::world::parse_msh(mesh_bytes, hierarchy.mesh_name);
+        } catch (const std::exception&) {
+          ++unreadable_models;
+          continue;
+        }
         auto model = dao::world::build_render_model(mesh, hierarchy);
 
         const dao::world::Animation* active = animation ? &*animation : nullptr;
@@ -1668,6 +1696,11 @@ int main(int argc, char** argv) {
       }
     }
 
+    if (unreadable_models > 0) {
+      std::cout << "skipped " << unreadable_models
+                << " unreadable model(s): protected addin payload, left opaque on "
+                   "purpose\n";
+    }
     std::cout << "area " << area_entry << ": creatures " << creatures.size() << ", tried "
               << placed << ", bound " << bound << ", part models " << parts << ", morphs "
               << morphs << ", vertices " << accumulator.vertices.size() << ", triangles "
