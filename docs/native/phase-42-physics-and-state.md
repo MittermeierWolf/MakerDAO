@@ -1,0 +1,178 @@
+# Phase 42 — Port state and decision on the physics engine
+
+This document closes two questions at once: **where the port stands today** (with
+numbers measured on this machine) and **what to do about physics** — rewrite it, as is
+being done, or use a ready-made engine (Jolt/PhysX).
+
+A project rule that still holds: every statement below is a measured fact or a
+marked inference. No "should be".
+
+---
+
+## 1. Where the port stands
+
+### What already works end to end
+
+```
+dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
+          →  free and on-foot camera (nav + collision) → talk (T) → choose reply (1-9)
+```
+
+| Step | State | How it was verified |
+| --- | --- | --- |
+| Initial menu | real, six rows from the `.gfx`, keyboard focus, `Load Game` grayed out without a save | `native/build/menu/title.png` + `dao-game --shot` |
+| Choose origin | six origins, each with its area | `dao-game --activate --pick N --dry-run` |
+| Load area | 57 creatures in `bhn100ar_castle_cousland` (56 with geometry, 1 protected payload skipped) | `dao-area-view` output |
+| Bodies/actors | body assembled from parts of the right race/gender, 399,404 vertices / 511,273 triangles in the whole area | render + per-part z measurements |
+| Walk | nav decides what is walkable, collision only vetoes the step; `--walk`/`F` toggles | `--interactive`, `BLOCKED` counter |
+| Talk | `T` opens, `Space` advances, `1`-`9` choose a reply, `Esc` closes | `dao: bhn100cr_guard_guard4: …` in the terminal |
+| HUD | geometry in screen space, blending, TTF font via FreeType | 1920×1080 checked by image |
+| GPU render | Vulkan headless (`--backend vulkan --offscreen`) and window (`--present`) | captured frame + `--present` |
+
+### Measured costs (not estimated)
+
+- Software, 1920×1080, 40 creatures: **19.6 ms/frame** = `draw` 2.8 ms + `resolve`
+  15.9 ms. The software backend's `resolve` **is** the rasterization; that is what explains
+  "5% with an empty camera, 70% with a model in front".
+- `--present` (Vulkan): vsync sets the pace, no readback, low utilization.
+- Menu: 1024×768 surface scaled by SDL to the window (the movie is 4:3).
+
+### Tests (current state)
+
+- `ctest --test-dir native/build` → **37/37**.
+- `.venv/bin/pytest` → **425**.
+- Python↔C++ parity of the script VM: 253/253 scripts.
+
+### Known gaps (order of importance)
+
+1. **There is no area transition.** The action exists (`DoAreaTransition`, 745) and the VM already
+   records the request, but the host does not load the destination area and no castle
+   trigger comes to request it with `EVENT_TYPE_ENTER` — the real path goes through the
+   plot table (`GetPlotEntryName`, 665).
+2. **The VM does not forward events** (`HandleEvent`, 121): without per-object
+   script registration, what the handler would do does not happen.
+3. **The player is not a creature.** There is no player body or chargen; the on-foot camera
+   is the "character".
+4. **Real physics does not exist.** Nav + collision veto give the minimum to walk;
+   nothing falls, nothing slides, nothing pushes. It is the subject of the rest of this document.
+5. Hair (`.mop`), pale hands, full material semantics, `.phy` only read as
+   data (never used as collision at runtime).
+
+---
+
+## 2. What the game's physics really is (facts already recorded)
+
+None of this is our choice — it is the game's format:
+
+| Data | Where | Format | Doc |
+| --- | --- | --- | --- |
+| Model/hierarchy collision shapes | `.phy` | GFF4 `PHY V0.1`, with **`NXS`/`MESH`** chunks (PhysX cooked mesh) | phase 38 + `dao_port/phy_scene.py` |
+| Per-object physics scene | `.opf` | shapes/actors/scene (spheres, boxes, capsules, convex hulls) | phase 38 + `dao_port/opf_scene.py` |
+| Area static physics | `.arl` field `3745` | **`NXUSTREAM`** blob — PhysX 2.x serialization (`Ageia/PhysX 2.8`) | phase 38 |
+| Walkable | `.arl` navigation grid | our own reader | phase 34 |
+
+Hard consequence: **no modern PhysX reads this.** PhysX 3 already changed the
+serialization format, and PhysX 5 does not open NxuStream 2.8. So:
+
+> Reading the game's cooked data is our job, with whatever engine is chosen.
+> What a ready-made engine solves is the **solver and the broadphase**, not the loading.
+
+That changes the question: it is not "rewrite or use", it is "use a ready-made engine **and**
+keep our readers".
+
+---
+
+## 3. Decision: use a ready-made engine, and which one
+
+Comparison considering what the project needs (rigid bodies, convex hulls, static
+mesh, character controller, multithreading, Linux, GPLv3-compatible, no mandatory
+CUDA):
+
+| Criterion | Our current code | **Jolt Physics** | NVIDIA PhysX 5 |
+| --- | --- | --- | --- |
+| License | ours (GPLv3) | **MIT** (compatible) | **BSD-3** (compatible) |
+| Language/integration | already our C++20 | C++, CMake, no dependencies | C++, heavy CMake, more layers |
+| GPU | no | no (CPU, multithreaded) | yes, via **CUDA** (out of scope: the user wants the GPU for rendering, not for NVIDIA-only simulation) |
+| Character controller | per-step collision, ours | ready `CharacterVirtual` | ready `PxController` |
+| Use in a shipped game | — | Horizon Forbidden West, Death Stranding 2 | many, Omniverse ecosystem |
+| Adoption cost | — | low: 3 shape types + 1 controller | medium: initialization, PVD, world scale |
+| Adherence to original DAO | — | does not need to match a version | **same**: matching PhysX 2.8 brings nothing, because we do not load its cooked scene |
+
+**Decision: Jolt Physics**, with our `.phy`/`.opf`/`.arl` readers feeding the
+scene. Reasons, in order:
+
+1. What the game cooks is geometry (convex hulls and triangle mesh); Jolt eats both
+   directly, without conversion to a proprietary format.
+2. MIT eliminates any license doubt in a GPLv3 project and brings neither CUDA nor
+   NVIDIA binaries into the product.
+3. `CharacterVirtual` covers exactly what DAO did with the PhysX 2.8 controller
+   (capsule, step offset, slope limit) — it is the "walking" that today is done by hand.
+4. Multithreaded by design, which fits the project's requirement to explore
+   modern hardware instead of imitating 2009's limits.
+
+**PhysX 5 stays as a documented alternative**, not as a plan: it only becomes
+meaningful if a need for GPU simulation or deformables appears. Its real
+advantage (GPU) is not an advantage here — the measured bottleneck is rasterization, not physics.
+
+Record: `THIRD_PARTY.md` only gains the Jolt row **when the code enters**, with
+commit and version. A decision without code is not a dependency.
+
+---
+
+## 4. Integration plan (verifiable steps)
+
+Each step is a commit with a test; none of them rewrites what already works before the
+previous one is green.
+
+1. **`dao-physics-probe` (read-only).** Loads the area's `.phy`/`.opf` and dumps the
+   shapes to JSON (kind, dimensions, vertices) — comparison with the existing Python
+   oracle. No engine. It serves to prove that the data comes out complete.
+   **Done (phase 42.1):** `native/tools/dao-physics-probe.cpp` +
+   `native/tools/compare_physics_probe.py`; digest parity in the 4 scenarios
+   (`lak401d` full/`--no-static`/`--no-models` and `den510c` without `.opf`).
+2. **Jolt behind one of our interfaces** (`dao::physics::World`), with a
+   "null" backend and a Jolt backend. The game stays on the null backend; the build starts linking
+   Jolt (row in `THIRD_PARTY.md` in this commit).
+   **Done (phase 42.2):** Jolt vendored in `native/third_party/JoltPhysics/`
+   (MIT, `188b780e`), backends `make_null_world()`/`make_jolt_world()`, hermetic
+   test `dao-physics-world-tests` (box falling onto a box/mesh floor).
+3. **Area static in Jolt.** ARL `NxuStream` (phase 38 already decodes the object
+   table) → triangle mesh/convex hulls in Jolt; test: drop a box in
+   `lak401d` and check that it rests on the **visual** floor (3.83 m), not the nav's 1.256 —
+   that is the already recorded defect.
+   **Done (phase 42.3):** the real static comes from the already validated `.opf` + `.phy`
+   (not from `NxuStream`, redundant and not decoded) via `world_builder.cpp`;
+   `dao-physics-drop` drops the box and it sleeps on the collision floor within <1 cm of the
+   oracle's `height_at`. The "1.256 vs 3.83" was a ramp + two coordinate
+   systems (consistent since phase 39.2).
+4. **Character controller.** Replace the current per-step veto with
+   `CharacterVirtual`, keeping the nav as the source of "is walkable"; test: climb a ramp,
+   stop at a wall, do not cross an edge.
+   **Engine done (phase 42.4):** `dao::physics::Character` (Z-up capsule) in the
+   null/Jolt backends, ramp/wall/edge tests, and `dao-physics-walk` on the
+   real static. **Navigation done (phase 42.5):** `dao-physics-walk --to`
+   follows the `find_path` route with `CharacterVirtual`. **Missing:** replace the
+   shell's `WalkGate` with it.
+5. **Dynamic bodies per actor** (capsule + push), then props. Only then talk about
+   "game physics".
+   **Mechanism done (phase 42.6):** `CharacterVirtual` pushes dynamic bodies
+   (`MOVING` layer); hermetic test + `dao-physics-walk --push` (standing capsule
+   pushed 4.9 m in `lak401d`). **Missing:** hook up the real actors by reading the `.phy`
+   and confirm the capsule axis in the data.
+
+Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
+
+---
+
+## 5. What NOT to do
+
+- **Do not try to match the game's PhysX version.** The cooked scene is 2.8; no current engine
+  opens it. Reimplementing 2.8 would be rewriting physics — exactly what this
+  decision avoids.
+- **Do not convert data to an engine-proprietary format**: the game's `.phy` is already
+  geometry; converting only adds a step that can lie.
+- **Do not put CUDA in the product** (project rule: GPU for rendering, not
+  a vendor dependency).
+- **Do not let the nav and the solver diverge**: the nav decides "is walkable" (game data),
+  Jolt resolves the contact. If they ever disagree, the phase 34 document is the
+  reference for who is in charge of what.

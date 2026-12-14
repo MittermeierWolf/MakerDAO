@@ -1,36 +1,36 @@
-# Núcleo nativo — Fase 6: room layout (`RML`)
+# Native core — Phase 6: room layout (`RML`)
 
-## Escopo
+## Scope
 
-Cada ambiente guarda um `.rml` por sala dentro do RIM principal. Um `RML` é
-GFF V4.0 tipo `RML V4.0` e descreve a posição/orientação da sala, os modelos
-instanciados, o fog e os protótipos de scatter. Esta fase porta
-`room_layout.py` para o núcleo nativo, sem decodificar instâncias de scatter ou
-colocações de árvores.
+Each environment stores one `.rml` per room inside the main RIM. An `RML` is
+GFF V4.0 type `RML V4.0` and describes the room's position/orientation, the
+instanced models, the fog and the scatter prototypes. This phase ports
+`room_layout.py` to the native core, without decoding scatter instances or
+tree placements.
 
-O leitor lê o payload em memória e nunca escreve na instalação.
+The reader reads the payload into memory and never writes to the installation.
 
-## Formato
+## Format
 
-### Sala (`ROOM`)
+### Room (`ROOM`)
 
-- `4` posição (`vector3f`), `5` orientação (`quaternionf`).
-- `3050` lista de structs `MDL` com os modelos.
-- `3165` cor do fog (`vector3f`), `3166` distância máxima, `3167` intensidade
-  máxima, `3168` habilitado (`sint8`), `3169` distância mínima.
-- `3373` `scatter_prototype` e `3374` `scatter_msi_data` (strings).
+- `4` position (`vector3f`), `5` orientation (`quaternionf`).
+- `3050` list of `MDL` structs with the models.
+- `3165` fog color (`vector3f`), `3166` maximum distance, `3167` maximum
+  intensity, `3168` enabled (`sint8`), `3169` minimum distance.
+- `3373` `scatter_prototype` and `3374` `scatter_msi_data` (strings).
 
-### Modelo (`MDL`)
+### Model (`MDL`)
 
-- `4` posição, `5` orientação, `3059` escala.
-- `3061` id, `3062` nome, `3063` arquivo.
-- `3320` `instance_id`, `3321` centro dos bounds, `3322` raio dos bounds.
-- `3504` animação padrão, `3505` blend tree.
+- `4` position, `5` orientation, `3059` scale.
+- `3061` id, `3062` name, `3063` file.
+- `3320` `instance_id`, `3321` bounds center, `3322` bounds radius.
+- `3504` default animation, `3505` blend tree.
 
-Strings são sempre indiretas (o campo guarda um `u32` relativo a uma string
-UTF-16 com prefixo de tamanho) e o leitor remove `\0` à direita, como o
-oráculo. `include` limita apenas os campos de topo, então os modelos mantêm
-todos os seus campos.
+Strings are always indirect (the field stores a `u32` relative to a UTF-16
+string with a length prefix) and the reader strips trailing `\0`, like the
+oracle. `include` limits only the top-level fields, so the models keep
+all their fields.
 
 ## API
 
@@ -78,7 +78,7 @@ RoomLayout read_room_layout(const std::filesystem::path& container,
 }
 ```
 
-## Ferramentas
+## Tools
 
 ```bash
 native/build/dao-rml-scan "<root>" > rml_native.tsv
@@ -86,40 +86,40 @@ PYTHONPATH=src .venv/bin/python native/tools/compare_rml_scan.py "<root>" > rml_
 diff rml_native.tsv rml_python.tsv
 ```
 
-Cada linha traz caminho do container + entrada, número de modelos, estado do
-fog, posição/orientação da sala e um digest FNV-1a 64 de todo o layout,
-incluindo fog, scatter e cada campo de cada modelo.
+Each line carries container path + entry, number of models, fog state,
+room position/orientation and an FNV-1a 64 digest of the entire layout,
+including fog, scatter and every field of every model.
 
-## Validação contra a instalação
+## Validation against the installation
 
 ```text
-containers                 216
-arquivos .rml            9.870
-modelos                226.710
-erros                        0
-tempo                    1,4 s
+containers                  216
+.rml files                9,870
+models                  226,710
+errors                        0
+time                      1.4 s
 ```
 
-Todos os `.rml` são de containers V2.0; não há `.rml` solto na instalação.
-A saída do C++ e do oráculo Python foi comparada linha a linha nos 9.870
-layouts e é **idêntica**.
+All `.rml` files come from V2.0 containers; there is no loose `.rml` in the
+installation. The C++ and Python oracle output was compared line by line on the
+9,870 layouts and is **identical**.
 
-## Testes nativos
+## Native tests
 
-`native/tests/room_layout_tests.cpp` monta um `RML V4.0` sintético e cobre:
+`native/tests/room_layout_tests.cpp` assembles a synthetic `RML V4.0` and covers:
 
-- posição/orientação da sala, fog e strings de scatter;
-- um modelo em lista inline de structs com id, nome, arquivo, escala, posição,
-  orientação, bounds, instância, animação e blend tree;
-- lista de modelos vazia;
-- rejeição de um payload que não é `RML `.
+- room position/orientation, fog and scatter strings;
+- a model in an inline list of structs with id, name, file, scale, position,
+  orientation, bounds, instance, animation and blend tree;
+- empty model list;
+- rejection of a payload that is not `RML `.
 
-Suíte completa: **160 testes Python + suíte nativa** (6 executáveis: container,
-GFF3, GFF4, valores GFF4, física e room layout).
+Full suite: **160 Python tests + native suite** (6 executables: container,
+GFF3, GFF4, GFF4 values, physics and room layout).
 
-## Próximo
+## Next
 
-1. Portar o carregador de área, ligando `ARL`/`RML` a `.phy`/`.opf`.
-2. Implementar o índice e a resolução de recursos em C++.
-3. Montar o carregador de área nativo sobre containers, GFF3, GFF4, física e
+1. Port the area loader, wiring `ARL`/`RML` to `.phy`/`.opf`.
+2. Implement the resource index and resolution in C++.
+3. Assemble the native area loader on top of containers, GFF3, GFF4, physics and
    room layout.

@@ -1,12 +1,12 @@
-# Fase 3 — Catálogo de conteúdo e gerenciador de recursos
+# Phase 3 — Content catalog and resource manager
 
-## Resultado principal
+## Main result
 
-O executável principal contém sinais explícitos de que o catálogo de DLC e o
-gerenciador de recursos são subsistemas próprios da engine. Os nomes de
-configuração não são apenas artefatos do launcher.
+The main executable contains explicit signals that the DLC catalog and the
+resource manager are subsystems of the engine in their own right. The
+configuration names are not merely launcher artifacts.
 
-Strings observadas no `DAOrigins.exe`:
+Strings observed in `DAOrigins.exe`:
 
 ```text
 DragonAge.ini
@@ -23,39 +23,39 @@ Dragon Age::FileIO
 Dragon Age::Streaming
 ```
 
-Isso fornece uma primeira especificação comportamental para o port:
+This provides a first behavioral specification for the port:
 
 ```text
-configuração → catálogo de AddIns/Offers → módulos habilitados
+configuration → AddIns/Offers catalog → enabled modules
             → ModuleResourceManager → FileIO/Streaming
-            → recursos do jogo
+            → game resources
 ```
 
-## Inventário estrutural local
+## Local structural inventory
 
-Foi feita uma leitura estrutural somente dos manifests locais, sem copiar seus
-conteúdos para o repositório:
+A structural read was made of the local manifests only, without copying their
+contents into the repository:
 
-| Categoria | Arquivos de manifest | Itens estruturais observados |
+| Category | Manifest files | Structural items observed |
 |---|---:|---:|
 | `Addins` | 19 | 19 `AddInItem` |
 | `Offers` | 9 | 9 `OfferItem` |
-| Total | 28 | 28 itens |
+| Total | 28 | 28 items |
 
-Os manifests de `Offers` usam um elemento diferente de `AddInItem`:
+The `Offers` manifests use a different element from `AddInItem`:
 
 ```xml
 <OfferItem ...>
 ```
 
-Portanto, o catálogo deve ter pelo menos dois tipos de registro:
+Therefore the catalog must have at least two record types:
 
-- conteúdo instalado/habilitável (`AddInItem`);
-- oferta/apresentação de conteúdo (`OfferItem`).
+- installed/enableable content (`AddInItem`);
+- content offer/presentation (`OfferItem`).
 
 ## Awakening
 
-Foram encontrados quatro AddIns relacionados ao módulo de Awakening:
+Four AddIns related to the Awakening module were found:
 
 | UID | ExtendedModuleUID | Priority | Enabled | State | RequiresAuthorization |
 |---|---|---:|---:|---:|---:|
@@ -64,22 +64,22 @@ Foram encontrados quatro AddIns relacionados ao módulo de Awakening:
 | `DAO_PRC_LEL_EP1` | `DAO_PRC_EP_1` | 512 | 1 | 2 | 1 |
 | `DAO_PRC_STR_EP1` | `DAO_PRC_EP_1` | 502 | 1 | 2 | 1 |
 
-Esses registros não são o módulo principal de Awakening em si; são AddIns de
-recompensas/conteúdo que dependem do módulo `DAO_PRC_EP_1`. O port deverá
-diferenciar:
+These records are not the main Awakening module itself; they are
+reward/content AddIns that depend on the `DAO_PRC_EP_1` module. The port must
+distinguish:
 
 ```text
-DAO_PRC_EP_1       módulo/base de Awakening
-DAO_PRC_*_EP1      conteúdo relacionado a Awakening
+DAO_PRC_EP_1       Awakening module/base
+DAO_PRC_*_EP1      Awakening-related content
 ```
 
-## Prioridade e estado
+## Priority and state
 
-O campo `Priority` não deve ser tratado como simples informação de interface.
-Ele provavelmente participa da ordem de resolução de overrides, scripts,
-recursos e eventos.
+The `Priority` field must not be treated as simple interface information. It
+probably takes part in the resolution order of overrides, scripts, resources
+and events.
 
-Os campos que precisam ser modelados desde cedo são:
+The fields that need to be modeled from the start are:
 
 ```text
 UID
@@ -93,29 +93,29 @@ Format
 BioWare
 ```
 
-Para `OfferItem`, também será necessário preservar pelo menos:
+For `OfferItem`, at least the following will also need to be preserved:
 
 ```text
 Presentation
 ```
 
-Os títulos e descrições localizados devem ser lidos do manifest, mas não
-precisam ser incorporados ao código do port.
+Localized titles and descriptions must be read from the manifest, but they do
+not need to be embedded in the port code.
 
-## Limitação da análise de referências
+## Limitation of the reference analysis
 
-Embora os nomes tenham sido encontrados pelo Ghidra, as consultas de xrefs
-para essas strings retornaram vazias. Isso não prova que sejam dados mortos.
-As limitações mais prováveis são:
+Although the names were found by Ghidra, the xref queries for those strings
+returned empty. This does not prove that they are dead data. The most likely
+limitations are:
 
-- parsing XML através de tabelas e ponteiros indiretos;
-- strings acessadas por offsets calculados;
-- objetos e dados não classificados como referências diretas;
-- referências removidas ou não recuperadas pelo auto-analysis;
-- uso através de uma camada de reflection/parser própria.
+- XML parsing through tables and indirect pointers;
+- strings accessed through computed offsets;
+- objects and data not classified as direct references;
+- references removed or not recovered by auto-analysis;
+- use through a reflection/parser layer of its own.
 
-Uma inspeção posterior confirmou que os nomes ficam em um pool contíguo de
-strings ASCII separadas por NUL, não em descritores com ponteiros individuais:
+A later inspection confirmed that the names sit in a contiguous pool of
+NUL-separated ASCII strings, not in descriptors with individual pointers:
 
 ```text
 0x00AEC7C0  AddInItem
@@ -128,19 +128,19 @@ strings ASCII separadas por NUL, não em descritores com ponteiros individuais:
 0x00AEC97C  ExtendedModuleUID
 ```
 
-O pool contém nomes de atributos de AddIn, Offer/Entitlement, PRC e campos
-relacionados. A presença de `single player` em minúsculas, entre `Priority` e
-`ExtendedModuleUID`, é compatível com a normalização do módulo padrão para
-minúsculas. Nenhum ponteiro absoluto para `0x00AEC97C` foi encontrado nos
-segmentos carregados, então o parser provavelmente acessa o pool por offsets
-calculados ou por um índice próprio.
+The pool contains AddIn, Offer/Entitlement, PRC attribute names and related
+fields. The presence of `single player` in lowercase, between `Priority` and
+`ExtendedModuleUID`, is consistent with the default module being normalized to
+lowercase. No absolute pointer to `0x00AEC97C` was found in the loaded
+segments, so the parser probably accesses the pool through computed offsets or
+through an index of its own.
 
-Também foi observado `ExtendedModuleName`, que precisa ser distinguido de
-`ExtendedModuleUID` antes de modelar a resolução de módulos.
+`ExtendedModuleName` was also observed, and it must be distinguished from
+`ExtendedModuleUID` before modeling module resolution.
 
-## Módulo como arquivo GFF
+## Module as a GFF file
 
-`modules/single player/singleplayer.cif` não é XML. O cabeçalho é:
+`modules/single player/singleplayer.cif` is not XML. The header is:
 
 ```text
 GFF V4.0
@@ -148,45 +148,45 @@ PC
 CIF V0.1
 ```
 
-Ou seja, a configuração do módulo é um arquivo GFF do tipo `CIF`. O port
-precisará de um parser GFF antes de resolver módulos e listas de recursos.
-Isso está documentado em
+That is, the module configuration is a GFF file of type `CIF`. The port will
+need a GFF parser before it can resolve modules and resource lists. This is
+documented in
 [`phase-6-gff-module-config.md`](phase-6-gff-module-config.md).
 
-Consequentemente, o próximo passo não deve ser procurar apenas xrefs diretas
-para `DragonAgeAddInsXML`. Será mais produtivo buscar:
+Consequently, the next step should not be to look only for direct xrefs to
+`DragonAgeAddInsXML`. It will be more productive to look for:
 
-1. funções de parsing XML;
-2. funções que usam `CreateFileW`, `ReadFile` e `GetPrivateProfileStringW`;
-3. funções próximas às mensagens de inicialização do Resource Manager;
-4. classes relacionadas a `ModuleResourceManager`;
-5. chamadas que abrem arquivos `.erf`, `.rim`, `.dazip` e manifests.
+1. XML parsing functions;
+2. functions that use `CreateFileW`, `ReadFile` and `GetPrivateProfileStringW`;
+3. functions near the Resource Manager initialization messages;
+4. classes related to `ModuleResourceManager`;
+5. calls that open `.erf`, `.rim`, `.dazip` files and manifests.
 
-## Implicações para a arquitetura do port
+## Implications for the port architecture
 
-O primeiro componente original do port não deverá ser o renderer. O melhor
-protótipo inicial passa a ser um **Content Catalog** multiplataforma capaz de:
+The first original component of the port should not be the renderer. The best
+initial prototype becomes a cross-platform **Content Catalog** able to:
 
-1. encontrar a raiz da instalação fornecida pelo usuário;
-2. ler manifests de `Addins` e `Offers`;
-3. validar campos obrigatórios;
-4. construir dependências por `ExtendedModuleUID`;
-5. ordenar itens por prioridade;
-6. calcular o conjunto habilitado;
-7. informar quais módulos e recursos devem ser montados;
-8. produzir diagnósticos reproduzíveis sem executar o jogo original.
+1. find the installation root supplied by the user;
+2. read `Addins` and `Offers` manifests;
+3. validate required fields;
+4. build dependencies through `ExtendedModuleUID`;
+5. order items by priority;
+6. compute the enabled set;
+7. report which modules and resources must be mounted;
+8. produce reproducible diagnostics without running the original game.
 
-Esse protótipo pode ser validado contra a instalação local antes de existir
-qualquer renderer ou loop de gameplay.
+This prototype can be validated against the local installation before any
+renderer or gameplay loop exists.
 
-O protótipo inicial foi implementado em
-`src/dao_port/content_catalog.py`. Ele já foi validado contra a instalação
-local e encontrou 28 itens sem diagnósticos de erro. Os testes usam fixtures
-sintéticas e não incluem manifests ou assets do jogo. O ambiente atual não
-possui `pytest`; a validação executada usou `compileall` e verificações
-manuais da biblioteca.
+The initial prototype was implemented in
+`src/dao_port/content_catalog.py`. It has already been validated against the
+local installation and found 28 items with no error diagnostics. The tests use
+synthetic fixtures and do not include manifests or game assets. The current
+environment has no `pytest`; the validation performed used `compileall` and
+manual checks of the library.
 
-## Evidências REA
+## REA evidence
 
 - `DragonAge.ini`: `ev_2d5a3f4278d7e16f4fdec5a7ebf7d4e69f92ccfd20dea255ecfb82c7e15ccdb3`
 - `DragonAgeAddInsXML`: `ev_fd4828589d8cbf21a59b8e88fc8bb54bd185ef38481a9a78c006b34c954e5f88`
@@ -195,9 +195,9 @@ manuais da biblioteca.
 - `ModuleResourceManager`: `ev_8bbe96b4b1c52c5f1ae32bac561441e92a4570e59ecaa110d586813fb36ef8f8`
 - `RequiresAuthorization`: `ev_c21331025a644cafb40173961fc602580b8fe274ac714f240fa0598ce11cb25b`
 - `Enabled AddIn`: `ev_350836bdd191ada5c7e42f748f182f041578cf4202e442eb44e6b136ccf0a3f4`
-- pool de atributos em `0x00AEC700`: `ev_caa6c936415bd7d879eebe131130aeb852416f2d372ed01022ab0c3b45e4f53f`
-- `ExtendedModuleUID` em `0x00AEC97C`: `ev_cc1a3aa934e9189bc01017f20fe2ce349ffa376ac16a6656308458fe8311418f`
-- `Priority` em `0x00AEC94C`: `ev_46791aed19adaa2ec3e4a9bc8965840132a0fe31105bc8e8f0f03851e62d45a0`
+- attribute pool at `0x00AEC700`: `ev_caa6c936415bd7d879eebe131130aeb852416f2d372ed01022ab0c3b45e4f53f`
+- `ExtendedModuleUID` at `0x00AEC97C`: `ev_cc1a3aa934e9189bc01017f20fe2ce349ffa376ac16a6656308458fe8311418f`
+- `Priority` at `0x00AEC94C`: `ev_46791aed19adaa2ec3e4a9bc8965840132a0fe31105bc8e8f0f03851e62d45a0`
 
-O bundle exportado da sessão está em
-`/tmp/opencode/dao-rea-evidence-phase5.json` (4 registros).
+The bundle exported from the session is at
+`/tmp/opencode/dao-rea-evidence-phase5.json` (4 records).

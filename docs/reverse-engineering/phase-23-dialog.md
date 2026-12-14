@@ -1,104 +1,101 @@
-# Fase 23 — Diálogos (`.dlg`)
+# Phase 23 — Dialogs (`.dlg`)
 
-Status: leitor **oracle em Python** validado sobre a instalação; porte nativo
-pendente (próximo passo). Não decodifica curvas de encenação nem as condições de
-script (`IMAP`).
+Status: **Python oracle** reader validated against the installation; native port
+pending (next step). It does not decode staging curves or the script conditions
+(`IMAP`).
 
-## Contêiner e cabeçalho
+## Container and header
 
-`.dlg` é um **GFF V4.0** com `file_type` = `DLG`. Lido sem escrita pela mesma
-camada `gff4` dos demais formatos (`read_gff4_bytes`). 1.835 arquivos na
-instalação.
+`.dlg` is a **GFF V4.0** with `file_type` = `DLG`. Read without writing through the same
+`gff4` layer as the other formats (`read_gff4_bytes`). 1,835 files in the installation.
 
-## Estrutura (labels observadas em `alistair_main.dlg` e `aoa100_alarmed_man.dlg`)
+## Structure (labels observed in `alistair_main.dlg` and `aoa100_alarmed_man.dlg`)
 
-Topo:
+Top:
 
-| label | tipo | significado |
+| label | type | meaning |
 |-------|------|-------------|
-| `0x2ee4` | `str` | nome da conversa (ex.: `alistair_main`) |
-| `0x2ee0` | `list` | índices das linhas iniciais (raízes do grafo) |
-| `0x2ee2` | `list` | linhas (um `struct` por nó) |
-| `0x2ee3` | `struct` | template compartilhado de referência de falante |
+| `0x2ee4` | `str` | conversation name (e.g. `alistair_main`) |
+| `0x2ee0` | `list` | indices of the starting lines (graph roots) |
+| `0x2ee2` | `list` | lines (one `struct` per node) |
+| `0x2ee3` | `struct` | shared speaker-reference template |
 
-Cada nó de `0x2ee2`:
+Each node of `0x2ee2`:
 
-| label | tipo | significado |
+| label | type | meaning |
 |-------|------|-------------|
-| `0x2faa` | `str` | falante (`OWNER`, `PLAYER`, nome de objeto) |
-| `0x2fab` | `str` | ouvinte |
-| `0x2fa9` | talk string | `{strref, text}` — `text` normalmente vazio (vem da talk table) |
-| `0x3070` | `list` | índices das linhas de destino (arestas) |
-| `0x2fad` `0x2fae` `0x2fb7` `0x2fb8` `0x2fb9` | `int` | flags (semântica não confirmada) |
-| `0x2fb3` | `struct` | encenação opcional (ver abaixo) |
-| `0x2fb5` | `int` | `0xFFFFFFFF` (sem destino / sentinela) |
+| `0x2faa` | `str` | speaker (`OWNER`, `PLAYER`, object name) |
+| `0x2fab` | `str` | listener |
+| `0x2fa9` | talk string | `{strref, text}` — `text` usually empty (comes from the talk table) |
+| `0x3070` | `list` | indices of the target lines (edges) |
+| `0x2fad` `0x2fae` `0x2fb7` `0x2fb8` `0x2fb9` | `int` | flags (semantics unconfirmed) |
+| `0x2fb3` | `struct` | optional staging (see below) |
+| `0x2fb5` | `int` | `0xFFFFFFFF` (no target / sentinel) |
 | `0x2fb6` | `int` | flag |
-| `0x2fba` | `str` | comentário |
+| `0x2fba` | `str` | comment |
 
-Encenação (`0x2fb3.0x0`), quando presente:
+Staging (`0x2fb3.0x0`), when present:
 
-| label | tipo | significado |
+| label | type | meaning |
 |-------|------|-------------|
-| `0x138f` | `str` | `*.dlb` (banco de fala/áudio) |
-| `0x1399` | `str` | `*.stg` (palco) |
-| `0x1393` | `list` | `CURV` — curvas de câmera (não decodificadas) |
-| `0x1450` | `list` | `ACTR` — atores em cena |
-| `0x1388` | `float` | tempo/atraso |
+| `0x138f` | `str` | `*.dlb` (speech/audio bank) |
+| `0x1399` | `str` | `*.stg` (stage) |
+| `0x1393` | `list` | `CURV` — camera curves (not decoded) |
+| `0x1450` | `list` | `ACTR` — actors in the scene |
+| `0x1388` | `float` | time/delay |
 
-`0x30d4` (`IMAP`) é um mapa de script por linha: condições/ações (não
-interpretado).
+`0x30d4` (`IMAP`) is a per-line script map: conditions/actions (not interpreted).
 
-## Leitor (`src/dao_port/dialog.py`)
+## Reader (`src/dao_port/dialog.py`)
 
-Expõe `DialogFile{name, roots, lines}` e `DialogLine{speaker, listener, strref,
-text, links, flags(5), has_stage, sound, stage, actor_count, imap_count}`. A
-serialização canônica (`canonical`) é o contrato byte-a-byte com o porte nativo;
-o corpo livre do texto fica **fora** do digest (só o `strref` entra) para não
-depender de codificação.
+Exposes `DialogFile{name, roots, lines}` and `DialogLine{speaker, listener, strref,
+text, links, flags(5), has_stage, sound, stage, actor_count, imap_count}`. The canonical
+serialization (`canonical`) is the byte-for-byte contract with the native port; the
+free-form body of the text stays **outside** the digest (only the `strref` enters) so as
+not to depend on encoding.
 
-## Varredura (`native/tools/scan_dialog.py`)
+## Scan (`native/tools/scan_dialog.py`)
 
     files 1754  errors 0  skipped_v22 81  lines 124925
     staged_files 707  staged_lines 35253  imap_lines 36850
     name_mismatch 0  root_out_of_range 0  link_out_of_range 0
 
-83 V2.2 (payloads de DLC cifrados) são pulados por regra; nenhum `.dlg` legível
-falhou e todos os `roots`/`links` indexam linhas reais.
+83 V2.2 (encrypted DLC payloads) are skipped by rule; no readable `.dlg` failed and all
+`roots`/`links` index real lines.
 
-## Leitor nativo (`dao-dialog`)
+## Native reader (`dao-dialog`)
 
-`native/include/dao/world/dialog.hpp` + `native/src/world/dialog.cpp` espelham o
-oráculo com o mesmo `canonical`/`digest` FNV-1a64:
+`native/include/dao/world/dialog.hpp` + `native/src/world/dialog.cpp` mirror the oracle
+with the same `canonical`/FNV-1a64 `digest`:
 
-- `canonical_dialog`/`digest_dialog` produzem a mesma string (`\x1f` entre
-  partes, `|` entre campos); o texto livre fica fora do digest.
-- A lista de linhas (`0x2ee2`) vem como **lista genérica** (`0xffff`, flags
-  `list|ref`): o leitor C++ a expõe como struct indexada por elemento, e
-  `parse_dlg` percorre as duas formas (lista plana ou struct-shim), como o
-  `_elements` do oráculo.
-- Ferramenta: `native/build/dao-dialog "<root>" --dlg alistair_main.dlg
-  --verbose` e `--scan`; `compare_dialog.py` faz a varredura.
-- Teste nativo: `native/tests/dialog_tests.cpp` (token canônico, texto livre
-  excluído, vetores FNV de referência).
+- `canonical_dialog`/`digest_dialog` produce the same string (`\x1f` between parts, `|`
+  between fields); the free text stays outside the digest.
+- The line list (`0x2ee2`) comes as a **generic list** (`0xffff`, flags `list|ref`): the
+  C++ reader exposes it as a struct indexed by element, and `parse_dlg` walks both forms
+  (flat list or struct-shim), like the oracle's `_elements`.
+- Tool: `native/build/dao-dialog "<root>" --dlg alistair_main.dlg --verbose` and
+  `--scan`; `compare_dialog.py` runs the scan.
+- Native test: `native/tests/dialog_tests.cpp` (canonical token, free text excluded,
+  reference FNV vectors).
 
-Validação: `compare_dialog.py` → **1.754 checks / 0 divergências**, 81 V2.2
-pulados, 0 erros de Python. Exemplo: `alistair_main.dlg` → 3.327 linhas,
-`digest=bd52c223f03c15c4` (Python = nativo).
+Validation: `compare_dialog.py` → **1,754 checks / 0 divergences**, 81 V2.2 skipped,
+0 Python errors. Example: `alistair_main.dlg` → 3,327 lines,
+`digest=bd52c223f03c15c4` (Python = native).
 
-## Achado colateral: entradas `zlib` não eram infladas
+## Side finding: `zlib` entries were not inflated
 
-42 `.dlg` de containers **V2.1** (`0x78 0xda`) chegavam comprimidos ao leitor: o
-`ResourceManager.read_resolution` do oracle usava `read_entry` (cru) em vez de
-`read_entry_payload` (infla quando há cabeçalho zlib e tamanho não empacotado
-maior). As ferramentas nativas já usavam `read_entry_payload`, então o Python era
-o lado errado. Corrigido: `read_resolution` agora infla, igualando o nativo.
-Revalidado: `pytest` 220, comparadores de modelo/dds/material/skinning/animação
-0 falhas e o render de referência `plc_dwarfcrown` continua idêntico.
+42 `.dlg` from **V2.1** containers (`0x78 0xda`) arrived at the reader compressed: the
+oracle's `ResourceManager.read_resolution` used `read_entry` (raw) instead of
+`read_entry_payload` (inflates when there is a zlib header and the unpacked size is
+larger). The native tools already used `read_entry_payload`, so Python was the wrong
+side. Fixed: `read_resolution` now inflates, matching the native side. Revalidated:
+`pytest` 220, model/dds/material/skinning/animation comparators 0 failures and the
+reference render `plc_dwarfcrown` remains identical.
 
-## Em aberto
+## Open
 
-- Porte do leitor para o nativo (`native/src/dialog`) com digest idêntico.
-- Semântica de cada flag (`0x2fad`…`0x2fb9`, `0x2fb6`) e de `0x2f44`/`0x2f48`.
-- Codificação das condições `IMAP` e decodificação de `CURV` (mesmo problema de
-  quaternion parado na fase 22).
-- Resolver `text` pela talk table a partir do `strref`.
+- Porting the reader to native (`native/src/dialog`) with an identical digest.
+- Semantics of each flag (`0x2fad`…`0x2fb9`, `0x2fb6`) and of `0x2f44`/`0x2f48`.
+- Encoding of the `IMAP` conditions and decoding of `CURV` (the same stalled quaternion
+  problem as in phase 22).
+- Resolve `text` through the talk table from the `strref`.

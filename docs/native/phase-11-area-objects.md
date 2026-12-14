@@ -1,49 +1,49 @@
-# Núcleo nativo — Fase 11: objetos de área (`ARE`)
+# Native core — Phase 11: area objects (`ARE`)
 
-## Escopo
+## Scope
 
-Esta fase porta `area_objects.py`: lê o `ARE V3.2` de uma área e extrai as
-listas de objetos colocados (criaturas, placeables, triggers, waypoints, sons e
-stages), a `VarTable` e os metadados da área. Os templates (`.utc`/`.utp`/...)
-ainda não são resolvidos; o objeto guarda apenas `TemplateResRef`.
+This phase ports `area_objects.py`: it reads the `ARE V3.2` of an area and extracts the
+lists of placed objects (creatures, placeables, triggers, waypoints, sounds and
+stages), the `VarTable` and the area metadata. The templates (`.utc`/`.utp`/...)
+are not resolved yet; the object only stores `TemplateResRef`.
 
-Tudo é lido em memória. A instalação nunca é escrita.
+Everything is read into memory. The installation is never written.
 
-## Extração
+## Extraction
 
 - `native/include/dao/world/area_objects.hpp` +
   `native/src/world/area_objects.cpp`.
-- A ordem das listas é fixa e igual ao oráculo: `CreatureList`,
+- The order of the lists is fixed and equal to the oracle: `CreatureList`,
   `PlaceableList`, `TriggerList`, `WaypointList`, `SoundList`, `StageList`.
-  Lista ausente vale zero; lista presente que não é `LIST` é erro.
-- Campos por objeto:
-  - `kind` derivado da lista;
-  - `TemplateResRef`, `Tag`, `Sound` (somente quando o valor é `CEXOSTRING`);
-  - `XPosition`/`YPosition`/`ZPosition` e as quatro componentes de orientação,
-    com campo ausente valendo `0.0`;
-  - `Active` convertido para booleano;
-  - `RoomID1` e `Group` truncados para inteiro como `int(...)` no Python.
-- O oráculo escreve `_number(...) or 0.0`; por isso todo zero, inclusive
-  `-0.0`, vira `+0.0` antes do digest. O leitor nativo normaliza do mesmo jeito,
-  o que foi confirmado em duas áreas de `designerareas.erf` que contêm `-0.0`.
-- `VarTable`: entradas sem `Name` são ignoradas; `Type` é truncado para inteiro;
-  `Value` guarda o valor GFF3 cru (inteiro, real, string, locstring, struct,
-  lista ou ausente).
-- `NoTeleport` vira booleano e `North` inteiro; `Tag`, `Layout`,
-  `MusicPreset` e `ReverbPreset` são strings opcionais.
-- Um payload cujo `file_type` não é `ARE` é rejeitado com `AreaObjectsError`.
+  An absent list counts as zero; a present list that is not `LIST` is an error.
+- Fields per object:
+  - `kind` derived from the list;
+  - `TemplateResRef`, `Tag`, `Sound` (only when the value is `CEXOSTRING`);
+  - `XPosition`/`YPosition`/`ZPosition` and the four orientation components,
+    with an absent field counting as `0.0`;
+  - `Active` converted to boolean;
+  - `RoomID1` and `Group` truncated to integer like `int(...)` in Python.
+- The oracle writes `_number(...) or 0.0`; therefore every zero, including
+  `-0.0`, becomes `+0.0` before the digest. The native reader normalizes the same way,
+  which was confirmed in two areas of `designerareas.erf` that contain `-0.0`.
+- `VarTable`: entries without `Name` are ignored; `Type` is truncated to integer;
+  `Value` stores the raw GFF3 value (integer, real, string, locstring, struct,
+  list or absent).
+- `NoTeleport` becomes boolean and `North` integer; `Tag`, `Layout`,
+  `MusicPreset` and `ReverbPreset` are optional strings.
+- A payload whose `file_type` is not `ARE` is rejected with `AreaObjectsError`.
 
-## Leitura de containers
+## Container reads
 
-`read_area_objects_from_rim` usa `read_entry_payload`, ou seja, infla entradas
-zlib marcadas pela tabela antes de interpretar o GFF3. Isso é necessário para
-18 `.are` comprimidos da instalação. A camada Python agora oferece o mesmo
-`read_entry_payload` reutilizável e `area_objects.py` também o usa; o comparador
-continua verificando a leitura de runtime contra a árvore GFF3 independente.
-As 52 entradas de DLC V2.2 criptografadas continuam ilegíveis e são
-contabilizadas como erro nos dois lados.
+`read_area_objects_from_rim` uses `read_entry_payload`, that is, it inflates zlib entries
+marked by the table before interpreting the GFF3. This is necessary for
+18 compressed `.are` files in the installation. The Python layer now offers the same
+reusable `read_entry_payload` and `area_objects.py` also uses it; the comparator
+continues to verify the runtime read against the independent GFF3 tree.
+The 52 encrypted V2.2 DLC entries remain unreadable and are
+counted as errors on both sides.
 
-## Ferramenta e comparador
+## Tool and comparator
 
 ```bash
 native/build/dao-area-objects "<root>" > /tmp/objects_native.tsv
@@ -52,54 +52,54 @@ PYTHONPATH=src .venv/bin/python native/tools/compare_area_objects.py \
 diff /tmp/objects_native.tsv /tmp/objects_python.tsv
 ```
 
-Cada linha traz container e entrada, metadados da área, as seis contagens,
-total de objetos, total de variáveis e um digest FNV-1a. O digest cobre:
+Each line carries container and entry, area metadata, the six counts,
+total objects, total variables and an FNV-1a digest. The digest covers:
 
-- metadados opcionais (com marcador de presença);
-- cada objeto na ordem do oráculo: tipo, template, tag, posição `f64`,
-  orientação `f64`, `Active`, `RoomID1`, `Sound` e `Group`;
-- cada variável: nome, tipo e valor GFF3 pela mesma codificação canônica usada
-  em `compare_gff3_hash.py` (inteiro, real, string latina, locstring, void,
-  struct e lista, com detecção de recursão).
+- optional metadata (with a presence marker);
+- each object in the oracle order: kind, template, tag, `f64` position,
+  `f64` orientation, `Active`, `RoomID1`, `Sound` and `Group`;
+- each variable: name, type and GFF3 value through the same canonical encoding used
+  in `compare_gff3_hash.py` (integer, real, Latin string, locstring, void,
+  struct and list, with recursion detection).
 
-## Validação
+## Validation
 
 ```text
-containers   10.506
-arquivos        680
-objetos       81.220
-variáveis     31.280
-erros             52   (DLC V2.2 criptografado)
-tempo          0,39 s
+containers   10,506
+files           680
+objects      81,220
+variables    31,280
+errors           52   (encrypted DLC V2.2)
+time          0.39 s
 ```
 
-As 680 linhas, incluindo todos os digests, são **idênticas** ao comparador
-Python. Das 680, 662 são entradas não comprimidas e 18 são zlib infladas pelo
-leitor. As 52 entradas criptografadas falham nos dois lados com o mesmo tipo de
-erro e não entram na comparação.
+The 680 lines, including all digests, are **identical** to the Python comparator.
+Of the 680, 662 are uncompressed entries and 18 are zlib-inflated by the
+reader. The 52 encrypted entries fail on both sides with the same kind of
+error and do not enter the comparison.
 
-## Testes nativos
+## Native tests
 
-`native/tests/area_objects_tests.cpp` cobre:
+`native/tests/area_objects_tests.cpp` covers:
 
-- metadados (`Tag`, `Layout`, música, reverb, `NoTeleport`, `North`);
-- contagens e ordem das seis listas;
-- posição, orientação, `Active`, `RoomID1`, `Group` e `Sound`;
-- `TemplateResRef` ausente em waypoint;
-- `VarTable` com valor inteiro;
-- listas ausentes e arquivo inexistente;
-- normalização de `-0.0`;
-- payload que não é `ARE` e lista com tipo errado.
+- metadata (`Tag`, `Layout`, music, reverb, `NoTeleport`, `North`);
+- counts and order of the six lists;
+- position, orientation, `Active`, `RoomID1`, `Group` and `Sound`;
+- `TemplateResRef` absent in a waypoint;
+- `VarTable` with an integer value;
+- absent lists and nonexistent file;
+- normalization of `-0.0`;
+- payload that is not `ARE` and a list with the wrong type.
 
-Suíte nativa: 11 executáveis (container, GFF3, GFF4, valores GFF4, física, room
-layout, conteúdo/índice, layout de área/navegação, colisão, cena de
-área/gerenciador de recursos e objetos de área), além dos 160 testes Python.
+Native suite: 11 executables (container, GFF3, GFF4, GFF4 values, physics, room
+layout, content/index, area layout/navigation, collision, area
+scene/resource manager and area objects), plus the 160 Python tests.
 
-## Próximo
+## Next
 
-1. Portar `module_config.py` (campanha `CIF`, árvore de RIMs e resolução de
-   caminhos de área sem caixa) e o runtime shell nativo.
-2. Resolver templates de objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk
-   table das locstrings.
-3. Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV` do
-   recompilado de Xbox 360 antes de portar esses leitores.
+1. Port `module_config.py` (`CIF` campaign, RIM tree and case-insensitive area
+   path resolution) and the native runtime shell.
+2. Resolve area object templates (`.utc`/`.utp`/`.utt`/`.utm`) and the talk
+   table of the locstrings.
+3. Confirm in the PC files the mesh/model labels and the `CURV` curves of the
+   Xbox 360 recompile before porting those readers.

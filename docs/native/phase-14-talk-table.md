@@ -1,71 +1,71 @@
-# Núcleo nativo — Fase 14: talk table (`TLK`)
+# Native core — Phase 14: talk table (`TLK`)
 
-## Escopo
+## Scope
 
-Esta fase porta a leitura das talk tables (`TLK V0.2`) e a resolução de
-referências de string, que alimentam diálogos, nomes de objetos e locstrings.
-Tudo é leitura; a instalação nunca é escrita. Nenhum texto é extraído para
-arquivo: as strings ficam em memória, indexadas pelo id numérico.
+This phase ports the reading of talk tables (`TLK V0.2`) and the resolution of
+string references, which feed dialogues, object names and locstrings.
+Everything is read-only; the installation is never written. No text is extracted to a
+file: the strings stay in memory, indexed by numeric id.
 
-A instalação tem 811 `.tlk` sob `talktables/`, 29,1 MB no total e 557.037
-entradas. Todos os arquivos usam o mesmo esquema GFF4 e são lidos sem erro.
+The installation has 811 `.tlk` under `talktables/`, 29.1 MB in total and 557,037
+entries. All files use the same GFF4 schema and are read without error.
 
-## Esquema
+## Schema
 
-Um `.tlk` é GFF V4.0 com `file_type` `TLK ` e `type_version` `V0.2`. O
-struct de topo tem um único campo:
+A `.tlk` is GFF V4.0 with `file_type` `TLK ` and `type_version` `V0.2`. The
+top-level struct has a single field:
 
-- `19001`: lista de structs do template `STRN` (flags `0xc000`); o campo guarda
-  um `u32` relativo para o bloco, que começa com a contagem e segue com structs
-  inline de 8 bytes.
+- `19001`: list of structs of the `STRN` template (flags `0xc000`); the field stores
+  a relative `u32` to the block, which starts with the count and continues with inline
+  structs of 8 bytes.
 
-Cada `STRN` tem:
+Each `STRN` has:
 
-- `19002`: `uint32` com o id da string;
-- `19003`: `string`, sempre indireta, com um `u32` relativo para uma string
-  UTF-16LE prefixada por comprimento em unidades de 16 bits.
+- `19002`: `uint32` with the string id;
+- `19003`: `string`, always indirect, with a relative `u32` to a UTF-16LE string
+  prefixed by length in 16-bit units.
 
-O leitor valida `file_type` e `type_version` e rejeita payloads que não tenham
-a lista de strings.
+The reader validates `file_type` and `type_version` and rejects payloads that do not have
+the string list.
 
-## Semântica
+## Semantics
 
-- As entradas preservam a ordem do arquivo. O texto é guardado exatamente como
-  está no arquivo, incluindo NULs embutidos e finais; não há `strip`.
-- `0xFFFFFFFF` é a referência "sem string". Aparece 139.131 vezes na
-  instalação, sempre com texto vazio, e é tratado como dado normal. No
-  `singleplayer_en-us.tlk` ela responde por 48.687 das 117.318 entradas vazias.
-- Duplicatas usam o **último** valor: `text_map()` e `lookup()` percorrem as
-  entradas de trás para frente. Na instalação a única duplicata é o sentinela
-  `0xFFFFFFFF`, sem textos divergentes, mas a regra fica explícita.
-- Strings continuam em UTF-8 depois de `utf16le_to_utf8`; pares substitutos
-  isolados viram `U+FFFD`, como o `decode("utf-16-le", "replace")` do oráculo.
-  Por isso o digest usa UTF-8, e não Latin-1: há texto russo e polonês.
+- The entries preserve the file order. The text is stored exactly as it is in
+  the file, including embedded and trailing NULs; there is no `strip`.
+- `0xFFFFFFFF` is the "no string" reference. It appears 139,131 times in the
+  installation, always with empty text, and is treated as normal data. In
+  `singleplayer_en-us.tlk` it accounts for 48,687 of the 117,318 empty entries.
+- Duplicates use the **last** value: `text_map()` and `lookup()` traverse the
+  entries backwards. In the installation the only duplicate is the sentinel
+  `0xFFFFFFFF`, with no divergent texts, but the rule is made explicit.
+- Strings stay in UTF-8 after `utf16le_to_utf8`; isolated surrogate pairs
+  become `U+FFFD`, like the oracle's `decode("utf-16-le", "replace")`.
+  Therefore the digest uses UTF-8, not Latin-1: there is Russian and Polish text.
 
-## Limite de elementos
+## Element limit
 
-O `singleplayer_en-us.tlk` tem 194.753 strings, acima do limite genérico de
-100.000 do leitor GFF4. O oráculo Python `gff4.read_gff4`/`read_gff4_bytes`
-ganhou o parâmetro `max_elements` (default `MAX_ELEMENTS = 100_000`) e
-`talk_table` passa 10.000.000. No nativo, `parse_gff4` e
-`parse_gff4_selected` também aceitam `max_elements`, mantendo 100.000 como
-default; `kTalkMaxElements = 10'000'000` eleva o limite só para talk tables.
-Isso evita afrouxar a proteção dos demais formatos.
+The `singleplayer_en-us.tlk` has 194,753 strings, above the generic limit of
+100,000 of the GFF4 reader. The Python oracle `gff4.read_gff4`/`read_gff4_bytes`
+gained the `max_elements` parameter (default `MAX_ELEMENTS = 100_000`) and
+`talk_table` passes 10,000,000. In native, `parse_gff4` and
+`parse_gff4_selected` also accept `max_elements`, keeping 100,000 as
+default; `kTalkMaxElements = 10'000'000` raises the limit only for talk tables.
+This avoids loosening the protection of the other formats.
 
 ## Digest
 
-O digest por arquivo é FNV-1a 64 sobre, para cada entrada na ordem do arquivo:
+The per-file digest is FNV-1a 64 over, for each entry in file order:
 
 ```text
 u32le id
-u32le tamanho em bytes do texto UTF-8
+u32le size in bytes of the UTF-8 text
 bytes UTF-8
 ```
 
-Um arquivo vazio produz o offset basis (`cbf29ce484222325`). O mesmo encoding
-está em `src/dao_port/talk_table.py` e em `native/src/content/talk_table.cpp`.
+An empty file produces the offset basis (`cbf29ce484222325`). The same encoding
+is in `src/dao_port/talk_table.py` and in `native/src/content/talk_table.cpp`.
 
-## API e ferramenta
+## API and tool
 
 - `src/dao_port/talk_table.py`: `TalkEntry`, `TalkTable`, `read_talk_table`,
   `read_talk_table_bytes`, `text_map`, `lookup`, `summary`, `to_dict`,
@@ -73,67 +73,67 @@ está em `src/dao_port/talk_table.py` e em `native/src/content/talk_table.cpp`.
 - `native/include/dao/content/talk_table.hpp` +
   `native/src/content/talk_table.cpp`: `TalkEntry`, `TalkTable`,
   `read_talk_table`, `read_talk_table_bytes`, `text_map`, `lookup`,
-  `unique_ids`, `duplicate_ids` e `digest`.
+  `unique_ids`, `duplicate_ids` and `digest`.
 
 ```bash
-native/build/dao-talk-table "<root>"            # TSV por arquivo
+native/build/dao-talk-table "<root>"            # TSV per file
 native/build/dao-talk-table "<file>" --summary
 native/build/dao-talk-table "<file>" --id 71419
 native/build/dao-talk-table "<file>" --entries --pretty
 ```
 
-No modo diretório, o CLI percorre `*.tlk` e imprime
-`caminho relativo`, número de entradas, ids únicos e digest. No modo arquivo,
-imprime o sumário em JSON, uma consulta por id ou todas as entradas. O resumo
-inclui `path`, `entry_count`, `unique_ids`, `duplicate_ids`,
-`empty_text_entries` e `digest`.
+In directory mode, the CLI walks `*.tlk` and prints
+`relative path`, number of entries, unique ids and digest. In file mode,
+it prints the summary as JSON, a query by id or all entries. The summary
+includes `path`, `entry_count`, `unique_ids`, `duplicate_ids`,
+`empty_text_entries` and `digest`.
 
-## Comparador e validação
+## Comparator and validation
 
 ```bash
 PYTHONPATH=src .venv/bin/python native/tools/compare_talk_table.py "<root>"
 ```
 
-O comparador:
+The comparator:
 
-1. lê os 811 arquivos com o oráculo e monta a linha TSV esperada de cada um;
-2. roda o binário nativo uma vez e compara as linhas (contagem, ids únicos e
+1. reads the 811 files with the oracle and builds the expected TSV line of each;
+2. runs the native binary once and compares the lines (count, unique ids and
    digest);
-3. compara o JSON `--summary` do primeiro, do meio e do último arquivo;
-4. compara `--id` para a primeira entrada, a última e o sentinela quando
-   presente.
+3. compares the `--summary` JSON of the first, middle and last file;
+4. compares `--id` for the first entry, the last and the sentinel when
+   present.
 
 ```text
-arquivos   811
-entradas   557.037
-checks     820
-falhas       0
-nativo     0,33 s
-Python     ~6,7 s (inclui leitura e digest de todas as entradas)
+files         811
+entries   557,037
+checks        820
+failures        0
+native     0.33 s
+Python     ~6.7 s (includes reading and digest of all entries)
 ```
 
-O maior arquivo, `singleplayer_en-us.tlk`, tem 194.753 entradas, 146.066 ids
-únicos, 117.318 textos vazios e digest `e5278de08f6ccc98`; o texto da entrada
-71419 e o sentinela também coincidem entre nativo e Python.
+The largest file, `singleplayer_en-us.tlk`, has 194,753 entries, 146,066 unique
+ids, 117,318 empty texts and digest `e5278de08f6ccc98`; the text of entry
+71419 and the sentinel also match between native and Python.
 
-## Testes
+## Tests
 
-`tests/test_talk_table.py` cobre ordem das entradas, NUL final preservado,
-digest, `lookup`/último vence, `text_map`, ids duplicados, sentinela, resumo,
-`to_dict` com e sem entradas, rejeição de tipo/versão e CLI
+`tests/test_talk_table.py` covers entry order, trailing NUL preserved,
+digest, `lookup`/last wins, `text_map`, duplicate ids, sentinel, summary,
+`to_dict` with and without entries, type/version rejection and CLI
 `--summary`/`--id`.
 
-`native/tests/talk_table_tests.cpp` cobre a mesma leitura de um payload
-sintético, o digest conhecido, último vence, ids duplicados, rejeição de
-tipo/versão e leitura do disco.
+`native/tests/talk_table_tests.cpp` covers the same reading of a synthetic
+payload, the known digest, last wins, duplicate ids, type/version rejection
+and reading from disk.
 
-Suíte: 168 testes Python + 14 executáveis nativos.
+Suite: 168 Python tests + 14 native executables.
 
-## Próximo
+## Next
 
-1. Resolver templates de objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) para
-   ligar criaturas e placeables às locstrings e aos modelos.
-2. Expor o talk table no runtime e combinar as tabelas do módulo ativo com as
-   dos Addins.
-3. Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV` do
-   recompilado de Xbox 360 antes de portar esses leitores.
+1. Resolve area object templates (`.utc`/`.utp`/`.utt`/`.utm`) to
+   link creatures and placeables to the locstrings and models.
+2. Expose the talk table in the runtime and combine the tables of the active module with
+   those of the Addins.
+3. Confirm in the PC files the mesh/model labels and the `CURV` curves of the
+   Xbox 360 recompile before porting those readers.

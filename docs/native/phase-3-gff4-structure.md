@@ -1,36 +1,36 @@
-# Núcleo nativo — Fase 3: estrutura GFF V4.0
+# Native core — Phase 3: GFF V4.0 structure
 
-## Escopo
+## Scope
 
-GFF V4.0 é o formato de `CIF` (configuração de campanha), `ARL` (layout de
-área), `RML` (layout de sala) e `PHY` (colisão física), entre outros. Diferente
-do GFF V3.2, ele usa labels numéricos, templates de struct e flags por campo;
-alguns arquivos têm listas com centenas de milhares de células, então o leitor
-foi dividido em duas camadas:
+GFF V4.0 is the format of `CIF` (campaign configuration), `ARL` (area
+layout), `RML` (room layout) and `PHY` (physical collision), among others. Unlike
+GFF V3.2, it uses numeric labels, struct templates and per-field flags;
+some files have lists with hundreds of thousands of cells, so the reader
+was split into two layers:
 
-1. **estrutura** — cabeçalho, tabela de templates e declarações de campo;
-2. **valores** — decodificação das instâncias, referências, listas e genéricos.
+1. **structure** — header, template table and field declarations;
+2. **values** — decoding of instances, references, lists and generics.
 
-Esta fase entrega a camada 1. Ela descreve o esquema de qualquer arquivo sem
-decodificar valores, o que já permite inspecionar `ARL`/`RML` grandes e prepara
-o decodificador da próxima fase.
+This phase delivers layer 1. It describes the schema of any file without
+decoding values, which already allows inspecting large `ARL`/`RML` files and
+prepares the decoder for the next phase.
 
-## Formato implementado
+## Implemented format
 
-- assinatura `GFF ` seguida de `V4.0` (ou `V4.1`, rejeitada explicitamente
-  porque precisa da tabela de strings compartilhada);
-- cabeçalho de `0x1C` bytes: plataforma, tipo de arquivo, versão de tipo,
-  contagem de templates (`0x14`) e offset dos dados (`0x18`);
-- template de struct de 16 bytes: label em **big-endian**, contagem e offset
-  das declarações de campo, tamanho do struct;
-- declaração de campo de 12 bytes: label, `typeAndFlags` e offset;
-- `typeAndFlags`: tipo nos 16 bits baixos, flags nos 16 bits altos —
-  `0x8000` lista, `0x4000` struct, `0x2000` referência;
-- `label_tag`: os quatro bytes do label em big-endian, quando todos são ASCII
-  imprimíveis (por exemplo `CIF `, `ARL `, `RML `).
+- `GFF ` signature followed by `V4.0` (or `V4.1`, explicitly rejected
+  because it needs the shared string table);
+- `0x1C`-byte header: platform, file type, type version,
+  template count (`0x14`) and data offset (`0x18`);
+- 16-byte struct template: label in **big-endian**, count and offset
+  of the field declarations, struct size;
+- 12-byte field declaration: label, `typeAndFlags` and offset;
+- `typeAndFlags`: type in the low 16 bits, flags in the high 16 bits —
+  `0x8000` list, `0x4000` struct, `0x2000` reference;
+- `label_tag`: the four label bytes in big-endian, when all of them are
+  printable ASCII (for example `CIF `, `ARL `, `RML `).
 
-O leitor rejeita cabeçalho curto, assinatura ausente, contagem zero de
-templates, offset de dados fora do arquivo e tabela de campos que ultrapasse o
+The reader rejects a short header, a missing signature, a zero template
+count, a data offset outside the file and a field table that exceeds the
 buffer.
 
 ## API
@@ -67,10 +67,10 @@ GFF4Structure read_gff4_structure(const std::filesystem::path& path);
 }
 ```
 
-Também há `type_name_string`, `label_tag` e `known_field_label` para os labels
-de CIF/área já mapeados.
+There are also `type_name_string`, `label_tag` and `known_field_label` for the
+CIF/area labels already mapped.
 
-## Ferramentas
+## Tools
 
 ```bash
 native/build/dao-gff4-scan "<root>" > native.tsv
@@ -78,43 +78,43 @@ PYTHONPATH=src .venv/bin/python native/tools/compare_gff4_structure.py "<root>" 
 diff native.tsv python.tsv
 ```
 
-O scanner percorre arquivos `.arl`/`.cif` no disco e entradas
-`.rml`/`.gff`/`.phy` dentro de ERF/RIM (inflando zlib quando necessário). Cada
-linha traz o tipo, a versão, a contagem de templates, o total de campos e um
-digest FNV-1a da estrutura. Entradas com essas extensões que não começam com a
-assinatura GFF4 são contadas como ignoradas, não como erro.
+The scanner walks `.arl`/`.cif` files on disk and `.rml`/`.gff`/`.phy` entries
+inside ERF/RIM (inflating zlib when necessary). Each line carries the type, the
+version, the template count, the total number of fields and an FNV-1a digest of
+the structure. Entries with these extensions that do not start with the GFF4
+signature are counted as ignored, not as errors.
 
-## Validação contra a instalação
+## Validation against the installation
 
 ```text
-arquivos GFF4            29.767
-templates               451.275
-campos                3.040.932
-ignorados                 2.359
-erros                         0
-tempo                     20,0 s
+GFF4 files               29,767
+templates               451,275
+fields                3,040,932
+ignored                   2,359
+errors                        0
+time                     20.0 s
 ```
 
-O digest por arquivo foi comparado com o oráculo Python nos 29.767 arquivos,
-incluindo cabeçalho, labels big-endian, flags, offsets e ordem dos campos:
-**saída idêntica, sem diferenças**. O subconjunto inclui `CIF`, `ARL`, `RML` e
+The per-file digest was compared with the Python oracle on all 29,767 files,
+including header, big-endian labels, flags, offsets and field order:
+**identical output, no differences**. The subset includes `CIF`, `ARL`, `RML` and
 `PHY`.
 
-## Testes nativos
+## Native tests
 
-`native/tests/gff4_tests.cpp` monta cabeçalhos e tabelas sintéticas e cobre:
+`native/tests/gff4_tests.cpp` assembles synthetic headers and tables and covers:
 
-- leitura de cabeçalho, template e campos;
-- label big-endian com tag imprimível e label sem tag;
-- flags de lista, struct e referência;
-- rejeição de `V4.1`;
-- assinatura ausente;
-- arquivo sem templates;
-- tabela de campos além do buffer.
+- reading of header, template and fields;
+- big-endian label with printable tag and label without tag;
+- list, struct and reference flags;
+- rejection of `V4.1`;
+- missing signature;
+- file without templates;
+- field table beyond the buffer.
 
-## Próximo
+## Next
 
-1. Decodificar valores: escalares, strings UTF-16/ASCII, `tlkstring`,
-   vetores, matrizes, referências, listas e campos `generic`.
-2. Portar `.opf`/`.phy` e ligar `ARL`/`RML` ao carregador de área.
-3. Implementar o índice de recursos e a resolução por camada em C++.
+1. Decode values: scalars, UTF-16/ASCII strings, `tlkstring`,
+   vectors, matrices, references, lists and `generic` fields.
+2. Port `.opf`/`.phy` and wire `ARL`/`RML` to the area loader.
+3. Implement the resource index and layer resolution in C++.

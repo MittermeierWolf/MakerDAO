@@ -1,67 +1,66 @@
-# Núcleo nativo — Fase 10: cena de área e gerenciador de recursos
+# Native core — Phase 10: area scene and resource manager
 
-## Escopo
+## Scope
 
-Esta fase fecha a camada voltada ao runtime sobre os leitores já portados:
+This phase closes the runtime-facing layer on top of the readers already ported:
 
-- `resource_manager.py`: normaliza o índice, aplica a política de seleção e lê os
-  bytes do candidato vencedor.
-- `area_scene.py`: junta `ARL`, navegação, `RML` e colisão de uma área em uma
-  única descrição.
+- `resource_manager.py`: normalizes the index, applies the selection policy and reads the
+  bytes of the winning candidate.
+- `area_scene.py`: joins `ARL`, navigation, `RML` and collision of an area into a
+  single description.
 
-Tudo é lido em memória; nada é escrito na instalação.
+Everything is read into memory; nothing is written to the installation.
 
-## Gerenciador de recursos
+## Resource manager
 
 - `native/include/dao/content/resource_manager.hpp` +
   `native/src/content/resource_manager.cpp`.
-- O construtor resolve a raiz (`~` e caminho canônico), normaliza o idioma e os
-  Addins ativos para minúsculas e indexa os nomes sem caixa, preservando os
-  candidatos e reordenando cada lista com `candidate_order_less`.
-- `resolve` aplica, nesta ordem:
-  1. escopo de Addin (`Addins/<nome>/...`; conteúdo fora de `Addins` sempre
-     entra);
-  2. `Enabled` (salvo `include_disabled`);
-  3. idioma (candidatos neutros sempre entram);
-  4. precedência de camada, `Priority` e caminho do container.
-- `ambiguous` indica mais de um container entre os candidatos mantidos;
-  `tied` indica que o vencedor empata em camada e `Priority` com outro
-  candidato. A política continua heurística: 30.767 nomes empatam na instalação
-  real.
-- `read`/`read_resolution` devolvem os bytes **armazenados** do vencedor
-  (sem inflar), como `read_entry` no oráculo.
-- `list_extension` devolve nomes ordenados e sem duplicatas, filtrando apenas
-  pelo escopo de Addin, sem aplicar idioma ou `Enabled`.
-- `addin_of` aceita `/` e `\` no caminho do container.
+- The constructor resolves the root (`~` and canonical path), normalizes the language and the
+  active Addins to lowercase and indexes the names case-insensitively, preserving the
+  candidates and reordering each list with `candidate_order_less`.
+- `resolve` applies, in this order:
+  1. Addin scope (`Addins/<name>/...`; content outside `Addins` always
+     enters);
+  2. `Enabled` (unless `include_disabled`);
+  3. language (neutral candidates always enter);
+  4. layer precedence, `Priority` and container path.
+- `ambiguous` indicates more than one container among the kept candidates;
+  `tied` indicates that the winner ties in layer and `Priority` with another
+  candidate. The policy remains heuristic: 30,767 names tie in the real installation.
+- `read`/`read_resolution` return the **stored** bytes of the winner
+  (without inflating), like `read_entry` in the oracle.
+- `list_extension` returns sorted names without duplicates, filtering only
+  by Addin scope, without applying language or `Enabled`.
+- `addin_of` accepts `/` and `\` in the container path.
 
-## Cena de área
+## Area scene
 
 - `native/include/dao/world/area_scene.hpp` +
   `native/src/world/area_scene.cpp`.
-- `resolve_environment` reproduz o oráculo:
-  - nome sem separador, sem extensão e que não é diretório →
-    `<root>/packages/core/env/<nome>` e `<nome>.arl` no diretório pai (exige
+- `resolve_environment` reproduces the oracle:
+  - name without separator, without extension and that is not a directory →
+    `<root>/packages/core/env/<name>` and `<name>.arl` in the parent directory (requires
     `root`);
-  - diretório → `<dir>/../<dir>.arl`;
-  - `.arl` → diretório irmão sem extensão e o próprio `.arl`;
-  - `.opf` → diretório irmão sem extensão e `.arl` correspondente;
-  - qualquer outra coisa → `AreaSceneError`.
-- `load_area_scene` valida o `.arl` e `<env>.rim`, lê o layout, tenta a
-  navegação (a ausência vira aviso, não erro), lê as salas do `.rim` principal e
-  monta a colisão quando pedida. O índice de recursos pode ser compartilhado
-  entre áreas.
-- `AreaScene` expõe `room_count`, `model_instances` e `navigation_cells`.
+  - directory → `<dir>/../<dir>.arl`;
+  - `.arl` → sibling directory without extension and the `.arl` itself;
+  - `.opf` → sibling directory without extension and the corresponding `.arl`;
+  - anything else → `AreaSceneError`.
+- `load_area_scene` validates the `.arl` and `<env>.rim`, reads the layout, attempts
+  navigation (absence becomes a warning, not an error), reads the rooms of the main `.rim` and
+  assembles the collision when requested. The resource index can be shared
+  between areas.
+- `AreaScene` exposes `room_count`, `model_instances` and `navigation_cells`.
 
-## Ferramentas
+## Tools
 
 ```bash
-# Cena de uma ou mais áreas
+# Scene of one or more areas
 native/build/dao-area-scene "<root>" --target arena --target lak100d --target brc000d
 PYTHONPATH=src .venv/bin/python native/tools/compare_area_scene.py \
     "<root>" --target arena --target lak100d --target brc000d
 diff /tmp/scene_native.tsv /tmp/scene_python.tsv
 
-# Resolução de recursos
+# Resource resolution
 native/build/dao-resource-manager "<root>" --resolve 01_fire.dds --read \
     --list-ext utc
 PYTHONPATH=src .venv/bin/python native/tools/compare_resource_manager.py \
@@ -69,57 +68,57 @@ PYTHONPATH=src .venv/bin/python native/tools/compare_resource_manager.py \
 diff /tmp/res_native.tsv /tmp/res_python.tsv
 ```
 
-`dao-area-scene` imprime uma linha por alvo com diretório e `.arl` relativos,
-ambiente, nome/layout/ponto inicial/skydome, corte, salas, instâncias,
-metadados e contagens da navegação, resumo da colisão, modelos ausentes, lista
-de salas opcional (`--rooms`) e um digest FNV-1a dos próprios campos. O digest
-facilita localizar a primeira diferença; os campos também podem ser lidos
-diretamente.
+`dao-area-scene` prints one line per target with relative directory and `.arl`,
+environment, name/layout/starting point/skydome, cutoff, rooms, instances,
+metadata and navigation counts, collision summary, missing models, optional
+room list (`--rooms`) and an FNV-1a digest of the fields themselves. The digest
+makes it easier to locate the first difference; the fields can also be read
+directly.
 
-`dao-resource-manager` imprime registros `R` (resolução), `C` (candidato), `B`
-(tamanho lido), `E` (erro de leitura), `L`/`N` (extensão e nomes). O comparador
-Python usa `ResourceManager(use_cache=False)` para construir o índice e aplicar
-a mesma política.
+`dao-resource-manager` prints records `R` (resolution), `C` (candidate), `B`
+(bytes read), `E` (read error), `L`/`N` (extension and names). The Python comparator
+uses `ResourceManager(use_cache=False)` to build the index and apply
+the same policy.
 
-## Validação
+## Validation
 
-- Cena: `arena`, `lak100d` e `brc000d`, com `--rooms`, produzem exatamente as
-  mesmas três linhas no nativo e no Python, incluindo o digest e a lista de
-  salas.
-- Recursos:
-  - `01_fire.dds` (empate em `packages`, 2 containers), `creature_core.nss`
+- Scene: `arena`, `lak100d` and `brc000d`, with `--rooms`, produce exactly the
+  same three lines in native and in Python, including the digest and the room
+  list.
+- Resources:
+  - `01_fire.dds` (tie in `packages`, 2 containers), `creature_core.nss`
     (3 containers), `aoa100cr_armored_ogre_boss.utc` (Addin),
-    `brc000d_mmi.gff`, `abomination_a.utc` e um nome inexistente;
-  - `--read` em todos, comparando o tamanho dos bytes armazenados;
-  - `--list-ext utc` com 3.456 nomes na mesma ordem;
+    `brc000d_mmi.gff`, `abomination_a.utc` and a nonexistent name;
+  - `--read` on all of them, comparing the size of the stored bytes;
+  - `--list-ext utc` with 3,456 names in the same order;
   - `--language en-us --include-disabled`;
-  - escopo com `--addin dao_prc_ep_1` e com um Addin inexistente.
-  Todas as execuções são **idênticas** ao oráculo Python.
-- Colisão: a varredura completa das 216 áreas com o binário final também é
-  idêntica ao Python, confirmando que a nova camada não alterou as anteriores.
+  - scope with `--addin dao_prc_ep_1` and with a nonexistent Addin.
+  All runs are **identical** to the Python oracle.
+- Collision: the full scan of the 216 areas with the final binary is also
+  identical to Python, confirming that the new layer did not change the previous ones.
 
-## Testes nativos
+## Native tests
 
-`native/tests/area_scene_tests.cpp` cobre:
+`native/tests/area_scene_tests.cpp` covers:
 
-- resolução de ambiente por nome, `.arl`, `.opf` e entradas inválidas;
-- `addin_of` com `/` e `\`;
-- precedência de camada e ordenação do vencedor;
-- escopo de Addin ativo e ausente;
-- idioma e `Enabled` com `include_disabled`;
-- empate, ambiguidade, nome ausente e erro de leitura;
-- `list_extension` sem caixa, com ponto opcional e escopo;
-- helpers de resumo da cena (`room_count`, `model_instances`,
+- environment resolution by name, `.arl`, `.opf` and invalid inputs;
+- `addin_of` with `/` and `\`;
+- layer precedence and ordering of the winner;
+- active and absent Addin scope;
+- language and `Enabled` with `include_disabled`;
+- tie, ambiguity, missing name and read error;
+- `list_extension` case-insensitive, with optional dot and scope;
+- scene summary helpers (`room_count`, `model_instances`,
   `navigation_cells`).
 
-Suíte nativa: 10 executáveis (container, GFF3, GFF4, valores GFF4, física, room
-layout, conteúdo/índice, layout de área/navegação, colisão e cena de
-área/gerenciador de recursos), além dos 160 testes Python.
+Native suite: 10 executables (container, GFF3, GFF4, GFF4 values, physics, room
+layout, content/index, area layout/navigation, collision and area
+scene/resource manager), plus the 160 Python tests.
 
-## Próximo
+## Next
 
-1. Consolidar o carregador de runtime sobre `AreaScene` e `ResourceManager`.
-2. Resolver templates de objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk
-   table das locstrings.
-3. Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV` do
-   recompilado de Xbox 360 antes de portar esses leitores.
+1. Consolidate the runtime loader on top of `AreaScene` and `ResourceManager`.
+2. Resolve area object templates (`.utc`/`.utp`/`.utt`/`.utm`) and the talk
+   table of the locstrings.
+3. Confirm in the PC files the mesh/model labels and the `CURV` curves of the
+   Xbox 360 recompile before porting those readers.

@@ -1,85 +1,80 @@
-# Fase 9 — fatos do recompilado de Xbox 360
+# Phase 9 — facts from the Xbox 360 recomp
 
-## Fonte
+## Source
 
-`https://github.com/96dot/Dragon-Age-Origins-Recomp` — recompilação estática
-da versão Xbox 360 de Dragon Age: Origins para x86-64 Windows, usando
-XenonRecomp para traduzir PowerPC em C++ e o renderer D3D12 do Xenia.
+`https://github.com/96dot/Dragon-Age-Origins-Recomp` — static recompilation of the Xbox
+360 version of Dragon Age: Origins for x86-64 Windows, using XenonRecomp to translate
+PowerPC into C++ and Xenia's D3D12 renderer.
 
-O repositório é MIT, não contém código nem dados do jogo (`game/`, `ppc/`,
-`analysis/`, DLC, title updates e dumps ficam fora do git) e não é reutilizável
-como runtime do port de PC: ele executa o binário do console. O valor para este
-projeto está nos **fatos de formato e de comportamento do engine** que o
-conversor de mods e os hooks revelam.
+The repository is MIT, contains neither game code nor game data (`game/`, `ppc/`,
+`analysis/`, DLC, title updates and dumps stay outside git) and is not reusable as the PC
+port's runtime: it executes the console binary. The value for this project lies in the
+**format and engine-behavior facts** that the mod converter and the hooks reveal.
 
-Nada foi copiado do repositório. As seções abaixo registram fatos e foram
-cruzadas com a instalação de PC e com os leitores deste projeto.
+Nothing was copied from the repository. The sections below record facts and were
+cross-checked against the PC installation and against this project's readers.
 
-## Formatos de PC confirmados
+## Confirmed PC formats
 
 ### GFF V4.0
 
-- Cabeçalho de 28 bytes: `GFF V4.0` (8), plataforma (4), tipo (4), versão do
-  tipo (4), contagem de templates em `0x14` e `data_offset` em `0x18`.
-- A plataforma de PC é `PC  `; a de Xbox 360 é `X360`. O port só precisa de
-  `PC  ` e little-endian, mas o campo existe e deve ser validado.
-- Strings são `u32` + unidades **UTF-16LE**. O leitor nativo já fazia isso.
-- Talk string é `(talk table id, string ref)`; `ref` `0` ou `0xFFFFFFFF`
-  significa sem string inline.
-- Campo `generic` é `(typeAndFlags, ref)`; `ref` é relativo ao `data_offset`.
-- Lista de `u8` é compactada: contagem + bytes.
-- O engine procura campos **por label** e usa um valor padrão quando o campo
-  falta. Campos extras ou ausentes são seguros; isso confirma a leitura
-  orientada a labels usada pelo port.
-- Structs inline com `vec4`/`quat`/`color`/`matrix` (diretos ou aninhados até
-  16 níveis) alinham em 16 bytes; os demais em 4. Isso importa para escrever
-  arquivos, não para ler.
+- 28-byte header: `GFF V4.0` (8), platform (4), type (4), type version (4), template
+  count at `0x14` and `data_offset` at `0x18`.
+- The PC platform is `PC  `; the Xbox 360 one is `X360`. The port only needs `PC  ` and
+  little-endian, but the field exists and must be validated.
+- Strings are `u32` + **UTF-16LE** units. The native reader already did this.
+- Talk string is `(talk table id, string ref)`; `ref` `0` or `0xFFFFFFFF` means no
+  inline string.
+- The `generic` field is `(typeAndFlags, ref)`; `ref` is relative to `data_offset`.
+- A `u8` list is packed: count + bytes.
+- The engine looks up fields **by label** and uses a default value when the field is
+  missing. Extra or missing fields are safe; this confirms the label-driven reading used
+  by the port.
+- Inline structs with `vec4`/`quat`/`color`/`matrix` (direct or nested up to 16 levels)
+  align to 16 bytes; the others to 4. This matters for writing files, not for reading.
 
-### ERF/RIM de PC
+### PC ERF/RIM
 
-- V2.0 e V2.2 têm a assinatura em **UTF-16LE** (`E\0R\0F\0...`), contagem em
-  `0x10` e entradas em `0x20` (V2.0) ou `0x38` (V2.2).
-- Entrada V2.0: 72 bytes — nome de 32 caracteres UTF-16 (64 bytes), offset em
-  `+64`, tamanho armazenado em `+68`.
-- Entrada V2.2: 76 bytes — os mesmos campos e o tamanho descompactado em `+72`.
-- Flags V2.2 em `0x20`: campo de criptografia em `(flags >> 4) & 0xF` e
-  compressão no bit 29.
-- V2.1 é ASCII (`ERF V2.1`), entradas de 44 bytes e nome de 32 bytes. O
-  repositório a trata como formato do console, mas a instalação de PC também a
-  usa nos RIMs de ambiente de `Addins/dao_prc_str` e `Addins/dao_prc_gib`.
-- Compressão de PC pode ser zlib normal, deflate cru, ou o zlib da BioWare
-  (um byte seguido de deflate cru). O leitor nativo hoje infla apenas zlib
-  detectado por `0x78`; a variante BioWare fica para quando houver um arquivo
-  real que a use.
+- V2.0 and V2.2 have the signature in **UTF-16LE** (`E\0R\0F\0...`), the count at
+  `0x10` and the entries at `0x20` (V2.0) or `0x38` (V2.2).
+- V2.0 entry: 72 bytes — 32-character UTF-16 name (64 bytes), offset at `+64`, stored
+  size at `+68`.
+- V2.2 entry: 76 bytes — the same fields plus the uncompressed size at `+72`.
+- V2.2 flags at `0x20`: encryption field at `(flags >> 4) & 0xF` and compression in
+  bit 29.
+- V2.1 is ASCII (`ERF V2.1`), 44-byte entries and a 32-byte name. The repository treats
+  it as a console format, but the PC installation also uses it in the environment RIMs of
+  `Addins/dao_prc_str` and `Addins/dao_prc_gib`.
+- PC compression can be normal zlib, raw deflate, or BioWare's zlib (one byte followed by
+  raw deflate). The native reader today only inflates zlib detected by `0x78`; the
+  BioWare variant is left for when there is a real file that uses it.
 
-O leitor nativo `native/src/content/container.cpp` já usava exatamente esses
-layouts (`0x20`/72/64, `0x20`/44/32, `0x38`/76/64), o que é uma confirmação
-independente.
+The native reader `native/src/content/container.cpp` already used exactly these layouts
+(`0x20`/72/64, `0x20`/44/32, `0x38`/76/64), which is an independent confirmation.
 
-### Criptografia V2.2
+### V2.2 encryption
 
-Na instalação, **todos os 346 containers V2.2 têm flags `0x21`**: campo de
-criptografia `2`, sem compressão. Todos ficam sob `Addins/` e os payloads não
-começam com uma assinatura legível. Isso explica os 52 `.are` de
-`designerareas.erf` que o leitor de áreas não abre: são conteúdo de DLC
-criptografado, não zlib. O repositório também recusa esses arquivos
-("it's encrypted (downloadable content)") e não traz a chave.
+In the installation, **all 346 V2.2 containers have flags `0x21`**: encryption field
+`2`, no compression. All of them are under `Addins/` and the payloads do not begin with a
+readable signature. This explains the 52 `.are` files in `designerareas.erf` that the
+area reader does not open: they are encrypted DLC content, not zlib. The repository also
+refuses these files ("it's encrypted (downloadable content)") and does not bring the key.
 
-### Malhas e modelos
+### Meshes and models
 
-Labels de malha (GFF V4.0, tipo `MESH`), usados tanto no PC quanto no console:
+Mesh labels (GFF V4.0, type `MESH`), used on both PC and console:
 
-| Label | Campo |
+| Label | Field |
 |---|---|
-| 8021 | chunks (lista de structs) |
-| 8022 | vertex data (lista de bytes) |
-| 8023 | index data (lista de bytes) |
+| 8021 | chunks (list of structs) |
+| 8022 | vertex data (list of bytes) |
+| 8023 | index data (list of bytes) |
 | 8000 | vertex size |
 | 8001 | vertex count |
 | 8002 | index count |
 | 8006 | vertex offset |
 | 8009 | index start |
-| 8025 | declaration (lista de structs) |
+| 8025 | declaration (list of structs) |
 | 8026 | decl stream |
 | 8027 | decl offset |
 | 8028 | decl type |
@@ -88,110 +83,100 @@ Labels de malha (GFF V4.0, tipo `MESH`), usados tanto no PC quanto no console:
 | 8031 | decl usage index |
 | 8035 | x360-only |
 
-- Fim da declaração: `stream = 0xFFFFFFFF` (`D3DDECL_END`).
-- Tipos de declaração seguem `D3DDECLTYPE` (0–16): `F1/F2/F3/F4`, `COLOR`,
-  `UB4`, `S2/S4`, `UB4N`, `S2N/S4N`, `US2N/US4N`, `UDEC3`, `DEC3N`, `H2/H4`.
-- Usos seguem `D3DDECLUSAGE`: 0 position, 1 blend weight, 2 blend indices,
-  3 normal, 5 texcoord, 6 tangent, 7 binormal, 10 vertex color.
-- No console, cada chunk começa em múltiplo de 16 bytes, o fim do último bloco
-  de vértices é alinhado em 16 (16 inteiros se já estiver alinhado) e os
-  índices são alinhados em 32. São detalhes de escrita do formato do console;
-  o PC não precisa do byte swap.
+- End of declaration: `stream = 0xFFFFFFFF` (`D3DDECL_END`).
+- Declaration types follow `D3DDECLTYPE` (0–16): `F1/F2/F3/F4`, `COLOR`, `UB4`,
+  `S2/S4`, `UB4N`, `S2N/S4N`, `US2N/US4N`, `UDEC3`, `DEC3N`, `H2/H4`.
+- Usages follow `D3DDECLUSAGE`: 0 position, 1 blend weight, 2 blend indices, 3 normal,
+  5 texcoord, 6 tangent, 7 binormal, 10 vertex color.
+- On the console, each chunk starts at a multiple of 16 bytes, the end of the last vertex
+  block is aligned to 16 (16 integers if already aligned) and the indices are aligned to
+  32. These are write details of the console format; the PC does not need the byte swap.
 
-Labels de modelo (`.mmh`):
+Model labels (`.mmh`):
 
-| Label | Campo |
+| Label | Field |
 |---|---|
-| 6000 | nome do nó |
-| 6005 | nome da malha |
+| 6000 | node name |
+| 6005 | mesh name |
 | 6254 | bone index |
-| 6255 | bone palette (lista de `u32`) |
+| 6255 | bone palette (list of `u32`) |
 | 6256 | bone count |
 
-- `0xFFFFFFFF` em `bone index` significa "sem osso".
-- A hierarquia é uma árvore de structs aninhadas; é ela que produz a
-  profundidade 37 observada nos `.phy` de `modelhierarchies.erf`.
-- O PC tem 104 ossos nos modelos das raças jogáveis; o console tem 92 (36 nos
-  modelos distantes). A ordem da palette é preservada e os ossos são casados
-  por nome.
-- Dedos anelar e mindinho, no console, usam as juntas do dedo médio; modelos
-  distantes dobram juntas omitidas no ancestral retido mais próximo.
+- `0xFFFFFFFF` in `bone index` means "no bone".
+- The hierarchy is a tree of nested structs; it is what produces the depth 37 observed in
+  the `.phy` files of `modelhierarchies.erf`.
+- The PC has 104 bones in the playable-race models; the console has 92 (36 in the distant
+  models). The palette order is preserved and the bones are matched by name.
+- The ring and little fingers, on the console, use the middle finger's joints; distant
+  models bend joints omitted in the nearest retained ancestor.
 
-### Curvas de animação (`CURV`)
+### Animation curves (`CURV`)
 
-- No PC, `CURV` guarda keyframes em uma lista de structs `VERT` (5370 tempo,
-  5371 valor) e tangentes em uma lista de structs `TRAN` (5380 tipo).
-- No console, os mesmos dados viram uma única lista de floats (5354): `0`,
-  depois pares tempo/valor.
-- Todas as 13.853 curvas de diálogo analisadas pelo recompilador têm tangentes
-  retas (`TRAN` tipo 1, sem pontos de controle). O port de PC deve preservar a
-  forma do PC; o fato serve para interpretar as duas variantes.
+- On the PC, `CURV` stores keyframes in a list of `VERT` structs (5370 time, 5371 value)
+  and tangents in a list of `TRAN` structs (5380 type).
+- On the console, the same data becomes a single list of floats (5354): `0`, then
+  time/value pairs.
+- All 13,853 dialog curves analyzed by the recompiler have straight tangents (`TRAN`
+  type 1, no control points). The PC port must preserve the PC form; the fact serves to
+  interpret the two variants.
 
-### Texturas e materiais
+### Textures and materials
 
-- Texturas de PC são `.dds`: DXT1/DXT3/DXT5, ATI2/BC5U (DXN), e formatos sem
-  compressão de 8/16/24/32 bits.
-- Normal maps de PC são DXT5 com X no alpha; o recompilador os converte para
-  DXN.
-- Materiais são `.mao` (XML) e nomeiam as texturas em `<Texture ResName=...>`.
-- Menus usam Scaleform Flash 8 / ActionScript 2 (`.gfx`) dentro de ERF. O
-  campo de comprimento do `CFX` pode ser menor que o real; inflar sem confiar
-  nele.
-- Atlases de menu usam `atl_<nome>_dat.xml` e páginas `atl_<nome>_00.dds`.
+- PC textures are `.dds`: DXT1/DXT3/DXT5, ATI2/BC5U (DXN), and uncompressed 8/16/24/32-bit
+  formats.
+- PC normal maps are DXT5 with X in the alpha; the recompiler converts them to DXN.
+- Materials are `.mao` (XML) and name the textures in `<Texture ResName=...>`.
+- Menus use Scaleform Flash 8 / ActionScript 2 (`.gfx`) inside ERF. The `CFX` length field
+  can be smaller than the real one; inflate without trusting it.
+- Menu atlases use `atl_<name>_dat.xml` and pages `atl_<name>_00.dds`.
 
-### Saves e scripts
+### Saves and scripts
 
-- No console, o nome do save é `0x<crc32 do nome do personagem em UTF-16BE>`.
-  O esquema do PC ainda precisa ser confirmado nos saves locais.
-- `.ncs` tem o mesmo formato nas duas versões, mas um script de PC pode chamar
-  funções de engine mais novas que as do console.
+- On the console, the save name is `0x<crc32 of the character name in UTF-16BE>`. The PC
+  scheme still needs to be confirmed in the local saves.
+- `.ncs` has the same format in both versions, but a PC script can call engine functions
+  newer than the console's.
 
-## Comportamento do engine
+## Engine behavior
 
-- `packages/core/override` é aberto e listado mesmo quando não existe. O port
-  já trata `override` como camada; isso confirma que a camada é válida mesmo
-  sem o diretório na instalação.
-- No VFS do recompilado, overlays de mod são aplicados **antes** do disco, do
-  mais prioritário para o menos prioritário, e `packages/core/override` é um
-  desses overlays. Isso confirma `override` acima do conteúdo base, mas é o VFS
-  do host, não a ordem de busca interna do engine.
-- O indexador de arquivos do jogo no recompilado lê primeiro
-  `packages/core/data` e depois cada `modules/<módulo>/data`, mantendo o
-  primeiro nome encontrado. É uma pista de que o core vence empates com
-  módulos, mas não é prova da ordem do engine: o indexador existe para o
-  conversor de mods e ignora `Addins`.
-- A resolução de caminhos é case-insensitive por componente, como já observado
-  no port.
-- Os arquivos do jogo são ERF V2.0; V2.2 é o formato de DLC do PC (e o
-  recompilado recusa seu campo de criptografia). V2.1 ASCII aparece nos RIMs de
-  ambiente de alguns Addins.
-- O engine tem um caminho próprio de "sem occlusion queries" (um byte de flag
-  que faz as queries reportarem visibilidade total). Útil se o renderer
-  nativo tiver problemas com queries.
-- O intervalo de apresentação (`frontbuffer | interval << 8`) controla o lock
-  de 30 fps; o jogo lê o intervalo, não os contadores de vblank, para a lógica.
-- Opções de engine são registradas em uma tabela `(grupo, nome, &campo)` com
-  aplicação por diff no commit. É o modelo a imitar para opções gráficas.
-- O jogo mantém a própria lista de arquivos de `override`; qualquer arquivo
-  servido ali precisa que as pastas pai sejam resolvíveis e listáveis.
+- `packages/core/override` is opened and listed even when it does not exist. The port
+  already treats `override` as a layer; this confirms that the layer is valid even without
+  the directory in the installation.
+- In the recomp's VFS, mod overlays are applied **before** the disk, from highest to
+  lowest priority, and `packages/core/override` is one of those overlays. This confirms
+  `override` above the base content, but it is the host VFS, not the engine's internal
+  search order.
+- The recomp's game file indexer reads `packages/core/data` first and then each
+  `modules/<module>/data`, keeping the first name found. It is a hint that core wins ties
+  with modules, but it is not proof of the engine order: the indexer exists for the mod
+  converter and ignores `Addins`.
+- Path resolution is case-insensitive per component, as already observed in the port.
+- The game files are ERF V2.0; V2.2 is the PC DLC format (and the recomp refuses its
+  encryption field). V2.1 ASCII appears in the environment RIMs of some Addins.
+- The engine has its own "no occlusion queries" path (a flag byte that makes the queries
+  report full visibility). Useful if the native renderer has problems with queries.
+- The presentation interval (`frontbuffer | interval << 8`) controls the 30 fps lock; the
+  game reads the interval, not the vblank counters, for the logic.
+- Engine options are registered in a `(group, name, &field)` table with diff-based
+  application on commit. It is the model to imitate for graphics options.
+- The game keeps its own list of `override` files; any file served there needs its parent
+  folders to be resolvable and listable.
 
-## O que não se aplica ao port de PC
+## What does not apply to the PC port
 
-- Endereços, hooks e tabelas de switch do binário do console.
-- XEX, STFS, XMA, tiling Xenos, `.xds` e o trailer de 52 bytes.
-- Máscara de licença de DLC do `XamContentCreateEx`.
-- Conversão de mods de PC para 360 (o port carrega os formatos de PC
-  diretamente).
-- O renderer D3D12 do Xenia: o port terá renderer próprio.
+- Addresses, hooks and switch tables of the console binary.
+- XEX, STFS, XMA, Xenos tiling, `.xds` and the 52-byte trailer.
+- DLC license mask of `XamContentCreateEx`.
+- Conversion of PC mods to 360 (the port loads the PC formats directly).
+- Xenia's D3D12 renderer: the port will have its own renderer.
 
-## Próximo
+## Next
 
-1. Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
-   antes de escrever os leitores correspondentes.
-2. Usar a tabela `(grupo, nome, &campo)` como referência para as opções do
-   runtime, não como código a portar.
-3. Manter a criptografia V2.2 documentada como bloqueio de conteúdo de DLC; não
-   tentar quebrá-la.
-4. Ao aceitar mods, aplicar as defesas do leitor do recompilado: limite de
-   profundidade 64 e orçamento de memória proporcional ao tamanho do arquivo,
-   para que referências compartilhadas não explodam o consumo.
+1. Confirm the mesh/model labels and the `CURV` curves in the PC files before writing the
+   corresponding readers.
+2. Use the `(group, name, &field)` table as a reference for the runtime options, not as
+   code to port.
+3. Keep V2.2 encryption documented as a DLC content blocker; do not try to break it.
+4. When accepting mods, apply the recomp reader's defenses: a depth limit of 64 and a
+   memory budget proportional to the file size, so that shared references do not blow up
+   consumption.

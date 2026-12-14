@@ -1,61 +1,61 @@
-# Núcleo nativo — Fase 12: configuração de campanha (`CIF`)
+# Native core — Phase 12: campaign configuration (`CIF`)
 
-## Escopo
+## Scope
 
-Esta fase porta `module_config.py`: lê o `CIF V0.1` de uma campanha, monta a
-árvore de RIMs, as variáveis de script e os metadados de entrada, e resolve os
-arquivos de uma área no disco sem caixa. Tudo é leitura; a instalação nunca é
-escrita.
+This phase ports `module_config.py`: it reads the `CIF V0.1` of a campaign, assembles the
+RIM tree, the script variables and the entry metadata, and resolves the
+files of an area on disk case-insensitively. Everything is read-only; the installation is never
+written.
 
-## Modelo
+## Model
 
 - `native/include/dao/content/campaign.hpp` +
   `native/src/content/campaign.cpp`.
-- `CampaignConfig` guarda caminho, entrada (`entry_area`, `entry_area_list`,
-  `entry_script`, `entry_client_script`, posição e orientação), nomes e
-  descrições localizados, pacotes, variáveis, a árvore (`RimNode`) e o
-  `GFF4File` decodificado.
-- `RimNode` tem `tag`, `area`, `environment`, `rim` e filhos. A caminhada é
-  pré-ordem (`walk`), igual ao `RimNode.walk` do Python. `area_map` mapeia nome
-  de área para nó e, em caso de nome repetido, o **último** nó vence, como o
-  dicionário do oráculo. `variable_map` segue a mesma regra.
-- `CampaignVariable` guarda o `Value4` cru; `kind()` traduz o tipo numérico em
-  `int`, `float`, `string`, `void`, `resource` ou `unknown_N`.
+- `CampaignConfig` stores path, entry (`entry_area`, `entry_area_list`,
+  `entry_script`, `entry_client_script`, position and orientation), localized names and
+  descriptions, packages, variables, the tree (`RimNode`) and the
+  decoded `GFF4File`.
+- `RimNode` has `tag`, `area`, `environment`, `rim` and children. The walk is
+  pre-order (`walk`), like `RimNode.walk` in Python. `area_map` maps area
+  name to node and, in case of a repeated name, the **last** node wins, like the
+  oracle dictionary. `variable_map` follows the same rule.
+- `CampaignVariable` stores the raw `Value4`; `kind()` translates the numeric type into
+  `int`, `float`, `string`, `void`, `resource` or `unknown_N`.
 
-## Semântica do CIF
+## CIF semantics
 
-- Strings são `CEXOSTRING` com NUL final contado pelo formato; o leitor remove
-  todos os NULs à direita (`rstrip("\x00")`).
-- Campo ausente e campo com valor `None` são tratados igual: valem o default.
-- `entry_position`/`entry_orientation` só valem quando o valor é uma lista de
-  pelo menos três números; os três primeiros viram `double`.
-- Listas de strings ignoram entradas que não sejam `CEXOSTRING` e strings que
-  fiquem vazias depois de remover o NUL.
-- Variáveis sem `Name` são descartadas. O tipo é truncado para inteiro; o valor
-  vem do **primeiro campo** do struct genérico de `ScriptVarValue`, e strings
-  recebem o mesmo tratamento de NUL. Tipo `4` (`void`) força valor ausente.
-- O leitor rejeita `file_type != "CIF "` e `type_version != "V0.1"`.
-- Campos reais: `3290–3294` (árvore), `17000–17003` (variáveis), `17100–17105`
-  (entrada), `17106–17114` (nomes por idioma), `17115–17123` (descrições) e
-  `17124` (pacotes).
+- Strings are `CEXOSTRING` with a trailing NUL counted by the format; the reader removes
+  all trailing NULs (`rstrip("\x00")`).
+- An absent field and a field with value `None` are treated the same: they take the default.
+- `entry_position`/`entry_orientation` only apply when the value is a list of
+  at least three numbers; the first three become `double`.
+- String lists ignore entries that are not `CEXOSTRING` and strings that
+  become empty after removing the NUL.
+- Variables without `Name` are discarded. The type is truncated to integer; the value
+  comes from the **first field** of the generic `ScriptVarValue` struct, and strings
+  receive the same NUL treatment. Type `4` (`void`) forces an absent value.
+- The reader rejects `file_type != "CIF "` and `type_version != "V0.1"`.
+- Real fields: `3290–3294` (tree), `17000–17003` (variables), `17100–17105`
+  (entry), `17106–17114` (names per language), `17115–17123` (descriptions) and
+  `17124` (packages).
 
-## Resolução de caminhos
+## Path resolution
 
-- `resolve_path_ci` testa o componente exato primeiro; se não existir, varre o
-  diretório atual e aceita o primeiro filho cujo nome dobra para o mesmo valor.
-  A dobra é ASCII (`A–Z` → `a–z`), suficiente para os caminhos da instalação;
-  `casefold()` do Python é Unicode e fica documentado como diferença teórica.
-- O caminho devolvido preserva a caixa real do disco, para abrir em Linux.
-- `locate_area_files` usa `packages/core/env/<env>/<env>.rim` e
-  `module_directory/data/<rim>.rim`. Quando a resolução sem caixa falha, o
-  caminho esperado ainda é devolvido, como no oráculo; quem consome decide se
-  o arquivo precisa existir.
-- `validate_areas` percorre todas as áreas e separa ambientes e layouts
-  ausentes (ordenados e sem duplicatas) de coincidências de caixa (na ordem da
-  árvore). Para ambientes, a coincidência exige que o nome do arquivo **e** o
-  nome do diretório difiram da referência.
+- `resolve_path_ci` tests the exact component first; if it does not exist, it scans the
+  current directory and accepts the first child whose name folds to the same value.
+  The fold is ASCII (`A–Z` → `a–z`), sufficient for the installation paths;
+  Python `casefold()` is Unicode and is documented as a theoretical difference.
+- The returned path preserves the real case on disk, to open on Linux.
+- `locate_area_files` uses `packages/core/env/<env>/<env>.rim` and
+  `module_directory/data/<rim>.rim`. When case-insensitive resolution fails, the
+  expected path is still returned, as in the oracle; the consumer decides whether
+  the file needs to exist.
+- `validate_areas` walks all areas and separates missing environments and layouts
+  (sorted and without duplicates) from case mismatches (in the order of the
+  tree). For environments, the mismatch requires that the file name **and** the
+  directory name differ from the reference.
 
-## Ferramenta e comparador
+## Tool and comparator
 
 ```bash
 native/build/dao-campaign "<cif>" > /tmp/campaign.json
@@ -65,55 +65,55 @@ PYTHONPATH=src .venv/bin/python native/tools/compare_campaign.py \
     "<root>" --no-validate
 ```
 
-`dao-campaign` aceita um `CIF` e os modos `--summary`, `--pretty`,
-`--root <root>` e `--validate`; a precedência é `--validate` > `--summary` >
-dicionário completo. A saída é JSON compacto por padrão.
+`dao-campaign` accepts a `CIF` and the modes `--summary`, `--pretty`,
+`--root <root>` and `--validate`; the precedence is `--validate` > `--summary` >
+full dictionary. The output is compact JSON by default.
 
-O comparador roda o binário nativo nos três modos e compara o JSON já
-interpretado com `dao_port.module_config`, então diferenças de formatação não
-contam. `NaN` é comparado como igual a `NaN`, porque os CIFs de nove Addins têm
-posições de entrada `NaN` e `nan != nan` em Python. `Infinity` e `NaN` são
-escritos como no `json.dumps`.
+The comparator runs the native binary in the three modes and compares the already
+interpreted JSON with `dao_port.module_config`, so formatting differences do not
+count. `NaN` is compared as equal to `NaN`, because the CIFs of nine Addins have
+`NaN` entry positions and `nan != nan` in Python. `Infinity` and `NaN` are
+written as in `json.dumps`.
 
-## Validação
+## Validation
 
 ```text
 CIFs           28
-verificações   84   (campanha + sumário + validação por CIF)
-falhas          0
-tempo          ~0,5 s
+checks         84   (campaign + summary + validation per CIF)
+failures        0
+time          ~0.5 s
 ```
 
-Para `singleplayer.cif`: 431 nós de RIM, 238 áreas, 152 ambientes, 191 layouts,
-130 variáveis, entrada `default_start_area` / `sp_module`. A validação contra a
-instalação encontra só `al_char_stage` como layout ausente e uma coincidência
-de caixa (`Den201d` → `den201d`). O dicionário completo, o sumário e a
-validação são idênticos ao oráculo em todos os 28 CIFs.
+For `singleplayer.cif`: 431 RIM nodes, 238 areas, 152 environments, 191 layouts,
+130 variables, entry `default_start_area` / `sp_module`. Validation against the
+installation finds only `al_char_stage` as a missing layout and one case
+mismatch (`Den201d` → `den201d`). The full dictionary, the summary and the
+validation are identical to the oracle in all 28 CIFs.
 
-## Testes nativos
+## Native tests
 
-`native/tests/campaign_tests.cpp` cobre:
+`native/tests/campaign_tests.cpp` covers:
 
-- contagens do sumário (nós, áreas, ambientes, layouts, variáveis, pacotes);
-- caminhada em pré-ordem e `area_map` com nome repetido (último vence);
-- `variable_map` com nome repetido e tradução de tipos;
-- JSON compacto do sumário, do dicionário e da validação, incluindo `null`,
-  listas e `-3.25`;
-- `resolve_path_ci` com caixa diferente e componente inexistente;
-- `locate_area_files` para caminho existente e área desconhecida;
-- `validate_areas` com ambiente ausente, diretório com caixa diferente e
-  layout ausente.
+- summary counts (nodes, areas, environments, layouts, variables, packages);
+- pre-order walk and `area_map` with a repeated name (last wins);
+- `variable_map` with a repeated name and type translation;
+- compact JSON of the summary, the dictionary and the validation, including `null`,
+  lists and `-3.25`;
+- `resolve_path_ci` with different case and a nonexistent component;
+- `locate_area_files` for an existing path and an unknown area;
+- `validate_areas` with a missing environment, a directory with different case and
+  a missing layout.
 
-Suíte nativa: 12 executáveis (container, GFF3, GFF4, valores GFF4, física, room
-layout, conteúdo/índice, layout de área/navegação, colisão, cena de
-área/gerenciador de recursos, objetos de área e campanha), além dos 160 testes
-Python.
+Native suite: 12 executables (container, GFF3, GFF4, GFF4 values, physics, room
+layout, content/index, area layout/navigation, collision, area
+scene/resource manager, area objects and campaign), plus the 160 Python
+tests.
 
-## Próximo
+## Next
 
-1. Portar o runtime shell (`runtime.py`) sobre `ResourceManager`, `AreaScene`,
-   objetos de área e `CampaignConfig` nativos.
-2. Resolver templates de objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk
-   table das locstrings.
-3. Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV` do
-   recompilado de Xbox 360 antes de portar esses leitores.
+1. Port the runtime shell (`runtime.py`) on top of `ResourceManager`, `AreaScene`,
+   native area objects and `CampaignConfig`.
+2. Resolve area object templates (`.utc`/`.utp`/`.utt`/`.utm`) and the talk
+   table of the locstrings.
+3. Confirm in the PC files the mesh/model labels and the `CURV` curves of the
+   Xbox 360 recompile before porting those readers.

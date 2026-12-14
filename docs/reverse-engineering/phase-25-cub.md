@@ -1,54 +1,52 @@
-# Fase 25 — Blend trees de cutscene (`.cub`, GFF4 `ANBT V1.0`)
+# Phase 25 — Cutscene blend trees (`.cub`, GFF4 `ANBT V1.0`)
 
-Status: leitor completo (Python + nativo, digest idêntico). A decodificação das
-curvas de câmera (`CURV`) do `.cut` continua em aberto.
+Status: complete reader (Python + native, identical digest). Decoding the camera curves
+(`CURV`) of the `.cut` remains open.
 
-## Contêiner
+## Container
 
-`.cub` é um **GFF V4.0** com `file_type` `ANBT` e `type_version` `V1.0`. É a
-árvore de mistura que o `.cut` referencia (`0x138f`) para encadear vários clipes
-`.ani` numa cutscene.
+`.cub` is a **GFF V4.0** with `file_type` `ANBT` and `type_version` `V1.0`. It is the
+blend tree that the `.cut` references (`0x138f`) to chain several `.ani` clips in a
+cutscene.
 
-| label | tipo | significado |
+| label | type | meaning |
 |-------|------|-------------|
-| `0xfb6` | `str` | nome da árvore (= radical do arquivo) |
-| `0xfb5` | `list` | nós da árvore (lista plana) |
+| `0xfb6` | `str` | tree name (= file stem) |
+| `0xfb5` | `list` | tree nodes (flat list) |
 
-## Nó (`0xfb5` elemento)
+## Node (`0xfb5` element)
 
-| label | tipo | significado |
+| label | type | meaning |
 |-------|------|-------------|
-| `0xfb8` | `str` | nome do nó (ex.: `transition_9_8`) |
-| `0xfb9` | `str` | arquivo de clipe (`*.ani`); vazio no nó raiz |
-| `0xfba` | `float` | peso (0,0 ou 1,0 observados) |
-| `0xfbb` | `int` | link (índice de nó, `-1` = nenhum) |
+| `0xfb8` | `str` | node name (e.g. `transition_9_8`) |
+| `0xfb9` | `str` | clip file (`*.ani`); empty in the root node |
+| `0xfba` | `float` | weight (0.0 or 1.0 observed) |
+| `0xfbb` | `int` | link (node index, `-1` = none) |
 | `0xfbc` | `int` | link |
 | `0xfbd` | `int` | link |
 | `0xfbe` | `int` | link |
 
-Os quatro inteiros são índices dentro da própria lista de nós; nos arquivos
-observados `0xfbe` costuma apontar para o nó seguinte e `-1` marca ausência.
+The four integers are indices within the node list itself; in the observed files `0xfbe`
+usually points to the next node and `-1` marks absence.
 
-## Leitor
+## Reader
 
-`src/dao_port/cub.py` (`CubTree`/`CubNode`) e
-`native/include/dao/world/cub.hpp` + `native/src/world/cub.cpp`, com
-`canonical_bytes` little-endian e digest FNV-1a64 idênticos. Ferramentas:
-`dao-cub` (`--cub <name>`/`--scan`) e `compare_cub.py`.
+`src/dao_port/cub.py` (`CubTree`/`CubNode`) and `native/include/dao/world/cub.hpp` +
+`native/src/world/cub.cpp`, with identical little-endian `canonical_bytes` and FNV-1a64
+digest. Tools: `dao-cub` (`--cub <name>`/`--scan`) and `compare_cub.py`.
 
-## Validação
+## Validation
 
-- 150 arquivos: **103.338 nós**; `0xfb6` bate com o radical do arquivo (0
-  divergências); `0xfb9` sempre vazio (nó raiz, 150 = 1 por arquivo) ou `*.ani`
-  (10.188, nenhuma outra extensão); todos os links em `[-1, nº_nós)` (0 fora).
-- `compare_cub.py` (Python ↔ `dao-cub`): digests idênticos, 0 divergências.
-- Testes: `tests/test_cub.py`.
+- 150 files: **103,338 nodes**; `0xfb6` matches the file stem (0 divergences); `0xfb9`
+  always empty (root node, 150 = 1 per file) or `*.ani` (10,188, no other extension); all
+  links in `[-1, num_nodes)` (0 out).
+- `compare_cub.py` (Python ↔ `dao-cub`): identical digests, 0 divergences.
+- Tests: `tests/test_cub.py`.
 
-## Em aberto
+## Open
 
-- Semântica exata dos quatro links (filhos × irmãos × tempo) e da ordem de
-  reprodução.
-- Decodificar `CURV` do `.cut` (splines: `VERT` `5370`/`5371` são pontos de
-  controle; `TRAN` `5380`/`5381`/`5382` são tangentes) para posicionar a câmera.
-- Montar a cena: `.cut` → `.cub` → `.ani` + atores → reprodução.
-```
+- Exact semantics of the four links (children × siblings × time) and of the playback
+  order.
+- Decode `CURV` of the `.cut` (splines: `VERT` `5370`/`5371` are control points; `TRAN`
+  `5380`/`5381`/`5382` are tangents) to position the camera.
+- Assemble the scene: `.cut` → `.cub` → `.ani` + actors → playback.

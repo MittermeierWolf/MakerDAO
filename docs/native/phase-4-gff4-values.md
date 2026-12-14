@@ -1,57 +1,57 @@
-# Núcleo nativo — Fase 4: valores GFF V4.0
+# Native core — Phase 4: GFF V4.0 values
 
-## Escopo
+## Scope
 
-A fase 3 entregou a estrutura de um arquivo GFF V4.0: cabeçalho, templates e
-declarações de campo. Esta fase decodifica as instâncias: escalares, strings,
-talk strings, vetores, matrizes, referências, listas e campos `generic`.
+Phase 3 delivered the structure of a GFF V4.0 file: header, templates and
+field declarations. This phase decodes the instances: scalars, strings,
+talk strings, vectors, matrices, references, lists and `generic` fields.
 
-O leitor foi mantido separado em duas camadas. A estrutura pode ser inspecionada
-sem tocar nas listas gigantes de `ARL`/`NAVI`, e a decodificação de valores usa
-seleção por tipo de arquivo para ler apenas os campos que o runtime precisa.
+The reader was kept split into two layers. The structure can be inspected
+without touching the giant `ARL`/`NAVI` lists, and value decoding uses
+selection by file type to read only the fields the runtime needs.
 
-## Formato implementado
+## Implemented format
 
-- `Value4` é uma união explícita:
-  `none`, `integer`, `number`, `text`, `tlk`, `numbers`, `struct_value` e
-  `list`; structs recursivas usam `std::shared_ptr`.
-- Escalares: `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64`, `f32`,
-  `f64`, incluindo o tipo `18` (inteiro dividido por 65536).
-- Strings: `string` (tipo 14) é `u32` + unidades UTF-16LE; `ascii_string`
-  (tipo 15) é `u32` + bytes. A substituição de UTF-16 inválido por `U+FFFD` é
-  idêntica à do Python.
-- Talk string: `(talk table id, string ref)`; `ref` `0` ou `0xFFFFFFFF`
-  significa sem string inline.
-- Vetores e matrizes: `vector3f`, `vector4f`, `quaternionf`, `color4f`,
+- `Value4` is an explicit union:
+  `none`, `integer`, `number`, `text`, `tlk`, `numbers`, `struct_value` and
+  `list`; recursive structs use `std::shared_ptr`.
+- Scalars: `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64`, `f32`,
+  `f64`, including type `18` (integer divided by 65536).
+- Strings: `string` (type 14) is `u32` + UTF-16LE units; `ascii_string`
+  (type 15) is `u32` + bytes. The replacement of invalid UTF-16 with `U+FFFD` is
+  identical to Python's.
+- Talk string: `(talk table id, string ref)`; `ref` `0` or `0xFFFFFFFF`
+  means no inline string.
+- Vectors and matrices: `vector3f`, `vector4f`, `quaternionf`, `color4f`,
   `matrix4x4f`.
-- Structs: referência direta, lista de structs e lista de referências. A lista
-  de referências adiciona uma indireção `u32` por elemento; a lista de structs
-  real usa `0xC000` sem indireção extra.
-- `generic`: elemento `(typeAndFlags, payload)`; o payload é relativo ao
-  `data_offset` quando o campo é referência, e inline caso contrário. Um
-  `generic` não-lista mantém a posição do próprio campo. Structs sintéticas
-  recebem `position = 0`, igual ao oráculo Python.
-- `include` limita apenas os campos de topo; `skip` vale em qualquer
-  profundidade, espelhando `area_layout.py`, `room_layout.py` e `phy_scene.py`.
-- `V4.1` continua rejeitado: ele exige a tabela de strings compartilhada.
+- Structs: direct reference, list of structs and list of references. The list
+  of references adds one `u32` indirection per element; the real list of structs
+  uses `0xC000` without extra indirection.
+- `generic`: element `(typeAndFlags, payload)`; the payload is relative to
+  `data_offset` when the field is a reference, and inline otherwise. A
+  non-list `generic` keeps the position of the field itself. Synthetic structs
+  receive `position = 0`, like the Python oracle.
+- `include` limits only the top-level fields; `skip` applies at any
+  depth, mirroring `area_layout.py`, `room_layout.py` and `phy_scene.py`.
+- `V4.1` remains rejected: it requires the shared string table.
 
-## Limite de profundidade
+## Depth limit
 
-O limite era 32 níveis, mas 50 arquivos `.phy` de
-`packages/core/data/modelhierarchies.erf` e
-`packages/core_ep1/data/modelhierarchies.erf` falhavam com
+The limit was 32 levels, but 50 `.phy` files from
+`packages/core/data/modelhierarchies.erf` and
+`packages/core_ep1/data/modelhierarchies.erf` failed with
 `generic nesting exceeds the depth limit`.
 
-O oráculo Python falhava exatamente nos mesmos 50 arquivos, então não era uma
-diferença de semântica do C++. A causa é a árvore de hierarquia de modelo:
-cada nó adiciona níveis de struct e de `generic`. A maior profundidade medida
-na instalação é **37** (`c_mtenclea_0.phy`).
+The Python oracle failed on exactly the same 50 files, so it was not a
+difference in C++ semantics. The cause is the model hierarchy tree:
+each node adds struct and `generic` levels. The greatest depth measured
+in the installation is **37** (`c_mtenclea_0.phy`).
 
-O limite foi elevado para **64** nos dois leitores. Ele continua sendo uma
-proteção contra referências cíclicas, não um limite do formato. Com 64, os 50
-arquivos passam e a varredura completa da instalação fica com **0 erros**. O
-leitor GFF do recompilado de Xbox 360 também usa 64 como limite, o que
-corrobora a escolha.
+The limit was raised to **64** in both readers. It remains a
+protection against cyclic references, not a format limit. With 64, the 50
+files pass and the full scan of the installation ends with **0 errors**. The
+GFF reader of the Xbox 360 recompile also uses 64 as the limit, which
+corroborates the choice.
 
 ## API
 
@@ -101,7 +101,7 @@ GFF4File read_gff4_selected(const std::filesystem::path& path,
 }
 ```
 
-## Ferramentas
+## Tools
 
 ```bash
 native/build/dao-gff4-values "<root>" > native.tsv
@@ -109,44 +109,44 @@ PYTHONPATH=src .venv/bin/python native/tools/compare_gff4_values.py "<root>" > p
 diff native.tsv python.tsv
 ```
 
-Cada linha traz caminho, tipo, número de structs, número de campos e um digest
-FNV-1a 64 da árvore de valores. A codificação canônica do digest é a mesma do
-Python: `S` + template/label/position/field_count, e por campo
-label/tipo/is_list/type_name/valor, com `n`, `i`, `d`, `s`, `k`, `v`, `L`.
+Each line carries path, type, number of structs, number of fields and an FNV-1a 64
+digest of the value tree. The canonical digest encoding is the same as
+Python's: `S` + template/label/position/field_count, and per field
+label/type/is_list/type_name/value, with `n`, `i`, `d`, `s`, `k`, `v`, `L`.
 
-## Validação contra a instalação
+## Validation against the installation
 
 ```text
-arquivos GFF4          29.767
-structs             1.547.144
-campos              6.784.384
-ignorados               2.359
-erros                       0
-tempo                   20,5 s
+GFF4 files               29,767
+structs               1,547,144
+fields                6,784,384
+ignored                   2,359
+errors                        0
+time                     20.5 s
 ```
 
-O digest por arquivo foi comparado com o oráculo Python nos 29.767 arquivos:
-**saída idêntica, sem diferenças**. Isso inclui os 50 `.phy` de hierarquia de
-modelo que antes falhavam nos dois lados.
+The per-file digest was compared with the Python oracle on all 29,767 files:
+**identical output, no differences**. This includes the 50 model-hierarchy `.phy`
+files that previously failed on both sides.
 
-## Testes nativos
+## Native tests
 
-`native/tests/gff4_values_tests.cpp` monta arquivos sintéticos e cobre:
+`native/tests/gff4_values_tests.cpp` assembles synthetic files and covers:
 
-- escalares, strings UTF-16 e talk strings;
-- vetores e matrizes;
-- referências e listas de structs;
-- listas de escalares;
-- `generic` inline, em lista e por referência;
-- `include` e `skip`;
-- substituição de UTF-16 inválido e fallback ASCII;
-- referências nulas;
-- rejeição de `V4.1`.
+- scalars, UTF-16 strings and talk strings;
+- vectors and matrices;
+- references and lists of structs;
+- lists of scalars;
+- `generic` inline, in a list and by reference;
+- `include` and `skip`;
+- replacement of invalid UTF-16 and ASCII fallback;
+- null references;
+- rejection of `V4.1`.
 
-Suíte completa: **160 testes Python + 31 testes nativos**.
+Full suite: **160 Python tests + 31 native tests**.
 
-## Próximo
+## Next
 
-1. Portar `.opf` e os campos de colisão de `.phy` usados por `area_scene.py`.
-2. Implementar o índice e a resolução de recursos em C++.
-3. Montar o carregador de área nativo sobre containers, GFF3, GFF4 e colisão.
+1. Port `.opf` and the collision fields of `.phy` used by `area_scene.py`.
+2. Implement the resource index and resolution in C++.
+3. Assemble the native area loader on top of containers, GFF3, GFF4 and collision.

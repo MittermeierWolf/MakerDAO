@@ -1,19 +1,19 @@
-# Fase 4 — Containers de recursos
+# Phase 4 — Resource containers
 
-## Inventário inicial
+## Initial inventory
 
-Uma varredura somente de nomes, extensões, tamanhos e primeiros 32 bytes da
-instalação encontrou aproximadamente:
+A scan of the installation that looked only at names, extensions, sizes and the
+first 32 bytes found approximately:
 
-| Extensão | Quantidade |
+| Extension | Count |
 |---|---:|
 | `.erf` | 503 |
 | `.rim` | 10.003 |
 
-Também existem arquivos `.gpu.rim`, que entram na família RIM apesar da
-extensão composta.
+There are also `.gpu.rim` files, which belong to the RIM family despite the
+compound extension.
 
-As principais áreas de distribuição são:
+The main distribution areas are:
 
 ```text
 packages/core/
@@ -22,10 +22,10 @@ modules/single player/
 Addins/*/
 ```
 
-## Assinatura observada
+## Observed signature
 
-Os primeiros 16 bytes dos exemplos analisados decodificam como UTF-16LE em
-duas versões observadas:
+The first 16 bytes of the analyzed samples decode as UTF-16LE in two observed
+versions:
 
 ```text
 ERF V2.0
@@ -33,107 +33,106 @@ ERF V2.2
 ERF V2.1
 ```
 
-Isso aparece tanto em arquivos com extensão `.erf` quanto `.rim` e
-`.gpu.rim`. Portanto, a extensão não deve ser usada como único discriminador
-do parser.
+This appears both in files with the `.erf` extension and in `.rim` and
+`.gpu.rim` files. Therefore the extension must not be used as the sole
+discriminator for the parser.
 
-Na primeira varredura, foram encontrados 10.506 containers candidatos. As
-versões observadas foram:
+In the first scan, 10.506 candidate containers were found. The observed
+versions were:
 
-| Assinatura | Quantidade |
+| Signature | Count |
 |---|---:|
 | `ERF V2.0` UTF-16LE | 10.142 |
 | `ERF V2.2` UTF-16LE | 346 |
 | `ERF V2.1` ASCII | 18 |
 
-Todas pertencem à família `ERF V2.x`, mas a versão e a codificação da
-assinatura devem ser preservadas porque podem indicar layouts diferentes.
+All of them belong to the `ERF V2.x` family, but the version and the encoding
+of the signature must be preserved because they may indicate different layouts.
 
-O restante do cabeçalho inicial contém palavras little-endian que parecem
-descrever contagem, offsets ou versão do container, mas seus significados
-ainda não foram confirmados. O projeto não deve nomeá-las como campos
-definitivos antes de comparar vários arquivos e validar os índices internos.
+The rest of the initial header contains little-endian words that appear to
+describe count, offsets or container version, but their meanings have not yet
+been confirmed. The project must not name them as definitive fields before
+comparing several files and validating the internal indexes.
 
-## Ferramenta criada
+## Tool created
 
-Foi criado `src/dao_port/resource_inventory.py`. Ele:
+`src/dao_port/resource_inventory.py` was created. It:
 
-- percorre apenas arquivos `.erf`, `.rim` e `.gpu.rim`;
-- lê no máximo 32 bytes por arquivo;
-- registra assinatura e palavras de cabeçalho little-endian;
-- não extrai payloads;
-- não interpreta scripts ou recursos;
-- gera JSON para uso futuro pelo Resource Manager.
+- walks only `.erf`, `.rim` and `.gpu.rim` files;
+- reads at most 32 bytes per file;
+- records the signature and little-endian header words;
+- does not extract payloads;
+- does not interpret scripts or resources;
+- generates JSON for future use by the Resource Manager.
 
-Uso:
+Usage:
 
 ```bash
 .venv/bin/dao-content-resource-inventory \
-  "/caminho/para/Dragon Age Ultimate Edition" --pretty
+  "/path/to/Dragon Age Ultimate Edition" --pretty
 ```
 
-O entry point ainda pode ser chamado diretamente enquanto o comando de
-console não estiver registrado:
+The entry point can still be called directly while the console command is not
+registered:
 
 ```bash
 .venv/bin/python -m dao_port.resource_inventory \
-  "/caminho/para/Dragon Age Ultimate Edition" --pretty
+  "/path/to/Dragon Age Ultimate Edition" --pretty
 ```
 
-## Próximo alvo
+## Next target
 
-O próximo passo é comparar os cabeçalhos e índices de vários containers para
-determinar:
+The next step is to compare the headers and indexes of several containers to
+determine:
 
-1. contagem de entradas;
-2. tabela de recursos;
-3. nomes internos;
-4. offsets e tamanhos;
-5. compressão;
-6. diferenças entre `.erf`, `.rim` e `.gpu.rim`;
-7. ordem de override entre `packages`, `modules` e `Addins`.
+1. entry count;
+2. resource table;
+3. internal names;
+4. offsets and sizes;
+5. compression;
+6. differences between `.erf`, `.rim` and `.gpu.rim`;
+7. override order among `packages`, `modules` and `Addins`.
 
-O parser de tabela já foi implementado para os layouts confirmados V2.0,
-V2.1 e para a tabela estrutural V2.2. Ele lê nomes, offsets e tamanhos das
-entradas sem ler os payloads. A camada de proteção do payload V2.2 continua
-sem interpretação.
+The table parser has already been implemented for the confirmed V2.0 and V2.1
+layouts and for the V2.2 structural table. It reads entry names, offsets and
+sizes without reading the payloads. The V2.2 payload protection layer remains
+uninterpreted.
 
-Também existe um modo de validação que verifica nomes, duplicatas, limites da
-tabela e se `offset + stored_bytes` permanece dentro do arquivo. Ele não lê o
-conteúdo dos payloads.
+There is also a validation mode that checks names, duplicates, table bounds and
+whether `offset + stored_bytes` stays inside the file. It does not read the
+payload contents.
 
 ```bash
 .venv/bin/dao-content-resource-inventory \
-  "/caminho/para/Dragon Age Ultimate Edition" \
+  "/path/to/Dragon Age Ultimate Edition" \
   --validate --pretty
 ```
 
-## V2.2 — estrutura observada
+## V2.2 — observed structure
 
-Amostras V2.2 possuem dados adicionais depois do cabeçalho comum:
+V2.2 samples have additional data after the common header:
 
-- um contador/campo adicional em `0x20`;
-- um valor adicional em `0x24`;
-- um bloco de 16 bytes que aparenta ser um hash/identificador;
-- nomes UTF-16LE em uma região posterior;
-- campos de tamanho e hashes adicionais junto às entradas;
-- payloads que não apresentam a mesma assinatura ou plaintext dos containers
-  V2.0/V2.1.
+- an additional counter/field at `0x20`;
+- an additional value at `0x24`;
+- a 16-byte block that appears to be a hash/identifier;
+- UTF-16LE names in a later region;
+- size fields and additional hashes next to the entries;
+- payloads that do not show the same signature or plaintext as the V2.0/V2.1
+  containers.
 
-O Toolset Wiki descreve esses campos como flags, module ID e digest de senha.
-As amostras locais são consistentes com essa estrutura: a tabela começa em
-`0x38`, cada entrada ocupa 76 bytes e o primeiro payload começa no fim da
-tabela. O parser registra esses metadados, mas não interpreta flags de
-proteção e não tenta descriptografar/descomprimir o conteúdo.
+The Toolset Wiki describes these fields as flags, module ID and password digest.
+The local samples are consistent with that structure: the table starts at
+`0x38`, each entry occupies 76 bytes and the first payload starts at the end of
+the table. The parser records this metadata, but does not interpret protection
+flags and does not attempt to decrypt/decompress the content.
 
-Para inspecionar uma tabela específica:
+To inspect a specific table:
 
 ```bash
 .venv/bin/dao-content-resource-inventory \
-  "/caminho/para/container.erf" \
-  --entries "/caminho/para/container.erf" --pretty
+  "/path/to/container.erf" \
+  --entries "/path/to/container.erf" --pretty
 ```
 
-Nenhum payload será extraído para o repositório. A implementação do parser
-deve continuar sendo código original que lê a instalação fornecida pelo
-usuário.
+No payload will be extracted into the repository. The parser implementation
+must remain original code that reads the installation supplied by the user.

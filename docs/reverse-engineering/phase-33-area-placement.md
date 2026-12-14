@@ -1,49 +1,49 @@
-# Fase 33 — Colocação de objetos de área
+# Phase 33 — Area object placement
 
-## O dado
+## The data
 
-Cada objeto colocado de um `.are` traz `XPosition`/`YPosition`/`ZPosition`
-(`float32` × 3) e `XOrientation`/`YOrientation`/`ZOrientation`/`WOrientation`
-(`float32` × 4) — o quaternion `(x, y, z, w)`. Confirmado nos dados reais:
-a maioria dos creatures de `urn200ar_ruined_temple.are` tem orientação
-identidade `(0, 0, 0, 1)`, e `urn200cr_cultist_archer` tem
-`(0, 0, -0.984808, 0.173648)`, ou seja `w = cos(80°)`, um giro de ~160° em Z.
+Each placed object in an `.are` carries `XPosition`/`YPosition`/`ZPosition`
+(`float32` × 3) and `XOrientation`/`YOrientation`/`ZOrientation`/`WOrientation`
+(`float32` × 4) — the quaternion `(x, y, z, w)`. Confirmed in the real data:
+most creatures in `urn200ar_ruined_temple.are` have identity
+orientation `(0, 0, 0, 1)`, and `urn200cr_cultist_archer` has
+`(0, 0, -0.984808, 0.173648)`, that is, `w = cos(80°)`, a ~160° rotation in Z.
 
-## O transform
+## The transform
 
-`placement_matrix(position, orientation)` (C++ `dao::render`, oracle Python
-`dao_port.placement`) constrói a matriz coluna-a-coluna `Mat4`: rotação do
-quaternion (normalizado; quaternion nulo degaba para translação pura) seguida
-da translação. O mundo é Z-up, então a rotação entra sem troca de eixos; quem
-renderiza malha Y-up compõe a troca por fora.
+`placement_matrix(position, orientation)` (C++ `dao::render`, Python oracle
+`dao_port.placement`) builds the column-by-column `Mat4`: rotation from the
+quaternion (normalized; a null quaternion degrades to pure translation) followed
+by the translation. The world is Z-up, so the rotation goes in without axis swap; whoever
+renders a Y-up mesh composes the swap outside.
 
-Ordem das operações é verificada por teste: `P · translate(1,0,0)` com giro de
-90° em Z coloca o ponto em `(10, 1, 0)`, não em `(11, 0, 0)`.
+The order of operations is verified by test: `P · translate(1,0,0)` with a 90°
+rotation in Z places the point at `(10, 1, 0)`, not at `(11, 0, 0)`.
 
-## Paridade
+## Parity
 
-O digest de objetos de área (`dao-area-objects` × `compare_area_objects.py`)
-passou a incluir os **16 floats** da matriz de colocação. Varredura completa:
-**680 áreas, arquivos idênticos** (nenhuma linha difere). Ou seja, a matriz é a
-mesma nos dois lados para cada objeto colocado da instalação.
+The area object digest (`dao-area-objects` × `compare_area_objects.py`)
+now includes the **16 floats** of the placement matrix. Full sweep:
+**680 areas, identical files** (no differing line). That is, the matrix is the
+same on both sides for each placed object in the installation.
 
-## No viewer
+## In the viewer
 
-`dao-view --area <nome> --object <n>` escolhe o n-ésimo creature/placeable
-colocado, aplica a matriz como transform de instância e centraliza a câmera na
-posição do objeto.
+`dao-view --area <name> --object <n>` selects the n-th placed creature/placeable,
+applies the matrix as the instance transform and centers the camera on the
+object position.
 
-- objeto com orientação identidade: render **pixel-idêntico** ao modelo sem
-  colocação (diferença média 0,000) — a translação realmente cancela com a
-  câmera;
-- objeto com giro de ~160°: diferença média 9,131 e o personagem aparece de
-  costas/três-quartos, coerente com o quaternion.
+- object with identity orientation: render **pixel-identical** to the model without
+  placement (mean difference 0,000) — the translation really cancels with the
+  camera;
+- object with a ~160° rotation: mean difference 9,131 and the character appears from
+  the back/three-quarter view, consistent with the quaternion.
 
-## O que ainda não existe
+## What does not exist yet
 
-- Colocar **todos** os atores de uma área de uma vez (hoje é um objeto por
-  execução).
-- O corpo continua montado em bind pose, sem transformações por osso: o
-  encaixe (e o clip de roupa) segue em aberto desde a fase 30.
-- Nada de LOD/streaming por distância; ver a correção da fase 28 (`_ll` não é
+- Placing **all** actors in an area at once (today it is one object per
+  run).
+- The body remains assembled in bind pose, without per-bone transforms: the
+  fit (and cloth clipping) has been open since phase 30.
+- No LOD/streaming by distance; see the phase 28 correction (`_ll` is not
   LOD).

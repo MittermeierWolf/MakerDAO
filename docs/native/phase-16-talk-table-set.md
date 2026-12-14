@@ -1,98 +1,97 @@
-# Núcleo nativo — Fase 16: conjunto de talk tables e locstrings
+# Native core — Phase 16: talk table set and locstrings
 
-## Escopo
+## Scope
 
-Esta fase conecta `LocName.string_ref` e `Description.string_ref` dos templates
-já ligados aos objetos de área a um conjunto explícito de talk tables. O
-objetivo não é adivinhar a ordem interna do engine, e sim:
+This phase connects `LocName.string_ref` and `Description.string_ref` of the templates
+already linked to area objects to an explicit set of talk tables. The goal is not to
+guess the engine's internal order, but to:
 
-- selecionar tabelas por escopo de conteúdo observado (pacotes da campanha,
-  diretório do módulo ativo e Addins habilitados);
-- exigir um idioma exato, sem inventar fallback de locale;
-- manter a variante `_f` separada do texto base;
-- expor conflitos e fontes em vez de resolver duplicatas por uma ordem não
-  observada;
-- deixar Offers fora do conjunto padrão, porque `OfferItem` não tem `Enabled`.
+- select tables by observed content scope (campaign packages,
+  active module directory and enabled Addins);
+- require an exact language, without inventing a locale fallback;
+- keep the `_f` variant separate from the base text;
+- expose conflicts and sources instead of resolving duplicates by an unobserved
+  order;
+- leave Offers out of the default set, because `OfferItem` has no `Enabled`.
 
-Nada na instalação é escrito. As tabelas são lidas em memória e apenas os
-textos referenciados pelos templates aparecem na saída opt-in.
+Nothing in the installation is written. The tables are read into memory and only the
+texts referenced by the templates appear in the opt-in output.
 
-## Layout observado
+## Observed layout
 
-A instalação tem 811 `.tlk`, todos `TLK V0.2` (GFF4). Os nomes seguem dois
-padrões:
+The installation has 811 `.tlk`, all `TLK V0.2` (GFF4). The names follow two
+patterns:
 
-- pacotes: `packages/<pacote>/data/talktables/<pacote>_<idioma>.tlk`;
-- módulos e Addins: `.../data/talktables/<nome>_<idioma>.tlk`;
-- o diretório `core` de um Addin usa `<addin>_c_<idioma>.tlk`.
+- packages: `packages/<package>/data/talktables/<package>_<language>.tlk`;
+- modules and Addins: `.../data/talktables/<name>_<language>.tlk`;
+- the `core` directory of an Addin uses `<addin>_c_<language>.tlk`.
 
-Cada tabela tem uma variante `_f` opcional, esparsa. Em inglês não existe
-`_f`: as 40 tabelas base selecionadas para a campanha não têm contraparte
-feminina. Nas outras línguas, as `_f` têm poucas entradas e nunca introduzem
-ids ausentes da base; o texto difere quando presente. Por isso `_f` é
-reportado como candidato separado, não como substituto automático.
+Each table has an optional, sparse `_f` variant. In English there is no
+`_f`: the 40 base tables selected for the campaign have no feminine
+counterpart. In the other languages, the `_f` have few entries and never introduce
+ids absent from the base; the text differs when present. Therefore `_f` is
+reported as a separate candidate, not as an automatic substitute.
 
-## Política de seleção
+## Selection policy
 
-`select_talk_table_paths` monta os diretórios a partir de:
+`select_talk_table_paths` builds the directories from:
 
-1. `packages/core/data/talktables` e os pacotes listados no `.cif`;
+1. `packages/core/data/talktables` and the packages listed in the `.cif`;
 2. `<module_directory>/data/talktables`;
-3. `Addins/<addin>/{core,module}/data/talktables` para Addins habilitados
-   (ou para a lista explícita `--addin`);
-4. `Offers/<offer>/{core,module}/data/talktables` somente quando o Offer é
-   passado explicitamente.
+3. `Addins/<addin>/{core,module}/data/talktables` for enabled Addins
+   (or for the explicit `--addin` list);
+4. `Offers/<offer>/{core,module}/data/talktables` only when the Offer is
+   passed explicitly.
 
-Dentro de cada diretório, o idioma é casado por sufixo exato `_<idioma>` e
-`_<idioma>_f`. Não há tentativa de `en-us` → `en` nem de base → outra língua.
-Essa é uma política documentada do port, não uma prova da ordem de carga do
-engine.
+Within each directory, the language is matched by the exact suffix `_<language>` and
+`_<language>_f`. There is no attempt at `en-us` → `en` or at base → another language.
+This is a documented port policy, not a proof of the engine load order.
 
-## Merge e conflitos
+## Merge and conflicts
 
-O conjunto carrega todas as tabelas selecionadas e indexa os ids em dois
-mapas: base e `_f`.
+The set loads all selected tables and indexes the ids in two
+maps: base and `_f`.
 
-- texto idêntico em várias tabelas: mantém o texto e todas as fontes;
-- textos diferentes para o mesmo id: `status = conflict`, sem escolher um
-  vencedor; `base_conflict`/`f_variant_conflict` marcam o lado afetado;
-- id só na variante `_f`: `f_variant_only`;
-- base e `_f` com textos diferentes: `f_variant_available`;
+- identical text in several tables: keeps the text and all sources;
+- different texts for the same id: `status = conflict`, without choosing a
+  winner; `base_conflict`/`f_variant_conflict` mark the affected side;
+- id only in the `_f` variant: `f_variant_only`;
+- base and `_f` with different texts: `f_variant_available`;
 - `0xFFFFFFFF`: `no_string_ref`;
-- id ausente: `not_found`.
+- absent id: `not_found`.
 
-No conjunto base inglês da campanha, os 237.587 ids não têm nenhum conflito de
-texto. A regra de conflito existe para idiomas/Addins em que isso não foi
-verificado, e para não transformar uma duplicata ambígua em resposta silenciosa.
+In the English base set of the campaign, the 237,587 ids have no text conflict.
+The conflict rule exists for languages/Addins where this has not been
+verified, and to avoid turning an ambiguous duplicate into a silent answer.
 
-## Resultado nos templates
+## Result in the templates
 
-A varredura dos templates legíveis encontrou 5.532 referências de `LocName`
-com id numérico (17 usam `0`/`0xFFFFFFFF`). Com o conjunto padrão da campanha
-(sem Offers), 5.521 resolvem e 11 não:
+The scan of the readable templates found 5,532 `LocName` references
+with a numeric id (17 use `0`/`0xFFFFFFFF`). With the campaign's default set
+(without Offers), 5,521 resolve and 11 do not:
 
-- 10 pertencem a recursos de Offers (`dao_prc_ocp_*`, `dao_prc_onrx_*`) que não
-  estão habilitados por padrão; passam a resolver quando o Offer é incluído;
-- 1 (`str200ip_sec_spl_fire.utp`, id 458760) não existe em nenhum `.tlk`
-  inglês da instalação, inclusive com Offers. Fica `not_found`.
+- 10 belong to Offer resources (`dao_prc_ocp_*`, `dao_prc_onrx_*`) that are not
+  enabled by default; they start to resolve when the Offer is included;
+- 1 (`str200ip_sec_spl_fire.utp`, id 458760) does not exist in any English `.tlk`
+  of the installation, even with Offers. It stays `not_found`.
 
-Em Redcliffe (`arl100ar_redcliffe_village`), os 102 templates únicos do
-catálogo têm 97 `LocName` e 48 `Description`; todas resolvem no conjunto
-padrão. O texto é preservado como armazenado, incluindo o NUL final observado
-nas entradas (`'Lloyd\x00'`).
+In Redcliffe (`arl100ar_redcliffe_village`), the 102 unique templates of the
+catalog have 97 `LocName` and 48 `Description`; all resolve in the default
+set. The text is preserved as stored, including the trailing NUL observed
+in the entries (`'Lloyd\x00'`).
 
-## API e ferramentas
+## API and tools
 
-- Python: `src/dao_port/talk_table_set.py` define `TalkTablePaths`,
-  `select_talk_table_paths`, `TalkTableSet`, `TalkStringResolution` e
+- Python: `src/dao_port/talk_table_set.py` defines `TalkTablePaths`,
+  `select_talk_table_paths`, `TalkTableSet`, `TalkStringResolution` and
   `load_runtime_talk_tables`. `AreaTemplateBindings.to_dict(talk_tables)`
-  acrescenta `loc_name_resolution`/`description_resolution` somente quando o
-  conjunto é passado.
-- C++: `native/include/dao/content/talk_table_set.hpp` e
-  `native/src/content/talk_table_set.cpp` implementam a mesma seleção e merge.
-- Runtime: `--resolve-locstrings` (requer `--templates` e `--language`)
-  acrescenta as resoluções por template; `--offer <nome>` inclui um Offer
-  explicitamente. Sem essas opções o JSON existente não muda.
+  adds `loc_name_resolution`/`description_resolution` only when the
+  set is passed.
+- C++: `native/include/dao/content/talk_table_set.hpp` and
+  `native/src/content/talk_table_set.cpp` implement the same selection and merge.
+- Runtime: `--resolve-locstrings` (requires `--templates` and `--language`)
+  adds the per-template resolutions; `--offer <name>` includes an Offer
+  explicitly. Without these options the existing JSON does not change.
 
 ```bash
 native/build/dao-runtime "<root>" --campaign \
@@ -103,39 +102,39 @@ native/build/dao-runtime "<root>" --campaign \
     --templates --resolve-locstrings --language en-us --offer dao_prc_ocp_1
 ```
 
-## Comparação e testes
+## Comparison and tests
 
-O comparador do runtime ganhou o cenário `campaign-locstrings`, que inclui um
-Offer explícito e compara o JSON completo Python/C++:
+The runtime comparator gained the `campaign-locstrings` scenario, which includes an
+explicit Offer and compares the complete Python/C++ JSON:
 
 ```text
-cenários do runtime      7
-checks                   7
-falhas                   0
+runtime scenarios      7
+checks                 7
+failures               0
 ```
 
-`tests/test_talk_table_set.py` cobre merge idêntico, conflito, `_f` separada,
-`f_variant_only`, `not_found`, sentinela, seleção por pacote/módulo/Addin e a
-exclusão/inclusão de Offers. O teste nativo `talk_table_set_tests.cpp` cobre a
-mesma política e as mesmas resoluções. A suíte após esta integração: **181
-testes Python e 16 executáveis nativos**, todos passando.
+`tests/test_talk_table_set.py` covers identical merge, conflict, separate `_f`,
+`f_variant_only`, `not_found`, sentinel, selection by package/module/Addin and the
+exclusion/inclusion of Offers. The native test `talk_table_set_tests.cpp` covers the
+same policy and the same resolutions. The suite after this integration: **181
+Python tests and 16 native executables**, all passing.
 
-## Limites
+## Limits
 
-- A ordem de carga das tabelas e a prioridade entre módulo, pacote e Addin não
-  foram observadas no engine; o merge só aceita duplicatas idênticas e marca o
-  resto como conflito.
-- Não há fallback de idioma nem de `_f`.
-- O texto não é normalizado (NULs permanecem); a decisão de exibição fica para
-  a camada de UI.
-- Offers continuam opt-in por falta de um bit `Enabled` observado no catálogo.
+- The table load order and the priority among module, package and Addin were not
+  observed in the engine; the merge only accepts identical duplicates and marks the
+  rest as a conflict.
+- There is no language or `_f` fallback.
+- The text is not normalized (NULs remain); the display decision is left to
+  the UI layer.
+- Offers remain opt-in for lack of an `Enabled` bit observed in the catalog.
 
-## Próximo
+## Next
 
-1. Conectar `Conversation`/`DialogResRef`/`EventScript` aos recursos
-   correspondentes sem afirmar semântica de execução não observada. Feito em
+1. Connect `Conversation`/`DialogResRef`/`EventScript` to the corresponding
+   resources without asserting unobserved execution semantics. Done in
    `docs/native/phase-17-template-references.md`.
-2. Confirmar por observação em runtime a ordem de busca dentro do pacote e a
-   ativação de módulos/Addins, hoje heurísticas.
-3. Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
-   antes de escrever esses leitores.
+2. Confirm by runtime observation the search order within the package and the
+   activation of modules/Addins, currently heuristics.
+3. Confirm in the PC files the mesh/model labels and the `CURV` curves
+   before writing those readers.

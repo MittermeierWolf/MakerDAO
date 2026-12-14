@@ -1,105 +1,105 @@
-# Fase 1 — Identidade e análise inicial do executável
+# Phase 1 — Executable identity and initial analysis
 
-Data da análise: 2026-11-16
+Analysis date: 2026-11-16
 
-## Artefato
+## Artifact
 
 ```text
 /mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition/bin_ship/DAOrigins.exe
 ```
 
-Identidade observada:
+Observed identity:
 
-| Campo | Valor |
+| Field | Value |
 |---|---|
 | SHA-256 | `400c2c9e97bb1a534121553be66f202429ef6f7320c93c86f9b7a491864647bd` |
-| Formato | PE32 |
-| Arquitetura | x86 / 32-bit |
-| Tamanho | 10.594.144 bytes |
+| Format | PE32 |
+| Architecture | x86 / 32-bit |
+| Size | 10.594.144 bytes |
 | Image base | `0x00400000` |
 | Entry point RVA | `0x009ED2EE` |
 | Entry point virtual | `0x00DED2EE` |
-| Seções observadas | 8 no carregamento Ghidra |
+| Observed sections | 8 in the Ghidra load |
 
-O timestamp PE é de 2 de novembro de 2011. Ele não comprova sozinho que a
-build é a v1.05; essa confirmação ainda deverá ser feita com os arquivos de
-patch e metadados da instalação.
+The PE timestamp is 2 November 2011. By itself it does not prove that the
+build is v1.05; that confirmation still has to be made with the patch files
+and the installation metadata.
 
-## Ambiente
+## Environment
 
-| Componente | Versão/localização |
+| Component | Version/location |
 |---|---|
 | REA | 6.9.0 |
-| Provedor | Ghidra 12.2 |
+| Provider | Ghidra 12.2 |
 | Java | Eclipse Temurin 25.0.5, 64-bit |
 | Host | Linux x86_64 |
 
-O Ghidra foi obtido do release oficial e verificado pelo SHA-256 publicado:
+Ghidra was obtained from the official release and verified against the published
+SHA-256:
 
 ```text
 2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
 ```
 
-O JDK foi verificado pelo SHA-256 do pacote Temurin usado:
+The JDK was verified against the SHA-256 of the Temurin package used:
 
 ```text
 68982529869257d0ee6b824ec5aa270ff8b118bb438670da0b97ebdab178d7fb
 ```
 
-## Inventário Ghidra/REA
+## Ghidra/REA inventory
 
-O auto-analysis terminou e a REA reportou:
+Auto-analysis finished and REA reported:
 
-- 538 procedimentos no inventário do provedor;
-- 11.530 strings definidas pelo Ghidra;
-- segmentos `Headers`, `.text`, `.rdata`, `.data`, `.tls`, `.rsrc`, `.reloc`
-  e `.bind`;
-- image base observada: `0x00400000`;
-- referência a `DragonAge.pdb`, GUID
-  `c71bab02-eb89-4dab-9cc4-8bd397ffd23e`, age `1`, com estado de carga
-  desconhecido.
+- 538 procedures in the provider inventory;
+- 11.530 strings defined by Ghidra;
+- segments `Headers`, `.text`, `.rdata`, `.data`, `.tls`, `.rsrc`, `.reloc`
+  and `.bind`;
+- observed image base: `0x00400000`;
+- reference to `DragonAge.pdb`, GUID
+  `c71bab02-eb89-4dab-9cc4-8bd397ffd23e`, age `1`, with unknown load
+  state.
 
-O inventário de procedimentos não deve ser interpretado como prova de que
-todos os procedimentos existentes foram descobertos. A própria REA classifica
-a cobertura de descoberta como desconhecida.
+The procedure inventory must not be interpreted as proof that every existing
+procedure was discovered. REA itself classifies discovery coverage as unknown.
 
 ## Entry point
 
-O endereço `0x00DED2EE` foi localizado pela busca do procedimento Ghidra
-`entry`. A análise retornou:
+The address `0x00DED2EE` was located by searching for the Ghidra procedure
+`entry`. The analysis returned:
 
 - 247 basic blocks;
-- 6.107 bytes de corpo em oito intervalos não contíguos;
-- 1 caller observado;
-- 3 callees resolvidos:
+- 6.107 bytes of body in eight non-contiguous ranges;
+- 1 observed caller;
+- 3 resolved callees:
   - `0x00DED005` — `FUN_00ded005`;
   - `0x00DED201` — `FUN_00ded201`;
   - `0x00DED267` — `FUN_00ded267`;
-- 66 chamadas sem destino resolvido;
-- 1.025 referências de saída observadas;
-- pseudocódigo disponível, mas não equivalente ao código-fonte original.
+- 66 calls with no resolved destination;
+- 1.025 observed outgoing references;
+- pseudocode available, but not equivalent to the original source code.
 
-### Interpretação inicial
+### Initial interpretation
 
-O entry point não aparenta ser diretamente o loop principal do jogo. O
-pseudocódigo decompilado mostra características de um bootstrap/loader:
+The entry point does not appear to be the game's main loop directly. The
+decompiled pseudocode shows characteristics of a bootstrap/loader:
 
-- cópia e transformação de dados embutidos;
-- validações internas;
-- alocação de memória executável;
-- validação da assinatura `MZ`/`PE` de uma imagem carregada;
-- cópia das seções da imagem;
-- aplicação de relocations;
-- resolução de imports;
-- seleção de uma função de inicialização indireta;
-- criação de estado compartilhado e sinalização de erro.
+- copying and transformation of embedded data;
+- internal validations;
+- executable memory allocation;
+- validation of the `MZ`/`PE` signature of a loaded image;
+- copying of the image sections;
+- relocation application;
+- import resolution;
+- selection of an indirect initialization function;
+- creation of shared state and error signalling.
 
-Essa interpretação é uma inferência baseada no pseudocódigo e nas chamadas
-observadas. Ainda não é uma identificação definitiva do módulo de gameplay.
+This interpretation is an inference based on the pseudocode and the observed
+calls. It is not yet a definitive identification of the gameplay module.
 
-O próximo alvo deve ser determinar qual endereço é chamado pelo loader depois
-da preparação da imagem e correlacioná-lo com os módulos exportados e com o
-carregamento de recursos.
+The next target must be to determine which address the loader calls after
+preparing the image, and to correlate it with the exported modules and with
+resource loading.
 
 ## Subsystems confirmed by string/import evidence
 
@@ -121,51 +121,51 @@ This establishes integration surfaces, not runtime call order. A string or
 import match alone does not prove that a subsystem is initialized on every
 execution path.
 
-## Subfunções do bootstrap
+## Bootstrap subfunctions
 
-As três subfunções resolvidas diretamente pelo entry point foram analisadas:
+The three subfunctions resolved directly by the entry point were analyzed:
 
-| Endereço | Nome Ghidra | Tamanho aproximado do pseudocódigo | Basic blocks | Observação |
+| Address | Ghidra name | Approximate pseudocode size | Basic blocks | Observation |
 |---|---|---:|---:|---|
-| `0x00DED005` | `FUN_00ded005` | 2.796 unidades | 41 | rotina auxiliar com fluxo interno resolvido |
-| `0x00DED201` | `FUN_00ded201` | 419 unidades | 5 | rotina auxiliar curta |
-| `0x00DED267` | `FUN_00ded267` | 468 unidades | 12 | rotina auxiliar curta |
+| `0x00DED005` | `FUN_00ded005` | 2.796 units | 41 | auxiliary routine with resolved internal flow |
+| `0x00DED201` | `FUN_00ded201` | 419 units | 5 | short auxiliary routine |
+| `0x00DED267` | `FUN_00ded267` | 468 units | 12 | short auxiliary routine |
 
-Os nomes acima são nomes automáticos do Ghidra, não nomes originais.
+The names above are automatic Ghidra names, not original names.
 
-## Evidências REA
+## REA evidence
 
-As evidências permanecem na sessão REA atual:
+The evidence remains in the current REA session:
 
 - overview: `ev_85a7d6edb555a322b44281d59a43fbb1cf9e1f8a4f2d1e1d02fc7b87e28ceb5b`
-- busca do entry point: `ev_3b5447f107a7ac847f3d5854e8fe46d8fa9e4f3382d46a05ea234a08d100b254`
-- análise do entry point: `ev_009edd462f7f667236e9bb972ae16dcf2fb67d2c705cf7b2befc214beb71261f`
-- callees do entry point: `ev_ea9082f0832cec07e9f9a2308be76348259046cf0d647266152ccff345351cfc`
+- entry point search: `ev_3b5447f107a7ac847f3d5854e8fe46d8fa9e4f3382d46a05ea234a08d100b254`
+- entry point analysis: `ev_009edd462f7f667236e9bb972ae16dcf2fb67d2c705cf7b2befc214beb71261f`
+- entry point callees: `ev_ea9082f0832cec07e9f9a2308be76348259046cf0d647266152ccff345351cfc`
 
-As evidências completas não são armazenadas no Git para evitar colocar
-pseudocódigo ou dados derivados do executável proprietário no repositório.
+The full evidence is not stored in Git, to avoid placing pseudocode or data
+derived from the proprietary executable in the repository.
 
-## Limitações e próximos alvos
+## Limitations and next targets
 
-Ainda não foi possível afirmar:
+It was not yet possible to state:
 
-- qual função corresponde ao `main` lógico da engine;
-- qual módulo contém o ciclo principal;
-- quais funções inicializam Direct3D, FMOD, PhysX, SpeedTree, Umbra e Bink;
-- quais rotinas implementam o sistema de recursos;
-- onde estão os alocadores e caches de longa duração;
-- se o PDB correspondente está disponível e pode ser usado legalmente;
-- quais partes da lógica estão em DLLs externas.
+- which function corresponds to the engine's logical `main`;
+- which module contains the main cycle;
+- which functions initialize Direct3D, FMOD, PhysX, SpeedTree, Umbra and Bink;
+- which routines implement the resource system;
+- where the long-lived allocators and caches are;
+- whether the corresponding PDB is available and can be used legally;
+- which parts of the logic live in external DLLs.
 
-Próxima investigação recomendada:
+Recommended next investigation:
 
-1. seguir os destinos indiretos e a imagem carregada pelo bootstrap;
-2. mapear as funções que referenciam as imports de Direct3D, FMOD e PhysX;
-3. analisar os exports `GThread`, `GSysFile`, `GBufferedFile`, `GImage`,
-   `GMatrix2D` e `GColor`;
-4. buscar strings relacionadas a configuração, recursos, módulos, saves e
-   inicialização;
-5. produzir um mapa de subsistemas antes de escrever o runtime do port.
+1. follow the indirect destinations and the image loaded by the bootstrap;
+2. map the functions that reference the Direct3D, FMOD and PhysX imports;
+3. analyze the `GThread`, `GSysFile`, `GBufferedFile`, `GImage`,
+   `GMatrix2D` and `GColor` exports;
+4. search for strings related to configuration, resources, modules, saves and
+   initialization;
+5. produce a subsystem map before writing the port runtime.
 
 String-search Evidence IDs for this pass:
 

@@ -1,411 +1,383 @@
-# Fase 27 — Inventário da GUI (Scaleform `.gfx`)
+# Phase 27 — GUI inventory (Scaleform `.gfx`)
 
-Status: inventário completo e leitor de contêiner/tags em Python
-(`native/tools/scan_gfx.py`). A renderização (formas, texto, imagens) ainda não
-existe — é o próximo bloco.
+Status: complete inventory and container/tag reader in Python
+(`native/tools/scan_gfx.py`). Rendering (shapes, text, images) does not exist yet — it is
+the next block.
 
-## Inventário da instalação
+## Installation inventory
 
-Índice completo: **225.128 nomes**, 55 extensões. Recursos relevantes para UI:
+Full index: **225,128 names**, 55 extensions. Resources relevant to the UI:
 
-| extensão | nº | o que é |
+| extension | no. | what it is |
 |----------|----|---------|
-| `.gfx` | 68 | filmes Scaleform da interface (menu, HUD, diálogo, mapas) |
-| `.ttf` | 2 | `nogard.ttf`, `nogard_text.ttf` (fonte solta em `gui.erf`) |
-| `.xml` | 702 | descritores de material (`*.mat.xml`), estados (`*.sta.xml`) e atlas de textura (`atl_*_dat.xml`) |
-| `.dds` | 39.839 | texturas, incluindo atlas de UI |
-| `.gda` | 3.488 | tabelas 2DA |
-| `.fxo` / `.fxe` | 544 / 59.634 | efeitos (VFX), não são UI |
+| `.gfx` | 68 | Scaleform movies of the interface (menu, HUD, dialog, maps) |
+| `.ttf` | 2 | `nogard.ttf`, `nogard_text.ttf` (loose font in `gui.erf`) |
+| `.xml` | 702 | material descriptors (`*.mat.xml`), states (`*.sta.xml`) and texture atlas (`atl_*_dat.xml`) |
+| `.dds` | 39,839 | textures, including UI atlases |
+| `.gda` | 3,488 | 2DA tables |
+| `.fxo` / `.fxe` | 544 / 59,634 | effects (VFX), not UI |
 
-Não há `.swf`, `.gui`, `.bik` nem extensão de áudio no índice. Ou seja:
+There is no `.swf`, `.gui`, `.bik` or audio extension in the index. That is:
 
-- a interface é **toda Scaleform GFx** (68 filmes), inclusive `mainmenu.gfx`,
+- the interface is **entirely Scaleform GFx** (68 movies), including `mainmenu.gfx`,
   `startmenu2.gfx`, `optionsmenu.gfx`, `credits.gfx`, `login*.gfx`;
-- não há vídeo Bink indexado — a abertura não depende de decodificador de vídeo;
-- não há banco de áudio indexado (a ser investigado à parte).
+- there is no indexed Bink video — the opening does not depend on a video decoder;
+- there is no indexed audio bank (to be investigated separately).
 
-## Formato do `.gfx`
+## `.gfx` format
 
-`mainmenu.gfx` começa com `CFX\x08` + `u32` (tamanho descomprimido) e um stream
-zlib. O payload descomprimido é um **SWF sem cabeçalho**: começa direto no RECT
-da moldura, seguido de frame rate (8.8 fixo), contagem de quadros e a lista de
-tags SWF padrão + extensões GFx (`>= 1000`).
+`mainmenu.gfx` starts with `CFX\x08` + `u32` (uncompressed size) and a zlib stream. The
+decompressed payload is a **headerless SWF**: it starts directly at the frame RECT,
+followed by the frame rate (8.8 fixed), the frame count and the list of standard SWF tags
++ GFx extensions (`>= 1000`).
 
-Exemplo (`mainmenu.gfx`): 60 fps, 10 quadros, 147.456 B descomprimidos, 276
-tags — `DefineSprite=92`, `ExportAssets=65`, `DoInitAction=65`,
-`DefineShape=12` (+2/3), `GfxExternalImage=11`, `DefineEditText=4`.
+Example (`mainmenu.gfx`): 60 fps, 10 frames, 147,456 B decompressed, 276 tags —
+`DefineSprite=92`, `ExportAssets=65`, `DoInitAction=65`, `DefineShape=12` (+2/3),
+`GfxExternalImage=11`, `DefineEditText=4`.
 
-Símbolos exportados: `__Packages.MainMenu`, `__Packages.GUISystem`,
-`__Packages.SoundEvents`, `Background`, `LoginWidget`, `PushButton*`,
-`Scrollbar*`, `TextField`. `startmenu2.gfx` (274 quadros) exporta os botões de
-módulo e os fundos `dxt1_cloud*.jpg/png` — o plano de fundo do menu é 2D (imagens
-GFx), não uma cena 3D.
+Exported symbols: `__Packages.MainMenu`, `__Packages.GUISystem`, `__Packages.SoundEvents`,
+`Background`, `LoginWidget`, `PushButton*`, `Scrollbar*`, `TextField`. `startmenu2.gfx`
+(274 frames) exports the module buttons and the `dxt1_cloud*.jpg/png` backgrounds — the
+menu background is 2D (GFx images), not a 3D scene.
 
-Fontes: `fonts_xx-xx.gfx` por idioma (contêm `DefineFont3`), mais `nogard.ttf`.
-Atlas: `atl_startmenu2_dxt1_dat.xml` / `atl_startmenu2_dxt5_dat.xml` mapeiam
-`startmenu2_*.dds`. Materiais de UI: `guimaterial.mat.xml`, `guiquadmaterial`,
-`mixgui*` (shaders de quad).
+Fonts: `fonts_xx-xx.gfx` per language (they contain `DefineFont3`), plus `nogard.ttf`.
+Atlas: `atl_startmenu2_dxt1_dat.xml` / `atl_startmenu2_dxt5_dat.xml` map
+`startmenu2_*.dds`. UI materials: `guimaterial.mat.xml`, `guiquadmaterial`, `mixgui*`
+(quad shaders).
 
-## Leitor (`native/tools/scan_gfx.py`)
+## Reader (`native/tools/scan_gfx.py`)
 
-- `decompress_cfx`: valida `CFX`, infla o zlib.
-- `read_header`: fps, quadros, offset das tags.
-- `iter_tags`: tags curtas/longas até `End`.
-- `exports`: `ExportAssets` (id + nome) e `SymbolClass`.
-- `--gfx <nome>`: detalha um filme; sem argumento, varre os 68.
+- `decompress_cfx`: validates `CFX`, inflates the zlib.
+- `read_header`: fps, frames, tag offset.
+- `iter_tags`: short/long tags until `End`.
+- `exports`: `ExportAssets` (id + name) and `SymbolClass`.
+- `--gfx <name>`: details one movie; with no argument, scans all 68.
 
-Varredura: **68 arquivos, 0 erros, 38.459 tags**;
-`DefineSprite=8.683`, `PlaceObject2=6.374`, `ShowFrame=6.304`,
-`ExportAssets=5.256`, `DoInitAction=5.045`, `DefineShape=2.427` (+106 `Shape3`),
-`GfxExternalImage=2.014`, `DefineEditText=706`.
+Scan: **68 files, 0 errors, 38,459 tags**;
+`DefineSprite=8,683`, `PlaceObject2=6,374`, `ShowFrame=6,304`, `ExportAssets=5,256`,
+`DoInitAction=5,045`, `DefineShape=2,427` (+106 `Shape3`), `GfxExternalImage=2,014`,
+`DefineEditText=706`.
 
-Testes: `tests/test_gfx.py`.
+Tests: `tests/test_gfx.py`.
 
-## Plano para a primeira tela
+## Plan for the first screen
 
-1. **Feito**: contêiner `CFX`, cabeçalho e tags.
-2. Formas: `DefineShape/2/3/4` (edge lists) → triângulos com fill/bitmap.
-3. Sprites: `DefineSprite` + `PlaceObject2/3` (matriz, profundidade, ratio).
-4. Texto: `DefineEditText` + `DefineFont3`/`DefineFont2` (glifos) ou `nogard.ttf`.
-5. Imagens externas: `GfxExternalImage` + `atl_*_dat.xml` + `.dds`.
-6. Rasterizar com o z-buffer existente (quad 2D) → PNG do `mainmenu.gfx`.
-7. Depois: entrada/estado do menu, som e o restante do front-end.
+1. **Done**: `CFX` container, header and tags.
+2. Shapes: `DefineShape/2/3/4` (edge lists) → triangles with fill/bitmap.
+3. Sprites: `DefineSprite` + `PlaceObject2/3` (matrix, depth, ratio).
+4. Text: `DefineEditText` + `DefineFont3`/`DefineFont2` (glyphs) or `nogard.ttf`.
+5. External images: `GfxExternalImage` + `atl_*_dat.xml` + `.dds`.
+6. Rasterize with the existing z-buffer (2D quad) → PNG of `mainmenu.gfx`.
+7. Then: menu input/state, sound and the rest of the front-end.
 
-## Leitor de quadro (em andamento)
+## Frame reader (in progress)
 
-`src/dao_port/gfx.py` implementa o caminho `CFX`→SWF→tags, listas de exibição
-(`DefineSprite`/`PlaceObject2`), formas com preenchimento sólido (parcial),
-imagens externas (`GfxExternalImage`, id + largura/altura + nome) e um
-rasterizador em software (preenchimento par-ímpar com alpha e amostragem afim de
-imagem), com escrita de PNG. `native/tools/render_gfx.py` renderiza o primeiro
-quadro e `--contact` monta uma folha com as imagens do filme.
+`src/dao_port/gfx.py` implements the `CFX`→SWF→tags path, display lists
+(`DefineSprite`/`PlaceObject2`), shapes with solid fill (partial), external images
+(`GfxExternalImage`, id + width/height + name) and a software rasterizer (even-odd fill
+with alpha and affine image sampling), with PNG output. `native/tools/render_gfx.py`
+renders the first frame and `--contact` builds a sheet with the movie's images.
 
-Verificado com sucesso:
+Successfully verified:
 
-- `GfxExternalImage` lido corretamente (ex.: `MainMenu_I1C.dds`, 294×57);
-- nomes resolvidos pelo atlas `atl_shared_dxt5_dat.xml` → páginas
-  `atl_shared_dxt5_*.dds`, recortadas e decodificadas;
-- folha de contato do `mainmenu.gfx`: 10 imagens, 1413×1688, mostrando a arte
-  real do menu (barras de botão, filigranas, emblema) —
-  `native/build/scratch/mainmenu_images.png`.
+- `GfxExternalImage` read correctly (e.g. `MainMenu_I1C.dds`, 294×57);
+- names resolved through the atlas `atl_shared_dxt5_dat.xml` → pages
+  `atl_shared_dxt5_*.dds`, cropped and decoded;
+- contact sheet of `mainmenu.gfx`: 10 images, 1413×1688, showing the real menu art
+  (button bars, filigree, emblem) — `native/build/scratch/mainmenu_images.png`.
 
-Ainda **não** renderiza o quadro do menu: a decodificação de formas está
-parcial. Diagnóstico em 476 `DefineShape` das 68 películas: 85 produzem
-polígonos, 391 ficam vazias, 1.220 estouram o bitstream e ~300 caem em códigos
-de preenchimento inesperados (0x14, 0xd5, …). Ou seja, o alinhamento/leitura dos
-registros de forma (e dos preenchimentos bitmap/gradiente) ainda não está
-correto; sem isso, o `mainmenu.gfx` rende só o fundo.
+It still does **not** render the menu frame: shape decoding is partial. Diagnosis across
+476 `DefineShape` of the 68 movies: 85 produce polygons, 391 come out empty, 1,220 overrun
+the bitstream and ~300 hit unexpected fill codes (0x14, 0xd5, …). That is, the
+alignment/reading of the shape records (and of the bitmap/gradient fills) is not yet
+correct; without that, `mainmenu.gfx` yields only the background.
 
-Próximo passo: corrigir o parsing dos registros (`SHAPERECORD`,
-`FILLSTYLEARRAY`) contra a especificação, desenhar preenchimentos bitmap pelo
-atlas e depois texto (`DefineEditText`/`DefineFont3`).
+Next step: fix the parsing of the records (`SHAPERECORD`, `FILLSTYLEARRAY`) against the
+specification, draw bitmap fills through the atlas and then text
+(`DefineEditText`/`DefineFont3`).
 
-Diagnóstico de um caso isolado (shape 10, quadrado 64×64 verde do
-`mainmenu.gfx`): preenchimentos e `NUMFILLBITS` batem (1 fill RGB 0,204,0;
-fb=1, lb=0) e o `MoveTo` decodifica exatamente (1280,1280), o canto inferior
-direito. A primeira aresta deveria ser δx = −1280 (0xB00 em 12 bits), e esse
-padrão aparece no bitstream **exatamente 2 bits depois** de onde o cabeçalho da
-aresta (tipo 1 + reta 1 + `NumBits` 4) termina.
+Diagnosis of an isolated case (shape 10, 64×64 green square of the `mainmenu.gfx`): fills
+and `NUMFILLBITS` match (1 fill RGB 0,204,0; fb=1, lb=0) and the `MoveTo` decodes exactly
+(1280,1280), the bottom-right corner. The first edge should be δx = −1280 (0xB00 in
+12 bits), and that pattern appears in the bitstream **exactly 2 bits after** where the edge
+header (type 1 + straight 1 + `NumBits` 4) ends.
 
-Experimento dos 2 bits: aplicado sobre as **2.424** formas das 68 películas.
-Pular 2 bits no cabeçalho da aresta piora o resultado (227 → 171 formas com
-pontos; 40 → 46 fechadas) e alinhar a matriz dos preenchimentos ou usar RGBA na
-v1 não muda nada. Hipótese rejeitada; o desvio visto no shape 10 é local, não
-global.
+The 2-bit experiment: applied over the **2,424** shapes of the 68 movies. Skipping 2 bits
+in the edge header makes the result worse (227 → 171 shapes with points; 40 → 46 closed)
+and aligning the fill matrix or using RGBA in v1 changes nothing. Hypothesis rejected;
+the deviation seen in shape 10 is local, not global.
 
-Pivô pragmático: os **cabeçalhos** de forma (bounds + `FILLSTYLEARRAY`) são
-confiáveis, e os ids de preenchimento bitmap batem com os ids de
-`GfxExternalImage` (ex.: forma 29 → bitmap 28, bounds 5880×1140 = 294×57 px).
-O leitor agora guarda bounds e fills mesmo quando o registros estouram e compõe
-cada bitmap sobre o retângulo de bounds. O primeiro quadro do `mainmenu.gfx`
-passa a mostrar os ornatos laterais espelhados e uma barra inferior, mas ainda
-sem painel central, botões e texto — falta decodificar de fato os registros de
-aresta e a matriz do preenchimento bitmap. Artefato:
-`native/build/scratch/mainmenu.png`.
+Pragmatic pivot: the shape **headers** (bounds + `FILLSTYLEARRAY`) are reliable, and the
+bitmap fill ids match the `GfxExternalImage` ids (e.g. shape 29 → bitmap 28, bounds
+5880×1140 = 294×57 px). The reader now keeps bounds and fills even when the records
+overrun and composites each bitmap over the bounds rectangle. The first frame of
+`mainmenu.gfx` now shows the mirrored side ornaments and a bottom bar, but still without
+the central panel, buttons and text — the edge records and the bitmap fill matrix still
+need to be actually decoded. Artifact: `native/build/scratch/mainmenu.png`.
 
-## Harness de regressão
+## Regression harness
 
-`native/tools/check_gfx_shapes.py` varre as 68 películas e mede o decodificador
-de formas: quantas chegam ao `End`, quantas produzem polígonos, quantos polígonos
-fecham e a distribuição de erros.
+`native/tools/check_gfx_shapes.py` scans the 68 movies and measures the shape decoder: how
+many reach `End`, how many produce polygons, how many polygons close and the error
+distribution.
 
-Estado atual (após a correção das arestas):
+Current state (after the edge fix):
 
     shapes 2461 · complete 2286 (92.9%) · with_polygons 551 · closed 550
     codes 2=2292 32=101 83=37 22=31
     errors overrun x72 | fill 0xb7 x17 | 0x1 x9 | 0xa0 x8 | 0x80 x5 ...
 
-**Causa raiz encontrada**: a aresta reta do SWF carrega `GeneralLineFlag` e, se
-ele for 0, um `VertLineFlag`; o delta do eixo que não muda **não é gravado**.
-O leitor lia sempre dois deltas, o que desalinhava o bitstream em quase todas as
-formas. Com a regra correta, o shape 10 (quadrado 64×64) decodifica exatamente os
-quatro pontos do SVG do FFDec.
+**Root cause found**: the SWF straight edge carries `GeneralLineFlag` and, if it is 0, a
+`VertLineFlag`; the delta of the axis that does not change **is not stored**. The reader
+always read two deltas, which misaligned the bitstream in almost all shapes. With the
+correct rule, shape 10 (64×64 square) decodes exactly the four points of FFDec's SVG.
 
-Como foi encontrado: leitura da implementação de referência do JPEXS/FFDec
-(`StraightEdgeRecord`/`StyleChangeRecord`, LGPL) **apenas como fato de formato**;
-o código do port é próprio. O harness e os SVGs exportados servem de teste de
-regressão.
+How it was found: reading the JPEXS/FFDec reference implementation
+(`StraightEdgeRecord`/`StyleChangeRecord`, LGPL) **only as format fact**; the port's code
+is its own. The harness and the exported SVGs serve as a regression test.
 
-Resultados negativos anteriores (mantidos para não repetir): contagens estendidas
-em little-endian, alinhamento de `NEWSTYLES`, largura fixa do índice de
-preenchimento e pular 2 bits na aresta — nenhum melhorava o índice.
+Previous negative results (kept so as not to repeat them): extended counts in
+little-endian, `NEWSTYLES` alignment, fixed fill-index width and skipping 2 bits in the
+edge — none improved the index.
 
-Restante (7%): formas com line styles de v4 (`DefineShape4`) e alguns
-preenchimentos não sólidos ainda caem em códigos inesperados (0xb7, 0xa0, 0x80).
+Remaining (7%): shapes with v4 line styles (`DefineShape4`) and some non-solid fills still
+hit unexpected codes (0xb7, 0xa0, 0x80).
 
-## Oráculo externo (FFDec) e o que ele revelou
+## External oracle (FFDec) and what it revealed
 
-O decodificador de formas foi comparado com o FFDec/JPEXS 21.0.0 (Java),
-instalado apenas em `native/build/scratch/tools/` (fora do git). Fluxo:
+The shape decoder was compared with FFDec/JPEXS 21.0.0 (Java), installed only in
+`native/build/scratch/tools/` (outside git). Flow:
 
-    # 1. reconstruir SWFs a partir do contêiner CFX
+    # 1. rebuild SWFs from the CFX container
     native/tools/extract_gfx.py "<root>" mainmenu.gfx mainmenu.swf
-    native/tools/extract_gfx.py "<root>" gfxfontlib.gfx gfxfontlib.swf   # import de fontes
+    native/tools/extract_gfx.py "<root>" gfxfontlib.gfx gfxfontlib.swf   # font import
 
-    # 2. exportar oráculos
+    # 2. export oracles
     java -jar ffdec.jar -export frame  out/frames  mainmenu.swf
     java -jar ffdec.jar -export shape  out/shapes  mainmenu.swf
     java -jar ffdec.jar -export script out/scripts mainmenu.swf
 
-Achados:
+Findings:
 
-- o import `gfxfontlib.swf` precisa estar ao lado do arquivo (senão o FFDec
-  pergunta pelo arquivo); reconstruí-lo resolve.
-- **os quadros estáticos são placeholders**: o FFDec renderiza o frame 1 como
-  blocos vermelhos, não como menu. O menu é montado em ActionScript 2 em tempo
-  de execução.
-- `-export script` produz **92 scripts AS2**, incluindo `__Packages/MainMenu.as`
-  (`class MainMenu extends Scene`), `__Packages/GUISystem.as` e o framework
-  `GUI.FocusContainer.*`. `MainMenu.StartScene_Default` cria contextos,
-  contêineres geométricos e chama `ExternalCommands.*` (API do motor).
-- `-export shape` dá a geometria exata por forma (ex.: `10.svg` = quadrado
-  64×64 `#00cc00`, deltas −1280,0 / 0,−1280 / +1280,0 / 0,+1280 em twips), que
-  serve de oráculo para corrigir `SHAPERECORD`.
+- the `gfxfontlib.swf` import must be next to the file (otherwise FFDec asks for the
+  file); rebuilding it solves this.
+- **the static frames are placeholders**: FFDec renders frame 1 as red blocks, not as a
+  menu. The menu is assembled in ActionScript 2 at runtime.
+- `-export script` produces **92 AS2 scripts**, including `__Packages/MainMenu.as`
+  (`class MainMenu extends Scene`), `__Packages/GUISystem.as` and the framework
+  `GUI.FocusContainer.*`. `MainMenu.StartScene_Default` creates contexts, geometric
+  containers and calls `ExternalCommands.*` (engine API).
+- `-export shape` gives the exact geometry per shape (e.g. `10.svg` = 64×64 square
+  `#00cc00`, deltas −1280,0 / 0,−1280 / +1280,0 / 0,+1280 in twips), which serves as an
+  oracle to fix `SHAPERECORD`.
 
-Consequência de escopo: a tela inicial depende de (a) renderizar formas/texto e
-(b) interpretar AS2 (ou reimplementar o framework `GUI.FocusContainer` e a API
-`ExternalCommands`). Não é apenas um problema de formato.
+Scope consequence: the title screen depends on (a) rendering shapes/text and (b)
+interpreting AS2 (or reimplementing the `GUI.FocusContainer` framework and the
+`ExternalCommands` API). It is not only a format problem.
 
-## Texto (`DefineEditText` / `DefineFont3`)
+## Text (`DefineEditText` / `DefineFont3`)
 
-- `parse_edit_text` está verificado por teste (id, bounds, flags de 16 bits,
-  fontId, altura, cor RGBA, layout, texto). No `mainmenu.gfx` há 4 campos, ex.:
-  `?LOGIN?` em markup `<p align="left"><font face="$TitleFont" …>`, fonte 6.
-- Fontes vêm por import: `ImportAssets2` → `gfxfontlib.swf`; `link_imports`
-  mapeia `$TitleFont` (id 1) e `$BodyFont` (id 2) da biblioteca. Corrigido o
-  defeito de offsets **UI32 little-endian** (a fonte id 1 não parseava).
-- `parse_font` extrai glifos (shape records, sem arrays de estilo), tabela de
-  códigos, avanços e `ascent/descent`; unidade de em = 20480 para `DefineFont3`.
-- **Pendente**: a geometria dos glifos está resolvida — os offsets da fonte são
-  relativos ao **início da tabela de offsets** (não ao início da tag) e a tabela
-  de códigos à mesma base; os glifos usam `numFillBits=1/numLineBits=0` e **Y
-  cresce para baixo**. `L` = 268 pontos, `M` = 722; um teste de desenho produz
-  2.098 pixels numa tela de prova. No quadro estático do `mainmenu` não aparece
-  texto: os dois campos alcançáveis são markup (`?LOGIN?`) do widget de login,
-  provavelmente ocultos no frame 0. Falta tratar alinhamento/margens, kerning e
-  `<font size/color>` do markup.
-- **Bug encontrado no caminho**: `DefineSprite` perde o estado entre frames —
-  corrigido: `PlaceObject2`/`3` sem personagem (moves) passaram a fazer merge no
-  slot em vez de substituí-lo (`has_character/has_matrix/has_ratio`), e o
-  `char 0` desapareceu (mainmenu 0/407, load_town 0/4728, load_light 0/96).
-- **UI a partir do próprio timeline (rumo ao 1:1)**: as posições não são
-  inventadas — os clipes já estão no filme (`ResumeGame_mc`, `SaveGame_mc`, …) e
-  o AS2 só faz `SetText(Localization.Strings.LOC_*)`. `Placement` agora carrega
-  o **nome de instância** (PlaceObject2/3 `HasName`) e `_draw_display` aceita
-  `labels` (substitui o texto pelo nome do ancestral) e `frame_overrides`
-  (escolhe o frame do sprite, ex. `Menu_mc` frame 12, onde o menu já deslizou).
-  Corrigido também o erro de unidades: matrizes vinham em twips e os pontos já
-  em pixels, o que jogava texto/objetos aninhados para fora da tela.
-  Resultado verificado em `mainmenu.gfx` (é o menu de pausa, não a tela título):
-  seis botões nas posições do timeline, rótulos vindos do **talk table**
-  (`Resume Game`, `Save Game`, `Load Game`, `Options`, `Player Profile`,
-  `Exit Game`). Pendente: retângulo preto (fill de bitmap sem geometria) e o
-  widget de login no canto.
-- **Tela título** é `startmenu2.gfx`: botões New Game/Load Game/Options/DLC/
-  Credits/Quit (`StartMenu.as`). Verificada por render: fundo (nuvens + espada),
-  logo e rótulos nas posições do timeline. No caminho foram corrigidos: nomes de
-  imagem GPEX (duas strings com tamanho — origem + página do atlas), frames do
-  root (274; o laço reutilizava `frame_count` do `DefineSprite`), e
-  **color transform** (`CXFORMWITHALPHA`: alpha mult/add por placement, herdado).
-  Como a revelação do menu é tween de AS2, o frame estático usa overrides de
-  estado (`BlackContainer` 0, botões/logo 1) documentados no perfil.
-- **Máscaras e blend**: implementados `ClipDepth` (PlaceObject2/3; o intervalo
-  de profundidades mascarado é renderizado num buffer e composto pela cobertura
-  do shape-máscara) e `BlendMode` (`multiply`/`screen`/`add`) em imagens e no
-  preenchimento por bitmap. Ainda assim o logo do `startmenu2.gfx` sai sobre um
-  retângulo bege: ele é o shape 179 com fill de bitmap `startmenu2_IB2.dds`
-  (sem alfa no atlas e sem blend no placement); forçar `multiply` **não**
-  resolveu — é uma máscara de alfa em outro nível (provavelmente o sprite
-  `LogoG_mc` recortado por `182`/`181`, que é outra animação). Pendente.
-- **Bitmap fills: geometria resolvida (97,9%)**. Causa raiz do desalinhamento: o
-  `LINESTYLEARRAY` começa em **fronteira de byte**, então sobram até 4 bits de
-  padding após a última MATRIX de fill (o shape 207 dava `numFillBits=0`).
-  Corrigido `_read_styles_stream` (align antes do line count e no fim) e o
-  `StateNewStyles` (align + `close_all()` antes de trocar a tabela de fills).
-  Harness: **2.410/2.461 completos (97,9%)**, **2.390 com polígonos** (era 551),
-  2.389 fechados; shape 207 agora bate com o SVG do FFDec (quatro faixas com
-  bitmaps 2/3/4). Teste unitário cobre o padding.
-- **Compositing por bitmap agora usa MATRIX + stencil (e funciona)**. O erro
-  final era de unidade: a MATRIX do fill está em twips, então em espaço de
-  pixel ela precisa ser dividida por 20 em **todos** os termos (a,b,c,d,tx,ty),
-  não só na translação. Com isso o fundo do `startmenu2` (quatro faixas de atlas
-  escaladas ≈24,4 para caber em 2.495 px) volta a cobrir o palco, e o cenário
-  (nuvens, penhasco, espada) aparece no frame estático. Resta o retângulo
-  branco atrás do logo (`startmenu2_IB2.dds`), que é arte/blend específico do
-  logo, não do compositing.
-- **Camada branca atrás do logo (nuvem)**: `dxt1_cloud2.png` não é matte uniforme
-  (média 125, 34% dos pixels >235) e o placement é um `PlaceObject2` **sem**
-  blend nem color transform, então desenhá-la opaca é o que o SWF diz. Forçar
-  `multiply` remove a faixa branca (2.656 → 143 px claros no topo) mas escurece
-  a cena; nenhum script AS2 menciona `blendMode`. Hipótese: a camada é um matte
-  de nuvem usado pelo runtime/shader, não pelo display list. Faixa branca atual:
-  bbox 246..1022 × 0..274, coincidindo com a banda de cloud2 esticada.
-- **Estados de botão**: `RollOver_mc` é a arte do estado normal (contém o
-  `ButtonText_MC`); `Down_mc`/`Disable_mc` são sobreposições que o AS2 liga por
-  estado. O render usa `hidden` para Down e `only_under` para desenhar
-  `Disable_mc` apenas sob `LoadGameButton` (sem save), mais `dimmed` para o
-  texto. Também corrigido: `align=1` (direita) agora posiciona o texto (antes só
-  `align=2` era tratado) e o rótulo injetado usa o dourado do tema em vez da cor
-  do markup-template (`#331a00`). Resultado verificado: lista dourada,
-  alinhada à direita dentro das barras, com "Load Game" esmaecido.
-- **Foco/hover**: o brilho dourado é o **último frame** da arte do botão (sprite
-  `140`, frame 13, onde entra o clipe 139). Implementado `focus=(ancestral,
-  {char: frame})` e o perfil usa `NewGameButton` → frame 13, reproduzindo o
-  realce da primeira entrada.
-- **Resolução/16:9**: `menu_shell --size 1920x1080` renderiza no palco alvo com
-  os comportamentos equivalentes a `ScaleToScreen` (fundo esticado) e
-  `AlignedLayout` (`StartButtons` canto inferior direito, login inferior
-  esquerdo), usando o delta entre o palco autorado (1024×768) e o alvo. Sem o
-  `--size` o filme continua nativo. `--stretch` faz reamostragem bilinear
-  (`resize_rgba`) quando se quer apenas escalar.
-- **Comparação com screenshot retail (16:9, grade 48×27)**: diferença média por
-  canal 18/255 com `Cloud2_mc` oculto. Alternativa `multiply` na camada de
-  nuvem baixa para 14,7, mas deixa uma borda retangular visível no céu (a
-  textura não cobre o palco), então a escolha foi ocultar. Regiões: esquerda
-  41 vs 35, topo-direito 58 vs 27 (céu mais claro — provável gamma/vignette do
-  console), base 11 vs 7.
-- **FFDec como oráculo do quadro estático**: a exportação de frames do
-  `mainmenu.gfx` sai como retângulos vermelhos/cinza chapados — o FFDec também
-  não resolve as imagens externas da GFx (fills de bitmap viram placeholders).
-  Ou seja, a geometria (dois blocos espelhados) bate com o nosso render, mas
-  nenhum dos dois reproduz a arte final: o conteúdo real é montado por AS2.
+- `parse_edit_text` is verified by test (id, bounds, 16-bit flags, fontId, height, RGBA
+  color, layout, text). In `mainmenu.gfx` there are 4 fields, e.g.: `?LOGIN?` in
+  `<p align="left"><font face="$TitleFont" …>` markup, font 6.
+- Fonts come by import: `ImportAssets2` → `gfxfontlib.swf`; `link_imports` maps
+  `$TitleFont` (id 1) and `$BodyFont` (id 2) from the library. Fixed the **little-endian
+  UI32** offset defect (font id 1 was not parsing).
+- `parse_font` extracts glyphs (shape records, no style arrays), the code table, advances
+  and `ascent/descent`; the em unit is 20480 for `DefineFont3`.
+- **Pending**: the glyph geometry is solved — the font offsets are relative to the **start
+  of the offset table** (not the start of the tag) and the code table to the same base; the
+  glyphs use `numFillBits=1/numLineBits=0` and **Y grows downward**. `L` = 268 points,
+  `M` = 722; a drawing test produces 2,098 pixels on a test screen. In the static frame of
+  `mainmenu` no text appears: the two reachable fields are markup (`?LOGIN?`) of the login
+  widget, probably hidden in frame 0. Still missing: handling alignment/margins, kerning
+  and `<font size/color>` from the markup.
+- **Bug found along the way**: `DefineSprite` loses state between frames — fixed:
+  `PlaceObject2`/`3` without a character (moves) now merge into the slot instead of
+  replacing it (`has_character/has_matrix/has_ratio`), and `char 0` disappeared
+  (mainmenu 0/407, load_town 0/4728, load_light 0/96).
+- **UI from the timeline itself (toward 1:1)**: the positions are not invented — the clips
+  are already in the movie (`ResumeGame_mc`, `SaveGame_mc`, …) and the AS2 only does
+  `SetText(Localization.Strings.LOC_*)`. `Placement` now carries the **instance name**
+  (PlaceObject2/3 `HasName`) and `_draw_display` accepts `labels` (replaces the text with
+  the ancestor's name) and `frame_overrides` (chooses the sprite's frame, e.g. `Menu_mc`
+  frame 12, where the menu has already slid in). Also fixed the unit error: matrices came
+  in twips and the points already in pixels, which threw nested text/objects off-screen.
+  Result verified in `mainmenu.gfx` (it is the pause menu, not the title screen): six
+  buttons at the timeline positions, labels coming from the **talk table** (`Resume Game`,
+  `Save Game`, `Load Game`, `Options`, `Player Profile`, `Exit Game`). Pending: black
+  rectangle (bitmap fill without geometry) and the login widget in the corner.
+- **Title screen** is `startmenu2.gfx`: New Game/Load Game/Options/DLC/Credits/Quit
+  buttons (`StartMenu.as`). Verified by render: background (clouds + sword), logo and
+  labels at the timeline positions. Along the way, fixed: GPEX image names (two strings
+  with size — origin + atlas page), root frames (274; the loop was reusing the
+  `DefineSprite`'s `frame_count`), and **color transform** (`CXFORMWITHALPHA`: per-placement
+  alpha mult/add, inherited). Since the menu reveal is an AS2 tween, the static frame uses
+  state overrides (`BlackContainer` 0, buttons/logo 1) documented in the profile.
+- **Masks and blend**: implemented `ClipDepth` (PlaceObject2/3; the masked depth range is
+  rendered into a buffer and composited by the mask shape's coverage) and `BlendMode`
+  (`multiply`/`screen`/`add`) on images and in the bitmap fill. Even so the
+  `startmenu2.gfx` logo comes out over a beige rectangle: it is shape 179 with a
+  `startmenu2_IB2.dds` bitmap fill (no alpha in the atlas and no blend in the placement);
+  forcing `multiply` did **not** solve it — it is an alpha mask at another level (probably
+  the `LogoG_mc` sprite clipped by `182`/`181`, which is another animation). Pending.
+- **Bitmap fills: geometry solved (97.9%)**. Root cause of the misalignment: the
+  `LINESTYLEARRAY` starts at a **byte boundary**, so up to 4 padding bits remain after the
+  last fill MATRIX (shape 207 gave `numFillBits=0`). Fixed `_read_styles_stream` (align
+  before the line count and at the end) and `StateNewStyles` (align + `close_all()` before
+  swapping the fill table). Harness: **2,410/2,461 complete (97.9%)**, **2,390 with
+  polygons** (was 551), 2,389 closed; shape 207 now matches FFDec's SVG (four bands with
+  bitmaps 2/3/4). Unit test covers the padding.
+- **Per-bitmap compositing now uses MATRIX + stencil (and works)**. The final error was one
+  of units: the fill MATRIX is in twips, so in pixel space it must be divided by 20 in
+  **all** terms (a,b,c,d,tx,ty), not only in the translation. With that, the `startmenu2`
+  background (four atlas bands scaled ≈24.4 to fit in 2,495 px) covers the stage again,
+  and the scenery (clouds, cliff, sword) appears in the static frame. What remains is the
+  white rectangle behind the logo (`startmenu2_IB2.dds`), which is art/blend specific to
+  the logo, not to the compositing.
+- **White layer behind the logo (cloud)**: `dxt1_cloud2.png` is not a uniform matte (mean
+  125, 34% of pixels >235) and the placement is a `PlaceObject2` **without** blend or
+  color transform, so drawing it opaque is what the SWF says. Forcing `multiply` removes
+  the white band (2,656 → 143 light px at the top) but darkens the scene; no AS2 script
+  mentions `blendMode`. Hypothesis: the layer is a cloud matte used by the
+  runtime/shader, not by the display list. Current white band: bbox 246..1022 × 0..274,
+  coinciding with the stretched cloud2 band.
+- **Button states**: `RollOver_mc` is the normal-state art (it contains the
+  `ButtonText_MC`); `Down_mc`/`Disable_mc` are overlays that the AS2 turns on by state. The
+  render uses `hidden` for Down and `only_under` to draw `Disable_mc` only under
+  `LoadGameButton` (no save), plus `dimmed` for the text. Also fixed: `align=1` (right) now
+  positions the text (before, only `align=2` was handled) and the injected label uses the
+  theme gold instead of the markup-template color (`#331a00`). Result verified: gold list,
+  right-aligned inside the bars, with "Load Game" dimmed.
+- **Focus/hover**: the gold glow is the **last frame** of the button art (sprite `140`,
+  frame 13, where clip 139 comes in). Implemented `focus=(ancestor, {char: frame})` and the
+  profile uses `NewGameButton` → frame 13, reproducing the highlight of the first entry.
+- **Resolution/16:9**: `menu_shell --size 1920x1080` renders on the target stage with
+  behaviors equivalent to `ScaleToScreen` (stretched background) and `AlignedLayout`
+  (`StartButtons` bottom right, login bottom left), using the delta between the authored
+  stage (1024×768) and the target. Without `--size` the movie stays native. `--stretch`
+  does bilinear resampling (`resize_rgba`) when one only wants to scale.
+- **Comparison with retail screenshot (16:9, 48×27 grid)**: mean difference per channel
+  18/255 with `Cloud2_mc` hidden. The `multiply` alternative on the cloud layer lowers it
+  to 14.7, but leaves a visible rectangular border in the sky (the texture does not cover
+  the stage), so the choice was to hide it. Regions: left 41 vs 35, top-right 58 vs 27
+  (lighter sky — probably console gamma/vignette), bottom 11 vs 7.
+- **FFDec as oracle of the static frame**: the frame export of `mainmenu.gfx` comes out as
+  flat red/gray rectangles — FFDec also does not resolve GFx external images (bitmap fills
+  become placeholders). That is, the geometry (two mirrored blocks) matches our render, but
+  neither reproduces the final art: the real content is assembled by AS2.
 
-## Distância até a tela inicial
+## Distance to the title screen
 
-- O formato da UI está identificado e o stream de tags é legível; falta o
-  renderer de formas/texto/imagens (o maior bloco).
-- Não há vídeo nem áudio indexados: o "boot" visual não depende de Bink; o som do
-  menu fica para depois.
-- Com o renderer 2D, um quadro estático do `mainmenu.gfx` é o primeiro artefato
-  verificável da tela inicial.
+- The UI format is identified and the tag stream is readable; the shape/text/image renderer
+  is missing (the largest block).
+- There is no indexed video or audio: the visual "boot" does not depend on Bink; the menu
+  sound is left for later.
+- With the 2D renderer, a static frame of `mainmenu.gfx` is the first verifiable artifact
+  of the title screen.
 
-## Desempenho do renderizador Python
+## Python renderer performance
 
-Medição de `menu_shell.py --mode start` (1024×768, palco `startmenu2`, 20 páginas
-de atlas):
+Measurement of `menu_shell.py --mode start` (1024×768, `startmenu2` stage, 20 atlas pages):
 
-| etapa | tempo |
+| stage | time |
 |---|---|
-| índice de recursos | 1,7 s |
-| parse do `startmenu2.gfx` | 0,5 s |
-| desenho (rasterização) | ~5 s |
-| **decodificação DDS + digest** | **~60 s** |
+| resource index | 1.7 s |
+| `startmenu2.gfx` parse | 0.5 s |
+| drawing (rasterization) | ~5 s |
+| **DDS decoding + digest** | **~60 s** |
 
-O gargalo não era o rasterizador: 60 s de 67 s eram DDS. Duas causas: o
-`ImageLoader` paginava cada atlas **duas vezes** (`read_dds_bytes` já decodifica
-para o digest e o chamador decodificava de novo) e o digest FNV-1a64 em Python
-percorria cada pixel (8 s).
+The bottleneck was not the rasterizer: 60 s of 67 s were DDS. Two causes: `ImageLoader`
+paged each atlas **twice** (`read_dds_bytes` already decodes for the digest and the caller
+decoded it again) and the FNV-1a64 digest in Python walked every pixel (8 s).
 
-Correções: `read_dds_bytes(..., digest=False)` pula decodificação+digest para
-quem decodifica por conta própria, e `ImageLoader` mantém cache em disco das
-páginas já decodificadas (`native/build/scratch/dds_cache`, ignorado pelo git).
+Fixes: `read_dds_bytes(..., digest=False)` skips decoding+digest for those who decode on
+their own, and `ImageLoader` keeps an on-disk cache of the pages already decoded
+(`native/build/scratch/dds_cache`, ignored by git).
 
-Resultado: **45 s → 24 s** (primeira execução) e **9,4 s** com cache de
-texturas; a saída PNG é idêntica byte a byte.
+Result: **45 s → 24 s** (first run) and **9.4 s** with texture cache; the PNG output is
+identical byte for byte.
 
-Nota: isto é o oráculo/ferramenta de validação, não o runtime. O caminho de
-execução é C++; qualquer requisito de desempenho pertence a ele.
+Note: this is the oracle/validation tool, not the runtime. The execution path is C++; any
+performance requirement belongs to it.
 
-## 10. O primeiro shell jogável (`dao-game`)
+## 10. The first playable shell (`dao-game`)
 
-O menu já era desenhado corretamente por `native/tools/menu_shell.py`, mas apenas
-como um quadro estático produzido por uma ferramenta Python. Para **jogar** falta
-um aplicativo: uma janela que mostra o menu, aceita teclado e entra no mundo.
+The menu was already drawn correctly by `native/tools/menu_shell.py`, but only as a static
+frame produced by a Python tool. To **play** it, an application is missing: a window that
+shows the menu, accepts keyboard input and enters the world.
 
-Foi adotado um **bake** explícito (decisão registrada): o runtime ainda não tem
-interpretador Scaleform, então `native/tools/bake_menu.py` desenha o quadro com o
-próprio `menu_shell.py` e grava três arquivos que o C++ carrega sem GFx:
-
-```
-<prefixo>.png    quadro legível, para inspeção humana
-<prefixo>.rgba   RGBA8 no tamanho do palco (1024x768)
-<prefixo>.rows   estágio + uma linha por botão: clipe|texto|x|y|w|h
-<prefixo>.json   o mesmo, em JSON, para ferramentas
-```
-
-As linhas **não** são detectadas nos pixels: a primeira tentativa fez isso e
-falhou — o logo e o campo de batalha são tão claros quanto o texto dourado, e o
-`LoadGameButton` (esmaecido) caía abaixo de qualquer limiar que preservasse os
-demais. As posições vêm do próprio filme: caminhada na lista de exibição com
-composição de matrizes até o quadro raiz do perfil, registrando os clipes
-nomeados.
-
-Medido em `startmenu2.gfx` (quadro raiz 40): os seis botões ficam em x = 604 e
-y = 388 (`NewGameButton`), 422 (`LoadGameButton`), 490
-(`DownloadableContentButton`), 558 (`OptionsButton`), 592 (`CreditsButton`) e
-626 (`QuitButton`, em twips/20). `ResumeButton` (y = 354) não aparece porque o
-perfil o esconde sem save.
-
-O runtime é `native/tools/dao-game.cpp`:
+An explicit **bake** was adopted (recorded decision): the runtime still does not have a
+Scaleform interpreter, so `native/tools/bake_menu.py` draws the frame with `menu_shell.py`
+itself and writes three files that C++ loads without GFx:
 
 ```
-dao-game <root> --menu native/build/menu/title [--area <nome>] [--shot out.bmp] [--frames N]
+<prefix>.png    readable frame, for human inspection
+<prefix>.rgba   RGBA8 at stage size (1024x768)
+<prefix>.rows   stage + one line per button: clip|text|x|y|w|h
+<prefix>.json   the same, in JSON, for tools
 ```
 
-- desenha o quadro do menu numa textura SDL e compõe a marca de foco **na CPU**
-  (para `--shot` registrar exatamente o que a janela mostra, inclusive no driver
-  `dummy`);
-- ↑/↓ (ou W/S) movem o foco, Enter ativa, Esc sai;
-- **New Game** inicia `dao-area-view --area <nome> --interactive` na mesma tela
-  (área padrão `bhn100ar_castle_cousland`, a origem Nobre Humano — as duas áreas
-  de origem medidas carregam: 57 criaturas em Castle Cousland, 5 na Harrowing
-  `bhm500ar_tower_harrowing`); `Quit` fecha a janela; `Load Game` avisa que ainda
-  não existe save; as demais dizem que não estão ligadas.
-- `--dry-run` imprime o comando que New Game executaria e `--activate` injeta um
-  Enter — assim o caminho menu → área é verificável sem janela.
+The lines are **not** detected in the pixels: the first attempt did that and failed — the
+logo and the battlefield are as light as the gold text, and `LoadGameButton` (dimmed) fell
+below any threshold that preserved the others. The positions come from the movie itself: a
+walk of the display list with matrix composition up to the profile's root frame, recording
+the named clips.
 
-Verificação: `SDL_VIDEODRIVER=dummy` + `--frames 2 --shot native/build/scratch/game_menu.bmp`
-produz o título com a marca dourada à esquerda de *New Game*; `--activate --dry-run`
-imprime `dao-area-view … --area bhn100ar_castle_cousland --interactive`. A janela
-real usa o driver que o SDL escolher (aqui, `wayland`); a verificação headless
-existe para não depender de sessão gráfica.
+Measured in `startmenu2.gfx` (root frame 40): the six buttons are at x = 604 and y = 388
+(`NewGameButton`), 422 (`LoadGameButton`), 490 (`DownloadableContentButton`), 558
+(`OptionsButton`), 592 (`CreditsButton`) and 626 (`QuitButton`, in twips/20).
+`ResumeButton` (y = 354) does not appear because the profile hides it without a save.
 
-## 11. Texto no runtime: fonte própria (`dao/ui/font5x7.hpp`)
+The runtime is `native/tools/dao-game.cpp`:
 
-O jogo desenha texto com glifos **dentro** das películas Scaleform, que este port não
-executa. Até aqui o runtime não escrevia uma única letra — o menu só mostrava texto
-porque o quadro vinha assado do `menu_shell.py`, e a escolha de origem se comunicava
-com quadrados e título de janela.
+```
+dao-game <root> --menu native/build/menu/title [--area <name>] [--shot out.bmp] [--frames N]
+```
 
-Agora existe uma fonte 5x7 do próprio projeto (`native/include/dao/ui/font5x7.hpp`):
-tabela de glifos, avanço de 6 colunas, `draw_text` opaco e `draw_text_blended`
-(alpha sobre a cena). Cobre `A-Z`, `0-9`, espaço e a pontuação que o HUD usa;
-minúsculas dobram para maiúsculas.
+- draws the menu frame into an SDL texture and composites the focus mark **on the CPU** (so
+  that `--shot` records exactly what the window shows, including on the `dummy` driver);
+- ↑/↓ (or W/S) move the focus, Enter activates, Esc exits;
+- **New Game** starts `dao-area-view --area <name> --interactive` in the same window
+  (default area `bhn100ar_castle_cousland`, the Human Noble origin — the two measured
+  origin areas load: 57 creatures in Castle Cousland, 5 in the Harrowing
+  `bhm500ar_tower_harrowing`); `Quit` closes the window; `Load Game` warns that there is
+  still no save; the others say they are not wired up.
+- `--dry-run` prints the command that New Game would execute and `--activate` injects an
+  Enter — so the menu → area path is verifiable without a window.
 
-Uso hoje:
+Verification: `SDL_VIDEODRIVER=dummy` + `--frames 2 --shot native/build/scratch/game_menu.bmp`
+produces the title with the gold mark to the left of *New Game*; `--activate --dry-run`
+prints `dao-area-view … --area bhn100ar_castle_cousland --interactive`. The real window
+uses whatever driver SDL picks (here, `wayland`); the headless verification exists so as
+not to depend on a graphical session.
 
-- `dao-area-view`: HUD com área, modo (FLY/WALK), quadro, posição do olho, posição do
-  jogador, distância viajada e bloqueios, mais a linha de controles no rodapé. Sai
-  tanto no `--offscreen` (MODE STILL) quanto na janela interativa, e entra **antes** do
-  empacotamento da textura, então o que se vê na janela é o que sai no BMP.
-- `dao-game`: a escolha de origem deixou de ser seis quadrados e passou a listar
-  `1 HUMAN NOBLE bhn100ar_castle_cousland` … com a escolha em dourado e o resto em
-  cinza.
+## 11. Text in the runtime: own font (`dao/ui/font5x7.hpp`)
 
-Detalhe que custou uma iteração: `Surface::rgba` é **top-down** (o `write_bmp` inverte
-ao gravar, porque BMP é bottom-up); o primeiro HUD saiu com a linha dourada no rodapé.
+The game draws text with glyphs **inside** the Scaleform movies, which this port does not
+execute. Until now the runtime had not written a single letter — the menu only showed text
+because the frame came baked from `menu_shell.py`, and the origin choice communicated with
+squares and a window title.
 
-Teste `dao-font-tests` (ctest) fixa o essencial de uma fonte escrita à mão: glifo
-acende exatamente os bits da tabela, minúsculas dobram, avanço escala com o tamanho,
-texto clipado não escreve fora da imagem e caractere desconhecido avança em vez de
-travar.
+Now there is a 5x7 font of the project's own (`native/include/dao/ui/font5x7.hpp`): glyph
+table, 6-column advance, opaque `draw_text` and `draw_text_blended` (alpha over the scene).
+It covers `A-Z`, `0-9`, space and the punctuation the HUD uses; lowercase folds to
+uppercase.
+
+Use today:
+
+- `dao-area-view`: HUD with area, mode (FLY/WALK), frame, eye position, player position,
+  distance traveled and blockers, plus the controls line at the bottom. It goes out both
+  in `--offscreen` (MODE STILL) and in the interactive window, and enters **before** the
+  texture packing, so what is seen in the window is what comes out in the BMP.
+- `dao-game`: the origin choice stopped being six squares and now lists
+  `1 HUMAN NOBLE bhn100ar_castle_cousland` … with the choice in gold and the rest in gray.
+
+A detail that cost one iteration: `Surface::rgba` is **top-down** (`write_bmp` flips it
+when writing, because BMP is bottom-up); the first HUD came out with the gold line at the
+bottom.
+
+Test `dao-font-tests` (ctest) pins down the essentials of a hand-written font: the glyph
+lights exactly the bits of the table, lowercase folds, the advance scales with the size,
+clipped text does not write outside the image and an unknown character advances instead of
+hanging.

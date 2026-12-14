@@ -1,51 +1,52 @@
-# Núcleo nativo — Fase 2: GFF V3.2 (`ARE`)
+# Native core — Phase 2: GFF V3.2 (`ARE`)
 
-## Escopo
+## Scope
 
-Depois dos containers, a próxima camada é o GFF V3.2, o formato dos arquivos de
-área (`ARE`), dos templates de objeto (`UTC`, `UTP`, `UTT`, `UTM`) e de outros
-recursos de gameplay. Diferente do GFF V4.0 (`ARL`/`RML`/`PHY`), ele usa labels
-por nome e é lido inteiro em memória.
+After the containers, the next layer is GFF V3.2, the format of area files
+(`ARE`), of object templates (`UTC`, `UTP`, `UTT`, `UTM`) and of other
+gameplay resources. Unlike GFF V4.0 (`ARL`/`RML`/`PHY`), it uses labels
+by name and is read entirely into memory.
 
-`native/src/gff3/gff3.cpp` implementa:
+`native/src/gff3/gff3.cpp` implements:
 
-- cabeçalho de 56 bytes (`tipo`, `versão`, 12 contagens/offsets);
-- tabelas de struct, field e label, com o tamanho derivado dos intervalos entre
-  elas — a mesma decisão do oráculo Python, porque as contagens de field-index e
-  list-index no cabeçalho são bytes, não entradas;
-- todos os tipos de campo: inteiros de 8/16/32/64 bits, `float`, `double`,
-  `CEXOSTRING` (prefixo `u32`), `RESREF` (prefixo `u8`), `CEXOLOCSTRING`,
-  `void`, struct aninhada e lista;
-- `DataOrDataOffset` de struct é sobrecarregado: para um campo é o índice
-  direto na tabela de fields; para dois ou mais campos é um offset em bytes na
-  tabela de field-indices. O offset de lista é em bytes;
-- semântica de dicionário para labels repetidos (o último valor vence, mas a
-  posição do primeiro é mantida), igual ao `Struct3` do Python;
-- proteção contra aninhamento excessivo e referências fora da tabela.
+- 56-byte header (`type`, `version`, 12 counts/offsets);
+- struct, field and label tables, with the size derived from the intervals
+  between them — the same decision as the Python oracle, because the
+  field-index and list-index counts in the header are bytes, not entries;
+- all field types: 8/16/32/64-bit integers, `float`, `double`,
+  `CEXOSTRING` (`u32` prefix), `RESREF` (`u8` prefix), `CEXOLOCSTRING`,
+  `void`, nested struct and list;
+- a struct's `DataOrDataOffset` is overloaded: for one field it is the direct
+  index into the fields table; for two or more fields it is a byte offset into
+  the field-indices table. The list offset is in bytes;
+- dictionary semantics for repeated labels (the last value wins, but the
+  position of the first is kept), like Python's `Struct3`;
+- protection against excessive nesting and references outside the table.
 
-O leitor não interpreta o significado dos campos: quem decide o que é
-`CreatureList` ou `XPosition` é a camada de área, como no Python.
+The reader does not interpret the meaning of the fields: what decides whether
+something is `CreatureList` or `XPosition` is the area layer, as in Python.
 
-## Payload em memória
+## Payload in memory
 
-O jogo guarda alguns `.are` de Addins dentro de RIMs V2.1 comprimidos com zlib
-(`stored_bytes` menor que `unpacked_bytes`). `dao::content::read_entry_payload`
-lê a entrada e infla o payload quando o cabeçalho é zlib. Nada é escrito em
-disco; os bytes ficam em memória.
+The game keeps some Addin `.are` files inside V2.1 RIMs compressed with zlib
+(`stored_bytes` smaller than `unpacked_bytes`). `dao::content::read_entry_payload`
+reads the entry and inflates the payload when the header is zlib. Nothing is
+written to disk; the bytes stay in memory.
 
-Entradas V2.2 de `designerareas.erf` continuam opacas: o payload não é zlib e
-está protegido. Elas são contabilizadas como erro e ficam para a camada de
-proteção/decodificação.
+V2.2 entries of `designerareas.erf` remain opaque: the payload is not zlib and
+is protected. They are counted as an error and are left for the
+protection/decoding layer.
 
-## Ferramentas
+## Tools
 
-- `dao-gff3-dump <file>` imprime a árvore em JSON; `--summary` mostra só as
-  contagens.
-- `dao-area-scan <root>` percorre todos os ERF/RIM, lê cada `.are`, conta os
-  objetos por lista e imprime um digest FNV-1a 64 da árvore inteira.
-- `native/tools/compare_gff3_hash.py` gera o mesmo digest com o oráculo Python.
+- `dao-gff3-dump <file>` prints the tree as JSON; `--summary` shows only the
+  counts.
+- `dao-area-scan <root>` walks every ERF/RIM, reads each `.are`, counts the
+  objects per list and prints an FNV-1a 64 digest of the entire tree.
+- `native/tools/compare_gff3_hash.py` generates the same digest with the Python
+  oracle.
 
-Uso:
+Usage:
 
 ```bash
 native/build/dao-gff3-dump "<area.are>" --summary
@@ -54,61 +55,60 @@ PYTHONPATH=src .venv/bin/python native/tools/compare_gff3_hash.py "<root>" > pyt
 diff native.tsv python.tsv
 ```
 
-## Validação contra a instalação
+## Validation against the installation
 
-Na instalação de referência, `dao-area-scan` encontra:
+On the reference installation, `dao-area-scan` finds:
 
 ```text
-containers               10.506
-arquivos .are               680
-structs                 259.100
-criaturas                20.720
-placeables               17.937
-triggers                 11.149
-waypoints                15.057
-sons                     13.109
-stages                    3.248
-objetos                  81.220
-erros                        52   (V2.2 protegidos)
-tempo                     2,74 s
+containers               10,506
+.are files                   680
+structs                  259,100
+creatures                20,720
+placeables               17,937
+triggers                 11,149
+waypoints                15,057
+sounds                   13,109
+stages                    3,248
+objects                  81,220
+errors                       52   (protected V2.2)
+time                      2.74 s
 ```
 
-O subconjunto `modules/` tem **605 arquivos e 71.706 objetos**, exatamente os
-números da validação Python anterior. Além das contagens, o digest por arquivo
-foi comparado com o oráculo nos 680 arquivos, incluindo structs aninhadas,
-listas, locstrings e todos os tipos escalares: **saída idêntica, sem
-diferenças**.
+The `modules/` subset has **605 files and 71,706 objects**, exactly the numbers
+from the previous Python validation. Beyond the counts, the per-file digest was
+compared with the oracle on all 680 files, including nested structs, lists,
+locstrings and all scalar types: **identical output, no differences**.
 
-## Correção do caso de struct com um campo
+## Fix for the single-field struct case
 
-A varredura inicial dos templates encontrou `abomination_a.utc` com structs de
-um campo cujos valores `DataOrDataOffset` são `36`, `37` e `328`–`336`. Esses
-valores não são offsets alinhados para a tabela de field-indices; são índices
-válidos da tabela de fields. O formato GFF BioWare, tabela 3.3 de
-`Struct.DataOrDataOffset` ([cópia arquivada do PDF oficial](https://nwn.wiki/download/attachments/327727/Bioware_Aurora_GFF_Format.pdf?api=v2)),
-especifica essa codificação: quando
-`FieldCount == 1`, o valor é índice direto na tabela de fields; com mais de um
-campo, é offset em bytes para uma sequência de índices. O parser Python, o
-parser nativo e o fixture builder agora aplicam essa distinção. A regra foi
-exercitada em fixtures sintéticas e será validada na leitura dos templates
-reais antes de avançar o leitor de templates.
+The initial scan of the templates found `abomination_a.utc` with single-field
+structs whose `DataOrDataOffset` values are `36`, `37` and `328`–`336`. These
+values are not aligned offsets into the field-indices table; they are valid
+indices of the fields table. The BioWare GFF format, table 3.3 of
+`Struct.DataOrDataOffset` ([archived copy of the official PDF](https://nwn.wiki/download/attachments/327727/Bioware_Aurora_GFF_Format.pdf?api=v2)),
+specifies this encoding: when `FieldCount == 1`, the value is a direct index
+into the fields table; with more than one field, it is a byte offset to a
+sequence of indices. The Python parser, the native parser and the fixture
+builder now apply this distinction. The rule was exercised on synthetic
+fixtures and will be validated when reading the real templates before advancing
+the template reader.
 
-## Testes nativos
+## Native tests
 
-`native/tests/gff3_tests.cpp` monta payloads sintéticos em memória e cobre:
+`native/tests/gff3_tests.cpp` assembles synthetic payloads in memory and covers:
 
-- string, resref e inteiro inline;
-- locstring com múltiplos idiomas;
-- lista com struct aninhada;
-- label repetido (último valor vence);
-- versão não suportada;
-- contagem de structs inconsistente;
-- string truncada.
+- inline string, resref and integer;
+- locstring with multiple languages;
+- list with nested struct;
+- repeated label (last value wins);
+- unsupported version;
+- inconsistent struct count;
+- truncated string.
 
-## Próximo
+## Next
 
-1. Ler os templates de objeto (`.utc`, `.utp`, `.utt`, `.utm`) e o talk table
-   das locstrings.
-2. Portar GFF V4.0 (`ARL`/`RML`/`PHY`) e `.opf`/`.phy`.
-3. Implementar o índice de recursos e a resolução por camada/`Priority`/idioma
-   em C++.
+1. Read the object templates (`.utc`, `.utp`, `.utt`, `.utm`) and the talk table
+   of the locstrings.
+2. Port GFF V4.0 (`ARL`/`RML`/`PHY`) and `.opf`/`.phy`.
+3. Implement the resource index and resolution by layer/`Priority`/language
+   in C++.

@@ -1,63 +1,63 @@
-# Núcleo nativo — Fase 5: física (`.phy` e `.opf`)
+# Native core — Phase 5: physics (`.phy` and `.opf`)
 
-## Escopo
+## Scope
 
-Esta fase traz para o núcleo nativo a geometria de colisão do jogo: os `.phy`
-(GFF4 `PHY V0.1`) guardados nos containers de modelo e os `.opf`
-(`NxuStream2`) que descrevem a física estática dos ambientes. O resultado é
-geometria em espaço de modelo/mundo pronta para o carregador de área, não um
+This phase brings the game's collision geometry into the native core: the `.phy`
+files (GFF4 `PHY V0.1`) stored in model containers and the `.opf` files
+(`NxuStream2`) that describe the static physics of environments. The result is
+geometry in model/world space ready for the area loader, not a
 renderer.
 
-A instalação continua somente leitura: os payloads são lidos em memória, nunca
-extraídos, e nenhum dado proprietário é distribuído.
+The installation remains read-only: payloads are read into memory, never
+extracted, and no proprietary data is distributed.
 
-## Componentes
+## Components
 
-- `native/include/dao/xml/xml.hpp` + `native/src/xml/xml.cpp`: parser XML
-  mínimo (elementos, atributos, texto direto, entidades, comentários, CDATA e
-  declarações). Evita uma dependência externa no runtime.
-- `native/include/dao/physics/pose.hpp` + `pose.cpp`: pose 3x4 row-major,
-  composição `outer * inner`, transformação de pontos (arredondada por
-  `float`), matriz de rotação de quaternion `(x,y,z,w)` normalizado e
+- `native/include/dao/xml/xml.hpp` + `native/src/xml/xml.cpp`: minimal XML
+  parser (elements, attributes, direct text, entities, comments, CDATA and
+  declarations). Avoids an external dependency in the runtime.
+- `native/include/dao/physics/pose.hpp` + `pose.cpp`: 3x4 row-major pose,
+  `outer * inner` composition, point transformation (rounded through
+  `float`), rotation matrix from a normalized quaternion `(x,y,z,w)` and
   `pose_from`.
-- `native/include/dao/physics/phy_scene.hpp` + `phy_scene.cpp`: travessia do
-  GFF4, shapes `shap` (`sphs`/`boxs`/`caps`/`mshs`), decodificação do blob
-  PhysX `NXS`/`MESH` e localização de listas via `gff4::locate_list`.
-- `native/include/dao/physics/opf_scene.hpp` + `opf_scene.cpp`: leitura do
-  cabeçalho de dois `uint32`, do documento `<NXUSTREAM2>` e do bloco binário
-  posterior; cena descritiva, colisão por ator e `TriangleSoup` de mundo.
+- `native/include/dao/physics/phy_scene.hpp` + `phy_scene.cpp`: GFF4 traversal,
+  `shap` shapes (`sphs`/`boxs`/`caps`/`mshs`), decoding of the PhysX
+  `NXS`/`MESH` blob and list location via `gff4::locate_list`.
+- `native/include/dao/physics/opf_scene.hpp` + `opf_scene.cpp`: reading of the
+  two-`uint32` header, of the `<NXUSTREAM2>` document and of the following
+  binary block; descriptive scene, collision per actor and world `TriangleSoup`.
 
-## Formato
+## Format
 
 ### `.phy`
 
-- É GFF V4.0 tipo `PHY V0.1`; o nome do modelo vem do campo `6000`.
-- Shapes são structs com `label_tag == "shap"`:
-  `6058` kind (1 esfera, 2 caixa, 3 cápsula, 5 malha), `6059` nome,
-  `6060` quaternion, `6061` posição, `6240` parâmetro.
-- `mshs` embute um blob `NXS\x01` + `MESH`: flags em `+12`, escala em `+16`,
-  contagens em `+28`/`+32`, vértices em `+36` (12 bytes cada) e índices em
-  seguida. A largura do índice é `u8` se `vertex_count <= 0x100`, `u16` se
-  `<= 0x10000`, senão `u32`.
-- `6076` é escala de build do PhysX e `6240` não é escala geométrica; nenhum
-  dos dois é aplicado aos vértices.
-- Nem todo `.phy` tem geometria: 4.532 de 10.838 têm shapes; ausência de
-  shapes é um caso válido.
+- It is GFF V4.0 type `PHY V0.1`; the model name comes from field `6000`.
+- Shapes are structs with `label_tag == "shap"`:
+  `6058` kind (1 sphere, 2 box, 3 capsule, 5 mesh), `6059` name,
+  `6060` quaternion, `6061` position, `6240` parameter.
+- `mshs` embeds an `NXS\x01` + `MESH` blob: flags at `+12`, scale at `+16`,
+  counts at `+28`/`+32`, vertices at `+36` (12 bytes each) and indices right
+  after. The index width is `u8` if `vertex_count <= 0x100`, `u16` if
+  `<= 0x10000`, otherwise `u32`.
+- `6076` is the PhysX build scale and `6240` is not a geometric scale; neither
+  is applied to the vertices.
+- Not every `.phy` has geometry: 4,532 of 10,838 have shapes; absence of
+  shapes is a valid case.
 
 ### `.opf`
 
-- Dois `uint32` LE no início: tamanho total declarado (deve igualar o tamanho
-  do arquivo) e tamanho do XML. O XML começa em `<NXUSTREAM2>` e termina em
-  `</NXUSTREAM2>`; o bloco binário "cooked" posterior não é XML.
-- `NxuPhysicsCollection` traz `id`, `sdkVersion` e `nxuVersion`.
-- `NxTriangleMeshDesc` contém `NxSimpleTriangleMesh` com `points` e
-  `triangles`; `NxActorDesc` traz `globalPose` e shapes
+- Two LE `uint32` at the start: declared total size (must equal the file
+  size) and XML size. The XML starts at `<NXUSTREAM2>` and ends at
+  `</NXUSTREAM2>`; the following "cooked" binary block is not XML.
+- `NxuPhysicsCollection` carries `id`, `sdkVersion` and `nxuVersion`.
+- `NxTriangleMeshDesc` contains `NxSimpleTriangleMesh` with `points` and
+  `triangles`; `NxActorDesc` carries `globalPose` and shapes
   (`NxBoxShapeDesc`, `NxCapsuleShapeDesc`, `NxSphereShapeDesc`,
-  `NxTriangleMeshShapeDesc`, ...). `group` é um elemento filho de
-  `NxShapeDesc`, não um atributo.
-- A pose de mundo de cada shape é `globalPose ∘ localPose`.
-- Dimensões de primitivas passam por `float` (o oráculo Python usa
-  `array('f')`), o que é necessário para casar o digest de colisão.
+  `NxTriangleMeshShapeDesc`, ...). `group` is a child element of
+  `NxShapeDesc`, not an attribute.
+- The world pose of each shape is `globalPose ∘ localPose`.
+- Primitive dimensions go through `float` (the Python oracle uses
+  `array('f')`), which is necessary to match the collision digest.
 
 ## API
 
@@ -77,9 +77,9 @@ PhyScene parse_phy(std::span<const std::byte> data, std::string entry = {});
 PhyScene read_phy(const std::filesystem::path& path);
 PhyScene read_phy_entry(const std::filesystem::path& container, std::string_view entry);
 
-struct PhysicsScene { /* malhas e atores descritivos */ };
-struct CollisionScene { /* malhas, atores, instâncias e primitivas */ };
-struct TriangleSoup { /* vértices, índices, grupos e limites */ };
+struct PhysicsScene { /* descriptive meshes and actors */ };
+struct CollisionScene { /* meshes, actors, instances and primitives */ };
+struct TriangleSoup { /* vertices, indices, groups and bounds */ };
 xml::Node parse_opf_document(std::span<const std::byte> data);
 PhysicsScene parse_physics_scene(std::span<const std::byte> data, std::string source = {});
 CollisionScene parse_collision_scene(std::span<const std::byte> data, std::string source = {},
@@ -90,7 +90,7 @@ TriangleSoup build_triangle_soup(const CollisionScene& scene,
 }
 ```
 
-## Ferramentas
+## Tools
 
 ```bash
 native/build/dao-phy-scan "<root>" > phy_native.tsv
@@ -102,55 +102,55 @@ PYTHONPATH=src .venv/bin/python native/tools/compare_opf_scan.py "<root>" > opf_
 diff opf_native.tsv opf_python.tsv
 ```
 
-Cada linha de `.phy` traz caminho, nome, contagem de shapes, malhas, vértices,
-triângulos, contagem por tipo e um digest FNV-1a 64 que inclui vértices e
-índices. Cada linha de `.opf` traz coleção, versões, malhas, atores, contagens
-por tipo de shape, triângulos instanciados, limites do soup e digest.
+Each `.phy` line carries path, name, shape count, meshes, vertices,
+triangles, count per type and an FNV-1a 64 digest that includes vertices and
+indices. Each `.opf` line carries collection, versions, meshes, actors, counts
+per shape type, instanced triangles, soup bounds and digest.
 
-## Validação contra a instalação
+## Validation against the installation
 
 ```text
-.phy legíveis           19.451
-.phy ignorados (V2.2)    2.359
-erros                        0
-shapes                  34.838
-malhas                   7.398
-vértices             4.972.258
-triângulos           8.555.202
-tempo                   20,8 s
+readable .phy            19,451
+ignored .phy (V2.2)       2,359
+errors                        0
+shapes                   34,838
+meshes                    7,398
+vertices              4,972,258
+triangles             8,555,202
+time                     20.8 s
 ```
 
 ```text
-.opf                     132
-erros                      0
-malhas                  9.176
-vértices            1.464.248
-triângulos          2.506.410
-atores                 65.896
-triângulos instanciados 2.506.410
-tempo                    4,0 s
+.opf                       132
+errors                       0
+meshes                   9,176
+vertices             1,464,248
+triangles            2,506,410
+actors                  65,896
+instanced triangles  2,506,410
+time                     4.0 s
 ```
 
-As saídas do C++ e do oráculo Python foram comparadas linha a linha e são
-**idênticas** nos dois casos.
+The C++ and Python oracle outputs were compared line by line and are
+**identical** in both cases.
 
-## Testes nativos
+## Native tests
 
-`native/tests/physics_tests.cpp` monta dados sintéticos e cobre:
+`native/tests/physics_tests.cpp` assembles synthetic data and covers:
 
-- composição de poses, quaternion de 90°, transformação de pontos e escala;
-- blobs `NXS`/`MESH` com índices `u8`, `u16` e `u32`, índice fora da faixa e
-  blob truncado;
-- XML com atributos, entidades, CDATA, elementos vazios e tag desbalanceada;
-- um `.phy` sintético com struct, lista de structs, string UTF-16 e malha;
-- um `.opf` sintético com malha, ator, caixa, `localPose`, `group` e soup de
-  mundo.
+- pose composition, 90° quaternion, point transformation and scale;
+- `NXS`/`MESH` blobs with `u8`, `u16` and `u32` indices, index out of range and
+  truncated blob;
+- XML with attributes, entities, CDATA, empty elements and unbalanced tag;
+- a synthetic `.phy` with struct, list of structs, UTF-16 string and mesh;
+- a synthetic `.opf` with mesh, actor, box, `localPose`, `group` and world
+  soup.
 
-Suíte completa: **160 testes Python + suíte nativa** (5 executáveis: container,
-GFF3, GFF4, valores GFF4 e física).
+Full suite: **160 Python tests + native suite** (5 executables: container,
+GFF3, GFF4, GFF4 values and physics).
 
-## Próximo
+## Next
 
-1. Portar `room_layout.py` (`RML`) e o carregador de área.
-2. Implementar o índice e a resolução de recursos em C++.
-3. Montar o carregador de área nativo sobre containers, GFF3, GFF4 e física.
+1. Port `room_layout.py` (`RML`) and the area loader.
+2. Implement the resource index and resolution in C++.
+3. Assemble the native area loader on top of containers, GFF3, GFF4 and physics.

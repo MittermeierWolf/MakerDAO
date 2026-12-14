@@ -1,104 +1,104 @@
-# Núcleo nativo — Fase 15: templates de objetos de área
+# Native core — Phase 15: area object templates
 
-## Escopo
+## Scope
 
-Esta fase lê os templates GFF3 referenciados pelos objetos de área:
-`.utc` (criatura), `.utp` (placeable), `.utt` (trigger) e `.utm` (merchant).
-O leitor mantém a árvore GFF3 completa e projeta os campos comuns usados para
-identidade, nome, conversa e script. Nenhum recurso é extraído para disco.
+This phase reads the GFF3 templates referenced by area objects:
+`.utc` (creature), `.utp` (placeable), `.utt` (trigger) and `.utm` (merchant).
+The reader keeps the complete GFF3 tree and projects the common fields used for
+identity, name, conversation and script. No resource is extracted to disk.
 
-A resolução usa o `ResourceManager` existente, cuja precedência ainda é uma
-heurística. A ferramenta segue o vencedor provisório dessa política, não a
-ordem comprovada do engine em todos os conflitos. Entradas protegidas V2.2 são
-contabilizadas e ignoradas; não são descriptografadas.
+The resolution uses the existing `ResourceManager`, whose precedence is still a
+heuristic. The tool follows the provisional winner of that policy, not the
+proven engine order in all conflicts. Protected V2.2 entries are
+counted and ignored; they are not decrypted.
 
-## Campos observados
+## Observed fields
 
-Todos os recursos legíveis nesta varredura são GFF V3.2 e o `file_type` casa
-com a extensão. No conjunto amostrado/varrido:
+All readable resources in this scan are GFF V3.2 and the `file_type` matches
+the extension. In the sampled/scanned set:
 
-- `UTC`: `TemplateResRef`, `Tag`, `EventScript`, `LocName` e normalmente
-  `Description`; a conversa usa `DialogResRef`.
-- `UTP`: `TemplateResRef`, `Tag`, `EventScript`, `LocName` e `Conversation`.
-- `UTT`: `TemplateResRef`, `Tag` e `EventScript`; não há `LocName` nos 850
-  templates legíveis.
-- `UTM`: `Tag`, `EventScript` e `LocName`; não há `TemplateResRef` nos 66
-  templates legíveis.
+- `UTC`: `TemplateResRef`, `Tag`, `EventScript`, `LocName` and usually
+  `Description`; the conversation uses `DialogResRef`.
+- `UTP`: `TemplateResRef`, `Tag`, `EventScript`, `LocName` and `Conversation`.
+- `UTT`: `TemplateResRef`, `Tag` and `EventScript`; there is no `LocName` in the 850
+  readable templates.
+- `UTM`: `Tag`, `EventScript` and `LocName`; there is no `TemplateResRef` in the 66
+  readable templates.
 
-`LocName` e `Description` são `CEXOLOCSTRING`: o leitor preserva `string_ref`
-e as strings inline. A maioria das locstrings observadas usa só a referência
-numérica e não tem texto inline. A conversão para texto via TLK ainda é uma
-operação separada; este leitor não escolhe idioma nem substitui um valor ausente.
-`Conversation` e `DialogResRef` ficam distintos. `EventScript` é exposto como
-RESREF, sem inferir a execução do script.
+`LocName` and `Description` are `CEXOLOCSTRING`: the reader preserves `string_ref`
+and the inline strings. Most of the observed locstrings use only the numeric
+reference and have no inline text. Conversion to text via TLK is still a separate
+operation; this reader does not choose a language or replace a missing value.
+`Conversation` and `DialogResRef` stay distinct. `EventScript` is exposed as
+RESREF, without inferring script execution.
 
-`TemplateResRef` é preservado literalmente. Em dois `.utc` legíveis ele não
-coincide com o nome do recurso (um valor vazio e um valor `dog`); o leitor não
-força o nome do arquivo como fallback. Campos específicos de cada tipo ficam
-acessíveis pela árvore completa `root`, sem descartar campos ainda não
-projetados.
+`TemplateResRef` is preserved literally. In two readable `.utc` it does not
+match the resource name (an empty value and a value `dog`); the reader does not
+force the file name as a fallback. Fields specific to each type remain
+accessible through the complete `root` tree, without discarding fields not yet
+projected.
 
-## Bindings opt-in no runtime
+## Opt-in bindings in the runtime
 
-O runtime agora aceita `--templates` junto com `--campaign`/`--cif`. A opção
-também inclui o resumo existente `objects` e acrescenta `object_templates`:
+The runtime now accepts `--templates` along with `--campaign`/`--cif`. The option
+also includes the existing `objects` summary and adds `object_templates`:
 
-- um binding por objeto, preservando o índice e `kind` do `.are`;
-- `creature` procura `.utc`, `placeable` procura `.utp` e `trigger` procura
-  `.utt`; waypoint/sound/stage ficam com `unsupported_kind`;
-- `missing_resref`, `not_found`, `protected_v22`, `invalid` e `resolved` são
-  estados explícitos, não defaults de objeto;
-- `ambiguous` e `tied` permanecem visíveis em cada binding; o template
-  resolvido aparece uma vez no catálogo e os bindings apontam por
+- one binding per object, preserving the index and `kind` from the `.are`;
+- `creature` looks for `.utc`, `placeable` looks for `.utp` and `trigger` looks for
+  `.utt`; waypoint/sound/stage get `unsupported_kind`;
+- `missing_resref`, `not_found`, `protected_v22`, `invalid` and `resolved` are
+  explicit states, not object defaults;
+- `ambiguous` and `tied` remain visible in each binding; the resolved template
+  appears once in the catalog and the bindings point by
   `template_index`;
-- o catálogo contém `LocName.string_ref`, mas ainda não consulta o TLK.
+- the catalog contains `LocName.string_ref`, but does not yet query the TLK.
 
-No teste da área `arl100ar_redcliffe_village`, o JSON contém 346 bindings:
-222 resolvidos, 22 triggers sem `TemplateResRef` e 102 objetos não cobertos
-pelos três tipos diretos. São 102 templates únicos; 76 têm colisões empatadas
-pela heurística de camada/`Priority`. Esses valores descrevem a saída do
-resolvedor provisório, não provam que o engine escolhe os mesmos containers.
+In the `arl100ar_redcliffe_village` area test, the JSON contains 346 bindings:
+222 resolved, 22 triggers without `TemplateResRef` and 102 objects not covered
+by the three direct types. There are 102 unique templates; 76 have collisions tied
+by the layer/`Priority` heuristic. These values describe the output of the
+provisional resolver, they do not prove that the engine chooses the same containers.
 
-## GFF3: struct com um campo
+## GFF3: struct with one field
 
-O levantamento revelou que o campo `DataOrDataOffset` de um struct GFF3 tem
-duas codificações: com `FieldCount == 1`, é o índice direto na tabela de fields;
-com mais de um campo, é um offset em bytes na tabela de field-indices (formato
-GFF BioWare, tabela 3.3). Os parsers Python e C++ e o gerador de fixtures foram
-corrigidos na fase 2; `docs/native/phase-2-gff3-core.md` registra a evidência e
-os testes. Essa correção é necessária para muitos structs aninhados dos
+The survey revealed that the `DataOrDataOffset` field of a GFF3 struct has
+two encodings: with `FieldCount == 1`, it is the direct index in the field table;
+with more than one field, it is a byte offset in the field-indices table (BioWare
+GFF format, table 3.3). The Python and C++ parsers and the fixture generator were
+fixed in phase 2; `docs/native/phase-2-gff3-core.md` records the evidence and
+the tests. This fix is necessary for many nested structs of the
 templates.
 
-## Cobertura local
+## Local coverage
 
-O índice provisório lista 7.267 nomes nos quatro sufixos. A varredura encontrou:
+The provisional index lists 7,267 names in the four suffixes. The scan found:
 
 ```text
-templates vencedores legíveis      6.399
-templates vencedores V2.2 opacos      868  (420 UTC, 347 UTP, 95 UTT, 6 UTM)
-erros nos vencedores legíveis           0
-payloads zlib inflados                  99
-tempo nativo                         ~0,9 s
+readable winning templates         6,399
+opaque V2.2 winning templates        868  (420 UTC, 347 UTP, 95 UTT, 6 UTM)
+errors in readable winners             0
+inflated zlib payloads                99
+native time                        ~0.9 s
 ```
 
-Os 868 V2.2 foram pulados pelo identificador da versão do container, antes da
-leitura do payload. A contagem não é uma afirmação de que o engine usaria
-exatamente o mesmo vencedor: colisões ainda dependem da política heurística do
-índice.
+The 868 V2.2 were skipped by the container version identifier, before
+reading the payload. The count is not a claim that the engine would use
+exactly the same winner: collisions still depend on the heuristic index
+policy.
 
-## API e ferramentas
+## API and tools
 
-- Python: `src/dao_port/area_templates.py` define `AreaTemplate`,
-  `read_area_template_bytes`, `read_area_template_resource`, `summary` e um
-  digest FNV-1a da árvore GFF3 inteira. `resource_container.read_entry_payload`
-  infla zlib reconhecido em memória; `ResourceManager.read()` continua
-  retornando bytes armazenados.
-- C++: `native/include/dao/world/area_templates.hpp` e
-  `native/src/world/area_templates.cpp` fornecem a mesma projeção e digest.
-- CLIs: `dao-area-templates <root>` varre os quatro tipos; `--template
-  abomination_a.utc --pretty` mostra a projeção de um recurso sem despejar a
-  árvore toda. A saída da varredura é TSV de container/entrada/tipo/contagem e
-  digest; a lista não inclui o texto do jogo.
+- Python: `src/dao_port/area_templates.py` defines `AreaTemplate`,
+  `read_area_template_bytes`, `read_area_template_resource`, `summary` and an
+  FNV-1a digest of the entire GFF3 tree. `resource_container.read_entry_payload`
+  inflates recognized zlib in memory; `ResourceManager.read()` still
+  returns stored bytes.
+- C++: `native/include/dao/world/area_templates.hpp` and
+  `native/src/world/area_templates.cpp` provide the same projection and digest.
+- CLIs: `dao-area-templates <root>` scans the four types; `--template
+  abomination_a.utc --pretty` shows the projection of a resource without dumping the
+  whole tree. The scan output is TSV of container/entry/type/count and
+  digest; the list does not include the game text.
 
 ```bash
 native/build/dao-area-templates "<root>" > /tmp/templates-native.tsv
@@ -108,34 +108,34 @@ PYTHONPATH=src .venv/bin/python -m dao_port.area_templates "<root>" \
     --template abomination_a.utc --pretty
 ```
 
-## Comparação e testes
+## Comparison and tests
 
-O comparador lê os mesmos recursos vencedores nos dois leitores e compara
-contagem, `file_type`, número de structs e digest de cada árvore completa.
-Também compara a projeção JSON de uma amostra de cada tipo:
+The comparator reads the same winning resources in both readers and compares
+count, `file_type`, number of structs and digest of each complete tree.
+It also compares the JSON projection of a sample of each type:
 
 ```text
-recursos no escopo             7.267
-árvores comparadas             6.399
-V2.2 protegidos pulados          868
-projeções JSON                     4
-falhas                             0
+resources in scope             7,267
+compared trees                 6,399
+protected V2.2 skipped           868
+JSON projections                   4
+failures                           0
 ```
 
-`tests/test_area_templates.py` cobre extração de campos, locstrings, digest,
-tipo/sufixo, preservação da árvore e leitura de arquivo. Os testes nativos
-cobrem a mesma projeção, digest fixo e rejeições. `test_resource_container.py`
-confere inflação zlib e preservação de payload não reconhecido. O runtime
-compara também `--templates` entre Python e C++ como o sexto cenário: **6
-cenários, 0 falhas**. A suíte após esta integração: 178 testes Python e 15
-executáveis nativos.
+`tests/test_area_templates.py` covers field extraction, locstrings, digest,
+type/suffix, tree preservation and file reading. The native tests
+cover the same projection, fixed digest and rejections. `test_resource_container.py`
+checks zlib inflation and preservation of an unrecognized payload. The runtime
+also compares `--templates` between Python and C++ as the sixth scenario: **6
+scenarios, 0 failures**. The suite after this integration: 178 Python tests and 15
+native executables.
 
-## Próximo
+## Next
 
-1. Resolver `LocName` contra as talk tables do módulo e Addins habilitados,
-   depois de fixar o conjunto de tabelas e a política de idioma/variante `_f`.
-   Feito em `docs/native/phase-16-talk-table-set.md`: idioma exato, `_f`
-   separada e conflitos explícitos.
-2. Conectar conversas/scripts aos recursos correspondentes sem afirmar
-   semântica de execução não observada. A resolução final de conflitos continua
-   pendente de observação do engine.
+1. Resolve `LocName` against the talk tables of the module and enabled Addins,
+   after fixing the table set and the language/`_f` variant policy.
+   Done in `docs/native/phase-16-talk-table-set.md`: exact language, separate `_f`
+   and explicit conflicts.
+2. Connect conversations/scripts to the corresponding resources without asserting
+   unobserved execution semantics. Final conflict resolution is still
+   pending engine observation.

@@ -1,198 +1,198 @@
-# Núcleo nativo — Fase 18: malhas `.msh`
+# Native core — Phase 18: `.msh` meshes
 
-## Escopo
+## Scope
 
-Esta fase adiciona o primeiro leitor de geometria: `MESH V0.1` (`.msh`). O
-leitor expõe vértices, índices, declaração de vértice Direct3D 9, *strides*,
-contagens e *bounds* de cada chunk. Nenhuma textura, material ou shader é
-carregado ainda; a fase seguinte (primeira cena renderizada) consumirá estes
-dados.
+This phase adds the first geometry reader: `MESH V0.1` (`.msh`). The
+reader exposes vertices, indices, the Direct3D 9 vertex declaration, *strides*,
+counts, and *bounds* for each chunk. No texture, material, or shader is
+loaded yet; the next phase (first rendered scene) will consume this
+data.
 
-O leitor nunca escreve no payload e nunca decide formato por extensão: valida
-`file_type == MESH` e `type_version == V0.1`.
+The reader never writes to the payload and never decides the format by extension: it
+validates `file_type == MESH` and `type_version == V0.1`.
 
-## Correção no leitor GFF4: listas por referência
+## Fix in the GFF4 reader: lists by reference
 
-A investigação dos `.msh` revelou um erro no leitor GFF4 compartilhado. As
-listas de structs com o flag `0x2000` (`FLAG_REFERENCE`) usam **uma única
-indireção**: o campo aponta diretamente para o bloco precedido de contagem e
-cada elemento do bloco é um ponteiro relativo para a struct.
+Investigating the `.msh` files revealed an error in the shared GFF4 reader. Struct
+lists with the `0x2000` flag (`FLAG_REFERENCE`) use **a single
+indirection**: the field points directly to the block preceded by a count, and
+each element of the block is a relative pointer to the struct.
 
-O leitor tratava esse caso como se houvesse duas indireções (campo → ponteiro →
-ponteiro), o que fazia os chunks de `.msh` decodificarem como lista vazia e
-produzia leituras fora dos limites em algumas variantes (por exemplo
-`blk_01_0.msh`). A correção vale para:
+The reader treated this case as if there were two indirections (field → pointer →
+pointer), which made the `.msh` chunks decode as an empty list and
+produced out-of-bounds reads in some variants (for example
+`blk_01_0.msh`). The fix applies to:
 
-- `src/dao_port/gff4.py`: `_Reader._struct_field` e `locate_list`;
-- `native/src/gff4/gff4.cpp`: `struct_field`, o caminho de listas escalares e
+- `src/dao_port/gff4.py`: `_Reader._struct_field` and `locate_list`;
+- `native/src/gff4/gff4.cpp`: `struct_field`, the scalar-list path, and
   `locate_list`.
 
-Regra final, idêntica nos dois leitores:
+Final rule, identical in both readers:
 
-- lista **inline** (`0x8000 | 0x4000`): o campo guarda um ponteiro relativo para
-  o bloco; os elementos ficam no próprio bloco;
-- lista por **referência** (`0x8000 | 0x4000 | 0x2000`): o campo aponta para o
-  bloco; cada elemento do bloco é um ponteiro relativo para sua struct.
+- **inline** list (`0x8000 | 0x4000`): the field holds a relative pointer to
+  the block; the elements live in the block itself;
+- list by **reference** (`0x8000 | 0x4000 | 0x2000`): the field points to the
+  block; each element of the block is a relative pointer to its struct.
 
-As listas genéricas por referência (`0xA000`) já usavam a indireção simples e
-não mudaram. `.phy` (campo `6077`) e `.mmh` (campo `6999`) continuam corretos.
+Generic reference lists (`0xA000`) already used the single indirection and
+did not change. `.phy` (field `6077`) and `.mmh` (field `6999`) remain correct.
 
-## Layout observado de `MESH V0.1`
+## Observed layout of `MESH V0.1`
 
-Topo da árvore:
+Top of the tree:
 
-| Label | Campo |
+| Label | Field |
 |---|---|
-| `2` | nome da malha |
-| `8021` | lista de chunks (`chnk`), structs por referência |
-| `8022` | buffer de vértices (`uint8` list) |
-| `8023` | buffer de índices (`uint8` list) |
-| `8032` | `uint32` (0 em todas as amostras) |
-| `8033` | `uint8` (0 em todas as amostras) |
+| `2` | mesh name |
+| `8021` | chunk list (`chnk`), structs by reference |
+| `8022` | vertex buffer (`uint8` list) |
+| `8023` | index buffer (`uint8` list) |
+| `8032` | `uint32` (0 in all samples) |
+| `8033` | `uint8` (0 in all samples) |
 
 Chunk (`chnk`):
 
-| Label | Campo |
+| Label | Field |
 |---|---|
-| `2` | nome do chunk |
-| `8000` | *stride* do vértice em bytes |
-| `8001` | contagem de vértices |
-| `8002` | contagem de índices |
-| `8003`–`8005` | zero em todas as amostras |
-| `8006` | deslocamento em **bytes** do vértice (alinhado a 16) |
-| `8007` | zero em todas as amostras |
-| `8008` | contagem de vértices alternativa (`== 8001` em todas as amostras) |
-| `8009` | início do índice em **elementos** |
-| `8011` | lista de streams (vazia nos `.msh` de PC) |
-| `8020` | `bnds`: mínimo (`8017`), máximo (`8018`), esfera (`8019`) |
-| `8025` | `decl`: lista inline de declarações de vértice |
-| `8034` | largura do índice (`1` = 16 bits) |
+| `2` | chunk name |
+| `8000` | vertex *stride* in bytes |
+| `8001` | vertex count |
+| `8002` | index count |
+| `8003`–`8005` | zero in all samples |
+| `8006` | vertex offset in **bytes** (16-aligned) |
+| `8007` | zero in all samples |
+| `8008` | alternative vertex count (`== 8001` in all samples) |
+| `8009` | index start in **elements** |
+| `8011` | stream list (empty in the PC `.msh` files) |
+| `8020` | `bnds`: minimum (`8017`), maximum (`8018`), sphere (`8019`) |
+| `8025` | `decl`: inline list of vertex declarations |
+| `8034` | index width (`1` = 16 bits) |
 
-Declaração (`decl`):
+Declaration (`decl`):
 
-| Label | Campo |
+| Label | Field |
 |---|---|
 | `8026` | stream |
-| `8027` | deslocamento dentro do vértice |
-| `8028` | tipo Direct3D (`D3DDECLTYPE`) |
-| `8029` | uso (`D3DDECLUSAGE`) |
-| `8030` | método |
-| `8031` | índice de uso |
+| `8027` | offset within the vertex |
+| `8028` | Direct3D type (`D3DDECLTYPE`) |
+| `8029` | usage (`D3DDECLUSAGE`) |
+| `8030` | method |
+| `8031` | usage index |
 
-O terminador da declaração tem `8028 == 0xFFFFFFFF` e é descartado.
+The declaration terminator has `8028 == 0xFFFFFFFF` and is discarded.
 
 ## Multi-chunk
 
-Os buffers `8022`/`8023` são únicos por malha; cada chunk fatia o buffer:
+The `8022`/`8023` buffers are unique per mesh; each chunk slices the buffer:
 
-- `vertex_offset` (`8006`) é um deslocamento em **bytes**, alinhado a 16;
-- `index_start` (`8009`) é um deslocamento em **elementos** de índice;
-- os índices são locais ao chunk (sempre começam em 0).
+- `vertex_offset` (`8006`) is an offset in **bytes**, 16-aligned;
+- `index_start` (`8009`) is an offset in index **elements**;
+- the indices are local to the chunk (they always start at 0).
 
-Em 1.500 malhas amostradas, 132 têm mais de um chunk (até 414). Todas as fatias
-foram decodificadas e validadas. Malhas de um único chunk têm
+Out of 1,500 meshes sampled, 132 have more than one chunk (up to 414). All slices
+were decoded and validated. Single-chunk meshes have
 `8006 == 8009 == 0`.
 
-Os buffers são preenchidos até o próximo múltiplo de 16 bytes, incluindo 16
-bytes inteiros quando já alinhados; por isso o tamanho do buffer não é igual a
-`stride × vértices`. Use as contagens, não o comprimento da lista.
+The buffers are padded up to the next multiple of 16 bytes, including a full 16
+bytes when already aligned; that is why the buffer size is not equal to
+`stride × vertices`. Use the counts, not the list length.
 
-## Tipos de declaração observados
+## Observed declaration types
 
-Todos os `.msh` de PC amostrados usam apenas três tipos:
+All PC `.msh` files sampled use only three types:
 
-| `8028` | Nome | Componentes | Bytes |
+| `8028` | Name | Components | Bytes |
 |---|---|---|---|
 | `2` | `float3` | 3 | 12 |
 | `15` | `float16_2` | 2 | 4 |
 | `16` | `float16_4` | 4 | 8 |
 
-Pares `(uso, tipo)` observados em 400 malhas:
+`(usage, type)` pairs observed in 400 meshes:
 
 ```text
-(0, 2)   posição float3
-(0,16)   posição float16_4
+(0, 2)   position float3
+(0,16)   position float16_4
 (3,16)   normal
 (5,15)   texcoord float16_2
-(6,16)   tangente
+(6,16)   tangent
 (7,16)   binormal
-(10,16)  cor
+(10,16)  color
 ```
 
-Strides observados: 40, 24, 28 e 8 bytes.
+Observed strides: 40, 24, 28, and 8 bytes.
 
-O decodificador também entende os demais tipos Direct3D 9 (`float1/2/4`,
-`d3dcolor`, `ubyte4`, `short2/4`, variantes normalizadas, `udec3`, `dec3n`),
-mas eles não aparecem no conteúdo de PC analisado.
+The decoder also understands the other Direct3D 9 types (`float1/2/4`,
+`d3dcolor`, `ubyte4`, `short2/4`, normalized variants, `udec3`, `dec3n`),
+but they do not appear in the PC content analyzed.
 
-## `CURV` está em `.cut`, não em `.msh`
+## `CURV` lives in `.cut`, not in `.msh`
 
-A curva de animação `CURV` **não** faz parte de malha nem de modelo. A varredura
-de `.rml`, `.phy`, `.msh` e `.mmh` não encontrou os labels `5370`, `5371`,
-`5380` nem `5354`. Eles aparecem em `.cut` (`CUT V1.0`):
+The `CURV` animation curve is **not** part of a mesh or a model. Scanning
+`.rml`, `.phy`, `.msh`, and `.mmh` found neither the labels `5370`, `5371`,
+`5380` nor `5354`. They appear in `.cut` (`CUT V1.0`):
 
 | Struct | Labels |
 |---|---|
-| `CURV` | `5350` constante `float32`, `5351` lista de `VERT`, `5352` lista de `TRAN` |
-| `VERT` | `5370` tempo, `5371` valor |
-| `TRAN` | `5380` tipo `uint8`, `5381`/`5382` pontos de controle `VERT` |
+| `CURV` | `5350` constant `float32`, `5351` list of `VERT`, `5352` list of `TRAN` |
+| `VERT` | `5370` time, `5371` value |
+| `TRAN` | `5380` type `uint8`, `5381`/`5382` `VERT` control points |
 
-`n_tran = n_vert − 1`. Tipos de tangente observados: `0`, `1` e `2`. O campo
-`5354` (console) não aparece no PC. A leitura de `.cut` fica para a fase de
-animação/cutscene; esta fase apenas registra o fato.
+`n_tran = n_vert − 1`. Observed tangent types: `0`, `1`, and `2`. The `5354`
+field (console) does not appear on PC. Reading `.cut` is left to the
+animation/cutscene phase; this phase only records the fact.
 
-## Validação
+## Validation
 
-- `tests/test_mesh.py` cobre leitura de um chunk sintético, rejeição de
-  `file_type` diferente e buffer truncado.
-- `native/tests/mesh_tests.cpp` cobre os mesmos três casos no núcleo nativo.
-- `tests/test_gff4.py` e `native/tests/gff4_values_tests.cpp` ganharam um caso
-  de lista de structs por referência, que falhava antes da correção.
-- `tests/test_phy_scene.py` foi alinhado ao layout real: `6077` é uma lista
-  `uint8` **sem** referência (`0x8000`), e o bloco de contagem segue a mesma
-  regra de lista inline.
-- Varredura real: 800 malhas legíveis, 0 erros, 0 índices fora de faixa, 0
-  *bounds* divergentes, 0 posições não finitas; 1.500 malhas com 132
-  multi-chunk válidas.
-- Paridade de digest: `native/tools/compare_meshes.py` compara o FNV-1a 64
-  canônico entre Python e C++ por `(container, entrada)`. Amostra de 300: 300
-  checks, 0 falhas.
+- `tests/test_mesh.py` covers reading a synthetic chunk, rejection of a
+  different `file_type`, and a truncated buffer.
+- `native/tests/mesh_tests.cpp` covers the same three cases in the native core.
+- `tests/test_gff4.py` and `native/tests/gff4_values_tests.cpp` gained a
+  struct-list-by-reference case, which failed before the fix.
+- `tests/test_phy_scene.py` was aligned with the real layout: `6077` is a `uint8`
+  list **without** reference (`0x8000`), and the count block follows the same
+  inline-list rule.
+- Real scan: 800 readable meshes, 0 errors, 0 out-of-range indices, 0
+  divergent *bounds*, 0 non-finite positions; 1,500 meshes with 132
+  valid multi-chunk ones.
+- Digest parity: `native/tools/compare_meshes.py` compares the canonical FNV-1a 64
+  between Python and C++ per `(container, entry)`. Sample of 300: 300
+  checks, 0 failures.
 
-Digest FNV-1a 64 (idêntico nos dois leitores): nome da malha, `flags`,
-`flag_byte`, número de chunks; por chunk, nome, `(stride, vc, ic, voff,
-istart, index_width)`, contagem e entradas da declaração, marcador de bounds +
-10 `float32`, comprimento + bytes da fatia de vértices, comprimento + bytes da
-fatia de índices.
+FNV-1a 64 digest (identical in both readers): mesh name, `flags`,
+`flag_byte`, number of chunks; per chunk, name, `(stride, vc, ic, voff,
+istart, index_width)`, declaration count and entries, bounds marker +
+10 `float32`, length + bytes of the vertex slice, length + bytes of the
+index slice.
 
-## Ferramentas
+## Tools
 
 ```bash
-# uma malha
-native/build/dao-mesh "<arquivo>.msh" --pretty
+# a single mesh
+native/build/dao-mesh "<file>.msh" --pretty
 
-# resolver pelo índice do jogo
+# resolve through the game index
 native/build/dao-mesh "<root>" --resource amn100d_10_0.msh
 
-# varrer todas as malhas legíveis
+# scan all readable meshes
 native/build/dao-mesh "<root>" --scan -v
 ```
 
-## Limites
+## Limits
 
-- Nenhuma textura, material, shader ou skinning é aplicado; só geometria e
-  declaração de vértice.
-- A semântica de `8032`/`8033` é desconhecida (0 em todas as amostras).
-- `8011` (streams) está vazio nas malhas de PC analisadas; não foi investigado
-  se existe variante com múltiplos streams.
-- Os *bounds* são lidos como metadados; não são recalculados nem usados para
+- No texture, material, shader, or skinning is applied; only geometry and the
+  vertex declaration.
+- The semantics of `8032`/`8033` are unknown (0 in all samples).
+- `8011` (streams) is empty in the PC meshes analyzed; whether a variant with
+  multiple streams exists was not investigated.
+- The *bounds* are read as metadata; they are neither recomputed nor used for
   culling.
-- A ordem de desenho dos chunks não foi confirmada no binário.
+- The chunk draw order was not confirmed in the binary.
 
-## Próximo
+## Next
 
-1. Primeira cena renderizada: escolher um modelo, montar vértices/índices,
-   carregar material e textura `.dds`, e desenhar com um backend (SDL/Vulkan).
-2. Ler `.mmh` (hierarquia de modelo) e `.mao`/`.ani` para *skinning* e
-   animação, preservando a ordem da palette de ossos.
-3. Ler `.cut`/`CURV` para cutscenes, mantendo o runtime headless como
-   referência.
+1. First rendered scene: pick a model, build vertices/indices,
+   load the material and `.dds` texture, and draw with a backend (SDL/Vulkan).
+2. Read `.mmh` (model hierarchy) and `.mao`/`.ani` for *skinning* and
+   animation, preserving the bone palette order.
+3. Read `.cut`/`CURV` for cutscenes, keeping the headless runtime as
+   reference.

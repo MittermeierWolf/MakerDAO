@@ -1,61 +1,61 @@
-# Fase 37 — Grid de navegação do ARL (walkability)
+# Phase 37 — ARL navigation grid (walkability)
 
-O `.arl` de um ambiente não guarda só as salas (`3016`) e o nome do ambiente
-(`3127`): ele carrega um **grid de navegação** por área, dentro de
-`3020` → `3110` (`ARPA_AREA_GRID`). Esse grid é a fonte autoritativa de "o
-jogador consegue ficar aqui?".
+An environment's `.arl` does not store only the rooms (`3016`) and the environment name
+(`3127`): it carries a **navigation grid** per area, inside
+`3020` → `3110` (`ARPA_AREA_GRID`). This grid is the authoritative source for "can the
+player stand here?".
 
-## Estrutura medida (`lak401d`, templo das cinzas)
+## Measured structure (`lak401d`, temple of ashes)
 
-| label | conteúdo | valor medido |
+| label | content | measured value |
 | --- | --- | --- |
-| `3086` / `3087` | colunas / linhas | **405 × 598** |
-| `3088` | tamanho da célula | 0.5 (m) |
-| `3089` | clearance | 2.1 (raio do agente) |
+| `3086` / `3087` | columns / rows | **405 × 598** |
+| `3088` | cell size | 0.5 (m) |
+| `3089` | clearance | 2.1 (agent radius) |
 | `3090` | base | `(-85.83, -41.33, 41.25)` |
 | `3091` | normal | `(0, 0, 1)` |
-| `3092` | flag por célula | `10` = **178.220**, `1` = **43.567**, `9` = 20.403 |
-| `3093` | altura por célula | valores inteiros |
-| `3114` | room id por célula | `-1` = sem sala |
-| `3117` | link por célula | `255` predominante |
-| `3744` → `3745` | física estática | lista de 1.062.929 inteiros |
+| `3092` | per-cell flag | `10` = **178.220**, `1` = **43.567**, `9` = 20.403 |
+| `3093` | per-cell height | integer values |
+| `3114` | per-cell room id | `-1` = no room |
+| `3117` | per-cell link | `255` predominant |
+| `3744` → `3745` | static physics | list of 1.062.929 integers |
 
-Total de células: `405 × 598 = 242.190`.
+Total cells: `405 × 598 = 242.190`.
 
-Relação entre as duas fontes de "caminhável" (medida, não suposta):
+Relationship between the two sources of "walkable" (measured, not assumed):
 
-| critério | células |
+| criterion | cells |
 | --- | --- |
 | `flag == 1` | 43.567 |
 | `room >= 0` | 67.001 (27,7%) |
-| `flag == 1` **e** `room >= 0` | **43.567** (todo flag 1 tem sala) |
-| `room >= 0` com outro flag | 23.434 (todas flag `10`) |
+| `flag == 1` **and** `room >= 0` | **43.567** (every flag 1 has a room) |
+| `room >= 0` with another flag | 23.434 (all flag `10`) |
 
-Ou seja, `flag == 1` é um **subconjunto** das células com sala: existem 23.434
-células de sala marcadas com flag `10`, e o significado da diferença (água?
-escada? área só de IA?) **não está provado**. A API usa `flag == 1 e room >= 0`
-como hipótese de trabalho — os dois pontos amostrados abaixo têm flag 1.
+That is, `flag == 1` is a **subset** of the cells with a room: there are 23.434
+room cells marked with flag `10`, and the meaning of the difference (water?
+stairs? AI-only area?) **is not proven**. The API uses `flag == 1 and room >= 0`
+as a working hypothesis — the two sampled points below have flag 1.
 
-## Amostras
+## Samples
 
-| ponto | walkable | célula (col,row,flag,room) |
+| point | walkable | cell (col,row,flag,room) |
 | --- | --- | --- |
-| genitivi `(0.53, -11.00)` | **sim** | `172, 60, 1, 5` |
-| centro da sala 8 `(0, 30)` | **sim** | `171, 142, 1, 0` |
-| `(500, 500)` | não | fora do grid |
+| genitivi `(0.53, -11.00)` | **yes** | `172, 60, 1, 5` |
+| room 8 center `(0, 30)` | **yes** | `171, 142, 1, 0` |
+| `(500, 500)` | no | outside the grid |
 
-Conclusão prática: a posição do genitivi **está** no navmesh — aquele ponto é
-alcançável pelo jogador. O que falta ali não é walkability, é a **malha de
-chão**: o RML da sala correspondente não coloca piso naquela coluna (fase 36).
+Practical conclusion: the genitivi position **is** in the navmesh — that point is
+reachable by the player. What is missing there is not walkability, it is the **floor
+mesh**: the RML of the corresponding room does not place a floor in that column (phase 36).
 
-## O id do grid é **região**, não sala (resolvido)
+## The grid id is a **region**, not a room (solved)
 
-O campo `3114` **não** é id de sala. Medido em `lak401d`: o grid usa apenas
-`{0, 1, 5, 6, 11, 15}` enquanto o conjunto RML tem 30 salas
-(`0, 8, 11994, 12065, 12236, …`), e **uma região cobre várias salas**. Join
-espacial (célula → sala cujos bounds contêm o centro da célula), topo da tabela:
+The `3114` field **is not** a room id. Measured in `lak401d`: the grid uses only
+`{0, 1, 5, 6, 11, 15}` while the RML set has 30 rooms
+(`0, 8, 11994, 12065, 12236, …`), and **one region covers several rooms**. Spatial
+join (cell → room whose bounds contain the cell center), top of the table:
 
-| região | sala | células |
+| region | room | cells |
 | --- | --- | --- |
 | 5 | 13885 | 34.032 |
 | 5 | 8 | 9.447 |
@@ -66,108 +66,108 @@ espacial (célula → sala cujos bounds contêm o centro da célula), topo da ta
 | 5 | 12468 | 2.010 |
 | 5 | 11994 | 1.657 |
 
-Células caminháveis fora de qualquer sala: **0 de 67.001**. Ou seja: o join
-espacial funciona (1:1 por posição), o join por id não existe — e a região 5 é
-basicamente o exterior/terreno (sala 13885 é a do `_lc` gigante).
+Walkable cells outside any room: **0 of 67.001**. That is: the spatial
+join works (1:1 by position), the join by id does not exist — and region 5 is
+basically the exterior/terrain (room 13885 is the one with the giant `_lc`).
 
-Na API, `NavCell.region` é o nome correto (`NavCell.room` fica como alias) e
-`NavGrid.cell_center(col,row)` devolve o centro da célula em mundo.
+In the API, `NavCell.region` is the correct name (`NavCell.room` remains as an alias) and
+`NavGrid.cell_center(col,row)` returns the cell center in world space.
 
-## API (oráculo)
+## API (oracle)
 
 `src/dao_port/nav_grid.py`:
 
-- `parse_nav_grid(grid_struct) -> NavGrid` (dimensões, base, normal, flags,
-  alturas, rooms, links), com validação de tamanho.
-- `NavGrid.cell_at(x, y)` e `NavGrid.is_walkable(x, y)` — índice row-major a
-  partir de `base_position` com `cell_size`.
+- `parse_nav_grid(grid_struct) -> NavGrid` (dimensions, base, normal, flags,
+  heights, rooms, links), with size validation.
+- `NavGrid.cell_at(x, y)` and `NavGrid.is_walkable(x, y)` — row-major index
+  from `base_position` with `cell_size`.
 - `NavGrid.walkable_count()`.
-- Célula caminhável = `flag == 1` **e** `room >= 0`.
+- Walkable cell = `flag == 1` **and** `room >= 0`.
 
-Testes: `tests/test_nav_grid.py` (9), incluindo grid de dimensões inválidas,
-ponto fora do grid e flag sem room id.
+Tests: `tests/test_nav_grid.py` (9), including a grid with invalid dimensions,
+a point outside the grid and a flag without a room id.
 
-Medido com o ARL real: `grid 405 x 598 cell 0.5 clearance 2.1`,
+Measured with the real ARL: `grid 405 x 598 cell 0.5 clearance 2.1`,
 `walkable 67001 of 242190`.
 
-## Port para C++ e paridade
+## Port to C++ and parity
 
 `native/include/dao/world/nav_grid.hpp` + `native/src/world/nav_grid.cpp`:
 
-- `NavGrid::parse(grid_struct)` e `NavGrid::parse_from_arl(bytes)` (lê
-  `3020 -> 3110`, com limite de 5 milhões de elementos por lista),
+- `NavGrid::parse(grid_struct)` and `NavGrid::parse_from_arl(bytes)` (reads
+  `3020 -> 3110`, with a limit of 5 million elements per list),
 - `index`, `cell_at`, `cell_center`, `is_walkable`, `walkable_count`,
-- `digest()` FNV-1a 64 sobre `columns`, `rows`, `flags.size()`, `flags[]` e
-  `regions[]` — mesmo cálculo do oráculo Python (`NavGrid.digest`).
+- `digest()` FNV-1a 64 over `columns`, `rows`, `flags.size()`, `flags[]` and
+  `regions[]` — same computation as the Python oracle (`NavGrid.digest`).
 
-Ferramentas: `dao-nav-dump <root> <arl>` (colunas, linhas, célula, clearance,
-base, normal, flags, walkable, digest) e `native/tools/compare_nav.py`, que roda
-os dois lados e compara campo a campo.
+Tools: `dao-nav-dump <root> <arl>` (columns, rows, cell, clearance,
+base, normal, flags, walkable, digest) and `native/tools/compare_nav.py`, which runs
+both sides and compares field by field.
 
-Resultado em `packages/core/env/lak401d.arl`: **ok**, `405 x 598`,
-`walkable 67001`, digest `4c9fa44690b1b929` nos dois lados.
+Result in `packages/core/env/lak401d.arl`: **ok**, `405 x 598`,
+`walkable 67001`, digest `4c9fa44690b1b929` on both sides.
 
-Sweep nas **158** `.arl` soltas de `packages/core/env`:
+Sweep over the **158** loose `.arl` files in `packages/core/env`:
 
-- **157** com grid, todas com digest idêntico entre C++ e oráculo;
-- **1** sem navegação (`den510c.arl`): o ARL não tem `3020` — os dois leitores
-  concordam (o C++ lança "ARL has no navigation wrapper (3020)" e o Python
-  retorna ausência); o comparador passou a marcar isso como *skipped*, não como
-  erro.
+- **157** with a grid, all with identical digest between C++ and oracle;
+- **1** without navigation (`den510c.arl`): the ARL has no `3020` — the two readers
+  agree (C++ throws "ARL has no navigation wrapper (3020)" and Python
+  returns absence); the comparator now marks this as *skipped*, not as an
+  error.
 
-Erro encontrado no caminho: a base do FNV-1a 64 no C++ estava com um dígito a
-menos (`1469598103934665603` em vez de `14695981039346656037`), o que fazia os
-digests divergirem com os mesmos dados — corrigido.
+Error found along the way: the FNV-1a 64 base in C++ had one digit
+missing (`1469598103934665603` instead of `14695981039346656037`), which made the
+digests diverge with the same data — fixed.
 
-## Uso: validar a colocação dos atores
+## Use: validate actor placement
 
-`dao-area-view` agora resolve o `.arl` do ambiente (via `Layout` do `.are`,
-procurando `packages/core/env/<env>.arl` e `Addins/*/core/env/<env>.arl`) e
-imprime a checagem de walkability de todos os creatures da área:
+`dao-area-view` now resolves the environment's `.arl` (via the `.are`'s `Layout`,
+looking for `packages/core/env/<env>.arl` and `Addins/*/core/env/<env>.arl`) and
+prints the walkability check for all creatures in the area:
 
 ```
 area urn200ar_ruined_temple.are: creatures 79, tried 40, ...
 nav 405x598 walkable 79/79 cells 67001
 ```
 
-**79 de 79** creatures do templo caem em células caminháveis do nav grid. Isso
-fecha a validação de colocação com dado do jogo, não com inspeção visual: as
-posições do `.are` são consistentes com o navmesh.
+**79 of 79** creatures in the temple fall in walkable cells of the nav grid. This
+closes the placement validation with game data, not with visual inspection: the
+`.are` positions are consistent with the navmesh.
 
-## Movimento sobre o grid (`dao-walk`)
+## Movement over the grid (`dao-walk`)
 
-Primeiro passo do personagem controlável, sem janela: `native/tools/dao-walk.cpp`
-anda um ponto pelo grid, aceitando só células caminháveis, com slide em um eixo
-quando a diagonal está bloqueada.
+First step of the controllable character, without a window: `native/tools/dao-walk.cpp`
+walks a point through the grid, accepting only walkable cells, with slide on one axis
+when the diagonal is blocked.
 
 ```
 dao-walk "<root>" --arl packages/core/env/lak401d.arl --from 0.53 -11.0 \
   --yaw 0 --steps 200 --speed 1.6
 ```
 
-Medições a partir da posição do genitivi:
+Measurements from the genitivi position:
 
-| direção | aceitos | recusados | distância | velocidade |
+| direction | accepted | rejected | distance | speed |
 | --- | --- | --- | --- | --- |
-| yaw 0 (norte) | 200 | 0 | 32,00 m | 1,60 m/s |
-| yaw ±π (sul) | 183 | 17 | 29,28 m | 1,46 m/s |
-| yaw −π/2 (oeste) | 17 | 183 | 2,72 m | 0,14 m/s |
+| yaw 0 (north) | 200 | 0 | 32,00 m | 1,60 m/s |
+| yaw ±π (south) | 183 | 17 | 29,28 m | 1,46 m/s |
+| yaw −π/2 (west) | 17 | 183 | 2,72 m | 0,14 m/s |
 
-Ou seja: a oeste há parede a ~2,7 m, norte/sul são corredor livre — coerente com
-a praça do templo.
+That is: to the west there is a wall at ~2,7 m, north/south are free corridor — consistent with
+the temple square.
 
-**Armadilha registrada**: o teste de "deslizar" não pode usar a célula atual como
-sucesso. `cos(π/2)` deixa ~4e-6 de deslocamento, então o passo "andava" 4e-6 m e
-contava como aceito (200 aceitos, 0 recusados, 2,7 m andados). O limiar agora é
-0,1% de um passo (`1e-3 * speed * dt`).
+**Recorded pitfall**: the "slide" test cannot use the current cell as
+success. `cos(π/2)` leaves ~4e-6 of displacement, so the step "walked" 4e-6 m and
+counted as accepted (200 accepted, 0 rejected, 2,7 m walked). The threshold is now
+0,1% of a step (`1e-3 * speed * dt`).
 
-O campo `3093` (altura por célula) aparece na saída (ex.: `height -58 … -6` ao
-longo de 9,6 m), mas a **semântica não está provada** — por isso o movimento
-ainda não usa altura; ele decide só por walkability.
+The `3093` field (per-cell height) appears in the output (e.g. `height -58 … -6` over
+9,6 m), but the **semantics are not proven** — that is why the movement
+does not use height yet; it decides only by walkability.
 
-## Pendências
+## Open items
 
-- Ligar `room id` da navegação ao `room_id` do RML.
-- Usar o grid para (a) validar posições de atores, (b) escolher posição de
-  câmera sem sair da área caminhável, (c) alimentar o movimento/colisão.
-- Portar para C++ (`dao::world::NavGrid`) e comparar por digest com o Python.
+- Wire the navigation `room id` to the RML `room_id`.
+- Use the grid to (a) validate actor positions, (b) choose a camera
+  position without leaving the walkable area, (c) feed movement/collision.
+- Port to C++ (`dao::world::NavGrid`) and compare by digest with Python.

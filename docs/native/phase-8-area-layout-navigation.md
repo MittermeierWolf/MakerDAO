@@ -1,57 +1,57 @@
-# Núcleo nativo — Fase 8: layout de área e navegação
+# Native core — Phase 8: area layout and navigation
 
-## Escopo
+## Scope
 
-Esta fase porta para o núcleo nativo a leitura dos arquivos `ARL V4.0` de
-`packages/core/env/<env>.arl`: metadados da área, lista de salas e o grid de
-navegação (`NAVI`) com as matrizes por célula. Tudo é lido em memória; nada é
-extraído ou escrito na instalação.
+This phase ports to the native core the reading of the `ARL V4.0` files in
+`packages/core/env/<env>.arl`: area metadata, room list and the navigation
+grid (`NAVI`) with the per-cell matrices. Everything is read into memory;
+nothing is extracted or written to the installation.
 
-## Layout de área
+## Area layout
 
 - `native/include/dao/world/area_layout.hpp` +
   `native/src/world/area_layout.cpp`.
-- `AreaLayout` guarda `area_id`, `area_name`, `layout_name`,
-  `start_point_name`, `skydome_model`, `global_wind`, `center`, minimapa,
-  `cutoff_height`, `cutoff_enabled`, `light_subset_entries`, salas, navegação e
+- `AreaLayout` stores `area_id`, `area_name`, `layout_name`,
+  `start_point_name`, `skydome_model`, `global_wind`, `center`, minimap,
+  `cutoff_height`, `cutoff_enabled`, `light_subset_entries`, rooms, navigation and
   chunk.
-- `RoomInfo` lê `ROOM_ID` (3031), `ROOM_FILE` (3033), `ROOM_LOWER_LEFT` (3140)
-  e `ROOM_UPPER_RIGHT` (3141).
-- `NavigationInfo` lê apenas a descrição escalar do grid: colunas, linhas,
-  tamanho da célula, clearance, posição base, normal, setor abstrato,
-  `link_room_id` e presença de física estática.
-- `ChunkInfo` só existe quando `AREA_CHUNK_IS_CHUNK` (3122) está presente.
-- Strings perdem apenas os `\0` finais; vetores exigem pelo menos três
-  componentes; inteiros aceitam campos inteiros ou floats, como no oráculo.
-- `parse_area_layout` usa `parse_gff4_selected` com
-  `include = AREA_METADATA_LABELS` e `skip = NAVI_BULK_LABELS`. O `include`
-  limita só o struct de topo; structs aninhados mantêm todos os campos. O
-  `skip` vale em qualquer profundidade.
-- Um payload cujo `file_type` não seja `ARL ` é rejeitado com
+- `RoomInfo` reads `ROOM_ID` (3031), `ROOM_FILE` (3033), `ROOM_LOWER_LEFT` (3140)
+  and `ROOM_UPPER_RIGHT` (3141).
+- `NavigationInfo` reads only the scalar description of the grid: columns, rows,
+  cell size, clearance, base position, normal, abstract sector,
+  `link_room_id` and presence of static physics.
+- `ChunkInfo` exists only when `AREA_CHUNK_IS_CHUNK` (3122) is present.
+- Strings lose only the trailing `\0`; vectors require at least three
+  components; integers accept integer or float fields, as in the oracle.
+- `parse_area_layout` uses `parse_gff4_selected` with
+  `include = AREA_METADATA_LABELS` and `skip = NAVI_BULK_LABELS`. `include`
+  limits only the top-level struct; nested structs keep all fields. `skip`
+  applies at any depth.
+- A payload whose `file_type` is not `ARL ` is rejected with
   `AreaLayoutError`.
 
-## Navegação
+## Navigation
 
 - `native/include/dao/world/navigation.hpp` +
   `native/src/world/navigation.cpp`.
-- `parse_navigation` lê o `ARL`, localiza `AREA_PATHFIND_EXPORT` (3020),
-  entra em `ARPA_AREA_GRID` (3110) e lê o `NAVI`.
-- `TypedArray` guarda o bloco homogêneo cru: tipo GFF, tamanho do elemento,
-  contagem e bytes little-endian. Os tipos aceitos são os mesmos do oráculo
-  Python (`0`–`9`: `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64`,
+- `parse_navigation` reads the `ARL`, locates `AREA_PATHFIND_EXPORT` (3020),
+  enters `ARPA_AREA_GRID` (3110) and reads the `NAVI`.
+- `TypedArray` stores the raw homogeneous block: GFF type, element size,
+  count and little-endian bytes. The accepted types are the same as the Python
+  oracle (`0`–`9`: `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64`,
   `f32`, `f64`).
-- `locate_list` localiza `NAVI_GRID_DATA` (3092), `NAVI_GRID_HEIGHT` (3093),
-  `NAVI_ROOM_ID` (3114), `NAVI_LINK` (3117) e `NAVI_LINK_ID` (3118) sem
-  decodificar as listas como árvore GFF4.
-- Contagens vêm do bloco cru; arrays ausentes ficam `std::nullopt` e contam
-  zero. `range_text` devolve `min max` com inteiros ou seis casas decimais,
-  usado pela ferramenta de varredura.
-- O limite padrão é 4.000.000 de células e o maior grid observado tem
-  1.074.744 células.
-- `HEIGHT_SCALE = 16.0`: `height / 16` corresponde ao Z de mundo da colisão
-  estática `.opf` em 116 ambientes.
+- `locate_list` locates `NAVI_GRID_DATA` (3092), `NAVI_GRID_HEIGHT` (3093),
+  `NAVI_ROOM_ID` (3114), `NAVI_LINK` (3117) and `NAVI_LINK_ID` (3118) without
+  decoding the lists as a GFF4 tree.
+- Counts come from the raw block; absent arrays become `std::nullopt` and count
+  as zero. `range_text` returns `min max` with integers or six decimal places,
+  used by the scan tool.
+- The default limit is 4,000,000 cells and the largest observed grid has
+  1,074,744 cells.
+- `HEIGHT_SCALE = 16.0`: `height / 16` corresponds to the world Z of the `.opf`
+  static collision in 116 environments.
 
-## Ferramenta
+## Tool
 
 ```bash
 native/build/dao-area-layout-scan "<root>" > /tmp/arl_native.tsv
@@ -60,56 +60,56 @@ PYTHONPATH=src .venv/bin/python native/tools/compare_area_layout_scan.py "<root>
 diff /tmp/arl_native.tsv /tmp/arl_python.tsv
 ```
 
-Cada linha traz os metadados da área, a contagem de salas, a descrição da
-navegação, o chunk, contagens e faixas de cada matriz e um digest FNV-1a 64 de
-toda a árvore lida. Valores ausentes aparecem como `-`; números usam seis
-casas decimais; `NaN` é impresso como `nan`.
+Each line carries the area metadata, the room count, the navigation
+description, the chunk, counts and ranges of each matrix and an FNV-1a 64 digest
+of the entire tree read. Absent values appear as `-`; numbers use six
+decimal places; `NaN` is printed as `nan`.
 
-## Validação contra a instalação
+## Validation against the installation
 
 ```text
-arquivos          216
-lidos             216
-salas           5.465
-células    35.830.775
-erros             0
-tempo          1,3 s
+files             216
+read              216
+rooms           5,465
+cells      35,830,775
+errors             0
+time            1.3 s
 ```
 
-As 216 linhas — incluindo todas as matrizes de navegação, faixas, contagens e
-digests — são **idênticas** ao oráculo Python. O oráculo leva cerca de 18 s.
+The 216 lines — including all navigation matrices, ranges, counts and
+digests — are **identical** to the Python oracle. The oracle takes about 18 s.
 
-Observações confirmadas nos arquivos reais:
+Observations confirmed in the real files:
 
-- `data` é `u8`, `height` é `i16`, `room_id` é `i8` e `link` é `u8`.
-- `link_id` não aparece nas áreas amostradas.
-- `den510c` não tem export de pathfinding; a navegação fica ausente e a linha
-  marca `navigation_present = 0`.
-- `arena2` tem `link_room_id` NaN; o formato normalizado evita a diferença
-  `-nan`/`nan` entre C++ e Python.
+- `data` is `u8`, `height` is `i16`, `room_id` is `i8` and `link` is `u8`.
+- `link_id` does not appear in the sampled areas.
+- `den510c` has no pathfinding export; navigation is absent and the line
+  marks `navigation_present = 0`.
+- `arena2` has a NaN `link_room_id`; the normalized format avoids the
+  `-nan`/`nan` difference between C++ and Python.
 
-## Testes nativos
+## Native tests
 
-`native/tests/area_layout_tests.cpp` monta um `ARL` sintético com:
+`native/tests/area_layout_tests.cpp` assembles a synthetic `ARL` with:
 
-- metadados escalares, vetor, string com `\0`, chunk, corte e subconjunto de
-  luz;
-- uma sala com id, arquivo e bounds;
-- `ARPA`/`NAVI` com física estática e quatro listas (`u8`, `i16`, `i8`, `u8`);
-- leitura só de metadados (`load_grid = false`);
-- rejeição de um payload que não seja `ARL `;
-- leitura e faixa de um `TypedArray` de floats.
+- scalar metadata, vector, string with `\0`, chunk, cutoff and light
+  subset;
+- one room with id, file and bounds;
+- `ARPA`/`NAVI` with static physics and four lists (`u8`, `i16`, `i8`, `u8`);
+- metadata-only reading (`load_grid = false`);
+- rejection of a payload that is not `ARL `;
+- reading and range of a `TypedArray` of floats.
 
-Suíte completa: **160 testes Python + suíte nativa** (8 executáveis: container,
-GFF3, GFF4, valores GFF4, física, room layout, conteúdo/índice e layout de
-área/navegação).
+Full suite: **160 Python tests + native suite** (8 executables: container,
+GFF3, GFF4, GFF4 values, physics, room layout, content/index and area
+layout/navigation).
 
-## Próximo
+## Next
 
-1. Portar `model_collision.py` e `area_collision.py` sobre pose, `.phy`,
-   `.opf`, `.rml` e o índice nativo; unir o `.opf` estático às malhas `.phy`
-   dos modelos com `MODEL_GROUP = -2`.
-2. Portar `area_scene.py` e `resource_manager.py` e comparar uma amostra de
-   áreas (`arena`, `lak100d`, `brc000d`).
-3. Resolver templates de objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk
-   table das locstrings.
+1. Port `model_collision.py` and `area_collision.py` on top of pose, `.phy`,
+   `.opf`, `.rml` and the native index; join the static `.opf` to the models'
+   `.phy` meshes with `MODEL_GROUP = -2`.
+2. Port `area_scene.py` and `resource_manager.py` and compare a sample of
+   areas (`arena`, `lak100d`, `brc000d`).
+3. Resolve area object templates (`.utc`/`.utp`/`.utt`/`.utm`) and the talk
+   table of the locstrings.

@@ -1,169 +1,167 @@
-# Núcleo nativo — Fase 22: animação (`.ani`, GFF4 `ANI V0.1`)
+# Native core — Phase 22: animation (`.ani`, GFF4 `ANI V0.1`)
 
-## Escopo
+## Scope
 
-Lê clipes de animação `.ani`, decodifica as curvas por osso e amostra poses ao
-longo do tempo, alimentando a mesma deformação por skinning da fase 20.
-Quaternions de 32 bits (animais) e 64 bits (humanoides) estão decodificados e
-validados.
+Reads `.ani` animation clips, decodes the per-bone curves, and samples poses over
+time, feeding the same skinning deformation as phase 20. 32-bit (animals) and
+64-bit (humanoids) quaternions are decoded and validated.
 
-## Resolvido — quaternion de 32 bits (fonte: ThedasIO)
+## Resolved — 32-bit quaternion (source: ThedasIO)
 
-Algoritmo confirmado no fonte do ThedasIO (`src/thedas_io/ani/description.py`,
-`decode_quat32`) e já implementado em `animation.py` / `animation.cpp`:
+Algorithm confirmed in the ThedasIO source (`src/thedas_io/ani/description.py`,
+`decode_quat32`) and already implemented in `animation.py` / `animation.cpp`:
 
-- três campos de 10 bits lidos **de cima para baixo** — bits 22, 12 e 2;
-- escala `(campo - 512) / (sqrt2 * 511)`;
-- os dois bits baixos são o índice da componente **omitida**, reconstruída como
-  `+sqrt(1 - soma dos quadrados)`;
-- renormaliza quando `|comprimento - 1| > 1e-6` (saturação de campo).
+- three 10-bit fields read **from top to bottom** — bits 22, 12, and 2;
+- scale `(field - 512) / (sqrt2 * 511)`;
+- the two low bits are the index of the **omitted** component, reconstructed as
+  `+sqrt(1 - sum of squares)`;
+- renormalizes when `|length - 1| > 1e-6` (field saturation).
 
-O erro anterior era ler os campos de baixo para cima (2/12/22), o que embaralhava
-toda rotação grande e produzia os saltos de ~180° em `root`/`neck01`. Confirmado:
-`root` em t=0 e t=1/30 agora é `q` e `-q` (mesma rotação, ~3,6° de diferença);
-`c_chicken.wkf` renderiza um frango íntegro com a perna balançando; `p.ani`
-segue exato; `compare_animation.py` mantém paridade Python/C++ (0 falhas). Os
-saltos de 41–68° que restam aparecem só em pés/canelas e são movimento real
-(24 fps). Regressão: `tests/test_animation.py::test_decode_field_order_high_to_low`.
+The previous error was reading the fields bottom to top (2/12/22), which scrambled
+every large rotation and produced the ~180° jumps in `root`/`neck01`. Confirmed:
+`root` at t=0 and t=1/30 is now `q` and `-q` (same rotation, ~3.6° apart);
+`c_chicken.wkf` renders an intact chicken with the leg swinging; `p.ani`
+remains exact; `compare_animation.py` keeps Python/C++ parity (0 failures). The
+41–68° jumps that remain appear only in feet/shins and are real movement
+(24 fps). Regression: `tests/test_animation.py::test_decode_field_order_high_to_low`.
 
-O quaternion de **64 bits** (`kind=4`, 21/21/20 bits, mesmo esquema) segue
-pendente de validação com um clipe humanoide.
+The **64-bit** quaternion (`kind=4`, 21/21/20 bits, same scheme) is still
+pending validation with a humanoid clip.
 
-## Formato
+## Format
 
-`.ani` é um GFF4 (`GFF V4.0PC  ANI V0.1`) com rótulos *fourcc*. Estrutura:
+`.ani` is a GFF4 (`GFF V4.0PC  ANI V0.1`) with *fourcc* labels. Structure:
 
-- struct `anim`: `0xfa5` lista de canais, `0xfa6` nome do clipe, `0xfa9`
-  duração em segundos (`float64`).
-- canal (struct `node`): `0xfa0` nome (`<osso>_rotation`/`<osso>_translation`),
-  `0xfa1` tipo, `0xfa4` trilha.
-- trilha: struct genérico → struct `list` → `0xfa4` = lista de quadros.
-- quadro: `0xfc3` tempo (`uint16`, fração de 0..65535 da duração) e
-  `0xfc4` valor.
+- `anim` struct: `0xfa5` channel list, `0xfa6` clip name, `0xfa9`
+  duration in seconds (`float64`).
+- channel (`node` struct): `0xfa0` name (`<bone>_rotation`/`<bone>_translation`),
+  `0xfa1` type, `0xfa4` track.
+- track: generic struct → `list` struct → `0xfa4` = frame list.
+- frame: `0xfc3` time (`uint16`, fraction 0..65535 of the duration) and
+  `0xfc4` value.
 
-O tipo (`0xfa1`) é o tamanho/codificação do valor:
+The type (`0xfa1`) is the size/encoding of the value:
 
-| tipo | significado |
+| type | meaning |
 |------|-------------|
-| 2 | rotação, quaternion comprimido em **32 bits** (`uint32`) |
-| 4 | rotação, quaternion comprimido em **64 bits** (`uint64`) — rigs humanoides |
-| 6 | translação, 3 × `float32` |
+| 2 | rotation, quaternion compressed to **32 bits** (`uint32`) |
+| 4 | rotation, quaternion compressed to **64 bits** (`uint64`) — humanoid rigs |
+| 6 | translation, 3 × `float32` |
 
-O nome do canal casa com um nó do esqueleto por nome, sem diferenciar caixa
-(`left_calf_rotation` → nó `Left_calf`). Nós sem canal mantêm a pose de bind.
+The channel name matches a skeleton node by name, case-insensitively
+(`left_calf_rotation` → node `Left_calf`). Nodes without a channel keep the bind pose.
 
-## Quaternion de 32 bits (validado)
+## 32-bit quaternion (validated)
 
-"Menor de três": guarda as três componentes que não a maior; a omitida é
-reconstruída da restrição de norma unitária.
+"Smallest three": stores the three components other than the largest; the omitted one is
+reconstructed from the unit-norm constraint.
 
 ```
-idx  = valor & 3                        # componente omitida (0..3 = x,y,z,w)
-g[i] = (valor >> (2 + 10*i)) & 0x3FF    # i = 0,1,2
+idx  = value & 3                        # omitted component (0..3 = x,y,z,w)
+g[i] = (value >> (2 + 10*i)) & 0x3FF    # i = 0,1,2
 f(k) = (k - 512) * (sqrt(0.5)/512)      # 10 bits -> ~[-0.7071, +0.7071]
 ```
 
-As três componentes preenchem `x,y,z,w` em ordem, pulando `idx`; essa posição
-recebe `sqrt(1 - Σf²)`. A soma é feita de forma ingênua (soma e depois subtrai),
-igual nos dois lados. Sinal: `q` e `-q` são a mesma rotação, então a componente
-reconstruída é sempre positiva e a comparação aceita o negativo global.
+The three components fill `x,y,z,w` in order, skipping `idx`; that position
+receives `sqrt(1 - Σf²)`. The sum is done naively (sum and then subtract),
+the same on both sides. Sign: `q` and `-q` are the same rotation, so the
+reconstructed component is always positive and the comparison accepts the global negative.
 
-Confirmado nas curvas paradas: `Spine01`, `tail`, `Throat`, `GOD` e `Root` do
-`c_chicken.p.ani` decodificam exatamente para a rotação de bind (`|Δ| ≤ 0.004`).
+Confirmed on the still curves: `Spine01`, `tail`, `Throat`, `GOD`, and `Root` of
+`c_chicken.p.ani` decode exactly to the bind rotation (`|Δ| ≤ 0.004`).
 
-## Amostragem
+## Sampling
 
-`t_seconds = raw_time / 65535 * length`. `sample_channel` limita `t` ao intervalo,
-acha os quadros que o cercam e interpola: **lerp** para translação, **nlerp**
-(lerp normalizado, com correção de sinal por `dot`) para rotação. Tudo em
+`t_seconds = raw_time / 65535 * length`. `sample_channel` clamps `t` to the range,
+finds the surrounding frames, and interpolates: **lerp** for translation, **nlerp**
+(normalized lerp, with sign correction by `dot`) for rotation. All in
 `double`.
 
-## Validação
+## Validation
 
-- `tests/test_animation.py` (5 testes) e `native/tests/animation_tests.cpp`:
-  decodificação de identidade (`0x80200803` → `(0,0,0,1)`) e de meia-volta em Z
-  (`0x80200802` → `(0,0,1,0)`), extremos/meio da amostragem, aplicação da pose
-  ao nó certo, nós sem canal mantendo o bind.
-- `native/tools/compare_animation.py` (digest FNV-1a64 de nome, duração, canais,
-  tempo e valor de cada quadro): **400 clipes, 0 falhas** — é paridade de *bytes*
-  entre Python e C++, não prova de que a pose está certa.
+- `tests/test_animation.py` (5 tests) and `native/tests/animation_tests.cpp`:
+  identity decoding (`0x80200803` → `(0,0,0,1)`) and half-turn around Z
+  (`0x80200802` → `(0,0,1,0)`), sampling extremes/midpoint, applying the pose
+  to the right node, nodes without a channel keeping the bind.
+- `native/tools/compare_animation.py` (FNV-1a64 digest of name, duration, channels,
+  time, and value of each frame): **400 clips, 0 failures** — this is *byte* parity
+  between Python and C++, not proof that the pose is right.
 
-## Item aberto: continuidade da pose (bloqueia a renderização animada)
+## Open item: pose continuity (blocks animated rendering)
 
-A checagem visual mostrou que a reconstrução do quaternion escolhe o ramo errado
-em alguns quadros: em `neck01_rotation` dois keyframes adjacentes decodificam a
-rotações ~180° uma da outra (impossível num passo), e o eixo "vira". O resultado
-skinnado fica garbled (pescoço/corpo colapsam em alguns tempos). Ou seja, o
-comparador de bytes passou mas a deformação animada **não** está correta.
+The visual check showed that the quaternion reconstruction picks the wrong branch
+on some frames: in `neck01_rotation` two adjacent keyframes decode to rotations
+~180° apart (impossible in one step), and the axis "flips". The skinned result
+comes out garbled (neck/body collapse at some times). That is, the byte
+comparator passed but the animated deformation is **not** correct.
 
-Suspeita: a componente reconstruída (`sqrt`) é forçada positiva; onde o encoder
-não dobrou o quaternion para a componente maior positiva, o sinal/ramo fica
-errado. Falta determinar como o sinal da componente omitida é codificado (ou se
-o `idx` carrega um bit de sinal). Tentativa de "pedra de roseta" descartada:
-nenhum `.ani` com 1 único keyframe (pose = bind) entre os 1200 primeiros
-varridos, então não há pares (`raw` → quaternion conhecido) prontos por essa via;
-a decodificação terá de vir de outra fonte (export `.ani.xml` do Toolset,
-observação em runtime, ou um clipe de pose com poucos canais estáticos).
-Enquanto isso, `dao-view --anim` existe mas o
-resultado não deve ser tratado como pose válida; o bind e as poses estáticas
-seguem corretos.
+Suspicion: the reconstructed component (`sqrt`) is forced positive; where the encoder
+did not fold the quaternion so that the largest component is positive, the sign/branch comes out
+wrong. It remains to determine how the sign of the omitted component is encoded (or whether
+`idx` carries a sign bit). A "Rosetta stone" attempt was discarded:
+no `.ani` with a single keyframe (pose = bind) among the first 1200 scanned, so there are no
+(`raw` → known quaternion) pairs ready that way; decoding will have to come from another source
+(Toolset `.ani.xml` export, runtime observation, or a pose clip with few static channels).
+Meanwhile, `dao-view --anim` exists but the
+result must not be treated as a valid pose; bind and static poses
+remain correct.
 
-Pendências visuais já corrigidas nesta rodada e mantidas: o `dao-view` agora
-**compõe** as poses locais em mundiais antes de deformar e **deforma as normais**
-junto com os vértices (sem isso a iluminação ficava presa às normais de bind e a
-malha deformada aparecia escura).
+Visual pending items already fixed in this round and retained: `dao-view` now
+**composes** the local poses into world poses before deforming and **deforms the normals**
+along with the vertices (without that, the lighting stayed tied to the bind normals and the
+deformed mesh appeared dark).
 
-## Experimentos adicionais (evidência da ambiguidade)
+## Additional experiments (evidence of the ambiguity)
 
-Sondagem sobre `c_chicken.wkf.ani` (andar) e `c_chicken.p.ani` (pose), comparando
-com as rotações de bind do `.mmh`:
+Probing `c_chicken.wkf.ani` (walk) and `c_chicken.p.ani` (pose), comparing
+against the `.mmh` bind rotations:
 
-- O decoder atual (3×10 bits + `idx` nos 2 bits baixos, preenchendo as três
-  componentes menores em ordem natural e reconstruindo a omitida com `+sqrt`) é
-  **exato** para o bind e para `p.ani` (saltos ≤ 2,5°). Só a rotação grande falha.
-- `left_calf` é rotação pura em X (grupos 1 e 2 fixos em 512). A componente salta
-  0,26→0,58 entre quadros (≈30°→71° em ~1/24 s): movimento rápido real, não erro.
-- `root` alterna entre duas famílias de valores guardados: `g≈(145,154,156)` com
-  `idx=3` e `g≈(145,868,868)` com `idx=1/2`. As componentes y,z guardadas trocam
-  de sinal (±356 em torno de 512) e a rotação salta ~180°, periodicamente — não é
-  movimento.
-- Os 2 bits baixos **não** são o índice da componente omitida: concordam com a
-  escolha de uma DP de continuidade em só 1,5%. Reconstruir sempre `w` (x,y,z
-  guardados) melhora as pernas (137°→41°) mas não corrige `root`: o flip de sinal
-  está nos próprios dados guardados.
-- Uma DP sobre 8 candidatos por quadro (qual componente é omitida × sinal),
-  minimizando a variação angular, **elimina** os flips de 180° de `root`/`neck01`
-  e deixa só saltos de 41–56° em pés/canelas, simétricos L/R (provavelmente
-  movimento real). É um heurístico de continuidade, não a regra do codificador.
+- The current decoder (3×10 bits + `idx` in the 2 low bits, filling the three
+  smaller components in natural order and reconstructing the omitted one with `+sqrt`) is
+  **exact** for bind and for `p.ani` (jumps ≤ 2.5°). Only the large rotation fails.
+- `left_calf` is pure X rotation (groups 1 and 2 fixed at 512). The component jumps
+  0.26→0.58 between frames (≈30°→71° in ~1/24 s): real fast movement, not an error.
+- `root` alternates between two families of stored values: `g≈(145,154,156)` with
+  `idx=3` and `g≈(145,868,868)` with `idx=1/2`. The stored y,z components flip
+  sign (±356 around 512) and the rotation jumps ~180°, periodically — not
+  movement.
+- The 2 low bits are **not** the omitted-component index: they agree with the
+  choice of a continuity DP only 1.5% of the time. Always reconstructing `w` (x,y,z
+  stored) improves the legs (137°→41°) but does not fix `root`: the sign flip
+  is in the stored data itself.
+- A DP over 8 candidates per frame (which component is omitted × sign),
+  minimizing angular variation, **eliminates** the 180° flips of `root`/`neck01`
+  and leaves only 41–56° jumps in feet/shins, symmetric L/R (probably
+  real movement). It is a continuity heuristic, not the encoder's rule.
 
-Conclusão: falta o **bit de sinal / a regra de índice** (os 2 bits não
-explicados). Caminhos para fechar: despejar a rotação de um osso em runtime num
-tempo conhecido, ou um export `.ani.xml` do Toolset para dezenas de quadros e
-casar com os inteiros. Até então, `dao-view --anim` avisa e não deve ser tido
-como pose correta.
+Conclusion: the **sign bit / index rule** is missing (the 2 unexplained
+bits). Ways to close it: dump a bone's rotation at runtime at a known
+time, or a Toolset `.ani.xml` export for dozens of frames and match it
+against the integers. Until then, `dao-view --anim` warns and must not be taken
+as a correct pose.
 
-## Resolvido — quaternion de 64 bits (humanoides)
+## Resolved — 64-bit quaternion (humanoids)
 
-Rigs humanoides (ex.: `c_ash.*.ani`) usam `kind=4`, valor `uint64`, com o mesmo
-esquema do de 32 bits em precisão maior: campos de **21/21/20 bits** de cima para
-baixo (bits 43/22/2), escala `(campo - centro) / (sqrt2 * (centro - 1))` com
-`centro = 2^(bits-1)`, índice nos 2 bits baixos e componente omitida
-reconstruída positiva + renormalização. Há também o variante de 48 bits
-(`kind=3`, três partes de 16 bits, posição omitida nos bits baixos das duas
-primeiras). Implementados em `animation.py` (`decode_quat64`/`decode_quat48`) e
+Humanoid rigs (e.g. `c_ash.*.ani`) use `kind=4`, `uint64` value, with the same
+scheme as the 32-bit one at higher precision: **21/21/20-bit** fields from top to
+bottom (bits 43/22/2), scale `(field - center) / (sqrt2 * (center - 1))` with
+`center = 2^(bits-1)`, index in the 2 low bits, and the omitted component
+reconstructed positive + renormalization. There is also the 48-bit variant
+(`kind=3`, three 16-bit parts, position omitted in the low bits of the first
+two). Implemented in `animation.py` (`decode_quat64`/`decode_quat48`) and
 `animation.cpp`.
 
-Validação: `0x80000400001FFFFF` (padrão de identidade) decodifica em `(0,0,0,1)`;
-`c_ash.p.ani` e `c_ash.rdy.ani` (64 bits) ficam com salto máximo ~3°/2° entre
-keyframes; `compare_animation.py` passa a comparar os clipes de 64 bits
-(`unsupported_64` = 0, 0 falhas). Cruzamento absoluto com um dump do Blender de
-`c_ash.p` (88 ossos, 259 quadros, 22.704 comparações de rotação relativa entre
-quadros consecutivos): erro médio 0,07°, pior 1,18°. Regressão em
-`tests/test_animation.py::test_decode_quat64_identity`. Os saltos grandes que
-restam em `c_ash.abilities.ani` são de canais de 32 bits e são movimento real
-(pose de habilidade).
+Validation: `0x80000400001FFFFF` (identity pattern) decodes to `(0,0,0,1)`;
+`c_ash.p.ani` and `c_ash.rdy.ani` (64-bit) have a maximum jump of ~3°/2° between
+keyframes; `compare_animation.py` now compares the 64-bit clips
+(`unsupported_64` = 0, 0 failures). Absolute cross-check against a Blender dump of
+`c_ash.p` (88 bones, 259 frames, 22,704 relative-rotation comparisons between
+consecutive frames): mean error 0.07°, worst 1.18°. Regression in
+`tests/test_animation.py::test_decode_quat64_identity`. The large jumps that
+remain in `c_ash.abilities.ani` are from 32-bit channels and are real movement
+(ability pose).
 
-## Arquivos
+## Files
 
 - `src/dao_port/animation.py`, `tests/test_animation.py`
 - `native/include/dao/world/animation.hpp`, `native/src/world/animation.cpp`,

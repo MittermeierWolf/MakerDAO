@@ -1,122 +1,122 @@
 # Dragon Age Origins Port
 
-Projeto de pesquisa para uma reimplementação nativa e multiplataforma de
-*Dragon Age: Origins Ultimate Edition* para Linux e Windows.
+Research project for a native, cross-platform reimplementation of
+*Dragon Age: Origins Ultimate Edition* for Linux and Windows.
 
-## Estado atual
+## Current state
 
-O projeto está na fase de engenharia reversa do executável Windows v1.05 e de
-construção incremental do port. Os leitores de formato e validadores estão em
-Python; o núcleo nativo começou em C++20 pela camada de containers. Nenhum
-código derivado do executável original está neste repositório.
+The project is in the reverse-engineering phase of the Windows v1.05 executable and in
+the incremental construction of the port. The format readers and validators are in
+Python; the native core began in C++20 with the container layer. No code
+derived from the original executable is in this repository.
 
-O alvo analisado localmente é fornecido pelo usuário e não é distribuído pelo
-projeto. Consulte [`docs/reverse-engineering/phase-1.md`](docs/reverse-engineering/phase-1.md)
-para a identidade do artefato e os resultados iniciais.
+The target analyzed locally is provided by the user and is not distributed by the
+project. See [`docs/reverse-engineering/phase-1.md`](docs/reverse-engineering/phase-1.md)
+for the artifact identity and the initial results.
 
-O fluxo do launcher e dos instaladores de DLC está documentado em
+The launcher and DLC installer flow is documented in
 [`docs/reverse-engineering/phase-2-launch-and-dlc.md`](docs/reverse-engineering/phase-2-launch-and-dlc.md).
 
-Os achados sobre manifests, DLCs e o gerenciador de recursos estão em
+The findings on manifests, DLCs, and the resource manager are in
 [`docs/reverse-engineering/phase-3-content-manager.md`](docs/reverse-engineering/phase-3-content-manager.md).
 
-O índice lógico de recursos está documentado em
+The logical resource index is documented in
 [`docs/reverse-engineering/phase-5-resource-index.md`](docs/reverse-engineering/phase-5-resource-index.md).
 
-A configuração de módulo em GFF V4.0 (`CIF`) está documentada em
+The module configuration in GFF V4.0 (`CIF`) is documented in
 [`docs/reverse-engineering/phase-6-gff-module-config.md`](docs/reverse-engineering/phase-6-gff-module-config.md).
-O mapeamento das áreas para ambientes, layouts, salas, texturas e colisão está
-em [`docs/reverse-engineering/phase-7-area-resources.md`](docs/reverse-engineering/phase-7-area-resources.md).
-A proteção do executável Steam (`.text` cifrado, stub em `.bind`) está em
+The mapping of areas to environments, layouts, rooms, textures, and collision is
+in [`docs/reverse-engineering/phase-7-area-resources.md`](docs/reverse-engineering/phase-7-area-resources.md).
+The Steam executable protection (encrypted `.text`, stub in `.bind`) is in
 [`docs/reverse-engineering/phase-8-executable-protection.md`](docs/reverse-engineering/phase-8-executable-protection.md).
 
-O núcleo nativo começa pela camada de containers, validada byte a byte contra
-os leitores Python: consulte
+The native core begins with the container layer, validated byte by byte against
+the Python readers: see
 [`docs/native/phase-1-container-core.md`](docs/native/phase-1-container-core.md).
 
-Além dos containers e do GFF, o port lê a geometria e os assets de cena: malhas
-(`.msh`), modelos/hierarquia (`.mmh`), materiais (`.mao`), texturas (`.dds`),
-esqueleto e pesos de skinning (`.mmh`) e clipes de animação (`.ani`). Um
-renderizador headless em software (`dao-view`, com janela SDL2 opcional) carrega
-modelo + material + textura, grava BMP (`--offscreen`), compõe vários modelos numa
-cena e aplica poses de bind/demo. A animação de 32 bits (animais) e 64 bits
-(humanoides) está decodificada e validada (paridade Python/C++ e render)
-([`docs/native/phase-22-animation.md`](docs/native/phase-22-animation.md)). Os
-grafos de conversa (`.dlg`) têm leitor nativo validado, com digest idêntico ao
-oráculo
+Beyond containers and GFF, the port reads geometry and scene assets: meshes
+(`.msh`), models/hierarchy (`.mmh`), materials (`.mao`), textures (`.dds`),
+skeleton and skinning weights (`.mmh`), and animation clips (`.ani`). A
+headless software renderer (`dao-view`, with an optional SDL2 window) loads
+model + material + texture, writes BMP (`--offscreen`), composes several models into a
+scene, and applies bind/demo poses. The 32-bit animation (animals) and 64-bit
+animation (humanoids) is decoded and validated (Python/C++ parity and render)
+([`docs/native/phase-22-animation.md`](docs/native/phase-22-animation.md)). The
+conversation graphs (`.dlg`) have a validated native reader, with a digest identical to
+the oracle
 ([`docs/reverse-engineering/phase-23-dialog.md`](docs/reverse-engineering/phase-23-dialog.md)).
-As cutscenes (`.cut`, `CUT V1.0`) têm leitor
-nativo validado (stage, atores, trilhas e curvas `CURV`; digest Python↔C++)
+The cutscenes (`.cut`, `CUT V1.0`) have a validated
+native reader (stage, actors, tracks, and `CURV` curves; Python↔C++ digest)
 ([`docs/reverse-engineering/phase-24-cutscene.md`](docs/reverse-engineering/phase-24-cutscene.md)).
-Os blend trees de cutscene (`.cub`, `ANBT V1.0`) também têm leitor nativo validado
+The cutscene blend trees (`.cub`, `ANBT V1.0`) also have a validated native reader
 ([`docs/reverse-engineering/phase-25-cub.md`](docs/reverse-engineering/phase-25-cub.md)).
-A montagem `.cut`→`.cub`→`.ani` (plano jogável + amostragem de canais) está em
+The `.cut`→`.cub`→`.ani` assembly (playable plan + channel sampling) is in
 [`docs/native/phase-26-cutscene-assembly.md`](docs/native/phase-26-cutscene-assembly.md).
-O inventário da interface está feito: a UI é Scaleform GFx (68 `.gfx`, contêiner
-`CFX` + SWF sem cabeçalho), sem `.bik` nem áudio indexados
+The UI inventory is done: the UI is Scaleform GFx (68 `.gfx`, `CFX` container
++ headerless SWF), with no `.bik` or audio indexed
 ([`docs/reverse-engineering/phase-27-gui-inventory.md`](docs/reverse-engineering/phase-27-gui-inventory.md)).
 
-O mundo jogável começa a se montar sozinho: variantes de recurso (`_m`/`_f`,
-`_ll`, `_lowlod`) resolvidas com preferência explícita
-([`phase-28`](docs/reverse-engineering/phase-28-resource-variants.md)); atores de
-cutscene ligados por `Tag → TemplateResRef → .utc → aparência`
+The playable world is beginning to assemble itself: resource variants (`_m`/`_f`,
+`_ll`, `_lowlod`) resolved with explicit preference
+([`phase-28`](docs/reverse-engineering/phase-28-resource-variants.md)); cutscene actors
+linked by `Tag → TemplateResRef → .utc → appearance`
 ([`phase-29`](docs/reverse-engineering/phase-29-cutscene-actor-binding.md));
-corpos humanos montados a partir do equipamento (`.uti` → tabela de variação →
-malhas, mais cabeça e slots nus)
+human bodies assembled from equipment (`.uti` → variation table →
+meshes, plus head and bare slots)
 ([`phase-30`](docs/reverse-engineering/phase-30-humanoid-body-parts.md));
-colocação de objetos de área com posição + quaternion
-([`phase-33`](docs/reverse-engineering/phase-33-area-placement.md)); e a primeira
-cena de área renderizada — creatures resolvidos, montados, texturizados por
-material e desenhados nas posições da área
+placement of area objects with position + quaternion
+([`phase-33`](docs/reverse-engineering/phase-33-area-placement.md)); and the first
+rendered area scene — creatures resolved, assembled, textured by
+material, and drawn at the area positions
 ([`phase-34`](docs/native/phase-34-area-actor-scene.md)).
 
-Duas correções de premissa ficaram registradas com evidência: `_ll`/`_lowlod`
-**não** são níveis de LOD (não existe um único par `X`/`X_ll` na instalação) e a
-ordem de containers de patch é por número (patch003 vence patch002). A cabeça
-viva também foi resolvida: não é `apr_base` `10050` (esse é o toco de
-decapitação), e sim a composição **UHM (face) + UEM (olhos) + ULM (cílios)** mais
-o cabelo escolhido, descrita nos presets `.mop` listados por
+Two premise corrections were recorded with evidence: `_ll`/`_lowlod`
+are **not** LOD levels (there is not a single `X`/`X_ll` pair in the installation) and the
+patch container order is by number (patch003 beats patch002). The live head
+was also resolved: it is not `apr_base` `10050` (that is the decapitation
+stump), but rather the **UHM (face) + UEM (eyes) + ULM (eyelashes)** composition plus
+the chosen hair, described in the `.mop` presets listed by
 `chargenmorphcfg.xml`.
 
-## Como executar
+## How to run
 
-A instalação do jogo nunca é escrita; todo caminho abaixo só lê dela. O primeiro
-argumento de toda ferramenta é o diretório da instalação.
+The game installation is never written; every path below only reads from it. The first
+argument of every tool is the installation directory.
 
-Em **fish** (o shell desta sessão), defina a variável antes de usar — `$ROOT`
-vazio é o erro `no install root given`:
+In **fish** (the shell of this session), define the variable before using it — an empty
+`$ROOT` is the error `no install root given`:
 
 ```fish
 set -gx ROOT "/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition"
 ```
 
-Em **bash/zsh**, o equivalente:
+In **bash/zsh**, the equivalent:
 
 ```bash
 export ROOT="/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition"
 ```
 
-Build (uma vez, e depois a cada mudança):
+Build (once, and then on every change):
 
 ```bash
 cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build native/build
 ```
 
-### O jogo (`dao-game`)
+### The game (`dao-game`)
 
-O shell do jogo: mostra o menu inicial real, navega por teclado e entra no mundo.
+The game shell: shows the real start menu, navigates by keyboard, and enters the world.
 
 ```bash
-# 1. assa o quadro do menu (uma vez por mudança de resolução/modo)
+# 1. bake the menu frame (once per resolution/mode change)
 PYTHONPATH=src .venv/bin/python native/tools/bake_menu.py "$ROOT" native/build/menu/title --mode start
 
-# 2. abre a janela do jogo
+# 2. open the game window
 ./native/build/dao-game "$ROOT" --menu native/build/menu/title
 ```
 
-Teclas: `↑`/`↓` (ou `W`/`S`) movem o foco, `Enter` ativa, `Esc` sai. `New Game`
-abre a escolha de origem (as seis, com a área onde cada história começa):
+Keys: `↑`/`↓` (or `W`/`S`) move the focus, `Enter` activates, `Esc` exits. `New Game`
+opens the origin choice (the six, with the area where each story begins):
 
 ```
 1 Human Noble      bhn100ar_castle_cousland
@@ -127,109 +127,109 @@ abre a escolha de origem (as seis, com a área onde cada história começa):
 6 Dwarf Commoner   bdc200ar_slums
 ```
 
-`1`-`6` (ou `↑`/`↓`) escolhem, `Enter` abre a área, `Esc` volta ao menu. A lista de
-origens é desenhada com a fonte 5x7 do runtime
-(`native/include/dao/ui/font5x7.hpp`), com a escolha em dourado; `Quit` fecha,
-`Load Game` avisa que não há save. `--area <nome>` pula a escolha e vai direto,
-`--dry-run` só imprime o comando, `--activate`/`--pick N` injetam teclas para
-testar sem janela.
+`1`-`6` (or `↑`/`↓`) select, `Enter` opens the area, `Esc` returns to the menu. The origin
+list is drawn with the runtime's 5x7 font
+(`native/include/dao/ui/font5x7.hpp`), with the selection in gold; `Quit` closes,
+`Load Game` reports that there is no save. `--area <name>` skips the choice and goes
+straight there, `--dry-run` only prints the command, `--activate`/`--pick N` inject keys
+to test without a window.
 
-O `dao-game` procura o `dao-area-view` **ao lado do próprio binário**, não no
-`PATH` (foi o que fez `sh: dao-area-view: command not found`); `--viewer <caminho>`
-força outro.
+`dao-game` looks for `dao-area-view` **next to its own binary**, not in the
+`PATH` (that is what caused `sh: dao-area-view: command not found`); `--viewer <path>`
+forces another one.
 
-Teclado: as teclas de jogo são lidas por **scancode**, não por keysym
-(`dao/input/keyboard.hpp`). No Wayland o compositor pode entregar `keysym` 0 para
-letras — setas e modificadores continuam resolvendo —, o que deixava WASD morto.
-Se alguma tecla ainda não responder, rode com `DAO_KEY_DEBUG=1`: cada tecla
-imprime `sym`, `scancode` e a tecla efetiva, o que mostra se o evento chega e como
-foi interpretado.
+Keyboard: game keys are read by **scancode**, not by keysym
+(`dao/input/keyboard.hpp`). On Wayland the compositor may deliver `keysym` 0 for
+letters — arrows and modifiers still resolve —, which left WASD dead.
+If some key still does not respond, run with `DAO_KEY_DEBUG=1`: each key
+prints `sym`, `scancode`, and the effective key, which shows whether the event arrives and how
+it was interpreted.
 
-### Ver uma área (`dao-area-view`)
+### Viewing an area (`dao-area-view`)
 
 ```bash
-# imagem parada (1920x1080) em native/build/scratch/area.bmp
+# still image (1920x1080) at native/build/scratch/area.bmp
 ./native/build/dao-area-view "$ROOT" --area urn200ar_ruined_temple \
   --rooms --room-radius 60 --interior --limit 1 \
   --at 3 79.7 6.4 --distance 20 --width 1920 --height 1080 \
   --offscreen native/build/scratch/area.bmp
 
-# janela ao vivo (Vulkan), com câmera livre
+# live window (Vulkan), with a free camera
 ./native/build/dao-area-view "$ROOT" --area urn200ar_ruined_temple \
   --rooms --room-radius 60 --interior --limit 1 \
   --at 3 79.7 6.4 --distance 20 --fly --present --width 1920 --height 1080
 ```
 
-`--offscreen` grava a imagem; `--present` abre a janela Vulkan. `--fly` e
-`--interactive` ligam a câmera livre (`F` alterna fly/walk, `WASD` move, `Q`/`E`
-descem/sobem, `Shift` acelera) e por isso são exclusivos com `--offscreen` — em
-modo interativo o quadro vai para a tela, não para o arquivo. A lista completa de
-opções sai com `dao-area-view` sem argumentos.
+`--offscreen` writes the image; `--present` opens the Vulkan window. `--fly` and
+`--interactive` enable the free camera (`F` toggles fly/walk, `WASD` moves, `Q`/`E`
+descend/ascend, `Shift` accelerates) and are therefore exclusive with `--offscreen` — in
+interactive mode the frame goes to the screen, not to the file. The full list of
+options is printed by `dao-area-view` with no arguments.
 
-O HUD (área, modo, quadro, posição do olho e do jogador, distância viajada,
-bloqueios, alvo mais próximo e a linha de controles) é desenhado como geometria em
-espaço de tela — quads de glifo com blending e sem teste de profundidade —, então
-aparece igual na janela, no `--offscreen` e no caminho `--present`, onde os pixels
-nunca voltam para a CPU. A escala acompanha a altura do quadro (1x a cada 480
-linhas), então 1080p sai em 2x. `DAO_HUD_DEBUG=1` imprime viewport, escala e o
-primeiro vértice do HUD.
+The HUD (area, mode, frame, eye and player position, distance traveled,
+blockers, nearest target, and the controls line) is drawn as geometry in
+screen space — glyph quads with blending and no depth test —, so it
+appears the same in the window, in `--offscreen`, and in the `--present` path, where the pixels
+never return to the CPU. The scale follows the frame height (1x every 480
+lines), so 1080p comes out at 2x. `DAO_HUD_DEBUG=1` prints the viewport, scale, and the
+first HUD vertex.
 
-**Física (decidido, ainda não integrado).** O solver será o **Jolt Physics** (MIT),
-alimentado pelos nossos leitores do dado cozido do jogo — `.phy` (GFF4 `PHY V0.1`
-com chunks `NXS`/`MESH`), `.opf` e o blob `NXUSTREAM` do `.arl`. Nenhum PhysX atual
-abre essa serialização 2.8, então o leitor é nosso com qualquer motor; o que se evita
-é reescrever o solver. Justificativa, alternativas e plano em etapas:
-`docs/native/phase-42-fisica-e-estado.md`.
+**Physics (decided, not yet integrated).** The solver will be **Jolt Physics** (MIT),
+fed by our readers of the game's cooked data — `.phy` (GFF4 `PHY V0.1`
+with `NXS`/`MESH` chunks), `.opf`, and the `NXUSTREAM` blob of the `.arl`. No current PhysX
+opens this 2.8 serialization, so the reader is ours with any engine; what is avoided
+is rewriting the solver. Rationale, alternatives, and a staged plan:
+`docs/native/phase-42-physics-and-state.md`.
 
-**Fonte.** O texto da HUD usa um TTF do sistema via FreeType (opcional no build):
-19 px a 1080p, sem blocos. `--font <arquivo.ttf>` escolhe outro arquivo e `--no-font`
-volta para a fonte 5x7 embutida. Sem FreeType instalado o build continua, só com a 5x7.
+**Font.** The HUD text uses a system TTF via FreeType (optional in the build):
+19 px at 1080p, no blocks. `--font <file.ttf>` chooses another file and `--no-font`
+returns to the built-in 5x7 font. Without FreeType installed the build continues, with only the 5x7.
 
-**Conversas.** `T` abre o diálogo da criatura mais próxima que tenha um
-(`DialogResRef` no `.utc`; `Conversation` é o campo de placeable), `Espaço` avança,
-`1`–`9` escolhem a resposta quando o nó oferece várias, e `Esc` fecha. As falas e as
-opções vão também para o terminal; `--talk` / `--talk-advance N` abrem e avançam uma
-conversa no quadro parado (escolhendo a primeira resposta quando há ramo), que é como
-isso se verifica sem teclado. Nós sem texto são pulados.
+**Conversations.** `T` opens the dialogue of the nearest creature that has
+one (`DialogResRef` in the `.utc`; `Conversation` is the placeable field), `Space` advances,
+`1`–`9` select the reply when the node offers several, and `Esc` closes. The lines and the
+options also go to the terminal; `--talk` / `--talk-advance N` open and advance a
+conversation in the still frame (choosing the first reply when there is a branch), which is how
+this is verified without a keyboard. Nodes without text are skipped.
 
-**Custo por quadro.** O caminho por software rasteriza na CPU e copia o quadro
-inteiro para a textura a cada frame; o caminho `--present` entrega o quadro à
-swapchain na GPU, sem readback. Medido nesta máquina (20 criaturas):
+**Cost per frame.** The software path rasterizes on the CPU and copies the whole frame
+to the texture every frame; the `--present` path hands the frame to the
+swapchain on the GPU, with no readback. Measured on this machine (20 creatures):
 
 ```
-1280x720   draw 1,34 ms + resolve 1,01 ms   quadro 3,2 ms   ~312 fps (sem limite)
-1920x1080  draw 2,88 ms + resolve 1,08 ms   quadro 5,6 ms   ~179 fps (sem limite)
+1280x720   draw 1.34 ms + resolve 1.01 ms   frame 3.2 ms   ~312 fps (no limit)
+1920x1080  draw 2.88 ms + resolve 1.08 ms   frame 5.6 ms   ~179 fps (no limit)
 ```
 
-Para ver isso na sua máquina: `DAO_FRAME_STATS=1`. Para limitar (e parar de
-esquentar), `--fps N`; o padrão é **60** no caminho por software e **0** (vsync)
-quando `--present`. `--fps 0` remove o limite.
+To see this on your machine: `DAO_FRAME_STATS=1`. To limit it (and stop
+heating up), `--fps N`; the default is **60** on the software path and **0** (vsync)
+when `--present`. `--fps 0` removes the limit.
 
-`dao-game` inicia o visualizador com `--present` (GPU) por padrão: o caminho por
-software rasteriza na CPU, e é isso que esquenta a máquina. `--software` força o
-caminho por CPU; se a janela Vulkan falhar, o `dao-game` repete a execução no
-software em vez de deixar o jogador sem nada (falha por argumento inválido não é
-repetida).
+`dao-game` starts the viewer with `--present` (GPU) by default: the software
+path rasterizes on the CPU, and that is what heats up the machine. `--software` forces the
+CPU path; if the Vulkan window fails, `dao-game` repeats the run in
+software instead of leaving the player with nothing (failure due to an invalid argument is not
+repeated).
 
-A janela abre em 1920x1080 e o mesmo tamanho é repassado ao visualizador da área;
-`--width`/`--height` mudam isso e `--fullscreen` usa o tamanho do monitor. O menu
-mantém o espaço de coordenadas do próprio filme (1024x768) e é escalado pela SDL,
-porque as posições das linhas vêm das matrizes compostas do `.gfx`.
+The window opens at 1920x1080 and the same size is passed to the area viewer;
+`--width`/`--height` change this and `--fullscreen` uses the monitor size. The menu
+keeps its own film's coordinate space (1024x768) and is scaled by SDL,
+because the line positions come from the composed matrices of the `.gfx`.
 
-Sem raiz de instalação o `dao-game` recusa na hora, em vez de abrir o menu e falhar
-só ao entrar na área. Em fish, `"$ROOT"` com `ROOT` não definida vira argumento
-vazio — use `set -x ROOT '/caminho/Dragon Age Ultimate Edition'`.
+Without an installation root, `dao-game` refuses immediately, instead of opening the menu and failing
+only upon entering the area. In fish, `"$ROOT"` with `ROOT` undefined becomes an empty
+argument — use `set -x ROOT '/caminho/Dragon Age Ultimate Edition'`.
 
-Não force `SDL_VIDEODRIVER` na sessão gráfica: sem a variável o SDL escolhe
-sozinho (nesta máquina, `wayland`). Use `SDL_VIDEODRIVER=dummy` apenas para
-testes headless, junto de `--frames N`.
+Do not force `SDL_VIDEODRIVER` in the graphical session: without the variable
+SDL chooses on its own (on this machine, `wayland`). Use `SDL_VIDEODRIVER=dummy` only for
+headless tests, together with `--frames N`.
 
-## Núcleo nativo
+## Native core
 
-O port é C++20. O Python não vai para o runtime: ele permanece como ferramenta
-de engenharia reversa e oráculo de validação. O núcleo nativo já lê containers
-ERF/RIM V2.0, V2.1 e V2.2, descomprime payloads V2.1 com zlib, interpreta GFF
-V3.2 (`ARE`) e lê a estrutura GFF V4.0 (`CIF`, `ARL`, `RML`, `PHY`).
+The port is C++20. Python does not go into the runtime: it remains a
+reverse-engineering tool and validation oracle. The native core already reads
+ERF/RIM V2.0, V2.1, and V2.2 containers, decompresses V2.1 payloads with zlib, interprets GFF
+V3.2 (`ARE`), and reads the GFF V4.0 structure (`CIF`, `ARL`, `RML`, `PHY`).
 
 ```bash
 cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -243,14 +243,14 @@ native/build/dao-area-scan "<root>"
 native/build/dao-gff4-scan "<root>"
 ```
 
-Na instalação de referência o scanner encontra 10.506 containers, 309.667
-entradas e 0 erros, com os mesmos números do Python. O leitor de áreas lê 680
-arquivos `.are`, 81.220 objetos e reproduz o digest do oráculo Python arquivo a
-arquivo. O leitor GFF4 valida a estrutura de 29.767 arquivos (451.275 templates,
-3.040.932 campos) com digest idêntico ao oráculo. Os detalhes estão em
-[`docs/native/phase-2-gff3-core.md`](docs/native/phase-2-gff3-core.md) e
+In the reference installation the scanner finds 10,506 containers, 309,667
+entries, and 0 errors, with the same numbers as Python. The area reader reads 680
+`.are` files, 81,220 objects, and reproduces the Python oracle's digest file by
+file. The GFF4 reader validates the structure of 29,767 files (451,275 templates,
+3,040,932 fields) with a digest identical to the oracle. The details are in
+[`docs/native/phase-2-gff3-core.md`](docs/native/phase-2-gff3-core.md) and
 [`docs/native/phase-3-gff4-structure.md`](docs/native/phase-3-gff4-structure.md).
-O leitor GFF4 e o modelo de campanha ficam em `src/dao_port/gff4.py` e
+The GFF4 reader and the campaign model live in `src/dao_port/gff4.py` and
 `src/dao_port/module_config.py`:
 
 ```bash
@@ -262,10 +262,10 @@ PYTHONPATH=src python3 -m dao_port.module_config \
   --validate --root "<root>" --pretty
 ```
 
-A validação usa resolução case-insensitive e não abre os RIMs, apenas confere
-os caminhos derivados da árvore de áreas.
+The validation uses case-insensitive resolution and does not open the RIMs; it only checks
+the paths derived from the area tree.
 
-Os recursos de cada área e a metadata dos arquivos `ARL` são lidos por:
+The resources of each area and the metadata of the `ARL` files are read by:
 
 ```bash
 PYTHONPATH=src python3 -m dao_port.area_resources \
@@ -333,44 +333,44 @@ PYTHONPATH=src python3 -m dao_port.area_templates \
   "<root>" --template abomination_a.utc --pretty
 ```
 
-`runtime` é o esqueleto do runtime: mantém a raiz, o gerenciador de recursos e
-o carregador de áreas no mesmo objeto, monta o índice uma vez e registra o tempo
-de cada etapa. O índice fica em cache gzip em `$DAO_PORT_CACHE`,
-`$XDG_CACHE_HOME/dao-port` ou `~/.cache/dao-port` (nunca dentro da instalação) e
-é invalidado por uma impressão digital dos arquivos; `--no-cache` força a
-reconstrução. Com `--campaign`, os valores de `--area` são nomes de área do
-`singleplayer.cif` (por exemplo `arl100ar_redcliffe_village`) e o runtime os
-mapeia para o ambiente correspondente; `--objects` acrescenta os objetos do
-`.are` do RIM de layout (criaturas, placeables, triggers, waypoints, sons e
-stages). `area_objects` lê esse `.are` (GFF V3.2) diretamente de um arquivo ou
-de uma entrada de container. `area_templates` lê `.utc`, `.utp`, `.utt` e `.utm`
-resolvidos pelo índice; mantém a árvore GFF3 completa e expõe `LocName` como
-locstring. `talk_table_set` seleciona as tabelas do módulo/pacotes/Addins com
-idioma exato e mantém a variante `_f` separada; `--resolve-locstrings` liga os
-ids de `LocName`/`Description` a esse conjunto e expõe fontes e conflitos, sem
-fallback de idioma. `--template-references` resolve `Conversation`/`DialogResRef`
-para `.dlg` e `EventScript` para `.ncs` apenas como existência, sem ler nem
-executar o alvo. `phy_scene` lê os `.phy` dos modelos,
-`model_collision` os coloca em espaço de mundo pela pose da sala e do modelo,
-`area_collision` junta a estática do `.opf` com todos os modelos da área, e
-`area_scene` reúne `ARL`, `NAVI`, salas e colisão em uma descrição única da
-área. `resource_manager` é a
-busca voltada ao runtime: aplica camada, `Priority`, idioma, `Enabled` e escopo
-de Addin, e lê o payload vencedor em memória. Use `-v` para ver cada blob,
-container resolvido e contagem de geometria.
+`runtime` is the runtime skeleton: it keeps the root, the resource manager, and
+the area loader in the same object, builds the index once, and records the time
+of each stage. The index is cached as gzip in `$DAO_PORT_CACHE`,
+`$XDG_CACHE_HOME/dao-port`, or `~/.cache/dao-port` (never inside the installation) and
+is invalidated by a fingerprint of the files; `--no-cache` forces the
+rebuild. With `--campaign`, the `--area` values are area names from
+`singleplayer.cif` (for example `arl100ar_redcliffe_village`) and the runtime
+maps them to the corresponding environment; `--objects` adds the objects of the
+`.are` from the layout RIM (creatures, placeables, triggers, waypoints, sounds, and
+stages). `area_objects` reads that `.are` (GFF V3.2) directly from a file or
+from a container entry. `area_templates` reads `.utc`, `.utp`, `.utt`, and `.utm`
+resolved by the index; it keeps the complete GFF3 tree and exposes `LocName` as a
+locstring. `talk_table_set` selects the module/packages/Addins tables with
+exact language and keeps the `_f` variant separate; `--resolve-locstrings` links the
+`LocName`/`Description` ids to that set and exposes sources and conflicts, with no
+language fallback. `--template-references` resolves `Conversation`/`DialogResRef`
+to `.dlg` and `EventScript` to `.ncs` only as existence, without reading or
+executing the target. `phy_scene` reads the models' `.phy`,
+`model_collision` places them in world space by the room and model pose,
+`area_collision` joins the `.opf` static geometry with all the area's models, and
+`area_scene` gathers `ARL`, `NAVI`, rooms, and collision into a single description of the
+area. `resource_manager` is the
+runtime-facing lookup: it applies layer, `Priority`, language, `Enabled`, and Addin
+scope, and reads the winning payload into memory. Use `-v` to see each blob,
+resolved container, and geometry count.
 
-Os formatos gráficos e o renderizador têm ferramentas nativas próprias, cada uma
-com um `compare_*.py` que confere o digest contra o oráculo Python:
+The graphics formats and the renderer have their own native tools, each
+with a `compare_*.py` that checks the digest against the Python oracle:
 
 ```bash
-# leitores de assets (arquivo único ou varredura com --scan)
+# asset readers (single file or scan with --scan)
 native/build/dao-mesh     "<root>" --scan --limit 200
 native/build/dao-dds      "<root>" --scan --limit 200
 native/build/dao-material "<root>" --scan --limit 300
 native/build/dao-model    "<root>" --scan --limit 200
 native/build/dao-skeleton "<root>" --scan
-native/build/dao-skin     "<root>" --scan          # esqueleto + pesos + deformação
-native/build/dao-anim     "<root>" --scan          # clipes .ani (paridade de bytes)
+native/build/dao-skin     "<root>" --scan          # skeleton + weights + deformation
+native/build/dao-anim     "<root>" --scan          # .ani clips (byte parity)
 native/build/dao-anim     "<root>" --anim c_chicken.wkf.ani
 native/build/dao-cut      "<root>" --cut 012.cut --verbose   # cutscene (.cut)
 native/build/dao-cut      "<root>" --scan --limit 50
@@ -378,39 +378,39 @@ native/build/dao-cub      "<root>" --cub 117087.cub --verbose   # blend tree (.c
 native/build/dao-cub      "<root>" --scan --limit 50
 native/build/dao-assemble "<root>" --cut 100082_morrigan_enters.cut --verbose
 native/build/dao-assemble "<root>" --scan --limit 20
-native/build/dao-dialog  "<root>" --dlg alistair_main.dlg --verbose   # grafo .dlg
+native/build/dao-dialog  "<root>" --dlg alistair_main.dlg --verbose   # .dlg graph
 native/build/dao-dialog  "<root>" --scan --limit 50
-native/build/dao-actors  "<root>" --cut 100082_morrigan_enters.cut     # ator → .utc → aparência → malha
+native/build/dao-actors  "<root>" --cut 100082_morrigan_enters.cut     # actor → .utc → appearance → mesh
 native/build/dao-actors  "<root>" --cut 118140_isolde_stop.cut --area arl230ar_castle_upstairs.are
 native/build/dao-actors  "<root>" --scan --verbose --limit 20
-PYTHONPATH=src .venv/bin/python native/tools/compare_actors.py "<root>"   # digest C++ vs oráculo
+PYTHONPATH=src .venv/bin/python native/tools/compare_actors.py "<root>"   # C++ vs oracle digest
 
-# renderizador headless (z-buffer em software) e composição de cena
+# headless renderer (software z-buffer) and scene composition
 native/build/dao-view "<root>" --model plc_dwarfcrown --offscreen crown.bmp
-# quadro de cutscene: clipe escolhido do .cub, modelo vem de fora (atores são tools_null)
+# cutscene frame: clip chosen from the .cub, model comes from outside (actors are tools_null)
 native/build/dao-view "<root>" --model c_doga_0 --cut 100082_morrigan_enters.cut --node 11 --time 0.4 --offscreen dog.bmp
 native/build/dao-view "<root>" --model c_chickena_0 --model c_doga_0 \
   --model plc_dwarfcrown --offscreen scene.bmp
 native/build/dao-view "<root>" --model c_chickena_0 --pose demo --offscreen pose.bmp
 native/build/dao-view "<root>" --model c_chickena_0 --anim c_chicken.wkf.ani \
-  --time 1.0 --offscreen anim.bmp   # animação de 32 bits (animais)
-# skinning na GPU com a paleta real do esqueleto (software ou Vulkan)
+  --time 1.0 --offscreen anim.bmp   # 32-bit animation (animals)
+# GPU skinning with the skeleton's real palette (software or Vulkan)
 native/build/dao-view "<root>" --model c_chickena_0 --anim c_chicken.wkf.ani \
   --time 0.4 --gpu-skin --backend vulkan --offscreen anim_gpu.bmp
-# colocação pela área (posição + quaternion do objeto) e vista de frente
+# placement by the area (object position + quaternion) and front view
 native/build/dao-view "<root>" --assemble --model hf_rob_chaa_0 --model hf_boo_lgta_0 \
   --area urn200ar_ruined_temple --object 3 --offscreen placed.bmp
 native/build/dao-view "<root>" --assemble --model hf_rob_chaa_0 \
   --morph hf_genfl_leliana.mor --yaw 3.74 --offscreen leliana.bmp
-# ^ cabeça vinda do .mor: meshes (face/olhos/cílios/cabelo) e tint do cabelo
-# cena de área: creatures colocados, montados e texturizados por material
+# ^ head from the .mor: meshes (face/eyes/eyelashes/hair) and hair tint
+# area scene: creatures placed, assembled, and textured by material
 native/build/dao-area-view "<root>" --area urn200ar_ruined_temple --limit 25 \
   --distance 6 --offscreen area.bmp
 native/build/dao-area-view "<root>" --area urn200ar_ruined_temple --limit 6 \
-  --idle --distance 9 --offscreen area_idle.bmp   # idle por ator (clipe+fase)
+  --idle --distance 9 --offscreen area_idle.bmp   # idle per actor (clip+phase)
 ```
 
-Validadores (saem diferente de 0 em qualquer divergência):
+Validators (exit non-zero on any divergence):
 
 ```bash
 PYTHONPATH=src python3 native/tools/compare_model.py     "<root>" --limit 200
@@ -423,59 +423,59 @@ PYTHONPATH=src python3 native/tools/compare_cub.py       "<root>" --limit 200
 PYTHONPATH=src python3 native/tools/compare_assembly.py  "<root>" --limit 10
 PYTHONPATH=src python3 native/tools/compare_dialog.py    "<root>"
 PYTHONPATH=src python3 native/tools/render_scene.py      "<root>"
-PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # oráculo .dlg
-PYTHONPATH=src python3 native/tools/scan_gfx.py          "<root>"   # inventário .gfx (Scaleform)
-PYTHONPATH=src python3 native/tools/render_gfx.py        "<root>" mainmenu.gfx menu.png   # 1º quadro
-PYTHONPATH=src python3 native/tools/menu_shell.py        "<root>" start.png  # tela inicial montada
-PYTHONPATH=src python3 native/tools/check_gfx_shapes.py  "<root>"   # harness das formas
+PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # .dlg oracle
+PYTHONPATH=src python3 native/tools/scan_gfx.py          "<root>"   # .gfx inventory (Scaleform)
+PYTHONPATH=src python3 native/tools/render_gfx.py        "<root>" mainmenu.gfx menu.png   # first frame
+PYTHONPATH=src python3 native/tools/menu_shell.py        "<root>" start.png  # assembled start screen
+PYTHONPATH=src python3 native/tools/check_gfx_shapes.py  "<root>"   # shape harness
 ```
 
-O primeiro protótipo executável é o catálogo de conteúdo em
-`src/dao_port/content_catalog.py`. Ele lê manifests locais sem executar o
-jogo ou instaladores:
+The first executable prototype is the content catalog in
+`src/dao_port/content_catalog.py`. It reads local manifests without running the
+game or installers:
 
 ```bash
 PYTHONPATH=src python3 -m dao_port.content_catalog \
   "/caminho/para/Dragon Age Ultimate Edition" --pretty
 ```
 
-Use `--enabled-only` para conter apenas itens com `Enabled=1`. Sem essa opção,
-o catálogo inclui AddIns e Offers, inclusive ofertas que não possuem o atributo
-`Enabled`.
+Use `--enabled-only` to contain only items with `Enabled=1`. Without this option,
+the catalog includes AddIns and Offers, including offers that do not have the `Enabled`
+attribute.
 
-Na instalação analisada, o catálogo encontrou 28 itens, sendo 19 AddIns e 9
-Offers, com 19 itens marcados explicitamente como habilitados.
+In the analyzed installation, the catalog found 28 items, of which 19 are AddIns and 9
+Offers, with 19 items explicitly marked as enabled.
 
-## Princípios do repositório
+## Repository principles
 
-- Não armazenar o executável original, DLLs proprietárias, assets, saves ou
-  dumps de memória.
-- Usar a instalação local do usuário como fonte de dados.
-- Registrar observações com hash, endereço e evidência da análise.
-- Diferenciar claramente fatos observados, inferências e pontos ainda
-  desconhecidos.
-- Produzir código original e interfaces próprias para o port.
+- Do not store the original executable, proprietary DLLs, assets, saves, or
+  memory dumps.
+- Use the user's local installation as the data source.
+- Record observations with hash, address, and analysis evidence.
+- Clearly distinguish observed facts, inferences, and points still
+  unknown.
+- Produce original code and our own interfaces for the port.
 
-## Ferramentas de análise
+## Analysis tools
 
 - REA 6.9.0
 - Ghidra 12.2
 - Eclipse Temurin JDK 25.0.5
 
-As ferramentas foram instaladas fora deste repositório, em
+The tools were installed outside this repository, in
 `/home/mittermeier/.local/opt`.
 
-## Próximas etapas
+## Next steps
 
-1. Skin por ator na cena de área: hoje cada malha é desenhada em bind pose; falta
-   aplicar o esqueleto e a paleta de pose por ator (o caminho de GPU skinning já
-   existe e está validado no `dao-view`).
-2. Props (`placeable`): o `.utp` usa `Appearance = 225`, que não existe em
-   `apr_base.gda` (91 linhas) — é preciso achar a tabela de aparência de
-   placeables antes de desenhá-los.
-3. Cor de cabelo: o cabelo é desenhado com `mml_tPackedTexture` + `mml_tTintMask`
-   e sai branco sem o tint do preset `.mop`.
-4. Cutscene jogável: nós↔atores, câmera `CURV` e reprodução contínua.
-5. Máquina virtual de `.ncs` e o sistema de eventos/quests.
-6. Física/colisão (`.phy`/`.opf` → Jolt/Bullet) e pathfinding sobre `NAVI`.
-7. IA/combate, áudio, save/load e o restante da UI.
+1. Skinning per actor in the area scene: today each mesh is drawn in bind pose; what is missing
+   is applying the skeleton and the pose palette per actor (the GPU skinning path already
+   exists and is validated in `dao-view`).
+2. Props (`placeable`): the `.utp` uses `Appearance = 225`, which does not exist in
+   `apr_base.gda` (91 rows) — the placeable appearance table needs to be
+   found before drawing them.
+3. Hair color: the hair is drawn with `mml_tPackedTexture` + `mml_tTintMask`
+   and comes out white without the tint from the `.mop` preset.
+4. Playable cutscene: nodes↔actors, `CURV` camera, and continuous playback.
+5. `.ncs` virtual machine and the event/quest system.
+6. Physics/collision (`.phy`/`.opf` → Jolt/Bullet) and pathfinding over `NAVI`.
+7. AI/combat, audio, save/load, and the rest of the UI.

@@ -1,14 +1,14 @@
-# Fase 6 — Configuração de módulo em GFF
+# Phase 6 — Module configuration in GFF
 
-## Descoberta
+## Discovery
 
-Os módulos não são descritos por XML. O arquivo:
+Modules are not described by XML. The file:
 
 ```text
 modules/single player/singleplayer.cif
 ```
 
-tem o cabeçalho:
+has the header:
 
 ```text
 GFF V4.0
@@ -16,150 +16,150 @@ PC
 CIF V0.1
 ```
 
-É um GFF V4.0 do tipo `CIF` (module configuration), com 48.136 bytes nesta
-instalação. A instalação contém apenas o módulo `single player`; os demais
-conteúdos vivem em `Addins/<uid>/module/...` e são selecionados pelo catálogo.
+It is a GFF V4.0 of type `CIF` (module configuration), with 48.136 bytes in
+this installation. The installation contains only the `single player` module;
+the other contents live in `Addins/<uid>/module/...` and are selected by the
+catalog.
 
-## Estrutura confirmada
+## Confirmed structure
 
-O layout GFF V4.0 foi validado contra a descrição pública do formato e contra
-o leitor público xoreos (`gff4file.cpp`, `gff4fields.h`,
-`engines/dragonage/campaign.cpp`). O cabeçalho local é:
+The GFF V4.0 layout was validated against the public description of the format
+and against the public xoreos reader (`gff4file.cpp`, `gff4fields.h`,
+`engines/dragonage/campaign.cpp`). The local header is:
 
 ```text
 0x00  "GFF V4.0"
 0x08  "PC  "
 0x0C  "CIF V0.1"
-0x14  3                      número de structs
-0x18  0x1F0                  início da seção de dados
-0x1C  "CMPN"  + 27 campos
-0x2C  "VARS"  +  3 campos
-0x3C  "RIM "  +  4 campos
-0x1F0 dados
+0x14  3                      number of structs
+0x18  0x1F0                  start of the data section
+0x1C  "CMPN"  + 27 fields
+0x2C  "VARS"  +  3 fields
+0x3C  "RIM "  +  4 fields
+0x1F0 data
 ```
 
-Cada template tem 16 bytes. Cada declaração de campo tem 12 bytes:
-`label`, `typeAndFlags` e `offset`. O tipo fica nos 16 bits baixos e as flags
-nos 16 bits altos:
+Each template is 16 bytes. Each field declaration is 12 bytes: `label`,
+`typeAndFlags` and `offset`. The type is in the low 16 bits and the flags in the
+high 16 bits:
 
 ```text
-0x8000 lista
+0x8000 list
 0x4000 struct
-0x2000 referência
+0x2000 reference
 ```
 
-Campos `struct` usam o tipo como índice de template. Campos `generic`
-(tipo `65535`) contêm uma sequência de elementos de 8 bytes:
-`typeAndFlags` seguido de um ponteiro relativo para o valor. Listas usam um
-`uint32` de contagem seguido dos elementos. Strings usam um `uint32` de
-comprimento seguido de UTF-16LE; o comprimento inclui o terminador NUL, que é
-removido apenas na camada de modelo do port.
+`struct` fields use the type as the template index. `generic` fields (type
+`65535`) contain a sequence of 8-byte elements: `typeAndFlags` followed by a
+relative pointer to the value. Lists use a `uint32` count followed by the
+elements. Strings use a `uint32` length followed by UTF-16LE; the length
+includes the NUL terminator, which is removed only in the port's model layer.
 
-## Labels do `CIF`
+## `CIF` labels
 
-Os labels numéricos coincidem com a tabela pública de campos GFF4:
+The numeric labels match the public GFF4 field table:
 
-| Label | Nome | Uso |
+| Label | Name | Use |
 | --- | --- | --- |
-| 3290 | `RimTreeRootNode` | raiz da árvore de áreas |
-| 3291 | `RimTreeRimList` | duas strings: ambiente e RIM de layout |
-| 3292 | `RimTreeChildList` | lista de nós filhos |
-| 3293 | `RimTreeNodeTag` | tag do nó |
-| 3294 | `RimTreeNodeResRef` | resref da área, quando é folha |
-| 17000 | `ScriptVarTable` | lista de variáveis |
-| 17001 | `ScriptVarTableName` | nome da variável |
-| 17002 | `ScriptVarTableType` | tipo da variável |
-| 17003 | `ScriptVarTableValue` | valor genérico |
-| 17100–17105 | `CampaignCIFEntry*` | área, lista, posição, orientação e scripts de entrada |
-| 17106–17114 | `CampaignCIFDisplayName*` | nome por idioma |
-| 17115–17123 | `CampaignCIFDescription*` | descrição por idioma |
-| 17124 | `CampaignCIFPackagesList` | lista de pacotes adicionais |
+| 3290 | `RimTreeRootNode` | root of the area tree |
+| 3291 | `RimTreeRimList` | two strings: environment and layout RIM |
+| 3292 | `RimTreeChildList` | list of child nodes |
+| 3293 | `RimTreeNodeTag` | node tag |
+| 3294 | `RimTreeNodeResRef` | area resref, when it is a leaf |
+| 17000 | `ScriptVarTable` | list of variables |
+| 17001 | `ScriptVarTableName` | variable name |
+| 17002 | `ScriptVarTableType` | variable type |
+| 17003 | `ScriptVarTableValue` | generic value |
+| 17100–17105 | `CampaignCIFEntry*` | area, list, position, orientation and entry scripts |
+| 17106–17114 | `CampaignCIFDisplayName*` | name per language |
+| 17115–17123 | `CampaignCIFDescription*` | description per language |
+| 17124 | `CampaignCIFPackagesList` | list of additional packages |
 
-Os idiomas seguem a ordem `en-us`, `fr-fr`, `de-de`, `pl-pl`, `ru-ru`,
+The languages follow the order `en-us`, `fr-fr`, `de-de`, `pl-pl`, `ru-ru`,
 `it-it`, `es-es`, `hu-hu`, `cs-cz`.
 
-## Conteúdo observado
+## Observed content
 
-Resumo do `singleplayer.cif` local:
-
-```text
-área de entrada        default_start_area
-script de entrada      sp_module
-variáveis               130
-nós da árvore RIM       431
-áreas                   238
-ambientes únicos        152
-RIMs de layout únicos   191
-pacotes adicionais      nenhum
-```
-
-A raiz tem tag `Single Player` e 192 grupos filhos. Nós intermediários
-agrupam áreas e não têm resref. Folhas têm `RimTreeNodeResRef` e uma lista de
-duas strings. Exemplo:
+Summary of the local `singleplayer.cif`:
 
 ```text
-tag/área:  arl100ar_redcliffe_village
-ambiente:  lak100d
-layout:    al_arl01al_redcliffe_villag
+entry area             default_start_area
+entry script           sp_module
+variables               130
+RIM tree nodes          431
+areas                   238
+unique environments     152
+unique layout RIMs      191
+additional packages     none
 ```
 
-Os resrefs são truncados em 16 caracteres, como no formato original.
-
-## Mapeamento para arquivos
-
-Cada área aponta para dois conjuntos de RIMs:
+The root has the tag `Single Player` and 192 child groups. Intermediate nodes
+group areas and have no resref. Leaves have `RimTreeNodeResRef` and a list of
+two strings. Example:
 
 ```text
-ambiente  packages/core/env/<ambiente>/<ambiente>.rim
-layout    modules/<módulo>/data/<layout>.rim
+tag/area:      arl100ar_redcliffe_village
+environment:   lak100d
+layout:        al_arl01al_redcliffe_villag
 ```
 
-No caso do módulo `single player`:
+Resrefs are truncated at 16 characters, as in the original format.
+
+## Mapping to files
+
+Each area points to two sets of RIMs:
+
+```text
+environment  packages/core/env/<environment>/<environment>.rim
+layout       modules/<module>/data/<layout>.rim
+```
+
+For the `single player` module:
 
 ```text
 packages/core/env/lak100d/lak100d.rim
 modules/single player/data/al_arl01al_redcliffe_villag.rim
 ```
 
-O diretório do ambiente contém ainda variantes como
-`<ambiente>_0_1_0.rim`, `<ambiente>.gpu.rim` e arquivos `.arl`/`.opf`. O
-`CIF` nomeia apenas o RIM principal; as variantes pertencem ao carregamento
-interno do ambiente e não são listadas como áreas separadas.
+The environment directory also contains variants such as
+`<environment>_0_1_0.rim`, `<environment>.gpu.rim` and `.arl`/`.opf` files. The
+`CIF` names only the main RIM; the variants belong to the environment's internal
+loading and are not listed as separate areas.
 
-## Variáveis
+## Variables
 
-As 130 variáveis usam tipos `1` (int), `3`/`12` (string/resource) e `4`
-(void). Os valores vêm de um campo `generic`, cujo elemento declara o tipo
-real e aponta para o dado. Exemplos:
+The 130 variables use types `1` (int), `3`/`12` (string/resource) and `4`
+(void). The values come from a `generic` field, whose element declares the real
+type and points to the data. Examples:
 
 ```text
 LOG_ACTIVE                   int     0
 APP_RANGE_VALUE_CRISIS       int     0
 PARTY_BANTER_DIALOG_FILE     string  party_ran_banter.dlg
-RUNSCRIPT_VAR                string  (vazio)
+RUNSCRIPT_VAR                string  (empty)
 ```
 
-## Validação contra a instalação
+## Validation against the installation
 
-O comando `dao-module-config --validate --root <instalação>` confere todos os
-238 pares de RIM sem abrir os arquivos:
+The command `dao-module-config --validate --root <installation>` checks all 238
+RIM pairs without opening the files:
 
 ```text
-áreas                    238
-ambientes ausentes         0
-layouts ausentes           1  (al_char_stage, área de debug)
-divergência de caixa       1  (Den201d no CIF, den201d no disco)
+areas                    238
+missing environments       0
+missing layouts            1  (al_char_stage, debug area)
+case divergence            1  (Den201d in the CIF, den201d on disk)
 ```
 
-Duas consequências para o port:
+Two consequences for the port:
 
-1. A resolução de caminhos precisa ser case-insensitive por componente, como
-   no Windows. Um caminho Linux ingênuo falharia em `Den201d`.
-2. `al_char_stage` é referenciado pela área de teste `char_stage`, mas não
-   existe no disco. A ausência deve ser tratada como conteúdo opcional, não
-   como corrupção da instalação.
+1. Path resolution must be case-insensitive per component, as on Windows. A
+   naive Linux path would fail on `Den201d`.
+2. `al_char_stage` is referenced by the test area `char_stage`, but does not
+   exist on disk. The absence must be treated as optional content, not as
+   corruption of the installation.
 
-## Ferramentas
+## Tools
 
 ```bash
 PYTHONPATH=src python3 -m dao_port.module_config \
@@ -170,23 +170,23 @@ PYTHONPATH=src python3 -m dao_port.module_config \
   --validate --root "<root>" --pretty
 ```
 
-O leitor GFF4 genérico está em `src/dao_port/gff4.py` e o modelo de campanha
-em `src/dao_port/module_config.py`. Ambos são somente leitura.
+The generic GFF4 reader is in `src/dao_port/gff4.py` and the campaign model in
+`src/dao_port/module_config.py`. Both are read-only.
 
-## Limitações
+## Limitations
 
-- nenhum payload de RIM/ERF foi extraído ou descriptografado;
-- a ordem de carregamento dos ambientes e a semântica de `gpu.rim` ainda não
-  foram confirmadas no binário;
-- a relação entre o `CIF` e os manifests de DLC/AddIn (prioridade, módulo
-  estendido) continua sendo o próximo alvo;
-- a instalação original permaneceu somente leitura.
+- no RIM/ERF payload was extracted or decrypted;
+- the environment loading order and the semantics of `gpu.rim` have not yet been
+  confirmed in the binary;
+- the relationship between the `CIF` and the DLC/AddIn manifests (priority,
+  extended module) remains the next target;
+- the original installation remained read-only.
 
-## Próximo alvo
+## Next target
 
-1. Abrir um RIM de layout e um RIM de ambiente e mapear os recursos que cada
-   um fornece.
-2. Correlacionar o `CIF` com o Resource Manager do binário: como a lista de
-   `RimTreeNodeResRef` vira carregamento efetivo.
-3. Confirmar a regra de precedência entre `packages/core`, `modules`,
-   `Addins` e patches depois que a árvore de áreas estiver carregada.
+1. Open a layout RIM and an environment RIM and map the resources each one
+   provides.
+2. Correlate the `CIF` with the binary's Resource Manager: how the list of
+   `RimTreeNodeResRef` becomes effective loading.
+3. Confirm the precedence rule among `packages/core`, `modules`, `Addins` and
+   patches after the area tree is loaded.

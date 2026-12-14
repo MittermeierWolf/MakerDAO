@@ -1,120 +1,120 @@
-# Fase 31 — Arquitetura de renderização (hardware moderno)
+# Phase 31 — Rendering architecture (modern hardware)
 
-## Estado atual (honesto)
+## Current state (honest)
 
-- O runtime é C++20 headless; o desenho existe **apenas** como ferramenta de
-  validação (`native/tools/dao-view.cpp`), com rasterizador por software
-  (z-buffer em CPU, culling simples).
-- Não há camada de render no runtime, nem backend de GPU. SDL é usado só para
-  janela/entrada no modo interativo.
-- Consequência: hoje nada usa GPU, threads de desenho, instancing ou streaming.
-  Isso é aceitável para validação determinística, **não** para o jogo.
+- The runtime is headless C++20; drawing exists **only** as a validation tool
+  (`native/tools/dao-view.cpp`), with a software rasterizer
+  (CPU z-buffer, simple culling).
+- There is no render layer in the runtime, nor a GPU backend. SDL is used only for
+  window/input in interactive mode.
+- Consequence: today nothing uses the GPU, draw threads, instancing, or streaming.
+  That is acceptable for deterministic validation, **not** for the game.
 
-## Princípio
+## Principle
 
-O rasterizador por software fica como **referência determinística** (golden
-images, testes de imagem sem GPU). O caminho de execução é um backend Vulkan.
-Nada no formato lido deve ditar o desenho: geometria, skinning, materiais e
-culling são dados; o backend decide como submetê-los.
+The software rasterizer stays as a **deterministic reference** (golden
+images, GPU-free image tests). The execution path is a Vulkan backend.
+Nothing in the format read should dictate the drawing: geometry, skinning, materials, and
+culling are data; the backend decides how to submit them.
 
-## Camada a criar: `dao::render`
+## Layer to create: `dao::render`
 
 ```
 NativeFrame            // swapchain/frame context, fences, image index
 RenderDevice           // backend (vulkan | software)
 PipelineKey            // material + vertex layout + blend/depth state
-MeshHandle             // vertex/index buffers residentes (mmh/msh decodificados)
-SkinningBuffer         // palette por instância (bone matrices) por frame
-DrawList               // itens prontos: mesh, material, matriz, palette
-RenderTarget           // offscreen RGBA16F/8 ou swapchain
+MeshHandle             // resident vertex/index buffers (decoded mmh/msh)
+SkinningBuffer         // per-instance palette (bone matrices) per frame
+DrawList               // ready items: mesh, material, matrix, palette
+RenderTarget           // offscreen RGBA16F/8 or swapchain
 ```
 
-Regras:
-- `DrawList` é montada pela cena (área/cutscene) sem conhecer a API gráfica.
-- `SkinningBuffer` sobe paletas por instância; skinning acontece na GPU
-  (compute ou vertex shader), nunca no CPU por frame.
-- `MeshHandle` é imutável e compartilhado: uma malha sobe uma vez por área.
-- `PipelineKey` agrupa por material/estado; o backend ordena e instancia.
+Rules:
+- `DrawList` is built by the scene (area/cutscene) without knowing the graphics API.
+- `SkinningBuffer` uploads per-instance palettes; skinning happens on the GPU
+  (compute or vertex shader), never on the CPU per frame.
+- `MeshHandle` is immutable and shared: a mesh is uploaded once per area.
+- `PipelineKey` groups by material/state; the backend sorts and instances.
 
-## Contorno moderno
+## Modern outline
 
-- **Frames em voo**: 2–3 frames em paralelo, `vkWaitForFences` em vez de
-  `vkDeviceWaitIdle` (hoje o viewer serializa tudo).
-- **Instancing**: um `vkCmdDrawIndexed` por (mesh, material) com
-  `instanceCount` = número de atores; o cutscene com 7 atores não deve gerar
+- **Frames in flight**: 2–3 frames in parallel, `vkWaitForFences` instead of
+  `vkDeviceWaitIdle` (today the viewer serializes everything).
+- **Instancing**: one `vkCmdDrawIndexed` per (mesh, material) with
+  `instanceCount` = number of actors; the cutscene with 7 actors should not generate
   7 binds.
-- **GPU skinning**: paleta em storage buffer; 4 pesos/vértice já vêm do `.msh`.
-- **Culling**: frustum por submesh (AABB do `.mmh`), não por ator.
-- **LOD**: ~~`_ll`/`_lowlod`~~ — corrigido na fase 28: não há pares
-  `X`/`X_ll`, então esses nomes não são níveis de LOD. Troca de LOD precisa de
-  outra fonte (provavelmente dados de área/streaming), ainda não encontrada.
-- **Assincronia**: carregar/parsear `.mmh`/`.msh`/`.dds`/`.mao` em pool de
-  threads e subir buffers com staging; nada de decodificar no frame.
-- **Streaming por área**: `RoomLayout`/`AreaLayout` já dão o grafo de salas;
-  carregar por sala visível, liberar por ociosidade.
-- **Texturas**: transcodificar DDS → BCn nativo (BC1/BC3 já é o formato de
-  GPU); sem decode para RGBA na CPU em produção.
-- **Formato de destino**: HDR (RGBA16F) + tonemap; o original é LDR, mas o
-  pipeline moderno não deve ser travado nele.
+- **GPU skinning**: palette in a storage buffer; 4 weights/vertex already come from the `.msh`.
+- **Culling**: frustum per submesh (AABB from the `.mmh`), not per actor.
+- **LOD**: ~~`_ll`/`_lowlod`~~ — corrected in phase 28: there are no
+  `X`/`X_ll` pairs, so those names are not LOD levels. LOD switching needs
+  another source (probably area/streaming data), not yet found.
+- **Asynchrony**: load/parse `.mmh`/`.msh`/`.dds`/`.mao` in a thread pool
+  and upload buffers with staging; no decoding in the frame.
+- **Per-area streaming**: `RoomLayout`/`AreaLayout` already give the room graph;
+  load per visible room, release when idle.
+- **Textures**: transcode DDS → native BCn (BC1/BC3 is already the
+  GPU format); no CPU decode to RGBA in production.
+- **Target format**: HDR (RGBA16F) + tonemap; the original is LDR, but the
+  modern pipeline should not be locked to it.
 
-## Ordem de implementação
+## Implementation order
 
-1. `dao::render` com interface + backend **software** (feito): `render.hpp` +
-   `SoftwareBackend` com z-buffer, interpolação perspectiva-correta, luz por
-   vértice, `ML` repeat de UV e teste de determinismo. O `dao-view` **já desenha
-   por esse backend** (offscreen e janela) e o rasterizador próprio foi
-   removido; paridade medida contra o rasterizador antigo: diferença média de
-   0,01 e 0,00 por canal em `plc_dwarfcrown` e no corpo montado da Leliana.
-2. Backend **Vulkan** (feito, headless offscreen): instância/dispositivo,
-   render pass com cor RGBA8 + depth32, pipeline com push constants
-   (transform/cor/flags 96 B) e UBO (normais), texturas via staging →
-   `SHADER_READ_ONLY_OPTIMAL`, readback por buffer host-visível. Viewport com
-   altura negativa para casar a orientação do backend por software.
-   Profundidade codificada como `z/w = 1 - near/w`: sem isso o z de clip
-   ficava constante e o teste de profundidade descartava quase todo
-   fragmento (peças "não renderizadas"). Paridade: cena sintética **0**;
-   corpo montado da Leliana **0,065/255** de média, com cobertura idêntica
-   (67.240 vs 67.237 pixels).
-   `dao-view --backend vulkan` usa o caminho novo. Malhas ficam residentes por
-   `MeshData*` e as normais usam UBO dinâmico com um slot por draw; a cena é
-   convertida uma vez (`PreparedScene`) em vez de por quadro.
-   Skinning em GPU entregue nos dois backends: `Vertex` ganhou 4 índices +
-   4 pesos, o software faz o blend na CPU (espelho) e o Vulkan recebe a paleta
-   por storage buffer dinâmico (`set=2`); `flags.z` liga o caminho. Paridade
-   software×Vulkan num caso de 1 osso: **0** de diferença.
-   `dao-view --gpu-skin` usa a paleta real (`skin_matrices`) com os índices de
-   blend mapeados pelo palette por submesh: o galo animado sai **idêntico** ao
-   caminho de deformação em CPU (0 pixels de diferença, média 0,000) e, no
-   Vulkan, 0 pixels faltando / 1 extra e média 0,077. Dois detalhes que eram
-   obrigatórios: o blend **não** renormaliza (o `deform` de referência acumula
-   os pesos) e a câmera precisa enquadrar o AABB da pose deformada, não o bind.
-   Custo neste modelo pequeno (806 vértices): CPU 1,44 ms/quadro contra 4,9 ms
-   no Vulkan — o readback offscreen domina; a vantagem aparece com muitos
-   atores e malhas grandes.
-   Custo medido (640×800, 2 draws, 7.322 triângulos): gravação **0,42 ms**,
-   `begin_frame` ~1 ms, e **10,6 ms** de `resolve` — dominado pelo readback de
-   2 MB + fence do modo offscreen, que o caminho de tela não paga. O backend
-   por software leva 6,8 ms para o quadro inteiro; ou seja, o desenho em GPU já
-   é ~16× mais barato que o rasterizador, e o custo visível é a captura.
-3. **Instancing** (feito): `Backend::draw_instanced` recebe `Instance`
-   (matriz de modelo + paleta própria) e o Vulkan faz **um** `vkCmdDrawIndexed`
-   com `instanceCount`; transform e base de paleta vão como atributos por
-   instância e cada instância indexa sua faixa no storage buffer de ossos.
-   Paridade instanciada software×Vulkan: **0** de diferença (2 instâncias com
-   paletas distintas, 12.288 pixels cobertos). 64 galos animados: 4,6 ms/quadro
-   (dominated pelo readback).
-   **Enquadramento por conjunto**: a câmera passa a considerar a fileira de
-   instâncias (`distance >= focal * (spread + modelo) * 1,6 / largura`) — com 64
-   galos, **64 desenhados e 0 descartados**.
-   **Culling** no draw list: AABB por submesh (espaço bind) testado contra o
-   volume de clip, e o mesmo teste por instância depois de aplicar a matriz do
-   modelo. Com 64 galos pedidos, **19 desenhados e 45 descartados**
-   (`DAO_VIEW_STATS=1`), sem mudança de imagem dentro do quadro.
-4. ~~LOD por distância usando os `_ll`~~ (premissa inválida; ver fase 28).
-5. Streaming por sala + job system para decode.
+1. `dao::render` with an interface + **software** backend (done): `render.hpp` +
+   `SoftwareBackend` with z-buffer, perspective-correct interpolation, per-vertex
+   light, UV `ML` repeat, and a determinism test. `dao-view` **already draws
+   through this backend** (offscreen and window) and the standalone rasterizer was
+   removed; parity measured against the old rasterizer: mean difference of
+   0.01 and 0.00 per channel on `plc_dwarfcrown` and on the assembled Leliana body.
+2. **Vulkan** backend (done, headless offscreen): instance/device,
+   render pass with RGBA8 color + depth32, pipeline with push constants
+   (transform/color/flags 96 B) and UBO (normals), textures via staging →
+   `SHADER_READ_ONLY_OPTIMAL`, readback through a host-visible buffer. Viewport with
+   negative height to match the software backend's orientation.
+   Depth encoded as `z/w = 1 - near/w`: without that, clip z
+   stayed constant and the depth test discarded almost every
+   fragment ("unrendered" pieces). Parity: synthetic scene **0**;
+   assembled Leliana body **0.065/255** mean, with identical coverage
+   (67,240 vs 67,237 pixels).
+   `dao-view --backend vulkan` uses the new path. Meshes stay resident by
+   `MeshData*` and normals use a dynamic UBO with one slot per draw; the scene is
+   converted once (`PreparedScene`) instead of per frame.
+   GPU skinning delivered in both backends: `Vertex` gained 4 indices +
+   4 weights, software does the blend on the CPU (mirror) and Vulkan receives the palette
+   through a dynamic storage buffer (`set=2`); `flags.z` enables the path. Parity
+   software×Vulkan in a 1-bone case: **0** difference.
+   `dao-view --gpu-skin` uses the real palette (`skin_matrices`) with the blend
+   indices mapped through the per-submesh palette: the animated rooster comes out **identical** to
+   the CPU deformation path (0 pixels of difference, mean 0.000) and, on
+   Vulkan, 0 pixels missing / 1 extra and mean 0.077. Two details that were
+   mandatory: the blend does **not** renormalize (the reference `deform` accumulates
+   the weights) and the camera must frame the AABB of the deformed pose, not the bind.
+   Cost on this small model (806 vertices): CPU 1.44 ms/frame versus 4.9 ms
+   on Vulkan — the offscreen readback dominates; the advantage shows up with many
+   actors and large meshes.
+   Measured cost (640×800, 2 draws, 7,322 triangles): recording **0.42 ms**,
+   `begin_frame` ~1 ms, and **10.6 ms** of `resolve` — dominated by the 2 MB
+   readback + fence of the offscreen mode, which the on-screen path does not pay. The
+   software backend takes 6.8 ms for the whole frame; that is, GPU drawing is already
+   ~16× cheaper than the rasterizer, and the visible cost is the capture.
+3. **Instancing** (done): `Backend::draw_instanced` receives `Instance`
+   (model matrix + its own palette) and Vulkan does **one** `vkCmdDrawIndexed`
+   with `instanceCount`; transform and palette base go as per-instance
+   attributes and each instance indexes its range in the bone storage buffer.
+   Instanced software×Vulkan parity: **0** difference (2 instances with
+   distinct palettes, 12,288 pixels covered). 64 animated roosters: 4.6 ms/frame
+   (dominated by the readback).
+   **Group framing**: the camera now considers the row of
+   instances (`distance >= focal * (spread + model) * 1.6 / width`) — with 64
+   roosters, **64 drawn and 0 culled**.
+   **Culling** in the draw list: AABB per submesh (bind space) tested against the
+   clip volume, and the same test per instance after applying the model
+   matrix. With 64 roosters requested, **19 drawn and 45 culled**
+   (`DAO_VIEW_STATS=1`), with no image change within the frame.
+4. ~~Distance LOD using the `_ll`~~ (invalid premise; see phase 28).
+5. Per-room streaming + job system for decode.
 
-## Não-objetivos
+## Non-goals
 
-- Reproduzir o pipeline de 2009 (nem o custo, nem as limitações).
-- Trocar precisão/ordem de decodificação: validar contra o oráculo continua
-  obrigatório; o que muda é só o caminho de desenho.
+- Reproduce the 2009 pipeline (neither its cost nor its limitations).
+- Trade away decode precision/order: validating against the oracle remains
+  mandatory; only the drawing path changes.

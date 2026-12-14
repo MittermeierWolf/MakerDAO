@@ -1,72 +1,72 @@
-# Núcleo nativo — Fase 17: referências de conversa e script
+# Native core — Phase 17: conversation and script references
 
-## Escopo
+## Scope
 
-Esta fase liga os campos de referência dos templates de objeto aos recursos que
-eles nomeiam:
+This phase links the reference fields of the object templates to the resources they
+name:
 
-- `DialogResRef` (UTC) e `Conversation` (UTP) → `.dlg`;
+- `DialogResRef` (UTC) and `Conversation` (UTP) → `.dlg`;
 - `EventScript` (UTC/UTP/UTT/UTM) → `.ncs`.
 
-A resolução é apenas de existência: o `.dlg` e o `.ncs` não são lidos,
-descompilados nem executados. Nenhuma semântica de diálogo, condição ou script
-é inferida. O objetivo é permitir que o runtime saiba se o alvo existe, em qual
-container e com qual ambiguidade, sem transformar essa informação em
-comportamento de jogo.
+The resolution is existence-only: the `.dlg` and the `.ncs` are not read,
+decompiled or executed. No dialogue, condition or script semantics
+is inferred. The goal is to let the runtime know whether the target exists, in which
+container and with what ambiguity, without turning that information into
+game behavior.
 
-## Evidência de extensão
+## Extension evidence
 
-A varredura dos 6.399 templates legíveis encontrou:
-
-```text
-EventScript   918 resrefs distintos, 6.390 usos
-DialogResRef 1.215 resrefs distintos, 1.520 usos
-Conversation  120 resrefs distintos,   129 usos
-```
-
-Casando os resrefs contra o índice:
+The scan of the 6,399 readable templates found:
 
 ```text
-EventScript + .ncs      916 de 918 distintos (6.388 de 6.390 usos)
-EventScript + .nss        2 distintos, ambos também têm .ncs
-DialogResRef + .dlg   1.497 de 1.520 usos
-Conversation + .dlg     129 de 129 usos
+EventScript   918 distinct resrefs, 6,390 uses
+DialogResRef 1,215 distinct resrefs, 1,520 uses
+Conversation  120 distinct resrefs,   129 uses
 ```
 
-Não há nenhum resref de script que exista só como `.nss`; por isso não se tenta
-fallback `.ncs` → `.nss`. As duas ausências de `.ncs` são
-`openthedoor` (de `plc_door01.utp`) e `str400tr_wisp_alpha` (de
-`str400tr_wisp_alpha.utt`). As 23 ausências de `.dlg` incluem
-`ss_combatbandit_1` e a família `ss_ghoul_*`, que não aparecem no índice.
+Matching the resrefs against the index:
 
-Essa é uma associação empírica entre campo e sufixo, não uma promessa de que o
-engine carrega o recurso naquele momento. O alvo fica registrado como
-referência, não como ação.
+```text
+EventScript + .ncs      916 of 918 distinct (6,388 of 6,390 uses)
+EventScript + .nss        2 distinct, both also have .ncs
+DialogResRef + .dlg   1,497 of 1,520 uses
+Conversation + .dlg     129 of 129 uses
+```
 
-## Modelo
+There is no script resref that exists only as `.nss`; therefore no
+`.ncs` → `.nss` fallback is attempted. The two `.ncs` absences are
+`openthedoor` (from `plc_door01.utp`) and `str400tr_wisp_alpha` (from
+`str400tr_wisp_alpha.utt`). The 23 `.dlg` absences include
+`ss_combatbandit_1` and the `ss_ghoul_*` family, which do not appear in the index.
 
-Cada template resolvido ganha uma lista de referências, uma por campo presente:
+This is an empirical association between field and suffix, not a promise that the
+engine loads the resource at that moment. The target is recorded as a
+reference, not as an action.
 
-- `field`: `conversation`, `dialog_resref` ou `event_script`;
-- `resref`: valor literal do campo;
-- `extension`: `.dlg` ou `.ncs`;
-- `resource_name`: `<resref><extension>`, ou o nome normalizado do vencedor;
-- `status`: `resolved`, `not_found`, `protected_v22` ou `missing_resref`;
-- `container`, `ambiguous` e `tied` do `ResourceManager`.
+## Model
 
-`Conversation` e `DialogResRef` continuam campos distintos, mesmo apontando
-para o mesmo tipo de arquivo. Um campo vazio produz `missing_resref`; um campo
-ausente não produz entrada. Um vencedor em container V2.2 produz
-`protected_v22`, sem tentar ler o payload.
+Each resolved template gets a list of references, one per present field:
 
-A resolução usa o mesmo `ResourceManager` dos templates, portanto respeita
-idioma, `Enabled`, escopo de Addin e a precedência heurística atual. Os
-flags `ambiguous`/`tied` permanecem visíveis.
+- `field`: `conversation`, `dialog_resref` or `event_script`;
+- `resref`: literal value of the field;
+- `extension`: `.dlg` or `.ncs`;
+- `resource_name`: `<resref><extension>`, or the normalized name of the winner;
+- `status`: `resolved`, `not_found`, `protected_v22` or `missing_resref`;
+- `container`, `ambiguous` and `tied` from the `ResourceManager`.
+
+`Conversation` and `DialogResRef` remain distinct fields, even when pointing
+to the same file type. An empty field produces `missing_resref`; an absent
+field produces no entry. A winner in a V2.2 container produces
+`protected_v22`, without trying to read the payload.
+
+The resolution uses the same `ResourceManager` as the templates, so it respects
+language, `Enabled`, Addin scope and the current heuristic precedence. The
+`ambiguous`/`tied` flags remain visible.
 
 ## Runtime
 
-A opção `--template-references` (requer `--templates`) acrescenta ao catálogo
-de templates:
+The `--template-references` option (requires `--templates`) adds to the template
+catalog:
 
 ```json
 "references": {
@@ -83,10 +83,10 @@ de templates:
 }
 ```
 
-Sem a opção, o JSON existente não muda. Em Redcliffe, os 102 templates únicos
-têm 102 `event_script`, 48 `dialog_resref` e 49 `conversation`; 47 dos 48
-diálogos e todos os scripts resolvem. Quatro `Conversation` resolvem e 45 são
-campos vazios (`missing_resref`).
+Without the option, the existing JSON does not change. In Redcliffe, the 102 unique
+templates have 102 `event_script`, 48 `dialog_resref` and 49 `conversation`; 47 of the 48
+dialogues and all scripts resolve. Four `Conversation` resolve and 45 are
+empty fields (`missing_resref`).
 
 ```bash
 native/build/dao-runtime "<root>" --campaign \
@@ -94,38 +94,38 @@ native/build/dao-runtime "<root>" --campaign \
     --templates --template-references
 ```
 
-## Comparação e testes
+## Comparison and tests
 
-`tests/test_area_templates.py` cobre referência resolvida, `not_found` e
-`protected_v22`, além da ausência de campos. O teste nativo
-`area_templates_tests.cpp` cobre os mesmos estados. O comparador do runtime
-ganhou o cenário `campaign-references`:
+`tests/test_area_templates.py` covers a resolved reference, `not_found` and
+`protected_v22`, besides the absence of fields. The native test
+`area_templates_tests.cpp` covers the same states. The runtime comparator
+gained the `campaign-references` scenario:
 
 ```text
-cenários do runtime      8
-checks                   8
-falhas                   0
+runtime scenarios      8
+checks                 8
+failures               0
 ```
 
-A varredura de templates continua com **6.403 checks, 0 falhas** (6.399
-árvores e 4 projeções), pois a resolução de referências não altera o digest da
-árvore GFF3. A suíte após esta integração: **183 testes Python e 16
-executáveis nativos**.
+The template scan still has **6,403 checks, 0 failures** (6,399
+trees and 4 projections), because the reference resolution does not change the digest of the
+GFF3 tree. The suite after this integration: **183 Python tests and 16
+native executables**.
 
-## Limites
+## Limits
 
-- A extensão `.ncs` é uma associação observada; não foi confirmado no binário
-  que o engine carrega o script nesse ponto nem em que ordem.
-- Referências ausentes podem ser scripts gerados em runtime ou conteúdo de DLC
-  criptografado; o estado `not_found` não afirma que o engine falharia.
-- Nenhum `.dlg`/`.ncs` é lido, então não há validação de conteúdo, versão ou
-  consistência interna.
+- The `.ncs` extension is an observed association; it was not confirmed in the binary
+  that the engine loads the script at that point or in what order.
+- Missing references may be scripts generated at runtime or encrypted DLC
+  content; the `not_found` state does not claim that the engine would fail.
+- No `.dlg`/`.ncs` is read, so there is no validation of content, version or
+  internal consistency.
 
-## Próximo
+## Next
 
-1. Confirmar por observação em runtime a ordem de busca dentro do pacote e a
-   ativação de módulos/Addins, hoje heurísticas.
-2. Confirmar nos arquivos de PC os labels de malha/modelo e as curvas `CURV`
-   antes de escrever esses leitores.
-3. Iniciar a primeira cena renderizada (modelo/material/textura + renderer),
-   mantendo o runtime headless como referência.
+1. Confirm by runtime observation the search order within the package and the
+   activation of modules/Addins, currently heuristics.
+2. Confirm in the PC files the mesh/model labels and the `CURV` curves
+   before writing those readers.
+3. Start the first rendered scene (model/material/texture + renderer),
+   keeping the runtime headless as a reference.

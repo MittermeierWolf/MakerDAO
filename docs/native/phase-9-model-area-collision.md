@@ -1,60 +1,60 @@
-# Núcleo nativo — Fase 9: colisão de modelo e de área
+# Native core — Phase 9: model and area collision
 
-## Escopo
+## Scope
 
-Esta fase liga os leitores já portados — `ARL`, `RML`, `.phy`, `.opf`, pose e
-índice de recursos — para reconstruir a colisão de mundo de um ambiente:
+This phase connects the readers already ported — `ARL`, `RML`, `.phy`, `.opf`,
+pose and resource index — to reconstruct the world collision of an environment:
 
-- `model_collision.py`: posiciona cada `PhyScene` no mundo através do `RML`.
-- `area_collision.py`: une o `.opf` estático com as malhas `.phy` dos modelos e
-  resolve os `.phy` compartilhados pelo índice de recursos.
+- `model_collision.py`: places each `PhyScene` in the world through the `RML`.
+- `area_collision.py`: joins the static `.opf` with the models' `.phy` meshes and
+  resolves the shared `.phy` files through the resource index.
 
-Tudo é feito em memória; nada é extraído ou escrito na instalação.
+Everything is done in memory; nothing is extracted or written to the installation.
 
-## Colisão de modelo
+## Model collision
 
 - `native/include/dao/world/model_collision.hpp` +
   `native/src/world/model_collision.cpp`.
-- `WorldMesh` guarda vértices `float` xyz e índices `u32` já transformados.
-- `WorldPrimitive` guarda o tipo, a pose, raio, altura e dimensões de uma
-  primitiva; o escalar por forma (campo 6240) não é escala geométrica e é
-  ignorado, como no oráculo.
-- `room_model_pose` compõe
-  `T(sala) · R(sala) · T(modelo) · R(modelo) · S(modelo)`. A escala do modelo
-  multiplica o bloco de rotação e não a translação.
-- `place_scene` compõe a pose do modelo com a pose local de cada forma
-  (`T(forma) · R(forma)`), transforma os vértices com `transform_points`
-  (arredondando para `float`) e calcula os bounds a partir das malhas.
-- `find_phy_container` procura `<modelo>.phy` primeiro no container do `RML` e
-  depois nos `.rim` irmãos, sem `.gpu.rim`, em ordem de caminho; a comparação
-  de nomes ignora maiúsculas/minúsculas.
-- `read_model_collision` localiza o modelo no layout (comparação sem caixa),
-  lê o `.phy` e devolve a colisão já no mundo.
+- `WorldMesh` stores already transformed `float` xyz vertices and `u32` indices.
+- `WorldPrimitive` stores the type, pose, radius, height and dimensions of a
+  primitive; the per-shape scalar (field 6240) is not a geometric scale and is
+  ignored, as in the oracle.
+- `room_model_pose` composes
+  `T(room) · R(room) · T(model) · R(model) · S(model)`. The model scale
+  multiplies the rotation block and not the translation.
+- `place_scene` composes the model pose with the local pose of each shape
+  (`T(shape) · R(shape)`), transforms the vertices with `transform_points`
+  (rounding to `float`) and computes the bounds from the meshes.
+- `find_phy_container` looks for `<model>.phy` first in the `RML` container and
+  then in the sibling `.rim` files, excluding `.gpu.rim`, in path order; name
+  comparison ignores case.
+- `read_model_collision` locates the model in the layout (case-insensitive
+  comparison), reads the `.phy` and returns the collision already in the world.
 
-## Colisão de área
+## Area collision
 
 - `native/include/dao/world/area_collision.hpp` +
   `native/src/world/area_collision.cpp`.
-- `kModelGroup = -2`: os triângulos estáticos mantêm o grupo do `.opf`; os
-  triângulos de modelo recebem `-2`, que não colide com os grupos pequenos e
-  não negativos do `.opf`.
-- `build_phy_index` indexa todos os `.phy` dos containers do ambiente
-  (`<env>.rim` primeiro, depois os `.rim` irmãos ordenados, sem `.gpu.rim`);
-  o primeiro nome vence.
-- `read_area_collision` aceita um diretório de ambiente, `.arl` ou `.opf`:
-  - resolve o `.rim` principal, o `.opf` e o `.arl`;
-  - lê o `.opf` estático e monta o `TriangleSoup`;
-  - lê todos os `RML` do `.rim` principal, resolve cada modelo primeiro no
-    índice local e depois no índice global (quando `root` é informado);
-  - modelos sem `.phy` utilizável entram em `missing`, ordenados e sem
-    duplicatas;
-  - o `.phy` é lido uma vez por `(container, entry)` e reutilizado no ambiente;
-  - `merge_collision` reindexa os triângulos de cada malha pelo vértice base e
-    recalcula os bounds.
-- `AreaCollisionOptions` permite desligar estático/modelos, limitar triângulos,
-  informar a raiz e reaproveitar um índice já construído.
+- `kModelGroup = -2`: static triangles keep the `.opf` group; model
+  triangles receive `-2`, which does not collide with the small, non-negative
+  groups of the `.opf`.
+- `build_phy_index` indexes all `.phy` files in the environment's containers
+  (`<env>.rim` first, then the sorted sibling `.rim` files, excluding `.gpu.rim`);
+  the first name wins.
+- `read_area_collision` accepts an environment directory, `.arl` or `.opf`:
+  - resolves the main `.rim`, the `.opf` and the `.arl`;
+  - reads the static `.opf` and builds the `TriangleSoup`;
+  - reads all `RML` files of the main `.rim`, resolving each model first in the
+    local index and then in the global index (when `root` is provided);
+  - models without a usable `.phy` go into `missing`, sorted and without
+    duplicates;
+  - the `.phy` is read once per `(container, entry)` and reused within the environment;
+  - `merge_collision` reindexes the triangles of each mesh by the base vertex and
+    recalculates the bounds.
+- `AreaCollisionOptions` allows disabling static/models, limiting triangles,
+  providing the root and reusing an index already built.
 
-## Ferramenta de varredura
+## Scan tool
 
 ```bash
 native/build/dao-area-collision-scan "<root>" > /tmp/coll_native.tsv
@@ -63,67 +63,67 @@ PYTHONPATH=src .venv/bin/python native/tools/compare_area_collision_scan.py \
 diff /tmp/coll_native.tsv /tmp/coll_python.tsv
 ```
 
-Cada linha traz o caminho relativo do `.arl`, ambiente, nome da área, caminho
-relativo do `.opf`, contagem de triângulos estáticos, instâncias, modelos
-distintos, triângulos de modelo, vértices, triângulos e primitivas do soup,
-instâncias vazias, bounds, quantidade e lista de modelos ausentes, e um digest
-FNV-1a 64 do soup e das instâncias.
+Each line carries the relative path of the `.arl`, environment, area name,
+relative path of the `.opf`, static triangle count, instances, distinct
+models, model triangles, vertices, triangles and primitives of the soup,
+empty instances, bounds, number and list of missing models, and an FNV-1a 64 digest
+of the soup and the instances.
 
-Além do resumo, o digest cobre:
+Beyond the summary, the digest covers:
 
-- o soup estático e o soup final (vértices `f32` pelo padrão de bits,
-  triângulos e grupos `i32`, bounds);
-- cada instância na ordem do oráculo: sala, modelo, entrada, container relativo,
-  pose de 12 doubles, malhas (vértices, índices, flags), primitivas (tipo, pose,
-  raio, altura, dimensões) e bounds.
+- the static soup and the final soup (`f32` vertices by bit pattern,
+  `i32` triangles and groups, bounds);
+- each instance in the oracle's order: room, model, entry, relative container,
+  12-double pose, meshes (vertices, indices, flags), primitives (type, pose,
+  radius, height, dimensions) and bounds.
 
-O comparador Python usa `read_area_collision` com o índice global construído
-uma vez e reaproveitado por todas as áreas.
+The Python comparator uses `read_area_collision` with the global index built
+once and reused by all areas.
 
-## Validação
+## Validation
 
-Varredura nativa completa:
+Full native scan:
 
 ```text
-arquivos          216
-lidos             216
-instâncias    176.574
-triângulos 12.469.031
-erros               0
-tempo           94,4 s
+files             216
+read              216
+instances     176,574
+triangles  12,469,031
+errors              0
+time             94.4 s
 ```
 
-A amostra `brc000d`, `lak100d` e `kcc000d` (ambiente de Addin sem `.opf`) é
-idêntica ao oráculo, incluindo todos os digests. `brc000d` ainda cobre 448
-instâncias, 248 modelos distintos e 38.970 triângulos estáticos; `lak100d`
-cobre 1.301 instâncias e 67.333 triângulos estáticos; `kcc000d` cobre 2.898
-instâncias e 5.513 primitivas sem `.opf`.
+The sample `brc000d`, `lak100d` and `kcc000d` (an Addin environment without `.opf`) is
+identical to the oracle, including all digests. `brc000d` also covers 448
+instances, 248 distinct models and 38,970 static triangles; `lak100d`
+covers 1,301 instances and 67,333 static triangles; `kcc000d` covers 2,898
+instances and 5,513 primitives without `.opf`.
 
-A comparação completa das 216 linhas com o oráculo Python foi feita com
-`LC_ALL=C sort` nos dois lados e é **idêntica**, incluindo todos os digests de
-soup, instâncias e containers.
+The full comparison of the 216 lines with the Python oracle was made with
+`LC_ALL=C sort` on both sides and is **identical**, including all soup,
+instance and container digests.
 
-## Testes nativos
+## Native tests
 
-`native/tests/collision_tests.cpp` cobre:
+`native/tests/collision_tests.cpp` covers:
 
-- composição de pose sala + modelo (translação e rotação com escala);
-- `place_scene` com malha e primitiva, bounds, contagens e propagação de
-  nome/entrada;
-- cena sem malhas (bounds ausentes, primitivas presentes);
-- `merge_collision` com estático e modelo, deslocamento de índices, grupo `-2`,
-  bounds e limite de triângulos;
-- merge sem estático e merge vazio;
-- ambiente inexistente, `.phy` ausente e layout ausente.
+- room + model pose composition (translation and rotation with scale);
+- `place_scene` with mesh and primitive, bounds, counts and propagation of
+  name/entry;
+- scene without meshes (absent bounds, primitives present);
+- `merge_collision` with static and model, index displacement, `-2` group,
+  bounds and triangle limit;
+- merge without static and empty merge;
+- nonexistent environment, absent `.phy` and absent layout.
 
-Suíte nativa: 9 executáveis (container, GFF3, GFF4, valores GFF4, física, room
-layout, conteúdo/índice, layout de área/navegação e colisão).
+Native suite: 9 executables (container, GFF3, GFF4, GFF4 values, physics, room
+layout, content/index, area layout/navigation and collision).
 
-## Próximo
+## Next
 
-1. Portar `area_scene.py` e `resource_manager.py` sobre o índice nativo e
-   comparar `arena`, `lak100d` e `brc000d`.
-2. Reaproveitar o índice em minúsculas entre áreas no futuro carregador de
-   runtime, em vez de reconstruí-lo por área.
-3. Resolver templates de objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o talk
-   table das locstrings.
+1. Port `area_scene.py` and `resource_manager.py` on top of the native index and
+   compare `arena`, `lak100d` and `brc000d`.
+2. Reuse the lowercase index across areas in the future runtime loader,
+   instead of rebuilding it per area.
+3. Resolve area object templates (`.utc`/`.utp`/`.utt`/`.utm`) and the talk
+   table of the locstrings.

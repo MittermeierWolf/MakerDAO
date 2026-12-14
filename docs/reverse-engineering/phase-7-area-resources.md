@@ -1,49 +1,49 @@
-# Fase 7 — Recursos de área e ambiente
+# Phase 7 — Area and environment resources
 
-## Objetivo
+## Objective
 
-Depois de mapear a árvore de áreas do `CIF`, esta fase liga cada área aos
-arquivos que o motor realmente carrega: o RIM de layout do módulo, o RIM
-principal do ambiente, as variantes por sala, os `gpu.rim`, o `.arl` e o
-`.opf`. Tudo foi lido de forma limitada e somente leitura.
+After mapping the `CIF` area tree, this phase links each area to the files the
+engine actually loads: the module's layout RIM, the environment's main RIM, the
+per-room variants, the `gpu.rim` files, the `.arl` and the `.opf`. Everything
+was read in a limited, read-only way.
 
-## Resumo agregado das 238 áreas
+## Aggregate summary of the 238 areas
 
-O comando `dao-area-resources` percorre todas as áreas do `CIF`, resolve os
-caminhos com comparação case-insensitive e lê apenas as tabelas de entrada dos
+The `dao-area-resources` command walks all the areas of the `CIF`, resolves the
+paths with case-insensitive comparison and reads only the entry tables of the
 containers:
 
 ```text
-áreas                                238
-ambientes únicos                     152
-layouts únicos                       191
-recursos únicos (ambiente+layout)  23.758
-entradas de ambiente               16.513
-entradas de layout                 17.758
-ambientes ausentes                      0
-layouts ausentes                        1  (al_char_stage, debug)
-diretórios de ambiente                152
-RIMs de sala                         1.991
-variantes gpu.rim                    2.338
-gpu.rim sem RIM de sala               212
+areas                                238
+unique environments                  152
+unique layouts                       191
+unique resources (environment+layout) 23.758
+environment entries               16.513
+layout entries                    17.758
+missing environments                   0
+missing layouts                        1  (al_char_stage, debug)
+environment directories              152
+room RIMs                          1.991
+gpu.rim variants                   2.338
+gpu.rim without room RIM             212
 ```
 
-Sufixos mais comuns:
+Most common suffixes:
 
 ```text
-ambiente   rml 6.001  mmh 2.592  phy 2.587  mao 2.061  msh 2.061
-           spt   552  gda   341  gff   144  wnd   91  mtx 62
-layout     ncs 4.825  utc 4.196  utp 2.787  dlg 2.185  stg 1.256
-           utt 1.248  cut   549  are   334  uti  312  utm 62
+environment  rml 6.001  mmh 2.592  phy 2.587  mao 2.061  msh 2.061
+             spt   552  gda   341  gff   144  wnd   91  mtx 62
+layout       ncs 4.825  utc 4.196  utp 2.787  dlg 2.185  stg 1.256
+             utt 1.248  cut   549  are   334  uti  312  utm 62
 ```
 
-O tempo de execução local foi inferior a um segundo, porque apenas cabeçalhos
-e tabelas de 72 bytes por entrada são lidos.
+The local execution time was under one second, because only headers and
+72-byte entry tables are read.
 
-### Área, ambiente e layout
+### Area, environment and layout
 
-Uma área do `CIF` aponta para um ambiente e para um RIM de layout. A relação
-não é um-para-um: `lak100d` é usado por quatro áreas.
+An area of the `CIF` points to an environment and to a layout RIM. The
+relationship is not one-to-one: `lak100d` is used by four areas.
 
 ```text
 arl100ar_redcliffe_village    lak100d  al_arl01al_redcliffe_villag
@@ -52,16 +52,16 @@ cli100ar_redcliffe_village    lak100d  al_cli100ar_redcliffe_villa
 epi200ar_players_funeral      lak100d  al_epi200ar_players_funeral
 ```
 
-O RIM de layout não tem `.rml`: ele guarda conteúdo de jogo (`.are`, `.utc`,
-`.utp`, `.ncs`, `.dlg`, `.stg`, `.utt`). As 95 salas de `lak100d` e todas as
-instâncias de modelo vêm do RIM do ambiente. Por isso o runtime resolve
-`área -> ambiente` para geometria, salas e colisão; os atores específicos de
-cada área virão do `.are` do layout, que ainda não é lido.
+The layout RIM has no `.rml`: it holds game content (`.are`, `.utc`, `.utp`,
+`.ncs`, `.dlg`, `.stg`, `.utt`). The 95 rooms of `lak100d` and all model
+instances come from the environment RIM. That is why the runtime resolves
+`area -> environment` for geometry, rooms and collision; the actors specific to
+each area will come from the layout `.are`, which is not read yet.
 
-## `ARL` — metadados do ambiente
+## `ARL` — environment metadata
 
-Cada ambiente tem um `<ambiente>.arl` em `packages/core/env/`, por exemplo
-`lak100d.arl` (7.039.372 bytes). O cabeçalho é:
+Each environment has an `<environment>.arl` in `packages/core/env/`, for example
+`lak100d.arl` (7.039.372 bytes). The header is:
 
 ```text
 GFF V4.0
@@ -70,144 +70,145 @@ ARL V4.0
 13 templates
 ```
 
-Os 13 templates são `AREA`, `SPT `, `WIND`, `ATMO`, `CLDS`, `ROOM`, `FBEP`,
-`FBE `, `SECT`, `SPHY`, `NAVI`, `ARPA` e `LSUB`. Campos relevantes do template
-`AREA`:
+The 13 templates are `AREA`, `SPT `, `WIND`, `ATMO`, `CLDS`, `ROOM`, `FBEP`,
+`FBE `, `SECT`, `SPHY`, `NAVI`, `ARPA` and `LSUB`. Relevant fields of the
+`AREA` template:
 
-| Label | Nome | Uso |
+| Label | Name | Use |
 | --- | --- | --- |
-| 3011 | `EnvAreaID` | identificador da área |
-| 3012 | `EnvAreaName` | nome legível (`RedCliffe`) |
-| 3016 | `EnvAreaRoomList` | lista de `ROOM` |
-| 3020 | `EnvAreaPathfindExport` | `ARPA`, que contém a grade `NAVI` |
-| 3024 | `EnvAreaCenter` | centro da área |
-| 3025 | `EnvAreaSkydomeModel` | modelo de céu |
-| 3027 | `EnvAreaGlobalwindResRef` | recurso de vento global |
-| 3122–3126 | `EnvAreaChunk*` | grade de chunks (linhas, colunas, tamanho) |
-| 3127 | `EnvAreaLayoutName` | nome do layout (`Lak100d`) |
-| 3128 | `EnvAreaStartPointName` | ponto inicial |
-| 3129 / 3134 | `EnvAreaCutoff*` | altura e ativação do corte |
-| 3138–3139 | `EnvMinimap*` | limites do minimapa |
-| 3148–3152 | `EnvAreaSunlight*` | luz solar |
-| 3802 | `LvlLightSubsetTotalEntries` | entradas de luz |
+| 3011 | `EnvAreaID` | area identifier |
+| 3012 | `EnvAreaName` | readable name (`RedCliffe`) |
+| 3016 | `EnvAreaRoomList` | list of `ROOM` |
+| 3020 | `EnvAreaPathfindExport` | `ARPA`, which contains the `NAVI` grid |
+| 3024 | `EnvAreaCenter` | area center |
+| 3025 | `EnvAreaSkydomeModel` | sky model |
+| 3027 | `EnvAreaGlobalwindResRef` | global wind resource |
+| 3122–3126 | `EnvAreaChunk*` | chunk grid (rows, columns, size) |
+| 3127 | `EnvAreaLayoutName` | layout name (`Lak100d`) |
+| 3128 | `EnvAreaStartPointName` | start point |
+| 3129 / 3134 | `EnvAreaCutoff*` | cutoff height and activation |
+| 3138–3139 | `EnvMinimap*` | minimap bounds |
+| 3148–3152 | `EnvAreaSunlight*` | sunlight |
+| 3802 | `LvlLightSubsetTotalEntries` | light entries |
 
-Cada `ROOM` contém:
+Each `ROOM` contains:
 
-| Label | Nome | Uso |
+| Label | Name | Use |
 | --- | --- | --- |
-| 3031 | `EnvRoomID` | identificador da sala |
-| 3033 | `EnvRoomFile` | resref da sala (`lak100d_2_3`) |
-| 3140 | `EnvRoomLowerLeftPoint` | canto inferior esquerdo |
-| 3141 | `EnvRoomUpperRightPoint` | canto superior direito |
+| 3031 | `EnvRoomID` | room identifier |
+| 3033 | `EnvRoomFile` | room resref (`lak100d_2_3`) |
+| 3140 | `EnvRoomLowerLeftPoint` | lower-left corner |
+| 3141 | `EnvRoomUpperRightPoint` | upper-right corner |
 
-O `AREA` aponta para `ARPA`, e `ARPA` aponta para `NAVI`. A grade `NAVI` guarda
-listas que crescem com a área:
+The `AREA` points to `ARPA`, and `ARPA` points to `NAVI`. The `NAVI` grid holds
+lists that grow with the area:
 
-| Label | Nome | Tamanho observado |
+| Label | Name | Observed size |
 | --- | --- | --- |
-| 3086 | `AreaGridNbColumns` | 1.012 colunas em `lak100d` |
-| 3087 | `AreaGridNbRows` | 1.062 linhas em `lak100d` |
+| 3086 | `AreaGridNbColumns` | 1.012 columns in `lak100d` |
+| 3087 | `AreaGridNbRows` | 1.062 rows in `lak100d` |
 | 3088 | `AreaGridCellSize` | 0,5 |
-| 3092 | `AreaGridData` | uma entrada por célula |
-| 3093 | `AreaGridHeight` | uma altura por célula |
-| 3095 | `AreaGridAbstractSectors` | setores abstratos |
-| 3114 | `AreaGridRoomID` | sala por célula |
-| 3117 / 3118 | `AreaGridLink*` | conexões entre salas |
-| 3744 / 3745 | `EnvStatPhys*` | física estática por célula |
+| 3092 | `AreaGridData` | one entry per cell |
+| 3093 | `AreaGridHeight` | one height per cell |
+| 3095 | `AreaGridAbstractSectors` | abstract sectors |
+| 3114 | `AreaGridRoomID` | room per cell |
+| 3117 / 3118 | `AreaGridLink*` | connections between rooms |
+| 3744 / 3745 | `EnvStatPhys*` | static physics per cell |
 
-Em `lak100d`, a grade 1.012 × 1.062 tem 1.074.744 células e uma das listas
-chega a 1.633.930 elementos. O leitor `read_gff4_selected` aceita um conjunto
-de labels a ignorar em qualquer profundidade, então a metadata é lida sem
-decodificar essas listas.
+In `lak100d`, the 1.012 × 1.062 grid has 1.074.744 cells and one of the lists
+reaches 1.633.930 elements. The `read_gff4_selected` reader accepts a set of
+labels to skip at any depth, so the metadata is read without decoding those
+lists.
 
-### Leitura da grade `NAVI`
+### Reading the `NAVI` grid
 
-`src/dao_port/navigation.py` localiza os blocos crus das listas com
-`gff4.locate_list` e os lê em massa com `array.array`, sem criar um objeto
-Python por célula. Para `lak100d`, as listas `AreaGridData`, `AreaGridHeight`
-e `AreaGridRoomID` têm exatamente 1.074.744 elementos, um por célula.
+`src/dao_port/navigation.py` locates the raw blocks of the lists with
+`gff4.locate_list` and reads them in bulk with `array.array`, without creating
+a Python object per cell. For `lak100d`, the `AreaGridData`, `AreaGridHeight`
+and `AreaGridRoomID` lists have exactly 1.074.744 elements, one per cell.
 
-Foram lidos os 158 `.arl`:
+All 158 `.arl` files were read:
 
 ```text
-com grade NAVI              157
-sem pathfind export           1  (den510c)
-total de células     28.423.059
-maior grade      1.654.782 células (ost000c)
-listas com contagem != células  0
+with NAVI grid              157
+without pathfind export       1  (den510c)
+total cells          28.423.059
+largest grid     1.654.782 cells (ost000c)
+lists with count != cells  0
 ```
 
-As listas observadas têm estes intervalos:
+The observed lists have these ranges:
 
 ```text
 AreaGridData      uint8    1..10
 AreaGridHeight    sint16   -1.188..2.881
 AreaGridRoomID    sint8    -1..70
 AreaGridLink      uint8    0..1
-AreaGridLinkID    uint16   vazia em todos os ARLs
+AreaGridLinkID    uint16   empty in all ARLs
 ```
 
-O campo `AreaGridLinkID` não apareceu preenchido em nenhum ambiente. O
-significado exato de `AreaGridData` e `AreaGridLink` ainda precisa de
-confirmação no binário.
+The `AreaGridLinkID` field did not appear populated in any environment. The
+exact meaning of `AreaGridData` and `AreaGridLink` still needs confirmation in
+the binary.
 
-### Escala de altura e flags da grade
+### Height scale and grid flags
 
-`AreaGridHeight / 16` corresponde ao Z em unidades de mundo. A comparação com
-os limites do `.opf` confirma a escala: nos 116 ambientes com geometria de
-triângulos, os limites de Z do `.opf` ficam dentro de poucos metros de
-`min(AreaGridHeight)/16` e `max(AreaGridHeight)/16`. Em 48 ambientes a
-diferença é menor que 1 m nos dois extremos; a diferença média é de +0,5 m no
-mínimo e −2,0 m no máximo. As maiores diferenças aparecem em ambientes onde
-parte da colisão está nos `.phy` dos modelos, não no `.opf` estático.
+`AreaGridHeight / 16` corresponds to Z in world units. The comparison with the
+`.opf` bounds confirms the scale: in the 116 environments with triangle
+geometry, the `.opf` Z bounds stay within a few meters of
+`min(AreaGridHeight)/16` and `max(AreaGridHeight)/16`. In 48 environments the
+difference is less than 1 m at both extremes; the mean difference is +0,5 m at
+the minimum and −2,0 m at the maximum. The largest differences appear in
+environments where part of the collision is in the models' `.phy` files, not in
+the static `.opf`.
 
-`AreaGridData` assume somente os valores 1, 9 e 10 em toda a instalação:
+`AreaGridData` takes only the values 1, 9 and 10 across the whole installation:
 
 ```text
-valor   células (global)   observação em lak100d
-1            3.749.582     manchas planas (gradiente mediano 0,06 m/célula)
-9            2.676.532     faixas estreitas e inclinadas (p50 0,25, p90 1,38)
-10          21.996.945     piso plano dominante (gradiente mediano 0,00)
+value   cells (global)   observation in lak100d
+1            3.749.582   flat patches (median gradient 0,06 m/cell)
+9            2.676.532   narrow, sloped strips (p50 0,25, p90 1,38)
+10          21.996.945   dominant flat floor (median gradient 0,00)
 ```
 
-Os valores 9 e 1 aparecem em faixas de parede, encosta e escada, mas a
-semântica exata (flags de piso/parede ou tipo de superfície) ainda não foi
-confirmada no binário.
+The values 9 and 1 appear in wall, slope and stair strips, but the exact
+semantics (floor/wall flags or surface type) has not yet been confirmed in the
+binary.
 
-### Cobertura real
+### Actual coverage
 
-Foram lidos os 158 `.arl` da instalação:
+All 158 `.arl` files of the installation were read:
 
 ```text
 ARLs                         158
-salas                      3.431
-com grade NAVI               157
-maior grade      1.654.782 células (ost000c, 1.158 × 1.429)
+rooms                      3.431
+with NAVI grid               157
+largest grid      1.654.782 cells (ost000c, 1.158 × 1.429)
 ```
 
-## `RML` — layout de sala
+## `RML` — room layout
 
-O RIM principal do ambiente contém arquivos `.rml`, um por sala e por chunk.
-Um `.rml` é GFF V4.0 tipo `RML V4.0` com 6 templates:
+The environment's main RIM contains `.rml` files, one per room and per chunk.
+An `.rml` is GFF V4.0 type `RML V4.0` with 6 templates:
 
 ```text
 ROOM  UPAR  LMAT  MDL   SCAT  SPT
 ```
 
-O template `MDL ` descreve cada instância de modelo:
+The `MDL ` template describes each model instance:
 
-| Label | Nome | Uso |
+| Label | Name | Use |
 | --- | --- | --- |
-| 4 / 5 | `Position` / `Orientation` | transformação |
-| 3059 | `EnvModelScale` | escala |
-| 3061 | `EnvModelID` | identificador |
-| 3062 | `EnvModelName` | nome da instância |
-| 3063 | `EnvModelFile` | resref do modelo |
+| 4 / 5 | `Position` / `Orientation` | transform |
+| 3059 | `EnvModelScale` | scale |
+| 3061 | `EnvModelID` | identifier |
+| 3062 | `EnvModelName` | instance name |
+| 3063 | `EnvModelFile` | model resref |
 | 3321 / 3322 | `EnvModelBounds*` | bounds |
-| 3326 | `EnvModelLightmapAtlasList` | atlas de lightmap |
-| 3506 | `EnvModelUserParamList` | parâmetros |
+| 3326 | `EnvModelLightmapAtlasList` | lightmap atlas |
+| 3506 | `EnvModelUserParamList` | parameters |
 
-Exemplo de `lak100d_2_3_0.rml`:
+Example of `lak100d_2_3_0.rml`:
 
 ```text
 FHEc_BGCliffA_0
@@ -216,63 +217,63 @@ prp_stage
 prp_watchtower_01_0
 ```
 
-Nenhum desses modelos é exclusivo da sala, então não existe
-`lak100d_2_3_0.rim`. Já `lak100d_0_1_0.rml` referencia `lak100d_13_0`, que é
-exatamente o modelo fornecido por `lak100d_0_1_0.rim`. A ausência de um RIM de
-sala não significa conteúdo faltando: o `.rml` pode apontar para modelos
-compartilhados no RIM principal ou em outros pacotes.
+None of these models is exclusive to the room, so there is no
+`lak100d_2_3_0.rim`. By contrast, `lak100d_0_1_0.rml` references `lak100d_13_0`,
+which is exactly the model provided by `lak100d_0_1_0.rim`. The absence of a
+room RIM does not mean content is missing: the `.rml` may point to models
+shared in the main RIM or in other packages.
 
-Das 3.431 salas, 608 não têm RIM de sala no diretório do ambiente. A análise
-dos `.rml` correspondentes separa três casos:
+Of the 3.431 rooms, 608 have no room RIM in the environment directory. The
+analysis of the corresponding `.rml` files separates three cases:
 
 ```text
-608 salas sem RIM próprio
-  222  RML existe, mas não instancia modelos
-  299  todos os modelos resolvem no índice global
-   87  referenciam apenas modelos `_ll` (low LOD) sem recurso próprio
+608 rooms without their own RIM
+  222  RML exists, but instantiates no models
+  299  all models resolve in the global index
+   87  reference only `_ll` (low LOD) models with no resource of their own
 ```
 
-Os 87 casos restantes estão concentrados em `hrt201d` (38), `hrt201n` (18) e
-outros ambientes de DLC. Nenhum modelo base (`<sala>.msh`) está ausente nesses
-casos; o `.rml` aponta para uma variante `_ll` que o motor pode tratar como
-opcional. Não há evidência de conteúdo base faltando.
+The remaining 87 cases are concentrated in `hrt201d` (38), `hrt201n` (18) and
+other DLC environments. No base model (`<room>.msh`) is missing in those cases;
+the `.rml` points to an `_ll` variant that the engine can treat as optional.
+There is no evidence of missing base content.
 
-### Cobertura dos modelos
+### Model coverage
 
-Foram lidos os `.rml` dos 158 RIMs principais:
+The `.rml` files of the 158 main RIMs were read:
 
 ```text
 RMLs                         6.027
-referências de modelo      129.499
-modelos únicos               8.906
-referências vazias           9.600
-modelos sem recurso            113 únicos / 201 referências
-ambientes afetados              29
+model references           129.499
+unique models                8.906
+empty references             9.600
+models without resource       113 unique / 201 references
+affected environments           29
 ```
 
-As 113 referências sem recurso são majoritariamente sufixos `_ll` e props de
-ambientes de DLC (`prp_cai*`, `fci_castcorr_door01`). Elas precisam ser
-confirmadas como opcionais ou conteúdo não instalado antes de o renderer
-decidir como tratá-las.
+The 113 references without a resource are mostly `_ll` suffixes and props from
+DLC environments (`prp_cai*`, `fci_castcorr_door01`). They must be confirmed as
+optional or as content that is not installed before the renderer decides how to
+treat them.
 
-## RIMs de sala
+## Room RIMs
 
-Cada `<ambiente>_<x>_<y>_<z>.rim` contém normalmente quatro recursos:
+Each `<environment>_<x>_<y>_<z>.rim` normally contains four resources:
 
 ```text
-<modelo>.mao   material
-<modelo>.mmh   mesh hierarchy
-<modelo>.msh   mesh
-<modelo>.phy   física
+<model>.mao   material
+<model>.mmh   mesh hierarchy
+<model>.msh   mesh
+<model>.phy   physics
 ```
 
-Exemplo: `lak100d_0_1_0.rim` contém `lak100d_13_0.{mao,mmh,msh,phy}`. A sala
-é carregada por demanda; o `gpu.rim` correspondente fornece apenas texturas.
+Example: `lak100d_0_1_0.rim` contains `lak100d_13_0.{mao,mmh,msh,phy}`. The
+room is loaded on demand; the corresponding `gpu.rim` provides only textures.
 
 ## `gpu.rim`
 
-Os arquivos `*.gpu.rim` são containers comuns ERF V2.0 cujas entradas são
-texturas DDS:
+The `*.gpu.rim` files are ordinary ERF V2.0 containers whose entries are DDS
+textures:
 
 ```text
 lak100d_0_1_0.gpu.rim   4 DDS   ~1,1 MB
@@ -287,63 +288,63 @@ lak100d.gpu.rim        80 DDS  ~30,9 MB
   ...
 ```
 
-Não há geometria nos `gpu.rim`: são lightmaps, variações `_a`/`_a2`/`_v` e
-LODs. Por isso existem mais `gpu.rim` do que RIMs de sala: uma sala pode ter
-textura mesmo quando todos os seus modelos são compartilhados.
+There is no geometry in the `gpu.rim` files: they are lightmaps, `_a`/`_a2`/`_v`
+variations and LODs. That is why there are more `gpu.rim` files than room RIMs:
+a room can have a texture even when all of its models are shared.
 
-## `ARE` — objetos da área
+## `ARE` — area objects
 
-O RIM de layout do módulo guarda um `.are` por área. Ele é **GFF V3.2**, não
-V4.0: o cabeçalho começa com `ARE ` + `V3.2` e a tabela de labels guarda nomes
-(`Tag`, `CreatureList`, `PlaceableList`, ...), ao contrário dos labels
-numéricos de `ARL`/`RML`/`PHY`.
+The module's layout RIM stores one `.are` per area. It is **GFF V3.2**, not
+V4.0: the header starts with `ARE ` + `V3.2` and the label table stores names
+(`Tag`, `CreatureList`, `PlaceableList`, ...), unlike the numeric labels of
+`ARL`/`RML`/`PHY`.
 
-As strings do GFF3 usam prefixo de comprimento e não têm NUL:
+GFF3 strings use a length prefix and have no NUL:
 
 ```text
-CEXOSTRING    (tipo 10)  u32 bytes + texto
-RESREF        (tipo 11)  u8  bytes + texto
-CEXOLOCSTRING (tipo 12)  total_size u32, string_ref u32, count u32,
-                         depois (language u32, length u32, bytes)
+CEXOSTRING    (type 10)  u32 bytes + text
+RESREF        (type 11)  u8  bytes + text
+CEXOLOCSTRING (type 12)  total_size u32, string_ref u32, count u32,
+                         then (language u32, length u32, bytes)
 ```
 
-Muitas locstrings só têm `string_ref` (índice no talk table) e nenhum texto
-inline. O leitor preserva o índice, mas ainda não o resolve.
+Many locstrings have only a `string_ref` (index into the talk table) and no
+inline text. The reader preserves the index, but does not resolve it yet.
 
-O `.are` de `arl100ar_redcliffe_village` contém 54 criaturas, 156 placeables,
-34 triggers, 42 waypoints, 30 sons e 30 stages, além de `Layout=lak100d`,
-`MusicPreset=music\ARL_Eamon_village_day`, `NoTeleport=1` e 46 variáveis de
-área. Cada objeto traz posição, orientação em quaternion, `TemplateResRef`,
-`Tag` e campos específicos (`RoomID1` em placeables, `Sound` em sons,
-`Group` em waypoints).
+The `.are` of `arl100ar_redcliffe_village` contains 54 creatures, 156
+placeables, 34 triggers, 42 waypoints, 30 sounds and 30 stages, plus
+`Layout=lak100d`, `MusicPreset=music\ARL_Eamon_village_day`, `NoTeleport=1` and
+46 area variables. Every object carries position, orientation as a quaternion,
+`TemplateResRef`, `Tag` and specific fields (`RoomID1` in placeables, `Sound` in
+sounds, `Group` in waypoints).
 
-Leitura de todos os `.are` sob `modules/` (605 arquivos em 194 containers):
+Reading of all `.are` files under `modules/` (605 files in 194 containers):
 
 ```text
-áreas                     605
-layouts distintos         151
-criaturas              17.869
+areas                     605
+distinct layouts          151
+creatures              17.869
 placeables             16.004
 triggers                9.910
 waypoints              12.988
-sons                   11.912
+sounds                 11.912
 stages                  3.023
-total de objetos       71.706
-erros                       0
-tempo                   12,5 s
+total objects          71.706
+errors                      0
+time                    12,5 s
 ```
 
-O `.are` fica no RIM de layout (`modules/<módulo>/data/al_*.rim`), não no RIM
-do ambiente. Como várias áreas compartilham o mesmo ambiente (`lak100d` serve
-quatro), são os objetos do `.are` que distinguem uma área da outra.
+The `.are` lives in the layout RIM (`modules/<module>/data/al_*.rim`), not in
+the environment RIM. Since several areas share the same environment (`lak100d`
+serves four), it is the `.are` objects that distinguish one area from another.
 
-### Amostra de carregamento pelo runtime
+### Runtime loading sample
 
-Doze áreas espalhadas pelo `singleplayer.cif`, sem colisão, todas com `NAVI` e
-objetos:
+Twelve areas spread across `singleplayer.cif`, with no collision, all with
+`NAVI` and objects:
 
 ```text
-área                                ambiente  salas  instâncias  objetos
+area                                environment  rooms  instances  objects
 arl100ar_redcliffe_village          lak100d      95        1.684      346
 bdc130ar_tapsters_tavern            orz101d       1          156       52
 bhm100ar_tower_level_1              lak303d       9        1.201      145
@@ -358,21 +359,22 @@ ran240ar_forest_ds_2                brc501d      61          102       55
 ran920ar_sp_supermetal              lgt605d      19          437       21
 ```
 
-Três áreas com colisão:
+Three areas with collision:
 
 ```text
-bhm100ar_tower_level_1   lak303d    9 salas    1.882 triângulos   7,5 s
-ran240ar_forest_ds_2     brc501d   61 salas   55.932 triângulos   0,5 s
-lot100ar_lothering       hrt000d  293 salas  119.028 triângulos  11,1 s
+bhm100ar_tower_level_1   lak303d    9 rooms    1.882 triangles    7,5 s
+ran240ar_forest_ds_2     brc501d   61 rooms   55.932 triangles    0,5 s
+lot100ar_lothering       hrt000d  293 rooms  119.028 triangles   11,1 s
 ```
 
-`brc501d` e `hrt000d` não têm `.opf`; a colisão vem só dos `.phy` dos modelos.
-O runtime registra o aviso e continua, em vez de falhar a área.
+`brc501d` and `hrt000d` have no `.opf`; the collision comes only from the
+models' `.phy` files. The runtime logs the warning and continues, instead of
+failing the area.
 
-## `.opf` — física estática
+## `.opf` — static physics
 
-O `.opf` começa com dois `uint32` (tamanho total e tamanho do XML) seguidos de
-um documento PhysX `NxuStream2` e de um bloco binário "cooked" no final:
+The `.opf` starts with two `uint32` values (total size and XML size) followed by
+a PhysX `NxuStream2` document and a "cooked" binary block at the end:
 
 ```text
 <NXUSTREAM2>
@@ -396,119 +398,118 @@ um documento PhysX `NxuStream2` e de um bloco binário "cooked" no final:
 </NXUSTREAM2>
 ```
 
-O XML termina em `</NXUSTREAM2>`; os bytes seguintes são dados cozidos do
-PhysX e não fazem parte do documento XML. `src/dao_port/physics_scene.py` lê
-somente o XML e as estatísticas dos meshes, sem converter a geometria.
+The XML ends at `</NXUSTREAM2>`; the following bytes are PhysX cooked data and
+are not part of the XML document. `src/dao_port/physics_scene.py` reads only the
+XML and the mesh statistics, without converting the geometry.
 
-Em `lak100d.opf`:
+In `lak100d.opf`:
 
 ```text
-malhas de triângulo        32
-vértices               41.455
-triângulos             67.333
-atores                    748
-shapes                  1.000   (32 triângulo, 170 cápsula, 798 caixa)
-atores com corpo            0
+triangle meshes            32
+vertices               41.455
+triangles              67.333
+actors                    748
+shapes                  1.000   (32 triangle, 170 capsule, 798 box)
+actors with body            0
 ```
 
-Cobertura dos 132 `.opf` da instalação:
+Coverage of the 132 `.opf` files in the installation:
 
 ```text
-arquivos                  132
-erros                       0
-malhas                  9.176
-vértices            1.464.248
-triângulos          2.506.410
-atores                 65.896
+files                     132
+errors                      0
+meshes                  9.176
+vertices            1.464.248
+triangles           2.506.410
+actors                 65.896
 shapes                 98.996
-  caixa                62.784
-  cápsula              24.751
-  malha                 9.176
-  esfera                2.285
-atores com corpo            0
+  box                  62.784
+  capsule              24.751
+  mesh                  9.176
+  sphere                2.285
+actors with body            0
 ```
 
-Todos os atores são estáticos (`hasBody=false`). O maior arquivo é
-`lak405d.opf` (12.202.605 bytes) com 566 malhas, 1.760 atores e 2.627 shapes.
-A leitura dos 132 arquivos leva cerca de 7 s.
+All actors are static (`hasBody=false`). The largest file is `lak405d.opf`
+(12.202.605 bytes) with 566 meshes, 1.760 actors and 2.627 shapes. Reading the
+132 files takes about 7 s.
 
-### Colisão em espaço de mundo
+### Collision in world space
 
-`src/dao_port/collision_scene.py` lê o XML, converte os pontos das malhas para
-`array('f')`, compõe as poses `globalPose × localPose` e produz um
-`TriangleSoup` com vértices, triângulos e o grupo de cada triângulo em espaço
-de mundo. Caixas, cápsulas e esferas permanecem como primitivas com pose de
-mundo.
+`src/dao_port/collision_scene.py` reads the XML, converts the mesh points to
+`array('f')`, composes the `globalPose × localPose` poses and produces a
+`TriangleSoup` with vertices, triangles and the group of each triangle in world
+space. Boxes, capsules and spheres remain as primitives with a world pose.
 
-Cobertura dos 132 `.opf`:
+Coverage of the 132 `.opf` files:
 
 ```text
-malhas instanciadas            9.176
-triângulos instanciados    2.506.410
-referências de malha ausentes      0
-grupos                    0: 978   5: 98.018
+instantiated meshes            9.176
+instantiated triangles     2.506.410
+missing mesh references               0
+groups                    0: 978   5: 98.018
 ```
 
-Cada malha é instanciada exatamente uma vez. Em `lak100d`, a caixa de colisão
-é x 23,22..528,14, y −0,95..528,66, z −12,47..103,38. A grade `NAVI` do mesmo
-ambiente começa em (22,72, −1,45) com 1.012 × 1.062 células de 0,5, ou seja,
-x 22,72..528,72 e y −1,45..529,55. Os limites de colisão ficam contidos na
-extensão da grade com margem de 1 unidade em 116 dos 132 ambientes; os outros
-16 têm apenas primitivas e nenhuma malha de triângulo.
+Each mesh is instantiated exactly once. In `lak100d`, the collision box is
+x 23,22..528,14, y −0,95..528,66, z −12,47..103,38. The `NAVI` grid of the same
+environment starts at (22,72, −1,45) with 1.012 × 1.062 cells of 0,5, that is,
+x 22,72..528,72 and y −1,45..529,55. The collision bounds stay contained in the
+grid extent with a margin of 1 unit in 116 of the 132 environments; the other
+16 have only primitives and no triangle mesh.
 
-## `.phy` — colisão dos modelos
+## `.phy` — model collision
 
-Cada modelo referenciado por um `.rml` tem um `.phy` no mesmo RIM de sala (ou no
-RIM principal do ambiente, para modelos compartilhados). O payload é GFF V4.0
-tipo `PHY V0.1`. A árvore genérica contém shapes (`shap`) de quatro tipos:
+Every model referenced by an `.rml` has a `.phy` in the same room RIM (or in the
+environment's main RIM, for shared models). The payload is GFF V4.0 type
+`PHY V0.1`. The generic tree contains shapes (`shap`) of four types:
 
 ```text
-6058  tipo            1 esfera, 2 caixa, 3 cápsula, 5 malha
-6059  nome
+6058  type            1 sphere, 2 box, 3 capsule, 5 mesh
+6059  name
 6060  quaternion      (x, y, z, w)
-6061  posição
-6071  dimensões da caixa
-6072  raio da cápsula
-6073  altura da cápsula
-6076  escala de build do PhysX (0,001), não aplicada aos vértices
-6077  blob `NXS` (somente malhas)
-6240  parâmetro escalar por shape (ver abaixo)
-6241  nome alternativo
+6061  position
+6071  box dimensions
+6072  capsule radius
+6073  capsule height
+6076  PhysX build scale (0,001), not applied to the vertices
+6077  `NXS` blob (meshes only)
+6240  scalar parameter per shape (see below)
+6241  alternate name
 ```
 
-O blob de malha começa em `NXS\x01` seguido de `MESH`. A versão fica em +8, as
-flags em +12 (8, 10 e 18 na instalação), a escala em +16, o número de vértices
-em +28, o número de triângulos em +32, os vértices em +36 (12 bytes cada) e os
-índices em seguida. A largura do índice é `u8` com até 0x100 vértices, `u16`
-até 0x10000 e `u32` acima disso. Depois dos índices há chunks `OPC\x01` e
-`HBM\x01` que não são interpretados. `src/dao_port/phy_scene.py` lê o payload
-em memória e mantém as coordenadas locais do modelo.
+The mesh blob starts at `NXS\x01` followed by `MESH`. The version is at +8, the
+flags at +12 (8, 10 and 18 in the installation), the scale at +16, the vertex
+count at +28, the triangle count at +32, the vertices at +36 (12 bytes each) and
+the indices follow. The index width is `u8` with up to 0x100 vertices, `u16` up
+to 0x10000 and `u32` above that. After the indices there are `OPC\x01` and
+`HBM\x01` chunks that are not interpreted. `src/dao_port/phy_scene.py` reads the
+payload in memory and keeps the model's local coordinates.
 
-Cobertura dos 10.838 `.phy`:
+Coverage of the 10.838 `.phy` files:
 
 ```text
-arquivos                 10.838
-com geometria             4.532
-blobs `NXS`/`MESH`        6.774
-bytes de blob       169.788.434
+files                    10.838
+with geometry             4.532
+`NXS`/`MESH` blobs        6.774
+blob bytes          169.788.434
 shapes                    7.839
-  malha                   6.774
-  cápsula                   958
-  caixa                     106
-  esfera                      1
-triângulos            8.510.158
-vértices              4.942.697
+  mesh                    6.774
+  capsule                   958
+  box                       106
+  sphere                      1
+triangles             8.510.158
+vertices              4.942.697
 ```
 
-O campo `6240` **não é escala geométrica**: é 0,0 em todas as 6.774 shapes de
-malha e fica entre 0,0017 e 0,02 em caixas, cápsulas e esferas. Ele é
-preservado como metadado (`SHAPE_PARAMETER`) e nunca é aplicado aos vértices.
-O campo `6076` também não é aplicado: é a escala de build do PhysX.
+The `6240` field **is not a geometric scale**: it is 0,0 in all 6.774 mesh
+shapes and lies between 0,0017 and 0,02 in boxes, capsules and spheres. It is
+preserved as metadata (`SHAPE_PARAMETER`) and is never applied to the vertices.
+The `6076` field is also not applied: it is the PhysX build scale.
 
-### Colocação em espaço de mundo
+### Placement in world space
 
-`src/dao_port/model_collision.py` compõe a pose da sala, a pose do modelo e a
-pose da shape:
+`src/dao_port/model_collision.py` composes the room pose, the model pose and the
+shape pose:
 
 ```text
 world = T(room.position) . R(room.orientation)
@@ -516,112 +517,113 @@ world = T(room.position) . R(room.orientation)
       . T(shape.position) . R(shape.orientation)
 ```
 
-Quaternions são `(x, y, z, w)`. A escala do modelo é aplicada por hipótese;
-todos os 584 atores-modelo comparados têm escala 1,0, então a instalação não
-permite validar escala diferente de 1.
+Quaternions are `(x, y, z, w)`. The model scale is applied by hypothesis; all
+584 model actors compared have scale 1,0, so the installation does not allow
+validating a scale other than 1.
 
-A composição foi validada contra o `.opf` estático do próprio jogo:
-
-```text
-atores-modelo comparados                 584
-erro de translação/rotação               0,0
-malhas comparadas                        954
-vértices idênticos                       954
-erro máximo de vértice              3,05e-05
-pontos brutos `.phy` = `.opf`      byte a byte
-```
-
-Ou seja, o `.phy` é autocontido: a `shape.position` já inclui a compensação de
-bake, e compor `.phy` + `.rml` equivale a `globalPose ∘ localPose` do `.opf`.
-Em `lak100d_2_2_1.rml`, o modelo `lak100d_18_1` é colocado em
-(197,90, 197,89, 0,00) com 3.715 vértices e 6.518 triângulos, dentro da
-extensão da grade `NAVI`.
-
-### Colisão da área completa
-
-`src/dao_port/area_collision.py` junta as duas fontes de colisão de um
-ambiente: a estática do `.opf` e os `.phy` de todos os modelos instanciados
-pelos `.rml` do RIM principal. O resultado é um único `TriangleSoup` em espaço
-de mundo; os triângulos do `.opf` mantêm o grupo original e os dos modelos
-recebem `MODEL_GROUP = -2`.
-
-Os modelos compartilhados (props, escadas, vegetação) não ficam no diretório do
-ambiente: eles estão em `packages/core/data/modelhierarchies.erf`. Por isso a
-resolução tem duas etapas:
-
-1. índice local dos RIMs do ambiente, que tem prioridade e contém as versões
-   específicas de sala;
-2. índice global de recursos (`resource_index`), usado como fallback para os
-   modelos compartilhados.
-
-Na instalação, a precedência local-primeiro não altera nenhum resultado: os
-6.195 candidatos `.phy` de `packages/core/env` não compartilham nome com
-nenhum `modelhierarchies.erf`. As 1.688 colisões de nome `.phy` ocorrem entre
-`modelhierarchies.erf` de módulos/DLCs diferentes (por exemplo
-`Addins/dao_prc_cp_2` e `packages/core`), não entre um RIM de ambiente e o
-modelhierarchies do core.
-
-Em `lak100d`:
+The composition was validated against the game's own static `.opf`:
 
 ```text
-layouts de sala                        95
-entradas de modelo                  1.684
-  sem arquivo                         383
-  instâncias colocadas              1.301
-  modelos distintos                   218
-triângulos do .opf                 67.333
-triângulos dos modelos            130.738
-triângulos totais                 198.071
-primitivas dos modelos              1.588
-instâncias com .phy vazio             147
-modelos sem .phy                        0
+model actors compared                     584
+translation/rotation error                0,0
+meshes compared                           954
+identical vertices                        954
+maximum vertex error                3,05e-05
+raw `.phy` points = `.opf`         byte for byte
 ```
 
-Em `den510c` (área sem `NAVI` e sem `.opf`): 2.009 instâncias, 610 modelos,
-159.310 triângulos e 2.183 primitivas, sem erro. Isso confirma que a ausência
-de `.opf` ou de pathfind não impede a colisão dos modelos.
+That is, the `.phy` is self-contained: the `shape.position` already includes the
+bake compensation, and composing `.phy` + `.rml` is equivalent to the
+`globalPose ∘ localPose` of the `.opf`. In `lak100d_2_2_1.rml`, the model
+`lak100d_18_1` is placed at (197,90, 197,89, 0,00) with 3.715 vertices and 6.518
+triangles, within the extent of the `NAVI` grid.
 
-Validação sobre todos os 158 ambientes de `packages/core/env`:
+### Full-area collision
+
+`src/dao_port/area_collision.py` joins the two collision sources of an
+environment: the static one from the `.opf` and the `.phy` files of all models
+instantiated by the main RIM's `.rml` files. The result is a single
+`TriangleSoup` in world space; the `.opf` triangles keep their original group
+and the model triangles receive `MODEL_GROUP = -2`.
+
+Shared models (props, stairs, vegetation) are not in the environment directory:
+they are in `packages/core/data/modelhierarchies.erf`. That is why resolution
+has two steps:
+
+1. local index of the environment RIMs, which has priority and contains the
+   room-specific versions;
+2. global resource index (`resource_index`), used as a fallback for shared
+   models.
+
+On the installation, the local-first precedence does not change any result: the
+6.195 `.phy` candidates from `packages/core/env` do not share a name with any
+`modelhierarchies.erf`. The 1.688 `.phy` name collisions occur between
+`modelhierarchies.erf` of different modules/DLCs (for example
+`Addins/dao_prc_cp_2` and `packages/core`), not between an environment RIM and
+the core modelhierarchies.
+
+In `lak100d`:
 
 ```text
-ambientes                              158
-falhas                                   0
-instâncias de modelo               129.292
-instâncias com .phy vazio           32.919
-triângulos (soma das áreas)      8.701.512
-primitivas                         145.082
-nomes de modelo sem .phy               124
-tempo total (com índice)            847,4 s
+room layouts                           95
+model entries                       1.684
+  without file                        383
+  placed instances                  1.301
+  distinct models                     218
+.opf triangles                     67.333
+model triangles                   130.738
+total triangles                   198.071
+model primitives                    1.588
+instances with empty .phy             147
+models without .phy                     0
 ```
 
-Os 124 nomes sem `.phy` são quase todos variantes `_ll` de low LOD, além de
-casos isolados como `af_tev_wall_24`, `ost000a_water_10325` e
-`fci_castcorr_door01`. Nenhuma área falhou.
+In `den510c` (area without `NAVI` and without `.opf`): 2.009 instances, 610
+models, 159.310 triangles and 2.183 primitives, with no error. This confirms
+that the absence of `.opf` or pathfind does not prevent model collision.
 
-O `.phy` vazio é comum e válido: 4.532 dos 10.838 arquivos têm geometria. O
-leitor agregado não emite um aviso por arquivo vazio; ele conta as instâncias
-sem colisão e informa apenas o total. Escalas de modelo diferentes de 1,0
-(ex.: `fxe_fire_large_p` com 1,2 e 1,5) continuam sendo aplicadas por hipótese
-e geram aviso.
-
-### Carregador de área
-
-`src/dao_port/area_scene.py` é a primeira visão voltada ao runtime: junta a
-metadata do `ARL`, a grade `NAVI`, os `.rml` das salas e a colisão da área em
-um único objeto `AreaScene`. A colisão e a navegação podem ser omitidas para
-inspeção rápida.
+Validation over all 158 environments of `packages/core/env`:
 
 ```text
-lak100d: 95 salas, 1.684 instâncias, 1.012 × 1.062 células,
-         198.071 triângulos de colisão, 1.588 primitivas, 0 modelos sem .phy
-den510c: 513 salas, 2.116 instâncias, sem NAVI (aceito), sem .opf
+environments                           158
+failures                                 0
+model instances                    129.292
+instances with empty .phy            32.919
+triangles (sum of the areas)       8.701.512
+primitives                           145.082
+model names without .phy               124
+total time (with index)              847,4 s
 ```
 
-O carregador aceita nome de ambiente, diretório, `.arl` ou `.opf`. Com
-`--root`, resolve o nome em `packages/core/env` e usa o índice global para os
-`.phy` compartilhados; sem `--root`, só os RIMs do ambiente são consultados.
+The 124 names without `.phy` are almost all `_ll` low LOD variants, plus
+isolated cases such as `af_tev_wall_24`, `ost000a_water_10325` and
+`fci_castcorr_door01`. No area failed.
 
-## Ferramentas
+The empty `.phy` is common and valid: 4.532 of the 10.838 files have geometry.
+The aggregate reader does not emit a warning per empty file; it counts the
+instances without collision and reports only the total. Model scales other than
+1,0 (e.g. `fxe_fire_large_p` with 1,2 and 1,5) continue to be applied by
+hypothesis and generate a warning.
+
+### Area loader
+
+`src/dao_port/area_scene.py` is the first runtime-oriented view: it joins the
+`ARL` metadata, the `NAVI` grid, the room `.rml` files and the area collision
+into a single `AreaScene` object. Collision and navigation can be omitted for a
+quick inspection.
+
+```text
+lak100d: 95 rooms, 1.684 instances, 1.012 × 1.062 cells,
+         198.071 collision triangles, 1.588 primitives, 0 models without .phy
+den510c: 513 rooms, 2.116 instances, no NAVI (accepted), no .opf
+```
+
+The loader accepts an environment name, directory, `.arl` or `.opf`. With
+`--root`, it resolves the name in `packages/core/env` and uses the global index
+for the shared `.phy` files; without `--root`, only the environment RIMs are
+consulted.
+
+## Tools
 
 ```bash
 PYTHONPATH=src python3 -m dao_port.area_resources \
@@ -636,11 +638,11 @@ PYTHONPATH=src python3 -m dao_port.area_layout \
   "<root>/packages/core/env/lak100d.arl" --summary --pretty
 ```
 
-`area_resources` resume todos os containers de uma área; `area_layout` lê a
-metadata do `ARL` sem decodificar a grade de navegação. Ambos são somente
-leitura e não extraem payloads.
+`area_resources` summarizes all containers of an area; `area_layout` reads the
+`ARL` metadata without decoding the navigation grid. Both are read-only and do
+not extract payloads.
 
-Os `.rml` são lidos diretamente do RIM principal, em memória:
+The `.rml` files are read directly from the main RIM, in memory:
 
 ```bash
 PYTHONPATH=src python3 -m dao_port.room_layout \
@@ -693,53 +695,52 @@ PYTHONPATH=src python3 -m dao_port.runtime \
   "<root>" --campaign --area arl100ar_redcliffe_village --objects --no-collision -v
 ```
 
-`phy_scene` lê um `.phy` e, com `-v`, registra cada blob decodificado e avisa
-quando uma shape de malha não tem blob. `model_collision` procura o `.phy` no
-container do `.rml` e nos RIMs irmãos, compõe a pose de mundo e, com `-v`,
-registra o container resolvido, a pose da sala/modelo e as contagens.
-`area_collision` junta a estática do `.opf` com todos os modelos da área; sem
-`--root` ele usa apenas os RIMs do ambiente e deixa os modelos compartilhados
-sem resolução.
+`phy_scene` reads a `.phy` and, with `-v`, logs each decoded blob and warns when
+a mesh shape has no blob. `model_collision` looks for the `.phy` in the `.rml`
+container and in sibling RIMs, composes the world pose and, with `-v`, logs the
+resolved container, the room/model pose and the counts. `area_collision` joins
+the `.opf` static data with all the models of the area; without `--root` it uses
+only the environment RIMs and leaves the shared models unresolved.
 
-`resource_container.read_entry` localiza uma entrada pelo nome e devolve
-somente os bytes armazenados, sem gravar arquivos nem descriptografar V2.2.
+`resource_container.read_entry` locates an entry by name and returns only the
+stored bytes, without writing files or decrypting V2.2.
 
-## Limitações
+## Limitations
 
-- O significado de `AreaGridData`, `AreaGridLink` e `AreaGridLinkID` ainda não
-  foi confirmado no binário; a escala de `AreaGridHeight` (`/16`) foi
-  confirmada apenas empiricamente contra o `.opf`.
-- `den510c` não tem export de pathfind; o carregador precisa aceitar áreas sem
-  navegação.
-- A regra de escolha entre `_m`/`_f`, `_a`/`_a2`/`_v` e LODs de textura ainda
-  não foi confirmada no binário.
-- As 113 referências de modelo sem recurso (sobretudo `_ll`) ainda precisam de
-  confirmação como opcionais ou conteúdo não instalado.
-- O `.opf` é convertido em triângulos e primitivas em memória, mas o bloco
-  binário "cooked" não é interpretado. Os `.phy` dos modelos já são lidos e
-  integrados à colisão da área em `area_collision`.
-- O campo `.phy` `6240` e o `6076` como escala de build permanecem sem
-  semântica confirmada; ambos são ignorados na geometria.
-- A escala de modelo diferente de 1,0 não pôde ser validada contra o `.opf`
-  (todos os 584 atores-modelo têm escala 1,0); ela é aplicada por hipótese.
-- A prioridade entre `modelhierarchies.erf` de módulos/DLCs com o mesmo nome
-  `.phy` ainda precisa de confirmação no binário; no core, ambiente e
-  modelhierarchies não colidem.
-- A busca por literais `ARL`/`NAVI` no binário não encontra as tags de tipo; o
-  loader do GFF4 compara IDs numéricos. Confirmar `AreaGridData` exige seguir
-  os labels 3086–3120 no código, não uma busca por string.
-- Os objetos do `.are` são lidos como metadados: templates (`.utc`/`.utp`),
-  geometria de triggers e o talk table das locstrings ainda não são
-  resolvidos.
-- A instalação original permaneceu somente leitura.
+- The meaning of `AreaGridData`, `AreaGridLink` and `AreaGridLinkID` has not yet
+  been confirmed in the binary; the `AreaGridHeight` scale (`/16`) was
+  confirmed only empirically against the `.opf`.
+- `den510c` has no pathfind export; the loader must accept areas without
+  navigation.
+- The rule for choosing among `_m`/`_f`, `_a`/`_a2`/`_v` and texture LODs has
+  not yet been confirmed in the binary.
+- The 113 model references without a resource (mostly `_ll`) still need
+  confirmation as optional or as content that is not installed.
+- The `.opf` is converted into triangles and primitives in memory, but the
+  "cooked" binary block is not interpreted. The models' `.phy` files are already
+  read and integrated into the area collision in `area_collision`.
+- The `.phy` fields `6240` and `6076` as build scale remain without confirmed
+  semantics; both are ignored in the geometry.
+- A model scale other than 1,0 could not be validated against the `.opf` (all
+  584 model actors have scale 1,0); it is applied by hypothesis.
+- The priority between `modelhierarchies.erf` files of modules/DLCs with the same
+  `.phy` name still needs confirmation in the binary; in the core, environment
+  and modelhierarchies do not collide.
+- The search for `ARL`/`NAVI` literals in the binary does not find the type
+  tags; the GFF4 loader compares numeric IDs. Confirming `AreaGridData` requires
+  following labels 3086–3120 in the code, not a string search.
+- The `.are` objects are read as metadata: templates (`.utc`/`.utp`), trigger
+  geometry and the locstring talk table are not resolved yet.
+- The original installation remained read-only.
 
-## Próximo alvo
+## Next target
 
-1. Confirmar no binário a semântica de `AreaGridData` e dos links de navegação.
-2. Confirmar no binário a prioridade entre módulos/DLCs com o mesmo nome de
-   `.phy` e evoluir `area_scene` para o carregador do runtime.
-3. Confirmar no binário o tratamento de `_ll`, `_a`/`_a2`/`_v` e LODs.
-4. Correlacionar `.rml`, `gpu.rim`, `.arl`, `.opf` e `.phy` com o Resource
-   Manager do binário.
-5. Resolver os templates dos objetos de área (`.utc`, `.utp`, `.utt`, `.utm`)
-   e o talk table das locstrings.
+1. Confirm in the binary the semantics of `AreaGridData` and of the navigation
+   links.
+2. Confirm in the binary the priority between modules/DLCs with the same `.phy`
+   name and evolve `area_scene` into the runtime loader.
+3. Confirm in the binary the handling of `_ll`, `_a`/`_a2`/`_v` and LODs.
+4. Correlate `.rml`, `gpu.rim`, `.arl`, `.opf` and `.phy` with the binary's
+   Resource Manager.
+5. Resolve the area object templates (`.utc`, `.utp`, `.utt`, `.utm`) and the
+   locstring talk table.

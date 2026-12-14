@@ -1,48 +1,48 @@
-# Núcleo nativo — Fase 1: containers ERF/RIM
+# Native core — Phase 1: ERF/RIM containers
 
-## Por que C++ agora
+## Why C++ now
 
-Até aqui o código foi Python porque o trabalho era **descobrir e validar
-formatos**, não executar o jogo. O Python permitiu abrir 18.448 arquivos,
-comparar candidatos, testar hipóteses de offset e corrigir parsers em minutos,
-com a instalação real como entrada somente leitura. Esse código é o **oráculo**
-de engenharia reversa: ele continua sendo a referência para validar o port e a
-ferramenta para investigar formatos novos.
+Until now the code was Python because the work was to **discover and validate
+formats**, not to run the game. Python made it possible to open 18,448 files,
+compare candidates, test offset hypotheses and fix parsers in minutes,
+with the real installation as read-only input. That code is the
+reverse-engineering **oracle**: it remains the reference for validating the port
+and the tool for investigating new formats.
 
-O port em si não pode ser Python: o alvo é um runtime nativo, com loop de
-jogo, renderer, física, streaming e integração com as bibliotecas do jogo. A
-linguagem escolhida é **C++20**, não C, porque o runtime vai precisar de
-`std::span`, containers, RAII, tratamento de erros e, mais adiante, integração
-com SDL/Vulkan/PhysX e com os formatos já mapeados. C continuaria possível,
-mas exigiria reimplementar manualmente estruturas que o C++ oferece com
-segurança de tipos.
+The port itself cannot be Python: the target is a native runtime, with a game
+loop, renderer, physics, streaming and integration with the game's libraries. The
+chosen language is **C++20**, not C, because the runtime will need
+`std::span`, containers, RAII, error handling and, later, integration
+with SDL/Vulkan/PhysX and with the formats already mapped. C would remain possible,
+but it would require manually reimplementing structures that C++ offers with
+type safety.
 
-A troca acontece por camada, não de uma vez. O critério é: **o formato está
-estável e validado contra a instalação**. A primeira camada é a de containers,
-porque todo o resto (índice de recursos, área, colisão) depende dela.
+The switch happens layer by layer, not all at once. The criterion is: **the format
+is stable and validated against the installation**. The first layer is containers,
+because everything else (resource index, area, collision) depends on it.
 
-O Python não será embutido no runtime. Ele permanece como:
+Python will not be embedded in the runtime. It remains:
 
-- ferramenta de engenharia reversa e inspeção;
-- oráculo para comparar bytes, contagens e nomes;
-- gerador de fixtures sintéticas para os testes nativos.
+- a reverse-engineering and inspection tool;
+- an oracle for comparing bytes, counts and names;
+- a generator of synthetic fixtures for the native tests.
 
-## Escopo desta fase
+## Scope of this phase
 
-`native/src/content/container.cpp` lê apenas cabeçalho e tabela de entradas:
+`native/src/content/container.cpp` reads only the header and the entry table:
 
-- assinatura `ERF V2.0` em ASCII ou UTF-16LE (a instalação real usa UTF-16LE);
-- V2.0: início `0x20`, entrada de 72 bytes, nome de 64 bytes UTF-16LE;
-- V2.1: início `0x20`, entrada de 44 bytes, nome de 32 bytes ASCII;
-- V2.2: início `0x38`, entrada de 76 bytes, nome de 64 bytes UTF-16LE,
-  `flags`, `module_id` e digest de 16 bytes;
-- contagem de entradas em `0x10`, limite configurável de 100.000;
-- nomes decodificados para UTF-8, cortados no NUL e aparados;
-- nenhum payload é lido, extraído ou descriptografado.
+- `ERF V2.0` signature in ASCII or UTF-16LE (the real installation uses UTF-16LE);
+- V2.0: start `0x20`, 72-byte entry, 64-byte UTF-16LE name;
+- V2.1: start `0x20`, 44-byte entry, 32-byte ASCII name;
+- V2.2: start `0x38`, 76-byte entry, 64-byte UTF-16LE name,
+  `flags`, `module_id` and 16-byte digest;
+- entry count at `0x10`, configurable limit of 100,000;
+- names decoded to UTF-8, cut at the NUL and trimmed;
+- no payload is read, extracted or decrypted.
 
-O leitor rejeita tabela que ultrapasse o tamanho do arquivo, contagem acima do
-limite e cabeçalho menor que 32 bytes. Uma assinatura `ERF` com versão
-desconhecida é marcada como reconhecida mas não suportada, em vez de falhar.
+The reader rejects a table that exceeds the file size, a count above the
+limit and a header shorter than 32 bytes. An `ERF` signature with an unknown
+version is marked as recognized but unsupported, instead of failing.
 
 ## API
 
@@ -78,11 +78,11 @@ Container read_container(const std::filesystem::path& path, ...);
 }
 ```
 
-`parse_container` trabalha sobre bytes em memória e é o que os testes usam.
-`read_container` lê só o prefixo necessário do arquivo e nunca carrega o
+`parse_container` works on bytes in memory and is what the tests use.
+`read_container` reads only the necessary prefix of the file and never loads the
 payload.
 
-## Build e testes
+## Build and tests
 
 ```bash
 cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -90,41 +90,41 @@ cmake --build native/build
 ctest --test-dir native/build --output-on-failure
 ```
 
-Os testes nativos montam containers sintéticos em memória para V2.0, V2.1 e
-V2.2 e cobrem assinatura UTF-16LE, assinatura ASCII, nomes aparados, limite de
-entradas, tabela além do arquivo e leitura do disco.
+The native tests assemble synthetic containers in memory for V2.0, V2.1 and
+V2.2 and cover UTF-16LE signature, ASCII signature, trimmed names, entry
+limit, table beyond the file and reading from disk.
 
-## Validação contra a instalação
+## Validation against the installation
 
-O scanner nativo percorre a instalação e lê apenas cabeçalhos e tabelas:
+The native scanner walks the installation and reads only headers and tables:
 
 ```bash
 native/build/dao-container-scan "<root>" --json
 ```
 
-Resultado na instalação de referência, idêntico ao do Python:
+Result on the reference installation, identical to Python's:
 
 ```text
-arquivos                 10.506
-reconhecidos             10.506
-suportados               10.506
-V2.0                     10.142 arquivos   263.011 entradas
-V2.1                         18 arquivos       730 entradas
-V2.2                        346 arquivos    45.926 entradas
-entradas totais         309.667
-erros                         0
-tempo                     0,65 s
+files                    10,506
+recognized               10,506
+supported                10,506
+V2.0                     10,142 files      263,011 entries
+V2.1                         18 files          730 entries
+V2.2                        346 files       45,926 entries
+total entries           309,667
+errors                        0
+time                      0.65 s
 ```
 
-Além das contagens, os nomes, offsets, tamanhos armazenados e tamanhos
-descompactados foram comparados linha a linha com o Python em amostras das
-três versões (V2.0, V2.1 e V2.2), sem diferenças.
+Beyond the counts, the names, offsets, stored sizes and unpacked sizes were
+compared line by line with Python on samples of the three versions (V2.0, V2.1
+and V2.2), with no differences.
 
-## Próximo
+## Next
 
-1. Portar o leitor GFF V3.2 (`ARE`) para C++, comparando com `gff3.py` e com
-   os 71.706 objetos já lidos.
-2. Portar o leitor GFF V4.0 (`ARL`/`RML`/`PHY`) e o `.opf`/`.phy`.
-3. Implementar o índice de recursos e a resolução por camada/`Priority`/idioma
-   em C++.
-4. Só então montar o carregador de área nativo e, depois, o renderer.
+1. Port the GFF V3.2 (`ARE`) reader to C++, comparing with `gff3.py` and with
+   the 71,706 objects already read.
+2. Port the GFF V4.0 (`ARL`/`RML`/`PHY`) reader and the `.opf`/`.phy`.
+3. Implement the resource index and resolution by layer/`Priority`/language
+   in C++.
+4. Only then assemble the native area loader and, after that, the renderer.

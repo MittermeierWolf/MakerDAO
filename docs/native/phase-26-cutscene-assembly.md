@@ -1,36 +1,36 @@
-# Fase 26 — Montagem de cutscene (`.cut` → `.cub` → `.ani`)
+# Phase 26 — Cutscene assembly (`.cut` → `.cub` → `.ani`)
 
-Status: montagem implementada (Python + nativo). Resolve um `.cut` até os clipes
-`.ani`, monta um *plano* jogável e amostra os canais num instante `t`. Ainda não
-compõe o bind de esqueleto nem associa nós do `.cub` a atores.
+Status: assembly implemented (Python + native). Resolves a `.cut` down to the `.ani`
+clips, builds a playable *plan*, and samples the channels at an instant `t`. It still
+does not compose the skeleton bind or associate `.cub` nodes with actors.
 
-## O que faz
+## What it does
 
-Dado um stage `.cut`:
+Given a `.cut` stage:
 
-1. lê o stage (`cutscene.py`) — tag, duração, `.cub`, atores e curvas;
-2. resolve o `.cub` (`cub.py`) — nós, clipes, pesos e links;
-3. resolve cada clipe `.ani` do `.cub` (`animation.py`) — duração, canais, digest;
-4. monta um `CutScenePlan` com nós (nome, clipe, peso, links, resumo do clipe),
-   atores (tag, template, índice) e a lista de clipes ausentes;
-5. amostra: `sample_at(plan, t)` devolve `(nó, canal, tipo, valor)` de todos os
-   clipes; `timeline(plan)` devolve a união ordenada dos tempos de keyframe.
+1. reads the stage (`cutscene.py`) — tag, duration, `.cub`, actors, and curves;
+2. resolves the `.cub` (`cub.py`) — nodes, clips, weights, and links;
+3. resolves each `.ani` clip of the `.cub` (`animation.py`) — duration, channels, digest;
+4. builds a `CutScenePlan` with nodes (name, clip, weight, links, clip summary),
+   actors (tag, template, index), and the list of missing clips;
+5. sampling: `sample_at(plan, t)` returns `(node, channel, type, value)` from all
+   clips; `timeline(plan)` returns the sorted union of keyframe times.
 
-Nada é inferido sobre qual nó do blend tree pertence a qual ator: nós e atores
-são reportados como os arquivos declaram, e clipes que não resolvem entram em
-`missing` (sem abortar a montagem).
+Nothing is inferred about which blend tree node belongs to which actor: nodes and actors
+are reported as the files declare them, and clips that do not resolve go into
+`missing` (without aborting the assembly).
 
-## Contrato de digest
+## Digest contract
 
-Dois digests FNV-1a64, idênticos em Python e C++:
+Two FNV-1a64 digests, identical in Python and C++:
 
-- **plano**: tag, duração, arquivo/nome do `.cub`, e por nó nome/clipe/peso/4
-  links (+ presença, duração e nº de canais do clipe), lista de `missing` e os
-  atores (tag/template/índice).
-- **amostras em `t`** (0,5 s por padrão): contagem e, por amostra, índice do nó,
-  nome do canal, tipo (`rotation`/`translation`) e os componentes (4 ou 3).
+- **plan**: tag, duration, `.cub` file/name, and per node name/clip/weight/4
+  links (+ clip presence, duration, and number of channels), `missing` list, and the
+  actors (tag/template/index).
+- **samples at `t`** (0.5 s by default): count and, per sample, node index,
+  channel name, type (`rotation`/`translation`), and the components (4 or 3).
 
-## Ferramentas
+## Tools
 
 ```bash
 native/build/dao-assemble "<root>" --cut 100082_morrigan_enters.cut --verbose
@@ -38,24 +38,24 @@ native/build/dao-assemble "<root>" --scan --limit 50
 PYTHONPATH=src .venv/bin/python native/tools/compare_assembly.py "<root>" --limit 10
 ```
 
-`dao-assemble --cut` imprime tag, duração, `.cub`, nº de nós/clipes/ausentes,
-atores, `plan=<digest>` e `samples@T=<digest>`.
+`dao-assemble --cut` prints tag, duration, `.cub`, number of nodes/clips/missing,
+actors, `plan=<digest>`, and `samples@T=<digest>`.
 
-## Validação
+## Validation
 
-- `100082_morrigan_enters.cut`: 63 nós, 62 clipes resolvidos, **0 ausentes**, 7
-  atores; 7.129 amostras de canal em `t=0,5`; 4.601 tempos distintos na timeline;
-  `plan=0475b5ed5e9441cb`, `samples@0.5=e9d5929601196718` (Python = nativo).
-- `compare_assembly.py` sobre os cutscenes reais: digests de plano e de amostras
-  idênticos (0 divergências). O lado Python é lento (~20 s por cutscene, pois
-  decodifica dezenas de `.ani`), por isso o comparador aceita `--limit`.
-- Testes: `tests/test_cutscene_assembly.py`.
+- `100082_morrigan_enters.cut`: 63 nodes, 62 resolved clips, **0 missing**, 7
+  actors; 7,129 channel samples at `t=0.5`; 4,601 distinct times in the timeline;
+  `plan=0475b5ed5e9441cb`, `samples@0.5=e9d5929601196718` (Python = native).
+- `compare_assembly.py` over the real cutscenes: plan and sample digests
+  identical (0 divergences). The Python side is slow (~20 s per cutscene, since it
+  decodes dozens of `.ani`), so the comparator accepts `--limit`.
+- Tests: `tests/test_cutscene_assembly.py`.
 
-## Render de um quadro (`dao-view --cut`)
+## Rendering a frame (`dao-view --cut`)
 
-`dao-view` aceita `--cut <name.cut> [--node <i>]` e escolhe o clipe do `.cub`
-(primeiro nó com clipe ou o índice pedido), compondo-o sobre o bind do esqueleto
-e deformando o mesh — o mesmo caminho de `--anim`, mas com o clipe vindo da
+`dao-view` accepts `--cut <name.cut> [--node <i>]` and picks the clip from the `.cub`
+(first node with a clip or the requested index), composing it over the skeleton bind
+and deforming the mesh — the same path as `--anim`, but with the clip coming from the
 cutscene:
 
 ```bash
@@ -66,20 +66,20 @@ native/build/dao-view "<root>" --model c_doga_0 --cut 100082_morrigan_enters.cut
 # wrote "dog.bmp" (640x640, 6663 vertices, 9272 triangles)
 ```
 
-O modelo ainda é **escolhido fora do `.cut`**: os atores do stage são placeholders
-de encenação (`tools_null` neste arquivo: `MASTER`, `Primary Camera`, `OWNER`,
-`PLAYER`, `HENCHMAN 1/2`, `HENCH:gen00fl_dog`), então o vínculo nó↔ator não está
-no arquivo. Para o clipe `c_dog.tailwag_exit.ani` o par completo é
-`c_doga_0.mmh` (rig de 81 nós, casa 79/79 canais) + `c_dog_0.msh` (referenciado
-pelo próprio `.mmh`).
+The model is still **chosen outside the `.cut`**: the stage actors are staging
+placeholders (`tools_null` in this file: `MASTER`, `Primary Camera`, `OWNER`,
+`PLAYER`, `HENCHMAN 1/2`, `HENCH:gen00fl_dog`), so the node↔actor binding is not
+in the file. For the clip `c_dog.tailwag_exit.ani` the complete pair is
+`c_doga_0.mmh` (81-node rig, matches 79/79 channels) + `c_dog_0.msh` (referenced
+by the `.mmh` itself).
 
-Evidência visual: quadros em t=0,00/0,20/0,40/0,60 s do clipe mostram o cão
-íntegro e com movimento contínuo (sem rasgos, colapso ou troca de escala),
-conferidos por inspeção das imagens em `native/build/scratch/cutscene_dog*`.
+Visual evidence: frames at t=0.00/0.20/0.40/0.60 s of the clip show the dog
+intact and with continuous movement (no tears, collapse, or scale change),
+checked by inspecting the images in `native/build/scratch/cutscene_dog*`.
 
-## Em aberto
+## Open
 
-- Associar os nós do `.cub` aos atores: o `.cut` só traz tags de encenação
-  (`tools_null`), então o modelo precisa vir do template de área/objeto.
-- Câmera via `CURV` (posição/orientação por tempo) e reprodução contínua — o
-  viewer mostra quadros estáticos.
+- Associate the `.cub` nodes with the actors: the `.cut` only carries staging tags
+  (`tools_null`), so the model must come from the area/object template.
+- Camera via `CURV` (position/orientation over time) and continuous playback — the
+  viewer shows static frames.

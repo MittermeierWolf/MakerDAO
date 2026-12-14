@@ -1,128 +1,127 @@
-# Fase 2 — Launcher, instaladores e DLCs
+# Phase 2 — Launcher, installers and DLCs
 
-## Conclusão
+## Conclusion
 
-O launcher e os instaladores de DLC são componentes de distribuição e
-configuração, não o núcleo do runtime do port. Eles são importantes para
-entender o fluxo de inicialização e o estado de conteúdo, mas não devem ser
-portados literalmente.
+The launcher and the DLC installers are distribution and configuration
+components, not the core of the port runtime. They matter for understanding the
+startup flow and the content state, but they should not be ported literally.
 
-O port deverá iniciar diretamente um runtime próprio e consumir a instalação
-de dados do usuário. A lógica equivalente necessária é:
+The port should start its own runtime directly and consume the user's data
+installation. The equivalent logic required is:
 
-1. localizar a instalação e os diretórios de dados;
-2. reconhecer os manifests de `Addins` e `Offers`;
-3. ordenar e habilitar conteúdo conforme `Priority`, `Enabled` e `State`;
-4. resolver dependências entre o jogo base, Awakening e DLCs;
-5. carregar recursos de módulos adicionais;
-6. preservar saves e identificadores de conteúdo.
+1. locate the installation and the data directories;
+2. recognize the `Addins` and `Offers` manifests;
+3. order and enable content according to `Priority`, `Enabled` and `State`;
+4. resolve dependencies among the base game, Awakening and DLCs;
+5. load resources from additional modules;
+6. preserve saves and content identifiers.
 
-Não é necessário executar `DAUServiceSetup_Steam.exe` ou
-`DAOU_UpdateAddinsXML_Steam.exe` no Linux para o port. Esses executáveis são
-instaladores Windows auxiliares.
+It is not necessary to run `DAUServiceSetup_Steam.exe` or
+`DAOU_UpdateAddinsXML_Steam.exe` on Linux for the port. These executables are
+auxiliary Windows installers.
 
 ## Launcher
 
-Arquivo analisado:
+Analyzed file:
 
 ```text
 /mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition/DAOriginsLauncher.exe
 ```
 
-| Campo | Valor |
+| Field | Value |
 |---|---|
 | SHA-256 | `583f3e4c24ad7d79ea1ec10922a704793067bf9498b6b1095e20d90fa09c2698` |
-| Formato | PE32 x86 |
-| Tamanho | 1.246.440 bytes |
+| Format | PE32 x86 |
+| Size | 1.246.440 bytes |
 | Imports | 442 |
 | Delay imports | 2 |
 | Imphash | `9e98fa2da6184d0c0e0100d99a5ab263` |
-| PDB referido | `Autorun.pdb`, age 8, estado desconhecido |
+| Referenced PDB | `Autorun.pdb`, age 8, unknown state |
 
-O launcher importa `CreateProcessW`, `GetCommandLineW`, `SetCurrentDirectoryW`,
-`GetModuleFileNameW`, `ShellExecuteW` e APIs de janela. Isso é compatível com
-um componente que prepara o diretório de trabalho e inicia outro processo.
+The launcher imports `CreateProcessW`, `GetCommandLineW`, `SetCurrentDirectoryW`,
+`GetModuleFileNameW`, `ShellExecuteW` and window APIs. This is consistent with
+a component that prepares the working directory and starts another process.
 
-Também importa `WININET.dll` e possui strings como:
+It also imports `WININET.dll` and has strings such as:
 
 - `CheckNewsUpdate`;
-- mensagens de falha de download;
-- parser de XML;
-- configurações de atualização/notícias.
+- download failure messages;
+- XML parser;
+- update/news settings.
 
-O trace da REA encontrou uma referência a `CreateProcessW` em `0x00489320`,
-mas o Ghidra não associou esse endereço a um procedimento completo. Portanto,
-é possível confirmar a capacidade de criação de processos, mas ainda não a
-linha de comando exata usada para iniciar `DAOrigins.exe`.
+The REA trace found a reference to `CreateProcessW` at `0x00489320`, but Ghidra
+did not associate that address with a complete procedure. It is therefore
+possible to confirm the process-creation capability, but not yet the exact
+command line used to start `DAOrigins.exe`.
 
-As buscas por `DAOrigins.exe`, `DAUService`, `UpdateAddins` e `Steam` não
-encontraram strings definidas pelo Ghidra. Esses valores podem estar em
-recursos, XML externo, dados comprimidos ou construídos dinamicamente.
+The searches for `DAOrigins.exe`, `DAUService`, `UpdateAddins` and `Steam` found
+no strings defined by Ghidra. Those values may be in resources, external XML,
+compressed data or constructed dynamically.
 
-## Instalador do serviço/updater
+## Service/updater installer
 
-Arquivo:
+File:
 
 ```text
 /mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition/redist/DAUServiceSetup_Steam.exe
 ```
 
-Identidade:
+Identity:
 
-| Campo | Valor |
+| Field | Value |
 |---|---|
 | SHA-256 | `098194b17fe3f1f220aedced0ea94c09abac0eca4cb171e6d4cb22a52ae39032` |
-| Tamanho | 145.992 bytes |
-| Formato | PE32 x86 |
+| Size | 145.992 bytes |
+| Format | PE32 x86 |
 | Imports | 155 |
 | Imphash | `7fa974366048f9c551ef45714595665e` |
-| Tecnologia | Nullsoft NSIS 2.46 |
-| Elevação | `requireAdministrator` |
+| Technology | Nullsoft NSIS 2.46 |
+| Elevation | `requireAdministrator` |
 
-Strings identificam o programa como:
+Strings identify the program as:
 
 ```text
 Dragon Age Updater Installer for Steam
 Dragon Age: Origins
 ```
 
-Imports relevantes são APIs de registro, arquivos, janelas, shell e COM. O
-executável é nativo, não .NET/CLI, e não contém metadados gerenciados.
+Relevant imports are registry, file, window, shell and COM APIs. The executable
+is native, not .NET/CLI, and contains no managed metadata.
 
-## Atualizador de AddIns XML
+## AddIns XML updater
 
-Arquivo:
+File:
 
 ```text
 /mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition/redist/DAOU_UpdateAddinsXML_Steam.exe
 ```
 
-Identidade:
+Identity:
 
-| Campo | Valor |
+| Field | Value |
 |---|---|
 | SHA-256 | `6f8ea7cd1f02af8a9c635290ae7169c8728364238a6d7782974279774772c124` |
-| Tamanho | 127.459 bytes |
-| Formato | PE32 x86 |
+| Size | 127.459 bytes |
+| Format | PE32 x86 |
 | Imports | 155 |
 | Imphash | `7fa974366048f9c551ef45714595665e` |
-| Tecnologia | Nullsoft NSIS 2.46 |
-| Elevação | `asInvoker` |
+| Technology | Nullsoft NSIS 2.46 |
+| Elevation | `asInvoker` |
 
-Strings identificam o programa como:
+Strings identify the program as:
 
 ```text
 Dragon Age Addins XML Updater
 Dragon Age: Origins
 ```
 
-Ele possui a mesma superfície de imports do instalador anterior e também é
-um executável nativo, não um assembly .NET.
+It has the same import surface as the previous installer and is also a native
+executable, not a .NET assembly.
 
-## Conteúdo Ultimate Edition observado
+## Observed Ultimate Edition content
 
-A instalação já contém manifests e conteúdo de DLC, inclusive módulos
-relacionados a Awakening. Exemplos observados:
+The installation already contains DLC manifests and content, including modules
+related to Awakening. Observed examples:
 
 ```text
 Addins/dao_prc_ep_1/
@@ -132,11 +131,11 @@ Addins/dao_prc_lel_ep1/
 Addins/dao_prc_str_ep1/
 ```
 
-O manifesto de `dao_prc_ep_1` e os recursos associados mostram que Awakening
-não é apenas um instalador externo: ele é um módulo adicional com recursos
-próprios, incluindo áreas, scripts, áudio, vídeos, texturas e arquivos ERF/RIM.
+The `dao_prc_ep_1` manifest and the associated resources show that Awakening is
+not just an external installer: it is an additional module with resources of
+its own, including areas, scripts, audio, videos, textures and ERF/RIM files.
 
-Os manifests também possuem metadados como:
+The manifests also carry metadata such as:
 
 - `UID`;
 - `ExtendedModuleUID`;
@@ -144,41 +143,40 @@ Os manifests também possuem metadados como:
 - `Enabled`;
 - `State`;
 - `RequiresAuthorization`;
-- pastas de recursos adicionais.
+- additional resource folders.
 
-Isso é diretamente relevante ao port. O runtime deve tratar DLCs como uma
-camada de conteúdo carregável e não como arquivos isolados sem ordem ou
-dependências.
+This is directly relevant to the port. The runtime must treat DLCs as a
+loadable content layer and not as isolated files with no order or dependencies.
 
-## O que não fazer
+## What not to do
 
-- Não executar os dois instaladores no Linux para tentar “ativar” o port.
-- Não reproduzir o serviço Windows, registro do Windows ou o instalador NSIS.
-- Não assumir que a presença de uma pasta significa que o DLC está habilitado.
-- Não distribuir os manifests ou assets proprietários no repositório.
-- Não depender do launcher Windows como parte do runtime nativo.
+- Do not run the two installers on Linux in an attempt to "activate" the port.
+- Do not reproduce the Windows service, the Windows registry or the NSIS installer.
+- Do not assume that the presence of a folder means the DLC is enabled.
+- Do not distribute the proprietary manifests or assets in the repository.
+- Do not depend on the Windows launcher as part of the native runtime.
 
-## Próxima etapa técnica
+## Next technical step
 
-O próximo foco deve ser o **gerenciador de conteúdo**, começando por arquivos
-que já existem na instalação:
+The next focus should be the **content manager**, starting with files that
+already exist in the installation:
 
-1. inventariar `Addins/*/manifest.xml` e `Offers/*/manifest.xml`;
-2. extrair somente metadados estruturais — UID, dependências, prioridade,
-   estado e caminhos — sem copiar conteúdo proprietário para o Git;
-3. identificar no `DAOrigins.exe` as funções que leem `DragonAge.ini`,
-   `DragonAgeAddInsXML` e manifests;
-4. correlacionar essas funções com o `Resource Manager`, `FileIO` e
+1. inventory `Addins/*/manifest.xml` and `Offers/*/manifest.xml`;
+2. extract only structural metadata — UID, dependencies, priority, state and
+   paths — without copying proprietary content into Git;
+3. identify in `DAOrigins.exe` the functions that read `DragonAge.ini`,
+   `DragonAgeAddInsXML` and manifests;
+4. correlate those functions with the `Resource Manager`, `FileIO` and
    `Streaming`;
-5. definir uma representação multiplataforma para o catálogo de DLCs.
+5. define a cross-platform representation for the DLC catalog.
 
-## Evidências REA
+## REA evidence
 
 - Launcher imports:
   `ev_c67e6c52df54f739c5456493c7a289cce8ec20701b6cdec8eef0b0bd16d5d147`
-- Launcher trace de `CreateProcessW`:
+- Launcher `CreateProcessW` trace:
   `ev_ef4d5da6c855c8b54ec7c393b7ee73b65729914d4471f6b505e4636801c8b4e4`
-- Serviço/updater imports:
+- Service/updater imports:
   `ev_231ecfc1eeb8d970d26466140ffbd14cd0d6156ad72de087c5c7b2a0c8e5122f`
 - AddIns XML updater imports:
   `ev_3d0d1deff4abfa3742e98ee0c6758b71649a3c2474298318984b28649db9d46d`

@@ -1,53 +1,52 @@
-# Núcleo nativo — Fase 7: catálogo e índice de recursos
+# Native core — Phase 7: content catalog and resource index
 
-## Escopo
+## Scope
 
-Esta fase porta para o núcleo nativo as duas camadas que o carregador de área
-precisa para descobrir onde cada recurso está: o catálogo de Addins/Offers e o
-índice de candidatos por nome. O índice é metadado puro; nenhum payload é
-extraído ou decodificado.
+This phase ports to the native core the two layers the area loader needs to
+find where each resource is: the Addins/Offers catalog and the candidate index
+by name. The index is pure metadata; no payload is extracted or decoded.
 
-## Catálogo de conteúdo
+## Content catalog
 
 - `native/include/dao/content/catalog.hpp` +
   `native/src/content/catalog.cpp`.
-- Lê `Addins/*/manifest.xml` e `Offers/*/manifest.xml` com o parser XML do
-  núcleo.
-- Cada `AddInItem`/`OfferItem` produz um `ContentItem` com `kind`, `uid`,
+- Reads `Addins/*/manifest.xml` and `Offers/*/manifest.xml` with the core XML
+  parser.
+- Each `AddInItem`/`OfferItem` produces a `ContentItem` with `kind`, `uid`,
   `name`, `extended_module_uid`, `priority`, `enabled`, `state`,
-  `requires_authorization`, `presentation`, `format`, `bioware`, `title` e
+  `requires_authorization`, `presentation`, `format`, `bioware`, `title` and
   `dependencies`.
-- O título vem de `DefaultText` ou do primeiro texto não vazio dentro de
+- The title comes from `DefaultText` or from the first non-empty text inside
   `<Title>`.
-- `ordered_items` ordena por prioridade decrescente (ausente por último),
-  depois `kind` e `effective_id` em minúsculas.
-- `dependency_order` faz uma ordenação estável dependência-primeiro usando
-  `ExtendedModuleUID`; ciclos geram diagnóstico e não entram no resultado.
-- `State` continua opaco: não é interpretado como licença ou ativação.
+- `ordered_items` sorts by decreasing priority (absent last), then by `kind`
+  and lowercase `effective_id`.
+- `dependency_order` performs a stable dependency-first sort using
+  `ExtendedModuleUID`; cycles produce a diagnostic and do not enter the result.
+- `State` remains opaque: it is not interpreted as a license or activation.
 
-## Índice e resolução
+## Index and resolution
 
 - `native/include/dao/content/resource_index.hpp` +
   `native/src/content/resource_index.cpp`.
-- `ResourceCandidate` guarda nome, container relativo, versão, offset,
-  tamanhos, camada, precedência, metadados do Addin e idioma.
-- Camadas e precedência: `override` 400, `Addins` 300,
+- `ResourceCandidate` stores name, relative container, version, offset,
+  sizes, layer, precedence, Addin metadata and language.
+- Layers and precedence: `override` 400, `Addins` 300,
   `modules/.../patch` 250, `modules` 200, `packages/.../patch` 150,
   `packages` 100, `other` 0.
-- Idioma: `audio/vo`, `vo`, `loc` ou `localization` seguido de um segmento
-  `xx-yy`; sem isso, o primeiro segmento `xx-yy` do caminho. O resultado é
-  normalizado para minúsculas.
-- Um container em `Addins/<dir>` herda `uid`, `priority`, `enabled` e
-  `extended_module_uid` do item `addin` cujo manifesto está em `<dir>`.
-- Ordem dos candidatos: precedência decrescente, `Priority` do manifesto
-  decrescente (ausente depois de 0), caminho do container em minúsculas.
-- `candidate_is_loadable` descarta `Enabled=0` salvo `include_disabled` e
-  descarta idiomas diferentes do pedido.
-- `resolve_candidates` devolve os candidatos carregáveis na ordem acima; o
-  primeiro é o vencedor provisório.
-- O índice usa `std::map`, portanto os nomes já saem em ordem estável.
+- Language: `audio/vo`, `vo`, `loc` or `localization` followed by an `xx-yy`
+  segment; without that, the first `xx-yy` segment in the path. The result is
+  normalized to lowercase.
+- A container in `Addins/<dir>` inherits `uid`, `priority`, `enabled` and
+  `extended_module_uid` from the `addin` item whose manifest is in `<dir>`.
+- Candidate order: decreasing precedence, decreasing manifest `Priority`
+  (absent after 0), lowercase container path.
+- `candidate_is_loadable` discards `Enabled=0` unless `include_disabled` and
+  discards languages different from the requested one.
+- `resolve_candidates` returns the loadable candidates in the order above; the
+  first is the provisional winner.
+- The index uses `std::map`, so the names already come out in a stable order.
 
-## Ferramentas
+## Tools
 
 ```bash
 native/build/dao-content-catalog "<root>" > catalog_native.tsv
@@ -64,65 +63,64 @@ native/build/dao-resource-index "<root>" --summary
 native/build/dao-resource-index "<root>" --name 01_fire.dds --language en-us
 ```
 
-Cada linha do catálogo traz todos os campos do item e o manifesto relativo.
-Cada linha do índice traz os 14 campos do candidato; campos ausentes aparecem
-como `<null>`.
+Each catalog line carries all the item fields and the relative manifest. Each
+index line carries the candidate's 14 fields; absent fields appear as `<null>`.
 
-## Validação contra a instalação
+## Validation against the installation
 
 ```text
-catálogo
-  itens                    28
+catalog
+  items                    28
   addins                   19
   offers                    9
   enabled                  19
-  erros                     0
-  avisos                    0
+  errors                    0
+  warnings                  0
 
-índice
-  recursos            225.128
-  candidatos          309.667
-  colisões             48.337
-  camada addins        85.568
-  camada modules       74.177
-  camada modules_patch  1.351
-  camada other          1.163
-  camada packages     139.277
-  camada packages_patch 8.131
-  idioma en-us         58.886
-  idioma de-de          4.075
-  idioma fr-fr          4.053
-  idioma pl-pl          3.851
-  idioma ru-ru          3.663
-  colisões só de idioma 4.153
-  tempo                 0,5 s
+index
+  resources           225,128
+  candidates          309,667
+  collisions           48,337
+  addins layer         85,568
+  modules layer        74,177
+  modules_patch layer   1,351
+  other layer           1,163
+  packages layer      139,277
+  packages_patch layer 8,131
+  en-us language       58,886
+  de-de language        4,075
+  fr-fr language        4,053
+  pl-pl language        3,851
+  ru-ru language        3,663
+  language-only collisions 4,153
+  time                  0.5 s
 ```
 
-As 28 linhas do catálogo e as 309.667 linhas do índice são **idênticas** ao
-oráculo Python. A resolução de um nome colidente (`01_fire.dds`) também foi
-comparada e coincide.
+The 28 catalog lines and the 309,667 index lines are **identical** to the
+Python oracle. The resolution of a colliding name (`01_fire.dds`) was also
+compared and matches.
 
-## Testes nativos
+## Native tests
 
-`native/tests/content_index_tests.cpp` monta uma instalação sintética e cobre:
+`native/tests/content_index_tests.cpp` assembles a synthetic installation and
+covers:
 
-- manifesto Addin e Offer com prioridade, estado, autorização, título e
-  dependência;
-- ordem dependência-primeiro e itens habilitados;
-- detecção de idioma em `audio/vo`, `loc` e caminho neutro;
-- precedência de todas as camadas;
-- índice com container de Addin herdando metadados, container de pacote neutro
-  e container localizado;
-- exclusão de conteúdo desabilitado e seleção por idioma;
-- ordenação por `Priority` dentro da mesma camada.
+- Addin and Offer manifest with priority, state, authorization, title and
+  dependency;
+- dependency-first order and enabled items;
+- language detection in `audio/vo`, `loc` and a neutral path;
+- precedence of all layers;
+- index with an Addin container inheriting metadata, a neutral package container
+  and a localized container;
+- exclusion of disabled content and selection by language;
+- sorting by `Priority` within the same layer.
 
-Suíte completa: **160 testes Python + suíte nativa** (7 executáveis: container,
-GFF3, GFF4, valores GFF4, física, room layout e conteúdo/índice).
+Full suite: **160 Python tests + native suite** (7 executables: container,
+GFF3, GFF4, GFF4 values, physics, room layout and content/index).
 
-## Próximo
+## Next
 
-1. Portar `resource_manager.py` e `index_cache.py` sobre o índice nativo.
-2. Portar o carregador de área, ligando `ARL`/`RML` a `.phy`/`.opf` e ao
-   índice.
-3. Resolver os templates dos objetos de área (`.utc`/`.utp`/`.utt`/`.utm`) e o
-   talk table das locstrings.
+1. Port `resource_manager.py` and `index_cache.py` on top of the native index.
+2. Port the area loader, wiring `ARL`/`RML` to `.phy`/`.opf` and to the index.
+3. Resolve the area object templates (`.utc`/`.utp`/`.utt`/`.utm`) and the
+   talk table of the locstrings.
