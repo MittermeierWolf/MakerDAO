@@ -140,6 +140,11 @@ anterior estar verde.
    objetos) → triangle mesh/convexos no Jolt; teste: soltar uma caixa em
    `lak401d` e conferir que ela repousa no piso **visual** (3,83 m), não no 1,256 do
    nav — é o defeito já registrado.
+   **Feito (fase 42.3):** a estática real vem do `.opf` + `.phy` já validados
+   (não do `NxuStream`, redundante e não decodificado) via `world_builder.cpp`;
+   `dao-physics-drop` solta a caixa e ela dorme no piso de colisão a <1 cm do
+   `height_at` do oráculo. O "1,256 vs 3,83" era rampa + dois sistemas de
+   coordenadas (coerente desde a fase 39.2).
 4. **Controlador de personagem.** Trocar o veto por passo atual pelo
    `CharacterVirtual`, mantendo o nav como fonte de "é andável"; teste: subir rampa,
    parar em parede, não atravessar borda.

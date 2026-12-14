@@ -57,6 +57,7 @@ add_library(dao_core STATIC
   src/physics/phy_scene.cpp
   src/physics/pose.cpp
   src/physics/world.cpp
+  src/physics/world_builder.cpp
   src/render/dds.cpp
   src/render/placement.cpp
   src/render/render.cpp
@@ -197,6 +198,10 @@ dao_enable_warnings(dao-opf-scan)
 add_executable(dao-physics-probe tools/dao-physics-probe.cpp)
 target_link_libraries(dao-physics-probe PRIVATE dao_core)
 dao_enable_warnings(dao-physics-probe)
+
+add_executable(dao-physics-drop tools/dao-physics-drop.cpp)
+target_link_libraries(dao-physics-drop PRIVATE dao_core)
+dao_enable_warnings(dao-physics-drop)
 
 add_executable(dao-rml-scan tools/dao-rml-scan.cpp)
 target_link_libraries(dao-rml-scan PRIVATE dao_core)

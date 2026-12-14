@@ -36,8 +36,11 @@ Próximos passos, em ordem:
 2. ~~Interface `dao::physics::World` com backend nulo + backend Jolt (etapa 2).~~
    **feito** — Jolt vendido (MIT), backends nulo/Jolt, teste de queda de caixa
    hermético (fase 42.2).
-3. Estática da área no Jolt e o teste da caixa em `lak401d` (etapa 3) — é o que
-   resolve o piso 1,256 vs 3,83 já registrado.
+3. ~~Estática da área no Jolt e o teste da caixa em `lak401d` (etapa 3).~~
+   **feito** — `dao-physics-drop` solta a caixa no piso de colisão e ela dorme
+   a <1 cm do `height_at` do oráculo (fase 42.3). O "piso 1,256 vs 3,83" era
+   uma rampa + dois sistemas de coordenadas, já coerente desde a fase 39.2.
+4. Controlador de personagem com `CharacterVirtual` (etapa 4).
 
 ## Objective
 
@@ -1467,6 +1470,31 @@ de referência e dados.
   piso-malha (2 triângulos) — repousa em **1,5 m** (topo do piso 1,0 +
   meia-extensão 0,5) nos dois casos e dorme. **ctest 38/38**, `pytest` 425.
 
+### Completed (fase 42.3 — estática da área no Jolt e queda de caixa)
+
+- `dao::physics::add_collision_scene` / `add_model_collision`
+  (`native/src/physics/world_builder.cpp`): convertem a estática do `.opf`
+  (meshes locais + pose de mundo da instância, e primitivas caixa/cápsula/
+  esfera; caixa **meia-extensão** = dimensões/2) e os `.phy` posicionados
+  (meshes já em espaço de mundo, primitivas com pose de mundo) em corpos
+  estáticos do Jolt.
+- `native/tools/dao-physics-drop.cpp` (`dao-physics-drop`): resolve a área,
+  monta o mundo Jolt (5.190 corpos estáticos em `lak401d`: 246 malhas + 2.344
+  primitivas do `.opf` + ~2.600 corpos de modelos) e solta uma caixa dinâmica.
+- Teste em `lak401d`: a caixa **colide e dorme** no piso plano. Em `(-15, 120)`
+  (piso `height_at` = 14,113) a superfície de colisão da caixa fica a **0,2 mm**
+  do oráculo; em `(10, 120)` idem (4 mm). O **+5 cm** que sobra do centro é o
+  `convex radius` padrão do Jolt (0,05 m, pele de colisão), a ser afinado contra
+  o `skinWidth` do PhysX 2.8 numa etapa posterior.
+- O ponto `(-11.52, 16.40)` do handoff é uma **rampa** (a caixa escorre e, do
+  alto, desliza para fora do mundo); a leitura antiga "piso 1,256 vs 3,83" era
+  dois sistemas de coordenadas diferentes — colisão e visual são coerentes
+  (fase 39.2 já havia medido). O teste correto é "a caixa repousa no piso de
+  colisão", e ele fecha com o `height_at` a menos de 1 cm.
+- Teste hermético `test_world_builder` em `dao-physics-world-tests`: cena
+  sintética (malha + caixa) e modelo (malha + esfera) viram 4 corpos; a caixa
+  cai na malha e para em 1,5. **ctest 38/38**, `pytest` 425.
+
 ### Active
 
 - Cabeça de `apr_base` `10050` é o **toco de decapitação**
@@ -1688,18 +1716,19 @@ descartados. Falta identificar o par exato de pisos (pedir coordenadas ao usuár
 ## Next Move
 
 Prioridade atual: **física**, etapa a etapa do plano em
-`docs/native/phase-42-fisica-e-estado.md`. Etapas 1 (sonda) e 2 (Jolt atrás de
-`dao::physics::World`) prontas; falta alimentar o Jolt com a estática da área.
+`docs/native/phase-42-fisica-e-estado.md`. Etapas 1–3 (sonda, Jolt atrás de
+`dao::physics::World`, estática da área no Jolt) prontas; falta o personagem.
 
-1. ~~**Etapa 2 — Jolt atrás de `dao::physics::World`.**~~ **feito** (fase 42.2):
-   backends nulo/Jolt, Jolt linkado, teste hermético de queda de caixa.
-2. **Etapa 3 — estática da área no Jolt.** `ARL` `NxuStream` + o `.opf`/`.phy`
-   já lidos → triangle mesh/convexos no Jolt; teste: soltar uma caixa em
-   `lak401d` e conferir que repousa no piso visual (3,83 m), não no 1,256 do
-   nav.
+1. ~~**Etapa 2 — Jolt atrás de `dao::physics::World`.**~~ **feito** (fase 42.2).
+2. ~~**Etapa 3 — estática da área no Jolt.**~~ **feito** (fase 42.3):
+   `dao-physics-drop` solta uma caixa em `lak401d` e ela dorme no piso de
+   colisão a <1 cm do `height_at` do oráculo (`.opf` + `.phy`, não o `NxuStream`
+   do `.arl`, que é redundante e ainda não decodificado).
 3. **Etapa 4 — controlador de personagem.** Trocar o veto por passo pelo
-   `CharacterVirtual`, mantendo o nav como fonte de "é andável".
+   `CharacterVirtual`, mantendo o nav como fonte de "é andável"; teste: subir
+   rampa, não atravessar parede, ficar de pé no piso.
 4. **Etapa 5 — corpos dinâmicos por ator** (cápsula + empurrão), depois props.
+   Ajustar o `convex radius` (0,05 m do Jolt) contra o `skinWidth` do PhysX 2.8.
 
 Ordem recomendada (fase 39, histórico):
 
