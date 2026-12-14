@@ -150,7 +150,9 @@ anterior estar verde.
    parar em parede, não atravessar borda.
    **Motor feito (fase 42.4):** `dao::physics::Character` (cápsula Z-up) nos
    backends nulo/Jolt, testes de rampa/parede/borda e `dao-physics-walk` na
-   estática real. **Falta:** trocar o `WalkGate` do shell por ele.
+   estática real. **Navegação feita (fase 42.5):** `dao-physics-walk --to`
+   segue a rota do `find_path` com o `CharacterVirtual`. **Falta:** trocar o
+   `WalkGate` do shell por ele.
 5. **Corpos dinâmicos por ator** (cápsula + empurrão), depois props. Só então falar em
    "física do jogo".
 

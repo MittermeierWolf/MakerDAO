@@ -41,9 +41,9 @@ Próximos passos, em ordem:
    a <1 cm do `height_at` do oráculo (fase 42.3). O "piso 1,256 vs 3,83" era
    uma rampa + dois sistemas de coordenadas, já coerente desde a fase 39.2.
 4. Controlador de personagem com `CharacterVirtual` (etapa 4) — **feito o
-   motor** (`Character`/`add_character`, cápsula Z-up, testes de rampa/parede/
-   borda e `dao-physics-walk` na estática real, fase 42.4); falta trocar o
-   `WalkGate` (veto por passo) do shell por ele.
+   motor + navegação** (`Character`/`add_character`, cápsula Z-up, testes de
+   rampa/parede/borda, e `dao-physics-walk --to` seguindo a rota do nav sobre a
+   estática real — fases 42.4/42.5); falta trocar o `WalkGate` do shell por ele.
 
 ## Objective
 
@@ -1525,6 +1525,19 @@ de referência e dados.
   `Character` — o nav continua decidindo o que é andável, e a cápsula decide o
   passo físico.
 
+### Completed (fase 42.5 — navegação: rota do nav + passo do CharacterVirtual)
+
+- `dao-physics-walk --to X Y` segue a **rota calculada pelo nav**
+  (`NavGrid::parse_from_arl` + `find_path`), waypoint a waypoint, sobre a
+  estática real do Jolt. É o "nav decide o que é andável, a cápsula decide o
+  passo físico"; o `WalkGate` (veto por passo) do shell fica para a integração
+  seguinte, já com o mecanismo provado.
+- Medido em `lak401d`: o personagem assenta no piso de colisão (pés a ~0,1 m do
+  `height_at`) e segue a rota mantendo-se no chão. Onde a rota cruza uma rampa
+  de ~56° (acima dos 45° de `max_slope_angle`) ou um obstáculo de colisão que o
+  grid não modela, a cápsula **para** — resultado correto: a colisão real tem
+  mais autoridade que o nav grid.
+
 ### Active
 
 - Cabeça de `apr_base` `10050` é o **toco de decapitação**
@@ -1759,7 +1772,9 @@ Prioridade atual: **física**, etapa a etapa do plano em
    rampa, não atravessar parede, ficar de pé no piso.
    **Motor feito (fase 42.4):** `Character`/`add_character` + `JoltCharacter`
    (cápsula Z-up), testes hermético de rampa/parede/borda e `dao-physics-walk`
-   na estática real. **Falta:** trocar o `WalkGate` do shell pelo `Character`.
+   na estática real. **Navegação feita (fase 42.5):** `dao-physics-walk --to`
+   segue a rota do `find_path` com o `CharacterVirtual`. **Falta:** trocar o
+   `WalkGate` do shell pelo `Character`.
 4. **Etapa 5 — corpos dinâmicos por ator** (cápsula + empurrão), depois props.
    Ajustar o `convex radius` (0,05 m do Jolt) contra o `skinWidth` do PhysX 2.8.
 
