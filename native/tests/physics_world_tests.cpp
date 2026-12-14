@@ -186,6 +186,111 @@ void test_world_builder() {
   check(near(world->body_pose(id)[11], 1.5, 0.05), "box lands on the builder floor");
 }
 
+void test_character_null() {
+  auto world = dao::physics::make_null_world();
+  dao::physics::CharacterDesc desc;
+  desc.position = {1.0, 2.0, 3.0};
+  auto character = world->add_character(desc);
+  check(character->backend_name() == "null", "null character backend");
+  check(character->on_ground(), "null character is grounded");
+  const auto p = character->move({1.0, 0.0, 0.0}, 2.0, 0.5);
+  check(near(p[0], 2.0, 1e-9) && near(p[1], 2.0, 1e-9) && near(p[2], 3.0, 1e-9),
+        "null character moves kinematically");
+}
+
+void test_character_jolt() {
+  using namespace dao::physics;
+
+  auto add_floor = [](World& world, std::array<double, 3> half) {
+    BodyDesc floor;
+    floor.shape = BodyShape::box;
+    floor.dynamic = false;
+    floor.half_extents = half;
+    floor.pose = kIdentityPose;
+    world.add_body(floor);
+  };
+
+  // Stand on a flat floor.
+  {
+    auto world = make_jolt_world();
+    add_floor(*world, {10.0, 10.0, 1.0});  // top at z = 1
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 2.0};
+    auto character = world->add_character(desc);
+    for (int i = 0; i < 60; ++i) {
+      character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+    }
+    check(character->on_ground(), "jolt character stands on the floor");
+    check(near(character->position()[2], 1.0, 0.1),
+          "character feet rest on the floor top");
+  }
+
+  // Walk into a wall and stop.
+  {
+    auto world = make_jolt_world();
+    add_floor(*world, {10.0, 10.0, 1.0});
+    BodyDesc wall;
+    wall.shape = BodyShape::box;
+    wall.dynamic = false;
+    wall.half_extents = {0.5, 10.0, 5.0};  // face at x = 4.5
+    wall.pose = kIdentityPose;
+    wall.pose[9] = 5.0;
+    wall.pose[11] = 5.0;
+    world->add_body(wall);
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 2.0};
+    auto character = world->add_character(desc);
+    for (int i = 0; i < 240; ++i) {
+      character->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
+    }
+    const double x = character->position()[0];
+    check(x < 4.5, "character does not pass through the wall");
+    check(x > 3.5, "character reached the wall");
+  }
+
+  // Walk up a ramp.
+  {
+    auto world = make_jolt_world();
+    BodyDesc ramp;
+    ramp.shape = BodyShape::mesh;
+    ramp.dynamic = false;
+    ramp.vertices = {0.0f, -2.0f, 1.0f, 0.0f, 2.0f, 1.0f, 2.0f, 2.0f, 3.0f,
+                     2.0f, -2.0f, 3.0f};
+    ramp.triangles = {0, 2, 1, 0, 3, 2};
+    world->add_body(ramp);
+    CharacterDesc desc;
+    desc.position = {0.5, 0.0, 2.0};
+    auto character = world->add_character(desc);
+    for (int i = 0; i < 30; ++i) {
+      character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+    }
+    const double z_start = character->position()[2];
+    for (int i = 0; i < 120; ++i) {
+      character->move({1.0, 0.0, 0.0}, 1.0, 1.0 / 60.0);
+    }
+    check(character->position()[2] > z_start + 0.3, "character climbs the ramp");
+  }
+
+  // Walk off an edge and fall.
+  {
+    auto world = make_jolt_world();
+    add_floor(*world, {5.0, 5.0, 1.0});  // top z = 1, edge at x = 5
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 2.0};
+    auto character = world->add_character(desc);
+    for (int i = 0; i < 30; ++i) {
+      character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+    }
+    for (int i = 0; i < 240; ++i) {
+      character->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
+    }
+    const auto p = character->position();
+    check(p[0] > 5.0, "character walked past the edge");
+    check(!character->on_ground(), "character is airborne after the edge");
+    check(p[2] < 1.0, "character fell below the floor top");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -193,6 +298,8 @@ int main() {
   test_jolt_box_floor();
   test_jolt_mesh_floor();
   test_world_builder();
+  test_character_null();
+  test_character_jolt();
 
   if (failures != 0) {
     std::cerr << failures << " failure(s)\n";

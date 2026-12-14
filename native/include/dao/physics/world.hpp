@@ -21,6 +21,33 @@ class WorldError : public std::runtime_error {
 /// Body kinds the backends can create.
 enum class BodyShape : std::uint8_t { box, sphere, capsule, mesh };
 
+/// Device-independent description of a walking character (a capsule swept
+/// through the static world). The game's world is Z-up, so the character's up
+/// vector is +Z and gravity pulls toward -Z.
+struct CharacterDesc {
+  double radius = 0.3;      ///< capsule radius (m)
+  double height = 1.8;      ///< full capsule height including both caps (m)
+  std::array<double, 3> position{0.0, 0.0, 0.0};
+  double max_slope_angle = 45.0;  ///< steepest walkable slope, degrees
+  double mass = 70.0;             ///< kg
+};
+
+/// A walking character. The null backend moves it kinematically; the Jolt
+/// backend sweeps a capsule through the world's static geometry.
+class Character {
+ public:
+  virtual ~Character() = default;
+
+  /// Move horizontally along ``direction`` (unit length, in the world's XY
+  /// plane) at ``speed`` metres per second for ``dt`` seconds under gravity.
+  /// Returns the resulting position (the capsule centre).
+  virtual std::array<double, 3> move(const std::array<double, 3>& direction,
+                                     double speed, double dt) = 0;
+  virtual std::array<double, 3> position() const = 0;
+  virtual bool on_ground() const = 0;
+  virtual std::string_view backend_name() const = 0;
+};
+
 /// Device-independent description of one rigid body. The pose is a world-space
 /// row-major 3x4 (3x3 rotation + translation) in the game's Z-up world, the
 /// same convention the collision soup uses. ``half_extents`` are box
@@ -52,6 +79,7 @@ class World {
 
   virtual BodyId add_body(const BodyDesc& desc) = 0;
   virtual void remove_body(BodyId id) = 0;
+  virtual std::unique_ptr<Character> add_character(const CharacterDesc& desc) = 0;
   virtual void step(double dt) = 0;
   virtual Pose body_pose(BodyId id) const = 0;
   virtual bool body_active(BodyId id) const = 0;

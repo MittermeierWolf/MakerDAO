@@ -19,11 +19,13 @@
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
@@ -38,6 +40,26 @@ using Pose = dao::physics::Pose;
 
 // --- Null backend --------------------------------------------------------
 
+/// A character that ignores the world: it moves kinematically and is always
+/// considered grounded.
+class NullCharacter final : public Character {
+ public:
+  explicit NullCharacter(std::array<double, 3> position) : position_(position) {}
+  std::array<double, 3> move(const std::array<double, 3>& direction, double speed,
+                             double dt) override {
+    position_[0] += direction[0] * speed * dt;
+    position_[1] += direction[1] * speed * dt;
+    position_[2] += direction[2] * speed * dt;
+    return position_;
+  }
+  std::array<double, 3> position() const override { return position_; }
+  bool on_ground() const override { return true; }
+  std::string_view backend_name() const override { return "null"; }
+
+ private:
+  std::array<double, 3> position_;
+};
+
 class NullWorld final : public World {
  public:
   BodyId add_body(const BodyDesc& desc) override {
@@ -46,6 +68,9 @@ class NullWorld final : public World {
     return id;
   }
   void remove_body(BodyId id) override { poses_.erase(id); }
+  std::unique_ptr<Character> add_character(const CharacterDesc& desc) override {
+    return std::make_unique<NullCharacter>(desc.position);
+  }
   void step(double) override {}
   Pose body_pose(BodyId id) const override {
     const auto found = poses_.find(id);
@@ -138,6 +163,94 @@ class ObjectVsBroadPhaseLayerFilterImpl final
   return matrix.GetQuaternion();
 }
 
+/// A Jolt-backed walking character: a capsule swept through the static world
+/// with gravity along -Z and walking stairs/sticking to the floor enabled.
+class JoltCharacter final : public Character {
+ public:
+  JoltCharacter(JPH::PhysicsSystem* system, JPH::TempAllocator* temp_allocator,
+                const JPH::Vec3& gravity, const CharacterDesc& desc)
+      : system_(system), temp_allocator_(temp_allocator), gravity_(gravity) {
+    const float half_height =
+        std::max(0.0f, static_cast<float>(desc.height - 2.0 * desc.radius) / 2.0f);
+    const float radius = static_cast<float>(desc.radius);
+    // The capsule is Y-up in Jolt; the game's world is Z-up, so rotate it
+    // about X by +90 degrees. The shape is then shifted up by half the
+    // cylinder height plus the cap radius so its bottom cap sits at the shape
+    // origin (the character's position is the feet). The inner shape is
+    // heap-allocated because DecoratedShapeSettings takes ownership.
+    const JPH::Quat y_up_to_z_up =
+        JPH::Quat::sEulerAngles(JPH::Vec3(JPH::JPH_PI / 2.0f, 0.0f, 0.0f));
+    JPH::RotatedTranslatedShapeSettings offset_settings(
+        JPH::Vec3(0.0f, 0.0f, half_height + radius), y_up_to_z_up,
+        new JPH::CapsuleShape(half_height, radius));
+    const auto shape_result = offset_settings.Create();
+    if (shape_result.HasError()) {
+      throw WorldError(shape_result.GetError().c_str());
+    }
+    shape_ = shape_result.Get();
+
+    JPH::CharacterVirtualSettings settings;
+    settings.mShape = shape_;
+    settings.mUp = JPH::Vec3(0.0f, 0.0f, 1.0f);
+    settings.mSupportingVolume = JPH::Plane(JPH::Vec3(0.0f, 0.0f, 1.0f),
+                                            -static_cast<float>(desc.radius));
+    settings.mMaxSlopeAngle = JPH::DegreesToRadians(static_cast<float>(desc.max_slope_angle));
+    settings.mMass = static_cast<float>(desc.mass);
+    settings.mEnhancedInternalEdgeRemoval = true;
+
+    update_settings_.mStickToFloorStepDown = JPH::Vec3(0.0f, 0.0f, -0.5f);
+    update_settings_.mWalkStairsStepUp = JPH::Vec3(0.0f, 0.0f, 0.4f);
+
+    character_ = std::make_unique<JPH::CharacterVirtual>(
+        &settings, to_vec3(desc.position), JPH::Quat::sIdentity(), system_);
+  }
+
+  std::array<double, 3> move(const std::array<double, 3>& direction, double speed,
+                             double dt) override {
+    auto& character = *character_;
+    const JPH::Vec3 up = character.GetUp();
+    JPH::Vec3 velocity;
+    if (character.GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround &&
+        !character.IsSlopeTooSteep(character.GetGroundNormal())) {
+      velocity = character.GetGroundVelocity();
+    } else {
+      velocity = character.GetLinearVelocity().Dot(up) * up;
+    }
+    velocity += gravity_ * static_cast<float>(dt);
+    velocity += JPH::Vec3(static_cast<float>(direction[0]), static_cast<float>(direction[1]),
+                          static_cast<float>(direction[2])) *
+                static_cast<float>(speed);
+    character.SetLinearVelocity(velocity);
+    character.ExtendedUpdate(static_cast<float>(dt), gravity_, update_settings_,
+                             system_->GetDefaultBroadPhaseLayerFilter(layers::kMoving),
+                             system_->GetDefaultLayerFilter(layers::kMoving),
+                             JPH::BodyFilter{}, JPH::ShapeFilter{}, *temp_allocator_);
+    const JPH::RVec3 position = character.GetPosition();
+    return {static_cast<double>(position.GetX()), static_cast<double>(position.GetY()),
+            static_cast<double>(position.GetZ())};
+  }
+
+  std::array<double, 3> position() const override {
+    const JPH::RVec3 position = character_->GetPosition();
+    return {static_cast<double>(position.GetX()), static_cast<double>(position.GetY()),
+            static_cast<double>(position.GetZ())};
+  }
+
+  bool on_ground() const override {
+    return character_->GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround;
+  }
+
+  std::string_view backend_name() const override { return "jolt"; }
+
+ private:
+  JPH::PhysicsSystem* system_ = nullptr;
+  JPH::TempAllocator* temp_allocator_ = nullptr;
+  JPH::Vec3 gravity_{0.0f, 0.0f, -9.81f};
+  JPH::RefConst<JPH::Shape> shape_;
+  JPH::CharacterVirtual::ExtendedUpdateSettings update_settings_;
+  std::unique_ptr<JPH::CharacterVirtual> character_;
+};
+
 class JoltWorld final : public World {
  public:
   JoltWorld() {
@@ -227,6 +340,11 @@ class JoltWorld final : public World {
     const JPH::BodyID jolt_id(static_cast<std::uint32_t>(id - 1));
     body_interface.RemoveBody(jolt_id);
     body_interface.DestroyBody(jolt_id);
+  }
+
+  std::unique_ptr<Character> add_character(const CharacterDesc& desc) override {
+    return std::make_unique<JoltCharacter>(&system_, temp_allocator_.get(),
+                                           to_vec3(gravity_), desc);
   }
 
   void step(double dt) override {

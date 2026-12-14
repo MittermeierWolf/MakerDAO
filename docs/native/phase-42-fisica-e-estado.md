@@ -148,6 +148,9 @@ anterior estar verde.
 4. **Controlador de personagem.** Trocar o veto por passo atual pelo
    `CharacterVirtual`, mantendo o nav como fonte de "é andável"; teste: subir rampa,
    parar em parede, não atravessar borda.
+   **Motor feito (fase 42.4):** `dao::physics::Character` (cápsula Z-up) nos
+   backends nulo/Jolt, testes de rampa/parede/borda e `dao-physics-walk` na
+   estática real. **Falta:** trocar o `WalkGate` do shell por ele.
 5. **Corpos dinâmicos por ator** (cápsula + empurrão), depois props. Só então falar em
    "física do jogo".
 

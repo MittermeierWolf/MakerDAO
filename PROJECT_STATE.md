@@ -40,7 +40,10 @@ Próximos passos, em ordem:
    **feito** — `dao-physics-drop` solta a caixa no piso de colisão e ela dorme
    a <1 cm do `height_at` do oráculo (fase 42.3). O "piso 1,256 vs 3,83" era
    uma rampa + dois sistemas de coordenadas, já coerente desde a fase 39.2.
-4. Controlador de personagem com `CharacterVirtual` (etapa 4).
+4. Controlador de personagem com `CharacterVirtual` (etapa 4) — **feito o
+   motor** (`Character`/`add_character`, cápsula Z-up, testes de rampa/parede/
+   borda e `dao-physics-walk` na estática real, fase 42.4); falta trocar o
+   `WalkGate` (veto por passo) do shell por ele.
 
 ## Objective
 
@@ -1495,6 +1498,33 @@ de referência e dados.
   sintética (malha + caixa) e modelo (malha + esfera) viram 4 corpos; a caixa
   cai na malha e para em 1,5. **ctest 38/38**, `pytest` 425.
 
+### Completed (fase 42.4 — controlador de personagem com CharacterVirtual)
+
+- `dao::physics::Character` + `CharacterDesc` (`world.hpp`): cápsula Z-up
+  (raio, altura total, posição dos pés, ângulo máximo de rampa, massa) com
+  `move(direção, velocidade, dt)`, `position()`, `on_ground()`. `World::
+  add_character` nos dois backends: nulo (move cinemático, sempre no chão) e
+  Jolt (`CharacterVirtual`).
+- `JoltCharacter` (`world.cpp`): a cápsula Jolt é **Y-up**, então roda +90° em
+  X para Z-up e desloca o fundo para a origem (a posição do personagem é os
+  pés), como no exemplo do Jolt; `mSupportingVolume` aceita contato na esfera
+  inferior, `mEnhancedInternalEdgeRemoval`, escada (`mWalkStairsStepUp` 0,4 m)
+  e grude-no-piso (`mStickToFloorStepDown` 0,5 m) em Z. Gravidade `(0,0,-9,81)`
+  acumulada na velocidade; `ExtendedUpdate` contra a estática.
+- **Armadilha 1**: `CapsuleShapeSettings` na pilha passado a
+  `RotatedTranslatedShapeSettings` (que vira dono via `RefConst`) corrompe o
+  heap — usar `new CapsuleShape`. **Armadilha 2**: a cápsula Jolt é Y-up; sem
+  a rotação o personagem deita e atravessa o piso.
+- Testes hermético `test_character_null`/`test_character_jolt` (ctest
+  `physics-world`): parar de pé no piso (pés em 1,0), parar na parede, subir
+  rampa, cair da borda (fica no ar). **ctest 38/38**.
+- `native/tools/dao-physics-walk.cpp` (`dao-physics-walk`): caminha o
+  personagem na estática real. Em `lak401d`, os pés assentam em **14,11**
+  (`height_at` do oráculo) e andam ~4,6 m mantendo-se no chão.
+- Falta (próxima etapa): trocar o `WalkGate` (veto por passo) do shell pelo
+  `Character` — o nav continua decidindo o que é andável, e a cápsula decide o
+  passo físico.
+
 ### Active
 
 - Cabeça de `apr_base` `10050` é o **toco de decapitação**
@@ -1727,6 +1757,9 @@ Prioridade atual: **física**, etapa a etapa do plano em
 3. **Etapa 4 — controlador de personagem.** Trocar o veto por passo pelo
    `CharacterVirtual`, mantendo o nav como fonte de "é andável"; teste: subir
    rampa, não atravessar parede, ficar de pé no piso.
+   **Motor feito (fase 42.4):** `Character`/`add_character` + `JoltCharacter`
+   (cápsula Z-up), testes hermético de rampa/parede/borda e `dao-physics-walk`
+   na estática real. **Falta:** trocar o `WalkGate` do shell pelo `Character`.
 4. **Etapa 5 — corpos dinâmicos por ator** (cápsula + empurrão), depois props.
    Ajustar o `convex radius` (0,05 m do Jolt) contra o `skinWidth` do PhysX 2.8.
 

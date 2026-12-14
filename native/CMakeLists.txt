@@ -203,6 +203,10 @@ add_executable(dao-physics-drop tools/dao-physics-drop.cpp)
 target_link_libraries(dao-physics-drop PRIVATE dao_core)
 dao_enable_warnings(dao-physics-drop)
 
+add_executable(dao-physics-walk tools/dao-physics-walk.cpp)
+target_link_libraries(dao-physics-walk PRIVATE dao_core)
+dao_enable_warnings(dao-physics-walk)
+
 add_executable(dao-rml-scan tools/dao-rml-scan.cpp)
 target_link_libraries(dao-rml-scan PRIVATE dao_core)
 dao_enable_warnings(dao-rml-scan)
