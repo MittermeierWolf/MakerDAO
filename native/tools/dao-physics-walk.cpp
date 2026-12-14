@@ -111,6 +111,7 @@ int main(int argc, char** argv) {
     int settle_steps = 120;
     int walk_steps = 240;
     bool json_out = false;
+    bool push = false;
 
     for (int index = 1; index < argc; ++index) {
       const std::string_view argument = argv[index];
@@ -159,9 +160,11 @@ int main(int argc, char** argv) {
         walk_steps = std::stoi(argv[++index]);
       } else if (argument == "--json") {
         json_out = true;
+      } else if (argument == "--push") {
+        push = true;
       } else if (argument == "-h" || argument == "--help") {
         std::cout << "usage: dao-physics-walk <root> --area <env> [--at X Y]"
-                     " [--to X Y | --dir DX DY] [--feet-z Z] [--speed S]"
+                     " [--to X Y | --dir DX DY] [--push] [--feet-z Z] [--speed S]"
                      " [--settle N] [--steps N] [--json]\n";
         return 0;
       } else if (argument.starts_with('-')) {
@@ -220,6 +223,7 @@ int main(int argc, char** argv) {
 
     std::size_t path_cells = 0;
     bool reached = true;
+    std::optional<double> push_displacement;
     if (to) {
       // The route comes from the nav grid; the capsule decides each step.
       const auto grid = dao::world::NavGrid::parse_from_arl(
@@ -256,8 +260,41 @@ int main(int argc, char** argv) {
       }
       const std::array<double, 3> unit{direction[0] / direction_length,
                                        direction[1] / direction_length, 0.0};
+
+      std::optional<dao::physics::World::BodyId> push_body;
+      if (push) {
+        // A standing dynamic capsule (the actor), two metres ahead on the floor.
+        dao::physics::BodyDesc capsule;
+        capsule.shape = dao::physics::BodyShape::capsule;
+        capsule.dynamic = true;
+        capsule.radius = 0.3;
+        capsule.height = 1.8;
+        capsule.density = 50.0;
+        capsule.friction = 0.1;
+        // Y-up capsule -> Z-up: +90 degrees about X.
+        const std::array<double, 4> orientation = {0.7071067811865476, 0.0, 0.0,
+                                                   0.7071067811865476};
+        const std::array<double, 3> position = {rest[0] + unit[0] * 2.0,
+                                                rest[1] + unit[1] * 2.0,
+                                                rest[2] + 0.9};
+        capsule.pose = dao::physics::pose_from(&position, &orientation, 1.0);
+        push_body = world->add_body(capsule);
+        for (int i = 0; i < 120; ++i) {
+          world->step(1.0 / 60.0);  // settle the capsule onto the floor
+        }
+      }
+
       for (int i = 0; i < walk_steps; ++i) {
         character->move(unit, speed, 1.0 / 60.0);
+        if (push) {
+          world->step(1.0 / 60.0);  // integrate the pushed body
+        }
+      }
+
+      if (push_body) {
+        const auto pose = world->body_pose(*push_body);
+        push_displacement = std::hypot(pose[9] - (rest[0] + unit[0] * 2.0),
+                                       pose[10] - (rest[1] + unit[1] * 2.0));
       }
     }
     const auto end = character->position();
@@ -292,6 +329,10 @@ int main(int argc, char** argv) {
         writer.key("reached");
         writer.value(reached);
       }
+      if (push_displacement) {
+        writer.key("push_displacement");
+        writer.value(*push_displacement);
+      }
       writer.key("end_on_ground");
       writer.value(character->on_ground());
       writer.key("static_bodies");
@@ -306,6 +347,9 @@ int main(int argc, char** argv) {
                 << '\t' << (character->on_ground() ? "ground" : "air");
       if (to) {
         std::cout << '\t' << path_cells << '\t' << (reached ? "reached" : "short");
+      }
+      if (push_displacement) {
+        std::cout << '\t' << *push_displacement;
       }
       std::cout << '\n';
     }

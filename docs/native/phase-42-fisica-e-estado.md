@@ -155,6 +155,10 @@ anterior estar verde.
    `WalkGate` do shell por ele.
 5. **Corpos dinâmicos por ator** (cápsula + empurrão), depois props. Só então falar em
    "física do jogo".
+   **Mecanismo feito (fase 42.6):** o `CharacterVirtual` empurra corpos dinâmicos
+   (camada `MOVING`); teste hermético + `dao-physics-walk --push` (cápsula em pé
+   empurrada 4,9 m em `lak401d`). **Falta:** ligar os atores reais lendo o `.phy`
+   e confirmar o eixo da cápsula no dado.
 
 Fora do plano até prova contrária: ragdoll, veículos, deformáveis, física em GPU.
 

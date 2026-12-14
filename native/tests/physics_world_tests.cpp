@@ -291,6 +291,47 @@ void test_character_jolt() {
   }
 }
 
+void test_character_pushes_body() {
+  using namespace dao::physics;
+  auto world = make_jolt_world();
+
+  BodyDesc floor;
+  floor.shape = BodyShape::box;
+  floor.dynamic = false;
+  floor.half_extents = {10.0, 10.0, 1.0};
+  floor.pose = kIdentityPose;
+  world->add_body(floor);
+
+  // A light, low-friction dynamic box the character can shove.
+  BodyDesc box;
+  box.shape = BodyShape::box;
+  box.dynamic = true;
+  box.half_extents = {0.4, 0.4, 0.4};
+  box.pose = kIdentityPose;
+  box.pose[9] = 3.0;
+  box.pose[11] = 1.0;
+  box.density = 50.0;
+  box.friction = 0.1;
+  const auto box_id = world->add_body(box);
+  for (int i = 0; i < 60; ++i) {
+    world->step(1.0 / 60.0);
+  }
+  const double box_before = world->body_pose(box_id)[9];
+
+  CharacterDesc desc;
+  desc.position = {0.0, 0.0, 1.0};
+  auto character = world->add_character(desc);
+  for (int i = 0; i < 30; ++i) {
+    character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+  }
+  for (int i = 0; i < 300; ++i) {
+    character->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
+    world->step(1.0 / 60.0);
+  }
+  const double box_after = world->body_pose(box_id)[9];
+  check(box_after > box_before + 0.1, "character pushes the dynamic box forward");
+}
+
 }  // namespace
 
 int main() {
@@ -300,6 +341,7 @@ int main() {
   test_world_builder();
   test_character_null();
   test_character_jolt();
+  test_character_pushes_body();
 
   if (failures != 0) {
     std::cerr << failures << " failure(s)\n";

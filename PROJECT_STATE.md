@@ -44,6 +44,9 @@ Próximos passos, em ordem:
    motor + navegação** (`Character`/`add_character`, cápsula Z-up, testes de
    rampa/parede/borda, e `dao-physics-walk --to` seguindo a rota do nav sobre a
    estática real — fases 42.4/42.5); falta trocar o `WalkGate` do shell por ele.
+5. Corpos dinâmicos por ator (etapa 5) — **feito o mecanismo**: `dao-physics-walk
+   --push` empurra uma cápsula dinâmica 4,9 m em `lak401d`, teste hermético de
+   empurrão (fase 42.6); falta ligar os atores reais lendo o `.phy`.
 
 ## Objective
 
@@ -1537,6 +1540,24 @@ de referência e dados.
   de ~56° (acima dos 45° de `max_slope_angle`) ou um obstáculo de colisão que o
   grid não modela, a cápsula **para** — resultado correto: a colisão real tem
   mais autoridade que o nav grid.
+
+### Completed (fase 42.6 — corpos dinâmicos e empurrão)
+
+- Corpos dinâmicos já existiam (`add_body` com `dynamic=true`); o que faltava era
+  provar que o personagem os **empurra**. O `CharacterVirtual` empurra corpos na
+  camada `MOVING` (força limitada por `mMass`/`mMaxStrength`); intercalando
+  `character->move` e `world->step`, o corpo recebe o impulso e integra.
+- Teste hermético `test_character_pushes_body` (ctest `physics-world`): uma caixa
+  dinâmica leve (fricção 0,1) é empurrada pelo personagem e anda >0,1 m.
+- `dao-physics-walk --push`: cria uma **cápsula dinâmica em pé** (a cápsula
+  Y-up do Jolt rodada +90° em X para Z-up, via `pose_from`) à frente do
+  personagem e a empurra. Em `lak401d`, a cápsula é empurrada **4,9 m** pelo
+  piso plano (14,11 m), com o personagem no chão o tempo todo. É o "cápsula +
+  empurrão" do plano; props seguem o mesmo caminho.
+- Falta para "física do jogo" (próxima): ligar os **atores reais** (criaturas)
+  como cápsulas dinâmicas lendo o `.phy` — e aí confirmar a convenção do eixo
+  da cápsula no dado (PhysX é Y-up, orientada pelo quaternion) contra o que o
+  jogo espera. **ctest 38/38**, `pytest` 425.
 
 ### Active
 
