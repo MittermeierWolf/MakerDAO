@@ -80,6 +80,7 @@ add_library(dao_core STATIC
   src/world/cub.cpp
   src/world/assembly.cpp
   src/world/actor_collision.cpp
+  src/world/placeable_collision.cpp
   src/world/dialog.cpp
   src/world/model_collision.cpp
   src/world/nav_grid.cpp
@@ -218,6 +219,10 @@ dao_enable_warnings(dao-physics-walk)
 add_executable(dao-physics-actors tools/dao-physics-actors.cpp)
 target_link_libraries(dao-physics-actors PRIVATE dao_core)
 dao_enable_warnings(dao-physics-actors)
+
+add_executable(dao-physics-props tools/dao-physics-props.cpp)
+target_link_libraries(dao-physics-props PRIVATE dao_core)
+dao_enable_warnings(dao-physics-props)
 
 add_executable(dao-rml-scan tools/dao-rml-scan.cpp)
 target_link_libraries(dao-rml-scan PRIVATE dao_core)

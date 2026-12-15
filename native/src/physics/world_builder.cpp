@@ -25,6 +25,40 @@ void convert_phy_capsule(const Pose& pose, double radius, double height, BodyDes
   desc.height = height + 2.0 * radius;
 }
 
+/// Copy one `.phy` primitive into a `BodyDesc` (shape, local pose, dimensions).
+/// Conventions measured against the model meshes: capsule as above; **box
+/// `dimensions` are half extents** (a cabinet's Box10 reads 0.611 x 0.285 x
+/// 1.381 against mesh half extents 0.606 x 0.285 x 1.381, and the large door's
+/// Box21 1.358 x 0.126 x 1.970 against 1.389 x 0.135 x 1.947); sphere radius
+/// is the radius. Returns false when the primitive is incomplete/unsupported.
+bool prepare_phy_primitive(const world::ActorPrimitive& primitive, BodyDesc& desc) {
+  if (primitive.kind == "capsule") {
+    if (primitive.radius <= 0.0 || primitive.height < 0.0) {
+      return false;
+    }
+    convert_phy_capsule(primitive.pose, primitive.radius, primitive.height, desc);
+    return true;
+  }
+  if (primitive.kind == "box") {
+    desc.shape = BodyShape::box;
+    desc.pose = primitive.pose;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      desc.half_extents[axis] = primitive.dimensions[axis];
+    }
+    return true;
+  }
+  if (primitive.kind == "sphere") {
+    if (primitive.radius <= 0.0) {
+      return false;
+    }
+    desc.shape = BodyShape::sphere;
+    desc.pose = primitive.pose;
+    desc.radius = primitive.radius;
+    return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 void add_collision_scene(World& world, const CollisionScene& scene) {
@@ -106,8 +140,9 @@ void add_model_collision(World& world, const world::ModelCollision& model) {
         continue;
       }
       desc.shape = BodyShape::box;
+      // `.phy` box dimensions are half extents (see prepare_phy_primitive).
       for (std::size_t axis = 0; axis < 3; ++axis) {
-        desc.half_extents[axis] = (*primitive.dimensions)[axis] / 2.0;
+        desc.half_extents[axis] = (*primitive.dimensions)[axis];
       }
     } else if (primitive.kind == "sphere") {
       if (!primitive.radius) {
@@ -141,25 +176,7 @@ World::BodyId add_actor_collision(World& world, const world::ActorCollision& act
     part.density = density;
     part.friction = friction;
     part.restitution = restitution;
-    if (primitive.kind == "capsule") {
-      if (primitive.radius <= 0.0 || primitive.height < 0.0) {
-        continue;
-      }
-      convert_phy_capsule(primitive.pose, primitive.radius, primitive.height, part);
-    } else if (primitive.kind == "box") {
-      part.shape = BodyShape::box;
-      part.pose = primitive.pose;
-      for (std::size_t axis = 0; axis < 3; ++axis) {
-        part.half_extents[axis] = primitive.dimensions[axis] / 2.0;
-      }
-    } else if (primitive.kind == "sphere") {
-      if (primitive.radius <= 0.0) {
-        continue;
-      }
-      part.shape = BodyShape::sphere;
-      part.pose = primitive.pose;
-      part.radius = primitive.radius;
-    } else {
+    if (!prepare_phy_primitive(primitive, part)) {
       continue;
     }
     body.parts.push_back(std::move(part));
@@ -168,6 +185,44 @@ World::BodyId add_actor_collision(World& world, const world::ActorCollision& act
     return World::kInvalid;
   }
   return world.add_body(body);
+}
+
+World::BodyId add_placeable_collision(World& world,
+                                      const world::PlaceableCollision& placeable, bool dynamic,
+                                      double density, double friction, double restitution) {
+  if (dynamic) {
+    BodyDesc body;
+    body.shape = BodyShape::compound;
+    body.dynamic = true;
+    body.pose = placeable.pose;
+    body.friction = friction;
+    body.restitution = restitution;
+    for (const auto& primitive : placeable.primitives) {
+      BodyDesc part;
+      part.dynamic = true;
+      part.density = density;
+      part.friction = friction;
+      part.restitution = restitution;
+      if (!prepare_phy_primitive(primitive, part)) {
+        continue;
+      }
+      body.parts.push_back(std::move(part));
+    }
+    if (body.parts.empty()) {
+      return World::kInvalid;
+    }
+    return world.add_body(body);
+  }
+  for (const auto& primitive : placeable.primitives) {
+    BodyDesc desc;
+    desc.dynamic = false;
+    if (!prepare_phy_primitive(primitive, desc)) {
+      continue;
+    }
+    desc.pose = compose(placeable.pose, desc.pose);
+    world.add_body(desc);
+  }
+  return World::kInvalid;
 }
 
 }  // namespace dao::physics

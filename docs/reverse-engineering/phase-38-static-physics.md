@@ -125,3 +125,29 @@ I will not claim "collision solved" before that.
 3. Compare with the room geometry (`RML`) to decide whether the "missing floor" in
    `lak401d` comes from here (collision) or from a model that was not loaded.
 4. Only then think about using physics for actor movement.
+
+## `.phy` primitive conventions (measured)
+
+Facts established while putting the `.phy` shapes into Jolt (phases 42.7,
+42.9), all in the model's local frame (skeletons and meshes are Z-up in model
+space):
+
+- **Shape pose** (`6060` quaternion, `6061` position) is relative to the
+  enclosing skeleton `node` bind pose; the `.phy` tree mirrors the `.mmh`
+  hierarchy. In the physics build, the model-space pose is
+  `bone_bind_pose * shape_pose`.
+- **Capsule**: long axis is the shape's local **+Z**; the position is one cap
+  centre; `6073` (`height`) is the distance between the two cap centres. This
+  was measured as the closest fit to the part meshes (0.010–0.015 m average
+  signed distance over boots/armor/head/gloves) against Y/X axis and centred
+  origin variants (0.03–0.10 m).
+- **Box**: `6071` (`dimensions`) stores **half extents** and the position is
+  the box centre. Measured on `plc_cabinetorn01_0`: Box10 dims
+  `0.6108 × 0.2850 × 1.3810` at `(-0.0021, -0.0039, 1.3810)` against model
+  mesh bounds half extents `0.606 × 0.2845 × 1.3805` and centre
+  `(-0.002, -0.0045, 1.3945)`; on `plc_lrgwddrr_01_0`: Box21 dims
+  `1.358 × 0.1255 × 1.970` at `(1.3855, 0, 1.9939)` against mesh half extents
+  `1.389 × 0.270 × 1.947` and centre `(1.390, 0.0005, 1.981)`. With half
+  extents the boxes sit on the floor and match the mesh; full extents float
+  half a height above it. `world_builder.cpp` treats `.phy` box dims as half
+  extents; `.opf` box semantics are still unmeasured.
