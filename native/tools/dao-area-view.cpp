@@ -59,6 +59,7 @@
 #include "dao/physics/world_builder.hpp"
 #include "dao/render/vulkan.hpp"
 #include "dao/world/area_collision.hpp"
+#include "dao/world/placeable_collision.hpp"
 #include "dao/world/skinning.hpp"
 
 #ifdef DAO_HAVE_SDL
@@ -302,54 +303,6 @@ struct HeadMorph {
     out[index] = static_cast<float>(field->value.numbers[static_cast<std::size_t>(index)]);
   }
   return true;
-}
-
-
-/// ``placeable_types.gda`` (GFF4): appearance id -> model base, e.g. ``225`` ->
-/// ``PLC_LrgWdDrR_01``. Rows carry ``10005`` id, ``10006`` name, ``10008``
-/// model, ``10009`` anb.
-struct PlaceableTable {
-  std::map<std::uint32_t, std::string> models;
-};
-
-[[nodiscard]] PlaceableTable load_placeable_table(const ResourceManager& manager) {
-  PlaceableTable table;
-  const auto resolution = manager.resolve("placeable_types.gda");
-  if (resolution.missing()) {
-    return table;
-  }
-  dao::gff4::GFF4File document;
-  try {
-    document = dao::gff4::parse_gff4(manager.read_resolution(resolution), "placeable_types.gda");
-  } catch (const std::exception&) {
-    return table;
-  }
-  if (!document.top_level) {
-    return table;
-  }
-  const auto* rows = document.top_level->get(10003);
-  if (rows == nullptr || rows->value.kind != dao::gff4::ValueKind::list) {
-    return table;
-  }
-  for (const auto& entry : rows->value.list) {
-    if (entry.kind != dao::gff4::ValueKind::struct_value || !entry.structure) {
-      continue;
-    }
-    const auto* id_field = entry.structure->get(10005);
-    const auto* model_field = entry.structure->get(10008);
-    if (id_field == nullptr || model_field == nullptr) {
-      continue;
-    }
-    std::string model = model_field->value.text;
-    while (!model.empty() && (model.back() == '\0' || model.back() == ' ')) {
-      model.pop_back();
-    }
-    if (model.empty()) {
-      continue;
-    }
-    table.models[static_cast<std::uint32_t>(id_field->value.integer)] = std::move(model);
-  }
-  return table;
 }
 
 
@@ -605,6 +558,7 @@ struct WalkBody {
 /// null backend (a kinematic capsule, nav only) when the environment cannot be
 /// loaded, so the shell still runs without physics.
 [[nodiscard]] WalkBody build_walk_body(const ResourceManager& manager,
+                                       const dao::world::AreaObjects& area,
                                        const std::string& area_env,
                                        const std::array<double, 3>& feet) {
   const auto desc = walk_character_desc(feet);
@@ -626,6 +580,14 @@ struct WalkBody {
       }
       for (const auto& model : collision.models) {
         dao::physics::add_model_collision(*world, model.collision);
+      }
+      // The ARE placeables (doors, chests, braziers, walls) carry their own
+      // `.phy` colliders, which the room models do not include. In the game
+      // they are immovable, so they enter as static bodies.
+      const auto table = dao::world::load_placeable_table(manager);
+      const auto props = dao::world::read_placeable_collisions(area, manager, table);
+      for (const auto& prop : props.placeables) {
+        dao::physics::add_placeable_collision(*world, prop, false);
       }
       body.character = world->add_character(desc);
       body.collisions = true;
@@ -2124,7 +2086,7 @@ int main(int argc, char** argv) {
     const std::size_t creature_bounds = accumulator.actor_bounds.size();
 
     if (render_props) {
-      const auto placeables = load_placeable_table(manager);
+      const auto placeables = dao::world::load_placeable_table(manager);
       if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
         std::cerr << "placeable table rows " << placeables.models.size() << '\n';
       }
@@ -2644,7 +2606,7 @@ int main(int argc, char** argv) {
       const auto start_floor = collision.height_at(query[0], query[1]);
       const std::array<double, 3> start{
           query[0], query[1], start_floor ? static_cast<double>(*start_floor) : 0.0};
-      WalkBody body = build_walk_body(manager, area_env, start);
+      WalkBody body = build_walk_body(manager, area, area_env, start);
       body.settle(120);
       double px = body.position()[0];
       double py = body.position()[1];
@@ -2847,7 +2809,7 @@ int main(int argc, char** argv) {
                                           : (creatures.empty() ? 0.0 : creatures.front()->position[1]);
       const double origin_z = has_look_at ? look_at[2]
                                           : (creatures.empty() ? 0.0 : creatures.front()->position[2]);
-      WalkBody probe = build_walk_body(manager, area_env, {origin_x, origin_y, origin_z});
+      WalkBody probe = build_walk_body(manager, area, area_env, {origin_x, origin_y, origin_z});
       probe.settle(120);
       const auto rested = probe.position();
       const bool has_floor = probe.collisions && probe.character->on_ground();
@@ -3687,7 +3649,7 @@ int main(int argc, char** argv) {
               (std::cos(cam_yaw) * move_forward - std::sin(cam_yaw) * move_side) * walk_speed * dt;
           if (dx != 0.0 || dy != 0.0) {
             if (!walk_body) {
-              walk_body = build_walk_body(manager, area_env,
+              walk_body = build_walk_body(manager, area, area_env,
                                           {player_x, player_y, player_z});
               walk_body->settle();
               player_z = walk_body->position()[2];

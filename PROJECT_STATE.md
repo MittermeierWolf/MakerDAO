@@ -9,7 +9,7 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 38/38, `pytest` 426, VM parity 253/253.
+Numbers for this state: `ctest` 38/38, `pytest` 428, VM parity 253/253.
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -46,11 +46,13 @@ Next steps, in order:
    `dao-physics-walk --to` following the nav route (phases 42.4/42.5), and the
    shell now walks on the capsule instead of `WalkGate` (phase 42.8).
 5. Dynamic bodies per actor (step 5) — **done**: `dao-physics-walk --push`
-   pushes a dynamic capsule 4.9 m in `lak401d` (phase 42.6), and
+   pushes a dynamic capsule (3.0 m on the clean floor at `(0, 235)`), and
    `dao-physics-actors` loads the 79 real creatures of
    `urn200ar_ruined_temple` from their body-part `.phy` into dynamic compound
-   bodies (1,437 shapes) and pushes an ash wraith 0.83 m (phase 42.7). Next:
-   make placed props dynamic (same compound path) and tune the 0.05 m convex
+   bodies (1,437 shapes) and pushes an ash wraith 0.83 m (phase 42.7). Placed
+   props are resolved too (phase 42.9): 64 placeables / 128 shapes enter the
+   world as static bodies in the shell (5,318 bodies) or as dynamic compound
+   bodies with `dao-physics-props --dynamic`. Next: tune the 0.05 m convex
    radius against PhysX 2.8's `skinWidth`.
 
 ## Objective
@@ -1645,6 +1647,57 @@ of reference and data.
   ledge where the .opf/.phy collision has a hole (that is what the `fall` reason
   reports in the walk test). **ctest 38/38**, `pytest` 426.
 
+### Completed (phase 42.9 — placeable props in physics, `.phy` box fix)
+
+- **Placeables have collision and it is now read.** Every ARE `placeable`
+  resolves `.utp` → `Appearance` → `placeable_types.gda` → `<model>.mmh` +
+  `.phy`; the shapes are boxes/spheres/capsules on the model's `GOB` node
+  (same conventions as actors). New `dao::world::read_placeable_collisions`
+  (`native/src/world/placeable_collision.cpp`), oracle
+  `src/dao_port/placeable_collision.py`; the placeable table loader moved out of
+  `dao-area-view.cpp` into `dao::world::load_placeable_table`.
+- In `urn200ar_ruined_temple`: **64 placeables, 0 missing templates/models/phy,
+  128 shapes** (86 boxes, 37 spheres, 5 capsules).
+- **`.phy` box `dimensions` are half extents** (measured with the props):
+  `plc_cabinetorn01_0` Box10 `0.611 × 0.285 × 1.381` at `(-0.002, -0.004, 1.381)`
+  matches mesh half extents `0.606 × 0.285 × 1.381` (centre `z 1.394`);
+  `plc_lrgwddrr_01_0` Box21 `1.358 × 0.126 × 1.970` at `(1.386, 0, 1.994)`
+  matches `1.389 × 0.135 × 1.947`. Previously `add_model_collision` and
+  `add_actor_collision` halved them, making every `.phy` box half size. Recorded
+  in `docs/reverse-engineering/phase-38-static-physics.md`; `.opf` box
+  semantics still unmeasured.
+- **Consequences of the box fix** (measured): `dao-physics-drop` at `(10, 120)`
+  now sleeps at floor `14.11317`, exactly the oracle `height_at` `14.113`
+  (before: `14.153` on the halved wall box; the drop box slides to
+  `(10.02, 118.48)` off the correctly larger collider); actor settle drift in
+  `urn200ar_ruined_temple` drops from 1.179 m to 0.794 m (17 moved) with the
+  digest unchanged `7ddf2306b8ddbc4e`; the clean walk point is now
+  `(0, 235)` — feet rest at `17.993` = oracle `17.993`, walks 4.0 m and pushes a
+  dynamic capsule 3.0 m (the old `(-15, 120)` point sits in the footprint of
+  `TVI_wall_01_0`'s real box, `4.0 × 0.078 × 2.75` half extents at `z 12.805`,
+  so the old `14.11` floor was the halved wall top).
+- **`add_placeable_collision`** (`world_builder`): static bodies by default (the
+  game's placeables are immovable), or one dynamic compound body per prop with
+  `dynamic=true`. **`dao-physics-props`** + `native/tools/compare_physics_props.py`
+  with digest parity `9d21c1e41e625345`: static mode adds 128 bodies; dynamic
+  mode creates 64 compound bodies (22 move >5 cm while settling: doors, chests
+  and walls whose ARE placement assumes immovable colliders, and the vase falls
+  5.3 m through sparse floor). Push proof on a low-friction crate
+  (`--tag genip_crate_wood_large --dynamic --density 100 --friction 0.1 --at -84
+  118.69 --dir 1 0 --feet-z 11 --steps 120 --push`): 1 prop pushed **0.230 m**.
+  Note: Jolt's `CharacterVirtual` default `maxStrength` is 100 N, so the same
+  crate at density 1000 / friction 0.5 moves only 0.013 m (tuning knob later).
+- **Shell**: `build_walk_body` adds the 128 placeable colliders as static
+  bodies, so the temple world is 5,318 bodies. `--walk-test 60` at
+  `(0.42, 2.72)` still reaches 16/16 headings, best 6.00 m, but headings
+  11/12/13 now stop on the sealed door/walls (heading 270° from 4.50 m to
+  1.70 m — previously the capsule walked through the sealed door); `--path`
+  `(0.42, 2.72) → (0.42, 8.72)` is unchanged (`6.20 m refused 0 end 0.42 8.92`).
+- Hermetic test `test_placeable_bodies` in `physics-world` (static box blocks
+  the character; dynamic compound box rests and is pushed) and Python
+  `tests/test_placeable_collision.py` mesh-name rules. **ctest 38/38**,
+  `pytest` 428.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
@@ -1885,9 +1938,15 @@ controller, real actors from the `.phy` as dynamic compound bodies).
    creatures as dynamic compound bodies read from the body-part `.phy`
    (`dao-physics-actors`, 79 actors / 1,437 shapes in `urn200ar_ruined_temple`,
    ash wraith pushed 0.83 m, digest parity `7ddf2306b8ddbc4e`).
-5. **Next:** make placed props dynamic through the same compound path (read
-   their `.phy` primitives already carried by `read_area_collision`), and tune
-   the `convex radius` (Jolt's 0.05 m) against PhysX 2.8's `skinWidth`.
+5. ~~**Placed props** (phase 42.9).~~ **done:** `read_placeable_collisions`
+   resolves 64 placeables / 128 shapes in `urn200ar_ruined_temple`; the shell
+   adds them as 128 static bodies (world 5,318 bodies) and `dao-physics-props
+   --dynamic` builds dynamic compound props (digest parity
+   `9d21c1e41e625345`). The same phase fixed the `.phy` box convention (dims
+   are half extents).
+6. **Next:** tune the `convex radius` (Jolt's 0.05 m) against PhysX 2.8's
+   `skinWidth`, then decide how scripts/gameplay react to physics (the player
+   is still a camera capsule, not a creature).
 
 Recommended order (phase 39, historical):
 

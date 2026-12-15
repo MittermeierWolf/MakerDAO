@@ -4,6 +4,7 @@
 #include "dao/physics/world.hpp"
 #include "dao/world/actor_collision.hpp"
 #include "dao/world/model_collision.hpp"
+#include "dao/world/placeable_collision.hpp"
 
 namespace dao::physics {
 
@@ -24,5 +25,15 @@ void add_model_collision(World& world, const world::ModelCollision& model);
 World::BodyId add_actor_collision(World& world, const world::ActorCollision& actor,
                                   double density = 1000.0, double friction = 0.5,
                                   double restitution = 0.0);
+
+/// Add one placed prop (an ARE placeable) from the boxes, spheres and capsules
+/// of its `.phy`. Static bodies when ``dynamic`` is false (the game's
+/// placeables are immovable); otherwise one dynamic compound body at the ARE
+/// pose, whose id is returned. Returns ``World::kInvalid`` when nothing was
+/// added (or for the static case, where several bodies can be created).
+World::BodyId add_placeable_collision(World& world,
+                                      const world::PlaceableCollision& placeable,
+                                      bool dynamic = false, double density = 1000.0,
+                                      double friction = 0.5, double restitution = 0.0);
 
 }  // namespace dao::physics

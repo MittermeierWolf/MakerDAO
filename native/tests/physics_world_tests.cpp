@@ -344,7 +344,8 @@ void test_compound_actor_body() {
   world->add_body(floor);
 
   // A creature-shaped compound: a box body and a `.phy` capsule above it
-  // (capsule axis +Z, position at one cap centre, height = segment length).
+  // (capsule axis +Z, position at one cap centre, height = segment length;
+  // `.phy` box dimensions are half extents).
   dao::world::ActorCollision actor;
   actor.tag = "test_actor";
   actor.pose = kIdentityPose;
@@ -355,7 +356,7 @@ void test_compound_actor_body() {
   body.kind = "box";
   body.pose = kIdentityPose;
   body.pose[11] = 0.5;
-  body.dimensions = {0.6, 0.6, 1.0};
+  body.dimensions = {0.3, 0.3, 0.5};
   actor.primitives.push_back(body);
 
   dao::world::ActorPrimitive head;
@@ -386,6 +387,73 @@ void test_compound_actor_body() {
   check(world->body_pose(id)[9] > 3.0 + 0.1, "character pushes the compound actor body");
 }
 
+void test_placeable_bodies() {
+  using namespace dao::physics;
+
+  // A placed prop: one `.phy` box (dimensions are half extents).
+  dao::world::PlaceableCollision crate;
+  crate.tag = "crate";
+  crate.mesh = "plc_crate_0";
+  crate.pose = kIdentityPose;
+  crate.pose[9] = 2.0;
+  crate.pose[11] = 1.5;  // box centre 0.5 above the floor top (z = 1)
+  dao::world::ActorPrimitive box;
+  box.kind = "box";
+  box.pose = kIdentityPose;
+  box.dimensions = {0.5, 0.5, 0.5};
+  crate.primitives.push_back(box);
+
+  // Static placement: the character stops at the box instead of passing through.
+  {
+    auto world = make_jolt_world();
+    BodyDesc floor;
+    floor.shape = BodyShape::box;
+    floor.dynamic = false;
+    floor.half_extents = {20.0, 20.0, 1.0};
+    floor.pose = kIdentityPose;
+    world->add_body(floor);
+    add_placeable_collision(*world, crate, false);
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 1.0};
+    auto walker = world->add_character(desc);
+    for (int i = 0; i < 30; ++i) {
+      walker->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+    }
+    for (int i = 0; i < 240; ++i) {
+      walker->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
+    }
+    check(walker->position()[0] < 1.3, "static placeable box blocks the character");
+  }
+
+  // Dynamic placement: a compound body that the character can push.
+  {
+    auto world = make_jolt_world();
+    BodyDesc floor;
+    floor.shape = BodyShape::box;
+    floor.dynamic = false;
+    floor.half_extents = {20.0, 20.0, 1.0};
+    floor.pose = kIdentityPose;
+    world->add_body(floor);
+    const auto id = add_placeable_collision(*world, crate, true, 50.0, 0.05);
+    check(id != World::kInvalid, "dynamic placeable body is created");
+    for (int i = 0; i < 60; ++i) {
+      world->step(1.0 / 60.0);
+    }
+    check(near(world->body_pose(id)[11], 1.5, 0.05), "dynamic placeable rests on the floor");
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 1.0};
+    auto walker = world->add_character(desc);
+    for (int i = 0; i < 30; ++i) {
+      walker->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+    }
+    for (int i = 0; i < 180; ++i) {
+      walker->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
+      world->step(1.0 / 60.0);
+    }
+    check(world->body_pose(id)[9] > 2.05, "character pushes the dynamic placeable body");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -397,6 +465,7 @@ int main() {
   test_character_jolt();
   test_character_pushes_body();
   test_compound_actor_body();
+  test_placeable_bodies();
 
   if (failures != 0) {
     std::cerr << failures << " failure(s)\n";

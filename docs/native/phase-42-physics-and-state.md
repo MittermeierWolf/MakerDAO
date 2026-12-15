@@ -40,7 +40,7 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
 ### Tests (current state)
 
 - `ctest --test-dir native/build` → **38/38**.
-- `.venv/bin/pytest` → **426**.
+- `.venv/bin/pytest` → **428**.
 - Python↔C++ parity of the script VM: 253/253 scripts.
 
 ### Known gaps (order of importance)
@@ -56,8 +56,8 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
 4. **Physics is Jolt behind `dao::physics::World`** (see §4): the area's static
    collision, the walking `CharacterVirtual` and the creatures' compound bodies
    read from `.phy` are live; the shell walks on the capsule since phase 42.8.
-   Still missing: placed props as dynamic bodies, gameplay/script reaction to
-   physics, and matching the convex radius to PhysX 2.8's `skinWidth`.
+   Still missing: gameplay/script reaction to physics, and matching the convex
+   radius to PhysX 2.8's `skinWidth`.
 5. Hair (`.mop`), pale hands, full material semantics.
 
 ---
@@ -178,6 +178,19 @@ previous one is green.
    character pushes an ash wraith 0.83 m. Digest parity C++ × Python
    (`native/tools/compare_physics_actors.py`). `dao_core` builds with
    `-ffp-contract=off` so Jolt's `-mfma` cannot break that parity.
+   **Props done (phase 42.9):** every ARE placeable (`.utp` → `Appearance` →
+   `placeable_types.gda` → `.mmh`/`.phy`) resolves to boxes/spheres/capsules on
+   its `GOB` node. `add_placeable_collision` adds them as static bodies by
+   default (the game's placeables are immovable) or as dynamic compound bodies
+   with `--dynamic`; `dao-physics-props` reports 64 placeables / 128 shapes in
+   `urn200ar_ruined_temple` (digest `9d21c1e41e625345`, parity with
+   `compare_physics_props.py`), and the low-friction 57.6 kg crate is pushed
+   0.23 m by the character. `dao-area-view` now includes the 128 placeable
+   colliders in its walking world (5,318 bodies), so the sealed temple door
+   blocks the walk test instead of being walked through. Measuring the props
+   also fixed the `.phy` box convention: **box `dimensions` are half extents**
+   (a cabinet's Box10 is 0.611 × 0.285 × 1.381 against mesh half extents
+   0.606 × 0.285 × 1.381); the old halving made every `.phy` box half size.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 
