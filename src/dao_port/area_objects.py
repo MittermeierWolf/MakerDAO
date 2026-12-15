@@ -64,6 +64,9 @@ class AreaObject:
     room_id: int | None = None
     sound: str | None = None
     group: int | None = None
+    #: Trigger polygon vertices from ``Geometry``: offsets relative to
+    #: ``position`` in local XY (Z is the vertex terrain height).
+    geometry: tuple[tuple[float, float, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -122,7 +125,24 @@ def _read_object(kind: str, struct: Struct3) -> AreaObject:
         room_id=None if room_id is None else int(room_id),
         sound=_string(struct, "Sound"),
         group=None if group is None else int(group),
+        geometry=_geometry(struct),
     )
+
+
+def _geometry(struct: Struct3) -> tuple[tuple[float, float, float], ...]:
+    points = struct.get("Geometry")
+    if not isinstance(points, list):
+        return ()
+    result: list[tuple[float, float, float]] = []
+    for point in points:
+        result.append(
+            (
+                float(_number(point, "XPoint") or 0.0),
+                float(_number(point, "YPoint") or 0.0),
+                float(_number(point, "ZPoint") or 0.0),
+            )
+        )
+    return tuple(result)
 
 
 def _read_variables(root: Struct3) -> tuple[AreaVariable, ...]:
@@ -219,6 +239,7 @@ def _object_to_dict(item: AreaObject) -> dict[str, object]:
         "room_id": item.room_id,
         "sound": item.sound,
         "group": item.group,
+        "geometry": [list(point) for point in item.geometry],
     }
 
 

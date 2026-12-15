@@ -729,8 +729,13 @@ stored bytes, without writing files or decrypting V2.2.
 - The search for `ARL`/`NAVI` literals in the binary does not find the type
   tags; the GFF4 loader compares numeric IDs. Confirming `AreaGridData` requires
   following labels 3086–3120 in the code, not a string search.
-- The `.are` objects are read as metadata: templates (`.utc`/`.utp`), trigger
-  geometry and the locstring talk table are not resolved yet.
+- Trigger geometry: each placed trigger row's `Geometry` list holds `Struct3`
+  points (`XPoint`/`YPoint`/`ZPoint`) relative to the row's position; local XY is
+  the trigger polygon and each vertex Z is its terrain height (containment ignores
+  Z, treating the volume as a vertical prism). Rows with no tag or `.utt`
+  template are editor polygons without a script and are skipped (42 of 60 in
+  `urn200ar_ruined_temple`). Templates (`.utc`/`.utp`/`.utt`) and the locstring
+  talk table are resolved by the runtime/CLI tools.
 - The original installation remained read-only.
 
 ## Next target

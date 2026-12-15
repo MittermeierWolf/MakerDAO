@@ -82,6 +82,20 @@ namespace {
   object.room_id = integer_field(value, "RoomID1");
   object.sound = string_field(value, "Sound");
   object.group = integer_field(value, "Group");
+  if (const auto* geometry = value.find("Geometry"); geometry != nullptr) {
+    if (const auto* points =
+            std::get_if<std::vector<gff3::StructPtr>>(&geometry->value.storage);
+        points != nullptr) {
+      for (const auto& point : *points) {
+        if (!point) {
+          continue;
+        }
+        object.geometry.push_back({number_or_zero(*point, "XPoint"),
+                                   number_or_zero(*point, "YPoint"),
+                                   number_or_zero(*point, "ZPoint")});
+      }
+    }
+  }
   // A placed object may carry its own VarTable; on a trigger these override the ones
   // the template declares, which is how a single .utt serves differently-configured
   // triggers.

@@ -71,6 +71,7 @@ add_library(dao_core STATIC
   src/world/actor_binding.cpp
   src/world/area_templates.cpp
   src/world/trigger_state.cpp
+  src/world/trigger_volume.cpp
   src/world/area_scene.cpp
   src/world/material.cpp
   src/world/mesh.cpp
@@ -467,6 +468,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-area-templates-tests PRIVATE dao_core)
   dao_enable_warnings(dao-area-templates-tests)
   add_test(NAME area-templates COMMAND dao-area-templates-tests)
+
+  add_executable(dao-trigger-volume-tests tests/trigger_volume_tests.cpp)
+  target_link_libraries(dao-trigger-volume-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-trigger-volume-tests)
+  add_test(NAME trigger-volume COMMAND dao-trigger-volume-tests)
 
   add_executable(dao-campaign-tests tests/campaign_tests.cpp)
   target_link_libraries(dao-campaign-tests PRIVATE dao_core)

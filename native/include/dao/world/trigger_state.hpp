@@ -1,12 +1,15 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 
+#include "dao/content/resource_manager.hpp"
 #include "dao/content/script_vm.hpp"
 #include "dao/world/area_objects.hpp"
 
@@ -38,5 +41,21 @@ struct TriggerState {
 /// configured triggers.
 [[nodiscard]] TriggerState build_trigger_state(const AreaObject& object,
                                                std::span<const std::byte> template_payload);
+
+/// Outcome of running a trigger's event script in the VM.
+struct TriggerRunResult {
+  content::ExecutionResult result;
+  std::string error;  ///< empty when the script ended normally
+  std::optional<std::uint16_t> routine;  ///< unimplemented routine that stopped it
+};
+
+/// Execute the trigger's ``EventScript`` in the game's trigger event context
+/// (``EVENT_TYPE_ENTER`` = 8 by default). Throws :class:`TriggerStateError` when
+/// the trigger names no script or the script resource is missing.
+[[nodiscard]] TriggerRunResult run_trigger_event(const TriggerState& state,
+                                                 const AreaObject& object,
+                                                 const content::ResourceManager& manager,
+                                                 const content::GameState& game_state,
+                                                 std::int32_t event_type = 8);
 
 }  // namespace dao::world

@@ -199,6 +199,21 @@ previous one is green.
    `OpfShape`/`CollisionPrimitive` now expose `skin_width` (C++ and Python) and
    `BodyDesc::convex_radius` passes it to Jolt's `BoxShapeSettings`; `.phy`
    shapes carry no skin field and keep the 0.05 default.
+6. **Gameplay reacts to the player's position (triggers).**
+   **Done (phase 42.11):** the ARE trigger polygon (`Geometry` list, local XY
+   relative to the placed trigger, Z = terrain height) is read in C++ and Python
+   and hashed in the area-objects digest; `dao::world::read_trigger_volumes` /
+   `trigger_contains` test the walking capsule against it (inverse quaternion,
+   even-odd crossing) and `run_trigger_event` joins the ARE row to its `.utt`
+   template and runs its `EventScript` in the VM with `trigger_enter` (event 8,
+   recording `DoAreaTransition` requests). `dao-area-view --path 0.42 2.72 0 27`
+   in `urn200ar_ruined_temple` crosses `gen00tr_talk` (168 instructions, halted
+   retn) and `gentr_party_trigger` (72 instructions, halted retn); interactive
+   walking fires and prints `trigger entered` on polygon entry. Tagless rows
+   without a template (42/60 in the temple) are editor polygons with no script
+   and are skipped. Python mirror: `src/dao_port/trigger_volume.py`,
+   `tests/test_trigger_volume.py`; C++ `native/tests/trigger_volume_tests.cpp`.
+   **ctest 39/39**, `pytest` 431.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 

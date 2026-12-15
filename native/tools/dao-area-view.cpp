@@ -61,6 +61,8 @@
 #include "dao/world/area_collision.hpp"
 #include "dao/world/placeable_collision.hpp"
 #include "dao/world/skinning.hpp"
+#include "dao/world/trigger_state.hpp"
+#include "dao/world/trigger_volume.hpp"
 
 #ifdef DAO_HAVE_SDL
 #include <SDL.h>
@@ -601,6 +603,45 @@ struct WalkBody {
   body.world = dao::physics::make_null_world();
   body.character = body.world->add_character(desc);
   return body;
+}
+
+/// The host's reaction to the player entering a trigger volume: join the ARE
+/// row to its ``.utt`` template, run its ``EventScript`` with the VM's
+/// ``EVENT_TYPE_ENTER`` (8) event and report what the script did. Transitions
+/// are recorded by the VM, not performed here.
+void fire_trigger_volume(const ResourceManager& manager, const dao::world::AreaObjects& area,
+                         const dao::world::TriggerVolume& volume, std::string_view area_name) {
+  const auto& object = area.objects[volume.object_index];
+  try {
+    const auto template_resolution = manager.resolve(volume.template_resref + ".utt");
+    if (template_resolution.missing()) {
+      std::printf("    template %s.utt missing\n", volume.template_resref.c_str());
+      return;
+    }
+    const auto state =
+        dao::world::build_trigger_state(object, manager.read_resolution(template_resolution));
+    if (state.event_script.empty()) {
+      std::printf("    template %s.utt names no EventScript\n", volume.template_resref.c_str());
+      return;
+    }
+    dao::content::GameState game_state;
+    game_state.module = std::string(area_name);
+    const auto run = dao::world::run_trigger_event(state, object, manager, game_state, 8);
+    std::printf(
+        "    event trigger_enter script %s instructions %zu halted %s decisions %zu writes %zu "
+        "transitions %zu\n",
+        state.event_script.c_str(), run.result.instructions, run.result.halted.c_str(),
+        run.result.decisions.size(), run.result.writes.size(), run.result.transitions.size());
+    if (!run.error.empty()) {
+      std::printf("    error %s\n", run.error.c_str());
+    }
+    for (const auto& transition : run.result.transitions) {
+      std::printf("    transition %s -> %s\n", transition.area.c_str(),
+                  transition.waypoint.c_str());
+    }
+  } catch (const std::exception& error) {
+    std::printf("    trigger %s failed: %s\n", volume.tag.c_str(), error.what());
+  }
 }
 
 /// Row-major 3x4 pose, the same shape the Python oracle uses, so both sides
@@ -2660,43 +2701,36 @@ int main(int argc, char** argv) {
       std::printf("walk path travelled %.2f m refused %d end %.2f %.2f floor %.2f (%.2f..%.2f)\n",
                   travelled, refused, px, py, pz, static_cast<double>(floor_min),
                   static_cast<double>(floor_max));
-      // Which gameplay objects the route actually passes: a trigger is what turns a
-      // walk into an area transition, so knowing the route crosses none is a result.
+      // Which gameplay trigger volumes the route actually enters. The polygon comes
+      // from the ARE row's Geometry list; a trigger is what turns a walk into an
+      // area transition, so knowing the route enters none is a result.
       struct Crossing {
         std::size_t step = 0;
         double distance = 0.0;
         std::string label;
         std::string template_resref;
         std::array<double, 3> position{0.0, 0.0, 0.0};
+        std::size_t volume_index = 0;
       };
+      const auto trigger_volumes = dao::world::read_trigger_volumes(area);
       std::vector<Crossing> crossings;
       std::size_t triggers = 0;
       for (const auto& object : area.objects) {
-        if (object.kind != "trigger") {
-          continue;
+        if (object.kind == "trigger") {
+          ++triggers;
         }
-        ++triggers;
-        double best = 1e9;
-        std::size_t best_step = 0;
+      }
+      for (std::size_t volume_index = 0; volume_index < trigger_volumes.size(); ++volume_index) {
+        const auto& volume = trigger_volumes[volume_index];
         for (std::size_t step = 0; step < route.size(); ++step) {
-          const double ddx = route[step][0] - object.position[0];
-          const double ddy = route[step][1] - object.position[1];
-          const double distance = std::hypot(ddx, ddy);
-          if (distance < best) {
-            best = distance;
-            best_step = step;
+          if (!dao::world::trigger_contains(volume, route[step][0], route[step][1])) {
+            continue;
           }
-        }
-        // Trigger volumes are boxes the size of a doorway, so 1.5 m is the radius
-        // within which passing the centre counts as crossing.
-        if (best <= 1.5) {
-          crossings.push_back({best_step, best,
-                               !object.tag.value_or("").empty()
-                                   ? *object.tag
-                                   : (object.template_resref.value_or("<no tag>")),
-                               object.template_resref.value_or(""),
-
-                               object.position});
+          const double distance = std::hypot(route[step][0] - volume.position[0],
+                                             route[step][1] - volume.position[1]);
+          crossings.push_back({step, distance, volume.tag, volume.template_resref,
+                               volume.position, volume_index});
+          break;
         }
       }
       std::sort(crossings.begin(), crossings.end(),
@@ -2797,6 +2831,8 @@ int main(int argc, char** argv) {
           }
         }
 
+        fire_trigger_volume(manager, area, trigger_volumes[crossing.volume_index],
+                            area.tag.value_or(area_name));
       }
       return 0;
     }
@@ -3422,6 +3458,9 @@ int main(int argc, char** argv) {
       // The walking capsule over the area's collision; built on the first step on
       // foot so the free camera never pays for the physics world.
       std::optional<WalkBody> walk_body;
+      std::vector<dao::world::TriggerVolume> trigger_volumes;
+      std::vector<bool> trigger_inside;
+      bool triggers_ready = false;
 
       // ``DAO_SIM_INPUT`` injects synthetic key events into the real handler, so
       // the input path can be exercised without a keyboard: "5:f:1,6:f:0".
@@ -3653,6 +3692,9 @@ int main(int argc, char** argv) {
                                           {player_x, player_y, player_z});
               walk_body->settle();
               player_z = walk_body->position()[2];
+              trigger_volumes = dao::world::read_trigger_volumes(area);
+              trigger_inside.assign(trigger_volumes.size(), false);
+              triggers_ready = true;
               if (std::getenv("DAO_WALK_DEBUG") != nullptr) {
                 std::printf("walk: physics %s bodies %zu at (%.2f, %.2f, %.2f)\n",
                             walk_body->collisions ? "jolt" : "null",
@@ -3685,6 +3727,21 @@ int main(int argc, char** argv) {
                     player_x + dx, player_y + dy, refusal);
               }
               blocked += 1.0;
+            }
+          }
+          if (triggers_ready) {
+            for (std::size_t index = 0; index < trigger_volumes.size(); ++index) {
+              const bool inside = dao::world::trigger_contains(
+                  trigger_volumes[index], player_x, player_y);
+              if (inside && !trigger_inside[index]) {
+                std::printf("trigger entered: %s at (%.2f, %.2f)\n",
+                            trigger_volumes[index].tag.c_str(), player_x, player_y);
+                std::fflush(stdout);
+                fire_trigger_volume(manager, area, trigger_volumes[index],
+                                    area.tag.value_or(area_name));
+                std::fflush(stdout);
+              }
+              trigger_inside[index] = inside;
             }
           }
           // Area (x, y, z) -> render (x, z, -y); look a little above the feet.

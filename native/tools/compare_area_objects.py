@@ -156,6 +156,10 @@ def digest(area) -> int:
         hash_optional_integer(hasher, item.room_id)
         hash_optional_text(hasher, item.sound)
         hash_optional_integer(hasher, item.group)
+        hasher.u32(len(item.geometry))
+        for point in item.geometry:
+            for component in point:
+                hasher.f64(component)
 
     hasher.u32(len(area.variables))
     active: set[int] = set()

@@ -169,6 +169,12 @@ void hash_object(Fnv1a64& hasher, const AreaObject& object) {
   hash_optional_integer(hasher, object.room_id);
   hash_optional_text(hasher, object.sound);
   hash_optional_integer(hasher, object.group);
+  hasher.u32(static_cast<std::uint32_t>(object.geometry.size()));
+  for (const auto& point : object.geometry) {
+    for (const auto component : point) {
+      hasher.f64(component);
+    }
+  }
 }
 
 [[nodiscard]] std::string digest(const AreaObjects& area) {

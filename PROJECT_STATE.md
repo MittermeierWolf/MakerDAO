@@ -1727,6 +1727,31 @@ of reference and data.
   parity unchanged (`85c14e4479a5b57e` both sides). **ctest 38/38**,
   `pytest` 428.
 
+### Completed (phase 42.11 — trigger volumes fire the gameplay script)
+
+- **Trigger geometry is the ARE `Geometry` list.** A placed trigger row has a
+  polygon of 3+ points relative to the trigger position; local XY is the polygon,
+  each vertex Z is its terrain height (the polygon lies on the ground; containment
+  ignores Z, vertical prism). `AreaObject.geometry` (C++ and Python) carries it;
+  `compare_area_objects.py` and `dao-area-objects` hash it; digest parity over all
+  680 areas.
+- **The ARE also holds tagless, template-less polygons** (editor volumes with no
+  `.utt`/script): 42 of the 60 temple trigger rows have no tag/template and are
+  skipped by `read_trigger_volumes`.
+- **Walking fires the game's trigger script.** `dao::world::read_trigger_volumes` /
+  `trigger_contains` (inverse quaternion, even-odd crossing test) plus
+  `run_trigger_event` (join the ARE row to its `.utt`, run `EventScript` in the VM
+  with `trigger_enter`, event type 8). `dao-area-view --path 0.42 2.72 0 27` in
+  `urn200ar_ruined_temple` now crosses the real volumes `gen00tr_talk` (step 153,
+  168 instructions, halted retn) and `gentr_party_trigger` (step 256, 72
+  instructions, halted retn); interactive walking prints `trigger entered` when
+  crossing into the polygon (measured from `--at 0 24.5 1 --walk --auto-forward
+  --frames 150` at `(1.18, 26.23)`).
+- Python oracle `src/dao_port/trigger_volume.py` (`read_trigger_volumes`,
+  `trigger_contains`, `polygon_area`, `polygon_perimeter`) + `tests/test_trigger_volume.py`;
+  C++ hermetic `native/tests/trigger_volume_tests.cpp`. **ctest 39/39**,
+  `pytest` 431.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
@@ -1978,8 +2003,16 @@ controller, real actors from the `.phy` as dynamic compound bodies).
    float32 0.05, equal to Jolt's `cDefaultConvexRadius = 0.05f`; the reader now
    exposes `skin_width` and `BodyDesc::convex_radius` hands it to Jolt, so no
    tuning was needed.
-7. **Next:** decide how scripts/gameplay react to physics (the player is still
-   a camera capsule, not a creature).
+7. ~~**Scripts/gameplay react to walking** (phase 42.11).~~ **done:** the ARE
+   trigger polygon is read (C++ + Python) and the shell fires the trigger's
+   `.utt` EventScript with event 8 when the walking capsule enters it
+   (`--path` reports the crossed volumes and their script runs; interactive
+   prints `trigger entered`). Real trigger volumes in the temple: `gen00tr_talk`
+   and `gentr_party_trigger` on the spawn → (0, 27) route.
+8. **Next:** let triggers and dialogue touch the game state (the player is still
+   a camera capsule, not a creature): spawn the origin's creature as the walking
+   body / party, and let `DoAreaTransition` switch the loaded area instead of
+   only recording the request.
 
 Recommended order (phase 39, historical):
 
