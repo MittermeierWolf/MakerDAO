@@ -163,6 +163,9 @@ def test_kind_specific_fields_are_kept() -> None:
     placeable = area.of_kind("placeable")[0]
     waypoint = area.of_kind("waypoint")[0]
     sound = area.of_kind("sound")[0]
+    trigger = area.of_kind("trigger")[0]
+
+    assert trigger.geometry == ((1.0, 2.0, 3.0),)
 
     assert placeable.room_id == 262147
     assert placeable.active is True

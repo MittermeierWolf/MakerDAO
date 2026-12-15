@@ -53,6 +53,10 @@ struct AreaObject {
   std::optional<std::int64_t> room_id;
   std::optional<std::string> sound;
   std::optional<std::int64_t> group;
+  /// Trigger polygon vertices from the ARE ``Geometry`` list: offsets relative
+  /// to ``position`` in local XY, Z being the terrain height of the vertex.
+  /// Only trigger rows with geometry carry it.
+  std::vector<std::array<double, 3>> geometry;
   /// The object's own ``VarTable``; on a trigger these override the template defaults.
   std::vector<AreaVariable> variables;
 };

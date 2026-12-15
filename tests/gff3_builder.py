@@ -93,8 +93,10 @@ class GFF3Writer:
         pending: list[int] = []
         for name, type_id, value in spec.get("fields", []):  # type: ignore[union-attr]
             if type_id == LIST:
-                offset = len(self.list_indices) * 4
                 children = [self.add_struct(child) for child in value]  # type: ignore[union-attr]
+                # Nested lists append their own slots while recursing, so the outer
+                # list's offset must be taken after the children are built.
+                offset = len(self.list_indices) * 4
                 self.list_indices.append(len(children))
                 self.list_indices.extend(children)
                 field_value = offset

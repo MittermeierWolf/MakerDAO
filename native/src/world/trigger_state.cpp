@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "dao/gff3/gff3.hpp"
+#include "dao/content/ncs.hpp"
+#include "dao/content/script_vm.hpp"
 #include "dao/world/area_templates.hpp"
 
 namespace dao::world {
@@ -104,6 +106,45 @@ TriggerState build_trigger_state(const AreaObject& object,
     state.variables[variable.name] = std::move(value);
   }
   return state;
+}
+
+TriggerRunResult run_trigger_event(const TriggerState& state, const AreaObject& object,
+                                   const content::ResourceManager& manager,
+                                   const content::GameState& game_state,
+                                   std::int32_t event_type) {
+  if (state.event_script.empty()) {
+    throw TriggerStateError("trigger " + state.tag + " names no event script");
+  }
+  const auto script_bytes = manager.read(state.event_script + ".ncs");
+  const auto script = content::read_ncs_bytes(script_bytes, state.event_script);
+
+  content::Machine machine(script, state.variables);
+  content::GameEvent event;
+  event.kind = "trigger_enter";
+  event.creator = content::ObjectRef{state.tag, "trigger"};
+  event.type_id = event_type;
+  machine.set_event(event);
+  content::ObjectState trigger_object;
+  trigger_object.tag = state.tag;
+  trigger_object.kind = "trigger";
+  trigger_object.active = object.active.value_or(true);
+  machine.set_objects({{state.tag, trigger_object}});
+  machine.set_state(game_state);
+
+  TriggerRunResult run;
+  try {
+    run.result = machine.run(script_bytes);
+  } catch (const content::UnimplementedRoutine& error) {
+    run.result = machine.result();
+    run.result.halted = "unimplemented";
+    run.error = error.what();
+    run.routine = error.routine();
+  } catch (const content::ScriptVmError& error) {
+    run.result = machine.result();
+    run.result.halted = "error";
+    run.error = error.what();
+  }
+  return run;
 }
 
 }  // namespace dao::world
