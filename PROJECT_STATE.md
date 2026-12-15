@@ -1752,6 +1752,37 @@ of reference and data.
   C++ hermetic `native/tests/trigger_volume_tests.cpp`. **ctest 39/39**,
   `pytest` 431.
 
+### Completed (phase 42.12 — the player's creature body walks)
+
+- **The origin's creature template is now the visible walking body.**
+  `dao-area-view --player <utc>` (e.g. `player_placeholder_human_m`) loads the
+  `player_placeholder_{human,elf,dwarf}_{m,f}.utc` template from
+  `modules/single player/data/designercreatures.erf`, assembles it through the
+  same `assemble_body` path as placed actors (6 meshes / ~11,100 vertices:
+  boots, chest, gloves, face, eyes, lashes — `default_player.utc` is in a
+  protected Addin and stays unreadable), poses it with the standing idle clip
+  (`cs_crowd.idle01`), and draws it at the walking capsule's feet. Walking
+  turns the body toward the actual displacement (`player_yaw`).
+- **`dao-game` passes the origin's template to the viewer:** Human Noble / Mage
+  → `player_placeholder_human_m`, Dalish / City Elf →
+  `player_placeholder_elf_m`, Dwarf Noble / Commoner →
+  `player_placeholder_dwarf_m`; verified with `--dry-run --pick 2` (Dalish Elf
+  launches `--area bed200ar_dalish_camp --player player_placeholder_elf_m`).
+  All three placeholders assemble cleanly in `urn200ar_ruined_temple` (11,126 /
+  11,176 / 11,206 vertices).
+- **Fixed the camera-only spawn fallback:** without `--at`, interactive used to
+  start at the render-space centre with Y/Z swapped; it now starts at the first
+  placed creature (the party spawn, like `--walk-test`) or converts the centre
+  back to area coordinates.
+- **The player mesh is uploaded once and posed through the draw transform**
+  (model-space vertices, `view_projection * placement` and a rotation-only
+  normal matrix), so walking neither rewrites 11k vertices per frame nor makes
+  the Vulkan cache destroy/recreate six GPU buffers every frame.
+  Measured: 30 frames in software ≈ 4 s including area load; Vulkan offscreen
+  30 frames ≈ 3 s including load.
+- Docs: `docs/native/phase-42-physics-and-state.md` gap 3 and step 7 updated.
+  **ctest 39/39**, `pytest` 431.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
@@ -2009,10 +2040,18 @@ controller, real actors from the `.phy` as dynamic compound bodies).
    (`--path` reports the crossed volumes and their script runs; interactive
    prints `trigger entered`). Real trigger volumes in the temple: `gen00tr_talk`
    and `gentr_party_trigger` on the spawn → (0, 27) route.
-8. **Next:** let triggers and dialogue touch the game state (the player is still
-   a camera capsule, not a creature): spawn the origin's creature as the walking
-   body / party, and let `DoAreaTransition` switch the loaded area instead of
-   only recording the request.
+8. ~~**Player body** (phase 42.12).~~ **done:** `dao-area-view --player <utc>`
+   spawns the origin's `player_placeholder_*` creature (assembled through
+   `assemble_body`, posed with the standing idle clip) at the walking capsule
+   and turns it toward the movement; `dao-game` passes the origin's template
+   (`human_m` / `elf_m` / `dwarf_m`). The mesh is uploaded once and moved via
+   the draw transform. Interactive without `--at` now spawns at the first
+   placed creature instead of the swapped render-space centre.
+9. **Next:** make triggers/dialogue change the world: let `DoAreaTransition`
+   actually switch the loaded area (rebuild scene, nav, physics, triggers for
+   the destination and resume at the named waypoint), and give the script VM a
+   real party/game state (the player creature is one member; dialogue and
+   triggers can read/write persistent state).
 
 Recommended order (phase 39, historical):
 

@@ -998,6 +998,290 @@ struct Accumulator {
   }
 };
 
+/// The visible player body: the origin's creature template assembled like any
+/// placed actor, kept in model space (Y-up bind pose) and moved by the walking
+/// capsule every frame. Each frame the stored model vertices are transformed by
+/// the current placement into ``live`` meshes and drawn with their own
+/// materials, independent of the static scene.
+struct PlayerBody {
+  bool active = false;
+  std::string template_resref;
+  std::string tag = "player";
+  Accumulator geometry;
+  std::vector<dao::render::MeshData> live;
+  std::vector<dao::render::DrawItem> items;
+  std::array<double, 3> position{0.0, 0.0, 0.0};
+  std::array<double, 4> orientation{0.0, 0.0, 0.0, 1.0};
+
+  void set_pose(const std::array<double, 3>& at_position,
+                const std::array<double, 4>& at_orientation) {
+    position = at_position;
+    orientation = at_orientation;
+  }
+
+  /// Draw the creature at its current pose. The mesh stays in model space and
+  /// is uploaded once; the placement is folded into each draw's transform, and
+  /// a rotation-only matrix feeds the shading normals (matching the static
+  /// actors' world-space normals without re-uploading dynamic vertices).
+  void draw(dao::render::Backend& backend, const Mat4& view_projection) {
+    if (!active || live.size() != geometry.batches.size()) {
+      return;
+    }
+    const Mat4 world = Mat4::multiply(y_up_to_z_up(),
+                                      dao::render::placement_matrix(position, orientation));
+    const Mat4 combined = Mat4::multiply(view_projection, world);
+    Mat4 normal_matrix = world;
+    normal_matrix.m[12] = 0.0F;
+    normal_matrix.m[13] = 0.0F;
+    normal_matrix.m[14] = 0.0F;
+    std::size_t index = 0;
+    for (const auto& entry : geometry.batches) {
+      auto item = items[index];
+      item.mesh = &live[index];
+      item.transform = combined;
+      item.normals = normal_matrix;
+      backend.draw(item);
+      ++index;
+    }
+  }
+};
+
+/// Assemble one creature template (``.utc``) into the player's model-space
+/// batches. Returns false and fills ``error`` when the template, appearance or
+/// meshes cannot be read.
+bool build_player_body(PlayerBody& body, const ResourceManager& manager,
+                       const AppearanceTable& appearances, VariationTables& tables,
+                       std::string_view template_name,
+                       const dao::world::Animation* pose_animation, double pose_time,
+                       std::string& error) {
+  std::string entry(template_name);
+  if (entry.find('.') == std::string::npos) {
+    entry += ".utc";
+  }
+  const auto resolution = manager.resolve(entry);
+  if (resolution.missing()) {
+    error = "player template " + entry + " not found";
+    return false;
+  }
+  dao::gff3::GFF3File document;
+  try {
+    document =
+        dao::gff3::parse_gff3(manager.read_resolution(resolution), resolution.winner->name);
+  } catch (const std::exception& problem) {
+    error = "player template " + entry + " unreadable: " + problem.what();
+    return false;
+  }
+  if (!document.root) {
+    error = "player template " + entry + " has no root";
+    return false;
+  }
+  const auto type_id = appearance_type(*document.root);
+  const auto* appearance = type_id ? appearances.lookup(*type_id) : nullptr;
+  if (appearance == nullptr) {
+    error = "player appearance not in apr_base.gda";
+    return false;
+  }
+  HeadMorph morph;
+  if (const auto* appearance_data = document.root->find("Appearance Data");
+      appearance_data != nullptr) {
+    if (const auto* structure =
+            std::get_if<dao::gff3::StructPtr>(&appearance_data->value.storage);
+        structure != nullptr && *structure) {
+      if (const auto* head_morph = (*structure)->find("HeadMorph"); head_morph != nullptr) {
+        morph = read_head_morph(manager,
+                                trim_nul(std::get<std::string>(head_morph->value.storage)));
+      }
+    }
+  }
+  std::vector<std::string> meshes = appearance->mesh_names();
+  bool wears_helmet = false;
+  if (appearance->model.empty()) {
+    const auto parts = dao::world::assemble_body(document, *appearance,
+                                                dao::world::gender_code(*document.root),
+                                                manager, tables);
+    meshes.clear();
+    for (const auto& part : parts) {
+      if (!morph.meshes.empty() && part.item.rfind("head:", 0) == 0) {
+        continue;
+      }
+      meshes.insert(meshes.end(), part.meshes.begin(), part.meshes.end());
+    }
+    for (const auto& part : parts) {
+      if ((part.variation.slot == "hlm" || part.variation.slot == "hlh") && !part.meshes.empty()) {
+        wears_helmet = true;
+        break;
+      }
+    }
+  }
+  if (!morph.meshes.empty()) {
+    std::vector<std::string> morph_entries;
+    for (const auto& mesh : morph.meshes) {
+      if (wears_helmet && mesh.find("_har_") != std::string::npos) {
+        continue;
+      }
+      morph_entries.push_back(mesh + ".mmh");
+    }
+    const auto is_generic_head = [](const std::string& mesh) {
+      return mesh.find("_uhm_") != std::string::npos || mesh.find("_uem_") != std::string::npos ||
+             mesh.find("_ulm_") != std::string::npos;
+    };
+    meshes.erase(std::remove_if(meshes.begin(), meshes.end(), is_generic_head), meshes.end());
+    for (const auto& morph_entry : morph_entries) {
+      if (std::find(meshes.begin(), meshes.end(), morph_entry) == meshes.end()) {
+        meshes.push_back(morph_entry);
+      }
+    }
+  }
+  {
+    // Same variant de-duplication as the placed actors: keep the first ``_0`` of
+    // each base mesh so LOD variants are not drawn on top of each other.
+    std::vector<std::string> unique;
+    std::set<std::string> seen;
+    for (const auto& mesh : meshes) {
+      std::string base = mesh;
+      const auto dot = base.rfind(".mmh");
+      if (dot != std::string::npos) {
+        base.resize(dot);
+      }
+      const auto underscore = base.rfind('_');
+      if (underscore != std::string::npos) {
+        const auto suffix = base.substr(underscore + 1);
+        if (!suffix.empty() &&
+            std::all_of(suffix.begin(), suffix.end(),
+                        [](unsigned char character) { return std::isdigit(character) != 0; })) {
+          base.resize(underscore);
+        }
+      }
+      if (!seen.insert(base).second) {
+        continue;
+      }
+      unique.push_back(mesh);
+    }
+    meshes = std::move(unique);
+  }
+  body.geometry.begin_actor();
+  bool any = false;
+  for (const auto& mesh_name : meshes) {
+    const auto hierarchy_resolution = manager.resolve(mesh_name);
+    if (hierarchy_resolution.missing()) {
+      continue;
+    }
+    const auto hierarchy_bytes = manager.read_resolution(hierarchy_resolution);
+    dao::world::ModelHierarchy hierarchy;
+    try {
+      hierarchy = dao::world::parse_mmh(hierarchy_bytes, mesh_name);
+    } catch (const std::exception&) {
+      continue;
+    }
+    const std::string mesh_entry = hierarchy.mesh_name.find('.') == std::string::npos
+                                       ? hierarchy.mesh_name + ".msh"
+                                       : hierarchy.mesh_name;
+    const auto mesh_resolution = manager.resolve(mesh_entry);
+    if (mesh_resolution.missing()) {
+      continue;
+    }
+    dao::world::Mesh mesh;
+    try {
+      mesh = dao::world::parse_msh(manager.read_resolution(mesh_resolution), hierarchy.mesh_name);
+    } catch (const std::exception&) {
+      continue;
+    }
+    auto model = dao::world::build_render_model(mesh, hierarchy);
+    const auto skin = dao::world::read_skin_data(mesh);
+    if (pose_animation != nullptr) {
+      try {
+        const auto skeleton = dao::world::parse_skeleton(hierarchy_bytes, mesh_name);
+        if (skeleton.bone_count > 0) {
+          const auto worlds = dao::world::node_world_poses(
+              skeleton, dao::world::sample_poses(*pose_animation, skeleton, pose_time));
+          const auto positions = dao::world::deform(model, skin, hierarchy, skeleton, worlds);
+          const auto normals =
+              dao::world::deform_normals(model, skin, hierarchy, skeleton, worlds);
+          for (std::size_t submesh_index = 0; submesh_index < model.submeshes.size();
+               ++submesh_index) {
+            if (submesh_index >= positions.size()) {
+              break;
+            }
+            auto& vertices = model.submeshes[submesh_index].vertices;
+            const auto& xyz = positions[submesh_index];
+            for (std::size_t vertex = 0;
+                 vertex < vertices.size() && vertex * 3 + 2 < xyz.size(); ++vertex) {
+              vertices[vertex].px = xyz[vertex * 3];
+              vertices[vertex].py = xyz[vertex * 3 + 1];
+              vertices[vertex].pz = xyz[vertex * 3 + 2];
+              if (submesh_index < normals.size() &&
+                  vertex * 3 + 2 < normals[submesh_index].size()) {
+                vertices[vertex].nx = normals[submesh_index][vertex * 3];
+                vertices[vertex].ny = normals[submesh_index][vertex * 3 + 1];
+                vertices[vertex].nz = normals[submesh_index][vertex * 3 + 2];
+              }
+            }
+          }
+        }
+      } catch (const std::exception&) {
+        // A missing/broken clip leaves the bind pose; the body is still valid.
+      }
+    }
+    body.geometry.append(model, Mat4{}, &skin, &hierarchy);
+    any = true;
+  }
+  if (!any || body.geometry.batches.empty()) {
+    error = "player template " + entry + " has no renderable meshes";
+    return false;
+  }
+  float hair_colour[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+  float skin_colour[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+  float eye_colour[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+  const bool hair_ok = read_tint(manager, morph.hair_tint, 14000, hair_colour);
+  const bool skin_ok = read_tint(manager, morph.skin_tint, 14006, skin_colour);
+  const bool eye_ok = read_tint(manager, morph.eye_tint, 14000, eye_colour);
+  body.live.reserve(body.geometry.batches.size());
+  body.items.reserve(body.geometry.batches.size());
+  for (auto& entry_batch : body.geometry.batches) {
+    const std::string& name = entry_batch.first;
+    auto& batch = entry_batch.second;
+    static_cast<void>(
+        load_diffuse(manager, name, batch.texture, batch.alpha_test, batch.tint_class,
+                     batch.tint_mask));
+    const float* source = nullptr;
+    if (batch.tint_class == 1 && hair_ok) {
+      source = hair_colour;
+      batch.tint_luminance = true;
+    } else if (batch.tint_class == 2 && skin_ok) {
+      auto material_name = name;
+      std::transform(material_name.begin(), material_name.end(), material_name.begin(),
+                     [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+      if (batch.tint_mask.width > 0 || material_name.find("_nud") != std::string::npos ||
+          material_name.find("_hed") != std::string::npos ||
+          material_name.find("_hnd") != std::string::npos) {
+        source = skin_colour;
+      }
+    } else if (batch.tint_class == 3 && eye_ok) {
+      source = eye_colour;
+    }
+    if (source != nullptr) {
+      std::copy(source, source + 4, batch.tint);
+    }
+    dao::render::DrawItem item;
+    item.texture = batch.texture.width > 0 ? &batch.texture : nullptr;
+    item.tint_mask = batch.tint_mask.width > 0 ? &batch.tint_mask : nullptr;
+    item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit;
+    item.alpha_test = batch.alpha_test;
+    item.debug_name = name.c_str();
+    std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
+    item.tint_luminance = batch.tint_luminance;
+    item.colour = batch.colour;
+    body.items.push_back(item);
+    dao::render::MeshData live_mesh;
+    live_mesh.indices = batch.indices;
+    live_mesh.vertices = batch.vertices;
+    body.live.push_back(std::move(live_mesh));
+  }
+  body.active = true;
+  body.template_resref = std::move(entry);
+  return true;
+}
+
 /// Draws the on-screen HUD: area, mode, position and the control reminder.
 ///
 /// Text is the runtime's own 5x7 font (``dao/ui/font5x7.hpp``). The engine's glyphs live
@@ -1498,6 +1782,9 @@ int main(int argc, char** argv) {
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
+  // ``--player <utc>`` spawns the origin's creature as the visible walking body
+  // (``player_placeholder_human_m`` etc); empty keeps the old camera-only view.
+  std::string player_template;
   // ``--talk`` starts the conversation with the nearest creature that has one, and
   // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
   // verified in a still frame without a keyboard.
@@ -1605,6 +1892,8 @@ int main(int argc, char** argv) {
       supersample = std::max(1, std::stoi(argv[++index]));
     } else if (argument == "--idle") {
       idle = true;
+    } else if (argument == "--player" && index + 1 < argc) {
+      player_template = argv[++index];
     } else if (argument == "--anim" && index + 1 < argc) {
       anim_name = argv[++index];
     } else if (argument == "--time" && index + 1 < argc) {
@@ -3302,12 +3591,64 @@ int main(int argc, char** argv) {
     std::cout << "materials " << accumulator.batches.size() << " (" << textured
               << " with diffuse texture, " << tinted << " tinted)\n";
 
+    // Where the player stands in area coordinates: the explicit ``--at`` point
+    // when given, otherwise the first placed creature (the party's spawn, the
+    // same anchor ``--walk-test`` uses), otherwise the area centre converted
+    // back from the renderer's Y-up space.
+    PlayerBody player_body;
+    std::array<double, 3> player_start{0.0, 0.0, 0.0};
+    if (has_look_at) {
+      player_start = look_at;
+    } else if (!creatures.empty()) {
+      player_start = creatures.front()->position;
+    } else {
+      player_start = {static_cast<double>(center_x), -static_cast<double>(center_z),
+                      static_cast<double>(center_y)};
+    }
+    if (!player_template.empty()) {
+      // Pose the body with the standing idle clip (or ``--anim`` when given)
+      // instead of leaving the modular parts in their bind A-pose.
+      std::optional<dao::world::Animation> player_animation;
+      const dao::world::Animation* player_animation_ptr = nullptr;
+      double player_animation_time = 0.0;
+      if (animation.has_value()) {
+        player_animation_ptr = &*animation;
+        player_animation_time = anim_time;
+      } else {
+        const std::string idle_clip = "cs_crowd.idle01.ani";
+        const auto idle_resolution = manager.resolve(idle_clip);
+        if (!idle_resolution.missing()) {
+          try {
+            player_animation = dao::world::parse_ani(
+                dao::content::read_entry_payload(manager.root() / idle_resolution.winner->container,
+                                                 idle_resolution.winner->name),
+                idle_clip);
+            player_animation_ptr = &*player_animation;
+          } catch (const std::exception&) {
+            player_animation.reset();
+          }
+        }
+      }
+      std::string player_error;
+      if (!build_player_body(player_body, manager, appearances, tables, player_template,
+                             player_animation_ptr, player_animation_time, player_error)) {
+        std::cerr << "dao-area-view: " << player_error << '\n';
+        return 1;
+      }
+      player_body.set_pose(player_start, {0.0, 0.0, 0.0, 1.0});
+      std::cout << "player " << player_template << " meshes "
+                << player_body.geometry.batches.size() << " vertices "
+                << player_body.geometry.vertices.size() << " at (" << player_start[0] << ", "
+                << player_start[1] << ", " << player_start[2] << ")\n";
+    }
+
     auto draw_scene = [&](const dao::render::Mat4& view_projection) {
       backend.begin_frame(render_width, render_height, dao::render::Color{24, 26, 30, 255});
       for (auto& entry : items) {
         entry.transform = view_projection;
         backend.draw(entry);
       }
+      player_body.draw(backend, view_projection);
     };
     draw_scene(projection);
 
@@ -3349,9 +3690,10 @@ int main(int argc, char** argv) {
         return 1;
       }
 
-      double player_x = has_look_at ? look_at[0] : static_cast<double>(center_x);
-      double player_y = has_look_at ? look_at[1] : static_cast<double>(center_y);
-      double player_z = has_look_at ? look_at[2] : static_cast<double>(center_z);
+      double player_x = player_start[0];
+      double player_y = player_start[1];
+      double player_z = player_start[2];
+      double player_yaw = 0.0;
       double cam_yaw = yaw_angle;
       double cam_pitch = pitch_angle;
       // Free-fly state: the camera detaches from the player and moves along its
@@ -3711,9 +4053,14 @@ int main(int argc, char** argv) {
               const auto after = walk_body->character->move(direction, walk_speed, dt);
               const double moved = std::hypot(after[0] - before[0], after[1] - before[1]);
               if (moved > 1e-4) {
+                const double moved_x = after[0] - before[0];
+                const double moved_y = after[1] - before[1];
                 player_x = after[0];
                 player_y = after[1];
                 player_z = after[2];
+                // Face the actual displacement (the scene models face area +Y at
+                // identity; a yaw of a around Z maps +Y to (-sin a, cos a)).
+                player_yaw = std::atan2(-moved_x, moved_y);
                 travelled += moved;
               } else {
                 refusal = walk_body->collisions ? "blocked by collision" : "no nav cell";
@@ -3743,6 +4090,11 @@ int main(int argc, char** argv) {
               }
               trigger_inside[index] = inside;
             }
+          }
+          if (player_body.active) {
+            const double half_yaw = 0.5 * player_yaw;
+            player_body.set_pose({player_x, player_y, player_z},
+                                 {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)});
           }
           // Area (x, y, z) -> render (x, z, -y); look a little above the feet.
           const std::array<double, 3> walk_target{player_x, player_z + 1.5, -player_y};
