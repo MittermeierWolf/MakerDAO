@@ -33,6 +33,7 @@ _XML = b"""<NXUSTREAM2>
       <NxShapeDesc name="box">
         <localPose>2 0 0  0 2 0  0 0 2  1 2 3</localPose>
         <group>7</group>
+        <skinWidth>0.050000001</skinWidth>
       </NxShapeDesc>
     </NxBoxShapeDesc>
   </NxActorDesc>
@@ -63,6 +64,7 @@ def test_reads_mesh_instances_and_primitives(tmp_path: Path) -> None:
     assert actor.primitives[0].group == 7
     assert actor.primitives[0].dimensions == (1.0, 2.0, 3.0)
     assert actor.primitives[0].pose[9:] == (11.0, 22.0, 33.0)
+    assert actor.primitives[0].skin_width == pytest.approx(0.05)
 
 
 def test_builds_world_space_triangle_soup(tmp_path: Path) -> None:

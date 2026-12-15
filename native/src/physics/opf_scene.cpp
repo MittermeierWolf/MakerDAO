@@ -334,6 +334,7 @@ struct Bounds {
     }
     shape.group = integer_text(base->child_text("group"));
     shape.name = attribute_or(*base, "name");
+    shape.skin_width = first_float(child_text(base, "skinWidth"));
   }
   if (const auto dimensions = attribute_view(element, "dimensions");
       dimensions && !dimensions->empty()) {
@@ -446,6 +447,7 @@ struct Bounds {
       }
       primitive.radius = first_float(attribute_view(node, "radius"));
       primitive.height = first_float(attribute_view(node, "height"));
+      primitive.skin_width = first_float(child_text(base, "skinWidth"));
       actor.primitives.push_back(std::move(primitive));
     }
   });

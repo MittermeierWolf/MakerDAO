@@ -90,8 +90,15 @@ void add_collision_scene(World& world, const CollisionScene& scene) {
             continue;
           }
           desc.shape = BodyShape::box;
+          // The `.opf` XML box descriptors keep their existing halving until
+          // measured against the level geometry like the `.phy` ones were.
           for (std::size_t axis = 0; axis < 3; ++axis) {
             desc.half_extents[axis] = (*primitive.dimensions)[axis] / 2.0;
+          }
+          // The game's shapes carry PhysX skinWidth 0.05 (measured across all
+          // sampled `.opf` files), equal to Jolt's default convex radius.
+          if (primitive.skin_width) {
+            desc.convex_radius = *primitive.skin_width;
           }
           break;
         case OpfShapeKind::sphere:

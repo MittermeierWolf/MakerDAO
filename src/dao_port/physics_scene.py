@@ -55,6 +55,7 @@ class PhysicsShape:
     height: float | None
     dimensions: Vector | None
     name: str
+    skin_width: float | None = None
 
 
 @dataclass(frozen=True)
@@ -145,6 +146,9 @@ def _read_shape(tag: str, element: ET.Element) -> PhysicsShape:
         height=_first_float(element.get("height")),
         dimensions=dimensions,
         name=name,
+        skin_width=(
+            _first_float(base.findtext("skinWidth")) if base is not None else None
+        ),
     )
 
 
@@ -261,6 +265,7 @@ def actors_to_dict(scene: PhysicsScene, limit: int | None = None) -> list[dict[s
                     "height": shape.height,
                     "dimensions": list(shape.dimensions) if shape.dimensions else None,
                     "name": shape.name,
+                    "skin_width": shape.skin_width,
                 }
                 for shape in actor.shapes
             ],

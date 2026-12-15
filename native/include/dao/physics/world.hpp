@@ -62,6 +62,11 @@ struct BodyDesc {
   std::array<double, 3> half_extents{};
   double radius = 0.0;
   double height = 0.0;
+  /// Convex corner radius of a box (and future convex hull). Jolt's default
+  /// ``cDefaultConvexRadius`` is 0.05 m, the same number the game's `.opf`
+  /// shapes carry as PhysX ``skinWidth`` (``0.050000001`` = float32 0.05), and
+  /// a box face still reaches its half extent along the axes.
+  double convex_radius = 0.05;
   std::vector<float> vertices;        ///< mesh: xyz float triples
   std::vector<std::uint32_t> triangles;  ///< mesh: index triples
   double density = 1000.0;            ///< dynamic convex bodies only (kg/m^3)

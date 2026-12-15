@@ -151,3 +151,9 @@ space):
   extents the boxes sit on the floor and match the mesh; full extents float
   half a height above it. `world_builder.cpp` treats `.phy` box dims as half
   extents; `.opf` box semantics are still unmeasured.
+- **`.opf` shapes carry PhysX `skinWidth`**: every `NxShapeDesc` in the shipped
+  `.opf` scenes has `<skinWidth>0.050000001</skinWidth>` (float32 `0.05`;
+  measured in 28 `.opf` files, 18,888 shapes, one value). Jolt's default
+  convex radius is also 0.05 m (`cDefaultConvexRadius`), so the reader exposes
+  `skin_width` and the box shape is built with that convex radius. `.phy`
+  shapes have no skinWidth field.

@@ -52,8 +52,10 @@ Next steps, in order:
    bodies (1,437 shapes) and pushes an ash wraith 0.83 m (phase 42.7). Placed
    props are resolved too (phase 42.9): 64 placeables / 128 shapes enter the
    world as static bodies in the shell (5,318 bodies) or as dynamic compound
-   bodies with `dao-physics-props --dynamic`. Next: tune the 0.05 m convex
-   radius against PhysX 2.8's `skinWidth`.
+   bodies with `dao-physics-props --dynamic`. PhysX `skinWidth` is 0.05 in the
+   `.opf` data, equal to Jolt's default convex radius (phase 42.10). Next:
+   decide how scripts/gameplay react to physics (the player is still a camera
+   capsule, not a creature).
 
 ## Objective
 
@@ -1494,11 +1496,12 @@ of reference and data.
 - `native/tools/dao-physics-drop.cpp` (`dao-physics-drop`): resolves the area,
   builds the Jolt world (5,190 static bodies in `lak401d`: 246 meshes + 2,344
   `.opf` primitives + ~2,600 model bodies) and drops a dynamic box.
-- Test in `lak401d`: the box **collides and sleeps** on the flat floor. At `(-15, 120)`
-  (`height_at` floor = 14.113) the box's collision surface is within **0.2 mm**
-  of the oracle; at `(10, 120)` likewise (4 mm). The remaining **+5 cm** from the center is
-  Jolt's default `convex radius` (0.05 m, collision skin), to be tuned against
-  PhysX 2.8's `skinWidth` in a later step.
+- Test in `lak401d`: the box **collides and sleeps** on the flat floor. At `(10, 120)`
+  the box's collision surface is within 0.2 mm of the oracle. The **+5 cm** seen then
+  was *not* Jolt's convex radius (resolved in phase 42.10: convex radius rounds box
+  corners inward and the faces still reach the half extent; the offset disappeared
+  with the `.phy` box half-extent fix of phase 42.9, and after it the drop rests at
+  `14.11317` against the oracle `14.113`).
 - The handoff point `(-11.52, 16.40)` is a **ramp** (the box slides and, from the
   top, slides out of the world); the old reading "floor 1.256 vs 3.83" was
   two different coordinate systems — collision and visual are coherent
@@ -1696,6 +1699,32 @@ of reference and data.
 - Hermetic test `test_placeable_bodies` in `physics-world` (static box blocks
   the character; dynamic compound box rests and is pushed) and Python
   `tests/test_placeable_collision.py` mesh-name rules. **ctest 38/38**,
+  `pytest` 428.
+
+### Completed (phase 42.10 — PhysX `skinWidth` vs Jolt convex radius)
+
+- **The game data answers it: `skinWidth` is 0.05 m.** Every `.opf` shape
+  descriptor carries `<skinWidth>0.050000001</skinWidth>` (= float32 `0.05`):
+  verified across 28 sampled `.opf` files (including `lak401d`, `den510c`,
+  `brc*`, `ost*`, `oth*`) — **18,888 shapes, one single value**; `lak401d.opf`
+  alone has 2,590 shapes. Jolt's `cDefaultConvexRadius` (`PhysicsSettings.h:16`)
+  is also `0.05f`, so the two numbers already agree.
+- **They are different mechanisms, and the old "+5 cm" worry was false.**
+  Jolt's convex radius rounds box corners *inward*; the box faces still reach
+  the half extent. Measured: `dao-physics-drop --area lak401d --at 0 235` rests
+  with centre `18.493414` for half extent 0.5 → bottom `17.993414`, equal to the
+  `.opf`/soup floor `17.993` (no gap, no 5 cm). The old 4 cm offset at
+  `(10, 120)` disappeared with the `.phy` box fix of phase 42.9.
+- **The value is now read and honoured instead of assumed:**
+  `OpfShape`/`CollisionPrimitive` (C++ and the Python `physics_scene`/
+  `collision_scene` oracles) expose `skin_width` from `<skinWidth>`;
+  `BodyDesc::convex_radius` (default 0.05) is passed to Jolt's
+  `BoxShapeSettings`; `add_collision_scene` sets it from the `.opf` shape.
+  `.phy` shapes have no skinWidth field (kept at the 0.05 default, matching the
+  `.opf` value). `.opf` box `dimensions` semantics remain unmeasured.
+- Tests: `test_opf` (C++) and `test_physics_scene`/`test_collision_scene`
+  (Python) parse `<skinWidth>0.050000001</skinWidth>` and assert 0.05; probe
+  parity unchanged (`85c14e4479a5b57e` both sides). **ctest 38/38**,
   `pytest` 428.
 
 ### Active
@@ -1944,9 +1973,13 @@ controller, real actors from the `.phy` as dynamic compound bodies).
    --dynamic` builds dynamic compound props (digest parity
    `9d21c1e41e625345`). The same phase fixed the `.phy` box convention (dims
    are half extents).
-6. **Next:** tune the `convex radius` (Jolt's 0.05 m) against PhysX 2.8's
-   `skinWidth`, then decide how scripts/gameplay react to physics (the player
-   is still a camera capsule, not a creature).
+6. ~~**Convex radius vs `skinWidth`** (phase 42.10).~~ **done:** every sampled
+   `.opf` shape (28 files, 18,888 shapes) stores `<skinWidth>0.050000001` =
+   float32 0.05, equal to Jolt's `cDefaultConvexRadius = 0.05f`; the reader now
+   exposes `skin_width` and `BodyDesc::convex_radius` hands it to Jolt, so no
+   tuning was needed.
+7. **Next:** decide how scripts/gameplay react to physics (the player is still
+   a camera capsule, not a creature).
 
 Recommended order (phase 39, historical):
 

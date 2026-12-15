@@ -31,6 +31,7 @@ _XML = b"""<NXUSTREAM2>
       <NxShapeDesc name="box">
         <localPose>1 0 0  0 1 0  0 0 1  0 0 0</localPose>
         <group>7</group>
+        <skinWidth>0.050000001</skinWidth>
       </NxShapeDesc>
     </NxBoxShapeDesc>
   </NxActorDesc>
@@ -66,6 +67,8 @@ def test_reads_meshes_actors_and_shapes(tmp_path: Path) -> None:
     assert actor.shapes[0].group == 5
     assert actor.shapes[1].dimensions == (1.0, 2.0, 3.0)
     assert actor.shapes[1].group == 7
+    assert actor.shapes[1].skin_width == pytest.approx(0.05)
+    assert actor.shapes[0].skin_width is None
 
 
 def test_summary_counts_geometry_and_shapes(tmp_path: Path) -> None:

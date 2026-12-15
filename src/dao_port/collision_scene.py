@@ -72,6 +72,7 @@ class CollisionPrimitive:
     radius: float | None
     height: float | None
     dimensions: tuple[float, float, float] | None
+    skin_width: float | None = None
 
 
 @dataclass(frozen=True)
@@ -256,6 +257,9 @@ def _read_actor(element: ET.Element) -> ActorCollision:
                     radius=_first_float(shape.get("radius")),
                     height=_first_float(shape.get("height")),
                     dimensions=dimensions,
+                    skin_width=(
+                        _first_float(base.findtext("skinWidth")) if base is not None else None
+                    ),
                 )
             )
     return ActorCollision(
