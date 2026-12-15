@@ -98,6 +98,8 @@ class PhyShape:
     collision_mask: int = 0
     allow_emitter_spawn: bool | None = None
     fadeable: bool | None = None
+    #: Enclosing skeleton ``node`` name; a creature's shape hangs from a bone.
+    bone: str = ""
 
 
 @dataclass(frozen=True)
@@ -213,6 +215,27 @@ def _descendants(struct: Struct) -> list[Struct]:
     return result
 
 
+def _descendants_scoped(struct: Struct, document) -> list[tuple[Struct, str]]:
+    """Descendants in the same order as ``_descendants`` plus their enclosing node."""
+    result: list[tuple[Struct, str]] = []
+    stack: list[tuple[Struct, str]] = [(struct, "")]
+    while stack:
+        current, bone = stack.pop()
+        result.append((current, bone))
+        child_bone = bone
+        if _template_tag(current, document) == "node":
+            name = _text(_values(current).get(PHY_NAME))
+            if name:
+                child_bone = name
+        for field in current.fields:
+            value = field.value
+            if isinstance(value, Struct):
+                stack.append((value, child_bone))
+            elif isinstance(value, list):
+                stack.extend((item, child_bone) for item in value if isinstance(item, Struct))
+    return result
+
+
 def _template_tag(struct: Struct, document) -> str | None:
     if struct.template_index < 0:
         return None
@@ -233,7 +256,7 @@ def _collision_mask(values: dict) -> int:
     return mask
 
 
-def _read_shape(struct: Struct, document, data: bytes) -> PhyShape:
+def _read_shape(struct: Struct, document, data: bytes, bone: str = "") -> PhyShape:
     values = _values(struct)
     kind = SHAPE_KINDS.get(values.get(SHAPE_KIND))
     if kind is None:
@@ -279,6 +302,7 @@ def _read_shape(struct: Struct, document, data: bytes) -> PhyShape:
         height=height,
         dimensions=dimensions,
         mesh=mesh,
+        bone=bone,
     )
 
 
@@ -293,8 +317,8 @@ def read_phy_bytes(data: bytes, entry: str = "", warn: bool = True) -> PhyScene:
         raise PhySceneError(f"not a PHY payload: {document.header.file_type!r}")
 
     shapes = tuple(
-        _read_shape(struct, document, data)
-        for struct in _descendants(document.top_level)
+        _read_shape(struct, document, data, bone)
+        for struct, bone in _descendants_scoped(document.top_level, document)
         if _template_tag(struct, document) == "shap"
     )
     if not shapes and warn:

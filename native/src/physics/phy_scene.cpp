@@ -136,22 +136,34 @@ template <std::size_t Count>
   return result;
 }
 
+/// One struct of the tree plus the name of the skeleton node that encloses it.
+struct BoneScopedStruct {
+  const gff4::Struct4* structure = nullptr;
+  std::string bone;
+};
+
 /// Push descendants onto a stack in the same order as ``phy_scene._descendants``
-/// in the Python oracle, so shape order stays reproducible.
-[[nodiscard]] std::vector<const gff4::Struct4*> descendants(const gff4::Struct4& structure) {
-  std::vector<const gff4::Struct4*> result;
-  std::vector<const gff4::Struct4*> stack{&structure};
+/// in the Python oracle, so shape order stays reproducible. While walking, each
+/// entry carries the enclosing ``node`` name: a ``.phy`` mirrors the model's
+/// skeleton (``node`` structs) and its shapes hang from bone nodes.
+[[nodiscard]] std::vector<BoneScopedStruct> descendants(const gff4::Struct4& structure) {
+  std::vector<BoneScopedStruct> result;
+  std::vector<BoneScopedStruct> stack{{&structure, {}}};
   while (!stack.empty()) {
-    const auto* current = stack.back();
+    BoneScopedStruct current = std::move(stack.back());
     stack.pop_back();
-    result.push_back(current);
-    for (const auto& field : current->fields) {
+    std::string child_bone = current.bone;
+    if (current.structure->label_tag && *current.structure->label_tag == "node") {
+      child_bone = text_of(last_value(*current.structure, kPhyName));
+    }
+    result.push_back(BoneScopedStruct{current.structure, current.bone});
+    for (const auto& field : current.structure->fields) {
       if (field.value.kind == gff4::ValueKind::struct_value) {
-        stack.push_back(field.value.structure.get());
+        stack.push_back({field.value.structure.get(), child_bone});
       } else if (field.value.kind == gff4::ValueKind::list) {
         for (const auto& item : field.value.list) {
           if (item.kind == gff4::ValueKind::struct_value) {
-            stack.push_back(item.structure.get());
+            stack.push_back({item.structure.get(), child_bone});
           }
         }
       }
@@ -329,7 +341,8 @@ PhyScene parse_phy(std::span<const std::byte> data, std::string entry) {
   scene.volume = number_of(last_value(*document.top_level, kPhyVolume));
   scene.entry = std::move(entry);
 
-  for (const auto* structure : descendants(*document.top_level)) {
+  for (const auto& entry : descendants(*document.top_level)) {
+    const auto* structure = entry.structure;
     if (!structure->label_tag || *structure->label_tag != "shap") {
       continue;
     }
@@ -345,6 +358,7 @@ PhyScene parse_phy(std::span<const std::byte> data, std::string entry) {
 
     PhyShape shape;
     shape.kind = *kind;
+    shape.bone = entry.bone;
     // 6241 carries the shape name ("CollisionBox03"); 6059 is the physics
     // material and is empty on most shapes.
     shape.name = text_of(last_value(*structure, kShapeAltName));
@@ -366,7 +380,7 @@ PhyScene parse_phy(std::span<const std::byte> data, std::string entry) {
 
     const auto nested = descendants(*structure);
     for (std::size_t index = 1; index < nested.size(); ++index) {
-      const auto* item = nested[index];
+      const auto* item = nested[index].structure;
       if (!item->label_tag) {
         continue;
       }

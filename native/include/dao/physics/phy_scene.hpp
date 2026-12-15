@@ -47,6 +47,9 @@ struct PhyShape {
   std::uint32_t collision_mask = 0;
   std::optional<bool> allow_emitter_spawn;
   std::optional<bool> fadeable;
+  /// Name of the enclosing skeleton ``node`` (a creature's shape is attached to
+  /// a bone; its local pose is relative to that bone's bind pose).
+  std::string bone;
 };
 
 struct PhyScene {

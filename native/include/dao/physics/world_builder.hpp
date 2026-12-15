@@ -2,6 +2,7 @@
 
 #include "dao/physics/opf_scene.hpp"
 #include "dao/physics/world.hpp"
+#include "dao/world/actor_collision.hpp"
 #include "dao/world/model_collision.hpp"
 
 namespace dao::physics {
@@ -15,5 +16,13 @@ void add_collision_scene(World& world, const CollisionScene& scene);
 /// already in world space (identity pose); primitives carry their own world
 /// pose. Box dimensions are the game's full extents, so they are halved.
 void add_model_collision(World& world, const world::ModelCollision& model);
+
+/// Add one placed creature as a dynamic compound body built from the capsules,
+/// boxes and spheres of its body-part ``.phy`` files. The actor placement is
+/// the body pose and each shape is placed through its bone's bind pose. Returns
+/// ``World::kInvalid`` when the creature has no usable shape.
+World::BodyId add_actor_collision(World& world, const world::ActorCollision& actor,
+                                  double density = 1000.0, double friction = 0.5,
+                                  double restitution = 0.0);
 
 }  // namespace dao::physics

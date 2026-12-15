@@ -1,9 +1,31 @@
 #include "dao/physics/world_builder.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
 namespace dao::physics {
+namespace {
+
+/// The `.phy` capsule convention (measured against the part meshes in phase
+/// 42.7): the long axis is the shape's local +Z, the shape position is one cap
+/// centre and `height` is the distance between the two cap centres. Convert to
+/// the `BodyDesc` capsule convention: axis local +Y, origin at the capsule
+/// centre, height = full extent including both caps.
+void convert_phy_capsule(const Pose& pose, double radius, double height, BodyDesc& desc) {
+  constexpr std::array<double, 4> y_to_z{0.7071067811865476, 0.0, 0.0, 0.7071067811865476};
+  Pose oriented = compose(pose, pose_from(nullptr, &y_to_z, 1.0));
+  const double half = height / 2.0;
+  oriented[9] = pose[2] * half + pose[9];
+  oriented[10] = pose[5] * half + pose[10];
+  oriented[11] = pose[8] * half + pose[11];
+  desc.shape = BodyShape::capsule;
+  desc.pose = oriented;
+  desc.radius = radius;
+  desc.height = height + 2.0 * radius;
+}
+
+}  // namespace
 
 void add_collision_scene(World& world, const CollisionScene& scene) {
   for (const auto& actor : scene.actors) {
@@ -97,14 +119,55 @@ void add_model_collision(World& world, const world::ModelCollision& model) {
       if (!primitive.radius || !primitive.height) {
         continue;
       }
-      desc.shape = BodyShape::capsule;
-      desc.radius = *primitive.radius;
-      desc.height = *primitive.height;
+      convert_phy_capsule(primitive.pose, *primitive.radius, *primitive.height, desc);
     } else {
       continue;
     }
     world.add_body(desc);
   }
+}
+
+World::BodyId add_actor_collision(World& world, const world::ActorCollision& actor,
+                                  double density, double friction, double restitution) {
+  BodyDesc body;
+  body.shape = BodyShape::compound;
+  body.dynamic = true;
+  body.pose = actor.pose;
+  body.friction = friction;
+  body.restitution = restitution;
+  for (const auto& primitive : actor.primitives) {
+    BodyDesc part;
+    part.dynamic = true;
+    part.density = density;
+    part.friction = friction;
+    part.restitution = restitution;
+    if (primitive.kind == "capsule") {
+      if (primitive.radius <= 0.0 || primitive.height < 0.0) {
+        continue;
+      }
+      convert_phy_capsule(primitive.pose, primitive.radius, primitive.height, part);
+    } else if (primitive.kind == "box") {
+      part.shape = BodyShape::box;
+      part.pose = primitive.pose;
+      for (std::size_t axis = 0; axis < 3; ++axis) {
+        part.half_extents[axis] = primitive.dimensions[axis] / 2.0;
+      }
+    } else if (primitive.kind == "sphere") {
+      if (primitive.radius <= 0.0) {
+        continue;
+      }
+      part.shape = BodyShape::sphere;
+      part.pose = primitive.pose;
+      part.radius = primitive.radius;
+    } else {
+      continue;
+    }
+    body.parts.push_back(std::move(part));
+  }
+  if (body.parts.empty()) {
+    return World::kInvalid;
+  }
+  return world.add_body(body);
 }
 
 }  // namespace dao::physics

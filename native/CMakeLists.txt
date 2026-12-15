@@ -79,6 +79,7 @@ add_library(dao_core STATIC
   src/world/cutscene.cpp
   src/world/cub.cpp
   src/world/assembly.cpp
+  src/world/actor_collision.cpp
   src/world/dialog.cpp
   src/world/model_collision.cpp
   src/world/nav_grid.cpp
@@ -88,6 +89,13 @@ add_library(dao_core STATIC
   src/world/skinning.cpp
   src/xml/xml.cpp
 )
+
+# Keep the native core's double arithmetic bit-identical to the Python oracle:
+# Jolt exports PUBLIC -mfma, and at -O3 the compiler would otherwise contract
+# a*b+c into an FMA (1-ulp differences that break the parity digests).
+if(NOT MSVC)
+  target_compile_options(dao_core PRIVATE -ffp-contract=off)
+endif()
 
 # FreeType is optional: it gives the overlays a real typeface at any resolution, and the
 # build falls back to the bitmap font when it is not installed.
@@ -206,6 +214,10 @@ dao_enable_warnings(dao-physics-drop)
 add_executable(dao-physics-walk tools/dao-physics-walk.cpp)
 target_link_libraries(dao-physics-walk PRIVATE dao_core)
 dao_enable_warnings(dao-physics-walk)
+
+add_executable(dao-physics-actors tools/dao-physics-actors.cpp)
+target_link_libraries(dao-physics-actors PRIVATE dao_core)
+dao_enable_warnings(dao-physics-actors)
 
 add_executable(dao-rml-scan tools/dao-rml-scan.cpp)
 target_link_libraries(dao-rml-scan PRIVATE dao_core)

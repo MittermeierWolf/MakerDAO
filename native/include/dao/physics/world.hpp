@@ -18,8 +18,10 @@ class WorldError : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
-/// Body kinds the backends can create.
-enum class BodyShape : std::uint8_t { box, sphere, capsule, mesh };
+/// Body kinds the backends can create. ``compound`` is a rigid body built from
+/// several primitive ``parts`` (each with a pose local to the body), e.g. a
+/// creature assembled from the bone-attached capsules of its ``.phy``.
+enum class BodyShape : std::uint8_t { box, sphere, capsule, mesh, compound };
 
 /// Device-independent description of a walking character (a capsule swept
 /// through the static world). The game's world is Z-up, so the character's up
@@ -65,6 +67,9 @@ struct BodyDesc {
   double density = 1000.0;            ///< dynamic convex bodies only (kg/m^3)
   double friction = 0.5;
   double restitution = 0.0;
+  /// Parts of a ``compound`` body: primitive bodies (box/sphere/capsule) whose
+  /// ``pose`` is local to this body. Each part carries its own density/friction.
+  std::vector<BodyDesc> parts;
 };
 
 /// Abstract physics world. Stage 2 ships two backends: a null backend (the

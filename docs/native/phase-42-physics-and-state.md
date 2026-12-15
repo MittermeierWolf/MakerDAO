@@ -39,8 +39,8 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
 
 ### Tests (current state)
 
-- `ctest --test-dir native/build` → **37/37**.
-- `.venv/bin/pytest` → **425**.
+- `ctest --test-dir native/build` → **38/38**.
+- `.venv/bin/pytest` → **426**.
 - Python↔C++ parity of the script VM: 253/253 scripts.
 
 ### Known gaps (order of importance)
@@ -157,8 +157,19 @@ previous one is green.
    "game physics".
    **Mechanism done (phase 42.6):** `CharacterVirtual` pushes dynamic bodies
    (`MOVING` layer); hermetic test + `dao-physics-walk --push` (standing capsule
-   pushed 4.9 m in `lak401d`). **Missing:** hook up the real actors by reading the `.phy`
-   and confirm the capsule axis in the data.
+   pushed 4.9 m in `lak401d`).
+   **Real actors done (phase 42.7):** the creatures of an area are read from its
+   body parts' `.phy` and added as dynamic **compound** bodies (`BodyShape::compound`,
+   `add_actor_collision`): the `.phy` mirrors the model skeleton (`node` structs),
+   shapes hang from bone nodes and their stored pose is relative to that bone's
+   bind pose. Capsule convention measured against the meshes: long axis is the
+   shape's local **+Z**, the position is one cap centre and `height` is the
+   distance between the cap centres (not the PhysX Y-up/centred guess the plan
+   started from). `dao-physics-actors` loads the 79 creatures of
+   `urn200ar_ruined_temple` (`lak401d`): 1,437 shapes, 79 bodies, and the walking
+   character pushes an ash wraith 0.83 m. Digest parity C++ × Python
+   (`native/tools/compare_physics_actors.py`). `dao_core` builds with
+   `-ffp-contract=off` so Jolt's `-mfma` cannot break that parity.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 

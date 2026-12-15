@@ -332,6 +332,60 @@ void test_character_pushes_body() {
   check(box_after > box_before + 0.1, "character pushes the dynamic box forward");
 }
 
+void test_compound_actor_body() {
+  using namespace dao::physics;
+  auto world = make_jolt_world();
+
+  BodyDesc floor;
+  floor.shape = BodyShape::box;
+  floor.dynamic = false;
+  floor.half_extents = {10.0, 10.0, 1.0};
+  floor.pose = kIdentityPose;
+  world->add_body(floor);
+
+  // A creature-shaped compound: a box body and a `.phy` capsule above it
+  // (capsule axis +Z, position at one cap centre, height = segment length).
+  dao::world::ActorCollision actor;
+  actor.tag = "test_actor";
+  actor.pose = kIdentityPose;
+  actor.pose[9] = 3.0;
+  actor.pose[11] = 1.0;  // floor top
+
+  dao::world::ActorPrimitive body;
+  body.kind = "box";
+  body.pose = kIdentityPose;
+  body.pose[11] = 0.5;
+  body.dimensions = {0.6, 0.6, 1.0};
+  actor.primitives.push_back(body);
+
+  dao::world::ActorPrimitive head;
+  head.kind = "capsule";
+  head.pose = kIdentityPose;
+  head.pose[11] = 1.0;
+  head.radius = 0.15;
+  head.height = 0.4;  // cap centres 1.0 -> 1.4, extent 0.85 -> 1.55
+  actor.primitives.push_back(head);
+
+  const auto id = add_actor_collision(*world, actor, 50.0, 0.1);
+  check(id != World::kInvalid, "compound actor body is created");
+  for (int i = 0; i < 60; ++i) {
+    world->step(1.0 / 60.0);
+  }
+  check(near(world->body_pose(id)[9], 3.0, 0.05), "compound actor rests on the floor");
+
+  CharacterDesc desc;
+  desc.position = {0.0, 0.0, 1.0};
+  auto character = world->add_character(desc);
+  for (int i = 0; i < 30; ++i) {
+    character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+  }
+  for (int i = 0; i < 300; ++i) {
+    character->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
+    world->step(1.0 / 60.0);
+  }
+  check(world->body_pose(id)[9] > 3.0 + 0.1, "character pushes the compound actor body");
+}
+
 }  // namespace
 
 int main() {
@@ -342,6 +396,7 @@ int main() {
   test_character_null();
   test_character_jolt();
   test_character_pushes_body();
+  test_compound_actor_body();
 
   if (failures != 0) {
     std::cerr << failures << " failure(s)\n";
