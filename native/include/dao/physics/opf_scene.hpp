@@ -46,6 +46,9 @@ struct PhysicsShape {
   std::optional<double> radius;
   std::optional<double> height;
   std::optional<std::vector<double>> dimensions;
+  /// PhysX 2.8 shape skin (``<skinWidth>``). Every shipped `.opf` inspected
+  /// carries 0.050000001 (float32 0.05), equal to Jolt's default convex radius.
+  std::optional<double> skin_width;
   std::string name;
 };
 
@@ -90,6 +93,7 @@ struct CollisionPrimitive {
   std::optional<double> radius;
   std::optional<double> height;
   std::optional<std::array<double, 3>> dimensions;
+  std::optional<double> skin_width;
 };
 
 struct ActorCollision {

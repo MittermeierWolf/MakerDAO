@@ -416,6 +416,7 @@ void test_opf() {
       "<globalPose>1 0 0 0 1 0 0 0 1 10 20 30</globalPose>"
       "<NxBoxShapeDesc dimensions=\"2 4 6\" radius=\"1\">"
       "<NxShapeDesc name=\"box\"><group>3</group>"
+      "<skinWidth>0.050000001</skinWidth>"
       "<localPose>1 0 0 0 1 0 0 0 1 1 2 3</localPose></NxShapeDesc>"
       "</NxBoxShapeDesc>"
       "<NxTriangleMeshShapeDesc meshData=\"mesh\"><NxShapeDesc><group>4</group></NxShapeDesc>"
@@ -435,6 +436,8 @@ void test_opf() {
   CHECK(scene.actors[0].has_body);
   CHECK(scene.actors[0].shapes.size() == 2);
   CHECK(scene.actors[0].shapes[0].kind == dao::physics::OpfShapeKind::box);
+  CHECK(scene.actors[0].shapes[0].skin_width.has_value());
+  check_close(*scene.actors[0].shapes[0].skin_width, 0.050000001);
   CHECK(scene.actors[0].shapes[1].kind == dao::physics::OpfShapeKind::triangle_mesh);
 
   const auto collision = dao::physics::parse_collision_scene(payload, "synthetic.opf");
@@ -453,6 +456,8 @@ void test_opf() {
   check_close((*primitive.dimensions)[0], 2.0);
   check_close((*primitive.dimensions)[1], 4.0);
   check_close((*primitive.dimensions)[2], 6.0);
+  CHECK(primitive.skin_width.has_value());
+  check_close(*primitive.skin_width, 0.050000001);
   CHECK(collision.actors[0].meshes[0].group.has_value());
   CHECK(*collision.actors[0].meshes[0].group == 4);
   CHECK(collision.instance_triangles() == 1);

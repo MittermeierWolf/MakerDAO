@@ -156,7 +156,8 @@ class ObjectVsBroadPhaseLayerFilterImpl final
   const float density = static_cast<float>(desc.density);
   switch (desc.shape) {
     case BodyShape::box: {
-      auto* settings = new JPH::BoxShapeSettings(to_vec3(desc.half_extents));
+      auto* settings = new JPH::BoxShapeSettings(to_vec3(desc.half_extents),
+                                                 static_cast<float>(desc.convex_radius));
       settings->SetDensity(density);
       return settings;
     }
@@ -322,7 +323,8 @@ class JoltWorld final : public World {
         break;
       }
       case BodyShape::box: {
-        JPH::BoxShapeSettings settings(to_vec3(desc.half_extents));
+        JPH::BoxShapeSettings settings(to_vec3(desc.half_extents),
+                                       static_cast<float>(desc.convex_radius));
         settings.SetDensity(static_cast<float>(desc.density));
         shape_result = settings.Create();
         break;

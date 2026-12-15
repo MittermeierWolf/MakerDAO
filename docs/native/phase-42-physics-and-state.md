@@ -56,8 +56,7 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
 4. **Physics is Jolt behind `dao::physics::World`** (see §4): the area's static
    collision, the walking `CharacterVirtual` and the creatures' compound bodies
    read from `.phy` are live; the shell walks on the capsule since phase 42.8.
-   Still missing: gameplay/script reaction to physics, and matching the convex
-   radius to PhysX 2.8's `skinWidth`.
+   Still missing: gameplay/script reaction to physics.
 5. Hair (`.mop`), pale hands, full material semantics.
 
 ---
@@ -191,6 +190,15 @@ previous one is green.
    also fixed the `.phy` box convention: **box `dimensions` are half extents**
    (a cabinet's Box10 is 0.611 × 0.285 × 1.381 against mesh half extents
    0.606 × 0.285 × 1.381); the old halving made every `.phy` box half size.
+   **skinWidth reconciled (phase 42.10):** every `.opf` shape carries
+   `<skinWidth>0.050000001</skinWidth>` (float32 0.05; one value across 28
+   sampled `.opf` files, 18,888 shapes), the same number as Jolt's
+   `cDefaultConvexRadius = 0.05f`. Jolt's convex radius rounds box corners
+   inward while box faces still reach the half extent — measured with a box
+   drop at `(0, 235)`: bottom `17.993414` against the floor `17.993` (no gap).
+   `OpfShape`/`CollisionPrimitive` now expose `skin_width` (C++ and Python) and
+   `BodyDesc::convex_radius` passes it to Jolt's `BoxShapeSettings`; `.phy`
+   shapes carry no skin field and keep the 0.05 default.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 
