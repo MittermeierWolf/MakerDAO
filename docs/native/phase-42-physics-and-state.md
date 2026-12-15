@@ -24,7 +24,7 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
 | Choose origin | six origins, each with its area | `dao-game --activate --pick N --dry-run` |
 | Load area | 57 creatures in `bhn100ar_castle_cousland` (56 with geometry, 1 protected payload skipped) | `dao-area-view` output |
 | Bodies/actors | body assembled from parts of the right race/gender, 399,404 vertices / 511,273 triangles in the whole area | render + per-part z measurements |
-| Walk | nav decides what is walkable, collision only vetoes the step; `--walk`/`F` toggles | `--interactive`, `BLOCKED` counter |
+| Walk | nav decides what is walkable; the Jolt `CharacterVirtual` capsule resolves each step (walls, ramps, floor); `--walk`/`F` toggles | `--interactive` (`DAO_WALK_DEBUG=1` prints the physics world), `BLOCKED` counter |
 | Talk | `T` opens, `Space` advances, `1`-`9` choose a reply, `Esc` closes | `dao: bhn100cr_guard_guard4: …` in the terminal |
 | HUD | geometry in screen space, blending, TTF font via FreeType | 1920×1080 checked by image |
 | GPU render | Vulkan headless (`--backend vulkan --offscreen`) and window (`--present`) | captured frame + `--present` |
@@ -53,10 +53,12 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
    script registration, what the handler would do does not happen.
 3. **The player is not a creature.** There is no player body or chargen; the on-foot camera
    is the "character".
-4. **Real physics does not exist.** Nav + collision veto give the minimum to walk;
-   nothing falls, nothing slides, nothing pushes. It is the subject of the rest of this document.
-5. Hair (`.mop`), pale hands, full material semantics, `.phy` only read as
-   data (never used as collision at runtime).
+4. **Physics is Jolt behind `dao::physics::World`** (see §4): the area's static
+   collision, the walking `CharacterVirtual` and the creatures' compound bodies
+   read from `.phy` are live; the shell walks on the capsule since phase 42.8.
+   Still missing: placed props as dynamic bodies, gameplay/script reaction to
+   physics, and matching the convex radius to PhysX 2.8's `skinWidth`.
+5. Hair (`.mop`), pale hands, full material semantics.
 
 ---
 
@@ -151,8 +153,14 @@ previous one is green.
    **Engine done (phase 42.4):** `dao::physics::Character` (Z-up capsule) in the
    null/Jolt backends, ramp/wall/edge tests, and `dao-physics-walk` on the
    real static. **Navigation done (phase 42.5):** `dao-physics-walk --to`
-   follows the `find_path` route with `CharacterVirtual`. **Missing:** replace the
-   shell's `WalkGate` with it.
+   follows the `find_path` route with `CharacterVirtual`.
+   **Shell done (phase 42.8):** `dao-area-view` dropped `WalkGate` for a
+   `WalkBody` (`CharacterVirtual` over `read_area_collision`): interactive `--walk`
+   builds the 5,190-body world lazily on the first step, `--walk-test` fans the
+   capsule out over 16 headings (`nav`/`wall`/`fall`/`open`), and `--path` walks
+   the nav route physically and reproduces `travelled 6.20 m refused 0 end 0.42 8.92`
+   at the temple spawn. Falls back to the null backend when an area has no
+   environment.
 5. **Dynamic bodies per actor** (capsule + push), then props. Only then talk about
    "game physics".
    **Mechanism done (phase 42.6):** `CharacterVirtual` pushes dynamic bodies

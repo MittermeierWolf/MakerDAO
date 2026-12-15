@@ -41,17 +41,17 @@ Next steps, in order:
    **done** — `dao-physics-drop` drops the box onto the collision floor and it sleeps
    within <1 cm of the oracle's `height_at` (phase 42.3). The "floor 1.256 vs 3.83" was
    a ramp + two coordinate systems, coherent since phase 39.2.
-4. Character controller with `CharacterVirtual` (step 4) — **engine +
-   navigation done** (`Character`/`add_character`, Z-up capsule, ramp/wall/edge
-   tests, and `dao-physics-walk --to` following the nav route over the
-   real static geometry — phases 42.4/42.5); still to do: replace the shell's
-   `WalkGate` with it.
+4. Character controller with `CharacterVirtual` (step 4) — **done**:
+   `Character`/`add_character`, Z-up capsule, ramp/wall/edge tests,
+   `dao-physics-walk --to` following the nav route (phases 42.4/42.5), and the
+   shell now walks on the capsule instead of `WalkGate` (phase 42.8).
 5. Dynamic bodies per actor (step 5) — **done**: `dao-physics-walk --push`
    pushes a dynamic capsule 4.9 m in `lak401d` (phase 42.6), and
    `dao-physics-actors` loads the 79 real creatures of
    `urn200ar_ruined_temple` from their body-part `.phy` into dynamic compound
    bodies (1,437 shapes) and pushes an ash wraith 0.83 m (phase 42.7). Next:
-   replace the shell's `WalkGate` with `Character` and make props dynamic.
+   make placed props dynamic (same compound path) and tune the 0.05 m convex
+   radius against PhysX 2.8's `skinWidth`.
 
 ## Objective
 
@@ -1529,17 +1529,17 @@ of reference and data.
 - `native/tools/dao-physics-walk.cpp` (`dao-physics-walk`): walks the
   character over the real static geometry. In `lak401d`, the feet settle at **14.11**
   (oracle `height_at`) and walk ~4.6 m staying on the ground.
-- Missing (next step): replace the shell's `WalkGate` (per-step veto) with
-  `Character` — nav keeps deciding what is walkable, and the capsule decides the
-  physical step.
+- Follow-up done in phase 42.8: the shell's `WalkGate` (per-step veto) was
+  replaced by `Character` — nav keeps deciding what is walkable, and the capsule
+  decides the physical step.
 
 ### Completed (phase 42.5 — navigation: nav route + CharacterVirtual step)
 
 - `dao-physics-walk --to X Y` follows the **route computed by nav**
   (`NavGrid::parse_from_arl` + `find_path`), waypoint by waypoint, over Jolt's
   real static geometry. It is the "nav decides what is walkable, the capsule decides the
-  physical step"; the shell's `WalkGate` (per-step veto) is left for the next
-  integration, with the mechanism already proven.
+  physical step"; the shell's `WalkGate` (per-step veto) integration followed in phase 42.8,
+  with the mechanism already proven.
 - Measured in `lak401d`: the character settles on the collision floor (feet ~0.1 m from
   `height_at`) and follows the route staying on the ground. Where the route crosses a ramp
   of ~56° (above the 45° of `max_slope_angle`) or a collision obstacle the
@@ -1610,6 +1610,40 @@ of reference and data.
   reach z −1.14 local); that is the data, not the builder. `.opf` capsules
   (static scene) keep their old centred/Y-up convention; only `.phy` capsules
   were remeasured. **ctest 38/38**, `pytest` 426.
+
+### Completed (phase 42.8 — the shell walks on the CharacterVirtual capsule)
+
+- **`WalkGate` is gone.** `dao-area-view` now builds a `WalkBody`: a
+  `CharacterVirtual` capsule (1.8 m, radius 0.3 m, feet at the position) over the
+  Jolt world assembled from `read_area_collision` (the `.opf` static scene plus
+  every placed model's `.phy` — the same world `dao-physics-walk` builds). The
+  shell's own `CollisionSoup` is kept for `--floor` probes and collision counts.
+  If an area has no environment, the body falls back to the null backend (a
+  kinematic capsule, nav only) and the shell still runs.
+- **Interactive `--walk`** builds the physics world lazily on the first step on
+  foot (the free camera pays nothing), settles the capsule and then calls
+  `Character::move` each frame; nav still refuses a step into a non-walkable
+  cell. Measured in `urn200ar_ruined_temple` at the teleport `(0.42, 2.72)`
+  (`SDL_VIDEODRIVER=dummy`, `--auto-forward --frames 90`):
+  `walk: physics jolt bodies 5190 at (0.42, 2.72, 0.02)`, then
+  `interactive frames 90 travelled 2.14 m blocked 61 final (1.63, 4.49)`
+  (blocked by nav at the hall edge, as heading 0 predicts).
+- **`--walk-test N`** spawns one character per heading on the same world and
+  fans 16 directions, stopping on `nav` (grid), `wall` (capsule blocked),
+  `fall` (feet dropped > 0.45 m: a hole) or staying `open`. At the temple spawn
+  `(0.42, 2.72)`: 5,190 physics bodies, start floor 0.018 (matches the soup
+  `0.017625`), most headings identical to the old gate because nav binds;
+  headings 7/8 now stop on a physical wall 0.1–0.2 m earlier, and heading 12
+  walks down the slope to floor −0.995 before hitting a wall (old gate refused
+  the descent at 4.20 m as a step). 16/16 headings reachable, best 6.00 m.
+- **`--path`** walks the nav route physically: from `(0.42, 2.72)` to
+  `(0.42, 8.72)` it reproduces the old result — `path cells 13 ...`,
+  `walk path travelled 6.20 m refused 0 end 0.42 8.92 floor 0.02 (0.02..0.02)`,
+  `triggers 60 crossed 0`.
+- **Known limits**: the interactive shell now depends on Jolt being available
+  (null fallback if the environment fails to load); the capsule can walk off a
+  ledge where the .opf/.phy collision has a hole (that is what the `fall` reason
+  reports in the walk test). **ctest 38/38**, `pytest` 426.
 
 ### Active
 
@@ -1841,21 +1875,19 @@ controller, real actors from the `.phy` as dynamic compound bodies).
    `dao-physics-drop` drops a box in `lak401d` and it sleeps on the collision
    floor within <1 cm of the oracle `height_at` (`.opf` + `.phy`, not the `NxuStream`
    of the `.arl`, which is redundant and not decoded yet).
-3. **Step 4 — character controller.** Replace the per-step veto with
-   `CharacterVirtual`, keeping nav as the source of "is walkable"; test: climb a
-   ramp, do not go through a wall, stand on the floor.
-   **Engine done (phase 42.4):** `Character`/`add_character` + `JoltCharacter`
-   (Z-up capsule), hermetic ramp/wall/edge tests and `dao-physics-walk`
-   on the real static geometry. **Navigation done (phase 42.5):** `dao-physics-walk --to`
-   follows the `find_path` route with the `CharacterVirtual`. **Missing:** replace
-   the shell's `WalkGate` with `Character`.
+3. ~~**Step 4 — character controller.**~~ **done (phases 42.4/42.5/42.8):**
+   `Character`/`add_character` + `JoltCharacter` (Z-up capsule), hermetic
+   ramp/wall/edge tests and `dao-physics-walk` on the real static geometry;
+   `dao-physics-walk --to` follows the `find_path` route; the shell's `WalkGate`
+   is replaced by the capsule (`--walk`, `--walk-test`, `--path`).
 4. ~~**Step 5 — dynamic bodies per actor** (capsule + push), then props.~~
-   **done (phases 42.6/42.7):** pushing via `CharacterVirtual`, real creatures
-   as dynamic compound bodies read from the body-part `.phy` (`dao-physics-actors`,
-   79 actors / 1,437 shapes in `urn200ar_ruined_temple`, ash wraith pushed 0.83 m,
-   digest parity `7ddf2306b8ddbc4e`). Next: replace the shell's `WalkGate` with
-   `Character`, make placed props dynamic (same compound path), and tune the
-   `convex radius` (Jolt's 0.05 m) against PhysX 2.8's `skinWidth`.
+   **actors done (phases 42.6/42.7):** pushing via `CharacterVirtual`, real
+   creatures as dynamic compound bodies read from the body-part `.phy`
+   (`dao-physics-actors`, 79 actors / 1,437 shapes in `urn200ar_ruined_temple`,
+   ash wraith pushed 0.83 m, digest parity `7ddf2306b8ddbc4e`).
+5. **Next:** make placed props dynamic through the same compound path (read
+   their `.phy` primitives already carried by `read_area_collision`), and tune
+   the `convex radius` (Jolt's 0.05 m) against PhysX 2.8's `skinWidth`.
 
 Recommended order (phase 39, historical):
 

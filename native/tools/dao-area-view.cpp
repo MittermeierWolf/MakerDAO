@@ -21,6 +21,7 @@
 #include <span>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -54,7 +55,10 @@
 #include "dao/world/nav_path.hpp"
 #include "dao/physics/phy_scene.hpp"
 #include "dao/physics/opf_scene.hpp"
+#include "dao/physics/world.hpp"
+#include "dao/physics/world_builder.hpp"
 #include "dao/render/vulkan.hpp"
+#include "dao/world/area_collision.hpp"
 #include "dao/world/skinning.hpp"
 
 #ifdef DAO_HAVE_SDL
@@ -560,74 +564,82 @@ void append_opf_soup(CollisionSoup& soup, const ResourceManager& manager,
   }
 }
 
-/// One stair step in metres: a move is refused when the floor under the
-/// destination is higher than this above the floor under the feet.
-constexpr double kStepLimit = 0.45;
+/// A vertical drop larger than this in the walk test means the capsule left the
+/// floor (a hole in the collision), so the walk stops there.
+constexpr double kWalkFallLimit = 0.45;
 
-/// Decides whether a walking player may step from ``(cx, cy)`` to ``(cx+dx, cy+dy)``.
-struct WalkGate {
-  const CollisionSoup* soup = nullptr;
-  const dao::world::NavGrid* navigation = nullptr;
+/// Description of the shell's walking capsule: 1.8 m tall, 0.3 m radius, feet at
+/// ``position`` (the same capsule `dao-physics-walk` spawns).
+[[nodiscard]] dao::physics::CharacterDesc walk_character_desc(
+    const std::array<double, 3>& feet) {
+  dao::physics::CharacterDesc desc;
+  desc.radius = 0.3;
+  desc.height = 1.8;
+  desc.position = feet;
+  return desc;
+}
 
-  /// Floor height under ``(x, y)``, or nothing when no surface is there.
-  ///
-  /// ``ceiling`` matters: ``height_at`` takes the *highest* surface under the point,
-  /// and a temple room has a roof 19 m above the floor. Without a ceiling the gate
-  /// compares the feet with the roof and refuses every step — measured at
-  /// ``(0.42, 2.72)``: floor 0.018, one step further the highest surface is 19.133.
-  [[nodiscard]] std::optional<double> floor_at(double x, double y,
-                                               std::optional<double> ceiling = std::nullopt) const {
-    if (!soup || soup->triangles.empty()) {
-      return std::nullopt;
+/// The shell's walking body: a `CharacterVirtual` capsule swept through the
+/// area's static collision (the same Jolt world `dao-physics-walk` builds). It
+/// replaces the old height-probe gate: the capsule itself stops at walls,
+/// follows ramps and sticks to the floor.
+struct WalkBody {
+  std::unique_ptr<dao::physics::World> world;
+  std::unique_ptr<dao::physics::Character> character;
+  bool collisions = false;  ///< false on the null backend (nav-only fallback)
+
+  [[nodiscard]] bool ready() const noexcept { return character != nullptr; }
+
+  /// Current feet position.
+  [[nodiscard]] std::array<double, 3> position() const { return character->position(); }
+
+  /// Let gravity settle the capsule onto whatever is under it.
+  void settle(int steps = 60) {
+    for (int index = 0; index < steps; ++index) {
+      character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
     }
-    const auto height = soup->height_at(x, y, ceiling);
-    if (!height) {
-      return std::nullopt;
-    }
-    return static_cast<double>(*height);
-  }
-
-  [[nodiscard]] bool uses_collision() const {
-    return soup != nullptr && !soup->triangles.empty();
-  }
-
-  /// Walkability is the nav grid's job — that is the engine's own model, and the
-  /// measurement backs it: on all 16 headings from the temple spawn the grid opens
-  /// more ground than the collision does (nav 20 m vs collision 0.5 m on two of
-  /// them). The `.phy`/`.opf` geometry covers a fraction of the floor, so treating
-  /// a hole as a wall confines the player to a 6 m island.
-  ///
-  /// Collision then contributes what the grid cannot: a hole means "unknown
-  /// height", not "no floor", while a floor that is more than one step above the
-  /// feet does block.
-  [[nodiscard]] bool allowed(double cx, double cy, double dx, double dy,
-                             double reference) const {
-    const bool nav_ok = navigation == nullptr || navigation->is_walkable(cx + dx, cy + dy);
-    return nav_ok && step_ok(cx, cy, dx, dy, reference);
-  }
-
-  /// The collision half of :meth:`allowed`, without consulting the grid.
-  ///
-  /// Following a path must use this instead: the route is already validated cell by
-  /// cell, and interpolating between two diagonal cell centres clips the shared
-  /// corner, so re-testing the grid at every 10 cm would refuse a legal path.
-  [[nodiscard]] bool step_ok(double cx, double cy, double dx, double dy,
-                             double reference) const {
-    if (!uses_collision()) {
-      return true;
-    }
-    // ``reference`` is the height the player is standing at, not the highest surface
-    // under their feet: in a temple the roof is 19 m above the floor, and using the
-    // unconstrained query made every step look like a four-storey drop. Measured at
-    // (0.419, 3.336): the roof reads 18.201 while the floor is 0.018.
-    const auto ahead = floor_at(cx + dx, cy + dy, reference + kStepLimit);
-    if (!ahead) {
-      // A hole ahead means the height is unknown, not that a wall is there.
-      return true;
-    }
-    return std::abs(*ahead - reference) <= kStepLimit;
   }
 };
+
+/// Build the walking body over ``area_env``'s static collision. Falls back to the
+/// null backend (a kinematic capsule, nav only) when the environment cannot be
+/// loaded, so the shell still runs without physics.
+[[nodiscard]] WalkBody build_walk_body(const ResourceManager& manager,
+                                       const std::string& area_env,
+                                       const std::array<double, 3>& feet) {
+  const auto desc = walk_character_desc(feet);
+  WalkBody body;
+  if (const auto layout_path = find_area_layout(manager.root(), area_env)) {
+    try {
+      // The environment directory sits beside its `.arl`, named after it.
+      const fs::path directory = fs::path(*layout_path).parent_path() / area_env;
+      dao::world::AreaCollisionOptions options;
+      options.root = manager.root();
+      options.index = &manager.index();
+      options.include_static = false;
+      options.include_models = true;
+      const auto collision = dao::world::read_area_collision(directory, options);
+      auto world = dao::physics::make_jolt_world();
+      if (collision.static_path) {
+        const auto scene = dao::physics::read_collision_scene(*collision.static_path);
+        dao::physics::add_collision_scene(*world, scene);
+      }
+      for (const auto& model : collision.models) {
+        dao::physics::add_model_collision(*world, model.collision);
+      }
+      body.character = world->add_character(desc);
+      body.collisions = true;
+      body.world = std::move(world);
+      return body;
+    } catch (const std::exception& error) {
+      std::cerr << "walk: physics unavailable (" << error.what()
+                << "), falling back to nav only\n";
+    }
+  }
+  body.world = dao::physics::make_null_world();
+  body.character = body.world->add_character(desc);
+  return body;
+}
 
 /// Row-major 3x4 pose, the same shape the Python oracle uses, so both sides
 /// compose placements with identical arithmetic.
@@ -2627,14 +2639,16 @@ int main(int argc, char** argv) {
       std::printf("path cells %zu cost %lld digest %016llx\n", path->cells.size(),
                   static_cast<long long>(path->cost),
                   static_cast<unsigned long long>(dao::world::path_digest(*path)));
-      // Walk the path through the gate, so the height comes from collision while the
-      // route comes from the grid.
-      WalkGate gate;
-      gate.soup = &collision;
-      gate.navigation = navigation ? &*navigation : nullptr;
-      double px = query[0];
-      double py = query[1];
-      double pz = gate.floor_at(px, py).value_or(0.0);
+      // Walk the path with the physics capsule: the route comes from the grid,
+      // the character controller decides every step and the floor height.
+      const auto start_floor = collision.height_at(query[0], query[1]);
+      const std::array<double, 3> start{
+          query[0], query[1], start_floor ? static_cast<double>(*start_floor) : 0.0};
+      WalkBody body = build_walk_body(manager, area_env, start);
+      body.settle(120);
+      double px = body.position()[0];
+      double py = body.position()[1];
+      double pz = body.position()[2];
       double travelled = 0.0;
       // The route as walked, so gameplay objects can be tested against the exact
       // line the player takes rather than the straight line between endpoints.
@@ -2643,44 +2657,42 @@ int main(int argc, char** argv) {
       float floor_min = static_cast<float>(pz);
       float floor_max = static_cast<float>(pz);
       int refused = 0;
-      for (std::size_t index = 1; index < path->cells.size(); ++index) {
+      bool blocked = false;
+      for (std::size_t index = 1; index < path->cells.size() && !blocked; ++index) {
         const auto target = navigation->cell_center(path->cells[index].first,
                                                     path->cells[index].second);
-        // Step the segment in 10 cm increments so the gate sees every cell edge.
-        double dx = target[0] - px;
-        double dy = target[1] - py;
+        const auto here = body.position();
+        const double dx = target[0] - here[0];
+        const double dy = target[1] - here[1];
         const double length = std::hypot(dx, dy);
-        if (length <= 0.0) {
+        if (length <= 1e-9) {
           continue;
         }
+        // Walk the segment in 10 cm capsule steps (0.05 s at 2 m/s).
         const int steps = std::max(1, static_cast<int>(std::ceil(length / 0.1)));
-        dx /= static_cast<double>(steps);
-        dy /= static_cast<double>(steps);
+        const double ux = dx / length;
+        const double uy = dy / length;
+        const double step_length = length / static_cast<double>(steps);
         for (int step = 0; step < steps; ++step) {
-          if (!gate.step_ok(px, py, dx, dy, pz)) {
+          const auto before = body.position();
+          const auto after = body.character->move({ux, uy, 0.0}, 2.0, step_length / 2.0);
+          const double moved = std::hypot(after[0] - before[0], after[1] - before[1]);
+          if (moved < 0.25 * step_length) {
             if (refused == 0 && std::getenv("DAO_WALK_DEBUG") != nullptr) {
-              const auto here = gate.floor_at(px, py);
-              const auto ahead = gate.floor_at(px + dx, py + dy,
-                                               here ? std::optional<double>(*here + kStepLimit)
-                                                    : std::nullopt);
-              std::printf("first refusal at (%.3f, %.3f): here %s ahead %s\n", px, py,
-                          here ? std::to_string(*here).c_str() : "none",
-                          ahead ? std::to_string(*ahead).c_str() : "none");
+              std::printf("first refusal at (%.3f, %.3f) -> (%.3f, %.3f)\n", before[0],
+                          before[1], after[0], after[1]);
             }
             ++refused;
+            blocked = true;
             break;
           }
-          px += dx;
-          py += dy;
-          travelled += std::hypot(dx, dy);
+          px = after[0];
+          py = after[1];
+          pz = after[2];
+          travelled += moved;
           route.push_back({px, py});
-          // Follow the floor, but never jump onto the roof: only a surface within
-          // one step of the current height is the floor being walked on.
-          if (const auto next = gate.floor_at(px, py, pz + kStepLimit)) {
-            pz = *next;
-            floor_min = std::min(floor_min, static_cast<float>(pz));
-            floor_max = std::max(floor_max, static_cast<float>(pz));
-          }
+          floor_min = std::min(floor_min, static_cast<float>(pz));
+          floor_max = std::max(floor_max, static_cast<float>(pz));
         }
       }
       std::printf("walk path travelled %.2f m refused %d end %.2f %.2f floor %.2f (%.2f..%.2f)\n",
@@ -2827,23 +2839,23 @@ int main(int argc, char** argv) {
       return 0;
     }
     if (walk_test_steps > 0) {
-      WalkGate gate;
-      gate.soup = &collision;
-      gate.navigation = navigation ? &*navigation : nullptr;
-      std::printf("walk-test collision %zu triangles, %zu models\n",
-                  collision.triangles.size() / 3, collision.models);
       // Start where the player would: the requested point, else the first placed
-      // creature (the party's spawn).
-      double origin_x = look_at[0];
-      double origin_y = look_at[1];
-      if (!has_look_at && !creatures.empty()) {
-        origin_x = creatures.front()->position[0];
-        origin_y = creatures.front()->position[1];
-      }
-      const auto origin_floor = gate.floor_at(origin_x, origin_y);
+      // creature (the party's spawn). The capsule settles onto the collision floor.
+      const double origin_x = has_look_at ? look_at[0]
+                                          : (creatures.empty() ? 0.0 : creatures.front()->position[0]);
+      const double origin_y = has_look_at ? look_at[1]
+                                          : (creatures.empty() ? 0.0 : creatures.front()->position[1]);
+      const double origin_z = has_look_at ? look_at[2]
+                                          : (creatures.empty() ? 0.0 : creatures.front()->position[2]);
+      WalkBody probe = build_walk_body(manager, area_env, {origin_x, origin_y, origin_z});
+      probe.settle(120);
+      const auto rested = probe.position();
+      const bool has_floor = probe.collisions && probe.character->on_ground();
+      std::printf("walk-test collision %zu triangles, %zu models, physics bodies %zu\n",
+                  collision.triangles.size() / 3, collision.models, probe.world->body_count());
       std::printf("start %.3f %.3f floor %s\n", origin_x, origin_y,
-                  origin_floor ? std::to_string(*origin_floor).c_str() : "none");
-      if (!origin_floor) {
+                  has_floor ? std::to_string(rested[2]).c_str() : "none");
+      if (!has_floor) {
         std::printf("walk-test: no floor at the start point, nothing to walk\n");
         return 1;
       }
@@ -2858,40 +2870,42 @@ int main(int argc, char** argv) {
                              static_cast<double>(heading) / static_cast<double>(kHeadings);
         const double dx = std::cos(angle) * kStep;
         const double dy = std::sin(angle) * kStep;
-        double px = origin_x;
-        double py = origin_y;
-        double pz = *origin_floor;
+        const std::array<double, 3> unit{std::cos(angle), std::sin(angle), 0.0};
+        auto character = probe.world->add_character(walk_character_desc(rested));
+        double px = rested[0];
+        double py = rested[1];
+        double pz = rested[2];
         int moved = 0;
-        double refused_at = -1.0;
         const char* reason = "open";
         for (int step = 0; step < walk_test_steps; ++step) {
-          if (!gate.allowed(px, py, dx, dy, pz)) {
-            refused_at = static_cast<double>(moved) * kStep;
-            // Three distinct refusals: the nav grid says it is not walkable, the
-            // collision has a hole there (unknown height, not a wall), or the floor
-            // is more than one step above the feet.
-            if (gate.navigation != nullptr && !gate.navigation->is_walkable(px + dx, py + dy)) {
-              reason = "nav";
-            } else {
-              reason = gate.floor_at(px + dx, py + dy) ? "step" : "hole";
-            }
+          // The nav grid owns "is walkable" and is consulted first.
+          if (navigation && !navigation->is_walkable(px + dx, py + dy)) {
+            reason = "nav";
             break;
           }
-          px += dx;
-          py += dy;
-          ++moved;
-          if (const auto next = gate.floor_at(px, py, pz + kStepLimit)) {
-            pz = *next;
+          const auto after = character->move(unit, 2.0, kStep / 2.0);
+          const double advance = std::hypot(after[0] - px, after[1] - py);
+          if (advance < 0.5 * kStep) {
+            reason = "wall";
+            break;
           }
+          if (after[2] < pz - kWalkFallLimit) {
+            reason = "fall";
+            break;
+          }
+          px = after[0];
+          py = after[1];
+          pz = after[2];
+          ++moved;
         }
         // The same heading walked on the nav grid alone, to see which source is
         // the binding constraint.
         double nav_px = origin_x;
         double nav_py = origin_y;
         int nav_moved = 0;
-        if (gate.navigation != nullptr) {
+        if (navigation) {
           for (int step = 0; step < walk_test_steps; ++step) {
-            if (!gate.navigation->is_walkable(nav_px + dx, nav_py + dy)) {
+            if (!navigation->is_walkable(nav_px + dx, nav_py + dy)) {
               break;
             }
             nav_px += dx;
@@ -2910,8 +2924,8 @@ int main(int argc, char** argv) {
             heading, angle * 180.0 / 3.14159265358979323846, distance, reason, nav_distance, px,
             py, pz);
       }
-      std::printf("walk-test reachable %d/%d headings, best %.2f m, step limit %.2f m\n",
-                  reachable, kHeadings, best, kStepLimit);
+      std::printf("walk-test reachable %d/%d headings, best %.2f m\n", reachable, kHeadings,
+                  best);
       return 0;
     }
     if (!floor_probes.empty()) {
@@ -3443,6 +3457,9 @@ int main(int argc, char** argv) {
                   fly_mode ? "fly" : "walk");
       double travelled = 0.0;
       double blocked = 0.0;
+      // The walking capsule over the area's collision; built on the first step on
+      // foot so the free camera never pays for the physics world.
+      std::optional<WalkBody> walk_body;
 
       // ``DAO_SIM_INPUT`` injects synthetic key events into the real handler, so
       // the input path can be exercised without a keyboard: "5:f:1,6:f:0".
@@ -3669,28 +3686,41 @@ int main(int argc, char** argv) {
           const double dy =
               (std::cos(cam_yaw) * move_forward - std::sin(cam_yaw) * move_side) * walk_speed * dt;
           if (dx != 0.0 || dy != 0.0) {
-            // Collision first: the nav grid is a coarse precomputed map, while the
-            // placed models' .phy is the geometry the player actually stands on.
-            WalkGate gate;
-            gate.soup = &collision;
-            gate.navigation = navigation ? &*navigation : nullptr;
-            const bool allowed = gate.allowed(player_x, player_y, dx, dy, player_z);
-            if (allowed) {
-              player_x += dx;
-              player_y += dy;
-              travelled += std::hypot(dx, dy);
-              // Follow the floor instead of keeping the spawn height: walking up a
-              // ramp through collision should raise the camera.
-              if (const auto next = gate.floor_at(player_x, player_y, player_z + kStepLimit)) {
-                player_z = *next;
+            if (!walk_body) {
+              walk_body = build_walk_body(manager, area_env,
+                                          {player_x, player_y, player_z});
+              walk_body->settle();
+              player_z = walk_body->position()[2];
+              if (std::getenv("DAO_WALK_DEBUG") != nullptr) {
+                std::printf("walk: physics %s bodies %zu at (%.2f, %.2f, %.2f)\n",
+                            walk_body->collisions ? "jolt" : "null",
+                            walk_body->world->body_count(), player_x, player_y, player_z);
               }
+            }
+            const double step_length = std::hypot(dx, dy);
+            const std::array<double, 3> direction{dx / step_length, dy / step_length, 0.0};
+            const char* refusal = nullptr;
+            if (navigation && !navigation->is_walkable(player_x + dx, player_y + dy)) {
+              refusal = "no nav cell";
             } else {
+              const auto before = walk_body->position();
+              const auto after = walk_body->character->move(direction, walk_speed, dt);
+              const double moved = std::hypot(after[0] - before[0], after[1] - before[1]);
+              if (moved > 1e-4) {
+                player_x = after[0];
+                player_y = after[1];
+                player_z = after[2];
+                travelled += moved;
+              } else {
+                refusal = walk_body->collisions ? "blocked by collision" : "no nav cell";
+              }
+            }
+            if (refusal != nullptr) {
               if (blocked == 0.0) {
                 std::printf(
                     "walk blocked: (%.2f, %.2f) is not walkable here (%s) - press F for the "
                     "free camera\n",
-                    player_x + dx, player_y + dy,
-                    gate.uses_collision() ? "no floor or too high a step" : "no nav cell");
+                    player_x + dx, player_y + dy, refusal);
               }
               blocked += 1.0;
             }
