@@ -3,12 +3,13 @@
 ## Current state (handoff — read this first)
 
 The port plays the beginning of the game: real menu → choose origin → area with textured
-actors → walk with nav+collision → talk and choose replies. Real physics does
-**not** exist yet; the decision to use **Jolt Physics** (MIT) with our own
-`.phy`/`.opf`/`.arl` readers is recorded in
-`docs/native/phase-42-physics-and-state.md`.
+actors → walk with nav+collision → talk and choose replies. Real physics is in place
+under `dao::physics` (**Jolt Physics**, MIT) fed by our own `.phy`/`.opf`/`.arl`
+readers: the area's static collision, the `CharacterVirtual` walking character and
+the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
+The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 37/37, `pytest` 425, VM parity 253/253.
+Numbers for this state: `ctest` 38/38, `pytest` 426, VM parity 253/253.
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -45,9 +46,12 @@ Next steps, in order:
    tests, and `dao-physics-walk --to` following the nav route over the
    real static geometry — phases 42.4/42.5); still to do: replace the shell's
    `WalkGate` with it.
-5. Dynamic bodies per actor (step 5) — **mechanism done**: `dao-physics-walk
-   --push` pushes a dynamic capsule 4.9 m in `lak401d`, hermetic push
-   test (phase 42.6); still to do: wire up the real actors by reading the `.phy`.
+5. Dynamic bodies per actor (step 5) — **done**: `dao-physics-walk --push`
+   pushes a dynamic capsule 4.9 m in `lak401d` (phase 42.6), and
+   `dao-physics-actors` loads the 79 real creatures of
+   `urn200ar_ruined_temple` from their body-part `.phy` into dynamic compound
+   bodies (1,437 shapes) and pushes an ash wraith 0.83 m (phase 42.7). Next:
+   replace the shell's `WalkGate` with `Character` and make props dynamic.
 
 ## Objective
 
@@ -1560,6 +1564,53 @@ of reference and data.
   convention in the data (PhysX is Y-up, oriented by the quaternion) against what the
   game expects. **ctest 38/38**, `pytest` 425.
 
+### Completed (phase 42.7 — real actors from the `.phy`)
+
+- **The `.phy` tree mirrors the model skeleton**: it is an `mdlh` hierarchy of
+  `node` structs with the same names and parents as the `.mmh` skeleton. Shapes
+  hang from `cobj` under a bone node and their stored pose (`6060`/`6061`) is
+  **relative to that bone's bind pose**. `PhyShape` now carries the enclosing bone
+  node (`PhyShape::bone` in C++, `PhyShape.bone` in the oracle); shape order and
+  the scan digests are unchanged (19,451 labels still in parity).
+- **Capsule convention, measured against the meshes** (average signed distance
+  from the part mesh vertices to the capsule surface over boots, armor, head and
+  gloves): the capsule's long axis is the shape's **local +Z**, the shape
+  position is **one cap centre**, and `6073` is the distance between the two cap
+  centres. That convention scored 0.010–0.015 m (boots −0.018); axis Y/X and a
+  centred origin scored 0.03–0.10 m. So it is **not** the PhysX Y-up/centred
+  assumption; `world_builder.cpp` converts to the `BodyDesc` capsule convention
+  (axis +Y, origin at the centre, full height = `height + 2 * radius`) via
+  `centre = pos + R·(0,0,h/2)` and `R · Rx(+90°)`.
+- **Compound bodies** in `dao::physics::World`: `BodyShape::compound` with
+  `BodyDesc::parts` (primitive parts with local poses) maps to Jolt's
+  `StaticCompoundShapeSettings`; a compound of convex parts is allowed on a
+  dynamic body. Hermetic test `test_compound_actor_body` (a box + a `.phy`
+  capsule falls, rests and is pushed).
+- **`read_actor_collisions`** (`native/src/world/actor_collision.cpp` and the
+  mirrored oracle `src/dao_port/actor_collision.py`): for each creature object,
+  template `.utc` → `Appearance_Type` → `assemble_body` (or the pre-modelled
+  body) → meshes, deduped by base (`_0/_2/_3` are one geometry) → the `.phy` and
+  `.mmh` skeleton of each part → every capsule/box/sphere placed through
+  `bone_bind_pose * shape_pose`. `add_actor_collision` turns that into one
+  dynamic compound body per creature.
+- **`dao-physics-actors`** (`native/tools/dao-physics-actors.cpp`): loads an
+  area's creatures into the Jolt world. In `urn200ar_ruined_temple` (`lak401d`):
+  **79 creatures, 0 missing templates, 0 missing `.phy`, 1,437 shapes, 79 dynamic
+  bodies** (+ 5,190 static). Walking into the ash wraith at
+  `(-0.152, 233.686, 17.993)` pushes it **0.83 m** in 60 steps at 2 m/s.
+- **Parity**: the actor digest matches byte for byte between C++
+  (`dao-physics-actors`) and the oracle (`native/tools/compare_physics_actors.py`):
+  `7ddf2306b8ddbc4e`. That required compiling `dao_core` with
+  `-ffp-contract=off`: Jolt exports `-mavx2 … -mfma` PUBLIC, and at `-O3` the
+  compiler contracted `a*b + c` into an FMA, producing 1-ulp pose differences
+  against Python.
+- **Known limits**: 19 of the 79 actors move >5 cm while settling — their ARE
+  spawns lie over holes in the sparse `.opf`/`.phy` collision soup or their
+  capsule feet extend below the actor origin (the ash wraith's `.phy` capsules
+  reach z −1.14 local); that is the data, not the builder. `.opf` capsules
+  (static scene) keep their old centred/Y-up convention; only `.phy` capsules
+  were remeasured. **ctest 38/38**, `pytest` 426.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
@@ -1781,8 +1832,9 @@ discarded. Still to do: identify the exact pair of floors (ask the user for coor
 ## Next Move
 
 Current priority: **physics**, step by step of the plan in
-`docs/native/phase-42-physics-and-state.md`. Steps 1–3 (probe, Jolt behind
-`dao::physics::World`, area static geometry in Jolt) done; the character is missing.
+`docs/native/phase-42-physics-and-state.md`. Steps 1–5 are done (probe, Jolt
+behind `dao::physics::World`, area static geometry in Jolt, character
+controller, real actors from the `.phy` as dynamic compound bodies).
 
 1. ~~**Step 2 — Jolt behind `dao::physics::World`.**~~ **done** (phase 42.2).
 2. ~~**Step 3 — area static geometry in Jolt.**~~ **done** (phase 42.3):
@@ -1797,8 +1849,13 @@ Current priority: **physics**, step by step of the plan in
    on the real static geometry. **Navigation done (phase 42.5):** `dao-physics-walk --to`
    follows the `find_path` route with the `CharacterVirtual`. **Missing:** replace
    the shell's `WalkGate` with `Character`.
-4. **Step 5 — dynamic bodies per actor** (capsule + push), then props.
-   Tune the `convex radius` (Jolt's 0.05 m) against PhysX 2.8's `skinWidth`.
+4. ~~**Step 5 — dynamic bodies per actor** (capsule + push), then props.~~
+   **done (phases 42.6/42.7):** pushing via `CharacterVirtual`, real creatures
+   as dynamic compound bodies read from the body-part `.phy` (`dao-physics-actors`,
+   79 actors / 1,437 shapes in `urn200ar_ruined_temple`, ash wraith pushed 0.83 m,
+   digest parity `7ddf2306b8ddbc4e`). Next: replace the shell's `WalkGate` with
+   `Character`, make placed props dynamic (same compound path), and tune the
+   `convex radius` (Jolt's 0.05 m) against PhysX 2.8's `skinWidth`.
 
 Recommended order (phase 39, historical):
 

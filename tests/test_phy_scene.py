@@ -194,6 +194,7 @@ def test_read_phy_bytes_reads_shapes_and_skips_mesh_blob() -> None:
     assert shape.kind == "mesh"
     assert shape.position == (1.5, -2.5, 3.5)
     assert shape.rotation == (0.0, 0.0, 0.0, 1.0)
+    assert shape.bone == ""
     assert shape.mesh is not None
     assert shape.mesh.triangle_count == 1
     assert scene.triangle_count == 1

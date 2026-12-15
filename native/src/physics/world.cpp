@@ -27,6 +27,7 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
 namespace dao::physics {
@@ -147,6 +148,34 @@ class ObjectVsBroadPhaseLayerFilterImpl final
 [[nodiscard]] JPH::Vec3 to_vec3(const std::array<double, 3>& value) {
   return JPH::Vec3(static_cast<float>(value[0]), static_cast<float>(value[1]),
                    static_cast<float>(value[2]));
+}
+
+/// Heap-allocate the shape settings of one primitive body. The caller owns the
+/// returned settings through a Jolt ``Ref``.
+[[nodiscard]] JPH::ShapeSettings* new_primitive_settings(const BodyDesc& desc) {
+  const float density = static_cast<float>(desc.density);
+  switch (desc.shape) {
+    case BodyShape::box: {
+      auto* settings = new JPH::BoxShapeSettings(to_vec3(desc.half_extents));
+      settings->SetDensity(density);
+      return settings;
+    }
+    case BodyShape::sphere: {
+      auto* settings = new JPH::SphereShapeSettings(static_cast<float>(desc.radius));
+      settings->SetDensity(density);
+      return settings;
+    }
+    case BodyShape::capsule: {
+      const float half_height =
+          std::max(0.0f, static_cast<float>(desc.height - 2.0 * desc.radius) / 2.0f);
+      auto* settings =
+          new JPH::CapsuleShapeSettings(half_height, static_cast<float>(desc.radius));
+      settings->SetDensity(density);
+      return settings;
+    }
+    default:
+      return nullptr;
+  }
 }
 
 // Build the Jolt rotation quaternion from the row-major 3x3 in a Pose. Jolt
@@ -272,6 +301,26 @@ class JoltWorld final : public World {
   BodyId add_body(const BodyDesc& desc) override {
     JPH::ShapeSettings::ShapeResult shape_result;
     switch (desc.shape) {
+      case BodyShape::compound: {
+        if (desc.parts.empty()) {
+          throw WorldError("compound body needs at least one part");
+        }
+        JPH::Ref<JPH::StaticCompoundShapeSettings> settings =
+            new JPH::StaticCompoundShapeSettings();
+        for (const auto& part : desc.parts) {
+          if (part.shape == BodyShape::compound || part.shape == BodyShape::mesh) {
+            throw WorldError("compound parts must be box, sphere or capsule");
+          }
+          JPH::ShapeSettings* sub = new_primitive_settings(part);
+          if (sub == nullptr) {
+            throw WorldError("unsupported compound part shape");
+          }
+          settings->AddShape(to_vec3(pose_translation(part.pose)),
+                             pose_rotation(part.pose), sub);
+        }
+        shape_result = settings->Create();
+        break;
+      }
       case BodyShape::box: {
         JPH::BoxShapeSettings settings(to_vec3(desc.half_extents));
         settings.SetDensity(static_cast<float>(desc.density));
