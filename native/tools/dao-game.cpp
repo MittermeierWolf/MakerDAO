@@ -47,15 +47,18 @@ struct Menu {
 struct Origin {
   const char* name;
   const char* area;
+  /// ``player_placeholder_<race>_<gender>`` creature template spawned as the
+  /// player's visible walking body in that origin's opening area.
+  const char* player;
 };
 
 constexpr Origin kOrigins[] = {
-    {"Human Noble", "bhn100ar_castle_cousland"},
-    {"Dalish Elf", "bed200ar_dalish_camp"},
-    {"City Elf", "den300ar_elven_alienage"},
-    {"Mage", "bhm500ar_tower_harrowing"},
-    {"Dwarf Noble", "bdn120ar_royal_palace"},
-    {"Dwarf Commoner", "bdc200ar_slums"},
+    {"Human Noble", "bhn100ar_castle_cousland", "player_placeholder_human_m"},
+    {"Dalish Elf", "bed200ar_dalish_camp", "player_placeholder_elf_m"},
+    {"City Elf", "den300ar_elven_alienage", "player_placeholder_elf_m"},
+    {"Mage", "bhm500ar_tower_harrowing", "player_placeholder_human_m"},
+    {"Dwarf Noble", "bdn120ar_royal_palace", "player_placeholder_dwarf_m"},
+    {"Dwarf Commoner", "bdc200ar_slums", "player_placeholder_dwarf_m"},
 };
 constexpr int kOriginCount = static_cast<int>(sizeof(kOrigins) / sizeof(kOrigins[0]));
 
@@ -244,6 +247,7 @@ int main(int argc, char** argv) {
   const std::filesystem::path root = argv[1];
   std::filesystem::path menu_prefix;
   std::string area = kOrigins[0].area;
+  std::string player = kOrigins[0].player;
   bool area_override = false;
   std::string shot;
   std::filesystem::path viewer;
@@ -312,9 +316,11 @@ int main(int argc, char** argv) {
   std::printf("dao-game: viewer %s\n", viewer.string().c_str());
 
   // The viewer takes the root and an area; quoting every part keeps paths with spaces
-  // (the install path has two) intact through the shell.
-  const auto launch_command = [&](const std::string& target) {
+  // (the install path has two) intact through the shell. The origin's placeholder
+  // creature template becomes the player's visible walking body.
+  const auto launch_command = [&](const std::string& target, const std::string& player_template) {
     std::vector<std::string> parts = {viewer.string(), root.string(), "--area", target,
+                                      "--player", player_template,
                                       "--interactive", "--width", std::to_string(width),
                                       "--height", std::to_string(height)};
     if (gpu) {
@@ -335,8 +341,8 @@ int main(int argc, char** argv) {
   // no Vulkan), retries once on the software renderer instead of leaving the player
   // with nothing. ``system`` returns the child's wait status, so any non-zero exit is
   // treated as "the viewer could not run".
-  const auto run_viewer = [&](const std::string& target) {
-    std::string line = launch_command(target);
+  const auto run_viewer = [&](const std::string& target, const std::string& player_template) {
+    std::string line = launch_command(target, player_template);
     if (dry_run) {
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
@@ -351,7 +357,7 @@ int main(int argc, char** argv) {
           status);
       std::fflush(stdout);
       gpu = false;
-      line = launch_command(target);
+      line = launch_command(target, player_template);
       std::system(line.c_str());
     }
   };
@@ -460,10 +466,11 @@ int main(int argc, char** argv) {
             dirty = true;
           } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
             area = kOrigins[origin].area;
+            player = kOrigins[origin].player;
             std::printf("dao-game: %s -> area %s\n", kOrigins[origin].name, area.c_str());
             std::fflush(stdout);
             running = false;
-            run_viewer(area);
+            run_viewer(area, player);
           }
           if (dirty) {
             std::string title = "Dragon Age: Origins — ";
@@ -502,7 +509,7 @@ int main(int argc, char** argv) {
                 std::printf("dao-game: New Game -> area %s\n", area.c_str());
                 std::fflush(stdout);
                 running = false;
-                run_viewer(area);
+                run_viewer(area, player);
                 break;
               }
               // New Game is the origin choice, not a jump into a fixed area.

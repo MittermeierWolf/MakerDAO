@@ -39,8 +39,8 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
 
 ### Tests (current state)
 
-- `ctest --test-dir native/build` → **38/38**.
-- `.venv/bin/pytest` → **428**.
+- `ctest --test-dir native/build` → **39/39**.
+- `.venv/bin/pytest` → **431**.
 - Python↔C++ parity of the script VM: 253/253 scripts.
 
 ### Known gaps (order of importance)
@@ -51,8 +51,10 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
    plot table (`GetPlotEntryName`, 665).
 2. **The VM does not forward events** (`HandleEvent`, 121): without per-object
    script registration, what the handler would do does not happen.
-3. **The player is not a creature.** There is no player body or chargen; the on-foot camera
-   is the "character".
+3. **The player has a body but is not yet a full party member.** Phase 42.12
+   spawns the origin's `player_placeholder_*` creature as the walking capsule's
+   visible mesh (standing idle clip, no locomotion clip; no chargen, inventory
+   or multi-member party state).
 4. **Physics is Jolt behind `dao::physics::World`** (see §4): the area's static
    collision, the walking `CharacterVirtual` and the creatures' compound bodies
    read from `.phy` are live; the shell walks on the capsule since phase 42.8.
@@ -214,6 +216,19 @@ previous one is green.
    and are skipped. Python mirror: `src/dao_port/trigger_volume.py`,
    `tests/test_trigger_volume.py`; C++ `native/tests/trigger_volume_tests.cpp`.
    **ctest 39/39**, `pytest` 431.
+7. **The player's creature body walks (phase 42.12).**
+   **Done:** the origin's `player_placeholder_<race>_<gender>.utc` from
+   `designercreatures.erf` is assembled with `assemble_body` (6 meshes, ~11.1k
+   vertices) and posed with the standing `cs_crowd.idle01` clip, then drawn at
+   the walking capsule's feet and turned toward movement. `dao-area-view
+   --player <utc>` selects it and `dao-game` passes the origin's template
+   (`human_m` for Human Noble/Mage, `elf_m` for Dalish/City Elf, `dwarf_m` for
+   Dwarf Noble/Commoner). The mesh stays in model space and is uploaded once;
+   the placement lives in the draw transform (no per-frame dynamic buffers).
+   Interactive without `--at` now starts at the first placed creature (party
+   spawn) instead of the swapped render-space centre. Still no chargen/
+   locomotion clip or multi-member party state; `default_player.utc` is a
+   protected Addin payload and stays opaque.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 
