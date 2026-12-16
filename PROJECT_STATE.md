@@ -1871,20 +1871,47 @@ of reference and data.
 
 ### Completed (phase 42.16 — default jog and Keypad / walk-jog toggle)
 
-- **Default gait is now jog:** movement uses `mov.runf.ani` at 7.0 m/s by
-  default; the original game's Keypad `/` (and main `/`) toggles to walking with
-  `mov.walkf.ani` at 1.6 m/s. Each gait change crossfades between clips through
-  the existing `blend_poses` transition.
+- **Default gait is now jog:** movement uses `mov.runf.ani` by default; the
+  original game's Keypad `/` (and main `/`) toggles to walking with
+  `mov.walkf.ani`. Speeds and animation playback rates now come from
+  `apr_base.gda` (phase 42.17: jog 6.0 m/s at 1.657×, walk 1.54 m/s at 1.0×).
+  Each gait change crossfades between clips through the existing `blend_poses`
+  transition.
 - **Removed the Shift walk-speed hack:** Shift no longer changes foot speed (it
   still boosts the free-fly camera only). Previously it made the capsule move
   faster while keeping the walk animation.
 - **Input and HUD:** `effective_key` maps `SDL_SCANCODE_KP_DIVIDE` to
   `SDLK_KP_DIVIDE` (unit-tested in `input_tests`), the HUD legend now reads
   `KP/ WALK-JOG`, and the shell prints `gait: walk` / `gait: jog` on toggle.
-  Verified headless at the castle spawn: default jog travels 6.66 m in 20 frames
-  with the jog pose; injecting `/` at frame 2 flipped to walk (1.60 m in 20
+  Verified headless at the castle spawn: default jog travels 5.71 m in 20 frames
+  with the jog pose; injecting `/` at frame 2 flipped to walk (1.69 m in 20
   frames, relaxed stride).
 - **ctest 39/39**, `pytest` 432.
+
+### Completed (phase 42.17 — movement and animation speeds from `apr_base.gda`)
+
+- **The speeds are in the data, not a guess.** `apr_base.gda` (GDA columns are
+  CRC32 of the lower-case UTF-16LE name) has `Anim_*Speed` and `Game_*Speed`
+  columns (columns 25–32). For the Human/Elf/Dwarf rows
+  (Human `Appearance_Type` 15): `Anim_WalkSpeed` 1.54, `Anim_RunSpeed` 3.62,
+  `Anim_CbtStrFSpeed` 2.0, `Anim_CbtSpeed` 3.62, `Game_WalkSpeed` 1.54,
+  `Game_RunSpeed` 6.0, `Game_CbtStrFSpeed` 3.5, `Game_CbtSpeed` 4.66.
+- **How they fit:** `Game_*Speed` is the character's movement speed in m/s;
+  `Anim_*Speed` is the ground speed the animation set was authored for.
+  The playback rate is `Game_speed / Anim_speed`: walk 1.54/1.54 = 1.0,
+  jog 6.0/3.62 = 1.657459. So the data gives **6.0 m/s jog** and **1.54 m/s
+  walk** (the earlier 7.0/1.6 were guesses). `.gad` label `0xFAA` was checked
+  across all 5,789 clips and is a 0/1 flag (1,698 zero, 2,803 one), not a speed
+  multiplier.
+- **Readers:** `Appearance` in `src/dao_port/appearance.py` and
+  `native/include/dao/world/appearance.hpp` now carries all eight speed fields
+  (row fields 10030–10037); `dao-area-view` reads them from the player
+  template's appearance and advances the walk/jog clip by
+  `dt * Game_speed / Anim_speed`. Startup line reports
+  `speed 1.54/6 rate 1/1.65746`.
+- **Verified headless** at the castle spawn: default jog traveled 5.71 m in
+  20 frames (`final -37.00 -0.29`), `/` at frame 2 switched to walk (1.69 m in
+  20 frames). **ctest 39/39**, `pytest` 432.
 
 ### Active
 

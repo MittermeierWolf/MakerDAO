@@ -258,11 +258,20 @@ previous one is green.
     normal stride while walking. Missing walls stay deferred (blockout blockers
     + 38 absent mesh names).
 11. **Default jog and Keypad / walk-jog toggle (phase 42.16).**
-    **Done:** default out-of-combat movement is jogging with `mov.runf.ani` at
-    7.0 m/s; Keypad `/` (and main `/`) toggles to `mov.walkf.ani` at 1.6 m/s with
-    a pose crossfade. Shift no longer changes walking speed (free-fly boost
-    only); `effective_key` maps the Keypad `/` scancode; HUD legend shows
-    `KP/ WALK-JOG`; measured 6.66 m in 20 headless frames at the castle spawn.
+    **Done:** default out-of-combat movement is jogging with `mov.runf.ani`;
+    Keypad `/` (and main `/`) toggles to `mov.walkf.ani` with a pose crossfade.
+    Shift no longer changes walking speed (free-fly boost only); `effective_key`
+    maps the Keypad `/` scancode; HUD legend shows `KP/ WALK-JOG`. Speeds and
+    animation rates are now data-driven (item 12).
+12. **Movement and animation speeds from `apr_base.gda` (phase 42.17).**
+    **Done:** the Human/Elf/Dwarf row carries `Anim_WalkSpeed` 1.54,
+    `Anim_RunSpeed` 3.62, `Game_WalkSpeed` 1.54 and `Game_RunSpeed` 6.0 (also
+    combat speeds 2.0/3.62 vs 3.5/4.66). Movement uses `Game_*Speed` in m/s and
+    clip playback advances at `Game_speed / Anim_speed`: walk 1.0×, jog 6.0/3.62
+    = 1.657×; both stop the feet sliding. The Python and native `Appearance`
+    readers carry the eight speed columns (fields 10030–10037) and
+    `dao-area-view` prints `speed 1.54/6 rate 1/1.65746`. Verified 5.71 m in
+    20 headless jog frames and 1.69 m after toggling to walk.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 

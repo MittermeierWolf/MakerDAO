@@ -21,6 +21,17 @@ struct Appearance {
   std::string name;
   std::string model;
   std::string head;  ///< ``HED_DCPa`` (field ``10050``), empty for non-humanoids
+  /// Movement and animation speeds from ``apr_base.gda``. ``game_*`` is the
+  /// character's movement speed (m/s); ``anim_*`` is the speed the animation
+  /// set was authored for. The playback rate is ``game_speed / anim_speed``.
+  double anim_walk_speed = 0.0;
+  double anim_run_speed = 0.0;
+  double anim_combat_strafe_speed = 0.0;
+  double anim_combat_speed = 0.0;
+  double game_walk_speed = 0.0;
+  double game_run_speed = 0.0;
+  double game_combat_strafe_speed = 0.0;
+  double game_combat_speed = 0.0;
 
   /// Meshes for this appearance (``<model>_<n>.mmh``); resolved by the caller.
   [[nodiscard]] std::vector<std::string> mesh_names() const;

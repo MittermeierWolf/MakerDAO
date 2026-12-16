@@ -85,6 +85,20 @@ the whole body through the floor (found in phase 42.15). A node may have both a
 `_rotation` and a `_translation` channel, so the readers keep separate maps per
 kind.
 
+### Movement and playback speeds
+
+The per-character speeds live in `apr_base.gda` (GDA columns are CRC32 of the
+lower-case UTF-16LE name): columns 25–32 are `Anim_WalkSpeed`, `Anim_RunSpeed`,
+`Anim_CbtStrFSpeed`, `Anim_CbtSpeed`, `Game_WalkSpeed`, `Game_RunSpeed`,
+`Game_CbtStrFSpeed`, `Game_CbtSpeed`. For Human/Elf/Dwarf (Human row 15):
+`Anim_WalkSpeed` 1.54, `Anim_RunSpeed` 3.62, `Anim_CbtStrFSpeed` 2.0,
+`Anim_CbtSpeed` 3.62, `Game_WalkSpeed` 1.54, `Game_RunSpeed` 6.0,
+`Game_CbtStrFSpeed` 3.5, `Game_CbtSpeed` 4.66. `Game_*Speed` is the movement
+speed in m/s and `Anim_*Speed` the speed the clip was authored for; the
+playback rate is `Game_speed / Anim_speed` (walk 1.0, run/jog 6.0/3.62 =
+1.657459). `.gad` label `0xFAA` is a 0/1 flag (2,803 clips 1, 1,698 clips 0,
+1,288 protected/unreadable), not a playback multiplier.
+
 ## Validation
 
 - `tests/test_animation.py` (8 tests) and `native/tests/animation_tests.cpp`:

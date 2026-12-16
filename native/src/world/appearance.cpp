@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 
 #include "dao/gff4/gff4.hpp"
 
@@ -13,6 +14,14 @@ constexpr std::uint32_t kRowIdField = 10005;
 constexpr std::uint32_t kRowNameField = 10006;
 constexpr std::uint32_t kRowModelField = 10010;
 constexpr std::uint32_t kRowHeadField = 10050;
+constexpr std::uint32_t kRowAnimWalkSpeedField = 10030;
+constexpr std::uint32_t kRowAnimRunSpeedField = 10031;
+constexpr std::uint32_t kRowAnimCombatStrafeSpeedField = 10032;
+constexpr std::uint32_t kRowAnimCombatSpeedField = 10033;
+constexpr std::uint32_t kRowGameWalkSpeedField = 10034;
+constexpr std::uint32_t kRowGameRunSpeedField = 10035;
+constexpr std::uint32_t kRowGameCombatStrafeSpeedField = 10036;
+constexpr std::uint32_t kRowGameCombatSpeedField = 10037;
 
 [[nodiscard]] std::string clean(std::string text) {
   while (!text.empty() && (text.back() == '\0' || text.back() == '\r')) {
@@ -42,6 +51,20 @@ constexpr std::uint32_t kRowHeadField = 10050;
     return static_cast<std::uint32_t>(field->value.integer);
   }
   return std::nullopt;
+}
+
+[[nodiscard]] double number_field(const gff4::Struct4& row, std::uint32_t label) {
+  const auto* field = row.get(label);
+  if (field == nullptr) {
+    return 0.0;
+  }
+  if (field->value.kind == gff4::ValueKind::number) {
+    return field->value.number;
+  }
+  if (field->value.kind == gff4::ValueKind::integer) {
+    return static_cast<double>(field->value.integer);
+  }
+  return 0.0;
 }
 
 }  // namespace
@@ -88,9 +111,19 @@ AppearanceTable AppearanceTable::parse(std::span<const std::byte> data,
     if (!id) {
       continue;
     }
-    parsed.push_back(Appearance{*id, text_field(*entry.structure, kRowNameField),
-                                text_field(*entry.structure, kRowModelField),
-                                text_field(*entry.structure, kRowHeadField)});
+    parsed.push_back(Appearance{
+        *id,
+        text_field(*entry.structure, kRowNameField),
+        text_field(*entry.structure, kRowModelField),
+        text_field(*entry.structure, kRowHeadField),
+        number_field(*entry.structure, kRowAnimWalkSpeedField),
+        number_field(*entry.structure, kRowAnimRunSpeedField),
+        number_field(*entry.structure, kRowAnimCombatStrafeSpeedField),
+        number_field(*entry.structure, kRowAnimCombatSpeedField),
+        number_field(*entry.structure, kRowGameWalkSpeedField),
+        number_field(*entry.structure, kRowGameRunSpeedField),
+        number_field(*entry.structure, kRowGameCombatStrafeSpeedField),
+        number_field(*entry.structure, kRowGameCombatSpeedField)});
   }
   return AppearanceTable(std::move(parsed));
 }

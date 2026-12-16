@@ -1040,6 +1040,12 @@ struct PlayerBody {
   double animation_time = 0.0;
   bool animation_started = false;
   double transition_remaining = 0.0;
+  /// From ``apr_base.gda`` (Game_*Speed / Anim_*Speed): movement in m/s and the
+  /// playback rate that keeps the feet from sliding against it.
+  double walk_speed = 1.54;
+  double jog_speed = 6.0;
+  double walk_animation_rate = 1.0;
+  double jog_animation_rate = 1.0;
 
   static constexpr double kTransitionSeconds = 0.22;
   static constexpr double kLoopFadeSeconds = 0.2;
@@ -1090,7 +1096,13 @@ struct PlayerBody {
       }
     }
     if (clip->length > 0.0) {
-      animation_time += dt;
+      double playback_rate = 1.0;
+      if (jog_clip.has_value() && clip == &*jog_clip) {
+        playback_rate = jog_animation_rate;
+      } else if (walk_clip.has_value() && clip == &*walk_clip) {
+        playback_rate = walk_animation_rate;
+      }
+      animation_time += dt * playback_rate;
       animation_time = std::fmod(animation_time, clip->length);
       if (animation_time < 0.0) {
         animation_time += clip->length;
@@ -1195,6 +1207,18 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
   if (appearance == nullptr) {
     error = "player appearance not in apr_base.gda";
     return false;
+  }
+  if (appearance->game_walk_speed > 0.0) {
+    body.walk_speed = appearance->game_walk_speed;
+  }
+  if (appearance->game_run_speed > 0.0) {
+    body.jog_speed = appearance->game_run_speed;
+  }
+  if (appearance->anim_walk_speed > 0.0) {
+    body.walk_animation_rate = appearance->game_walk_speed / appearance->anim_walk_speed;
+  }
+  if (appearance->anim_run_speed > 0.0) {
+    body.jog_animation_rate = appearance->game_run_speed / appearance->anim_run_speed;
   }
   HeadMorph morph;
   if (const auto* appearance_data = document.root->find("Appearance Data");
@@ -3764,9 +3788,11 @@ int main(int argc, char** argv) {
                 << player_body.skeleton.nodes.size() << " idle "
                 << (player_body.idle_clip.has_value() ? "yes" : "no") << " walk "
                 << (player_body.walk_clip.has_value() ? "yes" : "no") << " jog "
-                << (player_body.jog_clip.has_value() ? "yes" : "no") << " at ("
-                << player_start[0] << ", " << player_start[1] << ", " << player_start[2]
-                << ")\n";
+                << (player_body.jog_clip.has_value() ? "yes" : "no") << " speed "
+                << player_body.walk_speed << '/' << player_body.jog_speed << " rate "
+                << player_body.walk_animation_rate << '/' << player_body.jog_animation_rate
+                << " at (" << player_start[0] << ", " << player_start[1] << ", "
+                << player_start[2] << ")\n";
     }
 
     auto draw_scene = [&](const dao::render::Mat4& view_projection) {
@@ -4169,11 +4195,12 @@ int main(int argc, char** argv) {
           draw_scene(build_view(fly_eye, look_target));
         } else {
           // Out-of-combat gait: default jog, Keypad / toggles a slower walk.
-          const double walk_speed = jogging ? 7.0 : 1.6;
+          // Speeds come from apr_base.gda (Game_WalkSpeed / Game_RunSpeed).
+          const double move_speed = jogging ? player_body.jog_speed : player_body.walk_speed;
           const double dx =
-              (std::sin(cam_yaw) * move_forward + std::cos(cam_yaw) * move_side) * walk_speed * dt;
+              (std::sin(cam_yaw) * move_forward + std::cos(cam_yaw) * move_side) * move_speed * dt;
           const double dy =
-              (std::cos(cam_yaw) * move_forward - std::sin(cam_yaw) * move_side) * walk_speed * dt;
+              (std::cos(cam_yaw) * move_forward - std::sin(cam_yaw) * move_side) * move_speed * dt;
           if (dx != 0.0 || dy != 0.0) {
             if (!walk_body) {
               walk_body = build_walk_body(manager, area, area_env,
@@ -4196,7 +4223,7 @@ int main(int argc, char** argv) {
               refusal = "no nav cell";
             } else {
               const auto before = walk_body->position();
-              const auto after = walk_body->character->move(direction, walk_speed, dt);
+              const auto after = walk_body->character->move(direction, move_speed, dt);
               const double moved = std::hypot(after[0] - before[0], after[1] - before[1]);
               if (moved > 1e-4) {
                 const double moved_x = after[0] - before[0];
