@@ -1913,6 +1913,31 @@ of reference and data.
   20 frames (`final -37.00 -0.29`), `/` at frame 2 switched to walk (1.69 m in
   20 frames). **ctest 39/39**, `pytest` 432.
 
+### Completed (phase 42.18 — player hair/scalp and live NPC idle animation)
+
+- **Player without hair/scalp:** `player_placeholder_*.utc` carries an empty
+  `HeadMorph`, and the generic living head (`_uhm_basa_0` face + `_uem_basa_0`
+  eyes + `_ulm_basa_0` lashes) has no cranium. Every `.mor`/`.mop` preset adds
+  a `_har_*` mesh which supplies the hair/scalp (`_har_blda_0` is the bald
+  scalp cap; `hm_gen_player.mor` uses `hm_har_hc2a_0`). Fallback for empty
+  humanoid templates: `hm_gen_player.mor` for a human man, otherwise
+  `<race><gender>1.mop` (`em_em1.mop` → `em_har_ha2a_0` for an elf man, etc.),
+  finally `<race><gender>_zz_armorydefault.mor`; applied in both
+  `build_player_body` and the actor loop. Headless render at the castle: player
+  meshes grew 6 → 8, full hair and crown confirmed for elf and human
+  placeholders (screens `native/build/scratch/hair_elf.jpg` /
+  `hair_human.jpg`).
+- **NPCs are live animated now:** in interactive mode placed actors are kept
+  model-space in `ActorBody` objects instead of being frozen into the static
+  batch. Each has its own skeleton pointer, phase from the tag hash, idle clip
+  (`cs_crowd.idle01.ani`), 0.2 s loop-seam fade via `blend_poses`, and a
+  per-bone palette drawn every frame; a shared `MaterialCache` avoids decoding
+  the same diffuse/mask per actor. World-space actor bounds are copied back
+  into the global accumulator so targeting, framing and nearest-dialogue keep
+  working. Verified 40 live actors in the castle, Vulkan offscreen OK, and
+  frames 2 vs 80 differ in 13,279 central pixels (no player, static camera) —
+  the cast is actually moving. **ctest 39/39**, `pytest` 432.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
