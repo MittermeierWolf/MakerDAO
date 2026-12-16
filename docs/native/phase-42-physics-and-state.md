@@ -272,6 +272,14 @@ previous one is green.
     readers carry the eight speed columns (fields 10030–10037) and
     `dao-area-view` prints `speed 1.54/6 rate 1/1.65746`. Verified 5.71 m in
     20 headless jog frames and 1.69 m after toggling to walk.
+13. **Player hair/scalp and live NPC idle animation (phase 42.18).**
+    **Done:** templates with an empty `HeadMorph` (the player placeholders) now
+    get the game's default head preset (`hm_gen_player.mor` for human men,
+    `<race><gender>1.mop` otherwise, then `*_zz_armorydefault.mor`), which adds
+    the missing hair/scalp mesh and fixes the missing top/back skull. Placed
+    NPCs in interactive mode are live `ActorBody` skeletons with per-tag phase,
+    a shared material texture cache and a 0.2 s loop-seam fade; 40 actors in
+    the castle, Vulkan offscreen verified. ctest 39/39, pytest 432.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 

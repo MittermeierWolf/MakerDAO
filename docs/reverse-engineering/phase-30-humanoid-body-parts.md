@@ -291,6 +291,19 @@ skin intact. Vulkan does not apply the tint yet (the software path is the refere
 `hair_tints.gda` is development residue (Red/Green/Blue → `.tnt`), not the
 color table.
 
+## A living head needs a hair mesh (phase 42.18)
+
+The generic living head parts alone (`<race><gender>_uhm_basa_0` face,
+`_uem_basa_0` eyes, `_ulm_basa_0` lashes) do **not** include the top/back of the
+skull. Every `.mor`/`.mop` head recipe in the installation carries a `_har_*`
+mesh in field `23000`; even the bald armory preset uses `_har_blda_0` (a scalp
+cap), so leaving it out makes the character look decapitated/hairless, not bald.
+`hm_gen_player.mor` is the explicit human-male default (`hm_har_hc2a_0`); the
+`<race><gender>1.mop` presets carry real hairstyles (`em_em1.mop` →
+`em_har_ha2a_0`, `ef_ef1.mor` → `ef_har_hd2a_0`, etc.). The `player_placeholder_*.utc`
+templates have `HeadMorph = ''`, which is why the shell falls back to those
+presets instead of drawing generic head parts only.
+
 ## Eyebrows: separate geometry, unknown selection (phase 35)
 
 Exporting the face diffuse (`uh_hed_fema_0d.dds`, 512×512) and looking at the map in
