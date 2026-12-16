@@ -23,7 +23,10 @@
 namespace dao::render {
 namespace {
 
-constexpr std::uint32_t kMaxTextures = 64;
+// Descriptor-pool ceiling for cached texture sets. A full level brings ~200
+// materials plus masks and the HUD atlas; the old 64 cut off every texture after
+// the first 64 and left rooms untextured (and the HUD glyphs as solid blocks).
+constexpr std::uint32_t kMaxTextures = 2048;
 constexpr std::uint32_t kUniformSlotSize = 256;  // aligned, holds one mat4
 constexpr std::uint32_t kUniformSlots = 512;
 constexpr std::uint32_t kPaletteBones = 256;

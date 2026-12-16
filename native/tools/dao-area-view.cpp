@@ -1417,7 +1417,7 @@ void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int widt
       dao::ui::append_face_text(meshes.gold, *face, target, margin, baseline, width, height);
     }
     dao::ui::append_face_text(meshes.white, *face,
-                              "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  SHIFT BOOST  T TALK", margin,
+                              "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  SHIFT BOOST  T TALK  WHEEL ZOOM", margin,
                               height - margin - (face->line_height() - ascent), width, height);
 
     meshes.register_with(backend);
@@ -1470,7 +1470,7 @@ void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int widt
   if (!target.empty()) {
     dao::ui::append_text(meshes.gold, target, margin, y, unit, width, height);
   }
-  dao::ui::append_text(meshes.white, "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  SHIFT BOOST  T TALK",
+  dao::ui::append_text(meshes.white, "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  SHIFT BOOST  T TALK  WHEEL ZOOM",
                        margin, height / pixel_scale - margin - dao::ui::kGlyphHeight * unit,
                        unit, width, height);
 
@@ -3523,6 +3523,12 @@ int main(int argc, char** argv) {
       }
     }
     const double pitch_angle = has_pitch ? pitch_override : (eye_view ? 0.0 : 0.35);
+    // Interactive play uses a fixed third-person distance unless --distance was
+    // given; the still-frame heuristics below were polluted by room bounds
+    // (actor height/occluders) and pushed the walk camera tens of metres away.
+    if (interactive && !distance_given) {
+      distance = 4.0F;
+    }
     const double aspect_ratio = static_cast<double>(render_width) / render_height;
     // The render space is Y-up: with ``up = +Y`` the actors stand upright and the
     // level reads correctly from above; ``up = +Z`` laid the characters on their
@@ -3949,6 +3955,10 @@ int main(int argc, char** argv) {
                      event.button.button == SDL_BUTTON_RIGHT) {
             mouse_look = false;
             SDL_SetRelativeMouseMode(SDL_FALSE);
+          } else if (event.type == SDL_MOUSEWHEEL) {
+            // Wheel up zooms in, wheel down zooms out; shared by fly and walk.
+            distance = std::clamp(distance - static_cast<float>(event.wheel.y) * 0.75F, 1.5F,
+                                  60.0F);
           } else if (event.type == SDL_MOUSEMOTION && mouse_look) {
             // Mouse right turns right; mouse up looks up (pitch decreases).
             cam_yaw += static_cast<double>(event.motion.xrel) * 0.0035;

@@ -173,7 +173,9 @@ the room geometry and props by default; pass `--creatures-only` for the old acto
 view. `--player <utc>` adds the origin's creature as the visible walking body (it plays
 `cs_crowd.idle01` when still and `cmov.walkf` while moving). The walking capsule
 collides with static room/prop geometry, placeable colliders and each placed creature's
-`.phy` compound collider. The full list of options is printed by `dao-area-view` with no arguments.
+`.phy` compound collider. In interactive play the mouse wheel zooms the camera
+(1.5..60 m); the default follow distance is 4 m. Blockout roof/ceiling blockers
+(`BLK_Master`/`black`) are intentionally not drawn. The full list of options is printed by `dao-area-view` with no arguments.
 
 The HUD (area, mode, frame, eye and player position, distance traveled,
 blockers, nearest target, and the controls line) is drawn as geometry in
