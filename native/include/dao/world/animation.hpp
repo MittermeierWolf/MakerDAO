@@ -64,9 +64,17 @@ class UnsupportedAnimation : public AnimationError {
 [[nodiscard]] std::string channel_node_name(std::string_view channel_name);
 
 /// Per-node local poses (translation + rotation) at ``t``; nodes without a
-/// channel keep their bind transform. These are local, so compose them with
+/// channel keep their bind transform. Rotations replace bind; translation
+/// channels are offsets added to bind. These are local, so compose them with
 /// ``node_world_poses`` before feeding ``deform``.
 [[nodiscard]] std::vector<physics::Pose> sample_poses(const Animation& animation,
                                                       const Skeleton& skeleton, double t);
+
+/// Blend two sets of local poses with ``alpha`` in [0, 1] (translations
+/// linearly, rotations by slerp). Used for crossfades between clips and at a
+/// clip's loop seam.
+[[nodiscard]] std::vector<physics::Pose> blend_poses(std::span<const physics::Pose> first,
+                                                     std::span<const physics::Pose> second,
+                                                     double alpha);
 
 }  // namespace dao::world

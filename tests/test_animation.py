@@ -105,3 +105,31 @@ def test_sample_local_keeps_bind():
     animation = Animation(name="A", length=1.0, channels=(), digest=0)
     result = sample_local(animation, skeleton, 0.5)
     assert result[1][1] == (0.0, 0.0, 0.0, 1.0)
+
+
+def test_sample_local_adds_translation_offset_to_bind():
+    root = SkeletonNode(
+        name="Root",
+        bone_index=0,
+        parent_index=-1,
+        translation=(0.0, 0.007, 1.027),
+        rotation=(0.0, 0.0, 0.0, 1.0),
+    )
+    skeleton = Skeleton(bone_count=1, nodes=(root,), digest=0)
+    animation = Animation(
+        name="A",
+        length=2.0,
+        channels=(
+            _channel("root_translation", False,
+                     [_frame(0.0, (0.0, -0.007, -0.013)), _frame(2.0, (0.0, -0.007, -0.092))]),
+            _channel("root_rotation", True,
+                     [_frame(0.0, (0.0, 0.0, 0.0, 1.0)), _frame(2.0, (0.0, 0.0, 1.0, 0.0))]),
+        ),
+        digest=0,
+    )
+    translation, rotation = sample_local(animation, skeleton, 0.0)[0]
+    assert translation == (0.0, 0.0, 1.014)
+    assert rotation == (0.0, 0.0, 0.0, 1.0)
+    # Both channels on one node apply; the rotation channel is not shadowed.
+    _, rotation_at_end = sample_local(animation, skeleton, 2.0)[0]
+    assert rotation_at_end == (0.0, 0.0, 1.0, 0.0)

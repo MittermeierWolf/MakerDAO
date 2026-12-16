@@ -288,18 +288,39 @@ def channel_node_name(channel_name: str) -> str:
 
 
 def sample_local(animation: Animation, skeleton: Skeleton, t: float) -> list[tuple[tuple, tuple]]:
-    """Per-node ``(translation, rotation)`` at ``t``; unanimated nodes keep bind."""
-    channels = {channel_node_name(channel.name).casefold(): channel for channel in animation.channels}
+    """Per-node ``(translation, rotation)`` at ``t``; unanimated nodes keep bind.
+
+    Rotations replace the bind rotation, while translation channels are offsets
+    added to the bind translation. The humanoid root bone sits about a metre above
+    the feet in the bind pose; treating the root translation channel as absolute
+    drops the whole body through the floor.
+    """
+    rotation_channels = {
+        channel_node_name(channel.name).casefold(): channel
+        for channel in animation.channels
+        if channel.kind == ROTATION
+    }
+    translation_channels = {
+        channel_node_name(channel.name).casefold(): channel
+        for channel in animation.channels
+        if channel.kind != ROTATION
+    }
     result: list[tuple[tuple, tuple]] = []
     for node in skeleton.nodes:
+        name = node.name.casefold()
         translation = node.translation
         rotation = node.rotation
-        channel = channels.get(node.name.casefold())
-        if channel is not None:
-            value = sample_channel(channel, t)
-            if channel.kind == ROTATION:
-                rotation = (value[0], value[1], value[2], value[3])
-            else:
-                translation = (value[0], value[1], value[2])
+        translation_channel = translation_channels.get(name)
+        if translation_channel is not None:
+            value = sample_channel(translation_channel, t)
+            translation = (
+                node.translation[0] + value[0],
+                node.translation[1] + value[1],
+                node.translation[2] + value[2],
+            )
+        rotation_channel = rotation_channels.get(name)
+        if rotation_channel is not None:
+            value = sample_channel(rotation_channel, t)
+            rotation = (value[0], value[1], value[2], value[3])
         result.append((translation, rotation))
     return result

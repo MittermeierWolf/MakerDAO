@@ -1027,16 +1027,22 @@ struct PlayerBody {
   std::vector<dao::render::DrawItem> items;
   std::array<double, 3> position{0.0, 0.0, 0.0};
   std::array<double, 4> orientation{0.0, 0.0, 0.0, 1.0};
-  /// Skeleton shared by the assembled body parts and the two crowd clips:
-  /// idle while standing, walk while the capsule moves.
+  /// Skeleton shared by the assembled body parts and the two clips: the
+  /// out-of-combat idle while standing and the out-of-combat walk while the
+  /// capsule moves.
   bool has_skeleton = false;
   dao::world::Skeleton skeleton;
   std::optional<dao::world::Animation> idle_clip;
   std::optional<dao::world::Animation> walk_clip;
   std::vector<dao::render::Mat4> palette;
+  std::vector<dao::physics::Pose> previous_local;
   double animation_time = 0.0;
   bool animation_moving = false;
   bool animation_started = false;
+  double transition_remaining = 0.0;
+
+  static constexpr double kTransitionSeconds = 0.22;
+  static constexpr double kLoopFadeSeconds = 0.2;
 
   void set_pose(const std::array<double, 3>& at_position,
                 const std::array<double, 4>& at_orientation) {
@@ -1044,9 +1050,16 @@ struct PlayerBody {
     orientation = at_orientation;
   }
 
+  static double smoothstep(double alpha) {
+    const double value = std::clamp(alpha, 0.0, 1.0);
+    return value * value * (3.0 - 2.0 * value);
+  }
+
   /// Sample the current clip into the per-bone skinning palette. The vertices
   /// stay in bind pose; the renderer blends the palette on CPU (software) or in
   /// the vertex shader (Vulkan), so animation uploads only the bone matrices.
+  /// Clip changes crossfade from the last pose and the end of each clip fades
+  /// into its first frame, so the idle loop and walk/idle transitions do not pop.
   void advance_animation(double dt, bool moving) {
     if (!active || !has_skeleton) {
       return;
@@ -1060,12 +1073,16 @@ struct PlayerBody {
     if (clip == nullptr) {
       return;
     }
-    if (!animation_started || moving != animation_moving) {
-      if (animation_started) {
-        animation_time = 0.0;  // restart the new clip from its first frame
-      }
+    if (!animation_started) {
       animation_started = true;
       animation_moving = moving;
+      animation_time = 0.0;
+    } else if (moving != animation_moving) {
+      animation_moving = moving;
+      animation_time = 0.0;
+      if (!previous_local.empty()) {
+        transition_remaining = kTransitionSeconds;
+      }
     }
     if (clip->length > 0.0) {
       animation_time += dt;
@@ -1074,8 +1091,21 @@ struct PlayerBody {
         animation_time += clip->length;
       }
     }
-    const auto worlds = dao::world::node_world_poses(
-        skeleton, dao::world::sample_poses(*clip, skeleton, animation_time));
+    auto local = dao::world::sample_poses(*clip, skeleton, animation_time);
+    if (clip->length > 2.0 * kLoopFadeSeconds &&
+        animation_time > clip->length - kLoopFadeSeconds) {
+      const double blend =
+          smoothstep((animation_time - (clip->length - kLoopFadeSeconds)) / kLoopFadeSeconds);
+      const auto start = dao::world::sample_poses(*clip, skeleton, 0.0);
+      local = dao::world::blend_poses(local, start, blend);
+    }
+    if (transition_remaining > 0.0 && previous_local.size() == local.size()) {
+      const double alpha = 1.0 - transition_remaining / kTransitionSeconds;
+      local = dao::world::blend_poses(previous_local, local, smoothstep(alpha));
+      transition_remaining = std::max(0.0, transition_remaining - dt);
+    }
+    previous_local = local;
+    const auto worlds = dao::world::node_world_poses(skeleton, local);
     const auto matrices = dao::world::skin_matrices(skeleton, worlds);
     palette.resize(matrices.size());
     for (std::size_t index = 0; index < matrices.size(); ++index) {
@@ -3718,8 +3748,8 @@ int main(int argc, char** argv) {
           return std::nullopt;
         }
       };
-      player_body.idle_clip = load_clip("cs_crowd.idle01.ani");
-      player_body.walk_clip = load_clip("cmov.walkf.ani");
+      player_body.idle_clip = load_clip("mh_m.p.ani");
+      player_body.walk_clip = load_clip("mov.walkf.ani");
       player_body.advance_animation(0.0, false);
       player_body.set_pose(player_start, {0.0, 0.0, 0.0, 1.0});
       std::cout << "player " << player_template << " meshes "

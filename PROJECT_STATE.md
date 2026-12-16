@@ -9,7 +9,7 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 38/38, `pytest` 428, VM parity 253/253.
+Numbers for this state: `ctest` 39/39, `pytest` 432, VM parity 253/253.
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -1841,6 +1841,33 @@ of reference and data.
   With the camera back inside the level the visible walls/floor/props render
   textured.
 - **ctest 39/39**, `pytest` 431.
+
+### Completed (phase 42.15 — animation grounding and out-of-combat clips)
+
+- **Character half under the floor:** `.ani` translation channels are **offsets**
+  added to the skeleton node's bind translation, not absolute replacements.
+  The humanoid `Root` bind translation is ~1.027 m above the feet, while
+  `mh_m.p.ani` has `root_translation.z ≈ -0.013`; replacing it dropped the whole
+  body by ~1.04 m (capsule feet at z=0.06 but the head at z=0.62 and ankles at
+  z=-0.96). `sample_poses` (C++) and `sample_local` (Python) now add translation
+  values to bind. Also fixed Python `sample_local` shadowing: its single
+  node-name channel map kept only one of a node's `_rotation`/`_translation`
+  channels; rotation and translation maps are now separate.
+- **Wrong walk and abrupt idle:** switched the player from `cmov.walkf.ani`
+  (combat locomotion) to `mov.walkf.ani` (out-of-combat walk, 1.167 s, seam
+  1.1°) and from `cs_crowd.idle01.ani` (6.0 s, 6.8° seam loop pop) to
+  `mh_m.p.ani` (9.97 s looping idle, seam 0.0°). Added `blend_poses` (slerp
+  rotations, lerp translations); `PlayerBody` crossfades 0.22 s on clip changes
+  and blends the last 0.2 s of each clip into frame 0, so walk↔idle transitions
+  and the idle loop do not pop.
+- **Verified headless** in `bhn100ar_castle_cousland` at `(-37, -6)` (the
+  `position.png` spot): idle frame shows the boots planted on the green rug with
+  legs visible; walking frame 19 (`final (-37.00, -4.48)`) shows a relaxed
+  normal stride with no sinking.
+- **Missing walls:** already tracked in phase 42.14 / Known issues: blockout
+  roof/ceiling blockers (`BLK_Master`/`black`) are intentionally skipped and 38
+  unique RML mesh names are absent from the installation; deferred.
+- **ctest 39/39**, `pytest` 432.
 
 ### Active
 
