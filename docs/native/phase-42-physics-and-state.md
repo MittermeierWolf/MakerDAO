@@ -259,10 +259,10 @@ previous one is green.
     + 38 absent mesh names).
 11. **Default jog and Keypad / walk-jog toggle (phase 42.16).**
     **Done:** default out-of-combat movement is jogging with `mov.runf.ani` at
-    4.8 m/s; Keypad `/` (and main `/`) toggles to `mov.walkf.ani` at 1.6 m/s with
+    7.0 m/s; Keypad `/` (and main `/`) toggles to `mov.walkf.ani` at 1.6 m/s with
     a pose crossfade. Shift no longer changes walking speed (free-fly boost
     only); `effective_key` maps the Keypad `/` scancode; HUD legend shows
-    `KP/ WALK-JOG`; measured 4.56 m in 20 headless frames at the castle spawn.
+    `KP/ WALK-JOG`; measured 6.66 m in 20 headless frames at the castle spawn.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 

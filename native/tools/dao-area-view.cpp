@@ -4169,7 +4169,7 @@ int main(int argc, char** argv) {
           draw_scene(build_view(fly_eye, look_target));
         } else {
           // Out-of-combat gait: default jog, Keypad / toggles a slower walk.
-          const double walk_speed = jogging ? 4.8 : 1.6;
+          const double walk_speed = jogging ? 7.0 : 1.6;
           const double dx =
               (std::sin(cam_yaw) * move_forward + std::cos(cam_yaw) * move_side) * walk_speed * dt;
           const double dy =
