@@ -170,16 +170,17 @@ void add_model_collision(World& world, const world::ModelCollision& model) {
 }
 
 World::BodyId add_actor_collision(World& world, const world::ActorCollision& actor,
-                                  double density, double friction, double restitution) {
+                                  double density, double friction, double restitution,
+                                  bool dynamic) {
   BodyDesc body;
   body.shape = BodyShape::compound;
-  body.dynamic = true;
+  body.dynamic = dynamic;
   body.pose = actor.pose;
   body.friction = friction;
   body.restitution = restitution;
   for (const auto& primitive : actor.primitives) {
     BodyDesc part;
-    part.dynamic = true;
+    part.dynamic = dynamic;
     part.density = density;
     part.friction = friction;
     part.restitution = restitution;

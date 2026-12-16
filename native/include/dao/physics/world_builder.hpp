@@ -18,13 +18,15 @@ void add_collision_scene(World& world, const CollisionScene& scene);
 /// pose. Box dimensions are the game's full extents, so they are halved.
 void add_model_collision(World& world, const world::ModelCollision& model);
 
-/// Add one placed creature as a dynamic compound body built from the capsules,
-/// boxes and spheres of its body-part ``.phy`` files. The actor placement is
-/// the body pose and each shape is placed through its bone's bind pose. Returns
-/// ``World::kInvalid`` when the creature has no usable shape.
+/// Add one placed creature as a compound body built from the capsules, boxes and
+/// spheres of its body-part ``.phy`` files. The actor placement is the body pose
+/// and each shape is placed through its bone's bind pose. ``dynamic`` true
+/// (the default) makes a pushable dynamic compound body; false makes one static
+/// body (an immovable NPC collider). Returns ``World::kInvalid`` when the
+/// creature has no usable shape.
 World::BodyId add_actor_collision(World& world, const world::ActorCollision& actor,
                                   double density = 1000.0, double friction = 0.5,
-                                  double restitution = 0.0);
+                                  double restitution = 0.0, bool dynamic = true);
 
 /// Add one placed prop (an ARE placeable) from the boxes, spheres and capsules
 /// of its `.phy`. Static bodies when ``dynamic`` is false (the game's

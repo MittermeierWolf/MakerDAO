@@ -320,7 +320,7 @@ int main(int argc, char** argv) {
   // creature template becomes the player's visible walking body.
   const auto launch_command = [&](const std::string& target, const std::string& player_template) {
     std::vector<std::string> parts = {viewer.string(), root.string(), "--area", target,
-                                      "--player", player_template,
+                                      "--player", player_template, "--rooms", "--props",
                                       "--interactive", "--width", std::to_string(width),
                                       "--height", std::to_string(height)};
     if (gpu) {

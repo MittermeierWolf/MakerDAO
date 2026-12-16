@@ -229,6 +229,16 @@ previous one is green.
    spawn) instead of the swapped render-space centre. Still no chargen/
    locomotion clip or multi-member party state; `default_player.utc` is a
    protected Addin payload and stays opaque.
+8. **The playable area renders and collides properly (phase 42.13).**
+   **Done:** `dao-game` passes `--rooms --props` and interactive `dao-area-view`
+   defaults to rooms + props (`--creatures-only` opts out); without this the walls
+   and props were invisible. Placed NPCs are added to the walking world as static
+   compound colliders (`add_actor_collision(..., false)`), 79 in the temple
+   (5,397 bodies total), with a hermetic blocking test. The player body animates
+   through a skeleton palette: standing `cs_crowd.idle01`, moving `cmov.walkf`
+   (133 nodes / 104 bones), with the mesh uploaded once. Fixed the interactive
+   follow camera using the still-frame scene-extent distance (kilometres away
+   with rooms on). Render startup with the temple rooms is ~9 s.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 

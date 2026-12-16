@@ -134,6 +134,11 @@ list is drawn with the runtime's 5x7 font
 straight there, `--dry-run` only prints the command, `--activate`/`--pick N` inject keys
 to test without a window.
 
+Entering an origin starts `dao-area-view` with the origin's player creature
+(`--player player_placeholder_{human,elf,dwarf}_m`) and with `--rooms --props`, so
+the area's room geometry, props and NPCs are visible. The player body stands idle
+when still and plays the humanoid walk clip while moving.
+
 `dao-game` looks for `dao-area-view` **next to its own binary**, not in the
 `PATH` (that is what caused `sh: dao-area-view: command not found`); `--viewer <path>`
 forces another one.
@@ -163,8 +168,12 @@ it was interpreted.
 `--offscreen` writes the image; `--present` opens the Vulkan window. `--fly` and
 `--interactive` enable the free camera (`F` toggles fly/walk, `WASD` moves, `Q`/`E`
 descend/ascend, `Shift` accelerates) and are therefore exclusive with `--offscreen` — in
-interactive mode the frame goes to the screen, not to the file. The full list of
-options is printed by `dao-area-view` with no arguments.
+interactive mode the frame goes to the screen, not to the file. Interactive play renders
+the room geometry and props by default; pass `--creatures-only` for the old actors-only
+view. `--player <utc>` adds the origin's creature as the visible walking body (it plays
+`cs_crowd.idle01` when still and `cmov.walkf` while moving). The walking capsule
+collides with static room/prop geometry, placeable colliders and each placed creature's
+`.phy` compound collider. The full list of options is printed by `dao-area-view` with no arguments.
 
 The HUD (area, mode, frame, eye and player position, distance traveled,
 blockers, nearest target, and the controls line) is drawn as geometry in

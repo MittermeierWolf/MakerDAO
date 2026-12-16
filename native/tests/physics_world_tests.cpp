@@ -387,6 +387,45 @@ void test_compound_actor_body() {
   check(world->body_pose(id)[9] > 3.0 + 0.1, "character pushes the compound actor body");
 }
 
+void test_static_actor_body_blocks_character() {
+  using namespace dao::physics;
+  auto world = make_jolt_world();
+
+  BodyDesc floor;
+  floor.shape = BodyShape::box;
+  floor.dynamic = false;
+  floor.half_extents = {10.0, 10.0, 1.0};
+  world->add_body(floor);
+
+  dao::world::ActorCollision actor;
+  actor.tag = "npc";
+  actor.pose = kIdentityPose;
+  actor.pose[9] = 3.0;
+  actor.pose[11] = 1.0;  // floor top
+  dao::world::ActorPrimitive body;
+  body.kind = "box";
+  body.pose = kIdentityPose;
+  body.pose[11] = 0.5;
+  body.dimensions = {0.3, 0.3, 0.5};
+  actor.primitives.push_back(body);
+
+  const auto id = add_actor_collision(*world, actor, 1000.0, 0.5, 0.0, false);
+  check(id != World::kInvalid, "static actor collider is created");
+
+  CharacterDesc desc;
+  desc.position = {0.0, 0.0, 1.0};
+  auto character = world->add_character(desc);
+  for (int i = 0; i < 30; ++i) {
+    character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+  }
+  for (int i = 401; i-- > 0;) {
+    character->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
+    world->step(1.0 / 60.0);
+  }
+  check(near(world->body_pose(id)[9], 3.0, 1.0e-6), "static actor stays put");
+  check(character->position()[0] < 3.0 - 0.3, "character is blocked by the static actor");
+}
+
 void test_placeable_bodies() {
   using namespace dao::physics;
 
@@ -465,6 +504,7 @@ int main() {
   test_character_jolt();
   test_character_pushes_body();
   test_compound_actor_body();
+  test_static_actor_body_blocks_character();
   test_placeable_bodies();
 
   if (failures != 0) {
