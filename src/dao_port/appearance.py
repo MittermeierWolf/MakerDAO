@@ -32,6 +32,14 @@ ROW_ID_FIELD = 10005
 ROW_NAME_FIELD = 10006
 ROW_MODEL_FIELD = 10010
 ROW_HEAD_FIELD = 10050
+ROW_ANIM_WALK_SPEED_FIELD = 10030
+ROW_ANIM_RUN_SPEED_FIELD = 10031
+ROW_ANIM_COMBAT_STRAFE_SPEED_FIELD = 10032
+ROW_ANIM_COMBAT_SPEED_FIELD = 10033
+ROW_GAME_WALK_SPEED_FIELD = 10034
+ROW_GAME_RUN_SPEED_FIELD = 10035
+ROW_GAME_COMBAT_STRAFE_SPEED_FIELD = 10036
+ROW_GAME_COMBAT_SPEED_FIELD = 10037
 
 
 class AppearanceError(ValueError):
@@ -46,6 +54,18 @@ class Appearance:
     name: str
     model: str
     head: str = ""
+    # Movement/animation speeds from the GDA columns of the same names
+    # (``apr_base.gda`` columns 25..32). ``game_*`` is the character's movement
+    # speed in m/s; ``anim_*`` is the speed the animation set was authored for.
+    # Playback rate for a gait is ``game_speed / anim_speed``.
+    anim_walk_speed: float = 0.0
+    anim_run_speed: float = 0.0
+    anim_combat_strafe_speed: float = 0.0
+    anim_combat_speed: float = 0.0
+    game_walk_speed: float = 0.0
+    game_run_speed: float = 0.0
+    game_combat_strafe_speed: float = 0.0
+    game_combat_speed: float = 0.0
 
     def mesh_names(self) -> tuple[str, ...]:
         """Mesh resources for this appearance (``<model>_<n>.mmh``)."""
@@ -59,6 +79,11 @@ def _value(row: Struct, field_id: int) -> object:
 
 def _clean(text: str) -> str:
     return text.rstrip("\x00").strip()
+
+
+def _number(row: Struct, field_id: int) -> float:
+    value = _value(row, field_id)
+    return float(value) if isinstance(value, (int, float)) else 0.0
 
 
 def read_appearance_bytes(data: bytes) -> dict[int, Appearance]:
@@ -79,6 +104,14 @@ def read_appearance_bytes(data: bytes) -> dict[int, Appearance]:
             name=_clean(str(_value(row, ROW_NAME_FIELD) or "")),
             model=_clean(str(_value(row, ROW_MODEL_FIELD) or "")),
             head=_clean(str(_value(row, ROW_HEAD_FIELD) or "")),
+            anim_walk_speed=_number(row, ROW_ANIM_WALK_SPEED_FIELD),
+            anim_run_speed=_number(row, ROW_ANIM_RUN_SPEED_FIELD),
+            anim_combat_strafe_speed=_number(row, ROW_ANIM_COMBAT_STRAFE_SPEED_FIELD),
+            anim_combat_speed=_number(row, ROW_ANIM_COMBAT_SPEED_FIELD),
+            game_walk_speed=_number(row, ROW_GAME_WALK_SPEED_FIELD),
+            game_run_speed=_number(row, ROW_GAME_RUN_SPEED_FIELD),
+            game_combat_strafe_speed=_number(row, ROW_GAME_COMBAT_STRAFE_SPEED_FIELD),
+            game_combat_speed=_number(row, ROW_GAME_COMBAT_SPEED_FIELD),
         )
     return table
 
