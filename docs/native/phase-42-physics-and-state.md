@@ -239,6 +239,14 @@ previous one is green.
    (133 nodes / 104 bones), with the mesh uploaded once. Fixed the interactive
    follow camera using the still-frame scene-extent distance (kilometres away
    with rooms on). Render startup with the temple rooms is ~9 s.
+9. **Vulkan texture pool and close third-person camera (phase 42.14).**
+   **Done:** raised `VulkanBackend`'s texture descriptor pool from 64 to 2048
+   sets (the 195 room/prop materials plus HUD atlas overflowed 64, leaving every
+   late texture flat grey and HUD glyphs as blocks). Interactive camera now uses
+   a fixed 4 m distance instead of room-polluted actor framing, with mouse-wheel
+   zoom (1.5..60 m) and a HUD hint. Blockout roof/ceiling blockers
+   (`BLK_Master`/`black`) remain intentionally hidden (`DAO_SHOW_BLOCKOUT=1`
+   shows they occlude the view); missing room files are 38 absent mesh names.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 

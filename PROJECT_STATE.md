@@ -1814,6 +1814,34 @@ of reference and data.
   scene are CPU-rasterizer-bound; `dao-game` uses Vulkan `--present` by default.
 - **ctest 39/39**, `pytest` 431.
 
+### Completed (phase 42.14 — Vulkan texture pool, follow camera, wheel zoom)
+
+- **All textures gone in the GPU window was a hard limit, not a loading
+  failure:** `VulkanBackend` had `kMaxTextures = 64` (64 descriptor sets /
+  128 combined-image-sampler slots). With rooms + props an origin area has
+  ~195 materials (193 textured) plus masks and the HUD font atlas; after the
+  64th texture `texture_set` returned `VK_NULL_HANDLE`, so rooms rendered flat
+  grey and HUD glyphs became solid blocks. Raised the pool to 2048 sets / 4096
+  samplers; verified Vulkan offscreen `bhn100ar_castle_cousland` now has 6,378
+  sampled colours (textured stone/wood/cloth, readable HUD) instead of flat
+  grey.
+- **Follow camera no longer starts tens of metres away:** interactive mode
+  reused the still-frame auto-framing `distance`, which room `actor_bounds`
+  (actor height/occluders) inflated to ~45 m in `bhn100`. Interactive now uses
+  `distance = 4.0` unless `--distance` is given, and the still-frame
+  scene-extent branch runs only when `!interactive`. Added SDL mouse-wheel zoom
+  (`distance` clamp 1.5..60 m; wheel up zooms in) and `WHEEL ZOOM` in the HUD
+  hint.
+- **Missing walls/roofs from above:** skipped room placements are mostly
+  blockout blockers (`BLK_Master`/`black` materials with zero texture
+  bindings): `DAO_SHOW_BLOCKOUT=1` on `bhn100ar_castle_cousland` raises kept
+  placements from 2,146 to 2,841 and turns them into giant roof/ceiling shells
+  that occlude the camera; they stay skipped. A few RML rooms reference mesh
+  names absent from the installation (38 unique, e.g. `hrt201d_0_ll.mmh`).
+  With the camera back inside the level the visible walls/floor/props render
+  textured.
+- **ctest 39/39**, `pytest` 431.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
@@ -2083,7 +2111,11 @@ controller, real actors from the `.phy` as dynamic compound bodies).
    static compound `.phy` colliders (temple 5,397 bodies); the player uses
    `cs_crowd.idle01` standing and `cmov.walkf` walking via the skinning palette;
    scene-extent auto-framing no longer breaks the interactive follow camera.
-10. **Next:** make triggers/dialogue change the world: let `DoAreaTransition`
+10. ~~**Vulkan texture pool + camera/zoom** (phase 42.14).~~ **done:** 2048 texture
+    descriptor sets (was 64) so a full origin area keeps its textures and HUD
+    atlas; interactive distance 4 m with mouse-wheel zoom 1.5..60 m; blockout
+    roof/ceiling blockers remain intentionally hidden.
+11. **Next:** make triggers/dialogue change the world: let `DoAreaTransition`
    actually switch the loaded area (rebuild scene, nav, physics, triggers for
    the destination and resume at the named waypoint), and give the script VM a
    real party/game state (the player creature is one member; dialogue and
