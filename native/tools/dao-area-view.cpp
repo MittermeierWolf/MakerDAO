@@ -45,6 +45,7 @@
 #include "dao/render/placement.hpp"
 #include "dao/render/render.hpp"
 #include "dao/world/appearance.hpp"
+#include "dao/world/actor_collision.hpp"
 #include "dao/world/area_objects.hpp"
 #include "dao/world/body_parts.hpp"
 #include "dao/gff4/gff4.hpp"
@@ -591,6 +592,20 @@ struct WalkBody {
       for (const auto& prop : props.placeables) {
         dao::physics::add_placeable_collision(*world, prop, false);
       }
+      // Placed creatures (NPCs) get one static compound collider each from their
+      // body-part `.phy` shapes: the environment placeables already stop the
+      // walking capsule, but without these it walked through every actor.
+      const auto appearance_resolution = manager.resolve("apr_base.gda");
+      if (!appearance_resolution.missing()) {
+        const auto appearances = AppearanceTable::parse(
+            manager.read_resolution(appearance_resolution), "apr_base.gda");
+        dao::world::VariationTables variations(manager);
+        const auto actors = dao::world::read_actor_collisions(area, manager, appearances,
+                                                              variations);
+        for (const auto& actor : actors.actors) {
+          dao::physics::add_actor_collision(*world, actor, 1000.0, 0.5, 0.0, false);
+        }
+      }
       body.character = world->add_character(desc);
       body.collisions = true;
       body.world = std::move(world);
@@ -1012,6 +1027,16 @@ struct PlayerBody {
   std::vector<dao::render::DrawItem> items;
   std::array<double, 3> position{0.0, 0.0, 0.0};
   std::array<double, 4> orientation{0.0, 0.0, 0.0, 1.0};
+  /// Skeleton shared by the assembled body parts and the two crowd clips:
+  /// idle while standing, walk while the capsule moves.
+  bool has_skeleton = false;
+  dao::world::Skeleton skeleton;
+  std::optional<dao::world::Animation> idle_clip;
+  std::optional<dao::world::Animation> walk_clip;
+  std::vector<dao::render::Mat4> palette;
+  double animation_time = 0.0;
+  bool animation_moving = false;
+  bool animation_started = false;
 
   void set_pose(const std::array<double, 3>& at_position,
                 const std::array<double, 4>& at_orientation) {
@@ -1019,10 +1044,63 @@ struct PlayerBody {
     orientation = at_orientation;
   }
 
-  /// Draw the creature at its current pose. The mesh stays in model space and
-  /// is uploaded once; the placement is folded into each draw's transform, and
-  /// a rotation-only matrix feeds the shading normals (matching the static
-  /// actors' world-space normals without re-uploading dynamic vertices).
+  /// Sample the current clip into the per-bone skinning palette. The vertices
+  /// stay in bind pose; the renderer blends the palette on CPU (software) or in
+  /// the vertex shader (Vulkan), so animation uploads only the bone matrices.
+  void advance_animation(double dt, bool moving) {
+    if (!active || !has_skeleton) {
+      return;
+    }
+    const dao::world::Animation* clip = nullptr;
+    if (moving && walk_clip.has_value()) {
+      clip = &*walk_clip;
+    } else if (idle_clip.has_value()) {
+      clip = &*idle_clip;
+    }
+    if (clip == nullptr) {
+      return;
+    }
+    if (!animation_started || moving != animation_moving) {
+      if (animation_started) {
+        animation_time = 0.0;  // restart the new clip from its first frame
+      }
+      animation_started = true;
+      animation_moving = moving;
+    }
+    if (clip->length > 0.0) {
+      animation_time += dt;
+      animation_time = std::fmod(animation_time, clip->length);
+      if (animation_time < 0.0) {
+        animation_time += clip->length;
+      }
+    }
+    const auto worlds = dao::world::node_world_poses(
+        skeleton, dao::world::sample_poses(*clip, skeleton, animation_time));
+    const auto matrices = dao::world::skin_matrices(skeleton, worlds);
+    palette.resize(matrices.size());
+    for (std::size_t index = 0; index < matrices.size(); ++index) {
+      const auto& pose = matrices[index];
+      auto& matrix = palette[index];
+      matrix = Mat4{};
+      matrix.m[0] = static_cast<float>(pose[0]);
+      matrix.m[4] = static_cast<float>(pose[1]);
+      matrix.m[8] = static_cast<float>(pose[2]);
+      matrix.m[12] = static_cast<float>(pose[9]);
+      matrix.m[1] = static_cast<float>(pose[3]);
+      matrix.m[5] = static_cast<float>(pose[4]);
+      matrix.m[9] = static_cast<float>(pose[5]);
+      matrix.m[13] = static_cast<float>(pose[10]);
+      matrix.m[2] = static_cast<float>(pose[6]);
+      matrix.m[6] = static_cast<float>(pose[7]);
+      matrix.m[10] = static_cast<float>(pose[8]);
+      matrix.m[14] = static_cast<float>(pose[11]);
+    }
+  }
+
+  /// Draw the creature at its current pose. The mesh keeps bind-pose model
+  /// vertices and is uploaded once; placement lives in the draw transform, the
+  /// rotation-only matrix feeds shading normals and ``palette`` carries the
+  /// current animation pose.
   void draw(dao::render::Backend& backend, const Mat4& view_projection) {
     if (!active || live.size() != geometry.batches.size()) {
       return;
@@ -1040,6 +1118,10 @@ struct PlayerBody {
       item.mesh = &live[index];
       item.transform = combined;
       item.normals = normal_matrix;
+      if (!palette.empty()) {
+        item.palette = palette.data();
+        item.palette_size = palette.size();
+      }
       backend.draw(item);
       ++index;
     }
@@ -1051,9 +1133,7 @@ struct PlayerBody {
 /// meshes cannot be read.
 bool build_player_body(PlayerBody& body, const ResourceManager& manager,
                        const AppearanceTable& appearances, VariationTables& tables,
-                       std::string_view template_name,
-                       const dao::world::Animation* pose_animation, double pose_time,
-                       std::string& error) {
+                       std::string_view template_name, std::string& error) {
   std::string entry(template_name);
   if (entry.find('.') == std::string::npos) {
     entry += ".utc";
@@ -1188,38 +1268,26 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
     }
     auto model = dao::world::build_render_model(mesh, hierarchy);
     const auto skin = dao::world::read_skin_data(mesh);
-    if (pose_animation != nullptr) {
+    // All humanoid body parts share one 104-bone skeleton; keep it for the
+    // animation palette and fall back to bind pose if a part disagrees.
+    if (body.has_skeleton || !any) {
       try {
-        const auto skeleton = dao::world::parse_skeleton(hierarchy_bytes, mesh_name);
-        if (skeleton.bone_count > 0) {
-          const auto worlds = dao::world::node_world_poses(
-              skeleton, dao::world::sample_poses(*pose_animation, skeleton, pose_time));
-          const auto positions = dao::world::deform(model, skin, hierarchy, skeleton, worlds);
-          const auto normals =
-              dao::world::deform_normals(model, skin, hierarchy, skeleton, worlds);
-          for (std::size_t submesh_index = 0; submesh_index < model.submeshes.size();
-               ++submesh_index) {
-            if (submesh_index >= positions.size()) {
+        const auto part_skeleton = dao::world::parse_skeleton(hierarchy_bytes, mesh_name);
+        if (!body.has_skeleton) {
+          body.skeleton = part_skeleton;
+          body.has_skeleton = !part_skeleton.nodes.empty();
+        } else if (part_skeleton.nodes.size() != body.skeleton.nodes.size()) {
+          body.has_skeleton = false;
+        } else {
+          for (std::size_t node = 0; node < part_skeleton.nodes.size(); ++node) {
+            if (part_skeleton.nodes[node].name != body.skeleton.nodes[node].name) {
+              body.has_skeleton = false;
               break;
-            }
-            auto& vertices = model.submeshes[submesh_index].vertices;
-            const auto& xyz = positions[submesh_index];
-            for (std::size_t vertex = 0;
-                 vertex < vertices.size() && vertex * 3 + 2 < xyz.size(); ++vertex) {
-              vertices[vertex].px = xyz[vertex * 3];
-              vertices[vertex].py = xyz[vertex * 3 + 1];
-              vertices[vertex].pz = xyz[vertex * 3 + 2];
-              if (submesh_index < normals.size() &&
-                  vertex * 3 + 2 < normals[submesh_index].size()) {
-                vertices[vertex].nx = normals[submesh_index][vertex * 3];
-                vertices[vertex].ny = normals[submesh_index][vertex * 3 + 1];
-                vertices[vertex].nz = normals[submesh_index][vertex * 3 + 2];
-              }
             }
           }
         }
       } catch (const std::exception&) {
-        // A missing/broken clip leaves the bind pose; the body is still valid.
+        body.has_skeleton = false;
       }
     }
     body.geometry.append(model, Mat4{}, &skin, &hierarchy);
@@ -1756,6 +1824,9 @@ int main(int argc, char** argv) {
   CollisionSoup collision;
   bool render_props = false;
   bool render_rooms = false;
+  /// Whether the caller chose the scene layers explicitly; interactive play
+  /// defaults to rooms + props so the area is not just floating actors.
+  bool scene_flags_explicit = false;
   bool eye_view = false;
   float room_radius = 0.0F;
   std::array<double, 3> look_at{0.0, 0.0, 0.0};
@@ -1799,8 +1870,14 @@ int main(int argc, char** argv) {
       area_name = argv[++index];
     } else if (argument == "--props") {
       render_props = true;
+      scene_flags_explicit = true;
     } else if (argument == "--rooms") {
       render_rooms = true;
+      scene_flags_explicit = true;
+    } else if (argument == "--creatures-only") {
+      // Opt out of the interactive default (rooms + props): draw only the
+      // placed actors, like the non-interactive --offscreen validation renders.
+      scene_flags_explicit = true;
     } else if (argument == "--eye") {
       eye_view = true;
     } else if (argument == "--yaw" && index + 1 < argc) {
@@ -1907,6 +1984,12 @@ int main(int argc, char** argv) {
   // geometry is enabled.
   if (!floor_probes.empty() || walk_test_steps > 0 || path_query) {
     render_rooms = true;
+  }
+  // Interactive play is the game: show the room geometry and props unless the
+  // caller picked the layers explicitly (or asked for actors only).
+  if (interactive && !scene_flags_explicit) {
+    render_rooms = true;
+    render_props = true;
   }
   if (area_name.empty() ||
       (output.empty() && !interactive && floor_probes.empty() && walk_test_steps <= 0 &&
@@ -3406,9 +3489,11 @@ int main(int argc, char** argv) {
         distance = 6.0F;
       }
     }
-    if (render_rooms && !distance_given && !has_look_at && tag_filter.empty()) {
-      // With level geometry the target actor is usually indoors: frame the whole
-      // scene from outside instead of standing inside a wall.
+    if (render_rooms && !interactive && !distance_given && !has_look_at && tag_filter.empty()) {
+      // With level geometry a still frame frames the whole scene from outside
+      // instead of standing inside a wall. Interactive play keeps the normal
+      // third-person distance; scene-extent framing made the follow camera
+      // kilometres away from the player.
       center_x = 0.5F * (accumulator.minimum[0] + accumulator.maximum[0]);
       center_y = 0.5F * (accumulator.minimum[1] + accumulator.maximum[1]);
       center_z = 0.5F * (accumulator.minimum[2] + accumulator.maximum[2]);
@@ -3606,40 +3691,39 @@ int main(int argc, char** argv) {
                       static_cast<double>(center_y)};
     }
     if (!player_template.empty()) {
-      // Pose the body with the standing idle clip (or ``--anim`` when given)
-      // instead of leaving the modular parts in their bind A-pose.
-      std::optional<dao::world::Animation> player_animation;
-      const dao::world::Animation* player_animation_ptr = nullptr;
-      double player_animation_time = 0.0;
-      if (animation.has_value()) {
-        player_animation_ptr = &*animation;
-        player_animation_time = anim_time;
-      } else {
-        const std::string idle_clip = "cs_crowd.idle01.ani";
-        const auto idle_resolution = manager.resolve(idle_clip);
-        if (!idle_resolution.missing()) {
-          try {
-            player_animation = dao::world::parse_ani(
-                dao::content::read_entry_payload(manager.root() / idle_resolution.winner->container,
-                                                 idle_resolution.winner->name),
-                idle_clip);
-            player_animation_ptr = &*player_animation;
-          } catch (const std::exception&) {
-            player_animation.reset();
-          }
-        }
-      }
       std::string player_error;
       if (!build_player_body(player_body, manager, appearances, tables, player_template,
-                             player_animation_ptr, player_animation_time, player_error)) {
+                             player_error)) {
         std::cerr << "dao-area-view: " << player_error << '\n';
         return 1;
       }
+      // Humanoid animation clips: idle while standing, walk while moving.
+      const auto load_clip = [&](const char* name) -> std::optional<dao::world::Animation> {
+        const auto clip_resolution = manager.resolve(name);
+        if (clip_resolution.missing()) {
+          return std::nullopt;
+        }
+        try {
+          return dao::world::parse_ani(
+              dao::content::read_entry_payload(manager.root() / clip_resolution.winner->container,
+                                               clip_resolution.winner->name),
+              name);
+        } catch (const std::exception&) {
+          return std::nullopt;
+        }
+      };
+      player_body.idle_clip = load_clip("cs_crowd.idle01.ani");
+      player_body.walk_clip = load_clip("cmov.walkf.ani");
+      player_body.advance_animation(0.0, false);
       player_body.set_pose(player_start, {0.0, 0.0, 0.0, 1.0});
       std::cout << "player " << player_template << " meshes "
                 << player_body.geometry.batches.size() << " vertices "
-                << player_body.geometry.vertices.size() << " at (" << player_start[0] << ", "
-                << player_start[1] << ", " << player_start[2] << ")\n";
+                << player_body.geometry.vertices.size() << " bones "
+                << player_body.skeleton.nodes.size() << " idle "
+                << (player_body.idle_clip.has_value() ? "yes" : "no") << " walk "
+                << (player_body.walk_clip.has_value() ? "yes" : "no") << " at ("
+                << player_start[0] << ", " << player_start[1] << ", " << player_start[2]
+                << ")\n";
     }
 
     auto draw_scene = [&](const dao::render::Mat4& view_projection) {
@@ -3694,6 +3778,7 @@ int main(int argc, char** argv) {
       double player_y = player_start[1];
       double player_z = player_start[2];
       double player_yaw = 0.0;
+      bool player_moving = false;
       double cam_yaw = yaw_angle;
       double cam_pitch = pitch_angle;
       // Free-fly state: the camera detaches from the player and moves along its
@@ -3992,6 +4077,7 @@ int main(int argc, char** argv) {
         double dt = std::chrono::duration<double>(now - last).count();
         last = now;
         dt = std::clamp(dt, 0.001, 0.05);
+        player_moving = false;
 
         const double turn_rate = 1.9;  // radians per second
         const double tilt_rate = 1.2;  // radians per second
@@ -4021,6 +4107,7 @@ int main(int argc, char** argv) {
           fly_eye[1] += lift * step;
           const std::array<double, 3> look_target{fly_eye[0] + look[0], fly_eye[1] + look[1],
                                                   fly_eye[2] + look[2]};
+          player_body.advance_animation(dt, false);
           draw_scene(build_view(fly_eye, look_target));
         } else {
           const double walk_speed = 1.6 * (boost ? 3.0 : 1.0);
@@ -4061,6 +4148,7 @@ int main(int argc, char** argv) {
                 // Face the actual displacement (the scene models face area +Y at
                 // identity; a yaw of a around Z maps +Y to (-sin a, cos a)).
                 player_yaw = std::atan2(-moved_x, moved_y);
+                player_moving = true;
                 travelled += moved;
               } else {
                 refusal = walk_body->collisions ? "blocked by collision" : "no nav cell";
@@ -4099,6 +4187,7 @@ int main(int argc, char** argv) {
           // Area (x, y, z) -> render (x, z, -y); look a little above the feet.
           const std::array<double, 3> walk_target{player_x, player_z + 1.5, -player_y};
           const double follow_distance = std::max(2.0, static_cast<double>(distance));
+          player_body.advance_animation(dt, player_moving);
           draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, follow_distance));
         }
 

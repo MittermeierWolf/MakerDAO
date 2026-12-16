@@ -1783,6 +1783,37 @@ of reference and data.
 - Docs: `docs/native/phase-42-physics-and-state.md` gap 3 and step 7 updated.
   **ctest 39/39**, `pytest` 431.
 
+### Completed (phase 42.13 — visible area, NPC colliders, walk animation)
+
+- **Why the walls were invisible:** `dao-game` launched `dao-area-view` without
+  `--rooms --props` and interactive mode never enabled them, so only actors and
+  markers were built. `dao-game` now passes `--rooms --props`, and
+  `dao-area-view --interactive` defaults to rooms + props;
+  `--creatures-only` opts out for validation renders.
+- **Scene-extent framing no longer breaks the follow camera:** with `--rooms`
+  and no `--at`, `distance` was set to `1.6 * extent` (~thousands of metres) even
+  in interactive mode, putting the player camera far away and clipping through the
+  level. That branch now applies only to still frames (`!interactive`).
+- **NPCs collide with the walking capsule:** `build_walk_body` resolves every
+  placed creature via `read_actor_collisions` and adds one static compound body
+  per creature (`add_actor_collision(..., dynamic=false)`). `urn200ar_ruined_temple`
+  now has **5,397** bodies (5,190 static + 128 placeables + 79 creatures);
+  hermetic test `test_static_actor_body_blocks_character` in
+  `dao-physics-world-tests`. `--path 0.42 2.72 0 27` still walks 24.38 m / crosses
+  `gen00tr_talk` and `gentr_party_trigger`.
+- **Player animation:** the body stays in bind pose and is skinned through a
+  per-bone palette (software blends on CPU, Vulkan in the shader): standing uses
+  `cs_crowd.idle01.ani` (6.0 s), movement uses `cmov.walkf.ani` (1.07 s), switched
+  when the capsule actually moves; the skeleton has 133 nodes / 104 bones.
+  Verified in a rendered walking frame (limbs asymmetric/mid-stride) with
+  `player ... bones 133 idle yes walk yes`; no per-frame vertex rewrite or GPU
+  buffer recreation.
+- **Render speed check:** area load with rooms + props (30 rooms, 1,416 kept
+  placements, 164 unique meshes) is ~9 s on this machine; 2 frames take ~9 s total
+  on both software and Vulkan offscreen. Full 60-frame software runs of the room
+  scene are CPU-rasterizer-bound; `dao-game` uses Vulkan `--present` by default.
+- **ctest 39/39**, `pytest` 431.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
@@ -2047,7 +2078,12 @@ controller, real actors from the `.phy` as dynamic compound bodies).
    (`human_m` / `elf_m` / `dwarf_m`). The mesh is uploaded once and moved via
    the draw transform. Interactive without `--at` now spawns at the first
    placed creature instead of the swapped render-space centre.
-9. **Next:** make triggers/dialogue change the world: let `DoAreaTransition`
+9. ~~**Visible area, NPC collision, walk clip** (phase 42.13).~~ **done:**
+   `dao-game`/interactive renders rooms + props by default; interactive NPCs are
+   static compound `.phy` colliders (temple 5,397 bodies); the player uses
+   `cs_crowd.idle01` standing and `cmov.walkf` walking via the skinning palette;
+   scene-extent auto-framing no longer breaks the interactive follow camera.
+10. **Next:** make triggers/dialogue change the world: let `DoAreaTransition`
    actually switch the loaded area (rebuild scene, nav, physics, triggers for
    the destination and resume at the named waypoint), and give the script VM a
    real party/game state (the player creature is one member; dialogue and
