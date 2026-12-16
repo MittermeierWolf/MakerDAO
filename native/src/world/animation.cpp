@@ -316,6 +316,95 @@ std::string channel_node_name(std::string_view channel_name) {
   return std::string(channel_name);
 }
 
+namespace {
+
+[[nodiscard]] std::array<double, 4> rotation_quat(const physics::Pose& pose) {
+  const double m00 = pose[0], m01 = pose[1], m02 = pose[2];
+  const double m10 = pose[3], m11 = pose[4], m12 = pose[5];
+  const double m20 = pose[6], m21 = pose[7], m22 = pose[8];
+  const double trace = m00 + m11 + m22;
+  std::array<double, 4> quat{};
+  if (trace > 0.0) {
+    const double s = std::sqrt(trace + 1.0) * 2.0;
+    quat = {(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s};
+  } else if (m00 > m11 && m00 > m22) {
+    const double s = std::sqrt(1.0 + m00 - m11 - m22) * 2.0;
+    quat = {0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s};
+  } else if (m11 > m22) {
+    const double s = std::sqrt(1.0 + m11 - m00 - m22) * 2.0;
+    quat = {(m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s};
+  } else {
+    const double s = std::sqrt(1.0 + m22 - m00 - m11) * 2.0;
+    quat = {(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s};
+  }
+  const double length = std::sqrt(quat[0] * quat[0] + quat[1] * quat[1] +
+                                  quat[2] * quat[2] + quat[3] * quat[3]);
+  if (length > 0.0) {
+    for (double& component : quat) {
+      component /= length;
+    }
+  }
+  return quat;
+}
+
+[[nodiscard]] std::array<double, 4> slerp_quat(std::array<double, 4> first,
+                                              std::array<double, 4> second, double alpha) {
+  double dot = first[0] * second[0] + first[1] * second[1] + first[2] * second[2] +
+               first[3] * second[3];
+  if (dot < 0.0) {
+    for (double& component : second) {
+      component = -component;
+    }
+    dot = -dot;
+  }
+  if (dot > 0.9995) {
+    std::array<double, 4> result{};
+    for (int index = 0; index < 4; ++index) {
+      result[index] = first[index] + alpha * (second[index] - first[index]);
+    }
+    const double length = std::sqrt(result[0] * result[0] + result[1] * result[1] +
+                                    result[2] * result[2] + result[3] * result[3]);
+    if (length > 0.0) {
+      for (double& component : result) {
+        component /= length;
+      }
+    }
+    return result;
+  }
+  const double theta = std::acos(dot);
+  const double sine = std::sin(theta);
+  const double weight_first = std::sin((1.0 - alpha) * theta) / sine;
+  const double weight_second = std::sin(alpha * theta) / sine;
+  return {weight_first * first[0] + weight_second * second[0],
+          weight_first * first[1] + weight_second * second[1],
+          weight_first * first[2] + weight_second * second[2],
+          weight_first * first[3] + weight_second * second[3]};
+}
+
+}  // namespace
+
+std::vector<physics::Pose> blend_poses(std::span<const physics::Pose> first,
+                                       std::span<const physics::Pose> second, double alpha) {
+  if (alpha <= 0.0 || first.size() != second.size()) {
+    return std::vector<physics::Pose>(first.begin(), first.end());
+  }
+  if (alpha >= 1.0) {
+    return std::vector<physics::Pose>(second.begin(), second.end());
+  }
+  std::vector<physics::Pose> result;
+  result.reserve(first.size());
+  for (std::size_t index = 0; index < first.size(); ++index) {
+    const auto rotation = slerp_quat(rotation_quat(first[index]), rotation_quat(second[index]),
+                                     alpha);
+    const std::array<double, 3> position{
+        first[index][9] + alpha * (second[index][9] - first[index][9]),
+        first[index][10] + alpha * (second[index][10] - first[index][10]),
+        first[index][11] + alpha * (second[index][11] - first[index][11])};
+    result.push_back(physics::pose_from(&position, &rotation));
+  }
+  return result;
+}
+
 std::vector<physics::Pose> sample_poses(const Animation& animation, const Skeleton& skeleton,
                                         double t) {
   std::vector<char> assigned(animation.channels.size(), 0);
@@ -339,7 +428,12 @@ std::vector<physics::Pose> sample_poses(const Animation& animation, const Skelet
       if (channel.rotation) {
         rotations[index] = value;
       } else {
-        translations[index] = {value[0], value[1], value[2], 1.0};
+        // Translation channels are offsets from the bind translation: the
+        // humanoid root sits about a metre above the feet in bind, so replacing
+        // its translation drops the whole body through the floor.
+        translations[index] = {skeleton.nodes[index].translation[0] + value[0],
+                               skeleton.nodes[index].translation[1] + value[1],
+                               skeleton.nodes[index].translation[2] + value[2], 1.0};
       }
       break;
     }

@@ -77,12 +77,21 @@ finds the surrounding frames, and interpolates: **lerp** for translation, **nler
 (normalized lerp, with sign correction by `dot`) for rotation. All in
 `double`.
 
+Channels apply locally as: **rotation replaces** the node's bind rotation;
+**translation is an offset added to** the node's bind translation. The humanoid
+`Root` bone is ~1.027 m above the feet in bind while idle/walk clips store
+`root_translation.z ≈ -0.01..-0.09`; treating the translation as absolute drops
+the whole body through the floor (found in phase 42.15). A node may have both a
+`_rotation` and a `_translation` channel, so the readers keep separate maps per
+kind.
+
 ## Validation
 
-- `tests/test_animation.py` (5 tests) and `native/tests/animation_tests.cpp`:
+- `tests/test_animation.py` (8 tests) and `native/tests/animation_tests.cpp`:
   identity decoding (`0x80200803` → `(0,0,0,1)`) and half-turn around Z
   (`0x80200802` → `(0,0,1,0)`), sampling extremes/midpoint, applying the pose
-  to the right node, nodes without a channel keeping the bind.
+  to the right node, nodes without a channel keeping the bind, additive
+  translation offsets (with both channels on one node), and pose blending.
 - `native/tools/compare_animation.py` (FNV-1a64 digest of name, duration, channels,
   time, and value of each frame): **400 clips, 0 failures** — this is *byte* parity
   between Python and C++, not proof that the pose is right.

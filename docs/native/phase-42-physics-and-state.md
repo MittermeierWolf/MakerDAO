@@ -247,6 +247,16 @@ previous one is green.
    zoom (1.5..60 m) and a HUD hint. Blockout roof/ceiling blockers
    (`BLK_Master`/`black`) remain intentionally hidden (`DAO_SHOW_BLOCKOUT=1`
    shows they occlude the view); missing room files are 38 absent mesh names.
+10. **Player animation grounding and out-of-combat locomotion (phase 42.15).**
+    **Done:** translation channels in `.ani` are offsets added to the bind
+    translation (replacing the humanoid `Root` height of 1.027 m sank the body
+    ~1.04 m into the floor); Python sampling keeps rotation and translation
+    channels separate. Player clips are now out-of-combat `mh_m.p.ani` idle
+    (9.97 s, seam 0.0°) and `mov.walkf.ani` walk (1.167 s, seam 1.1°), with
+    `blend_poses` slerp crossfades (0.22 s on clip changes, 0.2 s loop-seam fade).
+    Verified visually at the castle rug spawn: boots planted while idle, relaxed
+    normal stride while walking. Missing walls stay deferred (blockout blockers
+    + 38 absent mesh names).
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 
