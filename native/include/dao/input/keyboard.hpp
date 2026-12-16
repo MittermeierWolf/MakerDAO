@@ -16,6 +16,8 @@ inline SDL_Keycode effective_key(const SDL_KeyboardEvent& key) {
     case SDL_SCANCODE_ESCAPE: return SDLK_ESCAPE;
     case SDL_SCANCODE_RETURN: return SDLK_RETURN;
     case SDL_SCANCODE_KP_ENTER: return SDLK_KP_ENTER;
+    case SDL_SCANCODE_KP_DIVIDE: return SDLK_KP_DIVIDE;
+    case SDL_SCANCODE_SLASH: return SDLK_SLASH;
     case SDL_SCANCODE_SPACE: return SDLK_SPACE;
     case SDL_SCANCODE_TAB: return SDLK_TAB;
     case SDL_SCANCODE_BACKSPACE: return SDLK_BACKSPACE;

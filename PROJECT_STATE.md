@@ -1869,6 +1869,23 @@ of reference and data.
   unique RML mesh names are absent from the installation; deferred.
 - **ctest 39/39**, `pytest` 432.
 
+### Completed (phase 42.16 — default jog and Keypad / walk-jog toggle)
+
+- **Default gait is now jog:** movement uses `mov.runf.ani` at 3.2 m/s by
+  default; the original game's Keypad `/` (and main `/`) toggles to walking with
+  `mov.walkf.ani` at 1.6 m/s. Each gait change crossfades between clips through
+  the existing `blend_poses` transition.
+- **Removed the Shift walk-speed hack:** Shift no longer changes foot speed (it
+  still boosts the free-fly camera only). Previously it made the capsule move
+  faster while keeping the walk animation.
+- **Input and HUD:** `effective_key` maps `SDL_SCANCODE_KP_DIVIDE` to
+  `SDLK_KP_DIVIDE` (unit-tested in `input_tests`), the HUD legend now reads
+  `KP/ WALK-JOG`, and the shell prints `gait: walk` / `gait: jog` on toggle.
+  Verified headless at the castle spawn: default jog travels 3.04 m in 20 frames
+  with the jog pose; injecting `/` at frame 2 flipped to walk (1.60 m in 20
+  frames, relaxed stride).
+- **ctest 39/39**, `pytest` 432.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
