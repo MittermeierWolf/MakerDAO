@@ -1027,17 +1027,17 @@ struct PlayerBody {
   std::vector<dao::render::DrawItem> items;
   std::array<double, 3> position{0.0, 0.0, 0.0};
   std::array<double, 4> orientation{0.0, 0.0, 0.0, 1.0};
-  /// Skeleton shared by the assembled body parts and the two clips: the
-  /// out-of-combat idle while standing and the out-of-combat walk while the
-  /// capsule moves.
+  /// Skeleton shared by the assembled body parts and the three out-of-combat
+  /// clips: idle while standing, walk or jog while the capsule moves.
   bool has_skeleton = false;
   dao::world::Skeleton skeleton;
   std::optional<dao::world::Animation> idle_clip;
   std::optional<dao::world::Animation> walk_clip;
+  std::optional<dao::world::Animation> jog_clip;
   std::vector<dao::render::Mat4> palette;
   std::vector<dao::physics::Pose> previous_local;
+  const dao::world::Animation* active_clip = nullptr;
   double animation_time = 0.0;
-  bool animation_moving = false;
   bool animation_started = false;
   double transition_remaining = 0.0;
 
@@ -1059,15 +1059,20 @@ struct PlayerBody {
   /// stay in bind pose; the renderer blends the palette on CPU (software) or in
   /// the vertex shader (Vulkan), so animation uploads only the bone matrices.
   /// Clip changes crossfade from the last pose and the end of each clip fades
-  /// into its first frame, so the idle loop and walk/idle transitions do not pop.
-  void advance_animation(double dt, bool moving) {
+  /// into its first frame, so the idle loop and walk/jog/idle transitions do not pop.
+  void advance_animation(double dt, bool moving, bool jogging) {
     if (!active || !has_skeleton) {
       return;
     }
     const dao::world::Animation* clip = nullptr;
-    if (moving && walk_clip.has_value()) {
-      clip = &*walk_clip;
-    } else if (idle_clip.has_value()) {
+    if (moving) {
+      if (jogging && jog_clip.has_value()) {
+        clip = &*jog_clip;
+      } else if (walk_clip.has_value()) {
+        clip = &*walk_clip;
+      }
+    }
+    if (clip == nullptr && idle_clip.has_value()) {
       clip = &*idle_clip;
     }
     if (clip == nullptr) {
@@ -1075,10 +1080,10 @@ struct PlayerBody {
     }
     if (!animation_started) {
       animation_started = true;
-      animation_moving = moving;
+      active_clip = clip;
       animation_time = 0.0;
-    } else if (moving != animation_moving) {
-      animation_moving = moving;
+    } else if (clip != active_clip) {
+      active_clip = clip;
       animation_time = 0.0;
       if (!previous_local.empty()) {
         transition_remaining = kTransitionSeconds;
@@ -1447,7 +1452,7 @@ void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int widt
       dao::ui::append_face_text(meshes.gold, *face, target, margin, baseline, width, height);
     }
     dao::ui::append_face_text(meshes.white, *face,
-                              "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  SHIFT BOOST  T TALK  WHEEL ZOOM", margin,
+                              "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  KP/ WALK-JOG  T TALK  WHEEL ZOOM", margin,
                               height - margin - (face->line_height() - ascent), width, height);
 
     meshes.register_with(backend);
@@ -1500,7 +1505,7 @@ void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int widt
   if (!target.empty()) {
     dao::ui::append_text(meshes.gold, target, margin, y, unit, width, height);
   }
-  dao::ui::append_text(meshes.white, "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  SHIFT BOOST  T TALK  WHEEL ZOOM",
+  dao::ui::append_text(meshes.white, "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  KP/ WALK-JOG  T TALK  WHEEL ZOOM",
                        margin, height / pixel_scale - margin - dao::ui::kGlyphHeight * unit,
                        unit, width, height);
 
@@ -3750,14 +3755,16 @@ int main(int argc, char** argv) {
       };
       player_body.idle_clip = load_clip("mh_m.p.ani");
       player_body.walk_clip = load_clip("mov.walkf.ani");
-      player_body.advance_animation(0.0, false);
+      player_body.jog_clip = load_clip("mov.runf.ani");
+      player_body.advance_animation(0.0, false, true);
       player_body.set_pose(player_start, {0.0, 0.0, 0.0, 1.0});
       std::cout << "player " << player_template << " meshes "
                 << player_body.geometry.batches.size() << " vertices "
                 << player_body.geometry.vertices.size() << " bones "
                 << player_body.skeleton.nodes.size() << " idle "
                 << (player_body.idle_clip.has_value() ? "yes" : "no") << " walk "
-                << (player_body.walk_clip.has_value() ? "yes" : "no") << " at ("
+                << (player_body.walk_clip.has_value() ? "yes" : "no") << " jog "
+                << (player_body.jog_clip.has_value() ? "yes" : "no") << " at ("
                 << player_start[0] << ", " << player_start[1] << ", " << player_start[2]
                 << ")\n";
     }
@@ -3815,6 +3822,8 @@ int main(int argc, char** argv) {
       double player_z = player_start[2];
       double player_yaw = 0.0;
       bool player_moving = false;
+      // The original game jogs by default; Keypad / toggles between walk and jog.
+      bool jogging = true;
       double cam_yaw = yaw_angle;
       double cam_pitch = pitch_angle;
       // Free-fly state: the camera detaches from the player and moves along its
@@ -3914,7 +3923,7 @@ int main(int argc, char** argv) {
         }
         frame_begin = now_ms();
       };
-      std::printf("camera mode: %s (F toggles, WASD moves, Q/E down-up, Shift boost)\n",
+      std::printf("camera mode: %s (F toggles, WASD moves, Q/E down-up, KP/ walk-jog)\n",
                   fly_mode ? "fly" : "walk");
       double travelled = 0.0;
       double blocked = 0.0;
@@ -4086,6 +4095,15 @@ int main(int argc, char** argv) {
                 break;
               case SDLK_LSHIFT:
               case SDLK_RSHIFT: boost = down_state; break;
+              // Keypad / (and the main / key) toggles between walking and jogging.
+              case SDLK_KP_DIVIDE:
+              case SDLK_SLASH:
+                if (down_state && !event.key.repeat) {
+                  jogging = !jogging;
+                  std::printf("gait: %s\n", jogging ? "jog" : "walk");
+                  std::fflush(stdout);
+                }
+                break;
               // Yaw grows to the right (forward is (sin yaw, cos yaw)).
               case SDLK_LEFT: turn_left = down_state; break;
               case SDLK_RIGHT: turn_right = down_state; break;
@@ -4147,10 +4165,11 @@ int main(int argc, char** argv) {
           fly_eye[1] += lift * step;
           const std::array<double, 3> look_target{fly_eye[0] + look[0], fly_eye[1] + look[1],
                                                   fly_eye[2] + look[2]};
-          player_body.advance_animation(dt, false);
+          player_body.advance_animation(dt, false, jogging);
           draw_scene(build_view(fly_eye, look_target));
         } else {
-          const double walk_speed = 1.6 * (boost ? 3.0 : 1.0);
+          // Out-of-combat gait: default jog, Keypad / toggles a slower walk.
+          const double walk_speed = jogging ? 3.2 : 1.6;
           const double dx =
               (std::sin(cam_yaw) * move_forward + std::cos(cam_yaw) * move_side) * walk_speed * dt;
           const double dy =
@@ -4227,7 +4246,7 @@ int main(int argc, char** argv) {
           // Area (x, y, z) -> render (x, z, -y); look a little above the feet.
           const std::array<double, 3> walk_target{player_x, player_z + 1.5, -player_y};
           const double follow_distance = std::max(2.0, static_cast<double>(distance));
-          player_body.advance_animation(dt, player_moving);
+          player_body.advance_animation(dt, player_moving, jogging);
           draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, follow_distance));
         }
 

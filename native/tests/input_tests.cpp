@@ -48,6 +48,8 @@ int main() {
   expect_key(SDLK_UP, SDL_SCANCODE_UP, SDLK_UNKNOWN, "Up with keysym 0");
   expect_key(SDLK_DOWN, SDL_SCANCODE_DOWN, SDLK_UNKNOWN, "Down with keysym 0");
   expect_key(SDLK_3, SDL_SCANCODE_3, SDLK_UNKNOWN, "3 with keysym 0");
+  expect_key(SDLK_KP_DIVIDE, SDL_SCANCODE_KP_DIVIDE, SDLK_UNKNOWN,
+             "Keypad / with keysym 0");
 
   // A working keysym still wins for keys outside the table, so nothing regresses on a
   // healthy keyboard map.

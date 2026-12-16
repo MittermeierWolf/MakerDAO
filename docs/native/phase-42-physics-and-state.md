@@ -257,6 +257,12 @@ previous one is green.
     Verified visually at the castle rug spawn: boots planted while idle, relaxed
     normal stride while walking. Missing walls stay deferred (blockout blockers
     + 38 absent mesh names).
+11. **Default jog and Keypad / walk-jog toggle (phase 42.16).**
+    **Done:** default out-of-combat movement is jogging with `mov.runf.ani` at
+    3.2 m/s; Keypad `/` (and main `/`) toggles to `mov.walkf.ani` at 1.6 m/s with
+    a pose crossfade. Shift no longer changes walking speed (free-fly boost
+    only); `effective_key` maps the Keypad `/` scancode; HUD legend shows
+    `KP/ WALK-JOG`.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 
