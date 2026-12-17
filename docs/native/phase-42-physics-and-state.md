@@ -25,7 +25,8 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
 | Load area | 57 creatures in `bhn100ar_castle_cousland` (56 with geometry, 1 protected payload skipped) | `dao-area-view` output |
 | Bodies/actors | body assembled from parts of the right race/gender, 399,404 vertices / 511,273 triangles in the whole area | render + per-part z measurements |
 | Walk | nav decides what is walkable; the Jolt `CharacterVirtual` capsule resolves each step (walls, ramps, floor); `--walk`/`F` toggles | `--interactive` (`DAO_WALK_DEBUG=1` prints the physics world), `BLOCKED` counter |
-| Doors / walls | `E` or left click uses a door within 3.5 m (open removes its collider); walls without `.phy` get a visible-mesh fallback collider; Jolt slides along obstacles and keeps facing the requested direction | `DAO_SIM_INPUT`, `DAO_WALK_DEBUG=1`, `DAO_COLLISION_DEBUG=1` (phase 42.22) |
+| Doors / walls | `E` or left click uses a door within 3.5 m (open removes its collider); walls get visible-mesh colliders in addition to `.phy`; Jolt slides along obstacles and keeps facing the requested direction | `DAO_SIM_INPUT`, `DAO_WALK_DEBUG=1`, `DAO_COLLISION_DEBUG=1` (phases 42.22/42.23) |
+| Door animation | real `ip_door.*.ani` / `ip_dbldoor.*.ani` clips selected through the template's `PRB_door.anb` / `PRB_door_dbl.anb` blend tree, sampled per leaf around its hinge | mid-open/fully-open renders + `DAO_AREA_DEBUG=1` |
 | Talk | `T` opens, `Space` advances, `1`-`9` choose a reply, `Esc` closes | `dao: bhn100cr_guard_guard4: …` in the terminal |
 | HUD | geometry in screen space, blending, TTF font via FreeType | 1920×1080 checked by image |
 | GPU render | Vulkan headless (`--backend vulkan --offscreen`) and window (`--present`) | captured frame + `--present` |
