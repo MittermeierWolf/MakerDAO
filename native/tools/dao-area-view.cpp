@@ -50,6 +50,7 @@
 #include "dao/world/body_parts.hpp"
 #include "dao/gff4/gff4.hpp"
 #include "dao/world/animation.hpp"
+#include "dao/world/cub.hpp"
 #include "dao/world/model.hpp"
 #include "dao/world/room_layout.hpp"
 #include "dao/world/nav_grid.hpp"
@@ -652,24 +653,25 @@ struct WalkBody {
         dao::physics::add_model_collision(*world, model.collision);
       }
       // Several wall / corridor / blockout models ship without a usable `.phy`
-      // (or with an empty one), which left holes in the walk collision. Build
-      // a static mesh collider from their visible geometry instead. Only the
-      // structural families are included so ceilings and tiny decorations do
-      // not bloat the physics world.
+      // (or with a `.phy` that only covers part of the visible wall). Build a
+      // static mesh collider from their visible geometry as well, so every
+      // visible structural surface blocks the capsule. Only the structural
+      // families are included so ceilings and tiny decorations do not bloat
+      // the physics world.
       {
         std::map<std::string, dao::world::RenderModel> fallback_cache;
         std::size_t fallback_instances = 0;
         for (const auto& instance : collision.models) {
-          if (!instance.collision.meshes.empty() || !instance.collision.primitives.empty()) {
-            continue;
-          }
           std::string lowered = instance.model;
           std::transform(lowered.begin(), lowered.end(), lowered.begin(),
                          [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-          const bool structural = lowered.rfind("blk_", 0) == 0 ||
-                                  lowered.find("corrwall") != std::string::npos ||
-                                  lowered.find("archfade") != std::string::npos ||
-                                  lowered.find("tower") != std::string::npos;
+          const bool structural =
+              lowered.rfind("blk_", 0) == 0 ||
+              (lowered.rfind("fca_", 0) == 0 &&
+               (lowered.find("wall") != std::string::npos ||
+                lowered.find("arch") != std::string::npos ||
+                lowered.find("pillar") != std::string::npos ||
+                lowered.find("tower") != std::string::npos));
           if (!structural) {
             continue;
           }
@@ -1186,6 +1188,92 @@ struct Accumulator {
     }
     };
 
+    /// The game's own door clips, selected from the template's `.anb` blend
+    /// tree (``door_closetoopen`` / ``door_opentoclose`` / ``door_open`` /
+    /// ``door_close``). Empty clips fall back to the static closed pose.
+    struct DoorClipSet {
+    std::optional<dao::world::Animation> open;
+    std::optional<dao::world::Animation> close;
+    std::optional<dao::world::Animation> open_idle;
+    std::optional<dao::world::Animation> closed_idle;
+    };
+
+    [[nodiscard]] std::optional<dao::world::Animation> load_door_clip(
+        const ResourceManager& manager, const std::string& clip_name) {
+    if (clip_name.empty()) {
+      return std::nullopt;
+    }
+    const auto resolution = manager.resolve(clip_name);
+    if (resolution.missing()) {
+      return std::nullopt;
+    }
+    try {
+      return dao::world::parse_ani(manager.read_resolution(resolution), clip_name);
+    } catch (const std::exception&) {
+      return std::nullopt;
+    }
+    }
+
+    [[nodiscard]] DoorClipSet load_door_clips(const ResourceManager& manager,
+                                              const std::string& anb_name) {
+    DoorClipSet clips;
+    if (anb_name.empty()) {
+      return clips;
+    }
+    const auto resolution = manager.resolve(anb_name);
+    if (resolution.missing()) {
+      return clips;
+    }
+    dao::world::CubTree tree;
+    try {
+      tree = dao::world::parse_cub(manager.read_resolution(resolution), anb_name);
+    } catch (const std::exception&) {
+      return clips;
+    }
+    std::string open_name;
+    std::string close_name;
+    std::string open_idle_name;
+    std::string closed_idle_name;
+    for (const auto& node : tree.nodes) {
+      if (node.clip.empty()) {
+        continue;
+      }
+      std::string lowered = node.name;
+      std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      if (lowered == "door_closetoopen") {
+        open_name = node.clip;
+      } else if (lowered == "door_opentoclose") {
+        close_name = node.clip;
+      } else if (lowered == "door_open") {
+        open_idle_name = node.clip;
+      } else if (lowered == "door_close") {
+        closed_idle_name = node.clip;
+      }
+    }
+    if (open_name.empty()) {
+      for (const auto& node : tree.nodes) {
+        if (node.name.find("closetoopen") != std::string::npos) {
+          open_name = node.clip;
+          break;
+        }
+      }
+    }
+    if (close_name.empty()) {
+      for (const auto& node : tree.nodes) {
+        if (node.name.find("opentoclose") != std::string::npos) {
+          close_name = node.clip;
+          break;
+        }
+      }
+    }
+    clips.open = load_door_clip(manager, open_name);
+    clips.close = load_door_clip(manager, close_name);
+    clips.open_idle = load_door_clip(manager, open_idle_name);
+    clips.closed_idle = load_door_clip(manager, closed_idle_name);
+    return clips;
+    }
+
     /// An interactable door: kept out of the static scene accumulator so its
     /// leaves can swing open/closed in real time, and so its `.phy` colliders
     /// can be removed while it is open.
@@ -1197,7 +1285,7 @@ struct Accumulator {
       bool alpha_test = false;
       int tint_class = 0;
       float hinge_x = 0.0F;
-      int sign = 1;
+      std::string channel;  ///< animation node name without ``_rotation``
       float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
       bool tint_luminance = false;
       dao::render::Color colour{255, 255, 255, 255};
@@ -1211,28 +1299,107 @@ struct Accumulator {
     std::array<double, 4> orientation{0.0, 0.0, 0.0, 1.0};
     Mat4 base{};
     std::vector<Leaf> leaves;
-    double angle = 0.0;  ///< current swing in radians (0 closed)
+    DoorClipSet clips;
+    double clip_time = 0.0;
+    bool moving = false;
     bool open = false;
     dao::world::PlaceableCollision collision;
     std::vector<dao::physics::World::BodyId> collision_bodies;
 
     [[nodiscard]] bool active() const noexcept { return !leaves.empty(); }
 
+    static const dao::world::AnimChannel* find_channel(const dao::world::Animation* clip,
+                                                       const std::string& node) {
+      if (clip == nullptr) {
+        return nullptr;
+      }
+      std::string wanted = node;
+      std::transform(wanted.begin(), wanted.end(), wanted.begin(),
+                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      for (const auto& channel : clip->channels) {
+        if (!channel.rotation) {
+          continue;
+        }
+        std::string channel_node = dao::world::channel_node_name(channel.name);
+        std::transform(channel_node.begin(), channel_node.end(), channel_node.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (channel_node == wanted) {
+          return &channel;
+        }
+      }
+      return nullptr;
+    }
+
+    void advance(double dt) {
+      if (!moving) {
+        return;
+      }
+      const auto* clip = open ? (clips.open ? &*clips.open : nullptr)
+                              : (clips.close ? &*clips.close : nullptr);
+      if (clip == nullptr) {
+        moving = false;
+        return;
+      }
+      clip_time += dt;
+      if (clip_time >= clip->length) {
+        clip_time = clip->length;
+        moving = false;
+      }
+    }
+
     void draw(dao::render::Backend& backend, const Mat4& view_projection) const {
       if (!active()) {
         return;
       }
+      const dao::world::Animation* active_clip = nullptr;
+      double sample_time = 0.0;
+      if (moving) {
+        active_clip = open ? (clips.open ? &*clips.open : nullptr)
+                           : (clips.close ? &*clips.close : nullptr);
+        sample_time = clip_time;
+      } else if (open) {
+        if (clips.open_idle) {
+          active_clip = &*clips.open_idle;
+          sample_time = 0.0;
+        } else if (clips.open) {
+          active_clip = &*clips.open;
+          sample_time = clips.open->length;
+        }
+      } else if (clips.closed_idle) {
+        active_clip = &*clips.closed_idle;
+        sample_time = 0.0;
+      }
       for (const auto& leaf : leaves) {
-        const float rotation = static_cast<float>(angle * leaf.sign);
-        const float c = std::cos(rotation);
-        const float s = std::sin(rotation);
         Mat4 local{};
-        local.m[0] = c;
-        local.m[1] = s;
-        local.m[4] = -s;
-        local.m[5] = c;
-        local.m[12] = leaf.hinge_x * (1.0F - c);
-        local.m[13] = -s * leaf.hinge_x;
+        if (const auto* channel = find_channel(active_clip, leaf.channel)) {
+          const auto quaternion = dao::world::sample_channel(*channel, sample_time);
+          const double x = quaternion[0];
+          const double y = quaternion[1];
+          const double z = quaternion[2];
+          const double w = quaternion[3];
+          const double xx = x * x;
+          const double yy = y * y;
+          const double zz = z * z;
+          const double xy = x * y;
+          const double xz = x * z;
+          const double yz = y * z;
+          const double xw = x * w;
+          const double yw = y * w;
+          const double zw = z * w;
+          local.m[0] = static_cast<float>(1.0 - 2.0 * (yy + zz));
+          local.m[1] = static_cast<float>(2.0 * (xy + zw));
+          local.m[2] = static_cast<float>(2.0 * (xz - yw));
+          local.m[4] = static_cast<float>(2.0 * (xy - zw));
+          local.m[5] = static_cast<float>(1.0 - 2.0 * (xx + zz));
+          local.m[6] = static_cast<float>(2.0 * (yz + xw));
+          local.m[8] = static_cast<float>(2.0 * (xz + yw));
+          local.m[9] = static_cast<float>(2.0 * (yz - xw));
+          local.m[10] = static_cast<float>(1.0 - 2.0 * (xx + yy));
+          local.m[12] = leaf.hinge_x - local.m[0] * leaf.hinge_x;
+          local.m[13] = -local.m[1] * leaf.hinge_x;
+          local.m[14] = -local.m[2] * leaf.hinge_x;
+          local.m[15] = 1.0F;
+        }
         const Mat4 world = Mat4::multiply(base, local);
         const Mat4 combined = Mat4::multiply(view_projection, world);
         Mat4 normal_matrix = world;
@@ -3068,6 +3235,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       for (const auto& prop : prop_collisions.placeables) {
         collision_by_object.emplace(prop.object_index, prop);
       }
+      std::map<std::string, DoorClipSet> door_clip_cache;
       if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
         std::cerr << "placeable table rows " << placeables.models.size() << ' '
                   << placeables.animations.size() << '\n';
@@ -3221,13 +3389,17 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const auto placement =
             dao::render::placement_matrix(object.position, object.orientation);
         bool is_door = false;
+        std::string door_animation;
         if (const auto animation = placeables.animations.find(
                 static_cast<std::uint32_t>(*appearance_id));
             animation != placeables.animations.end()) {
           std::string lowered = animation->second;
           std::transform(lowered.begin(), lowered.end(), lowered.begin(),
                          [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-          is_door = lowered.find("door") != std::string::npos;
+          if (lowered.find("door") != std::string::npos) {
+            is_door = true;
+            door_animation = animation->second;
+          }
         }
         if (is_door) {
           // Door models are pivoted on their left edge in the original engine;
@@ -3263,8 +3435,56 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             door.collision.pose[10] += dy;
             door.collision.pose[11] += dz;
           }
-          const bool multiple_leaves = model.submeshes.size() > 1;
+          const auto clip_found = door_clip_cache.find(door_animation);
+          if (clip_found == door_clip_cache.end()) {
+            door.clips = load_door_clips(manager, door_animation);
+            door_clip_cache.emplace(door_animation, door.clips);
+          } else {
+            door.clips = clip_found->second;
+          }
+          // Only the submeshes named by the game's door clips are animated
+          // leaves; frames or bolts stay rigid. The original double-door
+          // channels are left/right specific, so pick by the side the leaf
+          // occupies after the left-edge shift: right leaf opens positive,
+          // left leaf negative.
+          std::set<std::string> animated_names;
+          std::vector<std::pair<std::string, double>> channel_angles;
+          const auto* reference_clip = door.clips.open ? &*door.clips.open : nullptr;
+          if (reference_clip != nullptr) {
+            for (const auto& channel : reference_clip->channels) {
+              if (!channel.rotation) {
+                continue;
+              }
+              std::string node = dao::world::channel_node_name(channel.name);
+              std::transform(node.begin(), node.end(), node.begin(),
+                             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+              animated_names.insert(node);
+              const auto end = dao::world::sample_channel(channel, reference_clip->length);
+              double angle = 2.0 * std::atan2(end[2], end[3]);
+              if (angle > 3.14159265358979323846) {
+                angle -= 2.0 * 3.14159265358979323846;
+              }
+              if (angle < -3.14159265358979323846) {
+                angle += 2.0 * 3.14159265358979323846;
+              }
+              channel_angles.emplace_back(node, angle);
+            }
+          }
+          std::size_t animated_count = 0;
           for (const auto& submesh : model.submeshes) {
+            std::string lowered_name = submesh.name;
+            std::transform(lowered_name.begin(), lowered_name.end(), lowered_name.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (animated_names.empty() || animated_names.count(lowered_name) != 0) {
+              ++animated_count;
+            }
+          }
+          const bool multiple_leaves = animated_count > 1;
+          for (const auto& submesh : model.submeshes) {
+            std::string lowered_name = submesh.name;
+            std::transform(lowered_name.begin(), lowered_name.end(), lowered_name.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            const bool animated = animated_names.empty() || animated_names.count(lowered_name) != 0;
             float leaf_min_x = std::numeric_limits<float>::max();
             float leaf_max_x = std::numeric_limits<float>::lowest();
             for (const auto& vertex : submesh.vertices) {
@@ -3289,15 +3509,36 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             leaf.mesh.indices = submesh.indices;
             static_cast<void>(load_diffuse(manager, submesh.material, leaf.texture,
                                            leaf.alpha_test, leaf.tint_class, leaf.tint_mask));
-            leaf.hinge_x = multiple_leaves
-                               ? (center_x < 0.0F ? leaf_min_x : leaf_max_x)
-                               : leaf_min_x;
-            leaf.sign = multiple_leaves && center_x < 0.0F ? 1 : -1;
+            if (animated) {
+              leaf.hinge_x = multiple_leaves
+                                 ? (center_x < 0.0F ? leaf_min_x : leaf_max_x)
+                                 : leaf_min_x;
+              leaf.channel = lowered_name;
+              if (multiple_leaves && !channel_angles.empty()) {
+                const bool right_side = center_x > 0.0F;
+                const std::string* best = nullptr;
+                double best_angle = 0.0;
+                for (const auto& [node, angle] : channel_angles) {
+                  if ((right_side && angle > 0.0) || (!right_side && angle < 0.0)) {
+                    if (best == nullptr || std::abs(angle) > std::abs(best_angle)) {
+                      best = &node;
+                      best_angle = angle;
+                    }
+                  }
+                }
+                if (best != nullptr) {
+                  leaf.channel = *best;
+                }
+              }
+            }
             door.leaves.push_back(std::move(leaf));
           }
           if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
             std::cerr << "  door " << door.tag << ' ' << mesh_name << " leaves "
-                      << door.leaves.size() << " shift " << shift << '\n';
+                      << door.leaves.size() << " shift " << shift << " open "
+                      << (door.clips.open.has_value() ? "yes" : "no") << " close "
+                      << (door.clips.close.has_value() ? "yes" : "no") << " len "
+                      << (door.clips.open ? door.clips.open->length : 0.0) << '\n';
           }
           doors.push_back(std::move(door));
           ++prop_models;
@@ -4819,14 +5060,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           actor->advance_animation(dt);
         }
         for (auto& door : doors) {
-          const double target = door.open ? 1.0 : 0.0;
-          const double delta = target - door.angle;
-          const double step = 4.0 * dt;
-          if (std::abs(delta) <= step) {
-            door.angle = target;
-          } else {
-            door.angle += delta > 0.0 ? step : -step;
-          }
+          door.advance(dt);
         }
 
         const double turn_rate = 1.9;  // radians per second
@@ -4875,6 +5109,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             if (nearest_door >= 0) {
               auto& door = doors[static_cast<std::size_t>(nearest_door)];
               door.open = !door.open;
+              door.moving = true;
+              door.clip_time = 0.0;
               if (walk_body && walk_body->world) {
                 if (door.open) {
                   for (const auto id : door.collision_bodies) {

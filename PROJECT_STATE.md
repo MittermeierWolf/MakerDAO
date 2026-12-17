@@ -2117,6 +2117,34 @@ of reference and data.
   fallback wall meshes and `walk: physics jolt bodies 5523`. **ctest 39/39**,
   `pytest` 432.
 
+### Completed (phase 42.23 — exact door clips and complete wall colliders)
+
+- **Wall collision gaps:** some structural models had a `.phy` that only covered
+  part of the visible wall (e.g. `FCA_Wall03_0` visible to z 9.44 m but a box
+  only to z 4.98 m; `FCA_LrgWall06_0` boxes only on one strip). The walk world now
+  also adds visible-mesh static colliders for every `blk_*` and every `fca_*`
+  wall/arch/pillar/tower instance, alongside whatever `.phy` shapes exist. In
+  `hrt201d` this adds 803 fallback wall meshes; castle physics bodies go from
+  5,523 to 6,058.
+- **Exact door animation from the game files:** `placeable_types.gda` column
+  `10009` gives the door's `.anb` blend tree. `PRB_door.anb` and
+  `PRB_door_dbl.anb` are `ANBT V1.0` trees referencing the real clips:
+  - single doors: `ip_door.closetoopen.ani` / `ip_door.opentoclose.ani`
+    (0.7 s, channel `doorlow_rotation`, ±90°), idle `ip_door.closed.ani` /
+    `ip_door.open.ani`;
+  - double doors: `ip_dbldoor.closetoopen.ani` / `ip_dbldoor.opentoclose.ani`
+    (0.7 s, channels `prp_lrgferdbledr_rotation` and
+    `prp_lrgferdbledr04_rotation`, opposite ±90°), idle
+    `ip_dbldoor.closed.ani` / `ip_dbldoor.open.ani`.
+  `dao-area-view` now loads these clips and samples the real quaternion keys per
+  leaf around its hinge, replacing the procedural 4 rad/s swing. Submeshes not
+  named by the clips stay rigid. Verified mid-open render: both double leaves
+  swing away into the room around the outer jambs with no wall clipping.
+- **Verified:** `DAO_AREA_DEBUG=1` reports `open yes close yes len 0.7` for every
+  door in the castle; mid-animation and fully-open renders show correct
+  hinged leaves; `DAO_COLLISION_DEBUG=1` reports 803 wall fallback meshes and
+  `walk: physics jolt bodies 6058`. **ctest 39/39**, `pytest` 432.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
