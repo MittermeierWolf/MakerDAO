@@ -144,6 +144,10 @@ def main(argv: list[str] | None = None) -> int:
     for row in rows:
         print(f"  {str(row['clip']):28s} {str(row['text']):22s} "
               f"x={row['x']:.1f} y={row['y']:.1f}")
+    if args.mode == "start":
+        import bake_loading  # noqa: PLC0415 - sibling tool, only needed for the start menu
+
+        bake_loading.bake_loading(args.root, prefix.parent / "loading", resources)
     return 0
 
 

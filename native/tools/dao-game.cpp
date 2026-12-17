@@ -13,8 +13,11 @@
 #include "dao/input/keyboard.hpp"
 #include "dao/runtime/area_view.hpp"
 #include "dao/ui/font5x7.hpp"
+#include "dao/ui/font_face.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -22,6 +25,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -235,6 +239,290 @@ void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t fo
             static_cast<int>(row.y + row.h), static_cast<int>(row.w), 1, underline);
 }
 
+struct LoadingScreen {
+  int width = 1280;
+  int height = 768;
+  std::vector<std::uint8_t> pixels;  // RGBA8, top-down
+  std::string hint;
+};
+
+bool read_loading_image(const std::filesystem::path& prefix, LoadingScreen& loading) {
+  int width = 1280;
+  int height = 768;
+  {
+    std::ifstream stage(prefix.string() + ".stage");
+    if (stage && !(stage >> width >> height)) {
+      width = 1280;
+      height = 768;
+    }
+  }
+  if (width <= 0 || height <= 0) {
+    return false;
+  }
+  const std::size_t expected =
+      static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
+  std::ifstream handle(prefix.string() + ".rgba", std::ios::binary);
+  if (!handle) {
+    return false;
+  }
+  std::vector<std::uint8_t> pixels(expected);
+  handle.read(reinterpret_cast<char*>(pixels.data()), static_cast<std::streamsize>(expected));
+  if (handle.gcount() != static_cast<std::streamsize>(expected)) {
+    return false;
+  }
+  loading.width = width;
+  loading.height = height;
+  loading.pixels = std::move(pixels);
+  return true;
+}
+
+std::vector<std::string> read_loading_hints(const std::filesystem::path& prefix) {
+  std::vector<std::string> hints;
+  std::ifstream handle(prefix.string() + ".hints");
+  std::string line;
+  while (std::getline(handle, line)) {
+    if (!line.empty()) {
+      hints.push_back(line);
+    }
+  }
+  return hints;
+}
+
+std::string choose_loading_hint(const std::vector<std::string>& hints,
+                                const std::string& area) {
+  if (hints.empty()) {
+    return {};
+  }
+  if (const char* override_index = std::getenv("DAO_LOADING_HINT")) {
+    try {
+      const long index = std::stol(override_index);
+      if (index >= 0 && index < static_cast<long>(hints.size())) {
+        return hints[static_cast<std::size_t>(index)];
+      }
+    } catch (const std::exception&) {
+      // ignore malformed environment override
+    }
+  }
+  const std::size_t index = std::hash<std::string>{}(area) % hints.size();
+  return hints[index];
+}
+
+void make_fallback_loading(LoadingScreen& loading) {
+  loading.width = 1280;
+  loading.height = 768;
+  loading.pixels.resize(static_cast<std::size_t>(loading.width) * loading.height * 4);
+  for (int y = 0; y < loading.height; ++y) {
+    for (int x = 0; x < loading.width; ++x) {
+      const double dx = (static_cast<double>(x) - loading.width * 0.5) / (loading.width * 0.62);
+      const double dy = (static_cast<double>(y) - loading.height * 0.34) / (loading.height * 0.62);
+      const double distance = std::sqrt(dx * dx + dy * dy);
+      const double glow = std::max(0.0, 1.0 - distance);
+      const double lit = glow * glow;
+      const std::uint32_t noise =
+          (static_cast<std::uint32_t>(x) * 374761393U + static_cast<std::uint32_t>(y) * 668265263U) >>
+          24;
+      const std::size_t index = (static_cast<std::size_t>(y) * loading.width + x) * 4;
+      loading.pixels[index] = static_cast<std::uint8_t>(
+          std::clamp(12 + lit * 184 + noise / 8, 0.0, 255.0));
+      loading.pixels[index + 1] = static_cast<std::uint8_t>(
+          std::clamp(9 + lit * 146 + noise / 10, 0.0, 255.0));
+      loading.pixels[index + 2] = static_cast<std::uint8_t>(
+          std::clamp(7 + lit * 82 + noise / 12, 0.0, 255.0));
+      loading.pixels[index + 3] = 255;
+    }
+  }
+}
+
+void blend_loading_pixel(LoadingScreen& loading, int x, int y, std::uint8_t red,
+                         std::uint8_t green, std::uint8_t blue, double alpha) {
+  if (alpha <= 0.0 || x < 0 || y < 0 || x >= loading.width || y >= loading.height) {
+    return;
+  }
+  alpha = std::min(1.0, alpha);
+  const std::size_t index = (static_cast<std::size_t>(y) * loading.width + x) * 4;
+  auto* pixel = loading.pixels.data() + index;
+  pixel[0] = static_cast<std::uint8_t>(pixel[0] * (1.0 - alpha) + red * alpha);
+  pixel[1] = static_cast<std::uint8_t>(pixel[1] * (1.0 - alpha) + green * alpha);
+  pixel[2] = static_cast<std::uint8_t>(pixel[2] * (1.0 - alpha) + blue * alpha);
+  pixel[3] = 255;
+}
+
+void draw_loading_text(LoadingScreen& loading, const dao::ui::FontFace& face,
+                       std::string_view text, int pen_x, int baseline,
+                       const std::uint8_t colour[3]) {
+  const auto& atlas = face.atlas();
+  int pen = pen_x;
+  for (const char raw : text) {
+    const auto& metric = face.glyph(raw);
+    for (int row = 0; row < metric.height; ++row) {
+      for (int column = 0; column < metric.width; ++column) {
+        const std::size_t atlas_index =
+            (static_cast<std::size_t>(metric.y + row) * atlas.width + metric.x + column) * 4;
+        if (atlas_index + 3 >= atlas.rgba.size()) {
+          continue;
+        }
+        const std::uint8_t coverage = atlas.rgba[atlas_index + 3];
+        if (coverage == 0) {
+          continue;
+        }
+        blend_loading_pixel(loading, pen + metric.bearing_x + column,
+                            baseline - metric.bearing_y + row, colour[0], colour[1], colour[2],
+                            coverage / 255.0);
+      }
+    }
+    pen += metric.advance;
+  }
+}
+
+std::vector<std::string> wrap_loading_text(const dao::ui::FontFace& face,
+                                           std::string_view text, int max_width) {
+  std::vector<std::string> lines;
+  std::string line;
+  std::size_t position = 0;
+  while (position < text.size()) {
+    while (position < text.size() && text[position] == ' ') {
+      ++position;
+    }
+    if (position >= text.size()) {
+      break;
+    }
+    std::size_t end = position;
+    while (end < text.size() && text[end] != ' ') {
+      ++end;
+    }
+    const std::string word(text.substr(position, end - position));
+    position = end;
+    const std::string candidate = line.empty() ? word : line + " " + word;
+    if (!line.empty() && face.text_width(candidate) > max_width) {
+      lines.push_back(line);
+      line = word;
+    } else {
+      line = candidate;
+    }
+  }
+  if (!line.empty()) {
+    lines.push_back(line);
+  }
+  return lines;
+}
+
+std::unique_ptr<dao::ui::FontFace> load_loading_face(int pixel_height) {
+  for (const char* candidate :
+       {"/usr/share/fonts/noto/NotoSerif-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        "/usr/share/fonts/liberation/LiberationSerif-Regular.ttf"}) {
+    if (std::filesystem::exists(candidate)) {
+      if (auto face = dao::ui::FontFace::load(candidate, pixel_height)) {
+        return face;
+      }
+    }
+  }
+  return dao::ui::FontFace::load_default(pixel_height);
+}
+
+void draw_loading_overlay(LoadingScreen& loading) {
+  const std::uint8_t hint_colour[3] = {24, 15, 7};
+  const std::uint8_t status_colour[3] = {198, 176, 112};
+  if (auto hint_face = load_loading_face(std::clamp(loading.height / 48, 12, 28))) {
+    if (!loading.hint.empty()) {
+      const int max_width = static_cast<int>(loading.width * 0.56);
+      const auto lines = wrap_loading_text(*hint_face, loading.hint, max_width);
+      const int step = hint_face->line_height() + 4;
+      int baseline = std::max(24, loading.height / 14) + hint_face->ascent();
+      for (const auto& line : lines) {
+        const int x = (loading.width - hint_face->text_width(line)) / 2;
+        draw_loading_text(loading, *hint_face, line, x, baseline, hint_colour);
+        baseline += step;
+      }
+    }
+  } else if (!loading.hint.empty()) {
+    // No FreeType: keep the screen usable with the project's bitmap fallback font.
+    const int scale = std::max(1, loading.height / 480);
+    std::size_t position = 0;
+    int y = std::max(12, loading.height / 16);
+    const int max_chars = std::max(20, loading.width / (dao::ui::kGlyphAdvance * scale));
+    std::uint8_t colour[4] = {hint_colour[0], hint_colour[1], hint_colour[2], 255};
+    while (position < loading.hint.size()) {
+      const std::size_t length =
+          std::min(static_cast<std::size_t>(max_chars), loading.hint.size() - position);
+      const int x = (loading.width -
+                     static_cast<int>(length) * dao::ui::kGlyphAdvance * scale) /
+                    2;
+      dao::ui::draw_text_blended(loading.pixels.data(), loading.width, loading.height, x, y,
+                                 std::string_view(loading.hint).substr(position, length), scale,
+                                 colour);
+      position += length;
+      y += (dao::ui::kGlyphHeight + 2) * scale;
+    }
+  }
+  if (auto status_face = load_loading_face(std::clamp(loading.height / 42, 10, 26))) {
+    const std::string status = "Loading...";
+    const int x = (loading.width - status_face->text_width(status)) / 2;
+    const int baseline = loading.height - loading.height / 11 + status_face->ascent();
+    draw_loading_text(loading, *status_face, status, x, baseline, status_colour);
+  } else {
+    const int scale = std::max(1, loading.height / 480);
+    const std::string status = "LOADING...";
+    std::uint8_t colour[4] = {status_colour[0], status_colour[1], status_colour[2], 255};
+    const int x = (loading.width -
+                   static_cast<int>(status.size()) * dao::ui::kGlyphAdvance * scale) /
+                  2;
+    dao::ui::draw_text_blended(loading.pixels.data(), loading.width, loading.height, x,
+                               loading.height - loading.height / 9, status, scale, colour);
+  }
+}
+
+LoadingScreen build_loading_screen(const std::filesystem::path& prefix,
+                                   const std::string& area) {
+  LoadingScreen loading;
+  if (!read_loading_image(prefix, loading)) {
+    std::fprintf(stderr,
+                 "dao-game: loading screen %s.rgba not found; using a plain placeholder "
+                 "(bake it with native/tools/bake_loading.py)\n",
+                 prefix.string().c_str());
+    make_fallback_loading(loading);
+  }
+  loading.hint = choose_loading_hint(read_loading_hints(prefix), area);
+  draw_loading_overlay(loading);
+  return loading;
+}
+
+bool show_loading_screen(SDL_Window* window, SDL_Renderer* renderer,
+                         const LoadingScreen& loading) {
+  if (window != nullptr) {
+    SDL_SetWindowTitle(window, "Dragon Age: Origins");
+  }
+  if (renderer == nullptr) {
+    return false;
+  }
+  SDL_RenderSetLogicalSize(renderer, 0, 0);
+  int output_width = 0;
+  int output_height = 0;
+  if (SDL_GetRendererOutputSize(renderer, &output_width, &output_height) != 0 ||
+      output_width <= 0 || output_height <= 0) {
+    output_width = loading.width;
+    output_height = loading.height;
+  }
+  SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                           SDL_TEXTUREACCESS_STATIC, loading.width,
+                                           loading.height);
+  if (texture == nullptr) {
+    return false;
+  }
+  SDL_UpdateTexture(texture, nullptr, loading.pixels.data(), loading.width * 4);
+  SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+  SDL_RenderClear(renderer);
+  SDL_Rect destination{0, 0, output_width, output_height};
+  SDL_RenderCopy(renderer, texture, nullptr, &destination);
+  SDL_RenderPresent(renderer);
+  // Give the compositor a moment to commit the presented buffer before the area
+  // viewer tears down the menu renderer and creates its Vulkan surface.
+  SDL_Delay(60);
+  SDL_DestroyTexture(texture);
+  return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -242,7 +530,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,
                  "usage: dao-game <root> --menu <prefix> [--width W] [--height H] "
                  "[--fullscreen] [--area <name>] [--software] [--shot out.bmp] "
-                 "[--frames N]\n");
+                 "[--loading <prefix>] [--loading-shot out.bmp] [--frames N]\n");
     return 2;
   }
   const std::filesystem::path root = argv[1];
@@ -251,6 +539,8 @@ int main(int argc, char** argv) {
   std::string player = kOrigins[0].player;
   bool area_override = false;
   std::string shot;
+  std::filesystem::path loading_prefix;
+  std::string loading_shot;
   std::filesystem::path viewer;
   int frames = 0;
   bool dry_run = false;
@@ -273,6 +563,10 @@ int main(int argc, char** argv) {
       area_override = true;
     } else if (argument == "--shot" && index + 1 < argc) {
       shot = argv[++index];
+    } else if (argument == "--loading" && index + 1 < argc) {
+      loading_prefix = argv[++index];
+    } else if (argument == "--loading-shot" && index + 1 < argc) {
+      loading_shot = argv[++index];
     } else if (argument == "--frames" && index + 1 < argc) {
       frames = std::stoi(argv[++index]);
     } else if (argument == "--gpu") {
@@ -315,6 +609,19 @@ int main(int argc, char** argv) {
     viewer = sibling_binary(argv[0], "dao-area-view");
   }
   std::printf("dao-game: viewer %s (in-process)\n", viewer.string().c_str());
+  if (loading_prefix.empty()) {
+    loading_prefix = menu_prefix.parent_path() / "loading";
+  }
+  if (!loading_shot.empty()) {
+    const LoadingScreen loading = build_loading_screen(loading_prefix, area);
+    if (!write_bmp(loading.pixels.data(), loading.width, loading.height, loading_shot)) {
+      std::fprintf(stderr, "dao-game: cannot write %s\n", loading_shot.c_str());
+      return 1;
+    }
+    std::printf("dao-game: wrote loading screen %s (%dx%d)\n", loading_shot.c_str(),
+                loading.width, loading.height);
+    return 0;
+  }
 
   // The viewer takes the root and an area; quoting every part keeps paths with spaces
   // (the install path has two) intact through the shell. The origin's placeholder
@@ -620,6 +927,12 @@ int main(int argc, char** argv) {
     }
   }
 
+  if (launch_requested && !dry_run) {
+    const LoadingScreen loading = build_loading_screen(loading_prefix, launch_area);
+    if (!show_loading_screen(window, renderer, loading)) {
+      std::fprintf(stderr, "dao-game: could not present the loading screen\n");
+    }
+  }
   SDL_DestroyTexture(texture);
   SDL_DestroyRenderer(renderer);
   if (launch_requested) {
