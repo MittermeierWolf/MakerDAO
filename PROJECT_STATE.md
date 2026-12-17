@@ -2,7 +2,7 @@
 
 ## Current state (handoff — read this first)
 
-The port plays the beginning of the game: real menu → choose origin → area with textured
+The port plays the beginning of the game: real menu → choose origin → loading screen → area with textured
 actors → walk with nav+collision → talk and choose replies. Real physics is in place
 under `dao::physics` (**Jolt Physics**, MIT) fed by our own `.phy`/`.opf`/`.arl`
 readers: the area's static collision, the `CharacterVirtual` walking character and
@@ -2000,6 +2000,31 @@ of reference and data.
   the standalone command (with `--present`) and `--frames 2 --shot` still writes the
   menu frame; `dao-area-view` standalone wrapper builds and runs. `ctest` 39/39,
   `pytest` 432.
+
+### Completed (phase 41.16 — loading screen from `load_town.gfx`)
+
+- **Loading screen:** choosing an origin now shows the game's loading screen before
+  the area appears. `native/tools/bake_loading.py` composes a 1280×768 plate from the
+  shipped `load_town.gfx` assets: parchment-map background `load_town_I51.dds`, the
+  white-matte blood decals `I29/I2C/I47` multiplied onto it, and the knot emblem
+  `I5A/I57` at the movie's own `(479,358)` origin. It also reads
+  `vlowlevelloadhints.gda` + the core talk table into `loading.hints`, cleaning
+  `<InventoryKey/>` → `I`, `<PauseKey/>` → `Space`, mouse tokens, etc. Outputs are
+  `loading.{png,rgba,stage,hints}` next to the menu bake; `bake_menu.py --mode start`
+  now runs it automatically.
+- **Runtime:** `dao-game` draws the hint at top center (wrapped/centred, dark brown
+  serif) and `Loading...` at bottom center (gold serif) with FreeType, presenting the
+  frame through the existing menu `SDL_Renderer` on the shared window before tearing
+  it down for the Vulkan area viewer; the last presented frame stays visible while
+  the area builds and the window title switches to `Dragon Age: Origins`.
+  `--loading <prefix>` overrides the bake prefix, `--loading-shot <bmp>` previews
+  the composed screen headlessly, `DAO_LOADING_HINT=0..4` picks a hint, and a dark
+  gradient/bitmap-font placeholder is used if the baked files are missing.
+- **Verified:** `bake_loading.py` baked 1280×768 with 5 hints; the `--loading-shot`
+  preview shows the parchment/blood/emblem plate, the 3-line hint, and `Loading...`;
+  a live Wayland run captured mid-load showed the loading screen in the 1280×720
+  window before the interactive area took over; `dao-game` still passes dry-run and
+  menu-shot checks. `ctest` 39/39, `pytest` 432.
 
 ### Active
 

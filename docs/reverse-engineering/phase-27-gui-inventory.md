@@ -338,6 +338,19 @@ dao-game <root> --menu native/build/menu/title [--area <name>] [--shot out.bmp] 
 - draws the menu frame into an SDL texture and composites the focus mark **on the CPU** (so
   that `--shot` records exactly what the window shows, including on the `dummy` driver);
 - ↑/↓ (or W/S) move the focus, Enter activates, Esc exits;
+- **Loading screen:** entering an origin first presents the game's loading screen
+  baked from `load_town.gfx`: parchment-map plate (`load_town_I51.dds`), multiplied
+  blood decals (`load_town_I29/I2C/I47.dds`), the interlaced knot emblem
+  (`load_town_I5A/I57.dds` at the movie's own `(479,358)` origin), a gameplay hint
+  from `vlowlevelloadhints.gda` + the talk table at top center (`<InventoryKey/>`
+  → `(I)`, etc.), and `Loading...` at bottom center, set in a serif FreeType face.
+  `native/tools/bake_loading.py` writes `loading.{png,rgba,stage,hints}` and
+  `bake_menu.py --mode start` runs it automatically. The loading frame is presented
+  with the menu `SDL_Renderer` before the area builds and retained while the
+  in-process viewer loads; the window title becomes `Dragon Age: Origins`.
+  `--loading-shot out.bmp` previews the composed screen headlessly,
+  `DAO_LOADING_HINT=0..4` selects a hint, and a dark placeholder is used when the
+  baked files are absent.
 - **New Game** opens the area viewer **in the same process and SDL window**
   (`dao::runtime::run_area_view`, default area `bhn100ar_castle_cousland`, the Human
   Noble origin — the two measured origin areas load: 57 creatures in Castle Cousland,

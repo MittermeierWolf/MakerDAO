@@ -108,7 +108,8 @@ cmake --build native/build
 The game shell: shows the real start menu, navigates by keyboard, and enters the world.
 
 ```bash
-# 1. bake the menu frame (once per resolution/mode change)
+# 1. bake the menu frame and loading screen (once per resolution/mode change)
+#    --mode start also writes native/build/menu/loading.{png,rgba,stage,hints}
 PYTHONPATH=src .venv/bin/python native/tools/bake_menu.py "$ROOT" native/build/menu/title --mode start
 
 # 2. open the game window
@@ -134,13 +135,25 @@ list is drawn with the runtime's 5x7 font
 straight there, `--dry-run` only prints the command, `--activate`/`--pick N` inject keys
 to test without a window.
 
-Entering an origin starts the area viewer **in the same process and the same SDL
-window**: the menu's renderer/texture are destroyed and `dao::runtime::run_area_view`
-takes over the existing window (`--player player_placeholder_{human,elf,dwarf}_m`,
-`--rooms --props`), so the area's room geometry, props, NPCs and the player body are
-visible with no second window or child process. Closing the window exits the game
-instead of respawning anything. The player body stands idle when still and plays the
-humanoid walk clip while moving.
+Entering an origin shows the game's loading screen first: `dao-game` draws a
+1280×768 loading plate composed from the shipped `load_town.gfx` assets (parchment
+map, multiplied blood decals, knot emblem), a gameplay hint from
+`vlowlevelloadhints.gda` plus the talk table at the top, and `Loading...` at the
+bottom. The plate and the cleaned hint list are baked by `native/tools/bake_loading.py`
+(`bake_menu.py --mode start` runs it automatically and writes the sibling
+`loading.*` files). The loading screen is presented in the same window and stays on
+screen while the area builds; `--loading <prefix>` overrides its file prefix,
+`--loading-shot <out.bmp>` renders a preview headlessly (set
+`DAO_LOADING_HINT=0..4` to pick a specific hint). If the baked files are missing,
+the runtime shows a dark placeholder instead.
+
+The viewer then takes over the existing window in-process: the menu
+renderer/texture are destroyed and `dao::runtime::run_area_view` uses that same
+`SDL_Window` (`--player player_placeholder_{human,elf,dwarf}_m`, `--rooms --props`),
+so the area's room geometry, props, NPCs and player body appear with no second
+window or child process. Closing the window exits the game instead of respawning
+anything. The player body stands idle when still and plays the humanoid walk clip
+while moving.
 
 `dao-area-view` remains the standalone viewer CLI; the launcher links the same code
 in-process, and `--dry-run` prints the equivalent standalone command (looking up the
