@@ -233,4 +233,31 @@ World::BodyId add_placeable_collision(World& world,
   return World::kInvalid;
 }
 
+std::vector<World::BodyId> add_placeable_collision_bodies(
+    World& world, const world::PlaceableCollision& placeable, bool dynamic, double density,
+    double friction, double restitution) {
+  std::vector<World::BodyId> ids;
+  if (dynamic) {
+    const auto id =
+        add_placeable_collision(world, placeable, true, density, friction, restitution);
+    if (id != World::kInvalid) {
+      ids.push_back(id);
+    }
+    return ids;
+  }
+  for (const auto& primitive : placeable.primitives) {
+    BodyDesc desc;
+    desc.dynamic = false;
+    if (!prepare_phy_primitive(primitive, desc)) {
+      continue;
+    }
+    desc.pose = compose(placeable.pose, desc.pose);
+    const auto id = world.add_body(desc);
+    if (id != World::kInvalid) {
+      ids.push_back(id);
+    }
+  }
+  return ids;
+}
+
 }  // namespace dao::physics

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 #include "dao/physics/opf_scene.hpp"
 #include "dao/physics/world.hpp"
 #include "dao/world/actor_collision.hpp"
@@ -37,5 +39,12 @@ World::BodyId add_placeable_collision(World& world,
                                       const world::PlaceableCollision& placeable,
                                       bool dynamic = false, double density = 1000.0,
                                       double friction = 0.5, double restitution = 0.0);
+
+/// Same as ``add_placeable_collision`` for static placeables, but returns the
+/// ids of every body it created so a door can remove its colliders when opened
+/// and add them back when closed.
+std::vector<World::BodyId> add_placeable_collision_bodies(
+    World& world, const world::PlaceableCollision& placeable, bool dynamic = false,
+    double density = 1000.0, double friction = 0.5, double restitution = 0.0);
 
 }  // namespace dao::physics
