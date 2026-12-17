@@ -2172,17 +2172,27 @@ of reference and data.
   `prp_dbferdrb_01` is simply a static room model. `E` now reports
   `locked (requires key)` or `locked (pick lock level N)` instead of opening, and
   ignores `Useable = 0` objects.
-- **Blue hover glow:** usable placeables (doors and non-door items such as chests,
-  sacks, weapon stand, papers) store a world AABB; `draw_scene` projects it through
-  the current view-projection and, when the cursor is over it, draws a slight blue
-  alpha overlay (`{70,155,255,85}`, scaled 1.5% around the centre to avoid
-  z-fighting). Locked usable doors still highlight; non-usable/static doors do
-  not. `DAO_MOUSE=x,y` overrides the cursor for headless verification.
-- **Verified:** courtyard rooms-only render now shows the complete closed double
-  door; main hall far door shows the inverse-U arch and both leaves; `DAO_MOUSE`
-  render shows the blue door glow; simulated `E` at `bhn000ip_door_double` prints
-  `is locked (requires key)`, while `bhn100ip_dr_lg_pt` prints `opened`; **ctest
-  39/39**, `pytest` 432.
+- **Blue hover glow (original-like, occlusion-aware):** usable placeables (doors
+  and non-door items such as chests, sacks, weapon stand, papers) store a world
+  AABB and their per-sub-mesh diffuse textures. The renderer projects the AABB,
+  refines the hit with a mouse ray against the AABB, and draws the highlighted
+  geometry with its own texture and a luminance tint (`{1.35, 1.10, 2.30}`) on
+  the opaque path: the result is a bright blue-violet wash that keeps wood grain,
+  metal bands, seams and lighting, instead of the previous flat opaque blue fill.
+  Locked usable doors still highlight; non-usable/static doors do not.
+  `World::raycast` (Jolt narrow-phase; null backend returns no hit) casts from
+  the camera through the cursor up to the object's AABB entry; any static body
+  hit before that (walls, closed doors, other props) rejects the hover, so items
+  in other rooms are no longer highlighted through walls. The walk world is built
+  up front on entering the interactive loop so picking uses the same physics
+  world as the capsule. `DAO_MOUSE=x,y` overrides the cursor for headless
+  verification.
+- **Verified:** complete closed double door in the courtyard and inverse-U arch
+  in the main hall; hover render with `DAO_MOUSE` shows the textured blue-violet
+  glow preserving door hardware and grain; `DAO_HOVER`/door open checks: simulated
+  `E` at `bhn000ip_door_double` prints `is locked (requires key)` while
+  `bhn100ip_dr_lg_pt` prints `opened`; Jolt `raycast` unit tests (hit distance,
+  point, miss, max-distance); **ctest 39/39**, `pytest` 432.
 
 ### Active
 
