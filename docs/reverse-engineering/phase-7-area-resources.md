@@ -705,6 +705,26 @@ only the environment RIMs and leaves the shared models unresolved.
 `resource_container.read_entry` locates an entry by name and returns only the
 stored bytes, without writing files or decrypting V2.2.
 
+## Room lightmaps (`RML` `EnvModelLightmapAtlasList`)
+
+Each `RML` model row carries field `3326` (`EnvModelLightmapAtlasList`), a list of
+`LMAT` entries:
+
+- `3235` — sub-mesh material suffix (`_5e`, `_5f`, `_6p`, ...), matching the
+  `mshh` sub-mesh suffix in the `.mmh` hierarchy;
+- `3323` — atlas resource name (e.g. `hrt201d_Room400.dds`);
+- `3324` — rectangle `[u0, v0, du, dv]` inside that 1024x1024 DXT5 atlas.
+
+Model vertex declarations carry a second `usage 5` texcoord (element index 1)
+next to the diffuse UV. The atlas coordinate is
+`(u0 + u2*du, v0 + v2*dv)`; sampling its RGB and multiplying the surface gives
+the baked room lighting (warm firelight and cool ambient) seen in the original.
+Atlas textures live in the environment `*.gpu.rim` containers but resolve by
+name through the normal resource index; every atlas referenced by the sampled
+environments (`hrt201d`, `lak303d`, `den200d`, `orz100d`, `brc300d`, `lak300d`)
+was found. The atlas is baked irradiance only (the diffuse texture is still
+required); its alpha channel is an island/padding mask, not opacity.
+
 ## Limitations
 
 - The meaning of `AreaGridData`, `AreaGridLink` and `AreaGridLinkID` has not yet

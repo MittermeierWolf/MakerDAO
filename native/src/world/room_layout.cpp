@@ -38,6 +38,10 @@ constexpr std::uint32_t kModelFile = 3063;
 constexpr std::uint32_t kModelInstanceId = 3320;
 constexpr std::uint32_t kModelBoundsCenter = 3321;
 constexpr std::uint32_t kModelBoundsRadius = 3322;
+constexpr std::uint32_t kModelLightmapAtlasList = 3326;
+constexpr std::uint32_t kLightmapSuffix = 3235;
+constexpr std::uint32_t kLightmapAtlas = 3323;
+constexpr std::uint32_t kLightmapRect = 3324;
 constexpr std::uint32_t kModelDefaultAnimation = 3504;
 constexpr std::uint32_t kModelBlendTree = 3505;
 
@@ -135,6 +139,24 @@ template <std::size_t Count>
       model.flag = flag->integer;
     } else if (flag->kind == gff4::ValueKind::number) {
       model.flag = static_cast<std::int64_t>(flag->number);
+    }
+  }
+  if (const auto* atlases = field_value(structure, kModelLightmapAtlasList);
+      atlases != nullptr && atlases->kind == gff4::ValueKind::list) {
+    for (const auto& item : atlases->list) {
+      if (item.kind != gff4::ValueKind::struct_value || !item.structure) {
+        continue;
+      }
+      RoomLightmapAtlas entry;
+      entry.suffix = text_of(field_value(*item.structure, kLightmapSuffix));
+      entry.atlas = text_of(field_value(*item.structure, kLightmapAtlas));
+      if (const auto rect = fixed_of<4>(field_value(*item.structure, kLightmapRect))) {
+        entry.rectangle = {static_cast<float>((*rect)[0]), static_cast<float>((*rect)[1]),
+                           static_cast<float>((*rect)[2]), static_cast<float>((*rect)[3])};
+      }
+      if (!entry.suffix.empty() || !entry.atlas.empty()) {
+        model.lightmaps.push_back(std::move(entry));
+      }
     }
   }
   return model;

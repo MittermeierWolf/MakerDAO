@@ -231,6 +231,91 @@ struct ModelBounds {
   return static_cast<std::uint32_t>(*number);
 }
 
+/// Resolve a ``.dds`` resource by name (including assets inside ``*.gpu.rim``)
+/// and decode its top mip level into RGBA8.
+[[nodiscard]] bool load_dds_resource(const ResourceManager& manager, std::string_view name,
+                                     dao::render::Texture& texture) {
+  const auto resolution = manager.resolve(std::string(name));
+  if (resolution.missing()) {
+    return false;
+  }
+  const auto& candidate = *resolution.winner;
+  if (candidate.version && *candidate.version == "V2.2") {
+    return false;
+  }
+  const auto bytes = dao::content::read_entry_payload(manager.root() / candidate.container,
+                                                      candidate.name);
+  const auto dds = dao::render::parse_dds(bytes, candidate.name);
+  if (dds.header.width == 0 || dds.header.height == 0 || dds.header.width > 8192 ||
+      dds.header.height > 8192) {
+    return false;
+  }
+  texture.width = static_cast<std::int32_t>(dds.header.width);
+  texture.height = static_cast<std::int32_t>(dds.header.height);
+  texture.rgba = dao::render::decode_rgba8(dds);
+  return texture.width > 0 && texture.height > 0;
+}
+
+/// One ``nemt`` emitter in a ``fxe_*`` effect hierarchy: its material model
+/// and its local translation inside the effect.
+struct FxEmitterDef {
+  std::string name;
+  std::string model;
+  std::string material_library;
+  std::array<float, 3> offset{0.0F, 0.0F, 0.0F};
+};
+
+[[nodiscard]] std::string trimmed_text(const std::string& text) {
+  std::size_t end = text.find('\0');
+  if (end == std::string::npos) {
+    end = text.size();
+  }
+  while (end > 0 && (text[end - 1] == ' ' || text[end - 1] == '\t' ||
+                     text[end - 1] == '\r' || text[end - 1] == '\n')) {
+    --end;
+  }
+  return text.substr(0, end);
+}
+
+void collect_fx_emitters(const dao::gff4::Struct4& structure,
+                         std::vector<FxEmitterDef>& out) {
+  const auto* model_field = structure.get(6001);
+  const auto* mal_field = structure.get(6002);
+  if (model_field != nullptr && model_field->value.kind == dao::gff4::ValueKind::text) {
+    FxEmitterDef emitter;
+    emitter.model = trimmed_text(model_field->value.text);
+    if (mal_field != nullptr && mal_field->value.kind == dao::gff4::ValueKind::text) {
+      emitter.material_library = trimmed_text(mal_field->value.text);
+    }
+    if (const auto* name_field = structure.get(6000);
+        name_field != nullptr && name_field->value.kind == dao::gff4::ValueKind::text) {
+      emitter.name = trimmed_text(name_field->value.text);
+    }
+    if (const auto* translation = structure.get(6047);
+        translation != nullptr && translation->value.kind == dao::gff4::ValueKind::numbers &&
+        translation->value.numbers.size() >= 3) {
+      emitter.offset = {static_cast<float>(translation->value.numbers[0]),
+                        static_cast<float>(translation->value.numbers[1]),
+                        static_cast<float>(translation->value.numbers[2])};
+    }
+    if (!emitter.model.empty()) {
+      out.push_back(std::move(emitter));
+    }
+    return;
+  }
+  for (const auto& field : structure.fields) {
+    if (field.value.kind == dao::gff4::ValueKind::struct_value && field.value.structure) {
+      collect_fx_emitters(*field.value.structure, out);
+    } else if (field.value.kind == dao::gff4::ValueKind::list) {
+      for (const auto& item : field.value.list) {
+        if (item.kind == dao::gff4::ValueKind::struct_value && item.structure) {
+          collect_fx_emitters(*item.structure, out);
+        }
+      }
+    }
+  }
+}
+
 /// Resolve ``.mao`` by name and decode its diffuse ``.dds`` once.
 [[nodiscard]] bool load_diffuse(const ResourceManager& manager, std::string_view material_name,
                                 dao::render::Texture& texture, bool& alpha_test,
@@ -1114,6 +1199,9 @@ struct Batch {
   dao::render::Color colour{214, 208, 196, 255};
   /// Debug markers keep their exact colour instead of being shaded.
   bool unlit = false;
+  /// At least one vertex carries a baked lightmap colour; the room already
+  /// supplies its lighting, so the viewer's normal lamp is not applied.
+  bool lightmapped = false;
   std::vector<dao::render::Vertex> vertices;
   std::vector<std::uint32_t> indices;
 };
@@ -1188,12 +1276,44 @@ struct Accumulator {
 
   void append(const RenderModel& model, const Mat4& world,
               const dao::world::SkinData* skin = nullptr,
-              const dao::world::ModelHierarchy* hierarchy = nullptr) {
+              const dao::world::ModelHierarchy* hierarchy = nullptr,
+              const std::vector<dao::world::RoomLightmapAtlas>* lightmaps = nullptr,
+              const std::map<std::string, dao::render::Texture>* lightmap_textures = nullptr,
+              const std::map<std::string, std::string>* suffixes = nullptr) {
     std::size_t appended = 0;
     const std::size_t call_begin = vertices.size();
+    const auto lower = [](std::string text) {
+      std::transform(text.begin(), text.end(), text.begin(),
+                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      return text;
+    };
     for (const auto& submesh : model.submeshes) {
       auto& batch = batches[submesh.material];
       batch.material = submesh.material;
+      const dao::world::RoomLightmapAtlas* lightmap = nullptr;
+      const dao::render::Texture* lightmap_texture = nullptr;
+      if (lightmaps != nullptr && lightmap_textures != nullptr && suffixes != nullptr) {
+        if (const auto found_suffix = suffixes->find(submesh.name);
+            found_suffix != suffixes->end()) {
+          const auto wanted = lower(found_suffix->second);
+          for (const auto& entry : *lightmaps) {
+            if (lower(entry.suffix) == wanted) {
+              lightmap = &entry;
+              break;
+            }
+          }
+          if (lightmap != nullptr) {
+            if (const auto found_texture = lightmap_textures->find(lower(lightmap->atlas));
+                found_texture != lightmap_textures->end() &&
+                found_texture->second.width > 0) {
+              lightmap_texture = &found_texture->second;
+            }
+          }
+        }
+      }
+      if (lightmap_texture != nullptr) {
+        batch.lightmapped = true;
+      }
       const auto base = static_cast<std::uint32_t>(vertices.size());
       std::size_t vertex_index = 0;
       for (const auto& source : submesh.vertices) {
@@ -1218,6 +1338,25 @@ struct Accumulator {
         vertex.nz = nz;
         vertex.u = source.u;
         vertex.v = source.v;
+        if (lightmap_texture != nullptr && lightmap != nullptr) {
+          const float lu = lightmap->rectangle[0] + source.u2 * lightmap->rectangle[2];
+          const float lv = lightmap->rectangle[1] + source.v2 * lightmap->rectangle[3];
+          const int tx = std::clamp(
+              static_cast<int>(lu * static_cast<float>(lightmap_texture->width)), 0,
+              lightmap_texture->width - 1);
+          const int ty = std::clamp(
+              static_cast<int>(lv * static_cast<float>(lightmap_texture->height)), 0,
+              lightmap_texture->height - 1);
+          const auto* texel =
+              lightmap_texture->rgba.data() +
+              (static_cast<std::size_t>(ty) * static_cast<std::size_t>(lightmap_texture->width) +
+               static_cast<std::size_t>(tx)) *
+                  4;
+          constexpr float kLightmapExposure = 2.2F;
+          vertex.lr = static_cast<float>(texel[0]) / 255.0F * kLightmapExposure;
+          vertex.lg = static_cast<float>(texel[1]) / 255.0F * kLightmapExposure;
+          vertex.lb = static_cast<float>(texel[2]) / 255.0F * kLightmapExposure;
+        }
         if (skin != nullptr && appended < skin->chunks.size() &&
             vertex_index < skin->chunks[appended].vertices.size()) {
           const auto& blend = skin->chunks[appended].vertices[vertex_index];
@@ -1669,7 +1808,7 @@ struct Accumulator {
         dao::render::DrawItem item;
         item.texture = material.texture.width > 0 ? &material.texture : nullptr;
         item.tint_mask = material.tint_mask.width > 0 ? &material.tint_mask : nullptr;
-        item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit;
+        item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit && !batch.lightmapped;
         item.alpha_test = material.alpha_test;
         item.debug_name = name.c_str();
         std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
@@ -3799,6 +3938,26 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         std::cerr << "props appended, batches " << accumulator.batches.size() << '\n';
       }
     }
+    /// Live fire sprites from ``fxe_fire_*`` models: emitters parsed from the
+    /// effect hierarchy, each using the original contact-sheet texture and
+    /// additive blending.
+    struct FireInstance {
+      std::string kind;
+      std::array<float, 3> position{0.0F, 0.0F, 0.0F};
+      float width = 1.0F;
+      float height = 1.0F;
+      float phase = 0.0F;
+    };
+    struct FireKind {
+      std::string material;
+      int cols = 1;
+      int rows = 1;
+      float tint[3] = {1.0F, 1.0F, 1.0F};
+      std::vector<dao::render::MeshData> frames;
+    };
+    std::vector<FireInstance> fire_instances;
+    std::map<std::string, FireKind> fire_kinds;
+    std::map<std::string, dao::render::Texture> fire_textures;
     if (render_rooms) {
       // The ARE names its environment (``Layout``); the rooms are
       // ``<env>_*.rml`` inside the env container. Geometry is static, so it is
@@ -3823,6 +3982,80 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // minutes here.
       append_opf_soup(collision, manager, area_env);
       std::map<std::string, dao::world::RenderModel> room_geometry;
+      // Parallel cache of each hierarchy's chunk -> LMAT suffix (``_5e`` etc).
+      std::map<std::string, std::map<std::string, std::string>> room_suffixes;
+      // Baked room lightmap atlases (``hrt201d_Room400.dds`` and friends).
+      std::map<std::string, dao::render::Texture> lightmap_textures;
+      const auto build_fire_kind = [&](const std::string& material, int cols, int rows,
+                                       float tint_r, float tint_g, float tint_b) {
+        if (fire_kinds.find(material) != fire_kinds.end()) {
+          return;
+        }
+        dao::render::Texture texture;
+        bool alpha_test = false;
+        int alpha_class = 0;
+        dao::render::Texture mask;
+        if (!load_diffuse(manager, material, texture, alpha_test, alpha_class, mask) ||
+            texture.width <= 0 || texture.height <= 0) {
+          return;
+        }
+        FireKind kind;
+        kind.material = material;
+        kind.cols = cols;
+        kind.rows = rows;
+        kind.tint[0] = tint_r;
+        kind.tint[1] = tint_g;
+        kind.tint[2] = tint_b;
+        const int frame_count = cols * rows;
+        kind.frames.reserve(static_cast<std::size_t>(frame_count));
+        for (int frame = 0; frame < frame_count; ++frame) {
+          const int col = frame % cols;
+          const int row = frame / cols;
+          const float u0 = static_cast<float>(col) / static_cast<float>(cols);
+          const float v0 = static_cast<float>(row) / static_cast<float>(rows);
+          const float du = 1.0F / static_cast<float>(cols);
+          const float dv = 1.0F / static_cast<float>(rows);
+          dao::render::MeshData mesh;
+          const auto add_quad = [&](bool yz_plane) {
+            const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+            const std::array<std::array<float, 3>, 4> corners = {{
+                {yz_plane ? 0.0F : -0.5F, yz_plane ? -0.5F : 0.0F, 0.0F},
+                {yz_plane ? 0.0F : 0.5F, yz_plane ? 0.5F : 0.0F, 0.0F},
+                {yz_plane ? 0.0F : 0.5F, yz_plane ? 0.5F : 0.0F, 1.0F},
+                {yz_plane ? 0.0F : -0.5F, yz_plane ? -0.5F : 0.0F, 1.0F},
+            }};
+            const std::array<std::array<float, 2>, 4> uvs = {{
+                {u0, v0 + dv},
+                {u0 + du, v0 + dv},
+                {u0 + du, v0},
+                {u0, v0},
+            }};
+            for (std::size_t corner = 0; corner < 4; ++corner) {
+              dao::render::Vertex vertex;
+              vertex.px = corners[corner][0];
+              vertex.py = corners[corner][1];
+              vertex.pz = corners[corner][2];
+              vertex.nx = 0.0F;
+              vertex.ny = 0.0F;
+              vertex.nz = 1.0F;
+              vertex.u = uvs[corner][0];
+              vertex.v = uvs[corner][1];
+              mesh.vertices.push_back(vertex);
+            }
+            mesh.indices.push_back(base);
+            mesh.indices.push_back(base + 1);
+            mesh.indices.push_back(base + 2);
+            mesh.indices.push_back(base);
+            mesh.indices.push_back(base + 2);
+            mesh.indices.push_back(base + 3);
+          };
+          add_quad(false);
+          add_quad(true);
+          kind.frames.push_back(std::move(mesh));
+        }
+        fire_textures.emplace(material, std::move(texture));
+        fire_kinds.emplace(material, std::move(kind));
+      };
       std::size_t cache_hits = 0;
       // Rooms list some models twice at the identical transform (21 in this
       // environment). Drawing both leaves two coincident surfaces fighting for
@@ -3929,14 +4162,95 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               if (mesh_name.size() < 4 || mesh_name.compare(mesh_name.size() - 4, 4, ".mmh") != 0) {
                 mesh_name += ".mmh";
               }
+              if (mesh_name.rfind("fxe_fire", 0) == 0) {
+                try {
+                  const auto fx_resolution = manager.resolve(mesh_name);
+                  if (!fx_resolution.missing()) {
+                    const auto fx_file =
+                        dao::gff4::parse_gff4(manager.read_resolution(fx_resolution), mesh_name);
+                    std::vector<FxEmitterDef> emitters;
+                    if (fx_file.top_level) {
+                      collect_fx_emitters(*fx_file.top_level, emitters);
+                    }
+                    const auto fire_world =
+                        Mat4::multiply(y_up_to_z_up(),
+                                       room_model_matrix(layout, model, room_scale));
+                    const float model_scale =
+                        static_cast<float>(model.scale.value_or(1.0)) *
+                        (mesh_name.find("small") != std::string::npos ? 0.45F : 1.0F);
+                    for (const auto& emitter : emitters) {
+                      std::string emitter_model = emitter.model;
+                      std::transform(emitter_model.begin(), emitter_model.end(),
+                                     emitter_model.begin(),
+                                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                      int cols = 0;
+                      int rows = 0;
+                      float width = 0.0F;
+                      float height = 0.0F;
+                      float tr = 1.0F, tg = 1.0F, tb = 1.0F;
+                      if (emitter_model.find("fireflame") != std::string::npos) {
+                        build_fire_kind(emitter_model, 8, 4, 1.45F, 0.78F, 0.26F);
+                        cols = 8; rows = 4; width = 1.35F; height = 1.0F;
+                        tr = 1.45F; tg = 0.78F; tb = 0.26F;
+                      } else if (emitter_model.find("firetorch") != std::string::npos) {
+                        build_fire_kind(emitter_model, 8, 4, 1.35F, 0.72F, 0.24F);
+                        cols = 8; rows = 4; width = 0.75F; height = 1.55F;
+                        tr = 1.35F; tg = 0.72F; tb = 0.24F;
+                      } else if (emitter_model.find("firering") != std::string::npos) {
+                        build_fire_kind(emitter_model, 4, 4, 1.15F, 0.52F, 0.16F);
+                        cols = 4; rows = 4; width = 1.45F; height = 1.05F;
+                        tr = 1.15F; tg = 0.52F; tb = 0.16F;
+                      } else if (emitter_model.find("dotblur") != std::string::npos) {
+                        build_fire_kind(emitter_model, 1, 1, 1.2F, 0.6F, 0.2F);
+                        cols = 1; rows = 1; width = 0.32F; height = 0.32F;
+                        tr = 1.2F; tg = 0.6F; tb = 0.2F;
+                      }
+                      (void)cols; (void)rows; (void)tr; (void)tg; (void)tb;
+                      if (width <= 0.0F || fire_kinds.find(emitter_model) == fire_kinds.end()) {
+                        continue;
+                      }
+                      FireInstance instance;
+                      instance.kind = emitter_model;
+                      instance.position = {
+                          static_cast<float>(fire_world.m[12]) + emitter.offset[0] * model_scale,
+                          static_cast<float>(fire_world.m[13]) + emitter.offset[1] * model_scale,
+                          static_cast<float>(fire_world.m[14]) + emitter.offset[2] * model_scale};
+                      instance.width = width * model_scale;
+                      instance.height = height * model_scale;
+                      instance.phase = static_cast<float>(fire_instances.size()) * 0.37F;
+                      fire_instances.push_back(std::move(instance));
+                    }
+                  }
+                } catch (const std::exception&) {
+                }
+                continue;
+              }
+              for (const auto& lightmap : model.lightmaps) {
+                if (lightmap.atlas.empty()) {
+                  continue;
+                }
+                std::string key = lightmap.atlas;
+                std::transform(key.begin(), key.end(), key.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (lightmap_textures.find(key) == lightmap_textures.end()) {
+                  dao::render::Texture texture;
+                  if (load_dds_resource(manager, lightmap.atlas, texture)) {
+                    lightmap_textures.emplace(key, std::move(texture));
+                  }
+                }
+              }
               const auto cached = room_geometry.find(mesh_name);
               if (cached != room_geometry.end()) {
                 ++cache_hits;
                 accumulator.begin_actor();
-                accumulator.append(cached->second,
-                                   Mat4::multiply(y_up_to_z_up(),
-                                                  room_model_matrix(layout, model, room_scale)),
-                                   nullptr, nullptr);
+                accumulator.append(
+                    cached->second,
+                    Mat4::multiply(y_up_to_z_up(),
+                                   room_model_matrix(layout, model, room_scale)),
+                    nullptr, nullptr, &model.lightmaps, &lightmap_textures,
+                    room_suffixes.find(mesh_name) != room_suffixes.end()
+                        ? &room_suffixes[mesh_name]
+                        : nullptr);
                 ++room_models;
                 continue;
               }
@@ -4053,8 +4367,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                      layout, model,
                                      room_scale * tile_shrink_for(model.file, tile_shrink),
                                      stacked_offset(model)));
+              std::map<std::string, std::string> suffix_map;
+              for (const auto& entry : hierarchy.submeshes) {
+                suffix_map[entry.name] = entry.suffix;
+              }
+              room_suffixes.emplace(mesh_name, suffix_map);
               accumulator.begin_actor();
-              accumulator.append(geometry, world, nullptr, nullptr);
+              accumulator.append(geometry, world, nullptr, nullptr, &model.lightmaps,
+                                 &lightmap_textures, &room_suffixes[mesh_name]);
               room_geometry.emplace(mesh_name, std::move(geometry));
               ++room_models;
             }
@@ -4776,7 +5096,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       item.texture = batch.texture.width > 0 ? &batch.texture : nullptr;
       item.transform = projection;
       item.normals = Mat4{};
-      item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit;
+      item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit && !batch.lightmapped;
       item.alpha_test = batch.alpha_test;
       item.debug_name = name.c_str();
       std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
@@ -4868,6 +5188,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     int hover_mouse_y = 0;
     bool hover_mouse_valid = false;
     std::optional<WalkBody> walk_body;
+    const auto fire_clock_start = std::chrono::steady_clock::now();
     auto draw_scene = [&](const dao::render::Mat4& view_projection,
                           const std::array<double, 3>& eye_render,
                           const std::array<double, 3>& target_render) {
@@ -5103,6 +5424,41 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           draw_glow_part(part.mesh, part.texture.width > 0 ? &part.texture : nullptr, prop.base,
                          prop.render_center);
         }
+      }
+      // Fire effects: original contact-sheet textures on crossed billboards,
+      // additive, driven by the emitters read from the ``fxe_*`` hierarchy.
+      const double fire_time =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - fire_clock_start)
+              .count();
+      for (const auto& fire : fire_instances) {
+        const auto kind_it = fire_kinds.find(fire.kind);
+        const auto texture_it = fire_textures.find(fire.kind);
+        if (kind_it == fire_kinds.end() || texture_it == fire_textures.end() ||
+            kind_it->second.frames.empty()) {
+          continue;
+        }
+        const auto& kind = kind_it->second;
+        const std::size_t frame_count = kind.frames.size();
+        const auto frame_index =
+            static_cast<std::size_t>(std::abs(static_cast<int>((fire_time + fire.phase) * 14.0))) %
+            frame_count;
+        dao::render::DrawItem item;
+        item.mesh = &kind.frames[frame_index];
+        item.texture = &texture_it->second;
+        item.lit = false;
+        item.tint[0] = kind.tint[0];
+        item.tint[1] = kind.tint[1];
+        item.tint[2] = kind.tint[2];
+        item.tint[3] = 1.0F;
+        item.blend = dao::render::Blend::Additive;
+        item.transform = Mat4::multiply(
+            view_projection,
+            Mat4::multiply(
+                Mat4::translation(fire.position[0], fire.position[1], fire.position[2]),
+                Mat4::scale(fire.width, fire.width, fire.height)));
+        item.normals = Mat4{};
+        item.debug_name = "fire";
+        backend.draw(item);
       }
     };
     draw_scene(projection, {0.0, 0.0, 0.0}, {0.0, 0.0, -1.0});

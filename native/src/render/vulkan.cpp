@@ -137,8 +137,10 @@ class VulkanBackend final : public Backend {
   VkPipeline pipeline_ = VK_NULL_HANDLE;
   /// Blend-enabled, depth-test-off variant for screen-space overlays (the HUD).
   VkPipeline pipeline_alpha_ = VK_NULL_HANDLE;
+  VkPipeline pipeline_additive_ = VK_NULL_HANDLE;
   /// Blend mode of the draw currently being recorded (``draw`` -> ``draw_instanced``).
   bool pending_alpha_ = false;
+  bool pending_additive_ = false;
   VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
   VkDescriptorSet ubo_set_ = VK_NULL_HANDLE;
   VkDescriptorSet palette_set_ = VK_NULL_HANDLE;
@@ -333,6 +335,7 @@ VulkanBackend::~VulkanBackend() {
   vkDestroySampler(device_, sampler_, nullptr);
   vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
   vkDestroyPipeline(device_, pipeline_alpha_, nullptr);
+  vkDestroyPipeline(device_, pipeline_additive_, nullptr);
   vkDestroyPipeline(device_, pipeline_, nullptr);
   vkDestroyPipelineLayout(device_, pipeline_layout_, nullptr);
   destroy_swapchain();
@@ -841,7 +844,7 @@ void VulkanBackend::create_pipeline() {
   std::array<VkVertexInputBindingDescription, 2> bindings{};
   bindings[0] = {0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
   bindings[1] = {1, 80, VK_VERTEX_INPUT_RATE_INSTANCE};
-  std::array<VkVertexInputAttributeDescription, 10> attributes{};
+  std::array<VkVertexInputAttributeDescription, 11> attributes{};
   attributes[0] = {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, px)};
   attributes[1] = {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, nx)};
   attributes[2] = {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, u)};
@@ -852,6 +855,7 @@ void VulkanBackend::create_pipeline() {
   attributes[7] = {7, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32};
   attributes[8] = {8, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48};
   attributes[9] = {9, 1, VK_FORMAT_R32_UINT, 64};
+  attributes[10] = {10, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, lr)};
   VkPipelineVertexInputStateCreateInfo vertex_input{};
   vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
   vertex_input.vertexBindingDescriptionCount = static_cast<std::uint32_t>(bindings.size());
@@ -970,10 +974,10 @@ void VulkanBackend::create_pipeline() {
   // Two pipelines share everything except the overlay-friendly state: the opaque one
   // writes depth, the alpha one blends source-over and ignores depth, which is what
   // screen-space text needs.
-  const auto build_pipeline = [&](bool alpha) -> VkPipeline {
+  const auto build_pipeline = [&](int mode) -> VkPipeline {
     VkPipelineDepthStencilStateCreateInfo depth_state = depth;
     VkPipelineColorBlendAttachmentState attachment = blend_attachment;
-    if (alpha) {
+    if (mode == 1) {
       depth_state.depthTestEnable = VK_FALSE;
       depth_state.depthWriteEnable = VK_FALSE;
       attachment.blendEnable = VK_TRUE;
@@ -982,6 +986,15 @@ void VulkanBackend::create_pipeline() {
       attachment.colorBlendOp = VK_BLEND_OP_ADD;
       attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
       attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+      attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    } else if (mode == 2) {
+      depth_state.depthWriteEnable = VK_FALSE;
+      attachment.blendEnable = VK_TRUE;
+      attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+      attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+      attachment.colorBlendOp = VK_BLEND_OP_ADD;
+      attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+      attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
       attachment.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendStateCreateInfo blend_state = blend;
@@ -996,8 +1009,9 @@ void VulkanBackend::create_pipeline() {
     }
     return created;
   };
-  pipeline_ = build_pipeline(false);
-  pipeline_alpha_ = build_pipeline(true);
+  pipeline_ = build_pipeline(0);
+  pipeline_alpha_ = build_pipeline(1);
+  pipeline_additive_ = build_pipeline(2);
   vkDestroyShaderModule(device_, modules[0], nullptr);
   vkDestroyShaderModule(device_, modules[1], nullptr);
 }
@@ -1415,6 +1429,7 @@ void VulkanBackend::draw(const DrawItem& item) {
   }
   const Instance single{item.transform, item.palette, item.palette_size};
   pending_alpha_ = item.blend == Blend::Alpha;
+  pending_additive_ = item.blend == Blend::Additive;
   pending_alpha_test_ = item.alpha_test;
   pending_luminance_ = item.tint_luminance;
   pending_tint_mask_ = item.tint_mask;
@@ -1424,6 +1439,7 @@ void VulkanBackend::draw(const DrawItem& item) {
   draw_instanced(*item.mesh, item.texture, Mat4{}, item.normals, item.lit, item.colour,
                  std::span<const Instance>(&single, 1));
   pending_alpha_ = false;
+  pending_additive_ = false;
   pending_alpha_test_ = false;
   pending_luminance_ = false;
   pending_tint_mask_ = nullptr;
@@ -1550,7 +1566,8 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
                      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                      sizeof(constants), &constants);
   vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                    pending_alpha_ ? pipeline_alpha_ : pipeline_);
+                    pending_additive_ ? pipeline_additive_
+                                      : (pending_alpha_ ? pipeline_alpha_ : pipeline_));
   vkCmdDrawIndexed(command_, static_cast<std::uint32_t>(mesh.indices.size()),
                    static_cast<std::uint32_t>(instances.size()), 0, 0, 0);
 }

@@ -150,6 +150,8 @@ class RenderVertex:
     nz: float
     u: float
     v: float
+    u2: float = 0.0
+    v2: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -197,7 +199,7 @@ class RenderModel:
                     "vertex_count": submesh.vertex_count,
                     "index_count": submesh.index_count,
                     "vertices": [
-                        [vertex.px, vertex.py, vertex.pz, vertex.nx, vertex.ny, vertex.nz, vertex.u, vertex.v]
+                        [vertex.px, vertex.py, vertex.pz, vertex.nx, vertex.ny, vertex.nz, vertex.u, vertex.v, vertex.u2, vertex.v2]
                         for vertex in submesh.vertices
                     ],
                     "indices": list(submesh.indices),
@@ -481,19 +483,26 @@ def _assemble_chunk(chunk: MeshChunk, material: str) -> RenderSubmesh:
     position_index: int | None = None
     normal_index: int | None = None
     texcoord_index: int | None = None
+    lightmap_index: int | None = None
+    texcoord_ordinal = 0
     for index, element in enumerate(chunk.declaration):
         if element.usage == 0 and position_index is None:
             position_index = index
         elif element.usage == 3 and normal_index is None:
             normal_index = index
-        elif element.usage == 5 and texcoord_index is None:
-            texcoord_index = index
+        elif element.usage == 5:
+            if texcoord_ordinal == 0:
+                texcoord_index = index
+            elif texcoord_ordinal == 1:
+                lightmap_index = index
+            texcoord_ordinal += 1
 
     vertices: list[RenderVertex] = []
     for raw in chunk.decode_vertices():
         px = py = pz = 0.0
         nx = ny = nz = 0.0
         u = v = 0.0
+        u2 = v2 = 0.0
         if position_index is not None:
             position = raw[position_index]
             px = _component(position, 0)
@@ -508,7 +517,12 @@ def _assemble_chunk(chunk: MeshChunk, material: str) -> RenderSubmesh:
             texcoord = raw[texcoord_index]
             u = _component(texcoord, 0)
             v = _component(texcoord, 1)
-        vertices.append(RenderVertex(px=px, py=py, pz=pz, nx=nx, ny=ny, nz=nz, u=u, v=v))
+        if lightmap_index is not None:
+            texcoord = raw[lightmap_index]
+            u2 = _component(texcoord, 0)
+            v2 = _component(texcoord, 1)
+        vertices.append(RenderVertex(px=px, py=py, pz=pz, nx=nx, ny=ny, nz=nz, u=u, v=v,
+                                     u2=u2, v2=v2))
 
     indices = tuple(int(index) for index in chunk.decode_indices())
     return RenderSubmesh(name=chunk.name, material=material, vertices=tuple(vertices), indices=indices)
@@ -527,10 +541,11 @@ def _compute_model_digest(model: RenderModel) -> int:
             digest = _fnv1a64_update(
                 digest,
                 struct.pack(
-                    "<8f",
+                    "<10f",
                     vertex.px, vertex.py, vertex.pz,
                     vertex.nx, vertex.ny, vertex.nz,
                     vertex.u, vertex.v,
+                    vertex.u2, vertex.v2,
                 ),
             )
         digest = _fnv1a64_update(digest, struct.pack("<I", submesh.index_count))

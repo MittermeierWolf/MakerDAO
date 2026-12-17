@@ -2191,10 +2191,50 @@ of reference and data.
   verification.
 - **Verified:** complete closed double door in the courtyard and inverse-U arch
   in the main hall; hover render with `DAO_MOUSE` shows the textured blue-violet
-  glow preserving door hardware and grain; `DAO_HOVER`/door open checks: simulated
-  `E` at `bhn000ip_door_double` prints `is locked (requires key)` while
-  `bhn100ip_dr_lg_pt` prints `opened`; Jolt `raycast` unit tests (hit distance,
+  glow preserving door hardware and grain; `DAO_SIM_INPUT` door checks:
+  `bhn000ip_door_double` (InitialState 0) now prints `opened`, a state-1
+  blocking door prints `is locked`; Jolt `raycast` unit tests (hit distance,
   point, miss, max-distance); **ctest 39/39**, `pytest` 432.
+
+### Completed (phase 42.26 — baked room lightmaps and live fire effects)
+
+- **Baked lightmaps from `EnvModelLightmapAtlasList` (`3326`)**: each room entry's
+  `MDL` model carries a list of `LMAT` entries `{Suffix, LightmapAtlas, UVTransform}`;
+  the labels observed are `3235` (sub-mesh suffix such as `_5e`), `3323`
+  (`hrt201d_Room400.dds` and friends) and `3324` (rect `[u0, v0, du, dv]` inside the
+  atlas). The mesh vertex declaration has a second `usage 5` texcoord (index 1);
+  `RenderVertex` now reads it (`u2`/`v2`) in both the Python oracle and C++, and
+  the renderer samples the room atlas at `u0 + u2*du`, `v0 + v2*dv`. The sampled
+  RGB is stored as a per-vertex lightmap multiplier (`Vertex::lr/lg/lb`) and
+  applied in both the software rasteriser and the Vulkan shader; room batches
+  with lightmaps disable the viewer's simple view-normal lamp. This replaces the
+  flat/grey room lighting with the original baked warm-fire/cool-ambient
+  gradient (fireplace glow, darker corners).
+- **Lightmap atlases resolve globally**: all sampled environments (`hrt201d`,
+  `lak303d`, `den200d`, `orz100d`, `brc300d`, `lak300d`) have `LMAT` entries for
+  most room models and every referenced atlas resolves (0 missing across the
+  7,653 sampled models); the `*.gpu.rim` payloads are found through the normal
+  resource index. The fix is generic over layouts/rooms, not specific to the
+  human-noble map.
+- **InitialState generic across all areas**: ARE `InitialState` was read from
+  every sampled origin area (`bhm100ar_tower_level_1`, `bdc100ar_commons`,
+  `bec100ar_elven_alienage`, `bed100ar_forest_clearing`, `cir100ar_docks`), with
+  states 0/1 appearing in all of them; door rules now use the instance state
+  everywhere rather than a per-map table.
+- **Fire effects (`fxe_fire_*`)**: FX room models used to end up as `room_missing`
+  because they have no visible mesh. The viewer now parses the `fxe_fire`
+  `.mmh` hierarchy's `nemt` emitters (name/model/material-library/translation, labels
+  `6000`/`6001`/`6002`/`6047`), loads the original contact-sheet diffuse textures
+  through the effect materials (`fx_fireflamefb03_add` 8x4, `fx_firetorchfb_add`
+  8x4, `fx_fireringfb_add` 4x4, `dotblur_add` 1x1), and draws animated crossed
+  additive quads at the emitter offsets. `Blend::Additive` was added to both
+  backends (Vulkan gets a depth-tested additive pipeline). The castle fireplace
+  now has visible animated flames and ember glow, and all `fxe_fire_small_p`
+  braziers in the area are drawn from the same effect data.
+- **Verified:** software and Vulkan offscreen renders at the castle hearth show
+  warm baked lighting, cool periphery and animated flames; `ctest` 39/39;
+  `pytest` 432; `compare_model.py` 200 models, 0 failures; sampled area RML
+  lightmap coverage above.
 
 ### Active
 
