@@ -28,7 +28,10 @@ namespace {
 // the first 64 and left rooms untextured (and the HUD glyphs as solid blocks).
 constexpr std::uint32_t kMaxTextures = 2048;
 constexpr std::uint32_t kUniformSlotSize = 256;  // aligned, holds one mat4
-constexpr std::uint32_t kUniformSlots = 512;
+// One slot per draw recorded in a frame. A full area with effect particles can
+// issue a few thousand small draws; 512 silently wrapped past the end of the
+// host-visible UBO and blanked the Vulkan frame.
+constexpr std::uint32_t kUniformSlots = 8192;
 constexpr std::uint32_t kPaletteBones = 256;
 constexpr std::uint32_t kPaletteSlotSize = kPaletteBones * 64;  // one mat4 per bone
 // One slot per uniquely skinned character (or batch). 16 slots (4096 bones)
@@ -138,9 +141,11 @@ class VulkanBackend final : public Backend {
   /// Blend-enabled, depth-test-off variant for screen-space overlays (the HUD).
   VkPipeline pipeline_alpha_ = VK_NULL_HANDLE;
   VkPipeline pipeline_additive_ = VK_NULL_HANDLE;
+  VkPipeline pipeline_background_ = VK_NULL_HANDLE;
   /// Blend mode of the draw currently being recorded (``draw`` -> ``draw_instanced``).
   bool pending_alpha_ = false;
   bool pending_additive_ = false;
+  bool pending_depth_test_ = true;
   VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
   VkDescriptorSet ubo_set_ = VK_NULL_HANDLE;
   VkDescriptorSet palette_set_ = VK_NULL_HANDLE;
@@ -336,6 +341,7 @@ VulkanBackend::~VulkanBackend() {
   vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
   vkDestroyPipeline(device_, pipeline_alpha_, nullptr);
   vkDestroyPipeline(device_, pipeline_additive_, nullptr);
+  vkDestroyPipeline(device_, pipeline_background_, nullptr);
   vkDestroyPipeline(device_, pipeline_, nullptr);
   vkDestroyPipelineLayout(device_, pipeline_layout_, nullptr);
   destroy_swapchain();
@@ -996,6 +1002,9 @@ void VulkanBackend::create_pipeline() {
       attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
       attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
       attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    } else if (mode == 3) {
+      depth_state.depthTestEnable = VK_FALSE;
+      depth_state.depthWriteEnable = VK_FALSE;
     }
     VkPipelineColorBlendStateCreateInfo blend_state = blend;
     blend_state.pAttachments = &attachment;
@@ -1012,6 +1021,7 @@ void VulkanBackend::create_pipeline() {
   pipeline_ = build_pipeline(0);
   pipeline_alpha_ = build_pipeline(1);
   pipeline_additive_ = build_pipeline(2);
+  pipeline_background_ = build_pipeline(3);
   vkDestroyShaderModule(device_, modules[0], nullptr);
   vkDestroyShaderModule(device_, modules[1], nullptr);
 }
@@ -1430,6 +1440,7 @@ void VulkanBackend::draw(const DrawItem& item) {
   const Instance single{item.transform, item.palette, item.palette_size};
   pending_alpha_ = item.blend == Blend::Alpha;
   pending_additive_ = item.blend == Blend::Additive;
+  pending_depth_test_ = item.depth_test;
   pending_alpha_test_ = item.alpha_test;
   pending_luminance_ = item.tint_luminance;
   pending_tint_mask_ = item.tint_mask;
@@ -1440,6 +1451,7 @@ void VulkanBackend::draw(const DrawItem& item) {
                  std::span<const Instance>(&single, 1));
   pending_alpha_ = false;
   pending_additive_ = false;
+  pending_depth_test_ = true;
   pending_alpha_test_ = false;
   pending_luminance_ = false;
   pending_tint_mask_ = nullptr;
@@ -1532,8 +1544,11 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
   constants.info[1] = pending_tint_[1];
   constants.info[2] = pending_tint_[2];
   constants.info[3] = pending_luminance_ ? 1.0F : (pending_tint_mask_ != nullptr ? 2.0F : 0.0F);
-  const auto uniform_offset = static_cast<std::uint32_t>(uniform_slot_ * kUniformSlotSize);
-  ++uniform_slot_;
+  const auto uniform_slot = std::min(uniform_slot_, kUniformSlots - 1U);
+  if (uniform_slot_ < kUniformSlots) {
+    ++uniform_slot_;
+  }
+  const auto uniform_offset = static_cast<std::uint32_t>(uniform_slot * kUniformSlotSize);
   std::memcpy(uniforms_.normals, normals.m, sizeof(uniforms_.normals));
   std::memcpy(static_cast<std::uint8_t*>(ubo_.mapped) + uniform_offset, &uniforms_,
               sizeof(uniforms_));
@@ -1566,8 +1581,10 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
                      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                      sizeof(constants), &constants);
   vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                    pending_additive_ ? pipeline_additive_
-                                      : (pending_alpha_ ? pipeline_alpha_ : pipeline_));
+                    !pending_depth_test_ && !pending_alpha_ && !pending_additive_
+                        ? pipeline_background_
+                        : (pending_additive_ ? pipeline_additive_
+                                             : (pending_alpha_ ? pipeline_alpha_ : pipeline_)));
   vkCmdDrawIndexed(command_, static_cast<std::uint32_t>(mesh.indices.size()),
                    static_cast<std::uint32_t>(instances.size()), 0, 0, 0);
 }

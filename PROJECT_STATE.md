@@ -2236,6 +2236,48 @@ of reference and data.
   `pytest` 432; `compare_model.py` 200 models, 0 failures; sampled area RML
   lightmap coverage above.
 
+### Completed (phase 42.27 — emitter-accurate fire, sky/sunbeams, walk camera collision)
+
+- **Fire effect scale and grounding:** the previous fire drew one bottom-anchored
+  crossed billboard per emitter with invented sizes. The `fxe_*` `nemt` data
+  actually carries `6011` particle count, `6013` lifetime, `6280`/`6281` base
+  width/height, `6286`/`6287` spawn cylinder radius/height, `6180`/`6181`/`6182`
+  sheet fps/rows/cols, `6279` colour, and inside the generic `6999` list the
+  emitter translation (`6047`), rotation (`6048`) and `amap` scale/colour curves
+  (`6040`-`6043`). The viewer now parses all of these, spawns the real particle
+  count, samples the contact-sheet frame per particle, applies the curves, and
+  uses **centred** camera-facing additive quads (the emitter position is the
+  particle centre, not its bottom). `dot_blur.dds` is a white RGB disc with its
+  shape in alpha, so it is alpha-premultiplied for additive blending. The
+  fireplace now produces a full, tall flame plume seated on the log bed,
+  matching `fire_original.jpg`, instead of the small floating patch.
+- **Sky and sunbeams:** the internal `fxe_*` path skipped all `fxe_sunbeam_s_p`
+  models. The ARL's `EnvAreaSkydomeModel` (`3025`, `sb_day` here) and
+  `EnvAreaSunlightDirection`/`Color` (`3150`/`3152`) are now read; the `sb_day`
+  `SkyDay` dome is converted to render space and drawn first with depth test off
+  using ARL-driven sky/sun vertex colours, so roof openings show bright sky
+  instead of black. `fxe_sunbeam_s_p`'s `sun`, `beam`/`beam_15` and `dust`
+  emitters are drawn from the same emitter system using `fxe_day_sunshine`,
+  `fxe_day_beam`, `fxe_day_dust_shine`; beam cards are emitter-oriented (curve
+  `6041` is the 6x height/streak axis and `6042` the 1x width), luminance-tinted
+  white and additive. The hall now has bright opening glow and diagonal light
+  shafts matching `rays_original.jpg`.
+- **Renderer addition:** `DrawItem::depth_test` was honoured only by the CPU
+  rasteriser; Vulkan now has a background pipeline (depth test/write off) so the
+  skydome is not depth-clipped. `kUniformSlots` was raised 512 -> 8192 with a
+  bounds guard after ~1600 effect draws overflowed the per-frame host UBO and
+  blanked the Vulkan frame.
+- **Walk-mode camera collision:** the walk camera computes the desired orbit eye
+  in area space, ray-casts from the player's head through the same Jolt physics
+  world the capsule uses, and pulls the eye in to `hit - 0.25 m` before walls,
+  doors, floor or roof; a floor-height cap also handles sparse collision.
+  `DAO_CAM_DEBUG=1` reports desired/actual distance. Verified at a wall-near
+  spot: distances `6 -> 2.02 / 2.18 / 1.13 m` on blocked headings while an open
+  heading keeps 6 m; pitch -1.2 clamps the eye above the floor.
+- **Verified:** software and Vulkan renders of the hearth and the upward hall
+  view (fire grounded/tall; sky + diagonal beams present); `ctest` 39/39;
+  `pytest` 432.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
