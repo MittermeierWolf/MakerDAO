@@ -153,6 +153,7 @@ def digest(area) -> int:
         for component in placement_matrix(item.position, item.orientation):
             hasher.f32(component)
         hash_optional_boolean(hasher, item.active)
+        hash_optional_integer(hasher, item.initial_state)
         hash_optional_integer(hasher, item.room_id)
         hash_optional_text(hasher, item.sound)
         hash_optional_integer(hasher, item.group)

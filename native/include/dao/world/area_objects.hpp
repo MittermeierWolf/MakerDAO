@@ -50,6 +50,7 @@ struct AreaObject {
   std::array<double, 3> position{0.0, 0.0, 0.0};
   std::array<double, 4> orientation{0.0, 0.0, 0.0, 0.0};
   std::optional<bool> active;
+  std::optional<std::int64_t> initial_state;
   std::optional<std::int64_t> room_id;
   std::optional<std::string> sound;
   std::optional<std::int64_t> group;

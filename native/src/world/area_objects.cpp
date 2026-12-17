@@ -79,6 +79,7 @@ namespace {
                         number_or_zero(value, "ZOrientation"),
                         number_or_zero(value, "WOrientation")};
   object.active = boolean_field(value, "Active");
+  object.initial_state = integer_field(value, "InitialState");
   object.room_id = integer_field(value, "RoomID1");
   object.sound = string_field(value, "Sound");
   object.group = integer_field(value, "Group");
