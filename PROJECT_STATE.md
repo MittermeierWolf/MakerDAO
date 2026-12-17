@@ -2049,6 +2049,41 @@ of reference and data.
   desktop captures showed the loading screen with the title bar not flagged as
   unresponsive; `--loading-shot` and standalone headless `dao-area-view` still work.
   `ctest` 39/39, `pytest` 432.
+- **Known gap — loading screen still needs work:** end-of-load transition/polish is
+  not done; observed defect: the spinning circular emblem appears to **expand when
+  loading ends**. Also no fade-out/transition into the first world frame yet;
+  revisit this pass later.
+
+### Completed (phase 42.21 — area placement and map state fixed)
+
+- **The map state was wrong because of three real bugs, not because positions had
+  to be guessed.** All placements are in the data:
+  - `.rml` per model: field `4` position, `5` orientation quaternion, `3059`
+    scale, `3062`/`3063` mesh file, `3321`/`3322` world bounds centre/radius,
+    `3109` flag.
+  - `.are` placeables: `X/Y/ZPosition`, `X/Y/Z/WOrientation`, `TemplateResRef`,
+    `Tag`, `Active`, `RoomID1`.
+  - `model.bounds_center` is already world-space (room+model transform baked in).
+- **Fixes in `native/tools/dao-area-view.cpp`:**
+  1. `room_model_matrix` now composes `T(room) * R(room) * T(model) * R(model) * S`
+     (previously `R(model)` also rotated `T(model)`, displacing every rotated
+     wall/pillar/prop/banner/arch around the room origin). Collision already used
+     the correct `compose_pose`; renderer and physics now agree.
+  2. Blockout (`BLK_Master`/`black`) is dropped **per submesh**, not per model:
+     walls, pillars and arches often have a blockout submesh beside visible
+     `fca_master` submeshes, and the old whole-model check erased them.
+  3. `--room-radius` culling no longer adds `layout.position` to the already
+     world-space `bounds_center`.
+- **Verified:** at the main hall player `(-34.2, -6.0)`, camera `(-40.4, 2.95, 7.1)`
+  the render now shows the enclosed stone hall with green runner, side
+  tables/benches, banners, doors, arches, pillars, statues and NPCs, matching the
+  original screenshot's composition; castle stats `models 2146 → 2640`,
+  `missing 844 → 350`, `unique 260 → 298`. `ctest` 39/39, `pytest` 432.
+- **Still open (not guessed, deferred):** `MshFade_*` upper-wall/pillar submeshes
+  are drawn opaque (engine likely fades them near camera); `_ll`/`_lc` room
+  entries have empty mesh names (non-visual) and are skipped; script/room state
+  (`RoomID1`, `Active`, portals) is not applied yet; lighting/textures remain
+  placeholder; `stacked_offset`/`--tile-shrink` stay z-fight heuristics.
 
 ### Active
 
