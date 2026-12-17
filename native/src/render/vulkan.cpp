@@ -109,6 +109,8 @@ class VulkanBackend final : public Backend {
   [[nodiscard]] std::uint32_t memory_type(std::uint32_t bits, VkMemoryPropertyFlags flags) const;
   [[nodiscard]] Buffer create_buffer(std::size_t size, VkBufferUsageFlags usage,
                                      VkMemoryPropertyFlags flags);
+  [[nodiscard]] Buffer create_device_buffer(std::size_t size, VkBufferUsageFlags usage,
+                                            const void* data);
   void destroy_buffer(Buffer& buffer);
   void write_buffer(Buffer& buffer, const void* data, std::size_t size);
   void one_time(const std::function<void(VkCommandBuffer)>& record);
@@ -502,10 +504,35 @@ void VulkanBackend::destroy_buffer(Buffer& buffer) {
 }
 
 void VulkanBackend::write_buffer(Buffer& buffer, const void* data, std::size_t size) {
-  if (buffer.mapped == nullptr) {
-    vkMapMemory(device_, buffer.memory, 0, size, 0, &buffer.mapped);
+  if (buffer.mapped == nullptr || size == 0) {
+    return;
   }
   std::memcpy(buffer.mapped, data, size);
+}
+
+VulkanBackend::Buffer VulkanBackend::create_device_buffer(std::size_t size,
+                                                          VkBufferUsageFlags usage,
+                                                          const void* data) {
+  if (size == 0) {
+    return {};
+  }
+  // Geometry lives in device-local memory: streaming a level's vertex and
+  // index data from host-visible memory over PCIe every frame cost ~15 ms on a
+  // discrete GPU and capped the interactive scene at ~40 fps. Upload once
+  // through a staging buffer, then let the GPU read its own VRAM.
+  Buffer staging = create_buffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  write_buffer(staging, data, size);
+  Buffer result = create_buffer(size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  one_time([&](VkCommandBuffer command) {
+    VkBufferCopy region{};
+    region.size = static_cast<VkDeviceSize>(size);
+    vkCmdCopyBuffer(command, staging.buffer, result.buffer, 1, &region);
+  });
+  destroy_buffer(staging);
+  return result;
 }
 
 void VulkanBackend::one_time(const std::function<void(VkCommandBuffer)>& record) {
@@ -1193,14 +1220,22 @@ const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
   slot.index_count = mesh.indices.size();
   const auto vertex_bytes = mesh.vertices.size() * sizeof(Vertex);
   const auto index_bytes = mesh.indices.size() * sizeof(std::uint32_t);
-  slot.vertices = create_buffer(vertex_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-  slot.indices = create_buffer(index_bytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                   VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-  write_buffer(slot.vertices, mesh.vertices.data(), vertex_bytes);
-  write_buffer(slot.indices, mesh.indices.data(), index_bytes);
+  if (dynamic) {
+    // Per-frame HUD meshes are tiny; skip the staging round trip.
+    slot.vertices = create_buffer(vertex_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    slot.indices = create_buffer(index_bytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    write_buffer(slot.vertices, mesh.vertices.data(), vertex_bytes);
+    write_buffer(slot.indices, mesh.indices.data(), index_bytes);
+  } else {
+    slot.vertices = create_device_buffer(vertex_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                         mesh.vertices.data());
+    slot.indices = create_device_buffer(index_bytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                                        mesh.indices.data());
+  }
   return meshes_.emplace(&mesh, std::move(slot)).first->second;
 }
 
@@ -1290,6 +1325,7 @@ namespace {
 double g_begin_ms = 0.0;
 double g_draw_ms = 0.0;
 double g_resolve_ms = 0.0;
+double g_wait_ms = 0.0;
 bool timing() { return std::getenv("DAO_VULKAN_TIMING") != nullptr; }
 }  // namespace
 
@@ -1614,11 +1650,18 @@ Surface VulkanBackend::resolve() {
                             presenting() && swap_acquired_ ? 1U : 0U,
                             presenting() && swap_acquired_ ? &render_finished_ : nullptr};
   vkResetFences(device_, 1, &fence_);
+  const auto submit_started = std::chrono::steady_clock::now();
   const auto submit_result = vkQueueSubmit(queue_, 1, &submit, fence_);
   if (submit_result != VK_SUCCESS) {
     throw std::runtime_error(error_text("vkQueueSubmit", submit_result));
   }
   vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX);
+  g_wait_ms = std::chrono::duration<double, std::milli>(
+                  std::chrono::steady_clock::now() - submit_started)
+                  .count();
+  g_resolve_ms = std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - started)
+                     .count();
 
   if (presenting() && swap_acquired_) {
     VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
@@ -1629,6 +1672,13 @@ Surface VulkanBackend::resolve() {
     present.pImageIndices = &swap_index_;
     vkQueuePresentKHR(queue_, &present);
     swap_acquired_ = false;
+    if (timing()) {
+      std::fprintf(stderr,
+                   "vulkan frame: begin %.2f ms, draw %.2f ms, submit+wait %.2f ms, "
+                   "resolve %.2f ms\n",
+                   g_begin_ms, g_draw_ms, g_wait_ms, g_resolve_ms);
+      g_begin_ms = g_draw_ms = g_resolve_ms = g_wait_ms = 0.0;
+    }
     return surface;  // presented: no pixels to hand back
   }
   surface.rgba.resize(static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_) * 4);
@@ -1638,13 +1688,12 @@ Surface VulkanBackend::resolve() {
   range.size = surface.rgba.size();
   vkInvalidateMappedMemoryRanges(device_, 1, &range);
   std::memcpy(surface.rgba.data(), readback_.mapped, surface.rgba.size());
-  g_resolve_ms += std::chrono::duration<double, std::milli>(
-                      std::chrono::steady_clock::now() - started)
-                      .count();
   if (timing()) {
-    std::fprintf(stderr, "vulkan frame: begin %.2f ms, draw %.2f ms, resolve %.2f ms\n",
-                 g_begin_ms, g_draw_ms, g_resolve_ms);
-    g_begin_ms = g_draw_ms = g_resolve_ms = 0.0;
+    std::fprintf(stderr,
+                 "vulkan frame: begin %.2f ms, draw %.2f ms, submit+wait %.2f ms, "
+                 "resolve %.2f ms\n",
+                 g_begin_ms, g_draw_ms, g_wait_ms, g_resolve_ms);
+    g_begin_ms = g_draw_ms = g_resolve_ms = g_wait_ms = 0.0;
   }
   return surface;
 }

@@ -35,6 +35,9 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
   15.9 ms. The software backend's `resolve` **is** the rasterization; that is what explains
   "5% with an empty camera, 70% with a model in front".
 - `--present` (Vulkan): vsync sets the pace, no readback, low utilization.
+  1920×1080 full castle after phase 42.20 (geometry in `DEVICE_LOCAL` memory):
+  frame 8.40 ms / ~119 fps on the 120 Hz display, `submit+wait` 0.87 ms
+  (previously 21.18 ms / 47 fps with ~15 ms GPU wait).
 - Menu: 1024×768 surface scaled by SDL to the window (the movie is 4:3).
 
 ### Tests (current state)
@@ -286,6 +289,16 @@ previous one is green.
     consecutive batches, and clamp overflow to slab 0. Regression test in
     `vulkan_render_tests` puts 40 133-bone palettes before a final skinned
     quad.
+15. **Vulkan geometry in device-local memory (phase 42.20).** **Fixed:** every
+    static mesh was created with `HOST_VISIBLE | HOST_COHERENT` memory, so the
+    GPU streamed the whole level's vertex/index buffers from system RAM over
+    PCIe every frame. On the 4060 that was ~15 ms of `submit+wait` independent
+    of resolution (640×480 and 1920×1080 both ~15 ms), which vsync on the 120 Hz
+    display quantized to ~40 fps. `create_device_buffer` now uploads static
+    meshes once through a staging buffer into `DEVICE_LOCAL` memory; only the
+    tiny per-frame HUD meshes stay host-visible. Full castle (`--present`, 1920×1080):
+    `submit+wait` 14.5–15.4 ms → **0.87 ms**, frame 21.18 ms / 47 fps → **8.40 ms /
+    119 fps** (vsync-limited on the 120 Hz display). ctest 39/39, pytest 432.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 
