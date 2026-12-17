@@ -629,7 +629,8 @@ struct WalkBody {
 [[nodiscard]] WalkBody build_walk_body(const ResourceManager& manager,
                                        const dao::world::AreaObjects& area,
                                        const std::string& area_env,
-                                       const std::array<double, 3>& feet) {
+                                       const std::array<double, 3>& feet,
+                                       const std::set<std::size_t>* skip_placeables = nullptr) {
   const auto desc = walk_character_desc(feet);
   WalkBody body;
   if (const auto layout_path = find_area_layout(manager.root(), area_env)) {
@@ -650,12 +651,90 @@ struct WalkBody {
       for (const auto& model : collision.models) {
         dao::physics::add_model_collision(*world, model.collision);
       }
+      // Several wall / corridor / blockout models ship without a usable `.phy`
+      // (or with an empty one), which left holes in the walk collision. Build
+      // a static mesh collider from their visible geometry instead. Only the
+      // structural families are included so ceilings and tiny decorations do
+      // not bloat the physics world.
+      {
+        std::map<std::string, dao::world::RenderModel> fallback_cache;
+        std::size_t fallback_instances = 0;
+        for (const auto& instance : collision.models) {
+          if (!instance.collision.meshes.empty() || !instance.collision.primitives.empty()) {
+            continue;
+          }
+          std::string lowered = instance.model;
+          std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+          const bool structural = lowered.rfind("blk_", 0) == 0 ||
+                                  lowered.find("corrwall") != std::string::npos ||
+                                  lowered.find("archfade") != std::string::npos ||
+                                  lowered.find("tower") != std::string::npos;
+          if (!structural) {
+            continue;
+          }
+          auto found = fallback_cache.find(lowered);
+          if (found == fallback_cache.end()) {
+            const auto hierarchy_resolution = manager.resolve(lowered + ".mmh");
+            if (hierarchy_resolution.missing()) {
+              continue;
+            }
+            try {
+              const auto hierarchy =
+                  dao::world::parse_mmh(manager.read_resolution(hierarchy_resolution),
+                                        lowered + ".mmh");
+              const auto mesh_resolution = manager.resolve(hierarchy.mesh_name);
+              if (mesh_resolution.missing()) {
+                continue;
+              }
+              const auto mesh = dao::world::parse_msh(manager.read_resolution(mesh_resolution),
+                                                      hierarchy.mesh_name);
+              found = fallback_cache
+                          .emplace(lowered, dao::world::build_render_model(mesh, hierarchy))
+                          .first;
+            } catch (const std::exception&) {
+              continue;
+            }
+          }
+          std::vector<float> vertices;
+          std::vector<std::uint32_t> triangles;
+          for (const auto& submesh : found->second.submeshes) {
+            const auto base = static_cast<std::uint32_t>(vertices.size() / 3);
+            for (const auto& vertex : submesh.vertices) {
+              vertices.push_back(vertex.px);
+              vertices.push_back(vertex.py);
+              vertices.push_back(vertex.pz);
+            }
+            for (const auto index : submesh.indices) {
+              triangles.push_back(base + index);
+            }
+          }
+          if (vertices.empty() || triangles.empty()) {
+            continue;
+          }
+          dao::physics::BodyDesc desc;
+          desc.shape = dao::physics::BodyShape::mesh;
+          desc.dynamic = false;
+          desc.pose = dao::physics::kIdentityPose;
+          desc.vertices = dao::physics::transform_points(vertices, instance.collision.pose);
+          desc.triangles = std::move(triangles);
+          world->add_body(desc);
+          ++fallback_instances;
+        }
+        if (std::getenv("DAO_COLLISION_DEBUG") != nullptr && fallback_instances > 0) {
+          std::cerr << "collision: " << fallback_instances
+                    << " wall fallback mesh(es) from visible geometry\n";
+        }
+      }
       // The ARE placeables (doors, chests, braziers, walls) carry their own
       // `.phy` colliders, which the room models do not include. In the game
       // they are immovable, so they enter as static bodies.
       const auto table = dao::world::load_placeable_table(manager);
       const auto props = dao::world::read_placeable_collisions(area, manager, table);
       for (const auto& prop : props.placeables) {
+        if (skip_placeables != nullptr && skip_placeables->count(prop.object_index) != 0) {
+          continue;  // doors are added by attach_door_collisions so they can open
+        }
         dao::physics::add_placeable_collision(*world, prop, false);
       }
       // Placed creatures (NPCs) get one static compound collider each from their
@@ -1104,6 +1183,76 @@ struct Accumulator {
       static_cast<void>(load_diffuse(*manager, material_name, entry.texture, entry.alpha_test,
                                      entry.tint_class, entry.tint_mask));
       return entries.emplace(material_name, std::move(entry)).first->second;
+    }
+    };
+
+    /// An interactable door: kept out of the static scene accumulator so its
+    /// leaves can swing open/closed in real time, and so its `.phy` colliders
+    /// can be removed while it is open.
+    struct DoorBody {
+    struct Leaf {
+      dao::render::MeshData mesh;
+      dao::render::Texture texture;
+      dao::render::Texture tint_mask;
+      bool alpha_test = false;
+      int tint_class = 0;
+      float hinge_x = 0.0F;
+      int sign = 1;
+      float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+      bool tint_luminance = false;
+      dao::render::Color colour{255, 255, 255, 255};
+    };
+
+    std::size_t object_index = 0;
+    std::string tag;
+    std::string template_resref;
+    std::string mesh_name;
+    std::array<double, 3> position{0.0, 0.0, 0.0};
+    std::array<double, 4> orientation{0.0, 0.0, 0.0, 1.0};
+    Mat4 base{};
+    std::vector<Leaf> leaves;
+    double angle = 0.0;  ///< current swing in radians (0 closed)
+    bool open = false;
+    dao::world::PlaceableCollision collision;
+    std::vector<dao::physics::World::BodyId> collision_bodies;
+
+    [[nodiscard]] bool active() const noexcept { return !leaves.empty(); }
+
+    void draw(dao::render::Backend& backend, const Mat4& view_projection) const {
+      if (!active()) {
+        return;
+      }
+      for (const auto& leaf : leaves) {
+        const float rotation = static_cast<float>(angle * leaf.sign);
+        const float c = std::cos(rotation);
+        const float s = std::sin(rotation);
+        Mat4 local{};
+        local.m[0] = c;
+        local.m[1] = s;
+        local.m[4] = -s;
+        local.m[5] = c;
+        local.m[12] = leaf.hinge_x * (1.0F - c);
+        local.m[13] = -s * leaf.hinge_x;
+        const Mat4 world = Mat4::multiply(base, local);
+        const Mat4 combined = Mat4::multiply(view_projection, world);
+        Mat4 normal_matrix = world;
+        normal_matrix.m[12] = 0.0F;
+        normal_matrix.m[13] = 0.0F;
+        normal_matrix.m[14] = 0.0F;
+        dao::render::DrawItem item;
+        item.mesh = &leaf.mesh;
+        item.texture = leaf.texture.width > 0 ? &leaf.texture : nullptr;
+        item.tint_mask = leaf.tint_mask.width > 0 ? &leaf.tint_mask : nullptr;
+        item.transform = combined;
+        item.normals = normal_matrix;
+        item.lit = std::getenv("DAO_UNLIT") == nullptr;
+        item.alpha_test = leaf.alpha_test;
+        item.debug_name = mesh_name.c_str();
+        std::copy(std::begin(leaf.tint), std::end(leaf.tint), item.tint);
+        item.tint_luminance = leaf.tint_luminance;
+        item.colour = leaf.colour;
+        backend.draw(item);
+      }
     }
     };
 
@@ -1717,7 +1866,7 @@ void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int widt
       dao::ui::append_face_text(meshes.gold, *face, target, margin, baseline, width, height);
     }
     dao::ui::append_face_text(meshes.white, *face,
-                              "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  KP/ WALK-JOG  T TALK  WHEEL ZOOM", margin,
+                              "WASD MOVE  E USE  F FLY-WALK  KP/ WALK-JOG  T TALK  WHEEL ZOOM", margin,
                               height - margin - (face->line_height() - ascent), width, height);
 
     meshes.register_with(backend);
@@ -1770,7 +1919,7 @@ void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int widt
   if (!target.empty()) {
     dao::ui::append_text(meshes.gold, target, margin, y, unit, width, height);
   }
-  dao::ui::append_text(meshes.white, "WASD MOVE  Q/E DOWN-UP  F FLY-WALK  KP/ WALK-JOG  T TALK  WHEEL ZOOM",
+  dao::ui::append_text(meshes.white, "WASD MOVE  E USE  F FLY-WALK  KP/ WALK-JOG  T TALK  WHEEL ZOOM",
                        margin, height / pixel_scale - margin - dao::ui::kGlyphHeight * unit,
                        unit, width, height);
 
@@ -2910,10 +3059,18 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // away from the actor it was supposed to show.
     const std::size_t creature_bounds = accumulator.actor_bounds.size();
 
+    std::vector<DoorBody> doors;
+
     if (render_props) {
       const auto placeables = dao::world::load_placeable_table(manager);
+      const auto prop_collisions = dao::world::read_placeable_collisions(area, manager, placeables);
+      std::map<std::size_t, dao::world::PlaceableCollision> collision_by_object;
+      for (const auto& prop : prop_collisions.placeables) {
+        collision_by_object.emplace(prop.object_index, prop);
+      }
       if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
-        std::cerr << "placeable table rows " << placeables.models.size() << '\n';
+        std::cerr << "placeable table rows " << placeables.models.size() << ' '
+                  << placeables.animations.size() << '\n';
       }
       std::size_t prop_count = 0;
       std::size_t prop_models = 0;
@@ -2935,7 +3092,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         std::cerr << '\n';
       }
+      std::size_t prop_object_index = 0;
       for (const auto& object : area.objects) {
+        const std::size_t current_object_index = prop_object_index++;
         if (object.kind != "placeable" || !object.template_resref) {
           continue;
         }
@@ -3061,6 +3220,89 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         const auto placement =
             dao::render::placement_matrix(object.position, object.orientation);
+        bool is_door = false;
+        if (const auto animation = placeables.animations.find(
+                static_cast<std::uint32_t>(*appearance_id));
+            animation != placeables.animations.end()) {
+          std::string lowered = animation->second;
+          std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+          is_door = lowered.find("door") != std::string::npos;
+        }
+        if (is_door) {
+          // Door models are pivoted on their left edge in the original engine;
+          // a double door is centred in the file, so shift the model so its
+          // minimum X sits at the ARE placement point. This aligns the two
+          // leaves with the wall opening instead of burying half in the wall.
+          float min_x = std::numeric_limits<float>::max();
+          for (const auto& submesh : model.submeshes) {
+            for (const auto& vertex : submesh.vertices) {
+              min_x = std::min(min_x, vertex.px);
+            }
+          }
+          const float shift = std::isfinite(min_x) ? -min_x : 0.0F;
+          Mat4 local_shift{};
+          local_shift.m[12] = shift;
+          const Mat4 shifted_placement = Mat4::multiply(placement, local_shift);
+          DoorBody door;
+          door.object_index = current_object_index;
+          door.tag = object.tag.value_or("");
+          door.template_resref = *object.template_resref;
+          door.mesh_name = mesh_name;
+          door.position = {shifted_placement.m[12], shifted_placement.m[13],
+                           shifted_placement.m[14]};
+          door.orientation = object.orientation;
+          door.base = Mat4::multiply(y_up_to_z_up(), shifted_placement);
+          if (const auto collision = collision_by_object.find(current_object_index);
+              collision != collision_by_object.end()) {
+            door.collision = collision->second;
+            const double dx = shifted_placement.m[12] - placement.m[12];
+            const double dy = shifted_placement.m[13] - placement.m[13];
+            const double dz = shifted_placement.m[14] - placement.m[14];
+            door.collision.pose[9] += dx;
+            door.collision.pose[10] += dy;
+            door.collision.pose[11] += dz;
+          }
+          const bool multiple_leaves = model.submeshes.size() > 1;
+          for (const auto& submesh : model.submeshes) {
+            float leaf_min_x = std::numeric_limits<float>::max();
+            float leaf_max_x = std::numeric_limits<float>::lowest();
+            for (const auto& vertex : submesh.vertices) {
+              leaf_min_x = std::min(leaf_min_x, vertex.px);
+              leaf_max_x = std::max(leaf_max_x, vertex.px);
+            }
+            const float center_x = 0.5F * (leaf_min_x + leaf_max_x);
+            DoorBody::Leaf leaf;
+            leaf.mesh.vertices.reserve(submesh.vertices.size());
+            for (const auto& vertex : submesh.vertices) {
+              dao::render::Vertex converted;
+              converted.px = vertex.px;
+              converted.py = vertex.py;
+              converted.pz = vertex.pz;
+              converted.nx = vertex.nx;
+              converted.ny = vertex.ny;
+              converted.nz = vertex.nz;
+              converted.u = vertex.u;
+              converted.v = vertex.v;
+              leaf.mesh.vertices.push_back(converted);
+            }
+            leaf.mesh.indices = submesh.indices;
+            static_cast<void>(load_diffuse(manager, submesh.material, leaf.texture,
+                                           leaf.alpha_test, leaf.tint_class, leaf.tint_mask));
+            leaf.hinge_x = multiple_leaves
+                               ? (center_x < 0.0F ? leaf_min_x : leaf_max_x)
+                               : leaf_min_x;
+            leaf.sign = multiple_leaves && center_x < 0.0F ? 1 : -1;
+            door.leaves.push_back(std::move(leaf));
+          }
+          if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+            std::cerr << "  door " << door.tag << ' ' << mesh_name << " leaves "
+                      << door.leaves.size() << " shift " << shift << '\n';
+          }
+          doors.push_back(std::move(door));
+          ++prop_models;
+          continue;
+        }
         const auto world = Mat4::multiply(y_up_to_z_up(), placement);
         accumulator.begin_actor();
         accumulator.append(model, world, nullptr, nullptr);
@@ -4182,6 +4424,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       for (auto& actor : animated_actors) {
         actor->draw(backend, view_projection);
       }
+      for (const auto& door : doors) {
+        door.draw(backend, view_projection);
+      }
       player_body.draw(backend, view_projection);
     };
     draw_scene(projection);
@@ -4340,6 +4585,23 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       std::vector<dao::world::TriggerVolume> trigger_volumes;
       std::vector<bool> trigger_inside;
       bool triggers_ready = false;
+      std::set<std::size_t> door_object_indices;
+      for (const auto& door : doors) {
+        door_object_indices.insert(door.object_index);
+      }
+      auto attach_door_colliders = [&]() {
+        if (!walk_body || !walk_body->world) {
+          return;
+        }
+        for (auto& door : doors) {
+          if (door.open || !door.collision_bodies.empty() ||
+              door.collision.primitives.empty()) {
+            continue;
+          }
+          door.collision_bodies = dao::physics::add_placeable_collision_bodies(
+              *walk_body->world, door.collision, false);
+        }
+      };
 
       // ``DAO_SIM_INPUT`` injects synthetic key events into the real handler, so
       // the input path can be exercised without a keyboard: "5:f:1,6:f:0".
@@ -4390,6 +4652,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         // (arrows still arrive), so polling scancodes keeps movement working.
         forward = backward = strafe_left = strafe_right = false;
         up = down = boost = turn_left = turn_right = tilt_up = tilt_down = false;
+        bool interact_requested = false;
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
           if (event.type == SDL_QUIT) {
@@ -4397,6 +4660,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_RIGHT) {
             mouse_look = true;
             SDL_SetRelativeMouseMode(SDL_TRUE);
+          } else if (event.type == SDL_MOUSEBUTTONDOWN &&
+                     event.button.button == SDL_BUTTON_LEFT && !dialogue.active()) {
+            interact_requested = true;
           } else if (event.type == SDL_MOUSEBUTTONUP &&
                      event.button.button == SDL_BUTTON_RIGHT) {
             mouse_look = false;
@@ -4481,7 +4747,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               case SDLK_a: strafe_left = down_state; break;
               case SDLK_d: strafe_right = down_state; break;
               case SDLK_q: down = down_state; break;
-              case SDLK_e: up = down_state; break;
+              case SDLK_e:
+                if (fly_mode) {
+                  up = down_state;
+                } else if (down_state && !event.key.repeat) {
+                  interact_requested = true;
+                }
+                break;
               // Tab is the fallback toggle: it is layout independent, so it works
               // even when letter keysyms never reach SDL.
               case SDLK_f:
@@ -4546,6 +4818,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         for (auto& actor : animated_actors) {
           actor->advance_animation(dt);
         }
+        for (auto& door : doors) {
+          const double target = door.open ? 1.0 : 0.0;
+          const double delta = target - door.angle;
+          const double step = 4.0 * dt;
+          if (std::abs(delta) <= step) {
+            door.angle = target;
+          } else {
+            door.angle += delta > 0.0 ? step : -step;
+          }
+        }
 
         const double turn_rate = 1.9;  // radians per second
         const double tilt_rate = 1.2;  // radians per second
@@ -4578,6 +4860,39 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           player_body.advance_animation(dt, false, jogging);
           draw_scene(build_view(fly_eye, look_target));
         } else {
+          if (interact_requested && !dialogue.active()) {
+            int nearest_door = -1;
+            double nearest_distance = 3.5;
+            for (std::size_t index = 0; index < doors.size(); ++index) {
+              const double ox = doors[index].position[0] - player_x;
+              const double oy = doors[index].position[1] - player_y;
+              const double d = std::sqrt(ox * ox + oy * oy);
+              if (d < nearest_distance) {
+                nearest_distance = d;
+                nearest_door = static_cast<int>(index);
+              }
+            }
+            if (nearest_door >= 0) {
+              auto& door = doors[static_cast<std::size_t>(nearest_door)];
+              door.open = !door.open;
+              if (walk_body && walk_body->world) {
+                if (door.open) {
+                  for (const auto id : door.collision_bodies) {
+                    walk_body->world->remove_body(id);
+                  }
+                  door.collision_bodies.clear();
+                } else {
+                  door.collision_bodies = dao::physics::add_placeable_collision_bodies(
+                      *walk_body->world, door.collision, false);
+                }
+              }
+              std::printf("door %s %s\n", door.tag.c_str(), door.open ? "opened" : "closed");
+              std::fflush(stdout);
+            } else {
+              std::printf("nothing to use\n");
+              std::fflush(stdout);
+            }
+          }
           // Out-of-combat gait: default jog, Keypad / toggles a slower walk.
           // Speeds come from apr_base.gda (Game_WalkSpeed / Game_RunSpeed).
           const double move_speed = jogging ? player_body.jog_speed : player_body.walk_speed;
@@ -4588,8 +4903,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (dx != 0.0 || dy != 0.0) {
             if (!walk_body) {
               walk_body = build_walk_body(manager, area, area_env,
-                                          {player_x, player_y, player_z});
+                                          {player_x, player_y, player_z}, &door_object_indices);
               walk_body->settle();
+              attach_door_colliders();
               player_z = walk_body->position()[2];
               trigger_volumes = dao::world::read_trigger_volumes(area);
               trigger_inside.assign(trigger_volumes.size(), false);
@@ -4602,36 +4918,35 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             }
             const double step_length = std::hypot(dx, dy);
             const std::array<double, 3> direction{dx / step_length, dy / step_length, 0.0};
-            const char* refusal = nullptr;
-            if (navigation && !navigation->is_walkable(player_x + dx, player_y + dy)) {
-              refusal = "no nav cell";
+            // The nav grid is only a fallback for the null physics backend; with
+            // Jolt the capsule itself decides what can be walked, including
+            // sliding along walls instead of stopping at a nav-cell edge.
+            if (navigation && !walk_body->collisions &&
+                !navigation->is_walkable(player_x + dx, player_y + dy)) {
+              if (blocked == 0.0) {
+                std::printf(
+                    "walk blocked: (%.2f, %.2f) is not walkable here (no nav cell) - press F "
+                    "for the free camera\n",
+                    player_x + dx, player_y + dy);
+              }
+              blocked += 1.0;
             } else {
               const auto before = walk_body->position();
               const auto after = walk_body->character->move(direction, move_speed, dt);
               const double moved = std::hypot(after[0] - before[0], after[1] - before[1]);
+              // Face the direction the player asked for, not the tiny slide
+              // vector: walking into a wall or prop should not snap the character
+              // sideways (the original keeps the facing and slides along).
+              player_yaw = std::atan2(-dx, dy);
               if (moved > 1e-4) {
-                const double moved_x = after[0] - before[0];
-                const double moved_y = after[1] - before[1];
                 player_x = after[0];
                 player_y = after[1];
                 player_z = after[2];
-                // Face the actual displacement (the scene models face area +Y at
-                // identity; a yaw of a around Z maps +Y to (-sin a, cos a)).
-                player_yaw = std::atan2(-moved_x, moved_y);
                 player_moving = true;
                 travelled += moved;
               } else {
-                refusal = walk_body->collisions ? "blocked by collision" : "no nav cell";
+                blocked += 1.0;
               }
-            }
-            if (refusal != nullptr) {
-              if (blocked == 0.0) {
-                std::printf(
-                    "walk blocked: (%.2f, %.2f) is not walkable here (%s) - press F for the "
-                    "free camera\n",
-                    player_x + dx, player_y + dy, refusal);
-              }
-              blocked += 1.0;
             }
           }
           if (triggers_ready) {

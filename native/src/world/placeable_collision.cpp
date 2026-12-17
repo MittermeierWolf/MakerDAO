@@ -71,7 +71,15 @@ PlaceableTable load_placeable_table(const content::ResourceManager& manager) {
     if (model.empty()) {
       continue;
     }
-    table.models[static_cast<std::uint32_t>(id_field->value.integer)] = std::move(model);
+    const auto id = static_cast<std::uint32_t>(id_field->value.integer);
+    table.models[id] = std::move(model);
+    if (const auto* animation_field = entry.structure->get(10009)) {
+      std::string animation = animation_field->value.text;
+      while (!animation.empty() && (animation.back() == '\0' || animation.back() == ' ')) {
+        animation.pop_back();
+      }
+      table.animations[id] = std::move(animation);
+    }
   }
   return table;
 }
@@ -97,7 +105,9 @@ PlaceableCollisionSummary read_placeable_collisions(const AreaObjects& area,
                                                     const PlaceableTable& table) {
   PlaceableCollisionSummary summary;
 
+  std::size_t object_index = 0;
   for (const auto& object : area.objects) {
+    const std::size_t current_object_index = object_index++;
     if (object.kind != "placeable") {
       continue;
     }
@@ -163,6 +173,7 @@ PlaceableCollisionSummary read_placeable_collisions(const AreaObjects& area,
       const auto scene =
           physics::parse_phy(manager.read_resolution(phy_resolution), phy_resolution.winner->name);
       PlaceableCollision placeable;
+      placeable.object_index = current_object_index;
       placeable.tag = object.tag.value_or("");
       placeable.template_resref = *object.template_resref;
       placeable.appearance = *appearance;

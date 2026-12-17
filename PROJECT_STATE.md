@@ -2085,6 +2085,38 @@ of reference and data.
   (`RoomID1`, `Active`, portals) is not applied yet; lighting/textures remain
   placeholder; `stacked_offset`/`--tile-shrink` stay z-fight heuristics.
 
+### Completed (phase 42.22 — wall collision, door interaction and double doors)
+
+- **Wall collision holes:** 268 structural room-model instances in `hrt201d`
+  (blockout `blk_*`, `FCA_CorrWall*`, `FCA_ArchFade*`, `FCA_tower*`) ship with no
+  usable `.phy` shapes, so the walking capsule passed through them. `build_walk_body`
+  now builds a static mesh collider from the model's visible geometry for those
+  families when its `.phy` collision is empty; the castle physics world grows from
+  ~5,255 to 5,523 bodies and the missing walls block the capsule.
+- **Doors are interactable:** `PlaceableTable` now also parses column `10009`
+  (`.anb` animation), which identifies every door (`PRB_door*.anb`). Doors are kept
+  out of the static scene batch and drawn dynamically so their leaves can swing
+  (`4 rad/s` open/close). `E` or left click within 3.5 m toggles the nearest door;
+  open doors remove their `.phy` collider bodies (`add_placeable_collision_bodies`)
+  so the player can walk through, closed doors put them back. Single and double
+  doors are both handled; HUD legend now says `E USE`.
+- **Double doors no longer miss a leaf:** the double-door model is centred in its
+  file, while door placement in the ARE is at the model's left edge (single-door
+  models are authored with min X = 0, hiding the convention). Shifting door geometry
+  and collision by `-min_x` (2.008 m for `plc_dbferdrb_01_0`) centres both leaves on
+  the wall opening at `(-14.5, -6.0)` instead of burying one behind the wall; both
+  leaves are visible closed and swing symmetrically when opened.
+- **Collision feel:** the nav grid is now only a fallback for the null physics
+  backend; with Jolt the capsule itself decides walkability, so it slides along
+  walls/objects instead of stopping at a nav-cell edge. The character keeps facing
+  the requested movement direction instead of snapping to the tiny slide vector.
+- **Verified:** `DAO_SIM_INPUT` opened `bhn000ip_door_double` at `(-16, -6)` and
+  walking through travelled to `x=16.19`; with the door closed the same walk stopped
+  at `x=-15.02`; offscreen render shows both closed leaves centred in the arch and
+  both leaves swung open after interaction; `DAO_COLLISION_DEBUG=1` reports 268
+  fallback wall meshes and `walk: physics jolt bodies 5523`. **ctest 39/39**,
+  `pytest` 432.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**

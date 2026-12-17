@@ -18,6 +18,9 @@ namespace dao::world {
 /// ``10008`` model, ``10009`` anb.
 struct PlaceableTable {
   std::map<std::uint32_t, std::string> models;
+  /// 10009: the placeable's `.anb` animation (``PRB_door.anb`` / ``PRB_door_dbl.anb``
+  /// for doors); used to tell interactable doors from static props.
+  std::map<std::uint32_t, std::string> animations;
 };
 
 [[nodiscard]] PlaceableTable load_placeable_table(const content::ResourceManager& manager);
@@ -32,6 +35,9 @@ struct PlaceableTable {
 /// ones shared with actors (capsule axis local +Z with position at one cap
 /// centre and `height` between the caps; box `dimensions` are half extents).
 struct PlaceableCollision {
+  /// Index of the source row in ``AreaObjects::objects`` (stable across the
+  /// viewer's per-object tables).
+  std::size_t object_index = 0;
   std::string tag;
   std::string template_resref;
   std::uint32_t appearance = 0;
