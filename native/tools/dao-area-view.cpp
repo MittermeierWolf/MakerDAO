@@ -2078,15 +2078,29 @@ bool write_bmp(const dao::render::Surface& surface, const std::string& path) {
 }  // namespace
 
 namespace dao::runtime {
+namespace {
 
-int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
+struct LoadingHandoffAwaiter {
+  LoadingHandoff* handoff;
+
+  bool await_ready() const noexcept { return false; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {
+    handoff->scene_ready.store(true, std::memory_order_release);
+  }
+  void await_resume() const noexcept {}
+};
+
+}  // namespace
+
+AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
+                           LoadingHandoff* handoff) {
 #ifndef DAO_HAVE_SDL
   (void)shared_window;
 #endif
   if (argc < 3) {
     std::cerr << "usage: dao-area-view <root> --area <name> [--limit N] [--offscreen out.bmp]"
                  " [--width W] [--height H]\n";
-    return 2;
+    co_return 2;
   }
   const fs::path root = argv[1];
   // An empty or wrong root used to surface as "area not found", which sent the
@@ -2096,11 +2110,11 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
     std::cerr << "dao-area-view: no install root given; pass the Dragon Age install "
                  "directory as the first argument (fish: use `set ROOT /path`, not "
                  "`env ROOT=... cmd $ROOT`)\n";
-    return 2;
+    co_return 2;
   }
   if (!fs::is_directory(root)) {
     std::cerr << "dao-area-view: install root not found: " << root << '\n';
-    return 2;
+    co_return 2;
   }
   std::string area_name;
   std::string output;
@@ -2271,7 +2285,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
       anim_time = std::stod(argv[++index]);
     } else {
       std::cerr << "dao-area-view: unknown argument " << argument << '\n';
-      return 2;
+      co_return 2;
     }
   }
   // A floor query needs the placed models, which are only walked when room
@@ -2289,7 +2303,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
       (output.empty() && !interactive && floor_probes.empty() && walk_test_steps <= 0 &&
        !path_query)) {
     std::cerr << "dao-area-view: --area and (--offscreen, --interactive or --floor) are required\n";
-    return 2;
+    co_return 2;
   }
 
   try {
@@ -2314,7 +2328,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
     const auto area_resolution = manager.resolve(area_entry);
     if (area_resolution.missing()) {
       std::cerr << "dao-area-view: area not found: " << area_entry << '\n';
-      return 1;
+      co_return 1;
     }
     const auto area = dao::world::read_area_objects_from_rim(
         manager.root() / area_resolution.winner->container, area_resolution.winner->name);
@@ -2322,7 +2336,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
     const auto appearance_resolution = manager.resolve("apr_base.gda");
     if (appearance_resolution.missing()) {
       std::cerr << "dao-area-view: apr_base.gda not found\n";
-      return 1;
+      co_return 1;
     }
     const auto appearance_bytes = manager.read_resolution(appearance_resolution);
     const auto appearances = AppearanceTable::parse(appearance_bytes, "apr_base.gda");
@@ -2348,7 +2362,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
       const auto anim_resolution = manager.resolve(anim_name);
       if (anim_resolution.missing()) {
         std::cerr << "dao-area-view: animation not found: " << anim_name << '\n';
-        return 1;
+        co_return 1;
       }
       animation = dao::world::parse_ani(
           dao::content::read_entry_payload(manager.root() / anim_resolution.winner->container,
@@ -2877,7 +2891,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
 
     if (accumulator.vertices.empty() && animated_actors.empty()) {
       std::cerr << "dao-area-view: nothing to render\n";
-      return 1;
+      co_return 1;
     }
 
     // Framing must only consider the creatures: props and room geometry append
@@ -3343,6 +3357,11 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
     // distance). Render at ``supersample`` times the size and box-filter down.
     const int render_width = width * supersample;
     const int render_height = height * supersample;
+    // All CPU-side loading is done: hand the coroutine back to the main thread so it
+    // can tear down the animated loading screen and present the area on the same window.
+    if (handoff != nullptr) {
+      co_await LoadingHandoffAwaiter{handoff};
+    }
     // The software backend is the reference; ``--backend vulkan`` uses the GPU
     // when the build has it (offscreen: the result is resolved and presented by
     // the caller, so no swapchain is involved yet).
@@ -3360,7 +3379,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
       } else {
         if (SDL_Init(SDL_INIT_VIDEO) != 0) {
           std::cerr << "dao-area-view: SDL_Init failed: " << SDL_GetError() << '\n';
-          return 1;
+          co_return 1;
         }
         present_window = SDL_CreateWindow("Dragon Age area walk", SDL_WINDOWPOS_CENTERED,
                                           SDL_WINDOWPOS_CENTERED, width, height,
@@ -3368,7 +3387,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
         if (present_window == nullptr) {
           std::cerr << "dao-area-view: Vulkan window failed: " << SDL_GetError() << '\n';
           SDL_Quit();
-          return 1;
+          co_return 1;
         }
       }
       unsigned int extension_count = 0;
@@ -3388,7 +3407,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
     if (path_query) {
       if (!navigation) {
         std::printf("path: no nav grid for this area\n");
-        return 1;
+        co_return 1;
       }
       const auto& query = *path_query;
       std::optional<dao::world::NavPath> path;
@@ -3396,12 +3415,12 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
         path = dao::world::find_path(*navigation, query[0], query[1], query[2], query[3]);
       } catch (const dao::world::NavGridError& error) {
         std::printf("path: %s\n", error.what());
-        return 2;
+        co_return 2;
       }
       if (!path) {
         std::printf("path: none between (%.2f, %.2f) and (%.2f, %.2f)\n", query[0], query[1],
                     query[2], query[3]);
-        return 1;
+        co_return 1;
       }
       std::printf("path cells %zu cost %lld digest %016llx\n", path->cells.size(),
                   static_cast<long long>(path->cost),
@@ -3598,7 +3617,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
         fire_trigger_volume(manager, area, trigger_volumes[crossing.volume_index],
                             area.tag.value_or(area_name));
       }
-      return 0;
+      co_return 0;
     }
     if (walk_test_steps > 0) {
       // Start where the player would: the requested point, else the first placed
@@ -3619,7 +3638,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
                   has_floor ? std::to_string(rested[2]).c_str() : "none");
       if (!has_floor) {
         std::printf("walk-test: no floor at the start point, nothing to walk\n");
-        return 1;
+        co_return 1;
       }
       // Fan out: walking a real path means knowing which directions the player can
       // actually leave the spawn in, so each heading is walked until it is refused.
@@ -3688,7 +3707,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
       }
       std::printf("walk-test reachable %d/%d headings, best %.2f m\n", reachable, kHeadings,
                   best);
-      return 0;
+      co_return 0;
     }
     if (!floor_probes.empty()) {
       std::cout << "collision models " << collision.models << " shapes " << collision.shapes
@@ -3703,7 +3722,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
           std::printf("floor %.3f %.3f none\n", probe[0], probe[1]);
         }
       }
-      return 0;
+      co_return 0;
     }
     if (use_vulkan) {
       gpu_backend = dao::render::create_vulkan_backend(
@@ -3716,7 +3735,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
       if (!gpu_backend) {
         if (use_vulkan && present_to_window) {
           std::cerr << "dao-area-view: Vulkan backend unavailable for presentation\n";
-          return 1;
+          co_return 1;
         }
         std::cerr << "dao-area-view: Vulkan backend unavailable, using software\n";
       } else if (!accumulator.batches.empty()) {
@@ -4097,7 +4116,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
       if (!build_player_body(player_body, manager, appearances, tables, player_template,
                              player_error)) {
         std::cerr << "dao-area-view: " << player_error << '\n';
-        return 1;
+        co_return 1;
       }
       // Humanoid animation clips: idle while standing, walk while moving.
       const auto load_clip = [&](const char* name) -> std::optional<dao::world::Animation> {
@@ -4151,7 +4170,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
       if (window == nullptr) {
         if (SDL_Init(SDL_INIT_VIDEO) != 0) {
           std::cerr << "dao-area-view: SDL_Init failed: " << SDL_GetError() << '\n';
-          return 1;
+          co_return 1;
         }
         window = SDL_CreateWindow("Dragon Age area walk", SDL_WINDOWPOS_CENTERED,
                                   SDL_WINDOWPOS_CENTERED, width, height, SDL_WINDOW_SHOWN);
@@ -4180,7 +4199,7 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
         if (renderer != nullptr) SDL_DestroyRenderer(renderer);
         if (window != nullptr && owns_sdl_window) SDL_DestroyWindow(window);
         if (owns_sdl_window) SDL_Quit();
-        return 1;
+        co_return 1;
       }
 
       double player_x = player_start[0];
@@ -4702,10 +4721,10 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
       if (renderer != nullptr) SDL_DestroyRenderer(renderer);
       if (owns_sdl_window && window != nullptr) SDL_DestroyWindow(window);
       if (owns_sdl_window) SDL_Quit();
-      return 0;
+      co_return 0;
 #else
       std::cerr << "dao-area-view: built without SDL2, --interactive unavailable\n";
-      return 1;
+      co_return 1;
 #endif
     }
 
@@ -4776,17 +4795,23 @@ int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
       std::cout << "wrote \"" << output << "\" (" << width << 'x' << height << ")\n";
     } else {
       std::cerr << "dao-area-view: failed to write " << output << '\n';
-      return 1;
+      co_return 1;
     }
   } catch (const std::exception& error) {
     std::cerr << "dao-area-view: " << error.what() << '\n';
-    return 1;
+    co_return 1;
   }
-  return 0;
+  co_return 0;
 }
 
 }  // namespace dao::runtime
 
 #ifndef DAO_AREA_VIEW_NO_MAIN
-int main(int argc, char** argv) { return dao::runtime::run_area_view(argc, argv, nullptr); }
+int main(int argc, char** argv) {
+  auto task = dao::runtime::run_area_view(argc, argv, nullptr);
+  while (!task.done()) {
+    task.resume();
+  }
+  return task.result();
+}
 #endif

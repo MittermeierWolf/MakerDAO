@@ -344,10 +344,14 @@ dao-game <root> --menu native/build/menu/title [--area <name>] [--shot out.bmp] 
   (`load_town_I5A/I57.dds` at the movie's own `(479,358)` origin), a gameplay hint
   from `vlowlevelloadhints.gda` + the talk table at top center (`<InventoryKey/>`
   → `(I)`, etc.), and `Loading...` at bottom center, set in a serif FreeType face.
-  `native/tools/bake_loading.py` writes `loading.{png,rgba,stage,hints}` and
-  `bake_menu.py --mode start` runs it automatically. The loading frame is presented
-  with the menu `SDL_Renderer` before the area builds and retained while the
-  in-process viewer loads; the window title becomes `Dragon Age: Origins`.
+  `native/tools/bake_loading.py` writes `loading.{png,rgba,base,emblem,stage,hints}`
+  and `bake_menu.py --mode start` runs it automatically. The loading screen is
+  threaded and animated: CPU scene loading runs on a worker thread inside a
+  suspended `AreaViewTask` coroutine while the main thread pumps SDL events and
+  redraws the loading screen (slowly rotating knot emblem + cycling `Loading...`
+  dots) until the coroutine reaches its handoff point; the main thread then destroys
+  the loading renderer and resumes the same coroutine for Vulkan and the interactive
+  loop. The window title becomes `Dragon Age: Origins` and stays responsive.
   `--loading-shot out.bmp` previews the composed screen headlessly,
   `DAO_LOADING_HINT=0..4` selects a hint, and a dark placeholder is used when the
   baked files are absent.
