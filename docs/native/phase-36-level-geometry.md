@@ -764,9 +764,17 @@ wireframe/per-material ID to separate "real wall" from "mesh stuck to the lens".
 **zero texture bindings** — they are blocking/collision volumes, not visible
 geometry. Walls, pillars and domes that use `BLK_Master` (measured: `tvi_wall_01_0`,
 `tvi_smdoorw_02_0`, `tvi_pil_06/10_0`, `tvi_dome_01/02_0`, `blk_05_0`) appeared
-as a flat surface covering the camera. Now the viewer **discards models whose
-material is `BLK_Master`/`black`** (escape hatch: `DAO_SHOW_BLOCKOUT=1`):
-`models 147 → 88`, `missing 13 → 74`.
+as a flat surface covering the camera. The viewer **discards the `BLK_Master`/`black`
+submeshes** (escape hatch: `DAO_SHOW_BLOCKOUT=1`). **Correction (phase 42.21):**
+this is per **submesh**, not per model. Many architectural meshes carry a blockout
+submesh *next to* visible submeshes (`FCA_LrgWall06_0`: `BLK_Master` + two
+`fca_master`; `FCA_Pillar01_0`: `fca_master` + `BLK_Master` + `fca_master`;
+`FCA_Arch01_0` likewise). The earlier whole-model check dropped those walls,
+pillars and arches entirely, which is what made the castle look roofless and
+open; dropping only the blockout submesh restores the walls/arches/roofs.
+`models 147 → 88`, `missing 13 → 74` was measured for the pure-blockout case; in
+the castle (`hrt201d`) the visible count rises from 2,146 to 2,640 placements
+(298 unique meshes) after the submesh-level fix.
 
 With that the point `(-16, 44, 4)` stops being a uniform wall, but the frame
 keeps being dominated by nearby surface. The view that **works reliably**

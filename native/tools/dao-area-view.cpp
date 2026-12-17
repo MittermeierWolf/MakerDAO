@@ -418,6 +418,11 @@ struct HeadMorph {
 }
 
 /// Area (Z-up) <- room <- model, with the model's own scale.
+///
+/// Correct TRS order: ``T(room) * R(room) * T(model) * R(model) * S(model)``.
+/// The model's position must NOT be rotated by the model's own orientation
+/// (the earlier composition did ``R(model) * T(model)``, which rotated every
+/// rotated wall/pillar/prop around the room origin and scrambled the map).
 [[nodiscard]] Mat4 room_model_matrix(const dao::world::RoomLayout& room,
                                     const dao::world::RoomModel& model,
                                     double extra_scale = 1.0,
@@ -428,14 +433,20 @@ struct HeadMorph {
   transform.m[5] = scale;
   transform.m[10] = scale;
   transform.m[15] = 1.0F;
-  if (model.position) {
-    transform.m[12] = static_cast<float>((*model.position)[0]);
-    transform.m[13] = static_cast<float>((*model.position)[1]);
-    transform.m[14] = static_cast<float>((*model.position)[2] + z_offset);
-  }
   if (model.orientation) {
     transform = Mat4::multiply(
         dao::render::placement_matrix({0.0, 0.0, 0.0}, *model.orientation), transform);
+  }
+  if (model.position) {
+    Mat4 translation;
+    translation.m[12] = static_cast<float>((*model.position)[0]);
+    translation.m[13] = static_cast<float>((*model.position)[1]);
+    translation.m[14] = static_cast<float>((*model.position)[2] + z_offset);
+    transform = Mat4::multiply(translation, transform);
+  } else if (z_offset != 0.0) {
+    Mat4 translation;
+    translation.m[14] = static_cast<float>(z_offset);
+    transform = Mat4::multiply(translation, transform);
   }
   if (room.position) {
     const std::array<double, 4> identity{0.0, 0.0, 0.0, 1.0};
@@ -3183,13 +3194,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               }
               if (room_anchor.has_value()) {
                 const auto& anchor = *room_anchor;
+                // ``bounds_center`` is already in area/world space (room transform
+                // included), so do not add ``layout.position`` again.
+                const bool has_bounds = model.bounds_center.has_value();
                 const auto center = model.bounds_center.value_or(
                     model.position.value_or(std::array<double, 3>{0.0, 0.0, 0.0}));
-                const auto dx = center[0] + (layout.position ? (*layout.position)[0] : 0.0) -
+                const auto dx = center[0] +
+                                (has_bounds || !layout.position ? 0.0 : (*layout.position)[0]) -
                                 anchor[0];
-                const auto dy = center[1] + (layout.position ? (*layout.position)[1] : 0.0) -
+                const auto dy = center[1] +
+                                (has_bounds || !layout.position ? 0.0 : (*layout.position)[1]) -
                                 anchor[1];
-                const auto dz = center[2] + (layout.position ? (*layout.position)[2] : 0.0) -
+                const auto dz = center[2] +
+                                (has_bounds || !layout.position ? 0.0 : (*layout.position)[2]) -
                                 anchor[2];
                 const auto reach = room_radius + static_cast<float>(model.bounds_radius.value_or(0.0));
                 if (dx * dx + dy * dy + dz * dz > static_cast<double>(reach) * reach) {
@@ -3268,16 +3285,21 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 continue;
               }
               auto geometry = dao::world::build_render_model(mesh, hierarchy);
-              // ``BLK_Master``/``black`` are blockout materials with no texture
-              // bindings at all (``BLK_Master.mao`` has zero texture entries):
-              // they are collision/blocking volumes, not visible geometry.
-              {
-                const bool blockout = std::any_of(
-                    geometry.submeshes.begin(), geometry.submeshes.end(),
-                    [](const auto& submesh) {
-                      return submesh.material == "BLK_Master" || submesh.material == "black";
-                    });
-                if (blockout && std::getenv("DAO_SHOW_BLOCKOUT") == nullptr) {
+              // ``BLK_Master``/``black`` are blockout/collision submeshes with no
+              // texture bindings at all (``BLK_Master.mao`` has zero texture
+              // entries). They are not visible geometry, but many architectural
+              // meshes (walls, pillars, arches) carry one blockout submesh *next
+              // to* their visible submeshes: drop only the blockout submesh, never
+              // the whole model, or the walls and roofs disappear.
+              if (std::getenv("DAO_SHOW_BLOCKOUT") == nullptr) {
+                geometry.submeshes.erase(
+                    std::remove_if(geometry.submeshes.begin(), geometry.submeshes.end(),
+                                   [](const auto& submesh) {
+                                     return submesh.material == "BLK_Master" ||
+                                            submesh.material == "black";
+                                   }),
+                    geometry.submeshes.end());
+                if (geometry.submeshes.empty()) {
                   ++room_missing;
                   continue;
                 }

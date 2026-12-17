@@ -153,7 +153,9 @@ and the interactive loop. The window title is `Dragon Age: Origins` and the wind
 stays responsive during loading. `--loading <prefix>` overrides the bake prefix,
 `--loading-shot <out.bmp>` renders a preview headlessly (set
 `DAO_LOADING_HINT=0..4` to pick a specific hint). If the baked files are missing,
-the runtime shows a dark placeholder instead.
+the runtime shows a dark placeholder instead. Known gap: the loading screen still
+needs work — the end-of-load transition is unpolished and the spinning circular
+emblem visibly expands when loading ends (recorded in `PROJECT_STATE.md`).
 
 The viewer then takes over the existing window in-process: the menu
 renderer/texture are destroyed and `dao::runtime::run_area_view` uses that same

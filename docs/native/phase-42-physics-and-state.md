@@ -252,9 +252,10 @@ previous one is green.
    sets (the 195 room/prop materials plus HUD atlas overflowed 64, leaving every
    late texture flat grey and HUD glyphs as blocks). Interactive camera now uses
    a fixed 4 m distance instead of room-polluted actor framing, with mouse-wheel
-   zoom (1.5..60 m) and a HUD hint. Blockout roof/ceiling blockers
-   (`BLK_Master`/`black`) remain intentionally hidden (`DAO_SHOW_BLOCKOUT=1`
-   shows they occlude the view); missing room files are 38 absent mesh names.
+   zoom (1.5..60 m) and a HUD hint. Blockout **submeshes** (`BLK_Master`/`black`)
+   are hidden (`DAO_SHOW_BLOCKOUT=1` shows them); phase 42.21 corrected this from a
+   whole-model filter to a per-submesh filter, restoring the walls/roofs/arches.
+   Missing room files are 38 `_ll` names whose hierarchy has no mesh.
 10. **Player animation grounding and out-of-combat locomotion (phase 42.15).**
     **Done:** translation channels in `.ani` are offsets added to the bind
     translation (replacing the humanoid `Root` height of 1.027 m sank the body
@@ -263,8 +264,10 @@ previous one is green.
     (9.97 s, seam 0.0°) and `mov.walkf.ani` walk (1.167 s, seam 1.1°), with
     `blend_poses` slerp crossfades (0.22 s on clip changes, 0.2 s loop-seam fade).
     Verified visually at the castle rug spawn: boots planted while idle, relaxed
-    normal stride while walking. Missing walls stay deferred (blockout blockers
-    + 38 absent mesh names).
+    normal stride while walking. The "missing walls" deferred here were fixed in
+    phase 42.21 (blockout submeshes had been dropping whole wall meshes; model TRS
+    order was also wrong). The 38 `_ll` references remain absent non-visual mesh
+    names.
 11. **Default jog and Keypad / walk-jog toggle (phase 42.16).**
     **Done:** default out-of-combat movement is jogging with `mov.runf.ani`;
     Keypad `/` (and main `/`) toggles to `mov.walkf.ani` with a pose crossfade.
@@ -304,6 +307,43 @@ previous one is green.
     tiny per-frame HUD meshes stay host-visible. Full castle (`--present`, 1920×1080):
     `submit+wait` 14.5–15.4 ms → **0.87 ms**, frame 21.18 ms / 47 fps → **8.40 ms /
     119 fps** (vsync-limited on the 120 Hz display). ctest 39/39, pytest 432.
+16. **Level placement from the data, not guesses (phase 42.21).** **Fixed three
+    map-state bugs; no placement guessing remains.**
+    - **TRS order:** `room_model_matrix` did `R(model) * T(model)` (rotation left-
+      multiplied the scale+translation), so every rotated wall, pillar, prop,
+      banner and arch was rotated around the room origin and displaced. Correct
+      order is `T(room) * R(room) * T(model) * R(model) * S(model)`. The collision
+      path (`compose_pose`) already used the right order; the renderer and physics
+      had disagreed. In `bhn100ar_castle_cousland` main hall at player
+      `(-34.2, -6.0)` / camera `(-40.4, 2.95, 7.1)`, the scene now shows the
+      enclosed stone hall: green runner, side tables/benches, banners, doors,
+      arches, pillars, statues and NPCs in place.
+    - **Blockout per submesh:** `BLK_Master`/`black` are submeshes, not whole
+      models; dropping the whole model erased walls/arches/roofs that also carry
+      visible `fca_master` submeshes (see phase 36 correction). Drop only the
+      blockout submesh.
+    - **Culling bounds:** `model.bounds_center` in the `.rml` is already world
+      space (room + model transform baked in); `--room-radius` added
+      `layout.position` a second time. Verified against `hrt201d_4.rml`:
+      `FCA_LrgWall06_0` local bounds centre `(4.01, 0.06, 10)` rotated +90° Z,
+      plus model `(26.34, -20.52, -9.08)` plus room `(-56.84, 4.52, 9.08)` equals
+      the stored world `bounds_center (-30.56, -11.99, 9.96)`.
+    - **Where positions come from (facts):** `.rml` per-model fields `4` position,
+      `5` orientation quaternion, `3059` scale, `3062`/`3063` mesh file, `3321`/
+      `3322` world bounds centre/radius, `3109` flag; `.are` placeable fields
+      `X/Y/ZPosition`, `X/Y/Z/WOrientation`, `TemplateResRef`, `Tag`, `Active`,
+      `RoomID1`. All are explicit in the files; no positions are guessed.
+      Remaining heuristics are only z-fight workarounds (`stacked_offset` -1 mm,
+      optional `--tile-shrink`) and the optional `--interior` name filter.
+      `MshFade_*` submeshes (upper wall/pillar/corridor-top geometry) are still
+      drawn opaque; the engine likely fades them near the camera (name), which is
+      not implemented yet. `_ll`/`_lc` room entries have empty `mesh_name`
+      (non-visual metadata) and are skipped; scripts/room portals (`RoomID1`,
+      `Active`) are not applied yet.
+    - **Verified:** castle stats `models 2146 → 2640`, `missing 844 → 350`,
+      `unique 260 → 298`; exact-camera render matches the original main-hall
+      composition (walls, arches, pillars, runner, tables/benches, banners, doors,
+      statues, NPCs); ctest 39/39, pytest 432.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 

@@ -354,7 +354,9 @@ dao-game <root> --menu native/build/menu/title [--area <name>] [--shot out.bmp] 
   loop. The window title becomes `Dragon Age: Origins` and stays responsive.
   `--loading-shot out.bmp` previews the composed screen headlessly,
   `DAO_LOADING_HINT=0..4` selects a hint, and a dark placeholder is used when the
-  baked files are absent.
+  baked files are absent. **Known gap:** the loading screen still needs work —
+  the end-of-load transition is unpolished and the spinning circular emblem
+  visibly expands when loading ends (recorded in `PROJECT_STATE.md`).
 - **New Game** opens the area viewer **in the same process and SDL window**
   (`dao::runtime::run_area_view`, default area `bhn100ar_castle_cousland`, the Human
   Noble origin — the two measured origin areas load: 57 creatures in Castle Cousland,
