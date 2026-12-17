@@ -166,6 +166,7 @@ void hash_object(Fnv1a64& hasher, const AreaObject& object) {
     hasher.f32(component);
   }
   hash_optional_boolean(hasher, object.active);
+  hash_optional_integer(hasher, object.initial_state);
   hash_optional_integer(hasher, object.room_id);
   hash_optional_text(hasher, object.sound);
   hash_optional_integer(hasher, object.group);

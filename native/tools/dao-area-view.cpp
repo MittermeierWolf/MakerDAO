@@ -3498,7 +3498,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const bool template_key_required = gff3_integer(*document.root, "KeyRequired", 0) != 0;
         const int template_pick_lock =
             static_cast<int>(gff3_integer(*document.root, "PickLock", 0));
-        const bool template_locked = template_key_required || template_pick_lock > 1;
+        const int initial_state = static_cast<int>(object.initial_state.value_or(0));
         const auto found = placeables.models.find(static_cast<std::uint32_t>(*appearance_id));
         if (found == placeables.models.end()) {
           if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
@@ -3617,8 +3617,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                            shifted_placement.m[14]};
           door.orientation = object.orientation;
           door.base = Mat4::multiply(y_up_to_z_up(), shifted_placement);
-          door.useable = template_useable;
-          door.locked = template_locked;
+          door.useable = template_useable && initial_state < 3;
+          // Door state table (StateCnt_Door): 0 Closed_Unlocked, 1
+          // Closed_Locked, 2 Open, 3 Dead, 4 Open_1, 5 Dead_2. The ARE
+          // instance carries the real initial state; the UTP only carries
+          // defaults such as PickLock/KeyRequired.
+          door.locked = initial_state == 1;
+          door.open = initial_state == 2 || initial_state == 4;
+          door.moving = false;
           door.key_required = template_key_required;
           door.pick_lock = template_pick_lock;
           const auto door_bounds = transformed_model_bounds(model, shifted_placement);
@@ -3718,7 +3724,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           prop.object_index = current_object_index;
           prop.tag = object.tag.value_or("");
           prop.useable = template_useable;
-          prop.locked = template_locked;
+          prop.locked = initial_state == 1;
           prop.key_required = template_key_required;
           prop.pick_lock = template_pick_lock;
           const auto bounds = transformed_model_bounds(model, placement);

@@ -2162,16 +2162,18 @@ of reference and data.
   room-model doors (`prp_dbferdrb_01`, `fca_door*`, `fca_corrdr*`) are
   architecture and have no `.utp`/ARE placeable, so they are non-interactive
   decoration. Placeable `.utp` templates define behaviour:
-  - `Useable = 0` -> non-interactive (the game's `*unusable_door*`/`*inactive*`
-    family; not highlighted, `E` ignores it);
-  - `Useable = 1` and (`KeyRequired = 1` or `PickLock > 1`) -> locked;
-  - otherwise openable.
-  In `bhn100ar_castle_cousland`: `bhn100ip_dr_lg_pt` (0/1) and the pantry
-  (0/10000) etc. follow those fields; `bhn000ip_door_double` (`KeyRequired=1`) and
-  the exterior `bhn000ip_door_large_reinfor` are locked; the courtyard
-  `prp_dbferdrb_01` is simply a static room model. `E` now reports
-  `locked (requires key)` or `locked (pick lock level N)` instead of opening, and
-  ignores `Useable = 0` objects.
+  - `Useable = 0` -> non-interactive;
+  - the ARE `InitialState` decides open/closed/locked per placed door (see
+    phase 42.25 below).
+  - **Door initial state (phase 42.25):** the ARE instance's `InitialState` is the
+  real door state (toolset `StateCnt_Door`: `0` closed+unlocked, `1`
+  closed+locked, `2` open, `3` dead, `4` open variant). The UTP `KeyRequired` /
+  `PickLock` are defaults for when the door is locked, not a lock flag. Using
+  `InitialState` makes `bhn000ip_door_double` (state 0) openable — matching the
+  original after the opening dialogue — while the blocking/upstairs/treasury
+  doors (state 1) stay locked and some `dr_lg_pt` / `large_reinfor` doors start
+  open (state 2). `AreaObject` now reads `InitialState` in both the C++ and
+  Python ARE readers (digest updated on both sides).
 - **Blue hover glow (original-like, occlusion-aware):** usable placeables (doors
   and non-door items such as chests, sacks, weapon stand, papers) store a world
   AABB and their per-sub-mesh diffuse textures. The renderer projects the AABB,

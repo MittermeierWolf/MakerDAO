@@ -61,6 +61,7 @@ class AreaObject:
     position: tuple[float, float, float]
     orientation: tuple[float, float, float, float]
     active: bool | None = None
+    initial_state: int | None = None
     room_id: int | None = None
     sound: str | None = None
     group: int | None = None
@@ -113,6 +114,7 @@ def _orientation(struct: Struct3) -> tuple[float, float, float, float]:
 
 def _read_object(kind: str, struct: Struct3) -> AreaObject:
     active = _number(struct, "Active")
+    initial_state = _number(struct, "InitialState")
     room_id = _number(struct, "RoomID1")
     group = _number(struct, "Group")
     return AreaObject(
@@ -122,6 +124,7 @@ def _read_object(kind: str, struct: Struct3) -> AreaObject:
         position=_position(struct),
         orientation=_orientation(struct),
         active=None if active is None else bool(active),
+        initial_state=None if initial_state is None else int(initial_state),
         room_id=None if room_id is None else int(room_id),
         sound=_string(struct, "Sound"),
         group=None if group is None else int(group),
@@ -236,6 +239,7 @@ def _object_to_dict(item: AreaObject) -> dict[str, object]:
         "position": list(item.position),
         "orientation": list(item.orientation),
         "active": item.active,
+        "initial_state": item.initial_state,
         "room_id": item.room_id,
         "sound": item.sound,
         "group": item.group,
