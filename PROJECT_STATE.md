@@ -1938,6 +1938,22 @@ of reference and data.
   frames 2 vs 80 differ in 13,279 central pixels (no player, static camera) —
   the cast is actually moving. **ctest 39/39**, `pytest` 432.
 
+### Completed (phase 42.19 — Vulkan palette arena overflow hid the player)
+
+- **Cause:** the Vulkan backend had a fixed palette arena of 16 × 256 bones
+  (4,096 bone matrices). Animating a full area's NPCs consumed >30k palettes
+  entries per frame; the player is drawn after the cast, so its `palette_base`
+  pointed past the storage buffer and the skinned player vanished (software
+  backend was unaffected).
+- **Fix:** `kPaletteSlots` is now 512 (8 MiB, 512 unique 133-bone actors per
+  frame), consecutive draws sharing one palette pointer reuse the previous slab
+  instead of re-copying 133 matrices per body part, and an out-of-space draw
+  falls back to slab 0 instead of an out-of-range index.
+- **Verified:** Vulkan offscreen at the castle shows the player with hair and
+  full body plus all NPCs; added a `vulkan_render_tests` regression frame with
+  40 distinct 133-bone actor palettes before a final visible skinned draw.
+  **ctest 39/39**, `pytest` 432.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**

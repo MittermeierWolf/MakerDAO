@@ -185,6 +185,44 @@ int main() {
     std::cout << "instanced covered pixels " << covered << '\n';
     CHECK(covered > 4000);
 
+    // Palette arena: 40 animated actors with 133 distinct bone matrices each
+    // overflowed the old 16-slot arena; the last skinned draw (the player in
+    // the shell) pointed past the storage buffer and vanished.
+    {
+      MeshData skinned_body = quad();
+      for (auto& vertex : skinned_body.vertices) {
+        vertex.bones[0] = 0;
+        vertex.weights[0] = 1.0F;
+      }
+      std::vector<std::array<Mat4, 133>> actor_palettes(40);
+      for (auto& actor_palette : actor_palettes) {
+        actor_palette.fill(Mat4{});
+        actor_palette[0] = Mat4::translation(0.2F, 0.0F, 0.0F);
+      }
+      std::array<Mat4, 133> target_palette{};
+      target_palette.fill(Mat4{});
+      target_palette[0] = Mat4::translation(0.0F, 0.0F, 0.0F);
+      DrawItem actor;
+      actor.mesh = &skinned_body;
+      actor.lit = false;
+      actor.colour = Color{120, 120, 120, 255};
+      actor.palette_size = 133;
+      actor.transform = Mat4::translation(10.0F, 0.0F, 0.0F);
+      DrawItem target = actor;
+      target.transform = Mat4{};
+      target.colour = Color{80, 160, 240, 255};
+      target.palette = target_palette.data();
+      vulkan->begin_frame(96, 96, Color{0, 0, 0, 255});
+      for (auto& actor_palette : actor_palettes) {
+        actor.palette = actor_palette.data();
+        vulkan->draw(actor);
+      }
+      vulkan->draw(target);
+      const auto visible_surface = vulkan->resolve();
+      const auto* visible = visible_surface.pixel(48, 48);
+      CHECK(visible != nullptr && visible[2] > 100);
+    }
+
     // Many draws, each with its own texture: a level frame issues dozens of
     // batches, and the area viewer loses colours once it passes ~32 of them. Tile
     // the quads so every draw owns a distinct region and a wrong texture binding
