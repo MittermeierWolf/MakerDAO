@@ -1954,6 +1954,25 @@ of reference and data.
   40 distinct 133-bone actor palettes before a final visible skinned draw.
   **ctest 39/39**, `pytest` 432.
 
+### Completed (phase 42.20 — Vulkan geometry in device-local memory)
+
+- **Cause of the 78% GPU / ~40 fps report:** `VulkanBackend::mesh_slot` allocated
+  every static vertex/index buffer with `HOST_VISIBLE | HOST_COHERENT`, so the
+  GPU streamed the whole level's geometry from system RAM over PCIe each frame.
+  Measured with `DAO_VULKAN_TIMING=1` on `bhn100ar_castle_cousland` (59 rooms,
+  2,146 placements, 195 materials, 40 live NPCs, player): `submit+wait` was
+  14.5–15.4 ms at both 640×480 and 1920×1080 (resolution-independent, as expected
+  for PCIe vertex fetch), frame 21.18 ms / 47 fps; on the 120 Hz display vsync
+  quantized that to ~40 fps.
+- **Fix:** added `VulkanBackend::create_device_buffer`; static mesh buffers now
+  stage once through a host-visible transfer buffer and copy into
+  `DEVICE_LOCAL` VRAM, then the staging allocation is freed. Dynamic HUD meshes
+  (rebuilt per frame, tiny) stay host-visible. Timing diagnostic now reports
+  `submit+wait` separately from `resolve`.
+- **Verified:** full castle `--present` at 1920×1080: frame 8.40 ms / **~119 fps**
+  (vsync-limited on the 120 Hz display), `submit+wait` **0.87 ms** (was 14.5–15.4 ms).
+  `ctest` 39/39, `.venv/bin/pytest` 432 passed.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
