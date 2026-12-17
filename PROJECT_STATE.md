@@ -2274,6 +2274,13 @@ of reference and data.
   `DAO_CAM_DEBUG=1` reports desired/actual distance. Verified at a wall-near
   spot: distances `6 -> 2.02 / 2.18 / 1.13 m` on blocked headings while an open
   heading keeps 6 m; pitch -1.2 clamps the eye above the floor.
+- **Effect materials are not all additive:** rendering every `fxe_*` model made
+  `fxe_swampcloud_p`'s `fx_smoke_vol_blend` (semantic `VolTexBlend`) draw as
+  solid white squares because `fx_smoke_vol.dds` is white RGB with its shape
+  only in alpha. Only materials declaring `Addv` or `ContactSheetAddv` are
+  accepted as additive sprite effects; `VolTexBlend`/`Particle` emitters are
+  skipped until their own blending path exists. Re-rendering the affected
+  alcove shows no white quads.
 - **Verified:** software and Vulkan renders of the hearth and the upward hall
   view (fire grounded/tall; sky + diagonal beams present); `ctest` 39/39;
   `pytest` 432.
