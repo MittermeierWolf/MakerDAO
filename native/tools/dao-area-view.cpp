@@ -579,6 +579,33 @@ struct SkySettings {
   return settings;
 }
 
+/// True when the ``.mao`` declares an additive sprite shader (``Addv`` or
+/// ``ContactSheetAddv``). Other effect materials (``VolTexBlend`` smoke clouds,
+/// ``Particle`` distortion grids) cannot be drawn as additive sprite quads —
+/// e.g. ``fx_smoke_vol.dds`` is white RGB with its shape only in alpha, so
+/// treating it as additive produces solid white squares.
+[[nodiscard]] bool is_additive_fx_material(const ResourceManager& manager,
+                                           std::string_view material_name) {
+  const auto resolution = manager.resolve(std::string(material_name) + ".mao");
+  if (resolution.missing()) {
+    return false;
+  }
+  try {
+    const auto& candidate = *resolution.winner;
+    const auto bytes = dao::content::read_entry_payload(manager.root() / candidate.container,
+                                                        candidate.name);
+    const auto parsed = dao::world::parse_mao(bytes, candidate.name);
+    for (const auto& semantic : parsed.semantics) {
+      if (semantic == "Addv" || semantic == "ContactSheetAddv") {
+        return true;
+      }
+    }
+  } catch (const std::exception&) {
+    return false;
+  }
+  return false;
+}
+
 /// Resolve ``.mao`` by name and decode its diffuse ``.dds`` once.
 [[nodiscard]] bool load_diffuse(const ResourceManager& manager, std::string_view material_name,
                                 dao::render::Texture& texture, bool& alpha_test,
@@ -4267,6 +4294,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const auto build_fx_kind = [&](const std::string& material, int cols, int rows) -> bool {
         if (fx_kinds.find(material) != fx_kinds.end()) {
           return true;
+        }
+        if (!is_additive_fx_material(manager, material)) {
+          return false;
         }
         dao::render::Texture texture;
         bool alpha_test = false;
