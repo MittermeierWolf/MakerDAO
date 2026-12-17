@@ -27,6 +27,8 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
@@ -85,6 +87,10 @@ class NullWorld final : public World {
   std::array<double, 3> gravity() const override { return gravity_; }
   std::size_t body_count() const override { return poses_.size(); }
   std::string_view backend_name() const override { return "null"; }
+  bool raycast(const std::array<double, 3>&, const std::array<double, 3>&, double,
+               RaycastHit&) const override {
+    return false;
+  }
 
  private:
   BodyId next_ = 0;
@@ -445,6 +451,19 @@ class JoltWorld final : public World {
   std::size_t body_count() const override { return system_.GetNumBodies(); }
 
   std::string_view backend_name() const override { return "jolt"; }
+
+  bool raycast(const std::array<double, 3>& origin, const std::array<double, 3>& direction,
+               double max_distance, RaycastHit& hit) const override {
+    JPH::RRayCast ray(to_vec3(origin), to_vec3(direction) * static_cast<float>(max_distance));
+    JPH::RayCastResult result;
+    if (!system_.GetNarrowPhaseQuery().CastRay(ray, result)) {
+      return false;
+    }
+    hit.distance = static_cast<double>(result.mFraction) * max_distance;
+    hit.point = {origin[0] + direction[0] * hit.distance, origin[1] + direction[1] * hit.distance,
+                 origin[2] + direction[2] * hit.distance};
+    return true;
+  }
 
  private:
   static constexpr std::uint32_t kMaxBodies = 65536;

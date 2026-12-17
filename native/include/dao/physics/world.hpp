@@ -77,6 +77,12 @@ struct BodyDesc {
   std::vector<BodyDesc> parts;
 };
 
+/// One world-space point returned by a ray cast.
+struct RaycastHit {
+  double distance = 0.0;              ///< metres along the unit direction
+  std::array<double, 3> point{0.0, 0.0, 0.0};  ///< world position
+};
+
 /// Abstract physics world. Stage 2 ships two backends: a null backend (the
 /// game keeps running on it) and a Jolt backend. Stage 3 feeds the area's
 /// static geometry through ``add_body``.
@@ -97,6 +103,12 @@ class World {
   virtual std::array<double, 3> gravity() const = 0;
   virtual std::size_t body_count() const = 0;
   virtual std::string_view backend_name() const = 0;
+  /// Cast a ray from ``origin`` along the unit ``direction`` up to
+  /// ``max_distance``. Returns true and fills ``hit`` when any static or
+  /// dynamic body is hit; used for hover occlusion and picking.
+  virtual bool raycast(const std::array<double, 3>& origin,
+                       const std::array<double, 3>& direction, double max_distance,
+                       RaycastHit& hit) const = 0;
 };
 
 [[nodiscard]] std::unique_ptr<World> make_null_world();

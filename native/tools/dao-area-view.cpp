@@ -1543,11 +1543,21 @@ struct Accumulator {
         dao::render::DrawItem item;
         item.mesh = &leaf.mesh;
         if (highlight) {
-          item.texture = nullptr;
-          item.lit = false;
-          item.alpha_test = false;
-          item.colour = dao::render::Color{70, 155, 255, 85};
-          item.blend = dao::render::Blend::Alpha;
+          if (leaf.texture.width > 0) {
+            item.texture = &leaf.texture;
+            item.lit = true;
+            item.tint_luminance = true;
+            item.tint[0] = 1.35F;
+            item.tint[1] = 1.10F;
+            item.tint[2] = 2.30F;
+            item.tint[3] = 1.0F;
+            item.alpha_test = leaf.alpha_test;
+            item.blend = dao::render::Blend::Opaque;
+          } else {
+            item.texture = nullptr;
+            item.lit = false;
+            item.colour = dao::render::Color{100, 140, 255, 255};
+          }
           item.debug_name = "hover_glow";
         } else {
           item.texture = leaf.texture.width > 0 ? &leaf.texture : nullptr;
@@ -1575,9 +1585,17 @@ struct Accumulator {
     };
 
     /// A non-door placeable that the template marks as usable: its geometry is
-    /// kept separately so hovering it can draw the same slight blue glow as
-    /// doors/chests in the original.
+    /// kept separately so hovering it can draw the same blue-violet textured
+    /// glow as doors/chests in the original.
     struct InteractableProp {
+    struct Part {
+      dao::render::MeshData mesh;
+      dao::render::Texture texture;
+      dao::render::Texture tint_mask;
+      bool alpha_test = false;
+      int tint_class = 0;
+    };
+
     std::size_t object_index = 0;
     std::string tag;
     bool useable = false;
@@ -1588,7 +1606,7 @@ struct Accumulator {
     std::array<float, 3> bounds_max{};
     std::array<float, 3> render_center{};
     Mat4 base{};
-    dao::render::MeshData mesh;
+    std::vector<Part> parts;
     };
 
     /// One placed NPC kept in model space so its skeleton can idle in real time
@@ -3712,17 +3730,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           prop.render_center = {center_x, center_z, -center_y};
           prop.base = world;
           for (const auto& submesh : model.submeshes) {
-            const auto base_index = static_cast<std::uint32_t>(prop.mesh.vertices.size());
+            InteractableProp::Part part;
+            part.mesh.vertices.reserve(submesh.vertices.size());
             for (const auto& vertex : submesh.vertices) {
               dao::render::Vertex converted;
               converted.px = vertex.px;
               converted.py = vertex.py;
               converted.pz = vertex.pz;
-              prop.mesh.vertices.push_back(converted);
+              part.mesh.vertices.push_back(converted);
             }
-            for (const auto index : submesh.indices) {
-              prop.mesh.indices.push_back(base_index + index);
-            }
+            part.mesh.indices = submesh.indices;
+            static_cast<void>(load_diffuse(manager, submesh.material, part.texture,
+                                           part.alpha_test, part.tint_class, part.tint_mask));
+            prop.parts.push_back(std::move(part));
           }
           interactable_props.push_back(std::move(prop));
         }
@@ -4841,7 +4861,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     int hover_mouse_x = 0;
     int hover_mouse_y = 0;
     bool hover_mouse_valid = false;
-    auto draw_scene = [&](const dao::render::Mat4& view_projection) {
+    std::optional<WalkBody> walk_body;
+    auto draw_scene = [&](const dao::render::Mat4& view_projection,
+                          const std::array<double, 3>& eye_render,
+                          const std::array<double, 3>& target_render) {
       backend.begin_frame(render_width, render_height, dao::render::Color{24, 26, 30, 255});
       for (auto& entry : items) {
         entry.transform = view_projection;
@@ -4861,6 +4884,111 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       int hover_prop = -1;
       float best_area = std::numeric_limits<float>::max();
       if (hover_mouse_valid) {
+        // Mouse ray in render space, converted back to the area's Z-up axes.
+        // Used to refine the AABB hit and to reject objects hidden behind a
+        // wall by casting a ray into the physics world up to the object's AABB.
+        std::array<double, 3> ray_origin_area{0.0, 0.0, 0.0};
+        std::array<double, 3> ray_direction_area{0.0, 0.0, 1.0};
+        bool ray_ready = false;
+        {
+          std::array<double, 3> forward{target_render[0] - eye_render[0],
+                                        target_render[1] - eye_render[1],
+                                        target_render[2] - eye_render[2]};
+          const double forward_len = std::sqrt(forward[0] * forward[0] +
+                                               forward[1] * forward[1] +
+                                               forward[2] * forward[2]);
+          if (forward_len > 1e-9) {
+            for (double& value : forward) {
+              value /= forward_len;
+            }
+            const std::array<double, 3> world_up_render{0.0, 1.0, 0.0};
+            std::array<double, 3> right{
+                forward[1] * world_up_render[2] - forward[2] * world_up_render[1],
+                forward[2] * world_up_render[0] - forward[0] * world_up_render[2],
+                forward[0] * world_up_render[1] - forward[1] * world_up_render[0]};
+            const double right_len = std::sqrt(right[0] * right[0] + right[1] * right[1] +
+                                               right[2] * right[2]);
+            if (right_len > 1e-9) {
+              for (double& value : right) {
+                value /= right_len;
+              }
+              const std::array<double, 3> up{
+                  right[1] * forward[2] - right[2] * forward[1],
+                  right[2] * forward[0] - right[0] * forward[2],
+                  right[0] * forward[1] - right[1] * forward[0]};
+              const double aspect = static_cast<double>(render_width) / render_height;
+              const double tan_half = std::tan(0.45);
+              const double ndc_x =
+                  static_cast<double>(hover_mouse_x) / render_width * 2.0 - 1.0;
+              const double ndc_y =
+                  1.0 - static_cast<double>(hover_mouse_y) / render_height * 2.0;
+              std::array<double, 3> direction{
+                  forward[0] + right[0] * ndc_x * aspect * tan_half + up[0] * ndc_y * tan_half,
+                  forward[1] + right[1] * ndc_x * aspect * tan_half + up[1] * ndc_y * tan_half,
+                  forward[2] + right[2] * ndc_x * aspect * tan_half + up[2] * ndc_y * tan_half};
+              const double direction_len =
+                  std::sqrt(direction[0] * direction[0] + direction[1] * direction[1] +
+                            direction[2] * direction[2]);
+              if (direction_len > 1e-9) {
+                for (double& value : direction) {
+                  value /= direction_len;
+                }
+                ray_origin_area = {eye_render[0], -eye_render[2], eye_render[1]};
+                ray_direction_area = {direction[0], -direction[2], direction[1]};
+                ray_ready = true;
+              }
+            }
+          }
+        }
+        const auto ray_box_near = [&](const std::array<float, 3>& minimum,
+                                      const std::array<float, 3>& maximum,
+                                      double& near_distance) -> bool {
+          if (!ray_ready) {
+            return false;
+          }
+          double t_min = 0.0;
+          double t_max = std::numeric_limits<double>::max();
+          for (int axis = 0; axis < 3; ++axis) {
+            if (std::abs(ray_direction_area[axis]) < 1e-9) {
+              if (ray_origin_area[axis] < minimum[axis] ||
+                  ray_origin_area[axis] > maximum[axis]) {
+                return false;
+              }
+              continue;
+            }
+            double t1 = (minimum[axis] - ray_origin_area[axis]) / ray_direction_area[axis];
+            double t2 = (maximum[axis] - ray_origin_area[axis]) / ray_direction_area[axis];
+            if (t1 > t2) {
+              std::swap(t1, t2);
+            }
+            t_min = std::max(t_min, t1);
+            t_max = std::min(t_max, t2);
+            if (t_min > t_max) {
+              return false;
+            }
+          }
+          if (t_max < 0.0) {
+            return false;
+          }
+          near_distance = std::max(0.0, t_min);
+          return true;
+        };
+        const auto visible = [&](const std::array<float, 3>& minimum,
+                                 const std::array<float, 3>& maximum) -> bool {
+          double near_distance = 0.0;
+          if (!ray_box_near(minimum, maximum, near_distance)) {
+            return false;
+          }
+          if (walk_body && walk_body->world && ray_ready) {
+            dao::physics::RaycastHit hit;
+            if (walk_body->world->raycast(ray_origin_area, ray_direction_area,
+                                          near_distance, hit) &&
+                hit.distance < near_distance - 0.08) {
+              return false;
+            }
+          }
+          return true;
+        };
         const auto hit_bounds = [&](const std::array<float, 3>& minimum,
                                     const std::array<float, 3>& maximum) -> bool {
           float min_x = std::numeric_limits<float>::max();
@@ -4895,6 +5023,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               static_cast<float>(hover_mouse_y) > max_y + pad) {
             return false;
           }
+          if (!visible(minimum, maximum)) {
+            return false;
+          }
           const float area = std::max(1.0F, max_x - min_x) * std::max(1.0F, max_y - min_y);
           if (area < best_area) {
             best_area = area;
@@ -4914,7 +5045,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         for (std::size_t index = 0; index < interactable_props.size(); ++index) {
           const auto& prop = interactable_props[index];
-          if (!prop.useable || prop.mesh.indices.empty()) {
+          if (!prop.useable || prop.parts.empty()) {
             continue;
           }
           if (hit_bounds(prop.bounds_min, prop.bounds_max)) {
@@ -4923,7 +5054,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
         }
       }
-      const auto draw_glow_mesh = [&](const dao::render::MeshData& mesh, const Mat4& world_base,
+      const auto draw_glow_part = [&](const dao::render::MeshData& mesh,
+                                      const dao::render::Texture* texture,
+                                      const Mat4& world_base,
                                       const std::array<float, 3>& center) {
         const float scale = 1.015F;
         Mat4 scale_around{};
@@ -4936,13 +5069,23 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const Mat4 world = Mat4::multiply(scale_around, world_base);
         dao::render::DrawItem item;
         item.mesh = &mesh;
-        item.texture = nullptr;
+        if (texture != nullptr && texture->width > 0) {
+          item.texture = texture;
+          item.lit = true;
+          item.tint_luminance = true;
+          item.tint[0] = 1.35F;
+          item.tint[1] = 1.10F;
+          item.tint[2] = 2.30F;
+          item.tint[3] = 1.0F;
+        } else {
+          item.texture = nullptr;
+          item.lit = false;
+          item.colour = dao::render::Color{100, 140, 255, 255};
+        }
         item.transform = Mat4::multiply(view_projection, world);
         item.normals = Mat4{};
-        item.lit = false;
         item.alpha_test = false;
-        item.colour = dao::render::Color{70, 155, 255, 85};
-        item.blend = dao::render::Blend::Alpha;
+        item.blend = dao::render::Blend::Opaque;
         item.debug_name = "hover_glow";
         backend.draw(item);
       };
@@ -4950,10 +5093,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         doors[static_cast<std::size_t>(hover_door)].draw_highlight(backend, view_projection);
       } else if (hover_prop >= 0) {
         const auto& prop = interactable_props[static_cast<std::size_t>(hover_prop)];
-        draw_glow_mesh(prop.mesh, prop.base, prop.render_center);
+        for (const auto& part : prop.parts) {
+          draw_glow_part(part.mesh, part.texture.width > 0 ? &part.texture : nullptr, prop.base,
+                         prop.render_center);
+        }
       }
     };
-    draw_scene(projection);
+    draw_scene(projection, {0.0, 0.0, 0.0}, {0.0, 0.0, -1.0});
 
     if (interactive) {
 #ifdef DAO_HAVE_SDL
@@ -5105,7 +5251,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       double blocked = 0.0;
       // The walking capsule over the area's collision; built on the first step on
       // foot so the free camera never pays for the physics world.
-      std::optional<WalkBody> walk_body;
       std::vector<dao::world::TriggerVolume> trigger_volumes;
       std::vector<bool> trigger_inside;
       bool triggers_ready = false;
@@ -5126,6 +5271,27 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               *walk_body->world, door.collision, false);
         }
       };
+      auto ensure_walk_body = [&]() {
+        if (walk_body) {
+          return;
+        }
+        walk_body = build_walk_body(manager, area, area_env,
+                                    {player_x, player_y, player_z}, &door_object_indices);
+        walk_body->settle();
+        attach_door_colliders();
+        player_z = walk_body->position()[2];
+        trigger_volumes = dao::world::read_trigger_volumes(area);
+        trigger_inside.assign(trigger_volumes.size(), false);
+        triggers_ready = true;
+        if (std::getenv("DAO_WALK_DEBUG") != nullptr) {
+          std::printf("walk: physics %s bodies %zu at (%.2f, %.2f, %.2f)\n",
+                      walk_body->collisions ? "jolt" : "null",
+                      walk_body->world->body_count(), player_x, player_y, player_z);
+        }
+      };
+      // Built before the first frame so hover picking can ray-cast against the
+      // same static world that the capsule walks in.
+      ensure_walk_body();
 
       // ``DAO_SIM_INPUT`` injects synthetic key events into the real handler, so
       // the input path can be exercised without a keyboard: "5:f:1,6:f:0".
@@ -5403,7 +5569,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const std::array<double, 3> look_target{fly_eye[0] + look[0], fly_eye[1] + look[1],
                                                   fly_eye[2] + look[2]};
           player_body.advance_animation(dt, false, jogging);
-          draw_scene(build_view(fly_eye, look_target));
+          draw_scene(build_view(fly_eye, look_target), fly_eye, look_target);
         } else {
           if (interact_requested && !dialogue.active()) {
             const auto distance_to_bounds = [](const std::array<float, 3>& minimum,
@@ -5501,21 +5667,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const double dy =
               (std::cos(cam_yaw) * move_forward - std::sin(cam_yaw) * move_side) * move_speed * dt;
           if (dx != 0.0 || dy != 0.0) {
-            if (!walk_body) {
-              walk_body = build_walk_body(manager, area, area_env,
-                                          {player_x, player_y, player_z}, &door_object_indices);
-              walk_body->settle();
-              attach_door_colliders();
-              player_z = walk_body->position()[2];
-              trigger_volumes = dao::world::read_trigger_volumes(area);
-              trigger_inside.assign(trigger_volumes.size(), false);
-              triggers_ready = true;
-              if (std::getenv("DAO_WALK_DEBUG") != nullptr) {
-                std::printf("walk: physics %s bodies %zu at (%.2f, %.2f, %.2f)\n",
-                            walk_body->collisions ? "jolt" : "null",
-                            walk_body->world->body_count(), player_x, player_y, player_z);
-              }
-            }
+            ensure_walk_body();
             const double step_length = std::hypot(dx, dy);
             const std::array<double, 3> direction{dx / step_length, dy / step_length, 0.0};
             // The nav grid is only a fallback for the null physics backend; with
@@ -5573,7 +5725,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const std::array<double, 3> walk_target{player_x, player_z + 1.5, -player_y};
           const double follow_distance = std::max(2.0, static_cast<double>(distance));
           player_body.advance_animation(dt, player_moving, jogging);
-          draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, follow_distance));
+          const auto walk_eye = orbit_eye(walk_target, cam_yaw, cam_pitch, follow_distance);
+          draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, follow_distance), walk_eye,
+                     walk_target);
         }
 
         {

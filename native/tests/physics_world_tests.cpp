@@ -493,6 +493,32 @@ void test_placeable_bodies() {
   }
 }
 
+void test_raycast() {
+  using namespace dao::physics;
+  RaycastHit hit;
+  auto null_world = make_null_world();
+  check(!null_world->raycast({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, 20.0, hit),
+        "null raycast reports no hit");
+
+  auto world = make_jolt_world();
+  BodyDesc wall;
+  wall.shape = BodyShape::box;
+  wall.dynamic = false;
+  wall.half_extents = {0.5, 0.5, 2.0};
+  wall.pose = kIdentityPose;
+  wall.pose[9] = 5.0;
+  world->add_body(wall);
+
+  check(world->raycast({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, 20.0, hit),
+        "jolt raycast hits the wall");
+  check(near(hit.distance, 4.5, 0.05), "jolt raycast distance reaches the wall face");
+  check(near(hit.point[0], 4.5, 0.05), "jolt raycast returns the hit point");
+  check(!world->raycast({0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 20.0, hit),
+        "jolt raycast misses when pointing away");
+  check(!world->raycast({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, 4.0, hit),
+        "jolt raycast respects max distance");
+}
+
 }  // namespace
 
 int main() {
@@ -506,6 +532,7 @@ int main() {
   test_compound_actor_body();
   test_static_actor_body_blocks_character();
   test_placeable_bodies();
+  test_raycast();
 
   if (failures != 0) {
     std::cerr << failures << " failure(s)\n";
