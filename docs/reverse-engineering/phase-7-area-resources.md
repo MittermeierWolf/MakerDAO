@@ -725,6 +725,32 @@ environments (`hrt201d`, `lak303d`, `den200d`, `orz100d`, `brc300d`, `lak300d`)
 was found. The atlas is baked irradiance only (the diffuse texture is still
 required); its alpha channel is an island/padding mask, not opacity.
 
+## FX emitter records (`fxe_*` `nemt`) and sky/sunbeams
+
+`fxe_*` effect `.mmh` files are generic GFF4 hierarchies (`GOB` -> effect group
+-> `nemt` emitters). The nested generic `6999` list gives each emitter's local
+`trsl` (`6047`), `rota` (`6048`), spawn shape (`6285`/`6286` radius/`6287`
+height/`6288` axis), and `amap` (`6039` count plus `amel` keys `6040` time,
+`6041` Y scale, `6042` X scale, `6043` RGBA colour/alpha). Direct emitter fields:
+`6011` particle count, `6013` lifetime, `6279` colour/alpha, `6280`/`6281` base
+sprite width/height, `6180` sheet fps, `6181` rows, `6182` columns. Particle
+sprites are **centred** on the emitter position (not bottom-anchored); the
+`fxe_fire_l_ns_p` root is at the effect centre height and FireBase z 0.814 lands
+on the log pile only when the quad is centred. Materials use the original
+contact sheets: `fx_fireflamefb03_add` (8x4), `fx_firetorchfb_add` (8x4),
+`fx_fireringfb_add` (4x4), `dotblur_add` (1x1, white RGB + alpha mask to
+premultiply for additive), `fxe_day_sunshine` (2x2), `fxe_day_beam` (1x1, 6x1
+oriented streak cards), `fxe_day_dust_shine` (2x2).
+
+The ARL `EnvAreaSkydomeModel` (`3025`) is `sb_day` for `hrt201d`; `sb_day.msh`
+has SkyDay (`Sky.mat`, procedural) and Clouds02 (`CloudMaterial`) sub-meshes.
+Its dome is radius 30 around the origin, so it is camera-centred and drawn first
+with depth test off; `EnvAreaSunlightDirection` (`3150`) and `SunlightColor`
+(`3152`) plus the atmosphere colour drive the sky/sun glow. `fxe_sunbeam_s_p`
+places `sun` (10), `beam` (15) and `beam_15` (8) particles plus dust emitters at
+z ~7–11; with the emitter quaternion (`6048`) the tall 6x1 streak cards form the
+broad diagonal shafts seen in the original hall.
+
 ## Limitations
 
 - The meaning of `AreaGridData`, `AreaGridLink` and `AreaGridLinkID` has not yet

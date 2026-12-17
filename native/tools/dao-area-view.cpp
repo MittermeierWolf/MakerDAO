@@ -256,13 +256,40 @@ struct ModelBounds {
   return texture.width > 0 && texture.height > 0;
 }
 
-/// One ``nemt`` emitter in a ``fxe_*`` effect hierarchy: its material model
-/// and its local translation inside the effect.
+/// One animation key from a ``nemt`` emitter's ``amap``: time fraction, scale
+/// factors and the colour/alpha ramp (fields 6040-6043).
+struct FxCurveKey {
+  float time = 0.0F;
+  float scale_y = 1.0F;
+  float scale_x = 1.0F;
+  float r = 1.0F;
+  float g = 1.0F;
+  float b = 1.0F;
+  float a = 1.0F;
+};
+
+/// One ``nemt`` emitter in a ``fxe_*`` effect hierarchy. The values are the
+/// original fields: particle count (6011), lifetime (6013), base sprite size
+/// (6280/6281), spawn cylinder radius/height (6286/6287), sheet rows/columns
+/// (6181/6182), playback fps (6180), and the local transform/curve inside the
+/// generic 6999 list (6047/6048/6039... followed by 6040-6043 keys).
 struct FxEmitterDef {
   std::string name;
   std::string model;
   std::string material_library;
   std::array<float, 3> offset{0.0F, 0.0F, 0.0F};
+  std::array<float, 4> rotation{0.0F, 0.0F, 0.0F, 1.0F};
+  int particle_count = 1;
+  float lifetime = 1.0F;
+  float spawn_radius = 0.0F;
+  float spawn_height = 0.0F;
+  float base_width = 1.0F;
+  float base_height = 1.0F;
+  std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F};
+  int sheet_rows = 1;
+  int sheet_cols = 1;
+  float fps = 0.0F;
+  std::vector<FxCurveKey> keys;
 };
 
 [[nodiscard]] std::string trimmed_text(const std::string& text) {
@@ -277,6 +304,114 @@ struct FxEmitterDef {
   return text.substr(0, end);
 }
 
+[[nodiscard]] float fx_number(const dao::gff4::FieldValue4* field, float fallback) {
+  if (field == nullptr) {
+    return fallback;
+  }
+  if (field->value.kind == dao::gff4::ValueKind::integer) {
+    return static_cast<float>(field->value.integer);
+  }
+  if (field->value.kind == dao::gff4::ValueKind::number) {
+    return static_cast<float>(field->value.number);
+  }
+  return fallback;
+}
+
+[[nodiscard]] std::array<float, 4> fx_vector4(const dao::gff4::FieldValue4* field,
+                                              std::array<float, 4> fallback) {
+  if (field == nullptr || field->value.numbers.size() < 4) {
+    return fallback;
+  }
+  return {static_cast<float>(field->value.numbers[0]),
+          static_cast<float>(field->value.numbers[1]),
+          static_cast<float>(field->value.numbers[2]),
+          static_cast<float>(field->value.numbers[3])};
+}
+
+[[nodiscard]] std::array<float, 3> fx_vector3(const dao::gff4::FieldValue4* field,
+                                              std::array<float, 3> fallback) {
+  if (field == nullptr || field->value.numbers.size() < 3) {
+    return fallback;
+  }
+  return {static_cast<float>(field->value.numbers[0]),
+          static_cast<float>(field->value.numbers[1]),
+          static_cast<float>(field->value.numbers[2])};
+}
+
+void read_fx_curve(const dao::gff4::Struct4& amap, FxEmitterDef& emitter) {
+  const auto* entries = amap.get(6999);
+  if (entries == nullptr || entries->value.kind != dao::gff4::ValueKind::struct_value ||
+      !entries->value.structure) {
+    return;
+  }
+  for (const auto& child : entries->value.structure->fields) {
+    if (child.value.kind != dao::gff4::ValueKind::struct_value ||
+        !child.value.structure) {
+      continue;
+    }
+    const auto& key = *child.value.structure;
+    FxCurveKey curve;
+    curve.time = fx_number(key.get(6040), 0.0F);
+    curve.scale_y = fx_number(key.get(6041), 1.0F);
+    curve.scale_x = fx_number(key.get(6042), 1.0F);
+    const auto color = fx_vector4(key.get(6043), {1.0F, 1.0F, 1.0F, 1.0F});
+    curve.r = color[0];
+    curve.g = color[1];
+    curve.b = color[2];
+    curve.a = color[3];
+    emitter.keys.push_back(curve);
+  }
+}
+
+void parse_fx_emitter(const dao::gff4::Struct4& structure, FxEmitterDef& emitter) {
+  if (const auto* name_field = structure.get(6000);
+      name_field != nullptr && name_field->value.kind == dao::gff4::ValueKind::text) {
+    emitter.name = trimmed_text(name_field->value.text);
+  }
+  emitter.particle_count =
+      std::max(1, static_cast<int>(std::lround(fx_number(structure.get(6011), 1.0F))));
+  emitter.lifetime = std::max(0.05F, fx_number(structure.get(6013), 1.0F));
+  emitter.base_width = std::max(0.01F, fx_number(structure.get(6280), 1.0F));
+  emitter.base_height = std::max(0.01F, fx_number(structure.get(6281), 1.0F));
+  emitter.color = fx_vector4(structure.get(6279), {1.0F, 1.0F, 1.0F, 1.0F});
+  emitter.fps = std::max(0.0F, fx_number(structure.get(6180), 0.0F));
+  emitter.sheet_rows =
+      std::max(1, static_cast<int>(std::lround(fx_number(structure.get(6181), 1.0F))));
+  emitter.sheet_cols =
+      std::max(1, static_cast<int>(std::lround(fx_number(structure.get(6182), 1.0F))));
+  const auto* extra = structure.get(6999);
+  if (extra == nullptr || extra->value.kind != dao::gff4::ValueKind::struct_value ||
+      !extra->value.structure) {
+    return;
+  }
+  for (const auto& child_field : extra->value.structure->fields) {
+    if (child_field.value.kind != dao::gff4::ValueKind::struct_value ||
+        !child_field.value.structure) {
+      continue;
+    }
+    const auto& child = *child_field.value.structure;
+    if (const auto* translation = child.get(6047); translation != nullptr) {
+      emitter.offset = fx_vector3(translation, {0.0F, 0.0F, 0.0F});
+    }
+    if (const auto* rotation = child.get(6048); rotation != nullptr) {
+      const auto quat = fx_vector4(rotation, {0.0F, 0.0F, 0.0F, 1.0F});
+      const float length = std::sqrt(quat[0] * quat[0] + quat[1] * quat[1] +
+                                     quat[2] * quat[2] + quat[3] * quat[3]);
+      if (length > 1e-5F) {
+        emitter.rotation = {quat[0] / length, quat[1] / length, quat[2] / length,
+                            quat[3] / length};
+      }
+    }
+    if (child.get(6285) != nullptr) {
+      emitter.spawn_radius = std::max(0.0F, fx_number(child.get(6286), 0.0F));
+      emitter.spawn_height = std::max(0.0F, fx_number(child.get(6287), 0.0F));
+    }
+    if (child.get(6039) != nullptr) {
+      read_fx_curve(child, emitter);
+    }
+  }
+}
+
 void collect_fx_emitters(const dao::gff4::Struct4& structure,
                          std::vector<FxEmitterDef>& out) {
   const auto* model_field = structure.get(6001);
@@ -287,17 +422,7 @@ void collect_fx_emitters(const dao::gff4::Struct4& structure,
     if (mal_field != nullptr && mal_field->value.kind == dao::gff4::ValueKind::text) {
       emitter.material_library = trimmed_text(mal_field->value.text);
     }
-    if (const auto* name_field = structure.get(6000);
-        name_field != nullptr && name_field->value.kind == dao::gff4::ValueKind::text) {
-      emitter.name = trimmed_text(name_field->value.text);
-    }
-    if (const auto* translation = structure.get(6047);
-        translation != nullptr && translation->value.kind == dao::gff4::ValueKind::numbers &&
-        translation->value.numbers.size() >= 3) {
-      emitter.offset = {static_cast<float>(translation->value.numbers[0]),
-                        static_cast<float>(translation->value.numbers[1]),
-                        static_cast<float>(translation->value.numbers[2])};
-    }
+    parse_fx_emitter(structure, emitter);
     if (!emitter.model.empty()) {
       out.push_back(std::move(emitter));
     }
@@ -314,6 +439,144 @@ void collect_fx_emitters(const dao::gff4::Struct4& structure,
       }
     }
   }
+}
+
+[[nodiscard]] std::array<float, 3> fx_transform_point(
+    const Mat4& matrix, const std::array<float, 3>& point) {
+  return {matrix.m[0] * point[0] + matrix.m[4] * point[1] + matrix.m[8] * point[2] +
+              matrix.m[12],
+          matrix.m[1] * point[0] + matrix.m[5] * point[1] + matrix.m[9] * point[2] +
+              matrix.m[13],
+          matrix.m[2] * point[0] + matrix.m[6] * point[1] + matrix.m[10] * point[2] +
+              matrix.m[14]};
+}
+
+[[nodiscard]] std::array<float, 3> fx_transform_direction(
+    const Mat4& matrix, const std::array<float, 3>& direction) {
+  return {matrix.m[0] * direction[0] + matrix.m[4] * direction[1] +
+              matrix.m[8] * direction[2],
+          matrix.m[1] * direction[0] + matrix.m[5] * direction[1] +
+              matrix.m[9] * direction[2],
+          matrix.m[2] * direction[0] + matrix.m[6] * direction[1] +
+              matrix.m[10] * direction[2]};
+}
+
+[[nodiscard]] std::array<float, 3> fx_normalise(std::array<float, 3> value) {
+  const float length =
+      std::sqrt(value[0] * value[0] + value[1] * value[1] + value[2] * value[2]);
+  if (length > 1e-6F) {
+    value[0] /= length;
+    value[1] /= length;
+    value[2] /= length;
+  }
+  return value;
+}
+
+[[nodiscard]] std::array<float, 3> fx_rotate(const std::array<float, 4>& quat,
+                                             const std::array<float, 3>& value) {
+  const std::array<float, 3> q{quat[0], quat[1], quat[2]};
+  const float w = quat[3];
+  const std::array<float, 3> cross1{q[1] * value[2] - q[2] * value[1],
+                                    q[2] * value[0] - q[0] * value[2],
+                                    q[0] * value[1] - q[1] * value[0]};
+  const std::array<float, 3> cross2{q[1] * cross1[2] - q[2] * cross1[1],
+                                    q[2] * cross1[0] - q[0] * cross1[2],
+                                    q[0] * cross1[1] - q[1] * cross1[0]};
+  return {value[0] + 2.0F * (w * cross1[0] + cross2[0]),
+          value[1] + 2.0F * (w * cross1[1] + cross2[1]),
+          value[2] + 2.0F * (w * cross1[2] + cross2[2])};
+}
+
+[[nodiscard]] float fx_hash01(std::uint32_t seed) {
+  seed ^= seed << 13;
+  seed ^= seed >> 17;
+  seed ^= seed << 5;
+  return static_cast<float>(seed & 0x00FFFFFFU) / 16777216.0F;
+}
+
+template <typename Emitter>
+void fx_eval_curve_ext(const Emitter& emitter, float age, float& scale_x, float& scale_y,
+                       std::array<float, 4>& color) {
+  scale_x = 1.0F;
+  scale_y = 1.0F;
+  color = {1.0F, 1.0F, 1.0F, 1.0F};
+  if (emitter.keys.empty()) {
+    color = emitter.color;
+    return;
+  }
+  const auto sample = [](const FxCurveKey& key) {
+    return std::array<float, 6>{key.scale_y, key.scale_x, key.r, key.g, key.b, key.a};
+  };
+  const float t = std::clamp(age, 0.0F, 1.0F);
+  auto previous = emitter.keys.front();
+  if (t <= previous.time) {
+    scale_y = previous.scale_y;
+    scale_x = previous.scale_x;
+    color = {previous.r, previous.g, previous.b, previous.a};
+    color[0] *= emitter.color[0];
+    color[1] *= emitter.color[1];
+    color[2] *= emitter.color[2];
+    color[3] *= emitter.color[3];
+    return;
+  }
+  for (const auto& key : emitter.keys) {
+    if (t <= key.time && key.time > previous.time) {
+      const float span = key.time - previous.time;
+      const float f = (t - previous.time) / span;
+      const auto a = sample(previous);
+      const auto b = sample(key);
+      scale_y = a[0] + (b[0] - a[0]) * f;
+      scale_x = a[1] + (b[1] - a[1]) * f;
+      color = {a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f,
+               a[4] + (b[4] - a[4]) * f, a[5] + (b[5] - a[5]) * f};
+      color[0] *= emitter.color[0];
+      color[1] *= emitter.color[1];
+      color[2] *= emitter.color[2];
+      color[3] *= emitter.color[3];
+      return;
+    }
+    previous = key;
+  }
+  scale_y = previous.scale_y;
+  scale_x = previous.scale_x;
+  color = {previous.r * emitter.color[0], previous.g * emitter.color[1],
+           previous.b * emitter.color[2], previous.a * emitter.color[3]};
+}
+
+struct SkySettings {
+  std::string skydome_model;
+  std::array<float, 3> sun_direction{0.0F, 0.0F, -1.0F};
+  std::array<float, 3> sun_color{1.0F, 1.0F, 1.0F};
+};
+
+[[nodiscard]] SkySettings read_sky_settings(const std::filesystem::path& path) {
+  SkySettings settings;
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    return settings;
+  }
+  std::vector<char> bytes((std::istreambuf_iterator<char>(input)),
+                          std::istreambuf_iterator<char>());
+  if (bytes.size() < 16) {
+    return settings;
+  }
+  dao::gff4::LabelSet labels{3025, 3150, 3152};
+  try {
+    const auto document = dao::gff4::parse_gff4_selected(
+        std::as_bytes(std::span(bytes.data(), bytes.size())), &labels, {}, path.string());
+    if (!document.top_level) {
+      return settings;
+    }
+    if (const auto* field = document.top_level->get(3025);
+        field != nullptr && field->value.kind == dao::gff4::ValueKind::text) {
+      settings.skydome_model = trimmed_text(field->value.text);
+    }
+    settings.sun_direction = fx_vector3(document.top_level->get(3150), settings.sun_direction);
+    settings.sun_color = fx_vector3(document.top_level->get(3152), settings.sun_color);
+  } catch (const std::exception&) {
+    settings = SkySettings{};
+  }
+  return settings;
 }
 
 /// Resolve ``.mao`` by name and decode its diffuse ``.dds`` once.
@@ -3938,26 +4201,41 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         std::cerr << "props appended, batches " << accumulator.batches.size() << '\n';
       }
     }
-    /// Live fire sprites from ``fxe_fire_*`` models: emitters parsed from the
-    /// effect hierarchy, each using the original contact-sheet texture and
-    /// additive blending.
-    struct FireInstance {
+    /// Live effect sprites from ``fxe_*`` models (fire and sunbeams): emitters
+    /// parsed from the effect hierarchy with their original counts, particle
+    /// sizes, spawn volumes, transforms and colour/scale curves.
+    struct FxInstance {
       std::string kind;
-      std::array<float, 3> position{0.0F, 0.0F, 0.0F};
-      float width = 1.0F;
-      float height = 1.0F;
-      float phase = 0.0F;
+      std::string name;
+      std::string source;
+      Mat4 world{};
+      std::array<float, 3> local_offset{0.0F, 0.0F, 0.0F};
+      std::array<float, 4> local_rotation{0.0F, 0.0F, 0.0F, 1.0F};
+      int particle_count = 1;
+      float lifetime = 1.0F;
+      float spawn_radius = 0.0F;
+      float spawn_height = 0.0F;
+      float base_width = 1.0F;
+      float base_height = 1.0F;
+      std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F};
+      float fps = 0.0F;
+      std::vector<FxCurveKey> keys;
+      bool oriented = false;
+      float scale = 1.0F;
+      float brightness = 1.0F;
+      std::uint32_t seed = 0;
     };
-    struct FireKind {
+    struct FxKind {
       std::string material;
-      int cols = 1;
-      int rows = 1;
-      float tint[3] = {1.0F, 1.0F, 1.0F};
       std::vector<dao::render::MeshData> frames;
     };
-    std::vector<FireInstance> fire_instances;
-    std::map<std::string, FireKind> fire_kinds;
-    std::map<std::string, dao::render::Texture> fire_textures;
+    std::vector<FxInstance> fx_instances;
+    std::map<std::string, FxKind> fx_kinds;
+    std::map<std::string, dao::render::Texture> fx_textures;
+    dao::render::MeshData sky_mesh;
+    dao::render::Texture sky_texture;
+    bool has_sky = false;
+    bool sky_textured = false;
     if (render_rooms) {
       // The ARE names its environment (``Layout``); the rooms are
       // ``<env>_*.rml`` inside the env container. Geometry is static, so it is
@@ -3986,10 +4264,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       std::map<std::string, std::map<std::string, std::string>> room_suffixes;
       // Baked room lightmap atlases (``hrt201d_Room400.dds`` and friends).
       std::map<std::string, dao::render::Texture> lightmap_textures;
-      const auto build_fire_kind = [&](const std::string& material, int cols, int rows,
-                                       float tint_r, float tint_g, float tint_b) {
-        if (fire_kinds.find(material) != fire_kinds.end()) {
-          return;
+      const auto build_fx_kind = [&](const std::string& material, int cols, int rows) -> bool {
+        if (fx_kinds.find(material) != fx_kinds.end()) {
+          return true;
         }
         dao::render::Texture texture;
         bool alpha_test = false;
@@ -3997,16 +4274,22 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         dao::render::Texture mask;
         if (!load_diffuse(manager, material, texture, alpha_test, alpha_class, mask) ||
             texture.width <= 0 || texture.height <= 0) {
-          return;
+          return false;
         }
-        FireKind kind;
+        if (material.find("dotblur") != std::string::npos) {
+          // dot_blur.dds is a white RGB disc with the shape in alpha; additive
+          // blending has no alpha, so premultiply it into the colour.
+          for (std::size_t pixel = 0; pixel + 3 < texture.rgba.size(); pixel += 4) {
+            const float alpha = static_cast<float>(texture.rgba[pixel + 3]) / 255.0F;
+            for (int channel = 0; channel < 3; ++channel) {
+              texture.rgba[pixel + channel] = static_cast<std::uint8_t>(
+                  static_cast<float>(texture.rgba[pixel + channel]) * alpha);
+            }
+          }
+        }
+        FxKind kind;
         kind.material = material;
-        kind.cols = cols;
-        kind.rows = rows;
-        kind.tint[0] = tint_r;
-        kind.tint[1] = tint_g;
-        kind.tint[2] = tint_b;
-        const int frame_count = cols * rows;
+        const int frame_count = std::max(1, cols) * std::max(1, rows);
         kind.frames.reserve(static_cast<std::size_t>(frame_count));
         for (int frame = 0; frame < frame_count; ++frame) {
           const int col = frame % cols;
@@ -4016,45 +4299,39 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const float du = 1.0F / static_cast<float>(cols);
           const float dv = 1.0F / static_cast<float>(rows);
           dao::render::MeshData mesh;
-          const auto add_quad = [&](bool yz_plane) {
-            const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
-            const std::array<std::array<float, 3>, 4> corners = {{
-                {yz_plane ? 0.0F : -0.5F, yz_plane ? -0.5F : 0.0F, 0.0F},
-                {yz_plane ? 0.0F : 0.5F, yz_plane ? 0.5F : 0.0F, 0.0F},
-                {yz_plane ? 0.0F : 0.5F, yz_plane ? 0.5F : 0.0F, 1.0F},
-                {yz_plane ? 0.0F : -0.5F, yz_plane ? -0.5F : 0.0F, 1.0F},
-            }};
-            const std::array<std::array<float, 2>, 4> uvs = {{
-                {u0, v0 + dv},
-                {u0 + du, v0 + dv},
-                {u0 + du, v0},
-                {u0, v0},
-            }};
-            for (std::size_t corner = 0; corner < 4; ++corner) {
-              dao::render::Vertex vertex;
-              vertex.px = corners[corner][0];
-              vertex.py = corners[corner][1];
-              vertex.pz = corners[corner][2];
-              vertex.nx = 0.0F;
-              vertex.ny = 0.0F;
-              vertex.nz = 1.0F;
-              vertex.u = uvs[corner][0];
-              vertex.v = uvs[corner][1];
-              mesh.vertices.push_back(vertex);
-            }
-            mesh.indices.push_back(base);
-            mesh.indices.push_back(base + 1);
-            mesh.indices.push_back(base + 2);
-            mesh.indices.push_back(base);
-            mesh.indices.push_back(base + 2);
-            mesh.indices.push_back(base + 3);
-          };
-          add_quad(false);
-          add_quad(true);
+          // Unit billboard in render space: X is width, Y is height (centred on
+          // the emitter position, -0.5 bottom to +0.5 top), Z is unused; the
+          // per-particle transform orients it.
+          const std::array<std::array<float, 3>, 4> corners = {{
+              {-0.5F, -0.5F, 0.0F},
+              {0.5F, -0.5F, 0.0F},
+              {0.5F, 0.5F, 0.0F},
+              {-0.5F, 0.5F, 0.0F},
+          }};
+          const std::array<std::array<float, 2>, 4> uvs = {{
+              {u0, v0 + dv},
+              {u0 + du, v0 + dv},
+              {u0 + du, v0},
+              {u0, v0},
+          }};
+          for (std::size_t corner = 0; corner < 4; ++corner) {
+            dao::render::Vertex vertex;
+            vertex.px = corners[corner][0];
+            vertex.py = corners[corner][1];
+            vertex.pz = corners[corner][2];
+            vertex.nx = 0.0F;
+            vertex.ny = 0.0F;
+            vertex.nz = 1.0F;
+            vertex.u = uvs[corner][0];
+            vertex.v = uvs[corner][1];
+            mesh.vertices.push_back(vertex);
+          }
+          mesh.indices = {0, 1, 2, 0, 2, 3};
           kind.frames.push_back(std::move(mesh));
         }
-        fire_textures.emplace(material, std::move(texture));
-        fire_kinds.emplace(material, std::move(kind));
+        fx_textures.emplace(material, std::move(texture));
+        fx_kinds.emplace(material, std::move(kind));
+        return true;
       };
       std::size_t cache_hits = 0;
       // Rooms list some models twice at the identical transform (21 in this
@@ -4162,7 +4439,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               if (mesh_name.size() < 4 || mesh_name.compare(mesh_name.size() - 4, 4, ".mmh") != 0) {
                 mesh_name += ".mmh";
               }
-              if (mesh_name.rfind("fxe_fire", 0) == 0) {
+              if (mesh_name.rfind("fxe_", 0) == 0) {
                 try {
                   const auto fx_resolution = manager.resolve(mesh_name);
                   if (!fx_resolution.missing()) {
@@ -4172,53 +4449,74 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     if (fx_file.top_level) {
                       collect_fx_emitters(*fx_file.top_level, emitters);
                     }
-                    const auto fire_world =
+                    const auto fx_world =
                         Mat4::multiply(y_up_to_z_up(),
                                        room_model_matrix(layout, model, room_scale));
-                    const float model_scale =
-                        static_cast<float>(model.scale.value_or(1.0)) *
-                        (mesh_name.find("small") != std::string::npos ? 0.45F : 1.0F);
+                    float scale = 1.0F;
+                    {
+                      const auto axis = fx_transform_direction(fx_world, {1.0F, 0.0F, 0.0F});
+                      scale = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] +
+                                        axis[2] * axis[2]);
+                      if (scale < 1e-4F) {
+                        scale = 1.0F;
+                      }
+                    }
                     for (const auto& emitter : emitters) {
                       std::string emitter_model = emitter.model;
                       std::transform(emitter_model.begin(), emitter_model.end(),
                                      emitter_model.begin(),
                                      [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                      int cols = 0;
-                      int rows = 0;
-                      float width = 0.0F;
-                      float height = 0.0F;
-                      float tr = 1.0F, tg = 1.0F, tb = 1.0F;
-                      if (emitter_model.find("fireflame") != std::string::npos) {
-                        build_fire_kind(emitter_model, 8, 4, 1.45F, 0.78F, 0.26F);
-                        cols = 8; rows = 4; width = 1.35F; height = 1.0F;
-                        tr = 1.45F; tg = 0.78F; tb = 0.26F;
-                      } else if (emitter_model.find("firetorch") != std::string::npos) {
-                        build_fire_kind(emitter_model, 8, 4, 1.35F, 0.72F, 0.24F);
-                        cols = 8; rows = 4; width = 0.75F; height = 1.55F;
-                        tr = 1.35F; tg = 0.72F; tb = 0.24F;
-                      } else if (emitter_model.find("firering") != std::string::npos) {
-                        build_fire_kind(emitter_model, 4, 4, 1.15F, 0.52F, 0.16F);
-                        cols = 4; rows = 4; width = 1.45F; height = 1.05F;
-                        tr = 1.15F; tg = 0.52F; tb = 0.16F;
-                      } else if (emitter_model.find("dotblur") != std::string::npos) {
-                        build_fire_kind(emitter_model, 1, 1, 1.2F, 0.6F, 0.2F);
-                        cols = 1; rows = 1; width = 0.32F; height = 0.32F;
-                        tr = 1.2F; tg = 0.6F; tb = 0.2F;
-                      }
-                      (void)cols; (void)rows; (void)tr; (void)tg; (void)tb;
-                      if (width <= 0.0F || fire_kinds.find(emitter_model) == fire_kinds.end()) {
+                      if (emitter_model.empty() || emitter_model.find("dis") != std::string::npos) {
                         continue;
                       }
-                      FireInstance instance;
+                      if (!build_fx_kind(emitter_model, emitter.sheet_cols, emitter.sheet_rows)) {
+                        continue;
+                      }
+                      FxInstance instance;
                       instance.kind = emitter_model;
-                      instance.position = {
-                          static_cast<float>(fire_world.m[12]) + emitter.offset[0] * model_scale,
-                          static_cast<float>(fire_world.m[13]) + emitter.offset[1] * model_scale,
-                          static_cast<float>(fire_world.m[14]) + emitter.offset[2] * model_scale};
-                      instance.width = width * model_scale;
-                      instance.height = height * model_scale;
-                      instance.phase = static_cast<float>(fire_instances.size()) * 0.37F;
-                      fire_instances.push_back(std::move(instance));
+                      instance.name = emitter.name;
+                      instance.source = mesh_name;
+                      instance.world = fx_world;
+                      instance.local_offset = emitter.offset;
+                      instance.local_rotation = emitter.rotation;
+                      instance.particle_count = std::clamp(emitter.particle_count, 1, 24);
+                      instance.lifetime = emitter.lifetime;
+                      instance.spawn_radius = emitter.spawn_radius;
+                      instance.spawn_height = emitter.spawn_height;
+                      instance.base_width = emitter.base_width;
+                      instance.base_height = emitter.base_height;
+                      instance.color = emitter.color;
+                      instance.fps = emitter.fps;
+                      instance.keys = emitter.keys;
+                      instance.oriented = emitter_model.find("day_beam") != std::string::npos;
+                      instance.scale = scale;
+                      if (emitter_model.find("fire") != std::string::npos) {
+                        instance.brightness = 2.4F;
+                      } else if (emitter_model.find("dotblur") != std::string::npos) {
+                        instance.brightness = 12.0F;
+                      } else if (emitter_model.find("dust") != std::string::npos) {
+                        instance.brightness = 1.5F;
+                      } else if (emitter_model.find("day_beam") != std::string::npos) {
+                        instance.brightness = 4.5F;
+                      } else if (emitter_model.find("sunshine") != std::string::npos) {
+                        instance.brightness = 6.0F;
+                      } else {
+                        instance.brightness = 1.6F;
+                      }
+                      instance.seed = 0x9E3779B9U * (static_cast<std::uint32_t>(fx_instances.size()) + 1U);
+                      if (std::getenv("DAO_FX_DEBUG") != nullptr) {
+                        const auto p = fx_transform_point(fx_world, emitter.offset);
+                        const auto o = fx_transform_point(fx_world, {0.0F, 0.0F, 0.0F});
+                        std::cerr << "fx " << mesh_name << " " << emitter.name << " "
+                                  << emitter_model << " origin " << o[0] << ' ' << o[1] << ' '
+                                  << o[2] << " pos " << p[0] << ' ' << p[1] << ' ' << p[2]
+                                  << " count " << instance.particle_count << " size "
+                                  << emitter.base_width << 'x' << emitter.base_height
+                                  << " keys " << emitter.keys.size() << " spawn "
+                                  << emitter.spawn_radius << 'x' << emitter.spawn_height
+                                  << std::endl;
+                      }
+                      fx_instances.push_back(std::move(instance));
                     }
                   }
                 } catch (const std::exception&) {
@@ -4385,6 +4683,88 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 << " missing " << room_missing
                 << " unique " << room_geometry.size() << " cache " << cache_hits << " env "
                 << (env.empty() ? "-" : env) << std::endl;
+      // The ARL names the skydome model (``sb_day`` for this environment) and
+      // the sunlight direction. Build the dome mesh in render space, centred on
+      // the camera in the draw path; the sky material is procedural (Sky.mat),
+      // so drive it with vertex colours from the ARL sun/sky parameters.
+      if (const auto layout_path = find_area_layout(manager.root(), area_env)) {
+        const auto sky = read_sky_settings(*layout_path);
+        if (!sky.skydome_model.empty()) {
+          try {
+            const auto sky_model = sky.skydome_model + ".mmh";
+            const auto sky_resolution = manager.resolve(sky_model);
+            if (!sky_resolution.missing()) {
+              const auto hierarchy =
+                  dao::world::parse_mmh(manager.read_resolution(sky_resolution), sky_model);
+              const auto mesh_resolution = manager.resolve(hierarchy.mesh_name);
+              if (!mesh_resolution.missing()) {
+                const auto mesh = dao::world::parse_msh(manager.read_resolution(mesh_resolution),
+                                                        hierarchy.mesh_name);
+                auto model = dao::world::build_render_model(mesh, hierarchy);
+                apply_submesh_node_transforms(model, hierarchy);
+                const dao::world::RenderSubmesh* sky_submesh = nullptr;
+                for (const auto& submesh : model.submeshes) {
+                  if (submesh.material.find("sb_") == 0 ||
+                      submesh.material.find("Sky") != std::string::npos) {
+                    sky_submesh = &submesh;
+                    break;
+                  }
+                }
+                if (sky_submesh == nullptr && !model.submeshes.empty()) {
+                  sky_submesh = &model.submeshes.front();
+                }
+                if (sky_submesh != nullptr && !sky_submesh->indices.empty()) {
+                  bool alpha_test = false;
+                  int alpha_class = 0;
+                  dao::render::Texture mask;
+                  sky_textured = load_diffuse(manager, sky_submesh->material, sky_texture,
+                                              alpha_test, alpha_class, mask);
+                  const auto sun_travel =
+                      fx_normalise(fx_transform_direction(y_up_to_z_up(), sky.sun_direction));
+                  const std::array<float, 3> sun_position{
+                      -sun_travel[0] * 1.0F, -sun_travel[1] * 1.0F, -sun_travel[2] * 1.0F};
+                  sky_mesh.vertices.reserve(sky_submesh->vertices.size());
+                  for (const auto& source : sky_submesh->vertices) {
+                    dao::render::Vertex vertex;
+                    const std::array<float, 3> p =
+                        fx_transform_point(y_up_to_z_up(),
+                                           {source.px, source.py, source.pz});
+                    vertex.px = p[0];
+                    vertex.py = p[1];
+                    vertex.pz = p[2];
+                    vertex.nx = 0.0F;
+                    vertex.ny = 1.0F;
+                    vertex.nz = 0.0F;
+                    vertex.u = source.u;
+                    vertex.v = source.v;
+                    const auto direction = fx_normalise(p);
+                    const float altitude = std::clamp(direction[1], 0.0F, 1.0F);
+                    const float t = std::pow(altitude, 0.45F);
+                    std::array<float, 3> colour{
+                        0.95F + (0.46F - 0.95F) * t,
+                        0.88F + (0.62F - 0.88F) * t,
+                        0.78F + (0.88F - 0.78F) * t};
+                    const float d = std::max(
+                        0.0F, direction[0] * sun_position[0] + direction[1] * sun_position[1] +
+                                  direction[2] * sun_position[2]);
+                    const float glow = std::pow(d, 5.0F) * 0.7F + std::pow(d, 28.0F) * 1.6F;
+                    colour[0] = std::min(2.0F, colour[0] + sky.sun_color[0] * 2.0F * glow);
+                    colour[1] = std::min(2.0F, colour[1] + sky.sun_color[1] * 2.0F * glow);
+                    colour[2] = std::min(2.0F, colour[2] + sky.sun_color[2] * 2.0F * glow);
+                    vertex.lr = colour[0];
+                    vertex.lg = colour[1];
+                    vertex.lb = colour[2];
+                    sky_mesh.vertices.push_back(vertex);
+                  }
+                  sky_mesh.indices = sky_submesh->indices;
+                  has_sky = true;
+                }
+              }
+            }
+          } catch (const std::exception&) {
+          }
+        }
+      }
     }
     // Small triangles alias badly in the software rasteriser (stipple at
     // distance). Render at ``supersample`` times the size and box-filter down.
@@ -5193,6 +5573,21 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                           const std::array<double, 3>& eye_render,
                           const std::array<double, 3>& target_render) {
       backend.begin_frame(render_width, render_height, dao::render::Color{24, 26, 30, 255});
+      if (has_sky && std::getenv("DAO_NO_SKY") == nullptr) {
+        dao::render::DrawItem sky;
+        sky.mesh = &sky_mesh;
+        sky.texture = sky_textured && sky_texture.width > 0 ? &sky_texture : nullptr;
+        sky.lit = false;
+        sky.depth_test = false;
+        sky.colour = dao::render::Color{255, 255, 255, 255};
+        sky.transform = Mat4::multiply(
+            view_projection,
+            Mat4::translation(static_cast<float>(eye_render[0]),
+                              static_cast<float>(eye_render[1]),
+                              static_cast<float>(eye_render[2])));
+        sky.debug_name = "sky";
+        backend.draw(sky);
+      }
       for (auto& entry : items) {
         entry.transform = view_projection;
         backend.draw(entry);
@@ -5425,43 +5820,149 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                          prop.render_center);
         }
       }
-      // Fire effects: original contact-sheet textures on crossed billboards,
-      // additive, driven by the emitters read from the ``fxe_*`` hierarchy.
-      const double fire_time =
+      // Effect sprites from the original ``fxe_*`` emitters: particles use the
+      // hierarchy's count/lifetime/size/spawn volume, colour-scale curves and
+      // contact-sheet textures, drawn as additive camera-facing (or emitter-
+      // oriented, for sun beams) quads.
+      const double fx_time =
           std::chrono::duration<double>(std::chrono::steady_clock::now() - fire_clock_start)
               .count();
-      for (const auto& fire : fire_instances) {
-        const auto kind_it = fire_kinds.find(fire.kind);
-        const auto texture_it = fire_textures.find(fire.kind);
-        if (kind_it == fire_kinds.end() || texture_it == fire_textures.end() ||
+      const std::array<float, 3> world_up{0.0F, 1.0F, 0.0F};
+      std::array<float, 3> camera_forward{0.0F, 0.0F, -1.0F};
+      {
+        const std::array<float, 3> direction{
+            static_cast<float>(target_render[0] - eye_render[0]),
+            static_cast<float>(target_render[1] - eye_render[1]),
+            static_cast<float>(target_render[2] - eye_render[2])};
+        camera_forward = fx_normalise(direction);
+      }
+      std::array<float, 3> camera_right{
+          camera_forward[1] * world_up[2] - camera_forward[2] * world_up[1],
+          camera_forward[2] * world_up[0] - camera_forward[0] * world_up[2],
+          camera_forward[0] * world_up[1] - camera_forward[1] * world_up[0]};
+      camera_right = fx_normalise(camera_right);
+      if (std::abs(camera_right[0]) + std::abs(camera_right[1]) +
+              std::abs(camera_right[2]) <
+          1e-4F) {
+        camera_right = {1.0F, 0.0F, 0.0F};
+      }
+      std::uint32_t fx_draws = 0;
+      const char* fx_filter = std::getenv("DAO_FX_FILTER");
+      const bool fx_disabled = std::getenv("DAO_NO_FX") != nullptr;
+      for (const auto& fx : fx_instances) {
+        if (fx_disabled) {
+          break;
+        }
+        if (fx_filter != nullptr &&
+            fx.source.find(fx_filter) == std::string::npos &&
+            fx.name.find(fx_filter) == std::string::npos &&
+            fx.kind.find(fx_filter) == std::string::npos) {
+          continue;
+        }
+        const auto kind_it = fx_kinds.find(fx.kind);
+        const auto texture_it = fx_textures.find(fx.kind);
+        if (kind_it == fx_kinds.end() || texture_it == fx_textures.end() ||
             kind_it->second.frames.empty()) {
           continue;
         }
         const auto& kind = kind_it->second;
         const std::size_t frame_count = kind.frames.size();
-        const auto frame_index =
-            static_cast<std::size_t>(std::abs(static_cast<int>((fire_time + fire.phase) * 14.0))) %
-            frame_count;
-        dao::render::DrawItem item;
-        item.mesh = &kind.frames[frame_index];
-        item.texture = &texture_it->second;
-        item.lit = false;
-        item.tint[0] = kind.tint[0];
-        item.tint[1] = kind.tint[1];
-        item.tint[2] = kind.tint[2];
-        item.tint[3] = 1.0F;
-        item.blend = dao::render::Blend::Additive;
-        item.transform = Mat4::multiply(
-            view_projection,
-            Mat4::multiply(
-                Mat4::translation(fire.position[0], fire.position[1], fire.position[2]),
-                Mat4::scale(fire.width, fire.width, fire.height)));
-        item.normals = Mat4{};
-        item.debug_name = "fire";
-        backend.draw(item);
+        for (int particle = 0; particle < fx.particle_count; ++particle) {
+          const auto random = [&](std::uint32_t salt) {
+            return fx_hash01(fx.seed + static_cast<std::uint32_t>(particle) * 2654435761U +
+                             salt * 2246822519U);
+          };
+          const float phase = random(1);
+          const float age =
+              std::fmod(static_cast<float>(fx_time) / fx.lifetime + phase, 1.0F);
+          float scale_x = 1.0F;
+          float scale_y = 1.0F;
+          std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F};
+          fx_eval_curve_ext(fx, age, scale_x, scale_y, color);
+          if (color[3] <= 0.002F) {
+            continue;
+          }
+          // Spawn volume from the emitter (6286 radius, 6287 height along the
+          // local up axis); the FX model/emitter transform places it in world.
+          const float radius = fx.spawn_radius * std::sqrt(random(2));
+          const float theta = random(3) * 6.28318530718F;
+          const std::array<float, 3> spawn{
+              radius * std::cos(theta),
+              radius * std::sin(theta),
+              (random(4) - 0.5F) * fx.spawn_height};
+          const std::array<float, 3> local{fx.local_offset[0] + spawn[0],
+                                           fx.local_offset[1] + spawn[1],
+                                           fx.local_offset[2] + spawn[2]};
+          const auto position = fx_transform_point(fx.world, local);
+          std::array<float, 3> right = camera_right;
+          std::array<float, 3> up = world_up;
+          if (fx.oriented) {
+            const auto rotated_right = fx_rotate(fx.local_rotation, {1.0F, 0.0F, 0.0F});
+            const auto rotated_up = fx_rotate(fx.local_rotation, {0.0F, 0.0F, 1.0F});
+            right = fx_normalise(fx_transform_direction(fx.world, rotated_right));
+            up = fx_normalise(fx_transform_direction(fx.world, rotated_up));
+          }
+          // Curve 6041 is the Y/height scale and 6042 is the X/width scale:
+          // sun-beam cards are tall (6x) and narrow (1x) and the emitter
+          // rotation tilts them into diagonal shafts.
+          const float width = fx.base_width * scale_x * fx.scale;
+          const float height = fx.base_height * scale_y * fx.scale;
+          Mat4 billboard;
+          billboard.m[0] = right[0] * width;
+          billboard.m[1] = right[1] * width;
+          billboard.m[2] = right[2] * width;
+          billboard.m[4] = up[0] * height;
+          billboard.m[5] = up[1] * height;
+          billboard.m[6] = up[2] * height;
+          billboard.m[8] = camera_forward[0] * fx.scale;
+          billboard.m[9] = camera_forward[1] * fx.scale;
+          billboard.m[10] = camera_forward[2] * fx.scale;
+          billboard.m[12] = position[0];
+          billboard.m[13] = position[1];
+          billboard.m[14] = position[2];
+          std::size_t frame_index = 0;
+          if (frame_count > 1) {
+            if (fx.fps > 0.0F) {
+              const auto tick = static_cast<long>(
+                  std::floor((fx_time + static_cast<double>(phase) * fx.lifetime) * fx.fps));
+              frame_index = static_cast<std::size_t>((tick % static_cast<long>(frame_count)) +
+                                                     static_cast<long>(frame_count)) %
+                            frame_count;
+            } else {
+              frame_index = static_cast<std::size_t>(random(5) * static_cast<float>(frame_count)) %
+                            frame_count;
+            }
+          }
+          dao::render::DrawItem item;
+          item.mesh = &kind.frames[frame_index];
+          item.texture = &texture_it->second;
+          item.lit = false;
+          // Sun-beam cards are authored with tinted streaks but the shader reads
+          // them as white light; use their luminance as the additive weight.
+          item.tint_luminance = fx.oriented;
+          const float intensity = color[3] * fx.brightness;
+          item.tint[0] = color[0] * intensity;
+          item.tint[1] = color[1] * intensity;
+          item.tint[2] = color[2] * intensity;
+          item.tint[3] = 1.0F;
+          item.blend = dao::render::Blend::Additive;
+          item.transform = Mat4::multiply(view_projection, billboard);
+          item.normals = Mat4{};
+          item.debug_name = "fx";
+          backend.draw(item);
+          ++fx_draws;
+        }
+      }
+      if (std::getenv("DAO_AREA_DEBUG") != nullptr && fx_draws > 0) {
+        static bool reported_fx = false;
+        if (!reported_fx) {
+          std::cerr << "fx emitters " << fx_instances.size() << " draws " << fx_draws
+                    << std::endl;
+          reported_fx = true;
+        }
       }
     };
-    draw_scene(projection, {0.0, 0.0, 0.0}, {0.0, 0.0, -1.0});
+    draw_scene(projection, {eye[0], eye[1], eye[2]}, {target[0], target[1], target[2]});
 
     if (interactive) {
 #ifdef DAO_HAVE_SDL
@@ -6087,9 +6588,55 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const std::array<double, 3> walk_target{player_x, player_z + 1.5, -player_y};
           const double follow_distance = std::max(2.0, static_cast<double>(distance));
           player_body.advance_animation(dt, player_moving, jogging);
-          const auto walk_eye = orbit_eye(walk_target, cam_yaw, cam_pitch, follow_distance);
-          draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, follow_distance), walk_eye,
-                     walk_target);
+          // Walk-mode camera collision: keep the original third-person orbit,
+          // but do not let the eye pass into walls/floor/roof. Cast a ray from
+          // the player's head to the desired eye in the same Jolt world the
+          // capsule walks in and pull the camera in before any hit.
+          double effective_distance = follow_distance;
+          const std::array<double, 3> head_area{player_x, player_y, player_z + 1.5};
+          const auto desired_eye = orbit_eye(walk_target, cam_yaw, cam_pitch, follow_distance);
+          const std::array<double, 3> desired_eye_area{desired_eye[0], -desired_eye[2],
+                                                       desired_eye[1]};
+          {
+            std::array<double, 3> offset_area{desired_eye_area[0] - head_area[0],
+                                              desired_eye_area[1] - head_area[1],
+                                              desired_eye_area[2] - head_area[2]};
+            const double length = std::sqrt(offset_area[0] * offset_area[0] +
+                                            offset_area[1] * offset_area[1] +
+                                            offset_area[2] * offset_area[2]);
+            if (length > 1e-4) {
+              const std::array<double, 3> direction{offset_area[0] / length,
+                                                    offset_area[1] / length,
+                                                    offset_area[2] / length};
+              if (walk_body && walk_body->world) {
+                dao::physics::RaycastHit hit;
+                if (walk_body->world->raycast(head_area, direction, length, hit)) {
+                  effective_distance = std::clamp(hit.distance - 0.25, 0.25, follow_distance);
+                }
+              }
+            }
+          }
+          // Keep the eye above the floor even if collision geometry is sparse:
+          // with a downward pitch the orbit lowers the eye, so cap the distance
+          // at the point where it would reach the player's foot height + margin.
+          const double min_eye_height = player_z + 0.35;
+          const double sin_pitch = std::sin(cam_pitch);
+          if (sin_pitch < -1e-3 && walk_target[1] + effective_distance * sin_pitch < min_eye_height) {
+            const double max_distance =
+                (min_eye_height - walk_target[1]) / sin_pitch;
+            if (max_distance > 0.0) {
+              effective_distance = std::min(effective_distance, max_distance);
+            }
+          }
+          const auto walk_eye = orbit_eye(walk_target, cam_yaw, cam_pitch, effective_distance);
+          if (std::getenv("DAO_CAM_DEBUG") != nullptr) {
+            std::cerr << "camera walk eye " << walk_eye[0] << ' ' << walk_eye[1] << ' '
+                      << walk_eye[2] << " target " << walk_target[0] << ' ' << walk_target[1]
+                      << ' ' << walk_target[2] << " desired " << follow_distance << " actual "
+                      << effective_distance << std::endl;
+          }
+          draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, effective_distance),
+                     walk_eye, walk_target);
         }
 
         {
