@@ -31,7 +31,11 @@ constexpr std::uint32_t kUniformSlotSize = 256;  // aligned, holds one mat4
 constexpr std::uint32_t kUniformSlots = 512;
 constexpr std::uint32_t kPaletteBones = 256;
 constexpr std::uint32_t kPaletteSlotSize = kPaletteBones * 64;  // one mat4 per bone
-constexpr std::uint32_t kPaletteSlots = 16;
+// One slot per uniquely skinned character (or batch). 16 slots (4096 bones)
+// overflowed as soon as a full area of NPCs animated: later draws such as the
+// player got an out-of-range palette_base and vanished on Vulkan. 512 slots is
+// 8 MiB of host-visible memory and holds 512 actors at 133 bones each.
+constexpr std::uint32_t kPaletteSlots = 512;
 
 struct FrameUniforms {
   float normals[16];
@@ -183,6 +187,12 @@ class VulkanBackend final : public Backend {
   /// Without this every draw wrote at offset 0 and all draws sampled the last
   /// palette that happened to be uploaded.
   std::size_t palette_cursor_ = 0;
+  /// Most recent palette uploaded this frame: every batch of one actor shares
+  /// the same palette pointer, so consecutive draws reuse its slab instead of
+  /// copying 133 bone matrices per body part.
+  const Mat4* palette_reuse_ptr_ = nullptr;
+  std::size_t palette_reuse_base_ = 0;
+  std::size_t palette_reuse_count_ = 0;
 
 
   // Optional window target: when present, frames are blitted to a swapchain and
@@ -288,6 +298,9 @@ VulkanBackend::~VulkanBackend() {
   // stale slots once a frame has enough draws (or after a dozen frames).
   uniform_slot_ = 0;
   palette_cursor_ = 0;
+  palette_reuse_ptr_ = nullptr;
+  palette_reuse_base_ = 0;
+  palette_reuse_count_ = 0;
   for (auto& [key, slot] : textures_) {
     static_cast<void>(key);
     if (slot.set != VK_NULL_HANDLE) {
@@ -1318,6 +1331,9 @@ void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color c
   // stale slots once a frame has enough draws (or after a dozen frames).
   uniform_slot_ = 0;
   palette_cursor_ = 0;
+  palette_reuse_ptr_ = nullptr;
+  palette_reuse_base_ = 0;
+  palette_reuse_count_ = 0;
 
   VkCommandBufferBeginInfo begin{};
   begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -1399,12 +1415,24 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
     raw[index].palette_base = static_cast<std::uint32_t>(palette_bones);
     const auto count = std::min<std::size_t>(instances[index].palette_size, kPaletteBones);
     if (instances[index].palette != nullptr && count > 0) {
-      const auto byte_offset = palette_bones * sizeof(Mat4);
-      if (byte_offset + count * sizeof(Mat4) <= palettes_.size) {
-        std::memcpy(static_cast<std::uint8_t*>(palettes_.mapped) + byte_offset,
-                    instances[index].palette, count * sizeof(Mat4));
+      if (instances[index].palette == palette_reuse_ptr_ && count <= palette_reuse_count_) {
+        raw[index].palette_base = static_cast<std::uint32_t>(palette_reuse_base_);
+      } else {
+        const auto byte_offset = palette_bones * sizeof(Mat4);
+        if (byte_offset + count * sizeof(Mat4) <= palettes_.size) {
+          std::memcpy(static_cast<std::uint8_t*>(palettes_.mapped) + byte_offset,
+                      instances[index].palette, count * sizeof(Mat4));
+          raw[index].palette_base = static_cast<std::uint32_t>(palette_bones);
+          palette_reuse_ptr_ = instances[index].palette;
+          palette_reuse_base_ = palette_bones;
+          palette_reuse_count_ = count;
+          palette_bones += count;
+        } else {
+          // Never point the shader past the storage buffer; an absurd cast can
+          // only fall back to the first slab (bind-like) instead of vanishing.
+          raw[index].palette_base = 0;
+        }
       }
-      palette_bones += count;
     }
   }
   palette_cursor_ = palette_bones;

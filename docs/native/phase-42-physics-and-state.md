@@ -280,6 +280,12 @@ previous one is green.
     NPCs in interactive mode are live `ActorBody` skeletons with per-tag phase,
     a shared material texture cache and a 0.2 s loop-seam fade; 40 actors in
     the castle, Vulkan offscreen verified. ctest 39/39, pytest 432.
+14. **Vulkan palette arena overflow (phase 42.19).** **Fixed:** 16 palette
+    slots (4,096 bones) overflowed once the NPC cast animated, hiding the later
+    player draw on Vulkan; raised to 512 slots, reuse the last palette for
+    consecutive batches, and clamp overflow to slab 0. Regression test in
+    `vulkan_render_tests` puts 40 133-bone palettes before a final skinned
+    quad.
 
 Out of the plan until proven otherwise: ragdoll, vehicles, deformables, GPU physics.
 
