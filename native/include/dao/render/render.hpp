@@ -40,6 +40,10 @@ struct Vertex {
   float v = 0.0F;
   std::uint16_t bones[4] = {0, 0, 0, 0};
   float weights[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+  /// Baked lightmap multiplier sampled from the room atlas (white by default).
+  float lr = 1.0F;
+  float lg = 1.0F;
+  float lb = 1.0F;
 };
 
 /// Immutable geometry, shared by every draw that references it.
@@ -57,8 +61,9 @@ struct Texture {
 
 /// How a draw combines with what is already in the colour buffer.
 enum class Blend {
-  Opaque,  ///< overwrite
-  Alpha,   ///< source-over: texel alpha (times ``colour.a``) fades into the target
+  Opaque,   ///< overwrite
+  Alpha,    ///< source-over: texel alpha (times ``colour.a``) fades into the target
+  Additive, ///< add texel colour to the target (fire, glow sprites)
 };
 
 /// One draw: geometry, placement and shading inputs. The backend owns no state
@@ -171,6 +176,9 @@ class SoftwareBackend final : public Backend {
     float sy = 0.0F;     ///< cached screen y (pixels)
     float u = 0.0F;
     float v = 0.0F;
+    float lr = 1.0F;
+    float lg = 1.0F;
+    float lb = 1.0F;
     float light = 1.0F;
   };
 

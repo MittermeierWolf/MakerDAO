@@ -336,14 +336,21 @@ struct DecodedElement {
   std::optional<std::size_t> position_index;
   std::optional<std::size_t> normal_index;
   std::optional<std::size_t> texcoord_index;
+  std::optional<std::size_t> lightmap_index;
+  std::size_t texcoord_ordinal = 0;
   for (std::size_t index = 0; index < chunk.declaration.size(); ++index) {
     const auto& element = chunk.declaration[index];
     if (element.usage == 0 && !position_index) {
       position_index = index;
     } else if (element.usage == 3 && !normal_index) {
       normal_index = index;
-    } else if (element.usage == 5 && !texcoord_index) {
-      texcoord_index = index;
+    } else if (element.usage == 5) {
+      if (texcoord_ordinal == 0) {
+        texcoord_index = index;
+      } else if (texcoord_ordinal == 1) {
+        lightmap_index = index;
+      }
+      ++texcoord_ordinal;
     }
   }
 
@@ -372,6 +379,11 @@ struct DecodedElement {
       const auto texcoord = decode_element(vertex, chunk.declaration[*texcoord_index]);
       render_vertex.u = component(texcoord, 0);
       render_vertex.v = component(texcoord, 1);
+    }
+    if (lightmap_index) {
+      const auto texcoord = decode_element(vertex, chunk.declaration[*lightmap_index]);
+      render_vertex.u2 = component(texcoord, 0);
+      render_vertex.v2 = component(texcoord, 1);
     }
     submesh.vertices.push_back(render_vertex);
   }
@@ -592,8 +604,8 @@ RenderModel build_render_model(const Mesh& mesh, const ModelHierarchy& hierarchy
     digest.str(submesh.material);
     digest.u32(static_cast<std::uint32_t>(submesh.vertices.size()));
     for (const auto& vertex : submesh.vertices) {
-      const float values[8] = {vertex.px, vertex.py, vertex.pz, vertex.nx,
-                               vertex.ny, vertex.nz, vertex.u,  vertex.v};
+      const float values[10] = {vertex.px, vertex.py, vertex.pz, vertex.nx, vertex.ny,
+                                vertex.nz, vertex.u,  vertex.v,  vertex.u2, vertex.v2};
       for (const float value : values) {
         digest.u32(std::bit_cast<std::uint32_t>(value));
       }

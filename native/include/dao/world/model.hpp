@@ -91,6 +91,9 @@ struct RenderVertex {
   float nz = 0.0F;
   float u = 0.0F;
   float v = 0.0F;
+  /// Lightmap atlas coordinates (second UV channel).
+  float u2 = 0.0F;
+  float v2 = 0.0F;
 };
 
 /// One renderable sub-mesh with decoded vertices and triangle indices.

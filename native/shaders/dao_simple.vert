@@ -10,6 +10,7 @@ layout(location = 6) in vec4 in_model1;
 layout(location = 7) in vec4 in_model2;
 layout(location = 8) in vec4 in_model3;
 layout(location = 9) in uint in_palette_base;
+layout(location = 10) in vec3 in_lightmap;
 
 layout(push_constant) uniform PushConstants {
   mat4 transform;  // view-projection (w carries view depth)
@@ -28,6 +29,7 @@ layout(set = 2, binding = 0) readonly buffer Palette {
 
 layout(location = 0) out vec2 out_uv;
 layout(location = 1) out float out_light;
+layout(location = 2) out vec3 out_lightmap;
 
 void main() {
   vec4 position = vec4(in_position, 1.0);
@@ -59,4 +61,5 @@ void main() {
   const vec3 view_normal = normal_length > 1e-5 ? transformed_normal / normal_length : vec3(0.0);
   out_light = mix(1.0, 0.25 + 0.75 * max(0.0, view_normal.z), push.flags.x);
   out_uv = in_uv;
+  out_lightmap = in_lightmap;
 }

@@ -241,6 +241,9 @@ SoftwareBackend::RasterVertex SoftwareBackend::project(const Vertex& vertex,
   out.sy = (0.5F - out.y * out.inv_w * 0.5F) * static_cast<float>(height_);
   out.u = vertex.u;
   out.v = vertex.v;
+  out.lr = vertex.lr;
+  out.lg = vertex.lg;
+  out.lb = vertex.lb;
   if (!lit) {
     return out;
   }
@@ -442,6 +445,10 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
                               ? (w0 * a.light * inv_a + w1 * b.light * inv_b +
                                  w2 * c.light * inv_c) / inv_w
                               : 1.0F;
+      float lm[3];
+      lm[0] = (w0 * a.lr * inv_a + w1 * b.lr * inv_b + w2 * c.lr * inv_c) / inv_w;
+      lm[1] = (w0 * a.lg * inv_a + w1 * b.lg * inv_b + w2 * c.lg * inv_c) / inv_w;
+      lm[2] = (w0 * a.lb * inv_a + w1 * b.lb * inv_b + w2 * c.lb * inv_c) / inv_w;
 
       Color colour = item.colour;
       std::uint8_t texel_alpha = 255;
@@ -466,9 +473,9 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
                              0.114F * static_cast<float>(texel[2])) /
                             255.0F;
           colour = Color{
-              static_cast<std::uint8_t>(std::clamp(item.tint[0] * 255.0F * lum * light, 0.0F, 255.0F)),
-              static_cast<std::uint8_t>(std::clamp(item.tint[1] * 255.0F * lum * light, 0.0F, 255.0F)),
-              static_cast<std::uint8_t>(std::clamp(item.tint[2] * 255.0F * lum * light, 0.0F, 255.0F)),
+              static_cast<std::uint8_t>(std::clamp(item.tint[0] * 255.0F * lum * light * lm[0], 0.0F, 255.0F)),
+              static_cast<std::uint8_t>(std::clamp(item.tint[1] * 255.0F * lum * light * lm[1], 0.0F, 255.0F)),
+              static_cast<std::uint8_t>(std::clamp(item.tint[2] * 255.0F * lum * light * lm[2], 0.0F, 255.0F)),
               255};
           depth_[offset] = depth;
           color_[offset * 4 + 0] = colour.r;
@@ -488,9 +495,9 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
                              (static_cast<std::size_t>(my) * item.tint_mask->width + mx) * 4;
           const float weight = static_cast<float>(mask[0]) / 255.0F;
           const auto blend = [&](std::uint8_t channel, int slot) {
-            const float raw = static_cast<float>(channel) * light;
+            const float raw = static_cast<float>(channel) * light * lm[slot];
             const float tinted_value =
-                static_cast<float>(channel) * item.tint[slot] * light;
+                static_cast<float>(channel) * item.tint[slot] * light * lm[slot];
             return static_cast<std::uint8_t>(
                 std::clamp(raw + (tinted_value - raw) * weight, 0.0F, 255.0F));
           };
@@ -507,13 +514,29 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
         // shaded it. That mismatch looked like a Vulkan bug in the area viewer.
         const auto tinted = [&](std::uint8_t channel, int slot) {
           return static_cast<std::uint8_t>(std::clamp(
-              static_cast<float>(channel) * item.tint[slot] * light, 0.0F, 255.0F));
+              static_cast<float>(channel) * item.tint[slot] * light * lm[slot], 0.0F, 255.0F));
         };
         colour = Color{tinted(texel[0], 0), tinted(texel[1], 1), tinted(texel[2], 2), 255};
       } else {
-        colour = Color{static_cast<std::uint8_t>(item.colour.r * light),
-                       static_cast<std::uint8_t>(item.colour.g * light),
-                       static_cast<std::uint8_t>(item.colour.b * light), 255};
+        colour = Color{static_cast<std::uint8_t>(std::clamp(item.colour.r * light * lm[0], 0.0F, 255.0F)),
+                       static_cast<std::uint8_t>(std::clamp(item.colour.g * light * lm[1], 0.0F, 255.0F)),
+                       static_cast<std::uint8_t>(std::clamp(item.colour.b * light * lm[2], 0.0F, 255.0F)),
+                       255};
+      }
+      if (item.blend == Blend::Additive) {
+        if (texel_alpha == 0) {
+          continue;
+        }
+        auto* target = color_.data() + offset * 4;
+        for (int channel = 0; channel < 3; ++channel) {
+          const std::uint8_t source_channel =
+              channel == 0 ? colour.r : (channel == 1 ? colour.g : colour.b);
+          target[channel] = static_cast<std::uint8_t>(std::clamp(
+              static_cast<float>(target[channel]) + static_cast<float>(source_channel), 0.0F,
+              255.0F));
+        }
+        target[3] = 255;
+        continue;
       }
       if (item.blend == Blend::Alpha) {
         // Source-over. The alpha comes from the texel (the HUD's glyph atlas has a

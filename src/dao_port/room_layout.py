@@ -42,6 +42,10 @@ MODEL_BOUNDS_CENTER = 3321
 MODEL_BOUNDS_RADIUS = 3322
 MODEL_DEFAULT_ANIMATION = 3504
 MODEL_BLEND_TREE = 3505
+MODEL_LIGHTMAP_ATLAS_LIST = 3326
+LIGHTMAP_SUFFIX = 3235
+LIGHTMAP_ATLAS = 3323
+LIGHTMAP_RECT = 3324
 
 ROOM_METADATA_LABELS = {
     ROOM_POSITION,
@@ -65,6 +69,13 @@ class RoomLayoutError(ValueError):
 
 
 @dataclass(frozen=True)
+class LightmapAtlas:
+    suffix: str
+    atlas: str
+    rectangle: tuple[float, float, float, float]
+
+
+@dataclass(frozen=True)
 class RoomModel:
     model_id: int | None
     name: str
@@ -80,6 +91,7 @@ class RoomModel:
     #: Per-model flag (``3109``): observed values are ``0`` and ``2``, the latter
     #: used by FX, snow props and wall hangings. Semantics not proven.
     flag: int | None = None
+    lightmaps: tuple[LightmapAtlas, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -143,6 +155,28 @@ def _float(struct: Struct, label: int) -> float | None:
     return float(value) if isinstance(value, (int, float)) else None
 
 
+def _read_lightmaps(struct: Struct) -> tuple[LightmapAtlas, ...]:
+    value = _value(struct, MODEL_LIGHTMAP_ATLAS_LIST)
+    if not isinstance(value, list):
+        return ()
+    result: list[LightmapAtlas] = []
+    for item in value:
+        if not isinstance(item, Struct):
+            continue
+        suffix = _text(_value(item, LIGHTMAP_SUFFIX, ""))
+        atlas = _text(_value(item, LIGHTMAP_ATLAS, ""))
+        rect = _floats(item, LIGHTMAP_RECT, 4)
+        if suffix or atlas:
+            result.append(
+                LightmapAtlas(
+                    suffix=suffix,
+                    atlas=atlas,
+                    rectangle=(0.0, 0.0, 1.0, 1.0) if rect is None else (rect[0], rect[1], rect[2], rect[3]),
+                )
+            )
+    return tuple(result)
+
+
 def _read_model(struct: Struct) -> RoomModel:
     return RoomModel(
         model_id=_integer(struct, MODEL_ID),
@@ -157,6 +191,7 @@ def _read_model(struct: Struct) -> RoomModel:
         default_animation=_text(_value(struct, MODEL_DEFAULT_ANIMATION, "")),
         blend_tree=_text(_value(struct, MODEL_BLEND_TREE, "")),
         flag=_integer(struct, MODEL_FLAG),
+        lightmaps=_read_lightmaps(struct),
     )
 
 

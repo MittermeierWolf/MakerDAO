@@ -2,6 +2,7 @@
 
 layout(location = 0) in vec2 in_uv;
 layout(location = 1) in float in_light;
+layout(location = 2) in vec3 in_lightmap;
 
 layout(push_constant) uniform PushConstants {
   mat4 transform;
@@ -40,5 +41,5 @@ void main() {
       base = texel.rgb * tint;
     }
   }
-  out_colour = vec4(base * in_light, 1.0);
+  out_colour = vec4(base * in_light * in_lightmap, 1.0);
 }

@@ -13,6 +13,14 @@
 
 namespace dao::world {
 
+/// One entry of ``EnvModelLightmapAtlasList``: maps a sub-mesh suffix (for
+/// example ``_5e``) to a rectangle inside a baked lightmap atlas.
+struct RoomLightmapAtlas {
+  std::string suffix;
+  std::string atlas;
+  std::array<float, 4> rectangle{0.0F, 0.0F, 1.0F, 1.0F};
+};
+
 /// One model placement inside a room layout (GFF4 ``RML V4.0``, ``MDL``).
 struct RoomModel {
   std::optional<std::int64_t> model_id;
@@ -28,6 +36,8 @@ struct RoomModel {
   std::string blend_tree;
   /// Per-model flag (``3109``); ``2`` is used by FX, snow props and hangings.
   std::optional<std::int64_t> flag;
+  /// Baked lightmap atlas rectangles (``3326``), keyed by sub-mesh suffix.
+  std::vector<RoomLightmapAtlas> lightmaps;
 };
 
 /// Fog metadata of a room. Values are optional because the template may omit
