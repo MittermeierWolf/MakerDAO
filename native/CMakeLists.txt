@@ -345,8 +345,13 @@ dao_enable_warnings(dao-actors)
 # binary. The headless runtime and all other tools build without it.
 find_package(SDL2 QUIET)
 if(SDL2_FOUND)
-  add_executable(dao-area-view tools/dao-area-view.cpp)
-target_link_libraries(dao-area-view PRIVATE dao_core)
+  add_library(dao-area-view-lib STATIC tools/dao-area-view.cpp)
+  target_link_libraries(dao-area-view-lib PUBLIC dao_core SDL2::SDL2)
+  target_compile_definitions(dao-area-view-lib PRIVATE DAO_HAVE_SDL=1 DAO_AREA_VIEW_NO_MAIN=1)
+  target_include_directories(dao-area-view-lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+  add_executable(dao-area-view tools/dao-area-view-main.cpp)
+  target_link_libraries(dao-area-view PRIVATE dao-area-view-lib)
 
 add_executable(dao-room-view tools/dao-room-view.cpp)
 target_link_libraries(dao-room-view PRIVATE dao_core)
@@ -359,12 +364,10 @@ target_link_libraries(dao-walk PRIVATE dao_core)
 
 add_executable(dao-view tools/dao-view.cpp)
   target_link_libraries(dao-view PRIVATE dao_core SDL2::SDL2)
-  target_link_libraries(dao-area-view PRIVATE SDL2::SDL2)
-  target_compile_definitions(dao-area-view PRIVATE DAO_HAVE_SDL=1)
   dao_enable_warnings(dao-view)
 
   add_executable(dao-game tools/dao-game.cpp)
-  target_link_libraries(dao-game PRIVATE SDL2::SDL2)
+  target_link_libraries(dao-game PRIVATE dao-area-view-lib SDL2::SDL2)
   target_include_directories(dao-game PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   dao_enable_warnings(dao-game)
 

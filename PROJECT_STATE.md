@@ -1973,6 +1973,34 @@ of reference and data.
   (vsync-limited on the 120 Hz display), `submit+wait` **0.87 ms** (was 14.5–15.4 ms).
   `ctest` 39/39, `.venv/bin/pytest` 432 passed.
 
+### Completed (phase 41.15 — the menu and the world share one window)
+
+- **Before:** `dao-game` spawned a separate `dao-area-view` process via `std::system`
+  when an origin was chosen, so the menu window stayed alive behind a second render
+  window and a GPU failure retry could open yet another process/window; closing the
+  render window left the menu process running.
+- **Fix:** `native/tools/dao-area-view.cpp` now builds as `dao-area-view-lib` with
+  `dao::runtime::run_area_view(argc, argv, SDL_Window* shared_window)` (declared in
+  `dao/runtime/area_view.hpp`); the standalone `dao-area-view` binary is a thin
+  `tools/dao-area-view-main.cpp` wrapper. `dao-game` resolves the sibling path only for
+  its `--dry-run` text, creates one window (`SDL_WINDOW_VULKAN` on the GPU path),
+  destroys the menu texture/renderer, then calls the viewer in-process with that same
+  `SDL_Window*`. The viewer reuses it for both the Vulkan swapchain and the software
+  `SDL_Renderer`, leaves it alive on return, and `dao-game` destroys it once and exits.
+  Closing the window now ends the game cleanly; GPU failure retries software on the
+  same window; the dummy video driver skips the Vulkan window flag for headless tests.
+- **Perf follow-up noted for later:** full castle interactive at 1920×1080 reaches
+  ~90–100 fps at ~40% GPU / ~15% CPU on the RTX 4060; leave culling/batching
+  optimization for a later pass (documented in `phase-42` Known gaps item 6).
+- **Verified:** real Wayland run with `--activate --pick 1` reached
+  `backend vulkan` + `presenting through Vulkan` in one process (no child `dao-area-view`)
+  and `timeout`'s SIGTERM/SDL_QUIT produced the clean `interactive frames ...` exit;
+  `--software` and a forced Vulkan failure (`VK_ICD_FILENAMES=/nonexistent`) both ran
+  in the same window; `SDL_VIDEODRIVER=dummy --activate --pick 1 --dry-run` still prints
+  the standalone command (with `--present`) and `--frames 2 --shot` still writes the
+  menu frame; `dao-area-view` standalone wrapper builds and runs. `ctest` 39/39,
+  `pytest` 432.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**

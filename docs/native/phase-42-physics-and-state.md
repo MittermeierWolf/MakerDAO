@@ -63,6 +63,11 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
    read from `.phy` are live; the shell walks on the capsule since phase 42.8.
    Still missing: gameplay/script reaction to physics.
 5. Hair (`.mop`), pale hands, full material semantics.
+6. **Render headroom (noted for later).** Full castle interactive at 1920×1080 reaches
+   ~90–100 fps while reporting ~40% GPU / ~15% CPU on the RTX 4060; the frame still
+   submits ~5.8M static triangles and hundreds of batches with no frame-level
+   room/prop culling. Treat culling/batching as a later optimization, not a
+   correctness issue.
 
 ---
 

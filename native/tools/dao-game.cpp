@@ -11,6 +11,7 @@
 #include <SDL2/SDL.h>
 
 #include "dao/input/keyboard.hpp"
+#include "dao/runtime/area_view.hpp"
 #include "dao/ui/font5x7.hpp"
 
 #include <cmath>
@@ -313,7 +314,7 @@ int main(int argc, char** argv) {
   if (viewer.empty()) {
     viewer = sibling_binary(argv[0], "dao-area-view");
   }
-  std::printf("dao-game: viewer %s\n", viewer.string().c_str());
+  std::printf("dao-game: viewer %s (in-process)\n", viewer.string().c_str());
 
   // The viewer takes the root and an area; quoting every part keeps paths with spaces
   // (the install path has two) intact through the shell. The origin's placeholder
@@ -337,28 +338,57 @@ int main(int argc, char** argv) {
     return line;
   };
 
-  // Runs the viewer and, when the GPU window cannot be created (driver, compositor,
-  // no Vulkan), retries once on the software renderer instead of leaving the player
-  // with nothing. ``system`` returns the child's wait status, so any non-zero exit is
-  // treated as "the viewer could not run".
-  const auto run_viewer = [&](const std::string& target, const std::string& player_template) {
+  SDL_Window* window = nullptr;
+  // Runs the viewer in-process and, when the GPU window cannot be created (driver,
+  // compositor, no Vulkan), retries once on the software renderer instead of leaving the
+  // player with nothing. ``dry_run`` only prints the equivalent standalone command.
+  const auto run_viewer = [&](SDL_Window* target_window, const std::string& target,
+                              const std::string& player_template) {
     std::string line = launch_command(target, player_template);
     if (dry_run) {
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
       return;
     }
-    const int status = std::system(line.c_str());
+    const auto invoke = [&](bool use_gpu, int& status) {
+      std::vector<std::string> arguments;
+      arguments.push_back(viewer.string());
+      arguments.push_back(root.string());
+      arguments.push_back("--area");
+      arguments.push_back(target);
+      arguments.push_back("--player");
+      arguments.push_back(player_template);
+      arguments.push_back("--rooms");
+      arguments.push_back("--props");
+      arguments.push_back("--interactive");
+      arguments.push_back("--width");
+      arguments.push_back(std::to_string(width));
+      arguments.push_back("--height");
+      arguments.push_back(std::to_string(height));
+      if (use_gpu) {
+        // Vulkan presents straight to the swapchain and vsync paces the loop; the
+        // software path has to be paced by hand (see --fps in dao-area-view).
+        arguments.push_back("--present");
+      }
+      std::vector<char*> viewer_argv;
+      viewer_argv.reserve(arguments.size());
+      for (auto& argument : arguments) {
+        viewer_argv.push_back(argument.data());
+      }
+      status = dao::runtime::run_area_view(static_cast<int>(viewer_argv.size()),
+                                           viewer_argv.data(), target_window);
+    };
+    int status = 0;
+    invoke(gpu, status);
     // Exit code 2 is the viewer rejecting its arguments (no root, unknown flag); retrying
     // without --present would fail the same way and hide the real reason.
-    if (gpu && status != 0 && status != 2 * 256) {
+    if (gpu && status != 0 && status != 2) {
       std::printf(
           "dao-game: GPU window failed (status %d); retrying with the software renderer\n",
           status);
       std::fflush(stdout);
       gpu = false;
-      line = launch_command(target, player_template);
-      std::system(line.c_str());
+      invoke(false, status);
     }
   };
 
@@ -376,11 +406,26 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "dao-game: SDL_Init: %s\n", SDL_GetError());
     return 1;
   }
-  SDL_Window* window =
-      SDL_CreateWindow("Dragon Age: Origins — native runtime", SDL_WINDOWPOS_CENTERED,
-                       SDL_WINDOWPOS_CENTERED, width, height,
-                       SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE |
-                           (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+  Uint32 window_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE |
+                        (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+  // The dummy video driver used by the headless menu tests has no Vulkan
+  // surface; leave the flag off so SDL does not reject the test window.
+  const bool headless_driver = std::strcmp(SDL_GetCurrentVideoDriver(), "dummy") == 0;
+  if (gpu && !headless_driver) {
+    window_flags |= SDL_WINDOW_VULKAN;
+  }
+  window = SDL_CreateWindow("Dragon Age: Origins — native runtime", SDL_WINDOWPOS_CENTERED,
+                            SDL_WINDOWPOS_CENTERED, width, height, window_flags);
+  if (window == nullptr && gpu && !headless_driver) {
+    const std::string error = SDL_GetError();
+    std::printf("dao-game: Vulkan window failed (%s); using the software renderer\n",
+                error.c_str());
+    std::fflush(stdout);
+    gpu = false;
+    window_flags &= ~SDL_WINDOW_VULKAN;
+    window = SDL_CreateWindow("Dragon Age: Origins — native runtime", SDL_WINDOWPOS_CENTERED,
+                              SDL_WINDOWPOS_CENTERED, width, height, window_flags);
+  }
   SDL_Renderer* renderer = window != nullptr ? SDL_CreateRenderer(window, -1, 0) : nullptr;
   if (window == nullptr || renderer == nullptr) {
     std::fprintf(stderr, "dao-game: %s\n", SDL_GetError());
@@ -429,6 +474,9 @@ int main(int argc, char** argv) {
   bool dirty = false;
 
   std::string status;
+  bool launch_requested = false;
+  std::string launch_area;
+  std::string launch_player;
   int frame_count = 0;
   if (activate) {
     SDL_Event press{};
@@ -469,8 +517,10 @@ int main(int argc, char** argv) {
             player = kOrigins[origin].player;
             std::printf("dao-game: %s -> area %s\n", kOrigins[origin].name, area.c_str());
             std::fflush(stdout);
+            launch_area = area;
+            launch_player = player;
+            launch_requested = true;
             running = false;
-            run_viewer(area, player);
           }
           if (dirty) {
             std::string title = "Dragon Age: Origins — ";
@@ -508,8 +558,10 @@ int main(int argc, char** argv) {
                 // An explicit --area skips the picker: the caller already chose.
                 std::printf("dao-game: New Game -> area %s\n", area.c_str());
                 std::fflush(stdout);
+                launch_area = area;
+                launch_player = player;
+                launch_requested = true;
                 running = false;
-                run_viewer(area, player);
                 break;
               }
               // New Game is the origin choice, not a jump into a fixed area.
@@ -570,6 +622,9 @@ int main(int argc, char** argv) {
 
   SDL_DestroyTexture(texture);
   SDL_DestroyRenderer(renderer);
+  if (launch_requested) {
+    run_viewer(window, launch_area, launch_player);
+  }
   SDL_DestroyWindow(window);
   SDL_Quit();
   return 0;
