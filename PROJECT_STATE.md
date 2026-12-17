@@ -2026,6 +2026,30 @@ of reference and data.
   window before the interactive area took over; `dao-game` still passes dry-run and
   menu-shot checks. `ctest` 39/39, `pytest` 432.
 
+### Completed (phase 41.17 — threaded, animated loading screen)
+
+- **Threading:** `dao::runtime::run_area_view` is now a C++20 coroutine returning
+  `AreaViewTask`. Its CPU scene loading runs on a worker thread; at the handoff point
+  (after all CPU load, before SDL/Vulkan setup) it suspends and signals
+  `LoadingHandoff::scene_ready`. The game shell's main thread keeps pumping SDL
+  events and presenting loading frames until the worker reaches that point, joins
+  the worker, destroys the loading renderer, and resumes the same coroutine on the
+  main thread for Vulkan presentation and the interactive loop. The coroutine frame
+  preserves the loaded scene across the thread switch; standalone `dao-area-view`
+  resumes the task directly.
+- **Animation:** the baked plate is split into `.base` (parchment/blood/hint) and
+  `.emblem` (straight-alpha 319×319 knot layer). While loading, the main thread
+  redraws at ~60 fps with a slowly rotating, bilinear-sampled emblem (`0.22 rad/s`)
+  and a cycling `Loading.`/`Loading..`/`Loading...` ellipsis; the window title is
+  `Dragon Age: Origins` and stays responsive (no compositor "Not Responding").
+- **Verified:** a live Wayland run logged
+  `loading screen animated 370 frame(s) over 7064 ms while the area loaded`, then
+  entered `backend vulkan` / `presenting through Vulkan` and the interactive loop
+  without a crash; `--software` also ran the threaded handoff; two mid-load
+  desktop captures showed the loading screen with the title bar not flagged as
+  unresponsive; `--loading-shot` and standalone headless `dao-area-view` still work.
+  `ctest` 39/39, `pytest` 432.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**

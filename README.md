@@ -138,11 +138,19 @@ to test without a window.
 Entering an origin shows the game's loading screen first: `dao-game` draws a
 1280×768 loading plate composed from the shipped `load_town.gfx` assets (parchment
 map, multiplied blood decals, knot emblem), a gameplay hint from
-`vlowlevelloadhints.gda` plus the talk table at the top, and `Loading...` at the
-bottom. The plate and the cleaned hint list are baked by `native/tools/bake_loading.py`
-(`bake_menu.py --mode start` runs it automatically and writes the sibling
-`loading.*` files). The loading screen is presented in the same window and stays on
-screen while the area builds; `--loading <prefix>` overrides its file prefix,
+`vlowlevelloadhints.gda` plus the talk table at the top, and an animated
+`Loading...` status at the bottom. The plate and the cleaned hint list are baked by
+`native/tools/bake_loading.py` (`bake_menu.py --mode start` runs it automatically
+and writes the sibling `loading.*` files, including `.base` and `.emblem` layers).
+
+The loading screen is **threaded and animated**: the area's CPU loading runs on a
+worker thread (an `AreaViewTask` coroutine suspended at a handoff point) while the
+main thread keeps pumping SDL events and redrawing the loading screen at ~60 fps —
+the knot emblem rotates slowly and the `Loading...` ellipsis cycles. When the scene
+is ready the worker hands the coroutine back; the main thread tears down the loading
+renderer and resumes the same coroutine on the main thread for Vulkan presentation
+and the interactive loop. The window title is `Dragon Age: Origins` and the window
+stays responsive during loading. `--loading <prefix>` overrides the bake prefix,
 `--loading-shot <out.bmp>` renders a preview headlessly (set
 `DAO_LOADING_HINT=0..4` to pick a specific hint). If the baked files are missing,
 the runtime shows a dark placeholder instead.

@@ -8,10 +8,12 @@ own ActionScript shows/hides the layers, so the layer states needed for a still 
 not survive a plain timeline render; this tool composes that same state once and writes
 the pixels the runtime cannot decode without a GFX interpreter:
 
-  ``<prefix>.png``    human-readable frame
-  ``<prefix>.rgba``   raw RGBA8, stage-sized
-  ``<prefix>.stage``  ``<width> <height>``
-  ``<prefix>.hints``  gameplay load hints from ``vlowlevelloadhints.gda`` + talk table
+  ``<prefix>.png``     human-readable frame
+  ``<prefix>.rgba``    raw RGBA8 full plate, stage-sized
+  ``<prefix>.base``    plate without the emblem (runtime rotates the emblem over it)
+  ``<prefix>.emblem``  straight-alpha 319x319 emblem layer
+  ``<prefix>.stage``   ``<width> <height>``
+  ``<prefix>.hints``   gameplay load hints from ``vlowlevelloadhints.gda`` + talk table
 
 Usage:
     PYTHONPATH=src .venv/bin/python native/tools/bake_loading.py <root> <prefix>
@@ -36,6 +38,10 @@ from render_gfx import ImageLoader  # noqa: E402
 
 STAGE_WIDTH = 1280
 STAGE_HEIGHT = 768
+EMBLEM_WIDTH = 319
+EMBLEM_HEIGHT = 319
+EMBLEM_X = 479
+EMBLEM_Y = 358
 
 #: Input tokens in load hints are rendered as key names by the original UI.
 TOKEN_LABELS = {
@@ -99,8 +105,52 @@ def _blend(canvas: bytearray, image: tuple[bytes, int, int], left: int, top: int
             canvas[target + 2] = int(canvas[target + 2] * (1.0 - alpha) + sb * alpha)
 
 
-def compose_loading_frame(loader: ImageLoader) -> bytes:
-    """Compose the parchment/glow/blood/emblem loading plate at 1280x768."""
+def _emblem_layer(loader: ImageLoader) -> bytes:
+    """Straight-alpha RGBA layer for the knot emblem, so the runtime can rotate it."""
+    canvas = bytearray(EMBLEM_WIDTH * EMBLEM_HEIGHT * 4)
+    for name, opacity in (("load_town_I5A.dds", 1.0), ("load_town_I57.dds", 0.4)):
+        data, width, height = _image(loader, name)
+        if (width, height) != (EMBLEM_WIDTH, EMBLEM_HEIGHT):
+            raise ValueError(f"{name} is {width}x{height}, expected 319x319")
+        for index in range(0, len(canvas), 4):
+            src_a = data[index + 3] / 255.0 * opacity
+            if src_a <= 0.0:
+                continue
+            dst_a = canvas[index + 3] / 255.0
+            out_a = src_a + dst_a * (1.0 - src_a)
+            if out_a <= 0.0:
+                continue
+            for channel in range(3):
+                canvas[index + channel] = int(
+                    (data[index + channel] * src_a
+                     + canvas[index + channel] * dst_a * (1.0 - src_a)) / out_a)
+            canvas[index + 3] = int(out_a * 255.0)
+    return bytes(canvas)
+
+
+def _composite_over(canvas: bytearray, layer: bytes, left: int, top: int,
+                    width: int, height: int) -> None:
+    for y in range(height):
+        dy = top + y
+        if dy < 0 or dy >= STAGE_HEIGHT:
+            continue
+        for x in range(width):
+            dx = left + x
+            if dx < 0 or dx >= STAGE_WIDTH:
+                continue
+            source = (y * width + x) * 4
+            alpha = layer[source + 3] / 255.0
+            if alpha <= 0.0:
+                continue
+            target = (dy * STAGE_WIDTH + dx) * 4
+            for channel in range(3):
+                canvas[target + channel] = int(
+                    canvas[target + channel] * (1.0 - alpha) + layer[source + channel] * alpha)
+            canvas[target + 3] = 255
+
+
+def compose_loading_layers(loader: ImageLoader) -> tuple[bytes, bytes, bytes]:
+    """Return (full plate, base without emblem, straight-alpha emblem layer)."""
     background, width, height = _image(loader, "load_town_I51.dds")
     if (width, height) != (STAGE_WIDTH, STAGE_HEIGHT):
         raise ValueError(f"load_town_I51 is {width}x{height}, expected 1280x768")
@@ -110,10 +160,16 @@ def compose_loading_frame(loader: ImageLoader) -> bytes:
     _blend(canvas, _scale(_image(loader, "load_town_I29.dds"), 512, 628), 384, 170)
     _blend(canvas, _scale(_image(loader, "load_town_I2C.dds"), 303, 351), 490, 330, 0.95)
     _blend(canvas, _scale(_image(loader, "load_town_I47.dds"), 160, 171), 600, 310, 0.9)
-    # Dark interlace with its warm highlight layer, at the movie's own emblem origin.
-    _blend(canvas, _image(loader, "load_town_I5A.dds"), 479, 358, 1.0, multiply=False)
-    _blend(canvas, _image(loader, "load_town_I57.dds"), 479, 358, 0.4, multiply=False)
-    return bytes(canvas)
+    base = bytes(canvas)
+    emblem = _emblem_layer(loader)
+    full = bytearray(base)
+    _composite_over(full, emblem, EMBLEM_X, EMBLEM_Y, EMBLEM_WIDTH, EMBLEM_HEIGHT)
+    return bytes(full), base, emblem
+
+
+def compose_loading_frame(loader: ImageLoader) -> bytes:
+    """Compose the parchment/glow/blood/emblem loading plate at 1280x768."""
+    return compose_loading_layers(loader)[0]
 
 
 def clean_hint(text: str) -> str:
@@ -157,9 +213,11 @@ def bake_loading(root: str, prefix: str | Path, manager: ResourceManager | None 
     prefix.parent.mkdir(parents=True, exist_ok=True)
     manager = manager or ResourceManager(root, use_cache=True)
     loader = ImageLoader(manager)
-    pixels = compose_loading_frame(loader)
+    pixels, base, emblem = compose_loading_layers(loader)
     write_png(str(prefix.with_suffix(".png")), STAGE_WIDTH, STAGE_HEIGHT, pixels)
     prefix.with_suffix(".rgba").write_bytes(pixels)
+    prefix.with_suffix(".base").write_bytes(base)
+    prefix.with_suffix(".emblem").write_bytes(emblem)
     prefix.with_suffix(".stage").write_text(f"{STAGE_WIDTH} {STAGE_HEIGHT}\n")
     hints = read_loading_hints(manager)
     prefix.with_suffix(".hints").write_text("\n".join(hints) + ("\n" if hints else ""))
