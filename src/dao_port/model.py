@@ -60,6 +60,8 @@ class ModelSubmesh:
     material: str      # 6001 material object, without ``.mao``
     suffix: str        # 6004 texture variant suffix
     bone_palette: tuple[int, ...]  # 6255: blend index -> skeleton bone
+    translation: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    rotation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -68,6 +70,8 @@ class ModelSubmesh:
             "material": self.material,
             "suffix": self.suffix,
             "bone_palette": list(self.bone_palette),
+            "translation": list(self.translation),
+            "rotation": list(self.rotation),
         }
 
 
@@ -398,6 +402,10 @@ def read_mmh_bytes(data: bytes, *, max_elements: int = 1_000_000) -> ModelHierar
         palette: tuple[int, ...] = ()
         if isinstance(palette_value, list):
             palette = tuple(int(item) for item in palette_value)
+        trsl = _child_struct(node, "trsl")
+        rota = _child_struct(node, "rota")
+        translation = _vector3(trsl, TRSL_VALUE) if trsl is not None else (0.0, 0.0, 0.0)
+        rotation = _vector4(rota, ROTA_VALUE) if rota is not None else (0.0, 0.0, 0.0, 1.0)
         submeshes.append(
             ModelSubmesh(
                 name=_optional_string(node, MSHH_SUBMESH),
@@ -405,6 +413,8 @@ def read_mmh_bytes(data: bytes, *, max_elements: int = 1_000_000) -> ModelHierar
                 material=_optional_string(node, MSHH_MATERIAL),
                 suffix=_optional_string(node, MSHH_SUFFIX),
                 bone_palette=palette,
+                translation=translation,
+                rotation=rotation,
             )
         )
 

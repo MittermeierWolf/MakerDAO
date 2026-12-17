@@ -21,6 +21,12 @@ struct ModelSubmesh {
   std::string material;  // 6001 material object, without ``.mao``
   std::string suffix;    // 6004 texture variant suffix
   std::vector<std::uint32_t> bone_palette;  // 6255: blend index -> skeleton bone
+  /// Bind transform of the sub-mesh node (``trsl``/``rota`` child structs).
+  /// The mesh chunk vertices are local to this node; e.g. the second half of a
+  /// double door is translated ~4 m from the first, and door clips rotate each
+  /// node around its own origin.
+  std::array<float, 3> translation{};
+  std::array<float, 4> rotation{0.0F, 0.0F, 0.0F, 1.0F};
 };
 
 /// A decoded ``.mmh`` model mesh hierarchy (``MMH V0.1``).

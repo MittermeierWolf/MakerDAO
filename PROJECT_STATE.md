@@ -2145,6 +2145,45 @@ of reference and data.
   hinged leaves; `DAO_COLLISION_DEBUG=1` reports 803 wall fallback meshes and
   `walk: physics jolt bodies 6058`. **ctest 39/39**, `pytest` 432.
 
+### Completed (phase 42.24 — sub-mesh node transforms, door rules and hover glow)
+
+- **Double-door geometry (V shape / missing side):** `.mmh` `mshh` sub-mesh nodes
+  carry a bind `trsl`/`rota` transform. `prp_dbferdrb_01` and
+  `plc_dbferdrb_01_0` have two leaf sub-meshes; the second (`PRP_LrgFerDbleDr04`)
+  is translated `4.00051 m` in X. The viewer ignored this transform, drawing both
+  leaves around the wrong origin: the two arched halves formed a V instead of an
+  inverse U, and the static courtyard double door (`prp_dbferdrb_01` in
+  `hrt201d_74`) was shifted 2 m off its RML bounds centre, leaving only one leaf
+  visible in the arch. `ModelSubmesh` now reads `trsl`/`rota`, and
+  `apply_submesh_node_transforms` applies them to props and room geometry (and
+  wall fallback colliders). Both double doors now render as complete inverse-U
+  arched pairs.
+- **Which doors are openable/locked/interactive:** from the game files, static
+  room-model doors (`prp_dbferdrb_01`, `fca_door*`, `fca_corrdr*`) are
+  architecture and have no `.utp`/ARE placeable, so they are non-interactive
+  decoration. Placeable `.utp` templates define behaviour:
+  - `Useable = 0` -> non-interactive (the game's `*unusable_door*`/`*inactive*`
+    family; not highlighted, `E` ignores it);
+  - `Useable = 1` and (`KeyRequired = 1` or `PickLock > 1`) -> locked;
+  - otherwise openable.
+  In `bhn100ar_castle_cousland`: `bhn100ip_dr_lg_pt` (0/1) and the pantry
+  (0/10000) etc. follow those fields; `bhn000ip_door_double` (`KeyRequired=1`) and
+  the exterior `bhn000ip_door_large_reinfor` are locked; the courtyard
+  `prp_dbferdrb_01` is simply a static room model. `E` now reports
+  `locked (requires key)` or `locked (pick lock level N)` instead of opening, and
+  ignores `Useable = 0` objects.
+- **Blue hover glow:** usable placeables (doors and non-door items such as chests,
+  sacks, weapon stand, papers) store a world AABB; `draw_scene` projects it through
+  the current view-projection and, when the cursor is over it, draws a slight blue
+  alpha overlay (`{70,155,255,85}`, scaled 1.5% around the centre to avoid
+  z-fighting). Locked usable doors still highlight; non-usable/static doors do
+  not. `DAO_MOUSE=x,y` overrides the cursor for headless verification.
+- **Verified:** courtyard rooms-only render now shows the complete closed double
+  door; main hall far door shows the inverse-U arch and both leaves; `DAO_MOUSE`
+  render shows the blue door glow; simulated `E` at `bhn000ip_door_double` prints
+  `is locked (requires key)`, while `bhn100ip_dr_lg_pt` prints `opened`; **ctest
+  39/39**, `pytest` 432.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
