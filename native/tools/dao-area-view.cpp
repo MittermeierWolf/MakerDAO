@@ -98,6 +98,119 @@ namespace {
   return matrix;
 }
 
+/// Apply each `mshh` sub-mesh's bind translation/rotation (`.mmh` `trsl`/`rota`)
+/// to the vertices produced by `build_render_model`. Mesh chunks are authored in
+/// their node's local space: double-door halves live at 0..2 m and ~4..6 m after
+/// their node translation, and door clips rotate each node around that origin.
+void apply_submesh_node_transforms(dao::world::RenderModel& model,
+                                   const dao::world::ModelHierarchy& hierarchy) {
+  for (auto& submesh : model.submeshes) {
+    const dao::world::ModelSubmesh* node = nullptr;
+    for (const auto& candidate : hierarchy.submeshes) {
+      if (candidate.name.size() == submesh.name.size() &&
+          std::equal(candidate.name.begin(), candidate.name.end(), submesh.name.begin(),
+                     [](unsigned char a, unsigned char b) {
+                       return std::tolower(a) == std::tolower(b);
+                     })) {
+        node = &candidate;
+        break;
+      }
+    }
+    if (node == nullptr) {
+      continue;
+    }
+    double x = node->rotation[0];
+    double y = node->rotation[1];
+    double z = node->rotation[2];
+    double w = node->rotation[3];
+    const double norm = std::sqrt(x * x + y * y + z * z + w * w);
+    const bool identity_rotation =
+        norm < 1e-12 || (std::abs(x) < 1e-7 && std::abs(y) < 1e-7 && std::abs(z) < 1e-7);
+    const bool identity_translation = std::abs(node->translation[0]) < 1e-7 &&
+                                      std::abs(node->translation[1]) < 1e-7 &&
+                                      std::abs(node->translation[2]) < 1e-7;
+    if (identity_rotation && identity_translation) {
+      continue;
+    }
+    if (norm > 1e-12) {
+      x /= norm;
+      y /= norm;
+      z /= norm;
+      w /= norm;
+    }
+    const auto rotate = [x, y, z, w](float& px, float& py, float& pz) {
+      if (std::abs(x) < 1e-7 && std::abs(y) < 1e-7 && std::abs(z) < 1e-7) {
+        return;
+      }
+      const double vx = px;
+      const double vy = py;
+      const double vz = pz;
+      // t = 2 * cross(q.xyz, v); v' = v + w*t + cross(q.xyz, t)
+      const double tx = 2.0 * (y * vz - z * vy);
+      const double ty = 2.0 * (z * vx - x * vz);
+      const double tz = 2.0 * (x * vy - y * vx);
+      px = static_cast<float>(vx + w * tx + (y * tz - z * ty));
+      py = static_cast<float>(vy + w * ty + (z * tx - x * tz));
+      pz = static_cast<float>(vz + w * tz + (x * ty - y * tx));
+    };
+    for (auto& vertex : submesh.vertices) {
+      rotate(vertex.px, vertex.py, vertex.pz);
+      vertex.px += node->translation[0];
+      vertex.py += node->translation[1];
+      vertex.pz += node->translation[2];
+      rotate(vertex.nx, vertex.ny, vertex.nz);
+    }
+  }
+}
+
+/// World-space AABB (area Z-up) of a placed model's transformed vertices.
+struct ModelBounds {
+  std::array<float, 3> minimum{std::numeric_limits<float>::max(),
+                               std::numeric_limits<float>::max(),
+                               std::numeric_limits<float>::max()};
+  std::array<float, 3> maximum{std::numeric_limits<float>::lowest(),
+                               std::numeric_limits<float>::lowest(),
+                               std::numeric_limits<float>::lowest()};
+};
+
+[[nodiscard]] ModelBounds transformed_model_bounds(const dao::world::RenderModel& model,
+                                                   const Mat4& placement) {
+  ModelBounds bounds;
+  for (const auto& submesh : model.submeshes) {
+    for (const auto& vertex : submesh.vertices) {
+      const float x = placement.m[0] * vertex.px + placement.m[4] * vertex.py +
+                      placement.m[8] * vertex.pz + placement.m[12];
+      const float y = placement.m[1] * vertex.px + placement.m[5] * vertex.py +
+                      placement.m[9] * vertex.pz + placement.m[13];
+      const float z = placement.m[2] * vertex.px + placement.m[6] * vertex.py +
+                      placement.m[10] * vertex.pz + placement.m[14];
+      bounds.minimum[0] = std::min(bounds.minimum[0], x);
+      bounds.minimum[1] = std::min(bounds.minimum[1], y);
+      bounds.minimum[2] = std::min(bounds.minimum[2], z);
+      bounds.maximum[0] = std::max(bounds.maximum[0], x);
+      bounds.maximum[1] = std::max(bounds.maximum[1], y);
+      bounds.maximum[2] = std::max(bounds.maximum[2], z);
+    }
+  }
+  if (bounds.minimum[0] > bounds.maximum[0]) {
+    bounds.minimum = {0.0F, 0.0F, 0.0F};
+    bounds.maximum = {0.0F, 0.0F, 0.0F};
+  }
+  return bounds;
+}
+
+[[nodiscard]] std::int64_t gff3_integer(const dao::gff3::Struct3& root, std::string_view label,
+                                        std::int64_t fallback) {
+  const auto* field = root.find(label);
+  if (field == nullptr) {
+    return fallback;
+  }
+  if (const auto* value = std::get_if<std::int64_t>(&field->value.storage)) {
+    return *value;
+  }
+  return fallback;
+}
+
 [[nodiscard]] std::optional<std::uint32_t> appearance_type(const dao::gff3::Struct3& root) {
   const auto* data = root.find("Appearance Data");
   if (data == nullptr) {
@@ -691,9 +804,9 @@ struct WalkBody {
               }
               const auto mesh = dao::world::parse_msh(manager.read_resolution(mesh_resolution),
                                                       hierarchy.mesh_name);
-              found = fallback_cache
-                          .emplace(lowered, dao::world::build_render_model(mesh, hierarchy))
-                          .first;
+              auto fallback_model = dao::world::build_render_model(mesh, hierarchy);
+              apply_submesh_node_transforms(fallback_model, hierarchy);
+              found = fallback_cache.emplace(lowered, std::move(fallback_model)).first;
             } catch (const std::exception&) {
               continue;
             }
@@ -1303,6 +1416,13 @@ struct Accumulator {
     double clip_time = 0.0;
     bool moving = false;
     bool open = false;
+    bool useable = false;
+    bool locked = false;
+    bool key_required = false;
+    int pick_lock = 0;
+    std::array<float, 3> bounds_min{};
+    std::array<float, 3> bounds_max{};
+    std::array<float, 3> render_center{};
     dao::world::PlaceableCollision collision;
     std::vector<dao::physics::World::BodyId> collision_bodies;
 
@@ -1347,7 +1467,8 @@ struct Accumulator {
       }
     }
 
-    void draw(dao::render::Backend& backend, const Mat4& view_projection) const {
+    void draw_impl(dao::render::Backend& backend, const Mat4& view_projection,
+                   bool highlight) const {
       if (!active()) {
         return;
       }
@@ -1368,6 +1489,16 @@ struct Accumulator {
       } else if (clips.closed_idle) {
         active_clip = &*clips.closed_idle;
         sample_time = 0.0;
+      }
+      Mat4 highlight_scale{};
+      if (highlight) {
+        const float scale = 1.015F;
+        highlight_scale.m[0] = scale;
+        highlight_scale.m[5] = scale;
+        highlight_scale.m[10] = scale;
+        highlight_scale.m[12] = (1.0F - scale) * render_center[0];
+        highlight_scale.m[13] = (1.0F - scale) * render_center[1];
+        highlight_scale.m[14] = (1.0F - scale) * render_center[2];
       }
       for (const auto& leaf : leaves) {
         Mat4 local{};
@@ -1400,7 +1531,10 @@ struct Accumulator {
           local.m[14] = -local.m[2] * leaf.hinge_x;
           local.m[15] = 1.0F;
         }
-        const Mat4 world = Mat4::multiply(base, local);
+        Mat4 world = Mat4::multiply(base, local);
+        if (highlight) {
+          world = Mat4::multiply(highlight_scale, world);
+        }
         const Mat4 combined = Mat4::multiply(view_projection, world);
         Mat4 normal_matrix = world;
         normal_matrix.m[12] = 0.0F;
@@ -1408,19 +1542,53 @@ struct Accumulator {
         normal_matrix.m[14] = 0.0F;
         dao::render::DrawItem item;
         item.mesh = &leaf.mesh;
-        item.texture = leaf.texture.width > 0 ? &leaf.texture : nullptr;
-        item.tint_mask = leaf.tint_mask.width > 0 ? &leaf.tint_mask : nullptr;
+        if (highlight) {
+          item.texture = nullptr;
+          item.lit = false;
+          item.alpha_test = false;
+          item.colour = dao::render::Color{70, 155, 255, 85};
+          item.blend = dao::render::Blend::Alpha;
+          item.debug_name = "hover_glow";
+        } else {
+          item.texture = leaf.texture.width > 0 ? &leaf.texture : nullptr;
+          item.tint_mask = leaf.tint_mask.width > 0 ? &leaf.tint_mask : nullptr;
+          item.lit = std::getenv("DAO_UNLIT") == nullptr;
+          item.alpha_test = leaf.alpha_test;
+          item.debug_name = mesh_name.c_str();
+          std::copy(std::begin(leaf.tint), std::end(leaf.tint), item.tint);
+          item.tint_luminance = leaf.tint_luminance;
+          item.colour = leaf.colour;
+        }
         item.transform = combined;
         item.normals = normal_matrix;
-        item.lit = std::getenv("DAO_UNLIT") == nullptr;
-        item.alpha_test = leaf.alpha_test;
-        item.debug_name = mesh_name.c_str();
-        std::copy(std::begin(leaf.tint), std::end(leaf.tint), item.tint);
-        item.tint_luminance = leaf.tint_luminance;
-        item.colour = leaf.colour;
         backend.draw(item);
       }
     }
+
+    void draw(dao::render::Backend& backend, const Mat4& view_projection) const {
+      draw_impl(backend, view_projection, false);
+    }
+
+    void draw_highlight(dao::render::Backend& backend, const Mat4& view_projection) const {
+      draw_impl(backend, view_projection, true);
+    }
+    };
+
+    /// A non-door placeable that the template marks as usable: its geometry is
+    /// kept separately so hovering it can draw the same slight blue glow as
+    /// doors/chests in the original.
+    struct InteractableProp {
+    std::size_t object_index = 0;
+    std::string tag;
+    bool useable = false;
+    bool locked = false;
+    bool key_required = false;
+    int pick_lock = 0;
+    std::array<float, 3> bounds_min{};
+    std::array<float, 3> bounds_max{};
+    std::array<float, 3> render_center{};
+    Mat4 base{};
+    dao::render::MeshData mesh;
     };
 
     /// One placed NPC kept in model space so its skeleton can idle in real time
@@ -3227,6 +3395,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     const std::size_t creature_bounds = accumulator.actor_bounds.size();
 
     std::vector<DoorBody> doors;
+    std::vector<InteractableProp> interactable_props;
 
     if (render_props) {
       const auto placeables = dao::world::load_placeable_table(manager);
@@ -3307,6 +3476,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
           continue;
         }
+        const bool template_useable = gff3_integer(*document.root, "Useable", 0) != 0;
+        const bool template_key_required = gff3_integer(*document.root, "KeyRequired", 0) != 0;
+        const int template_pick_lock =
+            static_cast<int>(gff3_integer(*document.root, "PickLock", 0));
+        const bool template_locked = template_key_required || template_pick_lock > 1;
         const auto found = placeables.models.find(static_cast<std::uint32_t>(*appearance_id));
         if (found == placeables.models.end()) {
           if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
@@ -3345,7 +3519,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           std::cout << "PROP " << object.tag.value_or("-") << ' ' << *appearance_id << ' '
                     << found->second << '\n';
         }
-        const auto model = dao::world::build_render_model(mesh, hierarchy);
+        auto model = dao::world::build_render_model(mesh, hierarchy);
+        apply_submesh_node_transforms(model, hierarchy);
         std::size_t prop_vertices = 0;
         bool finite = true;
         for (const auto& submesh : model.submeshes) {
@@ -3403,9 +3578,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         if (is_door) {
           // Door models are pivoted on their left edge in the original engine;
-          // a double door is centred in the file, so shift the model so its
-          // minimum X sits at the ARE placement point. This aligns the two
-          // leaves with the wall opening instead of burying half in the wall.
+          // applying each sub-mesh's `trsl` node put a double door at 0..4 m
+          // already, so this is now only a sub-centimetre snap.
           float min_x = std::numeric_limits<float>::max();
           for (const auto& submesh : model.submeshes) {
             for (const auto& vertex : submesh.vertices) {
@@ -3425,6 +3599,17 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                            shifted_placement.m[14]};
           door.orientation = object.orientation;
           door.base = Mat4::multiply(y_up_to_z_up(), shifted_placement);
+          door.useable = template_useable;
+          door.locked = template_locked;
+          door.key_required = template_key_required;
+          door.pick_lock = template_pick_lock;
+          const auto door_bounds = transformed_model_bounds(model, shifted_placement);
+          door.bounds_min = door_bounds.minimum;
+          door.bounds_max = door_bounds.maximum;
+          const float center_x = 0.5F * (door_bounds.minimum[0] + door_bounds.maximum[0]);
+          const float center_y = 0.5F * (door_bounds.minimum[1] + door_bounds.maximum[1]);
+          const float center_z = 0.5F * (door_bounds.minimum[2] + door_bounds.maximum[2]);
+          door.render_center = {center_x, center_z, -center_y};
           if (const auto collision = collision_by_object.find(current_object_index);
               collision != collision_by_object.end()) {
             door.collision = collision->second;
@@ -3443,12 +3628,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             door.clips = clip_found->second;
           }
           // Only the submeshes named by the game's door clips are animated
-          // leaves; frames or bolts stay rigid. The original double-door
-          // channels are left/right specific, so pick by the side the leaf
-          // occupies after the left-edge shift: right leaf opens positive,
-          // left leaf negative.
+          // leaves; frames or bolts stay rigid. The game's channel names match
+          // the sub-mesh node names exactly (``prp_lrgferdbledr`` /
+          // ``prp_lrgferdbledr04`` / ``doorlow``).
           std::set<std::string> animated_names;
-          std::vector<std::pair<std::string, double>> channel_angles;
           const auto* reference_clip = door.clips.open ? &*door.clips.open : nullptr;
           if (reference_clip != nullptr) {
             for (const auto& channel : reference_clip->channels) {
@@ -3459,39 +3642,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               std::transform(node.begin(), node.end(), node.begin(),
                              [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
               animated_names.insert(node);
-              const auto end = dao::world::sample_channel(channel, reference_clip->length);
-              double angle = 2.0 * std::atan2(end[2], end[3]);
-              if (angle > 3.14159265358979323846) {
-                angle -= 2.0 * 3.14159265358979323846;
-              }
-              if (angle < -3.14159265358979323846) {
-                angle += 2.0 * 3.14159265358979323846;
-              }
-              channel_angles.emplace_back(node, angle);
             }
           }
-          std::size_t animated_count = 0;
-          for (const auto& submesh : model.submeshes) {
-            std::string lowered_name = submesh.name;
-            std::transform(lowered_name.begin(), lowered_name.end(), lowered_name.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (animated_names.empty() || animated_names.count(lowered_name) != 0) {
-              ++animated_count;
-            }
-          }
-          const bool multiple_leaves = animated_count > 1;
           for (const auto& submesh : model.submeshes) {
             std::string lowered_name = submesh.name;
             std::transform(lowered_name.begin(), lowered_name.end(), lowered_name.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             const bool animated = animated_names.empty() || animated_names.count(lowered_name) != 0;
-            float leaf_min_x = std::numeric_limits<float>::max();
-            float leaf_max_x = std::numeric_limits<float>::lowest();
-            for (const auto& vertex : submesh.vertices) {
-              leaf_min_x = std::min(leaf_min_x, vertex.px);
-              leaf_max_x = std::max(leaf_max_x, vertex.px);
-            }
-            const float center_x = 0.5F * (leaf_min_x + leaf_max_x);
             DoorBody::Leaf leaf;
             leaf.mesh.vertices.reserve(submesh.vertices.size());
             for (const auto& vertex : submesh.vertices) {
@@ -3510,26 +3667,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             static_cast<void>(load_diffuse(manager, submesh.material, leaf.texture,
                                            leaf.alpha_test, leaf.tint_class, leaf.tint_mask));
             if (animated) {
-              leaf.hinge_x = multiple_leaves
-                                 ? (center_x < 0.0F ? leaf_min_x : leaf_max_x)
-                                 : leaf_min_x;
-              leaf.channel = lowered_name;
-              if (multiple_leaves && !channel_angles.empty()) {
-                const bool right_side = center_x > 0.0F;
-                const std::string* best = nullptr;
-                double best_angle = 0.0;
-                for (const auto& [node, angle] : channel_angles) {
-                  if ((right_side && angle > 0.0) || (!right_side && angle < 0.0)) {
-                    if (best == nullptr || std::abs(angle) > std::abs(best_angle)) {
-                      best = &node;
-                      best_angle = angle;
-                    }
-                  }
-                }
-                if (best != nullptr) {
-                  leaf.channel = *best;
+              float hinge_x = 0.0F;
+              for (const auto& node : hierarchy.submeshes) {
+                if (node.name.size() == submesh.name.size() &&
+                    std::equal(node.name.begin(), node.name.end(), submesh.name.begin(),
+                               [](unsigned char a, unsigned char b) {
+                                 return std::tolower(a) == std::tolower(b);
+                               })) {
+                  hinge_x = node.translation[0];
+                  break;
                 }
               }
+              leaf.hinge_x = hinge_x;
+              leaf.channel = lowered_name;
             }
             door.leaves.push_back(std::move(leaf));
           }
@@ -3545,6 +3695,37 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           continue;
         }
         const auto world = Mat4::multiply(y_up_to_z_up(), placement);
+        if (template_useable) {
+          InteractableProp prop;
+          prop.object_index = current_object_index;
+          prop.tag = object.tag.value_or("");
+          prop.useable = template_useable;
+          prop.locked = template_locked;
+          prop.key_required = template_key_required;
+          prop.pick_lock = template_pick_lock;
+          const auto bounds = transformed_model_bounds(model, placement);
+          prop.bounds_min = bounds.minimum;
+          prop.bounds_max = bounds.maximum;
+          const float center_x = 0.5F * (bounds.minimum[0] + bounds.maximum[0]);
+          const float center_y = 0.5F * (bounds.minimum[1] + bounds.maximum[1]);
+          const float center_z = 0.5F * (bounds.minimum[2] + bounds.maximum[2]);
+          prop.render_center = {center_x, center_z, -center_y};
+          prop.base = world;
+          for (const auto& submesh : model.submeshes) {
+            const auto base_index = static_cast<std::uint32_t>(prop.mesh.vertices.size());
+            for (const auto& vertex : submesh.vertices) {
+              dao::render::Vertex converted;
+              converted.px = vertex.px;
+              converted.py = vertex.py;
+              converted.pz = vertex.pz;
+              prop.mesh.vertices.push_back(converted);
+            }
+            for (const auto index : submesh.indices) {
+              prop.mesh.indices.push_back(base_index + index);
+            }
+          }
+          interactable_props.push_back(std::move(prop));
+        }
         accumulator.begin_actor();
         accumulator.append(model, world, nullptr, nullptr);
         if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
@@ -3768,6 +3949,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 continue;
               }
               auto geometry = dao::world::build_render_model(mesh, hierarchy);
+              apply_submesh_node_transforms(geometry, hierarchy);
               // ``BLK_Master``/``black`` are blockout/collision submeshes with no
               // texture bindings at all (``BLK_Master.mao`` has zero texture
               // entries). They are not visible geometry, but many architectural
@@ -4656,6 +4838,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 << player_start[2] << ")\n";
     }
 
+    int hover_mouse_x = 0;
+    int hover_mouse_y = 0;
+    bool hover_mouse_valid = false;
     auto draw_scene = [&](const dao::render::Mat4& view_projection) {
       backend.begin_frame(render_width, render_height, dao::render::Color{24, 26, 30, 255});
       for (auto& entry : items) {
@@ -4669,6 +4854,104 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         door.draw(backend, view_projection);
       }
       player_body.draw(backend, view_projection);
+
+      // Hover highlight: project each usable placeable's world AABB into the
+      // current frame and draw a slight blue overlay when the cursor is over it.
+      int hover_door = -1;
+      int hover_prop = -1;
+      float best_area = std::numeric_limits<float>::max();
+      if (hover_mouse_valid) {
+        const auto hit_bounds = [&](const std::array<float, 3>& minimum,
+                                    const std::array<float, 3>& maximum) -> bool {
+          float min_x = std::numeric_limits<float>::max();
+          float min_y = std::numeric_limits<float>::max();
+          float max_x = std::numeric_limits<float>::lowest();
+          float max_y = std::numeric_limits<float>::lowest();
+          for (int corner = 0; corner < 8; ++corner) {
+            const float area_x = (corner & 1) != 0 ? maximum[0] : minimum[0];
+            const float area_y = (corner & 2) != 0 ? maximum[1] : minimum[1];
+            const float area_z = (corner & 4) != 0 ? maximum[2] : minimum[2];
+            const float rx = area_x;
+            const float ry = area_z;
+            const float rz = -area_y;
+            const auto& m = view_projection;
+            const float cx = m.m[0] * rx + m.m[4] * ry + m.m[8] * rz + m.m[12];
+            const float cy = m.m[1] * rx + m.m[5] * ry + m.m[9] * rz + m.m[13];
+            const float cw = m.m[3] * rx + m.m[7] * ry + m.m[11] * rz + m.m[15];
+            if (cw <= 1e-4F) {
+              return false;
+            }
+            const float sx = (cx / cw * 0.5F + 0.5F) * static_cast<float>(render_width);
+            const float sy = (0.5F - cy / cw * 0.5F) * static_cast<float>(render_height);
+            min_x = std::min(min_x, sx);
+            max_x = std::max(max_x, sx);
+            min_y = std::min(min_y, sy);
+            max_y = std::max(max_y, sy);
+          }
+          const float pad = 5.0F;
+          if (static_cast<float>(hover_mouse_x) < min_x - pad ||
+              static_cast<float>(hover_mouse_x) > max_x + pad ||
+              static_cast<float>(hover_mouse_y) < min_y - pad ||
+              static_cast<float>(hover_mouse_y) > max_y + pad) {
+            return false;
+          }
+          const float area = std::max(1.0F, max_x - min_x) * std::max(1.0F, max_y - min_y);
+          if (area < best_area) {
+            best_area = area;
+            return true;
+          }
+          return false;
+        };
+        for (std::size_t index = 0; index < doors.size(); ++index) {
+          const auto& door = doors[index];
+          if (!door.useable || !door.active()) {
+            continue;
+          }
+          if (hit_bounds(door.bounds_min, door.bounds_max)) {
+            hover_door = static_cast<int>(index);
+            hover_prop = -1;
+          }
+        }
+        for (std::size_t index = 0; index < interactable_props.size(); ++index) {
+          const auto& prop = interactable_props[index];
+          if (!prop.useable || prop.mesh.indices.empty()) {
+            continue;
+          }
+          if (hit_bounds(prop.bounds_min, prop.bounds_max)) {
+            hover_prop = static_cast<int>(index);
+            hover_door = -1;
+          }
+        }
+      }
+      const auto draw_glow_mesh = [&](const dao::render::MeshData& mesh, const Mat4& world_base,
+                                      const std::array<float, 3>& center) {
+        const float scale = 1.015F;
+        Mat4 scale_around{};
+        scale_around.m[0] = scale;
+        scale_around.m[5] = scale;
+        scale_around.m[10] = scale;
+        scale_around.m[12] = (1.0F - scale) * center[0];
+        scale_around.m[13] = (1.0F - scale) * center[1];
+        scale_around.m[14] = (1.0F - scale) * center[2];
+        const Mat4 world = Mat4::multiply(scale_around, world_base);
+        dao::render::DrawItem item;
+        item.mesh = &mesh;
+        item.texture = nullptr;
+        item.transform = Mat4::multiply(view_projection, world);
+        item.normals = Mat4{};
+        item.lit = false;
+        item.alpha_test = false;
+        item.colour = dao::render::Color{70, 155, 255, 85};
+        item.blend = dao::render::Blend::Alpha;
+        item.debug_name = "hover_glow";
+        backend.draw(item);
+      };
+      if (hover_door >= 0) {
+        doors[static_cast<std::size_t>(hover_door)].draw_highlight(backend, view_projection);
+      } else if (hover_prop >= 0) {
+        const auto& prop = interactable_props[static_cast<std::size_t>(hover_prop)];
+        draw_glow_mesh(prop.mesh, prop.base, prop.render_center);
+      }
     };
     draw_scene(projection);
 
@@ -5074,6 +5357,34 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const double move_side = (strafe_right ? 1.0 : 0.0) - (strafe_left ? 1.0 : 0.0);
         const double lift = (up ? 1.0 : 0.0) - (down ? 1.0 : 0.0);
 
+        {
+          if (const char* mouse_override = std::getenv("DAO_MOUSE")) {
+            int mouse_x = 0;
+            int mouse_y = 0;
+            if (std::sscanf(mouse_override, "%d,%d", &mouse_x, &mouse_y) == 2) {
+              hover_mouse_x = mouse_x;
+              hover_mouse_y = mouse_y;
+              hover_mouse_valid = true;
+            }
+          } else {
+            int mouse_x = 0;
+            int mouse_y = 0;
+            SDL_GetMouseState(&mouse_x, &mouse_y);
+            int window_width = width;
+            int window_height = height;
+            if (window != nullptr) {
+              SDL_GetWindowSize(window, &window_width, &window_height);
+            }
+            hover_mouse_valid = window_width > 0 && window_height > 0 && mouse_x >= 0 &&
+                                mouse_y >= 0 && mouse_x < window_width &&
+                                mouse_y < window_height;
+            if (hover_mouse_valid) {
+              hover_mouse_x = mouse_x * render_width / window_width;
+              hover_mouse_y = mouse_y * render_height / window_height;
+            }
+          }
+        }
+
         const double draw_begin = now_ms();
         if (fly_mode) {
           // Free camera: forward follows the look direction (Y-up render space),
@@ -5095,34 +5406,87 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           draw_scene(build_view(fly_eye, look_target));
         } else {
           if (interact_requested && !dialogue.active()) {
+            const auto distance_to_bounds = [](const std::array<float, 3>& minimum,
+                                               const std::array<float, 3>& maximum, double x,
+                                               double y) {
+              double dx = 0.0;
+              double dy = 0.0;
+              if (x < minimum[0]) {
+                dx = minimum[0] - x;
+              } else if (x > maximum[0]) {
+                dx = x - maximum[0];
+              }
+              if (y < minimum[1]) {
+                dy = minimum[1] - y;
+              } else if (y > maximum[1]) {
+                dy = y - maximum[1];
+              }
+              return std::sqrt(dx * dx + dy * dy);
+            };
             int nearest_door = -1;
+            int nearest_prop = -1;
             double nearest_distance = 3.5;
             for (std::size_t index = 0; index < doors.size(); ++index) {
-              const double ox = doors[index].position[0] - player_x;
-              const double oy = doors[index].position[1] - player_y;
-              const double d = std::sqrt(ox * ox + oy * oy);
+              const auto& door = doors[index];
+              if (!door.useable) {
+                continue;
+              }
+              const double d = distance_to_bounds(door.bounds_min, door.bounds_max, player_x,
+                                                  player_y);
               if (d < nearest_distance) {
                 nearest_distance = d;
                 nearest_door = static_cast<int>(index);
+                nearest_prop = -1;
+              }
+            }
+            for (std::size_t index = 0; index < interactable_props.size(); ++index) {
+              const auto& prop = interactable_props[index];
+              if (!prop.useable) {
+                continue;
+              }
+              const double d = distance_to_bounds(prop.bounds_min, prop.bounds_max, player_x,
+                                                  player_y);
+              if (d < nearest_distance) {
+                nearest_distance = d;
+                nearest_prop = static_cast<int>(index);
+                nearest_door = -1;
               }
             }
             if (nearest_door >= 0) {
               auto& door = doors[static_cast<std::size_t>(nearest_door)];
-              door.open = !door.open;
-              door.moving = true;
-              door.clip_time = 0.0;
-              if (walk_body && walk_body->world) {
-                if (door.open) {
-                  for (const auto id : door.collision_bodies) {
-                    walk_body->world->remove_body(id);
-                  }
-                  door.collision_bodies.clear();
+              if (door.locked) {
+                if (door.key_required) {
+                  std::printf("door %s is locked (requires key)\n", door.tag.c_str());
                 } else {
-                  door.collision_bodies = dao::physics::add_placeable_collision_bodies(
-                      *walk_body->world, door.collision, false);
+                  std::printf("door %s is locked (pick lock level %d)\n", door.tag.c_str(),
+                              door.pick_lock);
                 }
+              } else {
+                door.open = !door.open;
+                door.moving = true;
+                door.clip_time = 0.0;
+                if (walk_body && walk_body->world) {
+                  if (door.open) {
+                    for (const auto id : door.collision_bodies) {
+                      walk_body->world->remove_body(id);
+                    }
+                    door.collision_bodies.clear();
+                  } else {
+                    door.collision_bodies = dao::physics::add_placeable_collision_bodies(
+                        *walk_body->world, door.collision, false);
+                  }
+                }
+                std::printf("door %s %s\n", door.tag.c_str(),
+                            door.open ? "opened" : "closed");
               }
-              std::printf("door %s %s\n", door.tag.c_str(), door.open ? "opened" : "closed");
+              std::fflush(stdout);
+            } else if (nearest_prop >= 0) {
+              const auto& prop = interactable_props[static_cast<std::size_t>(nearest_prop)];
+              if (prop.locked) {
+                std::printf("%s is locked\n", prop.tag.c_str());
+              } else {
+                std::printf("used %s\n", prop.tag.c_str());
+              }
               std::fflush(stdout);
             } else {
               std::printf("nothing to use\n");

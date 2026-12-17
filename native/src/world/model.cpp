@@ -461,6 +461,13 @@ ModelHierarchy parse_mmh(std::span<const std::byte> data, std::string source) {
     submesh.group = optional_text(*node, kName);
     submesh.material = optional_text(*node, kMaterial);
     submesh.suffix = optional_text(*node, kSuffix);
+    if (const auto* trsl = child_struct(*node, "trsl")) {
+      const auto value = vector4_of(*trsl, kTrslValue);
+      submesh.translation = {value[0], value[1], value[2]};
+    }
+    if (const auto* rota = child_struct(*node, "rota")) {
+      submesh.rotation = vector4_of(*rota, kRotaValue);
+    }
     if (const auto* palette = value_of(*node, kBonePalette);
         palette != nullptr && palette->kind == gff4::ValueKind::list) {
       submesh.bone_palette.reserve(palette->list.size());
