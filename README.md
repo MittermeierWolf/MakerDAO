@@ -134,14 +134,17 @@ list is drawn with the runtime's 5x7 font
 straight there, `--dry-run` only prints the command, `--activate`/`--pick N` inject keys
 to test without a window.
 
-Entering an origin starts `dao-area-view` with the origin's player creature
-(`--player player_placeholder_{human,elf,dwarf}_m`) and with `--rooms --props`, so
-the area's room geometry, props and NPCs are visible. The player body stands idle
-when still and plays the humanoid walk clip while moving.
+Entering an origin starts the area viewer **in the same process and the same SDL
+window**: the menu's renderer/texture are destroyed and `dao::runtime::run_area_view`
+takes over the existing window (`--player player_placeholder_{human,elf,dwarf}_m`,
+`--rooms --props`), so the area's room geometry, props, NPCs and the player body are
+visible with no second window or child process. Closing the window exits the game
+instead of respawning anything. The player body stands idle when still and plays the
+humanoid walk clip while moving.
 
-`dao-game` looks for `dao-area-view` **next to its own binary**, not in the
-`PATH` (that is what caused `sh: dao-area-view: command not found`); `--viewer <path>`
-forces another one.
+`dao-area-view` remains the standalone viewer CLI; the launcher links the same code
+in-process, and `--dry-run` prints the equivalent standalone command (looking up the
+sibling `dao-area-view` path, overridable with `--viewer <path>`).
 
 Keyboard: game keys are read by **scancode**, not by keysym
 (`dao/input/keyboard.hpp`). On Wayland the compositor may deliver `keysym` 0 for
@@ -218,9 +221,14 @@ when `--present`. `--fps 0` removes the limit.
 
 `dao-game` starts the viewer with `--present` (GPU) by default: the software
 path rasterizes on the CPU, and that is what heats up the machine. `--software` forces the
-CPU path; if the Vulkan window fails, `dao-game` repeats the run in
-software instead of leaving the player with nothing (failure due to an invalid argument is not
-repeated).
+CPU path; if the Vulkan window fails, `dao-game` retries in software on the same
+window instead of leaving the player with nothing (failure due to an invalid argument is not
+repeated). The menu and the world share that single window.
+
+Known render headroom, noted for a later optimization: the full castle interactive
+run at 1920×1080 reaches ~90–100 fps while reporting ~40% GPU and ~15% CPU on the
+RTX 4060 (it still submits ~5.8M static triangles and hundreds of batches without
+frame-level room/prop culling). This is a performance task, not a correctness issue.
 
 The window opens at 1920x1080 and the same size is passed to the area viewer;
 `--width`/`--height` change this and `--fullscreen` uses the monitor size. The menu

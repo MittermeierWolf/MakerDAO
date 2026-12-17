@@ -59,6 +59,7 @@
 #include "dao/physics/world.hpp"
 #include "dao/physics/world_builder.hpp"
 #include "dao/render/vulkan.hpp"
+#include "dao/runtime/area_view.hpp"
 #include "dao/world/area_collision.hpp"
 #include "dao/world/placeable_collision.hpp"
 #include "dao/world/skinning.hpp"
@@ -2076,7 +2077,12 @@ bool write_bmp(const dao::render::Surface& surface, const std::string& path) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+namespace dao::runtime {
+
+int run_area_view(int argc, char** argv, SDL_Window* shared_window) {
+#ifndef DAO_HAVE_SDL
+  (void)shared_window;
+#endif
   if (argc < 3) {
     std::cerr << "usage: dao-area-view <root> --area <name> [--limit N] [--offscreen out.bmp]"
                  " [--width W] [--height H]\n";
@@ -3344,21 +3350,26 @@ int main(int argc, char** argv) {
     dao::render::SoftwareBackend software_backend;
 #ifdef DAO_HAVE_SDL
     SDL_Window* present_window = nullptr;
+    const bool owns_sdl_window = shared_window == nullptr;
     dao::render::WindowTarget window_target;
     if (use_vulkan && present_to_window) {
       // A Vulkan window must exist before the backend creates its instance, so
       // the caller supplies the surface (and the instance extensions SDL needs).
-      if (SDL_Init(SDL_INIT_VIDEO) != 0) {
-        std::cerr << "dao-area-view: SDL_Init failed: " << SDL_GetError() << '\n';
-        return 1;
-      }
-      present_window = SDL_CreateWindow("Dragon Age area walk", SDL_WINDOWPOS_CENTERED,
-                                        SDL_WINDOWPOS_CENTERED, width, height,
-                                        SDL_WINDOW_VULKAN | SDL_WINDOW_SHOWN);
-      if (present_window == nullptr) {
-        std::cerr << "dao-area-view: Vulkan window failed: " << SDL_GetError() << '\n';
-        SDL_Quit();
-        return 1;
+      if (shared_window != nullptr) {
+        present_window = shared_window;
+      } else {
+        if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+          std::cerr << "dao-area-view: SDL_Init failed: " << SDL_GetError() << '\n';
+          return 1;
+        }
+        present_window = SDL_CreateWindow("Dragon Age area walk", SDL_WINDOWPOS_CENTERED,
+                                          SDL_WINDOWPOS_CENTERED, width, height,
+                                          SDL_WINDOW_VULKAN | SDL_WINDOW_SHOWN);
+        if (present_window == nullptr) {
+          std::cerr << "dao-area-view: Vulkan window failed: " << SDL_GetError() << '\n';
+          SDL_Quit();
+          return 1;
+        }
       }
       unsigned int extension_count = 0;
       SDL_Vulkan_GetInstanceExtensions(present_window, &extension_count, nullptr);
@@ -3703,6 +3714,10 @@ int main(int argc, char** argv) {
 #endif
       );
       if (!gpu_backend) {
+        if (use_vulkan && present_to_window) {
+          std::cerr << "dao-area-view: Vulkan backend unavailable for presentation\n";
+          return 1;
+        }
         std::cerr << "dao-area-view: Vulkan backend unavailable, using software\n";
       } else if (!accumulator.batches.empty()) {
         std::cout << "backend " << gpu_backend->name() << '\n';
@@ -4132,7 +4147,7 @@ int main(int argc, char** argv) {
 
     if (interactive) {
 #ifdef DAO_HAVE_SDL
-      SDL_Window* window = present_window;
+      SDL_Window* window = present_window != nullptr ? present_window : shared_window;
       if (window == nullptr) {
         if (SDL_Init(SDL_INIT_VIDEO) != 0) {
           std::cerr << "dao-area-view: SDL_Init failed: " << SDL_GetError() << '\n';
@@ -4163,8 +4178,8 @@ int main(int argc, char** argv) {
         std::cerr << "dao-area-view: SDL window setup failed: " << SDL_GetError() << '\n';
         if (texture != nullptr) SDL_DestroyTexture(texture);
         if (renderer != nullptr) SDL_DestroyRenderer(renderer);
-        if (window != nullptr) SDL_DestroyWindow(window);
-        SDL_Quit();
+        if (window != nullptr && owns_sdl_window) SDL_DestroyWindow(window);
+        if (owns_sdl_window) SDL_Quit();
         return 1;
       }
 
@@ -4683,10 +4698,10 @@ int main(int argc, char** argv) {
                   " camera (%.2f, %.2f, %.2f) mode %s\n",
                   frame, travelled, blocked, player_x, player_y, fly_eye[0], fly_eye[1],
                   fly_eye[2], fly_mode ? "fly" : "walk");
-      SDL_DestroyTexture(texture);
-      SDL_DestroyRenderer(renderer);
-      SDL_DestroyWindow(window);
-      SDL_Quit();
+      if (texture != nullptr) SDL_DestroyTexture(texture);
+      if (renderer != nullptr) SDL_DestroyRenderer(renderer);
+      if (owns_sdl_window && window != nullptr) SDL_DestroyWindow(window);
+      if (owns_sdl_window) SDL_Quit();
       return 0;
 #else
       std::cerr << "dao-area-view: built without SDL2, --interactive unavailable\n";
@@ -4769,3 +4784,9 @@ int main(int argc, char** argv) {
   }
   return 0;
 }
+
+}  // namespace dao::runtime
+
+#ifndef DAO_AREA_VIEW_NO_MAIN
+int main(int argc, char** argv) { return dao::runtime::run_area_view(argc, argv, nullptr); }
+#endif

@@ -338,13 +338,18 @@ dao-game <root> --menu native/build/menu/title [--area <name>] [--shot out.bmp] 
 - draws the menu frame into an SDL texture and composites the focus mark **on the CPU** (so
   that `--shot` records exactly what the window shows, including on the `dummy` driver);
 - ↑/↓ (or W/S) move the focus, Enter activates, Esc exits;
-- **New Game** starts `dao-area-view --area <name> --interactive` in the same window
-  (default area `bhn100ar_castle_cousland`, the Human Noble origin — the two measured
-  origin areas load: 57 creatures in Castle Cousland, 5 in the Harrowing
-  `bhm500ar_tower_harrowing`); `Quit` closes the window; `Load Game` warns that there is
-  still no save; the others say they are not wired up.
-- `--dry-run` prints the command that New Game would execute and `--activate` injects an
-  Enter — so the menu → area path is verifiable without a window.
+- **New Game** opens the area viewer **in the same process and SDL window**
+  (`dao::runtime::run_area_view`, default area `bhn100ar_castle_cousland`, the Human
+  Noble origin — the two measured origin areas load: 57 creatures in Castle Cousland,
+  5 in the Harrowing `bhm500ar_tower_harrowing`); the menu renderer is destroyed first
+  and the viewer reuses the existing `SDL_Window`, so closing the window exits the game
+  with no second window or child process. `Quit` closes the window; `Load Game` warns
+  that there is still no save; the others say they are not wired up.
+- `--dry-run` prints the equivalent standalone command that New Game would run and
+  `--activate` injects an Enter — so the menu → area path is verifiable without a
+  window. `--viewer <path>` overrides only that printed path.
+- `dao-area-view` remains the standalone CLI; it links the same `dao-area-view-lib`
+  with a thin `main`. A GPU fallback retries the software renderer on the same window.
 
 Verification: `SDL_VIDEODRIVER=dummy` + `--frames 2 --shot native/build/scratch/game_menu.bmp`
 produces the title with the gold mark to the left of *New Game*; `--activate --dry-run`
