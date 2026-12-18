@@ -292,3 +292,64 @@ def test_real_placeable_area_transition_script_resolves_both_arguments():
     assert result.halted == "retn"
     assert result.instructions == 308
     assert result.transitions == [("den300ar_elven_alienage", "wmw_den_alienage_ne")]
+
+
+@pytest.mark.skipif(not INSTALL.exists(), reason="install not available")
+def test_real_placeable_core_compound_door_uses_door_waypoint():
+    """den360ip_to_alienage runs placeable_core and exits at den300wp_from_compound."""
+    from dao_port.area_templates import read_area_template_resource
+    from dao_port.resource_manager import ResourceManager
+    from dao_port.script_vm import GameEvent, GameState
+
+    manager = ResourceManager(str(INSTALL), use_cache=False)
+    template = read_area_template_resource(manager, "den360ip_to_alienage.utp")
+    variables: dict[str, object] = {}
+    for entry in template.root.get("VarTable", []) or []:
+        fields = entry.fields
+        name = fields.get("Name")
+        value = fields.get("Value")
+        kind = fields.get("Type")
+        if name is None or value is None:
+            continue
+        kind_id = int(kind.value) if kind is not None else 1
+        raw = str(value.value)
+        if kind_id == 1:
+            try:
+                variables[str(name.value).strip()] = int(raw.strip() or 0)
+            except ValueError:
+                variables[str(name.value).strip()] = 0
+        elif kind_id == 2:
+            try:
+                variables[str(name.value).strip()] = float(raw.strip() or 0)
+            except ValueError:
+                variables[str(name.value).strip()] = 0.0
+        else:
+            variables[str(name.value).strip()] = raw
+    assert variables["PLC_AT_DEST_AREA_TAG"] == "den300ar_elven_alienage"
+    assert variables["PLC_AT_DEST_TAG"] == "den300wp_from_compound"
+    assert template.event_script == "placeable_core"
+
+    payload = manager.read_resolution(manager.resolve("placeable_core.ncs"))
+    script = read_ncs_bytes(payload, "placeable_core.ncs")
+    self_ref = ObjectRef("den360ip_to_alienage", "placeable")
+    event = GameEvent(kind="placeable_use", creator=ObjectRef("player", "creature"), type_id=14)
+    machine = Machine(
+        script,
+        variables,
+        event=event,
+        objects={
+            "den360ip_to_alienage": ObjectState(
+                tag="den360ip_to_alienage",
+                kind="placeable",
+                active=True,
+                variables={k: str(v) for k, v in variables.items()},
+            ),
+            "player": ObjectState(tag="player", kind="creature", active=True),
+        },
+        state=GameState(module="den360ar_slaver_compound", hero_tag="player"),
+        self_object=self_ref,
+    )
+    result = machine.run(payload)
+    assert result.halted == "retn"
+    assert result.instructions == 366
+    assert result.transitions == [("den300ar_elven_alienage", "den300wp_from_compound")]

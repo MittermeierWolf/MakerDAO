@@ -11,7 +11,7 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 39/39, `pytest` 437, VM parity 253/253.
+Numbers for this state: `ctest` 39/39, `pytest` 438, VM parity 253/253.
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -2429,6 +2429,32 @@ of reference and data.
   `den360ar_slaver_compound` → `den300ar_elven_alienage` at
   `wmw_den_alienage_ne` completed both areas and exited `0` (no SIGSEGV);
   dummy headless Vulkan/offscreen transition also exits `0`.
+
+### Completed (phase 42.33 — compound door exits at its own waypoint)
+
+- **Cause of the wrong exit:** the real compound exit door is
+  `den360ip_to_alienage` (`EventScript = placeable_core`), which previously
+  stopped in the VM at unimplemented `GetPartyLeader` (624), then `GetArea`
+  (223) and `IsHero` (500), so it never recorded its transition. The only
+  working transition was `den360ip_to_map`, the world-map exit whose template
+  points at `wmw_den_alienage_ne` (the alienage's world-map gate), which is
+  why the character appeared at the gate.
+- **Fix:** implemented `GetPartyLeader` (hero in this single-character
+  runtime), `GetArea` (area object from the current module tag) and `IsHero`
+  (tag comparison) in both C++ and Python VMs. `placeable_core` now reaches
+  `retn` in 366 instructions (with the hero present) for `den360ip_to_alienage`
+  and requests `den300ar_elven_alienage @ den300wp_from_compound`, the waypoint at the
+  compound doorway `(9.717, 71.702)` beside `den300ip_to_compound`.
+- **Clarification:** `den360ip_to_map` is the world-map exit
+  (`SetLoadHint("world_map")`, `PLC_AT_WORLD_MAP_ACTIVE_1 = wml_den_warehouse`);
+  until world-map travel exists the host directly loads its destination
+  `den300ar_elven_alienage @ wmw_den_alienage_ne`, so arriving at the gate from
+  that one is expected fallback behavior.
+- **Verified:** headless `--use den360ip_to_alienage` prints the
+  `den300wp_from_compound` transition and spawns there; real Wayland Vulkan
+  `--present` with the door and alienage side ping-ponged multiple transitions
+  in the same process with no crash; Python regression test for
+  `placeable_core` path; `ctest` 39/39, `pytest` 438, VM parity 253/253.
 
 ### Active
 

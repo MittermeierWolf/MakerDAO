@@ -36,6 +36,9 @@ constexpr std::uint16_t kSetMusicIntensity = 486;
 constexpr std::uint16_t kGetEventObject = 117;
 constexpr std::uint16_t kGetModule = 224;
 constexpr std::uint16_t kGetHero = 502;
+constexpr std::uint16_t kGetPartyLeader = 624;
+constexpr std::uint16_t kGetArea = 223;
+constexpr std::uint16_t kIsHero = 500;
 constexpr std::uint16_t kIsModalAbilityActive = 726;
 constexpr std::uint16_t kSendGameEventRunDatabase = 175;
 constexpr std::uint16_t kFindSubString = 103;
@@ -683,11 +686,25 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
                                               : std::string());
     return make_int(state_.followers.count(tag) != 0 ? 1 : 0);
   }
-  if (routine == kGetHero) {
+  if (routine == kGetHero || routine == kGetPartyLeader) {
     if (state_.hero_tag.empty()) {
       return make_object(ObjectRef{});
     }
     return make_object(ObjectRef{state_.hero_tag, "creature"});
+  }
+  if (routine == kGetArea) {
+    if (state_.module.empty()) {
+      return make_object(ObjectRef{});
+    }
+    return make_object(ObjectRef{state_.module, "area"});
+  }
+  if (routine == kIsHero) {
+    const ObjectState* state = object_state(argument(0));
+    const std::string tag =
+        state != nullptr
+            ? state->tag
+            : (argument(0).kind == ValueKind::object ? argument(0).object.tag : std::string());
+    return make_int(!tag.empty() && tag == state_.hero_tag ? 1 : 0);
   }
   if (routine == kGetModule) {
     if (state_.module.empty()) {
