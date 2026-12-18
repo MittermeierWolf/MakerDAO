@@ -18,6 +18,7 @@ layout(location = 0) out vec4 out_colour;
 
 void main() {
   vec3 base = push.colour.rgb;
+  float out_alpha = push.colour.a;
   if (push.flags.y > 0.5) {
     vec4 texel = texture(diffuse, fract(in_uv));
     // Alpha cutout, matching the software reference: only fully transparent
@@ -26,6 +27,7 @@ void main() {
     if (push.flags.w > 0.5 && texel.a <= 0.0) {
       discard;
     }
+    out_alpha *= texel.a;
     vec3 tint = push.info.xyz;
     if (push.info.w > 1.5) {
       // Skin is painted inside the clothing atlas: the mask says how much of the
@@ -41,5 +43,5 @@ void main() {
       base = texel.rgb * tint;
     }
   }
-  out_colour = vec4(base * in_light * in_lightmap, 1.0);
+  out_colour = vec4(base * in_light * in_lightmap, out_alpha);
 }

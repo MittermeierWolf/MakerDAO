@@ -2285,6 +2285,40 @@ of reference and data.
   view (fire grounded/tall; sky + diagonal beams present); `ctest` 39/39;
   `pytest` 432.
 
+### Completed (phase 42.28 — volumetric fog, idle poses and light anchoring)
+
+- **Effect billboard anchor / UV orientation:** emitter sprite quads are
+  bottom-anchored on the emitter position (Y 0 at the emitter, 1 at the top),
+  with the lower quad edge sampling the lower image row (the flame base). The
+  previous centred quads dropped every hanging-lamp flame below its fixture;
+  restoring the bottom anchor puts the `hrt201d_4` `prf_ferlamp` flames back
+  into their lamp bodies (verified at eye `-33.8 3.5 0.9`). UVs are not flipped
+  (flipping turns flames upside down).
+- **Volumetric fog (`VolTexBlend`):** `fxe_swampcloud_p`'s
+  `fx_smoke_vol_blend` (`fx_smoke_vol.dds`, one continuous white-RGB cloud whose
+  shape is in alpha) now draws as depth-tested, depth-write-off source-over
+  cards instead of being skipped or drawn additively. `VolTexBlend` maps the
+  whole texture as one soft cloud card (the emitter 6181/6182 grid is volume
+  slicing, not a contact sheet). The `NewEmitter_2`/`_3` curves give a 5 m and
+  4 m grey-green cloud (alpha 0.34/0.15), which now shows as soft mist in the
+  courtyard (verified in software and Vulkan, no white squares).
+- **Vulkan alpha blending:** the fragment shader now outputs
+  `texel.a * colour.a` (previously hard-coded 1.0), HUD alpha works through the
+  same path, and a depth-tested/no-depth-write alpha pipeline (`Blend::Alpha`
+  with `depth_test`) serves world transparency while the depth-off alpha
+  pipeline remains for HUD overlays. CPU `tint_luminance` was fixed to fall
+  through to additive blending instead of writing opaque pixels.
+- **NPC idle variation:** `ambient_anim_patterns.gda`/`anim_base.gda` map
+  ambient patterns to humanoid animation ids; standing castle NPCs leave
+  `AMBIENT_ANIM_PATTERN=0` in their `.utc` VarTable, so the engine chooses a
+  standing pattern per actor. The viewer now picks deterministically by tag hash
+  among the verified `cs_crowd` families: `idle01` (hands behind back),
+  `crbck01` (arms crossed) and `cridl01` (relaxed arms at sides), with a
+  per-actor phase. Guards/cook/servants no longer all hold one pose.
+- **Verified:** software and Vulkan renders of fog (soft cloud, no card edges)
+  and the hanging lamp (flame sits at the fixture); `ctest` 39/39;
+  `pytest` 432.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**

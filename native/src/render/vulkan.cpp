@@ -140,6 +140,8 @@ class VulkanBackend final : public Backend {
   VkPipeline pipeline_ = VK_NULL_HANDLE;
   /// Blend-enabled, depth-test-off variant for screen-space overlays (the HUD).
   VkPipeline pipeline_alpha_ = VK_NULL_HANDLE;
+  /// Alpha blend with depth test on and depth write off (fog/cloud cards).
+  VkPipeline pipeline_alpha_depth_ = VK_NULL_HANDLE;
   VkPipeline pipeline_additive_ = VK_NULL_HANDLE;
   VkPipeline pipeline_background_ = VK_NULL_HANDLE;
   /// Blend mode of the draw currently being recorded (``draw`` -> ``draw_instanced``).
@@ -340,6 +342,7 @@ VulkanBackend::~VulkanBackend() {
   vkDestroySampler(device_, sampler_, nullptr);
   vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
   vkDestroyPipeline(device_, pipeline_alpha_, nullptr);
+  vkDestroyPipeline(device_, pipeline_alpha_depth_, nullptr);
   vkDestroyPipeline(device_, pipeline_additive_, nullptr);
   vkDestroyPipeline(device_, pipeline_background_, nullptr);
   vkDestroyPipeline(device_, pipeline_, nullptr);
@@ -1005,6 +1008,18 @@ void VulkanBackend::create_pipeline() {
     } else if (mode == 3) {
       depth_state.depthTestEnable = VK_FALSE;
       depth_state.depthWriteEnable = VK_FALSE;
+    } else if (mode == 4) {
+      // World-space transparency (fog cards): depth-tested against opaque
+      // geometry but no depth writes, source-over blending.
+      depth_state.depthTestEnable = VK_TRUE;
+      depth_state.depthWriteEnable = VK_FALSE;
+      attachment.blendEnable = VK_TRUE;
+      attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+      attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+      attachment.colorBlendOp = VK_BLEND_OP_ADD;
+      attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+      attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+      attachment.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendStateCreateInfo blend_state = blend;
     blend_state.pAttachments = &attachment;
@@ -1020,6 +1035,7 @@ void VulkanBackend::create_pipeline() {
   };
   pipeline_ = build_pipeline(0);
   pipeline_alpha_ = build_pipeline(1);
+  pipeline_alpha_depth_ = build_pipeline(4);
   pipeline_additive_ = build_pipeline(2);
   pipeline_background_ = build_pipeline(3);
   vkDestroyShaderModule(device_, modules[0], nullptr);
@@ -1583,8 +1599,12 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
   vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_GRAPHICS,
                     !pending_depth_test_ && !pending_alpha_ && !pending_additive_
                         ? pipeline_background_
-                        : (pending_additive_ ? pipeline_additive_
-                                             : (pending_alpha_ ? pipeline_alpha_ : pipeline_)));
+                        : (pending_additive_
+                               ? pipeline_additive_
+                               : (pending_alpha_
+                                      ? (pending_depth_test_ ? pipeline_alpha_depth_
+                                                             : pipeline_alpha_)
+                                      : pipeline_)));
   vkCmdDrawIndexed(command_, static_cast<std::uint32_t>(mesh.indices.size()),
                    static_cast<std::uint32_t>(instances.size()), 0, 0, 0);
 }

@@ -734,13 +734,30 @@ height/`6288` axis), and `amap` (`6039` count plus `amel` keys `6040` time,
 `6041` Y scale, `6042` X scale, `6043` RGBA colour/alpha). Direct emitter fields:
 `6011` particle count, `6013` lifetime, `6279` colour/alpha, `6280`/`6281` base
 sprite width/height, `6180` sheet fps, `6181` rows, `6182` columns. Particle
-sprites are **centred** on the emitter position (not bottom-anchored); the
-`fxe_fire_l_ns_p` root is at the effect centre height and FireBase z 0.814 lands
-on the log pile only when the quad is centred. Materials use the original
-contact sheets: `fx_fireflamefb03_add` (8x4), `fx_firetorchfb_add` (8x4),
-`fx_fireringfb_add` (4x4), `dotblur_add` (1x1, white RGB + alpha mask to
-premultiply for additive), `fxe_day_sunshine` (2x2), `fxe_day_beam` (1x1, 6x1
-oriented streak cards), `fxe_day_dust_shine` (2x2).
+sprites are **bottom-anchored** on their emitter position with unflipped V
+(lower quad row samples the flame base). Centring the cards drops hanging-lamp
+flames below their `prp_ferlamp` fixtures; bottom anchoring seats them in the
+lamps and still leaves the fireplace flame in its firebox.
+
+Materials use the original contact sheets: `fx_fireflamefb03_add` (8x4),
+`fx_firetorchfb_add` (8x4), `fx_fireringfb_add` (4x4), `dotblur_add` (1x1,
+white RGB + alpha mask to premultiply for additive), `fxe_day_sunshine` (2x2),
+`fxe_day_beam` (1x1, 6x1 oriented streak cards), `fxe_day_dust_shine` (2x2).
+
+`VolTexBlend` (`fx_smoke_vol_blend`, used by `fxe_swampcloud_p`) is the
+volumetric fog card family: `fx_smoke_vol.dds` is one continuous white-RGB
+cloud with its shape in alpha (not a 4-frame contact sheet; emitter 6181/6182
+is volume slicing). Its `NewEmitter_2`/`_3` curves produce 5 m and 4 m
+grey-green cards (alpha 0.34 / 0.15) and should be alpha blended source-over
+with depth test on and depth write off. `Addv`/`ContactSheetAddv` stay
+additive.
+
+Ambient NPC idles: `ambient_anim_patterns.gda` rows name patterns and list
+`anim_base.gda` ids (e.g. `arms_crossed` 802 = Arms Crossed Loop; `hands_behind_back`
+844/848; `ambient_relaxed` 624). Castle `.utc` VarTables leave
+`AMBIENT_ANIM_PATTERN` at 0, so the engine picks a standing pattern per actor.
+Verified standalone clips: `cs_crowd.idle01` = hands behind back,
+`cs_crowd.crbck01` = arms crossed, `cs_crowd.cridl01` = relaxed arms at sides.
 
 The ARL `EnvAreaSkydomeModel` (`3025`) is `sb_day` for `hrt201d`; `sb_day.msh`
 has SkyDay (`Sky.mat`, procedural) and Clouds02 (`CloudMaterial`) sub-meshes.
