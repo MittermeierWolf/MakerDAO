@@ -69,10 +69,11 @@ Latest work (phases 42.30–42.35 and 44; details in the Work State sections bel
   shared digest (`dao-cutplay`). `dao-area-view --cut <cut> --cut-time T` now
   renders a headless cutscene frame: authored camera/FOV, rooms+props on, cut
   actors matched to area creatures by tag, transforms overridden and clips
-  posed through weighted per-channel layers (113900.cut t=1 MCU Lloyd front from
-  the `lloyd_pc_mcu` rig, t=2.5 full-body clip, t=3.1 `cam_pc`
-  over-the-shoulder, t=4 wide `cam_flee`). Role actors (PLAYER/HENCHMAN) are
-  not spawned yet. Parity: `compare_cutscene.py` 120/120 cuts,
+  posed through weighted per-channel layers; role actors are spawned via
+  `--cut-role <tag>=<utc>` (`--player <utc>` alias for PLAYER). 113900.cut
+  frames: t=1 MCU Lloyd front from the `lloyd_pc_mcu` rig, t=2.5 full-body
+  clip, t=3.1 `cam_pc` over-the-shoulder two-shot with PLAYER template, t=4
+  wide `cam_flee`. Parity: `compare_cutscene.py` 120/120 cuts,
   `compare_cutplay.py` 60 cuts × 5 times + stage digests = 0 divergences;
   `ctest` 40/40, `pytest` 432. Docs:
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
@@ -2579,11 +2580,14 @@ of reference and data.
   --cut-time T --offscreen out.bmp`): uses the sampled camera pose/FOV
   (horizontal FOV converted to vertical), rooms+props default on and HUD off;
   matches cut actors to area creatures by tag (or suffix after `:`) and poses
-  them from their active cub clips with per-channel weighted layers. Verified
-  frames in `native/build/scratch/cut_113900_t*.bmp`: t=1.0 Lloyd front MCU
-  (`lloyd_pc_mcu`, FOV 28), t=2.5 full-body turn clip intact, t=3.1
-  over-the-shoulder from `cam_pc`, t=4.0 wide `cam_flee` shot. Role actors
-  (`PLAYER`/`HENCHMAN n`) are not spawned yet; DOF/fade/pose/FX not applied.
+  them from their active cub clips with per-channel weighted layers. Role
+  actors are spawned from templates via `--cut-role <tag|role>=<utc>` (or
+  `--player <utc>` as PLAYER shorthand; in cut mode it does not draw the
+  walking body). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
+  t=1.0 Lloyd front MCU (`lloyd_pc_mcu`, FOV 28), t=2.5 full-body turn clip
+  intact, t=3.1 over-the-shoulder from `cam_pc` (two-shot with
+  `PLAYER=player_placeholder_human_m`), t=4.0 wide `cam_flee` shot. DOF/fade/
+  pose/FX not applied yet.
 - **Validated:** `compare_cutscene.py` 120 cuts / 0 divergences;
   `compare_cutplay.py` 60 cuts × 5 times + stage digests / 0 divergences;
   `dao-cutplay` on `113900.cut` t=1 equals Python (`6d348089bd4b731f`);

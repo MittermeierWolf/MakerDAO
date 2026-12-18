@@ -28,7 +28,10 @@ cut actors bound to area creatures by tag, active clips posed).
   after `:`), overrides their transforms with the sampled world pose, poses
   them from the active cub node clips (per-channel weighted layers) and uses
   the sampled camera pose/FOV.  Rooms and props default on and the HUD off in
-  this mode; role actors (`PLAYER`/`HENCHMAN n`) are not spawned yet.
+  this mode.  Role actors (`PLAYER`, `HENCHMAN n`, ...) that have no area
+  creature are spawned from a template given by `--cut-role <tag|role>=<utc>`
+  (repeatable); `--player <utc>` in cut mode is shorthand for
+  `PLAYER=<utc>` and does not also draw the walking body.
 - `native/tools/compare_cutplay.py`: Python ↔ native parity over cut digest,
   stage digest and playback digests at 5 times per cut.
 - Native test `cutscene_playback_tests`; Python tests
@@ -62,9 +65,21 @@ SDL_VIDEODRIVER=dummy native/build/dao-area-view "$ROOT" \
 Sample times checked in `113900.cut`: t=1.0 uses the `lloyd_pc_mcu` rig (FOV
 28) and shows Lloyd's front in a medium close-up; t=2.5 plays the full-body
 `mh.dg_tn_180_l_rn_5p` clip; t=3.1 switches to Secondary Camera (`cam_pc` rig,
-FOV 25, over-the-shoulder); t=4.0 returns to the wide `cam_flee` curves.
-Foreground tavern props still occlude the t=4.0 wide shot; DOF/fade/pose
-effects are not applied yet.
+FOV 25, over-the-shoulder) — with `--cut-role
+"PLAYER=player_placeholder_human_m"` it renders the two-shot (Lloyd's back in
+the foreground, the player facing camera in the midground); t=4.0 returns to
+the wide `cam_flee` curves.  Foreground tavern props still occlude the t=4.0
+wide shot; DOF/fade/pose effects are not applied yet.
+
+```fish
+SDL_VIDEODRIVER=dummy native/build/dao-area-view "$ROOT" \
+    --area arl150ar_tavern --cut 113900.cut --cut-time 3.1 \
+    --cut-role "PLAYER=player_placeholder_human_m" \
+    --offscreen native/build/scratch/cut_113900_t31_role.bmp --width 1280 --height 720
+# cut role PLAYER template=player_placeholder_human_m
+# cut actor arl150cr_lloyd clips=2 pos=9.60547 -7.15611 0.046041
+# cut actor PLAYER clips=3 pos=9.5162 -4.79059 0.04604
+```
 
 ## Validation
 
@@ -79,9 +94,8 @@ effects are not applied yet.
 
 ## Open
 
-- Spawn role actors (`PLAYER`/`HENCHMAN n`) from party/player templates in the
-  cutscene renderer; today only area creatures whose tags match a cut actor are
-  drawn (so `113900.cut` t=3.1 shows Lloyd's back with the player absent).
+- Auto-pick party/henchman templates for role actors from campaign/origin data
+  (today the caller supplies `--cut-role`/`--player` templates).
 - Apply GAD root motion, pose animations, frame-buffer effects (DOF/fade),
   visibility, face/speak lines and head tracking as sampled actions.
 - Confirm the camera FOV axis (the renderer converts the cut FOV as horizontal
