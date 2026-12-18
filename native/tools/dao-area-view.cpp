@@ -51,6 +51,9 @@
 #include "dao/gff4/gff4.hpp"
 #include "dao/world/animation.hpp"
 #include "dao/world/cub.hpp"
+#include "dao/world/cutscene.hpp"
+#include "dao/world/cutscene_playback.hpp"
+#include "dao/world/stage.hpp"
 #include "dao/world/model.hpp"
 #include "dao/world/room_layout.hpp"
 #include "dao/world/nav_grid.hpp"
@@ -84,6 +87,28 @@ using dao::world::VariationTables;
 namespace {
 
 /// Area world is Z-up; part skeletons are authored Y-up.
+[[nodiscard]] std::string lower_text(std::string text) {
+  std::transform(text.begin(), text.end(), text.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return text;
+}
+
+[[nodiscard]] std::array<double, 3> rotate_vector(const std::array<double, 4>& q,
+                                                const std::array<double, 3>& v) {
+  const double x = q[0];
+  const double y = q[1];
+  const double z = q[2];
+  const double w = q[3];
+  double cx = y * v[2] - z * v[1];
+  double cy = z * v[0] - x * v[2];
+  double cz = x * v[1] - y * v[0];
+  cx += w * v[0];
+  cy += w * v[1];
+  cz += w * v[2];
+  return {v[0] + 2.0 * (y * cz - z * cy), v[1] + 2.0 * (z * cx - x * cz),
+          v[2] + 2.0 * (x * cy - y * cx)};
+}
+
 [[nodiscard]] Mat4 y_up_to_z_up() {
   Mat4 matrix;
   matrix.m[0] = 1.0F;
@@ -2111,6 +2136,16 @@ struct Accumulator {
     std::string eye_tint;
     std::vector<dao::render::Mat4> palette;
 
+    /// One cutscene animation layer: a clip sampled at a cut time with its
+    /// weight curve (0..1).  Layers are combined per skeleton channel.
+    struct ClipLayer {
+      const dao::world::Animation* animation = nullptr;
+      double time = 0.0;
+      double weight = 1.0;
+    };
+    std::vector<ClipLayer> cut_layers;
+    bool use_cut_layers = false;
+
     static constexpr double kLoopFadeSeconds = 0.2;
 
     static double smoothstep(double alpha) {
@@ -2173,7 +2208,101 @@ struct Accumulator {
       active = true;
     }
 
+    /// Pose from cutscene clip layers: bind pose plus each layer's channels
+    /// weighted by its weight curve (rotations nlerp, translations add).
+    void apply_cut_layers() {
+      if (!active || skeleton == nullptr || skeleton->nodes.empty()) {
+        return;
+      }
+      const auto& nodes = skeleton->nodes;
+      std::vector<std::array<double, 3>> translations(nodes.size());
+      std::vector<std::array<double, 4>> rotations(nodes.size());
+      std::map<std::string, std::size_t> node_index;
+      for (std::size_t index = 0; index < nodes.size(); ++index) {
+        translations[index] = {nodes[index].translation[0], nodes[index].translation[1],
+                               nodes[index].translation[2]};
+        rotations[index] = {nodes[index].rotation[0], nodes[index].rotation[1],
+                            nodes[index].rotation[2], nodes[index].rotation[3]};
+        node_index.emplace(lower_text(nodes[index].name), index);
+      }
+      for (const auto& layer : cut_layers) {
+        if (layer.animation == nullptr || layer.weight <= 0.0) {
+          continue;
+        }
+        const double weight = std::clamp(layer.weight, 0.0, 1.0);
+        for (const auto& channel : layer.animation->channels) {
+          const auto found =
+              node_index.find(lower_text(dao::world::channel_node_name(channel.name)));
+          if (found == node_index.end()) {
+            continue;
+          }
+          const std::size_t index = found->second;
+          const auto value = dao::world::sample_channel(channel, layer.time);
+          if (channel.rotation) {
+            std::array<double, 4> target{value[0], value[1], value[2], value[3]};
+            if (weight >= 0.999) {
+              rotations[index] = target;
+            } else {
+              auto& current = rotations[index];
+              double dot = 0.0;
+              for (int c = 0; c < 4; ++c) {
+                dot += current[c] * target[c];
+              }
+              if (dot < 0.0) {
+                for (int c = 0; c < 4; ++c) {
+                  target[c] = -target[c];
+                }
+              }
+              double norm = 0.0;
+              for (int c = 0; c < 4; ++c) {
+                current[c] = (1.0 - weight) * current[c] + weight * target[c];
+                norm += current[c] * current[c];
+              }
+              if (norm > 1e-12) {
+                norm = std::sqrt(norm);
+                for (int c = 0; c < 4; ++c) {
+                  current[c] /= norm;
+                }
+              }
+            }
+          } else {
+            for (int c = 0; c < 3; ++c) {
+              translations[index][c] += value[c] * weight;
+            }
+          }
+        }
+      }
+      std::vector<dao::physics::Pose> local;
+      local.reserve(nodes.size());
+      for (std::size_t index = 0; index < nodes.size(); ++index) {
+        local.push_back(dao::physics::pose_from(&translations[index], &rotations[index]));
+      }
+      const auto worlds = dao::world::node_world_poses(*skeleton, local);
+      const auto matrices = dao::world::skin_matrices(*skeleton, worlds);
+      palette.resize(matrices.size());
+      for (std::size_t index = 0; index < matrices.size(); ++index) {
+        const auto& pose = matrices[index];
+        auto& matrix = palette[index];
+        matrix = Mat4{};
+        matrix.m[0] = static_cast<float>(pose[0]);
+        matrix.m[4] = static_cast<float>(pose[1]);
+        matrix.m[8] = static_cast<float>(pose[2]);
+        matrix.m[12] = static_cast<float>(pose[9]);
+        matrix.m[1] = static_cast<float>(pose[3]);
+        matrix.m[5] = static_cast<float>(pose[4]);
+        matrix.m[9] = static_cast<float>(pose[5]);
+        matrix.m[13] = static_cast<float>(pose[10]);
+        matrix.m[2] = static_cast<float>(pose[6]);
+        matrix.m[6] = static_cast<float>(pose[7]);
+        matrix.m[10] = static_cast<float>(pose[8]);
+        matrix.m[14] = static_cast<float>(pose[11]);
+      }
+    }
+
     void advance_animation(double dt) {
+      if (use_cut_layers) {
+        return;
+      }
       if (!active || skeleton == nullptr || clip == nullptr || skeleton->nodes.empty()) {
         return;
       }
@@ -3123,6 +3252,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   std::string use_object_tag;
   std::string output;
   int limit = 40;
+  bool limit_given = false;
   int width = 1024;
   int height = 768;
   float distance = 6.0F;
@@ -3169,6 +3299,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   std::string anim_name;
   double anim_time = 0.0;
   bool idle = false;
+  // ``--cut <name.cut> --cut-time T`` renders one cutscene frame: the authored
+  // camera, the cut actors that map to area creatures, and their active clips.
+  std::string cut_name;
+  double cut_time = 0.0;
+  bool cut_requested = false;
   // ``--player <utc>`` spawns the origin's creature as the visible walking body
   // (``player_placeholder_human_m`` etc); empty keeps the old camera-only view.
   std::string player_template;
@@ -3284,6 +3419,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       tag_filter = argv[++index];
     } else if (argument == "--limit" && index + 1 < argc) {
       limit = std::stoi(argv[++index]);
+      limit_given = true;
     } else if (argument == "--offscreen" && index + 1 < argc) {
       output = argv[++index];
     } else if (argument == "--width" && index + 1 < argc) {
@@ -3303,6 +3439,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       anim_name = argv[++index];
     } else if (argument == "--time" && index + 1 < argc) {
       anim_time = std::stod(argv[++index]);
+    } else if (argument == "--cut" && index + 1 < argc) {
+      cut_name = argv[++index];
+      cut_requested = true;
+    } else if (argument == "--cut-time" && index + 1 < argc) {
+      cut_time = std::stod(argv[++index]);
     } else {
       std::cerr << "dao-area-view: unknown argument " << argument << '\n';
       co_return 2;
@@ -3312,6 +3453,17 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // geometry is enabled.
   if (!floor_probes.empty() || walk_test_steps > 0 || path_query) {
     render_rooms = true;
+  }
+  if (cut_requested) {
+    // A cutscene frame is the scene itself: rooms and props on unless the
+    // caller chose layers explicitly; no HUD in a still cutscene render.
+    if (!scene_flags_explicit) {
+      render_rooms = true;
+      render_props = true;
+    }
+    if (!no_hud) {
+      no_hud = true;
+    }
   }
   // Interactive play is the game: show the room geometry and props unless the
   // caller picked the layers explicitly (or asked for actors only).
@@ -3435,6 +3587,79 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       return {clip, phase};
     };
 
+    // Cutscene playback state for ``--cut``: parsed stage, sampled actors and
+    // the cub node -> clip mapping used to pose matching area creatures.
+    std::optional<dao::world::PlaybackSample> cut_sample;
+    std::map<std::string, dao::world::CubNode> cut_cub_nodes;
+    std::map<std::string, std::size_t> cut_actor_by_tag;
+    std::map<std::string, dao::world::Animation> cut_animations;
+    const auto find_cut_actor = [&](const std::string& object_tag)
+        -> const dao::world::ActorSample* {
+      if (!cut_sample.has_value()) {
+        return nullptr;
+      }
+      const std::string wanted = lower_text(object_tag);
+      const auto direct = cut_actor_by_tag.find(wanted);
+      if (direct != cut_actor_by_tag.end()) {
+        return &cut_sample->actors[direct->second];
+      }
+      for (const auto& actor : cut_sample->actors) {
+        const auto colon = actor.tag.find(':');
+        if (colon != std::string::npos && lower_text(actor.tag.substr(colon + 1)) == wanted) {
+          return &actor;
+        }
+      }
+      return nullptr;
+    };
+    if (cut_requested) {
+      if (!limit_given) {
+        limit = 1000000;
+      }
+      std::string cut_entry = cut_name;
+      if (cut_entry.size() < 4 || cut_entry.substr(cut_entry.size() - 4) != ".cut") {
+        cut_entry += ".cut";
+      }
+      const auto cut_resolution = manager.resolve(cut_entry);
+      if (cut_resolution.missing()) {
+        std::cerr << "dao-area-view: cutscene not found: " << cut_entry << '\n';
+        co_return 1;
+      }
+      if (cut_resolution.winner->version && *cut_resolution.winner->version == "V2.2") {
+        std::cerr << "dao-area-view: cutscene is in protected V2.2 content\n";
+        co_return 1;
+      }
+      const auto cut_bytes = manager.read_resolution(cut_resolution);
+      const auto scene = dao::world::parse_cut(cut_bytes, cut_resolution.winner->name);
+      dao::world::Stage stage;
+      const bool has_stage = dao::world::load_stage(manager, scene.stage, stage);
+      const auto placement =
+          dao::world::stage_world_placement(manager, scene.area, scene.stage);
+      cut_sample =
+          dao::world::sample_playback(scene, cut_time, has_stage ? &stage : nullptr, placement);
+      if (!scene.cub.empty()) {
+        std::string cub_entry = scene.cub;
+        if (cub_entry.size() < 4 || cub_entry.substr(cub_entry.size() - 4) != ".cub") {
+          cub_entry += ".cub";
+        }
+        const auto cub_resolution = manager.resolve(cub_entry);
+        if (!cub_resolution.missing()) {
+          const auto tree = dao::world::parse_cub(manager.read_resolution(cub_resolution),
+                                                 cub_resolution.winner->name);
+          for (const auto& node : tree.nodes) {
+            cut_cub_nodes.emplace(lower_text(node.name), node);
+          }
+        }
+      }
+      for (std::size_t index = 0; index < cut_sample->actors.size(); ++index) {
+        const auto& actor = cut_sample->actors[index];
+        cut_actor_by_tag.emplace(lower_text(actor.tag), index);
+      }
+      std::cout << "cutscene " << cut_entry << " t=" << cut_time << " area=" << scene.area
+                << " stage=" << scene.stage << " camera=" << cut_sample->camera_index
+                << " fov=" << cut_sample->camera_fov << " actors=" << cut_sample->actors.size()
+                << '\n';
+    }
+
     std::optional<dao::world::Animation> animation;
     if (!anim_name.empty()) {
       const auto anim_resolution = manager.resolve(anim_name);
@@ -3508,6 +3733,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           object->tag.value_or("").find(tag_filter) == std::string::npos) {
         continue;
       }
+      const dao::world::ActorSample* cut_actor =
+          cut_requested ? find_cut_actor(object->tag.value_or("")) : nullptr;
+      if (cut_requested && cut_actor == nullptr) {
+        continue;
+      }
+      const std::array<double, 3> object_position =
+          cut_actor != nullptr ? cut_actor->position : object->position;
+      const std::array<double, 4> object_orientation =
+          cut_actor != nullptr ? cut_actor->orientation : object->orientation;
       const auto template_resolution = manager.resolve(*object->template_resref + ".utc");
       ++placed;
       if (template_resolution.missing()) {
@@ -3604,13 +3838,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
       }
       const auto placement =
-          dao::render::placement_matrix(object->position, object->orientation);
+          dao::render::placement_matrix(object_position, object_orientation);
       const auto world = Mat4::multiply(y_up_to_z_up(), placement);
       accumulator.begin_actor();
       bool any = false;
       // In the interactive shell the placed NPCs are live bodies so their
-      // skeletons idle instead of being frozen into one static batch.
-      const bool live_actor = interactive && anim_name.empty();
+      // skeletons idle instead of being frozen into one static batch.  A
+      // cutscene actor is always a live body: its clips are posed at cut time.
+      const bool live_actor = (interactive && anim_name.empty()) || cut_actor != nullptr;
       std::unique_ptr<ActorBody> live_body;
       if (live_actor) {
         live_body = std::make_unique<ActorBody>();
@@ -3881,31 +4116,68 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         any = true;
       }
       if (live_body != nullptr && any) {
-        const auto [clip_name, phase] = idle_for(object->tag.value_or(""));
-        auto cached = idle_cache.find(clip_name);
-        if (cached == idle_cache.end()) {
-          const auto resolution = manager.resolve(clip_name);
-          if (!resolution.missing()) {
-            try {
-              cached = idle_cache
-                           .emplace(clip_name,
-                                    dao::world::parse_ani(
-                                        dao::content::read_entry_payload(
-                                            manager.root() / resolution.winner->container,
-                                            resolution.winner->name),
-                                        clip_name))
-                           .first;
-            } catch (const std::exception&) {
-              cached = idle_cache.end();
+        if (cut_actor != nullptr) {
+          live_body->use_cut_layers = true;
+          for (const auto& clip : cut_actor->clips) {
+            if (clip.weight <= 0.0) {
+              continue;
+            }
+            const auto node_it = cut_cub_nodes.find(lower_text(clip.clip));
+            if (node_it == cut_cub_nodes.end() || node_it->second.clip.empty()) {
+              continue;
+            }
+            const std::string& clip_file = node_it->second.clip;
+            auto anim_it = cut_animations.find(clip_file);
+            if (anim_it == cut_animations.end()) {
+              const auto clip_resolution = manager.resolve(clip_file);
+              if (clip_resolution.missing()) {
+                continue;
+              }
+              try {
+                anim_it = cut_animations
+                              .emplace(clip_file,
+                                       dao::world::parse_ani(
+                                           manager.read_resolution(clip_resolution), clip_file))
+                              .first;
+              } catch (const std::exception&) {
+                continue;
+              }
+            }
+            live_body->cut_layers.push_back(
+                ActorBody::ClipLayer{&anim_it->second, clip.clip_time, clip.weight});
+          }
+          live_body->finalize(manager, actor_materials);
+          live_body->apply_cut_layers();
+          std::cout << "cut actor " << object->tag.value_or("-") << " clips="
+                    << live_body->cut_layers.size() << " pos=" << cut_actor->position[0] << ' '
+                    << cut_actor->position[1] << ' ' << cut_actor->position[2] << '\n';
+        } else {
+          const auto [clip_name, phase] = idle_for(object->tag.value_or(""));
+          auto cached = idle_cache.find(clip_name);
+          if (cached == idle_cache.end()) {
+            const auto resolution = manager.resolve(clip_name);
+            if (!resolution.missing()) {
+              try {
+                cached = idle_cache
+                             .emplace(clip_name,
+                                      dao::world::parse_ani(
+                                          dao::content::read_entry_payload(
+                                              manager.root() / resolution.winner->container,
+                                              resolution.winner->name),
+                                          clip_name))
+                             .first;
+              } catch (const std::exception&) {
+                cached = idle_cache.end();
+              }
             }
           }
+          if (cached != idle_cache.end()) {
+            live_body->clip = &cached->second;
+            live_body->animation_time = phase;
+          }
+          live_body->finalize(manager, actor_materials);
+          live_body->advance_animation(0.0);
         }
-        if (cached != idle_cache.end()) {
-          live_body->clip = &cached->second;
-          live_body->animation_time = phase;
-        }
-        live_body->finalize(manager, actor_materials);
-        live_body->advance_animation(0.0);
         if (!live_body->geometry.actor_bounds.empty()) {
           const auto& box = live_body->geometry.actor_bounds.back();
           const float xs[2] = {box[0], box[3]};
@@ -5573,6 +5845,23 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                    look_target[2] + look_distance * std::sin(look_pitch)};
     };
     const std::array<double, 3> eye = orbit_eye(target, yaw_angle, pitch_angle, distance);
+    std::array<double, 3> render_eye = eye;
+    std::array<double, 3> render_target = target;
+    double render_fov = 0.9;
+    if (cut_sample.has_value()) {
+      const auto to_render = [](const std::array<double, 3>& value) {
+        return std::array<double, 3>{value[0], value[2], -value[1]};
+      };
+      render_eye = to_render(cut_sample->camera_position);
+      const auto forward = rotate_vector(cut_sample->camera_orientation, {0.0, 1.0, 0.0});
+      render_target = to_render({cut_sample->camera_position[0] + forward[0] * 10.0,
+                                 cut_sample->camera_position[1] + forward[1] * 10.0,
+                                 cut_sample->camera_position[2] + forward[2] * 10.0});
+      const double aspect = static_cast<double>(render_width) / render_height;
+      const double fov = cut_sample->camera_fov > 0.0 ? cut_sample->camera_fov : 45.0;
+      render_fov = 2.0 * std::atan(std::tan(0.5 * fov * 3.14159265358979323846 / 180.0) / aspect);
+      render_fov = std::clamp(render_fov, 0.05, 2.8);
+    }
     // Depth range from the scene itself. A fixed 20 km far plane against a
     // sub-metre near plane gives a ~50,000:1 ratio, and coplanar surfaces then
     // fight for pixels: that reads as lit textures flickering while you move.
@@ -5620,7 +5909,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 << accumulator.minimum[2] << " .. " << accumulator.maximum[0] << ' '
                 << accumulator.maximum[1] << ' ' << accumulator.maximum[2] << std::endl;
     }
-    const auto view = make_look_at(eye, target, world_up);
+    const auto view = make_look_at(render_eye, render_target, world_up);
     const float near_plane = std::max(0.05F, 0.01F * static_cast<float>(distance));
     // The rasteriser transforms points as ``M * p`` (see ``project``: it reads
     // ``m[3]/m[7]/m[11]/m[15]`` for ``w``), so the combined matrix is the
@@ -5631,7 +5920,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                  ? std::stod(std::getenv("DAO_FAR"))
                                  : auto_far;
     const auto projection =
-        Mat4::multiply(make_perspective(0.9, static_cast<double>(render_width) / render_height,
+        Mat4::multiply(make_perspective(render_fov,
+                                        static_cast<double>(render_width) / render_height,
                                         near_plane, far_plane),
                        view);
 
@@ -6212,7 +6502,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
       }
     };
-    draw_scene(projection, {eye[0], eye[1], eye[2]}, {target[0], target[1], target[2]});
+    draw_scene(projection, {render_eye[0], render_eye[1], render_eye[2]},
+               {render_target[0], render_target[1], render_target[2]});
 
     if (interactive) {
 #ifdef DAO_HAVE_SDL

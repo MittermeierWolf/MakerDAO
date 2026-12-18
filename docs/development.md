@@ -160,6 +160,9 @@ native/build/dao-assemble "<root>" --cut 100082_morrigan_enters.cut --verbose
 native/build/dao-assemble "<root>" --scan --limit 20
 native/build/dao-cutplay "<root>" --cut 113900.cut --time 1.0 --verbose   # stage playback sample
 PYTHONPATH=src python3 native/tools/compare_cutplay.py "<root>" --limit 60
+# headless cutscene frame with the authored camera and posed cut actors
+SDL_VIDEODRIVER=dummy native/build/dao-area-view "<root>" --area arl150ar_tavern \
+  --cut 113900.cut --cut-time 1.0 --offscreen native/build/scratch/cut.bmp --width 1280 --height 720
 native/build/dao-dialog  "<root>" --dlg alistair_main.dlg --verbose   # .dlg graph
 native/build/dao-dialog  "<root>" --scan --limit 50
 native/build/dao-actors  "<root>" --cut 100082_morrigan_enters.cut     # actor → .utc → appearance → mesh

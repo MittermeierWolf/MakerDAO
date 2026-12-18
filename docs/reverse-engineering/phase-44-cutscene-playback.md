@@ -155,13 +155,23 @@ coordinates are already in the area frame and no stage transform is applied.
   `FromYawPitchRoll = Rz(yaw) * Rx(pitch) * Ry(roll)` in degrees (verified:
   yaw -75.026 / pitch 2.944 / roll 0 → quaternion
   `(0.020378,-0.015645,-0.60874,0.79296)`).  Active `JumpToPlace` (25) overrides
-  the placement with the named `.stg` placement.
+  the placement with the named `.stg` placement; active `JumpToCamera` (24)
+  overrides it with the named `.stg` camera rig pose (`PLAC`/`CAMR` target in
+  `0x1`).  Both have category `0x14b8 = 10`, above MoveSpline/Rotate/FOV (0).
 * **Active camera**: `MakeActiveCamera` (11) events on any actor switch the
   camera to the actor with `0x1451 == 0x15ea`; the last event with
-  `start <= t + 1e-4` wins.  Its FOV is the active `CameraFOV` (13) curve 0
-  (45° when absent).  In `113900.cut`, MASTER has events `0→3`, `3.0→5`,
-  `3.95→3`: Primary Camera (id 3, FOV 35) at t=0/2.9/4.0, Secondary Camera
-  (id 5, FOV 45) at t=3.1.
+  `start <= t + 1e-4` wins.  Its FOV is the active `CameraFOV` (13) curve 0,
+  overridden by the active `JumpToCamera` rig's FOV (`11003`) when that action
+  is running (category 10 runs after category 0); 45° when none applies.
+  In `113900.cut`, MASTER has events `0→3`, `3.0→5`, `3.95→3`:
+  - Primary Camera (id 3) has `JumpToCamera` target `lloyd_pc_mcu` active
+    `0..3.54`: rig pos `(2.145,-0.794,1.166)`, FOV 28.  Through the stage it
+    maps to a medium close-up of Lloyd's front (about 3.6 m away).
+  - After 3.54 the Primary Camera falls back to its own curves
+    (`cam_flee` position `(-10.793,-0.936,0.146)`, FOV 35 after t=3.64), the
+    wide shot.
+  - Secondary Camera (id 5) has `JumpToCamera` target `cam_pc` active all the
+    time: rig pos `(-3,-1,1.776)`, FOV 25, an over-the-shoulder close shot.
 * **Animation clips**: active `PlayAnimation` (4) with `start<=t<=stop`
   evaluates curve 0 as weight `clamp(v/100, 0, 1)` and
   `clip_time = speed * clamp(t-start, 0, stop-start-0.001) + offset`.  The clip

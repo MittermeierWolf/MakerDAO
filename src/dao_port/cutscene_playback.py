@@ -196,12 +196,25 @@ def _actor_placement(
     actor: CutActor, stage: Stage | None, t: float
 ) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
     jump: CutTrack | None = None
+    jump_camera: CutTrack | None = None
     for track in actor.tracks:
         if track.type_id == ACTION_JUMP_TO_PLACE and active_at(track, t):
             jump = track
+        if track.type_id == ACTION_JUMP_TO_CAMERA and active_at(track, t):
+            jump_camera = track
     pos = actor.origin_pos
     ori = actor.origin_ori
-    if jump is None:
+    if jump is not None:
+        place = stage.place(jump.target) if stage is not None else None
+        if place is not None:
+            pos = place.position
+            ori = place.orientation
+    elif jump_camera is not None:
+        camera = stage.camera(jump_camera.target) if stage is not None else None
+        if camera is not None:
+            pos = camera.position
+            ori = camera.orientation
+    if jump is None and jump_camera is None:
         for track in actor.tracks:
             if track.type_id == ACTION_MOVE_SPLINE and active_at(track, t):
                 offset = (
@@ -216,11 +229,6 @@ def _actor_placement(
                 pitch = _curve_or(track, 1, t, 0.0)
                 roll = _curve_or(track, 2, t, 0.0)
                 ori = quat_mul(actor.origin_ori, yaw_pitch_roll(yaw, pitch, roll))
-    else:
-        place = stage.place(jump.target) if stage is not None else None
-        if place is not None:
-            pos = place.position
-            ori = place.orientation
     return pos, ori
 
 
@@ -290,13 +298,15 @@ def sample(
             camera_actor = actor
             camera_position = world_pos
             camera_orientation = world_ori
-            fov_set = False
+            camera_fov = 45.0
             for track in actor.tracks:
                 if track.type_id == ACTION_CAMERA_FOV and active_at(track, t):
                     camera_fov = _curve_or(track, 0, t, 45.0)
-                    fov_set = True
-            if not fov_set:
-                camera_fov = 45.0
+            for track in actor.tracks:
+                if track.type_id == ACTION_JUMP_TO_CAMERA and active_at(track, t):
+                    rig = stage.camera(track.target) if stage is not None else None
+                    if rig is not None:
+                        camera_fov = rig.fov
     result = PlaybackSample(
         time=t,
         camera_index=camera_id if camera_id is not None else -1,
