@@ -57,7 +57,7 @@ namespace {
       const auto scene = dao::world::parse_cut(bytes, candidate.name);
       ++readable;
       if (verbose) {
-        std::cout << candidate.container << '\t' << candidate.name << '\t' << scene.tag << '\t'
+        std::cout << candidate.container << '\t' << candidate.name << '\t' << scene.end_script << '\t'
                   << scene.actors.size() << '\t' << track_count(scene) << '\t'
                   << hex_digest(scene.digest) << '\n';
       }
@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
     const auto bytes =
         dao::content::read_entry_payload(manager.root() / candidate.container, candidate.name);
     const auto scene = dao::world::parse_cut(bytes, candidate.name);
-    std::cout << (scene.tag.empty() ? candidate.name : scene.tag) << '\t'
+    std::cout << (scene.end_script.empty() ? candidate.name : scene.end_script) << '\t'
               << "cub=" << scene.cub << '\t' << "duration=" << scene.duration
               << "\tactors=" << scene.actors.size() << "\ttracks=" << track_count(scene)
               << "\tdigest=" << hex_digest(scene.digest) << '\n';

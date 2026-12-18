@@ -1,0 +1,297 @@
+#include "dao/world/cutscene_playback.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <exception>
+#include <utility>
+
+#include "dao/content/resource_manager.hpp"
+#include "dao/hash/fnv1a.hpp"
+#include "dao/world/area_objects.hpp"
+
+namespace dao::world {
+namespace {
+
+constexpr int kActionAnimation = 4;
+constexpr int kActionActiveCamera = 11;
+constexpr int kActionCameraFov = 13;
+constexpr int kActionMoveSpline = 17;
+constexpr int kActionRotate = 18;
+constexpr int kActionJumpToPlace = 25;
+constexpr double kTimeEpsilon = 0.0001;
+
+using Vec3 = std::array<double, 3>;
+using Vec4 = std::array<double, 4>;
+
+Vec4 quat_mul(const Vec4& a, const Vec4& b) {
+  return {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+          a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+          a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+          a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]};
+}
+
+Vec3 quat_rotate(const Vec4& q, const Vec3& v) {
+  const double x = q[0];
+  const double y = q[1];
+  const double z = q[2];
+  const double w = q[3];
+  double cx = y * v[2] - z * v[1];
+  double cy = z * v[0] - x * v[2];
+  double cz = x * v[1] - y * v[0];
+  cx += w * v[0];
+  cy += w * v[1];
+  cz += w * v[2];
+  return {v[0] + 2.0 * (y * cz - z * cy), v[1] + 2.0 * (z * cx - x * cz),
+          v[2] + 2.0 * (x * cy - y * cx)};
+}
+
+Vec4 axis_angle(const Vec3& axis, double degrees) {
+  const double half = degrees * (3.14159265358979323846 / 360.0);
+  const double s = std::sin(half);
+  return {axis[0] * s, axis[1] * s, axis[2] * s, std::cos(half)};
+}
+
+Vec4 yaw_pitch_roll(double yaw, double pitch, double roll) {
+  const Vec4 qz = axis_angle({0.0, 0.0, 1.0}, yaw);
+  const Vec4 qx = axis_angle({1.0, 0.0, 0.0}, pitch);
+  const Vec4 qy = axis_angle({0.0, 1.0, 0.0}, roll);
+  return quat_mul(quat_mul(qz, qx), qy);
+}
+
+Vec3 add3(const Vec3& a, const Vec3& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+
+bool active_at(const CutTrack& track, double t) {
+  return track.start <= t + kTimeEpsilon && track.end >= t - kTimeEpsilon;
+}
+
+double curve_or(const CutTrack& track, std::size_t index, double t, double fallback) {
+  if (index >= track.curves.size()) {
+    return fallback;
+  }
+  return static_cast<double>(curve_value_at(track.curves[index], t));
+}
+
+std::string lower_ascii(std::string value) {
+  std::transform(value.begin(), value.end(), value.begin(),
+                 [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+  return value;
+}
+
+std::pair<Vec3, Vec4> actor_placement(const CutActor& actor, const Stage* stage, double t) {
+  const CutTrack* jump = nullptr;
+  for (const auto& track : actor.tracks) {
+    if (track.type_id == kActionJumpToPlace && active_at(track, t)) {
+      jump = &track;
+    }
+  }
+  Vec3 pos{actor.origin_pos[0], actor.origin_pos[1], actor.origin_pos[2]};
+  Vec4 ori{actor.origin_ori[0], actor.origin_ori[1], actor.origin_ori[2], actor.origin_ori[3]};
+  if (jump == nullptr) {
+    for (const auto& track : actor.tracks) {
+      if (track.type_id == kActionMoveSpline && active_at(track, t)) {
+        const Vec3 offset{curve_or(track, 0, t, 0.0), curve_or(track, 1, t, 0.0),
+                          curve_or(track, 2, t, 0.0)};
+        pos = add3(Vec3{actor.origin_pos[0], actor.origin_pos[1], actor.origin_pos[2]},
+                   quat_rotate(ori, offset));
+      }
+    }
+    for (const auto& track : actor.tracks) {
+      if (track.type_id == kActionRotate && active_at(track, t)) {
+        const double yaw = curve_or(track, 0, t, 0.0);
+        const double pitch = curve_or(track, 1, t, 0.0);
+        const double roll = curve_or(track, 2, t, 0.0);
+        ori = quat_mul(ori, yaw_pitch_roll(yaw, pitch, roll));
+      }
+    }
+  } else {
+    const StagePlace* place = stage != nullptr ? stage->find_place(jump->target) : nullptr;
+    if (place != nullptr) {
+      pos = place->position;
+      ori = place->orientation;
+    }
+  }
+  return {pos, ori};
+}
+
+std::vector<ClipSample> actor_clips(const CutActor& actor, double t) {
+  std::vector<ClipSample> clips;
+  for (std::size_t track_index = 0; track_index < actor.tracks.size(); ++track_index) {
+    const auto& track = actor.tracks[track_index];
+    if (track.type_id != kActionAnimation || !active_at(track, t) || track.clip.empty()) {
+      continue;
+    }
+    double local = t - track.start;
+    const double duration = track.end - track.start;
+    const double last = duration - 0.001;
+    if (last < local) {
+      local = last;
+    }
+    if (local < 0.0) {
+      local = 0.0;
+    }
+    const double clip_time = track.speed * local + track.offset;
+    double weight = curve_or(track, 0, t, 100.0) / 100.0;
+    weight = std::max(0.0, std::min(1.0, weight));
+    clips.push_back(ClipSample{static_cast<int>(track_index), track.clip, clip_time, weight});
+  }
+  return clips;
+}
+
+std::int64_t quantize(double value) {
+  const double scaled = value * 100000.0;
+  if (scaled >= 0.0) {
+    return static_cast<std::int64_t>(std::floor(scaled + 0.5));
+  }
+  return -static_cast<std::int64_t>(std::floor(-scaled + 0.5));
+}
+
+}  // namespace
+
+StagePlacement stage_world_placement(dao::content::ResourceManager& manager,
+                                     const std::string& area_name,
+                                     const std::string& stage_name) {
+  StagePlacement placement;
+  if (area_name.empty()) {
+    return placement;
+  }
+  std::string name = lower_ascii(area_name);
+  if (name.size() < 4 || name.substr(name.size() - 4) != ".are") {
+    name += ".are";
+  }
+  const auto resolution = manager.resolve(name);
+  if (!resolution.winner) {
+    return placement;
+  }
+  AreaObjects objects;
+  try {
+    objects = parse_area_objects(manager.read_resolution(resolution));
+  } catch (const std::exception&) {
+    return placement;
+  }
+  std::string wanted = lower_ascii(stage_name);
+  if (wanted.size() >= 4 && wanted.substr(wanted.size() - 4) == ".stg") {
+    wanted.resize(wanted.size() - 4);
+  }
+  if (wanted.empty()) {
+    return placement;
+  }
+  for (const auto& item : objects.objects) {
+    if (item.kind != "stage") {
+      continue;
+    }
+    const std::string templ = item.template_resref ? lower_ascii(*item.template_resref) : "";
+    const std::string tag = item.tag ? lower_ascii(*item.tag) : "";
+    if (templ == wanted || tag == wanted) {
+      placement.position = item.position;
+      placement.orientation = item.orientation;
+      placement.name = stage_name.empty() ? templ : stage_name;
+      return placement;
+    }
+  }
+  return placement;
+}
+
+bool load_stage(dao::content::ResourceManager& manager, const std::string& stage_name,
+                Stage& stage) {
+  if (stage_name.empty()) {
+    return false;
+  }
+  std::string name = lower_ascii(stage_name);
+  if (name.size() < 4 || name.substr(name.size() - 4) != ".stg") {
+    name += ".stg";
+  }
+  const auto resolution = manager.resolve(name);
+  if (!resolution.winner) {
+    return false;
+  }
+  const auto bytes = manager.read_resolution(resolution);
+  stage = parse_stage(bytes, resolution.winner->name);
+  return true;
+}
+
+PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* stage,
+                               const StagePlacement& placement) {
+  int camera_id = -1;
+  for (const auto& actor : scene.actors) {
+    for (const auto& track : actor.tracks) {
+      if (track.type_id == kActionActiveCamera && track.active_camera >= 0 &&
+          track.start <= t + kTimeEpsilon) {
+        camera_id = track.active_camera;
+      }
+    }
+  }
+  PlaybackSample result;
+  result.time = t;
+  result.camera_index = camera_id;
+  bool camera_found = false;
+  for (const auto& actor : scene.actors) {
+    const auto [local_pos, local_ori] = actor_placement(actor, stage, t);
+    const Vec3 world_pos = add3(placement.position, quat_rotate(placement.orientation, local_pos));
+    const Vec4 world_ori = quat_mul(placement.orientation, local_ori);
+    ActorSample out;
+    out.index = actor.index;
+    out.tag = actor.tag;
+    out.position = world_pos;
+    out.orientation = world_ori;
+    out.clips = actor_clips(actor, t);
+    result.actors.push_back(std::move(out));
+    if (!camera_found && camera_id >= 0 && actor.index == camera_id) {
+      camera_found = true;
+      result.camera_position = world_pos;
+      result.camera_orientation = world_ori;
+      bool fov_set = false;
+      for (const auto& track : actor.tracks) {
+        if (track.type_id == kActionCameraFov && active_at(track, t)) {
+          result.camera_fov = curve_or(track, 0, t, 45.0);
+          fov_set = true;
+        }
+      }
+      if (!fov_set) {
+        result.camera_fov = 45.0;
+      }
+    }
+  }
+  result.digest = digest_playback(result);
+  return result;
+}
+
+std::uint64_t digest_playback(const PlaybackSample& sample) {
+  hash::Fnv1a64 digest;
+  const auto put_int = [&digest](int value) { digest.u32(static_cast<std::uint32_t>(value)); };
+  const auto put_i64 = [&digest, &put_int](std::int64_t value) {
+    const auto bits = static_cast<std::uint64_t>(value);
+    put_int(static_cast<int>(bits & 0xFFFFFFFFULL));
+    put_int(static_cast<int>(bits >> 32));
+  };
+  const auto put_quant = [&put_i64](double value) { put_i64(quantize(value)); };
+  put_int(sample.camera_index);
+  for (const double value : sample.camera_position) {
+    put_quant(value);
+  }
+  for (const double value : sample.camera_orientation) {
+    put_quant(value);
+  }
+  put_quant(sample.camera_fov);
+  put_int(static_cast<int>(sample.actors.size()));
+  for (const auto& actor : sample.actors) {
+    put_int(actor.index);
+    digest.str(actor.tag);
+    for (const double value : actor.position) {
+      put_quant(value);
+    }
+    for (const double value : actor.orientation) {
+      put_quant(value);
+    }
+    put_int(static_cast<int>(actor.clips.size()));
+    for (const auto& clip : actor.clips) {
+      put_int(clip.track_index);
+      digest.str(clip.clip);
+      put_quant(clip.clip_time);
+      put_quant(clip.weight);
+    }
+  }
+  return digest.value();
+}
+
+}  // namespace dao::world

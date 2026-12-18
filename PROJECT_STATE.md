@@ -31,7 +31,7 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
     --limit 40 --offscreen native/build/scratch/check.bmp --width 1920 --height 1080
 ```
 
-Latest work (phases 42.30–42.35; details in the Work State sections below):
+Latest work (phases 42.30–42.35 and 44; details in the Work State sections below):
 
 - **Area transitions load the destination** (`DoAreaTransition`): both VMs now
   have the stack/self fixes and the engine calls `placeable_core` and the
@@ -52,10 +52,28 @@ Latest work (phases 42.30–42.35; details in the Work State sections below):
   across areas like `dao-game`, releases the Vulkan backend before any SDL window
   teardown, and clears `door.collision_bodies` whenever the Jolt world is rebuilt
   (toggling noclip off) so a later door open never removes stale body ids and crashes.
+- **Cutscene playback data path (phase 44):** `.cut` now decodes the complete
+  action-track schema (top-level area `0xbc2`, `0x1399` `.stg` stage, FPS,
+  resources; actor origin/final transforms and mapping tag; action types 4
+  PlayAnimation, 11 MakeActiveCamera, 13 CameraFOV, 17 MoveSpline, 18 Rotate,
+  23 SpeakLine, 25 JumpToPlace, ... with clip/speed/offset/weight curves, named
+  FX params, camera ids, strrefs). The `.stg` (`STG V1.0`) reader supplies named
+  placements/cameras; the ARE stage object gives the stage's world placement.
+  `CURV` evaluation is exact (base value/clamp/key epsilon; kind 0 cubic Bezier
+  by 20-step bisection eps 1e-5, kind 1 linear, kind 2 step, float32).
+  `cutscene_playback.py` / `cutscene_playback.hpp|cpp` sample at `t`: active
+  camera + FOV, actor world transforms (origin + MoveSpline/Rotate; JumpToPlace
+  override; stage transform), active animation clips (cub node name, clip time
+  `speed*clamp(t-start,0,stop-start-0.001)+offset`, weight curve/100), with a
+  shared digest (`dao-cutplay`). Parity: `compare_cutscene.py` 120/120 cuts,
+  `compare_cutplay.py` 60 cuts × 5 times + stage digests = 0 divergences;
+  `ctest` 40/40, `pytest` 431. Docs:
+  `docs/reverse-engineering/phase-44-cutscene-playback.md`,
+  `docs/native/phase-44-cutscene-playback.md`.
 - **Known script gaps:** world-map travel and plot gating (`GetPlotEntryName`, 665)
   are still open; normal door `EventScript`s (`placeable_core`) stop at unimplemented
-  `GetCurrentScriptName` (145) but doors open normally. Tests: `ctest` 39/39,
-  `pytest` 438, VM parity 253/253.
+  `GetCurrentScriptName` (145) but doors open normally. Tests: `ctest` 40/40,
+  `pytest` 431, VM parity 253/253.
 
 Next steps, in order:
 
@@ -2523,6 +2541,43 @@ of reference and data.
   `den350ar_slaver_apartments` door at `(16.6, 24.2)` and the
   `den360ar_slaver_compound` door at `(2.5, 12.9)`; `ctest` 39/39.
 
+### Completed (phase 44 — cutscene playback data path)
+
+- **Field names and semantics** (label table facts + observed data): top-level
+  `0xbc2` EnvArea (the cut's area), `0x1399` stage resref (`.stg`), `0x1398`
+  FPS (was misread as an unknown flag), `0x1389` end script, `0x13ec`
+  resources. Actor `0x145e/0x145f` origin and `0x1465/0x1466` final
+  position/quaternion, `0x1460` mapping tag, pose fields. Action track
+  `0x14b4` is the engine action type (`4` PlayAnimation, `11` MakeActiveCamera,
+  `13` CameraFOV, `17` MoveSpline, `18` Rotate, `19` FrameBufferEffect, `20`
+  Shake, `23` SpeakLine, `24/25` JumpToCamera/Place, `28` Headtracking, `31`
+  Sound, `32` Visibility, `38` SnapToWalkmesh, ...) with `0x14b8` category;
+  type-4 tracks carry the `.cub` node name (`0x1518`), speed (`0x151a`),
+  start offset (`0x151b`) and a 0..100 weight curve.
+- **`CURV` evaluation** (`curve.py`, `curve.cpp`): base value with no keys,
+  clamp to first/last key, 1e-4 key epsilon, kind 0 cubic Bezier solved by
+  20-step bisection (epsilon 1e-5), kind 1 linear, kind 2 step; float32 math.
+- **`.stg` reader** (`stage.py`, `stage.cpp`): `STG V1.0` placements and camera
+  rigs; stage world placement comes from the ARE `StageList` object matching the
+  `.stg` resref. Evidence: `113900.cut` (`arl150ar_tavern`, `lloyd_tavern.stg`),
+  placement `lloyd` maps to `(9.605,-7.156)` next to the area creature
+  `arl150cr_lloyd` `(9.859,-7.160)`; Primary Camera world `(10.452,-16.584,0.192)`
+  faces Lloyd within ~5° at t=1.
+- **Playback sampler** (`cutscene_playback.py`, `cutscene_playback.hpp|cpp`,
+  `dao-cutplay`): active camera by last `0x15ea` event, FOV curve, actor world
+  transforms (origin + MoveSpline/Rotate, JumpToPlace override, stage
+  transform), active animation clips (clip name, clip time, weight).
+- **Validated:** `compare_cutscene.py` 120 cuts / 0 divergences;
+  `compare_cutplay.py` 60 cuts × 5 times + stage digests / 0 divergences;
+  `dao-cutplay` on `113900.cut` t=1 equals Python (`6d348089bd4b731f`);
+  `ctest` 40/40, `pytest` 431 passed / 17 skipped. Docs:
+  `docs/reverse-engineering/phase-44-cutscene-playback.md`,
+  `docs/native/phase-44-cutscene-playback.md`.
+- **Still open:** rendering the sampled cutscene in the area/game (camera +
+  bound actors + clip weights), GAD root motion, pose animations, frame-buffer
+  effects (DOF/fade), visibility/speak-line/headtrack, action category
+  precedence.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
@@ -2620,9 +2675,12 @@ of reference and data.
   frames come out as flat rectangles. The menu content (buttons/logo) is
   assembled by ActionScript 2 at runtime — 92 scripts incl.
   `MainMenu extends Scene` and `ExternalCommands`.
-- Closing the cutscene: associate `.cub` nodes with actors (model comes from the
-  area/object template, not the `.cut`), `CURV` camera and continuous playback; semantics
-  of the track ids, of the `0x1398` flag and of the order of the four `.cub` links.
+- Closing the cutscene: the data path is resolved in phase 44 (action ids and
+  fields, `CURV` evaluation, `.stg` placements, active camera/FOV, actor
+  transforms, animation clip actions, cub node names bound through `0x1518`).
+  Remaining: wire the playback sampler into a rendered frame (area actors + cut
+  camera) and apply GAD/pose/FX/visibility/speak-line actions; exact layering
+  when actions overlap and the order of the four `.cub` links are still open.
 - Port `index_cache.py` only if the native index build (~0.5 s) stops being
   acceptable.
 - Confirm by runtime observation (not static analysis) the full container

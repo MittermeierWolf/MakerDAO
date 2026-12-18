@@ -79,7 +79,8 @@ checked by inspecting the images in `native/build/scratch/cutscene_dog*`.
 
 ## Open
 
-- Associate the `.cub` nodes with the actors: the `.cut` only carries staging tags
-  (`tools_null`), so the model must come from the area/object template.
-- Camera via `CURV` (position/orientation over time) and continuous playback — the
-  viewer shows static frames.
+- Node ↔ actor binding is resolved in phase 44: `ActionPlayAnimation` (type 4)
+  tracks name `.cub` node names directly (`0x1518`), with speed/offset/weight
+  curves; the model still comes from the area/object template (phase 29).
+- Camera via `CURV` and continuous playback is sampled in phase 44
+  (`dao-cutplay`, `cutscene_playback`); wiring it into a rendered frame is open.

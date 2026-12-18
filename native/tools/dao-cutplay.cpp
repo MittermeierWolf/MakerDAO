@@ -1,0 +1,146 @@
+#include <cstdint>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "dao/content/resource_manager.hpp"
+#include "dao/world/cutscene.hpp"
+#include "dao/world/cutscene_playback.hpp"
+#include "dao/world/stage.hpp"
+
+namespace fs = std::filesystem;
+using dao::content::ResourceManager;
+using dao::world::PlaybackSample;
+
+namespace {
+
+[[nodiscard]] std::string hex_digest(std::uint64_t value) {
+  std::ostringstream text;
+  text << std::hex << std::setw(16) << std::setfill('0') << value;
+  return text.str();
+}
+
+[[nodiscard]] std::vector<double> parse_times(const std::string& text) {
+  std::vector<double> times;
+  std::size_t start = 0;
+  while (start <= text.size()) {
+    const auto comma = text.find(',', start);
+    const auto piece = text.substr(start, comma == std::string::npos ? comma : comma - start);
+    if (!piece.empty()) {
+      times.push_back(std::stod(piece));
+    }
+    if (comma == std::string::npos) {
+      break;
+    }
+    start = comma + 1;
+  }
+  return times;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    fs::path root;
+    std::optional<std::string> cut_name;
+    std::vector<double> times;
+    bool verbose = false;
+    for (int index = 1; index < argc; ++index) {
+      const std::string_view argument = argv[index];
+      if (argument == "-h" || argument == "--help") {
+        std::cout << "usage: dao-cutplay <root> --cut <name.cut> [--time T] [--times T1,T2,...]"
+                     " [--verbose]\n";
+        return 0;
+      }
+      if (argument == "--cut") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--cut requires a value");
+        }
+        cut_name = argv[++index];
+      } else if (argument == "--time") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--time requires a value");
+        }
+        times.push_back(std::stod(argv[++index]));
+      } else if (argument == "--times") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--times requires a value");
+        }
+        for (const double value : parse_times(argv[++index])) {
+          times.push_back(value);
+        }
+      } else if (argument == "-v" || argument == "--verbose") {
+        verbose = true;
+      } else if (argument.starts_with('-')) {
+        throw std::runtime_error("unknown option: " + std::string(argument));
+      } else if (root.empty()) {
+        root = argument;
+      } else {
+        throw std::runtime_error("unexpected argument: " + std::string(argument));
+      }
+    }
+    if (root.empty() || !cut_name) {
+      throw std::runtime_error("missing root or --cut");
+    }
+    if (times.empty()) {
+      times.push_back(0.0);
+    }
+    ResourceManager manager(root);
+    std::string name = *cut_name;
+    if (name.size() < 4 || name.substr(name.size() - 4) != ".cut") {
+      name += ".cut";
+    }
+    const auto resolution = manager.resolve(name);
+    if (!resolution.winner) {
+      throw std::runtime_error("cutscene resource not found: " + name);
+    }
+    const auto& candidate = *resolution.winner;
+    if (candidate.version && *candidate.version == "V2.2") {
+      throw std::runtime_error("cutscene is in protected V2.2 content");
+    }
+    const auto scene = dao::world::parse_cut(manager.read_resolution(resolution), candidate.name);
+    dao::world::Stage stage;
+    const bool has_stage = dao::world::load_stage(manager, scene.stage, stage);
+    const auto placement =
+        dao::world::stage_world_placement(manager, scene.area, scene.stage);
+
+    std::cout << "area\t" << scene.area << '\n';
+    std::cout << "stage\t" << scene.stage << '\n';
+    if (has_stage) {
+      std::cout << "stage_digest\t" << hex_digest(stage.digest) << '\n';
+    }
+    std::cout << "digest\t" << hex_digest(scene.digest) << '\n';
+    for (const double time : times) {
+      const PlaybackSample sample = dao::world::sample_playback(
+          scene, time, has_stage ? &stage : nullptr, placement);
+      std::cout << "sample\t" << std::setprecision(10) << time << '\t'
+                << hex_digest(sample.digest) << '\n';
+      if (verbose) {
+        std::cout << "  camera\t" << sample.camera_index << '\t'
+                  << sample.camera_position[0] << '\t' << sample.camera_position[1] << '\t'
+                  << sample.camera_position[2] << "\tfov\t" << sample.camera_fov << '\n';
+        for (const auto& actor : sample.actors) {
+          std::cout << "  actor\t" << actor.index << '\t' << actor.tag << '\t'
+                    << actor.position[0] << '\t' << actor.position[1] << '\t' << actor.position[2]
+                    << '\t' << actor.orientation[0] << '\t' << actor.orientation[1] << '\t'
+                    << actor.orientation[2] << '\t' << actor.orientation[3] << '\t' << "clips\t"
+                    << actor.clips.size();
+          for (const auto& clip : actor.clips) {
+            std::cout << '\t' << clip.track_index << '\t' << clip.clip << '\t' << clip.clip_time
+                      << '\t' << clip.weight;
+          }
+          std::cout << '\n';
+        }
+      }
+    }
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "dao-cutplay: " << error.what() << '\n';
+    return 1;
+  }
+}

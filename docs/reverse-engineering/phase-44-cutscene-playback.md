@@ -1,0 +1,198 @@
+# Phase 44 — Cutscene playback semantics (`.cut` actions, `CURV`, `.stg`)
+
+Status: field semantics, curve evaluation, stage placement and playback sampling
+implemented in the Python oracle and the C++ port (identical digests).  The
+remaining piece is wiring the sampler into a rendered frame (see Open).
+
+## Sources and evidence
+
+Facts about field *names* come from the public GFF4 label table recorded in
+`docs/reverse-engineering/phase-39-external-oracles.md` (DAODecomp
+`Gff4/FieldIds.h`); the runtime/action behavior was derived from the observed
+data and the decompiled read-only facts noted below.  No code was copied.
+
+Files hashed for the evidence below (payloads read in memory, never extracted):
+
+| resource | container | SHA-256 |
+|---|---|---|
+| `113900.cut` | `modules/single player/data/designercutscenes.erf` | `7c2a5a83fc7c4f77ad70eae470f8fb6964b48d1eba1a0548a98a2d38454720bf` |
+| `lloyd_tavern.stg` | `modules/single player/data/al_arl01al_redcliffe_villag.rim` | `5b923b1019cc6a929c370c5ad1cce2182bdbac891156ec08924bf75962b93fcd` |
+| `den400cs_player_wakes_v2.cut` | `modules/single player/data/designercutscenes.erf` | `f90cb36dd8b28e8fa99188cd52564d8d484d9631b7e60867ef5abd5f66da8a8b` |
+
+## Top level (corrections to phase 24)
+
+| label | type | meaning |
+|---|---|---|
+| `0xbc2` (3010) | `str` | `EnvArea` — the **area resref** the cutscene plays in (e.g. `arl150ar_tavern`). |
+| `0x1388` (5000) | `float` | run time (seconds) |
+| `0x1389` (5001) | `str` | end script name (e.g. `gen00cs_cutscene_end`); empty is normal. Not a "tag". |
+| `0x138f` (5007) | `str` | `.cub` blend tree |
+| `0x1390` (5008) | `str` | animatic (empty in the samples) |
+| `0x1393` (5011) | `list` | camera-LOD curves (not the shot camera) |
+| `0x1396` / `0x1397` | vec3 / quat | LOD origin position/orientation |
+| `0x1398` (5016) | `int` | **FPS** (30 or 100), not a flag |
+| `0x1399` (5017) | `str` | stage resref (`.stg`) |
+| `0x139a` / `0x139b` | `int` | play-until-VO-completes / area-required (0/255) |
+| `0x139c` | `float` | shadow radius |
+| `0x13ba` | `str` | henchman tag |
+| `0x13ec` (5100) | `list<str>` | resources (cub + `.ffx.xml` effect materials) |
+| `0x1450` (5200) | `list` | actors |
+
+`cut → area` is therefore explicit in the file; the tag-overlap heuristic of
+`cut_area.py` is only needed for files that omit `0xbc2`.
+
+## Actor (`0x1450`)
+
+| label | meaning |
+|---|---|
+| `0x2` / `0x1451` / `0x1452` | tag / actor id / template resname |
+| `0x1458` | creature resref |
+| `0x1459` | camera target |
+| `0x145b` / `0x145c` / `0x145d` | pose / pose speed / pose humanoid |
+| `0x145e` / `0x145f` | **origin** position (vec3) and orientation (quaternion) in stage space |
+| `0x1460` | mapping tag (e.g. `HENCH:gen00fl_sten`, `arl150cr_lloyd`) |
+| `0x1463` / `0x1464` | previous pose / mapping required |
+| `0x1465` / `0x1466` | **final** position and orientation |
+| `0x1468` / `0x146a` | LOD / model scale |
+| `0x1456` | action slots (see below) |
+
+Evidence that the transforms are real quaternions/positions: for
+`113900.cut`, `arl150cr_lloyd` has final pos/ori
+`(-8.1204, -0.3030, -0.0106)` / `(0,0,0.81915,0.57358)`, identical to the
+`lloyd_dead` placement in `lloyd_tavern.stg`.  For `gen00fl_sten` in
+`113410_hannah_bless.cut`, origin `(-2.7669,1.6416,0)` with yaw 55° composed
+with the MoveSpline/Rotate curves reproduces the stored final transform.
+
+## Action types (`0x14b4`) and fields
+
+Ids 4, 11, 13, 17, 18, 19, 20, 23, 24, 25, 27, 28, 31, 32, 33, 34, 35, 38, 39,
+41, 42, 43, 44, 45, 46, 47 are observed in the corpus. Names (label table +
+action switch in the executable):
+
+| id | action | key fields |
+|---|---|---|
+| 4 | PlayAnimation | `0x1518` animation (cub node name), `0x1519` blendtree, `0x151a` speed, `0x151b` start offset, curve 0 = weight 0..100, `0x151d` play GAD, `0x1520`/`0x1521` GAD pos/ori keys, `0x1522` blend GAD, `0x1523` extend GAD, `0x1524` link-to-move sample list, `0x1525` apply-future-GADs |
+| 11 | MakeActiveCamera | `0x15ea` target actor id |
+| 13 | CameraFOV | curve 0 = FOV degrees |
+| 17 | MoveSpline | curves 0/1/2 = local offset x/y/z |
+| 18 | Rotate | curves 0/1/2 = yaw / pitch / roll degrees |
+| 19 | FrameBufferEffect | `0x1591` effect name, `0x1592` named params (`0x1593` name, `0x1594` value, `0x1595` curve index, `0x1596` vector index), curves per param |
+| 20 | Shake | curves + `0x15e0`..`0x15e9` |
+| 23 | SpeakLine | `0x16` locstring strref, `0x15ba` lipsync set, `0x15bb` VO bank |
+| 24 | JumpToCamera | `0x1` camera/place name, `0x15c2`/`0x15c3` default/henchman flags |
+| 25 | JumpToPlace | `0x1` placement name, `0x15cc` look-at placement |
+| 27 | LinkToActor | `0x15fe` target id, `0x15ff` node id, `0x1604`/`0x1605` |
+| 28 | Headtracking | `0x15f4` target id, `0x15f5` speed, `0x15fc`/`0x15fd` realign flags |
+| 31 | Sound | `0x1626` sound name, curves = parameters |
+| 32 | ChangeVisibility | `0x1630` visible |
+| 33/34/35 | Light radius/intensity/color | curves |
+| 38 | SnapToWalkmesh | no extra fields |
+| 39 | OrientationFollowsCurve | — |
+| 41 | DrawWeapon | `0x1662` main, `0x1663` off |
+| 42 | PlayMovie | — |
+| 43 | AutoAdjustHeight | — |
+| 44 | AnimateFace | locstring + `0x15bc` |
+| 45 | SetGore | `0x1676` value |
+| 46/47 | SetFog / SkipMarker | — |
+
+All actions carry `0x14b8` category/priority and active while
+`start - 1e-4 <= t <= stop + 1e-4`.
+
+## `CURV` evaluation (observed exact semantics)
+
+Curve base value `0x14e6`, keys `0x14e7` (`VERT`: `5370` time, `5371` value),
+segments `0x14e8` (`TRAN`: `5380` kind, `5381` control 1, `5382` control 2).
+
+1. no keys → base value;
+2. `t <= first_key_time` → first value; `t >= last_key_time` → last value;
+3. if `|t - key_i.time| < 1e-4` → key value;
+4. otherwise the segment `index .. index+1` is evaluated by kind:
+   * **0** cubic Bezier with `P0 = key[index]`, `P1 = control1`,
+     `P2 = control2`, `P3 = key[index+1]`; the parameter `s` is found by
+     bisection on the time coordinate (max 20 iterations, stop when
+     `|x(s) - t| <= 1e-5`), then `y(s)` is returned;
+   * **1** linear interpolation;
+   * **2** step/hold — the value of `key[index]` until the next key;
+   * other → base value.
+
+All float math is binary32 (`float`).  Corpus evidence: 30,187 segments sampled
+contain kinds 0/1/2; the xbox recomp note "straight tangents = type 1" agrees.
+The `in`/`out` control points are arbitrary (not always at 1/3–2/3), e.g.
+`den400cs_player_wakes_v2.cut` FreeCamera tracks use 757-key step curves.
+
+## Stage `.stg` (GFF4 `STG V1.0`)
+
+`0x2af8` (11000) placements, `0x2af9` (11001) cameras.
+
+* `PLAC`: `1` tag, `4` position, `5` orientation, `11004` default camera.
+* `CAMR`: `1` tag, `4` position, `5` orientation, `11002` places in shot,
+  `11003` FOV, `11006` looking-from place, `11007` looking-at primary place,
+  `11008` looking-at secondary list (space-separated), `11009` looking-at type.
+
+The stage's world placement is the ARE `StageList` object whose template or tag
+matches the `.stg` resref.  Local stage coordinates map to world with
+`world = stage.pos + Rotate(stage.ori, local)` and
+`world_ori = stage.ori * local_ori`.
+
+Evidence (`113900.cut`, area `arl150ar_tavern`, stage `lloyd_tavern`): ARE
+stage object at `(9.5162,-5.7906,0.0459)`, quaternion `(0,0,0.70711,0.70711)`.
+`lloyd_tavern.stg` placement `lloyd` = `(-1.3655,-0.0893,0.0001)` maps to
+`(9.6055,-7.1561,0.0460)`, matching the area creature `arl150cr_lloyd` at
+`(9.8593,-7.1603,0.0353)` (same spot; the cutscene keeps the blocking).  The
+Primary Camera at local `(-10.793,-0.936,0.146)` maps to `(10.452,-16.584,0.192)`;
+with the engine's `+Y` camera convention the world view direction at t=1 is
+`yaw 99.9°`, while the vector to Lloyd is `yaw 95.1°` — a 4.8° offset, i.e. the
+shot frames Lloyd as authored.
+
+When `0x1399` is empty (e.g. `den400cs_player_wakes_v2.cut`) the cutscene
+coordinates are already in the area frame and no stage transform is applied.
+
+## Playback model
+
+* **Actor placement**: base = origin pos/ori.  Active `MoveSpline` (17) sets
+  `pos = origin_pos + Rotate(origin_ori, (c0,c1,c2))`.  Active `Rotate` (18)
+  sets `ori = origin_ori * FromYawPitchRoll(c0, c1, c2)` with
+  `FromYawPitchRoll = Rz(yaw) * Rx(pitch) * Ry(roll)` in degrees (verified:
+  yaw -75.026 / pitch 2.944 / roll 0 → quaternion
+  `(0.020378,-0.015645,-0.60874,0.79296)`).  Active `JumpToPlace` (25) overrides
+  the placement with the named `.stg` placement.
+* **Active camera**: `MakeActiveCamera` (11) events on any actor switch the
+  camera to the actor with `0x1451 == 0x15ea`; the last event with
+  `start <= t + 1e-4` wins.  Its FOV is the active `CameraFOV` (13) curve 0
+  (45° when absent).  In `113900.cut`, MASTER has events `0→3`, `3.0→5`,
+  `3.95→3`: Primary Camera (id 3, FOV 35) at t=0/2.9/4.0, Secondary Camera
+  (id 5, FOV 45) at t=3.1.
+* **Animation clips**: active `PlayAnimation` (4) with `start<=t<=stop`
+  evaluates curve 0 as weight `clamp(v/100, 0, 1)` and
+  `clip_time = speed * clamp(t-start, 0, stop-start-0.001) + offset`.  The clip
+  name (`0x1518`) is a node name of the cut's `.cub`;
+  `mh.cb_dagger_kill__1 → mh.cb_dagger_kill.ani` etc. (verified: 46/46 type-4
+  names in three sampled cuts exist as `.cub` node names).
+
+## Oracle and port
+
+* Python: `src/dao_port/cutscene.py` (extended reader), `stage.py` (`.stg`),
+  `curve.py` (evaluation), `cutscene_playback.py` (sampling + digest).
+* C++: `cutscene.hpp/.cpp`, `stage.hpp/.cpp`, `curve.hpp/.cpp`,
+  `cutscene_playback.hpp/.cpp`, tool `native/tools/dao-cutplay.cpp`.
+* Digest contract: canonical little-endian bytes for `.cut` and `.stg`; the
+  playback sample hashes camera id/pose/FOV and per-actor id/tag/pose/clips with
+  floats quantized to 1e-5 so libm rounding cannot diverge.
+* Validation: `compare_cutscene.py` 120/120 cut digests, `compare_cutplay.py`
+  60 cuts × 5 times + stage digests — 0 divergences.  Python tests in
+  `tests/test_cutscene_playback.py`; native test `cutscene_playback_tests`.
+
+## Recorded unknowns
+
+- Exact layering/category precedence when several actions write the same
+  property (e.g. `JumpToPlace` + `MoveSpline` in `113900.cut`); the sampler uses
+  the observed "later category wins" order for JumpToPlace but does not sort by
+  category in general.
+- GAD (root motion) playback (`0x151d`, `0x1520`, `0x1521`, `0x1524`), pose
+  animations (`0x145b`), head tracking, shake noise, frame-buffer effects
+  (DOF/color fade/bloom), visibility, sound and face animation are read but not
+  applied yet.
+- `JumpToPlace` look-at orientation and walkmesh snapping; `JumpToCamera` camera
+  rigs are read but not resolved.
+- The camera's view axis is assumed to be local `+Y` (consistent with the
+  framing evidence above); confirm in a render before relying on it for pixels.

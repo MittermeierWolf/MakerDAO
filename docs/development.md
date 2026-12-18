@@ -158,6 +158,8 @@ native/build/dao-cub      "<root>" --cub 117087.cub --verbose   # blend tree (.c
 native/build/dao-cub      "<root>" --scan --limit 50
 native/build/dao-assemble "<root>" --cut 100082_morrigan_enters.cut --verbose
 native/build/dao-assemble "<root>" --scan --limit 20
+native/build/dao-cutplay "<root>" --cut 113900.cut --time 1.0 --verbose   # stage playback sample
+PYTHONPATH=src python3 native/tools/compare_cutplay.py "<root>" --limit 60
 native/build/dao-dialog  "<root>" --dlg alistair_main.dlg --verbose   # .dlg graph
 native/build/dao-dialog  "<root>" --scan --limit 50
 native/build/dao-actors  "<root>" --cut 100082_morrigan_enters.cut     # actor → .utc → appearance → mesh

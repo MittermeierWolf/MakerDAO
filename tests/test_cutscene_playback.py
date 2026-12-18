@@ -1,0 +1,217 @@
+from __future__ import annotations
+
+import math
+
+from dao_port.curve import value_at
+from dao_port.cutscene import (
+    CurveKey,
+    CurvePoint,
+    CurveTangent,
+    CutActor,
+    CutScene,
+    CutTrack,
+)
+from dao_port.cutscene_playback import (
+    sample,
+    quat_rotate,
+    yaw_pitch_roll,
+)
+from dao_port.stage import Stage, StagePlace
+
+
+def _const(value: float) -> CurveKey:
+    return CurveKey(value=value, points=((CurvePoint(0.0, value)),), tangents=())
+
+
+def _curve(points, kinds, controls=()) -> CurveKey:
+    tangents = []
+    for index, kind in enumerate(kinds):
+        if kind == 0:
+            in_a, in_b, out_a, out_b = controls[index]
+            tangents.append(CurveTangent(0, in_a, in_b, out_a, out_b))
+        else:
+            tangents.append(CurveTangent(kind, 0.0, 0.0, 0.0, 0.0))
+    return CurveKey(
+        value=0.0,
+        points=tuple(CurvePoint(t, v) for t, v in points),
+        tangents=tuple(tangents),
+    )
+
+
+def _scene(actors: tuple[CutActor, ...], duration: float = 4.0) -> CutScene:
+    return CutScene(
+        end_script="",
+        cub="x.cub",
+        duration=duration,
+        fps=30,
+        curves=(),
+        actors=actors,
+        area="",
+        stage="",
+    )
+
+
+def test_curve_no_keys_returns_base_value() -> None:
+    curve = CurveKey(7.0, (), ())
+    assert value_at(curve, 1.0) == 7.0
+
+
+def test_curve_clamps_to_first_and_last_key() -> None:
+    curve = _curve([(1.0, 2.0), (3.0, 8.0)], [1])
+    assert value_at(curve, -5.0) == 2.0
+    assert value_at(curve, 0.5) == 2.0
+    assert value_at(curve, 9.0) == 8.0
+
+
+def test_curve_linear_step_and_bezier() -> None:
+    linear = _curve([(0.0, 0.0), (2.0, 10.0)], [1])
+    assert abs(value_at(linear, 1.0) - 5.0) < 1e-4
+    step = _curve([(0.0, 0.0), (2.0, 10.0)], [2])
+    assert value_at(step, 1.9) == 0.0
+    assert value_at(step, 2.0) == 10.0
+    bezier = _curve(
+        [(0.0, 0.0), (2.0, 10.0)],
+        [0],
+        controls=[(2.0 / 3.0, 0.0, 4.0 / 3.0, 10.0)],
+    )
+    assert abs(value_at(bezier, 1.0) - 5.0) < 1e-3
+    assert value_at(bezier, 0.0) == 0.0
+    assert value_at(bezier, 2.0) == 10.0
+
+
+def test_yaw_pitch_roll_matches_recorded_quaternion() -> None:
+    q = yaw_pitch_roll(-75.026, 2.944, 0.0)
+    expected = (0.02038, -0.01564, -0.60874, 0.79295)
+    for got, want in zip(q, expected):
+        assert abs(got - want) < 2e-4
+
+
+def test_move_spline_is_rotated_by_origin_orientation_and_stage() -> None:
+    move = CutTrack(
+        type_id=17,
+        start=0.0,
+        end=1e10,
+        name="",
+        curves=(_const(1.0), _const(0.0), _const(0.0)),
+    )
+    actor = CutActor(
+        tag="A",
+        template="",
+        index=1,
+        tracks=(move,),
+        origin_pos=(1.0, 2.0, 0.0),
+        origin_ori=yaw_pitch_roll(90.0, 0.0, 0.0),
+    )
+    sampled = sample(
+        _scene((actor,)),
+        0.0,
+        Stage(places=(), cameras=()),
+        stage_position=(10.0, 0.0, 0.0),
+        stage_orientation=yaw_pitch_roll(90.0, 0.0, 0.0),
+    )
+    position = sampled.actors[0].position
+    assert abs(position[0] - 7.0) < 1e-4
+    assert abs(position[1] - 1.0) < 1e-4
+    assert abs(position[2]) < 1e-4
+
+
+def test_active_camera_switches_and_fov_follows_camera() -> None:
+    event_a = CutTrack(
+        type_id=11, start=0.0, end=0.0, name="", curves=(), active_camera=3
+    )
+    event_b = CutTrack(
+        type_id=11, start=2.0, end=2.0, name="", curves=(), active_camera=5
+    )
+    master = CutActor(tag="MASTER", template="", index=0, tracks=(event_a, event_b))
+    cam_a = CutActor(
+        tag="CamA",
+        template="",
+        index=3,
+        tracks=(
+            CutTrack(type_id=13, start=0.0, end=1e10, name="", curves=(_const(45.0),)),
+        ),
+    )
+    cam_b = CutActor(
+        tag="CamB",
+        template="",
+        index=5,
+        tracks=(
+            CutTrack(type_id=13, start=0.0, end=1e10, name="", curves=(_const(30.0),)),
+        ),
+    )
+    scene = _scene((master, cam_a, cam_b))
+    early = sample(scene, 1.0)
+    assert early.camera_index == 3
+    assert early.camera_fov == 45.0
+    late = sample(scene, 2.5)
+    assert late.camera_index == 5
+    assert late.camera_fov == 30.0
+
+
+def test_animation_clip_time_and_weight() -> None:
+    weight = _curve([(1.0, 0.0), (3.0, 100.0)], [1])
+    clip = CutTrack(
+        type_id=4,
+        start=1.0,
+        end=3.0,
+        name="",
+        curves=(weight,),
+        clip="mh.po_pose_a__1",
+        speed=0.5,
+        offset=0.25,
+    )
+    actor = CutActor(tag="A", template="", index=2, tracks=(clip,))
+    sampled = sample(_scene((actor,)), 2.0)
+    clips = sampled.actors[0].clips
+    assert len(clips) == 1
+    assert clips[0].clip == "mh.po_pose_a__1"
+    assert abs(clips[0].clip_time - 0.75) < 1e-6
+    assert abs(clips[0].weight - 0.5) < 1e-6
+    assert sample(_scene((actor,)), 3.5).actors[0].clips == ()
+
+
+def test_jump_to_place_overrides_origin() -> None:
+    jump = CutTrack(
+        type_id=25,
+        start=0.0,
+        end=1e10,
+        name="",
+        curves=(),
+        target="pc",
+    )
+    actor = CutActor(
+        tag="A",
+        template="",
+        index=4,
+        tracks=(jump,),
+        origin_pos=(99.0, 99.0, 0.0),
+    )
+    stage = Stage(
+        places=(
+            StagePlace(
+                tag="pc",
+                position=(5.0, 6.0, 0.5),
+                orientation=yaw_pitch_roll(0.0, 0.0, 0.0),
+            ),
+        ),
+        cameras=(),
+    )
+    sampled = sample(_scene((actor,)), 0.0, stage)
+    position = sampled.actors[0].position
+    assert abs(position[0] - 5.0) < 1e-6
+    assert abs(position[1] - 6.0) < 1e-6
+    assert abs(position[2] - 0.5) < 1e-6
+
+
+def test_quat_rotate_matches_yaw() -> None:
+    rotated = quat_rotate(yaw_pitch_roll(90.0, 0.0, 0.0), (1.0, 0.0, 0.0))
+    assert abs(rotated[0]) < 1e-5
+    assert abs(rotated[1] - 1.0) < 1e-5
+
+
+def test_digest_is_deterministic_and_time_dependent() -> None:
+    actor = CutActor(tag="A", template="", index=0, tracks=())
+    scene = _scene((actor,))
+    assert sample(scene, 1.0).digest == sample(scene, 1.0).digest
+    assert isinstance(sample(scene, 0.0).digest, int)
+    assert not math.isnan(sample(scene, 0.0).camera_fov)

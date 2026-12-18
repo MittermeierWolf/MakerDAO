@@ -117,7 +117,7 @@ def assemble(root: str | Path, cut_name: str) -> CutScenePlan:
         )
 
     plan = CutScenePlan(
-        tag=scene.tag,
+        tag=scene.end_script,
         duration=scene.duration,
         cub_file=scene.cub,
         cub_name=tree.name,
