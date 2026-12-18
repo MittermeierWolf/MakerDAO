@@ -11,7 +11,7 @@ English; code and commit messages are English.
 
 ## Hard rules (inviolable)
 
-- The original install (the directory pointed to by `DAO_ROOT`, for example
+- The original install (the directory pointed to by `DAO_ROOT`(check local-paths.md), for example
   a local path or `game-install/`)
   is **read-only**. Never create, modify, rename, delete, or replace anything inside it.
   Every tool must open it read-only and write outputs elsewhere.
@@ -44,8 +44,10 @@ contributors' work and **cannot grant rights over the game**.
 
 ### B. Independent reimplementation code — allowed under license
 
-Examples: xoreos, OpenMW, nwnxee. These are original codebases that target the same
-game/engine; they are **not** BioWare code and **not** decompilations of the binary.
+Examples: xoreos, unified. These are original codebases that target the same
+game/engine, also OpenMW, which is a reimplementation of a different
+game, but can give ideas for translating an old game to a modern engine; 
+they are **not** BioWare code and **not** decompilations of the binary.
 
 - Allowed if the license is compatible with ours and all obligations are met.
 - xoreos, OpenMW and nwnxee are currently GPL-3.0: copying them makes the combined work
@@ -57,6 +59,21 @@ game/engine; they are **not** BioWare code and **not** decompilations of the bin
 
 MIT/BSD/Apache/ISC: allowed with attribution preserved and a row in `THIRD_PARTY.md`.
 
+## Ground truth first
+
+Game data is the source of truth. Before implementing anything that mirrors
+shipped data (object placement, stats, tables, IDs, layout, audio), extract the value
+from DAO_ROOT with a read-only tool or the Python oracle. Never guess or
+approximate data that can be read from the install.
+
+- Record the extraction command and a hash of the source file in
+  docs/reverse-engineering/ so the value is reproducible.
+- Cross-check native output against the extracted data, not against assumptions.
+- If a value genuinely cannot be recovered, mark it as an unknown in the
+  fact sheet instead of silently inventing one.
+- Extracted facts may be committed as documentation; raw game data files
+  must not be.
+  
 ### Facts vs expression
 
 - **Allowed facts:** addresses, sizes, field offsets, numeric IDs, enum values, file
@@ -66,6 +83,56 @@ MIT/BSD/Apache/ISC: allowed with attribution preserved and a row in `THIRD_PARTY
 - Field offsets are facts. A reconstructed header copied verbatim is expression.
 - Record facts in your own words and implement the behavior independently.
 
+## Rendering scope
+
+Goal: the game looks and sounds 1:1 like the original by default, built on a modern
+Vulkan renderer (the OpenMW approach: modern engine, faithful output).
+
+Fidelity (default mode):
+- Default output must match the original renderer's visible result: geometry,
+  materials, textures, lighting, blending, draw order. Validate against the
+  headless reference or captured original frames at a fixed camera/state.
+- A visible difference in default mode is a bug, not a feature.
+
+Modern internals (encouraged):
+- Use modern Vulkan practices internally: explicit synchronization, dynamic
+  rendering, descriptor indexing, pipeline caching, multithreaded command
+  recording, GPU-driven culling, ... as long as default output is unchanged.
+- Optimize when performance is measurably bad: profile first, report
+  before/after, and prove the output is unchanged.
+
+Optional enhancements (opt-in only):
+- Visual improvements (better shadows, AA, upscaling, PBR materials, ...) go
+  behind settings, default OFF, documented in docs/native/rendering.md.
+- They must never change the default look and must degrade cleanly.
+
+## Local reference trees
+
+These live on this machine and are **read-only**. Never modify them, never copy
+files out of them into this project.
+
+| Source | Path | Category | Consult for |
+|---|---|---|---|
+| DAODecomp (VC8 decompilation, GOG 1.05.13263.0, GPL-3.0) | check local-paths.md | A | Function behavior, class layouts, vtables, engine semantics |
+
+- **Consult DAODecomp before guessing.** If behavior, an offset, a layout, or an
+  algorithm is unclear, grep its `src/` and `include/` for the subsystem or
+  symbol, read the relevant function, and record the fact.
+- **Order of truth:** shipped game data in DAO_ROOT first (exact values such as
+  object placement), DAODecomp second (how the engine consumes them), our own
+  code last. The decompilation can be wrong or stale; verify against the
+  install/binary when it matters.
+- **Facts only.** Never copy, paste, translate or adapt DAODecomp code, headers,
+  pseudocode, comments or tables. Write the implementation independently from
+  the fact sheet.
+- Its addresses are only valid for GOG 1.05.13263.0. If DAO_ROOT is a different
+  version, treat addresses as hints and re-verify.
+- Record extracted facts in `docs/reverse-engineering/` with the DAODecomp commit
+  hash and the function/address you read.
+- The DAODecomp repository has its own AGENTS.md/CLAUDE.md for working *inside*
+  it; those do not apply here.
+
+  
 ### License compatibility
 
 - Check the project's own license before importing category B.
