@@ -188,7 +188,13 @@ native/build/dao-area-view "<root>" --area urn200ar_ruined_temple --limit 25 \
   --distance 6 --offscreen area.bmp
 native/build/dao-area-view "<root>" --area urn200ar_ruined_temple --limit 6 \
   --idle --distance 9 --offscreen area_idle.bmp   # idle per actor (clip+phase)
-# debug-only noclip: gate with --debug, toggle N while interactive (or start with --debug-noclip)
+# interactive area (one reused SDL window; add --present for the Vulkan swapchain)
+native/build/dao-area-view "<root>" --area den360ar_slaver_compound --interactive \
+  --rooms --props --player player_placeholder_elf_m --waypoint den360wp_player --present
+# headless placeable USE check: runs the door's EventScript and loads its destination
+native/build/dao-area-view "<root>" --area den360ar_slaver_compound --use den360ip_to_alienage \
+  --rooms --props --player player_placeholder_elf_m --offscreen transition.bmp --limit 1
+# debug-only noclip: gated by --debug; N toggles flying through objects (--debug-noclip starts active)
 native/build/dao-area-view "<root>" --area den360ar_slaver_compound --interactive \
   --rooms --props --player player_placeholder_elf_m --waypoint den360wp_player --debug
 ```
