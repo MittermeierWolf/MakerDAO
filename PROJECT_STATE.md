@@ -63,11 +63,18 @@ Latest work (phases 42.30–42.35 and 44; details in the Work State sections bel
   by 20-step bisection eps 1e-5, kind 1 linear, kind 2 step, float32).
   `cutscene_playback.py` / `cutscene_playback.hpp|cpp` sample at `t`: active
   camera + FOV, actor world transforms (origin + MoveSpline/Rotate; JumpToPlace
-  override; stage transform), active animation clips (cub node name, clip time
+  override; JumpToCamera `.stg` camera rig override; stage transform), active
+  animation clips (cub node name, clip time
   `speed*clamp(t-start,0,stop-start-0.001)+offset`, weight curve/100), with a
-  shared digest (`dao-cutplay`). Parity: `compare_cutscene.py` 120/120 cuts,
+  shared digest (`dao-cutplay`). `dao-area-view --cut <cut> --cut-time T` now
+  renders a headless cutscene frame: authored camera/FOV, rooms+props on, cut
+  actors matched to area creatures by tag, transforms overridden and clips
+  posed through weighted per-channel layers (113900.cut t=1 MCU Lloyd front from
+  the `lloyd_pc_mcu` rig, t=2.5 full-body clip, t=3.1 `cam_pc`
+  over-the-shoulder, t=4 wide `cam_flee`). Role actors (PLAYER/HENCHMAN) are
+  not spawned yet. Parity: `compare_cutscene.py` 120/120 cuts,
   `compare_cutplay.py` 60 cuts × 5 times + stage digests = 0 divergences;
-  `ctest` 40/40, `pytest` 431. Docs:
+  `ctest` 40/40, `pytest` 432. Docs:
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
 - **Known script gaps:** world-map travel and plot gating (`GetPlotEntryName`, 665)
@@ -2565,12 +2572,22 @@ of reference and data.
   faces Lloyd within ~5° at t=1.
 - **Playback sampler** (`cutscene_playback.py`, `cutscene_playback.hpp|cpp`,
   `dao-cutplay`): active camera by last `0x15ea` event, FOV curve, actor world
-  transforms (origin + MoveSpline/Rotate, JumpToPlace override, stage
-  transform), active animation clips (clip name, clip time, weight).
+  transforms (origin + MoveSpline/Rotate, JumpToPlace and JumpToCamera `.stg`
+  rig overrides, stage transform), active animation clips (clip name, clip
+  time, weight).
+- **Cutscene frame render** (`dao-area-view --area <area> --cut <cut>
+  --cut-time T --offscreen out.bmp`): uses the sampled camera pose/FOV
+  (horizontal FOV converted to vertical), rooms+props default on and HUD off;
+  matches cut actors to area creatures by tag (or suffix after `:`) and poses
+  them from their active cub clips with per-channel weighted layers. Verified
+  frames in `native/build/scratch/cut_113900_t*.bmp`: t=1.0 Lloyd front MCU
+  (`lloyd_pc_mcu`, FOV 28), t=2.5 full-body turn clip intact, t=3.1
+  over-the-shoulder from `cam_pc`, t=4.0 wide `cam_flee` shot. Role actors
+  (`PLAYER`/`HENCHMAN n`) are not spawned yet; DOF/fade/pose/FX not applied.
 - **Validated:** `compare_cutscene.py` 120 cuts / 0 divergences;
   `compare_cutplay.py` 60 cuts × 5 times + stage digests / 0 divergences;
   `dao-cutplay` on `113900.cut` t=1 equals Python (`6d348089bd4b731f`);
-  `ctest` 40/40, `pytest` 431 passed / 17 skipped. Docs:
+  `ctest` 40/40, `pytest` 432 passed / 17 skipped. Docs:
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
 - **Still open:** rendering the sampled cutscene in the area/game (camera +

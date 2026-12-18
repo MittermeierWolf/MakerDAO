@@ -1,7 +1,8 @@
 # Phase 44 — Cutscene playback sampler (`.cut` / `.stg` / `CURV`)
 
-Status: data path complete in Python and C++ (identical digests); the sampler
-is not yet wired into the area/game renderer.
+Status: data path complete in Python and C++ (identical digests) and one
+headless cutscene frame renders through `dao-area-view --cut` (authored camera,
+cut actors bound to area creatures by tag, active clips posed).
 
 ## What was added
 
@@ -21,6 +22,13 @@ is not yet wired into the area/game renderer.
   transform (origin + MoveSpline/Rotate, JumpToPlace override, stage transform)
   and active animation clips (clip name, clip time, weight).
 - `native/tools/dao-cutplay.cpp`: CLI for one cut at one or more times.
+- `native/tools/dao-area-view.cpp`: `--cut <name.cut> --cut-time T` renders one
+  cutscene frame offscreen.  It loads the cut + `.stg` (for the stage placement
+  and camera rigs), maps cut actors to area creatures by tag (or the suffix
+  after `:`), overrides their transforms with the sampled world pose, poses
+  them from the active cub node clips (per-channel weighted layers) and uses
+  the sampled camera pose/FOV.  Rooms and props default on and the HUD off in
+  this mode; role actors (`PLAYER`/`HENCHMAN n`) are not spawned yet.
 - `native/tools/compare_cutplay.py`: Python ↔ native parity over cut digest,
   stage digest and playback digests at 5 times per cut.
 - Native test `cutscene_playback_tests`; Python tests
@@ -39,6 +47,25 @@ PYTHONPATH=src .venv/bin/python -m dao_port.cutscene_playback "$ROOT" 113900.cut
 `sample <t> <digest>` line per time; `--verbose` also prints the camera and
 each actor's position, orientation and active clips.
 
+Render a cutscene frame (the area is the cut's `EnvArea`; rooms/props default on
+in `--cut` mode):
+
+```fish
+SDL_VIDEODRIVER=dummy native/build/dao-area-view "$ROOT" \
+    --area arl150ar_tavern --cut 113900.cut --cut-time 1.0 \
+    --offscreen native/build/scratch/cut_113900_t1.bmp --width 1280 --height 720
+# cutscene 113900.cut t=1 area=arl150ar_tavern stage=lloyd_tavern.stg camera=3 fov=28 actors=11
+# cut actor arl150cr_lloyd clips=2 pos=9.60547 -7.15611 0.046041
+# wrote "native/build/scratch/cut_113900_t1.bmp" (1280x720)
+```
+
+Sample times checked in `113900.cut`: t=1.0 uses the `lloyd_pc_mcu` rig (FOV
+28) and shows Lloyd's front in a medium close-up; t=2.5 plays the full-body
+`mh.dg_tn_180_l_rn_5p` clip; t=3.1 switches to Secondary Camera (`cam_pc` rig,
+FOV 25, over-the-shoulder); t=4.0 returns to the wide `cam_flee` curves.
+Foreground tavern props still occlude the t=4.0 wide shot; DOF/fade/pose
+effects are not applied yet.
+
 ## Validation
 
 - `dao-cutplay` on `113900.cut`: area `arl150ar_tavern`, stage `lloyd_tavern.stg`,
@@ -48,14 +75,15 @@ each actor's position, orientation and active clips.
 - `compare_cutplay.py --limit 60`: 60 cuts × 5 sample times, 0 mismatches,
   cut digests and `.stg` digests also equal.
 - `ctest`: 40/40 (includes the new `cutscene_playback` test);
-  `pytest`: 431 passed, 17 skipped.
+  `pytest`: 432 passed, 17 skipped.
 
 ## Open
 
-- Render a cutscene frame: feed `PlaybackSample` camera/forces and the active
-  clip weights into `dao-area-view` / `dao-game` (model binding already exists
-  through `dao::world::bind_actors`), then compare against the authored shot.
+- Spawn role actors (`PLAYER`/`HENCHMAN n`) from party/player templates in the
+  cutscene renderer; today only area creatures whose tags match a cut actor are
+  drawn (so `113900.cut` t=3.1 shows Lloyd's back with the player absent).
 - Apply GAD root motion, pose animations, frame-buffer effects (DOF/fade),
   visibility, face/speak lines and head tracking as sampled actions.
-- Settle action category ordering for overlapping actions and `JumpToPlace`
-  look-at/snap-to-walkmesh.
+- Confirm the camera FOV axis (the renderer converts the cut FOV as horizontal
+  to vertical) and settle action category ordering for overlapping actions and
+  `JumpToPlace` look-at/snap-to-walkmesh.

@@ -16,7 +16,7 @@ from dao_port.cutscene_playback import (
     quat_rotate,
     yaw_pitch_roll,
 )
-from dao_port.stage import Stage, StagePlace
+from dao_port.stage import Stage, StageCamera, StagePlace
 
 
 def _const(value: float) -> CurveKey:
@@ -215,3 +215,61 @@ def test_digest_is_deterministic_and_time_dependent() -> None:
     assert sample(scene, 1.0).digest == sample(scene, 1.0).digest
     assert isinstance(sample(scene, 0.0).digest, int)
     assert not math.isnan(sample(scene, 0.0).camera_fov)
+
+
+def test_jump_to_camera_using_stage_rig_and_fov() -> None:
+    master = CutActor(
+        tag="MASTER",
+        template="",
+        index=0,
+        tracks=(
+            CutTrack(
+                type_id=11, start=0.0, end=0.0, name="", curves=(), active_camera=7
+            ),
+        ),
+    )
+    camera = CutActor(
+        tag="Camera",
+        template="",
+        index=7,
+        tracks=(
+            CutTrack(
+                type_id=17,
+                start=0.0,
+                end=1e10,
+                name="",
+                curves=(_const(99.0), _const(99.0), _const(99.0)),
+            ),
+            CutTrack(
+                type_id=13,
+                start=0.0,
+                end=1e10,
+                name="",
+                curves=(_const(45.0),),
+            ),
+            CutTrack(
+                type_id=24,
+                start=0.0,
+                end=1e10,
+                name="",
+                curves=(),
+                target="rig",
+            ),
+        ),
+    )
+    stage = Stage(
+        places=(),
+        cameras=(
+            StageCamera(
+                tag="rig",
+                position=(2.0, 3.0, 1.0),
+                orientation=yaw_pitch_roll(90.0, 0.0, 0.0),
+                fov=25.0,
+            ),
+        ),
+    )
+    sampled = sample(_scene((master, camera)), 1.0, stage)
+    assert sampled.camera_index == 7
+    for got, want in zip(sampled.camera_position, (2.0, 3.0, 1.0)):
+        assert abs(got - want) < 1e-6
+    assert abs(sampled.camera_fov - 25.0) < 1e-6
