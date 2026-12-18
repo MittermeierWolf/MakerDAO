@@ -477,14 +477,7 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
               static_cast<std::uint8_t>(std::clamp(item.tint[1] * 255.0F * lum * light * lm[1], 0.0F, 255.0F)),
               static_cast<std::uint8_t>(std::clamp(item.tint[2] * 255.0F * lum * light * lm[2], 0.0F, 255.0F)),
               255};
-          depth_[offset] = depth;
-          color_[offset * 4 + 0] = colour.r;
-          color_[offset * 4 + 1] = colour.g;
-          color_[offset * 4 + 2] = colour.b;
-          color_[offset * 4 + 3] = 255;
-          continue;
-        }
-        if (item.tint_mask != nullptr && item.tint_mask->width > 0) {
+        } else if (item.tint_mask != nullptr && item.tint_mask->width > 0) {
           const int mx = std::clamp(
               static_cast<int>(wrapped_u * static_cast<float>(item.tint_mask->width)), 0,
               item.tint_mask->width - 1);

@@ -579,16 +579,15 @@ struct SkySettings {
   return settings;
 }
 
-/// True when the ``.mao`` declares an additive sprite shader (``Addv`` or
-/// ``ContactSheetAddv``). Other effect materials (``VolTexBlend`` smoke clouds,
-/// ``Particle`` distortion grids) cannot be drawn as additive sprite quads —
-/// e.g. ``fx_smoke_vol.dds`` is white RGB with its shape only in alpha, so
-/// treating it as additive produces solid white squares.
-[[nodiscard]] bool is_additive_fx_material(const ResourceManager& manager,
-                                           std::string_view material_name) {
+/// Additive sprite materials (``Addv``, ``ContactSheetAddv``) and the
+/// alpha-blended volumetric fog cards (``VolTexBlend``) are the two effect
+/// shader families this sprite renderer implements. Other semantics
+/// (``Particle`` distortion grids etc.) are skipped rather than mis-blended.
+[[nodiscard]] std::optional<dao::render::Blend> fx_material_blend(
+    const ResourceManager& manager, std::string_view material_name) {
   const auto resolution = manager.resolve(std::string(material_name) + ".mao");
   if (resolution.missing()) {
-    return false;
+    return std::nullopt;
   }
   try {
     const auto& candidate = *resolution.winner;
@@ -597,13 +596,16 @@ struct SkySettings {
     const auto parsed = dao::world::parse_mao(bytes, candidate.name);
     for (const auto& semantic : parsed.semantics) {
       if (semantic == "Addv" || semantic == "ContactSheetAddv") {
-        return true;
+        return dao::render::Blend::Additive;
+      }
+      if (semantic == "VolTexBlend") {
+        return dao::render::Blend::Alpha;
       }
     }
   } catch (const std::exception&) {
-    return false;
+    return std::nullopt;
   }
-  return false;
+  return std::nullopt;
 }
 
 /// Resolve ``.mao`` by name and decode its diffuse ``.dds`` once.
@@ -3284,8 +3286,22 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     const auto appearances = AppearanceTable::parse(appearance_bytes, "apr_base.gda");
     VariationTables tables(manager);
 
-    // Idle clips per actor: ``cs_crowd.idleNN`` is the readable humanoid family;
-    // tag hash picks the clip and the phase so a group does not move in lockstep.
+    // Ambient idle patterns. The original's ``ambient_anim_patterns.gda`` has
+    // standing patterns (``arms_crossed`` -> ``mh.dg_armcr_lp``, hands behind
+    // back / relaxed crowd idles); the castle NPCs leave
+    // ``AMBIENT_ANIM_PATTERN`` at 0 so the engine picks a standing pattern per
+    // actor. Choose from the verified ``cs_crowd`` families by tag hash so a
+    // group is not frozen in one pose (idle01 is hands-behind-back, crbck is the
+    // crossed-arm loop, cridl the relaxed arms-at-sides loop).
+    struct AmbientClip {
+      const char* clip;
+      std::uint32_t weight;
+    };
+    const std::array<AmbientClip, 3> ambient_clips = {{
+        {"cs_crowd.idle01.ani", 30},
+        {"cs_crowd.crbck01.ani", 35},
+        {"cs_crowd.cridl01.ani", 35},
+    }};
     std::map<std::string, dao::world::Animation> idle_cache;
     const auto idle_for = [&](std::string_view tag) -> std::pair<std::string, double> {
       std::uint64_t hash = 1469598103934665603ULL;
@@ -3293,10 +3309,18 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         hash ^= static_cast<std::uint8_t>(character);
         hash *= 1099511628211ULL;
       }
-      // Only ``idle01`` is verified as a plausible standing idle; the other
-      // ``cs_crowd`` clips are unchecked, so they are not used automatically.
+      const std::uint32_t pick = static_cast<std::uint32_t>((hash >> 16) % 100ULL);
+      std::uint32_t accumulated = 0;
+      const char* clip = ambient_clips.front().clip;
+      for (const auto& candidate : ambient_clips) {
+        accumulated += candidate.weight;
+        if (pick < accumulated) {
+          clip = candidate.clip;
+          break;
+        }
+      }
       const double phase = static_cast<double>((hash >> 8) % 6000ULL) / 1000.0;
-      return {"cs_crowd.idle01.ani", phase};
+      return {clip, phase};
     };
 
     std::optional<dao::world::Animation> animation;
@@ -4254,6 +4278,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     };
     struct FxKind {
       std::string material;
+      dao::render::Blend blend = dao::render::Blend::Additive;
       std::vector<dao::render::MeshData> frames;
     };
     std::vector<FxInstance> fx_instances;
@@ -4295,7 +4320,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         if (fx_kinds.find(material) != fx_kinds.end()) {
           return true;
         }
-        if (!is_additive_fx_material(manager, material)) {
+        const auto blend_mode = fx_material_blend(manager, material);
+        if (!blend_mode) {
           return false;
         }
         dao::render::Texture texture;
@@ -4306,7 +4332,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             texture.width <= 0 || texture.height <= 0) {
           return false;
         }
-        if (material.find("dotblur") != std::string::npos) {
+        if (*blend_mode == dao::render::Blend::Additive &&
+            material.find("dotblur") != std::string::npos) {
           // dot_blur.dds is a white RGB disc with the shape in alpha; additive
           // blending has no alpha, so premultiply it into the colour.
           for (std::size_t pixel = 0; pixel + 3 < texture.rgba.size(); pixel += 4) {
@@ -4319,6 +4346,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         FxKind kind;
         kind.material = material;
+        kind.blend = *blend_mode;
+        // VolTexBlend cloud textures are one continuous cloud animation volume,
+        // not a contact sheet; their emitter 6181/6182 grid describes the
+        // volume slicing, so draw the whole mask as a single soft card.
+        if (*blend_mode == dao::render::Blend::Alpha) {
+          cols = 1;
+          rows = 1;
+        }
         const int frame_count = std::max(1, cols) * std::max(1, rows);
         kind.frames.reserve(static_cast<std::size_t>(frame_count));
         for (int frame = 0; frame < frame_count; ++frame) {
@@ -4329,15 +4364,17 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const float du = 1.0F / static_cast<float>(cols);
           const float dv = 1.0F / static_cast<float>(rows);
           dao::render::MeshData mesh;
-          // Unit billboard in render space: X is width, Y is height (centred on
-          // the emitter position, -0.5 bottom to +0.5 top), Z is unused; the
+          // Unit billboard in render space: X is width, Y is height from the
+          // emitter position (0 at the bottom, 1 at the top), Z is unused; the
           // per-particle transform orients it.
           const std::array<std::array<float, 3>, 4> corners = {{
-              {-0.5F, -0.5F, 0.0F},
-              {0.5F, -0.5F, 0.0F},
-              {0.5F, 0.5F, 0.0F},
-              {-0.5F, 0.5F, 0.0F},
+              {-0.5F, 0.0F, 0.0F},
+              {0.5F, 0.0F, 0.0F},
+              {0.5F, 1.0F, 0.0F},
+              {-0.5F, 1.0F, 0.0F},
           }};
+          // Bottom of the quad samples the lower image row (the flame base),
+          // top samples v0 (the flame tip).
           const std::array<std::array<float, 2>, 4> uvs = {{
               {u0, v0 + dv},
               {u0 + du, v0 + dv},
@@ -5969,13 +6006,25 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           item.lit = false;
           // Sun-beam cards are authored with tinted streaks but the shader reads
           // them as white light; use their luminance as the additive weight.
-          item.tint_luminance = fx.oriented;
+          item.tint_luminance = fx.oriented && kind.blend == dao::render::Blend::Additive;
           const float intensity = color[3] * fx.brightness;
-          item.tint[0] = color[0] * intensity;
-          item.tint[1] = color[1] * intensity;
-          item.tint[2] = color[2] * intensity;
-          item.tint[3] = 1.0F;
-          item.blend = dao::render::Blend::Additive;
+          if (kind.blend == dao::render::Blend::Alpha) {
+            // Volumetric fog/cloud cards: RGB is the cloud colour, alpha comes
+            // from the texture mask times the emitter alpha curve.
+            item.tint[0] = color[0];
+            item.tint[1] = color[1];
+            item.tint[2] = color[2];
+            item.tint[3] = 1.0F;
+            item.colour = dao::render::Color{
+                255, 255, 255,
+                static_cast<std::uint8_t>(std::clamp(intensity * 255.0F, 0.0F, 255.0F))};
+          } else {
+            item.tint[0] = color[0] * intensity;
+            item.tint[1] = color[1] * intensity;
+            item.tint[2] = color[2] * intensity;
+            item.tint[3] = 1.0F;
+          }
+          item.blend = kind.blend;
           item.transform = Mat4::multiply(view_projection, billboard);
           item.normals = Mat4{};
           item.debug_name = "fx";
