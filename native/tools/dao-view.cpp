@@ -1173,7 +1173,7 @@ int main(int argc, char** argv) {
         throw std::runtime_error("cutscene blend tree has no clips: " + stage.cub);
       }
       anim = chosen->clip;
-      std::cout << "cutscene " << stage.tag << " cub " << stage.cub << " node " << chosen->name
+      std::cout << "cutscene " << stage.end_script << " cub " << stage.cub << " node " << chosen->name
                 << " clip " << chosen->clip << '\n';
     }
     if (!morph_name.empty()) {

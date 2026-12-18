@@ -43,25 +43,25 @@ def _default_actors() -> tuple[CutActor, ...]:
 
 
 def _scene(
-    tag: str = "stage",
+    end_script: str = "stage",
     cub: str = "012.cub",
     duration: float = 2.5,
-    flag: int = 30,
+    fps: int = 30,
     curves: tuple[CurveKey, ...] = (),
     actors: tuple[CutActor, ...] | None = None,
 ) -> CutScene:
     return CutScene(
-        tag=tag,
+        end_script=end_script,
         cub=cub,
         duration=duration,
-        flag=flag,
+        fps=fps,
         curves=curves,
         actors=_default_actors() if actors is None else actors,
     )
 
 
 def test_canonical_is_little_endian() -> None:
-    scene = _scene(tag="A", cub="", duration=0.0, flag=0, curves=(), actors=())
+    scene = _scene(end_script="A", cub="", duration=0.0, fps=0, curves=(), actors=())
     data = canonical_bytes(scene)
     assert data[:4] == (1).to_bytes(4, "little")
     assert data[4:5] == b"A"

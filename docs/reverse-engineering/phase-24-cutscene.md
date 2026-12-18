@@ -1,8 +1,9 @@
 # Phase 24 — Cutscenes (`.cut`, GFF4 `CUT V1.0`)
 
 Status: reader (Python + native, identical digest) for the *stage*, actors, tracks and
-curves (`CURV`: `VERT` points + `TRAN` tangents). It does not interpolate the curves or
-interpret script events. The `.cub` blend tree has its own doc (phase 25).
+curves (`CURV`: `VERT` points + `TRAN` tangents). Curve evaluation, the action field
+names and the `.stg` stage/playback sampler are documented in phase 44;
+`phase-24` keeps the original container notes. The `.cub` blend tree has its own doc (phase 25).
 
 ## Container and top
 
@@ -12,11 +13,11 @@ duration, camera curves and the actor list. 3,698 files in the installation.
 
 | label | type | meaning |
 |-------|------|-------------|
-| `0x1389` | `str` | stage tag (e.g. `gen00cs_cutscene_end`) |
+| `0x1389` | `str` | end script name (e.g. `gen00cs_cutscene_end`) |
 | `0x138f` | `str` | `.cub` reference (blend tree) — always present |
 | `0x1388` | `float` | duration, in seconds |
-| `0x1398` | `int` | stage flag (30/100); semantics unconfirmed, exposed raw |
-| `0x1393` | `list` | camera curves (`CURV`) — decoded |
+| `0x1398` | `int` | FPS (30/100) — confirmed in phase 44 |
+| `0x1393` | `list` | camera-LOD curves (`CURV`) — decoded (not the shot camera) |
 | `0x1450` | `list` | actors |
 
 Each element of `0x1393` is a `CurveKey` (see below). In most `.cut` files this list comes
@@ -77,7 +78,6 @@ tracks with their complete curves.
 
 ## Open
 
-- Interpolate the curves (semantics of `kind`/`VERT`/`TRAN` and spline evaluation).
-- Semantics of the track ids and of the `0x1398` flag.
-- Script events and actor ↔ area object association.
-- Assemble the scene: `.cut` → `.cub` (phase 25) → `.ani` + actors → playback.
+- See phase 44 for the resolved curve semantics, action ids, area/stage fields
+  and playback sampler. Still open there: action layering/GAD/FX not applied in a
+  renderer, `JumpToPlace` look-at/snap details, script events.

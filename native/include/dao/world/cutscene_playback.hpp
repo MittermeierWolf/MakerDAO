@@ -1,0 +1,68 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "dao/world/curve.hpp"
+#include "dao/world/cutscene.hpp"
+#include "dao/world/stage.hpp"
+
+namespace dao::content {
+class ResourceManager;
+}
+
+namespace dao::world {
+
+struct ClipSample {
+  int track_index = 0;
+  std::string clip;
+  double clip_time = 0.0;
+  double weight = 0.0;
+};
+
+struct ActorSample {
+  int index = 0;
+  std::string tag;
+  std::array<double, 3> position{0.0, 0.0, 0.0};
+  std::array<double, 4> orientation{0.0, 0.0, 0.0, 1.0};
+  std::vector<ClipSample> clips;
+};
+
+struct PlaybackSample {
+  double time = 0.0;
+  int camera_index = -1;
+  std::array<double, 3> camera_position{0.0, 0.0, 0.0};
+  std::array<double, 4> camera_orientation{0.0, 0.0, 0.0, 1.0};
+  double camera_fov = 45.0;
+  std::vector<ActorSample> actors;
+  std::uint64_t digest = 0;
+};
+
+/// World placement of a cutscene stage: the ARE ``StageList`` object matching
+/// the cut's ``.stg`` resref (or the identity when there is none).
+struct StagePlacement {
+  std::array<double, 3> position{0.0, 0.0, 0.0};
+  std::array<double, 4> orientation{0.0, 0.0, 0.0, 1.0};
+  std::string name;
+};
+
+[[nodiscard]] StagePlacement stage_world_placement(dao::content::ResourceManager& manager,
+                                                    const std::string& area_name,
+                                                    const std::string& stage_name);
+
+/// Load the ``.stg`` template named by a cutscene (empty when absent).
+[[nodiscard]] bool load_stage(dao::content::ResourceManager& manager,
+                              const std::string& stage_name, Stage& stage);
+
+/// Sample camera, actor transforms and active animation clips at ``t``.
+[[nodiscard]] PlaybackSample sample_playback(
+    const CutScene& scene, double t, const Stage* stage = nullptr,
+    const StagePlacement& placement = StagePlacement{});
+
+/// FNV-1a 64 over the shared (1e-5 quantized) playback encoding.
+[[nodiscard]] std::uint64_t digest_playback(const PlaybackSample& sample);
+
+}  // namespace dao::world

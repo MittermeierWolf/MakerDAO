@@ -116,7 +116,7 @@ CutScenePlan assemble_cutscene(const std::filesystem::path& root, std::string_vi
   const auto tree = parse_cub(std::span<const std::byte>(*cub_payload), scene.cub);
 
   CutScenePlan plan;
-  plan.tag = scene.tag;
+  plan.tag = scene.end_script;
   plan.duration = scene.duration;
   plan.cub_file = scene.cub;
   plan.cub_name = tree.name;

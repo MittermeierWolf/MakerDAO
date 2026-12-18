@@ -78,6 +78,9 @@ add_library(dao_core STATIC
   src/world/model.cpp
   src/world/animation.cpp
   src/world/cutscene.cpp
+  src/world/stage.cpp
+  src/world/curve.cpp
+  src/world/cutscene_playback.cpp
   src/world/cub.cpp
   src/world/assembly.cpp
   src/world/actor_collision.cpp
@@ -333,6 +336,10 @@ add_executable(dao-assemble tools/dao-assemble.cpp)
 target_link_libraries(dao-assemble PRIVATE dao_core)
 dao_enable_warnings(dao-assemble)
 
+add_executable(dao-cutplay tools/dao-cutplay.cpp)
+target_link_libraries(dao-cutplay PRIVATE dao_core)
+dao_enable_warnings(dao-cutplay)
+
 add_executable(dao-dialog tools/dao-dialog.cpp)
 target_link_libraries(dao-dialog PRIVATE dao_core)
 dao_enable_warnings(dao-dialog)
@@ -551,6 +558,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-actor-tests PRIVATE dao_core)
   dao_enable_warnings(dao-actor-tests)
   add_test(NAME actor_binding COMMAND dao-actor-tests)
+
+  add_executable(dao-cutscene-playback-tests tests/cutscene_playback_tests.cpp)
+  target_link_libraries(dao-cutscene-playback-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-cutscene-playback-tests)
+  add_test(NAME cutscene_playback COMMAND dao-cutscene-playback-tests)
 
   add_executable(dao-render-tests tests/render_tests.cpp)
   target_link_libraries(dao-render-tests PRIVATE dao_core)

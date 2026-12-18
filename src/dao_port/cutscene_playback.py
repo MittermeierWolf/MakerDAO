@@ -1,0 +1,418 @@
+"""Sample a cutscene stage at a given time (camera, actors, active clips).
+
+This is the playback oracle for the ``.cut`` action tracks (phase 44):
+
+* actor transforms -- origin (``0x145e``/``0x145f``) plus ``ActionMoveSpline``
+  (type 17, local offset rotated by the origin orientation) and
+  ``ActionRotate`` (type 18, yaw/pitch/roll in degrees composed with the origin
+  orientation).  ``ActionJumpToPlace`` (type 25) overrides the placement with a
+  named ``.stg`` placement while active.
+* stage transform -- the area's ``StageList`` object matching the cut's
+  ``.stg`` resref gives the stage's world position/orientation; local stage
+  coordinates map to world with ``pos + Rotate(ori, local)``.
+* active camera -- ``ActionMakeActiveCamera`` (type 11, ``0x15ea`` actor id) on
+  any actor switches the camera; the latest event at or before ``t`` wins.
+  ``ActionCameraFOV`` (type 13, curve 0) gives the FOV in degrees.
+* animations -- ``ActionPlayAnimation`` (type 4) names a ``.cub`` node
+  (``0x1518``), with speed (``0x151a``), clip start offset (``0x151b``) and a
+  0..100 weight curve (curve 0); active while ``start <= t <= stop``.  Clip
+  time is ``speed * clamp(t - start, 0, stop - start - 0.001) + offset``.
+
+The sampling model follows the engine's action semantics as recorded in
+docs/reverse-engineering/phase-44-cutscene-playback.md.  Evaluated floats are
+quantized to 1e-5 in the digest so the Python oracle and the C++ port compare
+equal despite libm rounding.
+"""
+
+from __future__ import annotations
+
+import math
+import struct as _struct
+from dataclasses import dataclass
+from pathlib import Path
+
+from .curve import value_at
+from .cutscene import CutActor, CutScene, CutTrack, read_cut_bytes
+from .stage import Stage, read_stage_bytes
+
+FNV_OFFSET_BASIS = 0xCBF29CE484222325
+FNV_PRIME = 0x100000001B3
+MASK64 = 0xFFFFFFFFFFFFFFFF
+
+# Action type ids (``CutsceneActionType``, phase 44).
+ACTION_ANIMATION = 4
+ACTION_ACTIVE_CAMERA = 11
+ACTION_CAMERA_FOV = 13
+ACTION_MOVE_SPLINE = 17
+ACTION_ROTATE = 18
+ACTION_JUMP_TO_CAMERA = 24
+ACTION_JUMP_TO_PLACE = 25
+ACTION_SNAP_TO_WALKMESH = 38
+
+_TIME_EPSILON = 0.0001
+
+
+@dataclass(frozen=True)
+class ClipSample:
+    track_index: int
+    clip: str
+    clip_time: float
+    weight: float
+
+
+@dataclass(frozen=True)
+class ActorSample:
+    index: int
+    tag: str
+    position: tuple[float, float, float]
+    orientation: tuple[float, float, float, float]
+    clips: tuple[ClipSample, ...]
+
+
+@dataclass(frozen=True)
+class PlaybackSample:
+    time: float
+    camera_index: int
+    camera_position: tuple[float, float, float]
+    camera_orientation: tuple[float, float, float, float]
+    camera_fov: float
+    actors: tuple[ActorSample, ...]
+    digest: int = 0
+
+
+def quat_mul(
+    a: tuple[float, float, float, float], b: tuple[float, float, float, float]
+) -> tuple[float, float, float, float]:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    )
+
+
+def quat_rotate(
+    q: tuple[float, float, float, float], v: tuple[float, float, float]
+) -> tuple[float, float, float]:
+    x, y, z, w = q
+    vx, vy, vz = v
+    # v' = v + 2 * cross(q.xyz, cross(q.xyz, v) + w * v)
+    cx = y * vz - z * vy
+    cy = z * vx - x * vz
+    cz = x * vy - y * vx
+    cx += w * vx
+    cy += w * vy
+    cz += w * vz
+    return (
+        vx + 2.0 * (y * cz - z * cy),
+        vy + 2.0 * (z * cx - x * cz),
+        vz + 2.0 * (x * cy - y * cx),
+    )
+
+
+def axis_angle(axis: tuple[float, float, float], degrees: float) -> tuple[float, float, float, float]:
+    half = math.radians(degrees) * 0.5
+    s = math.sin(half)
+    return (axis[0] * s, axis[1] * s, axis[2] * s, math.cos(half))
+
+
+def yaw_pitch_roll(
+    yaw: float, pitch: float, roll: float
+) -> tuple[float, float, float, float]:
+    """Engine convention (observed): Rz(yaw) * Rx(pitch) * Ry(roll), in degrees."""
+
+    qz = axis_angle((0.0, 0.0, 1.0), yaw)
+    qx = axis_angle((1.0, 0.0, 0.0), pitch)
+    qy = axis_angle((0.0, 1.0, 0.0), roll)
+    return quat_mul(quat_mul(qz, qx), qy)
+
+
+def add3(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def active_at(track: CutTrack, t: float) -> bool:
+    return track.start <= t + _TIME_EPSILON and track.end >= t - _TIME_EPSILON
+
+
+def _curve(track: CutTrack, index: int, t: float) -> float:
+    if index >= len(track.curves):
+        return 0.0
+    return value_at(track.curves[index], t)
+
+
+def _curve_or(track: CutTrack, index: int, t: float, default: float) -> float:
+    if index >= len(track.curves):
+        return default
+    return value_at(track.curves[index], t)
+
+
+def stage_world_placement(
+    manager, area_name: str, stage_name: str
+) -> tuple[tuple[float, float, float], tuple[float, float, float, float], str]:
+    """Find the ARE stage object matching ``stage_name``; identity if absent."""
+
+    identity = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), "")
+    if not area_name:
+        return identity
+    name = area_name if area_name.lower().endswith(".are") else area_name + ".are"
+    resolution = manager.resolve(name)
+    if resolution.winner is None:
+        return identity
+    try:
+        from .area_objects import read_area_objects
+
+        objects = read_area_objects(manager.read_resolution(resolution))
+    except Exception:  # noqa: BLE001 - absent/invalid area leaves identity
+        return identity
+    wanted = stage_name.lower()
+    if wanted.endswith(".stg"):
+        wanted = wanted[:-4]
+    if not wanted:
+        return identity
+    for item in objects.objects:
+        if item.kind != "stage":
+            continue
+        template = (item.template_resref or "").lower()
+        tag = (item.tag or "").lower()
+        if template == wanted or tag == wanted:
+            return (item.position, item.orientation, stage_name or template)
+    return identity
+
+
+def load_stage(manager, stage_name: str) -> Stage | None:
+    if not stage_name:
+        return None
+    name = stage_name if stage_name.lower().endswith(".stg") else stage_name + ".stg"
+    resolution = manager.resolve(name)
+    if resolution.winner is None:
+        return None
+    return read_stage_bytes(manager.read_resolution(resolution))
+
+
+def _actor_placement(
+    actor: CutActor, stage: Stage | None, t: float
+) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
+    jump: CutTrack | None = None
+    for track in actor.tracks:
+        if track.type_id == ACTION_JUMP_TO_PLACE and active_at(track, t):
+            jump = track
+    pos = actor.origin_pos
+    ori = actor.origin_ori
+    if jump is None:
+        for track in actor.tracks:
+            if track.type_id == ACTION_MOVE_SPLINE and active_at(track, t):
+                offset = (
+                    _curve_or(track, 0, t, 0.0),
+                    _curve_or(track, 1, t, 0.0),
+                    _curve_or(track, 2, t, 0.0),
+                )
+                pos = add3(actor.origin_pos, quat_rotate(actor.origin_ori, offset))
+        for track in actor.tracks:
+            if track.type_id == ACTION_ROTATE and active_at(track, t):
+                yaw = _curve_or(track, 0, t, 0.0)
+                pitch = _curve_or(track, 1, t, 0.0)
+                roll = _curve_or(track, 2, t, 0.0)
+                ori = quat_mul(actor.origin_ori, yaw_pitch_roll(yaw, pitch, roll))
+    else:
+        place = stage.place(jump.target) if stage is not None else None
+        if place is not None:
+            pos = place.position
+            ori = place.orientation
+    return pos, ori
+
+
+def _actor_clips(actor: CutActor, t: float) -> tuple[ClipSample, ...]:
+    clips: list[ClipSample] = []
+    for track_index, track in enumerate(actor.tracks):
+        if track.type_id != ACTION_ANIMATION or not active_at(track, t):
+            continue
+        if not track.clip:
+            continue
+        local = t - track.start
+        duration = track.end - track.start
+        last = duration - 0.001
+        if last < local:
+            local = last
+        if local < 0.0:
+            local = 0.0
+        clip_time = track.speed * local + track.offset
+        weight = _curve_or(track, 0, t, 100.0) / 100.0
+        weight = max(0.0, min(1.0, weight))
+        clips.append(
+            ClipSample(
+                track_index=track_index,
+                clip=track.clip,
+                clip_time=clip_time,
+                weight=weight,
+            )
+        )
+    return tuple(clips)
+
+
+def sample(
+    scene: CutScene,
+    t: float,
+    stage: Stage | None = None,
+    stage_position: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    stage_orientation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
+) -> PlaybackSample:
+    camera_id: int | None = None
+    for actor in scene.actors:
+        for track in actor.tracks:
+            if (
+                track.type_id == ACTION_ACTIVE_CAMERA
+                and track.active_camera >= 0
+                and track.start <= t + _TIME_EPSILON
+            ):
+                camera_id = track.active_camera
+    actor_samples: list[ActorSample] = []
+    camera_actor: CutActor | None = None
+    camera_position = (0.0, 0.0, 0.0)
+    camera_orientation = (0.0, 0.0, 0.0, 1.0)
+    camera_fov = 45.0
+    for actor in scene.actors:
+        local_pos, local_ori = _actor_placement(actor, stage, t)
+        world_pos = add3(stage_position, quat_rotate(stage_orientation, local_pos))
+        world_ori = quat_mul(stage_orientation, local_ori)
+        actor_samples.append(
+            ActorSample(
+                index=actor.index,
+                tag=actor.tag,
+                position=world_pos,
+                orientation=world_ori,
+                clips=_actor_clips(actor, t),
+            )
+        )
+        if camera_id is not None and actor.index == camera_id and camera_actor is None:
+            camera_actor = actor
+            camera_position = world_pos
+            camera_orientation = world_ori
+            fov_set = False
+            for track in actor.tracks:
+                if track.type_id == ACTION_CAMERA_FOV and active_at(track, t):
+                    camera_fov = _curve_or(track, 0, t, 45.0)
+                    fov_set = True
+            if not fov_set:
+                camera_fov = 45.0
+    result = PlaybackSample(
+        time=t,
+        camera_index=camera_id if camera_id is not None else -1,
+        camera_position=camera_position,
+        camera_orientation=camera_orientation,
+        camera_fov=camera_fov,
+        actors=tuple(actor_samples),
+    )
+    return PlaybackSample(
+        time=result.time,
+        camera_index=result.camera_index,
+        camera_position=result.camera_position,
+        camera_orientation=result.camera_orientation,
+        camera_fov=result.camera_fov,
+        actors=result.actors,
+        digest=digest_sample(result),
+    )
+
+
+def _quantize(value: float) -> int:
+    scaled = value * 100000.0
+    if scaled >= 0.0:
+        return int(math.floor(scaled + 0.5))
+    return -int(math.floor(-scaled + 0.5))
+
+
+def canonical_bytes(sample_value: PlaybackSample) -> bytes:
+    buf = bytearray()
+
+    def put_int(value: int) -> None:
+        buf.extend(_struct.pack("<i", value))
+
+    def put_quant(value: float) -> None:
+        buf.extend(_struct.pack("<q", _quantize(value)))
+
+    def put_str(text: str) -> None:
+        encoded = text.encode("utf-8")
+        put_int(len(encoded))
+        buf.extend(encoded)
+
+    put_int(sample_value.camera_index)
+    for value in sample_value.camera_position:
+        put_quant(value)
+    for value in sample_value.camera_orientation:
+        put_quant(value)
+    put_quant(sample_value.camera_fov)
+    put_int(len(sample_value.actors))
+    for actor in sample_value.actors:
+        put_int(actor.index)
+        put_str(actor.tag)
+        for value in actor.position:
+            put_quant(value)
+        for value in actor.orientation:
+            put_quant(value)
+        put_int(len(actor.clips))
+        for clip in actor.clips:
+            put_int(clip.track_index)
+            put_str(clip.clip)
+            put_quant(clip.clip_time)
+            put_quant(clip.weight)
+    return bytes(buf)
+
+
+def fnv1a64(data: bytes) -> int:
+    digest = FNV_OFFSET_BASIS
+    for byte in data:
+        digest ^= byte
+        digest = (digest * FNV_PRIME) & MASK64
+    return digest
+
+
+def digest_sample(sample_value: PlaybackSample) -> int:
+    return fnv1a64(canonical_bytes(sample_value))
+
+
+def sample_cut(
+    root: str | Path, cut_name: str, t: float
+) -> tuple[CutScene, PlaybackSample]:
+    from .resource_manager import ResourceManager
+
+    manager = ResourceManager(root, use_cache=True)
+    resolution = manager.resolve(cut_name)
+    if resolution.winner is None:
+        raise FileNotFoundError(cut_name)
+    scene = read_cut_bytes(manager.read_resolution(resolution))
+    stage = load_stage(manager, scene.stage)
+    stage_pos, stage_ori, _ = stage_world_placement(manager, scene.area, scene.stage)
+    return scene, sample(scene, t, stage, stage_pos, stage_ori)
+
+
+def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("cut")
+    parser.add_argument("--time", type=float, default=0.0)
+    args = parser.parse_args()
+    cut_name = args.cut if args.cut.lower().endswith(".cut") else args.cut + ".cut"
+    scene, sampled = sample_cut(args.root, cut_name, args.time)
+    print(f"{cut_name} area={scene.area} stage={scene.stage} t={args.time}")
+    print(
+        f"camera id={sampled.camera_index} pos={tuple(round(v, 4) for v in sampled.camera_position)} "
+        f"fov={sampled.camera_fov:.3f}"
+    )
+    for actor in sampled.actors:
+        clips = ", ".join(
+            f"{clip.clip}@{clip.clip_time:.3f}x{clip.weight:.2f}" for clip in actor.clips
+        )
+        print(
+            f"  {actor.tag:24} id={actor.index:2} pos={tuple(round(v, 3) for v in actor.position)} "
+            f"clips=[{clips}]"
+        )
+    print(f"digest={sampled.digest:016x}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
