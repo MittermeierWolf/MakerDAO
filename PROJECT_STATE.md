@@ -3,13 +3,15 @@
 ## Current state (handoff — read this first)
 
 The port plays the beginning of the game: real menu → choose origin → loading screen → area with textured
-actors → walk with nav+collision → talk and choose replies. Real physics is in place
+actors → walk with nav+collision → talk and choose replies; using a transition
+placeable (or a scripted trigger) now loads the destination area at the named
+waypoint (phase 42.30). Real physics is in place
 under `dao::physics` (**Jolt Physics**, MIT) fed by our own `.phy`/`.opf`/`.arl`
 readers: the area's static collision, the `CharacterVirtual` walking character and
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 39/39, `pytest` 432, VM parity 253/253.
+Numbers for this state: `ctest` 39/39, `pytest` 437, VM parity 253/253.
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -2341,6 +2343,48 @@ of reference and data.
   git-ignored `game-install/` and skipping cleanly if absent).
 - **Verified:** `ctest` 39/39, `DAO_ROOT=... pytest` 432.
 
+### Completed (phase 42.30 — area transitions load the destination)
+
+- **VM stack/self corrections (both VMs, parity preserved):** declared-`void`
+  commands no longer push a value (`SetLocalInt/String`, `LogTrace`,
+  `SetLoadHint`, `SetPlaceableActionResult`, `SetWorldMapLocationStatus`,
+  `SignalEvent`, `SetObjectActive`, `ApplyEffectVisualEffect`, display
+  messages, `HandleEvent`); `neg` is unary and pops one cell; `savebp` pushes
+  the old BP cell and points BP at it (`restorebp` pops it, `incbp`/`decbp`
+  adjust a BP-relative integer); `const object 0` resolves to `OBJECT_SELF`.
+  Added the engine calls the real transition scripts need:
+  `GetMainControlled` (168), `ToString`/`IntToString`/`FloatToInt`
+  (149/50/49), `GetPlaceableAction` (152: returns 15 =
+  `PLACEABLE_ACTION_AREA_TRANSITION` when both destination variables are
+  meaningful), deterministic `Random` (25) in both VMs, `Event` (106),
+  `SetEventString` (120), plus the plot/M2DA queries the scripts call as
+  typed no-ops until game state exists. VM parity: 253/253 scripts; `pytest`
+  437 checks.
+- **Data path:** transitions are on placeable USE, not trigger templates:
+  every installed `.are` trigger row has zero destination variables;
+  placeables carry `PLC_AT_DEST_AREA_TAG` / `PLC_AT_DEST_TAG` in their `.utp`.
+  `den360ar_slaver_compound`'s `den360ip_to_map` resolves to
+  `den300ar_elven_alienage` @ `wmw_den_alienage_ne`; VM run reaches `retn` in
+  308 instructions. Details and hashes in
+  `docs/reverse-engineering/phase-43-area-transitions.md`.
+- **Host:** `dao::world::build_object_script_state` joins any placed object to
+  its template and `run_placeable_use_script` runs the placeable's
+  `EventScript` with `placeable_use` event 14, creator = hero and self = the
+  placeable; `run_trigger_event` now sets self/creator the same way. The
+  shell runs placeable/door `EventScript`s on `E` and trigger scripts on
+  polygon entry, and on a `DoAreaTransition` request reloads the destination.
+  `dao-area-view --waypoint <tag>` spawns at that ARE waypoint (position and
+  Z-up yaw; missing waypoint exits 1); `--use <tag>` runs one placeable's USE
+  script headlessly; the standalone `dao-area-view` main and `dao-game` both
+  follow the transition and rebuild the area/loading screen for the
+  destination. `dao-area-view --use den360ip_to_map` prints the request,
+  loads `den300ar_elven_alienage` at `wmw_den_alienage_ne` (98.314, 117.022,
+  0.151617) and renders the destination.
+- **Verified:** end-to-end headless transition render
+  (`native/build/scratch/transition.bmp`, not committed), waypoint spawn check
+  on `den300ar_elven_alienage`, `ctest` 39/39, `pytest` 437, VM parity
+  253/253.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
@@ -2614,11 +2658,19 @@ controller, real actors from the `.phy` as dynamic compound bodies).
     descriptor sets (was 64) so a full origin area keeps its textures and HUD
     atlas; interactive distance 4 m with mouse-wheel zoom 1.5..60 m; blockout
     roof/ceiling blockers remain intentionally hidden.
-11. **Next:** make triggers/dialogue change the world: let `DoAreaTransition`
-   actually switch the loaded area (rebuild scene, nav, physics, triggers for
-   the destination and resume at the named waypoint), and give the script VM a
-   real party/game state (the player creature is one member; dialogue and
-   triggers can read/write persistent state).
+11. ~~**Area transition loads the destination** (phase 42.30).~~ **done:**
+    `DoAreaTransition` is now executed by the host. The VM runs placeable USE
+    scripts (`EVENT_TYPE_USE` = 14, creator = hero, `OBJECT_SELF` = placeable;
+    the stack/self fixes are in both C++ and Python) and reports the
+    `(area, waypoint)` request; `dao-area-view` and `dao-game` reload the
+    destination area at that waypoint (new `--waypoint <tag>` spawn and
+    `--use <tag>` headless check). Real script `den360ip_to_map` transitions
+    `den360ar_slaver_compound` → `den300ar_elven_alienage` at
+    `wmw_den_alienage_ne`.
+12. **Next:** make world travel and persistent state real: world-map
+    destinations (`"world_map"` load hint) and plot-gated triggers, and give the
+    script VM a real party/game state (the player creature is one member;
+    dialogue and triggers can read/write persistent state).
 
 Recommended order (phase 39, historical):
 

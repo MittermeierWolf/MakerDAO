@@ -80,12 +80,19 @@ const AreaObject* find_trigger(const AreaObjects& area, std::string_view tag) {
 
 TriggerState build_trigger_state(const AreaObject& object,
                                  std::span<const std::byte> template_payload) {
+  return build_object_script_state(object, template_payload,
+                                   object.template_resref.value_or("") + ".utt");
+}
+
+TriggerState build_object_script_state(const AreaObject& object,
+                                       std::span<const std::byte> template_payload,
+                                       std::string_view template_name) {
   if (!object.template_resref.has_value() || object.template_resref->empty()) {
-    throw TriggerStateError("trigger " + object.tag.value_or("<untagged>") +
+    throw TriggerStateError(object.kind + " " + object.tag.value_or("<untagged>") +
                             " has no TemplateResRef");
   }
-  const auto area_template = read_area_template_bytes(
-      template_payload, std::filesystem::path(object.template_resref.value_or("") + ".utt"));
+  const auto area_template = read_area_template_bytes(template_payload,
+                                                      std::filesystem::path(std::string(template_name)));
 
   TriggerState state;
   state.tag = object.tag.value_or("");
@@ -108,27 +115,30 @@ TriggerState build_trigger_state(const AreaObject& object,
   return state;
 }
 
-TriggerRunResult run_trigger_event(const TriggerState& state, const AreaObject& object,
-                                   const content::ResourceManager& manager,
-                                   const content::GameState& game_state,
-                                   std::int32_t event_type) {
+namespace {
+
+[[nodiscard]] TriggerRunResult run_script_for_object(const TriggerState& state,
+                                                     const AreaObject& object,
+                                                     const content::ResourceManager& manager,
+                                                     const content::GameState& game_state,
+                                                     content::GameEvent event) {
   if (state.event_script.empty()) {
-    throw TriggerStateError("trigger " + state.tag + " names no event script");
+    throw TriggerStateError(object.kind + " " + state.tag + " names no event script");
   }
   const auto script_bytes = manager.read(state.event_script + ".ncs");
   const auto script = content::read_ncs_bytes(script_bytes, state.event_script);
 
   content::Machine machine(script, state.variables);
-  content::GameEvent event;
-  event.kind = "trigger_enter";
-  event.creator = content::ObjectRef{state.tag, "trigger"};
-  event.type_id = event_type;
-  machine.set_event(event);
-  content::ObjectState trigger_object;
-  trigger_object.tag = state.tag;
-  trigger_object.kind = "trigger";
-  trigger_object.active = object.active.value_or(true);
-  machine.set_objects({{state.tag, trigger_object}});
+  machine.set_event(std::move(event));
+  content::ObjectState object_state;
+  object_state.tag = state.tag;
+  object_state.kind = object.kind.empty() ? std::string("object") : object.kind;
+  object_state.active = object.active.value_or(true);
+  for (const auto& [name, value] : state.variables) {
+    object_state.variables[name] = value.as_text();
+  }
+  machine.set_objects({{state.tag, object_state}});
+  machine.set_self(content::ObjectRef{state.tag, object_state.kind});
   machine.set_state(game_state);
 
   TriggerRunResult run;
@@ -145,6 +155,36 @@ TriggerRunResult run_trigger_event(const TriggerState& state, const AreaObject& 
     run.error = error.what();
   }
   return run;
+}
+
+}  // namespace
+
+TriggerRunResult run_trigger_event(const TriggerState& state, const AreaObject& object,
+                                   const content::ResourceManager& manager,
+                                   const content::GameState& game_state,
+                                   std::int32_t event_type) {
+  content::GameEvent event;
+  event.kind = "trigger_enter";
+  // The event's creator is the entering object (the hero in this runtime when known);
+  // OBJECT_SELF stays the trigger whose script is running.
+  event.creator = !game_state.hero_tag.empty()
+                      ? content::ObjectRef{game_state.hero_tag, "creature"}
+                      : content::ObjectRef{state.tag, "trigger"};
+  event.type_id = event_type;
+  return run_script_for_object(state, object, manager, game_state, std::move(event));
+}
+
+TriggerRunResult run_placeable_use_script(const TriggerState& state, const AreaObject& object,
+                                          const content::ResourceManager& manager,
+                                          const content::GameState& game_state,
+                                          std::int32_t event_type) {
+  content::GameEvent event;
+  event.kind = "placeable_use";
+  event.creator = !game_state.hero_tag.empty()
+                      ? content::ObjectRef{game_state.hero_tag, "creature"}
+                      : content::ObjectRef{};
+  event.type_id = event_type;
+  return run_script_for_object(state, object, manager, game_state, std::move(event));
 }
 
 }  // namespace dao::world

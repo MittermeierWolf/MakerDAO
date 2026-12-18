@@ -3,6 +3,7 @@
 #include <atomic>
 #include <coroutine>
 #include <exception>
+#include <string>
 
 struct SDL_Window;
 
@@ -15,6 +16,14 @@ namespace dao::runtime {
 /// loop.
 struct LoadingHandoff {
   std::atomic<bool> scene_ready{false};
+};
+
+/// Set when a script in the interactive session called ``DoAreaTransition``. The
+/// host reloads ``area`` starting at the named waypoint instead of leaving the area.
+struct AreaTransitionOutcome {
+  bool requested = false;
+  std::string area;
+  std::string waypoint;
 };
 
 /// Coroutine handle for one interactive area-view run. It can be resumed on a worker
@@ -88,6 +97,7 @@ inline AreaViewTask AreaViewTask::promise_type::get_return_object() noexcept {
 /// the handoff point, and the main thread then resumes it for Vulkan/SDL work.
 [[nodiscard]] AreaViewTask run_area_view(int argc, char** argv,
                                          SDL_Window* shared_window = nullptr,
-                                         LoadingHandoff* handoff = nullptr);
+                                         LoadingHandoff* handoff = nullptr,
+                                         AreaTransitionOutcome* transition = nullptr);
 
 }  // namespace dao::runtime

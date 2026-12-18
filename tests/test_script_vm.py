@@ -181,3 +181,114 @@ def test_game_state_answers_party_and_modal_questions():
     state.modal_abilities["hero"] = {7}
     assert machine.state.modal_active("hero", 7) is True
     assert "alistair" in state.followers and "morrigan" not in state.followers
+
+
+def test_unary_neg_consumes_one_stack_cell():
+    # Treating neg as binary popped the frame's low local on every neg.
+    machine, result = _run(_const_int(5) + bytes([0x19, 0x00]))
+    assert result.halted == "retn"
+    assert machine.sp == 1
+    assert machine.stack[0].data == -5
+
+    # A value beneath the operand must survive the neg.
+    data = _wrap(_const_int(41) + _const_int(5) + bytes([0x19, 0x00]) + bytes([0x20, 0x00]))
+    script = read_ncs_bytes(data, "neg.ncs")
+    m = Machine(script, {})
+    m.run(data)
+    assert m.sp == 2
+    assert m.stack[0].data == 41
+    assert m.stack[1].data == -5
+
+
+def test_void_engine_command_leaves_the_stack_unchanged():
+    # SetLoadHint is declared void: it pops its two arguments and pushes nothing.
+    body = (_const_int(1) + _const_string("world_map")
+            + bytes([0x05, 0x00]) + struct.pack(">H", 322) + bytes([0x02]))
+    machine, result = _run(body)
+    assert result.halted == "retn"
+    assert machine.sp == 0
+
+
+def test_do_area_transition_records_area_then_waypoint():
+    # Call convention: the compiler pushes arguments in reverse, so the top of stack
+    # is the first parameter (sArea); DAO's handler pops area first, waypoint second.
+    body = (_const_string("wmw_den_alienage_ne") + _const_string("den300ar_elven_alienage")
+            + bytes([0x05, 0x00]) + struct.pack(">H", 745) + bytes([0x02]))
+    machine, result = _run(body)
+    assert result.halted == "retn"
+    assert result.transitions == [("den300ar_elven_alienage", "wmw_den_alienage_ne")]
+    assert machine.sp == 1
+    assert machine.stack[0].data == 1
+
+
+def test_get_placeable_action_uses_object_variables():
+    from dao_port.script_vm import GameEvent
+
+    state = ObjectState(tag="door", kind="placeable", active=True,
+                        variables={"PLC_AT_DEST_AREA_TAG": "dest_area",
+                                   "PLC_AT_DEST_TAG": "dest_wp"})
+    body = (bytes([0x04, 0x06]) + struct.pack(">i", 0)
+            + bytes([0x05, 0x00]) + struct.pack(">H", 152) + bytes([0x01]))
+    data = _wrap(body + bytes([0x20, 0x00]))
+    machine = Machine(read_ncs_bytes(data, "use.ncs"), {}, event=None,
+                      objects={"door": state},
+                      self_object=ObjectRef("door", "placeable"))
+    machine.run(data)
+    assert machine.stack[machine.sp - 1].data == 15
+
+
+@pytest.mark.skipif(not INSTALL.exists(), reason="install not available")
+def test_real_placeable_area_transition_script_resolves_both_arguments():
+    """den360ip_to_map (from den360ar_slaver_compound) reaches DoAreaTransition."""
+    from dao_port.area_templates import read_area_template_resource
+    from dao_port.resource_manager import ResourceManager
+    from dao_port.script_vm import GameEvent, GameState
+
+    manager = ResourceManager(str(INSTALL), use_cache=False)
+    template = read_area_template_resource(manager, "den360ip_to_map.utp")
+    variables: dict[str, object] = {}
+    for entry in template.root.get("VarTable", []) or []:
+        fields = entry.fields
+        name = fields.get("Name")
+        value = fields.get("Value")
+        kind = fields.get("Type")
+        if name is None or value is None:
+            continue
+        kind_id = int(kind.value) if kind is not None else 1
+        raw = str(value.value)
+        if kind_id == 1:
+            try:
+                variables[str(name.value).strip()] = int(raw.strip() or 0)
+            except ValueError:
+                variables[str(name.value).strip()] = 0
+        elif kind_id == 2:
+            try:
+                variables[str(name.value).strip()] = float(raw.strip() or 0)
+            except ValueError:
+                variables[str(name.value).strip()] = 0.0
+        else:
+            variables[str(name.value).strip()] = raw
+    assert variables["PLC_AT_DEST_AREA_TAG"] == "den300ar_elven_alienage"
+    assert variables["PLC_AT_DEST_TAG"] == "wmw_den_alienage_ne"
+
+    payload = manager.read_resolution(manager.resolve("den360ip_to_map.ncs"))
+    script = read_ncs_bytes(payload, "den360ip_to_map.ncs")
+    self_ref = ObjectRef("den360ip_to_map", "placeable")
+    event = GameEvent(kind="placeable_use", creator=ObjectRef("player", "creature"), type_id=14)
+    machine = Machine(
+        script,
+        variables,
+        event=event,
+        objects={
+            "den360ip_to_map": ObjectState(tag="den360ip_to_map", kind="placeable",
+                                           active=True,
+                                           variables={k: str(v) for k, v in variables.items()}),
+            "player": ObjectState(tag="player", kind="creature", active=True),
+        },
+        state=GameState(module="den360ar_slaver_compound", hero_tag="player"),
+        self_object=self_ref,
+    )
+    result = machine.run(payload)
+    assert result.halted == "retn"
+    assert result.instructions == 308
+    assert result.transitions == [("den300ar_elven_alienage", "wmw_den_alienage_ne")]
