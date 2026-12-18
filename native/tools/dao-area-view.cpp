@@ -6398,6 +6398,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         if (walk_body) {
           return;
         }
+        // Rebuilding the Jolt world (e.g. leaving debug noclip) invalidates every
+        // door collision body id from the old world. Clear them so a later door
+        // open does not call remove_body with stale ids and crash the process.
+        for (auto& door : doors) {
+          door.collision_bodies.clear();
+        }
         walk_body = build_walk_body(manager, area, area_env,
                                     {player_x, player_y, player_z}, &door_object_indices);
         walk_body->settle();

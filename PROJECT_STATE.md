@@ -2474,6 +2474,28 @@ of reference and data.
   Both binaries were rebuilt at the end of this change; a running stale
   process or a pre-rebuild binary will show the old behavior.
 
+### Completed (phase 42.35 — non-transition door crash after noclip toggle)
+
+- **Crash cause:** opening a normal door (e.g. `genip_door_fer_sml` in
+  `den360ar_slaver_compound` and `den350ar_slaver_apartments`) called
+  `walk_body->world->remove_body(id)` with door collision body ids that came
+  from the **old Jolt world**. Toggling debug noclip off (or pressing `F`
+  while noclip was on) rebuilt `walk_body` via `ensure_walk_body()` without
+  clearing `door.collision_bodies`; the next door open removed stale ids and
+  crashed with `SIGSEGV` (address boundary error). Areas/doors tested without
+  ever toggling noclip could not reproduce it.
+- **Fix:** `ensure_walk_body()` clears all `door.collision_bodies` whenever it
+  rebuilds the physics world, then `attach_door_colliders()` re-attaches bodies
+  for every closed door in the new world. The reproduced sequence
+  (`--debug`, N on, N off, E on `genip_door_fer_sml`) now crashes before the
+  fix (exit 139) and exits 0 after it, opening the door normally.
+- **Still known:** normal door `EventScript`s (`placeable_core`) stop at
+  unimplemented `GetCurrentScriptName` (145); the host prints that error but
+  the door opens and no longer crashes.
+- **Verified:** crash reproduction before/after with
+  `den350ar_slaver_apartments` door at `(16.6, 24.2)` and the
+  `den360ar_slaver_compound` door at `(2.5, 12.9)`; `ctest` 39/39.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
