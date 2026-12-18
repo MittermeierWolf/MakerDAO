@@ -28,7 +28,26 @@ decompressed resource payload returned by `ResourceManager.read_resolution`.
   coordinates. Its `.utp` has:
   - `EventScript = den360ip_to_map`
   - `PLC_AT_DEST_AREA_TAG = den300ar_elven_alienage`
-  - `PLC_AT_DEST_TAG = wmw_den_alienage_ne`
+  - `PLC_AT_DEST_TAG = wmw_den_alienage_ne` (the alienage world-map gate)
+  - `PLC_AT_WORLD_MAP_ACTIVE_1 = wml_den_warehouse`; the script calls
+    `SetLoadHint(..., "world_map")`. This is the world-map exit, not the
+    compound door.
+- The compound's actual exit door is `den360ip_to_alienage`
+  (`den360ip_to_alienage.utp`, SHA-256
+  `04c735c4ad58faeaeec82ba5ef84d69d9363d312b096365c4b984beff2168a26`,
+  container `al_den360ar_slaver_compound.rim`), at `(-1.177, -6.015, 0.091)`:
+  - `EventScript = placeable_core` (`placeable_core.ncs`, 173,178 bytes)
+  - `PLC_AT_DEST_AREA_TAG = den300ar_elven_alienage`
+  - `PLC_AT_DEST_TAG = den300wp_from_compound`
+  - Running it needs `GetPartyLeader` (624), `GetArea` (223) and `IsHero`
+    (500) in addition to the routines above; with a known hero it reaches `retn`
+    in 366 instructions and requests `("den300ar_elven_alienage",
+    "den300wp_from_compound")`.
+- In `den300ar_elven_alienage.are`, `den300wp_from_compound` is at
+  `(9.717, 71.702, 0.000)` next to the compound door placeable
+  `den300ip_to_compound` at `(8.408, 70.734, 0.242)`; that is the intended
+  exit through the compound doorway. `wmw_den_alienage_ne` is farther away at
+  `(98.314, 117.022, 0.152)` and belongs to the world-map path.
 - `den300ar_elven_alienage.are` contains a waypoint `wmw_den_alienage_ne` at
   `(98.314, 117.022, 0.151617)`; its Z-up quaternion yields yaw `2.39983 rad`.
 - Running `den360ip_to_map.ncs` in the VM with `OBJECT_SELF = den360ip_to_map`

@@ -64,6 +64,9 @@ SET_MUSIC_INTENSITY = 486
 GET_EVENT_OBJECT = 117
 GET_MODULE = 224
 GET_HERO = 502
+GET_PARTY_LEADER = 624
+GET_AREA = 223
+IS_HERO = 500
 GET_PARTY = 83
 HANDLE_EVENT = 121
 DO_AREA_TRANSITION = 745
@@ -150,6 +153,9 @@ ROUTINE_NAMES = {
     GET_EVENT_OBJECT: "GetEventObject",
     GET_MODULE: "GetModule",
     GET_HERO: "GetHero",
+    GET_PARTY_LEADER: "GetPartyLeader",
+    GET_AREA: "GetArea",
+    IS_HERO: "IsHero",
     IS_MODAL_ABILITY_ACTIVE: "IsModalAbilityActive",
     SEND_GAME_EVENT_RUN_DATABASE: "SendGameEventRunDatabase",
     FIND_SUBSTRING: "FindSubString",
@@ -459,9 +465,17 @@ class Machine:
             if resolved is None:
                 return _int(0)
             return _int(1 if resolved.tag in self.state.followers else 0)
-        if routine == GET_HERO:
+        if routine in (GET_HERO, GET_PARTY_LEADER):
             hero = self.state.hero_tag
             return Value(TYPE_OBJECT, ObjectRef(tag=hero, kind="creature") if hero else ObjectRef())
+        if routine == GET_AREA:
+            area = self.state.module
+            return Value(TYPE_OBJECT, ObjectRef(tag=area, kind="area") if area else ObjectRef())
+        if routine == IS_HERO:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            resolved = self._object_state(target)
+            tag = resolved.tag if resolved is not None else ""
+            return _int(1 if tag and tag == self.state.hero_tag else 0)
         if routine == GET_PARTY:
             # Single-character party: the runtime has one actor, so a creature's party is
             # that creature. Mirrors the native Machine.

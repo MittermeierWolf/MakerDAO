@@ -53,7 +53,7 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
 ### Tests (current state)
 
 - `ctest --test-dir native/build` → **39/39**.
-- `.venv/bin/pytest` → **437**.
+- `.venv/bin/pytest` → **438**.
 - Python↔C++ parity of the script VM: 253/253 scripts.
 
 ### Known gaps (order of importance)
