@@ -2456,6 +2456,24 @@ of reference and data.
   in the same process with no crash; Python regression test for
   `placeable_core` path; `ctest` 39/39, `pytest` 438, VM parity 253/253.
 
+### Completed (phase 42.34 — standalone reuses one window across transitions)
+
+- `dao-area-view` standalone now creates **one SDL window** for the whole
+  process (like `dao-game`) and passes it as `shared_window` to every
+  `run_area_view`, instead of destroying and recreating a window/Vulkan
+  surface on each destination. It only initializes SDL when interactive or
+  `--present` is requested; `SDL_QUIT`/window destruction happens once in the
+  standalone main.
+- Verified: dummy interactive `den360ip_to_map` transition renders both areas
+  and exits 0; real Wayland Vulkan `--present` with MangoHud also transitions
+  and exits 0 with the destination spawned at `wmw_den_alienage_ne`.
+- **Reminder for testing:** `den360ip_to_alienage` (template
+  `PLC_AT_DEST_TAG = den300wp_from_compound`) is the compound door and exits at
+  `(9.717, 71.702)` beside `den300ip_to_compound`; `den360ip_to_map` is the
+  world-map exit and still uses `wmw_den_alienage_ne` `(98.314, 117.022)`.
+  Both binaries were rebuilt at the end of this change; a running stale
+  process or a pre-rebuild binary will show the old behavior.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
