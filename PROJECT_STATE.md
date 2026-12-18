@@ -2385,6 +2385,31 @@ of reference and data.
   on `den300ar_elven_alienage`, `ctest` 39/39, `pytest` 437, VM parity
   253/253.
 
+### Completed (phase 42.31 — debug-only noclip and waypoint spawn note)
+
+- **Why:** testing the slaver-compound area transition on foot was blocked by
+  hostile placed NPCs/colliders in the corridor. Added a debug-only noclip
+  mode so the character flies through objects during testing.
+- **Gating:** normal play is unchanged. `--debug` unlocks the `N` key;
+  `--debug-noclip` starts with noclip active. Without `--debug`, `N` does
+  nothing and the HUD/controls are unchanged (release-safe: not exposed in the
+  normal control legend).
+- **Behavior:** noclip moves the character along the camera look vector
+  (W/S, including pitch), strafes (A/D), and climbs/descends (Space/Q),
+  ignores Jolt collision/nav and camera collision, still updates the player
+  body, nearest-NPC HUD and trigger/use checks (so `E` on transition
+  placeables works). `F`/`Tab` returns to fly/walk camera; toggling noclip off
+  rebuilds the capsule at the current debug position instead of snapping back.
+  HUD prints `MODE NOCLIP`.
+- **UX:** interactive without `--player` now prints a note that no player body
+  is drawn and the camera starts at the first placed creature (the cause of
+  the "slave in a cell" view in `den360ar_slaver_compound`: the first creature
+  is `den360cr_father`; use `--player player_placeholder_elf_m --waypoint
+  den360wp_player`).
+- **Verified:** headless dummy runs: `--debug-noclip` moves in noclip mode
+  (`travelled 0.40 m blocked 0`), and `--debug` + simulated `N` toggles
+  `debug noclip: on` / `off` and continues walking; `ctest` 39/39.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**

@@ -3151,6 +3151,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   bool debug_ids = false;
   bool use_vulkan = false;
   bool present_to_window = false;
+  // Debug-only controls. ``--debug`` unlocks the N noclip toggle; ``--debug-noclip``
+  // also starts in noclip. Normal play never exposes the toggle.
+  bool debug_options = false;
+  bool debug_noclip = false;
   bool fly_camera = true;
   double tile_shrink = 1.0;
   bool show_markers = false;
@@ -3230,6 +3234,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     } else if (argument == "--present") {
       present_to_window = true;
       use_vulkan = true;
+    } else if (argument == "--debug") {
+      debug_options = true;
+    } else if (argument == "--debug-noclip") {
+      debug_options = true;
+      debug_noclip = true;
     } else if (argument == "--interactive") {
       interactive = true;
     } else if (argument == "--font" && index + 1 < argc) {
@@ -6262,6 +6271,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // and a silently refused step looks like broken input. ``F`` still toggles,
       // and ``--walk`` starts on foot.
       bool fly_mode = !walk_camera;
+      bool noclip = debug_options && debug_noclip;
+      if (noclip) {
+        fly_mode = false;
+      }
+      if (debug_options) {
+        std::printf("debug controls: N toggles noclip (fly through objects)\n");
+        std::fflush(stdout);
+      }
       double fly_speed = 8.0;
       bool up = false;
       bool down = false;
@@ -6350,7 +6367,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         frame_begin = now_ms();
       };
       std::printf("camera mode: %s (F toggles, WASD moves, Q/E down-up, KP/ walk-jog)\n",
-                  fly_mode ? "fly" : "walk");
+                  noclip ? "noclip" : (fly_mode ? "fly" : "walk"));
       double travelled = 0.0;
       double blocked = 0.0;
       // The walking capsule over the area's collision; built on the first step on
@@ -6515,6 +6532,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     std::printf("talk: end of conversation\n");
                     std::fflush(stdout);
                   }
+                } else if (noclip) {
+                  up = down_state;
                 }
                 break;
               case SDLK_1:
@@ -6550,9 +6569,32 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 break;
               // Tab is the fallback toggle: it is layout independent, so it works
               // even when letter keysyms never reach SDL.
+              case SDLK_n:
+                if (debug_options && down_state && !event.key.repeat) {
+                  noclip = !noclip;
+                  if (noclip) {
+                    fly_mode = false;
+                    std::printf("debug noclip: on (WASD along view + Space/Q up/down, E uses, "
+                                "F returns to camera fly/walk)\n");
+                  } else {
+                    // Rebuild the physics capsule at the debug position so leaving
+                    // noclip does not snap the player back to the old spot.
+                    walk_body.reset();
+                    ensure_walk_body();
+                    std::printf("debug noclip: off\n");
+                  }
+                  std::fflush(stdout);
+                }
+                break;
               case SDLK_f:
               case SDLK_TAB:
                 if (down_state) {
+                  if (noclip) {
+                    noclip = false;
+                    walk_body.reset();
+                    ensure_walk_body();
+                    std::printf("debug noclip: off\n");
+                  }
                   fly_mode = !fly_mode;
                   if (fly_mode) {
                     fly_eye = orbit_eye({player_x, player_z + 1.5, -player_y}, cam_yaw,
@@ -6596,8 +6638,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           backward = backward || held(SDL_SCANCODE_S);
           strafe_left = strafe_left || held(SDL_SCANCODE_A);
           strafe_right = strafe_right || held(SDL_SCANCODE_D);
-          up = up || held(SDL_SCANCODE_E);
-          down = down || held(SDL_SCANCODE_Q);
+          if (fly_mode) {
+            up = up || held(SDL_SCANCODE_E);
+          }
+          if (fly_mode || noclip) {
+            down = down || held(SDL_SCANCODE_Q);
+          }
+          if (noclip) {
+            up = up || held(SDL_SCANCODE_SPACE);
+          }
           boost = boost || held(SDL_SCANCODE_LSHIFT) || held(SDL_SCANCODE_RSHIFT);
           turn_left = turn_left || held(SDL_SCANCODE_LEFT);
           turn_right = turn_right || held(SDL_SCANCODE_RIGHT);
@@ -6796,42 +6845,70 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           // Out-of-combat gait: default jog, Keypad / toggles a slower walk.
           // Speeds come from apr_base.gda (Game_WalkSpeed / Game_RunSpeed).
           const double move_speed = jogging ? player_body.jog_speed : player_body.walk_speed;
-          const double dx =
-              (std::sin(cam_yaw) * move_forward + std::cos(cam_yaw) * move_side) * move_speed * dt;
-          const double dy =
-              (std::cos(cam_yaw) * move_forward - std::sin(cam_yaw) * move_side) * move_speed * dt;
-          if (dx != 0.0 || dy != 0.0) {
-            ensure_walk_body();
-            const double step_length = std::hypot(dx, dy);
-            const std::array<double, 3> direction{dx / step_length, dy / step_length, 0.0};
-            // The nav grid is only a fallback for the null physics backend; with
-            // Jolt the capsule itself decides what can be walked, including
-            // sliding along walls instead of stopping at a nav-cell edge.
-            if (navigation && !walk_body->collisions &&
-                !navigation->is_walkable(player_x + dx, player_y + dy)) {
-              if (blocked == 0.0) {
-                std::printf(
-                    "walk blocked: (%.2f, %.2f) is not walkable here (no nav cell) - press F "
-                    "for the free camera\n",
-                    player_x + dx, player_y + dy);
+          if (noclip) {
+            // Debug noclip only: the character flies along the camera look vector
+            // (including pitch), strafes, and climbs/descends with Space/Q, ignoring
+            // collision and nav. Use/talk/area triggers still work off player_x/y.
+            const double cp = std::cos(cam_pitch);
+            const double fx = cp * std::sin(cam_yaw);
+            const double fy = cp * std::cos(cam_yaw);
+            const double fz = -std::sin(cam_pitch);
+            const double rx = std::cos(cam_yaw);
+            const double ry = -std::sin(cam_yaw);
+            const double step = (boost ? 24.0 : 8.0) * dt;
+            const double mx = fx * move_forward + rx * move_side;
+            const double my = fy * move_forward + ry * move_side;
+            const double mz = fz * move_forward + lift;
+            if (mx != 0.0 || my != 0.0 || mz != 0.0) {
+              player_x += mx * step;
+              player_y += my * step;
+              player_z += mz * step;
+              if (std::hypot(mx, my) > 1e-6) {
+                player_yaw = std::atan2(-mx, my);
               }
-              blocked += 1.0;
-            } else {
-              const auto before = walk_body->position();
-              const auto after = walk_body->character->move(direction, move_speed, dt);
-              const double moved = std::hypot(after[0] - before[0], after[1] - before[1]);
-              // Face the direction the player asked for, not the tiny slide
-              // vector: walking into a wall or prop should not snap the character
-              // sideways (the original keeps the facing and slides along).
-              player_yaw = std::atan2(-dx, dy);
-              if (moved > 1e-4) {
-                player_x = after[0];
-                player_y = after[1];
-                player_z = after[2];
-                player_moving = true;
-                travelled += moved;
-              } else {
+              player_moving = true;
+              travelled += step * std::sqrt(mx * mx + my * my + mz * mz);
+            }
+          } else {
+            const double dx =
+                (std::sin(cam_yaw) * move_forward + std::cos(cam_yaw) * move_side) *
+                move_speed * dt;
+            const double dy =
+                (std::cos(cam_yaw) * move_forward - std::sin(cam_yaw) * move_side) *
+                move_speed * dt;
+            if (dx != 0.0 || dy != 0.0) {
+              ensure_walk_body();
+              const double step_length = std::hypot(dx, dy);
+              const std::array<double, 3> direction{dx / step_length, dy / step_length, 0.0};
+              // The nav grid is only a fallback for the null physics backend; with
+              // Jolt the capsule itself decides what can be walked, including
+              // sliding along walls instead of stopping at a nav-cell edge.
+              if (navigation && !walk_body->collisions &&
+                  !navigation->is_walkable(player_x + dx, player_y + dy)) {
+                if (blocked == 0.0) {
+                  std::printf(
+                      "walk blocked: (%.2f, %.2f) is not walkable here (no nav cell) - press F "
+                      "for the free camera\n",
+                      player_x + dx, player_y + dy);
+                }
                 blocked += 1.0;
+              } else {
+                const auto before = walk_body->position();
+                const auto after = walk_body->character->move(direction, move_speed, dt);
+                const double moved = std::hypot(after[0] - before[0], after[1] - before[1]);
+                // Face the direction the player asked for, not the tiny slide
+                // vector: walking into a wall or prop should not snap the character
+                // sideways (the original keeps the facing and slides along).
+                player_yaw = std::atan2(-dx, dy);
+                if (moved > 1e-4) {
+                  player_x = after[0];
+                  player_y = after[1];
+                  player_z = after[2];
+                  player_moving = true;
+                  travelled += moved;
+                } else {
+                  blocked += 1.0;
+                }
               }
             }
           }
@@ -6891,7 +6968,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               const std::array<double, 3> direction{offset_area[0] / length,
                                                     offset_area[1] / length,
                                                     offset_area[2] / length};
-              if (walk_body && walk_body->world) {
+              if (!noclip && walk_body && walk_body->world) {
                 dao::physics::RaycastHit hit;
                 if (walk_body->world->raycast(head_area, direction, length, hit)) {
                   effective_distance = std::clamp(hit.distance - 0.25, 0.25, follow_distance);
@@ -6904,7 +6981,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           // at the point where it would reach the player's foot height + margin.
           const double min_eye_height = player_z + 0.35;
           const double sin_pitch = std::sin(cam_pitch);
-          if (sin_pitch < -1e-3 && walk_target[1] + effective_distance * sin_pitch < min_eye_height) {
+          if (!noclip && sin_pitch < -1e-3 &&
+              walk_target[1] + effective_distance * sin_pitch < min_eye_height) {
             const double max_distance =
                 (min_eye_height - walk_target[1]) / sin_pitch;
             if (max_distance > 0.0) {
@@ -6944,9 +7022,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const double eye[3] = {fly_eye[0], fly_eye[1], fly_eye[2]};
           const double player[2] = {player_x, player_y};
           if (!no_hud) {
-            draw_hud_overlay(backend, hud_meshes, width, height, area_name,
-                             fly_mode ? "FLY" : "WALK", eye, player, travelled, blocked, frame,
-                             target, 1, hud_face.get());
+            const char* mode = noclip ? "NOCLIP" : (fly_mode ? "FLY" : "WALK");
+            draw_hud_overlay(backend, hud_meshes, width, height, area_name, mode, eye, player,
+                             travelled, blocked, frame, target, 1, hud_face.get());
             if (dialogue.active()) {
               draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue, 1,
                                     hud_face.get());
@@ -6986,8 +7064,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         ++frame;
         if (frame % 120 == 0) {
           std::printf("t=%d mode %s camera (%.2f, %.2f, %.2f) yaw %.2f pitch %.2f\n", frame,
-                      fly_mode ? "fly" : "walk", fly_eye[0], fly_eye[1], fly_eye[2], cam_yaw,
-                      cam_pitch);
+                      noclip ? "noclip" : (fly_mode ? "fly" : "walk"), fly_eye[0], fly_eye[1],
+                      fly_eye[2], cam_yaw, cam_pitch);
           std::fflush(stdout);
         }
         // ``--offscreen`` together with ``--interactive`` keeps the last frame,
@@ -7001,7 +7079,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       std::printf("interactive frames %d travelled %.2f m blocked %.0f final (%.2f, %.2f)"
                   " camera (%.2f, %.2f, %.2f) mode %s\n",
                   frame, travelled, blocked, player_x, player_y, fly_eye[0], fly_eye[1],
-                  fly_eye[2], fly_mode ? "fly" : "walk");
+                  fly_eye[2], noclip ? "noclip" : (fly_mode ? "fly" : "walk"));
       if (texture != nullptr) SDL_DestroyTexture(texture);
       if (renderer != nullptr) SDL_DestroyRenderer(renderer);
       if (owns_sdl_window && window != nullptr) SDL_DestroyWindow(window);
