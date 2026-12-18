@@ -54,3 +54,6 @@ xoreos/nwnxee copyright notice at the top of the derived file.
 |---|---|---|---|
 | DAODecomp | GPLv3 | `.phy` schema, VM opcodes, material semantics | code derived from `DAOrigins.exe`; the license does not reach the binary |
 | fnv_decomp | CC0 | verification and progress discipline | same (Fallout: New Vegas binary) |
+
+
+
