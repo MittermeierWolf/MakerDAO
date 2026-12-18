@@ -5,7 +5,7 @@ Analysis date: 2026-11-16
 ## Artifact
 
 ```text
-/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition/bin_ship/DAOrigins.exe
+<game-install>/bin_ship/DAOrigins.exe
 ```
 
 Observed identity:

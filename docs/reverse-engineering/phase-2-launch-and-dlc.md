@@ -25,7 +25,7 @@ auxiliary Windows installers.
 Analyzed file:
 
 ```text
-/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition/DAOriginsLauncher.exe
+<game-install>/DAOriginsLauncher.exe
 ```
 
 | Field | Value |
@@ -63,7 +63,7 @@ compressed data or constructed dynamically.
 File:
 
 ```text
-/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition/redist/DAUServiceSetup_Steam.exe
+<game-install>/redist/DAUServiceSetup_Steam.exe
 ```
 
 Identity:
@@ -93,7 +93,7 @@ is native, not .NET/CLI, and contains no managed metadata.
 File:
 
 ```text
-/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition/redist/DAOU_UpdateAddinsXML_Steam.exe
+<game-install>/redist/DAOU_UpdateAddinsXML_Steam.exe
 ```
 
 Identity:

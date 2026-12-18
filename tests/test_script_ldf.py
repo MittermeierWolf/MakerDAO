@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ import pytest
 from dao_port.ncs import read_ncs_bytes
 from dao_port.script_ldf import ScriptLdfError, describe, merge_definitions, parse_script_ldf
 
-INSTALL = Path("/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition")
+INSTALL = Path(os.environ.get("DAO_ROOT", Path(__file__).resolve().parents[1] / "game-install"))
 
 
 def test_declarations_are_parsed_with_ids_types_and_parameters():

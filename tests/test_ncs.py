@@ -8,6 +8,7 @@ retail script set walks.
 
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
 
@@ -91,7 +92,7 @@ def test_digest_is_stable_and_order_sensitive():
     assert script_digest(first) != script_digest(second)
 
 
-INSTALL = Path("/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition")
+INSTALL = Path(os.environ.get("DAO_ROOT", Path(__file__).resolve().parents[1] / "game-install"))
 SCRIPTS = INSTALL / "packages/core/data/designerscripts.rim"
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
 
@@ -9,9 +10,7 @@ import pytest
 
 from dao_port.fsb import FsbError, bank_digest, canonical_bytes, read_fsb_bytes
 
-INSTALL = Path(
-    "/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition"
-)
+INSTALL = Path(os.environ.get("DAO_ROOT", Path(__file__).resolve().parents[1] / "game-install"))
 
 
 def build_bank(samples: list[dict], *, flags: int = 0x20, record_size: int = 80) -> bytes:

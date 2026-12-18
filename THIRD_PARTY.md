@@ -22,7 +22,7 @@ covers the contributors' work, not the game binary.
 
 ## Available under GPLv3 (eligible for incorporation)
 
-Local source: `/home/mittermeier/development/dragonagedecomp/<project>` (not versioned).
+Local source: `<dragonagedecomp-checkout>/<project>` (not versioned).
 When incorporating, register below the **source file + adaptation**, and keep the
 xoreos/nwnxee copyright notice at the top of the derived file.
 

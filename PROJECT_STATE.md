@@ -15,7 +15,7 @@ Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9)
 Commands (fish):
 
 ```fish
-set -x ROOT '/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition'
+set -x ROOT '/path/to/Dragon Age Ultimate Edition'
 cmake --build native/build
 .venv/bin/pytest -q                    # oracle
 ctest --test-dir native/build          # runtime
@@ -2319,6 +2319,28 @@ of reference and data.
   and the hanging lamp (flame sits at the fixture); `ctest` 39/39;
   `pytest` 432.
 
+### Completed (phase 42.29 — FX anchor/fog polish and public docs)
+
+- **Bonfire / lamp anchoring:** FX particles are centred on their emitter
+  position when the effect authors offsets relative to a root (bonfire, larger
+  fires, sun beams), but hanging-lamp flames (`fxe_fire_small_p`) are
+  bottom-anchored because their fixture geometry starts at the placement origin.
+  The bonfire flame now sits on the `prp_lrglogs` wood pile again while the
+  lantern at eye `-33.8 3.5 0.9` stays seated in its fixture.
+- **Fog:** `fxe_swampcloud_p` cards now spread across a 5 m low disc with a 0.38
+  vertical scale, lower opacity, cooler blue-grey tint and 25+5 particles (the
+  old 24 clamp was raised to 64). The courtyard now shows subtle ground-hugging
+  layered mist instead of one dense 2-D puff.
+- **Always-on showcase / no HUD:** added `--no-hud` (and `DAO_NO_HUD=1`) to hide
+  the debug overlay for stills; showcase images are in `docs/images/`.
+- **Public repository docs:** README simplified to overview/showcase/quick
+  start/contributing; setup moved to `docs/getting-started.md`, tool reference
+  to `docs/development.md`. Local machine paths were replaced with
+  `<game-install>`, `$DAO_ROOT`, `<dragonagedecomp-checkout>` placeholders, and
+  install-dependent Python tests now use `DAO_ROOT` (falling back to a
+  git-ignored `game-install/` and skipping cleanly if absent).
+- **Verified:** `ctest` 39/39, `DAO_ROOT=... pytest` 432.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**
@@ -3091,7 +3113,7 @@ If code analysis is resumed, the first step is a dump of the decrypted image, no
 
 - Analyzed game: `DAOrigins.exe`, SHA-256
   `400c2c9e97bb1a534121553be66f202429ef6f7320c93c86f9b7a491864647bd`.
-- Local installation: `/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition`.
+- Local installation root: set `DAO_ROOT` to your game directory (not committed).
 - The observed virtual entry point is `0x00DED2EE`; the PE RVA value is
   `0x009ED2EE`.
 - The real catalog contains 19 AddIns, 9 Offers and 19 items with `Enabled=1`.
@@ -3109,8 +3131,7 @@ If code analysis is resumed, the first step is a dump of the decrypted image, no
 - Steam's `DAOrigins.exe` has an encrypted `.text` (entropy 7.997 per 64 KB
   block), entry point in `.bind` and intact imports: CEG wrapper. No code
   conclusion should be drawn from searches in the on-disk `.text`.
-- Inviolable rule: the installation at `/mnt/Vinganca_Rainha_Ana/.../Dragon Age
-  Ultimate Edition` is read-only. No tool may create,
+- Inviolable rule: the installation pointed to by `DAO_ROOT`/`ROOT` is read-only. No tool may create,
   modify, delete, rename or replace files in it.
 - The current index is heuristic and must not be confused with the definitive
   order of the original engine.
