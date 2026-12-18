@@ -2410,6 +2410,26 @@ of reference and data.
   (`travelled 0.40 m blocked 0`), and `--debug` + simulated `N` toggles
   `debug noclip: on` / `off` and continues walking; `ctest` 39/39.
 
+### Completed (phase 42.32 — standalone Vulkan transition teardown fix)
+
+- **Crash:** in standalone `dao-area-view --present`, a `DoAreaTransition`
+  returned from `run_area_view` with `gpu_backend` still owning a Vulkan
+  surface/swapchain tied to the SDL window, while cleanup destroyed the SDL
+  window and called `SDL_Quit()` first; the backend destructor then touched a
+  dead surface (`SIGSEGV — Address boundary error`) right after
+  `interactive frames ...` printed. Fixed by resetting `gpu_backend` before
+  destroying the SDL window (normal interactive cleanup and the window setup
+  failure path).
+- **Window semantics:** standalone `dao-area-view` runs the destination in
+  the same process but creates a fresh SDL/Vulkan window for the new area;
+  `dao-game` uses one shared window with the loading screen between areas.
+  Both call the same `dao::runtime::run_area_view` and Vulkan backend, so they
+  share the same transition/rendering code.
+- **Verified:** real Wayland Vulkan run with `--present`:
+  `den360ar_slaver_compound` → `den300ar_elven_alienage` at
+  `wmw_den_alienage_ne` completed both areas and exited `0` (no SIGSEGV);
+  dummy headless Vulkan/offscreen transition also exits `0`.
+
 ### Active
 
 - `apr_base` `10050` head is the **decapitation stump**

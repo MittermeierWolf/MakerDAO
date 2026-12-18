@@ -6245,6 +6245,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               : nullptr;
       if (window == nullptr || (!presenting && (renderer == nullptr || texture == nullptr))) {
         std::cerr << "dao-area-view: SDL window setup failed: " << SDL_GetError() << '\n';
+        // Release the Vulkan swapchain/surface before destroying its SDL window.
+        gpu_backend.reset();
         if (texture != nullptr) SDL_DestroyTexture(texture);
         if (renderer != nullptr) SDL_DestroyRenderer(renderer);
         if (window != nullptr && owns_sdl_window) SDL_DestroyWindow(window);
@@ -7080,6 +7082,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   " camera (%.2f, %.2f, %.2f) mode %s\n",
                   frame, travelled, blocked, player_x, player_y, fly_eye[0], fly_eye[1],
                   fly_eye[2], noclip ? "noclip" : (fly_mode ? "fly" : "walk"));
+      // The Vulkan surface/swapchain references the SDL window. Destroy the backend
+      // before the window, or SDL teardown leaves Vulkan holding a dangling surface
+      // and the process crashes (SIGSEGV) when a standalone area transition returns.
+      gpu_backend.reset();
       if (texture != nullptr) SDL_DestroyTexture(texture);
       if (renderer != nullptr) SDL_DestroyRenderer(renderer);
       if (owns_sdl_window && window != nullptr) SDL_DestroyWindow(window);
