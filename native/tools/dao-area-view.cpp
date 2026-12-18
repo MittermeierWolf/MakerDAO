@@ -3304,6 +3304,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   std::string cut_name;
   double cut_time = 0.0;
   bool cut_requested = false;
+  // ``--cut-role <tag|role>=<utc>`` spawns a cut role actor (e.g. PLAYER) from
+  // that creature template; repeatable.
+  std::vector<std::pair<std::string, std::string>> cut_roles;
   // ``--player <utc>`` spawns the origin's creature as the visible walking body
   // (``player_placeholder_human_m`` etc); empty keeps the old camera-only view.
   std::string player_template;
@@ -3444,6 +3447,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       cut_requested = true;
     } else if (argument == "--cut-time" && index + 1 < argc) {
       cut_time = std::stod(argv[++index]);
+    } else if (argument == "--cut-role" && index + 1 < argc) {
+      const std::string spec = argv[++index];
+      const auto equals = spec.find('=');
+      if (equals == std::string::npos || equals == 0 || equals + 1 >= spec.size()) {
+        std::cerr << "dao-area-view: --cut-role expects <tag|role>=<utc>\n";
+        co_return 2;
+      }
+      cut_roles.emplace_back(spec.substr(0, equals), spec.substr(equals + 1));
     } else {
       std::cerr << "dao-area-view: unknown argument " << argument << '\n';
       co_return 2;
@@ -3659,6 +3670,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 << " fov=" << cut_sample->camera_fov << " actors=" << cut_sample->actors.size()
                 << '\n';
     }
+    // Roles named by the cut (PLAYER, HENCHMAN n, ...) have no area creature;
+    // ``--cut-role <tag>=<utc>`` (or ``--player <utc>`` for PLAYER) supplies a
+    // template and a synthetic creature is spawned with the cut actor's tag.
+    std::vector<AreaObject> cut_role_objects;
+    std::vector<std::pair<std::string, std::string>> effective_roles = cut_roles;
+    if (cut_requested && !player_template.empty()) {
+      effective_roles.emplace_back("PLAYER", player_template);
+    }
 
     std::optional<dao::world::Animation> animation;
     if (!anim_name.empty()) {
@@ -3715,6 +3734,55 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     for (const auto& object : area.objects) {
       if (object.kind == "creature" && object.template_resref) {
         creatures.push_back(&object);
+      }
+    }
+    if (cut_sample.has_value() && !effective_roles.empty()) {
+      cut_role_objects.reserve(cut_sample->actors.size());
+      for (const auto& actor : cut_sample->actors) {
+        const std::string tag_lower = lower_text(actor.tag);
+        const auto colon = actor.tag.find(':');
+        const std::string prefix_lower =
+            colon == std::string::npos ? tag_lower : lower_text(actor.tag.substr(0, colon));
+        std::string template_resref;
+        for (const auto& [role, utc] : effective_roles) {
+          const std::string key = lower_text(role);
+          if (key == tag_lower || key == prefix_lower) {
+            template_resref = utc;
+            break;
+          }
+        }
+        if (template_resref.empty()) {
+          continue;
+        }
+        if (template_resref.size() > 4 &&
+            template_resref.substr(template_resref.size() - 4) == ".utc") {
+          template_resref.resize(template_resref.size() - 4);
+        }
+        // Skip when the area already places a creature with this tag/suffix.
+        bool already_placed = false;
+        for (const auto& object : area.objects) {
+          if (object.kind != "creature") {
+            continue;
+          }
+          const std::string object_tag = lower_text(object.tag.value_or(""));
+          if (object_tag == tag_lower ||
+              (colon != std::string::npos && object_tag == lower_text(actor.tag.substr(colon + 1)))) {
+            already_placed = true;
+            break;
+          }
+        }
+        if (already_placed) {
+          continue;
+        }
+        AreaObject synthetic;
+        synthetic.kind = "creature";
+        synthetic.template_resref = template_resref;
+        synthetic.tag = actor.tag;
+        synthetic.position = actor.position;
+        synthetic.orientation = actor.orientation;
+        cut_role_objects.push_back(std::move(synthetic));
+        creatures.push_back(&cut_role_objects.back());
+        std::cout << "cut role " << actor.tag << " template=" << template_resref << '\n';
       }
     }
     std::string hair_tint;
@@ -6041,7 +6109,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                    "at the area's first placed creature; pass --player <utc> and/or "
                    "--waypoint <tag>\n";
     }
-    if (!player_template.empty()) {
+    if (!player_template.empty() && !cut_requested) {
       std::string player_error;
       if (!build_player_body(player_body, manager, appearances, tables, player_template,
                              player_error)) {
