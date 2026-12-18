@@ -2583,7 +2583,11 @@ of reference and data.
   them from their active cub clips with per-channel weighted layers. Role
   actors are spawned from templates via `--cut-role <tag|role>=<utc>` (or
   `--player <utc>` as PLAYER shorthand; in cut mode it does not draw the
-  walking body). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
+  walking body). `--cut-frames N --cut-fps F` renders a sequence
+  (`t_i = cut_time + i/F`) without rebuilding the scene, re-sampling actors,
+  clip layers, camera and writing numbered BMPs next to `--offscreen`
+  (`stem_0000.bmp`, ...; 8 frames at 640x360 took 1.7 s; contact sheet
+  `native/build/scratch/seq113900_sheet.png`). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
   t=1.0 Lloyd front MCU (`lloyd_pc_mcu`, FOV 28), t=2.5 full-body turn clip
   intact, t=3.1 over-the-shoulder from `cam_pc` (two-shot with
   `PLAYER=player_placeholder_human_m`), t=4.0 wide `cam_flee` shot. DOF/fade/

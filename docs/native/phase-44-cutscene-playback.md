@@ -81,6 +81,16 @@ SDL_VIDEODRIVER=dummy native/build/dao-area-view "$ROOT" \
 # cut actor PLAYER clips=3 pos=9.5162 -4.79059 0.04604
 ```
 
+`--cut-frames N --cut-fps F` renders a sequence starting at `--cut-time`
+(`t_i = cut_time + i/F`) without rebuilding the scene: each frame re-samples the
+cut, moves/re-poses the bound actors (transform + weighted clip layers), follows
+the active camera, and writes numbered files next to `--offscreen`
+(`stem_0000.bmp`, `stem_0001.bmp`, ...).  Eight 640x360 frames of `113900.cut`
+from t=0.5 at 1 fps completed in 1.7 s (`native/build/scratch/seq113900_*.bmp`,
+contact sheet `seq113900_sheet.png`); the sequence shows the camera cuts
+(3 → 5 → 3) and Lloyd's clip/placement changes, and at t=3.5 the over-the-
+shoulder two-shot with the PLAYER role.
+
 ## Validation
 
 - `dao-cutplay` on `113900.cut`: area `arl150ar_tavern`, stage `lloyd_tavern.stg`,
