@@ -3116,6 +3116,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // Overlay typeface: empty means "find a system font"; ``--no-font`` keeps the bitmap font.
   std::string font_path;
   bool font_disabled = false;
+  bool no_hud = std::getenv("DAO_NO_HUD") != nullptr;
   for (int index = 2; index < argc; ++index) {
     const std::string_view argument = argv[index];
     if (argument == "--area" && index + 1 < argc) {
@@ -3171,6 +3172,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       font_path = argv[++index];
     } else if (argument == "--no-font") {
       font_disabled = true;
+    } else if (argument == "--no-hud") {
+      no_hud = true;
     } else if (argument == "--talk") {
       talk_requested = true;
     } else if (argument == "--talk-advance" && index + 1 < argc) {
@@ -4274,6 +4277,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       bool oriented = false;
       float scale = 1.0F;
       float brightness = 1.0F;
+      bool bottom_anchor = false;
       std::uint32_t seed = 0;
     };
     struct FxKind {
@@ -4546,7 +4550,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                       instance.world = fx_world;
                       instance.local_offset = emitter.offset;
                       instance.local_rotation = emitter.rotation;
-                      instance.particle_count = std::clamp(emitter.particle_count, 1, 24);
+                      instance.particle_count = std::clamp(emitter.particle_count, 1, 64);
                       instance.lifetime = emitter.lifetime;
                       instance.spawn_radius = emitter.spawn_radius;
                       instance.spawn_height = emitter.spawn_height;
@@ -4557,7 +4561,17 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                       instance.keys = emitter.keys;
                       instance.oriented = emitter_model.find("day_beam") != std::string::npos;
                       instance.scale = scale;
-                      if (emitter_model.find("fire") != std::string::npos) {
+                      // Mounted flame emitters (hanging lamps / sconces) sit at
+                      // their fixture origin and are bottom-anchored; the larger
+                      // effects (bonfire, sun beams) author particle centres
+                      // relative to their root. Fog cards sit on the ground.
+                      const bool lamp_flame =
+                          mesh_name.find("fire_small") != std::string::npos;
+                      const bool fog = emitter_model.find("smoke_vol") != std::string::npos;
+                      instance.bottom_anchor = lamp_flame || fog;
+                      if (fog) {
+                        instance.brightness = 0.8F;
+                      } else if (emitter_model.find("fire") != std::string::npos) {
                         instance.brightness = 2.4F;
                       } else if (emitter_model.find("dotblur") != std::string::npos) {
                         instance.brightness = 12.0F;
@@ -5933,6 +5947,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           continue;
         }
         const auto& kind = kind_it->second;
+        const bool fog_cards = kind.blend == dao::render::Blend::Alpha;
         const std::size_t frame_count = kind.frames.size();
         for (int particle = 0; particle < fx.particle_count; ++particle) {
           const auto random = [&](std::uint32_t salt) {
@@ -5951,12 +5966,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
           // Spawn volume from the emitter (6286 radius, 6287 height along the
           // local up axis); the FX model/emitter transform places it in world.
-          const float radius = fx.spawn_radius * std::sqrt(random(2));
+          // Fog volumes have no explicit spawn volume (NaN): spread their
+          // cloud cards across a low disc so the result is ground-hugging
+          // layered mist instead of one stacked 2-D puff.
+          const float radius = fog_cards ? 5.2F * std::sqrt(random(2))
+                                         : fx.spawn_radius * std::sqrt(random(2));
           const float theta = random(3) * 6.28318530718F;
           const std::array<float, 3> spawn{
               radius * std::cos(theta),
               radius * std::sin(theta),
-              (random(4) - 0.5F) * fx.spawn_height};
+              fog_cards ? random(4) * 0.35F : (random(4) - 0.5F) * fx.spawn_height};
           const std::array<float, 3> local{fx.local_offset[0] + spawn[0],
                                            fx.local_offset[1] + spawn[1],
                                            fx.local_offset[2] + spawn[2]};
@@ -5973,7 +5992,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           // sun-beam cards are tall (6x) and narrow (1x) and the emitter
           // rotation tilts them into diagonal shafts.
           const float width = fx.base_width * scale_x * fx.scale;
-          const float height = fx.base_height * scale_y * fx.scale;
+          const float height =
+              fx.base_height * scale_y * fx.scale * (fog_cards ? 0.38F : 1.0F);
+          // Centred cards shift down by half their height; bottom-anchored
+          // lamps/fog keep the quad base on the emitter.
+          const float anchor_shift =
+              (fx.bottom_anchor || fog_cards) ? 0.0F : -0.5F * height;
           Mat4 billboard;
           billboard.m[0] = right[0] * width;
           billboard.m[1] = right[1] * width;
@@ -5984,9 +6008,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           billboard.m[8] = camera_forward[0] * fx.scale;
           billboard.m[9] = camera_forward[1] * fx.scale;
           billboard.m[10] = camera_forward[2] * fx.scale;
-          billboard.m[12] = position[0];
-          billboard.m[13] = position[1];
-          billboard.m[14] = position[2];
+          billboard.m[12] = position[0] + up[0] * anchor_shift;
+          billboard.m[13] = position[1] + up[1] * anchor_shift;
+          billboard.m[14] = position[2] + up[2] * anchor_shift;
           std::size_t frame_index = 0;
           if (frame_count > 1) {
             if (fx.fps > 0.0F) {
@@ -6009,11 +6033,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           item.tint_luminance = fx.oriented && kind.blend == dao::render::Blend::Additive;
           const float intensity = color[3] * fx.brightness;
           if (kind.blend == dao::render::Blend::Alpha) {
-            // Volumetric fog/cloud cards: RGB is the cloud colour, alpha comes
-            // from the texture mask times the emitter alpha curve.
-            item.tint[0] = color[0];
-            item.tint[1] = color[1];
-            item.tint[2] = color[2];
+            // Volumetric fog/cloud cards: RGB is the cloud colour (cooled
+            // slightly toward the ambient blue from the source texture), alpha
+            // comes from the texture mask times the emitter alpha curve.
+            item.tint[0] = color[0] * 0.82F;
+            item.tint[1] = color[1] * 0.92F;
+            item.tint[2] = color[2] * 1.18F;
             item.tint[3] = 1.0F;
             item.colour = dao::render::Color{
                 255, 255, 255,
@@ -6739,12 +6764,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
           const double eye[3] = {fly_eye[0], fly_eye[1], fly_eye[2]};
           const double player[2] = {player_x, player_y};
-          draw_hud_overlay(backend, hud_meshes, width, height, area_name,
-                           fly_mode ? "FLY" : "WALK", eye, player, travelled, blocked, frame,
-                           target, 1, hud_face.get());
-          if (dialogue.active()) {
-            draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue, 1,
-                                  hud_face.get());
+          if (!no_hud) {
+            draw_hud_overlay(backend, hud_meshes, width, height, area_name,
+                             fly_mode ? "FLY" : "WALK", eye, player, travelled, blocked, frame,
+                             target, 1, hud_face.get());
+            if (dialogue.active()) {
+              draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue, 1,
+                                    hud_face.get());
+            }
           }
         }
 
@@ -6812,9 +6839,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // only holds a pointer to the vertices. A scope-local mesh here corrupted the frame.
     HudMeshes still_hud;
     HudMeshes still_dialogue;
-    draw_hud_overlay(backend, still_hud, width * supersample, height * supersample, area_name,
-                     "STILL", nullptr, nullptr, 0.0, 0.0, 0, {}, supersample, hud_face.get());
-    if (talk_requested) {
+    if (!no_hud) {
+      draw_hud_overlay(backend, still_hud, width * supersample, height * supersample, area_name,
+                       "STILL", nullptr, nullptr, 0.0, 0.0, 0, {}, supersample, hud_face.get());
+    }
+    if (talk_requested && !no_hud) {
       const TalkTexts texts = load_talk_tables(root);
       Dialogue dialogue;
       // Render space is (x, z, -y) of area space, so the camera maps back to (x, -z).

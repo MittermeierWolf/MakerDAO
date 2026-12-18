@@ -1,0 +1,252 @@
+# Development, tools and validation
+
+This is the extended contributor reference. For installation, build and first-run steps see
+[`getting-started.md`](getting-started.md). For the live plan and completed phases see
+[`../PROJECT_STATE.md`](../PROJECT_STATE.md).
+
+## Native core
+
+The port is C++20. Python does not go into the runtime: it remains a
+reverse-engineering tool and validation oracle. The native core already reads
+ERF/RIM V2.0, V2.1, and V2.2 containers, decompresses V2.1 payloads with zlib, interprets GFF
+V3.2 (`ARE`), and reads the GFF V4.0 structure (`CIF`, `ARL`, `RML`, `PHY`).
+
+```bash
+cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build native/build
+ctest --test-dir native/build --output-on-failure
+
+native/build/dao-container-scan "<root>" --json
+native/build/dao-container-scan --list "<root>/packages/core/env/lak100d/lak100d.rim"
+native/build/dao-gff3-dump "<area.are>" --summary
+native/build/dao-area-scan "<root>"
+native/build/dao-gff4-scan "<root>"
+```
+
+In the reference installation the scanner finds 10,506 containers, 309,667
+entries, and 0 errors, with the same numbers as Python. The area reader reads 680
+`.are` files, 81,220 objects, and reproduces the Python oracle's digest file by
+file. The GFF4 reader validates the structure of 29,767 files (451,275 templates,
+3,040,932 fields) with a digest identical to the oracle. The details are in
+[`docs/native/phase-2-gff3-core.md`](docs/native/phase-2-gff3-core.md) and
+[`docs/native/phase-3-gff4-structure.md`](docs/native/phase-3-gff4-structure.md).
+The GFF4 reader and the campaign model live in `src/dao_port/gff4.py` and
+`src/dao_port/module_config.py`:
+
+```bash
+PYTHONPATH=src python3 -m dao_port.module_config \
+  "<root>/modules/single player/singleplayer.cif" --summary --pretty
+
+PYTHONPATH=src python3 -m dao_port.module_config \
+  "<root>/modules/single player/singleplayer.cif" \
+  --validate --root "<root>" --pretty
+```
+
+The validation uses case-insensitive resolution and does not open the RIMs; it only checks
+the paths derived from the area tree.
+
+The resources of each area and the metadata of the `ARL` files are read by:
+
+```bash
+PYTHONPATH=src python3 -m dao_port.area_resources \
+  "<root>/modules/single player/singleplayer.cif" \
+  --root "<root>" --pretty
+
+PYTHONPATH=src python3 -m dao_port.area_layout \
+  "<root>/packages/core/env/lak100d.arl" --summary --pretty
+
+PYTHONPATH=src python3 -m dao_port.room_layout \
+  "<root>/packages/core/env/lak100d/lak100d.rim" \
+  --entry lak100d_2_3_0.rml --summary --pretty
+
+PYTHONPATH=src python3 -m dao_port.navigation \
+  "<root>/packages/core/env/lak100d.arl" --pretty
+
+PYTHONPATH=src python3 -m dao_port.physics_scene \
+  "<root>/packages/core/env/lak100d.opf" --pretty
+
+PYTHONPATH=src python3 -m dao_port.collision_scene \
+  "<root>/packages/core/env/lak100d.opf" --pretty
+
+PYTHONPATH=src python3 -m dao_port.phy_scene \
+  "<root>/packages/core/env/lak100d/lak100d.rim" --list
+
+PYTHONPATH=src python3 -m dao_port.phy_scene \
+  "<root>/packages/core/env/lak100d/lak100d.rim" \
+  --entry lak100d_18_1.phy --shapes --limits --pretty
+
+PYTHONPATH=src python3 -m dao_port.model_collision \
+  "<root>/packages/core/env/lak100d/lak100d.rim" \
+  --entry lak100d_2_2_1.rml --model lak100d_18_1 --pretty
+
+PYTHONPATH=src python3 -m dao_port.area_collision \
+  "<root>/packages/core/env/lak100d" --root "<root>" --no-model-list --pretty
+
+PYTHONPATH=src python3 -m dao_port.area_scene \
+  lak100d --root "<root>" --rooms --pretty
+
+PYTHONPATH=src python3 -m dao_port.resource_manager \
+  "<root>" --addin dao_prc_cp_1 --resolve ace_arch01_0.phy --read --pretty
+
+PYTHONPATH=src python3 -m dao_port.runtime \
+  "<root>" --area lak100d --area den510c -v
+
+PYTHONPATH=src python3 -m dao_port.runtime \
+  "<root>" --campaign --area arl100ar_redcliffe_village --no-collision -v
+
+PYTHONPATH=src python3 -m dao_port.runtime \
+  "<root>" --campaign --area arl100ar_redcliffe_village --no-collision --templates
+
+PYTHONPATH=src python3 -m dao_port.runtime \
+  "<root>" --campaign --area arl100ar_redcliffe_village --no-collision \
+  --templates --template-references
+
+PYTHONPATH=src python3 -m dao_port.runtime \
+  "<root>" --campaign --area arl100ar_redcliffe_village --no-collision \
+  --templates --resolve-locstrings --language en-us
+
+PYTHONPATH=src python3 -m dao_port.area_objects \
+  "<root>/modules/single player/data/al_arl01al_redcliffe_villag.rim" \
+  --entry arl100ar_redcliffe_village.are --pretty
+
+PYTHONPATH=src python3 -m dao_port.area_templates \
+  "<root>" --template abomination_a.utc --pretty
+```
+
+`runtime` is the runtime skeleton: it keeps the root, the resource manager, and
+the area loader in the same object, builds the index once, and records the time
+of each stage. The index is cached as gzip in `$DAO_PORT_CACHE`,
+`$XDG_CACHE_HOME/dao-port`, or `~/.cache/dao-port` (never inside the installation) and
+is invalidated by a fingerprint of the files; `--no-cache` forces the
+rebuild. With `--campaign`, the `--area` values are area names from
+`singleplayer.cif` (for example `arl100ar_redcliffe_village`) and the runtime
+maps them to the corresponding environment; `--objects` adds the objects of the
+`.are` from the layout RIM (creatures, placeables, triggers, waypoints, sounds, and
+stages). `area_objects` reads that `.are` (GFF V3.2) directly from a file or
+from a container entry. `area_templates` reads `.utc`, `.utp`, `.utt`, and `.utm`
+resolved by the index; it keeps the complete GFF3 tree and exposes `LocName` as a
+locstring. `talk_table_set` selects the module/packages/Addins tables with
+exact language and keeps the `_f` variant separate; `--resolve-locstrings` links the
+`LocName`/`Description` ids to that set and exposes sources and conflicts, with no
+language fallback. `--template-references` resolves `Conversation`/`DialogResRef`
+to `.dlg` and `EventScript` to `.ncs` only as existence, without reading or
+executing the target. `phy_scene` reads the models' `.phy`,
+`model_collision` places them in world space by the room and model pose,
+`area_collision` joins the `.opf` static geometry with all the area's models, and
+`area_scene` gathers `ARL`, `NAVI`, rooms, and collision into a single description of the
+area. `resource_manager` is the
+runtime-facing lookup: it applies layer, `Priority`, language, `Enabled`, and Addin
+scope, and reads the winning payload into memory. Use `-v` to see each blob,
+resolved container, and geometry count.
+
+The graphics formats and the renderer have their own native tools, each
+with a `compare_*.py` that checks the digest against the Python oracle:
+
+```bash
+# asset readers (single file or scan with --scan)
+native/build/dao-mesh     "<root>" --scan --limit 200
+native/build/dao-dds      "<root>" --scan --limit 200
+native/build/dao-material "<root>" --scan --limit 300
+native/build/dao-model    "<root>" --scan --limit 200
+native/build/dao-skeleton "<root>" --scan
+native/build/dao-skin     "<root>" --scan          # skeleton + weights + deformation
+native/build/dao-anim     "<root>" --scan          # .ani clips (byte parity)
+native/build/dao-anim     "<root>" --anim c_chicken.wkf.ani
+native/build/dao-cut      "<root>" --cut 012.cut --verbose   # cutscene (.cut)
+native/build/dao-cut      "<root>" --scan --limit 50
+native/build/dao-cub      "<root>" --cub 117087.cub --verbose   # blend tree (.cub)
+native/build/dao-cub      "<root>" --scan --limit 50
+native/build/dao-assemble "<root>" --cut 100082_morrigan_enters.cut --verbose
+native/build/dao-assemble "<root>" --scan --limit 20
+native/build/dao-dialog  "<root>" --dlg alistair_main.dlg --verbose   # .dlg graph
+native/build/dao-dialog  "<root>" --scan --limit 50
+native/build/dao-actors  "<root>" --cut 100082_morrigan_enters.cut     # actor → .utc → appearance → mesh
+native/build/dao-actors  "<root>" --cut 118140_isolde_stop.cut --area arl230ar_castle_upstairs.are
+native/build/dao-actors  "<root>" --scan --verbose --limit 20
+PYTHONPATH=src .venv/bin/python native/tools/compare_actors.py "<root>"   # C++ vs oracle digest
+
+# headless renderer (software z-buffer) and scene composition
+native/build/dao-view "<root>" --model plc_dwarfcrown --offscreen crown.bmp
+# cutscene frame: clip chosen from the .cub, model comes from outside (actors are tools_null)
+native/build/dao-view "<root>" --model c_doga_0 --cut 100082_morrigan_enters.cut --node 11 --time 0.4 --offscreen dog.bmp
+native/build/dao-view "<root>" --model c_chickena_0 --model c_doga_0 \
+  --model plc_dwarfcrown --offscreen scene.bmp
+native/build/dao-view "<root>" --model c_chickena_0 --pose demo --offscreen pose.bmp
+native/build/dao-view "<root>" --model c_chickena_0 --anim c_chicken.wkf.ani \
+  --time 1.0 --offscreen anim.bmp   # 32-bit animation (animals)
+# GPU skinning with the skeleton's real palette (software or Vulkan)
+native/build/dao-view "<root>" --model c_chickena_0 --anim c_chicken.wkf.ani \
+  --time 0.4 --gpu-skin --backend vulkan --offscreen anim_gpu.bmp
+# placement by the area (object position + quaternion) and front view
+native/build/dao-view "<root>" --assemble --model hf_rob_chaa_0 --model hf_boo_lgta_0 \
+  --area urn200ar_ruined_temple --object 3 --offscreen placed.bmp
+native/build/dao-view "<root>" --assemble --model hf_rob_chaa_0 \
+  --morph hf_genfl_leliana.mor --yaw 3.74 --offscreen leliana.bmp
+# ^ head from the .mor: meshes (face/eyes/eyelashes/hair) and hair tint
+# area scene: creatures placed, assembled, and textured by material
+native/build/dao-area-view "<root>" --area urn200ar_ruined_temple --limit 25 \
+  --distance 6 --offscreen area.bmp
+native/build/dao-area-view "<root>" --area urn200ar_ruined_temple --limit 6 \
+  --idle --distance 9 --offscreen area_idle.bmp   # idle per actor (clip+phase)
+```
+
+Validators (exit non-zero on any divergence):
+
+```bash
+PYTHONPATH=src python3 native/tools/compare_model.py     "<root>" --limit 200
+PYTHONPATH=src python3 native/tools/compare_dds.py       "<root>" --limit 200
+PYTHONPATH=src python3 native/tools/compare_material.py  "<root>" --limit 300
+PYTHONPATH=src python3 native/tools/compare_skinning.py  "<root>" --limit 300
+PYTHONPATH=src python3 native/tools/compare_animation.py "<root>" --limit 400
+PYTHONPATH=src python3 native/tools/compare_cutscene.py  "<root>" --limit 200
+PYTHONPATH=src python3 native/tools/compare_cub.py       "<root>" --limit 200
+PYTHONPATH=src python3 native/tools/compare_assembly.py  "<root>" --limit 10
+PYTHONPATH=src python3 native/tools/compare_dialog.py    "<root>"
+PYTHONPATH=src python3 native/tools/render_scene.py      "<root>"
+PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # .dlg oracle
+PYTHONPATH=src python3 native/tools/scan_gfx.py          "<root>"   # .gfx inventory (Scaleform)
+PYTHONPATH=src python3 native/tools/render_gfx.py        "<root>" mainmenu.gfx menu.png   # first frame
+PYTHONPATH=src python3 native/tools/menu_shell.py        "<root>" start.png  # assembled start screen
+PYTHONPATH=src python3 native/tools/check_gfx_shapes.py  "<root>"   # shape harness
+```
+
+The first executable prototype is the content catalog in
+`src/dao_port/content_catalog.py`. It reads local manifests without running the
+game or installers:
+
+```bash
+PYTHONPATH=src python3 -m dao_port.content_catalog \
+  "/caminho/para/Dragon Age Ultimate Edition" --pretty
+```
+
+Use `--enabled-only` to contain only items with `Enabled=1`. Without this option,
+the catalog includes AddIns and Offers, including offers that do not have the `Enabled`
+attribute.
+
+In the analyzed installation, the catalog found 28 items, of which 19 are AddIns and 9
+Offers, with 19 items explicitly marked as enabled.
+
+## Repository principles
+
+- Do not store the original executable, proprietary DLLs, assets, saves, or
+  memory dumps.
+- Use the user's local installation as the data source.
+- Record observations with hash, address, and analysis evidence.
+- Clearly distinguish observed facts, inferences, and points still
+  unknown.
+- Produce original code and our own interfaces for the port.
+
+## Analysis tools
+
+- REA 6.9.0
+- Ghidra 12.2
+- Eclipse Temurin JDK 25.0.5
+
+The tools were installed outside this repository, in
+a directory of your choice outside the repository (for example `~/tools/opt`).
+
+## Roadmap
+
+Active work and the ordered next steps live in [`../PROJECT_STATE.md`](../PROJECT_STATE.md)
+and the phase documents under [`docs/native/`](native/) and
+[`docs/reverse-engineering/`](reverse-engineering/).

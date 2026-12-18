@@ -11,8 +11,8 @@ English; code and commit messages are English.
 
 ## Hard rules (inviolable)
 
-- The original install at
-  `/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition`
+- The original install (the directory pointed to by `DAO_ROOT`, for example
+  a local path or `game-install/`)
   is **read-only**. Never create, modify, rename, delete, or replace anything inside it.
   Every tool must open it read-only and write outputs elsewhere.
 - Never commit or distribute the original executable, DLLs, assets, saves, or memory dumps.

@@ -1,7 +1,7 @@
 # Phase 39 — External oracles (DAODecomp, xoreos, nwnxee, fnv_decomp)
 
 Analysis performed on 2026-12-12 on four external projects downloaded to
-`/home/mittermeier/development/dragonagedecomp/` (outside the repository, not versioned).
+`<dragonagedecomp-checkout>/` (outside the repository, not versioned).
 This document fixes **what can be used**, **what cannot**, and **what that changes
 in the plan**.
 

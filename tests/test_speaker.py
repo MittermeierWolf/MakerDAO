@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ from dao_port.speaker import (
     walk_conversation,
 )
 
-INSTALL = Path("/mnt/Vinganca_Rainha_Ana/Games/Steam games/steamapps/common/Dragon Age Ultimate Edition")
+INSTALL = Path(os.environ.get("DAO_ROOT", Path(__file__).resolve().parents[1] / "game-install"))
 TALK = INSTALL / "packages/core/data/talktables/core_en-us.tlk"
 MODULE_TALK = INSTALL / "modules/single player/data/talktables/singleplayer_en-us.tlk"
 

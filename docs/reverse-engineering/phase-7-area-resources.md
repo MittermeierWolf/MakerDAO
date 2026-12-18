@@ -734,10 +734,12 @@ height/`6288` axis), and `amap` (`6039` count plus `amel` keys `6040` time,
 `6041` Y scale, `6042` X scale, `6043` RGBA colour/alpha). Direct emitter fields:
 `6011` particle count, `6013` lifetime, `6279` colour/alpha, `6280`/`6281` base
 sprite width/height, `6180` sheet fps, `6181` rows, `6182` columns. Particle
-sprites are **bottom-anchored** on their emitter position with unflipped V
-(lower quad row samples the flame base). Centring the cards drops hanging-lamp
-flames below their `prp_ferlamp` fixtures; bottom anchoring seats them in the
-lamps and still leaves the fireplace flame in its firebox.
+sprites are **centred** on their emitter positions for effects whose emitters
+sit above the root (bonfire, larger fires, sun-beam cards). Mounted lamp flames
+(`fxe_fire_small_p`) are **bottom-anchored** on the emitter because their
+`prp_ferlamp` fixture geometry starts at the placement origin; centring them
+drops the flame below the lamp. V is unflipped (lower quad row = image bottom /
+flame base); fog cards sit on the ground.
 
 Materials use the original contact sheets: `fx_fireflamefb03_add` (8x4),
 `fx_firetorchfb_add` (8x4), `fx_fireringfb_add` (4x4), `dotblur_add` (1x1,
@@ -749,8 +751,9 @@ volumetric fog card family: `fx_smoke_vol.dds` is one continuous white-RGB
 cloud with its shape in alpha (not a 4-frame contact sheet; emitter 6181/6182
 is volume slicing). Its `NewEmitter_2`/`_3` curves produce 5 m and 4 m
 grey-green cards (alpha 0.34 / 0.15) and should be alpha blended source-over
-with depth test on and depth write off. `Addv`/`ContactSheetAddv` stay
-additive.
+with depth test on and depth write off. Spawning the cards over a low disc
+(5 m radius, small height, flattened vertically) gives the subtle layered
+ground mist of the original instead of a single puffed billboard.
 
 Ambient NPC idles: `ambient_anim_patterns.gda` rows name patterns and list
 `anim_base.gda` ids (e.g. `arms_crossed` 802 = Arms Crossed Loop; `hands_behind_back`
