@@ -188,6 +188,9 @@ native/build/dao-area-view "<root>" --area urn200ar_ruined_temple --limit 25 \
   --distance 6 --offscreen area.bmp
 native/build/dao-area-view "<root>" --area urn200ar_ruined_temple --limit 6 \
   --idle --distance 9 --offscreen area_idle.bmp   # idle per actor (clip+phase)
+# debug-only noclip: gate with --debug, toggle N while interactive (or start with --debug-noclip)
+native/build/dao-area-view "<root>" --area den360ar_slaver_compound --interactive \
+  --rooms --props --player player_placeholder_elf_m --waypoint den360wp_player --debug
 ```
 
 Validators (exit non-zero on any divergence):
