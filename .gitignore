@@ -32,3 +32,6 @@ __pycache__/
 *.swp
 .DS_Store
 
+
+local-paths.md
+
