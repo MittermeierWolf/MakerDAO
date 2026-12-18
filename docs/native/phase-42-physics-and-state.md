@@ -16,6 +16,7 @@ marked inference. No "should be".
 ```
 dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
           →  free and on-foot camera (nav + collision) → talk (T) → choose reply (1-9)
+          →  use doors/placeables (E) or enter triggers → DoAreaTransition reloads destination at waypoint
 ```
 
 | Step | State | How it was verified |
@@ -35,7 +36,9 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
 | Light anchoring | emitter cards are bottom-anchored (not centred) and use unflipped V so hanging-lamp flames sit in their fixtures instead of below them | render at eye `-33.8 3.5 0.9`, `ctest` 39/39, `pytest` 432 (phase 42.28) |
 | Camera collision | walk eye ray-casts from the player's head to the desired orbit eye in Jolt and pulls in before walls/floor/roof, with floor-height cap; fly camera unchanged | `DAO_CAM_DEBUG=1` wall/yaw probes, pitch -1.2 floor probe, `ctest` 39/39, `pytest` 432 (phase 42.27) |
 | Talk | `T` opens, `Space` advances, `1`-`9` choose a reply, `Esc` closes | `dao: bhn100cr_guard_guard4: …` in the terminal |
-| Area transition | placeable/door USE (`E`) runs its `EventScript` (event 14, creator hero, self object), triggers fire on polygon entry; a `DoAreaTransition` result reloads the destination area at the named waypoint in both `dao-area-view` and `dao-game` (loading screen per area) | `den360ar_slaver_compound` `den360ip_to_map` → `den300ar_elven_alienage` @ `wmw_den_alienage_ne` (98.314, 117.022, 0.151617), 308-instruction VM run; headless `--use` render + `--waypoint` spawn (phase 42.30) |
+| Area transition | placeable/door USE (`E`) runs its `EventScript` (event 14, creator hero, self object), triggers fire on polygon entry; a `DoAreaTransition` result reloads the destination area at the named waypoint in both `dao-area-view` (one reused SDL/Vulkan window) and `dao-game` (loading screen per area). `--waypoint <tag>` spawns at the ARE waypoint; `--use <tag>` runs a USE script headlessly | `den360ip_to_alienage` (`placeable_core`, 366 instructions) → `den300ar_elven_alienage @ den300wp_from_compound` `(9.717, 71.702)`; `den360ip_to_map` (world-map exit) → `wmw_den_alienage_ne` `(98.314, 117.022)`, 308 instructions; hashes in `docs/reverse-engineering/phase-43-area-transitions.md` (phases 42.30/42.33) |
+| Debug noclip | `--debug` unlocks `N`: character flies through objects along the look vector (W/S + pitch, A/D strafe, Space/Q up/down), ignores Jolt/nav/camera collision, `E` still uses; `--debug-noclip` starts active. Normal play has no noclip key or HUD hint | dummy interactive runs: `--debug-noclip` moves (`travelled 0.40 m blocked 0`), simulated `N` toggles `debug noclip: on/off`; `ctest` 39/39 (phase 42.31) |
+| Window / door physics stability | standalone `dao-area-view` creates one SDL window per process and reuses it across areas; Vulkan backend is destroyed before SDL teardown; rebuilding the Jolt walk world clears `door.collision_bodies` before reattaching colliders | real Wayland Vulkan + MangoHud transition exits 0; noclip-off-then-door-open crash reproduction (exit 139) now exits 0; `den350ar_slaver_apartments` door at `(16.6, 24.2)` and `den360ar_slaver_compound` door at `(2.5, 12.9)` (phases 42.32/42.34/42.35) |
 | HUD | geometry in screen space, blending, TTF font via FreeType | 1920×1080 checked by image |
 | GPU render | Vulkan headless (`--backend vulkan --offscreen`) and window (`--present`) | captured frame + `--present` |
 
@@ -61,9 +64,15 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
 1. **Area transitions load, but world-map travel and plot-gated triggers are not yet
    complete.** `DoAreaTransition` now switches the loaded area at the requested
    waypoint (phase 42.30; placeable USE scripts carry `PLC_AT_DEST_AREA_TAG` /
-   `PLC_AT_DEST_TAG`, and the VM has the self/stack fixes to run them). Still open:
-   `"world_map"` destination travel, plot-table gating (`GetPlotEntryName`, 665),
-   and persistent world state across areas.
+   `PLC_AT_DEST_TAG`, and the VM has the self/stack fixes to run them).
+   `den360ip_to_alienage` reaches `placeable_core`'s exit waypoint
+   `den300wp_from_compound` (phase 42.33). `den360ip_to_map` is a world-map exit
+   (`SetLoadHint("world_map")`, `PLC_AT_WORLD_MAP_ACTIVE_1 = wml_den_warehouse`)
+   and currently falls back to loading `den300ar_elven_alienage @ wmw_den_alienage_ne`
+   directly. Still open: `"world_map"` destination travel, plot-table gating
+   (`GetPlotEntryName`, 665), persistent world state across areas, and normal door
+   `EventScript`s that stop at unimplemented `GetCurrentScriptName` (145) even though
+   the door opens.
 2. **The VM does not forward events** (`HandleEvent`, 121): without per-object
    script registration, what the handler would do does not happen.
 3. **The player has a body but is not yet a full party member.** Phase 42.12

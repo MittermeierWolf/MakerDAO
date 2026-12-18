@@ -43,6 +43,11 @@ decompressed resource payload returned by `ResourceManager.read_resolution`.
     (500) in addition to the routines above; with a known hero it reaches `retn`
     in 366 instructions and requests `("den300ar_elven_alienage",
     "den300wp_from_compound")`.
+- Normal `genip_door_fer_sml` doors (e.g. `den350ar_slaver_apartments` at
+  `(16.6, 24.2)`) also use `placeable_core`, but their VarTables carry no
+  destination (`GetPlaceableAction` is 0); a USE event runs 185 instructions
+  and stops at unimplemented `GetCurrentScriptName` (145), so the host opens
+  the door itself and records no transition.
 - In `den300ar_elven_alienage.are`, `den300wp_from_compound` is at
   `(9.717, 71.702, 0.000)` next to the compound door placeable
   `den300ip_to_compound` at `(8.408, 70.734, 0.242)`; that is the intended

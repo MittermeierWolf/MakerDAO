@@ -31,6 +31,32 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
     --limit 40 --offscreen native/build/scratch/check.bmp --width 1920 --height 1080
 ```
 
+Latest work (phases 42.30–42.35; details in the Work State sections below):
+
+- **Area transitions load the destination** (`DoAreaTransition`): both VMs now
+  have the stack/self fixes and the engine calls `placeable_core` and the
+  transition scripts use (`GetPartyLeader`, `GetArea`, `IsHero`, `GetPlaceableAction`,
+  `GetMainControlled`, conversions, deterministic `Random`, etc.);
+  `run_placeable_use_script` runs USE event 14 with creator = hero, self = the
+  placeable. `dao-area-view --use <tag>` and interactive `E` run the script;
+  `--waypoint <tag>` spawns at the destination ARE waypoint. `den360ip_to_alienage`
+  (compound door) exits at `den300wp_from_compound` beside the compound doorway;
+  `den360ip_to_map` is the world-map exit and still uses the `wmw_den_alienage_ne`
+  gate waypoint until world-map travel exists. Data/hashes:
+  `docs/reverse-engineering/phase-43-area-transitions.md`.
+- **Debug-only noclip:** `--debug` unlocks `N` (fly through objects, no collision/nav,
+  `E` still uses), `--debug-noclip` starts active. Normal play has no noclip key.
+  `--player` omitted now prints a note explaining the camera starts at the first
+  placed creature instead of silently looking like a slave in a cell.
+- **Lifecycle fixes:** standalone `dao-area-view` now reuses one SDL/Vulkan window
+  across areas like `dao-game`, releases the Vulkan backend before any SDL window
+  teardown, and clears `door.collision_bodies` whenever the Jolt world is rebuilt
+  (toggling noclip off) so a later door open never removes stale body ids and crashes.
+- **Known script gaps:** world-map travel and plot gating (`GetPlotEntryName`, 665)
+  are still open; normal door `EventScript`s (`placeable_core`) stop at unimplemented
+  `GetCurrentScriptName` (145) but doors open normally. Tests: `ctest` 39/39,
+  `pytest` 438, VM parity 253/253.
+
 Next steps, in order:
 
 1. ~~`dao-physics-probe`: dump `.phy`/`.opf`/`.arl` to JSON and compare with the
@@ -2420,11 +2446,12 @@ of reference and data.
   `interactive frames ...` printed. Fixed by resetting `gpu_backend` before
   destroying the SDL window (normal interactive cleanup and the window setup
   failure path).
-- **Window semantics:** standalone `dao-area-view` runs the destination in
-  the same process but creates a fresh SDL/Vulkan window for the new area;
-  `dao-game` uses one shared window with the loading screen between areas.
-  Both call the same `dao::runtime::run_area_view` and Vulkan backend, so they
-  share the same transition/rendering code.
+- **Window semantics:** at this stage standalone `dao-area-view` created a fresh
+  SDL/Vulkan window for each destination; `dao-game` already used one shared
+  window with the loading screen. Phase 42.34 later made standalone reuse one
+  shared window across transitions too. Both call the same
+  `dao::runtime::run_area_view` and Vulkan backend, so they share the same
+  transition/rendering code.
 - **Verified:** real Wayland Vulkan run with `--present`:
   `den360ar_slaver_compound` → `den300ar_elven_alienage` at
   `wmw_den_alienage_ne` completed both areas and exited `0` (no SIGSEGV);
