@@ -162,6 +162,8 @@ class Machine {
   void set_event(GameEvent event);
   void set_objects(std::map<std::string, ObjectState> objects);
   void set_state(GameState state);
+  /// Set the object whose script is running (OBJECT_SELF, encoded as const object 0).
+  void set_self(ObjectRef self);
 
   /// Execute from the first instruction until ``retn`` at the top frame.
   [[nodiscard]] ExecutionResult run(std::span<const std::byte> data);
@@ -192,13 +194,14 @@ class Machine {
   std::optional<GameEvent> event_;
   std::map<std::string, ObjectState> objects_;
   GameState state_;
+  ObjectRef self_ref_;
+  std::uint64_t random_state_ = 1;
   std::size_t max_instructions_ = 200'000;
 
   std::vector<Value> stack_;
   std::int64_t sp_ = 0;
   std::int64_t bp_ = 0;
   std::vector<std::size_t> returns_;
-  std::vector<std::int64_t> saved_bps_;
   std::size_t pc_ = 0;
   ExecutionResult result_;
   std::map<std::size_t, const NcsInstruction*> instructions_;

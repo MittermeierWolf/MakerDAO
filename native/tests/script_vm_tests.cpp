@@ -241,6 +241,51 @@ void test_send_game_event_records_the_call() {
   CHECK(event.object_tag.empty());
 }
 
+void test_unary_neg_pops_one_operand() {
+  // const int 5; neg; retn
+  const auto bytes = from_hex("4e43532056312e30420000001704030000000519002000");
+  const auto script = dao::content::read_ncs_bytes(bytes, "neg.ncs");
+  Machine machine(script, {});
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(machine.stack_depth() == 1);
+  CHECK(machine.top().kind == ValueKind::integer);
+  CHECK(machine.top().integer == -5);
+}
+
+void test_do_area_transition_records_area_then_waypoint() {
+  // const string "wp"; const string "ar"; action DoAreaTransition argc 2; retn
+  const auto bytes =
+      from_hex("4e43532056312e304200000020040500027770040500026172050302e9022000");
+  const auto script = dao::content::read_ncs_bytes(bytes, "transition.ncs");
+  Machine machine(script, {});
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(result.transitions.size() == 1);
+  CHECK(result.transitions[0].area == "ar");
+  CHECK(result.transitions[0].waypoint == "wp");
+  CHECK(machine.top().kind == ValueKind::integer);
+  CHECK(machine.top().integer == 1);
+}
+
+void test_placeable_action_reads_object_self_variables() {
+  // const object 0; action GetPlaceableAction argc 1; retn
+  const auto bytes = from_hex("4e43532056312e30420000001a04060000000005030098012000");
+  const auto script = dao::content::read_ncs_bytes(bytes, "placeable_action.ncs");
+  Machine machine(script, {});
+  ObjectState state;
+  state.tag = "door";
+  state.kind = "placeable";
+  state.variables["PLC_AT_DEST_AREA_TAG"] = "dest_area";
+  state.variables["PLC_AT_DEST_TAG"] = "dest_wp";
+  machine.set_objects({{state.tag, state}});
+  machine.set_self(ObjectRef{"door", "placeable"});
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(machine.top().kind == ValueKind::integer);
+  CHECK(machine.top().integer == 15);
+}
+
 }  // namespace
 
 int main() {
@@ -254,7 +299,10 @@ int main() {
     test_substring_and_findsubstring_are_exact();
     test_get_object_by_tag_answers_from_the_registry();
     test_send_game_event_records_the_call();
-    std::cout << "script-vm: 9 checks passed\n";
+    test_unary_neg_pops_one_operand();
+    test_do_area_transition_records_area_then_waypoint();
+    test_placeable_action_reads_object_self_variables();
+    std::cout << "script-vm: 12 checks passed\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "script-vm: " << error.what() << "\n";

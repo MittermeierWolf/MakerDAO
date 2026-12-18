@@ -82,6 +82,62 @@ GET_LOCAL_STRING = 69
 SET_LOCAL_INT = 64
 SET_LOCAL_STRING = 70
 
+#: ``object GetMainControlled()``: the hero in a single-character runtime.
+GET_MAIN_CONTROLLED = 168
+#: Text / numeric conversion helpers.
+TO_STRING = 149
+INT_TO_STRING = 50
+FLOAT_TO_INT = 49
+#: ``int GetPlaceableAction(object)``; ``PLACEABLE_ACTION_AREA_TRANSITION`` is 15
+#: in ``script.ldf``, which is what a placeable carrying destination variables reports.
+GET_PLACEABLE_ACTION = 152
+SET_PLACEABLE_ACTION_RESULT = 151
+#: ``void SetLoadHint(int, int)``, ``void SetWorldMapLocationStatus(...)``.
+SET_LOAD_HINT = 322
+SET_WORLD_MAP_LOCATION_STATUS = 753
+#: Plot table queries: this runtime has no plot table, so flags read unset (0) and
+#: names read empty; the routines still return their declared types.
+GET_PLOT_ENTRY_NAME = 665
+GET_PLOT_RESREF = 742
+GET_PARTY_PLOT_FLAG = 660
+GET_PLOT_FLAG_NAME = 743
+#: 2DA table queries: no 2DA tables are loaded yet; rows are 0 and strings empty.
+GET_M2DA_ROWS = 11
+GET_M2DA_ROW_ID_FROM_ROW_INDEX = 856
+GET_M2DA_INT = 667
+GET_M2DA_FLOAT = 138
+GET_M2DA_STRING = 9
+GET_STRING_BY_STRING_ID = 179
+LOG_TRACE = 143
+GET_GAME_MODE = 529
+GET_CREATURE_PROPERTY = 738
+EVENT = 106
+SET_EVENT_STRING = 120
+SIGNAL_EVENT = 105
+RANDOM = 25
+GET_ARRAY_SIZE = 708
+SET_OBJECT_ACTIVE = 140
+APPLY_EFFECT_VISUAL_EFFECT = 635
+DISPLAY_STATUS_MESSAGE = 747
+DISPLAY_FLOATY_MESSAGE = 744
+DISPLAY_PORTRAIT_MESSAGE = 770
+IS_DEAD = 237
+IS_OBJECT_HOSTILE = 468
+IS_CONTROLLED = 714
+GET_APPEARANCE_TYPE = 150
+GET_STEALTH_ENABLED = 759
+GET_DEBUG_HELPERS_ENABLED = 331
+
+#: Engine functions declared ``void``: per the engine's command handlers they leave no
+#: value on the stack. Pushing one for them shifted every later SP-relative local access.
+VOID_ROUTINES = frozenset({
+    SET_LOCAL_INT, SET_LOCAL_STRING, HANDLE_EVENT, SEND_GAME_EVENT_RUN_DATABASE,
+    SET_MUSIC_INTENSITY, SET_LOAD_HINT, SET_WORLD_MAP_LOCATION_STATUS,
+    SET_PLACEABLE_ACTION_RESULT, LOG_TRACE, SIGNAL_EVENT, SET_OBJECT_ACTIVE,
+    APPLY_EFFECT_VISUAL_EFFECT, DISPLAY_STATUS_MESSAGE, DISPLAY_FLOATY_MESSAGE,
+    DISPLAY_PORTRAIT_MESSAGE,
+})
+
 ROUTINE_NAMES = {
     IS_FOLLOWER: "IsFollower",
     GET_OBJECT_ACTIVE: "GetObjectActive",
@@ -273,7 +329,8 @@ class Machine:
                  max_instructions: int = 200_000,
                  event: GameEvent | None = None,
                  objects: dict[str, ObjectState] | None = None,
-                 state: GameState | None = None) -> None:
+                 state: GameState | None = None,
+                 self_object: ObjectRef | None = None) -> None:
         self.script = script
         self.data = b""  # filled by run() from the caller's payload
         self.variables = dict(variables)
@@ -281,6 +338,12 @@ class Machine:
         self.objects = dict(objects or {})
         self.state = state or GameState()
         self.max_instructions = max_instructions
+        # ``const object 0`` in a script means OBJECT_SELF (the object whose script is
+        # running); ``const object 1`` means OBJECT_INVALID. The engine maps 0 to the
+        # executing object's id; keeping that mapping here lets GetLocal*/object queries
+        # see the right object instead of an invalid reference.
+        self.self_ref = self_object or ObjectRef()
+        self.random_state = 1
         # The engine keeps a preallocated stack and moves a pointer: ``cpdownsp``
         # writes a slot without freeing, and ``movsp`` is what frees. Modelling the
         # stack as a plain list that deletes on copy loses the value the compiler
@@ -330,10 +393,29 @@ class Machine:
         self.sp -= 1
         return self.stack[self.sp]
 
+    def set_self(self, self_object: ObjectRef) -> None:
+        """Set OBJECT_SELF's object reference for the next/current run."""
+        self.self_ref = self_object
+
+    def _variable_text(self, name: str) -> str:
+        """Read one local variable's textual form (string or decimal integer)."""
+        if name not in self.variables:
+            return ""
+        stored = self.variables[name]
+        if hasattr(stored, "value"):
+            stored = stored.value
+        if isinstance(stored, bool):
+            return "1" if stored else "0"
+        if isinstance(stored, int):
+            return str(stored)
+        return str(stored)
+
     def _object_state(self, value: Value) -> ObjectState | None:
         """Resolve a script object value to what the runtime knows about it."""
         data = value.data
         if isinstance(data, ObjectRef):
+            if not data.tag:
+                return None
             if data.tag in self.objects:
                 return self.objects[data.tag]
             return ObjectState(tag=data.tag, kind=data.kind, active=True)
@@ -384,7 +466,7 @@ class Machine:
             # Single-character party: the runtime has one actor, so a creature's party is
             # that creature. Mirrors the native Machine.
             target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
-            if target.type == TYPE_OBJECT and isinstance(target.data, ObjectRef) and target.data.tag:
+            if target.kind == TYPE_OBJECT and isinstance(target.data, ObjectRef) and target.data.tag:
                 return target
             return Value(TYPE_OBJECT, ObjectRef())
         if routine == DO_AREA_TRANSITION:
@@ -525,6 +607,89 @@ class Machine:
             self.variables[name] = value.data
             self.result.writes.append((ROUTINE_NAMES[routine], name))
             return _int(1)
+        if routine == GET_MAIN_CONTROLLED:
+            hero = self.state.hero_tag
+            return Value(TYPE_OBJECT, ObjectRef(tag=hero, kind="creature") if hero else ObjectRef())
+        if routine in (TO_STRING, INT_TO_STRING, FLOAT_TO_INT):
+            value = arguments[0] if arguments else _int(0)
+            if routine == FLOAT_TO_INT:
+                data = value.data
+                if isinstance(data, float):
+                    return _int(int(data))
+                if isinstance(data, int):
+                    return _int(data)
+                return _int(0)
+            if routine == INT_TO_STRING:
+                data = value.data
+                if isinstance(data, bool):
+                    return _text("1" if data else "0")
+                if isinstance(data, float):
+                    return _text(str(int(data)))
+                if isinstance(data, int):
+                    return _text(str(data))
+                return _text(str(data))
+            data = value.data
+            if isinstance(data, ObjectRef):
+                return _text(data.tag)
+            if isinstance(data, GameEvent):
+                return _text(data.kind)
+            if isinstance(data, float):
+                return _text(format(data, "g"))
+            if isinstance(data, bool):
+                return _text("1" if data else "0")
+            return _text(str(data))
+        if routine == GET_PLACEABLE_ACTION:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            state = self._object_state(target)
+            variables: dict[str, object] = {}
+            if state is not None and state.variables:
+                variables = state.variables
+            elif isinstance(target.data, ObjectRef) and target.data.tag == self.self_ref.tag:
+                variables = self.variables
+            area = str(variables.get("PLC_AT_DEST_AREA_TAG", ""))
+            waypoint = str(variables.get("PLC_AT_DEST_TAG", ""))
+            if area.strip() and area.strip().lower() != "none" and waypoint.strip() and \
+                    waypoint.strip().lower() != "none":
+                return _int(15)  # PLACEABLE_ACTION_AREA_TRANSITION
+            return _int(0)
+        if routine in (GET_PLOT_ENTRY_NAME, GET_PARTY_PLOT_FLAG, GET_M2DA_ROWS,
+                       GET_M2DA_ROW_ID_FROM_ROW_INDEX, GET_M2DA_INT, GET_ARRAY_SIZE,
+                       GET_GAME_MODE, IS_DEAD, IS_OBJECT_HOSTILE, IS_CONTROLLED,
+                       GET_APPEARANCE_TYPE, GET_STEALTH_ENABLED, GET_DEBUG_HELPERS_ENABLED):
+            if routine == IS_CONTROLLED:
+                target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+                state = self._object_state(target)
+                tag = state.tag if state is not None else ""
+                return _int(1 if self.state.hero_tag and tag == self.state.hero_tag else 0)
+            return _int(0)
+        if routine in (GET_PLOT_RESREF, GET_PLOT_FLAG_NAME, GET_M2DA_STRING,
+                       GET_STRING_BY_STRING_ID):
+            return _text("")
+        if routine == GET_M2DA_FLOAT:
+            return Value(TYPE_FLOAT, 0.0)
+        if routine == GET_CREATURE_PROPERTY:
+            return Value(TYPE_FLOAT, 0.0)
+        if routine == RANDOM:
+            # ``int Random(int nMaxInteger)``: a fixed-seed LCG, identical in both VMs, so
+            # repeatability is testable. The engine's own generator is not reproduced.
+            limit = int(arguments[0].data) if arguments and isinstance(
+                arguments[0].data, (int, float)) else 0
+            self.random_state = (self.random_state * 1103515245 + 12345) & 0x7FFFFFFF
+            return _int(self.random_state % limit if limit > 0 else 0)
+        if routine == EVENT:
+            event_type = int(arguments[0].data) if arguments and isinstance(
+                arguments[0].data, (int, float)) else 0
+            return Value(TYPE_EVENT, GameEvent(kind="script", type_id=event_type))
+        if routine == SET_EVENT_STRING:
+            return arguments[0] if arguments else Value(TYPE_EVENT, GameEvent())
+        if routine in (LOG_TRACE, SET_LOAD_HINT, SET_PLACEABLE_ACTION_RESULT,
+                       SET_WORLD_MAP_LOCATION_STATUS, SIGNAL_EVENT, SET_OBJECT_ACTIVE,
+                       APPLY_EFFECT_VISUAL_EFFECT, DISPLAY_STATUS_MESSAGE,
+                       DISPLAY_FLOATY_MESSAGE, DISPLAY_PORTRAIT_MESSAGE):
+            # Acknowledged, not simulated: logging, load hints, world-map status and
+            # visual effects have no runtime counterpart yet. Returned value is ignored
+            # because these are void routines.
+            return _int(0)
         raise UnimplementedRoutine(routine, f" at offset {self.pc}")
 
     # -- execution -------------------------------------------------------
@@ -554,7 +719,10 @@ class Machine:
                 routine = struct.unpack_from(">H", data, start + 2)[0]
                 argc = data[start + 4]
                 value = self._call(routine, argc)
-                self._push(value)
+                # Declared-void engine commands leave nothing on the stack; pushing a
+                # placeholder shifted every later SP-relative local access.
+                if routine not in VOID_ROUTINES:
+                    self._push(value)
             elif opcode == OP_CPTOPSP:
                 # Both operands are byte counts relative to the stack pointer, so a
                 # 4-byte word is one slot: ``size`` is bytes, not slots.
@@ -644,14 +812,23 @@ class Machine:
                 value = self._pop()
                 self._push(_int(~int(value.data)))
             elif opcode == 0x2A:  # savebp
-                self._bps = getattr(self, "_bps", [])
-                self._bps.append(getattr(self, "bp", 0))
+                # The engine pushes the old BP onto the operand stack and points BP at
+                # that cell; the cell is part of the frame SP-relative offsets count from.
+                old_bp = getattr(self, "bp", 0)
+                old_sp = self.sp
+                self._push(_int(old_bp))
+                self.bp = old_sp
             elif opcode == 0x2B:  # restorebp
-                self._bps = getattr(self, "_bps", [])
-                self.bp = self._bps.pop() if self._bps else 0
+                value = self._pop()
+                self.bp = int(value.data) if isinstance(value.data, (int, float)) else 0
             elif opcode in (0x28, 0x29):  # decbp / incbp
-                delta = struct.unpack_from(">i", data, start + 2)[0]
-                self.bp = getattr(self, "bp", 0) + (-delta if opcode == 0x28 else delta)
+                # These adjust an integer cell BP-relative (not the BP register itself).
+                offset_bytes = struct.unpack_from(">i", data, start + 2)[0]
+                index = getattr(self, "bp", 0) + offset_bytes // 4
+                if 0 <= index < len(self.stack):
+                    cell = self.stack[index]
+                    current = cell.data if isinstance(cell.data, (int, float)) else 0
+                    self.stack[index] = _int(int(current) + (-1 if opcode == 0x28 else 1))
             elif opcode in (0x26, 0x27):  # cpdownbp / cptopbp
                 offset_bytes = struct.unpack_from(">i", data, start + 2)[0]
                 size_bytes = struct.unpack_from(">h", data, start + 6)[0]
@@ -693,7 +870,16 @@ class Machine:
             length = struct.unpack_from(">H", data, start + 2)[0]
             self._push(_text(data[start + 4:start + 4 + length].decode("latin-1")))
         elif kind == TYPE_OBJECT:
-            self._push(Value(TYPE_OBJECT, struct.unpack_from(">i", data, start + 2)[0]))
+            value = struct.unpack_from(">i", data, start + 2)[0]
+            if value == 0 and self.self_ref.tag:
+                self._push(Value(TYPE_OBJECT, self.self_ref))
+            elif value == 0:
+                self._push(Value(TYPE_OBJECT, ObjectRef()))
+            elif value == 1:
+                # OBJECT_INVALID; the engine pushes 0xFFFFFFFF for it.
+                self._push(Value(TYPE_OBJECT, ObjectRef()))
+            else:
+                self._push(Value(TYPE_OBJECT, ObjectRef(tag=f"#id{value}", kind="unknown")))
         else:
             raise ScriptVmError(f"const with unknown type 0x{kind:02x} at {start}")
 
@@ -713,6 +899,20 @@ class Machine:
                 )
 
     def _arithmetic(self, opcode: int) -> None:
+        # ``neg`` (0x19) is unary: it pops ONE operand, not two. Treating it like a
+        # binary op consumed an extra stack cell (the frame's low local) on every neg.
+        if opcode == 0x19:
+            value = self._pop()
+            if value.kind not in (TYPE_INT, TYPE_FLOAT):
+                raise ScriptVmError(
+                    f"arithmetic opcode 0x{opcode:02x} at offset {self.pc}: "
+                    f"operand of type 0x{value.kind:02x} is not numeric"
+                )
+            if value.kind == TYPE_FLOAT:
+                self._push(Value(TYPE_FLOAT, -value.data))
+            else:
+                self._push(_int(-int(value.data)))
+            return
         right = self._pop()
         left = self._pop()
         # ``add`` on two strings is concatenation — the language allows it, so it is not
@@ -733,7 +933,7 @@ class Machine:
         elif opcode == 0x18:
             value = a % b if b else 0
         else:
-            value = -a
+            raise ScriptVmError(f"unsupported arithmetic opcode 0x{opcode:02x}")
         kind = TYPE_FLOAT if isinstance(value, float) else TYPE_INT
         self._push(Value(kind, value))
 

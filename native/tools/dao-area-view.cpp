@@ -1259,25 +1259,28 @@ struct WalkBody {
 
 /// The host's reaction to the player entering a trigger volume: join the ARE
 /// row to its ``.utt`` template, run its ``EventScript`` with the VM's
-/// ``EVENT_TYPE_ENTER`` (8) event and report what the script did. Transitions
-/// are recorded by the VM, not performed here.
-void fire_trigger_volume(const ResourceManager& manager, const dao::world::AreaObjects& area,
-                         const dao::world::TriggerVolume& volume, std::string_view area_name) {
+/// ``EVENT_TYPE_ENTER`` (8) event and report what the script did. Returns the
+/// ``DoAreaTransition`` requests so the interactive host can load the destination.
+std::vector<dao::content::AreaTransitionRequest> fire_trigger_volume(
+    const ResourceManager& manager, const dao::world::AreaObjects& area,
+    const dao::world::TriggerVolume& volume, std::string_view area_name,
+    const std::string& hero_tag) {
   const auto& object = area.objects[volume.object_index];
   try {
     const auto template_resolution = manager.resolve(volume.template_resref + ".utt");
     if (template_resolution.missing()) {
       std::printf("    template %s.utt missing\n", volume.template_resref.c_str());
-      return;
+      return {};
     }
     const auto state =
         dao::world::build_trigger_state(object, manager.read_resolution(template_resolution));
     if (state.event_script.empty()) {
       std::printf("    template %s.utt names no EventScript\n", volume.template_resref.c_str());
-      return;
+      return {};
     }
     dao::content::GameState game_state;
     game_state.module = std::string(area_name);
+    game_state.hero_tag = hero_tag;
     const auto run = dao::world::run_trigger_event(state, object, manager, game_state, 8);
     std::printf(
         "    event trigger_enter script %s instructions %zu halted %s decisions %zu writes %zu "
@@ -1291,8 +1294,59 @@ void fire_trigger_volume(const ResourceManager& manager, const dao::world::AreaO
       std::printf("    transition %s -> %s\n", transition.area.c_str(),
                   transition.waypoint.c_str());
     }
+    return run.result.transitions;
   } catch (const std::exception& error) {
     std::printf("    trigger %s failed: %s\n", volume.tag.c_str(), error.what());
+    return {};
+  }
+}
+
+/// Run a placeable's ``EventScript`` with EVENT_TYPE_USE when the player uses it.
+/// Returns that script's ``DoAreaTransition`` requests (empty when it did not ask).
+std::vector<dao::content::AreaTransitionRequest> fire_placeable_use(
+    const ResourceManager& manager, const dao::world::AreaObjects& area,
+    std::size_t object_index, std::string_view area_name, const std::string& hero_tag) {
+  if (object_index >= area.objects.size()) {
+    return {};
+  }
+  const auto& object = area.objects[object_index];
+  try {
+    if (!object.template_resref.has_value() || object.template_resref->empty()) {
+      return {};
+    }
+    const auto template_resolution = manager.resolve(*object.template_resref + ".utp");
+    if (template_resolution.missing()) {
+      std::printf("    template %s.utp missing\n", object.template_resref->c_str());
+      return {};
+    }
+    const auto state = dao::world::build_object_script_state(
+        object, manager.read_resolution(template_resolution), *object.template_resref + ".utp");
+    if (state.event_script.empty()) {
+      std::printf("    template %s.utp names no EventScript\n", object.template_resref->c_str());
+      return {};
+    }
+    dao::content::GameState game_state;
+    game_state.module = std::string(area_name);
+    game_state.hero_tag = hero_tag;
+    const auto run = dao::world::run_placeable_use_script(state, object, manager, game_state, 14);
+    std::printf(
+        "    event placeable_use script %s instructions %zu halted %s decisions %zu writes %zu "
+        "transitions %zu\n",
+        state.event_script.c_str(), run.result.instructions, run.result.halted.c_str(),
+        run.result.decisions.size(), run.result.writes.size(), run.result.transitions.size());
+    if (!run.error.empty()) {
+      std::printf("    error %s\n", run.error.c_str());
+    }
+    for (const auto& transition : run.result.transitions) {
+      std::printf("    transition %s -> %s\n", transition.area.c_str(),
+                  transition.waypoint.c_str());
+    }
+    return run.result.transitions;
+  } catch (const std::exception& error) {
+    std::printf("    placeable %s failed: %s\n",
+                object.tag.value_or(object.template_resref.value_or("<object>")).c_str(),
+                error.what());
+    return {};
   }
 }
 
@@ -3037,7 +3091,7 @@ struct LoadingHandoffAwaiter {
 }  // namespace
 
 AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
-                           LoadingHandoff* handoff) {
+                           LoadingHandoff* handoff, dao::runtime::AreaTransitionOutcome* transition) {
 #ifndef DAO_HAVE_SDL
   (void)shared_window;
 #endif
@@ -3061,6 +3115,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     co_return 2;
   }
   std::string area_name;
+  // ``--waypoint <tag>`` places the player on that ARE waypoint; area transitions
+  // pass the destination waypoint from the script's DoAreaTransition call.
+  std::string spawn_waypoint;
+  // ``--use <tag>`` runs that placeable's USE event script and exits; if the script
+  // asks for a transition the host reloads the destination (headless verification).
+  std::string use_object_tag;
   std::string output;
   int limit = 40;
   int width = 1024;
@@ -3121,6 +3181,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     const std::string_view argument = argv[index];
     if (argument == "--area" && index + 1 < argc) {
       area_name = argv[++index];
+    } else if (argument == "--waypoint" && index + 1 < argc) {
+      spawn_waypoint = argv[++index];
+    } else if (argument == "--use" && index + 1 < argc) {
+      use_object_tag = argv[++index];
     } else if (argument == "--props") {
       render_props = true;
       scene_flags_explicit = true;
@@ -3248,8 +3312,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   }
   if (area_name.empty() ||
       (output.empty() && !interactive && floor_probes.empty() && walk_test_steps <= 0 &&
-       !path_query)) {
-    std::cerr << "dao-area-view: --area and (--offscreen, --interactive or --floor) are required\n";
+       !path_query && use_object_tag.empty())) {
+    std::cerr << "dao-area-view: --area and (--offscreen, --interactive, --use or --floor) "
+                 "are required\n";
     co_return 2;
   }
 
@@ -3279,6 +3344,41 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     }
     const auto area = dao::world::read_area_objects_from_rim(
         manager.root() / area_resolution.winner->container, area_resolution.winner->name);
+
+    if (!use_object_tag.empty()) {
+      const auto equal_tag = [](std::string a, std::string b) {
+        std::transform(a.begin(), a.end(), a.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::transform(b.begin(), b.end(), b.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return a == b;
+      };
+      std::optional<std::size_t> index;
+      for (std::size_t object_index = 0; object_index < area.objects.size(); ++object_index) {
+        const auto& object = area.objects[object_index];
+        if (object.tag.has_value() && equal_tag(*object.tag, use_object_tag)) {
+          index = object_index;
+          break;
+        }
+      }
+      if (!index.has_value()) {
+        std::cerr << "dao-area-view: object '" << use_object_tag << "' not found in area "
+                  << area_name << '\n';
+        co_return 1;
+      }
+      const auto requested =
+          fire_placeable_use(manager, area, *index, area.tag.value_or(area_name),
+                             player_template);
+      for (const auto& request : requested) {
+        if (!request.area.empty() && request.area != "world_map" && transition != nullptr) {
+          transition->requested = true;
+          transition->area = request.area;
+          transition->waypoint = request.waypoint;
+          break;
+        }
+      }
+      co_return 0;
+    }
 
     const auto appearance_resolution = manager.resolve("apr_base.gda");
     if (appearance_resolution.missing()) {
@@ -5109,7 +5209,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
 
         fire_trigger_volume(manager, area, trigger_volumes[crossing.volume_index],
-                            area.tag.value_or(area_name));
+                            area.tag.value_or(area_name), player_template);
       }
       co_return 0;
     }
@@ -5597,13 +5697,50 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // back from the renderer's Y-up space.
     PlayerBody player_body;
     std::array<double, 3> player_start{0.0, 0.0, 0.0};
-    if (has_look_at) {
+    double spawn_yaw = 0.0;
+    if (!spawn_waypoint.empty()) {
+      const auto same_tag = [&](const std::optional<std::string>& tag) {
+        if (!tag.has_value()) {
+          return false;
+        }
+        auto a = *tag;
+        auto b = spawn_waypoint;
+        std::transform(a.begin(), a.end(), a.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::transform(b.begin(), b.end(), b.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return a == b;
+      };
+      const dao::world::AreaObject* waypoint = nullptr;
+      for (const auto& object : area.objects) {
+        if (object.kind == "waypoint" && same_tag(object.tag)) {
+          waypoint = &object;
+          break;
+        }
+      }
+      if (waypoint == nullptr) {
+        std::cerr << "dao-area-view: waypoint '" << spawn_waypoint << "' not found in area "
+                  << area_name << '\n';
+        co_return 1;
+      }
+      player_start = waypoint->position;
+      // Waypoint orientation is a Z-up quaternion (x, y, z, w); its yaw is the
+      // heading around Z, matching the player body's yaw convention.
+      spawn_yaw = 2.0 * std::atan2(waypoint->orientation[2], waypoint->orientation[3]);
+      std::cout << "spawn waypoint " << spawn_waypoint << " at " << player_start[0] << " "
+                << player_start[1] << " " << player_start[2] << " yaw " << spawn_yaw << '\n';
+    } else if (has_look_at) {
       player_start = look_at;
     } else if (!creatures.empty()) {
       player_start = creatures.front()->position;
     } else {
       player_start = {static_cast<double>(center_x), -static_cast<double>(center_z),
                       static_cast<double>(center_y)};
+    }
+    if (interactive && player_template.empty()) {
+      std::cout << "note: --player not given, so no player body is drawn and the camera starts "
+                   "at the area's first placed creature; pass --player <utc> and/or "
+                   "--waypoint <tag>\n";
     }
     if (!player_template.empty()) {
       std::string player_error;
@@ -6109,7 +6246,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       double player_x = player_start[0];
       double player_y = player_start[1];
       double player_z = player_start[2];
-      double player_yaw = 0.0;
+      double player_yaw = spawn_yaw;
       bool player_moving = false;
       // The original game jogs by default; Keypad / toggles between walk and jog.
       bool jogging = true;
@@ -6611,6 +6748,21 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 }
                 std::printf("door %s %s\n", door.tag.c_str(),
                             door.open ? "opened" : "closed");
+                std::fflush(stdout);
+                const auto requested = fire_placeable_use(
+                    manager, area, door.object_index, area.tag.value_or(area_name),
+                    player_template);
+                for (const auto& request : requested) {
+                  if (!request.area.empty() && request.area != "world_map" && transition != nullptr) {
+                    transition->requested = true;
+                    transition->area = request.area;
+                    transition->waypoint = request.waypoint;
+                    running = false;
+                    std::printf("area transition requested: %s @ %s\n", request.area.c_str(),
+                                request.waypoint.c_str());
+                    break;
+                  }
+                }
               }
               std::fflush(stdout);
             } else if (nearest_prop >= 0) {
@@ -6619,6 +6771,21 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 std::printf("%s is locked\n", prop.tag.c_str());
               } else {
                 std::printf("used %s\n", prop.tag.c_str());
+                std::fflush(stdout);
+                const auto requested = fire_placeable_use(
+                    manager, area, prop.object_index, area.tag.value_or(area_name),
+                    player_template);
+                for (const auto& request : requested) {
+                  if (!request.area.empty() && request.area != "world_map" && transition != nullptr) {
+                    transition->requested = true;
+                    transition->area = request.area;
+                    transition->waypoint = request.waypoint;
+                    running = false;
+                    std::printf("area transition requested: %s @ %s\n", request.area.c_str(),
+                                request.waypoint.c_str());
+                    break;
+                  }
+                }
               }
               std::fflush(stdout);
             } else {
@@ -6668,7 +6835,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               }
             }
           }
-          if (triggers_ready) {
+          if (triggers_ready && !(transition != nullptr && transition->requested)) {
             for (std::size_t index = 0; index < trigger_volumes.size(); ++index) {
               const bool inside = dao::world::trigger_contains(
                   trigger_volumes[index], player_x, player_y);
@@ -6676,8 +6843,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 std::printf("trigger entered: %s at (%.2f, %.2f)\n",
                             trigger_volumes[index].tag.c_str(), player_x, player_y);
                 std::fflush(stdout);
-                fire_trigger_volume(manager, area, trigger_volumes[index],
-                                    area.tag.value_or(area_name));
+                const auto requested = fire_trigger_volume(
+                    manager, area, trigger_volumes[index], area.tag.value_or(area_name),
+                    player_template);
+                for (const auto& request : requested) {
+                  if (!request.area.empty() && request.area != "world_map" && transition != nullptr) {
+                    transition->requested = true;
+                    transition->area = request.area;
+                    transition->waypoint = request.waypoint;
+                    running = false;
+                    std::printf("area transition requested: %s @ %s\n", request.area.c_str(),
+                                request.waypoint.c_str());
+                    break;
+                  }
+                }
                 std::fflush(stdout);
               }
               trigger_inside[index] = inside;
@@ -6916,10 +7095,53 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
 
 #ifndef DAO_AREA_VIEW_NO_MAIN
 int main(int argc, char** argv) {
-  auto task = dao::runtime::run_area_view(argc, argv, nullptr);
-  while (!task.done()) {
-    task.resume();
+  std::vector<std::string> args;
+  args.reserve(static_cast<std::size_t>(argc));
+  for (int index = 0; index < argc; ++index) {
+    args.emplace_back(argv[index]);
   }
-  return task.result();
+  for (;;) {
+    std::vector<char*> pointers;
+    pointers.reserve(args.size());
+    for (auto& argument : args) {
+      pointers.push_back(argument.data());
+    }
+    dao::runtime::AreaTransitionOutcome transition;
+    auto task = dao::runtime::run_area_view(static_cast<int>(pointers.size()), pointers.data(),
+                                            nullptr, nullptr, &transition);
+    while (!task.done()) {
+      task.resume();
+    }
+    const int status = task.result();
+    if (status != 0 || !transition.requested || transition.area.empty()) {
+      return status;
+    }
+    std::printf("loading destination area %s", transition.area.c_str());
+    if (!transition.waypoint.empty()) {
+      std::printf(" at waypoint %s", transition.waypoint.c_str());
+    }
+    std::printf("\n");
+    std::fflush(stdout);
+    std::vector<std::string> next;
+    if (args.size() >= 2) {
+      next.push_back(args[0]);
+      next.push_back(args[1]);
+    }
+    for (std::size_t index = 2; index < args.size(); ++index) {
+      if ((args[index] == "--area" || args[index] == "--waypoint" || args[index] == "--use") &&
+          index + 1 < args.size()) {
+        ++index;
+        continue;
+      }
+      next.push_back(args[index]);
+    }
+    next.push_back("--area");
+    next.push_back(transition.area);
+    if (!transition.waypoint.empty()) {
+      next.push_back("--waypoint");
+      next.push_back(transition.waypoint);
+    }
+    args = std::move(next);
+  }
 }
 #endif

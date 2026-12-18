@@ -35,6 +35,7 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
 | Light anchoring | emitter cards are bottom-anchored (not centred) and use unflipped V so hanging-lamp flames sit in their fixtures instead of below them | render at eye `-33.8 3.5 0.9`, `ctest` 39/39, `pytest` 432 (phase 42.28) |
 | Camera collision | walk eye ray-casts from the player's head to the desired orbit eye in Jolt and pulls in before walls/floor/roof, with floor-height cap; fly camera unchanged | `DAO_CAM_DEBUG=1` wall/yaw probes, pitch -1.2 floor probe, `ctest` 39/39, `pytest` 432 (phase 42.27) |
 | Talk | `T` opens, `Space` advances, `1`-`9` choose a reply, `Esc` closes | `dao: bhn100cr_guard_guard4: …` in the terminal |
+| Area transition | placeable/door USE (`E`) runs its `EventScript` (event 14, creator hero, self object), triggers fire on polygon entry; a `DoAreaTransition` result reloads the destination area at the named waypoint in both `dao-area-view` and `dao-game` (loading screen per area) | `den360ar_slaver_compound` `den360ip_to_map` → `den300ar_elven_alienage` @ `wmw_den_alienage_ne` (98.314, 117.022, 0.151617), 308-instruction VM run; headless `--use` render + `--waypoint` spawn (phase 42.30) |
 | HUD | geometry in screen space, blending, TTF font via FreeType | 1920×1080 checked by image |
 | GPU render | Vulkan headless (`--backend vulkan --offscreen`) and window (`--present`) | captured frame + `--present` |
 
@@ -52,15 +53,17 @@ dao-game  →  real menu (startmenu2.gfx) → choose origin → area loaded
 ### Tests (current state)
 
 - `ctest --test-dir native/build` → **39/39**.
-- `.venv/bin/pytest` → **432**.
+- `.venv/bin/pytest` → **437**.
 - Python↔C++ parity of the script VM: 253/253 scripts.
 
 ### Known gaps (order of importance)
 
-1. **There is no area transition.** The action exists (`DoAreaTransition`, 745) and the VM already
-   records the request, but the host does not load the destination area and no castle
-   trigger comes to request it with `EVENT_TYPE_ENTER` — the real path goes through the
-   plot table (`GetPlotEntryName`, 665).
+1. **Area transitions load, but world-map travel and plot-gated triggers are not yet
+   complete.** `DoAreaTransition` now switches the loaded area at the requested
+   waypoint (phase 42.30; placeable USE scripts carry `PLC_AT_DEST_AREA_TAG` /
+   `PLC_AT_DEST_TAG`, and the VM has the self/stack fixes to run them). Still open:
+   `"world_map"` destination travel, plot-table gating (`GetPlotEntryName`, 665),
+   and persistent world state across areas.
 2. **The VM does not forward events** (`HandleEvent`, 121): without per-object
    script registration, what the handler would do does not happen.
 3. **The player has a body but is not yet a full party member.** Phase 42.12

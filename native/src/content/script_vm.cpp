@@ -1,9 +1,11 @@
 #include "dao/content/script_vm.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -53,6 +55,81 @@ constexpr std::uint16_t kDoAreaTransition = 745;
 constexpr std::uint16_t kGetLocalString = 69;
 constexpr std::uint16_t kSetLocalInt = 64;
 constexpr std::uint16_t kSetLocalString = 70;
+/// ``object GetMainControlled()``: the hero in this single-character runtime.
+constexpr std::uint16_t kGetMainControlled = 168;
+constexpr std::uint16_t kToString = 149;
+constexpr std::uint16_t kIntToString = 50;
+constexpr std::uint16_t kFloatToInt = 49;
+/// ``int GetPlaceableAction(object)``: 15 is PLACEABLE_ACTION_AREA_TRANSITION.
+constexpr std::uint16_t kGetPlaceableAction = 152;
+constexpr std::uint16_t kSetPlaceableActionResult = 151;
+constexpr std::uint16_t kSetLoadHint = 322;
+constexpr std::uint16_t kSetWorldMapLocationStatus = 753;
+constexpr std::uint16_t kGetPlotEntryName = 665;
+constexpr std::uint16_t kGetPlotResRef = 742;
+constexpr std::uint16_t kGetPartyPlotFlag = 660;
+constexpr std::uint16_t kGetPlotFlagName = 743;
+constexpr std::uint16_t kGetM2daRows = 11;
+constexpr std::uint16_t kGetM2daRowIdFromRowIndex = 856;
+constexpr std::uint16_t kGetM2daInt = 667;
+constexpr std::uint16_t kGetM2daFloat = 138;
+constexpr std::uint16_t kGetM2daString = 9;
+constexpr std::uint16_t kGetStringByStringId = 179;
+constexpr std::uint16_t kLogTrace = 143;
+constexpr std::uint16_t kGetGameMode = 529;
+constexpr std::uint16_t kGetCreatureProperty = 738;
+constexpr std::uint16_t kEvent = 106;
+constexpr std::uint16_t kSetEventString = 120;
+constexpr std::uint16_t kSignalEvent = 105;
+constexpr std::uint16_t kRandom = 25;
+constexpr std::uint16_t kGetArraySize = 708;
+constexpr std::uint16_t kSetObjectActive = 140;
+constexpr std::uint16_t kApplyEffectVisualEffect = 635;
+constexpr std::uint16_t kDisplayStatusMessage = 747;
+constexpr std::uint16_t kDisplayFloatyMessage = 744;
+constexpr std::uint16_t kDisplayPortraitMessage = 770;
+constexpr std::uint16_t kIsDead = 237;
+constexpr std::uint16_t kIsObjectHostile = 468;
+constexpr std::uint16_t kIsControlled = 714;
+constexpr std::uint16_t kGetAppearanceType = 150;
+constexpr std::uint16_t kGetStealthEnabled = 759;
+constexpr std::uint16_t kGetDebugHelpersEnabled = 331;
+
+/// Declared-``void`` commands leave no value on the stack; pushing one shifted every
+/// later SP-relative local access (found on the real area-transition placeable script).
+[[nodiscard]] bool routine_is_void(std::uint16_t routine) {
+  switch (routine) {
+    case kSetLocalInt:
+    case kSetLocalString:
+    case kHandleEvent:
+    case kSendGameEventRunDatabase:
+    case kSetMusicIntensity:
+    case kSetLoadHint:
+    case kSetWorldMapLocationStatus:
+    case kSetPlaceableActionResult:
+    case kLogTrace:
+    case kSignalEvent:
+    case kSetObjectActive:
+    case kApplyEffectVisualEffect:
+    case kDisplayStatusMessage:
+    case kDisplayFloatyMessage:
+    case kDisplayPortraitMessage:
+      return true;
+    default:
+      return false;
+  }
+}
+
+[[nodiscard]] std::string lower_ascii(std::string text) {
+  std::transform(text.begin(), text.end(), text.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return text;
+}
+
+[[nodiscard]] bool is_none_text(const std::string& text) {
+  const auto trimmed = lower_ascii(text);
+  return trimmed.empty() || trimmed == "none";
+}
 
 constexpr std::uint8_t kOpCpdownsp = 0x01;
 constexpr std::uint8_t kOpRsadd = 0x02;
@@ -291,6 +368,8 @@ void Machine::set_objects(std::map<std::string, ObjectState> objects) {
 
 void Machine::set_state(GameState state) { state_ = std::move(state); }
 
+void Machine::set_self(ObjectRef self) { self_ref_ = std::move(self); }
+
 std::size_t Machine::stack_depth() const {
   return sp_ > 0 ? static_cast<std::size_t>(sp_) : 0;
 }
@@ -367,7 +446,15 @@ void Machine::constant(std::span<const std::byte> data, std::size_t start) {
     }
     push(make_text(std::move(text)));
   } else if (kind == kTypeObject) {
-    push(make_int(read_i32(data, start + 2)));
+    const auto id = read_i32(data, start + 2);
+    if (id == 0 && !self_ref_.tag.empty()) {
+      push(make_object(self_ref_));
+    } else if (id == 0 || id == 1) {
+      // 0 with no self or 1 (OBJECT_INVALID) is an invalid reference.
+      push(make_object(ObjectRef{}));
+    } else {
+      push(make_object(ObjectRef{"#id" + std::to_string(id), "unknown"}));
+    }
   } else {
     throw ScriptVmError("const with unknown type 0x" + std::to_string(kind) + " at " +
                         std::to_string(start));
@@ -375,6 +462,24 @@ void Machine::constant(std::span<const std::byte> data, std::size_t start) {
 }
 
 void Machine::arithmetic(std::uint8_t opcode) {
+  // ``neg`` is unary: it pops one cell. Treating it as binary consumed an extra stack
+  // cell (the frame's low local) on every neg.
+  if (opcode == 0x19) {
+    const Value value = pop();
+    if (value.kind != ValueKind::integer && value.kind != ValueKind::floating) {
+      throw ScriptVmError("arithmetic opcode 25 at offset " + std::to_string(pc_) +
+                          ": operand is not numeric");
+    }
+    if (value.kind == ValueKind::floating) {
+      Value result;
+      result.kind = ValueKind::floating;
+      result.floating = -value.floating;
+      push(std::move(result));
+    } else {
+      push(make_int(-value.integer));
+    }
+    return;
+  }
   const Value right = pop();
   const Value left = pop();
   // ``add`` on two strings is concatenation — the language allows it, so it is not an
@@ -785,6 +890,130 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     // forwarded; a script that depends on it stops doing whatever the handler would do.
     return make_int(0);
   }
+  if (routine == kGetMainControlled) {
+    if (state_.hero_tag.empty()) {
+      return make_object(ObjectRef{});
+    }
+    return make_object(ObjectRef{state_.hero_tag, "creature"});
+  }
+  if (routine == kToString || routine == kIntToString || routine == kFloatToInt) {
+    const Value value = argument(0);
+    if (routine == kFloatToInt) {
+      if (value.kind == ValueKind::floating) {
+        return make_int(static_cast<std::int64_t>(value.floating));
+      }
+      if (value.kind == ValueKind::integer) {
+        return make_int(value.integer);
+      }
+      return make_int(0);
+    }
+    if (routine == kIntToString) {
+      if (value.kind == ValueKind::integer) {
+        return make_text(std::to_string(value.integer));
+      }
+      if (value.kind == ValueKind::floating) {
+        return make_text(std::to_string(static_cast<std::int64_t>(value.floating)));
+      }
+      if (value.kind == ValueKind::text) {
+        return make_text(value.text);
+      }
+    }
+    switch (value.kind) {
+      case ValueKind::integer:
+        return make_text(std::to_string(value.integer));
+      case ValueKind::floating: {
+        char buffer[64];
+        std::snprintf(buffer, sizeof(buffer), "%g", value.floating);
+        return make_text(buffer);
+      }
+      case ValueKind::text:
+        return make_text(value.text);
+      case ValueKind::object:
+        return make_text(value.object.tag);
+      case ValueKind::event:
+        return make_text(value.event.kind);
+    }
+    return make_text("");
+  }
+  if (routine == kGetPlaceableAction) {
+    const Value target = argument(0);
+    const ObjectState* state = object_state(target);
+    auto variable = [&](const char* name) -> std::string {
+      if (state != nullptr && !state->variables.empty()) {
+        const auto entry = state->variables.find(name);
+        if (entry != state->variables.end()) {
+          return entry->second;
+        }
+      }
+      if (target.kind == ValueKind::object && target.object.tag == self_ref_.tag) {
+        const auto entry = variables_.find(name);
+        if (entry != variables_.end()) {
+          return entry->second.as_text();
+        }
+      }
+      return {};
+    };
+    const std::string area = variable("PLC_AT_DEST_AREA_TAG");
+    const std::string waypoint = variable("PLC_AT_DEST_TAG");
+    if (!is_none_text(area) && !is_none_text(waypoint)) {
+      return make_int(15);  // PLACEABLE_ACTION_AREA_TRANSITION
+    }
+    return make_int(0);
+  }
+  if (routine == kGetPlotEntryName || routine == kGetPartyPlotFlag || routine == kGetM2daRows ||
+      routine == kGetM2daRowIdFromRowIndex || routine == kGetM2daInt ||
+      routine == kGetArraySize || routine == kGetGameMode || routine == kIsDead ||
+      routine == kIsObjectHostile || routine == kGetAppearanceType ||
+      routine == kGetStealthEnabled || routine == kGetDebugHelpersEnabled ||
+      routine == kIsControlled) {
+    if (routine == kIsControlled) {
+      const ObjectState* state = object_state(argument(0));
+      const std::string tag =
+          state != nullptr
+              ? state->tag
+              : (argument(0).kind == ValueKind::object ? argument(0).object.tag : std::string());
+      return make_int(!state_.hero_tag.empty() && tag == state_.hero_tag ? 1 : 0);
+    }
+    return make_int(0);
+  }
+  if (routine == kGetPlotResRef || routine == kGetPlotFlagName || routine == kGetM2daString ||
+      routine == kGetStringByStringId) {
+    return make_text("");
+  }
+  if (routine == kGetM2daFloat || routine == kGetCreatureProperty) {
+    Value value;
+    value.kind = ValueKind::floating;
+    value.floating = 0.0;
+    return value;
+  }
+  if (routine == kRandom) {
+    // Fixed-seed LCG, identical in both VMs so repeatability is testable; the engine's
+    // own generator is not reproduced.
+    const auto limit = static_cast<std::int64_t>(as_int(argument(0)));
+    random_state_ = (random_state_ * 1103515245ULL + 12345ULL) & 0x7FFFFFFFULL;
+    return make_int(limit > 0 ? static_cast<std::int64_t>(random_state_ %
+                                                           static_cast<std::uint64_t>(limit))
+                              : 0);
+  }
+  if (routine == kEvent) {
+    GameEvent event;
+    event.kind = "script";
+    event.type_id = static_cast<std::int32_t>(as_int(argument(0)));
+    return make_event(std::move(event));
+  }
+  if (routine == kSetEventString) {
+    const Value value = argument(0);
+    return value.kind == ValueKind::event ? value : make_event(GameEvent{});
+  }
+  if (routine == kLogTrace || routine == kSetLoadHint || routine == kSetPlaceableActionResult ||
+      routine == kSetWorldMapLocationStatus || routine == kSignalEvent ||
+      routine == kSetObjectActive || routine == kApplyEffectVisualEffect ||
+      routine == kDisplayStatusMessage || routine == kDisplayFloatyMessage ||
+      routine == kDisplayPortraitMessage) {
+    // Acknowledged, not simulated: these have no runtime counterpart yet, and their
+    // declared-void result is never pushed.
+    return make_int(0);
+  }
   throw UnimplementedRoutine(routine, " at offset " + std::to_string(pc_));
 }
 
@@ -849,7 +1078,10 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
     } else if (opcode == kOpAction) {
       const auto routine = read_u16(data, start + 2);
       const auto argc = std::to_integer<std::uint8_t>(data[start + 4]);
-      push(call_routine(routine, argc));
+      const Value value = call_routine(routine, argc);
+      if (!routine_is_void(routine)) {
+        push(value);
+      }
     } else if (opcode == kOpMovsp) {
       const auto delta = read_i32(data, start + 2) / 4;
       sp_ = std::max<std::int64_t>(0, sp_ + delta);
@@ -924,15 +1156,32 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
     } else if (opcode == kOpComp) {
       push(make_int(~as_int(pop())));
     } else if (opcode == kOpSavebp) {
-      saved_bps_.push_back(bp_);
+      // Push the old BP onto the stack and point BP at that cell, as the engine does.
+      const std::int64_t old_bp = bp_;
+      const std::int64_t old_sp = sp_;
+      push(make_int(old_bp));
+      bp_ = old_sp;
     } else if (opcode == kOpRestorebp) {
-      bp_ = saved_bps_.empty() ? 0 : saved_bps_.back();
-      if (!saved_bps_.empty()) {
-        saved_bps_.pop_back();
-      }
+      const Value value = pop();
+      bp_ = (value.kind == ValueKind::integer || value.kind == ValueKind::floating)
+                ? static_cast<std::int64_t>(value.kind == ValueKind::floating
+                                                ? value.floating
+                                                : value.integer)
+                : 0;
     } else if (opcode == kOpDecbp || opcode == kOpIncbp) {
-      const auto delta = read_i32(data, start + 2);
-      bp_ += opcode == kOpDecbp ? -delta : delta;
+      // These adjust an integer cell BP-relative, not the BP register itself.
+      const auto offset_bytes = read_i32(data, start + 2);
+      const std::int64_t index = bp_ + offset_bytes / 4;
+      if (index >= 0 && index < static_cast<std::int64_t>(stack_.size())) {
+        auto& cell = stack_[static_cast<std::size_t>(index)];
+        const std::int64_t current =
+            (cell.kind == ValueKind::integer || cell.kind == ValueKind::floating)
+                ? static_cast<std::int64_t>(cell.kind == ValueKind::floating
+                                                ? cell.floating
+                                                : cell.integer)
+                : 0;
+        cell = make_int(current + (opcode == kOpDecbp ? -1 : 1));
+      }
     } else if (opcode == kOpCpdownbp || opcode == kOpCptopbp) {
       const auto offset_bytes = read_i32(data, start + 2);
       const auto size_bytes = read_i16(data, start + 6);

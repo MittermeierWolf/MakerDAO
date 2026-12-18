@@ -609,7 +609,8 @@ LoadingScreen build_loading_screen(const std::filesystem::path& prefix,
 }
 
 int run_area_with_loading(SDL_Window* window, const LoadingScreen& loading,
-                          std::vector<std::string> arguments) {
+                          std::vector<std::string> arguments,
+                          dao::runtime::AreaTransitionOutcome* transition) {
   std::vector<char*> argv;
   argv.reserve(arguments.size());
   for (auto& argument : arguments) {
@@ -617,7 +618,7 @@ int run_area_with_loading(SDL_Window* window, const LoadingScreen& loading,
   }
   dao::runtime::LoadingHandoff handoff;
   auto task = dao::runtime::run_area_view(static_cast<int>(argv.size()), argv.data(), window,
-                                          &handoff);
+                                          &handoff, transition);
   std::atomic<bool> worker_finished{false};
   std::thread worker([&task, &worker_finished]() {
     task.resume();
@@ -819,51 +820,77 @@ int main(int argc, char** argv) {
   // player with nothing. ``dry_run`` only prints the equivalent standalone command.
   const auto run_viewer = [&](SDL_Window* target_window, const std::string& target,
                               const std::string& player_template) {
-    std::string line = launch_command(target, player_template);
     if (dry_run) {
+      const std::string line = launch_command(target, player_template);
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
       return;
     }
-    LoadingScreen loading = build_loading_screen(loading_prefix, target);
-    const auto invoke = [&](bool use_gpu, int& status) {
-      std::vector<std::string> arguments;
-      arguments.push_back(viewer.string());
-      arguments.push_back(root.string());
-      arguments.push_back("--area");
-      arguments.push_back(target);
-      arguments.push_back("--player");
-      arguments.push_back(player_template);
-      arguments.push_back("--rooms");
-      arguments.push_back("--props");
-      arguments.push_back("--interactive");
-      arguments.push_back("--width");
-      arguments.push_back(std::to_string(width));
-      arguments.push_back("--height");
-      arguments.push_back(std::to_string(height));
-      if (use_gpu) {
-        // Vulkan presents straight to the swapchain and vsync paces the loop; the
-        // software path has to be paced by hand (see --fps in dao-area-view).
-        arguments.push_back("--present");
+    std::string next_area = target;
+    std::string next_waypoint;
+    for (;;) {
+      LoadingScreen loading = build_loading_screen(loading_prefix, next_area);
+      const auto invoke = [&](bool use_gpu, int& status,
+                              dao::runtime::AreaTransitionOutcome& transition) {
+        std::vector<std::string> arguments;
+        arguments.push_back(viewer.string());
+        arguments.push_back(root.string());
+        arguments.push_back("--area");
+        arguments.push_back(next_area);
+        if (!next_waypoint.empty()) {
+          arguments.push_back("--waypoint");
+          arguments.push_back(next_waypoint);
+        }
+        arguments.push_back("--player");
+        arguments.push_back(player_template);
+        arguments.push_back("--rooms");
+        arguments.push_back("--props");
+        arguments.push_back("--interactive");
+        arguments.push_back("--width");
+        arguments.push_back(std::to_string(width));
+        arguments.push_back("--height");
+        arguments.push_back(std::to_string(height));
+        if (use_gpu) {
+          // Vulkan presents straight to the swapchain and vsync paces the loop; the
+          // software path has to be paced by hand (see --fps in dao-area-view).
+          arguments.push_back("--present");
+        }
+        try {
+          status = run_area_with_loading(target_window, loading, std::move(arguments),
+                                         &transition);
+        } catch (const std::exception& error) {
+          std::fprintf(stderr, "dao-game: area view failed: %s\n", error.what());
+          status = 1;
+        }
+      };
+      int status = 0;
+      dao::runtime::AreaTransitionOutcome transition;
+      invoke(gpu, status, transition);
+      // Exit code 2 is the viewer rejecting its arguments (no root, unknown flag); retrying
+      // without --present would fail the same way and hide the real reason.
+      if (gpu && status != 0 && status != 2) {
+        std::printf(
+            "dao-game: GPU window failed (status %d); retrying with the software renderer\n",
+            status);
+        std::fflush(stdout);
+        gpu = false;
+        transition = {};
+        invoke(false, status, transition);
       }
-      try {
-        status = run_area_with_loading(target_window, loading, std::move(arguments));
-      } catch (const std::exception& error) {
-        std::fprintf(stderr, "dao-game: area view failed: %s\n", error.what());
-        status = 1;
+      if (status != 0) {
+        return;
       }
-    };
-    int status = 0;
-    invoke(gpu, status);
-    // Exit code 2 is the viewer rejecting its arguments (no root, unknown flag); retrying
-    // without --present would fail the same way and hide the real reason.
-    if (gpu && status != 0 && status != 2) {
-      std::printf(
-          "dao-game: GPU window failed (status %d); retrying with the software renderer\n",
-          status);
+      if (!transition.requested || transition.area.empty()) {
+        return;
+      }
+      std::printf("dao-game: loading destination area %s", transition.area.c_str());
+      if (!transition.waypoint.empty()) {
+        std::printf(" at waypoint %s", transition.waypoint.c_str());
+      }
+      std::printf("\n");
       std::fflush(stdout);
-      gpu = false;
-      invoke(false, status);
+      next_area = transition.area;
+      next_waypoint = transition.waypoint;
     }
   };
 
