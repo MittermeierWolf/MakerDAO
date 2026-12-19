@@ -177,6 +177,29 @@ coordinates are already in the area frame and no stage transform is applied.
   and `transition_delay` (included in the digest); the renderer follows that
   sequence as the base layer, then overlays action clips channel by channel so
   unanimated bones keep the idle pose.
+* **GAD root motion** (`ActionPlayAnimation`): the action carries two flat
+  float lists — `gadPosition` (`0x1520`, `VectorKey` = time, x, y, z) and
+  `gadRotation` (`0x1521`, `RotationKey` = time, x, y, z, w) — plus flags
+  `play_gad` (`0x151d`), `blend_gad` (`0x1522`), `extend_gad` (`0x1523`) and
+  `apply_future_gads` (`0x1525`).  `AnimClip::SampleVectorKeys` linearly
+  interpolates positions and `SampleRotationKeys` slerps rotations (shortest
+  arc), both at `tLocal = t - track.start` (not speed-scaled).  Animation
+  actions run in category 20, after placement actions (JumpToPlace = 10) and
+  before pose/extended-GAD/blend application.  With `blend_gad == 0`,
+  `ApplyGadStep` adds the sampled offset to the actor's **stage-local**
+  position and post-multiplies its orientation (`ori = ori * rot`);
+  `RotateGadDelta` only pre-rotates by the stage-local orientation for the
+  cutscene's `henchmanActor` and always by the accumulated extended GAD
+  orientation (`ApplyFutureGads` flags), so for ordinary actors the keys are
+  stage-local.  GAD keys are cumulative offsets from the action start (e.g.
+  `mh.dg_tn_180_l_rn_5p.ani` walks to −2.94 m x by 2.03 s).  With
+  `extend_gad`, the final key offset is added as an extended GAD once the clip
+  reaches its end and persists per frame (`ApplyExtendedGads` adds position and
+  pre-multiplies orientation); `blend_gad` instead averages weighted records
+  and slerps identity→rotation.  `113900.cut` Lloyd moves from base
+  `(9.605,-7.156)` to `(9.870,-7.381)` at t=2.5 and `(9.871,-9.213)` at t=3.5.
+  The playback sample applies GAD before the stage transform, so the digest
+  carries the moved world position/orientation.
 * **Additive animations**: `.ani` has `AnimationIsAdditive` (`0xFAB`) and
   `AnimationIsOverride` (`0xFAC`).  Clips with `isAdditive != 0` (e.g.
   `mh.po_l_arm_07.ani`, `mh_o.eyelids.ani`, `mh_o.eyejitter.ani`) store pose

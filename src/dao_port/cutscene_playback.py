@@ -146,6 +146,69 @@ def add3(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[
     return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
 
 
+def _quat_slerp(
+    a: tuple[float, float, float, float], b: tuple[float, float, float, float], t: float
+) -> tuple[float, float, float, float]:
+    dot = sum(a[i] * b[i] for i in range(4))
+    if dot < 0.0:
+        b = tuple(-component for component in b)
+        dot = -dot
+    if dot > 0.9995:
+        blended = tuple((1.0 - t) * a[i] + t * b[i] for i in range(4))
+        norm = math.sqrt(sum(component * component for component in blended))
+        return tuple(component / norm for component in blended) if norm > 1e-12 else (0.0, 0.0, 0.0, 1.0)
+    dot = max(-1.0, min(1.0, dot))
+    theta = math.acos(dot)
+    sin_theta = math.sin(theta)
+    weight_a = math.sin((1.0 - t) * theta) / sin_theta
+    weight_b = math.sin(t * theta) / sin_theta
+    return tuple(weight_a * a[i] + weight_b * b[i] for i in range(4))
+
+
+def _sample_vector_keys(flat: tuple[float, ...], t: float) -> tuple[float, float, float]:
+    count = len(flat) // 4
+    if count <= 0:
+        return (0.0, 0.0, 0.0)
+
+    def value_of(index: int) -> tuple[float, float, float]:
+        base = index * 4
+        return (flat[base + 1], flat[base + 2], flat[base + 3])
+
+    if t < flat[0] or count == 1:
+        return value_of(0)
+    for index in range(1, count):
+        current_time = flat[index * 4]
+        if current_time > t:
+            prev_time = flat[(index - 1) * 4]
+            span = current_time - prev_time
+            alpha = 0.0 if span <= 0.0 else (t - prev_time) / span
+            first = value_of(index - 1)
+            second = value_of(index)
+            return tuple(first[i] + (second[i] - first[i]) * alpha for i in range(3))
+    return value_of(count - 1)
+
+
+def _sample_rotation_keys(flat: tuple[float, ...], t: float) -> tuple[float, float, float, float]:
+    count = len(flat) // 5
+    if count <= 0:
+        return (0.0, 0.0, 0.0, 1.0)
+
+    def value_of(index: int) -> tuple[float, float, float, float]:
+        base = index * 5
+        return (flat[base + 1], flat[base + 2], flat[base + 3], flat[base + 4])
+
+    if t < flat[0] or count == 1:
+        return value_of(0)
+    for index in range(1, count):
+        current_time = flat[index * 5]
+        if current_time > t:
+            prev_time = flat[(index - 1) * 5]
+            span = current_time - prev_time
+            alpha = 0.0 if span <= 0.0 else (t - prev_time) / span
+            return _quat_slerp(value_of(index - 1), value_of(index), alpha)
+    return value_of(count - 1)
+
+
 def active_at(track: CutTrack, t: float) -> bool:
     return track.start <= t + _TIME_EPSILON and track.end >= t - _TIME_EPSILON
 
@@ -245,6 +308,89 @@ def _actor_placement(
     return pos, ori
 
 
+def _apply_gad(
+    actor: CutActor,
+    t: float,
+    pos: tuple[float, float, float],
+    ori: tuple[float, float, float, float],
+) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
+    """ActionPlayAnimation GAD root motion (category 20, after placement)."""
+
+    def has_gad(track: CutTrack) -> bool:
+        return (
+            track.type_id == ACTION_ANIMATION
+            and track.play_gad != 0
+            and len(track.gad_positions) >= 4
+            and len(track.gad_rotations) >= 5
+        )
+
+    extended: list[tuple[float, tuple[float, float, float], tuple[float, float, float, float], bool]] = []
+
+    def extended_orientation() -> tuple[float, float, float, float]:
+        result = (0.0, 0.0, 0.0, 1.0)
+        for weight, _offset, rotation, flag in extended:
+            if flag and weight < 0.0:
+                result = quat_mul(rotation, result)
+        return result
+
+    def add_extended(track: CutTrack) -> None:
+        position = (
+            track.gad_positions[-3],
+            track.gad_positions[-2],
+            track.gad_positions[-1],
+        )
+        rotation = (
+            track.gad_rotations[-4],
+            track.gad_rotations[-3],
+            track.gad_rotations[-2],
+            track.gad_rotations[-1],
+        )
+        position = quat_rotate(extended_orientation(), position)
+        weight = -1.0
+        if track.blend_gad != 0:
+            weight = max(0.0, min(1.0, _curve_or(track, 0, t, 100.0) / 100.0))
+        extended.append((weight, position, rotation, track.apply_future_gads != 0))
+
+    ended = [
+        (track.end, index, track)
+        for index, track in enumerate(actor.tracks)
+        if has_gad(track) and t > track.end + _TIME_EPSILON and track.extend_gad != 0
+    ]
+    ended.sort(key=lambda item: (item[0], item[1]))
+    for _end, _index, track in ended:
+        add_extended(track)
+
+    blend_records: list[tuple[float, tuple[float, float, float], tuple[float, float, float, float]]] = []
+    for track in actor.tracks:
+        if not has_gad(track) or not active_at(track, t):
+            continue
+        duration = track.end - track.start
+        local = t - track.start
+        if track.extend_gad != 0 and local > duration - 1e-5:
+            add_extended(track)
+            continue
+        offset = _sample_vector_keys(track.gad_positions, local)
+        rotation = _sample_rotation_keys(track.gad_rotations, local)
+        offset = quat_rotate(extended_orientation(), offset)
+        if track.blend_gad != 0:
+            weight = max(0.0, min(1.0, _curve_or(track, 0, t, 100.0) / 100.0))
+            blend_records.append((weight, offset, rotation))
+        else:
+            pos = add3(pos, offset)
+            ori = quat_mul(ori, rotation)
+    for _weight, offset, rotation, _flag in extended:
+        pos = add3(pos, offset)
+        ori = quat_mul(rotation, ori)
+    total_weight = sum(weight for weight, _offset, _rotation in blend_records)
+    if total_weight > 1e-6:
+        for weight, offset, rotation in blend_records:
+            share = weight / total_weight
+            pos = add3(pos, (offset[0] * share, offset[1] * share, offset[2] * share))
+            q = _quat_slerp((0.0, 0.0, 0.0, 1.0), rotation, share)
+            ori = quat_mul(q, ori)
+    return pos, ori
+
+
 def _actor_clips(actor: CutActor, t: float) -> tuple[ClipSample, ...]:
     clips: list[ClipSample] = []
     for track_index, track in enumerate(actor.tracks):
@@ -314,6 +460,7 @@ def sample(
                 speak_lipsync = track.lipsync_set
                 speak_vo = track.vo_bank
         local_pos, local_ori = _actor_placement(actor, stage, t)
+        local_pos, local_ori = _apply_gad(actor, t, local_pos, local_ori)
         world_pos = add3(stage_position, quat_rotate(stage_orientation, local_pos))
         world_ori = quat_mul(stage_orientation, local_ori)
         actor_samples.append(

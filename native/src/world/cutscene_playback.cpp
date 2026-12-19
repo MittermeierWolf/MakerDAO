@@ -57,6 +57,92 @@ Vec4 axis_angle(const Vec3& axis, double degrees) {
   return {axis[0] * s, axis[1] * s, axis[2] * s, std::cos(half)};
 }
 
+Vec4 quat_slerp(const Vec4& a, const Vec4& b_in, double t) {
+  Vec4 b = b_in;
+  double dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  if (dot < 0.0) {
+    for (double& component : b) {
+      component = -component;
+    }
+    dot = -dot;
+  }
+  if (dot > 0.9995) {
+    Vec4 blended{};
+    double norm = 0.0;
+    for (int i = 0; i < 4; ++i) {
+      blended[i] = (1.0 - t) * a[i] + t * b[i];
+      norm += blended[i] * blended[i];
+    }
+    norm = std::sqrt(norm);
+    if (norm > 1e-12) {
+      for (double& component : blended) {
+        component /= norm;
+      }
+      return blended;
+    }
+    return {0.0, 0.0, 0.0, 1.0};
+  }
+  dot = std::clamp(dot, -1.0, 1.0);
+  const double theta = std::acos(dot);
+  const double sin_theta = std::sin(theta);
+  const double weight_a = std::sin((1.0 - t) * theta) / sin_theta;
+  const double weight_b = std::sin(t * theta) / sin_theta;
+  return {weight_a * a[0] + weight_b * b[0], weight_a * a[1] + weight_b * b[1],
+          weight_a * a[2] + weight_b * b[2], weight_a * a[3] + weight_b * b[3]};
+}
+
+Vec3 sample_vector_keys(const std::vector<double>& flat, double t) {
+  const std::size_t count = flat.size() / 4;
+  if (count == 0) {
+    return {0.0, 0.0, 0.0};
+  }
+  const auto value_of = [&flat](std::size_t index) {
+    const std::size_t base = index * 4;
+    return Vec3{flat[base + 1], flat[base + 2], flat[base + 3]};
+  };
+  if (t < flat[0] || count == 1) {
+    return value_of(0);
+  }
+  for (std::size_t index = 1; index < count; ++index) {
+    const double current_time = flat[index * 4];
+    if (current_time > t) {
+      const double prev_time = flat[(index - 1) * 4];
+      const double span = current_time - prev_time;
+      const double alpha = span <= 0.0 ? 0.0 : (t - prev_time) / span;
+      const Vec3 first = value_of(index - 1);
+      const Vec3 second = value_of(index);
+      return {first[0] + (second[0] - first[0]) * alpha,
+              first[1] + (second[1] - first[1]) * alpha,
+              first[2] + (second[2] - first[2]) * alpha};
+    }
+  }
+  return value_of(count - 1);
+}
+
+Vec4 sample_rotation_keys(const std::vector<double>& flat, double t) {
+  const std::size_t count = flat.size() / 5;
+  if (count == 0) {
+    return {0.0, 0.0, 0.0, 1.0};
+  }
+  const auto value_of = [&flat](std::size_t index) {
+    const std::size_t base = index * 5;
+    return Vec4{flat[base + 1], flat[base + 2], flat[base + 3], flat[base + 4]};
+  };
+  if (t < flat[0] || count == 1) {
+    return value_of(0);
+  }
+  for (std::size_t index = 1; index < count; ++index) {
+    const double current_time = flat[index * 5];
+    if (current_time > t) {
+      const double prev_time = flat[(index - 1) * 5];
+      const double span = current_time - prev_time;
+      const double alpha = span <= 0.0 ? 0.0 : (t - prev_time) / span;
+      return quat_slerp(value_of(index - 1), value_of(index), alpha);
+    }
+  }
+  return value_of(count - 1);
+}
+
 Vec4 yaw_pitch_roll(double yaw, double pitch, double roll) {
   const Vec4 qz = axis_angle({0.0, 0.0, 1.0}, yaw);
   const Vec4 qx = axis_angle({1.0, 0.0, 0.0}, pitch);
@@ -126,6 +212,100 @@ std::pair<Vec3, Vec4> actor_placement(const CutActor& actor, const Stage* stage,
         const double roll = curve_or(track, 2, t, 0.0);
         ori = quat_mul(ori, yaw_pitch_roll(yaw, pitch, roll));
       }
+    }
+  }
+  return {pos, ori};
+}
+
+struct ExtendedGad {
+  double weight = -1.0;
+  Vec3 offset{0.0, 0.0, 0.0};
+  Vec4 rotation{0.0, 0.0, 0.0, 1.0};
+  bool flag = false;
+};
+
+std::pair<Vec3, Vec4> apply_gad(const CutActor& actor, double t, Vec3 pos, Vec4 ori) {
+  const auto has_gad = [](const CutTrack& track) {
+    return track.type_id == kActionAnimation && track.play_gad != 0 &&
+           track.gad_positions.size() >= 4 && track.gad_rotations.size() >= 5;
+  };
+  std::vector<ExtendedGad> extended;
+  const auto extended_orientation = [&extended]() {
+    Vec4 result{0.0, 0.0, 0.0, 1.0};
+    for (const auto& record : extended) {
+      if (record.flag && record.weight < 0.0) {
+        result = quat_mul(record.rotation, result);
+      }
+    }
+    return result;
+  };
+  const auto add_extended = [&](const CutTrack& track) {
+    const std::size_t p = track.gad_positions.size();
+    const std::size_t r = track.gad_rotations.size();
+    Vec3 offset{track.gad_positions[p - 3], track.gad_positions[p - 2],
+                track.gad_positions[p - 1]};
+    const Vec4 rotation{track.gad_rotations[r - 4], track.gad_rotations[r - 3],
+                        track.gad_rotations[r - 2], track.gad_rotations[r - 1]};
+    offset = quat_rotate(extended_orientation(), offset);
+    double weight = -1.0;
+    if (track.blend_gad != 0) {
+      weight = std::clamp(curve_or(track, 0, t, 100.0) / 100.0, 0.0, 1.0);
+    }
+    extended.push_back(ExtendedGad{weight, offset, rotation, track.apply_future_gads != 0});
+  };
+  std::vector<std::pair<double, std::size_t>> ended;
+  for (std::size_t index = 0; index < actor.tracks.size(); ++index) {
+    const auto& track = actor.tracks[index];
+    if (has_gad(track) && t > track.end + kTimeEpsilon && track.extend_gad != 0) {
+      ended.emplace_back(track.end, index);
+    }
+  }
+  std::sort(ended.begin(), ended.end());
+  for (const auto& entry : ended) {
+    add_extended(actor.tracks[entry.second]);
+  }
+  struct BlendGadSample {
+    double weight;
+    Vec3 offset;
+    Vec4 rotation;
+  };
+  std::vector<BlendGadSample> blends;
+  for (const auto& track : actor.tracks) {
+    if (!has_gad(track) || !active_at(track, t)) {
+      continue;
+    }
+    const double duration = track.end - track.start;
+    const double local = t - track.start;
+    if (track.extend_gad != 0 && local > duration - 1e-5) {
+      add_extended(track);
+      continue;
+    }
+    Vec3 offset = sample_vector_keys(track.gad_positions, local);
+    const Vec4 rotation = sample_rotation_keys(track.gad_rotations, local);
+    offset = quat_rotate(extended_orientation(), offset);
+    if (track.blend_gad != 0) {
+      const double weight = std::clamp(curve_or(track, 0, t, 100.0) / 100.0, 0.0, 1.0);
+      blends.push_back(BlendGadSample{weight, offset, rotation});
+    } else {
+      pos = add3(pos, offset);
+      ori = quat_mul(ori, rotation);
+    }
+  }
+  for (const auto& record : extended) {
+    pos = add3(pos, record.offset);
+    ori = quat_mul(record.rotation, ori);
+  }
+  double total_weight = 0.0;
+  for (const auto& blend : blends) {
+    total_weight += blend.weight;
+  }
+  if (total_weight > 1e-6) {
+    for (const auto& blend : blends) {
+      const double share = blend.weight / total_weight;
+      pos = add3(pos, Vec3{blend.offset[0] * share, blend.offset[1] * share,
+                           blend.offset[2] * share});
+      const Vec4 q = quat_slerp(Vec4{0.0, 0.0, 0.0, 1.0}, blend.rotation, share);
+      ori = quat_mul(q, ori);
     }
   }
   return {pos, ori};
@@ -262,7 +442,10 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
         speak_vo = track.vo_bank;
       }
     }
-    const auto [local_pos, local_ori] = actor_placement(actor, stage, t);
+    auto [local_pos, local_ori] = actor_placement(actor, stage, t);
+    const auto [gad_pos, gad_ori] = apply_gad(actor, t, local_pos, local_ori);
+    local_pos = gad_pos;
+    local_ori = gad_ori;
     const Vec3 world_pos = add3(placement.position, quat_rotate(placement.orientation, local_pos));
     const Vec4 world_ori = quat_mul(placement.orientation, local_ori);
     ActorSample out;

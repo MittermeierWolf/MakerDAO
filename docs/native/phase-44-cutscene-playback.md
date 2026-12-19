@@ -110,6 +110,17 @@ fixed the raised "ballet" arm when `mh.po_l_arm_07`/eyelid overlays were treated
 as absolute (verified fresh frames: `113900.cut` t=0.2 `fix113900_t02.bmp`, t=1.0
 `fix113900_t10.bmp` now show Lloyd with arms down, hands at his apron).
 
+GAD root motion is sampled from the action's flat `gad_positions` /
+`gad_rotations` key lists (`0x1520`/`0x1521`) and applied as stage-local offset
++ orientation at category 20 (after placement, before extended/blended GADs),
+matching `ApplyGadStep`/`AddExtendedGadAtEnd`/`ApplyExtendedGads`.  Verified on
+`113900.cut`: Lloyd's cut actor position moves from base `(9.605,-7.156)` to
+`(9.870,-7.381)` at t=2.5 and `(9.871,-9.213)` at t=3.5
+(`gad113900_t2.5.bmp` / `gad113900_t3.5.bmp`); the t=3.5 shot now shows the
+tavern with Lloyd having walked out of the fixed shot, matching the GAD walk.
+`henchmanActor`-only first-rotation and the extended-GAD flag edge cases are
+approximations; all sampled cut tracks use `blend_gad == 0`.
+
 Speak lines (`ActionSpeakLine`, 23) are sampled per actor as
 `speak_strref`/`speak_lipsync_set`/`speak_vo_bank` while the track is active.
 Every cut frame logs `cut line <actor> strref=<n> "<text>"` (text from the
@@ -143,20 +154,20 @@ mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
 ## Validation
 
 - `dao-cutplay` on `113900.cut`: area `arl150ar_tavern`, stage `lloyd_tavern.stg`,
-  stage digest `4bc39c5c0a53398d`, cut digest `84606b146848091c` (identical in
+  stage digest `4bc39c5c0a53398d`, cut digest `7dfa5f4c03a18fb3` (identical in
   Python), t=1 playback sample digest `518d2c122c8fd156`.
 - `compare_cutscene.py --limit 120`: 120 checks, 0 mismatches.
 - `compare_cutplay.py --limit 60`: 60 cuts × 5 sample times, 0 mismatches,
   cut digests and `.stg` digests also equal.
 - `ctest`: 40/40 (includes the new `cutscene_playback` test);
-  `pytest`: 437 passed, 17 skipped.
+  `pytest`: 438 passed, 17 skipped.
 
 ## Open
 
 - Auto-pick party/henchman templates for role actors from campaign/origin data
   (today the caller supplies `--cut-role`/`--player` templates).
-- Apply GAD root motion, `da_dof`/`da_bloom` effects, voice playback and
-  lip-sync/facial animation (`ActionSpeakLine`/`ActionAnimateFace`) and head
-  tracking as sampled actions.
+- Apply `da_dof`/`da_bloom` effects, voice playback and lip-sync/facial
+  animation (`ActionSpeakLine`/`ActionAnimateFace`) and head tracking as
+  sampled actions.
 - Settle action category ordering for overlapping actions and `JumpToPlace`
   look-at/snap-to-walkmesh.

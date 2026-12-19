@@ -393,3 +393,42 @@ def test_speak_line_active_window_fields() -> None:
     assert active.speak_lipsync_set == "lloyd_set"
     assert active.speak_vo_bank == "lloyd_vo"
     assert sample(scene, 3.5).actors[0].speak_strref == 0
+
+
+def test_gad_root_motion_and_extended_end_offset() -> None:
+    track = CutTrack(
+        type_id=4,
+        start=1.0,
+        end=3.0,
+        name="",
+        curves=(),
+        clip="x__1",
+        play_gad=1,
+        blend_gad=0,
+        extend_gad=1,
+        apply_future_gads=1,
+        gad_positions=(
+            0.0, 0.0, 0.0, 0.0,
+            1.0, 2.0, 0.0, 0.0,
+            2.0, 4.0, 0.0, 0.0,
+        ),
+        gad_rotations=(
+            0.0, 0.0, 0.0, 0.0, 1.0,
+            2.0, 0.0, 0.0, 0.0, 1.0,
+        ),
+    )
+    actor = CutActor(
+        tag="walker",
+        template="",
+        index=1,
+        tracks=(track,),
+        origin_pos=(10.0, 20.0, 30.0),
+    )
+    scene = _scene((actor,))
+    active = sample(scene, 2.0).actors[0]
+    assert abs(active.position[0] - 12.0) < 1e-6
+    assert abs(active.position[1] - 20.0) < 1e-6
+    assert abs(active.orientation[3] - 1.0) < 1e-6
+    extended = sample(scene, 4.0).actors[0]
+    assert abs(extended.position[0] - 14.0) < 1e-6
+    assert abs(extended.position[1] - 20.0) < 1e-6

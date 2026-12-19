@@ -73,6 +73,8 @@ constexpr std::uint32_t kTrackLinkToMovement = 0x151F;
 constexpr std::uint32_t kTrackBlendGad = 0x1522;
 constexpr std::uint32_t kTrackExtendGad = 0x1523;
 constexpr std::uint32_t kTrackApplyFutureGads = 0x1525;
+constexpr std::uint32_t kTrackGadPosition = 0x1520;
+constexpr std::uint32_t kTrackGadRotation = 0x1521;
 constexpr std::uint32_t kTrackLookAt = 0x15CC;
 constexpr std::uint32_t kTrackCameraDefault = 0x15C2;
 constexpr std::uint32_t kTrackCameraHenchman = 0x15C3;
@@ -297,6 +299,19 @@ void digest_curve(hash::Fnv1a64& digest, const CurveKey& curve) {
   return params;
 }
 
+[[nodiscard]] std::vector<double> floats_from(const gff4::Struct4& structure,
+                                              std::uint32_t label) {
+  std::vector<double> values;
+  const auto* field = structure.get(label);
+  if (field == nullptr || field->value.kind != gff4::ValueKind::list) {
+    return values;
+  }
+  for (const auto& item : field->value.list) {
+    values.push_back(item.number);
+  }
+  return values;
+}
+
 [[nodiscard]] int locstring_strref(const gff4::Struct4& structure, std::uint32_t label) {
   const auto* field = structure.get(label);
   if (field == nullptr) {
@@ -374,6 +389,14 @@ std::uint64_t digest_cut(const CutScene& scene) {
       put_int(track.blend_gad);
       put_int(track.extend_gad);
       put_int(track.apply_future_gads);
+      put_int(static_cast<int>(track.gad_positions.size()));
+      for (const double value : track.gad_positions) {
+        digest.f64(value);
+      }
+      put_int(static_cast<int>(track.gad_rotations.size()));
+      for (const double value : track.gad_rotations) {
+        digest.f64(value);
+      }
       digest.str(track.target);
       digest.str(track.look_at);
       put_int(track.camera_default);
@@ -483,6 +506,8 @@ CutScene parse_cut(std::span<const std::byte> data, std::string source) {
           track.blend_gad = int_of(*track_struct, kTrackBlendGad);
           track.extend_gad = int_of(*track_struct, kTrackExtendGad);
           track.apply_future_gads = int_of(*track_struct, kTrackApplyFutureGads);
+          track.gad_positions = floats_from(*track_struct, kTrackGadPosition);
+          track.gad_rotations = floats_from(*track_struct, kTrackGadRotation);
           track.target = text_of(*track_struct, kTrackTarget);
           track.look_at = text_of(*track_struct, kTrackLookAt);
           track.camera_default = int_of(*track_struct, kTrackCameraDefault);

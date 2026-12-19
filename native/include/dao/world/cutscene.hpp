@@ -61,6 +61,10 @@ struct CutTrack {
   int blend_gad = 0;
   int extend_gad = 0;
   int apply_future_gads = 0;
+  // ActionPlayAnimation GAD root-motion keys: flat floats
+  // positions (time,x,y,z) * N, rotations (time,x,y,z,w) * N.
+  std::vector<double> gad_positions;
+  std::vector<double> gad_rotations;
   // ActionJumpToCamera / ActionJumpToPlace (types 24, 25)
   std::string target;
   std::string look_at;
