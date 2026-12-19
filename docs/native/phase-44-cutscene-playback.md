@@ -92,6 +92,14 @@ contact sheet `seq113900_sheet.png`); the sequence shows the camera cuts
 (3 → 5 → 3) and Lloyd's clip/placement changes, and at t=3.5 the over-the-
 shoulder two-shot with the PLAYER role.
 
+Each cut actor's `pose_<N>` cub clip is applied as the base layer (sampled at
+`t * pose_speed`, weight 1) before its active action clips blend over it, so
+background actors keep their authored idle pose instead of the bind pose; the
+`cut actor ... clips=N` log counts the pose layer too.  Verified on
+`117920_irving_fade_in.cut` t=2.5 (Jowan/Isolde use `pose_8`/`pose_0`,
+`native/build/scratch/pose117920_t25.bmp`).  Pose transition clips
+(`previous_pose`/`transition_%d_%d`) are not sampled yet.
+
 `da_colorfade` frames are composited in software over the finished frame
 (`out = scene * (1 - alpha) + colour * alpha`) after supersample reduction.
 Verified on `117920_irving_fade_in.cut` (t=0 fully black mean 0, t=0.75 half
@@ -102,7 +110,7 @@ mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
 
 - `dao-cutplay` on `113900.cut`: area `arl150ar_tavern`, stage `lloyd_tavern.stg`,
   stage digest `4bc39c5c0a53398d`, cut digest `ca36e3aa96c382d1` (identical in
-  Python), t=1 playback sample digest `ecf0d6620eec92ef`.
+  Python), t=1 playback sample digest `a26f430a3eadaff5`.
 - `compare_cutscene.py --limit 120`: 120 checks, 0 mismatches.
 - `compare_cutplay.py --limit 60`: 60 cuts × 5 sample times, 0 mismatches,
   cut digests and `.stg` digests also equal.
@@ -113,8 +121,9 @@ mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
 
 - Auto-pick party/henchman templates for role actors from campaign/origin data
   (today the caller supplies `--cut-role`/`--player` templates).
-- Apply GAD root motion, pose animations, `da_dof`/`da_bloom` effects,
-  visibility, face/speak lines and head tracking as sampled actions.
+- Apply GAD root motion, pose-transition clips (`previous_pose`/`transition_delay`),
+  `da_dof`/`da_bloom` effects, visibility, face/speak lines and head tracking
+  as sampled actions.
 - Confirm the camera FOV axis (the renderer converts the cut FOV as horizontal
   to vertical) and settle action category ordering for overlapping actions and
   `JumpToPlace` look-at/snap-to-walkmesh.

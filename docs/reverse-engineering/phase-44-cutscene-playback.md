@@ -158,6 +158,20 @@ coordinates are already in the area frame and no stage transform is applied.
   the placement with the named `.stg` placement; active `JumpToCamera` (24)
   overrides it with the named `.stg` camera rig pose (`PLAC`/`CAMR` target in
   `0x1`).  Both have category `0x14b8 = 10`, above MoveSpline/Rotate/FOV (0).
+* **Actor idle pose base**: the actor fields `pose`, `pose_speed`, `previous_pose`
+  and `transition_delay` drive `Actor::UpdatePose(t)`.  `usesPose` is
+  `pose != -1`; `poseClip = pose_%d` is a **cub node** (e.g. `pose_0` →
+  `mh.po_pose_a.ani`, `pose_8` → `mh.po_pose_b.ani`, dog `pose_2` →
+  `c_dog.p.ani`).  It is sampled at
+  `(t - transitionLength - transitionDelay) * poseSpeed + poseTimeIn` with
+  weight `clamp(1 - animationWeightSum, 0, 1)`, where `animationWeightSum` is
+  the sum of active action-clip weights (override/additive clips excluded).
+  On a pose change `previous_pose` uses `pose_%d` and `transition_%d_%d` (clip
+  length = `transitionLength`) to blend over `transitionDelay`; a missing
+  transition clip leaves `transitionLength = 0`.  The sample carries
+  `pose_clip` and `pose_speed` (included in the digest); the renderer uses the
+  pose clip as the base layer at weight 1 with `t * poseSpeed`, then overlays
+  action clips channel by channel so unanimated bones keep the idle pose.
 * **Screen frame-buffer effects** (`ActionFrameBufferEffect`, 19): a track has
   a named effect (`0x1591`, e.g. `da_dof`, `da_colorfade`, `da_bloom`), named
   parameters (`name`, `curve_index`, `vector_index`, default value) and curves.

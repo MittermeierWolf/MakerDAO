@@ -68,6 +68,8 @@ class ActorSample:
     position: tuple[float, float, float]
     orientation: tuple[float, float, float, float]
     clips: tuple[ClipSample, ...]
+    pose_clip: str = ""
+    pose_speed: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -295,6 +297,8 @@ def sample(
                 position=world_pos,
                 orientation=world_ori,
                 clips=_actor_clips(actor, t),
+                pose_clip=f"pose_{actor.pose}" if actor.pose != -1 else "",
+                pose_speed=actor.pose_speed if actor.pose != -1 else 0.0,
             )
         )
         if camera_id is not None and actor.index == camera_id and camera_actor is None:
@@ -422,6 +426,8 @@ def canonical_bytes(sample_value: PlaybackSample) -> bytes:
             put_str(clip.clip)
             put_quant(clip.clip_time)
             put_quant(clip.weight)
+        put_str(actor.pose_clip)
+        put_quant(actor.pose_speed)
     return bytes(buf)
 
 

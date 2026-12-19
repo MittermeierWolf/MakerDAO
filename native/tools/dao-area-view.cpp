@@ -3720,9 +3720,39 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // Rebuild a live body's clip layers from the sampled cut actor: each active
     // clip resolves through its cub node to a .ani and samples at clip time.
     const auto apply_cut_body_layers = [&](ActorBody& body,
-                                           const dao::world::ActorSample& actor_sample) {
+                                           const dao::world::ActorSample& actor_sample,
+                                           double time) {
       body.use_cut_layers = true;
       body.cut_layers.clear();
+      // Base idle pose: the cut names ``pose_<N>`` (a cub node clip, e.g.
+      // mh.po_pose_a.ani) sampled at time * pose speed; action clips then
+      // blend on top channel by channel.
+      if (!actor_sample.pose_clip.empty()) {
+        const auto pose_node = cut_cub_nodes.find(lower_text(actor_sample.pose_clip));
+        if (pose_node != cut_cub_nodes.end() && !pose_node->second.clip.empty()) {
+          const std::string& pose_file = pose_node->second.clip;
+          auto pose_anim = cut_animations.find(pose_file);
+          if (pose_anim == cut_animations.end()) {
+            const auto pose_resolution = manager.resolve(pose_file);
+            if (!pose_resolution.missing()) {
+              try {
+                pose_anim = cut_animations
+                                .emplace(pose_file,
+                                         dao::world::parse_ani(
+                                             manager.read_resolution(pose_resolution), pose_file))
+                                .first;
+              } catch (const std::exception&) {
+                pose_anim = cut_animations.end();
+              }
+            }
+          }
+          if (pose_anim != cut_animations.end()) {
+            body.cut_layers.push_back(ActorBody::ClipLayer{&pose_anim->second,
+                                                           time * actor_sample.pose_speed,
+                                                           1.0});
+          }
+        }
+      }
       for (const auto& clip : actor_sample.clips) {
         if (clip.weight <= 0.0) {
           continue;
@@ -4260,7 +4290,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       if (live_body != nullptr && any) {
         if (cut_actor != nullptr) {
           live_body->cut_actor_tag = cut_actor->tag;
-          apply_cut_body_layers(*live_body, *cut_actor);
+          apply_cut_body_layers(*live_body, *cut_actor, cut_time);
           live_body->finalize(manager, actor_materials);
           live_body->apply_cut_layers();
           std::cout << "cut actor " << object->tag.value_or("-") << " clips="
@@ -6644,7 +6674,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           actor_body->world = Mat4::multiply(
               y_up_to_z_up(), dao::render::placement_matrix(actor_sample->position,
                                                             actor_sample->orientation));
-          apply_cut_body_layers(*actor_body, *actor_sample);
+          apply_cut_body_layers(*actor_body, *actor_sample, frame_time);
           actor_body->apply_cut_layers();
         }
         const auto to_render = [](const std::array<double, 3>& value) {
