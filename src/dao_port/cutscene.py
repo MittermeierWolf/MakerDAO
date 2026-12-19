@@ -107,6 +107,14 @@ _T_LINK_TO_MOVEMENT = 0x151F
 _T_BLEND_GAD = 0x1522
 _T_EXTEND_GAD = 0x1523
 _T_APPLY_FUTURE_GADS = 0x1525
+_T_SHAKE_TYPE = 0x15E0
+_T_SHAKE_SEED = 0x15E3
+_T_SHAKE_FREQUENCY = 0x15E4
+_T_SHAKE_NOISE_TYPE = 0x15E5
+_T_SHAKE_CORRELATED = 0x15E6
+_T_SHAKE_ROUGHNESS = 0x15E7
+_T_SHAKE_RAMP_IN = 0x15E8
+_T_SHAKE_RAMP_OUT = 0x15E9
 _T_GAD_POSITION = 0x1520
 _T_GAD_ROTATION = 0x1521
 _T_LOOK_AT = 0x15CC
@@ -191,6 +199,15 @@ class CutTrack:
     # positions (time,x,y,z) * N, rotations (time,x,y,z,w) * N
     gad_positions: tuple[float, ...] = ()
     gad_rotations: tuple[float, ...] = ()
+    # ActionShake (20)
+    shake_type: int = 0
+    noise_seed: int = 0
+    noise_frequency: float = 0.0
+    noise_type: int = 0
+    noise_correlated: int = 0
+    noise_roughness: float = 0.0
+    ramp_in: float = 0.0
+    ramp_out: float = 0.0
     # ActionJumpToCamera / ActionJumpToPlace (types 24, 25)
     target: str = ""
     look_at: str = ""
@@ -408,6 +425,14 @@ def _read_track(track: object) -> CutTrack | None:
         apply_future_gads=_int(track.get(_T_APPLY_FUTURE_GADS)),
         gad_positions=_floats(track.get(_T_GAD_POSITION)),
         gad_rotations=_floats(track.get(_T_GAD_ROTATION)),
+        shake_type=_int(track.get(_T_SHAKE_TYPE)),
+        noise_seed=_int(track.get(_T_SHAKE_SEED)),
+        noise_frequency=_float(track.get(_T_SHAKE_FREQUENCY)),
+        noise_type=_int(track.get(_T_SHAKE_NOISE_TYPE)),
+        noise_correlated=_int(track.get(_T_SHAKE_CORRELATED)),
+        noise_roughness=_float(track.get(_T_SHAKE_ROUGHNESS)),
+        ramp_in=_float(track.get(_T_SHAKE_RAMP_IN)),
+        ramp_out=_float(track.get(_T_SHAKE_RAMP_OUT)),
         target=_text(track.get(_T_TARGET)),
         look_at=_text(track.get(_T_LOOK_AT)),
         camera_default=_int(track.get(_T_CAMERA_DEFAULT)),
@@ -587,6 +612,14 @@ def canonical_bytes(scene: CutScene) -> bytes:
             put_int(len(track.gad_rotations))
             for value in track.gad_rotations:
                 put_float(value)
+            put_int(track.shake_type)
+            put_int(track.noise_seed)
+            put_float(track.noise_frequency)
+            put_int(track.noise_type)
+            put_int(track.noise_correlated)
+            put_float(track.noise_roughness)
+            put_float(track.ramp_in)
+            put_float(track.ramp_out)
             put_str(track.target)
             put_str(track.look_at)
             put_int(track.camera_default)

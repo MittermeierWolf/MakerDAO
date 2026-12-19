@@ -139,6 +139,18 @@ and sequences and logs `visible=0/1` in the `cut actor` line.  Verified on
 `visible=1` (`native/build/scratch/vis107028_t1.0.bmp` /
 `vis107028_t7.8.bmp`, rendered with `--cut-role OWNER=player_placeholder_human_m`).
 
+`ActionShake` (20) shots are applied at category 50: the parser reads the
+shake parameters (`0x15e0`..`0x15e9`) into the cut digest and the sampler
+rebuilds the 100 Hz MSVC-rand noise tables (`CutsceneShake_MakeNoise`) scaled
+by the track's curves; type 1 post-multiplies the actor's stage-local
+orientation, type 2 adds the xyz delta to the stage-local position.  Verified
+against the Python oracle across `compare_cutplay.py` 150 cuts × 5 times
+(0 mismatches): e.g. `100082.cut` Primary Camera local orientation delta
+`(0.0002162, 0.0001442, 0.0002883)` at t=1.0 and
+`(-0.0003612, -0.0002406, -0.0004814)` at t=5.0; `100334.cut` noise peak
+0.080 rad at t=53.34.  `cameraTurnOffset` (conversation turn offset) is not
+part of the cut camera pose and remains unmodeled.
+
 Cut actors are also resolved to creatures without an area tag: after role
 overrides, an actor's real `.template` (`0x1452`, when not `tools_null`), the
 part after `:` in a `<role>:<template>` tag (e.g. `HENCH:gen00fl_dog`), or the
@@ -172,10 +184,10 @@ mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
   stage digest `4bc39c5c0a53398d`, cut digest `7dfa5f4c03a18fb3` (identical in
   Python), t=1 playback sample digest `518d2c122c8fd156`.
 - `compare_cutscene.py --limit 120`: 120 checks, 0 mismatches.
-- `compare_cutplay.py --limit 60`: 60 cuts × 5 sample times, 0 mismatches,
+- `compare_cutplay.py --limit 150`: 150 cuts × 5 times, 0 mismatches;
   cut digests and `.stg` digests also equal.
 - `ctest`: 40/40 (includes the new `cutscene_playback` test);
-  `pytest`: 438 passed, 17 skipped.
+  `pytest`: 439 passed, 17 skipped.
 
 ## Open
 
@@ -185,4 +197,4 @@ mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
   animation (`ActionSpeakLine`/`ActionAnimateFace`) and head tracking as
   sampled actions.
 - Settle action category ordering for overlapping actions and `JumpToPlace`
-  look-at/snap-to-walkmesh.
+  look-at/snap-to-walkmesh; `cameraTurnOffset` from camera shake.

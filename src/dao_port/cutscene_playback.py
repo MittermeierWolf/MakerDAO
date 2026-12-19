@@ -391,6 +391,171 @@ def _apply_gad(
     return pos, ori
 
 
+class _MsvcRand:
+    """MSVC CRT rand(): state = state * 214013 + 2531011; (state >> 16) & 0x7fff."""
+
+    def __init__(self, seed: int = 1) -> None:
+        self.state = seed & 0xFFFFFFFF
+        self.calls = 0
+
+    def srand(self, seed: int) -> None:
+        self.state = seed & 0xFFFFFFFF
+
+    def rand(self) -> int:
+        self.state = (self.state * 214013 + 2531011) & 0xFFFFFFFF
+        self.calls += 1
+        return (self.state >> 16) & 0x7FFF
+
+    def fill(self, count: int) -> list[float]:
+        return [self.rand() / (32767 * 0.5) - 1.0 for _ in range(count)]
+
+
+def _shake_cosine(a: float, b: float, x: float) -> float:
+    radians = x * 3.14159265
+    f = (1.0 - math.cos(radians)) * 0.5
+    return f * b + a * (1.0 - f)
+
+
+def _shake_gaussian_smooth(count: int, width: int, noise: list[float]) -> list[float]:
+    out = [0.0] * count
+    window_radius = width * 0.01
+    sample_count = width * 2
+    for i in range(count):
+        window_end = i + width * 2
+        total = 0.0
+        j = i
+        k = width
+        while j < window_end:
+            offset = k * 0.01
+            normalized = offset / window_radius
+            weight = math.exp(-(normalized * normalized))
+            total += weight * noise[j]
+            k -= 1
+            j += 1
+        out[i] = total / sample_count
+    return out
+
+
+def _shake_make_octave_noise(
+    seed: int,
+    frequency: float,
+    correlated: bool,
+    persistence: float,
+    octaves: int,
+    duration: float,
+    count: int,
+) -> list[float]:
+    rng = _MsvcRand(seed)
+    seeds = [rng.rand() for _ in range(octaves + 1)]
+    table = [0.0] * count
+    for k in range(octaves + 1):
+        rng = _MsvcRand(seeds[k])
+        freq = frequency * (2.0 ** k)
+        amp = persistence ** k
+        step = 1.0 / freq
+        n = int(duration / step) + 2
+        out = rng.fill(n)
+        if correlated:
+            copy = list(out)
+            for j in range(1, n - 1):
+                out[j] = copy[j - 1] * 0.25 + copy[j] * 0.5 + copy[j + 1] * 0.25
+            out[0] = copy[0] * 0.75 + copy[1] * 0.25
+            out[n - 1] = copy[n - 2] * 0.25 + copy[n - 1] * 0.75
+        for j in range(count):
+            t = j * 0.01
+            idx = int(t / step)
+            if idx + 1 >= n:
+                idx = max(0, n - 2)
+            table[j] += amp * _shake_cosine(out[idx], out[idx + 1], (t - idx * step) / step)
+    return table
+
+
+def _shake_make_noise(track: CutTrack) -> list[float]:
+    duration = track.end - track.start
+    n = 1 - int(duration / -0.01)
+    noise_type = track.noise_type
+    correlated = track.noise_correlated != 0
+    out: list[float]
+    if noise_type == 1:
+        out = _shake_make_octave_noise(track.noise_seed, track.noise_frequency, correlated, 0.0,
+                                       0, duration, n)
+    elif noise_type == 2:
+        samples_per_cycle = 1.0 / (track.noise_frequency * 0.01)
+        octaves = int(math.log(samples_per_cycle) / math.log(2.0)) + 1
+        octaves = min(100, max(3, octaves))
+        out = _shake_make_octave_noise(track.noise_seed, track.noise_frequency, correlated,
+                                       track.noise_roughness, octaves, duration, n)
+    else:
+        rng = _MsvcRand(track.noise_seed)
+        if not correlated:
+            out = rng.fill(n)
+        else:
+            width = int(1.0 / (track.noise_frequency * 0.01))
+            if width <= 1:
+                width = 1
+            noise = rng.fill(n + width * 2)
+            out = _shake_gaussian_smooth(n, width, noise)
+    if track.ramp_in > 0.001:
+        for i in range(n):
+            time = i * 0.01
+            if time < track.ramp_in:
+                out[i] *= time / track.ramp_in
+            else:
+                break
+    if track.ramp_out > 0.001:
+        for i in range(n - 1, -1, -1):
+            time = i * 0.01
+            if time > duration - track.ramp_out:
+                out[i] *= (duration - time) / track.ramp_out
+            else:
+                break
+    return out
+
+
+_SHAKE_TABLE_CACHE: dict[int, tuple[CutTrack, list[tuple[float, ...]]]] = {}
+
+
+def _shake_tables(track: CutTrack) -> list[tuple[float, ...]]:
+    cached = _SHAKE_TABLE_CACHE.get(id(track))
+    if cached is not None and cached[0] is track:
+        return cached[1]
+    base = _shake_make_noise(track)
+    tables: list[tuple[float, ...]] = []
+    for index, curve in enumerate(track.curves):
+        tables.append(tuple(value * value_at(curve, j * 0.01) for j, value in enumerate(base)))
+    if len(_SHAKE_TABLE_CACHE) >= 64:
+        _SHAKE_TABLE_CACHE.pop(next(iter(_SHAKE_TABLE_CACHE)))
+    _SHAKE_TABLE_CACHE[id(track)] = (track, tables)
+    return tables
+
+
+def _apply_shake(
+    actor: CutActor,
+    t: float,
+    pos: tuple[float, float, float],
+    ori: tuple[float, float, float, float],
+) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
+    for track in actor.tracks:
+        if track.type_id != 20 or track.shake_type not in (1, 2):
+            continue
+        if not active_at(track, t):
+            continue
+        tables = _shake_tables(track)
+        if len(tables) < 3:
+            continue
+        index = int((t - track.start) / 0.01)
+        count = len(tables[0])
+        if count == 0:
+            continue
+        index = max(0, min(count - 1, index))
+        delta = (tables[0][index], tables[1][index], tables[2][index])
+        if track.shake_type == 1:
+            ori = quat_mul(ori, yaw_pitch_roll(delta[0], delta[1], delta[2]))
+        else:
+            pos = add3(pos, delta)
+    return pos, ori
+
+
 def _actor_clips(actor: CutActor, t: float) -> tuple[ClipSample, ...]:
     clips: list[ClipSample] = []
     for track_index, track in enumerate(actor.tracks):
@@ -461,6 +626,7 @@ def sample(
                 speak_vo = track.vo_bank
         local_pos, local_ori = _actor_placement(actor, stage, t)
         local_pos, local_ori = _apply_gad(actor, t, local_pos, local_ori)
+        local_pos, local_ori = _apply_shake(actor, t, local_pos, local_ori)
         world_pos = add3(stage_position, quat_rotate(stage_orientation, local_pos))
         world_ori = quat_mul(stage_orientation, local_ori)
         actor_samples.append(

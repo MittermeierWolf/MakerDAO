@@ -217,6 +217,181 @@ std::pair<Vec3, Vec4> actor_placement(const CutActor& actor, const Stage* stage,
   return {pos, ori};
 }
 
+struct MsvcRand {
+  std::uint32_t state = 1;
+
+  void srand(unsigned int seed) { state = seed; }
+  int rand() {
+    state = state * 214013U + 2531011U;
+    return static_cast<int>((state >> 16) & 0x7FFFU);
+  }
+  std::vector<double> fill(int count) {
+    std::vector<double> values(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+      values[static_cast<std::size_t>(i)] = static_cast<double>(rand()) / (32767.0 * 0.5) - 1.0;
+    }
+    return values;
+  }
+};
+
+double shake_cosine(double a, double b, double x) {
+  const double radians = x * 3.14159265;
+  const double f = (1.0 - std::cos(radians)) * 0.5;
+  return f * b + a * (1.0 - f);
+}
+
+std::vector<double> shake_gaussian_smooth(int count, int width, const std::vector<double>& noise) {
+  std::vector<double> out(static_cast<std::size_t>(count), 0.0);
+  const double window_radius = width * 0.01;
+  const int sample_count = width * 2;
+  for (int i = 0; i < count; ++i) {
+    const int window_end = i + width * 2;
+    double total = 0.0;
+    int j = i;
+    int k = width;
+    while (j < window_end) {
+      const double offset = k * 0.01;
+      const double normalized = offset / window_radius;
+      const double weight = std::exp(-(normalized * normalized));
+      total += weight * noise[static_cast<std::size_t>(j)];
+      --k;
+      ++j;
+    }
+    out[static_cast<std::size_t>(i)] = total / sample_count;
+  }
+  return out;
+}
+
+std::vector<double> shake_make_octave_noise(unsigned int seed, double frequency, bool correlated,
+                                            double persistence, int octaves, double duration,
+                                            int count) {
+  MsvcRand rng;
+  rng.srand(seed);
+  std::vector<unsigned int> seeds(static_cast<std::size_t>(octaves + 1));
+  for (int i = 0; i <= octaves; ++i) {
+    seeds[static_cast<std::size_t>(i)] = static_cast<unsigned int>(rng.rand());
+  }
+  std::vector<double> table(static_cast<std::size_t>(count), 0.0);
+  for (int k = 0; k <= octaves; ++k) {
+    rng.srand(seeds[static_cast<std::size_t>(k)]);
+    const double freq = frequency * std::pow(2.0, k);
+    const double amp = std::pow(persistence, k);
+    const double step = 1.0 / freq;
+    const int n = static_cast<int>(duration / step) + 2;
+    auto out = rng.fill(n);
+    if (correlated) {
+      const auto copy = out;
+      for (int j = 1; j < n - 1; ++j) {
+        out[static_cast<std::size_t>(j)] = copy[static_cast<std::size_t>(j - 1)] * 0.25 +
+                                           copy[static_cast<std::size_t>(j)] * 0.5 +
+                                           copy[static_cast<std::size_t>(j + 1)] * 0.25;
+      }
+      out[0] = copy[0] * 0.75 + copy[1] * 0.25;
+      out[static_cast<std::size_t>(n - 1)] =
+          copy[static_cast<std::size_t>(n - 2)] * 0.25 + copy[static_cast<std::size_t>(n - 1)] * 0.75;
+    }
+    for (int j = 0; j < count; ++j) {
+      const double t = j * 0.01;
+      int idx = static_cast<int>(t / step);
+      if (idx + 1 >= n) {
+        idx = std::max(0, n - 2);
+      }
+      table[static_cast<std::size_t>(j)] +=
+          amp * shake_cosine(out[static_cast<std::size_t>(idx)],
+                             out[static_cast<std::size_t>(idx + 1)], (t - idx * step) / step);
+    }
+  }
+  return table;
+}
+
+std::vector<double> shake_make_noise(const CutTrack& track) {
+  const double duration = track.end - track.start;
+  const int n = 1 - static_cast<int>(duration / -0.01);
+  const bool correlated = track.noise_correlated != 0;
+  std::vector<double> out;
+  if (track.noise_type == 1) {
+    out = shake_make_octave_noise(static_cast<unsigned int>(track.noise_seed), track.noise_frequency,
+                                  correlated, 0.0, 0, duration, n);
+  } else if (track.noise_type == 2) {
+    const double samples_per_cycle = 1.0 / (track.noise_frequency * 0.01);
+    int octaves = static_cast<int>(std::log(samples_per_cycle) / std::log(2.0)) + 1;
+    octaves = std::min(100, std::max(3, octaves));
+    out = shake_make_octave_noise(static_cast<unsigned int>(track.noise_seed), track.noise_frequency,
+                                  correlated, track.noise_roughness, octaves, duration, n);
+  } else {
+    MsvcRand rng;
+    rng.srand(static_cast<unsigned int>(track.noise_seed));
+    if (!correlated) {
+      out = rng.fill(n);
+    } else {
+      int width = static_cast<int>(1.0 / (track.noise_frequency * 0.01));
+      if (width <= 1) {
+        width = 1;
+      }
+      const auto noise = rng.fill(n + width * 2);
+      out = shake_gaussian_smooth(n, width, noise);
+    }
+  }
+  if (track.ramp_in > 0.001) {
+    for (int i = 0; i < n; ++i) {
+      const double time = i * 0.01;
+      if (time < track.ramp_in) {
+        out[static_cast<std::size_t>(i)] *= time / track.ramp_in;
+      } else {
+        break;
+      }
+    }
+  }
+  if (track.ramp_out > 0.001) {
+    for (int i = n - 1; i >= 0; --i) {
+      const double time = i * 0.01;
+      if (time > duration - track.ramp_out) {
+        out[static_cast<std::size_t>(i)] *= (duration - time) / track.ramp_out;
+      } else {
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+std::pair<Vec3, Vec4> apply_shake(const CutActor& actor, double t, Vec3 pos, Vec4 ori) {
+  for (const auto& track : actor.tracks) {
+    if (track.type_id != 20 || (track.shake_type != 1 && track.shake_type != 2) ||
+        !active_at(track, t)) {
+      continue;
+    }
+    if (track.curves.size() < 3) {
+      continue;
+    }
+    const auto base = shake_make_noise(track);
+    if (base.empty()) {
+      continue;
+    }
+    std::vector<double> tables[3];
+    for (int curve_index = 0; curve_index < 3; ++curve_index) {
+      const auto& curve = track.curves[static_cast<std::size_t>(curve_index)];
+      tables[curve_index].resize(base.size());
+      for (std::size_t j = 0; j < base.size(); ++j) {
+        tables[curve_index][j] =
+            base[j] * static_cast<double>(curve_value_at(curve, static_cast<double>(j) * 0.01));
+      }
+    }
+    const int count = static_cast<int>(base.size());
+    int index = static_cast<int>((t - track.start) / 0.01);
+    index = std::max(0, std::min(count - 1, index));
+    const Vec3 delta{tables[0][static_cast<std::size_t>(index)],
+                     tables[1][static_cast<std::size_t>(index)],
+                     tables[2][static_cast<std::size_t>(index)]};
+    if (track.shake_type == 1) {
+      ori = quat_mul(ori, yaw_pitch_roll(delta[0], delta[1], delta[2]));
+    } else {
+      pos = add3(pos, delta);
+    }
+  }
+  return {pos, ori};
+}
+
 struct ExtendedGad {
   double weight = -1.0;
   Vec3 offset{0.0, 0.0, 0.0};
@@ -446,6 +621,9 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
     const auto [gad_pos, gad_ori] = apply_gad(actor, t, local_pos, local_ori);
     local_pos = gad_pos;
     local_ori = gad_ori;
+    const auto [shake_pos, shake_ori] = apply_shake(actor, t, local_pos, local_ori);
+    local_pos = shake_pos;
+    local_ori = shake_ori;
     const Vec3 world_pos = add3(placement.position, quat_rotate(placement.orientation, local_pos));
     const Vec4 world_ori = quat_mul(placement.orientation, local_ori);
     ActorSample out;

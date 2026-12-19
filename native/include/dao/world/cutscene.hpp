@@ -65,6 +65,15 @@ struct CutTrack {
   // positions (time,x,y,z) * N, rotations (time,x,y,z,w) * N.
   std::vector<double> gad_positions;
   std::vector<double> gad_rotations;
+  // ActionShake (20)
+  int shake_type = 0;
+  int noise_seed = 0;
+  double noise_frequency = 0.0;
+  int noise_type = 0;
+  int noise_correlated = 0;
+  double noise_roughness = 0.0;
+  double ramp_in = 0.0;
+  double ramp_out = 0.0;
   // ActionJumpToCamera / ActionJumpToPlace (types 24, 25)
   std::string target;
   std::string look_at;

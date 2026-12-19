@@ -432,3 +432,50 @@ def test_gad_root_motion_and_extended_end_offset() -> None:
     extended = sample(scene, 4.0).actors[0]
     assert abs(extended.position[0] - 14.0) < 1e-6
     assert abs(extended.position[1] - 20.0) < 1e-6
+
+
+def test_shake_noise_rotates_and_moves_actor() -> None:
+    from dao_port.cutscene import CurveKey
+    from dao_port.cutscene_playback import _apply_shake
+
+    constant = CurveKey(1.0, (), ())
+    rotate_track = CutTrack(
+        type_id=20,
+        start=0.0,
+        end=1.0,
+        name="",
+        curves=(constant, constant, constant),
+        shake_type=1,
+        noise_seed=100082,
+        noise_frequency=0.6,
+        noise_type=1,
+        noise_correlated=0,
+        noise_roughness=0.0,
+        ramp_in=0.5,
+        ramp_out=0.5,
+    )
+    actor = CutActor(tag="Primary Camera", template="", index=1, tracks=(rotate_track,))
+    pos, ori = _apply_shake(actor, 0.0, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+    assert ori == (0.0, 0.0, 0.0, 1.0)
+    pos, ori = _apply_shake(actor, 0.4, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+    assert abs(ori[3] - 1.0) > 1e-6 or abs(ori[0]) > 1e-6
+    _, ori_again = _apply_shake(actor, 0.4, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+    assert ori == ori_again
+    move_track = CutTrack(
+        type_id=20,
+        start=0.0,
+        end=1.0,
+        name="",
+        curves=(constant, constant, constant),
+        shake_type=2,
+        noise_seed=100082,
+        noise_frequency=0.6,
+        noise_type=1,
+        noise_correlated=0,
+        ramp_in=0.5,
+        ramp_out=0.5,
+    )
+    moving = CutActor(tag="Primary Camera", template="", index=1, tracks=(move_track,))
+    moved, moved_ori = _apply_shake(moving, 0.4, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+    assert moved != (0.0, 0.0, 0.0)
+    assert moved_ori == (0.0, 0.0, 0.0, 1.0)
