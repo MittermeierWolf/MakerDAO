@@ -19,11 +19,29 @@ Dragon Age: Origins Ultimate Edition (read-only). See
 Screenshots are rendered by the native Vulkan backend from a local Castle
 Cousland installation with `--no-hud`.
 
+### Cutscenes
+
+| Castle Cousland audience | Lloyd in the tavern | Chantry guards |
+|---|---|---|
+| [![Castle audience with hound](docs/images/cutscene-irving-hound.jpg)](docs/images/cutscene-irving-hound.jpg) | [![Lloyd in the tavern with subtitle](docs/images/cutscene-lloyd-tavern.jpg)](docs/images/cutscene-lloyd-tavern.jpg) | [![Chantry guards](docs/images/cutscene-chantry-guards.jpg)](docs/images/cutscene-chantry-guards.jpg) |
+
+Cutscene frames rendered by `dao-area-view --cut ... --cut-subtitles --backend
+vulkan`: authored camera tracks and FOV, sampled actor placement and GAD root
+motion, pose animation clips, talk-table subtitles (center), and cut-only
+creatures resolved from the `.cut` such as the mabari hound and the Chantry
+guards. Role actors use creature placeholder templates supplied with
+`--cut-role` (for example `--cut-role OWNER=... --cut-role PLAYER=...`); the
+hound and guards are bound automatically.
+
 ## What is implemented
 
 - Native C++20 core for ERF/RIM containers, GFF3/GFF4, resource resolution,
   ARE/ARL/RML/PHY/OPF area data, NAVI pathfinding, NCS script VM, dialogue
   graphs, cutscenes, skeletons, skinning and animation clips.
+- Cutscene playback from `.cut`/`.stg`: authored cameras and FOV, actor
+  placement and GAD root motion, pose/animation clips, visibility events,
+  talk-table subtitles, camera shake, and automatic cut-only creature
+  resolution.
 - Software and Vulkan renderers with baked room lightmaps, textured materials,
   skinned actors, ambient idles, doors, sky dome, sun beams, fire and fog
   effects, and a textured HUD.
@@ -79,6 +97,20 @@ Or open any area directly:
 `--offscreen frame.bmp` renders a still; `--no-hud` hides the debug overlay;
 `--area` accepts any area name from `singleplayer.cif`.
 
+Render a cutscene frame from the authored `.cut` timeline (role slots use
+placeholder creature templates until campaign roster data is wired in):
+
+```bash
+./native/build/dao-area-view "$DAO_ROOT" \
+  --area arl220ar_castle_main_floor --cut 117920_irving_fade_in.cut \
+  --cut-time 1.0 --cut-role OWNER=player_placeholder_human_m \
+  --cut-role PLAYER=player_placeholder_human_f \
+  --backend vulkan --offscreen cutscene.bmp --width 1280 --height 720
+```
+
+Add `--cut-subtitles` to draw the active `ActionSpeakLine` line from the talk
+tables, or `--cut-frames N --cut-fps F` to write a numbered sequence.
+
 ## Repository layout
 
 | Path | Purpose |
@@ -89,7 +121,7 @@ Or open any area directly:
 | `native/tests/` | Native unit and integration tests (`ctest`) |
 | `native/tools/` | Format scanners, validators, renderers and test helpers |
 | `docs/` | Getting started, development reference and phase documents |
-| `docs/images/` | Showcase renders |
+| `docs/images/` | Area and cutscene showcase renders |
 
 ## Contributing
 
