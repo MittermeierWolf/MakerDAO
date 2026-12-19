@@ -2608,7 +2608,10 @@ of reference and data.
   `cut line <actor> strref=<n> "<talk-table text>"`; `--cut-subtitles` draws a
   bottom panel (`113900.cut` t=1.0 line strref 113900 visible in
   `subs113900_t10.bmp`; in `subseq113900_*.bmp` present through t=3.5 and gone
-  at t=4.5). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
+  at t=4.5). Camera FOV axis confirmed from engine: `GetCameraView` returns
+  `viewFov / aspect` as vertical FOV for `PerspectiveFovRH`, so cut FOV values
+  are horizontal and renderer now uses `fov/aspect` (113900 t=1 1280x720
+  `fov113900_t10.bmp`). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
   t=1.0 Lloyd front MCU (`lloyd_pc_mcu`, FOV 28), t=2.5 full-body turn clip
   intact, t=3.1 over-the-shoulder from `cam_pc` (two-shot with
   `PLAYER=player_placeholder_human_m`), t=4.0 wide `cam_flee` shot. DOF/bloom/FX not applied yet; color fade,
@@ -2621,7 +2624,7 @@ of reference and data.
   `docs/native/phase-44-cutscene-playback.md`.
 - **Still open:** `da_dof`/`da_bloom` rendering, GAD root motion, VO
   playback + lip-sync facial animation, headtracking, auto party templates,
-  action category precedence, FOV axis confirmation.
+  action category precedence.
 
 ### Active
 
