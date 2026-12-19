@@ -23,6 +23,7 @@ namespace {
 constexpr std::uint32_t kAnimChannels = 0xFA5;
 constexpr std::uint32_t kAnimName = 0xFA6;
 constexpr std::uint32_t kAnimLength = 0xFA9;
+constexpr std::uint32_t kAnimAdditive = 0xFAB;
 constexpr std::uint32_t kChannelName = 0xFA0;
 constexpr std::uint32_t kChannelKind = 0xFA1;
 constexpr std::uint32_t kChannelTrack = 0xFA4;
@@ -127,6 +128,9 @@ Animation parse_ani(std::span<const std::byte> data, std::string source) {
   }
   Animation animation;
   animation.length = length_field->value.number;
+  if (const auto* additive_field = top.get(kAnimAdditive); additive_field != nullptr) {
+    animation.additive = additive_field->value.integer != 0;
+  }
   if (const auto* name_field = top.get(kAnimName); name_field != nullptr) {
     animation.name = strip_null(name_field->value.text);
   }

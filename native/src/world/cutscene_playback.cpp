@@ -263,6 +263,8 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
     if (actor.pose >= 0) {
       out.pose_clip = "pose_" + std::to_string(actor.pose);
       out.pose_speed = actor.pose_speed;
+      out.previous_pose = actor.previous_pose;
+      out.transition_delay = actor.transition_delay;
     }
     out.visible = visible;
     result.actors.push_back(std::move(out));
@@ -372,6 +374,8 @@ std::uint64_t digest_playback(const PlaybackSample& sample) {
     }
     digest.str(actor.pose_clip);
     put_quant(actor.pose_speed);
+    put_int(actor.previous_pose);
+    put_quant(actor.transition_delay);
     put_int(actor.visible ? 1 : 0);
   }
   return digest.value();

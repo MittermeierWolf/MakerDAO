@@ -71,6 +71,8 @@ class ActorSample:
     clips: tuple[ClipSample, ...]
     pose_clip: str = ""
     pose_speed: float = 0.0
+    previous_pose: int = -1
+    transition_delay: float = 0.0
     visible: bool = True
 
 
@@ -311,6 +313,8 @@ def sample(
                 clips=_actor_clips(actor, t),
                 pose_clip=f"pose_{actor.pose}" if actor.pose != -1 else "",
                 pose_speed=actor.pose_speed if actor.pose != -1 else 0.0,
+                previous_pose=actor.previous_pose if actor.pose != -1 else -1,
+                transition_delay=actor.transition_delay if actor.pose != -1 else 0.0,
                 visible=visible,
             )
         )
@@ -441,6 +445,8 @@ def canonical_bytes(sample_value: PlaybackSample) -> bytes:
             put_quant(clip.weight)
         put_str(actor.pose_clip)
         put_quant(actor.pose_speed)
+        put_int(actor.previous_pose)
+        put_quant(actor.transition_delay)
         put_int(1 if actor.visible else 0)
     return bytes(buf)
 

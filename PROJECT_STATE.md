@@ -2594,23 +2594,29 @@ of reference and data.
   t=1.5 full 0.107 (`native/build/scratch/fade117920_*.bmp`). Each cut actor's
   `pose_<N>` cub clip is the base layer (`t * pose_speed`, weight 1) under its
   action clips; verified Jowan/Isolde `pose_8`/`pose_0` on `117920_irving_fade_in.cut`
-  t=2.5 (`native/build/scratch/pose117920_t25.bmp`). `ActionChangeVisibility`
+  t=2.5 (`native/build/scratch/pose117920_t25.bmp`). Pose transitions
+  (`previous_pose`/`transition_delay` `0x1462` → `transition_<prev>_<cur>` with
+  0.5 s cross-fade then pose clip) are applied. Additive `.ani` clips
+  (`AnimationIsAdditive` `0xFAB`: `mh.po_l_arm_07`, eyelids/eyejitter) compose
+  as `slerp(identity, delta, weight) * q` after non-additive layers; this fixed
+  the raised "ballet" arm from treating them as absolute (`fix113900_t02.bmp`,
+  `fix113900_t10.bmp`). `ActionChangeVisibility`
   events are sampled (`visible`, last event at/before `t`) and invisible cut
   actors are skipped by the renderer (`107028_kill_zevran.cut` OWNER logs
   `visible=0` at t=1.0 and `visible=1` at t=7.8). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
   t=1.0 Lloyd front MCU (`lloyd_pc_mcu`, FOV 28), t=2.5 full-body turn clip
   intact, t=3.1 over-the-shoulder from `cam_pc` (two-shot with
-  `PLAYER=player_placeholder_human_m`), t=4.0 wide `cam_flee` shot. DOF/bloom/FX and pose
-  transitions not applied yet; color fade and base poses are.
+  `PLAYER=player_placeholder_human_m`), t=4.0 wide `cam_flee` shot. DOF/bloom/FX not applied yet; color fade,
+  base poses and pose transitions are.
 - **Validated:** `compare_cutscene.py` 120 cuts / 0 divergences;
   `compare_cutplay.py` 60 cuts × 5 times + stage digests / 0 divergences;
-  `dao-cutplay` on `113900.cut` t=1 sample digest equals Python (`7ed76de40620c894`);
+  `dao-cutplay` on `113900.cut` t=1 equals Python (cut `84606b146848091c`, sample `69ba4bac9ab87037`);
   `ctest` 40/40, `pytest` 436 passed / 17 skipped. Docs:
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
-- **Still open:** `da_dof`/`da_bloom` rendering, GAD root motion, pose
-  transition clips, speak-line/headtrack actions, auto party templates, action
-  category precedence, FOV axis confirmation.
+- **Still open:** `da_dof`/`da_bloom` rendering, GAD root motion,
+  speak-line/headtrack actions, auto party templates, action category
+  precedence, FOV axis confirmation.
 
 ### Active
 

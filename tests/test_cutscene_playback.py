@@ -337,10 +337,14 @@ def test_actor_pose_base_clip_fields() -> None:
         tracks=actor.tracks,
         pose=8,
         pose_speed=0.75,
+        previous_pose=0,
+        transition_delay=2.0,
     )
     sampled = sample(_scene((actor,)), 0.0)
     assert sampled.actors[0].pose_clip == "pose_8"
     assert abs(sampled.actors[0].pose_speed - 0.75) < 1e-6
+    assert sampled.actors[0].previous_pose == 0
+    assert abs(sampled.actors[0].transition_delay - 2.0) < 1e-6
     master = sample(
         _scene((CutActor(tag="MASTER", template="", index=0, tracks=()),)), 0.0
     )

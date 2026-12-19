@@ -167,11 +167,28 @@ coordinates are already in the area frame and no stage transform is applied.
   weight `clamp(1 - animationWeightSum, 0, 1)`, where `animationWeightSum` is
   the sum of active action-clip weights (override/additive clips excluded).
   On a pose change `previous_pose` uses `pose_%d` and `transition_%d_%d` (clip
-  length = `transitionLength`) to blend over `transitionDelay`; a missing
-  transition clip leaves `transitionLength = 0`.  The sample carries
-  `pose_clip` and `pose_speed` (included in the digest); the renderer uses the
-  pose clip as the base layer at weight 1 with `t * poseSpeed`, then overlays
-  action clips channel by channel so unanimated bones keep the idle pose.
+  length = `transitionLength`) to blend over `transitionDelay` (`0x1462`, e.g.
+  `107028_kill_zevran.cut` PLAYER 8.58 s, `113900.cut` drunk 2.94 s); a missing
+  transition clip leaves `transitionLength = 0`.  During `t < delay` the
+  previous pose plays; for `t < delay + transitionLength` the transition clip
+  plays at `t - delay` (cross-fading the previous pose over the first 0.5 s);
+  afterwards the current pose plays at `(t - delay - transitionLength) *
+  poseSpeed`.  The sample carries `pose_clip`, `pose_speed`, `previous_pose`
+  and `transition_delay` (included in the digest); the renderer follows that
+  sequence as the base layer, then overlays action clips channel by channel so
+  unanimated bones keep the idle pose.
+* **Additive animations**: `.ani` has `AnimationIsAdditive` (`0xFAB`) and
+  `AnimationIsOverride` (`0xFAC`).  Clips with `isAdditive != 0` (e.g.
+  `mh.po_l_arm_07.ani`, `mh_o.eyelids.ani`, `mh_o.eyejitter.ani`) store pose
+  deltas near identity and must be **composed** onto the current pose, not
+  substituted: `ComposeAdditiveRotation` does `q = Slerp(identity, delta,
+  weight) * q` (`ExportValue::ComposeAdditiveRotation` in decomp), translations
+  add `delta * weight`.  `ActionPlayAnimation` sets
+  `isOverrideOrAdditive = IsOverride(clip) || IsAdditive(clip)` and such clips
+  do not contribute to `animationWeightSum`.  Applying `po_l_arm_07` as an
+  absolute rotation replaced the pose's shoulder quaternion with a delta near
+  identity, straightening the arm overhead (the ballet-arm defect); additive
+  layers must be applied after all non-additive layers.
 * **Actor visibility**: `ActionChangeVisibility` (32) carries a `visible`
   flag (`0x1630`, 0/1).  `Update` calls `actor->SetVisible(visible)`; `Reset`
   restores the mapped creature's active state (or true for an unmapped actor).

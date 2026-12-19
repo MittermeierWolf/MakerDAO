@@ -42,6 +42,7 @@ constexpr std::uint32_t kActorPoseHumanoid = 0x145D;
 constexpr std::uint32_t kActorOriginPos = 0x145E;
 constexpr std::uint32_t kActorOriginOri = 0x145F;
 constexpr std::uint32_t kActorMappingTag = 0x1460;
+constexpr std::uint32_t kActorTransitionDelay = 0x1462;
 constexpr std::uint32_t kActorPreviousPose = 0x1463;
 constexpr std::uint32_t kActorMappingRequired = 0x1464;
 constexpr std::uint32_t kActorFinalPos = 0x1465;
@@ -354,6 +355,7 @@ std::uint64_t digest_cut(const CutScene& scene) {
     digest.f64(actor.pose_speed);
     put_int(actor.pose_humanoid);
     put_int(actor.previous_pose);
+    digest.f64(actor.transition_delay);
     put_int(actor.mapping_required);
     digest.f64(actor.model_scale);
     put_int(static_cast<int>(actor.tracks.size()));
@@ -455,6 +457,7 @@ CutScene parse_cut(std::span<const std::byte> data, std::string source) {
       actor.pose_speed = double_of(*actor_struct, kActorPoseSpeed);
       actor.pose_humanoid = int_of(*actor_struct, kActorPoseHumanoid);
       actor.previous_pose = int_or(*actor_struct, kActorPreviousPose, -1);
+      actor.transition_delay = double_of(*actor_struct, kActorTransitionDelay);
       actor.mapping_required = int_of(*actor_struct, kActorMappingRequired);
       actor.model_scale = double_or(*actor_struct, kActorModelScale, 1.0);
       const auto* tracks = actor_struct->get(kActorTracks);

@@ -97,8 +97,18 @@ Each cut actor's `pose_<N>` cub clip is applied as the base layer (sampled at
 background actors keep their authored idle pose instead of the bind pose; the
 `cut actor ... clips=N` log counts the pose layer too.  Verified on
 `117920_irving_fade_in.cut` t=2.5 (Jowan/Isolde use `pose_8`/`pose_0`,
-`native/build/scratch/pose117920_t25.bmp`).  Pose transition clips
-(`previous_pose`/`transition_%d_%d`) are not sampled yet.
+`native/build/scratch/pose117920_t25.bmp`).
+
+Pose transitions follow `Actor::UpdatePose`: `previous_pose` plays until
+`transition_delay`, then `transition_<prev>_<cur>` (its parsed length)
+cross-fades over the previous pose for the first 0.5 s, then `pose_<N>` plays at
+`(t - delay - length) * pose_speed`; `transition_delay` (`0x1462`) is parsed and
+sampled with `previous_pose`.  Additive `.ani` clips (`AnimationIsAdditive`,
+`0xFAB`) are composed after non-additive layers as
+`q = slerp(identity, delta, weight) * q` instead of replacing channels; this
+fixed the raised "ballet" arm when `mh.po_l_arm_07`/eyelid overlays were treated
+as absolute (verified fresh frames: `113900.cut` t=0.2 `fix113900_t02.bmp`, t=1.0
+`fix113900_t10.bmp` now show Lloyd with arms down, hands at his apron).
 
 `ActionChangeVisibility` events are sampled per actor (`visible`, last event at
 or before `t`); the renderer skips invisible cut actors in both still frames
@@ -116,8 +126,8 @@ mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
 ## Validation
 
 - `dao-cutplay` on `113900.cut`: area `arl150ar_tavern`, stage `lloyd_tavern.stg`,
-  stage digest `4bc39c5c0a53398d`, cut digest `ca36e3aa96c382d1` (identical in
-  Python), t=1 playback sample digest `7ed76de40620c894`.
+  stage digest `4bc39c5c0a53398d`, cut digest `84606b146848091c` (identical in
+  Python), t=1 playback sample digest `69ba4bac9ab87037`.
 - `compare_cutscene.py --limit 120`: 120 checks, 0 mismatches.
 - `compare_cutplay.py --limit 60`: 60 cuts × 5 sample times, 0 mismatches,
   cut digests and `.stg` digests also equal.
@@ -128,9 +138,8 @@ mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
 
 - Auto-pick party/henchman templates for role actors from campaign/origin data
   (today the caller supplies `--cut-role`/`--player` templates).
-- Apply GAD root motion, pose-transition clips (`previous_pose`/`transition_delay`),
-  `da_dof`/`da_bloom` effects, face/speak lines and head tracking as sampled
-  actions.
+- Apply GAD root motion, `da_dof`/`da_bloom` effects, face/speak lines and
+  head tracking as sampled actions.
 - Confirm the camera FOV axis (the renderer converts the cut FOV as horizontal
   to vertical) and settle action category ordering for overlapping actions and
   `JumpToPlace` look-at/snap-to-walkmesh.

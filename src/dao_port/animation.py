@@ -27,6 +27,7 @@ from .model import Skeleton
 _ANIM_CHANNELS = 0xFA5
 _ANIM_NAME = 0xFA6
 _ANIM_LENGTH = 0xFA9
+_ANIM_ADDITIVE = 0xFAB
 _CH_NAME = 0xFA0
 _CH_KIND = 0xFA1
 _CH_TRACK = 0xFA4
@@ -67,6 +68,7 @@ class Animation:
     length: float
     channels: tuple[AnimationChannel, ...]
     digest: int
+    additive: bool = False
 
 
 def _rebuild(index: int, ratios: list[float]) -> tuple[float, float, float, float]:
@@ -239,9 +241,12 @@ def read_ani_bytes(data: bytes, *, max_elements: int = 1_000_000) -> Animation:
     length = float(length_field.value)
     name = name_field.value.rstrip("\x00") if isinstance(name_field.value, str) else ""
     channels = tuple(_read_channel(node, length) for node in channels_field.value)
-    animation = Animation(name=name, length=length, channels=channels, digest=0)
+    additive_field = top.get(_ANIM_ADDITIVE)
+    additive = bool(additive_field.value) if additive_field is not None else False
+    animation = Animation(name=name, length=length, channels=channels, digest=0,
+                          additive=additive)
     return Animation(name=name, length=length, channels=channels,
-                     digest=_compute_digest(animation))
+                     digest=_compute_digest(animation), additive=additive)
 
 
 def _interpolate(first: Keyframe, second: Keyframe, alpha: float) -> tuple[float, ...]:
