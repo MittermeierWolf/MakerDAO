@@ -75,7 +75,7 @@ Latest work (phases 42.30–42.35 and 44; details in the Work State sections bel
   clip, t=3.1 `cam_pc` over-the-shoulder two-shot with PLAYER template, t=4
   wide `cam_flee`. Parity: `compare_cutscene.py` 120/120 cuts,
   `compare_cutplay.py` 60 cuts × 5 times + stage digests = 0 divergences;
-  `ctest` 40/40, `pytest` 437. Docs:
+  `ctest` 40/40, `pytest` 438. Docs:
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
 - **Known script gaps:** world-map travel and plot gating (`GetPlotEntryName`, 665)
@@ -2611,20 +2611,22 @@ of reference and data.
   at t=4.5). Camera FOV axis confirmed from engine: `GetCameraView` returns
   `viewFov / aspect` as vertical FOV for `PerspectiveFovRH`, so cut FOV values
   are horizontal and renderer now uses `fov/aspect` (113900 t=1 1280x720
-  `fov113900_t10.bmp`). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
+  `fov113900_t10.bmp`). GAD root motion (`gad_positions`/`gad_rotations`
+  `0x1520`/`0x1521`, category 20, extended final key) moves Lloyd from base
+  `(9.605,-7.156)` to `(9.870,-7.381)` at t=2.5 and `(9.871,-9.213)` at t=3.5
+  (`gad113900_t2.5.bmp` / `gad113900_t3.5.bmp`). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
   t=1.0 Lloyd front MCU (`lloyd_pc_mcu`, FOV 28), t=2.5 full-body turn clip
   intact, t=3.1 over-the-shoulder from `cam_pc` (two-shot with
   `PLAYER=player_placeholder_human_m`), t=4.0 wide `cam_flee` shot. DOF/bloom/FX not applied yet; color fade,
   base poses and pose transitions are.
 - **Validated:** `compare_cutscene.py` 120 cuts / 0 divergences;
   `compare_cutplay.py` 60 cuts × 5 times + stage digests / 0 divergences;
-  `dao-cutplay` on `113900.cut` t=1 equals Python (cut `84606b146848091c`, sample `518d2c122c8fd156`);
-  `ctest` 40/40, `pytest` 437 passed / 17 skipped. Docs:
+  `dao-cutplay` on `113900.cut` t=1 equals Python (cut `7dfa5f4c03a18fb3`, sample `518d2c122c8fd156`);
+  `ctest` 40/40, `pytest` 438 passed / 17 skipped. Docs:
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
-- **Still open:** `da_dof`/`da_bloom` rendering, GAD root motion, VO
-  playback + lip-sync facial animation, headtracking, auto party templates,
-  action category precedence.
+- **Still open:** `da_dof`/`da_bloom` rendering, VO playback + lip-sync facial
+  animation, headtracking, auto party templates, action category precedence.
 
 ### Active
 

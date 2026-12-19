@@ -107,6 +107,8 @@ _T_LINK_TO_MOVEMENT = 0x151F
 _T_BLEND_GAD = 0x1522
 _T_EXTEND_GAD = 0x1523
 _T_APPLY_FUTURE_GADS = 0x1525
+_T_GAD_POSITION = 0x1520
+_T_GAD_ROTATION = 0x1521
 _T_LOOK_AT = 0x15CC
 _T_CAMERA_DEFAULT = 0x15C2
 _T_CAMERA_HENCHMAN = 0x15C3
@@ -185,6 +187,10 @@ class CutTrack:
     blend_gad: int = 0
     extend_gad: int = 0
     apply_future_gads: int = 0
+    # ActionPlayAnimation GAD root-motion keys: flat floats
+    # positions (time,x,y,z) * N, rotations (time,x,y,z,w) * N
+    gad_positions: tuple[float, ...] = ()
+    gad_rotations: tuple[float, ...] = ()
     # ActionJumpToCamera / ActionJumpToPlace (types 24, 25)
     target: str = ""
     look_at: str = ""
@@ -372,6 +378,12 @@ def _read_param(item: object) -> NamedParam | None:
     )
 
 
+def _floats(field: FieldValue | None) -> tuple[float, ...]:
+    if field is None or not isinstance(field.value, (list, tuple)):
+        return ()
+    return tuple(float(value) for value in field.value)
+
+
 def _read_track(track: object) -> CutTrack | None:
     if not isinstance(track, Struct):
         return None
@@ -394,6 +406,8 @@ def _read_track(track: object) -> CutTrack | None:
         blend_gad=_int(track.get(_T_BLEND_GAD)),
         extend_gad=_int(track.get(_T_EXTEND_GAD)),
         apply_future_gads=_int(track.get(_T_APPLY_FUTURE_GADS)),
+        gad_positions=_floats(track.get(_T_GAD_POSITION)),
+        gad_rotations=_floats(track.get(_T_GAD_ROTATION)),
         target=_text(track.get(_T_TARGET)),
         look_at=_text(track.get(_T_LOOK_AT)),
         camera_default=_int(track.get(_T_CAMERA_DEFAULT)),
@@ -567,6 +581,12 @@ def canonical_bytes(scene: CutScene) -> bytes:
             put_int(track.blend_gad)
             put_int(track.extend_gad)
             put_int(track.apply_future_gads)
+            put_int(len(track.gad_positions))
+            for value in track.gad_positions:
+                put_float(value)
+            put_int(len(track.gad_rotations))
+            for value in track.gad_rotations:
+                put_float(value)
             put_str(track.target)
             put_str(track.look_at)
             put_int(track.camera_default)
