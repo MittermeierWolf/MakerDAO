@@ -49,6 +49,7 @@ ACTION_JUMP_TO_CAMERA = 24
 ACTION_JUMP_TO_PLACE = 25
 ACTION_SNAP_TO_WALKMESH = 38
 ACTION_FRAME_BUFFER_EFFECT = 19
+ACTION_CHANGE_VISIBILITY = 32
 
 _TIME_EPSILON = 0.0001
 
@@ -70,6 +71,7 @@ class ActorSample:
     clips: tuple[ClipSample, ...]
     pose_clip: str = ""
     pose_speed: float = 0.0
+    visible: bool = True
 
 
 @dataclass(frozen=True)
@@ -287,6 +289,16 @@ def sample(
     camera_orientation = (0.0, 0.0, 0.0, 1.0)
     camera_fov = 45.0
     for actor in scene.actors:
+        visible = True
+        best_visible_time = -math.inf
+        for track in actor.tracks:
+            if (
+                track.type_id == ACTION_CHANGE_VISIBILITY
+                and track.start <= t + _TIME_EPSILON
+                and track.start >= best_visible_time
+            ):
+                best_visible_time = track.start
+                visible = track.visible != 0
         local_pos, local_ori = _actor_placement(actor, stage, t)
         world_pos = add3(stage_position, quat_rotate(stage_orientation, local_pos))
         world_ori = quat_mul(stage_orientation, local_ori)
@@ -299,6 +311,7 @@ def sample(
                 clips=_actor_clips(actor, t),
                 pose_clip=f"pose_{actor.pose}" if actor.pose != -1 else "",
                 pose_speed=actor.pose_speed if actor.pose != -1 else 0.0,
+                visible=visible,
             )
         )
         if camera_id is not None and actor.index == camera_id and camera_actor is None:
@@ -428,6 +441,7 @@ def canonical_bytes(sample_value: PlaybackSample) -> bytes:
             put_quant(clip.weight)
         put_str(actor.pose_clip)
         put_quant(actor.pose_speed)
+        put_int(1 if actor.visible else 0)
     return bytes(buf)
 
 

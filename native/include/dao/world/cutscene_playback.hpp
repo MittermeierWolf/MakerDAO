@@ -31,6 +31,7 @@ struct ActorSample {
   std::vector<ClipSample> clips;
   std::string pose_clip;
   double pose_speed = 0.0;
+  bool visible = true;
 };
 
 struct PlaybackSample {
