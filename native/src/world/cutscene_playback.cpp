@@ -18,6 +18,7 @@ constexpr int kActionActiveCamera = 11;
 constexpr int kActionCameraFov = 13;
 constexpr int kActionMoveSpline = 17;
 constexpr int kActionRotate = 18;
+constexpr int kActionFrameBufferEffect = 19;
 constexpr int kActionJumpToCamera = 24;
 constexpr int kActionJumpToPlace = 25;
 constexpr double kTimeEpsilon = 0.0001;
@@ -269,6 +270,48 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
       }
     }
   }
+  // Screen frame-buffer effects: enabled for the master actor or the active
+  // camera actor.  ``da_colorfade`` lerps StartColour -> EndColour over
+  // clamp(tLocal / TimeToFade) with tLocal measured from the track start.
+  for (const auto& actor : scene.actors) {
+    const bool eligible =
+        lower_ascii(actor.tag) == "master" || (camera_id >= 0 && actor.index == camera_id);
+    if (!eligible) {
+      continue;
+    }
+    for (const auto& track : actor.tracks) {
+      if (track.type_id != kActionFrameBufferEffect ||
+          lower_ascii(track.name) != "da_colorfade" || !active_at(track, t)) {
+        continue;
+      }
+      double start[4] = {0.0, 0.0, 0.0, 0.0};
+      double end[4] = {0.0, 0.0, 0.0, 0.0};
+      double time_to_fade = 0.0;
+      for (const auto& param : track.params) {
+        double value = param.value;
+        if (param.curve_index >= 0 &&
+            static_cast<std::size_t>(param.curve_index) < track.curves.size()) {
+          value = static_cast<double>(curve_value_at(track.curves[param.curve_index], t));
+        }
+        if (param.name == "StartColour" && param.vector_index >= 0 && param.vector_index < 4) {
+          start[param.vector_index] = value;
+        } else if (param.name == "EndColour" && param.vector_index >= 0 &&
+                   param.vector_index < 4) {
+          end[param.vector_index] = value;
+        } else if (param.name == "TimeToFade") {
+          time_to_fade = value;
+        }
+      }
+      const double local = t - track.start;
+      const double fraction =
+          time_to_fade <= 1e-6 ? 1.0 : std::max(0.0, std::min(1.0, local / time_to_fade));
+      result.fade_active = true;
+      for (int channel = 0; channel < 4; ++channel) {
+        result.fade_colour[channel] =
+            start[channel] + (end[channel] - start[channel]) * fraction;
+      }
+    }
+  }
   result.digest = digest_playback(result);
   return result;
 }
@@ -290,6 +333,10 @@ std::uint64_t digest_playback(const PlaybackSample& sample) {
     put_quant(value);
   }
   put_quant(sample.camera_fov);
+  put_int(sample.fade_active ? 1 : 0);
+  for (const double value : sample.fade_colour) {
+    put_quant(value);
+  }
   put_int(static_cast<int>(sample.actors.size()));
   for (const auto& actor : sample.actors) {
     put_int(actor.index);

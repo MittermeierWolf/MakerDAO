@@ -38,6 +38,8 @@ struct PlaybackSample {
   std::array<double, 4> camera_orientation{0.0, 0.0, 0.0, 1.0};
   double camera_fov = 45.0;
   std::vector<ActorSample> actors;
+  bool fade_active = false;
+  std::array<double, 4> fade_colour{0.0, 0.0, 0.0, 0.0};
   std::uint64_t digest = 0;
 };
 

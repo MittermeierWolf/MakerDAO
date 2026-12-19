@@ -158,6 +158,21 @@ coordinates are already in the area frame and no stage transform is applied.
   the placement with the named `.stg` placement; active `JumpToCamera` (24)
   overrides it with the named `.stg` camera rig pose (`PLAC`/`CAMR` target in
   `0x1`).  Both have category `0x14b8 = 10`, above MoveSpline/Rotate/FOV (0).
+* **Screen frame-buffer effects** (`ActionFrameBufferEffect`, 19): a track has
+  a named effect (`0x1591`, e.g. `da_dof`, `da_colorfade`, `da_bloom`), named
+  parameters (`name`, `curve_index`, `vector_index`, default value) and curves.
+  `Update(dt, tLocal)` evaluates each key's curve or default, sets the effect's
+  `effect_time` runtime to `tLocal` (time since the track start), and enables
+  the effect only when the actor is the master actor or the active camera actor
+  (`actor->master || cameraActor == actor`).  `da_colorfade.ffx.xml`
+  (`packages/core/data/global.rim`) declares `StartColour`/`EndColour` (RGBA)
+  and `TimeToFade`; the end-frame `LinearFade` writes the colour
+  `lerp(StartColour, EndColour, clamp(tLocal / TimeToFade))` with its alpha
+  over the backbuffer.  Cuts express fade-in as alpha 1→0 black (e.g.
+  `117920_irving_fade_in.cut`, t=0 opaque black, t=0.75 half, t=1.5 clear) and
+  fade-out as alpha 0→1 black over the final seconds (`117581_fade_out.cut`).
+  The playback sample carries `fade_active` and the evaluated RGBA colour,
+  included in the digest.
 * **Active camera**: `MakeActiveCamera` (11) events on any actor switch the
   camera to the actor with `0x1451 == 0x15ea`; the last event with
   `start <= t + 1e-4` wins.  Its FOV is the active `CameraFOV` (13) curve 0,

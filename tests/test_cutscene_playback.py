@@ -10,6 +10,7 @@ from dao_port.cutscene import (
     CutActor,
     CutScene,
     CutTrack,
+    NamedParam,
 )
 from dao_port.cutscene_playback import (
     sample,
@@ -273,3 +274,50 @@ def test_jump_to_camera_using_stage_rig_and_fov() -> None:
     for got, want in zip(sampled.camera_position, (2.0, 3.0, 1.0)):
         assert abs(got - want) < 1e-6
     assert abs(sampled.camera_fov - 25.0) < 1e-6
+
+
+def _colorfade_track(start: float, end: float) -> CutTrack:
+    params = [
+        *(NamedParam("StartColour", 0.0, -1, channel) for channel in range(4)),
+        *(NamedParam("EndColour", 0.0, -1, channel) for channel in range(4)),
+        NamedParam("TimeToFade", 2.0, -1, -1),
+    ]
+    params[3] = NamedParam("StartColour", 1.0, -1, 3)
+    return CutTrack(
+        type_id=19,
+        start=start,
+        end=end,
+        name="da_colorfade",
+        curves=(),
+        params=tuple(params),
+    )
+
+
+def test_colorfade_on_master_actor() -> None:
+    master = CutActor(
+        tag="MASTER",
+        template="",
+        index=0,
+        tracks=(_colorfade_track(0.0, 10.0),),
+    )
+    scene = _scene((master,))
+    at_half = sample(scene, 1.0)
+    assert at_half.fade_active
+    assert abs(at_half.fade_colour[3] - 0.5) < 1e-6
+    assert at_half.fade_colour[:3] == (0.0, 0.0, 0.0)
+    at_end = sample(scene, 2.0)
+    assert at_end.fade_active
+    assert at_end.fade_colour[3] == 0.0
+    before = sample(scene, -1.0)
+    assert not before.fade_active
+
+
+def test_colorfade_ignored_on_non_master_non_camera_actor() -> None:
+    other = CutActor(
+        tag="arl100cr_isolde",
+        template="",
+        index=4,
+        tracks=(_colorfade_track(0.0, 10.0),),
+    )
+    sampled = sample(_scene((other,)), 0.5)
+    assert not sampled.fade_active

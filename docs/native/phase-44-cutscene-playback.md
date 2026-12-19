@@ -69,7 +69,8 @@ FOV 25, over-the-shoulder) — with `--cut-role
 "PLAYER=player_placeholder_human_m"` it renders the two-shot (Lloyd's back in
 the foreground, the player facing camera in the midground); t=4.0 returns to
 the wide `cam_flee` curves.  Foreground tavern props still occlude the t=4.0
-wide shot; DOF/fade/pose effects are not applied yet.
+wide shot; DOF/bloom and pose effects are not applied yet (color fade is, see
+below).
 
 ```fish
 SDL_VIDEODRIVER=dummy native/build/dao-area-view "$ROOT" \
@@ -91,11 +92,17 @@ contact sheet `seq113900_sheet.png`); the sequence shows the camera cuts
 (3 → 5 → 3) and Lloyd's clip/placement changes, and at t=3.5 the over-the-
 shoulder two-shot with the PLAYER role.
 
+`da_colorfade` frames are composited in software over the finished frame
+(`out = scene * (1 - alpha) + colour * alpha`) after supersample reduction.
+Verified on `117920_irving_fade_in.cut` (t=0 fully black mean 0, t=0.75 half
+mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
+`da_dof` and `da_bloom` are parsed in the sample but not rendered yet.
+
 ## Validation
 
 - `dao-cutplay` on `113900.cut`: area `arl150ar_tavern`, stage `lloyd_tavern.stg`,
   stage digest `4bc39c5c0a53398d`, cut digest `ca36e3aa96c382d1` (identical in
-  Python), t=1 playback digest `6d348089bd4b731f`.
+  Python), t=1 playback sample digest `ecf0d6620eec92ef`.
 - `compare_cutscene.py --limit 120`: 120 checks, 0 mismatches.
 - `compare_cutplay.py --limit 60`: 60 cuts × 5 sample times, 0 mismatches,
   cut digests and `.stg` digests also equal.
@@ -106,7 +113,7 @@ shoulder two-shot with the PLAYER role.
 
 - Auto-pick party/henchman templates for role actors from campaign/origin data
   (today the caller supplies `--cut-role`/`--player` templates).
-- Apply GAD root motion, pose animations, frame-buffer effects (DOF/fade),
+- Apply GAD root motion, pose animations, `da_dof`/`da_bloom` effects,
   visibility, face/speak lines and head tracking as sampled actions.
 - Confirm the camera FOV axis (the renderer converts the cut FOV as horizontal
   to vertical) and settle action category ordering for overlapping actions and
