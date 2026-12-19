@@ -321,3 +321,27 @@ def test_colorfade_ignored_on_non_master_non_camera_actor() -> None:
     )
     sampled = sample(_scene((other,)), 0.5)
     assert not sampled.fade_active
+
+
+def test_actor_pose_base_clip_fields() -> None:
+    actor = CutActor(
+        tag="arl100cr_isolde",
+        template="",
+        index=4,
+        tracks=(),
+    )
+    actor = type(actor)(
+        tag=actor.tag,
+        template=actor.template,
+        index=actor.index,
+        tracks=actor.tracks,
+        pose=8,
+        pose_speed=0.75,
+    )
+    sampled = sample(_scene((actor,)), 0.0)
+    assert sampled.actors[0].pose_clip == "pose_8"
+    assert abs(sampled.actors[0].pose_speed - 0.75) < 1e-6
+    master = sample(
+        _scene((CutActor(tag="MASTER", template="", index=0, tracks=()),)), 0.0
+    )
+    assert master.actors[0].pose_clip == ""

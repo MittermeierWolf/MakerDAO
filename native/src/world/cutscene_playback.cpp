@@ -249,6 +249,10 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
     out.position = world_pos;
     out.orientation = world_ori;
     out.clips = actor_clips(actor, t);
+    if (actor.pose >= 0) {
+      out.pose_clip = "pose_" + std::to_string(actor.pose);
+      out.pose_speed = actor.pose_speed;
+    }
     result.actors.push_back(std::move(out));
     if (!camera_found && camera_id >= 0 && actor.index == camera_id) {
       camera_found = true;
@@ -354,6 +358,8 @@ std::uint64_t digest_playback(const PlaybackSample& sample) {
       put_quant(clip.clip_time);
       put_quant(clip.weight);
     }
+    digest.str(actor.pose_clip);
+    put_quant(actor.pose_speed);
   }
   return digest.value();
 }

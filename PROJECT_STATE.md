@@ -75,7 +75,7 @@ Latest work (phases 42.30–42.35 and 44; details in the Work State sections bel
   clip, t=3.1 `cam_pc` over-the-shoulder two-shot with PLAYER template, t=4
   wide `cam_flee`. Parity: `compare_cutscene.py` 120/120 cuts,
   `compare_cutplay.py` 60 cuts × 5 times + stage digests = 0 divergences;
-  `ctest` 40/40, `pytest` 434. Docs:
+  `ctest` 40/40, `pytest` 435. Docs:
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
 - **Known script gaps:** world-map travel and plot gating (`GetPlotEntryName`, 665)
@@ -2591,19 +2591,22 @@ of reference and data.
   sampled (`fade_active`, RGBA; Start→End lerped by `clamp(tLocal/TimeToFade)`,
   enabled on the master or active camera actor) and composited over rendered
   frames: `117920_irving_fade_in.cut` t=0 black mean 0 → t=0.75 half 0.054 →
-  t=1.5 full 0.107 (`native/build/scratch/fade117920_*.bmp`). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
+  t=1.5 full 0.107 (`native/build/scratch/fade117920_*.bmp`). Each cut actor's
+  `pose_<N>` cub clip is the base layer (`t * pose_speed`, weight 1) under its
+  action clips; verified Jowan/Isolde `pose_8`/`pose_0` on `117920_irving_fade_in.cut`
+  t=2.5 (`native/build/scratch/pose117920_t25.bmp`). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
   t=1.0 Lloyd front MCU (`lloyd_pc_mcu`, FOV 28), t=2.5 full-body turn clip
   intact, t=3.1 over-the-shoulder from `cam_pc` (two-shot with
-  `PLAYER=player_placeholder_human_m`), t=4.0 wide `cam_flee` shot. DOF/bloom/pose/FX
-  not applied yet; color fade is.
+  `PLAYER=player_placeholder_human_m`), t=4.0 wide `cam_flee` shot. DOF/bloom/FX and pose
+  transitions not applied yet; color fade and base poses are.
 - **Validated:** `compare_cutscene.py` 120 cuts / 0 divergences;
   `compare_cutplay.py` 60 cuts × 5 times + stage digests / 0 divergences;
-  `dao-cutplay` on `113900.cut` t=1 sample digest equals Python (`ecf0d6620eec92ef`);
-  `ctest` 40/40, `pytest` 434 passed / 17 skipped. Docs:
+  `dao-cutplay` on `113900.cut` t=1 sample digest equals Python (`a26f430a3eadaff5`);
+  `ctest` 40/40, `pytest` 435 passed / 17 skipped. Docs:
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
 - **Still open:** `da_dof`/`da_bloom` rendering, GAD root motion, pose
-  animations, change-visibility/speak-line/headtrack actions, auto party
+  transition clips, change-visibility/speak-line/headtrack actions, auto party
   templates, action category precedence, FOV axis confirmation.
 
 ### Active

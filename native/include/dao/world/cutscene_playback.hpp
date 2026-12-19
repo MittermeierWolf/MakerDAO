@@ -29,6 +29,8 @@ struct ActorSample {
   std::array<double, 3> position{0.0, 0.0, 0.0};
   std::array<double, 4> orientation{0.0, 0.0, 0.0, 1.0};
   std::vector<ClipSample> clips;
+  std::string pose_clip;
+  double pose_speed = 0.0;
 };
 
 struct PlaybackSample {
