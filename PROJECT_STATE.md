@@ -75,7 +75,7 @@ Latest work (phases 42.30–42.35 and 44; details in the Work State sections bel
   clip, t=3.1 `cam_pc` over-the-shoulder two-shot with PLAYER template, t=4
   wide `cam_flee`. Parity: `compare_cutscene.py` 120/120 cuts,
   `compare_cutplay.py` 60 cuts × 5 times + stage digests = 0 divergences;
-  `ctest` 40/40, `pytest` 438. Docs:
+  `ctest` 40/40, `pytest` 439. Docs:
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
 - **Known script gaps:** world-map travel and plot gating (`GetPlotEntryName`, 665)
@@ -2615,7 +2615,11 @@ of reference and data.
   actor's `.template` or `<role>:<utc>`/tag-derived `.utc` (200-cut scan: 253
   real templates, 586 tag→UTC; `100306.cut` auto-spawns its three distinct
   `urn110cr_chantry_guard` instances by occurrence binding, shot in
-  `auto100306_t10.bmp`; `100082` logs `cut auto HENCH:gen00fl_dog`). GAD root motion (`gad_positions`/`gad_rotations`
+  `auto100306_t10.bmp`; `100082` logs `cut auto HENCH:gen00fl_dog`). ActionShake
+  (20) uses MSVC-rand 100 Hz noise tables scaled by curves (`0x15e0`..`0x15e9`);
+  `100082.cut` camera delta `(0.0002162,0.0001442,0.0002883)` at t=1.0.
+  compare_cutplay 150 cuts × 5 times and compare_cutscene 120 cuts = 0
+  mismatches. GAD root motion (`gad_positions`/`gad_rotations`
   `0x1520`/`0x1521`, category 20, extended final key) moves Lloyd from base
   `(9.605,-7.156)` to `(9.870,-7.381)` at t=2.5 and `(9.871,-9.213)` at t=3.5
   (`gad113900_t2.5.bmp` / `gad113900_t3.5.bmp`). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
@@ -2626,13 +2630,14 @@ of reference and data.
 - **Validated:** `compare_cutscene.py` 120 cuts / 0 divergences;
   `compare_cutplay.py` 60 cuts × 5 times + stage digests / 0 divergences;
   `dao-cutplay` on `113900.cut` t=1 equals Python (cut `7dfa5f4c03a18fb3`, sample `518d2c122c8fd156`);
-  `ctest` 40/40, `pytest` 438 passed / 17 skipped. Docs:
+  `ctest` 40/40, `pytest` 439 passed / 17 skipped. Docs:
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
 - **Still open:** `da_dof`/`da_bloom` rendering, VO playback + lip-sync facial
   animation, headtracking, party role templates from origin/roster (role
   placeholders are still passed via `--cut-role`/`--player`), action category
-  precedence.
+  precedence; `ActionSnapToWalkmesh` and `JumpToPlace` look-at orientation;
+  `da_dof`/`da_bloom` shader details; `cameraTurnOffset` from camera shake.
 
 ### Active
 

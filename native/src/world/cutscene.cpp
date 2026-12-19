@@ -75,6 +75,14 @@ constexpr std::uint32_t kTrackExtendGad = 0x1523;
 constexpr std::uint32_t kTrackApplyFutureGads = 0x1525;
 constexpr std::uint32_t kTrackGadPosition = 0x1520;
 constexpr std::uint32_t kTrackGadRotation = 0x1521;
+constexpr std::uint32_t kTrackShakeType = 0x15e0;
+constexpr std::uint32_t kTrackShakeSeed = 0x15e3;
+constexpr std::uint32_t kTrackShakeFrequency = 0x15e4;
+constexpr std::uint32_t kTrackShakeNoiseType = 0x15e5;
+constexpr std::uint32_t kTrackShakeCorrelated = 0x15e6;
+constexpr std::uint32_t kTrackShakeRoughness = 0x15e7;
+constexpr std::uint32_t kTrackShakeRampIn = 0x15e8;
+constexpr std::uint32_t kTrackShakeRampOut = 0x15e9;
 constexpr std::uint32_t kTrackLookAt = 0x15CC;
 constexpr std::uint32_t kTrackCameraDefault = 0x15C2;
 constexpr std::uint32_t kTrackCameraHenchman = 0x15C3;
@@ -397,6 +405,14 @@ std::uint64_t digest_cut(const CutScene& scene) {
       for (const double value : track.gad_rotations) {
         digest.f64(value);
       }
+      put_int(track.shake_type);
+      put_int(track.noise_seed);
+      digest.f64(track.noise_frequency);
+      put_int(track.noise_type);
+      put_int(track.noise_correlated);
+      digest.f64(track.noise_roughness);
+      digest.f64(track.ramp_in);
+      digest.f64(track.ramp_out);
       digest.str(track.target);
       digest.str(track.look_at);
       put_int(track.camera_default);
@@ -508,6 +524,14 @@ CutScene parse_cut(std::span<const std::byte> data, std::string source) {
           track.apply_future_gads = int_of(*track_struct, kTrackApplyFutureGads);
           track.gad_positions = floats_from(*track_struct, kTrackGadPosition);
           track.gad_rotations = floats_from(*track_struct, kTrackGadRotation);
+          track.shake_type = int_of(*track_struct, kTrackShakeType);
+          track.noise_seed = int_of(*track_struct, kTrackShakeSeed);
+          track.noise_frequency = double_of(*track_struct, kTrackShakeFrequency);
+          track.noise_type = int_of(*track_struct, kTrackShakeNoiseType);
+          track.noise_correlated = int_of(*track_struct, kTrackShakeCorrelated);
+          track.noise_roughness = double_of(*track_struct, kTrackShakeRoughness);
+          track.ramp_in = double_of(*track_struct, kTrackShakeRampIn);
+          track.ramp_out = double_of(*track_struct, kTrackShakeRampOut);
           track.target = text_of(*track_struct, kTrackTarget);
           track.look_at = text_of(*track_struct, kTrackLookAt);
           track.camera_default = int_of(*track_struct, kTrackCameraDefault);

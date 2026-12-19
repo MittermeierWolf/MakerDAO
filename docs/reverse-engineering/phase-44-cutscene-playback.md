@@ -200,6 +200,25 @@ coordinates are already in the area frame and no stage transform is applied.
   `(9.605,-7.156)` to `(9.870,-7.381)` at t=2.5 and `(9.871,-9.213)` at t=3.5.
   The playback sample applies GAD before the stage transform, so the digest
   carries the moved world position/orientation.
+* **ActionShake (type 20)** runs at category 50 (after placement/animation).
+  Its constructor builds three 100 Hz noise tables from `start`/`stop`, the
+  seed (`0x15e3`), frequency (`0x15e4`), noise type (`0x15e5`), correlated
+  (`0x15e6`), roughness (`0x15e7`) and ramps (`0x15e8`/`0x15e9`) via
+  `CutsceneShake_MakeNoise` (`FreeFunctions.cpp`), then scales table `i` by
+  `EvalCurve(i, j * 0.01)`.  The generator uses the MSVC CRT `rand()` LCG
+  (`state = state * 214013 + 2531011`, `(state >> 16) & 0x7fff`): type 0 is
+  uniform noise (optionally Gaussian-smoothed), type 1 is a single octave
+  (`persistence 0`, `octaves 0`), type 2 is
+  `octaves = clamp(3, 100, int(log2(1 / (frequency * 0.01))) + 1)` with
+  `persistence = roughness`; each octave is cosine-interpolated at 100 Hz.
+  `Update` samples integer index `int(tLocal / 0.01)` while `tLocal <= stop -
+  start`: type 1 post-multiplies the actor's stage-local orientation by
+  `FromYawPitchRoll(yaw, pitch, roll)` (and adds the delta to the
+  conversation camera turn offset), type 2 adds the xyz delta to the
+  stage-local position.  Example `100334.cut` camera shake peaks at 0.080 rad
+  (t=53.34); `100082.cut` Primary Camera seed 100082 / freq 0.6 / type 1 /
+  ramps 0.5 has local orientation delta `(0.0002162, 0.0001442, 0.0002883)`
+  at t=1.0 and `(-0.0003612, -0.0002406, -0.0004814)` at t=5.0.
 * **Additive animations**: `.ani` has `AnimationIsAdditive` (`0xFAB`) and
   `AnimationIsOverride` (`0xFAC`).  Clips with `isAdditive != 0` (e.g.
   `mh.po_l_arm_07.ani`, `mh_o.eyelids.ani`, `mh_o.eyejitter.ani`) store pose
@@ -292,20 +311,24 @@ coordinates are already in the area frame and no stage transform is applied.
   playback sample hashes camera id/pose/FOV and per-actor id/tag/pose/clips with
   floats quantized to 1e-5 so libm rounding cannot diverge.
 * Validation: `compare_cutscene.py` 120/120 cut digests, `compare_cutplay.py`
-  60 cuts × 5 times + stage digests — 0 divergences.  Python tests in
-  `tests/test_cutscene_playback.py`; native test `cutscene_playback_tests`.
+  150 cuts × 5 times + stage digests — 0 divergences.  Python tests in
+  `tests/test_cutscene_playback.py` (439 passed / 17 skipped); native test
+  `cutscene_playback_tests` (ctest 40/40).
 
 ## Recorded unknowns
 
 - Exact layering/category precedence when several actions write the same
-  property (e.g. `JumpToPlace` + `MoveSpline` in `113900.cut`); the sampler uses
-  the observed "later category wins" order for JumpToPlace but does not sort by
-  category in general.
-- GAD (root motion) playback (`0x151d`, `0x1520`, `0x1521`, `0x1524`), pose
-  animations (`0x145b`), head tracking, shake noise, frame-buffer effects
-  (DOF/color fade/bloom), visibility, sound and face animation are read but not
-  applied yet.
-- `JumpToPlace` look-at orientation and walkmesh snapping; `JumpToCamera` camera
-  rigs are read but not resolved.
-- The camera's view axis is assumed to be local `+Y` (consistent with the
-  framing evidence above); confirm in a render before relying on it for pixels.
+  property beyond the implemented JumpToPlace(10) < Animation/GAD(20) <
+  Shake(50) ordering; the sampler does not sort arbitrary categories in
+  general.
+- `da_dof`/`da_bloom` frame-buffer effects are parsed but not rendered;
+  `da_colorfade` is implemented.
+- Voice playback, lip-sync/facial animation (`ActionSpeakLine` 23 and the
+  FaceFX `.fxe` sets) and head tracking are sampled/read but not applied.
+- `JumpToPlace` look-at orientation and `ActionSnapToWalkmesh` (type 38)
+  walkmesh snapping are read but not applied.
+- GAD `henchmanActor` first-rotation and blend-GAD edge cases are approximated
+  (all sampled cut tracks use `blend_gad == 0`).
+- Camera view axis is local `+Y`, confirmed by the rendered framings; FOV
+  conversion (`viewFov / aspect` as vertical FOV) is confirmed from the engine
+  pipeline.
