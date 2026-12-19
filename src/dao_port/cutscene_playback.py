@@ -48,6 +48,7 @@ ACTION_ROTATE = 18
 ACTION_JUMP_TO_CAMERA = 24
 ACTION_JUMP_TO_PLACE = 25
 ACTION_SNAP_TO_WALKMESH = 38
+ACTION_FRAME_BUFFER_EFFECT = 19
 
 _TIME_EPSILON = 0.0001
 
@@ -77,6 +78,8 @@ class PlaybackSample:
     camera_orientation: tuple[float, float, float, float]
     camera_fov: float
     actors: tuple[ActorSample, ...]
+    fade_active: bool = False
+    fade_colour: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     digest: int = 0
 
 
@@ -307,6 +310,51 @@ def sample(
                     rig = stage.camera(track.target) if stage is not None else None
                     if rig is not None:
                         camera_fov = rig.fov
+    # Screen frame-buffer effects: enabled for the master actor or the active
+    # camera actor (ActionFrameBufferEffect::Update).  ``da_colorfade`` fades a
+    # colour over the scene: StartColour/EndColour (RGBA) are lerped by
+    # clamp(tLocal / TimeToFade), where tLocal is time since the track start.
+    fade_active = False
+    fade_colour = (0.0, 0.0, 0.0, 0.0)
+    for actor in scene.actors:
+        eligible = actor.tag.lower() == "master" or (
+            camera_id is not None and actor.index == camera_id
+        )
+        if not eligible:
+            continue
+        for track in actor.tracks:
+            if (
+                track.type_id != ACTION_FRAME_BUFFER_EFFECT
+                or track.name.lower() != "da_colorfade"
+                or not active_at(track, t)
+            ):
+                continue
+            start = [0.0, 0.0, 0.0, 0.0]
+            end = [0.0, 0.0, 0.0, 0.0]
+            time_to_fade = 0.0
+            for param in track.params:
+                value = param.value
+                if 0 <= param.curve_index < len(track.curves):
+                    value = value_at(track.curves[param.curve_index], t)
+                if param.name == "StartColour" and 0 <= param.vector_index < 4:
+                    start[param.vector_index] = value
+                elif param.name == "EndColour" and 0 <= param.vector_index < 4:
+                    end[param.vector_index] = value
+                elif param.name == "TimeToFade":
+                    time_to_fade = value
+            local = t - track.start
+            fraction = (
+                1.0
+                if time_to_fade <= 1e-6
+                else max(0.0, min(1.0, local / time_to_fade))
+            )
+            fade_active = True
+            fade_colour = (
+                start[0] + (end[0] - start[0]) * fraction,
+                start[1] + (end[1] - start[1]) * fraction,
+                start[2] + (end[2] - start[2]) * fraction,
+                start[3] + (end[3] - start[3]) * fraction,
+            )
     result = PlaybackSample(
         time=t,
         camera_index=camera_id if camera_id is not None else -1,
@@ -314,6 +362,8 @@ def sample(
         camera_orientation=camera_orientation,
         camera_fov=camera_fov,
         actors=tuple(actor_samples),
+        fade_active=fade_active,
+        fade_colour=fade_colour,
     )
     return PlaybackSample(
         time=result.time,
@@ -322,6 +372,8 @@ def sample(
         camera_orientation=result.camera_orientation,
         camera_fov=result.camera_fov,
         actors=result.actors,
+        fade_active=result.fade_active,
+        fade_colour=result.fade_colour,
         digest=digest_sample(result),
     )
 
@@ -353,6 +405,9 @@ def canonical_bytes(sample_value: PlaybackSample) -> bytes:
     for value in sample_value.camera_orientation:
         put_quant(value)
     put_quant(sample_value.camera_fov)
+    put_int(1 if sample_value.fade_active else 0)
+    for value in sample_value.fade_colour:
+        put_quant(value)
     put_int(len(sample_value.actors))
     for actor in sample_value.actors:
         put_int(actor.index)

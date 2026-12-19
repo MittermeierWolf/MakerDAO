@@ -3163,6 +3163,30 @@ void draw_dialogue_overlay(dao::render::Backend& backend, HudMeshes& meshes, int
   draw_piece(meshes.gold, &text_atlas, 0.84F, 0.75F, 0.47F, 1.0F);
 }
 
+/// Composite a sampled ``da_colorfade`` colour (RGBA, 0..1) over the finished
+/// frame: out = scene * (1 - a) + colour * a, including alpha=1 black fades.
+void apply_cut_color_fade(dao::render::Surface& surface, bool active,
+                          const std::array<double, 4>& colour) {
+  if (!active) {
+    return;
+  }
+  const double alpha = std::clamp(colour[3], 0.0, 1.0);
+  if (alpha <= 0.0) {
+    return;
+  }
+  double target[3] = {std::clamp(colour[0], 0.0, 1.0) * 255.0,
+                      std::clamp(colour[1], 0.0, 1.0) * 255.0,
+                      std::clamp(colour[2], 0.0, 1.0) * 255.0};
+  for (std::size_t offset = 0; offset + 3 < surface.rgba.size(); offset += 4) {
+    for (int channel = 0; channel < 3; ++channel) {
+      const double blended =
+          surface.rgba[offset + channel] * (1.0 - alpha) + target[channel] * alpha;
+      surface.rgba[offset + channel] =
+          static_cast<std::uint8_t>(std::clamp(std::lround(blended), 0L, 255L));
+    }
+  }
+}
+
 /// Minimal 24-bit BMP writer (the viewer keeps its own copy for the same reason).
 bool write_bmp(const dao::render::Surface& surface, const std::string& path) {
   const int width = surface.width;
@@ -6667,6 +6691,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
           surface = std::move(reduced);
         }
+        if (cut_sample.has_value()) {
+          apply_cut_color_fade(surface, cut_sample->fade_active, cut_sample->fade_colour);
+        }
         std::string numbered = output;
         const auto dot = numbered.rfind('.');
         const auto slash = numbered.find_last_of("/\\");
@@ -7640,6 +7667,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
       }
       surface = std::move(reduced);
+    }
+    if (cut_sample.has_value()) {
+      apply_cut_color_fade(surface, cut_sample->fade_active, cut_sample->fade_colour);
     }
     if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
       std::cerr << "raster triangles " << software_backend.stats().triangles << " fragments "
