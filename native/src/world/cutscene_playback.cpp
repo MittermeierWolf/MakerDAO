@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <exception>
+#include <limits>
 #include <utility>
 
 #include "dao/content/resource_manager.hpp"
@@ -19,6 +20,7 @@ constexpr int kActionCameraFov = 13;
 constexpr int kActionMoveSpline = 17;
 constexpr int kActionRotate = 18;
 constexpr int kActionFrameBufferEffect = 19;
+constexpr int kActionChangeVisibility = 32;
 constexpr int kActionJumpToCamera = 24;
 constexpr int kActionJumpToPlace = 25;
 constexpr double kTimeEpsilon = 0.0001;
@@ -240,6 +242,15 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
   result.camera_index = camera_id;
   bool camera_found = false;
   for (const auto& actor : scene.actors) {
+    bool visible = true;
+    double best_visible_time = -std::numeric_limits<double>::infinity();
+    for (const auto& track : actor.tracks) {
+      if (track.type_id == kActionChangeVisibility && track.start <= t + kTimeEpsilon &&
+          track.start >= best_visible_time) {
+        best_visible_time = track.start;
+        visible = track.visible != 0;
+      }
+    }
     const auto [local_pos, local_ori] = actor_placement(actor, stage, t);
     const Vec3 world_pos = add3(placement.position, quat_rotate(placement.orientation, local_pos));
     const Vec4 world_ori = quat_mul(placement.orientation, local_ori);
@@ -253,6 +264,7 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
       out.pose_clip = "pose_" + std::to_string(actor.pose);
       out.pose_speed = actor.pose_speed;
     }
+    out.visible = visible;
     result.actors.push_back(std::move(out));
     if (!camera_found && camera_id >= 0 && actor.index == camera_id) {
       camera_found = true;
@@ -360,6 +372,7 @@ std::uint64_t digest_playback(const PlaybackSample& sample) {
     }
     digest.str(actor.pose_clip);
     put_quant(actor.pose_speed);
+    put_int(actor.visible ? 1 : 0);
   }
   return digest.value();
 }

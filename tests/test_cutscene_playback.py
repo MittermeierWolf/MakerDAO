@@ -345,3 +345,20 @@ def test_actor_pose_base_clip_fields() -> None:
         _scene((CutActor(tag="MASTER", template="", index=0, tracks=()),)), 0.0
     )
     assert master.actors[0].pose_clip == ""
+
+
+def test_change_visibility_events_persist_until_next_event() -> None:
+    actor = CutActor(
+        tag="OWNER",
+        template="",
+        index=3,
+        tracks=(
+            CutTrack(type_id=32, start=0.5, end=0.5, name="", curves=(), visible=0),
+            CutTrack(type_id=32, start=2.0, end=2.0, name="", curves=(), visible=1),
+        ),
+    )
+    scene = _scene((actor,))
+    assert sample(scene, 0.2).actors[0].visible
+    assert not sample(scene, 0.6).actors[0].visible
+    assert not sample(scene, 1.9).actors[0].visible
+    assert sample(scene, 2.1).actors[0].visible

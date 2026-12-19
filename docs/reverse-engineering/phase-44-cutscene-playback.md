@@ -172,6 +172,15 @@ coordinates are already in the area frame and no stage transform is applied.
   `pose_clip` and `pose_speed` (included in the digest); the renderer uses the
   pose clip as the base layer at weight 1 with `t * poseSpeed`, then overlays
   action clips channel by channel so unanimated bones keep the idle pose.
+* **Actor visibility**: `ActionChangeVisibility` (32) carries a `visible`
+  flag (`0x1630`, 0/1).  `Update` calls `actor->SetVisible(visible)`; `Reset`
+  restores the mapped creature's active state (or true for an unmapped actor).
+  Cut files express toggles as instant events (`start == end`, e.g.
+  `107028_kill_zevran.cut`: OWNER hidden at 0.54, shown at 7.37; a prop hidden
+  at 0.0, shown at 2.25, hidden again at 6.62), so the state at time `t` is
+  the last event with `start <= t + 1e-4` (default visible).  The sample
+  carries `visible` per actor (in the digest); the renderer skips drawing
+  invisible cut actors and logs `visible=0/1`.
 * **Screen frame-buffer effects** (`ActionFrameBufferEffect`, 19): a track has
   a named effect (`0x1591`, e.g. `da_dof`, `da_colorfade`, `da_bloom`), named
   parameters (`name`, `curve_index`, `vector_index`, default value) and curves.

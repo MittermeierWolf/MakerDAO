@@ -2145,6 +2145,7 @@ struct Accumulator {
     };
     std::vector<ClipLayer> cut_layers;
     bool use_cut_layers = false;
+    bool cut_actor_visible = true;
     std::string cut_actor_tag;
 
     static constexpr double kLoopFadeSeconds = 0.2;
@@ -2345,7 +2346,7 @@ struct Accumulator {
     }
 
     void draw(dao::render::Backend& backend, const Mat4& view_projection) {
-      if (!active || live.size() != items.size()) {
+      if (!active || live.size() != items.size() || !cut_actor_visible) {
         return;
       }
       const Mat4 combined = Mat4::multiply(view_projection, world);
@@ -4290,12 +4291,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       if (live_body != nullptr && any) {
         if (cut_actor != nullptr) {
           live_body->cut_actor_tag = cut_actor->tag;
+          live_body->cut_actor_visible = cut_actor->visible;
           apply_cut_body_layers(*live_body, *cut_actor, cut_time);
           live_body->finalize(manager, actor_materials);
           live_body->apply_cut_layers();
           std::cout << "cut actor " << object->tag.value_or("-") << " clips="
-                    << live_body->cut_layers.size() << " pos=" << cut_actor->position[0] << ' '
-                    << cut_actor->position[1] << ' ' << cut_actor->position[2] << '\n';
+                    << live_body->cut_layers.size() << " visible=" << (cut_actor->visible ? 1 : 0)
+                    << " pos=" << cut_actor->position[0] << ' ' << cut_actor->position[1] << ' '
+                    << cut_actor->position[2] << '\n';
         } else {
           const auto [clip_name, phase] = idle_for(object->tag.value_or(""));
           auto cached = idle_cache.find(clip_name);
@@ -6671,6 +6674,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (actor_sample == nullptr) {
             continue;
           }
+          actor_body->cut_actor_visible = actor_sample->visible;
           actor_body->world = Mat4::multiply(
               y_up_to_z_up(), dao::render::placement_matrix(actor_sample->position,
                                                             actor_sample->orientation));
