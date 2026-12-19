@@ -6176,10 +6176,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       render_target = to_render({cut_sample->camera_position[0] + forward[0] * 10.0,
                                  cut_sample->camera_position[1] + forward[1] * 10.0,
                                  cut_sample->camera_position[2] + forward[2] * 10.0});
+      // Engine path: CutscenePlayer::GetCameraView returns FOV/aspect as the
+      // vertical FOV degrees; CameraRig stores it in fieldOfViewDegrees and the
+      // renderer passes it straight to PerspectiveFovRH (fovY, aspect).
       const double aspect = static_cast<double>(render_width) / render_height;
       const double fov = cut_sample->camera_fov > 0.0 ? cut_sample->camera_fov : 45.0;
-      render_fov = 2.0 * std::atan(std::tan(0.5 * fov * 3.14159265358979323846 / 180.0) / aspect);
-      render_fov = std::clamp(render_fov, 0.05, 2.8);
+      render_fov = std::clamp((fov / aspect) * 3.14159265358979323846 / 180.0, 0.05, 2.8);
     }
     // Depth range from the scene itself. A fixed 20 km far plane against a
     // sub-metre near plane gives a ~50,000:1 ratio, and coplanar surfaces then
@@ -6864,9 +6866,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                              cut_sample->camera_position[2] + forward[2] * 10.0});
         const double fov_degrees = cut_sample->camera_fov > 0.0 ? cut_sample->camera_fov : 45.0;
         const double frame_fov = std::clamp(
-            2.0 * std::atan(std::tan(0.5 * fov_degrees * 3.14159265358979323846 / 180.0) /
-                            aspect_ratio),
-            0.05, 2.8);
+            (fov_degrees / aspect_ratio) * 3.14159265358979323846 / 180.0, 0.05, 2.8);
         const auto frame_view = make_look_at(frame_eye, frame_target, world_up);
         const auto frame_projection = Mat4::multiply(
             make_perspective(frame_fov, aspect_ratio, near_plane, far_plane), frame_view);

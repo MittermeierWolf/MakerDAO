@@ -221,6 +221,15 @@ coordinates are already in the area frame and no stage transform is applied.
   fade-out as alpha 0→1 black over the final seconds (`117581_fade_out.cut`).
   The playback sample carries `fade_active` and the evaluated RGBA colour,
   included in the digest.
+* **Camera FOV pipeline (confirmed)**: `CutscenePlayer::GetCameraView` returns
+  `outFov = viewFov / camera->GetAspectRatio()`; `CameraRig::GetCutsceneCameraView`
+  copies that into `fieldOfViewDegrees`; `CClientExoApp` calls
+  `renderer->SetFieldOfView(fieldOfViewDegrees)` and
+  `PerspectiveCamera::BuildProjection` calls `PerspectiveFovRH(fovY, aspect)`.
+  The `.cut`/`.stg` FOV values are therefore **horizontal degrees** and the
+  engine's vertical FOV is the linear `hfov / aspect` (not the geometrically
+  exact `2 atan(tan(hfov/2) / aspect)`; at 16:9 FOV 28 the engine uses 15.75°
+  vertical vs 16.02° exact).  The renderer now uses the engine's conversion.
 * **Active camera**: `MakeActiveCamera` (11) events on any actor switch the
   camera to the actor with `0x1451 == 0x15ea`; the last event with
   `start <= t + 1e-4` wins.  Its FOV is the active `CameraFOV` (13) curve 0,

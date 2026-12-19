@@ -128,6 +128,12 @@ and sequences and logs `visible=0/1` in the `cut actor` line.  Verified on
 `visible=1` (`native/build/scratch/vis107028_t1.0.bmp` /
 `vis107028_t7.8.bmp`, rendered with `--cut-role OWNER=player_placeholder_human_m`).
 
+Camera framing uses the engine's own projection conversion confirmed in
+`Phase-44` (horizontal FOV → vertical `fov / aspect`, passed to
+`PerspectiveFovRH`); 113900.cut t=1 at 1280x720 is re-rendered in
+`native/build/scratch/fov113900_t10.bmp` with the corrected FOV (28/1.777 =
+15.75° vertical instead of the earlier 16.02° geometric conversion).
+
 `da_colorfade` frames are composited in software over the finished frame
 (`out = scene * (1 - alpha) + colour * alpha`) after supersample reduction.
 Verified on `117920_irving_fade_in.cut` (t=0 fully black mean 0, t=0.75 half
@@ -143,7 +149,7 @@ mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
 - `compare_cutplay.py --limit 60`: 60 cuts × 5 sample times, 0 mismatches,
   cut digests and `.stg` digests also equal.
 - `ctest`: 40/40 (includes the new `cutscene_playback` test);
-  `pytest`: 432 passed, 17 skipped.
+  `pytest`: 437 passed, 17 skipped.
 
 ## Open
 
@@ -152,6 +158,5 @@ mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
 - Apply GAD root motion, `da_dof`/`da_bloom` effects, voice playback and
   lip-sync/facial animation (`ActionSpeakLine`/`ActionAnimateFace`) and head
   tracking as sampled actions.
-- Confirm the camera FOV axis (the renderer converts the cut FOV as horizontal
-  to vertical) and settle action category ordering for overlapping actions and
-  `JumpToPlace` look-at/snap-to-walkmesh.
+- Settle action category ordering for overlapping actions and `JumpToPlace`
+  look-at/snap-to-walkmesh.
