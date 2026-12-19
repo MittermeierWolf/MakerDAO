@@ -110,6 +110,17 @@ fixed the raised "ballet" arm when `mh.po_l_arm_07`/eyelid overlays were treated
 as absolute (verified fresh frames: `113900.cut` t=0.2 `fix113900_t02.bmp`, t=1.0
 `fix113900_t10.bmp` now show Lloyd with arms down, hands at his apron).
 
+Speak lines (`ActionSpeakLine`, 23) are sampled per actor as
+`speak_strref`/`speak_lipsync_set`/`speak_vo_bank` while the track is active.
+Every cut frame logs `cut line <actor> strref=<n> "<text>"` (text from the
+layered `.tlk` tables); with `--cut-subtitles` the active line is drawn in a
+bottom-center panel through the HUD text path (real font or 5x7 fallback).
+Verified on `113900.cut`: t=1.0 logs and draws
+`Get away from me! Get away from me! Ahh! Someone!!` (strref 113900,
+`subs113900_t10.bmp`); in the 5-frame sequence t=0.5..4.5
+(`subseq113900_0000..0004.bmp`) the subtitle is visible through t=3.5 and gone
+at t=4.5 (line ends 4.03).  Lip-sync/VO playback is still open.
+
 `ActionChangeVisibility` events are sampled per actor (`visible`, last event at
 or before `t`); the renderer skips invisible cut actors in both still frames
 and sequences and logs `visible=0/1` in the `cut actor` line.  Verified on
@@ -127,7 +138,7 @@ mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
 
 - `dao-cutplay` on `113900.cut`: area `arl150ar_tavern`, stage `lloyd_tavern.stg`,
   stage digest `4bc39c5c0a53398d`, cut digest `84606b146848091c` (identical in
-  Python), t=1 playback sample digest `69ba4bac9ab87037`.
+  Python), t=1 playback sample digest `518d2c122c8fd156`.
 - `compare_cutscene.py --limit 120`: 120 checks, 0 mismatches.
 - `compare_cutplay.py --limit 60`: 60 cuts × 5 sample times, 0 mismatches,
   cut digests and `.stg` digests also equal.
@@ -138,8 +149,9 @@ mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
 
 - Auto-pick party/henchman templates for role actors from campaign/origin data
   (today the caller supplies `--cut-role`/`--player` templates).
-- Apply GAD root motion, `da_dof`/`da_bloom` effects, face/speak lines and
-  head tracking as sampled actions.
+- Apply GAD root motion, `da_dof`/`da_bloom` effects, voice playback and
+  lip-sync/facial animation (`ActionSpeakLine`/`ActionAnimateFace`) and head
+  tracking as sampled actions.
 - Confirm the camera FOV axis (the renderer converts the cut FOV as horizontal
   to vertical) and settle action category ordering for overlapping actions and
   `JumpToPlace` look-at/snap-to-walkmesh.

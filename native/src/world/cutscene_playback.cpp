@@ -20,6 +20,7 @@ constexpr int kActionCameraFov = 13;
 constexpr int kActionMoveSpline = 17;
 constexpr int kActionRotate = 18;
 constexpr int kActionFrameBufferEffect = 19;
+constexpr int kActionSpeakLine = 23;
 constexpr int kActionChangeVisibility = 32;
 constexpr int kActionJumpToCamera = 24;
 constexpr int kActionJumpToPlace = 25;
@@ -251,6 +252,16 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
         visible = track.visible != 0;
       }
     }
+    int speak_strref = 0;
+    std::string speak_lipsync;
+    std::string speak_vo;
+    for (const auto& track : actor.tracks) {
+      if (track.type_id == kActionSpeakLine && active_at(track, t)) {
+        speak_strref = track.strref;
+        speak_lipsync = track.lipsync_set;
+        speak_vo = track.vo_bank;
+      }
+    }
     const auto [local_pos, local_ori] = actor_placement(actor, stage, t);
     const Vec3 world_pos = add3(placement.position, quat_rotate(placement.orientation, local_pos));
     const Vec4 world_ori = quat_mul(placement.orientation, local_ori);
@@ -267,6 +278,9 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
       out.transition_delay = actor.transition_delay;
     }
     out.visible = visible;
+    out.speak_strref = speak_strref;
+    out.speak_lipsync_set = speak_lipsync;
+    out.speak_vo_bank = speak_vo;
     result.actors.push_back(std::move(out));
     if (!camera_found && camera_id >= 0 && actor.index == camera_id) {
       camera_found = true;
@@ -377,6 +391,9 @@ std::uint64_t digest_playback(const PlaybackSample& sample) {
     put_int(actor.previous_pose);
     put_quant(actor.transition_delay);
     put_int(actor.visible ? 1 : 0);
+    put_int(actor.speak_strref);
+    digest.str(actor.speak_lipsync_set);
+    digest.str(actor.speak_vo_bank);
   }
   return digest.value();
 }

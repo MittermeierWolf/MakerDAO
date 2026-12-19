@@ -366,3 +366,30 @@ def test_change_visibility_events_persist_until_next_event() -> None:
     assert not sample(scene, 0.6).actors[0].visible
     assert not sample(scene, 1.9).actors[0].visible
     assert sample(scene, 2.1).actors[0].visible
+
+
+def test_speak_line_active_window_fields() -> None:
+    actor = CutActor(
+        tag="arl150cr_lloyd",
+        template="",
+        index=1,
+        tracks=(
+            CutTrack(
+                type_id=23,
+                start=1.0,
+                end=3.0,
+                name="",
+                curves=(),
+                strref=123456,
+                lipsync_set="lloyd_set",
+                vo_bank="lloyd_vo",
+            ),
+        ),
+    )
+    scene = _scene((actor,))
+    assert sample(scene, 0.5).actors[0].speak_strref == 0
+    active = sample(scene, 1.5).actors[0]
+    assert active.speak_strref == 123456
+    assert active.speak_lipsync_set == "lloyd_set"
+    assert active.speak_vo_bank == "lloyd_vo"
+    assert sample(scene, 3.5).actors[0].speak_strref == 0

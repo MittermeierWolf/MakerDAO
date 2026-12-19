@@ -34,6 +34,9 @@ struct ActorSample {
   int previous_pose = -1;
   double transition_delay = 0.0;
   bool visible = true;
+  int speak_strref = 0;
+  std::string speak_lipsync_set;
+  std::string speak_vo_bank;
 };
 
 struct PlaybackSample {
