@@ -267,6 +267,14 @@ coordinates are already in the area frame and no stage transform is applied.
     wide shot.
   - Secondary Camera (id 5) has `JumpToCamera` target `cam_pc` active all the
     time: rig pos `(-3,-1,1.776)`, FOV 25, an over-the-shoulder close shot.
+* **Cut actor template resolution**: `CutActor.template` (`0x1452`) is
+  `tools_null` for role actors (`PLAYER`, `OWNER`, `HENCHMAN n`) and for many
+  cut-only NPCs, but holds a real `.utc` resref for props/doors/creatures
+  (253 of 2,435 actors in a 200-cut scan).  A `<role>:<template>` tag names a
+  template directly (`HENCH:gen00fl_dog` → `gen00fl_dog.utc`), and 586 actors'
+  full tag resolves a `.utc`.  Tags are **not unique**: `100306.cut` has three
+  `urn110cr_chantry_guard` actors at distinct positions, so bindings must be
+  per tag occurrence, not a name→single-actor map.
 * **Animation clips**: active `PlayAnimation` (4) with `start<=t<=stop`
   evaluates curve 0 as weight `clamp(v/100, 0, 1)` and
   `clip_time = speed * clamp(t-start, 0, stop-start-0.001) + offset`.  The clip
