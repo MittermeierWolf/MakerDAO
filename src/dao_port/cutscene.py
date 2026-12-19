@@ -75,6 +75,7 @@ _A_POSE_HUMANOID = 0x145D
 _A_ORIGIN_POS = 0x145E
 _A_ORIGIN_ORI = 0x145F
 _A_MAPPING_TAG = 0x1460
+_A_TRANSITION_DELAY = 0x1462
 _A_PREVIOUS_POSE = 0x1463
 _A_MAPPING_REQUIRED = 0x1464
 _A_FINAL_POS = 0x1465
@@ -228,6 +229,7 @@ class CutActor:
     pose_speed: float = 0.0
     pose_humanoid: int = 0
     previous_pose: int = -1
+    transition_delay: float = 0.0
     mapping_required: int = 0
     creature: str = ""
     model_scale: float = 1.0
@@ -438,6 +440,7 @@ def _read_actor(actor: object) -> CutActor | None:
         pose_speed=_float(actor.get(_A_POSE_SPEED)),
         pose_humanoid=_int(actor.get(_A_POSE_HUMANOID)),
         previous_pose=_int(actor.get(_A_PREVIOUS_POSE), -1),
+        transition_delay=_float(actor.get(_A_TRANSITION_DELAY)),
         mapping_required=_int(actor.get(_A_MAPPING_REQUIRED)),
         creature=_text(actor.get(_A_CREATURE)),
         model_scale=_float(actor.get(_A_MODEL_SCALE), 1.0),
@@ -545,6 +548,7 @@ def canonical_bytes(scene: CutScene) -> bytes:
         put_float(actor.pose_speed)
         put_int(actor.pose_humanoid)
         put_int(actor.previous_pose)
+        put_float(actor.transition_delay)
         put_int(actor.mapping_required)
         put_float(actor.model_scale)
         put_int(len(actor.tracks))

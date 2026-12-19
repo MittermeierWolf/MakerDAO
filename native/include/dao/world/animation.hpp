@@ -34,6 +34,7 @@ struct Animation {
   double length = 0.0;
   std::vector<AnimChannel> channels;
   std::uint64_t digest = 0;
+  bool additive = false;
 };
 
 class AnimationError : public std::runtime_error {

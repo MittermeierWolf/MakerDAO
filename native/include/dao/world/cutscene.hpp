@@ -102,6 +102,7 @@ struct CutActor {
   double pose_speed = 0.0;
   int pose_humanoid = 0;
   int previous_pose = -1;
+  double transition_delay = 0.0;
   int mapping_required = 0;
   double model_scale = 1.0;
 };

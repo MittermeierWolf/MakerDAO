@@ -93,6 +93,46 @@ namespace {
   return text;
 }
 
+[[nodiscard]] std::array<double, 4> quat_mul_xyzw(const std::array<double, 4>& a,
+                                                 const std::array<double, 4>& b) {
+  return {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+          a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+          a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+          a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]};
+}
+
+/// Slerp between the identity rotation and ``q`` by ``weight`` (ComposeAdditiveRotation).
+[[nodiscard]] std::array<double, 4> quat_scale_delta(const std::array<double, 4>& q,
+                                                     double weight) {
+  double dot = q[3];
+  std::array<double, 4> delta = q;
+  if (dot < 0.0) {
+    dot = -dot;
+    for (double& component : delta) {
+      component = -component;
+    }
+  }
+  dot = std::clamp(dot, -1.0, 1.0);
+  double s0 = 1.0 - weight;
+  double s1 = weight;
+  if (dot < 0.9995) {
+    const double theta = std::acos(dot);
+    const double sin_theta = std::sin(theta);
+    s0 = std::sin((1.0 - weight) * theta) / sin_theta;
+    s1 = std::sin(weight * theta) / sin_theta;
+  }
+  std::array<double, 4> scaled{s1 * delta[0], s1 * delta[1], s1 * delta[2],
+                               s0 + s1 * delta[3]};
+  const double norm = std::sqrt(scaled[0] * scaled[0] + scaled[1] * scaled[1] +
+                                 scaled[2] * scaled[2] + scaled[3] * scaled[3]);
+  if (norm > 1e-12) {
+    for (double& component : scaled) {
+      component /= norm;
+    }
+  }
+  return scaled;
+}
+
 [[nodiscard]] std::array<double, 3> rotate_vector(const std::array<double, 4>& q,
                                                 const std::array<double, 3>& v) {
   const double x = q[0];
@@ -2219,57 +2259,85 @@ struct Accumulator {
       const auto& nodes = skeleton->nodes;
       std::vector<std::array<double, 3>> translations(nodes.size());
       std::vector<std::array<double, 4>> rotations(nodes.size());
+      std::vector<std::array<double, 3>> bind_translations(nodes.size());
       std::map<std::string, std::size_t> node_index;
       for (std::size_t index = 0; index < nodes.size(); ++index) {
         translations[index] = {nodes[index].translation[0], nodes[index].translation[1],
                                nodes[index].translation[2]};
+        bind_translations[index] = translations[index];
         rotations[index] = {nodes[index].rotation[0], nodes[index].rotation[1],
                             nodes[index].rotation[2], nodes[index].rotation[3]};
         node_index.emplace(lower_text(nodes[index].name), index);
       }
-      for (const auto& layer : cut_layers) {
-        if (layer.animation == nullptr || layer.weight <= 0.0) {
-          continue;
-        }
-        const double weight = std::clamp(layer.weight, 0.0, 1.0);
-        for (const auto& channel : layer.animation->channels) {
-          const auto found =
-              node_index.find(lower_text(dao::world::channel_node_name(channel.name)));
-          if (found == node_index.end()) {
+      // Non-additive layers replace/blend channels first; additive layers
+      // (Animation.isAdditive: eyelids, eye jitter, po_* gesture overlays)
+      // compose their delta quaternion on top of the accumulated rotation:
+      // scaled = slerp(identity, delta, weight); rotation = scaled * rotation.
+      for (int pass = 0; pass < 2; ++pass) {
+        for (const auto& layer : cut_layers) {
+          if (layer.animation == nullptr || layer.weight <= 0.0) {
             continue;
           }
-          const std::size_t index = found->second;
-          const auto value = dao::world::sample_channel(channel, layer.time);
-          if (channel.rotation) {
-            std::array<double, 4> target{value[0], value[1], value[2], value[3]};
-            if (weight >= 0.999) {
-              rotations[index] = target;
-            } else {
-              auto& current = rotations[index];
-              double dot = 0.0;
-              for (int c = 0; c < 4; ++c) {
-                dot += current[c] * target[c];
-              }
-              if (dot < 0.0) {
-                for (int c = 0; c < 4; ++c) {
-                  target[c] = -target[c];
-                }
-              }
-              double norm = 0.0;
-              for (int c = 0; c < 4; ++c) {
-                current[c] = (1.0 - weight) * current[c] + weight * target[c];
-                norm += current[c] * current[c];
-              }
-              if (norm > 1e-12) {
-                norm = std::sqrt(norm);
-                for (int c = 0; c < 4; ++c) {
-                  current[c] /= norm;
-                }
-              }
+          const bool additive = layer.animation->additive;
+          if ((pass == 1) != additive) {
+            continue;
+          }
+          const double weight = std::clamp(layer.weight, 0.0, 1.0);
+          for (const auto& channel : layer.animation->channels) {
+            const auto found =
+                node_index.find(lower_text(dao::world::channel_node_name(channel.name)));
+            if (found == node_index.end()) {
+              continue;
             }
-          } else {
-            for (int c = 0; c < 3; ++c) {
-              translations[index][c] += value[c] * weight;
+            const std::size_t index = found->second;
+            const auto value = dao::world::sample_channel(channel, layer.time);
+            if (channel.rotation) {
+              std::array<double, 4> target{value[0], value[1], value[2], value[3]};
+              if (additive) {
+                const auto delta = quat_scale_delta(target, weight);
+                rotations[index] = quat_mul_xyzw(delta, rotations[index]);
+              } else if (weight >= 0.999) {
+                rotations[index] = target;
+              } else {
+                auto& current = rotations[index];
+                double dot = 0.0;
+                for (int c = 0; c < 4; ++c) {
+                  dot += current[c] * target[c];
+                }
+                if (dot < 0.0) {
+                  for (int c = 0; c < 4; ++c) {
+                    target[c] = -target[c];
+                  }
+                }
+                double norm = 0.0;
+                for (int c = 0; c < 4; ++c) {
+                  current[c] = (1.0 - weight) * current[c] + weight * target[c];
+                  norm += current[c] * current[c];
+                }
+                if (norm > 1e-12) {
+                  norm = std::sqrt(norm);
+                  for (int c = 0; c < 4; ++c) {
+                    current[c] /= norm;
+                  }
+                }
+              }
+            } else if (additive) {
+              for (int c = 0; c < 3; ++c) {
+                translations[index][c] += value[c] * weight;
+              }
+            } else {
+              std::array<double, 3> target{};
+              for (int c = 0; c < 3; ++c) {
+                target[c] = bind_translations[index][c] + value[c];
+              }
+              if (weight >= 0.999) {
+                translations[index] = target;
+              } else {
+                for (int c = 0; c < 3; ++c) {
+                  translations[index][c] =
+                      (1.0 - weight) * translations[index][c] + weight * target[c];
+                }
+              }
             }
           }
         }
@@ -3718,6 +3786,33 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     if (cut_requested && !player_template.empty()) {
       effective_roles.emplace_back("PLAYER", player_template);
     }
+    // Resolve a cub node name (``pose_0``, ``transition_8_0``) to its parsed
+    // .ani, caching animations for the lifetime of the render.
+    const auto resolve_cut_clip_anim =
+        [&](const std::string& node_name) -> const dao::world::Animation* {
+      const auto node_it = cut_cub_nodes.find(lower_text(node_name));
+      if (node_it == cut_cub_nodes.end() || node_it->second.clip.empty()) {
+        return nullptr;
+      }
+      const std::string& clip_file = node_it->second.clip;
+      auto anim_it = cut_animations.find(clip_file);
+      if (anim_it == cut_animations.end()) {
+        const auto clip_resolution = manager.resolve(clip_file);
+        if (clip_resolution.missing()) {
+          return nullptr;
+        }
+        try {
+          anim_it = cut_animations
+                        .emplace(clip_file,
+                                 dao::world::parse_ani(
+                                     manager.read_resolution(clip_resolution), clip_file))
+                        .first;
+        } catch (const std::exception&) {
+          return nullptr;
+        }
+      }
+      return &anim_it->second;
+    };
     // Rebuild a live body's clip layers from the sampled cut actor: each active
     // clip resolves through its cub node to a .ani and samples at clip time.
     const auto apply_cut_body_layers = [&](ActorBody& body,
@@ -3725,33 +3820,45 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                            double time) {
       body.use_cut_layers = true;
       body.cut_layers.clear();
-      // Base idle pose: the cut names ``pose_<N>`` (a cub node clip, e.g.
-      // mh.po_pose_a.ani) sampled at time * pose speed; action clips then
-      // blend on top channel by channel.
+      // Base idle pose (``pose_<N>``) with Actor::UpdatePose transitions:
+      // previous pose until transitionDelay, ``transition_<prev>_<cur>`` clip
+      // length blended over the next transitionLength seconds (0.5 s ramp),
+      // then the current pose at (t - delay - transitionLength) * poseSpeed.
       if (!actor_sample.pose_clip.empty()) {
-        const auto pose_node = cut_cub_nodes.find(lower_text(actor_sample.pose_clip));
-        if (pose_node != cut_cub_nodes.end() && !pose_node->second.clip.empty()) {
-          const std::string& pose_file = pose_node->second.clip;
-          auto pose_anim = cut_animations.find(pose_file);
-          if (pose_anim == cut_animations.end()) {
-            const auto pose_resolution = manager.resolve(pose_file);
-            if (!pose_resolution.missing()) {
-              try {
-                pose_anim = cut_animations
-                                .emplace(pose_file,
-                                         dao::world::parse_ani(
-                                             manager.read_resolution(pose_resolution), pose_file))
-                                .first;
-              } catch (const std::exception&) {
-                pose_anim = cut_animations.end();
-              }
-            }
+        const int pose_id = std::atoi(actor_sample.pose_clip.c_str() + 5);
+        const int prev_id = actor_sample.previous_pose;
+        const bool has_transition = prev_id >= 0 && prev_id != pose_id;
+        const double delay = has_transition ? actor_sample.transition_delay : 0.0;
+        const dao::world::Animation* prev_anim =
+            has_transition ? resolve_cut_clip_anim("pose_" + std::to_string(prev_id)) : nullptr;
+        const dao::world::Animation* trans_anim =
+            has_transition
+                ? resolve_cut_clip_anim("transition_" + std::to_string(prev_id) + "_" +
+                                        std::to_string(pose_id))
+                : nullptr;
+        const double transition_length = trans_anim != nullptr ? trans_anim->length : 0.0;
+        const auto push_layer = [&](const dao::world::Animation* anim, double sample_time,
+                                    double weight) {
+          if (anim != nullptr && weight > 0.0) {
+            body.cut_layers.push_back(
+                ActorBody::ClipLayer{anim, sample_time, weight});
           }
-          if (pose_anim != cut_animations.end()) {
-            body.cut_layers.push_back(ActorBody::ClipLayer{&pose_anim->second,
-                                                           time * actor_sample.pose_speed,
-                                                           1.0});
+        };
+        if (prev_anim != nullptr && time < delay) {
+          push_layer(prev_anim, time, 1.0);
+        } else if (trans_anim != nullptr && time < delay + transition_length) {
+          const double clip_time = time - delay;
+          if (clip_time <= 0.5) {
+            const double blend = std::max(0.0, clip_time * 2.0);
+            push_layer(prev_anim, time, 1.0);
+            push_layer(trans_anim, clip_time, blend);
+          } else {
+            push_layer(trans_anim, clip_time, 1.0);
           }
+        } else {
+          const double pose_time =
+              std::max(0.0, time - delay - transition_length) * actor_sample.pose_speed;
+          push_layer(resolve_cut_clip_anim(actor_sample.pose_clip), pose_time, 1.0);
         }
       }
       for (const auto& clip : actor_sample.clips) {
@@ -3762,25 +3869,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         if (node_it == cut_cub_nodes.end() || node_it->second.clip.empty()) {
           continue;
         }
-        const std::string& clip_file = node_it->second.clip;
-        auto anim_it = cut_animations.find(clip_file);
-        if (anim_it == cut_animations.end()) {
-          const auto clip_resolution = manager.resolve(clip_file);
-          if (clip_resolution.missing()) {
-            continue;
-          }
-          try {
-            anim_it = cut_animations
-                          .emplace(clip_file,
-                                   dao::world::parse_ani(
-                                       manager.read_resolution(clip_resolution), clip_file))
-                          .first;
-          } catch (const std::exception&) {
-            continue;
-          }
+        const dao::world::Animation* clip_anim = resolve_cut_clip_anim(clip.clip);
+        if (clip_anim != nullptr) {
+          body.cut_layers.push_back(
+              ActorBody::ClipLayer{clip_anim, clip.clip_time, clip.weight});
         }
-        body.cut_layers.push_back(
-            ActorBody::ClipLayer{&anim_it->second, clip.clip_time, clip.weight});
       }
     };
 
