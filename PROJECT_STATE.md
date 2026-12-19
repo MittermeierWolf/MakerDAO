@@ -2611,7 +2611,11 @@ of reference and data.
   at t=4.5). Camera FOV axis confirmed from engine: `GetCameraView` returns
   `viewFov / aspect` as vertical FOV for `PerspectiveFovRH`, so cut FOV values
   are horizontal and renderer now uses `fov/aspect` (113900 t=1 1280x720
-  `fov113900_t10.bmp`). GAD root motion (`gad_positions`/`gad_rotations`
+  `fov113900_t10.bmp`). Cut-only creatures resolve directly from the cut
+  actor's `.template` or `<role>:<utc>`/tag-derived `.utc` (200-cut scan: 253
+  real templates, 586 tag→UTC; `100306.cut` auto-spawns its three distinct
+  `urn110cr_chantry_guard` instances by occurrence binding, shot in
+  `auto100306_t10.bmp`; `100082` logs `cut auto HENCH:gen00fl_dog`). GAD root motion (`gad_positions`/`gad_rotations`
   `0x1520`/`0x1521`, category 20, extended final key) moves Lloyd from base
   `(9.605,-7.156)` to `(9.870,-7.381)` at t=2.5 and `(9.871,-9.213)` at t=3.5
   (`gad113900_t2.5.bmp` / `gad113900_t3.5.bmp`). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
@@ -2626,7 +2630,9 @@ of reference and data.
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
 - **Still open:** `da_dof`/`da_bloom` rendering, VO playback + lip-sync facial
-  animation, headtracking, auto party templates, action category precedence.
+  animation, headtracking, party role templates from origin/roster (role
+  placeholders are still passed via `--cut-role`/`--player`), action category
+  precedence.
 
 ### Active
 

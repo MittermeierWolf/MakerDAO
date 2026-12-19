@@ -2186,6 +2186,7 @@ struct Accumulator {
     std::vector<ClipLayer> cut_layers;
     bool use_cut_layers = false;
     bool cut_actor_visible = true;
+    int cut_actor_index = -1;
     std::string cut_actor_tag;
 
     static constexpr double kLoopFadeSeconds = 0.2;
@@ -3767,7 +3768,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     dao::world::StagePlacement cut_stage_placement;
     bool cut_has_stage = false;
     std::map<std::string, dao::world::CubNode> cut_cub_nodes;
-    std::map<std::string, std::size_t> cut_actor_by_tag;
+    std::map<std::string, std::vector<std::size_t>> cut_actor_by_tag;
+    std::map<std::string, std::vector<std::size_t>> cut_actor_by_suffix;
+    std::map<std::string, std::size_t> cut_actor_tag_cursor;
+    std::map<std::string, std::size_t> cut_actor_suffix_cursor;
     std::map<std::string, dao::world::Animation> cut_animations;
     TalkTexts cut_texts;
     bool cut_texts_loaded = false;
@@ -3792,17 +3796,23 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         return nullptr;
       }
       const std::string wanted = lower_text(object_tag);
-      const auto direct = cut_actor_by_tag.find(wanted);
-      if (direct != cut_actor_by_tag.end()) {
-        return &cut_sample->actors[direct->second];
-      }
-      for (const auto& actor : cut_sample->actors) {
-        const auto colon = actor.tag.find(':');
-        if (colon != std::string::npos && lower_text(actor.tag.substr(colon + 1)) == wanted) {
-          return &actor;
+      const auto take_next =
+          [&](const std::map<std::string, std::vector<std::size_t>>& table,
+              std::map<std::string, std::size_t>& cursors) -> const dao::world::ActorSample* {
+        const auto found = table.find(wanted);
+        if (found == table.end() || found->second.empty()) {
+          return nullptr;
         }
+        std::size_t& cursor = cursors[wanted];
+        if (cursor >= found->second.size()) {
+          return nullptr;
+        }
+        return &cut_sample->actors[found->second[cursor++]];
+      };
+      if (const auto* exact = take_next(cut_actor_by_tag, cut_actor_tag_cursor)) {
+        return exact;
       }
-      return nullptr;
+      return take_next(cut_actor_by_suffix, cut_actor_suffix_cursor);
     };
     if (cut_requested) {
       if (!limit_given) {
@@ -3849,7 +3859,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       }
       for (std::size_t index = 0; index < cut_sample->actors.size(); ++index) {
         const auto& actor = cut_sample->actors[index];
-        cut_actor_by_tag.emplace(lower_text(actor.tag), index);
+        cut_actor_by_tag[lower_text(actor.tag)].push_back(index);
+        const auto colon = actor.tag.find(':');
+        if (colon != std::string::npos) {
+          cut_actor_by_suffix[lower_text(actor.tag.substr(colon + 1))].push_back(index);
+        }
       }
       std::cout << "cutscene " << cut_entry << " t=" << cut_time << " area=" << scene.area
                 << " stage=" << scene.stage << " camera=" << cut_sample->camera_index
@@ -4012,19 +4026,48 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         creatures.push_back(&object);
       }
     }
-    if (cut_sample.has_value() && !effective_roles.empty()) {
+    if (cut_sample.has_value()) {
       cut_role_objects.reserve(cut_sample->actors.size());
       for (const auto& actor : cut_sample->actors) {
         const std::string tag_lower = lower_text(actor.tag);
         const auto colon = actor.tag.find(':');
+        const std::string suffix = colon == std::string::npos ? std::string() : actor.tag.substr(colon + 1);
         const std::string prefix_lower =
             colon == std::string::npos ? tag_lower : lower_text(actor.tag.substr(0, colon));
         std::string template_resref;
+        bool from_role = false;
         for (const auto& [role, utc] : effective_roles) {
           const std::string key = lower_text(role);
           if (key == tag_lower || key == prefix_lower) {
             template_resref = utc;
+            from_role = true;
             break;
+          }
+        }
+        if (template_resref.empty()) {
+          // The cut actor itself may name a creature template directly, or
+          // carry a ``<role>:<template>`` tag (HENCH:gen00fl_dog, ...).
+          std::string explicit_template;
+          if (cut_scene_data.has_value() && actor.index >= 0 &&
+              static_cast<std::size_t>(actor.index) < cut_scene_data->actors.size()) {
+            explicit_template =
+                cut_scene_data->actors[static_cast<std::size_t>(actor.index)].template_name;
+          }
+          while (!explicit_template.empty() &&
+                 (explicit_template.back() == '\0' || explicit_template.back() == ' ')) {
+            explicit_template.pop_back();
+          }
+          if (explicit_template.size() > 4 &&
+              explicit_template.substr(explicit_template.size() - 4) == ".utc") {
+            explicit_template.resize(explicit_template.size() - 4);
+          }
+          if (!explicit_template.empty() && explicit_template != "tools_null" &&
+              !manager.resolve(explicit_template + ".utc").missing()) {
+            template_resref = explicit_template;
+          } else if (!suffix.empty() && !manager.resolve(suffix + ".utc").missing()) {
+            template_resref = suffix;
+          } else if (!manager.resolve(actor.tag + ".utc").missing()) {
+            template_resref = actor.tag;
           }
         }
         if (template_resref.empty()) {
@@ -4058,7 +4101,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         synthetic.orientation = actor.orientation;
         cut_role_objects.push_back(std::move(synthetic));
         creatures.push_back(&cut_role_objects.back());
-        std::cout << "cut role " << actor.tag << " template=" << template_resref << '\n';
+        std::cout << (from_role ? "cut role " : "cut auto ") << actor.tag
+                  << " template=" << template_resref << '\n';
       }
     }
     std::string hair_tint;
@@ -4462,6 +4506,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       if (live_body != nullptr && any) {
         if (cut_actor != nullptr) {
           live_body->cut_actor_tag = cut_actor->tag;
+          live_body->cut_actor_index = static_cast<int>(cut_actor - cut_sample->actors.data());
           live_body->cut_actor_visible = cut_actor->visible;
           apply_cut_body_layers(*live_body, *cut_actor, cut_time);
           live_body->finalize(manager, actor_materials);
@@ -6838,13 +6883,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (actor_body == nullptr || actor_body->cut_actor_tag.empty()) {
             continue;
           }
-          const std::string wanted = lower_text(actor_body->cut_actor_tag);
           const dao::world::ActorSample* actor_sample = nullptr;
-          for (const auto& candidate : cut_sample->actors) {
-            if (lower_text(candidate.tag) == wanted) {
-              actor_sample = &candidate;
-              break;
-            }
+          if (actor_body->cut_actor_index >= 0 &&
+              static_cast<std::size_t>(actor_body->cut_actor_index) < cut_sample->actors.size()) {
+            actor_sample = &cut_sample->actors[static_cast<std::size_t>(actor_body->cut_actor_index)];
           }
           if (actor_sample == nullptr) {
             continue;

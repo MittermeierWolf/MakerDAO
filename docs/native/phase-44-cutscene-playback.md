@@ -139,6 +139,21 @@ and sequences and logs `visible=0/1` in the `cut actor` line.  Verified on
 `visible=1` (`native/build/scratch/vis107028_t1.0.bmp` /
 `vis107028_t7.8.bmp`, rendered with `--cut-role OWNER=player_placeholder_human_m`).
 
+Cut actors are also resolved to creatures without an area tag: after role
+overrides, an actor's real `.template` (`0x1452`, when not `tools_null`), the
+part after `:` in a `<role>:<template>` tag (e.g. `HENCH:gen00fl_dog`), or the
+whole tag is tried as a `.utc` before spawning a cut-only creature.  A
+200-cut scan found 253 actors with a real template and 586 whose tag resolves a
+`.utc` directly.  Creatures already placed by the area with the matching
+tag/suffix are bound instead of duplicated.  Because several cut actors can
+share one tag (`100306.cut` has three `urn110cr_chantry_guard`), bindings use
+per-tag/suffix occurrence cursors and each body stores its sampled actor index
+for sequential frames; the three guards now stand at their own positions
+(`-14.687,6.454`, `-21.558,7.211`, `-18.733,0.683`) instead of stacking at the
+first one.  `auto100306_t10.bmp` shows the role-placed warden/owner and an
+auto-spawned guard in one coherent shot; `auto100082_t15.bmp` logs
+`cut auto HENCH:gen00fl_dog template=gen00fl_dog`.
+
 Camera framing uses the engine's own projection conversion confirmed in
 `Phase-44` (horizontal FOV → vertical `fov / aspect`, passed to
 `PerspectiveFovRH`); 113900.cut t=1 at 1280x720 is re-rendered in
