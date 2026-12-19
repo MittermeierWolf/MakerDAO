@@ -3232,6 +3232,64 @@ void draw_dialogue_overlay(dao::render::Backend& backend, HudMeshes& meshes, int
   draw_piece(meshes.gold, &text_atlas, 0.84F, 0.75F, 0.47F, 1.0F);
 }
 
+/// Cutscene subtitle: bottom panel with the active speak-line text.
+void draw_cut_subtitle_overlay(dao::render::Backend& backend, HudMeshes& meshes, int width,
+                               int height, std::string_view text, int pixel_scale = 1,
+                               const dao::ui::FontFace* face = nullptr) {
+  if (text.empty()) {
+    return;
+  }
+  meshes.white.vertices.clear();
+  meshes.white.indices.clear();
+  meshes.panel.vertices.clear();
+  meshes.panel.indices.clear();
+  const bool use_face = face != nullptr && face->valid();
+  const int unit = use_face ? pixel_scale : dao::ui::hud_scale(height, pixel_scale);
+  const int margin = 8 * unit;
+  const int step = use_face ? face->line_height() + 3 * pixel_scale
+                            : (dao::ui::kGlyphHeight + 2) * unit;
+  const int ascent = use_face ? face->ascent() : dao::ui::kGlyphHeight * unit;
+  const int text_width = use_face ? width - margin * 4
+                                  : (width - margin * 4) / (dao::ui::kGlyphAdvance * unit);
+  const auto append = [&](int y) {
+    if (use_face) {
+      return dao::ui::append_face_text_wrapped(meshes.white, *face, text, margin * 2,
+                                                y + ascent, text_width, width, height);
+    }
+    return dao::ui::append_text_wrapped(meshes.white, text, margin * 2, y, unit, text_width,
+                                        width, height);
+  };
+  const int lines = append(0);
+  meshes.white.vertices.clear();
+  meshes.white.indices.clear();
+  const int panel_height = (lines > 0 ? lines : 1) * step + margin * 2;
+  const int panel_y = std::max(margin, height - panel_height - margin);
+  dao::ui::append_solid_rect(meshes.panel, margin, panel_y, width - margin * 2, panel_height,
+                             width, height);
+  (void)append(panel_y + margin);
+  meshes.register_with(backend);
+  const auto draw_piece = [&](dao::render::MeshData& mesh,
+                              const dao::render::Texture* texture, float red, float green,
+                              float blue, float alpha) {
+    if (mesh.vertices.empty()) {
+      return;
+    }
+    dao::render::DrawItem item;
+    item.mesh = &mesh;
+    item.texture = texture;
+    item.blend = dao::render::Blend::Alpha;
+    item.depth_test = false;
+    item.tint[0] = red;
+    item.tint[1] = green;
+    item.tint[2] = blue;
+    item.tint[3] = alpha;
+    backend.draw(item);
+  };
+  const dao::render::Texture& text_atlas = use_face ? face->atlas() : dao::ui::glyph_atlas();
+  draw_piece(meshes.panel, &dao::ui::solid_texture(), 0.04F, 0.05F, 0.06F, 0.85F);
+  draw_piece(meshes.white, &text_atlas, 0.92F, 0.92F, 0.92F, 1.0F);
+}
+
 /// Composite a sampled ``da_colorfade`` colour (RGBA, 0..1) over the finished
 /// frame: out = scene * (1 - a) + colour * a, including alpha=1 black fades.
 void apply_cut_color_fade(dao::render::Surface& surface, bool active,
@@ -3400,6 +3458,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   bool cut_requested = false;
   int cut_frames = 1;
   double cut_fps = 10.0;
+  bool cut_subtitles = false;
   // ``--cut-role <tag|role>=<utc>`` spawns a cut role actor (e.g. PLAYER) from
   // that creature template; repeatable.
   std::vector<std::pair<std::string, std::string>> cut_roles;
@@ -3547,6 +3606,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       cut_frames = std::max(1, std::stoi(argv[++index]));
     } else if (argument == "--cut-fps" && index + 1 < argc) {
       cut_fps = std::max(0.001, std::stod(argv[++index]));
+    } else if (argument == "--cut-subtitles") {
+      cut_subtitles = true;
     } else if (argument == "--cut-role" && index + 1 < argc) {
       const std::string spec = argv[++index];
       const auto equals = spec.find('=');
@@ -3708,6 +3769,23 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     std::map<std::string, dao::world::CubNode> cut_cub_nodes;
     std::map<std::string, std::size_t> cut_actor_by_tag;
     std::map<std::string, dao::world::Animation> cut_animations;
+    TalkTexts cut_texts;
+    bool cut_texts_loaded = false;
+    const auto cut_line_text = [&](int strref) -> std::string {
+      if (strref == 0) {
+        return {};
+      }
+      if (!cut_texts_loaded) {
+        cut_texts = load_talk_tables(root);
+        cut_texts_loaded = true;
+      }
+      const auto found = cut_texts.find(static_cast<std::uint32_t>(strref));
+      std::string text = found != cut_texts.end() ? found->second : std::string();
+      while (!text.empty() && (text.back() == '\0' || text.back() == '\n')) {
+        text.pop_back();
+      }
+      return text;
+    };
     const auto find_cut_actor = [&](const std::string& object_tag)
         -> const dao::world::ActorSample* {
       if (!cut_sample.has_value()) {
@@ -6747,6 +6825,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // Sequential cutscene frames: re-sample the cut at each time, move/pose
       // the bound cut actors, follow the active camera and write numbered BMPs
       // next to ``--offscreen`` (stem_0000.bmp, stem_0001.bmp, ...).
+      HudMeshes cut_subtitle_meshes;
+      int last_cut_line_strref = 0;
       for (int frame = 0; frame < cut_frames; ++frame) {
         const double frame_time = cut_time + static_cast<double>(frame) / cut_fps;
         cut_sample = dao::world::sample_playback(
@@ -6791,6 +6871,29 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const auto frame_projection = Mat4::multiply(
             make_perspective(frame_fov, aspect_ratio, near_plane, far_plane), frame_view);
         draw_scene(frame_projection, frame_eye, frame_target);
+        if (cut_sample.has_value()) {
+          const dao::world::ActorSample* line_actor = nullptr;
+          for (const auto& candidate : cut_sample->actors) {
+            if (candidate.speak_strref != 0) {
+              line_actor = &candidate;
+              break;
+            }
+          }
+          if (line_actor != nullptr) {
+            const std::string line_text = cut_line_text(line_actor->speak_strref);
+            if (line_actor->speak_strref != last_cut_line_strref) {
+              std::cout << "cut line " << line_actor->tag << " strref=" << line_actor->speak_strref
+                        << " \"" << line_text << "\"\n";
+              last_cut_line_strref = line_actor->speak_strref;
+            }
+            if (cut_subtitles && !line_text.empty()) {
+              draw_cut_subtitle_overlay(backend, cut_subtitle_meshes, render_width, render_height,
+                                        line_text, supersample, hud_face.get());
+            }
+          } else {
+            last_cut_line_strref = 0;
+          }
+        }
         auto surface = backend.resolve();
         if (supersample > 1) {
           dao::render::Surface reduced;
@@ -7766,6 +7869,25 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         draw_dialogue_overlay(backend, still_dialogue, width * supersample,
                               height * supersample, dialogue, supersample, hud_face.get());
+      }
+    }
+    HudMeshes cut_subtitle_meshes;
+    if (cut_requested && cut_sample.has_value()) {
+      const dao::world::ActorSample* line_actor = nullptr;
+      for (const auto& candidate : cut_sample->actors) {
+        if (candidate.speak_strref != 0) {
+          line_actor = &candidate;
+          break;
+        }
+      }
+      if (line_actor != nullptr) {
+        const std::string line_text = cut_line_text(line_actor->speak_strref);
+        std::cout << "cut line " << line_actor->tag << " strref=" << line_actor->speak_strref
+                  << " \"" << line_text << "\"\n";
+        if (cut_subtitles && !line_text.empty()) {
+          draw_cut_subtitle_overlay(backend, cut_subtitle_meshes, render_width, render_height,
+                                    line_text, supersample, hud_face.get());
+        }
       }
     }
     auto surface = backend.resolve();

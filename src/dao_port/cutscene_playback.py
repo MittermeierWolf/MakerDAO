@@ -50,6 +50,7 @@ ACTION_JUMP_TO_PLACE = 25
 ACTION_SNAP_TO_WALKMESH = 38
 ACTION_FRAME_BUFFER_EFFECT = 19
 ACTION_CHANGE_VISIBILITY = 32
+ACTION_SPEAK_LINE = 23
 
 _TIME_EPSILON = 0.0001
 
@@ -74,6 +75,9 @@ class ActorSample:
     previous_pose: int = -1
     transition_delay: float = 0.0
     visible: bool = True
+    speak_strref: int = 0
+    speak_lipsync_set: str = ""
+    speak_vo_bank: str = ""
 
 
 @dataclass(frozen=True)
@@ -301,6 +305,14 @@ def sample(
             ):
                 best_visible_time = track.start
                 visible = track.visible != 0
+        speak_strref = 0
+        speak_lipsync = ""
+        speak_vo = ""
+        for track in actor.tracks:
+            if track.type_id == ACTION_SPEAK_LINE and active_at(track, t):
+                speak_strref = track.strref
+                speak_lipsync = track.lipsync_set
+                speak_vo = track.vo_bank
         local_pos, local_ori = _actor_placement(actor, stage, t)
         world_pos = add3(stage_position, quat_rotate(stage_orientation, local_pos))
         world_ori = quat_mul(stage_orientation, local_ori)
@@ -316,6 +328,9 @@ def sample(
                 previous_pose=actor.previous_pose if actor.pose != -1 else -1,
                 transition_delay=actor.transition_delay if actor.pose != -1 else 0.0,
                 visible=visible,
+                speak_strref=speak_strref,
+                speak_lipsync_set=speak_lipsync,
+                speak_vo_bank=speak_vo,
             )
         )
         if camera_id is not None and actor.index == camera_id and camera_actor is None:
@@ -448,6 +463,9 @@ def canonical_bytes(sample_value: PlaybackSample) -> bytes:
         put_int(actor.previous_pose)
         put_quant(actor.transition_delay)
         put_int(1 if actor.visible else 0)
+        put_int(actor.speak_strref)
+        put_str(actor.speak_lipsync_set)
+        put_str(actor.speak_vo_bank)
     return bytes(buf)
 
 

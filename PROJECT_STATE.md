@@ -75,7 +75,7 @@ Latest work (phases 42.30–42.35 and 44; details in the Work State sections bel
   clip, t=3.1 `cam_pc` over-the-shoulder two-shot with PLAYER template, t=4
   wide `cam_flee`. Parity: `compare_cutscene.py` 120/120 cuts,
   `compare_cutplay.py` 60 cuts × 5 times + stage digests = 0 divergences;
-  `ctest` 40/40, `pytest` 436. Docs:
+  `ctest` 40/40, `pytest` 437. Docs:
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
 - **Known script gaps:** world-map travel and plot gating (`GetPlotEntryName`, 665)
@@ -2600,23 +2600,28 @@ of reference and data.
   (`AnimationIsAdditive` `0xFAB`: `mh.po_l_arm_07`, eyelids/eyejitter) compose
   as `slerp(identity, delta, weight) * q` after non-additive layers; this fixed
   the raised "ballet" arm from treating them as absolute (`fix113900_t02.bmp`,
-  `fix113900_t10.bmp`). `ActionChangeVisibility`
+  `fix113900_t10.bmp`).  `ActionChangeVisibility`
   events are sampled (`visible`, last event at/before `t`) and invisible cut
   actors are skipped by the renderer (`107028_kill_zevran.cut` OWNER logs
-  `visible=0` at t=1.0 and `visible=1` at t=7.8). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
+  `visible=0` at t=1.0 and `visible=1` at t=7.8). `ActionSpeakLine` (23) is
+  sampled (`speak_strref`/`speak_lipsync_set`/`speak_vo_bank`) and frames log
+  `cut line <actor> strref=<n> "<talk-table text>"`; `--cut-subtitles` draws a
+  bottom panel (`113900.cut` t=1.0 line strref 113900 visible in
+  `subs113900_t10.bmp`; in `subseq113900_*.bmp` present through t=3.5 and gone
+  at t=4.5). Verified frames in `native/build/scratch/cut_113900_t*.bmp`:
   t=1.0 Lloyd front MCU (`lloyd_pc_mcu`, FOV 28), t=2.5 full-body turn clip
   intact, t=3.1 over-the-shoulder from `cam_pc` (two-shot with
   `PLAYER=player_placeholder_human_m`), t=4.0 wide `cam_flee` shot. DOF/bloom/FX not applied yet; color fade,
   base poses and pose transitions are.
 - **Validated:** `compare_cutscene.py` 120 cuts / 0 divergences;
   `compare_cutplay.py` 60 cuts × 5 times + stage digests / 0 divergences;
-  `dao-cutplay` on `113900.cut` t=1 equals Python (cut `84606b146848091c`, sample `69ba4bac9ab87037`);
-  `ctest` 40/40, `pytest` 436 passed / 17 skipped. Docs:
+  `dao-cutplay` on `113900.cut` t=1 equals Python (cut `84606b146848091c`, sample `518d2c122c8fd156`);
+  `ctest` 40/40, `pytest` 437 passed / 17 skipped. Docs:
   `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
-- **Still open:** `da_dof`/`da_bloom` rendering, GAD root motion,
-  speak-line/headtrack actions, auto party templates, action category
-  precedence, FOV axis confirmation.
+- **Still open:** `da_dof`/`da_bloom` rendering, GAD root motion, VO
+  playback + lip-sync facial animation, headtracking, auto party templates,
+  action category precedence, FOV axis confirmation.
 
 ### Active
 

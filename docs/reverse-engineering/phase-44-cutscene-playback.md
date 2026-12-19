@@ -189,6 +189,14 @@ coordinates are already in the area frame and no stage transform is applied.
   absolute rotation replaced the pose's shoulder quaternion with a delta near
   identity, straightening the arm overhead (the ballet-arm defect); additive
   layers must be applied after all non-additive layers.
+* **Speak lines**: `ActionSpeakLine` (23) carries the line string id
+  (`0x16`, resolved through the talk tables), `lipsync_set` (`0x15BA`) and
+  `vo_bank` (`0x15BB`); it is active while `start <= t <= end`.  The sample
+  carries `speak_strref`, `speak_lipsync_set` and `speak_vo_bank` per actor
+  (included in the digest); the renderer logs the active line and can draw it
+  as a subtitle.  Voice playback and lip-sync face animation are not applied
+  yet (the engine's `ActionSpeakLine` drives the facial animation player with
+  the lipsync set).
 * **Actor visibility**: `ActionChangeVisibility` (32) carries a `visible`
   flag (`0x1630`, 0/1).  `Update` calls `actor->SetVisible(visible)`; `Reset`
   restores the mapped creature's active state (or true for an unmapped actor).
