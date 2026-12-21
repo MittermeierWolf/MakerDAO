@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <iomanip>
@@ -9,6 +10,9 @@
 #include <vector>
 
 #include "dao/content/resource_manager.hpp"
+#include "dao/world/area_collision.hpp"
+#include "dao/world/area_objects.hpp"
+#include "dao/world/area_scene.hpp"
 #include "dao/world/cutscene.hpp"
 #include "dao/world/cutscene_playback.hpp"
 #include "dao/world/stage.hpp"
@@ -50,11 +54,12 @@ int main(int argc, char** argv) {
     std::optional<std::string> cut_name;
     std::vector<double> times;
     bool verbose = false;
+    bool ground = false;
     for (int index = 1; index < argc; ++index) {
       const std::string_view argument = argv[index];
       if (argument == "-h" || argument == "--help") {
         std::cout << "usage: dao-cutplay <root> --cut <name.cut> [--time T] [--times T1,T2,...]"
-                     " [--verbose]\n";
+                     " [--ground] [--verbose]\n";
         return 0;
       }
       if (argument == "--cut") {
@@ -76,6 +81,8 @@ int main(int argc, char** argv) {
         }
       } else if (argument == "-v" || argument == "--verbose") {
         verbose = true;
+      } else if (argument == "--ground") {
+        ground = true;
       } else if (argument.starts_with('-')) {
         throw std::runtime_error("unknown option: " + std::string(argument));
       } else if (root.empty()) {
@@ -109,6 +116,45 @@ int main(int argc, char** argv) {
     const auto placement =
         dao::world::stage_world_placement(manager, scene.area, scene.stage);
 
+    dao::world::GroundHeightQuery ground_height;
+    std::optional<dao::world::AreaCollision> ground_collision;
+    if (ground && !scene.area.empty()) {
+      std::string area_entry = scene.area;
+      const std::string lowered = [&] {
+        std::string text = area_entry;
+        std::transform(text.begin(), text.end(), text.begin(),
+                       [](unsigned char character) {
+                         return static_cast<char>(std::tolower(character));
+                       });
+        return text;
+      }();
+      if (lowered.size() < 4 || lowered.substr(lowered.size() - 4) != ".are") {
+        area_entry += ".are";
+      }
+      const auto area_resolution = manager.resolve(area_entry);
+      if (area_resolution.winner) {
+        try {
+          const auto objects = dao::world::parse_area_objects(
+              manager.read_resolution(area_resolution));
+          if (objects.layout && !objects.layout->empty()) {
+            const auto paths =
+                dao::world::resolve_environment(*objects.layout, manager.root());
+            dao::world::AreaCollisionOptions options;
+            options.root = manager.root();
+            ground_collision = dao::world::read_area_collision(paths.directory, options);
+          }
+        } catch (const std::exception& error) {
+          std::cerr << "dao-cutplay: ground unavailable: " << error.what() << '\n';
+        }
+      }
+      if (ground_collision) {
+        ground_height = [&soup = ground_collision->soup](double x, double y,
+                                                         double ceiling) {
+          return dao::world::height_below(soup, x, y, ceiling);
+        };
+      }
+    }
+
     std::cout << "area\t" << scene.area << '\n';
     std::cout << "stage\t" << scene.stage << '\n';
     if (has_stage) {
@@ -117,7 +163,7 @@ int main(int argc, char** argv) {
     std::cout << "digest\t" << hex_digest(scene.digest) << '\n';
     for (const double time : times) {
       const PlaybackSample sample = dao::world::sample_playback(
-          scene, time, has_stage ? &stage : nullptr, placement);
+          scene, time, has_stage ? &stage : nullptr, placement, ground_height);
       std::cout << "sample\t" << std::setprecision(10) << time << '\t'
                 << hex_digest(sample.digest) << '\n';
       if (verbose) {

@@ -254,6 +254,86 @@ void test_jump_to_camera_henchman_rig() {
   CHECK_NEAR(sample.camera_fov, 33.0, 1e-6);
 }
 
+void test_snap_to_walkmesh_and_jump_order() {
+  CutScene scene;
+  CutScene jump_scene;
+  {
+    CutActor actor;
+    actor.tag = "A";
+    actor.index = 1;
+    actor.origin_pos = {1.0, 2.0, 10.0};
+    CutTrack snap;
+    snap.type_id = 38;
+    snap.start = 0.0;
+    snap.end = 1e10;
+    actor.tracks.push_back(snap);
+    CutActor with_snap = actor;
+    CutActor without_snap = actor;
+    without_snap.tracks.clear();
+    scene.actors.push_back(with_snap);
+    jump_scene.actors.push_back(without_snap);
+  }
+  int calls = 0;
+  double first_ceiling = 0.0;
+  GroundHeightQuery ground = [&](double x, double y, double ceiling) -> std::optional<double> {
+    (void)x;
+    (void)y;
+    if (calls == 0) {
+      first_ceiling = ceiling;
+    }
+    ++calls;
+    return 5.0;
+  };
+  const PlaybackSample snapped = sample_playback(scene, 0.0, nullptr, StagePlacement{}, ground);
+  CHECK_NEAR(snapped.actors[0].position[2], 5.0, 1e-6);
+  CHECK_NEAR(first_ceiling, 12.0, 1e-6);
+  const PlaybackSample unchanged = sample_playback(jump_scene, 0.0);
+  CHECK_NEAR(unchanged.actors[0].position[2], 10.0, 1e-6);
+
+  CutActor jump_actor;
+  jump_actor.tag = "A";
+  jump_actor.index = 2;
+  CutTrack jump;
+  jump.type_id = 25;
+  jump.start = 0.0;
+  jump.end = 1e10;
+  jump.target = "p";
+  jump_actor.tracks.push_back(jump);
+  CutTrack gad;
+  gad.type_id = 4;
+  gad.start = 0.0;
+  gad.end = 1e10;
+  gad.clip = "walk";
+  gad.play_gad = 1;
+  gad.gad_positions = {0.0, 0.0, 0.0, 1.0};
+  gad.gad_rotations = {0.0, 0.0, 0.0, 0.0, 1.0};
+  jump_actor.tracks.push_back(gad);
+  Stage stage;
+  StagePlace place;
+  place.tag = "p";
+  place.position = {0.0, 0.0, 0.0};
+  place.orientation = {0.0, 0.0, 0.0, 1.0};
+  stage.places.push_back(place);
+
+  CutScene cad;
+  cad.actors.push_back(jump_actor);
+  GroundHeightQuery flat = [](double, double, double) -> std::optional<double> { return 3.0; };
+  const PlaybackSample after_gad = sample_playback(cad, 0.0, &stage, StagePlacement{}, flat);
+  CHECK_NEAR(after_gad.actors[0].position[2], 4.0, 1e-6);
+
+  CutActor grounded_actor = jump_actor;
+  CutTrack snap;
+  snap.type_id = 38;
+  snap.start = 0.0;
+  snap.end = 1e10;
+  grounded_actor.tracks.push_back(snap);
+  CutScene grounded_scene;
+  grounded_scene.actors.push_back(grounded_actor);
+  const PlaybackSample grounded =
+      sample_playback(grounded_scene, 0.0, &stage, StagePlacement{}, flat);
+  CHECK_NEAR(grounded.actors[0].position[2], 3.0, 1e-6);
+}
+
 }  // namespace
 
 int main() {
@@ -263,6 +343,7 @@ int main() {
     test_jump_to_place_look_at_orientation();
     test_jump_to_camera_default_and_unresolved();
     test_jump_to_camera_henchman_rig();
+    test_snap_to_walkmesh_and_jump_order();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

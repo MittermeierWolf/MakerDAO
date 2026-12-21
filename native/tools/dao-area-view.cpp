@@ -6212,6 +6212,32 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     std::array<double, 3> render_eye = eye;
     std::array<double, 3> render_target = target;
     double render_fov = 0.9;
+    // Ground trace for ``Actor::SnapToWalkmesh`` (JumpToPlace and
+    // ActionSnapToWalkmesh).  The collision soup is complete once the room and
+    // prop geometry has been appended above.
+    const auto cut_ground_height = [&collision](double x, double y,
+                                                double ceiling) -> std::optional<double> {
+      const auto height = collision.height_at(x, y, ceiling);
+      return height.has_value() ? std::optional<double>(static_cast<double>(*height))
+                                : std::nullopt;
+    };
+    if (cut_requested && cut_sample.has_value() && cut_scene_data.has_value()) {
+      cut_sample = dao::world::sample_playback(
+          *cut_scene_data, cut_time, cut_has_stage ? &*cut_stage_data : nullptr,
+          cut_stage_placement, cut_ground_height);
+      for (auto& actor_body : animated_actors) {
+        if (actor_body == nullptr || actor_body->cut_actor_index < 0 ||
+            static_cast<std::size_t>(actor_body->cut_actor_index) >=
+                cut_sample->actors.size()) {
+          continue;
+        }
+        const auto& actor_sample =
+            cut_sample->actors[static_cast<std::size_t>(actor_body->cut_actor_index)];
+        actor_body->world = Mat4::multiply(
+            y_up_to_z_up(),
+            dao::render::placement_matrix(actor_sample.position, actor_sample.orientation));
+      }
+    }
     if (cut_sample.has_value()) {
       const auto to_render = [](const std::array<double, 3>& value) {
         return std::array<double, 3>{value[0], value[2], -value[1]};
@@ -6878,7 +6904,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const double frame_time = cut_time + static_cast<double>(frame) / cut_fps;
         cut_sample = dao::world::sample_playback(
             *cut_scene_data, frame_time, cut_has_stage ? &*cut_stage_data : nullptr,
-            cut_stage_placement);
+            cut_stage_placement, cut_ground_height);
         for (auto& actor_body : animated_actors) {
           if (actor_body == nullptr || actor_body->cut_actor_tag.empty()) {
             continue;

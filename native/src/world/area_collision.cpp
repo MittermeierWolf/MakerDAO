@@ -394,4 +394,40 @@ AreaCollision read_area_collision(const fs::path& target,
   return result;
 }
 
+std::optional<double> height_below(const physics::TriangleSoup& soup, double x, double y,
+                                   std::optional<double> ceiling) {
+  std::optional<double> best;
+  const auto& vertices = soup.vertices;
+  const auto& triangles = soup.triangles;
+  for (std::size_t index = 0; index + 2 < triangles.size(); index += 3) {
+    const auto ia = static_cast<std::size_t>(triangles[index]) * 3;
+    const auto ib = static_cast<std::size_t>(triangles[index + 1]) * 3;
+    const auto ic = static_cast<std::size_t>(triangles[index + 2]) * 3;
+    if (ia + 2 >= vertices.size() || ib + 2 >= vertices.size() || ic + 2 >= vertices.size()) {
+      continue;
+    }
+    const double ax = vertices[ia], ay = vertices[ia + 1], az = vertices[ia + 2];
+    const double bx = vertices[ib], by = vertices[ib + 1], bz = vertices[ib + 2];
+    const double cx = vertices[ic], cy = vertices[ic + 1], cz = vertices[ic + 2];
+    const double determinant = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+    if (determinant > -1e-9 && determinant < 1e-9) {
+      continue;
+    }
+    const double weight_a = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / determinant;
+    const double weight_b = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / determinant;
+    const double weight_c = 1.0 - weight_a - weight_b;
+    if (weight_a < -1e-6 || weight_b < -1e-6 || weight_c < -1e-6) {
+      continue;
+    }
+    const double z = weight_a * az + weight_b * bz + weight_c * cz;
+    if (ceiling && z > *ceiling) {
+      continue;
+    }
+    if (!best || z > *best) {
+      best = z;
+    }
+  }
+  return best;
+}
+
 }  // namespace dao::world

@@ -206,6 +206,25 @@ digests match on 100954 t=5 (`2f327fddb7e133c2`), 115952 t=1
 (`18bcfe70b221b897`), 103021 t=1 (`15dc7c6be13c2340`) and 113410 t=1
 (`676cf25e71d98ba7`).
 
+`ActionSnapToWalkmesh` (type 38) and the `JumpToPlace` snap are now driven by a
+host ground query (`ground_height(x, y, ceiling)` = highest collision surface
+at or below ceiling): the sampler traces `z + 2.0`, retries `z + 100000.0`, and
+leaves the pose alone on a miss, matching `Actor::SnapToWalkmesh`.  Category
+order is honored: `JumpToPlace` snaps the world pose at category 10 before GAD,
+`ActionSnapToWalkmesh` snaps the post-GAD world pose at category 30, and shake
+runs in world space at category 50 (stage-local shake deltas are rotated by the
+stage orientation).  `dao-cutplay --ground` resolves the cut's area `Layout`
+environment, loads world collision and queries it through the new
+`dao::world::height_below`; the Python oracle uses `collision_scene.height_at`.
+The viewer (`dao-area-view`) re-samples the cut with the area collision soup
+after room geometry is assembled, updates live actor worlds and the cut camera,
+and passes the same query on each sequence frame.  Measured: `115952.cut`
+t=1 (`arl100ar_redcliffe_village`, 198,071 collision triangles) grounds OWNER
+from `z=3.0436` to `2.2771` and matches the Python digest; `113900.cut` t=1.5
+stays grounded at `0.0460` (tavern collision has only 12 model triangles).
+`compare` script check over `113900.cut` and `115952.cut` × 5 times with
+`--ground` = 10/10 identical digests; rebuilt `ctest` 40/40.
+
 ## Validation
 
 - `dao-cutplay` on `113900.cut`: area `arl150ar_tavern`, stage `lloyd_tavern.stg`,
@@ -215,7 +234,7 @@ digests match on 100954 t=5 (`2f327fddb7e133c2`), 115952 t=1
 - `compare_cutplay.py --limit 150`: 150 cuts × 5 times, 0 mismatches;
   cut digests and `.stg` digests also equal.
 - `ctest`: 40/40 (includes the `cutscene_playback` test);
-  `pytest`: 443 passed, 17 skipped.
+  `pytest`: 445 passed, 17 skipped.
 
 ## Open
 

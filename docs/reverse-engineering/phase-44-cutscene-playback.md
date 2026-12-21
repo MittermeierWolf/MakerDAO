@@ -227,6 +227,23 @@ coordinates are already in the area frame and no stage transform is applied.
   `(9.605,-7.156)` to `(9.870,-7.381)` at t=2.5 and `(9.871,-9.213)` at t=3.5.
   The playback sample applies GAD before the stage transform, so the digest
   carries the moved world position/orientation.
+* **Walkmesh snapping** (`ActionSnapToWalkmesh`, type 38, category 30):
+  `Update` (`0x007DCD50`) reads the actor's world position, calls
+  `Actor::SnapToWalkmesh` (`0x007DA4F0`) and applies the z delta to the
+  placement.  `SnapToWalkmesh` runs `TraceGroundHeight` (`0x007D8EB0`) with
+  range 2.0 and, if that misses, 100000: a downward ray from
+  `(x, y, z + range)` with mask `0x24`, discarding hits whose mask high byte has
+  bit 0 set, keeping the maximum hit z.  `ActionJumpToPlace::Update`
+  (`0x007DC720`) calls the same snap once when it resolves, at category 10
+  before GAD (20); `ActionSnapToWalkmesh` runs after GAD (30) and before shake
+  (50).  The sampler takes the host's down-trace as `ground_height(x, y,
+  ceiling)` (highest collision triangle at/below ceiling; Python
+  `collision_scene.height_at`, native `height_below`), tries ceiling `z + 2.0`
+  then `z + 100000.0`, and leaves the pose unchanged when the trace misses (the
+  engine's failed trace or absent physics scene).  A 300-cut sample has 1,736
+  type-38 tracks, 1,727 of them active `0..1e10`.  The engine's collision mask
+  and the `basePosition` bookkeeping in `ActionSnapToWalkmesh::Update` are not
+  reproduced: the sampled frame result (the grounded z) is what is modeled.
 * **ActionShake (type 20)** runs at category 50 (after placement/animation).
   Its constructor builds three 100 Hz noise tables from `start`/`stop`, the
   seed (`0x15e3`), frequency (`0x15e4`), noise type (`0x15e5`), correlated
@@ -338,8 +355,9 @@ coordinates are already in the area frame and no stage transform is applied.
   playback sample hashes camera id/pose/FOV and per-actor id/tag/pose/clips with
   floats quantized to 1e-5 so libm rounding cannot diverge.
 * Validation: `compare_cutscene.py` 120/120 cut digests, `compare_cutplay.py`
-  150 cuts × 5 times + stage digests — 0 divergences.  Python tests in
-  `tests/test_cutscene_playback.py` (439 passed / 17 skipped); native test
+  150 cuts × 5 times + stage digests — 0 divergences, plus 2 cuts × 5 times
+  with a collision ground trace (`--ground`) — 0 divergences.  Python tests in
+  `tests/test_cutscene_playback.py` (445 passed / 17 skipped); native test
   `cutscene_playback_tests` (ctest 40/40).
 
 ## Recorded unknowns
@@ -352,8 +370,9 @@ coordinates are already in the area frame and no stage transform is applied.
   `da_colorfade` is implemented.
 - Voice playback, lip-sync/facial animation (`ActionSpeakLine` 23 and the
   FaceFX `.fxe` sets) and head tracking are sampled/read but not applied.
-- `ActionSnapToWalkmesh` (type 38) and the `JumpToPlace` walkmesh snap are read
-  but not applied (they need a down-ray against the area collision).
+- `ActionSnapToWalkmesh` (type 38) and the `JumpToPlace` walkmesh snap use a
+  caller-supplied triangle-soup down-trace; the engine's collision mask `0x24`
+  and high-mask-byte hit filter are not modeled (all soup triangles count).
 - Camera-rig look-at amendments (`Stage::GetCameraPose` `looking_at_type`
   1/2/3 via `ApplyLookAtPitch`/`ApplyLookAtHeight`) are read but not applied;
   those expect ground deltas and actor appearance heights.

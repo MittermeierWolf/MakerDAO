@@ -24,6 +24,7 @@ constexpr int kActionSpeakLine = 23;
 constexpr int kActionChangeVisibility = 32;
 constexpr int kActionJumpToCamera = 24;
 constexpr int kActionJumpToPlace = 25;
+constexpr int kActionSnapToWalkmesh = 38;
 constexpr double kTimeEpsilon = 0.0001;
 
 using Vec3 = std::array<double, 3>;
@@ -152,6 +153,24 @@ Vec4 yaw_pitch_roll(double yaw, double pitch, double roll) {
 
 Vec3 add3(const Vec3& a, const Vec3& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 
+Vec3 sub3(const Vec3& a, const Vec3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+
+Vec4 quat_conjugate(const Vec4& q) { return {-q[0], -q[1], -q[2], q[3]}; }
+
+Vec3 snap_to_walkmesh(const GroundHeightQuery& ground_height, const Vec3& position) {
+  if (!ground_height) {
+    return position;
+  }
+  auto height = ground_height(position[0], position[1], position[2] + 2.0);
+  if (!height) {
+    height = ground_height(position[0], position[1], position[2] + 100000.0);
+  }
+  if (!height) {
+    return position;
+  }
+  return {position[0], position[1], *height};
+}
+
 bool active_at(const CutTrack& track, double t) {
   return track.start <= t + kTimeEpsilon && track.end >= t - kTimeEpsilon;
 }
@@ -216,8 +235,14 @@ Vec4 look_at_orientation(const Vec3& position, const Vec3& target) {
   return {0.0, 0.0, std::sin(half), std::cos(half)};
 }
 
-std::pair<Vec3, Vec4> actor_placement(const CutScene& scene, const CutActor& actor,
-                                      const Stage* stage, double t) {
+struct PlacementSample {
+  Vec3 position{0.0, 0.0, 0.0};
+  Vec4 orientation{0.0, 0.0, 0.0, 1.0};
+  bool jump_to_place = false;
+};
+
+PlacementSample actor_placement(const CutScene& scene, const CutActor& actor,
+                                const Stage* stage, double t) {
   const CutTrack* placement_track = nullptr;
   for (const auto& track : actor.tracks) {
     if ((track.type_id == kActionJumpToPlace || track.type_id == kActionJumpToCamera) &&
@@ -272,7 +297,12 @@ std::pair<Vec3, Vec4> actor_placement(const CutScene& scene, const CutActor& act
       }
     }
   }
-  return {pos, ori};
+  PlacementSample result;
+  result.position = pos;
+  result.orientation = ori;
+  result.jump_to_place =
+      placement_track != nullptr && placement_track->type_id == kActionJumpToPlace;
+  return result;
 }
 
 struct MsvcRand {
@@ -413,7 +443,8 @@ std::vector<double> shake_make_noise(const CutTrack& track) {
   return out;
 }
 
-std::pair<Vec3, Vec4> apply_shake(const CutActor& actor, double t, Vec3 pos, Vec4 ori) {
+std::pair<Vec3, Vec4> apply_shake(const CutActor& actor, double t, Vec3 pos, Vec4 ori,
+                                  const Vec4& stage_orientation) {
   for (const auto& track : actor.tracks) {
     if (track.type_id != 20 || (track.shake_type != 1 && track.shake_type != 2) ||
         !active_at(track, t)) {
@@ -444,7 +475,7 @@ std::pair<Vec3, Vec4> apply_shake(const CutActor& actor, double t, Vec3 pos, Vec
     if (track.shake_type == 1) {
       ori = quat_mul(ori, yaw_pitch_roll(delta[0], delta[1], delta[2]));
     } else {
-      pos = add3(pos, delta);
+      pos = add3(pos, quat_rotate(stage_orientation, delta));
     }
   }
   return {pos, ori};
@@ -641,7 +672,8 @@ bool load_stage(dao::content::ResourceManager& manager, const std::string& stage
 }
 
 PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* stage,
-                               const StagePlacement& placement) {
+                               const StagePlacement& placement,
+                               const GroundHeightQuery& ground_height) {
   int camera_id = -1;
   for (const auto& actor : scene.actors) {
     for (const auto& track : actor.tracks) {
@@ -675,15 +707,36 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
         speak_vo = track.vo_bank;
       }
     }
-    auto [local_pos, local_ori] = actor_placement(scene, actor, stage, t);
+    const PlacementSample placed = actor_placement(scene, actor, stage, t);
+    Vec3 local_pos = placed.position;
+    Vec4 local_ori = placed.orientation;
+    Vec3 world_pos = add3(placement.position, quat_rotate(placement.orientation, local_pos));
+    Vec4 world_ori = quat_mul(placement.orientation, local_ori);
+    if (placed.jump_to_place && ground_height) {
+      const Vec3 snapped = snap_to_walkmesh(ground_height, world_pos);
+      if (snapped != world_pos) {
+        local_pos = quat_rotate(quat_conjugate(placement.orientation),
+                                sub3(snapped, placement.position));
+        world_pos = snapped;
+      }
+    }
     const auto [gad_pos, gad_ori] = apply_gad(actor, t, local_pos, local_ori);
-    local_pos = gad_pos;
-    local_ori = gad_ori;
-    const auto [shake_pos, shake_ori] = apply_shake(actor, t, local_pos, local_ori);
-    local_pos = shake_pos;
-    local_ori = shake_ori;
-    const Vec3 world_pos = add3(placement.position, quat_rotate(placement.orientation, local_pos));
-    const Vec4 world_ori = quat_mul(placement.orientation, local_ori);
+    world_pos = add3(placement.position, quat_rotate(placement.orientation, gad_pos));
+    world_ori = quat_mul(placement.orientation, gad_ori);
+    bool snap_active = false;
+    for (const auto& track : actor.tracks) {
+      if (track.type_id == kActionSnapToWalkmesh && active_at(track, t)) {
+        snap_active = true;
+        break;
+      }
+    }
+    if (snap_active && ground_height) {
+      world_pos = snap_to_walkmesh(ground_height, world_pos);
+    }
+    const auto [shake_pos, shake_ori] =
+        apply_shake(actor, t, world_pos, world_ori, placement.orientation);
+    world_pos = shake_pos;
+    world_ori = shake_ori;
     ActorSample out;
     out.index = actor.index;
     out.tag = actor.tag;

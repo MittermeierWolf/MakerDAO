@@ -667,3 +667,73 @@ def test_jump_to_camera_henchman_uses_henchman_place_default_camera() -> None:
     sampled = sample(scene, 0.0, stage)
     assert sampled.camera_position == (4.0, 5.0, 2.0)
     assert abs(sampled.camera_fov - 33.0) < 1e-6
+
+
+def test_snap_to_walkmesh_track_queries_ground() -> None:
+    snap = CutTrack(type_id=38, start=0.0, end=1e10, name="", curves=())
+    actor = CutActor(
+        tag="A",
+        template="",
+        index=1,
+        tracks=(snap,),
+        origin_pos=(1.0, 2.0, 10.0),
+    )
+    calls: list[tuple[float, float, float]] = []
+
+    def ground(x: float, y: float, ceiling: float) -> float | None:
+        calls.append((x, y, ceiling))
+        return 5.0
+
+    sampled = sample(_scene((actor,)), 0.0, ground_height=ground)
+    assert sampled.actors[0].position == (1.0, 2.0, 5.0)
+    assert calls and calls[0] == (1.0, 2.0, 12.0)
+    unchanged = sample(_scene((actor,)), 0.0)
+    assert unchanged.actors[0].position == (1.0, 2.0, 10.0)
+
+
+def test_jump_to_place_snaps_before_gad_and_snap_track_after() -> None:
+    jump = CutTrack(
+        type_id=25,
+        start=0.0,
+        end=1e10,
+        name="",
+        curves=(),
+        target="p",
+    )
+    gad = CutTrack(
+        type_id=4,
+        start=0.0,
+        end=1e10,
+        name="",
+        curves=(),
+        clip="walk",
+        play_gad=1,
+        gad_positions=(0.0, 0.0, 0.0, 1.0),
+        gad_rotations=(0.0, 0.0, 0.0, 0.0, 1.0),
+    )
+    snap = CutTrack(type_id=38, start=0.0, end=1e10, name="", curves=())
+    stage = Stage(
+        places=(
+            StagePlace(
+                tag="p",
+                position=(0.0, 0.0, 0.0),
+                orientation=(0.0, 0.0, 0.0, 1.0),
+            ),
+        ),
+        cameras=(),
+    )
+
+    def ground(x: float, y: float, ceiling: float) -> float | None:
+        return 3.0
+
+    without_snap = CutActor(tag="A", template="", index=2, tracks=(jump, gad))
+    after_gad = sample(_scene((without_snap,)), 0.0, stage, ground_height=ground)
+    # JumpToPlace snaps at category 10; the GAD offset adds after the snap.
+    assert abs(after_gad.actors[0].position[2] - 4.0) < 1e-6
+
+    with_snap = CutActor(
+        tag="A", template="", index=2, tracks=(jump, gad, snap)
+    )
+    grounded = sample(_scene((with_snap,)), 0.0, stage, ground_height=ground)
+    # ActionSnapToWalkmesh (category 30) grounds the post-GAD position again.
+    assert abs(grounded.actors[0].position[2] - 3.0) < 1e-6

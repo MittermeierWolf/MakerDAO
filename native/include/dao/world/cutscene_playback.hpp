@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -67,10 +69,18 @@ struct StagePlacement {
 [[nodiscard]] bool load_stage(dao::content::ResourceManager& manager,
                               const std::string& stage_name, Stage& stage);
 
+/// Highest collision surface at ``(x, y)`` at or below ``ceiling`` (world
+/// space); mirrors ``dao_port.collision_scene.height_at``.  An empty query
+/// leaves walkmesh snapping inert (the engine's failed trace).
+using GroundHeightQuery = std::function<std::optional<double>(double, double, double)>;
+
 /// Sample camera, actor transforms and active animation clips at ``t``.
+/// ``ground_height`` drives ``Actor::SnapToWalkmesh`` (``JumpToPlace`` at
+/// category 10 and ``ActionSnapToWalkmesh`` at category 30).
 [[nodiscard]] PlaybackSample sample_playback(
     const CutScene& scene, double t, const Stage* stage = nullptr,
-    const StagePlacement& placement = StagePlacement{});
+    const StagePlacement& placement = StagePlacement{},
+    const GroundHeightQuery& ground_height = {});
 
 /// FNV-1a 64 over the shared (1e-5 quantized) playback encoding.
 [[nodiscard]] std::uint64_t digest_playback(const PlaybackSample& sample);
