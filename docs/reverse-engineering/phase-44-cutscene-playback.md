@@ -154,10 +154,37 @@ coordinates are already in the area frame and no stage transform is applied.
   sets `ori = origin_ori * FromYawPitchRoll(c0, c1, c2)` with
   `FromYawPitchRoll = Rz(yaw) * Rx(pitch) * Ry(roll)` in degrees (verified:
   yaw -75.026 / pitch 2.944 / roll 0 → quaternion
-  `(0.020378,-0.015645,-0.60874,0.79296)`).  Active `JumpToPlace` (25) overrides
-  the placement with the named `.stg` placement; active `JumpToCamera` (24)
-  overrides it with the named `.stg` camera rig pose (`PLAC`/`CAMR` target in
-  `0x1`).  Both have category `0x14b8 = 10`, above MoveSpline/Rotate/FOV (0).
+  `(0.020378,-0.015645,-0.60874,0.79296)`).  Active `JumpToPlace` (25, category
+  10) overrides the placement from the `.stg` `PLAC` named in `0x1`: position
+  and orientation are copied, and when `0x15cc` (`lookAtTag`) is non-empty and
+  names another place the orientation is **replaced** by the Z-axis yaw
+  `FromAxisAngle((0,0,1), ToAngle(target.pos - place.pos))`, where
+  `ToAngle(v) = atan2(-v.x, v.y) * 180 / 3.14159` degrees and the caller
+  multiplies by `0.017453279346227646` to radians (`Vector3::ToAngle`
+  `0x004EE570`; `ActionJumpToPlace::Update` `0x007DC720`).  A missing place
+  leaves the local pose (0,0,0)/identity.  The world pose then gets the stage
+  placement and `SnapToWalkmesh`.  `JumpToCamera` (24, category 10) overrides it
+  with a `.stg` camera rig selected by `InitStageCamera` (inside
+  `ActionJumpToCamera::Update` `0x007DF2F0`, DAODecomp `594ba3be`):
+  * `camera_default` (`0x15c2`) non-zero: `0x1` names a `PLAC` place and the
+    rig is that place's `11004` `default_camera`
+    (`Stage::GetPlaceDefaultCamera`); a missing place/camera resolves nothing.
+  * `camera_henchman` (`0x15c3`) non-zero: the rig is the default camera of the
+    first `JumpToPlace` place of the henchman actor (cut top `0x13ba`
+    `henchmanTag` matched against the bound creature tag).
+  * otherwise `0x1` is the `CAMR` tag directly (`Stage::GetCameraPose`
+    `0x007D1EA0`).
+  A resolved rig supplies pose and FOV; an unresolved one keeps the action's
+  constructed defaults (local position 0, identity orientation, FOV 60), which
+  also override the `CameraFOV`/MoveSpline/Rotate tracks because category 10
+  runs after category 0.  Observed: in a 1,200-cut scan there are 1,582
+  `JumpToCamera` tracks, 392 with `camera_default`; in a 300-cut sample 98 of 99
+  default cameras resolve through the place's `default_camera`, 11 of 384
+  `JumpToCamera` tracks stay unresolved, and 4 of 921 `JumpToPlace` tracks carry
+  a non-empty `look_at`.  No `camera_henchman` track and no non-empty
+  `henchmanTag` were seen in 1,200 cuts.  All 3,162 actor action lists in a
+  300-cut sample are non-decreasing in `0x14b8` category, which is why
+  evaluating in file order matches the category ordering.
 * **Actor idle pose base**: the actor fields `pose`, `pose_speed`, `previous_pose`
   and `transition_delay` drive `Actor::UpdatePose(t)`.  `usesPose` is
   `pose != -1`; `poseClip = pose_%d` is a **cub node** (e.g. `pose_0` →
@@ -325,8 +352,11 @@ coordinates are already in the area frame and no stage transform is applied.
   `da_colorfade` is implemented.
 - Voice playback, lip-sync/facial animation (`ActionSpeakLine` 23 and the
   FaceFX `.fxe` sets) and head tracking are sampled/read but not applied.
-- `JumpToPlace` look-at orientation and `ActionSnapToWalkmesh` (type 38)
-  walkmesh snapping are read but not applied.
+- `ActionSnapToWalkmesh` (type 38) and the `JumpToPlace` walkmesh snap are read
+  but not applied (they need a down-ray against the area collision).
+- Camera-rig look-at amendments (`Stage::GetCameraPose` `looking_at_type`
+  1/2/3 via `ApplyLookAtPitch`/`ApplyLookAtHeight`) are read but not applied;
+  those expect ground deltas and actor appearance heights.
 - GAD `henchmanActor` first-rotation and blend-GAD edge cases are approximated
   (all sampled cut tracks use `blend_gad == 0`).
 - Camera view axis is local `+Y`, confirmed by the rendered framings; FOV

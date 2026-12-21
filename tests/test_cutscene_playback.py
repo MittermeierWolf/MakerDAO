@@ -479,3 +479,191 @@ def test_shake_noise_rotates_and_moves_actor() -> None:
     moved, moved_ori = _apply_shake(moving, 0.4, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))
     assert moved != (0.0, 0.0, 0.0)
     assert moved_ori == (0.0, 0.0, 0.0, 1.0)
+
+
+def test_jump_to_place_look_at_faces_target_place() -> None:
+    jump = CutTrack(
+        type_id=25,
+        start=0.0,
+        end=1e10,
+        name="",
+        curves=(),
+        target="pc",
+        look_at="look",
+    )
+    actor = CutActor(tag="A", template="", index=4, tracks=(jump,))
+    stage = Stage(
+        places=(
+            StagePlace("pc", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)),
+            StagePlace("look", (1.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)),
+        ),
+        cameras=(),
+    )
+    sampled = sample(_scene((actor,)), 0.0, stage).actors[0]
+    # +X target: engine ToAngle direction -> yaw -90 degrees around Z.
+    assert abs(sampled.orientation[2] + math.sqrt(0.5)) < 1e-5
+    assert abs(sampled.orientation[3] - math.sqrt(0.5)) < 1e-5
+
+
+def test_jump_to_camera_default_place_camera() -> None:
+    master = CutActor(
+        tag="MASTER",
+        template="",
+        index=0,
+        tracks=(
+            CutTrack(type_id=11, start=0.0, end=0.0, name="", curves=(), active_camera=7),
+        ),
+    )
+    camera = CutActor(
+        tag="Primary Camera",
+        template="",
+        index=7,
+        tracks=(
+            CutTrack(
+                type_id=13,
+                start=0.0,
+                end=1e10,
+                name="",
+                curves=(_const(45.0),),
+            ),
+            CutTrack(
+                type_id=24,
+                start=0.0,
+                end=1e10,
+                name="",
+                curves=(),
+                target="actor2",
+                camera_default=255,
+            ),
+        ),
+    )
+    stage = Stage(
+        places=(
+            StagePlace(
+                tag="actor2",
+                position=(0.0, 0.0, 0.0),
+                orientation=(0.0, 0.0, 0.0, 1.0),
+                default_camera="cam2_1_2",
+            ),
+        ),
+        cameras=(
+            StageCamera(
+                tag="cam2_1_2",
+                position=(2.0, 3.0, 1.0),
+                orientation=yaw_pitch_roll(90.0, 0.0, 0.0),
+                fov=28.0,
+            ),
+        ),
+    )
+    sampled = sample(_scene((master, camera)), 1.0, stage)
+    assert sampled.camera_index == 7
+    assert abs(sampled.camera_position[0] - 2.0) < 1e-6
+    assert abs(sampled.camera_position[1] - 3.0) < 1e-6
+    assert abs(sampled.camera_position[2] - 1.0) < 1e-6
+    assert abs(sampled.camera_fov - 28.0) < 1e-6
+
+
+def test_jump_to_camera_unresolved_uses_engine_defaults() -> None:
+    master = CutActor(
+        tag="MASTER",
+        template="",
+        index=0,
+        tracks=(
+            CutTrack(type_id=11, start=0.0, end=0.0, name="", curves=(), active_camera=7),
+        ),
+    )
+    camera = CutActor(
+        tag="Primary Camera",
+        template="",
+        index=7,
+        tracks=(
+            CutTrack(type_id=13, start=0.0, end=1e10, name="", curves=(_const(45.0),)),
+            CutTrack(
+                type_id=24,
+                start=0.0,
+                end=1e10,
+                name="",
+                curves=(),
+                target="missing_place",
+                camera_default=1,
+            ),
+        ),
+    )
+    stage = Stage(places=(), cameras=())
+    sampled = sample(_scene((master, camera)), 1.0, stage)
+    assert sampled.camera_position == (0.0, 0.0, 0.0)
+    assert abs(sampled.camera_fov - 60.0) < 1e-6
+
+
+def test_jump_to_camera_henchman_uses_henchman_place_default_camera() -> None:
+    master = CutActor(
+        tag="MASTER",
+        template="",
+        index=0,
+        tracks=(
+            CutTrack(type_id=11, start=0.0, end=0.0, name="", curves=(), active_camera=9),
+        ),
+    )
+    hench = CutActor(
+        tag="HENCH:gen00fl_dog",
+        template="",
+        index=5,
+        tracks=(
+            CutTrack(
+                type_id=25,
+                start=0.0,
+                end=1e10,
+                name="",
+                curves=(),
+                target="dog_spot",
+            ),
+        ),
+    )
+    camera = CutActor(
+        tag="Primary Camera",
+        template="",
+        index=9,
+        tracks=(
+            CutTrack(
+                type_id=24,
+                start=0.0,
+                end=1e10,
+                name="",
+                curves=(),
+                target="",
+                camera_henchman=255,
+            ),
+        ),
+    )
+    scene = CutScene(
+        end_script="",
+        cub="x.cub",
+        duration=4.0,
+        fps=30,
+        curves=(),
+        actors=(master, hench, camera),
+        area="",
+        stage="",
+        henchman_tag="gen00fl_dog",
+    )
+    stage = Stage(
+        places=(
+            StagePlace(
+                tag="dog_spot",
+                position=(0.0, 0.0, 0.0),
+                orientation=(0.0, 0.0, 0.0, 1.0),
+                default_camera="dog_cam",
+            ),
+        ),
+        cameras=(
+            StageCamera(
+                tag="dog_cam",
+                position=(4.0, 5.0, 2.0),
+                orientation=(0.0, 0.0, 0.0, 1.0),
+                fov=33.0,
+            ),
+        ),
+    )
+    sampled = sample(scene, 0.0, stage)
+    assert sampled.camera_position == (4.0, 5.0, 2.0)
+    assert abs(sampled.camera_fov - 33.0) < 1e-6
