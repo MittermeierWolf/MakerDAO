@@ -334,6 +334,109 @@ void test_snap_to_walkmesh_and_jump_order() {
   CHECK_NEAR(grounded.actors[0].position[2], 3.0, 1e-6);
 }
 
+void test_camera_look_at_amendments() {
+  CutScene scene;
+  CutActor master;
+  master.tag = "MASTER";
+  CutTrack active;
+  active.type_id = 11;
+  active.active_camera = 1;
+  master.tracks.push_back(active);
+  scene.actors.push_back(master);
+
+  CutActor camera;
+  camera.tag = "Primary Camera";
+  camera.index = 1;
+  CutTrack jump_cam;
+  jump_cam.type_id = 24;
+  jump_cam.start = 0.0;
+  jump_cam.end = 1e10;
+  jump_cam.target = "rig";
+  camera.tracks.push_back(jump_cam);
+  scene.actors.push_back(camera);
+
+  auto add_jump_actor = [&scene](const char* tag, int index, const char* place) {
+    CutActor actor;
+    actor.tag = tag;
+    actor.index = index;
+    CutTrack jump;
+    jump.type_id = 25;
+    jump.start = 0.0;
+    jump.end = 1e10;
+    jump.target = place;
+    actor.tracks.push_back(jump);
+    scene.actors.push_back(actor);
+  };
+  add_jump_actor("PRI", 2, "tgt");
+  add_jump_actor("SEC", 3, "src");
+
+  Stage stage;
+  StagePlace src;
+  src.tag = "src";
+  src.position = {0.0, 0.0, 0.0};
+  src.orientation = {0.0, 0.0, 0.0, 1.0};
+  stage.places.push_back(src);
+  StagePlace tgt;
+  tgt.tag = "tgt";
+  tgt.position = {6.0, 0.0, 0.0};
+  tgt.orientation = {0.0, 0.0, 0.0, 1.0};
+  stage.places.push_back(tgt);
+
+  StageCamera rig;
+  rig.tag = "rig";
+  rig.position = {0.0, 5.0, 2.0};
+  rig.orientation = {0.0, 0.0, 0.0, 1.0};
+  rig.fov = 30.0;
+  rig.looking_at_type = 1;
+  rig.looking_at_primary = "tgt";
+  rig.looking_at_secondary = "src extra";
+  rig.looking_from = "";
+  stage.cameras.push_back(rig);
+  GroundHeightQuery ground = [](double x, double, double) -> std::optional<double> {
+    if (std::fabs(x - 6.0) < 1e-9) {
+      return 7.0;
+    }
+    if (std::fabs(x) < 1e-9) {
+      return 1.0;
+    }
+    return std::nullopt;
+  };
+  ActorHeightQuery height = [](const CutActor& actor) {
+    if (actor.tag == "PRI") {
+      return 2.75;
+    }
+    if (actor.tag == "SEC") {
+      return 2.25;
+    }
+    return 1.75;
+  };
+  const PlaybackSample heighth = sample_playback(scene, 0.0, &stage, StagePlacement{}, ground, height);
+  CHECK_NEAR(heighth.camera_position[2], 6.75, 1e-6);
+
+  stage.cameras[0].looking_at_type = 3;
+  stage.cameras[0].looking_at_secondary.clear();
+  const PlaybackSample ground_only =
+      sample_playback(scene, 0.0, &stage, StagePlacement{}, ground, height);
+  CHECK_NEAR(ground_only.camera_position[2], 9.0, 1e-6);
+
+  stage.cameras[0].looking_at_type = 2;
+  stage.cameras[0].looking_from = "src";
+  stage.cameras[0].looking_at_primary = "tgt";
+  // SEC becomes the source (3.5 m) and PRI the target (1.75 m).
+  CutScene pitch_scene = scene;
+  pitch_scene.actors[3].tag = "SRC";
+  pitch_scene.actors[2].tag = "TGT";
+  ActorHeightQuery pitch_heights = [](const CutActor& actor) {
+    return actor.tag == "SRC" ? 3.5 : 1.75;
+  };
+  const PlaybackSample pitch =
+      sample_playback(pitch_scene, 0.0, &stage, StagePlacement{}, {}, pitch_heights);
+  CHECK_NEAR(pitch.camera_position[2], 4.0, 1e-6);
+  const double angle = std::atan(-0.4);
+  CHECK_NEAR(pitch.camera_orientation[0], std::sin(angle * 0.5), 1e-5);
+  CHECK_NEAR(pitch.camera_orientation[3], std::cos(angle * 0.5), 1e-5);
+}
+
 }  // namespace
 
 int main() {
@@ -344,6 +447,7 @@ int main() {
     test_jump_to_camera_default_and_unresolved();
     test_jump_to_camera_henchman_rig();
     test_snap_to_walkmesh_and_jump_order();
+    test_camera_look_at_amendments();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

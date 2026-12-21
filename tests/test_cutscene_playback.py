@@ -737,3 +737,149 @@ def test_jump_to_place_snaps_before_gad_and_snap_track_after() -> None:
     grounded = sample(_scene((with_snap,)), 0.0, stage, ground_height=ground)
     # ActionSnapToWalkmesh (category 30) grounds the post-GAD position again.
     assert abs(grounded.actors[0].position[2] - 3.0) < 1e-6
+
+
+def _camera_stage(look_type: int, **camera_kwargs) -> Stage:
+    return Stage(
+        places=(
+            StagePlace("src", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)),
+            StagePlace("tgt", (6.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)),
+        ),
+        cameras=(
+            StageCamera(
+                tag="rig",
+                position=(0.0, 5.0, 2.0),
+                orientation=(0.0, 0.0, 0.0, 1.0),
+                fov=30.0,
+                looking_at_type=look_type,
+                **camera_kwargs,
+            ),
+        ),
+    )
+
+
+def _camera_scene(extra_actors=()) -> CutScene:
+    master = CutActor(
+        tag="MASTER",
+        template="",
+        index=0,
+        tracks=(
+            CutTrack(type_id=11, start=0.0, end=0.0, name="", curves=(), active_camera=1),
+        ),
+    )
+    camera = CutActor(
+        tag="Primary Camera",
+        template="",
+        index=1,
+        tracks=(
+            CutTrack(
+                type_id=24,
+                start=0.0,
+                end=1e10,
+                name="",
+                curves=(),
+                target="rig",
+            ),
+        ),
+    )
+    return _scene((master, camera, *extra_actors))
+
+
+def test_camera_look_at_pitch_adjusts_height_and_pitch() -> None:
+    source = CutActor(
+        tag="SRC",
+        template="",
+        index=2,
+        tracks=(
+            CutTrack(type_id=25, start=0.0, end=1e10, name="", curves=(), target="src"),
+        ),
+    )
+    target = CutActor(
+        tag="TGT",
+        template="",
+        index=3,
+        tracks=(
+            CutTrack(type_id=25, start=0.0, end=1e10, name="", curves=(), target="tgt"),
+        ),
+    )
+    stage = _camera_stage(
+        2, looking_from="src", looking_at_primary="tgt", looking_at_secondary="ignored"
+    )
+
+    def height(actor: CutActor) -> float:
+        return 3.5 if actor.tag == "SRC" else 1.75
+
+    sampled = sample(
+        _camera_scene((source, target)), 0.0, stage, actor_height=height
+    )
+    assert abs(sampled.camera_position[2] - 4.0) < 1e-6
+    angle = math.atan(-0.4)
+    assert abs(sampled.camera_orientation[0] - math.sin(angle * 0.5)) < 1e-5
+    assert abs(sampled.camera_orientation[1]) < 1e-6
+    assert abs(sampled.camera_orientation[3] - math.cos(angle * 0.5)) < 1e-5
+
+
+def test_camera_look_at_height_averages_ground_and_heights() -> None:
+    primary = CutActor(
+        tag="PRI",
+        template="",
+        index=2,
+        tracks=(
+            CutTrack(type_id=25, start=0.0, end=1e10, name="", curves=(), target="tgt"),
+        ),
+    )
+    secondary_actor = CutActor(
+        tag="SEC",
+        template="",
+        index=3,
+        tracks=(
+            CutTrack(type_id=25, start=0.0, end=1e10, name="", curves=(), target="src"),
+        ),
+    )
+    stage = _camera_stage(
+        1,
+        looking_from="",
+        looking_at_primary="tgt",
+        looking_at_secondary="src extra",
+    )
+
+    def ground(x: float, y: float, ceiling: float) -> float | None:
+        # tgt place is at (6,0,0); src place is at (0,0,0).
+        if abs(x - 6.0) < 1e-9:
+            return 7.0
+        if abs(x - 0.0) < 1e-9:
+            return 1.0
+        return None
+
+    def height(actor: CutActor) -> float:
+        return {"PRI": 2.75, "SEC": 2.25}.get(actor.tag, 1.75)
+
+    sampled = sample(
+        _camera_scene((primary, secondary_actor)),
+        0.0,
+        stage,
+        ground_height=ground,
+        actor_height=height,
+    )
+    # tgt: ground delta 7 + (2.75-1.75) = 8; src: 1 + (2.25-1.75) = 1.5; avg 4.75.
+    assert abs(sampled.camera_position[2] - (2.0 + 4.75)) < 1e-6
+
+
+def test_camera_look_at_height_type3_uses_ground_only() -> None:
+    primary = CutActor(
+        tag="PRI",
+        template="",
+        index=2,
+        tracks=(
+            CutTrack(type_id=25, start=0.0, end=1e10, name="", curves=(), target="tgt"),
+        ),
+    )
+    stage = _camera_stage(3, looking_from="", looking_at_primary="tgt")
+
+    def ground(x: float, y: float, ceiling: float) -> float | None:
+        return 5.0 if abs(x - 6.0) < 1e-9 else None
+
+    sampled = sample(
+        _camera_scene((primary,)), 0.0, stage, ground_height=ground
+    )
+    assert abs(sampled.camera_position[2] - 7.0) < 1e-6

@@ -3773,6 +3773,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     std::map<std::string, std::size_t> cut_actor_tag_cursor;
     std::map<std::string, std::size_t> cut_actor_suffix_cursor;
     std::map<std::string, dao::world::Animation> cut_animations;
+    std::vector<double> cut_actor_heights;
     TalkTexts cut_texts;
     bool cut_texts_loaded = false;
     const auto cut_line_text = [&](int strref) -> std::string {
@@ -3843,6 +3844,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           dao::world::stage_world_placement(manager, scene.area, scene.stage);
       cut_sample = dao::world::sample_playback(
           scene, cut_time, cut_has_stage ? &*cut_stage_data : nullptr, cut_stage_placement);
+      cut_actor_heights.assign(cut_sample->actors.size(), 1.75);
       if (!scene.cub.empty()) {
         std::string cub_entry = scene.cub;
         if (cub_entry.size() < 4 || cub_entry.substr(cub_entry.size() - 4) != ".cub") {
@@ -4149,6 +4151,17 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const auto* appearance = type_id ? appearances.lookup(*type_id) : nullptr;
       if (appearance == nullptr) {
         continue;
+      }
+      if (cut_actor != nullptr && !cut_actor_heights.empty()) {
+        const auto slot = cut_actor - cut_sample->actors.data();
+        if (slot >= 0 && static_cast<std::size_t>(slot) < cut_actor_heights.size()) {
+          const bool female = dao::world::gender_code(*document.root) == "hf";
+          const double row_height =
+              female ? appearance->height_female : appearance->height_male;
+          if (row_height > 0.0) {
+            cut_actor_heights[static_cast<std::size_t>(slot)] = row_height;
+          }
+        }
       }
       HeadMorph morph;
       if (const auto* appearance_data = document.root->find("Appearance Data");
@@ -6221,10 +6234,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       return height.has_value() ? std::optional<double>(static_cast<double>(*height))
                                 : std::nullopt;
     };
+    const auto cut_actor_height = [&](const dao::world::CutActor& actor) -> double {
+      if (!cut_scene_data.has_value()) {
+        return 1.75;
+      }
+      const auto offset = &actor - cut_scene_data->actors.data();
+      if (offset < 0 || static_cast<std::size_t>(offset) >= cut_actor_heights.size()) {
+        return 1.75;
+      }
+      return cut_actor_heights[static_cast<std::size_t>(offset)];
+    };
     if (cut_requested && cut_sample.has_value() && cut_scene_data.has_value()) {
       cut_sample = dao::world::sample_playback(
           *cut_scene_data, cut_time, cut_has_stage ? &*cut_stage_data : nullptr,
-          cut_stage_placement, cut_ground_height);
+          cut_stage_placement, cut_ground_height, cut_actor_height);
       for (auto& actor_body : animated_actors) {
         if (actor_body == nullptr || actor_body->cut_actor_index < 0 ||
             static_cast<std::size_t>(actor_body->cut_actor_index) >=
@@ -6904,7 +6927,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const double frame_time = cut_time + static_cast<double>(frame) / cut_fps;
         cut_sample = dao::world::sample_playback(
             *cut_scene_data, frame_time, cut_has_stage ? &*cut_stage_data : nullptr,
-            cut_stage_placement, cut_ground_height);
+            cut_stage_placement, cut_ground_height, cut_actor_height);
         for (auto& actor_body : animated_actors) {
           if (actor_body == nullptr || actor_body->cut_actor_tag.empty()) {
             continue;

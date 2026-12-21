@@ -74,13 +74,18 @@ struct StagePlacement {
 /// leaves walkmesh snapping inert (the engine's failed trace).
 using GroundHeightQuery = std::function<std::optional<double>(double, double, double)>;
 
+/// Actor height for the camera look-at amendments (``Actor::GetHeight``);
+/// empty uses the engine fallback 1.75.
+using ActorHeightQuery = std::function<double(const CutActor&)>;
+
 /// Sample camera, actor transforms and active animation clips at ``t``.
 /// ``ground_height`` drives ``Actor::SnapToWalkmesh`` (``JumpToPlace`` at
 /// category 10 and ``ActionSnapToWalkmesh`` at category 30).
 [[nodiscard]] PlaybackSample sample_playback(
     const CutScene& scene, double t, const Stage* stage = nullptr,
     const StagePlacement& placement = StagePlacement{},
-    const GroundHeightQuery& ground_height = {});
+    const GroundHeightQuery& ground_height = {},
+    const ActorHeightQuery& actor_height = {});
 
 /// FNV-1a 64 over the shared (1e-5 quantized) playback encoding.
 [[nodiscard]] std::uint64_t digest_playback(const PlaybackSample& sample);

@@ -40,6 +40,11 @@ ROW_GAME_WALK_SPEED_FIELD = 10034
 ROW_GAME_RUN_SPEED_FIELD = 10035
 ROW_GAME_COMBAT_STRAFE_SPEED_FIELD = 10036
 ROW_GAME_COMBAT_SPEED_FIELD = 10037
+# CAppearance::SizeFromAprBase reads these columns as the male/female model
+# heights (engine lookup hashes 0xdd1f4c1 / 0x1b23d645; the columns are inferred
+# from the values: human 1.75/1.68, elf 1.60/1.55, dwarf 1.426, dog 1.338).
+ROW_HEIGHT_MALE_FIELD = 10038
+ROW_HEIGHT_FEMALE_FIELD = 10039
 
 
 class AppearanceError(ValueError):
@@ -66,6 +71,8 @@ class Appearance:
     game_run_speed: float = 0.0
     game_combat_strafe_speed: float = 0.0
     game_combat_speed: float = 0.0
+    height_male: float = 0.0
+    height_female: float = 0.0
 
     def mesh_names(self) -> tuple[str, ...]:
         """Mesh resources for this appearance (``<model>_<n>.mmh``)."""
@@ -112,6 +119,8 @@ def read_appearance_bytes(data: bytes) -> dict[int, Appearance]:
             game_run_speed=_number(row, ROW_GAME_RUN_SPEED_FIELD),
             game_combat_strafe_speed=_number(row, ROW_GAME_COMBAT_STRAFE_SPEED_FIELD),
             game_combat_speed=_number(row, ROW_GAME_COMBAT_SPEED_FIELD),
+            height_male=_number(row, ROW_HEIGHT_MALE_FIELD),
+            height_female=_number(row, ROW_HEIGHT_FEMALE_FIELD),
         )
     return table
 
