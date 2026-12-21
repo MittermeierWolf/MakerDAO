@@ -200,8 +200,8 @@ scanned for the fields: 1,582 `JumpToCamera` tracks, 392 with `camera_default`
 `-2.297,-3.832,1.279`), `115952.cut` t=1 (OWNER `look_at pc` turns from
 `(0,-0.4809,0.8767)` to `(0,-0.9704,0.2413)`), and `113410_hannah_bless.cut`
 t=1 (`camera=3 fov=25` on the resolved `cam1_2_2` rig, rendered frame
-`native/build/scratch/cut113410_t10.bmp`; that rig still waits on its
-`looking_at_type 2` pitch amendment, see Open).  Python and native sample
+`native/build/scratch/cut113410_t10.bmp`; its `looking_at_type 2` pitch
+amendment arrived in phase 44.3).  Python and native sample
 digests match on 100954 t=5 (`2f327fddb7e133c2`), 115952 t=1
 (`18bcfe70b221b897`), 103021 t=1 (`15dc7c6be13c2340`) and 113410 t=1
 (`676cf25e71d98ba7`).
@@ -225,6 +225,28 @@ stays grounded at `0.0460` (tavern collision has only 12 model triangles).
 `compare` script check over `113900.cut` and `115952.cut` × 5 times with
 `--ground` = 10/10 identical digests; rebuilt `ctest` 40/40.
 
+Camera-rig look-at amendments now run after the stage transform:
+`looking_at_type 2` (`ApplyLookAtPitch`) finds the source/target actors by
+their `JumpToPlace` places at the `JumpToCamera` track start, shifts by the
+ground deltas and source/target appearance heights and pitches around the
+camera world X axis; types `1`/`3` (`ApplyLookAtHeight`) add the average of
+the primary/secondary places' ground delta (plus `height - 1.75` for type 1)
+to camera z.  `sample_playback` takes an optional `actor_height` callback
+(default 1.75, the engine `GetHeight` fallback); the viewer fills it from the
+template appearance row (`apr_base.gda` fields `10038`/`10039`, male/female,
+now exposed by the appearance reader in both languages; the column assignment
+is inferred from the values).  120-cut sample of 119 resolved camera rigs:
+`looking_at_type` `{0: 67, 1: 16, 2: 15, 3: 21}`.  Measured effect: `115952.cut`
+t=1 (type 2, `from pc`, `primary teagan`, Redcliffe ground) moves the camera
+from `(247.7907, 291.8536, 4.7086)` to z `3.9990` and tilts the orientation
+`(-0.0110,-0.0053,0.4431,0.8964) -> (-0.0216,-0.0106,0.4430,0.8962)`; ground
+parity over `113410_hannah_bless.cut` and `115952.cut` × 5 times is 10/10
+identical digests (with default heights), and both suites pin synthetic
+type-2/type-1/type-3 cases.  `113410_hannah_bless.cut` t=1 rendered at 640x360
+with role templates and the new height + ground inputs
+(`native/build/scratch/cut113410_t10_after.bmp`) frames the over-the-shoulder
+two-shot of OWNER and PLAYER with both actors grounded.
+
 ## Validation
 
 - `dao-cutplay` on `113900.cut`: area `arl150ar_tavern`, stage `lloyd_tavern.stg`,
@@ -234,14 +256,14 @@ stays grounded at `0.0460` (tavern collision has only 12 model triangles).
 - `compare_cutplay.py --limit 150`: 150 cuts × 5 times, 0 mismatches;
   cut digests and `.stg` digests also equal.
 - `ctest`: 40/40 (includes the `cutscene_playback` test);
-  `pytest`: 445 passed, 17 skipped.
+  `pytest`: 448 passed, 17 skipped.
 
 ## Open
 
 - Camera-rig look-at amendments (`looking_at_type` 1/2/3:
-  `ApplyLookAtPitch`/`ApplyLookAtHeight`) and `ActionSnapToWalkmesh` (38,
-  including the `JumpToPlace` snap) — they need the area collision height and
-  actor appearance heights.
+  `ApplyLookAtPitch`/`ApplyLookAtHeight`) are implemented; the
+  `apr_base.gda` height column assignment is inferred and cut actors without a
+  template fall back to 1.75 m.
 - Auto-pick party/henchman templates for role actors from campaign/origin data
   (today the caller supplies `--cut-role`/`--player` templates).
 - Apply `da_dof`/`da_bloom` effects, voice playback and lip-sync/facial

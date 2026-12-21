@@ -5,6 +5,7 @@
 #include <cmath>
 #include <exception>
 #include <limits>
+#include <sstream>
 #include <utility>
 
 #include "dao/content/resource_manager.hpp"
@@ -171,6 +172,147 @@ Vec3 snap_to_walkmesh(const GroundHeightQuery& ground_height, const Vec3& positi
   return {position[0], position[1], *height};
 }
 
+Vec4 axis_angle_radians(const Vec3& axis, double radians) {
+  const double half = radians * 0.5;
+  const double s = std::sin(half);
+  return {axis[0] * s, axis[1] * s, axis[2] * s, std::cos(half)};
+}
+
+Vec3 stage_place_position(const Stage* stage, const std::string& tag) {
+  const StagePlace* place = stage != nullptr ? stage->find_place(tag) : nullptr;
+  return place != nullptr ? place->position : Vec3{0.0, 0.0, 0.0};
+}
+
+const CutActor* find_actor_jumped_to_place(const CutScene& scene, const std::string& tag,
+                                           double time) {
+  double best = 0.0;
+  const CutActor* result = nullptr;
+  for (const auto& actor : scene.actors) {
+    for (const auto& track : actor.tracks) {
+      if (track.type_id == kActionJumpToPlace && track.target == tag &&
+          time >= track.start && track.end >= best) {
+        best = track.end;
+        result = &actor;
+      }
+    }
+  }
+  return result;
+}
+
+double ground_delta(const Stage* stage, const StagePlacement& placement,
+                    const std::string& tag, const GroundHeightQuery& ground_height) {
+  if (!ground_height) {
+    return 0.0;
+  }
+  const Vec3 local = stage_place_position(stage, tag);
+  const Vec3 world = add3(placement.position, quat_rotate(placement.orientation, local));
+  const Vec3 snapped = snap_to_walkmesh(ground_height, world);
+  return snapped[2] - world[2];
+}
+
+struct CameraLookResult {
+  Vec3 position{0.0, 0.0, 0.0};
+  Vec4 orientation{0.0, 0.0, 0.0, 1.0};
+  bool modified = false;
+};
+
+CameraLookResult apply_camera_look_at(const CutScene& scene, const Stage* stage,
+                                      const StagePlacement& placement,
+                                      const CutTrack& track, const StageCamera& rig,
+                                      const Vec3& world_pos, const Vec4& world_ori,
+                                      const GroundHeightQuery& ground_height,
+                                      const ActorHeightQuery& actor_height) {
+  CameraLookResult result;
+  result.position = world_pos;
+  result.orientation = world_ori;
+  const auto height_of = [&actor_height](const CutActor& actor) {
+    return actor_height ? actor_height(actor) : 1.75;
+  };
+  const int look_type = rig.looking_at_type;
+  const double start = track.start;
+  if (look_type == 2) {
+    const CutActor* target = find_actor_jumped_to_place(scene, rig.looking_at_primary, start);
+    const CutActor* source = find_actor_jumped_to_place(scene, rig.looking_from, start);
+    if (target == nullptr || source == nullptr) {
+      return result;
+    }
+    const double target_ground =
+        ground_delta(stage, placement, rig.looking_at_primary, ground_height);
+    const double source_ground =
+        ground_delta(stage, placement, rig.looking_from, ground_height);
+    const Vec3 target_place = stage_place_position(stage, rig.looking_at_primary);
+    const Vec3 source_place = stage_place_position(stage, rig.looking_from);
+    const Vec3 target_world =
+        add3(placement.position, quat_rotate(placement.orientation, target_place));
+    const Vec3 source_world =
+        add3(placement.position, quat_rotate(placement.orientation, source_place));
+    double dz = world_pos[2] - source_world[2];
+    const Vec3 to_target = sub3(target_world, world_pos);
+    const double ratio = height_of(*source) / 1.75;
+    const double product = dz * ratio;
+    dz = (product - dz) + source_ground;
+    const Vec3 y_axis = quat_rotate(world_ori, Vec3{0.0, 1.0, 0.0});
+    const double denominator =
+        y_axis[0] * y_axis[0] + y_axis[1] * y_axis[1] + y_axis[2] * y_axis[2];
+    Vec3 projected{0.0, 0.0, 0.0};
+    if (denominator != 0.0) {
+      const double factor =
+          (to_target[0] * y_axis[0] + to_target[1] * y_axis[1] + to_target[2] * y_axis[2]) /
+          denominator;
+      projected = {y_axis[0] * factor, y_axis[1] * factor, y_axis[2] * factor};
+    }
+    const double target_offset = height_of(*target) - 1.75 + target_ground;
+    const double delta = target_offset - dz;
+    const double distance = std::hypot(projected[0], projected[1]);
+    double angle = 0.0;
+    if (distance > 0.0) {
+      angle = std::atan(delta / distance);
+    } else if (delta > 0.0) {
+      angle = 3.14159265358979323846 * 0.5;
+    } else if (delta < 0.0) {
+      angle = -3.14159265358979323846 * 0.5;
+    }
+    const Vec3 x_axis = quat_rotate(world_ori, Vec3{1.0, 0.0, 0.0});
+    const Vec4 pitch = axis_angle_radians(x_axis, angle);
+    result.orientation = quat_mul(pitch, world_ori);
+    result.position = {world_pos[0], world_pos[1], world_pos[2] + dz};
+    result.modified = true;
+    return result;
+  }
+  if (look_type == 1 || look_type == 3) {
+    double total = 0.0;
+    int count = 0;
+    const std::string& primary = rig.looking_at_primary;
+    const CutActor* primary_actor = find_actor_jumped_to_place(scene, primary, start);
+    if (primary_actor != nullptr) {
+      total = ground_delta(stage, placement, primary, ground_height) + total;
+      if (look_type == 1) {
+        total = height_of(*primary_actor) - 1.75 + total;
+      }
+      count = 1;
+    }
+    std::stringstream tokens(rig.looking_at_secondary);
+    std::string secondary;
+    while (tokens >> secondary) {
+      const CutActor* found = find_actor_jumped_to_place(scene, secondary, start);
+      if (found != nullptr) {
+        total = ground_delta(stage, placement, secondary, ground_height) + total;
+        if (look_type == 1) {
+          total = height_of(*found) - 1.75 + total;
+        }
+        ++count;
+      }
+    }
+    if (count == 0) {
+      return result;
+    }
+    result.position = {world_pos[0], world_pos[1], world_pos[2] + total / count};
+    result.modified = true;
+    return result;
+  }
+  return result;
+}
+
 bool active_at(const CutTrack& track, double t) {
   return track.start <= t + kTimeEpsilon && track.end >= t - kTimeEpsilon;
 }
@@ -238,7 +380,7 @@ Vec4 look_at_orientation(const Vec3& position, const Vec3& target) {
 struct PlacementSample {
   Vec3 position{0.0, 0.0, 0.0};
   Vec4 orientation{0.0, 0.0, 0.0, 1.0};
-  bool jump_to_place = false;
+  const CutTrack* placement_track = nullptr;
 };
 
 PlacementSample actor_placement(const CutScene& scene, const CutActor& actor,
@@ -300,8 +442,7 @@ PlacementSample actor_placement(const CutScene& scene, const CutActor& actor,
   PlacementSample result;
   result.position = pos;
   result.orientation = ori;
-  result.jump_to_place =
-      placement_track != nullptr && placement_track->type_id == kActionJumpToPlace;
+  result.placement_track = placement_track;
   return result;
 }
 
@@ -673,7 +814,8 @@ bool load_stage(dao::content::ResourceManager& manager, const std::string& stage
 
 PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* stage,
                                const StagePlacement& placement,
-                               const GroundHeightQuery& ground_height) {
+                               const GroundHeightQuery& ground_height,
+                               const ActorHeightQuery& actor_height) {
   int camera_id = -1;
   for (const auto& actor : scene.actors) {
     for (const auto& track : actor.tracks) {
@@ -712,12 +854,29 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
     Vec4 local_ori = placed.orientation;
     Vec3 world_pos = add3(placement.position, quat_rotate(placement.orientation, local_pos));
     Vec4 world_ori = quat_mul(placement.orientation, local_ori);
-    if (placed.jump_to_place && ground_height) {
+    if (placed.placement_track != nullptr &&
+        placed.placement_track->type_id == kActionJumpToPlace && ground_height) {
       const Vec3 snapped = snap_to_walkmesh(ground_height, world_pos);
       if (snapped != world_pos) {
         local_pos = quat_rotate(quat_conjugate(placement.orientation),
                                 sub3(snapped, placement.position));
         world_pos = snapped;
+      }
+    }
+    if (placed.placement_track != nullptr &&
+        placed.placement_track->type_id == kActionJumpToCamera) {
+      const StageCamera* rig = stage_camera_rig(scene, stage, *placed.placement_track);
+      if (rig != nullptr) {
+        const CameraLookResult look = apply_camera_look_at(
+            scene, stage, placement, *placed.placement_track, *rig, world_pos, world_ori,
+            ground_height, actor_height);
+        if (look.modified) {
+          world_pos = look.position;
+          world_ori = look.orientation;
+          local_pos = quat_rotate(quat_conjugate(placement.orientation),
+                                  sub3(world_pos, placement.position));
+          local_ori = quat_mul(quat_conjugate(placement.orientation), world_ori);
+        }
       }
     }
     const auto [gad_pos, gad_ori] = apply_gad(actor, t, local_pos, local_ori);

@@ -32,6 +32,10 @@ struct Appearance {
   double game_run_speed = 0.0;
   double game_combat_strafe_speed = 0.0;
   double game_combat_speed = 0.0;
+  /// ``10038`` / ``10039``: male/female model heights read by
+  /// ``CAppearance::SizeFromAprBase``.
+  double height_male = 0.0;
+  double height_female = 0.0;
 
   /// Meshes for this appearance (``<model>_<n>.mmh``); resolved by the caller.
   [[nodiscard]] std::vector<std::string> mesh_names() const;

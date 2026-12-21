@@ -11,7 +11,7 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 40/40, `pytest` 445, VM parity 253/253.
+Numbers for this state: `ctest` 40/40, `pytest` 448, VM parity 253/253.
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -2636,8 +2636,8 @@ of reference and data.
 - **Still open:** `da_dof`/`da_bloom` rendering, VO playback + lip-sync facial
   animation, headtracking, party role templates from origin/roster (role
   placeholders are still passed via `--cut-role`/`--player`), action category
-  precedence; `ActionSnapToWalkmesh`; camera-rig `looking_at_type` 1/2/3
-  pitch/height amendments; `cameraTurnOffset` from camera shake.
+  precedence; camera-rig look-at amendments now applied; `cameraTurnOffset`
+  from camera shake.
 
 ### Completed (phase 44.1 — JumpToCamera rig selection and JumpToPlace look-at)
 
@@ -2661,7 +2661,7 @@ of reference and data.
   (`15dc7c6be13c2340`) and `113410` t=1 (`676cf25e71d98ba7`); rendered
   `113410_hannah_bless.cut` t=1 at 640x360
   (`native/build/scratch/cut113410_t10.bmp`, resolved `cam1_2_2` rig fov 25 —
-  still waiting on its `looking_at_type 2` pitch amendment); `compare_cutplay
+  its `looking_at_type 2` pitch amendment followed in phase 44.3); `compare_cutplay
   --limit 150` 0 mismatches; `ctest` 40/40, `pytest` 443 passed / 17 skipped.
   Docs: `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
@@ -2687,6 +2687,33 @@ of reference and data.
   10/10 (`113900` env `lak103d` 12 triangles, `115952` env `lak100d` 198,071);
   `compare_cutplay --limit 30` no-ground 0 mismatches; `ctest` 40/40,
   `pytest` 445 passed / 17 skipped.  Docs updated in both phase-44 files.
+
+### Completed (phase 44.3 — camera-rig look-at amendments)
+
+- **Sampler (Python and C++):** after the stage transform,
+  `looking_at_type 2` (`ApplyLookAtPitch`) finds source/target actors via
+  `FindActorJumpedToPlaceAt` at the `JumpToCamera` track start, computes the
+  ground-delta/height-corrected `dz`, pitches around the world X axis and
+  shifts camera z; types `1`/`3` (`ApplyLookAtHeight`) average the primary and
+  space-split secondary places' ground deltas (plus `height - 1.75` for type 1)
+  and add the average to camera z.  New optional `actor_height` callback
+  defaults to the engine fallback 1.75.
+- **Data/tools:** `apr_base.gda` reader (both languages) exposes fields
+  `10038`/`10039` as male/female appearance heights (inferred from values;
+  hash columns `0x0dd1f4c1`/`0x1b23d645`); `dao-area-view --cut` builds a height
+  lookup from each cut actor's `.utc` appearance/gender and passes it with the
+  collision ground query.  119 resolved camera rigs in a 120-cut sample have
+  `looking_at_type` `{0:67, 1:16, 2:15, 3:21}`.
+- **Verified:** `115952.cut` t=1 (type 2 `from pc`/`primary teagan`) camera z
+  `4.7086 -> 3.9990`, orientation
+  `(-0.0110,-0.0053,0.4431,0.8964) -> (-0.0216,-0.0106,0.4430,0.8962)`;
+  synthetic Python/C++ tests for type 2 pitch, type 1 averaging with ground +
+  heights, and type 3 ground-only; ground parity 2 cuts × 5 times = 10/10
+  digests; `compare_cutplay --limit 30` 0 mismatches; `ctest` 40/40,
+  `pytest` 448 passed / 17 skipped; `113410_hannah_bless.cut` t=1 rendered
+  with role templates (`native/build/scratch/cut113410_t10_after.bmp`) shows
+  the coherent grounded over-the-shoulder OWNER/PLAYER two-shot.  Docs updated
+  in both phase-44 files.
 
 ### Active
 

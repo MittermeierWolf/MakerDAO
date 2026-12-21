@@ -18,6 +18,8 @@ Files hashed for the evidence below (payloads read in memory, never extracted):
 | `113900.cut` | `modules/single player/data/designercutscenes.erf` | `7c2a5a83fc7c4f77ad70eae470f8fb6964b48d1eba1a0548a98a2d38454720bf` |
 | `lloyd_tavern.stg` | `modules/single player/data/al_arl01al_redcliffe_villag.rim` | `5b923b1019cc6a929c370c5ad1cce2182bdbac891156ec08924bf75962b93fcd` |
 | `den400cs_player_wakes_v2.cut` | `modules/single player/data/designercutscenes.erf` | `f90cb36dd8b28e8fa99188cd52564d8d484d9631b7e60867ef5abd5f66da8a8b` |
+| `apr_base.gda` | `packages/core/patch/patch003.erf` | `42dba9ba6256b7223dd60cdc287184b7c8e19ef97f295146777d8f95f079dad1` |
+| `113410_hannah_bless.cut` | `modules/single player/data/designercutscenes.erf` | `8652e090ad6fe051129f36d3ea281689eccd9f778ef55dd918a92aa938f854b4` |
 
 ## Top level (corrections to phase 24)
 
@@ -307,6 +309,40 @@ coordinates are already in the area frame and no stage transform is applied.
   fade-out as alpha 0→1 black over the final seconds (`117581_fade_out.cut`).
   The playback sample carries `fade_active` and the evaluated RGBA colour,
   included in the digest.
+* **Camera-rig look-at amendments** (`ActionJumpToCamera::PlaceStageCamera`
+  `0x007DEAF0`, DAODecomp `594ba3be`): after the stage transform,
+  `looking_at_type` (`11009`) chooses how the rig is corrected.  Look-at
+  actor search is `CutscenePlayer::FindActorJumpedToPlaceAt` (`0x007D0360`):
+  walk scene actors and their tracks, keep `type == 25` with matching target
+  while `cameraTrack.start >= track.start && track.end >= best` (best starts 0,
+  updated to `track.end`), returning the latest match.
+  * **2 — `ApplyLookAtPitch` (`0x007DE220`):** requires both a source actor
+    (place `looking_from` `11006`) and target actor (place
+    `looking_at_primary` `11007`).  `dz = camera.z - sourceWorld.z`,
+    `dz = (dz * sourceHeight/1.75 - dz) + sourceGround`, `targetOffset =
+    targetHeight - 1.75 + targetGround`, project `targetWorld - camera` onto
+    the camera world Y axis to get the horizontal distance, `angle =
+    atan((targetOffset - dz) / distance)`, camera `z += dz` and
+    `orientation = FromAxisAngle(worldX, angle) * orientation`.  World place
+    positions are stage transforms of the `PLAC` positions; `sourceGround` /
+    `targetGround` are `Action::GetGroundDelta` (`0x007DC890`): snapped place
+    world z minus authored world z (0 when the trace misses).
+  * **1/3 — `ApplyLookAtHeight` (`0x007DE060`):** average over primary and
+    secondary places (`looking_at_secondary` `11008`, space-split tokens) that
+    have a JumpToPlace actor at the camera start: `placeGround` plus, for type
+    1, `actorHeight - 1.75`; add the average to camera z so the camera sits at
+    the target eye level.  Type 3 uses ground only.
+  * `Actor::GetHeight` (`0x007CE5E0`) = appearance height from
+    `CAppearance::SizeFromAprBase` (`0x00748A40`), columns `10038` (male) /
+    `10039` (female) of `apr_base.gda` (inferred from the values: human
+    1.75/1.68, elf 1.60/1.55, dwarf 1.426, dog 1.338, ogre 3.03; hash
+    columns `0x0dd1f4c1` / `0x1b23d645`), fallback **1.75** when no appearance
+    record exists.
+  * A 120-cut sample of 119 resolved `JumpToCamera` rigs has `looking_at_type`
+    `{0: 67, 1: 16, 2: 15, 3: 21}`; the sampler takes an optional
+    `actor_height` callback (default 1.75) and the ground trace; `115952.cut`
+    t=1 has a type-2 rig (`from pc`, `primary teagan`) whose camera drops from
+    `z=4.7086` to `3.9990` and pitches when both ground and look-at run.
 * **Camera FOV pipeline (confirmed)**: `CutscenePlayer::GetCameraView` returns
   `outFov = viewFov / camera->GetAspectRatio()`; `CameraRig::GetCutsceneCameraView`
   copies that into `fieldOfViewDegrees`; `CClientExoApp` calls
@@ -357,7 +393,7 @@ coordinates are already in the area frame and no stage transform is applied.
 * Validation: `compare_cutscene.py` 120/120 cut digests, `compare_cutplay.py`
   150 cuts × 5 times + stage digests — 0 divergences, plus 2 cuts × 5 times
   with a collision ground trace (`--ground`) — 0 divergences.  Python tests in
-  `tests/test_cutscene_playback.py` (445 passed / 17 skipped); native test
+  `tests/test_cutscene_playback.py` (448 passed / 17 skipped); native test
   `cutscene_playback_tests` (ctest 40/40).
 
 ## Recorded unknowns
@@ -373,9 +409,10 @@ coordinates are already in the area frame and no stage transform is applied.
 - `ActionSnapToWalkmesh` (type 38) and the `JumpToPlace` walkmesh snap use a
   caller-supplied triangle-soup down-trace; the engine's collision mask `0x24`
   and high-mask-byte hit filter are not modeled (all soup triangles count).
-- Camera-rig look-at amendments (`Stage::GetCameraPose` `looking_at_type`
-  1/2/3 via `ApplyLookAtPitch`/`ApplyLookAtHeight`) are read but not applied;
-  those expect ground deltas and actor appearance heights.
+- Camera-rig look-at amendments are implemented from `ApplyLookAtPitch` /
+  `ApplyLookAtHeight` with an optional actor-height callback defaulting to the
+  engine fallback 1.75; the viewer supplies appearance-row heights (the
+  10038/10039 column assignment is inferred from the values).
 - GAD `henchmanActor` first-rotation and blend-GAD edge cases are approximated
   (all sampled cut tracks use `blend_gad == 0`).
 - Camera view axis is local `+Y`, confirmed by the rendered framings; FOV

@@ -22,6 +22,8 @@ constexpr std::uint32_t kRowGameWalkSpeedField = 10034;
 constexpr std::uint32_t kRowGameRunSpeedField = 10035;
 constexpr std::uint32_t kRowGameCombatStrafeSpeedField = 10036;
 constexpr std::uint32_t kRowGameCombatSpeedField = 10037;
+constexpr std::uint32_t kRowHeightMaleField = 10038;
+constexpr std::uint32_t kRowHeightFemaleField = 10039;
 
 [[nodiscard]] std::string clean(std::string text) {
   while (!text.empty() && (text.back() == '\0' || text.back() == '\r')) {
@@ -123,7 +125,9 @@ AppearanceTable AppearanceTable::parse(std::span<const std::byte> data,
         number_field(*entry.structure, kRowGameWalkSpeedField),
         number_field(*entry.structure, kRowGameRunSpeedField),
         number_field(*entry.structure, kRowGameCombatStrafeSpeedField),
-        number_field(*entry.structure, kRowGameCombatSpeedField)});
+        number_field(*entry.structure, kRowGameCombatSpeedField),
+        number_field(*entry.structure, kRowHeightMaleField),
+        number_field(*entry.structure, kRowHeightFemaleField)});
   }
   return AppearanceTable(std::move(parsed));
 }

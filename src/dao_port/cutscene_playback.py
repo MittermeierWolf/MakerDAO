@@ -329,6 +329,155 @@ def _stage_camera_rig(scene: CutScene, stage: Stage | None, track: CutTrack) -> 
     return stage.camera(track.target)
 
 
+def _axis_angle_radians(
+    axis: tuple[float, float, float], radians: float
+) -> tuple[float, float, float, float]:
+    half = radians * 0.5
+    s = math.sin(half)
+    return (axis[0] * s, axis[1] * s, axis[2] * s, math.cos(half))
+
+
+def _stage_place_position(
+    stage: Stage | None, tag: str
+) -> tuple[float, float, float]:
+    place = stage.place(tag) if stage is not None else None
+    return place.position if place is not None else (0.0, 0.0, 0.0)
+
+
+def _find_actor_jumped_to_place(
+    scene: CutScene, tag: str, time: float
+) -> CutActor | None:
+    """``CutscenePlayer::FindActorJumpedToPlaceAt``: latest JumpToPlace actor."""
+
+    best = 0.0
+    result: CutActor | None = None
+    for actor in scene.actors:
+        for track in actor.tracks:
+            if (
+                track.type_id == ACTION_JUMP_TO_PLACE
+                and track.target == tag
+                and time >= track.start
+                and track.end >= best
+            ):
+                best = track.end
+                result = actor
+    return result
+
+
+def _ground_delta(
+    stage: Stage | None,
+    stage_position: tuple[float, float, float],
+    stage_orientation: tuple[float, float, float, float],
+    tag: str,
+    ground_height: Callable[[float, float, float], float | None] | None,
+) -> float:
+    """``Action::GetGroundDelta``: how far the place pose sits above ground."""
+
+    if ground_height is None:
+        return 0.0
+    local = _stage_place_position(stage, tag)
+    world = add3(stage_position, quat_rotate(stage_orientation, local))
+    snapped = _snap_to_walkmesh(ground_height, world)
+    return snapped[2] - world[2]
+
+
+def _apply_camera_look_at(
+    scene: CutScene,
+    stage: Stage | None,
+    stage_position: tuple[float, float, float],
+    stage_orientation: tuple[float, float, float, float],
+    track: CutTrack,
+    rig: StageCamera,
+    world_pos: tuple[float, float, float],
+    world_ori: tuple[float, float, float, float],
+    ground_height: Callable[[float, float, float], float | None] | None,
+    actor_height: Callable[[CutActor], float] | None,
+) -> tuple[
+    tuple[float, float, float], tuple[float, float, float, float], bool
+]:
+    """Engine ``ApplyLookAtPitch`` (type 2) / ``ApplyLookAtHeight`` (1/3)."""
+
+    height_of = actor_height if actor_height is not None else (lambda _actor: 1.75)
+    look_type = rig.looking_at_type
+    start = track.start
+    if look_type == 2:
+        target = _find_actor_jumped_to_place(scene, rig.looking_at_primary, start)
+        source = _find_actor_jumped_to_place(scene, rig.looking_from, start)
+        if target is None or source is None:
+            return world_pos, world_ori, False
+        target_ground = _ground_delta(
+            stage, stage_position, stage_orientation, rig.looking_at_primary, ground_height
+        )
+        source_ground = _ground_delta(
+            stage, stage_position, stage_orientation, rig.looking_from, ground_height
+        )
+        target_place = _stage_place_position(stage, rig.looking_at_primary)
+        source_place = _stage_place_position(stage, rig.looking_from)
+        target_world = add3(stage_position, quat_rotate(stage_orientation, target_place))
+        source_world = add3(stage_position, quat_rotate(stage_orientation, source_place))
+        dz = world_pos[2] - source_world[2]
+        to_target = sub3(target_world, world_pos)
+        ratio = height_of(source) / 1.75
+        product = dz * ratio
+        dz = (product - dz) + source_ground
+        y_axis = quat_rotate(world_ori, (0.0, 1.0, 0.0))
+        denominator = y_axis[0] * y_axis[0] + y_axis[1] * y_axis[1] + y_axis[2] * y_axis[2]
+        if denominator != 0.0:
+            factor = (
+                to_target[0] * y_axis[0]
+                + to_target[1] * y_axis[1]
+                + to_target[2] * y_axis[2]
+            ) / denominator
+            projected = (y_axis[0] * factor, y_axis[1] * factor, y_axis[2] * factor)
+        else:
+            projected = (0.0, 0.0, 0.0)
+        target_offset = height_of(target) - 1.75 + target_ground
+        delta = target_offset - dz
+        distance = math.hypot(projected[0], projected[1])
+        if distance > 0.0:
+            angle = math.atan(delta / distance)
+        elif delta > 0.0:
+            angle = math.pi * 0.5
+        elif delta < 0.0:
+            angle = -math.pi * 0.5
+        else:
+            angle = 0.0
+        x_axis = quat_rotate(world_ori, (1.0, 0.0, 0.0))
+        pitch = _axis_angle_radians(x_axis, angle)
+        world_ori = quat_mul(pitch, world_ori)
+        world_pos = (world_pos[0], world_pos[1], world_pos[2] + dz)
+        return world_pos, world_ori, True
+    if look_type in (1, 3):
+        total = 0.0
+        count = 0
+        primary = rig.looking_at_primary
+        primary_actor = _find_actor_jumped_to_place(scene, primary, start)
+        if primary_actor is not None:
+            total = _ground_delta(
+                stage, stage_position, stage_orientation, primary, ground_height
+            ) + total
+            if look_type == 1:
+                total = height_of(primary_actor) - 1.75 + total
+            count = 1
+        for secondary in rig.looking_at_secondary.split():
+            found = _find_actor_jumped_to_place(scene, secondary, start)
+            if found is not None:
+                total = _ground_delta(
+                    stage, stage_position, stage_orientation, secondary, ground_height
+                ) + total
+                if look_type == 1:
+                    total = height_of(found) - 1.75 + total
+                count += 1
+        if count == 0:
+            return world_pos, world_ori, False
+        return (
+            (world_pos[0], world_pos[1], world_pos[2] + total / count),
+            world_ori,
+            True,
+        )
+    return world_pos, world_ori, False
+
+
 def _look_at_orientation(
     position: tuple[float, float, float], target: tuple[float, float, float]
 ) -> tuple[float, float, float, float]:
@@ -346,7 +495,7 @@ def _actor_placement(
 ) -> tuple[
     tuple[float, float, float],
     tuple[float, float, float, float],
-    bool,
+    CutTrack | None,
 ]:
     placement_track: CutTrack | None = None
     for track in actor.tracks:
@@ -393,10 +542,7 @@ def _actor_placement(
                 pitch = _curve_or(track, 1, t, 0.0)
                 roll = _curve_or(track, 2, t, 0.0)
                 ori = quat_mul(actor.origin_ori, yaw_pitch_roll(yaw, pitch, roll))
-    jump_to_place = (
-        placement_track is not None and placement_track.type_id == ACTION_JUMP_TO_PLACE
-    )
-    return pos, ori, jump_to_place
+    return pos, ori, placement_track
 
 
 def _apply_gad(
@@ -683,6 +829,7 @@ def sample(
     stage_position: tuple[float, float, float] = (0.0, 0.0, 0.0),
     stage_orientation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
     ground_height: Callable[[float, float, float], float | None] | None = None,
+    actor_height: Callable[[CutActor], float] | None = None,
 ) -> PlaybackSample:
     camera_id: int | None = None
     for actor in scene.actors:
@@ -717,16 +864,42 @@ def sample(
                 speak_strref = track.strref
                 speak_lipsync = track.lipsync_set
                 speak_vo = track.vo_bank
-        local_pos, local_ori, jump_to_place = _actor_placement(scene, actor, stage, t)
+        local_pos, local_ori, placement_track = _actor_placement(scene, actor, stage, t)
         world_pos = add3(stage_position, quat_rotate(stage_orientation, local_pos))
         world_ori = quat_mul(stage_orientation, local_ori)
-        if jump_to_place and ground_height is not None:
+        if (
+            placement_track is not None
+            and placement_track.type_id == ACTION_JUMP_TO_PLACE
+            and ground_height is not None
+        ):
             snapped = _snap_to_walkmesh(ground_height, world_pos)
             if snapped != world_pos:
                 local_pos = quat_rotate(
                     quat_conjugate(stage_orientation), sub3(snapped, stage_position)
                 )
                 world_pos = snapped
+        if placement_track is not None and placement_track.type_id == ACTION_JUMP_TO_CAMERA:
+            rig = _stage_camera_rig(scene, stage, placement_track)
+            if rig is not None:
+                amended_pos, amended_ori, modified = _apply_camera_look_at(
+                    scene,
+                    stage,
+                    stage_position,
+                    stage_orientation,
+                    placement_track,
+                    rig,
+                    world_pos,
+                    world_ori,
+                    ground_height,
+                    actor_height,
+                )
+                if modified:
+                    world_pos = amended_pos
+                    world_ori = amended_ori
+                    local_pos = quat_rotate(
+                        quat_conjugate(stage_orientation), sub3(world_pos, stage_position)
+                    )
+                    local_ori = quat_mul(quat_conjugate(stage_orientation), world_ori)
         local_pos, local_ori = _apply_gad(actor, t, local_pos, local_ori)
         world_pos = add3(stage_position, quat_rotate(stage_orientation, local_pos))
         world_ori = quat_mul(stage_orientation, local_ori)
