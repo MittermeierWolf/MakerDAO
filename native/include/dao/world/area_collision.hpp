@@ -80,4 +80,12 @@ build_phy_index(const std::vector<std::filesystem::path>& containers);
     const std::filesystem::path& target,
     const AreaCollisionOptions& options = {});
 
+/// Highest collision triangle surface at ``(x, y)`` at or below ``ceiling``
+/// (``std::nullopt`` = no upper bound), in world space.  Mirrors
+/// ``dao_port.collision_scene.height_at``: barycentric XY containment and
+/// linear Z interpolation in double; vertical triangles support nothing.
+[[nodiscard]] std::optional<double> height_below(const physics::TriangleSoup& soup, double x,
+                                                 double y,
+                                                 std::optional<double> ceiling = std::nullopt);
+
 }  // namespace dao::world

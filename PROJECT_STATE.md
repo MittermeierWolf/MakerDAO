@@ -11,7 +11,7 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 40/40, `pytest` 443, VM parity 253/253.
+Numbers for this state: `ctest` 40/40, `pytest` 445, VM parity 253/253.
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -2665,6 +2665,28 @@ of reference and data.
   --limit 150` 0 mismatches; `ctest` 40/40, `pytest` 443 passed / 17 skipped.
   Docs: `docs/reverse-engineering/phase-44-cutscene-playback.md`,
   `docs/native/phase-44-cutscene-playback.md`.
+
+### Completed (phase 44.2 — ActionSnapToWalkmesh and JumpToPlace ground snap)
+
+- **Sampler:** `sample_playback` / `sample` take an optional ground trace
+  `ground_height(x, y, ceiling)` = highest collision triangle at/below ceiling.
+  `JumpToPlace` snaps the world pose at category 10 before GAD; type-38
+  `ActionSnapToWalkmesh` snaps the post-GAD world pose at category 30 (the
+  engine's `Actor::SnapToWalkmesh`: ceiling `z+2`, retry `z+100000`, miss leaves
+  the pose alone); shake moved to world space at category 50 (type-2 deltas
+  rotated by the stage orientation).  Empty query/no hit preserves the prior
+  sample digests.  New `dao::world::height_below` mirrors Python
+  `collision_scene.height_at`.
+- **Tools:** `dao-cutplay --ground` loads the cut area's `Layout` environment
+  collision; `dao-area-view --cut` re-samples after the collision soup is
+  assembled (still and `--cut-frames` sequences), updating live actor worlds and
+  camera.  300-cut scan: 1,736 type-38 tracks, 1,727 active `0..1e10`.
+- **Verified:** `113900.cut` t=1.5 stays on the tavern floor `0.0460`;
+  `115952.cut` t=1 grounds OWNER `3.0436 -> 2.2771` on the 198,071-triangle
+  Redcliffe collision; native Python parity 2 cuts × 5 times with `--ground`
+  10/10 (`113900` env `lak103d` 12 triangles, `115952` env `lak100d` 198,071);
+  `compare_cutplay --limit 30` no-ground 0 mismatches; `ctest` 40/40,
+  `pytest` 445 passed / 17 skipped.  Docs updated in both phase-44 files.
 
 ### Active
 

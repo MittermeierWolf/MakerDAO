@@ -30,6 +30,7 @@ import math
 import struct as _struct
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from .curve import value_at
 from .cutscene import CutActor, CutScene, CutTrack, read_cut_bytes
@@ -144,6 +145,32 @@ def yaw_pitch_roll(
 
 def add3(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
     return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def sub3(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def quat_conjugate(
+    q: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    return (-q[0], -q[1], -q[2], q[3])
+
+
+def _snap_to_walkmesh(
+    ground_height: Callable[[float, float, float], float | None] | None,
+    position: tuple[float, float, float],
+) -> tuple[float, float, float]:
+    """``Actor::SnapToWalkmesh``: trace 2 m then 100 km down, keep the hit z."""
+
+    if ground_height is None:
+        return position
+    height = ground_height(position[0], position[1], position[2] + 2.0)
+    if height is None:
+        height = ground_height(position[0], position[1], position[2] + 100000.0)
+    if height is None:
+        return position
+    return (position[0], position[1], float(height))
 
 
 def _quat_slerp(
@@ -316,7 +343,11 @@ def _look_at_orientation(
 
 def _actor_placement(
     scene: CutScene, actor: CutActor, stage: Stage | None, t: float
-) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
+) -> tuple[
+    tuple[float, float, float],
+    tuple[float, float, float, float],
+    bool,
+]:
     placement_track: CutTrack | None = None
     for track in actor.tracks:
         if (
@@ -362,7 +393,10 @@ def _actor_placement(
                 pitch = _curve_or(track, 1, t, 0.0)
                 roll = _curve_or(track, 2, t, 0.0)
                 ori = quat_mul(actor.origin_ori, yaw_pitch_roll(yaw, pitch, roll))
-    return pos, ori
+    jump_to_place = (
+        placement_track is not None and placement_track.type_id == ACTION_JUMP_TO_PLACE
+    )
+    return pos, ori, jump_to_place
 
 
 def _apply_gad(
@@ -591,6 +625,7 @@ def _apply_shake(
     t: float,
     pos: tuple[float, float, float],
     ori: tuple[float, float, float, float],
+    stage_orientation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
 ) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
     for track in actor.tracks:
         if track.type_id != 20 or track.shake_type not in (1, 2):
@@ -609,7 +644,7 @@ def _apply_shake(
         if track.shake_type == 1:
             ori = quat_mul(ori, yaw_pitch_roll(delta[0], delta[1], delta[2]))
         else:
-            pos = add3(pos, delta)
+            pos = add3(pos, quat_rotate(stage_orientation, delta))
     return pos, ori
 
 
@@ -647,6 +682,7 @@ def sample(
     stage: Stage | None = None,
     stage_position: tuple[float, float, float] = (0.0, 0.0, 0.0),
     stage_orientation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
+    ground_height: Callable[[float, float, float], float | None] | None = None,
 ) -> PlaybackSample:
     camera_id: int | None = None
     for actor in scene.actors:
@@ -681,11 +717,28 @@ def sample(
                 speak_strref = track.strref
                 speak_lipsync = track.lipsync_set
                 speak_vo = track.vo_bank
-        local_pos, local_ori = _actor_placement(scene, actor, stage, t)
-        local_pos, local_ori = _apply_gad(actor, t, local_pos, local_ori)
-        local_pos, local_ori = _apply_shake(actor, t, local_pos, local_ori)
+        local_pos, local_ori, jump_to_place = _actor_placement(scene, actor, stage, t)
         world_pos = add3(stage_position, quat_rotate(stage_orientation, local_pos))
         world_ori = quat_mul(stage_orientation, local_ori)
+        if jump_to_place and ground_height is not None:
+            snapped = _snap_to_walkmesh(ground_height, world_pos)
+            if snapped != world_pos:
+                local_pos = quat_rotate(
+                    quat_conjugate(stage_orientation), sub3(snapped, stage_position)
+                )
+                world_pos = snapped
+        local_pos, local_ori = _apply_gad(actor, t, local_pos, local_ori)
+        world_pos = add3(stage_position, quat_rotate(stage_orientation, local_pos))
+        world_ori = quat_mul(stage_orientation, local_ori)
+        snap_active = any(
+            track.type_id == ACTION_SNAP_TO_WALKMESH and active_at(track, t)
+            for track in actor.tracks
+        )
+        if snap_active and ground_height is not None:
+            world_pos = _snap_to_walkmesh(ground_height, world_pos)
+        world_pos, world_ori = _apply_shake(
+            actor, t, world_pos, world_ori, stage_orientation
+        )
         actor_samples.append(
             ActorSample(
                 index=actor.index,
