@@ -11,7 +11,7 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 39/39, `pytest` 438, VM parity 253/253.
+Numbers for this state: `ctest` 40/40, `pytest` 443, VM parity 253/253.
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -2636,8 +2636,35 @@ of reference and data.
 - **Still open:** `da_dof`/`da_bloom` rendering, VO playback + lip-sync facial
   animation, headtracking, party role templates from origin/roster (role
   placeholders are still passed via `--cut-role`/`--player`), action category
-  precedence; `ActionSnapToWalkmesh` and `JumpToPlace` look-at orientation;
-  `da_dof`/`da_bloom` shader details; `cameraTurnOffset` from camera shake.
+  precedence; `ActionSnapToWalkmesh`; camera-rig `looking_at_type` 1/2/3
+  pitch/height amendments; `cameraTurnOffset` from camera shake.
+
+### Completed (phase 44.1 — JumpToCamera rig selection and JumpToPlace look-at)
+
+- **`InitStageCamera` rig resolution (both Python and C++):** `ActionJumpToCamera`
+  name `0x1` is a `CAMR` tag by default; `camera_default` (`0x15c2`) makes it a
+  `PLAC` place whose `11004` `default_camera` rig is used; `camera_henchman`
+  (`0x15c3`) takes the default camera of the first `JumpToPlace` place of the
+  `henchmanTag` (`0x13ba`) actor.  A resolved rig supplies pose/FOV; unresolved
+  keeps the engine action defaults (local 0/identity, FOV 60).  1,200-cut scan:
+  1,582 `JumpToCamera` tracks, 392 with `camera_default` (98 of 99 in a 300-cut
+  sample resolve through the place); no `camera_henchman`/`henchmanTag` use.
+- **`JumpToPlace` look-at:** non-empty `0x15cc` replaces the placement orientation
+  with the Z-axis yaw `FromAxisAngle((0,0,1), ToAngle(target - place))` using
+  `atan2(-dx, dy)` degrees and the engine 0.017453279 rad/deg constant.  Placement
+  actions are taken in track order (last active wins); unresolved place/camera
+  targets use local 0/identity.  4 of 921 `JumpToPlace` tracks in a 120-cut
+  sample carry `look_at`, all resolving; all actor action lists are ordered by
+  category.
+- **Verified:** digests match Python/native on `100954` t=5
+  (`2f327fddb7e133c2`), `115952` t=1 (`18bcfe70b221b897`), `103021` t=1
+  (`15dc7c6be13c2340`) and `113410` t=1 (`676cf25e71d98ba7`); rendered
+  `113410_hannah_bless.cut` t=1 at 640x360
+  (`native/build/scratch/cut113410_t10.bmp`, resolved `cam1_2_2` rig fov 25 —
+  still waiting on its `looking_at_type 2` pitch amendment); `compare_cutplay
+  --limit 150` 0 mismatches; `ctest` 40/40, `pytest` 443 passed / 17 skipped.
+  Docs: `docs/reverse-engineering/phase-44-cutscene-playback.md`,
+  `docs/native/phase-44-cutscene-playback.md`.
 
 ### Active
 

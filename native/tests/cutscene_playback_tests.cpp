@@ -111,12 +111,158 @@ void test_playback_sampling() {
   CHECK(sample_playback(scene, 1.0).digest != sample.digest);
 }
 
+void test_jump_to_place_look_at_orientation() {
+  CutScene scene;
+  CutActor actor;
+  actor.tag = "A";
+  actor.index = 4;
+  CutTrack jump;
+  jump.type_id = 25;
+  jump.start = 0.0;
+  jump.end = 1e10;
+  jump.target = "pc";
+  jump.look_at = "look";
+  actor.tracks.push_back(jump);
+  scene.actors.push_back(actor);
+
+  Stage stage;
+  StagePlace pc;
+  pc.tag = "pc";
+  pc.position = {0.0, 0.0, 0.0};
+  pc.orientation = {0.0, 0.0, 0.0, 1.0};
+  stage.places.push_back(pc);
+  StagePlace look;
+  look.tag = "look";
+  look.position = {1.0, 0.0, 0.0};
+  look.orientation = {0.0, 0.0, 0.0, 1.0};
+  stage.places.push_back(look);
+
+  const PlaybackSample sample = sample_playback(scene, 0.0, &stage, StagePlacement{});
+  CHECK(sample.actors.size() == 1);
+  CHECK_NEAR(sample.actors[0].orientation[2], -std::sqrt(0.5), 1e-5);
+  CHECK_NEAR(sample.actors[0].orientation[3], std::sqrt(0.5), 1e-5);
+}
+
+void test_jump_to_camera_default_and_unresolved() {
+  CutScene scene;
+  CutActor master;
+  master.tag = "MASTER";
+  CutTrack active;
+  active.type_id = 11;
+  active.active_camera = 7;
+  master.tracks.push_back(active);
+  scene.actors.push_back(master);
+
+  CutActor camera;
+  camera.tag = "Primary Camera";
+  camera.index = 7;
+  CutTrack fov;
+  fov.type_id = 13;
+  fov.start = 0.0;
+  fov.end = 1e10;
+  fov.curves.push_back(constant_curve(45.0));
+  camera.tracks.push_back(fov);
+  CutTrack jump;
+  jump.type_id = 24;
+  jump.start = 0.0;
+  jump.end = 1e10;
+  jump.target = "actor2";
+  jump.camera_default = 255;
+  camera.tracks.push_back(jump);
+  scene.actors.push_back(camera);
+
+  Stage stage;
+  StagePlace place;
+  place.tag = "actor2";
+  place.position = {0.0, 0.0, 0.0};
+  place.orientation = {0.0, 0.0, 0.0, 1.0};
+  place.default_camera = "cam2_1_2";
+  stage.places.push_back(place);
+  StageCamera rig;
+  rig.tag = "cam2_1_2";
+  rig.position = {2.0, 3.0, 1.0};
+  rig.orientation = {0.0, 0.0, 0.0, 1.0};
+  rig.fov = 28.0;
+  stage.cameras.push_back(rig);
+
+  const PlaybackSample resolved = sample_playback(scene, 1.0, &stage, StagePlacement{});
+  CHECK(resolved.camera_index == 7);
+  CHECK_NEAR(resolved.camera_position[0], 2.0, 1e-6);
+  CHECK_NEAR(resolved.camera_position[1], 3.0, 1e-6);
+  CHECK_NEAR(resolved.camera_position[2], 1.0, 1e-6);
+  CHECK_NEAR(resolved.camera_fov, 28.0, 1e-6);
+
+  Stage empty;
+  const PlaybackSample unresolved = sample_playback(scene, 1.0, &empty, StagePlacement{});
+  CHECK_NEAR(unresolved.camera_position[0], 0.0, 1e-6);
+  CHECK_NEAR(unresolved.camera_position[1], 0.0, 1e-6);
+  CHECK_NEAR(unresolved.camera_position[2], 0.0, 1e-6);
+  CHECK_NEAR(unresolved.camera_fov, 60.0, 1e-6);
+}
+
+void test_jump_to_camera_henchman_rig() {
+  CutScene scene;
+  scene.henchman_tag = "gen00fl_dog";
+  CutActor master;
+  master.tag = "MASTER";
+  CutTrack active;
+  active.type_id = 11;
+  active.active_camera = 9;
+  master.tracks.push_back(active);
+  scene.actors.push_back(master);
+
+  CutActor hench;
+  hench.tag = "HENCH:gen00fl_dog";
+  hench.index = 5;
+  CutTrack place_jump;
+  place_jump.type_id = 25;
+  place_jump.start = 0.0;
+  place_jump.end = 1e10;
+  place_jump.target = "dog_spot";
+  hench.tracks.push_back(place_jump);
+  scene.actors.push_back(hench);
+
+  CutActor camera;
+  camera.tag = "Primary Camera";
+  camera.index = 9;
+  CutTrack jump;
+  jump.type_id = 24;
+  jump.start = 0.0;
+  jump.end = 1e10;
+  jump.camera_henchman = 255;
+  camera.tracks.push_back(jump);
+  scene.actors.push_back(camera);
+
+  Stage stage;
+  StagePlace place;
+  place.tag = "dog_spot";
+  place.position = {0.0, 0.0, 0.0};
+  place.orientation = {0.0, 0.0, 0.0, 1.0};
+  place.default_camera = "dog_cam";
+  stage.places.push_back(place);
+  StageCamera rig;
+  rig.tag = "dog_cam";
+  rig.position = {4.0, 5.0, 2.0};
+  rig.orientation = {0.0, 0.0, 0.0, 1.0};
+  rig.fov = 33.0;
+  stage.cameras.push_back(rig);
+
+  const PlaybackSample sample = sample_playback(scene, 0.0, &stage, StagePlacement{});
+  CHECK_NEAR(sample.camera_position[0], 4.0, 1e-6);
+  CHECK_NEAR(sample.camera_position[1], 5.0, 1e-6);
+  CHECK_NEAR(sample.camera_position[2], 2.0, 1e-6);
+  CHECK_NEAR(sample.camera_fov, 33.0, 1e-6);
+}
+
 }  // namespace
 
 int main() {
   try {
     test_curve_semantics();
     test_playback_sampling();
+    test_jump_to_place_look_at_orientation();
+    test_jump_to_camera_default_and_unresolved();
+    test_jump_to_camera_henchman_rig();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

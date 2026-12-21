@@ -178,6 +178,34 @@ Verified on `117920_irving_fade_in.cut` (t=0 fully black mean 0, t=0.75 half
 mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
 `da_dof` and `da_bloom` are parsed in the sample but not rendered yet.
 
+`ActionJumpToCamera` now resolves its rig the way `InitStageCamera` does:
+`camera_default` (`0x15c2`) treats the track name as a `.stg` placement and
+uses the placement's `11004` `default_camera` rig; `camera_henchman` (`0x15c3`)
+takes the default camera of the first `JumpToPlace` place of the henchman actor
+(cut top `0x13ba`, matched by tag or the suffix after `:`); otherwise the name
+is the `CAMR` tag directly.  A resolved rig supplies pose and FOV; an unresolved
+rig keeps the engine action defaults (local position 0, identity orientation,
+FOV 60), overriding the `CameraFOV`/MoveSpline/Rotate tracks as category 10
+runs after category 0.  `ActionJumpToPlace` now applies its `look_at` place:
+the orientation is replaced by the Z-axis yaw toward the look-at place using
+`Vector3::ToAngle` (`atan2(-dx, dy)` degrees converted with the engine's
+0.017453279 rad/deg constant), then the stage transform.  Placement actions are
+taken in track order so the last active `JumpToPlace`/`JumpToCamera` wins, and
+unresolved targets use the engine's zero/identity local pose.  1,200 cuts were
+scanned for the fields: 1,582 `JumpToCamera` tracks, 392 with `camera_default`
+(98 of 99 in a 300-cut sample resolving through the placement); 4 of 921
+`JumpToPlace` tracks in a 120-cut sample set `look_at`, all resolving; no
+`camera_henchman`/`henchmanTag` use in 1,200 cuts.  Verified on
+`100954.cut` t=5 (Primary Camera now on the `cam2_1_2` rig pose
+`-2.297,-3.832,1.279`), `115952.cut` t=1 (OWNER `look_at pc` turns from
+`(0,-0.4809,0.8767)` to `(0,-0.9704,0.2413)`), and `113410_hannah_bless.cut`
+t=1 (`camera=3 fov=25` on the resolved `cam1_2_2` rig, rendered frame
+`native/build/scratch/cut113410_t10.bmp`; that rig still waits on its
+`looking_at_type 2` pitch amendment, see Open).  Python and native sample
+digests match on 100954 t=5 (`2f327fddb7e133c2`), 115952 t=1
+(`18bcfe70b221b897`), 103021 t=1 (`15dc7c6be13c2340`) and 113410 t=1
+(`676cf25e71d98ba7`).
+
 ## Validation
 
 - `dao-cutplay` on `113900.cut`: area `arl150ar_tavern`, stage `lloyd_tavern.stg`,
@@ -186,15 +214,20 @@ mean 0.054, t=1.5 full mean 0.107; `native/build/scratch/fade117920_*.bmp`).
 - `compare_cutscene.py --limit 120`: 120 checks, 0 mismatches.
 - `compare_cutplay.py --limit 150`: 150 cuts × 5 times, 0 mismatches;
   cut digests and `.stg` digests also equal.
-- `ctest`: 40/40 (includes the new `cutscene_playback` test);
-  `pytest`: 439 passed, 17 skipped.
+- `ctest`: 40/40 (includes the `cutscene_playback` test);
+  `pytest`: 443 passed, 17 skipped.
 
 ## Open
 
+- Camera-rig look-at amendments (`looking_at_type` 1/2/3:
+  `ApplyLookAtPitch`/`ApplyLookAtHeight`) and `ActionSnapToWalkmesh` (38,
+  including the `JumpToPlace` snap) — they need the area collision height and
+  actor appearance heights.
 - Auto-pick party/henchman templates for role actors from campaign/origin data
   (today the caller supplies `--cut-role`/`--player` templates).
 - Apply `da_dof`/`da_bloom` effects, voice playback and lip-sync/facial
   animation (`ActionSpeakLine`/`ActionAnimateFace`) and head tracking as
   sampled actions.
-- Settle action category ordering for overlapping actions and `JumpToPlace`
-  look-at/snap-to-walkmesh; `cameraTurnOffset` from camera shake.
+- Settle action category ordering for overlapping actions; `cameraTurnOffset`
+  from camera shake (`shake_type 1` adds its delta to the conversation turn
+  offset, which is not sampled).

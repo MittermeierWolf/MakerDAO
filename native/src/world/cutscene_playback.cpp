@@ -169,34 +169,92 @@ std::string lower_ascii(std::string value) {
   return value;
 }
 
-std::pair<Vec3, Vec4> actor_placement(const CutActor& actor, const Stage* stage, double t) {
-  const CutTrack* jump = nullptr;
-  const CutTrack* jump_camera = nullptr;
-  for (const auto& track : actor.tracks) {
-    if (track.type_id == kActionJumpToPlace && active_at(track, t)) {
-      jump = &track;
+const StageCamera* stage_camera_rig(const CutScene& scene, const Stage* stage,
+                                    const CutTrack& track) {
+  if (stage == nullptr) {
+    return nullptr;
+  }
+  if (track.camera_henchman != 0) {
+    std::string name;
+    const std::string wanted = lower_ascii(scene.henchman_tag);
+    if (!wanted.empty()) {
+      for (const auto& other : scene.actors) {
+        const std::string tag = lower_ascii(other.tag);
+        const auto colon = tag.find(':');
+        const std::string suffix = colon == std::string::npos ? tag : tag.substr(colon + 1);
+        if (tag == wanted || suffix == wanted) {
+          for (const auto& other_track : other.tracks) {
+            if (other_track.type_id == kActionJumpToPlace) {
+              const StagePlace* place = stage->find_place(other_track.target);
+              if (place != nullptr) {
+                name = place->default_camera;
+              }
+              break;
+            }
+          }
+          break;
+        }
+      }
     }
-    if (track.type_id == kActionJumpToCamera && active_at(track, t)) {
-      jump_camera = &track;
+    return name.empty() ? nullptr : stage->find_camera(name);
+  }
+  if (track.camera_default != 0) {
+    const StagePlace* place = stage->find_place(track.target);
+    if (place == nullptr || place->default_camera.empty()) {
+      return nullptr;
+    }
+    return stage->find_camera(place->default_camera);
+  }
+  return stage->find_camera(track.target);
+}
+
+Vec4 look_at_orientation(const Vec3& position, const Vec3& target) {
+  const double dx = target[0] - position[0];
+  const double dy = target[1] - position[1];
+  const double angle = std::atan2(-dx, dy) * (180.0 / 3.14159) * 0.017453279346227646;
+  const double half = angle * 0.5;
+  return {0.0, 0.0, std::sin(half), std::cos(half)};
+}
+
+std::pair<Vec3, Vec4> actor_placement(const CutScene& scene, const CutActor& actor,
+                                      const Stage* stage, double t) {
+  const CutTrack* placement_track = nullptr;
+  for (const auto& track : actor.tracks) {
+    if ((track.type_id == kActionJumpToPlace || track.type_id == kActionJumpToCamera) &&
+        active_at(track, t)) {
+      placement_track = &track;
     }
   }
   Vec3 pos{actor.origin_pos[0], actor.origin_pos[1], actor.origin_pos[2]};
   Vec4 ori{actor.origin_ori[0], actor.origin_ori[1], actor.origin_ori[2], actor.origin_ori[3]};
-  if (jump != nullptr) {
-    const StagePlace* place = stage != nullptr ? stage->find_place(jump->target) : nullptr;
-    if (place != nullptr) {
-      pos = place->position;
-      ori = place->orientation;
+  if (placement_track != nullptr) {
+    if (placement_track->type_id == kActionJumpToPlace) {
+      const StagePlace* place =
+          stage != nullptr ? stage->find_place(placement_track->target) : nullptr;
+      if (place != nullptr) {
+        pos = place->position;
+        ori = place->orientation;
+        if (!placement_track->look_at.empty() && stage != nullptr) {
+          const StagePlace* look = stage->find_place(placement_track->look_at);
+          if (look != nullptr) {
+            ori = look_at_orientation(pos, look->position);
+          }
+        }
+      } else {
+        pos = {0.0, 0.0, 0.0};
+        ori = {0.0, 0.0, 0.0, 1.0};
+      }
+    } else {
+      const StageCamera* rig = stage_camera_rig(scene, stage, *placement_track);
+      if (rig != nullptr) {
+        pos = rig->position;
+        ori = rig->orientation;
+      } else {
+        pos = {0.0, 0.0, 0.0};
+        ori = {0.0, 0.0, 0.0, 1.0};
+      }
     }
-  } else if (jump_camera != nullptr) {
-    const StageCamera* camera =
-        stage != nullptr ? stage->find_camera(jump_camera->target) : nullptr;
-    if (camera != nullptr) {
-      pos = camera->position;
-      ori = camera->orientation;
-    }
-  }
-  if (jump == nullptr && jump_camera == nullptr) {
+  } else {
     for (const auto& track : actor.tracks) {
       if (track.type_id == kActionMoveSpline && active_at(track, t)) {
         const Vec3 offset{curve_or(track, 0, t, 0.0), curve_or(track, 1, t, 0.0),
@@ -617,7 +675,7 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
         speak_vo = track.vo_bank;
       }
     }
-    auto [local_pos, local_ori] = actor_placement(actor, stage, t);
+    auto [local_pos, local_ori] = actor_placement(scene, actor, stage, t);
     const auto [gad_pos, gad_ori] = apply_gad(actor, t, local_pos, local_ori);
     local_pos = gad_pos;
     local_ori = gad_ori;
@@ -655,10 +713,8 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
       }
       for (const auto& track : actor.tracks) {
         if (track.type_id == kActionJumpToCamera && active_at(track, t)) {
-          const StageCamera* rig = stage != nullptr ? stage->find_camera(track.target) : nullptr;
-          if (rig != nullptr) {
-            result.camera_fov = rig->fov;
-          }
+          const StageCamera* rig = stage_camera_rig(scene, stage, track);
+          result.camera_fov = rig != nullptr ? rig->fov : 60.0;
         }
       }
     }

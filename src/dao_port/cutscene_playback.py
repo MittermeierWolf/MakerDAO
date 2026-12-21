@@ -33,7 +33,7 @@ from pathlib import Path
 
 from .curve import value_at
 from .cutscene import CutActor, CutScene, CutTrack, read_cut_bytes
-from .stage import Stage, read_stage_bytes
+from .stage import Stage, StageCamera, read_stage_bytes
 
 FNV_OFFSET_BASIS = 0xCBF29CE484222325
 FNV_PRIME = 0x100000001B3
@@ -268,29 +268,86 @@ def load_stage(manager, stage_name: str) -> Stage | None:
     return read_stage_bytes(manager.read_resolution(resolution))
 
 
+def _stage_camera_rig(scene: CutScene, stage: Stage | None, track: CutTrack) -> StageCamera | None:
+    """Resolve an ``ActionJumpToCamera`` rig tag (``InitStageCamera``).
+
+    The track name is normally a ``CAMR`` tag.  With ``camera_default``
+    (``0x15c2``) it names a ``PLAC`` place and the rig is that place's
+    ``default_camera``; with ``camera_henchman`` (``0x15c3``) the rig is the
+    default camera of the first ``ActionJumpToPlace`` place of the henchman
+    actor (``henchman_tag``).  Unknown names resolve to no rig.
+    """
+
+    if stage is None:
+        return None
+    if track.camera_henchman:
+        name = ""
+        wanted = scene.henchman_tag.lower()
+        if wanted:
+            for other in scene.actors:
+                tag = other.tag.lower()
+                suffix = tag.split(":", 1)[1] if ":" in tag else tag
+                if tag == wanted or suffix == wanted:
+                    for other_track in other.tracks:
+                        if other_track.type_id == ACTION_JUMP_TO_PLACE:
+                            place = stage.place(other_track.target)
+                            name = place.default_camera if place is not None else ""
+                            break
+                    break
+        return stage.camera(name) if name else None
+    if track.camera_default:
+        place = stage.place(track.target)
+        name = place.default_camera if place is not None else ""
+        return stage.camera(name) if name else None
+    return stage.camera(track.target)
+
+
+def _look_at_orientation(
+    position: tuple[float, float, float], target: tuple[float, float, float]
+) -> tuple[float, float, float, float]:
+    """Z-axis yaw facing ``target`` from ``position`` (engine ``ToAngle``)."""
+
+    dx = target[0] - position[0]
+    dy = target[1] - position[1]
+    angle = math.atan2(-dx, dy) * (180.0 / 3.14159) * 0.017453279346227646
+    half = angle * 0.5
+    return (0.0, 0.0, math.sin(half), math.cos(half))
+
+
 def _actor_placement(
-    actor: CutActor, stage: Stage | None, t: float
+    scene: CutScene, actor: CutActor, stage: Stage | None, t: float
 ) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
-    jump: CutTrack | None = None
-    jump_camera: CutTrack | None = None
+    placement_track: CutTrack | None = None
     for track in actor.tracks:
-        if track.type_id == ACTION_JUMP_TO_PLACE and active_at(track, t):
-            jump = track
-        if track.type_id == ACTION_JUMP_TO_CAMERA and active_at(track, t):
-            jump_camera = track
+        if (
+            track.type_id in (ACTION_JUMP_TO_PLACE, ACTION_JUMP_TO_CAMERA)
+            and active_at(track, t)
+        ):
+            placement_track = track
     pos = actor.origin_pos
     ori = actor.origin_ori
-    if jump is not None:
-        place = stage.place(jump.target) if stage is not None else None
-        if place is not None:
-            pos = place.position
-            ori = place.orientation
-    elif jump_camera is not None:
-        camera = stage.camera(jump_camera.target) if stage is not None else None
-        if camera is not None:
-            pos = camera.position
-            ori = camera.orientation
-    if jump is None and jump_camera is None:
+    if placement_track is not None:
+        if placement_track.type_id == ACTION_JUMP_TO_PLACE:
+            place = stage.place(placement_track.target) if stage is not None else None
+            if place is not None:
+                pos = place.position
+                ori = place.orientation
+                if placement_track.look_at and stage is not None:
+                    look = stage.place(placement_track.look_at)
+                    if look is not None:
+                        ori = _look_at_orientation(pos, look.position)
+            else:
+                pos = (0.0, 0.0, 0.0)
+                ori = (0.0, 0.0, 0.0, 1.0)
+        else:
+            rig = _stage_camera_rig(scene, stage, placement_track)
+            if rig is not None:
+                pos = rig.position
+                ori = rig.orientation
+            else:
+                pos = (0.0, 0.0, 0.0)
+                ori = (0.0, 0.0, 0.0, 1.0)
+    else:
         for track in actor.tracks:
             if track.type_id == ACTION_MOVE_SPLINE and active_at(track, t):
                 offset = (
@@ -624,7 +681,7 @@ def sample(
                 speak_strref = track.strref
                 speak_lipsync = track.lipsync_set
                 speak_vo = track.vo_bank
-        local_pos, local_ori = _actor_placement(actor, stage, t)
+        local_pos, local_ori = _actor_placement(scene, actor, stage, t)
         local_pos, local_ori = _apply_gad(actor, t, local_pos, local_ori)
         local_pos, local_ori = _apply_shake(actor, t, local_pos, local_ori)
         world_pos = add3(stage_position, quat_rotate(stage_orientation, local_pos))
@@ -656,9 +713,8 @@ def sample(
                     camera_fov = _curve_or(track, 0, t, 45.0)
             for track in actor.tracks:
                 if track.type_id == ACTION_JUMP_TO_CAMERA and active_at(track, t):
-                    rig = stage.camera(track.target) if stage is not None else None
-                    if rig is not None:
-                        camera_fov = rig.fov
+                    rig = _stage_camera_rig(scene, stage, track)
+                    camera_fov = rig.fov if rig is not None else 60.0
     # Screen frame-buffer effects: enabled for the master actor or the active
     # camera actor (ActionFrameBufferEffect::Update).  ``da_colorfade`` fades a
     # colour over the scene: StartColour/EndColour (RGBA) are lerped by
