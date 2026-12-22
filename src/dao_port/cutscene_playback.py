@@ -52,6 +52,7 @@ ACTION_SNAP_TO_WALKMESH = 38
 ACTION_FRAME_BUFFER_EFFECT = 19
 ACTION_CHANGE_VISIBILITY = 32
 ACTION_SPEAK_LINE = 23
+ACTION_HEADTRACKING = 28
 
 _TIME_EPSILON = 0.0001
 
@@ -62,6 +63,14 @@ class ClipSample:
     clip: str
     clip_time: float
     weight: float
+
+
+@dataclass(frozen=True)
+class HeadtrackSample:
+    target_actor_id: int = -1
+    turn_speed: float = 1.0
+    realign_start: bool = False
+    realign_cont: bool = False
 
 
 @dataclass(frozen=True)
@@ -79,6 +88,7 @@ class ActorSample:
     speak_strref: int = 0
     speak_lipsync_set: str = ""
     speak_vo_bank: str = ""
+    headtrack: HeadtrackSample | None = None
 
 
 @dataclass(frozen=True)
@@ -864,6 +874,15 @@ def sample(
                 speak_strref = track.strref
                 speak_lipsync = track.lipsync_set
                 speak_vo = track.vo_bank
+        headtrack: HeadtrackSample | None = None
+        for track in actor.tracks:
+            if track.type_id == ACTION_HEADTRACKING and active_at(track, t):
+                headtrack = HeadtrackSample(
+                    target_actor_id=track.headtrack_target,
+                    turn_speed=track.headtrack_speed,
+                    realign_start=track.headtrack_realign_start != 0,
+                    realign_cont=track.headtrack_realign_cont != 0,
+                )
         local_pos, local_ori, placement_track = _actor_placement(scene, actor, stage, t)
         world_pos = add3(stage_position, quat_rotate(stage_orientation, local_pos))
         world_ori = quat_mul(stage_orientation, local_ori)
@@ -927,6 +946,7 @@ def sample(
                 speak_strref=speak_strref,
                 speak_lipsync_set=speak_lipsync,
                 speak_vo_bank=speak_vo,
+                headtrack=headtrack,
             )
         )
         if camera_id is not None and actor.index == camera_id and camera_actor is None:
@@ -1061,6 +1081,14 @@ def canonical_bytes(sample_value: PlaybackSample) -> bytes:
         put_int(actor.speak_strref)
         put_str(actor.speak_lipsync_set)
         put_str(actor.speak_vo_bank)
+        if actor.headtrack is None:
+            put_int(0)
+        else:
+            put_int(1)
+            put_int(actor.headtrack.target_actor_id)
+            put_quant(actor.headtrack.turn_speed)
+            put_int(1 if actor.headtrack.realign_start else 0)
+            put_int(1 if actor.headtrack.realign_cont else 0)
     return bytes(buf)
 
 

@@ -91,7 +91,7 @@ struct CutTrack {
   std::string sound;
   int visible = 0;
   int headtrack_target = -1;
-  double headtrack_speed = 0.0;
+  double headtrack_speed = 1.0;
   int headtrack_realign_start = 0;
   int headtrack_realign_cont = 0;
   int link_actor_target = -1;

@@ -370,6 +370,35 @@ two-shot of OWNER and PLAYER with both actors grounded.
   (5 frames, 113410 cut, mouth closed/open cycle, no deformation); interactive
   cut mode audio decode `frames=513792 peak=16947`.
 
+## Phase 44.6 — head tracking (`ActionHeadtracking` 28) sampled and applied
+
+- **Sampler:** `ActorSample` gained optional `headtrack` (`target_actor_id`,
+  `turn_speed`, `realign_start`, `realign_cont`) in `src/dao_port/cutscene_playback.py`
+  and `native/.../cutscene_playback.hpp|cpp`; the cut parser default for speed
+  is now the engine's 1.0. Canonical digest encodes active flag + four fields;
+  `compare_cutplay --limit 30` is 0 mismatches. Old digest constants in earlier
+  sections of this doc are historical (pre-44.6).
+- **Viewer:** loads `look_at.gda`/`anim_base.gda` (`packages/core/data/2da.erf`)
+  and the additive `mh_c.b_lookcenter/up/down.ani` overlay clips
+  (`packages/core/data/anims.erf`), runs the decompiled `LookAt` /
+  `PartLookAtController` smoothing against each actor's `eyeLookAt` hook and
+  target actor eye, and appends the three additive layers to the cut pose. For
+  stills and `--cut-frames`, the viewer first replays the cut from t=0 at cut
+  fps (1/fps substeps) so the head-tracking state is the engine's at that time;
+  interactive playback shares the state and resets it on loop.
+- **Observed:** 80-cut / 693 type-28 tracks; only Head controller has clips
+  (body/eyes have none under `mh_c.b_`). `113410_hannah_bless.cut`: OWNER
+  target -1 from 0.697 s, PLAYER target OWNER from 0.998 s; rendered Vulkan
+  t=0 vs t=2 shows the player's head/upper torso turn toward Hannah with no
+  pose deformation. Frames render via `--cut-frames 5 --cut-fps 0.5` and
+  interactive Vulkan path unchanged.
+- **Tests / validation:** new `test_headtracking_active_window_and_defaults`
+  (Python) and `test_headtracking_sample` (native) pin window/flag/default
+  handling; `ctest` 41/41, `pytest` 452 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches. RE facts/addresses in
+  `docs/reverse-engineering/phase-44-cutscene-playback.md` (Head tracking
+  section).
+
 ## Open
 
 - Camera-rig look-at amendments (`looking_at_type` 1/2/3:
@@ -378,7 +407,10 @@ two-shot of OWNER and PLAYER with both actors grounded.
   template fall back to 1.75 m.
 - Auto-pick party/henchman templates for role actors from campaign/origin data
   (today the caller supplies `--cut-role`/`--player` templates).
-- Apply `da_dof`/`da_bloom` effects and head tracking (28) as sampled actions.
+- Apply `da_dof`/`da_bloom` effects as sampled/rendered actions (head tracking
+  (28) is implemented in phase 44.6; only its `realignStart`/`realignCont`
+  actor orientation realignment and absent-eye-hook fallback remain
+  approximated).
 - Voice/lip-sync (FaceFX + FSB MP3 decode + subtitles) is implemented in the
   viewer (phase 44.4); remaining: FEV event-existence for the rare `_f`
   suffix, and using the real sound-instance clock for audio/face sync.

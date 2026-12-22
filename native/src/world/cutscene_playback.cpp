@@ -22,6 +22,7 @@ constexpr int kActionMoveSpline = 17;
 constexpr int kActionRotate = 18;
 constexpr int kActionFrameBufferEffect = 19;
 constexpr int kActionSpeakLine = 23;
+constexpr int kActionHeadtracking = 28;
 constexpr int kActionChangeVisibility = 32;
 constexpr int kActionJumpToCamera = 24;
 constexpr int kActionJumpToPlace = 25;
@@ -849,6 +850,17 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
         speak_vo = track.vo_bank;
       }
     }
+    std::optional<HeadtrackSample> headtrack;
+    for (const auto& track : actor.tracks) {
+      if (track.type_id == kActionHeadtracking && active_at(track, t)) {
+        HeadtrackSample value;
+        value.target_actor_id = track.headtrack_target;
+        value.turn_speed = track.headtrack_speed;
+        value.realign_start = track.headtrack_realign_start != 0;
+        value.realign_cont = track.headtrack_realign_cont != 0;
+        headtrack = value;
+      }
+    }
     const PlacementSample placed = actor_placement(scene, actor, stage, t);
     Vec3 local_pos = placed.position;
     Vec4 local_ori = placed.orientation;
@@ -912,6 +924,7 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
     out.speak_strref = speak_strref;
     out.speak_lipsync_set = speak_lipsync;
     out.speak_vo_bank = speak_vo;
+    out.headtrack = headtrack;
     result.actors.push_back(std::move(out));
     if (!camera_found && camera_id >= 0 && actor.index == camera_id) {
       camera_found = true;
@@ -1023,6 +1036,13 @@ std::uint64_t digest_playback(const PlaybackSample& sample) {
     put_int(actor.speak_strref);
     digest.str(actor.speak_lipsync_set);
     digest.str(actor.speak_vo_bank);
+    put_int(actor.headtrack.has_value() ? 1 : 0);
+    if (actor.headtrack) {
+      put_int(actor.headtrack->target_actor_id);
+      put_quant(actor.headtrack->turn_speed);
+      put_int(actor.headtrack->realign_start ? 1 : 0);
+      put_int(actor.headtrack->realign_cont ? 1 : 0);
+    }
   }
   return digest.value();
 }

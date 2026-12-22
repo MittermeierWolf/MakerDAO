@@ -395,6 +395,38 @@ def test_speak_line_active_window_fields() -> None:
     assert sample(scene, 3.5).actors[0].speak_strref == 0
 
 
+def test_headtracking_active_window_and_defaults() -> None:
+    default = CutTrack(type_id=28, start=0.0, end=1.0, name="", curves=())
+    assert default.headtrack_speed == 1.0
+    actor = CutActor(
+        tag="OWNER",
+        template="",
+        index=4,
+        tracks=(
+            CutTrack(
+                type_id=28,
+                start=1.0,
+                end=3.0,
+                name="",
+                curves=(),
+                headtrack_target=77,
+                headtrack_speed=0.5,
+                headtrack_realign_start=255,
+                headtrack_realign_cont=0,
+            ),
+        ),
+    )
+    scene = _scene((actor,))
+    assert sample(scene, 0.5).actors[0].headtrack is None
+    active = sample(scene, 1.5).actors[0].headtrack
+    assert active is not None
+    assert active.target_actor_id == 77
+    assert active.turn_speed == 0.5
+    assert active.realign_start
+    assert not active.realign_cont
+    assert sample(scene, 3.5).actors[0].headtrack is None
+
+
 def test_gad_root_motion_and_extended_end_offset() -> None:
     track = CutTrack(
         type_id=4,

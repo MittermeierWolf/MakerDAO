@@ -486,6 +486,512 @@ struct VoiceAudioOutput {
           v[2] + 2.0 * (x * cy - y * cx)};
 }
 
+// ---------------------------------------------------------------------------
+// Engine LookAt (head tracking), DAODecomp addresses:
+//   PartConfig::Load 0x007F5C40 (look_at.gda row 0 Eyes / 1 Head / 2 Body)
+//   PartLookAtController::Update 0x007F53E0, NormalizedToClipTime 0x007F53C0
+//   LookAt::StartPartClips 0x006C9EF0, Apply 0x006CA990, RecomputeTargetRotation
+//   0x006CA250, ApplyPart 0x006CA150, Enable 0x006CAB00.
+// The humanoid overlay tree (humanoid_ranged_overlay.anb) loads the additive
+// clips named lookcenter/lookup/lookdown; lookbody*/lookeyes* have no clips.
+// ---------------------------------------------------------------------------
+constexpr double kLookAtDegToRad = 3.14159 / 180.0;
+
+struct LookAtPartConfig {
+  int centre_row = 0;
+  int up_row = 0;
+  int down_row = 0;
+  double min_speed = 0.0;
+  double max_speed = 0.0;
+  double slow_cos = 1.0;
+  double fast_cos = 1.0;
+  double max_allowed_yaw = 0.0;
+  double max_allowed_pitch = 0.0;
+  double min_anim_yaw = 0.0;
+  double max_anim_yaw = 0.0;
+  double min_anim_pitch = 0.0;
+  double max_anim_pitch = 0.0;
+  double sweep_length = 0.0;
+  bool has_clips = false;
+  std::optional<dao::world::Animation> centre_clip;
+  std::optional<dao::world::Animation> up_clip;
+  std::optional<dao::world::Animation> down_clip;
+};
+
+struct LookAtResources {
+  LookAtPartConfig parts[3];
+  bool loaded = false;
+};
+
+using LaQuat = std::array<double, 4>;
+using LaVec = std::array<double, 3>;
+
+[[nodiscard]] LaQuat la_conjugate(const LaQuat& q) { return {-q[0], -q[1], -q[2], q[3]}; }
+
+[[nodiscard]] LaQuat la_normalize(const LaQuat& q) {
+  const double length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+  if (length <= 1e-18) {
+    return {0.0, 0.0, 0.0, 1.0};
+  }
+  return {q[0] / length, q[1] / length, q[2] / length, q[3] / length};
+}
+
+[[nodiscard]] LaQuat la_from_axis_angle(const LaVec& axis, double angle) {
+  const double half = angle * 0.5;
+  const double sine = std::sin(half);
+  return {axis[0] * sine, axis[1] * sine, axis[2] * sine, std::cos(half)};
+}
+
+/// Quaternion::FromYawPitchRoll: Rz(yaw) * Rx(pitch) * Ry(roll), degrees.
+[[nodiscard]] LaQuat la_from_yaw_pitch_roll(double yaw, double pitch, double roll) {
+  const LaQuat z = la_from_axis_angle({0.0, 0.0, 1.0}, yaw * kLookAtDegToRad);
+  const LaQuat x = la_from_axis_angle({1.0, 0.0, 0.0}, pitch * kLookAtDegToRad);
+  const LaQuat y = la_from_axis_angle({0.0, 1.0, 0.0}, roll * kLookAtDegToRad);
+  return quat_mul_xyzw(quat_mul_xyzw(z, x), y);
+}
+
+[[nodiscard]] LaVec la_get_y_axis(const LaQuat& q) {
+  const double x = q[0], y = q[1], z = q[2], w = q[3];
+  return {(x * y - w * z) * 2.0, 1.0 - (x * x + z * z) * 2.0, (z * y + x * w) * 2.0};
+}
+
+[[nodiscard]] double la_yaw(const LaQuat& q) {
+  const LaVec forward = la_get_y_axis(q);
+  return std::atan2(-forward[0], forward[1]) * (180.0 / 3.14159);
+}
+
+[[nodiscard]] double la_pitch(const LaQuat& q) {
+  const LaVec forward = la_get_y_axis(q);
+  return std::atan2(forward[2], std::sqrt(forward[0] * forward[0] + forward[1] * forward[1])) *
+         (180.0 / 3.14159);
+}
+
+[[nodiscard]] double la_dot4(const LaQuat& a, const LaQuat& b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+}
+
+[[nodiscard]] LaVec la_cross(const LaVec& a, const LaVec& b) {
+  return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+
+[[nodiscard]] LaVec la_normalized_vec(const LaVec& v) {
+  const double length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+  if (length <= 1e-18) {
+    return {0.0, 1.0, 0.0};
+  }
+  return {v[0] / length, v[1] / length, v[2] / length};
+}
+
+[[nodiscard]] double la_turn_limit(const LookAtPartConfig& config, const LaVec& axis) {
+  const double blend = std::fabs(axis[2]);
+  return (1.0 - blend) * config.max_allowed_pitch + config.max_allowed_yaw * blend;
+}
+
+struct LookAtPartState {
+  double min_speed = 0.0;
+  double max_speed = 0.0;
+  double speed = -1.0;
+  LaQuat rotation{0.0, 0.0, 0.0, 1.0};
+  double centre = 1.0;
+  double up = 0.0;
+  double down = 0.0;
+  double time = 0.0;
+  double last_centre = 0.0;
+  double last_up = 0.0;
+  double last_down = 0.0;
+  double last_time = 0.0;
+};
+
+struct LookAtState {
+  int state = 0;  // 0 off, 1 tracking, 2 returning to neutral
+  bool dirty = true;
+  bool has_target = false;
+  LaVec eye_position{0.0, 0.0, 0.0};
+  LaVec target_position{0.0, 0.0, 0.0};
+  LaQuat eye_orientation{0.0, 0.0, 0.0, 1.0};
+  LaQuat neutral_offset{0.0, 0.0, 0.0, 1.0};
+  LaQuat target_rotation{0.0, 0.0, 0.0, 1.0};
+  LookAtPartState parts[3];
+  bool parts_initialized = false;
+  double turn_speed_multiplier = 1.0;
+  // Viewer-side timing mirror of ActionHeadtracking::Update (+0x34 lookAtTime).
+  int action_track_index = -1;
+  double action_start = 0.0;
+  double look_at_time = 0.0;
+  bool action_first_frame = true;
+};
+
+struct LaGdaTable {
+  std::vector<std::uint32_t> columns;
+  std::vector<std::shared_ptr<dao::gff4::Struct4>> rows;
+};
+
+[[nodiscard]] std::optional<LaGdaTable> la_read_gda(const ResourceManager& manager,
+                                                   const std::string& name) {
+  const auto resolution = manager.resolve(name);
+  if (resolution.missing() ||
+      (resolution.winner->version && *resolution.winner->version == "V2.2")) {
+    return std::nullopt;
+  }
+  std::vector<std::byte> bytes;
+  try {
+    bytes = dao::content::read_entry_payload(manager.root() / resolution.winner->container,
+                                             resolution.winner->name);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  dao::gff4::GFF4File document;
+  try {
+    document = dao::gff4::parse_gff4(bytes, resolution.winner->name, 1'000'000);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  if (!document.top_level) {
+    return std::nullopt;
+  }
+  const auto* columns_field = document.top_level->get(10002);
+  const auto* rows_field = document.top_level->get(10003);
+  if (columns_field == nullptr || rows_field == nullptr) {
+    return std::nullopt;
+  }
+  LaGdaTable table;
+  for (const auto& column_value : columns_field->value.list) {
+    if (column_value.kind != dao::gff4::ValueKind::struct_value || !column_value.structure) {
+      return std::nullopt;
+    }
+    const auto* label = column_value.structure->get(10001);
+    if (label == nullptr) {
+      return std::nullopt;
+    }
+    table.columns.push_back(static_cast<std::uint32_t>(label->value.integer));
+  }
+  for (const auto& row_value : rows_field->value.list) {
+    if (row_value.kind != dao::gff4::ValueKind::struct_value || !row_value.structure) {
+      return std::nullopt;
+    }
+    table.rows.push_back(row_value.structure);
+  }
+  return table;
+}
+
+[[nodiscard]] const dao::gff4::FieldValue4* la_gda_cell(const LaGdaTable& table,
+                                                        const std::shared_ptr<dao::gff4::Struct4>& row,
+                                                        std::uint32_t column_hash) {
+  for (std::size_t column = 0; column < table.columns.size(); ++column) {
+    if (table.columns[column] == column_hash) {
+      return row->get(10005 + static_cast<std::uint32_t>(column));
+    }
+  }
+  return nullptr;
+}
+
+[[nodiscard]] double la_gda_number(const LaGdaTable& table,
+                                   const std::shared_ptr<dao::gff4::Struct4>& row,
+                                   std::uint32_t column_hash, double fallback = 0.0) {
+  const auto* cell = la_gda_cell(table, row, column_hash);
+  if (cell == nullptr) {
+    return fallback;
+  }
+  if (cell->value.kind == dao::gff4::ValueKind::integer) {
+    return static_cast<double>(cell->value.integer);
+  }
+  if (cell->value.kind == dao::gff4::ValueKind::number) {
+    return cell->value.number;
+  }
+  return fallback;
+}
+
+[[nodiscard]] std::optional<dao::world::Animation> la_load_look_at_clip(
+    const ResourceManager& manager, const std::string& resource) {
+  const auto resolution = manager.resolve(resource);
+  if (resolution.missing() ||
+      (resolution.winner->version && *resolution.winner->version == "V2.2")) {
+    return std::nullopt;
+  }
+  try {
+    return dao::world::parse_ani(manager.read_resolution(resolution), resource);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+[[nodiscard]] std::optional<LookAtResources> load_look_at_resources(
+    const ResourceManager& manager) {
+  const auto look_at = la_read_gda(manager, "look_at.gda");
+  const auto anim_base = la_read_gda(manager, "anim_base.gda");
+  if (!look_at || !anim_base) {
+    return std::nullopt;
+  }
+  std::map<int, std::string> anim_names;
+  for (const auto& row : anim_base->rows) {
+    const auto* id_cell = row->get(10005);
+    if (id_cell == nullptr) {
+      continue;
+    }
+    const auto* name_cell = la_gda_cell(*anim_base, row, 0x7a398af9u);
+    if (name_cell == nullptr || name_cell->value.kind != dao::gff4::ValueKind::text) {
+      continue;
+    }
+    std::string anim_name = name_cell->value.text;
+    const auto nul = anim_name.find('\0');
+    if (nul != std::string::npos) {
+      anim_name.resize(nul);
+    }
+    anim_names[static_cast<int>(id_cell->value.integer)] = std::move(anim_name);
+  }
+  LookAtResources resources;
+  for (std::size_t part_index = 0; part_index < 3; ++part_index) {
+    const std::shared_ptr<dao::gff4::Struct4> row =
+        part_index < look_at->rows.size() ? look_at->rows[part_index] : nullptr;
+    if (!row) {
+      return std::nullopt;
+    }
+    auto& part = resources.parts[part_index];
+    part.centre_row = static_cast<int>(la_gda_number(*look_at, row, 0xe7e6a1acu));
+    part.up_row = static_cast<int>(la_gda_number(*look_at, row, 0xbdcc8db6u));
+    part.down_row = static_cast<int>(la_gda_number(*look_at, row, 0x351a7c8u));
+    part.min_speed = la_gda_number(*look_at, row, 0xdb26d384u) * kLookAtDegToRad;
+    part.max_speed = la_gda_number(*look_at, row, 0xb5a85aeu) * kLookAtDegToRad;
+    part.max_allowed_yaw = la_gda_number(*look_at, row, 0x7e06fd39u) * kLookAtDegToRad;
+    part.max_allowed_pitch = la_gda_number(*look_at, row, 0xdd4f889au) * kLookAtDegToRad;
+    part.min_anim_yaw = la_gda_number(*look_at, row, 0x926b199eu) * kLookAtDegToRad;
+    part.max_anim_yaw = la_gda_number(*look_at, row, 0xa4877bfu) * kLookAtDegToRad;
+    part.min_anim_pitch = la_gda_number(*look_at, row, 0xdaf76ae3u) * kLookAtDegToRad;
+    part.max_anim_pitch = la_gda_number(*look_at, row, 0xc04d2885u) * kLookAtDegToRad;
+    const double slow_degrees = la_gda_number(*look_at, row, 0xd7c2bef0u) * kLookAtDegToRad;
+    const double fast_degrees = la_gda_number(*look_at, row, 0x2f08bee7u) * kLookAtDegToRad;
+    part.slow_cos = std::cos(slow_degrees * 0.5);
+    part.fast_cos = std::cos(fast_degrees * 0.5);
+    part.max_allowed_yaw =
+        std::min(std::max(part.max_allowed_yaw, 0.0), part.max_anim_yaw);
+    part.max_allowed_yaw =
+        std::min(std::max(part.max_allowed_yaw, 0.0), -part.min_anim_yaw);
+    part.max_allowed_pitch =
+        std::min(std::max(part.max_allowed_pitch, 0.0), part.max_anim_pitch);
+    part.max_allowed_pitch =
+        std::min(std::max(part.max_allowed_pitch, 0.0), -part.min_anim_pitch);
+
+    const auto load_for_row = [&](int anim_id, std::optional<dao::world::Animation>& dest) {
+      const auto found = anim_names.find(anim_id);
+      if (found == anim_names.end() || found->second.empty()) {
+        return false;
+      }
+      // humanoid_ranged_overlay.anb loads these three overlay clips.
+      const std::string resource = "mh_c.b_" + found->second + ".ani";
+      dest = la_load_look_at_clip(manager, resource);
+      return dest.has_value();
+    };
+    const bool centre_ok = load_for_row(part.centre_row, part.centre_clip);
+    load_for_row(part.up_row, part.up_clip);
+    load_for_row(part.down_row, part.down_clip);
+    part.has_clips = centre_ok;
+    part.sweep_length = centre_ok ? part.centre_clip->length - (1.0 / 30.0) : 0.0;
+  }
+  resources.loaded = true;
+  return resources;
+}
+
+void la_set_speed_multiplier(LookAtState& look_at, const LookAtResources& resources,
+                             double multiplier) {
+  look_at.turn_speed_multiplier = multiplier;
+  for (int part_index = 0; part_index < 3; ++part_index) {
+    const auto& config = resources.parts[part_index];
+    auto& part = look_at.parts[part_index];
+    part.min_speed = config.min_speed * multiplier;
+    part.max_speed = config.max_speed * multiplier;
+    part.speed = -1.0;
+  }
+}
+
+void la_update_part(LookAtPartState& part, const LookAtPartConfig& config, const LaQuat& target,
+                    double dt, bool force) {
+  if (!config.has_clips || !part.min_speed && !part.max_speed) {
+    part.rotation = {0.0, 0.0, 0.0, 1.0};
+    return;
+  }
+  LaQuat q = target;
+  // PartLookAtController::Update: clamp the target to the part limits.
+  const LaVec input_direction = la_normalized_vec(la_get_y_axis(q));
+  const LaVec identity_direction{0.0, 1.0, 0.0};
+  LaVec limit_axis = la_cross(identity_direction, input_direction);
+  const double cross_length =
+      std::sqrt(limit_axis[0] * limit_axis[0] + limit_axis[1] * limit_axis[1] +
+                limit_axis[2] * limit_axis[2]);
+  if (cross_length > 1e-12) {
+    limit_axis = {limit_axis[0] / cross_length, limit_axis[1] / cross_length,
+                  limit_axis[2] / cross_length};
+    const double limit = la_turn_limit(config, limit_axis);
+    if (std::fabs(q[3]) < std::cos(limit * 0.5)) {
+      const LaQuat limited = la_from_axis_angle(limit_axis, limit);
+      q = la_from_yaw_pitch_roll(la_yaw(limited), la_pitch(limited), 0.0);
+    }
+  }
+  const double dot = std::fabs(la_dot4(part.rotation, q));
+  const double denominator = config.slow_cos - config.fast_cos;
+  double fraction =
+      denominator != 0.0 ? 1.0 - (dot - config.fast_cos) / denominator : 1.0;
+  fraction = std::clamp(fraction, 0.0, 1.0);
+  double new_speed = (part.max_speed - part.min_speed) * fraction + part.min_speed;
+  if (part.speed > new_speed) {
+    new_speed = part.speed;
+  }
+  part.speed = new_speed;
+  const double angle = new_speed * dt;
+  constexpr double kHalfPi = 1.5707963267948966;
+  if (angle > kHalfPi || std::cos(angle * 0.5) <= dot) {
+    part.rotation = q;
+    part.speed = -1.0;
+  } else {
+    const LaVec rotation_axis = la_get_y_axis(part.rotation);
+    const LaVec target_axis = la_get_y_axis(q);
+    LaVec step_axis = la_cross(rotation_axis, target_axis);
+    step_axis = la_normalized_vec(step_axis);
+    const LaQuat step = la_from_axis_angle(step_axis, angle);
+    part.rotation = la_normalize(quat_mul_xyzw(step, part.rotation));
+  }
+  // Clamp the animated yaw/pitch (radians in the engine) to the clip range.
+  double yaw = la_yaw(part.rotation) * kLookAtDegToRad;
+  double pitch = la_pitch(part.rotation) * kLookAtDegToRad;
+  yaw = std::min(std::max(yaw, config.min_anim_yaw), config.max_anim_yaw);
+  pitch = std::min(std::max(pitch, config.min_anim_pitch), config.max_anim_pitch);
+  part.rotation = la_from_yaw_pitch_roll(yaw / kLookAtDegToRad, pitch / kLookAtDegToRad, 0.0);
+  double up = 0.0;
+  double centre = 1.0;
+  double down = 0.0;
+  if (pitch > 0.0) {
+    up = config.max_anim_pitch != 0.0 ? pitch / config.max_anim_pitch : 0.0;
+    centre = 1.0 - up;
+  } else {
+    down = config.min_anim_pitch != 0.0 ? pitch / config.min_anim_pitch : 0.0;
+    centre = 1.0 - down;
+  }
+  const double yaw_span = config.max_anim_yaw - config.min_anim_yaw;
+  const double time =
+      config.sweep_length * (yaw_span != 0.0 ? (yaw - config.min_anim_yaw) / yaw_span : 0.0) +
+      (1.0 / 30.0);
+  if (force || std::fabs(part.last_centre - centre) >= 0.0001 ||
+      std::fabs(part.last_up - up) >= 0.0001 || std::fabs(part.last_down - down) >= 0.0001 ||
+      std::fabs(part.last_time - time) >= 0.0001) {
+    part.centre = centre;
+    part.up = up;
+    part.down = down;
+    part.time = time;
+    part.last_centre = centre;
+    part.last_up = up;
+    part.last_down = down;
+    part.last_time = time;
+  }
+}
+
+struct LaTarget {
+  LaVec eye_position{0.0, 0.0, 0.0};
+  LaQuat eye_orientation{0.0, 0.0, 0.0, 1.0};
+  bool has_target = false;
+  LaVec target_position{0.0, 0.0, 0.0};
+};
+
+void la_recompute_target(LookAtState& look_at) {
+  if (look_at.state == 1) {
+    if (look_at.has_target) {
+      LaVec dir{look_at.target_position[0] - look_at.eye_position[0],
+                look_at.target_position[1] - look_at.eye_position[1],
+                look_at.target_position[2] - look_at.eye_position[2]};
+      const double length =
+          std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+      if (length > 1e-18) {
+        dir = {dir[0] / length, dir[1] / length, dir[2] / length};
+      }
+      const double yaw = std::atan2(-dir[0], dir[1]) * (180.0 / 3.14159);
+      const double pitch =
+          std::atan2(dir[2], std::sqrt(dir[0] * dir[0] + dir[1] * dir[1])) *
+          (180.0 / 3.14159);
+      const LaQuat world = la_from_yaw_pitch_roll(yaw, pitch, 0.0);
+      LaQuat rotation = la_normalize(
+          quat_mul_xyzw(la_conjugate(look_at.eye_orientation), world));
+      const double clamped_yaw = std::min(std::max(la_yaw(rotation), -90.0), 90.0);
+      const double clamped_pitch =
+          std::min(std::max(la_pitch(rotation), -90.0), 90.0);
+      rotation = la_from_yaw_pitch_roll(clamped_yaw, clamped_pitch, 0.0);
+      look_at.target_rotation = rotation;
+    } else {
+      look_at.target_rotation = look_at.neutral_offset;
+    }
+  } else {
+    look_at.target_rotation = {0.0, 0.0, 0.0, 1.0};
+  }
+  look_at.dirty = false;
+}
+
+void la_apply(LookAtState& look_at, const LookAtResources& resources, double dt, bool force) {
+  if (look_at.state == 0) {
+    return;
+  }
+  if (look_at.dirty) {
+    la_recompute_target(look_at);
+  }
+  LaQuat q = look_at.target_rotation;
+  const auto apply_part = [&](int part_index, bool follow) {
+    auto& part = look_at.parts[part_index];
+    const auto& config = resources.parts[part_index];
+    if (follow) {
+      la_update_part(part, config, q, dt, force);
+      q = quat_mul_xyzw(q, la_conjugate(part.rotation));
+    } else {
+      if (!(std::fabs(part.rotation[3]) < 0.9999)) {
+        return;
+      }
+      la_update_part(part, config, {0.0, 0.0, 0.0, 1.0}, dt, force);
+      q = quat_mul_xyzw(q, la_conjugate(part.rotation));
+    }
+  };
+  apply_part(2, false);  // body followBody = 0
+  apply_part(1, true);   // head followHead = 1
+  apply_part(0, true);   // eyes followEyes = 1
+  if (look_at.state == 2 && std::fabs(q[0]) < 0.0001 && std::fabs(q[1]) < 0.0001 &&
+      std::fabs(q[2]) < 0.0001 && q[3] > 0.9999 && q[3] < 1.0001) {
+    look_at.state = 0;
+  }
+}
+
+void la_start_parts(LookAtState& look_at, const LookAtResources& resources) {
+  if (look_at.parts_initialized || !resources.loaded) {
+    return;
+  }
+  look_at.parts_initialized = true;
+  for (int part_index = 0; part_index < 3; ++part_index) {
+    auto& part = look_at.parts[part_index];
+    const auto& config = resources.parts[part_index];
+    part.min_speed = config.min_speed;
+    part.max_speed = config.max_speed;
+    part.speed = -1.0;
+    part.rotation = {0.0, 0.0, 0.0, 1.0};
+    if (config.has_clips) {
+      la_update_part(part, config, part.rotation, 0.0, true);
+    }
+  }
+}
+
+void la_enable(LookAtState& look_at, const LookAtResources& resources) {
+  if (look_at.state != 1) {
+    look_at.state = 1;
+    look_at.dirty = true;
+    la_apply(look_at, resources, 0.0, false);
+    for (auto& part : look_at.parts) {
+      part.speed = -1.0;
+    }
+  }
+}
+
+void la_set_eye_and_target(LookAtState& look_at, const LaTarget& target) {
+  look_at.eye_position = target.eye_position;
+  look_at.eye_orientation = target.eye_orientation;
+  look_at.has_target = target.has_target;
+  if (target.has_target) {
+    look_at.target_position = target.target_position;
+  }
+  look_at.dirty = true;
+}
+
 [[nodiscard]] Mat4 y_up_to_z_up() {
   Mat4 matrix;
   matrix.m[0] = 1.0F;
@@ -2531,6 +3037,13 @@ struct Accumulator {
     bool cut_actor_visible = true;
     int cut_actor_index = -1;
     std::string cut_actor_tag;
+    // Head tracking (LookAt): additive lookcenter/lookup/lookdown clips driven
+    // by ActionHeadtracking (type 28) through the engine smoothing controller.
+    const LookAtResources* look_at = nullptr;
+    LookAtState look_at_state;
+    int eye_node_index = -1;
+    std::array<double, 3> eye_local{0.0, 0.0, 0.0};
+    bool has_eye_node = false;
     // FaceFX face rig: blueprint (from the UHM head hierarchy's 6248 field),
     // skeleton-node bindings and the pose evaluated for the current frame.
     std::string facial_blueprint_name;
@@ -2720,6 +3233,28 @@ struct Accumulator {
         local.push_back(dao::physics::pose_from(&translations[index], &rotations[index]));
       }
       const auto worlds = dao::world::node_world_poses(*skeleton, local);
+      if (eye_node_index < 0) {
+        const auto find_eye = [&](const char* wanted) -> int {
+          for (std::size_t index = 0; index < nodes.size(); ++index) {
+            if (lower_text(nodes[index].name) == wanted) {
+              return static_cast<int>(index);
+            }
+          }
+          return -1;
+        };
+        eye_node_index = find_eye("eyelookat");
+        if (eye_node_index < 0) {
+          eye_node_index = find_eye("eyelookatbase");
+        }
+        if (eye_node_index < 0) {
+          eye_node_index = find_eye("headbase");
+        }
+      }
+      if (eye_node_index >= 0 && static_cast<std::size_t>(eye_node_index) < worlds.size()) {
+        const auto& eye_pose = worlds[static_cast<std::size_t>(eye_node_index)];
+        eye_local = {eye_pose[9], eye_pose[10], eye_pose[11]};
+        has_eye_node = true;
+      }
       const auto matrices = dao::world::skin_matrices(*skeleton, worlds);
       palette.resize(matrices.size());
       for (std::size_t index = 0; index < matrices.size(); ++index) {
@@ -2738,6 +3273,30 @@ struct Accumulator {
         matrix.m[6] = static_cast<float>(pose[7]);
         matrix.m[10] = static_cast<float>(pose[8]);
         matrix.m[14] = static_cast<float>(pose[11]);
+      }
+    }
+
+    /// Add the current LookAt controller weights/time as additive clip layers.
+    void append_look_at_layers() {
+      if (look_at == nullptr || !look_at->loaded || look_at_state.state == 0) {
+        return;
+      }
+      for (int part_index = 0; part_index < 3; ++part_index) {
+        const auto& config = look_at->parts[part_index];
+        if (!config.has_clips) {
+          continue;
+        }
+        const auto& part = look_at_state.parts[part_index];
+        if (config.centre_clip && part.centre > 0.0) {
+          cut_layers.push_back(
+              ClipLayer{&*config.centre_clip, part.time, part.centre});
+        }
+        if (config.up_clip && part.up > 0.0) {
+          cut_layers.push_back(ClipLayer{&*config.up_clip, part.time, part.up});
+        }
+        if (config.down_clip && part.down > 0.0) {
+          cut_layers.push_back(ClipLayer{&*config.down_clip, part.time, part.down});
+        }
       }
     }
 
@@ -4114,6 +4673,24 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
 
   try {
     ResourceManager manager(root);
+    std::optional<LookAtResources> look_at_resources;
+    try {
+      look_at_resources = load_look_at_resources(manager);
+    } catch (const std::exception& error) {
+      std::cerr << "lookat: failed to load look_at.gda/anim_base.gda: " << error.what() << '\n';
+    }
+    if (std::getenv("DAO_CUT_DEBUG") != nullptr) {
+      std::cerr << "lookat resources " << (look_at_resources ? "loaded" : "unavailable");
+      if (look_at_resources) {
+        for (int part = 0; part < 3; ++part) {
+          const auto& config = look_at_resources->parts[part];
+          std::cerr << " part" << part << " clips=" << (config.has_clips ? 1 : 0)
+                    << " sweep=" << config.sweep_length << " maxyaw=" << config.max_allowed_yaw
+                    << " maxpitch=" << config.max_allowed_pitch;
+        }
+      }
+      std::cerr << '\n';
+    }
 
     // Overlay text: a real typeface sized to the frame, or the 5x7 bitmap font as fallback.
     // ~19 px at 1080p reads cleanly without swallowing the scene.
@@ -4990,6 +5567,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       if (live_actor) {
         live_body = std::make_unique<ActorBody>();
         live_body->world = world;
+        live_body->look_at = look_at_resources ? &*look_at_resources : nullptr;
         live_body->hair_tint = morph.hair_tint;
         live_body->skin_tint = morph.skin_tint;
         live_body->eye_tint = morph.eye_tint;
@@ -7013,6 +7591,185 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       }
       return cut_actor_heights[static_cast<std::size_t>(offset)];
     };
+    // Live LookAt/head-tracking state. The engine animates 1/fps substeps and
+    // drives the additive lookcenter/lookup/lookdown clips from
+    // ActionHeadtracking (type 28). For arbitrary still times the viewer first
+    // replays the cut from t=0 at the cut fps so the smoothing state matches.
+    double lookat_simulated_time = 0.0;
+    const auto reset_cut_lookat = [&]() {
+      lookat_simulated_time = 0.0;
+      for (auto& body : animated_actors) {
+        if (!body) {
+          continue;
+        }
+        body->look_at_state = LookAtState{};
+        body->eye_node_index = -1;
+        body->has_eye_node = false;
+        body->eye_local = {0.0, 0.0, 0.0};
+      }
+    };
+    const auto setup_cut_bodies_base = [&](const dao::world::PlaybackSample& smp,
+                                            double sample_time, bool include_face) {
+      if (!cut_scene_data.has_value()) {
+        return;
+      }
+      const auto& scene = *cut_scene_data;
+      for (auto& body : animated_actors) {
+        if (!body || body->cut_actor_tag.empty() || body->cut_actor_index < 0 ||
+            static_cast<std::size_t>(body->cut_actor_index) >= smp.actors.size()) {
+          continue;
+        }
+        const std::size_t slot = static_cast<std::size_t>(body->cut_actor_index);
+        const auto& actor_sample = smp.actors[slot];
+        body->cut_actor_visible = actor_sample.visible;
+        body->world = Mat4::multiply(
+            y_up_to_z_up(),
+            dao::render::placement_matrix(actor_sample.position, actor_sample.orientation));
+        apply_cut_body_layers(*body, actor_sample, sample_time);
+        if (include_face && slot < scene.actors.size()) {
+          update_cut_face_pose(*body, scene.actors[slot], sample_time);
+        }
+      }
+    };
+    const auto apply_cut_bodies_with_lookat = [&]() {
+      for (auto& body : animated_actors) {
+        if (!body) {
+          continue;
+        }
+        body->append_look_at_layers();
+        body->apply_cut_layers();
+      }
+    };
+    const auto drive_cut_lookat_at = [&](const dao::world::PlaybackSample& smp,
+                                          const dao::world::CutScene& scene, double time) {
+      if (!cut_scene_data.has_value() || !look_at_resources.has_value() ||
+          !look_at_resources->loaded) {
+        return;
+      }
+      const double fps = scene.fps > 0.0 ? scene.fps : 30.0;
+      const double step = 1.0 / fps;
+      for (auto& body : animated_actors) {
+        if (!body || body->cut_actor_index < 0 ||
+            static_cast<std::size_t>(body->cut_actor_index) >= smp.actors.size() ||
+            static_cast<std::size_t>(body->cut_actor_index) >= scene.actors.size()) {
+          continue;
+        }
+        const std::size_t slot = static_cast<std::size_t>(body->cut_actor_index);
+        const auto& actor_sample = smp.actors[slot];
+        const dao::world::CutActor& scene_actor = scene.actors[slot];
+        const dao::world::CutTrack* active_track = nullptr;
+        int active_track_index = -1;
+        int track_index = 0;
+        for (const auto& track : scene_actor.tracks) {
+          if (track.type_id == 28 && track.start <= time + 0.0001 &&
+              track.end >= time - 0.0001) {
+            active_track = &track;
+            active_track_index = track_index;
+          }
+          ++track_index;
+        }
+        if (active_track == nullptr || !actor_sample.headtrack.has_value()) {
+          // The engine leaves LookAt enabled with its last weights when the
+          // headtracking action ends; keep the current state/layers.
+          continue;
+        }
+        auto& look = body->look_at_state;
+        const auto& headtrack = *actor_sample.headtrack;
+        const bool new_action =
+            look.action_track_index != active_track_index ||
+            std::fabs(look.action_start - active_track->start) >= 1e-6;
+        if (new_action) {
+          look.action_track_index = active_track_index;
+          look.action_start = active_track->start;
+          look.look_at_time = 0.0;
+          look.action_first_frame = true;
+          la_start_parts(look, *look_at_resources);
+          la_enable(look, *look_at_resources);
+          la_set_speed_multiplier(look, *look_at_resources, headtrack.turn_speed);
+        }
+        if (look.state == 0) {
+          la_start_parts(look, *look_at_resources);
+          la_enable(look, *look_at_resources);
+          la_set_speed_multiplier(look, *look_at_resources, headtrack.turn_speed);
+        }
+        // Eye placement: object orientation rotates the skeleton-space hook.
+        LaVec eye_position = actor_sample.position;
+        if (body->has_eye_node) {
+          const LaVec rotated = rotate_vector(actor_sample.orientation, body->eye_local);
+          eye_position = {eye_position[0] + rotated[0], eye_position[1] + rotated[1],
+                          eye_position[2] + rotated[2]};
+        }
+        bool has_target = false;
+        LaVec target_position{0.0, 0.0, 0.0};
+        if (headtrack.target_actor_id >= 0 &&
+            headtrack.target_actor_id != actor_sample.index) {
+          for (std::size_t target_slot = 0; target_slot < smp.actors.size(); ++target_slot) {
+            const auto& candidate = smp.actors[target_slot];
+            if (candidate.index != headtrack.target_actor_id) {
+              continue;
+            }
+            has_target = true;
+            target_position = candidate.position;
+            for (const auto& other : animated_actors) {
+              if (!other || other->cut_actor_index != static_cast<int>(target_slot) ||
+                  !other->has_eye_node) {
+                continue;
+              }
+              const LaVec other_eye =
+                  rotate_vector(candidate.orientation, other->eye_local);
+              target_position = {candidate.position[0] + other_eye[0],
+                                 candidate.position[1] + other_eye[1],
+                                 candidate.position[2] + other_eye[2]};
+              break;
+            }
+            break;
+          }
+        }
+        LaTarget target;
+        target.eye_position = eye_position;
+        target.eye_orientation = actor_sample.orientation;
+        target.has_target = has_target;
+        target.target_position = target_position;
+        la_set_eye_and_target(look, target);
+        const double local = std::max(0.0, time - active_track->start);
+        while (look.look_at_time + step <= local + 1e-9) {
+          look.look_at_time += step;
+          la_apply(look, *look_at_resources, step, false);
+          look.action_first_frame = false;
+        }
+      }
+    };
+    const auto refresh_cut_bodies_final = [&](const dao::world::PlaybackSample& smp,
+                                               double sample_time) {
+      if (!cut_scene_data.has_value()) {
+        return;
+      }
+      const auto& scene = *cut_scene_data;
+      setup_cut_bodies_base(smp, sample_time, true);
+      apply_cut_bodies_with_lookat();
+      drive_cut_lookat_at(smp, scene, sample_time);
+      // Rebuild the layers so the refreshed LookAt weights/time are applied.
+      setup_cut_bodies_base(smp, sample_time, true);
+      apply_cut_bodies_with_lookat();
+    };
+    const auto simulate_lookat_to = [&](double target_time) {
+      if (!cut_scene_data.has_value() || !cut_requested) {
+        return;
+      }
+      const auto& scene = *cut_scene_data;
+      const double fps = scene.fps > 0.0 ? scene.fps : 30.0;
+      const double step = 1.0 / fps;
+      while (lookat_simulated_time + step <= target_time + 1e-9) {
+        const double sim_time = lookat_simulated_time + step;
+        const auto sim_sample = dao::world::sample_playback(
+            scene, sim_time, cut_has_stage ? &*cut_stage_data : nullptr,
+            cut_stage_placement, cut_ground_height, cut_actor_height);
+        setup_cut_bodies_base(sim_sample, sim_time, false);
+        apply_cut_bodies_with_lookat();
+        drive_cut_lookat_at(sim_sample, scene, sim_time);
+        lookat_simulated_time = sim_time;
+      }
+    };
     if (cut_requested && cut_sample.has_value() && cut_scene_data.has_value()) {
       cut_sample = dao::world::sample_playback(
           *cut_scene_data, cut_time, cut_has_stage ? &*cut_stage_data : nullptr,
@@ -7698,37 +8455,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // next to ``--offscreen`` (stem_0000.bmp, stem_0001.bmp, ...).
       HudMeshes cut_subtitle_meshes;
       int last_cut_line_strref = 0;
+      reset_cut_lookat();
       for (int frame = 0; frame < cut_frames; ++frame) {
         const double frame_time = cut_time + static_cast<double>(frame) / cut_fps;
         cut_sample = dao::world::sample_playback(
             *cut_scene_data, frame_time, cut_has_stage ? &*cut_stage_data : nullptr,
             cut_stage_placement, cut_ground_height, cut_actor_height);
-        for (auto& actor_body : animated_actors) {
-          if (actor_body == nullptr || actor_body->cut_actor_tag.empty()) {
-            continue;
-          }
-          const dao::world::ActorSample* actor_sample = nullptr;
-          if (actor_body->cut_actor_index >= 0 &&
-              static_cast<std::size_t>(actor_body->cut_actor_index) < cut_sample->actors.size()) {
-            actor_sample = &cut_sample->actors[static_cast<std::size_t>(actor_body->cut_actor_index)];
-          }
-          if (actor_sample == nullptr) {
-            continue;
-          }
-          actor_body->cut_actor_visible = actor_sample->visible;
-          actor_body->world = Mat4::multiply(
-              y_up_to_z_up(), dao::render::placement_matrix(actor_sample->position,
-                                                            actor_sample->orientation));
-          apply_cut_body_layers(*actor_body, *actor_sample, frame_time);
-          if (cut_scene_data.has_value()) {
-            const auto actor_index = static_cast<std::size_t>(actor_body->cut_actor_index);
-            if (actor_index < cut_scene_data->actors.size()) {
-              update_cut_face_pose(*actor_body, cut_scene_data->actors[actor_index],
-                                   frame_time);
-            }
-          }
-          actor_body->apply_cut_layers();
-        }
+        simulate_lookat_to(frame_time);
+        refresh_cut_bodies_final(*cut_sample, frame_time);
         const auto to_render = [](const std::array<double, 3>& value) {
           return std::array<double, 3>{value[0], value[2], -value[1]};
         };
@@ -7819,6 +8553,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       co_return 0;
     }
 
+    if (cut_requested && cut_sample.has_value() && cut_scene_data.has_value()) {
+      reset_cut_lookat();
+      simulate_lookat_to(cut_time);
+      refresh_cut_bodies_final(*cut_sample, cut_time);
+    }
     draw_scene(projection, {render_eye[0], render_eye[1], render_eye[2]},
                {render_target[0], render_target[1], render_target[2]});
 
@@ -8321,6 +9060,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (cut_scene_data->duration > 0.0 && cut_play_time > cut_scene_data->duration) {
             cut_play_time = 0.0;
             wrapped = true;
+            reset_cut_lookat();
             cut_voice_triggered.clear();
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
             if (cut_audio) {
@@ -8333,27 +9073,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           cut_sample = dao::world::sample_playback(
               *cut_scene_data, cut_play_time, cut_has_stage ? &*cut_stage_data : nullptr,
               cut_stage_placement, cut_ground_height, cut_actor_height);
-          for (auto& actor_body : animated_actors) {
-            if (actor_body == nullptr || actor_body->cut_actor_tag.empty() ||
-                actor_body->cut_actor_index < 0 ||
-                static_cast<std::size_t>(actor_body->cut_actor_index) >=
-                    cut_sample->actors.size()) {
-              continue;
-            }
-            const auto& actor_sample = cut_sample->actors[static_cast<std::size_t>(
-                actor_body->cut_actor_index)];
-            actor_body->cut_actor_visible = actor_sample.visible;
-            actor_body->world = Mat4::multiply(
-                y_up_to_z_up(),
-                dao::render::placement_matrix(actor_sample.position, actor_sample.orientation));
-            apply_cut_body_layers(*actor_body, actor_sample, cut_play_time);
-            const auto actor_index = static_cast<std::size_t>(actor_body->cut_actor_index);
-            if (actor_index < cut_scene_data->actors.size()) {
-              update_cut_face_pose(*actor_body, cut_scene_data->actors[actor_index],
-                                   cut_play_time);
-            }
-            actor_body->apply_cut_layers();
-          }
+          simulate_lookat_to(cut_play_time);
+          refresh_cut_bodies_final(*cut_sample, cut_play_time);
           const auto cut_to_render = [](const std::array<double, 3>& value) {
             return std::array<double, 3>{value[0], value[2], -value[1]};
           };

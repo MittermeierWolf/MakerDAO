@@ -25,6 +25,13 @@ struct ClipSample {
   double weight = 0.0;
 };
 
+struct HeadtrackSample {
+  int target_actor_id = -1;
+  double turn_speed = 1.0;
+  bool realign_start = false;
+  bool realign_cont = false;
+};
+
 struct ActorSample {
   int index = 0;
   std::string tag;
@@ -39,6 +46,7 @@ struct ActorSample {
   int speak_strref = 0;
   std::string speak_lipsync_set;
   std::string speak_vo_bank;
+  std::optional<HeadtrackSample> headtrack;
 };
 
 struct PlaybackSample {
