@@ -57,6 +57,40 @@ void test_curve_semantics() {
   bezier.points.push_back(CurvePoint{2.0, 10.0});
   bezier.tangents.push_back(CurveTangent{0, 2.0 / 3.0, 0.0, 4.0 / 3.0, 10.0});
   CHECK_NEAR(curve_value_at(bezier, 1.0), 5.0F, 1e-3F);
+
+  CHECK_NEAR(curve_slope_at(linear, 1.0), 5.0F, 1e-4F);
+  CHECK(curve_slope_at(step, 1.0) == 0.0F);
+  CHECK_NEAR(curve_slope_at(bezier, 1.0), 7.5F, 1e-2F);
+}
+
+void test_orientation_follows_curve() {
+  CutScene scene;
+  scene.duration = 4.0;
+  scene.fps = 30;
+  CutActor actor;
+  actor.tag = "A";
+  actor.index = 1;
+  CutTrack move;
+  move.type_id = 17;
+  move.start = 0.0;
+  move.end = 10.0;
+  move.curves.push_back(linear_curve(0.0, 0.0, 10.0, 20.0));
+  move.curves.push_back(constant_curve(0.0));
+  move.curves.push_back(constant_curve(0.0));
+  CutTrack follow;
+  follow.type_id = 39;
+  follow.start = 0.0;
+  follow.end = 10.0;
+  actor.tracks.push_back(move);
+  actor.tracks.push_back(follow);
+  scene.actors.push_back(actor);
+  const PlaybackSample sampled = sample_playback(scene, 1.0, nullptr);
+  const auto& orientation = sampled.actors[0].orientation;
+  const double half = -90.0 * (3.14159265358979323846 / 360.0);
+  CHECK_NEAR(orientation[0], 0.0, 1e-5);
+  CHECK_NEAR(orientation[1], 0.0, 1e-5);
+  CHECK_NEAR(orientation[2], std::sin(half), 1e-4);
+  CHECK_NEAR(orientation[3], std::cos(half), 1e-4);
 }
 
 void test_playback_sampling() {
@@ -507,6 +541,7 @@ void test_camera_look_at_amendments() {
 int main() {
   try {
     test_curve_semantics();
+    test_orientation_follows_curve();
     test_playback_sampling();
     test_conversation_camera_turn_offset_handoff();
     test_headtracking_sample();

@@ -39,7 +39,64 @@ float solve_parameter(const float points[4][2], float time) {
   return mid;
 }
 
+float bezier_derivative(const float points[4][2], float time) {
+  const float s = solve_parameter(points, time);
+  float term = ((3.0F - s * 12.0F) + s * 9.0F * s) * points[1][1];
+  term += points[0][1] * ((s * 6.0F - 3.0F * s * s) - 3.0F);
+  term += points[2][1] * (s * 6.0F - s * 9.0F * s);
+  term += points[3][1] * (3.0F * s * s);
+  return term;
+}
+
 }  // namespace
+
+float curve_slope_at(const CurveKey& curve, double t) {
+  const auto count = curve.points.size();
+  if (count <= 1) {
+    return 0.0F;
+  }
+  float time = static_cast<float>(t);
+  const float first_time = static_cast<float>(curve.points[0].a);
+  const float last_time = static_cast<float>(curve.points[count - 1].a);
+  if (time <= first_time) {
+    time = first_time;
+  } else if (time >= last_time) {
+    time = last_time;
+  }
+  std::size_t index = 0;
+  for (std::size_t i = 1; i < count; ++i) {
+    if (static_cast<float>(curve.points[i].a) >= time) {
+      index = i - 1;
+      break;
+    }
+  }
+  const std::size_t next = index + 1;
+  const float segment =
+      static_cast<float>(curve.points[next].a) - static_cast<float>(curve.points[index].a);
+  if (segment <= 1e-6F) {
+    return 0.0F;
+  }
+  const CurveTangent* tangent = index < curve.tangents.size() ? &curve.tangents[index] : nullptr;
+  const int kind = tangent != nullptr ? tangent->kind : 0;
+  if (kind == 0) {
+    float controls[4][2];
+    controls[0][0] = static_cast<float>(curve.points[index].a);
+    controls[0][1] = static_cast<float>(curve.points[index].b);
+    controls[1][0] = tangent != nullptr ? static_cast<float>(tangent->in_a) : 0.0F;
+    controls[1][1] = tangent != nullptr ? static_cast<float>(tangent->in_b) : 0.0F;
+    controls[2][0] = tangent != nullptr ? static_cast<float>(tangent->out_a) : 0.0F;
+    controls[2][1] = tangent != nullptr ? static_cast<float>(tangent->out_b) : 0.0F;
+    controls[3][0] = static_cast<float>(curve.points[next].a);
+    controls[3][1] = static_cast<float>(curve.points[next].b);
+    return bezier_derivative(controls, time) / segment;
+  }
+  if (kind == 1) {
+    const float v0 = static_cast<float>(curve.points[index].b);
+    const float v1 = static_cast<float>(curve.points[next].b);
+    return (v1 - v0) / segment;
+  }
+  return 0.0F;
+}
 
 float curve_value_at(const CurveKey& curve, double t) {
   const float time = static_cast<float>(t);

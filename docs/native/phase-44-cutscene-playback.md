@@ -553,6 +553,21 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.16 — `OrientationFollowsCurve` (39) and `Curve::SlopeAt`
+
+- Implemented `curve_slope_at` Python/native from DAODecomp
+  `Curve::SlopeAt` (0x007D2760) and `Bezier::DerivativeAt` (0x007CCF90):
+  linear, Bezier (same control/segment formula as the engine), step 0.
+- `ActionMoveSpline` (17) now records `travelSlope` from curves 0..2; active
+  `ActionOrientationFollowsCurve` (39, category 13) overrides stage-local
+  orientation with `yaw_pitch_roll(ToAngle(travelSlope), 0, 0)` before GAD
+  animation (20) is applied. Python and native stay in lockstep; digest format
+  unchanged, actor orientation values change where type 39 is active.
+- **Verified:** unit tests `test_curve_slope_linear_step_and_bezier` /
+  `test_orientation_follows_move_spline_travel_slope` and native
+  `test_orientation_follows_curve`; `compare_cutplay --limit 150` 150 checked,
+  0 mismatches; `ctest` 41/41; `pytest` 455 passed / 17 skipped.
+
 ## Phase 44.15 — cut-only `creatureResRef` fallback
 
 - Cut actors with no area mapping/role/template now fall back to the `.utc`

@@ -20,6 +20,7 @@ constexpr int kActionActiveCamera = 11;
 constexpr int kActionCameraFov = 13;
 constexpr int kActionMoveSpline = 17;
 constexpr int kActionRotate = 18;
+constexpr int kActionOrientationFollowsCurve = 39;
 constexpr int kActionFrameBufferEffect = 19;
 constexpr int kActionSpeakLine = 23;
 constexpr int kActionHeadtracking = 28;
@@ -438,6 +439,30 @@ PlacementSample actor_placement(const CutScene& scene, const CutActor& actor,
         const double roll = curve_or(track, 2, t, 0.0);
         ori = quat_mul(ori, yaw_pitch_roll(yaw, pitch, roll));
       }
+    }
+  }
+  // ActionMoveSpline records travelSlope = SlopeAt(curve 0..2) and
+  // ActionOrientationFollowsCurve (category 13) turns the stage-local
+  // orientation to ToAngle(travelSlope).
+  Vec3 travel_slope{0.0, 0.0, 0.0};
+  for (const auto& track : actor.tracks) {
+    if (track.type_id != kActionMoveSpline || track.start > t + kTimeEpsilon) {
+      continue;
+    }
+    if (!active_at(track, t) && track.end >= t) {
+      continue;
+    }
+    const double sample_time = std::min(std::max(t, track.start), track.end);
+    Vec3 slope{0.0, 0.0, 0.0};
+    for (std::size_t i = 0; i < 3 && i < track.curves.size(); ++i) {
+      slope[i] = static_cast<double>(curve_slope_at(track.curves[i], sample_time));
+    }
+    travel_slope = slope;
+  }
+  for (const auto& track : actor.tracks) {
+    if (track.type_id == kActionOrientationFollowsCurve && active_at(track, t)) {
+      const double angle = std::atan2(-travel_slope[0], travel_slope[1]) * (180.0 / 3.14159);
+      ori = yaw_pitch_roll(angle, 0.0, 0.0);
     }
   }
   PlacementSample result;
