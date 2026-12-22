@@ -2897,15 +2897,38 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.10 — caller-supplied active party and conversation owner)
+
+- **Viewer cast context:** added `--party <slot0>,<slot1>,...` (engine
+  `activePartyIds` order; slot 0 leader/PLAYER unless `--player` overrides)
+  and `--owner <area tag|utc>`. `HENCH:<resname>` scans slots 1.. by `.utc`
+  `Tag` (fallback resref) and binds a placed area creature tag or synthetic
+  template; `HENCHMAN <n>` uses slot n; unselected companions stay hidden.
+  Explicit owner binds matching area creature tag or executable `.utc`; invalid
+  explicit owner hides OWNER with an error; nearest-creature <=8 m fallback
+  remains for no `--owner`.
+- **Verified:** `113410` with `--party
+  player_placeholder_human_m,gen00fl_alistair,gen00fl_dog --owner
+  arl110cr_hannah` mapped explicit owner at 0.276 m, bound dog+Alistair, hid 8
+  unselected companions; `400105.cut` bound `HENCHMAN 1/2/3` via slots 1/2/3.
+- **Still open:** automatic game roster/conversation owner feeding (real saved
+  game state); flags are the exact runtime context interface.
+- **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ### Active
 
 - **Reminder — party selection / cutscene cast:** cut files list every possible
   companion (`HENCH:` tags; `HENCHMAN n` slots); the viewer hides conditional
-  party actors by default because the active party is game state. When party
-  selection/roster lands, pass `CCParty::activePartyIds` into the cut view so
-  `HENCH:<tag>` resolves by tag and `HENCHMAN n` by slot, and resolve `OWNER`
-  from the conversation owner id instead of the nearest-creature fallback
-  (currently 50/60 sampled cuts within 8 m; displaced stages stay unmapped).
+  party actors by default because the active party is game state. The viewer
+  now accepts the exact runtime context via `--party
+  <slot0>,<slot1>,...` (`CCParty::activePartyIds` order; `--player` overrides
+  slot 0) and `--owner <area tag|utc>` (phase 44.10): `HENCH:<tag>` resolves
+  by tag from slot 1, `HENCHMAN n` by slot n, `OWNER` binds the explicit area
+  creature/template, and unselected companions stay hidden. When saved-game
+  party/roster and conversation context land they should feed these values
+  automatically; until then the no-context OWNER fallback is the nearest
+  creature within 8 m (50/60 sampled cuts; displaced stages stay unmapped).
 - **Reminder — ambient NPCs in cut playback (resolved phase 44.7):**
   `113410_hannah_bless.cut`'s 17 actors are MASTER, four cameras, OWNER, PLAYER
   and `HENCH:gen00fl_*` companions only; the praying Chantry NPCs visible in the

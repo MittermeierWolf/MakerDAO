@@ -4658,6 +4658,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // ``--cut-role <tag|role>=<utc>`` spawns a cut role actor (e.g. PLAYER) from
   // that creature template; repeatable.
   std::vector<std::pair<std::string, std::string>> cut_roles;
+  // ``--part:`` active party in engine slot order (``CCParty::activePartyIds``):
+  // slot 0 is the leader/PLAYER template, slots 1.. are companions used for
+  // ``HENCH:<resname>`` (scans from slot 1 by creature tag) and
+  // ``HENCHMAN <n>`` (slot n).  ``--player`` overrides the slot-0 template.
+  std::vector<std::string> party_templates;
+  // ``--owner <tag|utc>`` resolves the conversation owner explicitly (tag of
+  // an area creature, else a .utc template); empty keeps the nearest-creature
+  // fallback when the conversation owner is not available.
+  std::string requested_owner;
   // ``--player <utc>`` spawns the origin's creature as the visible walking body
   // (``player_placeholder_human_m`` etc); empty keeps the old camera-only view.
   std::string player_template;
@@ -4812,6 +4821,41 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         co_return 2;
       }
       cut_roles.emplace_back(spec.substr(0, equals), spec.substr(equals + 1));
+    } else if (argument == "--party" && index + 1 < argc) {
+      std::string spec = argv[++index];
+      std::size_t start = 0;
+      while (start <= spec.size()) {
+        const std::size_t comma = spec.find(',', start);
+        std::string entry = spec.substr(start, comma == std::string::npos
+                                                    ? std::string::npos
+                                                    : comma - start);
+        while (!entry.empty() && (entry.front() == ' ' || entry.front() == '\t')) {
+          entry.erase(entry.begin());
+        }
+        while (!entry.empty() && (entry.back() == ' ' || entry.back() == '\t')) {
+          entry.pop_back();
+        }
+        if (entry.size() > 4 && lower_text(entry.substr(entry.size() - 4)) == ".utc") {
+          entry.resize(entry.size() - 4);
+        }
+        if (!entry.empty()) {
+          party_templates.push_back(entry);
+        }
+        if (comma == std::string::npos) {
+          break;
+        }
+        start = comma + 1;
+      }
+    } else if (argument == "--owner" && index + 1 < argc) {
+      requested_owner = argv[++index];
+      while (!requested_owner.empty() &&
+             (requested_owner.back() == '\0' || requested_owner.back() == ' ')) {
+        requested_owner.pop_back();
+      }
+      if (requested_owner.size() > 4 &&
+          lower_text(requested_owner.substr(requested_owner.size() - 4)) == ".utc") {
+        requested_owner.resize(requested_owner.size() - 4);
+      }
     } else {
       std::cerr << "dao-area-view: unknown argument " << argument << '\n';
       co_return 2;
@@ -5472,6 +5516,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     std::vector<std::pair<std::string, std::string>> effective_roles = cut_roles;
     if (cut_requested && !player_template.empty()) {
       effective_roles.emplace_back("PLAYER", player_template);
+    } else if (cut_requested && !party_templates.empty()) {
+      effective_roles.emplace_back("PLAYER", party_templates.front());
     }
     // Resolve a cub node name (``pose_0``, ``transition_8_0``) to its parsed
     // .ani, caching animations for the lifetime of the render.
@@ -5621,6 +5667,53 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         creatures.push_back(&object);
       }
     }
+    std::vector<std::pair<std::string, std::string>> active_party;
+    std::map<std::string, std::string> template_tag_cache;
+    {
+      const auto template_tag = [&](const std::string& utc) -> std::string {
+        const auto cached = template_tag_cache.find(utc);
+        if (cached != template_tag_cache.end()) {
+          return cached->second;
+        }
+        std::string tag;
+        const auto res = manager.resolve(utc + ".utc");
+        if (!res.missing() &&
+            !(res.winner->version && *res.winner->version == "V2.2")) {
+          try {
+            const auto doc = dao::gff3::parse_gff3(manager.read_resolution(res),
+                                                   res.winner->name);
+            if (doc.root != nullptr) {
+              const auto* tag_field = doc.root->find("Tag");
+              if (tag_field != nullptr) {
+                if (const auto* text = std::get_if<std::string>(&tag_field->value.storage)) {
+                  tag = *text;
+                  const auto nul = tag.find('\0');
+                  if (nul != std::string::npos) {
+                    tag.resize(nul);
+                  }
+                }
+              }
+            }
+          } catch (const std::exception&) {
+            tag.clear();
+          }
+        }
+        template_tag_cache.emplace(utc, lower_text(tag));
+        return template_tag_cache[utc];
+      };
+      for (const auto& utc : party_templates) {
+        const std::string tag = template_tag(utc);
+        active_party.emplace_back(tag.empty() ? lower_text(utc) : tag, utc);
+      }
+      if (cut_requested && !active_party.empty()) {
+        std::cout << "cut party " << active_party.size() << " member(s):";
+        for (std::size_t i = 0; i < active_party.size(); ++i) {
+          std::cout << " [" << i << "] " << active_party[i].first << '='
+                    << active_party[i].second;
+        }
+        std::cout << '\n';
+      }
+    }
     if (cut_sample.has_value()) {
       cut_role_objects.reserve(cut_sample->actors.size());
       for (std::size_t slot = 0; slot < cut_sample->actors.size(); ++slot) {
@@ -5669,42 +5762,129 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             mapping_tag_lower.rfind("hench:", 0) == 0 ||
             mapping_tag_lower.rfind("henchman ", 0) == 0 ||
             tag_lower.rfind("hench:", 0) == 0 || tag_lower.rfind("henchman ", 0) == 0;
-        if (conditional_hench && template_resref.empty()) {
-          // Party slots are resolved by CCParty activePartyIds in the engine
-          // (Conversation::ResolveObjectTag); without party selection the
-          // unmapped HENCH* actor has no visible model.
-          cut_hidden_slots.insert(slot);
-          std::cout << "cut hide " << actor_tag_trim
-                    << " (party companion; no active party supplied)\n";
-          continue;
-        }
         // OWNER resolves to the conversation owner, or nearest plain tag to
-        // it. Without a conversation, bind OWNER to the nearest active area
-        // creature at the actor's sampled world position (Hannah here).
+        // it. Without a conversation/--owner, bind OWNER to the nearest
+        // active area creature at the actor's sampled world position.
         const bool owner_mapping = mapping_tag_lower == "owner" || tag_lower == "owner";
         const AreaObject* area_binding = nullptr;
         double binding_distance = 0.0;
-        if (owner_mapping) {
-          double best = 1.0e30;
-          for (const auto& candidate : area.objects) {
-            if (candidate.kind != "creature" || !candidate.template_resref) {
-              continue;
+        bool owner_explicit = false;
+        bool from_party = false;
+        std::string hench_resname;
+        if (conditional_hench && template_resref.empty()) {
+          // Party slots resolve like Conversation::ResolveObjectTag:
+          // HENCH:<resname> scans activePartyIds from slot 1 by creature tag;
+          // HENCHMAN <n> uses activePartyIds[n].  A placed area creature with
+          // that tag is bound directly when the active party has no template.
+          const auto starts_with = [](const std::string& text, const char* prefix) {
+            return text.rfind(prefix, 0) == 0;
+          };
+          int henchman_slot = -1;
+          if (starts_with(mapping_tag_lower, "hench:")) {
+            hench_resname = mapping_tag_lower.substr(6);
+          } else if (starts_with(tag_lower, "hench:")) {
+            hench_resname = tag_lower.substr(6);
+          } else if (starts_with(mapping_tag_lower, "henchman ")) {
+            try {
+              henchman_slot = std::stoi(mapping_tag_lower.substr(9));
+            } catch (const std::exception&) {
+              henchman_slot = -1;
             }
-            if (candidate.active.has_value() && !*candidate.active) {
-              continue;
-            }
-            const double dx = actor.position[0] - candidate.position[0];
-            const double dy = actor.position[1] - candidate.position[1];
-            const double dz = actor.position[2] - candidate.position[2];
-            const double square = dx * dx + dy * dy + dz * dz;
-            if (square < best) {
-              best = square;
-              area_binding = &candidate;
-              binding_distance = std::sqrt(square);
+          } else if (starts_with(tag_lower, "henchman ")) {
+            try {
+              henchman_slot = std::stoi(tag_lower.substr(9));
+            } catch (const std::exception&) {
+              henchman_slot = -1;
             }
           }
-          if (area_binding != nullptr && binding_distance > 8.0) {
-            area_binding = nullptr;
+          if (!hench_resname.empty()) {
+            for (std::size_t member = 1; member < active_party.size(); ++member) {
+              if (active_party[member].first == hench_resname ||
+                  lower_text(active_party[member].second) == hench_resname) {
+                template_resref = active_party[member].second;
+                from_party = true;
+                break;
+              }
+            }
+          } else if (henchman_slot > 0 &&
+                     static_cast<std::size_t>(henchman_slot) < active_party.size()) {
+            template_resref = active_party[static_cast<std::size_t>(henchman_slot)].second;
+            from_party = true;
+          }
+          if (template_resref.empty() && !hench_resname.empty()) {
+            for (const auto& candidate : area.objects) {
+              if (candidate.kind != "creature" || !candidate.template_resref ||
+                  lower_text(candidate.tag.value_or("")) != hench_resname) {
+                continue;
+              }
+              area_binding = &candidate;
+              break;
+            }
+          }
+          if (from_party) {
+            std::cout << "cut party " << actor_tag_trim << " -> template="
+                      << template_resref << '\n';
+          }
+          if (template_resref.empty() && area_binding == nullptr) {
+            // No active party member and no placed creature for this slot.
+            cut_hidden_slots.insert(slot);
+          std::cout << "cut hide " << actor_tag_trim
+                    << " (party companion; no active party supplied)\n";
+          continue;
+          }
+        }
+        if (owner_mapping) {
+          if (!requested_owner.empty()) {
+            owner_explicit = true;
+            const std::string owner_lower = lower_text(requested_owner);
+            for (const auto& candidate : area.objects) {
+              if (candidate.kind != "creature" || !candidate.template_resref) {
+                continue;
+              }
+              if (lower_text(candidate.tag.value_or("")) != owner_lower) {
+                continue;
+              }
+              area_binding = &candidate;
+              const double dx = actor.position[0] - candidate.position[0];
+              const double dy = actor.position[1] - candidate.position[1];
+              const double dz = actor.position[2] - candidate.position[2];
+              binding_distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+              break;
+            }
+            if (area_binding == nullptr && template_resref.empty()) {
+              const auto owner_res = manager.resolve(requested_owner + ".utc");
+              if (!owner_res.missing() &&
+                  !(owner_res.winner->version && *owner_res.winner->version == "V2.2")) {
+                template_resref = requested_owner;
+              } else {
+                std::cerr << "dao-area-view: --owner " << requested_owner
+                          << " matches no area creature tag or readable .utc; OWNER hidden\n";
+                cut_hidden_slots.insert(slot);
+                continue;
+              }
+            }
+          } else {
+            double best = 1.0e30;
+            for (const auto& candidate : area.objects) {
+              if (candidate.kind != "creature" || !candidate.template_resref) {
+                continue;
+              }
+              if (candidate.active.has_value() && !*candidate.active) {
+                continue;
+              }
+              const double dx = actor.position[0] - candidate.position[0];
+              const double dy = actor.position[1] - candidate.position[1];
+              const double dz = actor.position[2] - candidate.position[2];
+              const double square = dx * dx + dy * dy + dz * dz;
+              if (square < best) {
+                best = square;
+                area_binding = &candidate;
+                binding_distance = std::sqrt(square);
+              }
+            }
+            if (area_binding != nullptr && binding_distance > 8.0) {
+              area_binding = nullptr;
+            }
           }
         } else if (!mapping_tag_lower.empty() && mapping_tag_lower != "player" &&
                    mapping_tag_lower.rfind("hench", 0) != 0) {
@@ -5736,8 +5916,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (!object_tag.empty()) {
             cut_object_alias[object_tag] = slot;
             std::cout << "cut map " << actor_tag_trim << " -> " << *area_binding->tag
-                      << " (" << (owner_mapping ? "nearest owner" : "mapping tag") << " "
-                      << binding_distance << " m)\n";
+                      << " (" << (owner_mapping
+                                      ? (owner_explicit ? "explicit owner"
+                                                        : "nearest owner")
+                                      : "mapping tag")
+                      << " " << binding_distance << " m)\n";
             continue;
           }
         }
