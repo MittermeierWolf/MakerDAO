@@ -2806,17 +2806,20 @@ of reference and data.
   `test_headtracking_sample` pin window/flag/defaults; all previous cut
   sampler tests still pass.
 - **Engine LookAt in the viewer:** loads `look_at.gda` + `anim_base.gda` and
-  the additive `mh_c.b_lookcenter/up/down.ani` overlay clips; implements
-  `PartLookAtController` smoothing/speed/limits and `LookAt` target rotation
-  against skeleton `eyeLookAt` hook and target actor eye; appends the additive
-  layers to the cut skeleton. Eyes/body controllers have no clips in the
-  installed overlay; only Head clips exist. Still frames/`--cut-frames` replay
-  from t=0 at cut fps to reproduce the smoothing state; interactive shares and
-  resets state on loop.
+  the base V2.0 `humanoid_overlay.anb` (its V2.2 addin candidates stay opaque),
+  mapping `lookcenter/up/down` to `mh_o.headmid/high/low.ani` (head/neck bones)
+  and `lookeyescenter/up/down` to `mh_o.eyemid/high/low.ani` (eye bones). It
+  implements `PartLookAtController` smoothing/speed/limits and `LookAt` target
+  rotation against skeleton `eyeLookAt` hook and target actor eye and appends
+  the additive layers. The Body controller has no clips in the overlay.
+  Still frames/`--cut-frames` replay from t=0 at cut fps to reproduce the
+  smoothing state; interactive shares and resets state on loop.
 - **Verified visually:** `113410_hannah_bless.cut` (PLAYER headtracking target
-  OWNER from 0.998 s): Vulkan t=0 vs t=2 shows the player's head/upper torso
-  turned toward Hannah, no deformation; `--cut-frames 5 --cut-fps 0.5` wrote
-  frames 0/2/4/6/8 normally (2.8 s). 1:1 addresses/algorithms and hashes in
+  OWNER from 0.998 s): Vulkan t=0 vs t=2 shows the player's head/neck turning
+  toward Hannah while the torso/shoulders stay upright, no deformation (the
+  first attempt used `humanoid_ranged_overlay.anb`'s torso-bending `mh_c.b_look*`
+  clips and was replaced with the correct overlay); `--cut-frames 5 --cut-fps
+  0.5` wrote frames 0/2/4/6/8 normally (2.8 s). 1:1 addresses/algorithms and hashes in
   `docs/reverse-engineering/phase-44-cutscene-playback.md`.
 - **Open remainder:** `realignStart`/`realignCont` actor orientation realign
   path; `da_dof`/`da_bloom`; action category precedence remaining;
