@@ -243,8 +243,10 @@ coordinates are already in the area frame and no stage transform is applied.
   `collision_scene.height_at`, native `height_below`), tries ceiling `z + 2.0`
   then `z + 100000.0`, and leaves the pose unchanged when the trace misses (the
   engine's failed trace or absent physics scene).  A 300-cut sample has 1,736
-  type-38 tracks, 1,727 of them active `0..1e10`.  The engine's collision mask
-  and the `basePosition` bookkeeping in `ActionSnapToWalkmesh::Update` are not
+  type-38 tracks, 1,727 of them active `0..1e10`.  The viewer's `.phy`
+  trace now applies query mask `0x24` and the `collisionMask & 0x01000000` hit
+  filter (phase 44.13; `.opf` static-scene triangles stay unfiltered).  The
+  `basePosition` bookkeeping in `ActionSnapToWalkmesh::Update` is still not
   reproduced: the sampled frame result (the grounded z) is what is modeled.
 * **ActionShake (type 20)** runs at category 50 (after placement/animation).
   Its constructor builds three 100 Hz noise tables from `start`/`stop`, the
@@ -790,6 +792,13 @@ Read from DAODecomp `src/Conversation/Cutscene.cpp`:
   `cos(10° * 0.017453279346227646 / 2)` and skips accepting when the existing
   offset is within the 10° tolerance; `realigned = third != null`;
   `SetEyePlacement` stores the accepted `eyeOffsetRotation` and sets dirty.
+* **Correction (phase 44.13):** `Actor::Advance` clears `realignWanted`,
+  `realignSkipsToleranceTest` and `realignForced` at the start of every frame
+  before iterating actions; they are not sticky across frames. Only a
+  `realignCont` active track re-sets `realignWanted` each frame, `realignStart`
+  sets all three for the action's first frame, and `time < 0.0001` sets them
+  on the first frame. The viewer now resets the flags per `drive_cut_lookat_at`
+  frame (recorded after the initial sticky implementation).
 * `LookAt::GetModelEyePlacement` (`src/Animation/LookAt.cpp:217`) computes the
   eye offset from the eye hook world rotation:
   `outUp = conj(eyeRotation=objectOrientation) * hookWorldRotation *
@@ -808,17 +817,41 @@ Read from DAODecomp `src/Conversation/Cutscene.cpp`:
   call `LookAt::Apply(step, false)` at the cut FPS and set `movedThisStep = 1`.
 * Viewer implementation (phase 44.12): `dao-area-view.cpp` parses hook rotation
   (6048), stores `eye_hook_model_rotation` from each posed skeleton parent,
-  keeps per-LookAt `eye_offset_rotation`/realign flags, runs the category-20
-  realign boundary for every actor with a type-28 track (including the initial
-  t=0 update and realignCont active windows), applies `realignStart` at action
-  start, and sets `eye_orientation = actorOrientation * eyeOffsetRotation`
-  before `RecomputeTargetRotation`. `DAO_LOOKAT_DEBUG` prints the realign
-  state/offset. Verified on `113410_hannah_bless.cut` (PLAYER t=2 offset
-  `(-0.0095, 0.0179, 0.0107, 0.9997)` ≈ 1.1°) and
-  `400668_friend_leaves.cut` (PLAYER/OWNER/coa100cr_nidafriend with
-  realignStart+realignCont=255); frames render normally in software and Vulkan.
+  keeps per-LookAt `eye_offset_rotation`/realign flags, resets the flags at the
+  start of each simulated frame (matching `Actor::Advance`), runs the
+  category-20 realign boundary for every actor with a type-28 track (including
+  the initial t=0 update and active `realignCont` windows), applies
+  `realignStart` at action start, and sets
+  `eye_orientation = actorOrientation * eyeOffsetRotation` before
+  `RecomputeTargetRotation`. `DAO_LOOKAT_DEBUG` prints the realign state/offset.
+  Verified on `113410_hannah_bless.cut` (PLAYER offset after t=0 update
+  `(-0.0209, 0.0147, 0.0045, 0.9997)` stays constant with no realign flags)
+  and `400668_friend_leaves.cut` (PLAYER/OWNER/coa100cr_nidafriend with
+  realignStart+realignCont=255 update each frame); frames render normally in
+  software and Vulkan.
 * CLI fix: `--party` without a value now reports the expected comma-separated
   active-party syntax instead of being treated as an unknown argument.
+
+## Cutscene walkmesh trace collision mask (phase 44.13)
+
+Read from DAODecomp `src/Conversation/Cutscene.cpp:4287`
+(`Actor::TraceGroundHeight`, `0x007D8EB0`) and
+`src/Physics/PhysicsScene.cpp:2513` (`PhysicsScene::RaycastAllRay`,
+`0x0082E830`):
+* `TraceGroundHeight` casts down from `(x, y, z + range)` with
+  `RaycastAllRay(..., mask = 0x24, 0)`, keeps the highest hit, and discards
+  hits where `GetFlagByte(hit->collisionMask) & 1` (i.e. `collisionMask`
+  bit `0x01000000` is set). `SetQueryMask` puts the query mask into
+  `NxGroupsMask.bits0` (other bits zero).
+* Measured over 400 non-`_ll`/`_lc` `.phy` entries (504 shapes): masks are
+  `0x82002020` ×278 (selected by `0x24`, high flag 0), `0x80010000` ×168
+  (not selected by `0x24`), `0x81000002` ×47 (character bit `0x2`, high flag
+  `0x01000000` set), `0x80000100` ×11 (not selected). The viewer's
+  `append_phy_soup` now applies `(mask & 0x24) != 0 && (mask & 0x01000000) == 0`
+  instead of the old `(mask & (0x20 | 0x10000)) != 0`, which wrongly included
+  the 168 `0x80010000` shapes. `.opf` static-scene soup remains unfiltered
+  because its XML `group` is not mapped to these collision-mask bits; record
+  that as the remaining trace-filter gap.
 
 ## Recorded unknowns
 
@@ -844,9 +877,11 @@ Read from DAODecomp `src/Conversation/Cutscene.cpp`:
 * Extraction of the `.fxe` assets: all index entries are readable V2.0 in the
   base installation; V2.2 addin `face.erf`/`toolsface.erf` entries stay
   opaque per the DLC rule.
-- `ActionSnapToWalkmesh` (type 38) and the `JumpToPlace` walkmesh snap use a
-  caller-supplied triangle-soup down-trace; the engine's collision mask `0x24`
-  and high-mask-byte hit filter are not modeled (all soup triangles count).
+- `ActionSnapToWalkmesh` (type 38) and `JumpToPlace` walkmesh snap use a
+  caller-supplied triangle-soup down-trace; the `.phy` path now applies the
+  engine query mask `0x24` and high-byte `0x01000000` hit filter (phase 44.13),
+  while the `.opf` static-scene soup still contributes all its triangles
+  because its XML group is not mapped to those mask bits.
 - Camera-rig look-at amendments are implemented from `ApplyLookAtPitch` /
   `ApplyLookAtHeight` with an optional actor-height callback defaulting to the
   engine fallback 1.75; the viewer supplies appearance-row heights (the

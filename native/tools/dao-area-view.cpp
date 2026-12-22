@@ -2566,9 +2566,13 @@ void append_phy_soup(CollisionSoup& soup, const ResourceManager& manager,
     if (!shape.mesh || shape.mesh->vertices.empty() || shape.mesh->triangles.empty()) {
       continue;
     }
-    // Static level collision only: measured bits are 0x20/0x10000 for level
-    // geometry and 0x2 for actor shapes.
-    if ((shape.collision_mask & (0x20U | 0x10000U)) == 0) {
+    // Actor::TraceGroundHeight raycasts downward with query mask 0x24 and
+    // discards hits whose collisionMask high-byte bit 0 is set
+    // (GetFlagByte(collisionMask) & 1, i.e. 0x01000000).  Shapes not selected
+    // by 0x24 (e.g. non-walkable 0x80010000 level geometry) do not support
+    // cutscene walkmesh snapping.
+    if ((shape.collision_mask & 0x24U) == 0 ||
+        (shape.collision_mask & 0x01000000U) != 0) {
       continue;
     }
     const auto shape_orientation = shape.rotation;
@@ -8429,6 +8433,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         auto& look = body->look_at_state;
         la_start_parts(look, *look_at_resources);
+        // Actor::Advance clears the realign flags at the start of each frame
+        // before category boundaries; only this frame's boundary/action can
+        // set them again.
+        look.realign_wanted = false;
+        look.realign_skips_tolerance = false;
+        look.realign_forced = false;
         // Actor::UpdateBetweenCategories at category 20:
         //   time < 0.0001 with any headtracking action sets wanted/forced
         //   (player state 5 also skips the tolerance test);

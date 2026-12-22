@@ -2963,6 +2963,20 @@ of reference and data.
   precedence beyond sampled categories, real saved-game party/owner auto-feed,
   and cut/placeable scripts driving ambient NPCs beyond ambient patterns.
 
+### Completed (phase 44.13 — realign flag lifetime and walkmesh trace mask)
+
+- **Corrected realign state lifetime:** reset `realignWanted`,
+  `realignSkipsToleranceTest`, `realignForced` each simulated frame per
+  `Actor::Advance`; only t=0, `realignStart` first frame, and active
+  `realignCont` windows arm them. Verified 113410 offset stays fixed after its
+  t=0 update and 400668 active realignStart+realignCont updates every frame.
+- **Walkmesh trace filter:** viewer `append_phy_soup` uses engine query mask
+  `0x24` and skips collision-mask bit `0x01000000`, excluding the 168
+  `0x80010000` shapes that were wrongly included; measured over 504 shapes in
+  400 `.phy` files. `.opf` static scene stays unfiltered (remaining gap).
+- **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ### Active
 
 - **Reminder — party selection / cutscene cast:** cut files list every possible
