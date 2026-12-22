@@ -533,6 +533,26 @@ two-shot of OWNER and PLAYER with both actors grounded.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+## Phase 44.13 — realign flag lifetime and walkmesh trace mask
+
+- **Correction:** `Actor::Advance` clears `realignWanted`,
+  `realignSkipsToleranceTest`, and `realignForced` at the start of each frame.
+  `dao-area-view` now resets them per simulated frame: the initial t=0 update
+  and `realignStart` first-frame update happen once, `realignCont` re-arms
+  each active frame, and flags without cont no longer stay sticky. Verified on
+  `113410` (PLAYER t=2 offset remains `(-0.0209, 0.0147, 0.0045, 0.9997)`) and
+  `400668` (active `realignStart+realignCont` updates each frame).
+- **Walkmesh trace filter:** `append_phy_soup` now uses the engine's
+  `TraceGroundHeight` query mask `0x24` and skips collision-mask bit
+  `0x01000000` (`GetFlagByte(...) & 1`), matching `RaycastAllRay`.
+  Measured 504 `.phy` shapes: `0x82002020` ×278 accepted, `0x80010000` ×168
+  previously wrongly accepted now excluded, `0x81000002` ×47 high-flag
+  character shapes excluded, `0x80000100` ×11 excluded. `.opf` static-scene
+  soup remains unfiltered (XML group not mapped).
+- **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
+  `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
+
 ## Open
 
 - Camera-rig look-at amendments (`looking_at_type` 1/2/3:
