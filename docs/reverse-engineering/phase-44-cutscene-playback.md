@@ -577,16 +577,26 @@ Read from DAODecomp (`src/Conversation/Cutscene.cpp`, `src/Animation/LookAt.cpp`
 * `anim_base.gda` (`packages/core/data/2da.erf`, sha256
   `2f8094bd41d99a9d9b7b8cf5b32e36735a69c9631493083c4b06116d0abcf822`) maps
   anim ids to names (`0x7a398af9`): 4..9 Look [Body] Center/Up/Down,
-  12..14 Look Eyes Center/Up/Down. `humanoid_ranged_overlay.anb`
-  (`packages/core/data/anims.erf`, sha256
-  `b4566c6fc428ff9473d9143c8660fb2dd90e9f7d69b1b875ec7a5251e0bf30dc`)
-  loads exactly three overlay clips:
-  `lookcenter` -> `mh_c.b_lookcenter.ani` (`fa22583c...`),
-  `lookup` -> `mh_c.b_lookup.ani` (`fa94dae1...`),
-  `lookdown` -> `mh_c.b_lookdown.ani` (`5de92839...`), each additive, 3.0333 s,
-  channels `lowerback/chest/chest1/chest2_rotation`. No `lookbody*` or
-  `lookeyes*` `.ani` exists under that prefix, so in this data only the Head
-  controller has clips (`HasAnimationById` false for body/eyes).
+  12..14 Look Eyes Center/Up/Down. The humanoid overlay tree named by
+  `apr_base.gda` column `0x4375dac6` is `humanoid_overlay.anb`
+  (`packages/core/data/anims.erf`; base V2.0 copy sha256
+  `957380c87f6ed86cf9f7dce2a4ed63fb8a217a03183a266f14082555e9e4ddd2`; the
+  V2.2 addin candidates are never read) and loads these nodes/clips:
+  - `lookcenter` -> `mh_o.headmid.ani` (`002a54a0...`), `lookup` ->
+    `mh_o.headhigh.ani` (`9f017b8b...`), `lookdown` ->
+    `mh_o.headlow.ani` (`bea2f677...`); additive, 6.0 s, channels
+    `head_rotation`, `neck1_rotation`, `neck_rotation` (this is the real head
+    controller, so torso bones do **not** move);
+  - `lookeyescenter` -> `mh_o.eyemid.ani` (`815b9477...`), `lookeyesup` ->
+    `mh_o.eyehigh.ani` (`80881827...`), `lookeyesdown` ->
+    `mh_o.eyelow.ani` (`c3a410c1...`); additive, 6.0333 s, channels
+    `eye_left_rotation`, `eye_right_rotation`;
+  - there is no `lookbodycenter/up/down` node in `humanoid_overlay.anb`, so
+    the Body controller still has no clips (`HasAnimationById` false), while
+    Head and Eyes do. (An earlier implementation mistakenly used
+    `humanoid_ranged_overlay.anb`'s `mh_c.b_look*` clips, which animate
+    `lowerback/chest/chest1/chest2_rotation` and rotated the whole torso; the
+    overlay is now resolved to the real `humanoid_overlay.anb`.)
 * `PartLookAtController::Update` (`0x007F53E0`): clamps the target quaternion's
   yaw/pitch to `TurnLimit` (mix of allowed pitch/yaw by axis Z weight); picks
   angular speed by dot4(rotation, target) mapped between fastCos/slowCos and
@@ -596,7 +606,8 @@ Read from DAODecomp (`src/Conversation/Cutscene.cpp`, `src/Animation/LookAt.cpp`
   the clip range; computes centre=1-up (pitch>0) or 1-down (pitch<=0) and
   `time = sweepLength * (yaw-minAnimYaw)/(maxAnimYaw-minAnimYaw) + 1/30`.
   `NormalizedToClipTime` (`0x007F53C0`) and `StartClips` (`0x007F5A20`) use
-  `sweepLength = centreLengthMs*0.001 - 1/30` (= 3.0 s here).
+  `sweepLength = centreLengthMs*0.001 - 1/30` (5.9667 s for the 6.0 s head
+  clips, 6.0 s for the 6.0333 s eye clips).
 * `LookAt::Apply` (`0x006CA990`) applies body (followBody=0), head
   (followHead=1), eyes (followEyes=1): each `ApplyPart` multiplies the target
   quaternion by the inverse of the controller rotation; `LookAt::Enable`
@@ -608,13 +619,16 @@ Read from DAODecomp (`src/Conversation/Cutscene.cpp`, `src/Animation/LookAt.cpp`
   +/-90. Eye placement is the model crust hook id 5 (`eyeLookAt`), fallback
   id 6 then 1; `GetModelPlacement` returns eye position.
 * Viewer implementation (phase 44.6): `native/tools/dao-area-view.cpp` loads
-  `look_at.gda`/`anim_base.gda` and the three `mh_c.b_look*` clips, binds the
-  additive layers to the skeleton (they hit `lowerback/chest/chest1/chest2`),
-  derives eye placement from skeleton node `eyeLookAt` transformed by the actor
-  sample, reproduces the smoothing/weights and 1/fps substep timing, and for
-  arbitrary still/cut-frame times replays the cut from t=0 to match the
-  LookAt state. `113410_hannah_bless.cut` at t=2 shows the player's head and
-  upper torso turning toward Hannah (side-by-side render check).
+  `look_at.gda`/`anim_base.gda`, the base V2.0 `humanoid_overlay.anb` and the
+  six additive `mh_o.head*` / `mh_o.eye*` clips, binds the layers to the
+  skeleton (head/neck and eye bones), derives eye placement from skeleton node
+  `eyeLookAt` transformed by the actor sample, reproduces the
+  smoothing/weights and 1/fps substep timing, and for arbitrary still/cut-frame
+  times replays the cut from t=0 to match the LookAt state. The V2.2 addin
+  copies of `humanoid_overlay.anb` stay opaque; the loader picks the first
+  non-V2.2 candidate. `113410_hannah_bless.cut` at t=2 shows the player's
+  head/neck turning toward Hannah while the torso/shoulders stay upright
+  (side-by-side render check).
 * The canonical playback encoding gained optional headtrack fields
   (active flag, target id, turn speed, realign flags) in both Python and C++;
   digest constants quoted in phase 44.1–44.5 are historical (pre-44.6).
@@ -627,9 +641,10 @@ Read from DAODecomp (`src/Conversation/Cutscene.cpp`, `src/Animation/LookAt.cpp`
   general.
 - `da_dof`/`da_bloom` frame-buffer effects are parsed but not rendered;
   `da_colorfade` is implemented. Head tracking (28) is implemented (phase
-  44.6); its `realignStart`/`realignCont` actor orientation realignment is not
-  applied, and the eye-placement hook falls back to `eyeLookAtBase`/`headBase`
-  when `eyeLookAt` is absent.
+  44.6) with the real `humanoid_overlay.anb` head/neck and eye clips; its
+  `realignStart`/`realignCont` actor orientation realignment is not applied,
+  and the eye-placement hook falls back to `eyeLookAtBase`/`headBase` when
+  `eyeLookAt` is absent.
 * Voice playback, lip-sync/facial animation (`ActionSpeakLine` 23 / `AnimateFace`
   44 with FaceFX `.fxe`/`.fxa`) are implemented in the viewer (phase 44.4);
   `_f` suffix existence uses an FSB sample-presence proxy for the un-decoded

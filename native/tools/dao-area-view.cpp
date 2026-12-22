@@ -492,8 +492,11 @@ struct VoiceAudioOutput {
 //   PartLookAtController::Update 0x007F53E0, NormalizedToClipTime 0x007F53C0
 //   LookAt::StartPartClips 0x006C9EF0, Apply 0x006CA990, RecomputeTargetRotation
 //   0x006CA250, ApplyPart 0x006CA150, Enable 0x006CAB00.
-// The humanoid overlay tree (humanoid_ranged_overlay.anb) loads the additive
-// clips named lookcenter/lookup/lookdown; lookbody*/lookeyes* have no clips.
+// The humanoid overlay tree (apr_base 0x4375dac6 -> humanoid_overlay.anb; read
+// the base V2.0 candidate, never the opaque V2.2 addin copy) supplies
+// lookcenter/lookup/lookdown -> mh_o.headmid/high/low.ani (head/neck bones)
+// and lookeyescenter/up/down -> mh_o.eyemid/high/low.ani (eye bones).
+// Look body* has no clip in this overlay.
 // ---------------------------------------------------------------------------
 constexpr double kLookAtDegToRad = 3.14159 / 180.0;
 
@@ -701,15 +704,32 @@ struct LaGdaTable {
   return fallback;
 }
 
+[[nodiscard]] bool la_read_payload_non_v22(const ResourceManager& manager,
+                                           const std::string& name,
+                                           std::vector<std::byte>& bytes) {
+  const auto resolution = manager.resolve(name);
+  for (const auto& candidate : resolution.candidates) {
+    if (candidate.version && *candidate.version == "V2.2") {
+      continue;  // protected addin payload stays opaque
+    }
+    try {
+      bytes = dao::content::read_entry_payload(manager.root() / candidate.container,
+                                               candidate.name);
+      return true;
+    } catch (const std::exception&) {
+    }
+  }
+  return false;
+}
+
 [[nodiscard]] std::optional<dao::world::Animation> la_load_look_at_clip(
     const ResourceManager& manager, const std::string& resource) {
-  const auto resolution = manager.resolve(resource);
-  if (resolution.missing() ||
-      (resolution.winner->version && *resolution.winner->version == "V2.2")) {
+  std::vector<std::byte> bytes;
+  if (!la_read_payload_non_v22(manager, resource, bytes)) {
     return std::nullopt;
   }
   try {
-    return dao::world::parse_ani(manager.read_resolution(resolution), resource);
+    return dao::world::parse_ani(bytes, resource);
   } catch (const std::exception&) {
     return std::nullopt;
   }
@@ -721,6 +741,23 @@ struct LaGdaTable {
   const auto anim_base = la_read_gda(manager, "anim_base.gda");
   if (!look_at || !anim_base) {
     return std::nullopt;
+  }
+  // The appearance overlay tree named by apr_base 0x4375dac6 for humanoids is
+  // humanoid_overlay.anb; its base V2.0 copy supplies the real LookAt clips
+  // (headmid/high/low, eyemid/high/low). The V2.2 addin candidate is skipped.
+  std::vector<std::byte> overlay_bytes;
+  if (!la_read_payload_non_v22(manager, "humanoid_overlay.anb", overlay_bytes)) {
+    return std::nullopt;
+  }
+  dao::world::CubTree overlay_tree;
+  try {
+    overlay_tree = dao::world::parse_cub(overlay_bytes, "humanoid_overlay.anb");
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  std::map<std::string, std::string> overlay_clips;
+  for (const auto& node : overlay_tree.nodes) {
+    overlay_clips[lower_text(node.name)] = node.clip;
   }
   std::map<int, std::string> anim_names;
   for (const auto& row : anim_base->rows) {
@@ -776,16 +813,23 @@ struct LaGdaTable {
       if (found == anim_names.end() || found->second.empty()) {
         return false;
       }
-      // humanoid_ranged_overlay.anb loads these three overlay clips.
-      const std::string resource = "mh_c.b_" + found->second + ".ani";
-      dest = la_load_look_at_clip(manager, resource);
+      const auto clip_it = overlay_clips.find(lower_text(found->second));
+      if (clip_it == overlay_clips.end() || clip_it->second.empty()) {
+        return false;
+      }
+      dest = la_load_look_at_clip(manager, clip_it->second);
       return dest.has_value();
     };
     const bool centre_ok = load_for_row(part.centre_row, part.centre_clip);
     load_for_row(part.up_row, part.up_clip);
     load_for_row(part.down_row, part.down_clip);
     part.has_clips = centre_ok;
-    part.sweep_length = centre_ok ? part.centre_clip->length - (1.0 / 30.0) : 0.0;
+    const double centre_length =
+        centre_ok && part.centre_clip
+            ? part.centre_clip->length
+            : (part.up_clip ? part.up_clip->length
+                            : (part.down_clip ? part.down_clip->length : 0.0));
+    part.sweep_length = centre_ok ? centre_length - (1.0 / 30.0) : 0.0;
   }
   resources.loaded = true;
   return resources;

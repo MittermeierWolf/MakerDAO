@@ -379,18 +379,21 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` is 0 mismatches. Old digest constants in earlier
   sections of this doc are historical (pre-44.6).
 - **Viewer:** loads `look_at.gda`/`anim_base.gda` (`packages/core/data/2da.erf`)
-  and the additive `mh_c.b_lookcenter/up/down.ani` overlay clips
-  (`packages/core/data/anims.erf`), runs the decompiled `LookAt` /
+  and the base V2.0 `humanoid_overlay.anb` (`packages/core/data/anims.erf`),
+  which maps `lookcenter/up/down` to `mh_o.headmid/high/low.ani`
+  (head/neck bones) and `lookeyescenter/up/down` to `mh_o.eyemid/high/low.ani`
+  (eye bones); the V2.2 addin copies stay opaque. Runs the decompiled `LookAt` /
   `PartLookAtController` smoothing against each actor's `eyeLookAt` hook and
-  target actor eye, and appends the three additive layers to the cut pose. For
+  target actor eye, and appends the additive layers to the cut pose. For
   stills and `--cut-frames`, the viewer first replays the cut from t=0 at cut
   fps (1/fps substeps) so the head-tracking state is the engine's at that time;
   interactive playback shares the state and resets it on loop.
-- **Observed:** 80-cut / 693 type-28 tracks; only Head controller has clips
-  (body/eyes have none under `mh_c.b_`). `113410_hannah_bless.cut`: OWNER
-  target -1 from 0.697 s, PLAYER target OWNER from 0.998 s; rendered Vulkan
-  t=0 vs t=2 shows the player's head/upper torso turn toward Hannah with no
-  pose deformation. Frames render via `--cut-frames 5 --cut-fps 0.5` and
+- **Observed:** 80-cut / 693 type-28 tracks; Head and Eyes have clips, Body
+  has none. `113410_hannah_bless.cut`: OWNER target -1 from 0.697 s, PLAYER
+  target OWNER from 0.998 s; rendered Vulkan t=0 vs t=2 shows the player's
+  head/neck turning toward Hannah with the torso/shoulders upright (earlier
+  using `humanoid_ranged_overlay.anb`'s torso clips rotated the whole torso and
+  was corrected). Frames render via `--cut-frames 5 --cut-fps 0.5` and
   interactive Vulkan path unchanged.
 - **Tests / validation:** new `test_headtracking_active_window_and_defaults`
   (Python) and `test_headtracking_sample` (native) pin window/flag/default
