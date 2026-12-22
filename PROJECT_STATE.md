@@ -2977,6 +2977,18 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.20 — equipped cut weapons)
+
+- Equipped main/offhand weapons from `.utc` `Equip_ItemList` primary set now
+  resolve via item variation tables (`w_<slot>_<code><suffix>_0.mmh`) and
+  attach to parent skeleton `Prop01`/`Prop02`; visibility follows latest
+  type-41 `ActionDrawWeapon` draw flags. Verified 418933 spawns 11 hurlock
+  weapons (swords/maces/axe/bow/shield) with hand transforms; frame
+  `weapons_cut.bmp`; sheathed placement and baseitems column-hash mapping
+  remain open.
+- **Validation:** `ctest` 41/41, `pytest` 455 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ### Completed (phase 44.19 — static model `ActionLinkToActor`)
 
 - Static model cut actors (arrows/props) now follow active `LinkToActor` (27)
