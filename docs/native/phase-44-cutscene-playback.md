@@ -304,6 +304,54 @@ two-shot of OWNER and PLAYER with both actors grounded.
   trigger time, not a polled sound position), and automatic role templates
   from campaign/origin data.
 
+## Phase 44.5 — cut NPC mapping, software hair tint and Vulkan cut frames
+
+- **Cut cast mapping.**
+  * `HENCH:`/`HENCHMAN ` actors are now hidden unless `--cut-role` supplies a
+    template, matching `Conversation::ResolveObjectTag` / `CutscenePlayer::Bind`
+    (see the RE phase-44 section). `113410_hannah_bless.cut` now shows only
+    OWNER and PLAYER instead of all ten potential companions.
+  * `OWNER` is bound to the nearest active area creature to its sampled world
+    position (limit 8 m; printed as `cut map OWNER -> ... (nearest owner X m)`).
+    For `113410_hannah_bless.cut` this is `arl110cr_hannah` (0.276 m), replacing
+    the placeholder even when `--cut-role OWNER=player_placeholder_*` is still
+    passed. `--cut-role OWNER=<real utc>` overrides the auto mapping.
+  * Plain mapping tags resolve to the nearest active area creature with that
+    tag, and cut-only actors keep the explicit/auto suffix `.utc` fallback
+    (`cut_actor_index` uses the sample array position, not the actor id).
+  * Probe over 60 cuts with `OWNER`: 50 bind a creature within 8 m; displaced
+    stages (`100954.cut` 37.9 m, `115952.cut` 9.8 m) do not bind (no invented
+    owner). This is a viewer approximation until conversation context exists;
+    **reminder: party selection / active party state** is required to decide
+    which `HENCH` companions belong in cutscenes (and to resolve `HENCHMAN n`
+    slots automatically). See Open below.
+- **Software hair tint fix.** `SoftwareBackend::rasterise_triangle` fell through
+  from the luminance-tint branch into the ordinary `texel * tint` branch, which
+  overwrote the hair colour with raw packed texels (purple/blue hair). The
+  ordinary branch is now the final `else`. New test
+  `test_hair_luminance_tint_not_overwritten` in `render_tests.cpp` pins it.
+  Measured on the `113410_hannah_bless.cut` frame: 0 blue/purple pixels in
+  software and Vulkan (was 8,945 in software), and the side-by-side shows both
+  backends agreeing (Hannah's grey hair, player's dark brown hair). Normal area
+  renders (walk test) get the same fix.
+- **Vulkan cut frames.** The cut camera path left the framing heuristic's
+  `distance` at `inf` from cut-role bounds; `near_plane` became `inf`, so
+  the projection's z row was NaN. The software rasteriser ignored z, but
+  Vulkan clipped the entire frame (a flat clear-colour image). Cut scenes now
+  skip the actor/room framing heuristics and force a finite distance before
+  near/far. Verified: `dao-area-view ... --cut ... --backend vulkan --offscreen`
+  writes a full frame; `--cut-frames 2` writes numbered Vulkan frames;
+  `--backend vulkan --interactive` cut playback ran 60 frames headless (dummy
+  SDL), triggered the line and decoded voice.
+- **Validation:** `compare_cutplay --limit 30` 0 mismatches (sampler digests
+  unchanged); `compare_facefx --limit 5` 23 pairs 0 mismatches; `ctest` 41/41;
+  `pytest` 451 passed / 17 skipped.
+- **Reminder for the future:** when party selection/roster exists, feed the
+  active party (the engine's `CCParty::activePartyIds`) to the cut viewer so
+  `HENCH` actors resolve by `tagText` and `HENCHMAN n` by slot, and use the
+  conversation owner id for `OWNER` instead of the nearest-creature
+  approximation.
+
 ## Validation
 
 - `dao-cutplay` on `113900.cut`: area `arl150ar_tavern`, stage `lloyd_tavern.stg`,

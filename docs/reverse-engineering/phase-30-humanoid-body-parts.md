@@ -286,7 +286,10 @@ Implemented: `DrawItem.tint[4]` (multiplied into the texel by the software backe
 `load_tint()` in the viewer reading `<id>.tnt` → field `14000`, and
 `dao-view --hair-tint t3_har_bln`. Applied only to hair materials
 (declaration with `hair`, e.g. `HairAlpha.mat`): hair comes out blonde instead of white,
-skin intact. Vulkan does not apply the tint yet (the software path is the reference).
+skin intact. Vulkan also applies the tint since phase 36 (the earlier note that
+Vulkan ignored it is stale); the software branch's luminance result was being
+overwritten by the ordinary texel*tint path until phase 44.5 fixed it (that
+was the purple/blue hair bug).
 
 `hair_tints.gda` is development residue (Red/Green/Blue → `.tnt`), not the
 color table.

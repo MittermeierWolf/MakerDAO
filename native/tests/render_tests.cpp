@@ -117,6 +117,38 @@ void test_lit_shading_uses_view_normal() {
   CHECK(dim_pixel != nullptr && dim_pixel[0] == 50);
 }
 
+void test_hair_luminance_tint_not_overwritten() {
+  // Packed hair textures store strand data (not colour): the luminance branch
+  // must colour them with the tint. This regressed when the ordinary
+  // texel*tint path ran after the luminance branch and overwrote its colour
+  // (purple/blue hair in the software backend).
+  Texture packed;
+  packed.width = 1;
+  packed.height = 1;
+  packed.rgba = {119, 34, 255, 255, 119, 34, 255, 255,
+                 119, 34, 255, 255, 119, 34, 255, 255};
+  auto quad = full_quad(0.5F);
+  SoftwareBackend backend;
+  backend.begin_frame(4, 4, Color{0, 0, 0, 255});
+  DrawItem hair;
+  hair.mesh = &quad;
+  hair.texture = &packed;
+  hair.lit = false;
+  hair.tint_luminance = true;
+  hair.tint[0] = 1.0F;
+  hair.tint[1] = 1.0F;
+  hair.tint[2] = 1.0F;
+  backend.draw(hair);
+  const auto surface = backend.resolve();
+  const auto* pixel = surface.pixel(2, 2);
+  CHECK(pixel != nullptr);
+  const int luminance = static_cast<int>((0.299F * 119 + 0.587F * 34 + 0.114F * 255));
+  CHECK(pixel[0] >= luminance - 2 && pixel[0] <= luminance + 2);
+  CHECK(pixel[1] >= luminance - 2 && pixel[1] <= luminance + 2);
+  CHECK(pixel[2] >= luminance - 2 && pixel[2] <= luminance + 2);
+  CHECK(pixel[2] < 150);  // not the raw packed 255 blue channel
+}
+
 void test_determinism() {
   SoftwareBackend first;
   SoftwareBackend second;
@@ -142,6 +174,7 @@ int main() {
     test_quad_fills_and_z_orders();
     test_texture_sampling();
     test_lit_shading_uses_view_normal();
+    test_hair_luminance_tint_not_overwritten();
     test_determinism();
     std::cout << "render tests passed\n";
     return 0;

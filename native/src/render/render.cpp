@@ -505,11 +505,15 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
         // Lighting belongs here too: this branch used to multiply by the tint
         // only, so every textured surface came out unlit while the GPU path
         // shaded it. That mismatch looked like a Vulkan bug in the area viewer.
-        const auto tinted = [&](std::uint8_t channel, int slot) {
-          return static_cast<std::uint8_t>(std::clamp(
-              static_cast<float>(channel) * item.tint[slot] * light * lm[slot], 0.0F, 255.0F));
-        };
-        colour = Color{tinted(texel[0], 0), tinted(texel[1], 1), tinted(texel[2], 2), 255};
+        // (Must be the final else: when the hair luminance branch ran, this
+        // block overwrote its colour with raw packed-texel purple/magenta.)
+        else {
+          const auto tinted = [&](std::uint8_t channel, int slot) {
+            return static_cast<std::uint8_t>(std::clamp(
+                static_cast<float>(channel) * item.tint[slot] * light * lm[slot], 0.0F, 255.0F));
+          };
+          colour = Color{tinted(texel[0], 0), tinted(texel[1], 1), tinted(texel[2], 2), 255};
+        }
       } else {
         colour = Color{static_cast<std::uint8_t>(std::clamp(item.colour.r * light * lm[0], 0.0F, 255.0F)),
                        static_cast<std::uint8_t>(std::clamp(item.colour.g * light * lm[1], 0.0F, 255.0F)),

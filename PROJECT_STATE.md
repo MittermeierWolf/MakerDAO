@@ -2765,8 +2765,47 @@ of reference and data.
   `docs/native/phase-44-cutscene-playback.md` (phase 44.4 notes, validation,
   open).
 
+### Completed (phase 44.5 — cut NPC mapping, software hair tint and Vulkan cut frames)
+
+- **Cut cast:** `HENCH:`/`HENCHMAN` actors are hidden unless a `--cut-role`
+  template supplies them (matching `CCParty::activePartyIds` resolution);
+  `OWNER` maps to the nearest active area creature within 8 m (in
+  `113410_hannah_bless.cut`, `arl110cr_hannah` at 0.276 m, overriding
+  `player_placeholder_*` role fallbacks); plain mapping tags alias their area
+  creature; the synthetic auto cast is limited to non-party cut-only actors.
+  Probe: 50 of 60 sampled cuts bind `OWNER` within 8 m; displaced stages do not
+  bind rather than inventing an owner.
+- **Hair colour:** software rasteriser's luminance-tint branch was overwritten
+  by the ordinary `texel * tint` branch (purple/blue hair, 8,945 purple pixels
+  in the cut test frame). Fixed with a final `else` in `render.cpp`; new
+  `render_tests` case `test_hair_luminance_tint_not_overwritten`. Software and
+  Vulkan now agree on Hannah's grey hair and the player's brown hair; 0
+  purple/blue pixels in both.
+- **Vulkan cut frames:** cut camera heuristics produced `distance = inf` →
+  `near_plane = inf` → NaN z-row in the projection, which clipped all Vulkan
+  draws (software ignored z). Cut scenes now skip the actor/room framing
+  heuristics and use a finite distance. `--cut ... --backend vulkan --offscreen`,
+  `--cut-frames`, and `--backend vulkan --interactive` cut playback all produce
+  frames; headless 60-frame interactive run triggered line 113410 and decoded
+  voice (513,792 frames, peak 16,947).
+- **Reminder (documented in RE/native phase-44 and here):** party selection /
+  active-party roster is still future work. `HENCH:<tag>` resolution and
+  `HENCHMAN n` slots need the real active party; `OWNER` needs the conversation
+  owner id for cuts whose stage is displaced from the area creature. Do not
+  treat the nearest-creature fallback as exact production behaviour.
+- **Verified:** `ctest` 41/41 (render test expanded), `pytest` 451 passed /
+  17 skipped; `compare_cutplay --limit 30` 0 mismatches; `compare_facefx
+  --limit 5` 23/23. Docs updated in both phase-44 files and phase-30 hair note.
+
 ### Active
 
+- **Reminder — party selection / cutscene cast:** cut files list every possible
+  companion (`HENCH:` tags; `HENCHMAN n` slots); the viewer hides conditional
+  party actors by default because the active party is game state. When party
+  selection/roster lands, pass `CCParty::activePartyIds` into the cut view so
+  `HENCH:<tag>` resolves by tag and `HENCHMAN n` by slot, and resolve `OWNER`
+  from the conversation owner id instead of the nearest-creature fallback
+  (currently 50/60 sampled cuts within 8 m; displaced stages stay unmapped).
 - `apr_base` `10050` head is the **decapitation stump**
   (`hf_hed_dcp_0.msh`, submesh `HF_HED_DCP_NeckM1`, material `uh_hed_dcp`) and
   stays **out** of the assembly — including it was my error, corrected: a
