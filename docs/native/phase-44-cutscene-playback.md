@@ -572,6 +572,25 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.28 — `.mop` presets and default origin player
+
+- Parse character-creator `.mop` morphs in `read_head_morph` (`0x59e6`
+  scalar overrides, `0x59e7` vec4 overrides, `0x59ee` texture overrides,
+  defaults from `face.mat.xml`); flatten scalar index semantics for
+  `g_vFacialHairWeights` (2x4), `mml_fAgeBlendWeight` (6x4) and
+  `mml_vTintMaskColours` (10x4).
+- `dao-area-view --player-morph <mop|mor>` overrides the player head recipe;
+  `dao-game` origins pass `HM_CPS_P01.mop` / `EM_CPS_P01.mop` /
+  `DM_CPS_P01.mop` (first presets in `chargenmorphcfg.xml`).
+- **Verified:** `DAO_MORPH_DEBUG` for `HM_CPS_P01.mop`: face
+  `uh_hed_dwfa_0d`, age `uh_hed_elfa_0d` w=0.72, hair colour
+  `(0.16,0.06,0.04)`, brow `(0,0,1,0)`, beard `(0,0.72,0,0.57)`; baked face
+  texture shows dark brows, clean upper lip, chin patch and cheek/jaw
+  stubble, matching the original Human Noble screenshot. `.mop` hair preset
+  render sheet `preset_sheet.jpg` identifies P01 as the original swept dark
+  hair. `ctest` 41/41, `pytest` 457 passed / 17 skipped, `compare_cutplay
+  --limit 30` 0 mismatches.
+
 ## Phase 44.27 — walk-mode player face pipeline
 
 - Extracted the `.mor` face layers into shared helpers (`FaceShadeInputs`,
