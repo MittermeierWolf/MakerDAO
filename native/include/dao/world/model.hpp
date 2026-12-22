@@ -36,6 +36,9 @@ struct ModelHierarchy {
   std::uint32_t bone_count = 0;
   std::vector<ModelSubmesh> submeshes;
   std::uint64_t digest = 0;
+  /// ``6248``: FaceFX actor blueprint name (e.g. ``humanfemale.fxa``) on a
+  /// morph head mesh; empty for ordinary body/prop hierarchies.
+  std::string facial_blueprint;
 
   /// Sub-mesh whose ``name`` matches ``chunk_name`` (case-insensitive).
   [[nodiscard]] const ModelSubmesh* submesh_for(std::string_view chunk_name) const noexcept;

@@ -247,6 +247,63 @@ with role templates and the new height + ground inputs
 (`native/build/scratch/cut113410_t10_after.bmp`) frames the over-the-shoulder
 two-shot of OWNER and PLAYER with both actors grounded.
 
+## Phase 44.4 — FaceFX VO lip-sync and interactive cut playback
+
+- **Readers/evaluator.** `native/include/dao/world/facefx.hpp` +
+  `native/src/world/facefx.cpp` mirror `src/dao_port/facefx.py`: BIOE 1710
+  `.fxa`/`.fxe` decoders, canonical FxActor/FxAnimSet/pose digests, curve
+  evaluation (`Hermite` default / linear mode 1), face graph pass
+  (`FxCompiledFaceGraph::Update`), bone pose evaluation and conversion
+  (z-up cm -> Y-up m, `(w,x,y,z)` -> `(x,z,y,-w)`). `dao-facefx` prints the
+  canonical digests, animation table and pose digests at `--time`.
+  `native/tools/compare_facefx.py` runs both implementations over the index:
+  **32 resource pairs (all readable `.fxa` × 20 sampled `.fxe`), 0 mismatches,
+  0 errors**; `tests/test_facefx.py` and `native/tests/facefx_tests.cpp` pin
+  smoothstep/linear curves, graph->bone conversion and canonical digests.
+- **Track/model data.** `.cut` now also reads `0x15bc` `fa_head_move` and
+  `0x15bd` `no_vo_in_game` on the SpeakLine/AnimateFace tracks; `.mmh` field
+  `6248` is exposed as `ModelHierarchy.facial_blueprint` in both languages
+  (`hf_uhm_basa_0.mmh` -> `humanfemale.fxa`, `hm_...` -> `humanmale.fxa`,
+  `ef_...` -> `elffemale.fxa`). These extra fields are not part of the existing
+  canonical digests.
+- **Viewer face rig.** Each cut role/body whose UHM head names a blueprint binds
+  the `.fxa` bones to the skeleton (`bind_face_rig`): BFS from `Neck` (level 0,
+  stopping at `headBase`), from `headBase` (level 1, stopping at `mouthBase`),
+  from `mouthBase` (level 2); 36 of 38 blueprint bones match the 104-node
+  humanoid skeleton. `update_cut_face_pose` picks the latest started
+  SpeakLine/AnimateFace on the actor, resolves `<strref>_m` (or `_f` when the
+  PLAYER template is female and the voice bank has a `_f.wav` sample),
+  evaluates the anim at `t - track.start + start_time` (clamped to
+  `anim.end_time`), and applies `rotation = faceRotation * localRotation`,
+  `translation += faceTranslation` to bound nodes at levels `>= fa_head_move`.
+  `ActionAnimateFace` (44) always uses `_m` and stays silent; `no_vo_in_game`
+  lines skip voice and face.
+- **Voice playback.** The interactive cut mode (`--cut ... --interactive`;
+  `--cut-subtitles` shows the line) opens an SDL 48 kHz stereo S16 audio device
+  (`SDL_QueueAudio`), finds the loose `<bank>.fsb` under
+  `modules/single player/audio/vo/en-us/vo/` (and addin dirs), reads the sample
+  with the native FSB reader and decodes its raw MP3 payload with libavcodec +
+  libswresample (`CMAKE` finds FFmpeg via pkg-config; LGPL, viewer only).
+  Trigger time is `track.start + max(0, -anim.start_time)` for a facial anim,
+  or `track.start` when no face player/anim exists; the clock loops at the cut
+  duration, Esc quits. Measured on `113410_hannah_bless.cut`: line text
+  `"Blessed art thou..."`, voice `arl110cr_hannah/113410_m` decodes to
+  **513,792 stereo frames (10.68 s) at 48 kHz, peak 16947**; interactive 90
+  frame headless run (`SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy`) printed
+  one line trigger and one voice. `model.py`/`model.cpp` expose the same
+  `6248` blueprint field (the Python reader uses `_optional_string`).
+- **Visual evidence.** `113410_hannah_bless.cut` rendered with
+  `OWNER/PLAYER/HENCHMAN 1=player_placeholder_human_m` at 640x360: static
+  t=1 face opens while t=0 is closed, and a 5-frame strip (t=0..2 s, 0.5 s
+  step) shows closed -> slightly open -> open -> closing -> closed with no
+  deformed geometry. (The role templates are placeholders; the cut's actors
+  otherwise use their mapped UHM/`humanmale.fxa`/`humanfemale.fxa` rigs.)
+- **Still open:** head tracking (28), `_f` event existence via FEV events
+  (currently FSB sample presence), real-time audio/video sync against a
+  sound instance's exact playback clock (viewer triggers on the computed
+  trigger time, not a polled sound position), and automatic role templates
+  from campaign/origin data.
+
 ## Validation
 
 - `dao-cutplay` on `113900.cut`: area `arl150ar_tavern`, stage `lloyd_tavern.stg`,
@@ -255,8 +312,15 @@ two-shot of OWNER and PLAYER with both actors grounded.
 - `compare_cutscene.py --limit 120`: 120 checks, 0 mismatches.
 - `compare_cutplay.py --limit 150`: 150 cuts × 5 times, 0 mismatches;
   cut digests and `.stg` digests also equal.
-- `ctest`: 40/40 (includes the `cutscene_playback` test);
-  `pytest`: 448 passed, 17 skipped.
+- `compare_facefx.py`: 32 pairs (all readable `.fxa` × sampled `.fxe`),
+  0 mismatches, 0 errors; native `dao-facefx` golden digests: `humanfemale.fxa`
+  `d3753feda0a00433`, `113410_m.fxe` `3a97c96b50b33c00`, pose t=0.3
+  `7dc5d47c7ef9967d`, t=1.0 `bb74610d9e6bb26f` (Python identical).
+- `ctest`: 41/41 (includes `facefx` and `cutscene_playback`);
+  `pytest`: 451 passed, 17 skipped.
+- FaceFX render/lip-sync evidence: `native/build/scratch/facefit_face_tile.png`
+  (5 frames, 113410 cut, mouth closed/open cycle, no deformation); interactive
+  cut mode audio decode `frames=513792 peak=16947`.
 
 ## Open
 
@@ -266,9 +330,10 @@ two-shot of OWNER and PLAYER with both actors grounded.
   template fall back to 1.75 m.
 - Auto-pick party/henchman templates for role actors from campaign/origin data
   (today the caller supplies `--cut-role`/`--player` templates).
-- Apply `da_dof`/`da_bloom` effects, voice playback and lip-sync/facial
-  animation (`ActionSpeakLine`/`ActionAnimateFace`) and head tracking as
-  sampled actions.
+- Apply `da_dof`/`da_bloom` effects and head tracking (28) as sampled actions.
+- Voice/lip-sync (FaceFX + FSB MP3 decode + subtitles) is implemented in the
+  viewer (phase 44.4); remaining: FEV event-existence for the rare `_f`
+  suffix, and using the real sound-instance clock for audio/face sync.
 - Settle action category ordering for overlapping actions; `cameraTurnOffset`
   from camera shake (`shake_type 1` adds its delta to the conversation turn
   offset, which is not sampled).

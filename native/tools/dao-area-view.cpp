@@ -52,6 +52,7 @@
 #include "dao/world/animation.hpp"
 #include "dao/world/cub.hpp"
 #include "dao/world/cutscene.hpp"
+#include "dao/world/facefx.hpp"
 #include "dao/world/cutscene_playback.hpp"
 #include "dao/world/stage.hpp"
 #include "dao/world/model.hpp"
@@ -75,6 +76,19 @@
 #include <SDL_vulkan.h>
 #endif
 
+#include "dao/audio/fsb.hpp"
+#include "dao/audio/adpcm.hpp"
+#ifdef DAO_HAVE_FFMPEG
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/avutil.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/opt.h>
+#include <libswresample/swresample.h>
+}
+#endif
+
 namespace fs = std::filesystem;
 using dao::content::ResourceManager;
 using dao::render::Mat4;
@@ -92,6 +106,329 @@ namespace {
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return text;
 }
+
+[[nodiscard]] std::filesystem::path find_voice_bank_path(const std::filesystem::path& root,
+                                                        std::string_view project) {
+  std::vector<std::filesystem::path> directories;
+  directories.emplace_back(root / "modules/single player/audio/vo/en-us/vo");
+  directories.emplace_back(root / "modules/single player/audio/vo/vo");
+  std::error_code error;
+  for (const auto& entry : std::filesystem::directory_iterator(root / "Addins", error)) {
+    if (!entry.is_directory(error)) {
+      continue;
+    }
+    directories.push_back(entry.path() / "module/audio/vo/en-us/vo");
+  }
+  if (error) {
+    std::error_code ignored;
+    for (const auto& entry : std::filesystem::directory_iterator(root / "Addins", ignored)) {
+      if (!entry.is_directory(ignored)) {
+        continue;
+      }
+      const auto addin = entry.path() / "module/audio/vo/en-us/vo" / (std::string(project) + ".fsb");
+      if (std::filesystem::is_regular_file(addin, ignored)) {
+        return addin;
+      }
+    }
+  }
+  std::string lower(project);
+  std::transform(lower.begin(), lower.end(), lower.begin(),
+                 [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+  for (const auto& directory : directories) {
+    for (const std::string& candidate : {std::string(project), lower}) {
+      const auto path = directory / (candidate + ".fsb");
+      if (std::filesystem::is_regular_file(path, error)) {
+        return path;
+      }
+    }
+  }
+  // Fallback: walk the tree for this bank name when the locale layout differs.
+  const auto wanted = lower + ".fsb";
+  std::error_code walk_error;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(
+           root, std::filesystem::directory_options::skip_permission_denied, walk_error)) {
+    if (walk_error) {
+      break;
+    }
+    if (!entry.is_regular_file(walk_error)) {
+      continue;
+    }
+    if (lower_text(entry.path().filename().string()) == wanted) {
+      return entry.path();
+    }
+  }
+  return {};
+}
+
+[[nodiscard]] std::optional<std::vector<std::byte>> read_file_bytes(
+    const std::filesystem::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    return std::nullopt;
+  }
+  input.seekg(0, std::ios::end);
+  const auto size = input.tellg();
+  input.seekg(0, std::ios::beg);
+  if (size <= 0) {
+    return std::vector<std::byte>{};
+  }
+  std::vector<std::byte> bytes(static_cast<std::size_t>(size));
+  input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  if (!input) {
+    return std::nullopt;
+  }
+  return bytes;
+}
+
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+/// Decode the raw MP3 frames of one FSB sample into interleaved stereo S16 at
+/// ``out_rate`` (FFmpeg libavcodec MP3 decoder + libswresample).
+[[nodiscard]] std::vector<std::int16_t> decode_mp3_payload(std::span<const std::byte> payload,
+                                                           int out_rate) {
+  std::vector<std::int16_t> pcm;
+  const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_MP3);
+  if (codec == nullptr) {
+    return pcm;
+  }
+  AVCodecContext* context = avcodec_alloc_context3(codec);
+  if (context == nullptr) {
+    return pcm;
+  }
+  AVCodecParserContext* parser = av_parser_init(codec->id);
+  AVPacket* packet = av_packet_alloc();
+  AVFrame* frame = av_frame_alloc();
+  SwrContext* swr = nullptr;
+  if (parser == nullptr || packet == nullptr || frame == nullptr ||
+      avcodec_open2(context, codec, nullptr) < 0) {
+    if (parser) av_parser_close(parser);
+    if (packet) av_packet_free(&packet);
+    if (frame) av_frame_free(&frame);
+    avcodec_free_context(&context);
+    return pcm;
+  }
+  const auto convert_frame = [&](AVFrame* decoded) {
+    if (swr == nullptr && decoded->ch_layout.nb_channels > 0 && decoded->sample_rate > 0) {
+      AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+      if (swr_alloc_set_opts2(&swr, &stereo, AV_SAMPLE_FMT_S16, out_rate, &decoded->ch_layout,
+                              static_cast<AVSampleFormat>(decoded->format),
+                              decoded->sample_rate, 0, nullptr) == 0) {
+        if (swr_init(swr) < 0) {
+          swr_free(&swr);
+        }
+      }
+    }
+    if (swr == nullptr) {
+      return;
+    }
+    const int capacity =
+        av_rescale_rnd(swr_get_delay(swr, decoded->sample_rate) + decoded->nb_samples, out_rate,
+                       decoded->sample_rate, AV_ROUND_UP);
+    if (capacity <= 0) {
+      return;
+    }
+    const std::size_t old_size = pcm.size();
+    pcm.resize(old_size + static_cast<std::size_t>(capacity) * 2);
+    std::uint8_t* out = reinterpret_cast<std::uint8_t*>(pcm.data() + old_size);
+    const int converted = swr_convert(swr, &out, capacity,
+                                      const_cast<const std::uint8_t**>(decoded->extended_data),
+                                      decoded->nb_samples);
+    if (converted > 0) {
+      pcm.resize(old_size + static_cast<std::size_t>(converted) * 2);
+    } else {
+      pcm.resize(old_size);
+    }
+  };
+  const auto drain_decoder = [&]() {
+    for (;;) {
+      const int result = avcodec_receive_frame(context, frame);
+      if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) {
+        break;
+      }
+      if (result < 0) {
+        break;
+      }
+      convert_frame(frame);
+      av_frame_unref(frame);
+    }
+  };
+  const auto send_packet = [&](const std::uint8_t* data, int size) {
+    av_packet_unref(packet);
+    if (av_new_packet(packet, size) == 0) {
+      std::memcpy(packet->data, data, static_cast<std::size_t>(size));
+      avcodec_send_packet(context, packet);
+      drain_decoder();
+    }
+  };
+  const std::uint8_t* input = reinterpret_cast<const std::uint8_t*>(payload.data());
+  std::size_t remaining = payload.size();
+  while (remaining > 0) {
+    std::uint8_t* parsed = nullptr;
+    int parsed_size = 0;
+    const int chunk = static_cast<int>(std::min<std::size_t>(remaining, 4096));
+    const int used = av_parser_parse2(parser, context, &parsed, &parsed_size, input, chunk,
+                                      AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
+    if (used < 0) {
+      break;
+    }
+    if (parsed_size > 0) {
+      send_packet(parsed, parsed_size);
+    }
+    input += used;
+    remaining -= static_cast<std::size_t>(used);
+    if (used == 0 && parsed_size == 0 && remaining > 0) {
+      ++input;
+      --remaining;
+    }
+  }
+  {
+    std::uint8_t* parsed = nullptr;
+    int parsed_size = 0;
+    av_parser_parse2(parser, context, &parsed, &parsed_size, nullptr, 0, AV_NOPTS_VALUE,
+                     AV_NOPTS_VALUE, 0);
+    if (parsed_size > 0) {
+      send_packet(parsed, parsed_size);
+    }
+  }
+  avcodec_send_packet(context, nullptr);
+  drain_decoder();
+  if (swr != nullptr) {
+    const int capacity = av_rescale_rnd(swr_get_delay(swr, out_rate) + 256, out_rate, out_rate,
+                                        AV_ROUND_UP);
+    const std::size_t old_size = pcm.size();
+    pcm.resize(old_size + static_cast<std::size_t>(capacity) * 2);
+    std::uint8_t* out = reinterpret_cast<std::uint8_t*>(pcm.data() + old_size);
+    const int converted = swr_convert(swr, &out, capacity, nullptr, 0);
+    if (converted > 0) {
+      pcm.resize(old_size + static_cast<std::size_t>(converted) * 2);
+    } else {
+      pcm.resize(old_size);
+    }
+    swr_free(&swr);
+  }
+  av_parser_close(parser);
+  av_packet_free(&packet);
+  av_frame_free(&frame);
+  avcodec_free_context(&context);
+  return pcm;
+}
+
+/// The samples of one loose voice bank, by lower-case name.
+[[nodiscard]] std::optional<dao::audio::FsbBank> read_voice_bank(
+    const std::filesystem::path& root, std::string_view project) {
+  const auto path = find_voice_bank_path(root, project);
+  if (path.empty()) {
+    return std::nullopt;
+  }
+  const auto bytes = read_file_bytes(path);
+  if (!bytes.has_value()) {
+    return std::nullopt;
+  }
+  try {
+    return dao::audio::read_fsb(*bytes);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+struct VoiceAudioOutput {
+  SDL_AudioDeviceID device = 0;
+
+  bool open(int rate = 48000) {
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+      return false;
+    }
+    SDL_AudioSpec wanted{};
+    wanted.freq = rate;
+    wanted.format = AUDIO_S16SYS;
+    wanted.channels = 2;
+    wanted.samples = 1024;
+    device = SDL_OpenAudioDevice(nullptr, 0, &wanted, nullptr, 0);
+    if (device == 0) {
+      return false;
+    }
+    SDL_PauseAudioDevice(device, 0);
+    return true;
+  }
+
+  void play(const std::vector<std::int16_t>& pcm) {
+    if (device == 0 || pcm.empty()) {
+      return;
+    }
+    SDL_ClearQueuedAudio(device);
+    SDL_QueueAudio(device, pcm.data(), static_cast<Uint32>(pcm.size() * sizeof(std::int16_t)));
+  }
+
+  void stop() {
+    if (device != 0) {
+      SDL_ClearQueuedAudio(device);
+    }
+  }
+
+  ~VoiceAudioOutput() {
+    if (device != 0) {
+      SDL_CloseAudioDevice(device);
+    }
+  }
+};
+
+[[nodiscard]] std::vector<std::int16_t> decode_voice_sample(
+    const std::filesystem::path& root, const std::string& project, const std::string& group,
+    int out_rate = 48000) {
+  const auto path = find_voice_bank_path(root, project);
+  if (path.empty()) {
+    return {};
+  }
+  const auto bytes = read_file_bytes(path);
+  if (!bytes.has_value()) {
+    return {};
+  }
+  dao::audio::FsbBank bank;
+  try {
+    bank = dao::audio::read_fsb(*bytes);
+  } catch (const std::exception&) {
+    return {};
+  }
+  const std::string wanted = lower_text(group) + ".wav";
+  for (const auto& sample : bank.samples) {
+    if (lower_text(sample.name) != wanted ||
+        static_cast<std::size_t>(sample.offset) + sample.size > bytes->size()) {
+      continue;
+    }
+    const std::span<const std::byte> payload(bytes->data() + sample.offset, sample.size);
+    const std::string codec = dao::audio::sample_codec(sample);
+    if (codec == "mp3") {
+      return decode_mp3_payload(payload, out_rate);
+    }
+    if (codec == "ima_adpcm") {
+      try {
+        auto decoded = dao::audio::decode_ima_adpcm(payload, sample.channels);
+        // Resample linearly to out_rate and duplicate/pick to stereo.
+        const double ratio = static_cast<double>(sample.frequency) / out_rate;
+        const std::size_t frames = decoded.size() / std::max<int>(1, sample.channels);
+        const std::size_t out_frames = static_cast<std::size_t>(frames / ratio);
+        std::vector<std::int16_t> pcm(out_frames * 2);
+        for (std::size_t frame = 0; frame < out_frames; ++frame) {
+          const double source = frame * ratio;
+          const std::size_t index = std::min(frames - 1, static_cast<std::size_t>(source));
+          const std::size_t next = std::min(frames - 1, index + 1);
+          const double frac = source - static_cast<double>(index);
+          for (int channel = 0; channel < 2; ++channel) {
+            const int source_channel = sample.channels > 1 ? channel : 0;
+            const double a = decoded[index * sample.channels + source_channel];
+            const double b = decoded[next * sample.channels + source_channel];
+            pcm[frame * 2 + channel] = static_cast<std::int16_t>(a + (b - a) * frac);
+          }
+        }
+        return pcm;
+      } catch (const std::exception&) {
+        return {};
+      }
+    }
+    return {};
+  }
+  return {};
+}
+#endif
 
 [[nodiscard]] std::array<double, 4> quat_mul_xyzw(const std::array<double, 4>& a,
                                                  const std::array<double, 4>& b) {
@@ -2159,6 +2496,12 @@ struct Accumulator {
     std::vector<Part> parts;
     };
 
+    struct FaceBinding {
+      std::size_t node_index = 0;
+      std::string bone;
+      int level = 0;
+    };
+
     /// One placed NPC kept in model space so its skeleton can idle in real time
     /// through the per-bone palette. All humanoid actors share a material texture
     /// cache; each actor keeps its own phase, tint and bone palette.
@@ -2188,6 +2531,13 @@ struct Accumulator {
     bool cut_actor_visible = true;
     int cut_actor_index = -1;
     std::string cut_actor_tag;
+    // FaceFX face rig: blueprint (from the UHM head hierarchy's 6248 field),
+    // skeleton-node bindings and the pose evaluated for the current frame.
+    std::string facial_blueprint_name;
+    const dao::world::FxActorBlueprint* face_blueprint = nullptr;
+    std::vector<FaceBinding> face_bindings;
+    std::map<std::string, dao::world::FaceBonePose> face_pose;
+    int face_level = 0;
 
     static constexpr double kLoopFadeSeconds = 0.2;
 
@@ -2343,6 +2693,27 @@ struct Accumulator {
           }
         }
       }
+      if (!face_pose.empty() && !face_bindings.empty()) {
+        // ObjectNode::UpdateWorldTransform: rotation = faceRotation * localRotation,
+        // translation = animation + rest + faceTranslation (SetFaceFXTransform).
+        for (const auto& binding : face_bindings) {
+          if (binding.level < face_level || binding.node_index >= nodes.size()) {
+            continue;
+          }
+          const auto found = face_pose.find(binding.bone);
+          if (found == face_pose.end()) {
+            continue;
+          }
+          const auto& pose = found->second;
+          const std::array<double, 4> face_rotation{pose.rotation[0], pose.rotation[1],
+                                                   pose.rotation[2], pose.rotation[3]};
+          rotations[binding.node_index] =
+              quat_mul_xyzw(face_rotation, rotations[binding.node_index]);
+          for (int channel = 0; channel < 3; ++channel) {
+            translations[binding.node_index][channel] += pose.translation[channel];
+          }
+        }
+      }
       std::vector<dao::physics::Pose> local;
       local.reserve(nodes.size());
       for (std::size_t index = 0; index < nodes.size(); ++index) {
@@ -2436,6 +2807,95 @@ struct Accumulator {
       }
     }
     };
+
+    // FaceFX binding: Object::SetFacialAnimationPlayer traversal over the
+    // skeleton tree. Level 0: neck children up to headBase; level 1: headBase
+    // up to mouthBase; level 2: mouthBase and everything below.
+    void bind_face_rig(ActorBody& body, const dao::world::FxActorBlueprint& blueprint) {
+      body.face_blueprint = &blueprint;
+      body.face_bindings.clear();
+      if (body.skeleton == nullptr || body.skeleton->nodes.empty()) {
+        return;
+      }
+      const auto& nodes = body.skeleton->nodes;
+      std::map<std::string, std::string> bone_names;
+      for (const auto& entry : blueprint.bones) {
+        std::string name = dao::world::FxActorBlueprint::strip_bone_name(entry.bone.name);
+        bone_names.emplace(name, name);
+      }
+      std::vector<std::vector<std::size_t>> children(nodes.size());
+      for (std::size_t index = 0; index < nodes.size(); ++index) {
+        const auto parent = nodes[index].parent_index;
+        if (parent >= 0 && static_cast<std::size_t>(parent) < nodes.size()) {
+          children[static_cast<std::size_t>(parent)].push_back(index);
+        }
+      }
+      const auto find_node = [&](const std::string& name) -> std::size_t {
+        for (std::size_t index = 0; index < nodes.size(); ++index) {
+          if (nodes[index].name == name) return index;
+        }
+        return nodes.size();
+      };
+      const std::size_t neck = find_node("Neck");
+      if (neck >= nodes.size()) {
+        return;
+      }
+      const auto bind_node = [&](std::size_t index, int level) {
+        const auto found = bone_names.find(nodes[index].name);
+        if (found != bone_names.end()) {
+          body.face_bindings.push_back({index, found->second, level});
+        }
+      };
+      std::size_t head = nodes.size();
+      std::size_t mouth = nodes.size();
+      {
+        std::vector<std::size_t> queue = children[neck];
+        std::size_t cursor = 0;
+        while (cursor < queue.size()) {
+          const std::size_t node = queue[cursor++];
+          bind_node(node, 0);
+          for (const std::size_t child : children[node]) {
+            if (head >= nodes.size() && nodes[child].name == "headBase") {
+              head = child;
+            } else {
+              queue.push_back(child);
+            }
+          }
+        }
+      }
+      if (head >= nodes.size()) {
+        return;
+      }
+      {
+        std::vector<std::size_t> queue{head};
+        std::size_t cursor = 0;
+        while (cursor < queue.size()) {
+          const std::size_t node = queue[cursor++];
+          bind_node(node, 1);
+          for (const std::size_t child : children[node]) {
+            if (mouth >= nodes.size() && nodes[child].name == "mouthBase") {
+              mouth = child;
+            } else {
+              queue.push_back(child);
+            }
+          }
+        }
+      }
+      if (mouth >= nodes.size()) {
+        return;
+      }
+      {
+        std::vector<std::size_t> queue{mouth};
+        std::size_t cursor = 0;
+        while (cursor < queue.size()) {
+          const std::size_t node = queue[cursor++];
+          bind_node(node, 2);
+          for (const std::size_t child : children[node]) {
+            queue.push_back(child);
+          }
+        }
+      }
+    }
 
     /// The visible player body: the origin's creature template assembled like any
 /// placed actor, kept in model space (Y-up bind pose) and moved by the walking
@@ -3774,6 +4234,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     std::map<std::string, std::size_t> cut_actor_suffix_cursor;
     std::map<std::string, dao::world::Animation> cut_animations;
     std::vector<double> cut_actor_heights;
+    std::map<std::string, dao::world::FxActorBlueprint> cut_face_blueprints;
+    std::map<std::string, dao::world::FxAnimSet> cut_face_sets;
     TalkTexts cut_texts;
     bool cut_texts_loaded = false;
     const auto cut_line_text = [&](int strref) -> std::string {
@@ -3790,6 +4252,61 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         text.pop_back();
       }
       return text;
+    };
+    // Party-leader gender drives the `_f` voice/facial suffix (only used when
+    // the sound event exists; the English face sets are almost all `_m`).
+    bool cut_player_female = false;
+    {
+      std::string player_entry;
+      for (const auto& role : cut_roles) {
+        if (lower_text(role.first) == "player") {
+          player_entry = role.second;
+        }
+      }
+      if (player_entry.empty()) {
+        player_entry = player_template;
+      }
+      if (!player_entry.empty()) {
+        std::string entry = player_entry;
+        if (entry.size() < 4 || entry.substr(entry.size() - 4) != ".utc") {
+          entry += ".utc";
+        }
+        const auto resolution = manager.resolve(entry);
+        if (!resolution.missing()) {
+          try {
+            const auto document = dao::gff3::parse_gff3(manager.read_resolution(resolution),
+                                                       resolution.winner->name);
+            if (document.root) {
+              cut_player_female = dao::world::gender_code(*document.root) == "hf";
+            }
+          } catch (const std::exception&) {
+          }
+        }
+      }
+    }
+    std::map<std::string, std::set<std::string>> cut_voice_bank_samples;
+    const auto voice_sample_in_bank = [&](const std::string& project,
+                                          const std::string& group) -> bool {
+      const std::string key = lower_text(project);
+      auto found = cut_voice_bank_samples.find(key);
+      if (found == cut_voice_bank_samples.end()) {
+        std::set<std::string> names;
+        const auto path = find_voice_bank_path(root, project);
+        if (!path.empty()) {
+          const auto bytes = read_file_bytes(path);
+          if (bytes.has_value()) {
+            try {
+              const auto bank = dao::audio::read_fsb(*bytes);
+              for (const auto& sample : bank.samples) {
+                names.insert(lower_text(sample.name));
+              }
+            } catch (const std::exception&) {
+            }
+          }
+        }
+        found = cut_voice_bank_samples.emplace(key, std::move(names)).first;
+      }
+      return found->second.count(lower_text(group) + ".wav") > 0;
     };
     const auto find_cut_actor = [&](const std::string& object_tag)
         -> const dao::world::ActorSample* {
@@ -3814,6 +4331,126 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         return exact;
       }
       return take_next(cut_actor_by_suffix, cut_actor_suffix_cursor);
+    };
+    const auto face_blueprint_for =
+        [&](const std::string& requested) -> const dao::world::FxActorBlueprint* {
+      std::string key = lower_text(requested);
+      if (key.size() < 4 || key.substr(key.size() - 4) != ".fxa") {
+        key += ".fxa";
+      }
+      const auto cached = cut_face_blueprints.find(key);
+      if (cached != cut_face_blueprints.end()) {
+        return &cached->second;
+      }
+      const auto resolution = manager.resolve(key);
+      if (resolution.missing()) {
+        return nullptr;
+      }
+      try {
+        auto blueprint = dao::world::read_fxa(manager.read_resolution(resolution));
+        const auto [inserted, _] =
+            cut_face_blueprints.emplace(key, std::move(blueprint));
+        return &inserted->second;
+      } catch (const std::exception&) {
+        return nullptr;
+      }
+    };
+    const auto face_set_for = [&](const std::string& requested) -> const dao::world::FxAnimSet* {
+      std::string key = lower_text(requested);
+      if (key.size() < 4 || key.substr(key.size() - 4) != ".fxe") {
+        key += ".fxe";
+      }
+      const auto cached = cut_face_sets.find(key);
+      if (cached != cut_face_sets.end()) {
+        return &cached->second;
+      }
+      const auto resolution = manager.resolve(key);
+      if (resolution.missing()) {
+        return nullptr;
+      }
+      try {
+        auto set = dao::world::read_fxe(manager.read_resolution(resolution));
+        const auto [inserted, _] = cut_face_sets.emplace(key, std::move(set));
+        return &inserted->second;
+      } catch (const std::exception&) {
+        return nullptr;
+      }
+    };
+    // A SpeakLine/AnimateFace track's facial animation group and its negative
+    // lead-in offset (``FxAnim.start_time`` -> startOffset in
+    // FxActorInstance::Tick).  The voice starts when the curve clock reaches 0.
+    const auto facial_group = [&](const dao::world::CutTrack& track)
+        -> std::pair<std::string, double> {
+      if (track.strref == 0 || (track.type_id == 23 && track.no_vo_in_game != 0)) {
+        return {"", 0.0};
+      }
+      std::string suffix = "_m";
+      if (track.type_id == 23 && cut_player_female &&
+          voice_sample_in_bank(track.vo_bank, std::to_string(track.strref) + "_f")) {
+        suffix = "_f";
+      }
+      std::string group = std::to_string(track.strref) + suffix;
+      double offset = 0.0;
+      if (const auto* set = face_set_for(group)) {
+        for (const auto& candidate : set->anims) {
+          if (candidate.name == group || set->group_name == group) {
+            offset = candidate.start_time < 0.0 ? -candidate.start_time : 0.0;
+            break;
+          }
+        }
+      }
+      return {group, offset};
+    };
+    // Evaluate the active facial animation of one cut actor at ``time``:
+    // ActionSpeakLine (23) plays group ``<strref>_m`` with the voice and
+    // ActionAnimateFace (44) plays ``<strref>_m`` silently; ``fa_head_move``
+    // is the engine play level (bones with level >= playLevel only).
+    const auto update_cut_face_pose = [&](ActorBody& body, const dao::world::CutActor& actor,
+                                          double time) {
+      body.face_pose.clear();
+      body.face_level = 0;
+      if (body.face_blueprint == nullptr || body.face_bindings.empty()) {
+        return;
+      }
+      const dao::world::CutTrack* chosen = nullptr;
+      for (const auto& track : actor.tracks) {
+        if (track.type_id != 23 && track.type_id != 44) {
+          continue;
+        }
+        if (time < track.start) {
+          continue;
+        }
+        if (chosen == nullptr || track.start >= chosen->start) {
+          chosen = &track;
+        }
+      }
+      if (chosen == nullptr) {
+        return;
+      }
+      const auto [group, offset] = facial_group(*chosen);
+      if (group.empty()) {
+        return;
+      }
+      const auto* set = face_set_for(group);
+      if (set == nullptr) {
+        return;
+      }
+      const dao::world::FxAnim* anim = nullptr;
+      for (const auto& candidate : set->anims) {
+        if (candidate.name == group || set->group_name == group) {
+          anim = &candidate;
+          break;
+        }
+      }
+      if (anim == nullptr) {
+        return;
+      }
+      double position = (time - chosen->start) - offset;
+      if (position > anim->end_time) {
+        position = anim->end_time;
+      }
+      body.face_level = chosen->fa_head_move;
+      body.face_pose = dao::world::evaluate_bone_poses(*body.face_blueprint, anim, position);
     };
     if (cut_requested) {
       if (!limit_given) {
@@ -4393,6 +5030,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           continue;
         }
         auto model = dao::world::build_render_model(mesh, hierarchy);
+        if (live_body != nullptr && !hierarchy.facial_blueprint.empty() &&
+            live_body->facial_blueprint_name.empty()) {
+          live_body->facial_blueprint_name = hierarchy.facial_blueprint;
+        }
 
         const dao::world::Animation* active = animation ? &*animation : nullptr;
         double active_time = anim_time;
@@ -4523,6 +5164,24 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           live_body->cut_actor_visible = cut_actor->visible;
           apply_cut_body_layers(*live_body, *cut_actor, cut_time);
           live_body->finalize(manager, actor_materials);
+          if (!live_body->facial_blueprint_name.empty() && live_body->skeleton != nullptr) {
+            if (const auto* blueprint = face_blueprint_for(live_body->facial_blueprint_name)) {
+              bind_face_rig(*live_body, *blueprint);
+              if (std::getenv("DAO_CUT_DEBUG") != nullptr) {
+                std::fprintf(stderr, "cut face rig %s blueprint=%s bindings=%zu\n",
+                             live_body->cut_actor_tag.c_str(),
+                             live_body->facial_blueprint_name.c_str(),
+                             live_body->face_bindings.size());
+              }
+            }
+          }
+          if (cut_scene_data.has_value()) {
+            const auto actor_index = static_cast<std::size_t>(
+                cut_actor - cut_sample->actors.data());
+            if (actor_index < cut_scene_data->actors.size()) {
+              update_cut_face_pose(*live_body, cut_scene_data->actors[actor_index], cut_time);
+            }
+          }
           live_body->apply_cut_layers();
           std::cout << "cut actor " << object->tag.value_or("-") << " clips="
                     << live_body->cut_layers.size() << " visible=" << (cut_actor->visible ? 1 : 0)
@@ -6945,6 +7604,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               y_up_to_z_up(), dao::render::placement_matrix(actor_sample->position,
                                                             actor_sample->orientation));
           apply_cut_body_layers(*actor_body, *actor_sample, frame_time);
+          if (cut_scene_data.has_value()) {
+            const auto actor_index = static_cast<std::size_t>(actor_body->cut_actor_index);
+            if (actor_index < cut_scene_data->actors.size()) {
+              update_cut_face_pose(*actor_body, cut_scene_data->actors[actor_index],
+                                   frame_time);
+            }
+          }
           actor_body->apply_cut_layers();
         }
         const auto to_render = [](const std::array<double, 3>& value) {
@@ -7125,7 +7791,47 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       bool tilt_down = false;
       bool running = true;
       int frame = 0;
+      const bool cut_playback = cut_requested && cut_scene_data.has_value();
+      double cut_play_time = cut_time;
+      std::set<std::pair<std::size_t, std::size_t>> cut_voice_triggered;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+      std::unique_ptr<VoiceAudioOutput> cut_audio;
+      std::map<std::string, std::vector<std::int16_t>> cut_voice_pcm;
+      if (cut_playback) {
+        cut_audio = std::make_unique<VoiceAudioOutput>();
+        if (!cut_audio->open()) {
+          std::printf("cut audio: no audio device, continuing silent\n");
+          std::fflush(stdout);
+          cut_audio.reset();
+        } else {
+          std::printf("cut audio: SDL output 48000 Hz stereo, voice decode libavcodec\n");
+          std::fflush(stdout);
+        }
+      }
+      if (cut_playback) {
+        for (std::size_t actor_index = 0; actor_index < cut_scene_data->actors.size(); ++actor_index) {
+          const auto& actor = cut_scene_data->actors[actor_index];
+          for (std::size_t track_index = 0; track_index < actor.tracks.size(); ++track_index) {
+            const auto& track = actor.tracks[track_index];
+            if (track.type_id != 23 || track.no_vo_in_game != 0 || track.strref == 0) {
+              continue;
+            }
+            const auto [group, offset] = facial_group(track);
+            if (!group.empty() && track.start + offset <= cut_play_time) {
+              cut_voice_triggered.emplace(actor_index, track_index);
+            }
+          }
+        }
+        std::printf("cut playback: '%.1fs' loop, Esc quits, subtitles %s\n",
+                    cut_scene_data->duration, cut_subtitles ? "on" : "off (--cut-subtitles)");
+        std::fflush(stdout);
+      }
+#else
+      (void)cut_voice_triggered;
+#endif
       HudMeshes hud_meshes;
+      HudMeshes cut_play_subtitles;
+      int cut_play_last_line = 0;
       // Separate meshes: the dialogue box clears the buffers it draws into, and the
       // backends rasterise after the whole frame is recorded, so sharing them erased the
       // status HUD.
@@ -7491,6 +8197,168 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         double dt = std::chrono::duration<double>(now - last).count();
         last = now;
         dt = std::clamp(dt, 0.001, 0.05);
+        if (cut_playback && cut_scene_data.has_value()) {
+          const double draw_begin = now_ms();
+          const double previous_time = cut_play_time;
+          cut_play_time += dt;
+          bool wrapped = false;
+          if (cut_scene_data->duration > 0.0 && cut_play_time > cut_scene_data->duration) {
+            cut_play_time = 0.0;
+            wrapped = true;
+            cut_voice_triggered.clear();
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+            if (cut_audio) {
+              cut_audio->stop();
+            }
+#endif
+            cut_play_last_line = 0;
+          }
+          cut_time = cut_play_time;
+          cut_sample = dao::world::sample_playback(
+              *cut_scene_data, cut_play_time, cut_has_stage ? &*cut_stage_data : nullptr,
+              cut_stage_placement, cut_ground_height, cut_actor_height);
+          for (auto& actor_body : animated_actors) {
+            if (actor_body == nullptr || actor_body->cut_actor_tag.empty() ||
+                actor_body->cut_actor_index < 0 ||
+                static_cast<std::size_t>(actor_body->cut_actor_index) >=
+                    cut_sample->actors.size()) {
+              continue;
+            }
+            const auto& actor_sample = cut_sample->actors[static_cast<std::size_t>(
+                actor_body->cut_actor_index)];
+            actor_body->cut_actor_visible = actor_sample.visible;
+            actor_body->world = Mat4::multiply(
+                y_up_to_z_up(),
+                dao::render::placement_matrix(actor_sample.position, actor_sample.orientation));
+            apply_cut_body_layers(*actor_body, actor_sample, cut_play_time);
+            const auto actor_index = static_cast<std::size_t>(actor_body->cut_actor_index);
+            if (actor_index < cut_scene_data->actors.size()) {
+              update_cut_face_pose(*actor_body, cut_scene_data->actors[actor_index],
+                                   cut_play_time);
+            }
+            actor_body->apply_cut_layers();
+          }
+          const auto cut_to_render = [](const std::array<double, 3>& value) {
+            return std::array<double, 3>{value[0], value[2], -value[1]};
+          };
+          const auto cut_eye = cut_to_render(cut_sample->camera_position);
+          const auto cut_forward = rotate_vector(cut_sample->camera_orientation, {0.0, 1.0, 0.0});
+          const auto cut_target = cut_to_render(
+              {cut_sample->camera_position[0] + cut_forward[0] * 10.0,
+               cut_sample->camera_position[1] + cut_forward[1] * 10.0,
+               cut_sample->camera_position[2] + cut_forward[2] * 10.0});
+          const double cut_fov_degrees =
+              cut_sample->camera_fov > 0.0 ? cut_sample->camera_fov : 45.0;
+          const double cut_aspect = static_cast<double>(render_width) / render_height;
+          const double cut_fov = std::clamp(
+              (cut_fov_degrees / cut_aspect) * 3.14159265358979323846 / 180.0, 0.05, 2.8);
+          const auto cut_view = make_look_at(cut_eye, cut_target, world_up);
+          const auto cut_projection = Mat4::multiply(
+              make_perspective(cut_fov, cut_aspect, near_plane, far_plane), cut_view);
+          draw_scene(cut_projection, cut_eye, cut_target);
+
+          const dao::world::ActorSample* line_actor = nullptr;
+          for (const auto& candidate : cut_sample->actors) {
+            if (candidate.speak_strref != 0) {
+              line_actor = &candidate;
+              break;
+            }
+          }
+          if (line_actor != nullptr &&
+              static_cast<std::size_t>(line_actor - cut_sample->actors.data()) <
+                  cut_scene_data->actors.size()) {
+            const std::size_t line_actor_index =
+                static_cast<std::size_t>(line_actor - cut_sample->actors.data());
+            const std::string line_text = cut_line_text(line_actor->speak_strref);
+            if (line_actor->speak_strref != cut_play_last_line) {
+              std::printf("cut line %s strref=%d \"%s\"\n", line_actor->tag.c_str(),
+                          line_actor->speak_strref, line_text.c_str());
+              std::fflush(stdout);
+              cut_play_last_line = line_actor->speak_strref;
+            }
+            if (cut_subtitles && !line_text.empty()) {
+              draw_cut_subtitle_overlay(backend, cut_play_subtitles, render_width, render_height,
+                                        line_text, supersample, hud_face.get());
+            }
+          } else {
+            cut_play_last_line = 0;
+          }
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+          if (cut_audio) {
+            for (std::size_t actor_index = 0; actor_index < cut_scene_data->actors.size();
+                 ++actor_index) {
+              const auto& actor = cut_scene_data->actors[actor_index];
+              for (std::size_t track_index = 0; track_index < actor.tracks.size();
+                   ++track_index) {
+                const auto& track = actor.tracks[track_index];
+                if (track.type_id != 23 || track.no_vo_in_game != 0 || track.strref == 0) {
+                  continue;
+                }
+                const auto key = std::make_pair(actor_index, track_index);
+                if (cut_voice_triggered.count(key) != 0) {
+                  continue;
+                }
+                const auto [group, offset] = facial_group(track);
+                if (group.empty()) {
+                  continue;
+                }
+                const double trigger = track.start + offset;
+                const bool crossed = wrapped ? trigger <= cut_play_time
+                                             : (trigger > previous_time && trigger <= cut_play_time);
+                if (!crossed) {
+                  continue;
+                }
+                cut_voice_triggered.insert(key);
+                const std::string cache_key = track.vo_bank + "\n" + group;
+                auto cached = cut_voice_pcm.find(cache_key);
+                if (cached == cut_voice_pcm.end()) {
+                  cached = cut_voice_pcm
+                               .emplace(cache_key,
+                                        decode_voice_sample(root, track.vo_bank, group))
+                               .first;
+                }
+                if (!cached->second.empty()) {
+                  cut_audio->play(cached->second);
+                  int peak = 0;
+                  for (const auto sample : cached->second) {
+                    peak = std::max(peak, std::abs(static_cast<int>(sample)));
+                  }
+                  std::printf("cut voice %s/%s frames=%zu peak=%d\n", track.vo_bank.c_str(),
+                              group.c_str(), cached->second.size() / 2, peak);
+                  std::fflush(stdout);
+                }
+              }
+            }
+          }
+#endif
+          if (presenting) {
+            const double resolve_begin = now_ms();
+            backend.resolve();
+            section_resolve += now_ms() - resolve_begin;
+            ++frame;
+            finish_frame();
+            continue;
+          }
+          section_draw += now_ms() - draw_begin;
+          const double resolve_begin = now_ms();
+          auto live = backend.resolve();
+          section_resolve += now_ms() - resolve_begin;
+          if (dump_every > 0 && frame % dump_every == 0) {
+            char name[512];
+            std::snprintf(name, sizeof(name), "native/build/scratch/seq_%04d.bmp", frame);
+            write_bmp(live, name);
+          }
+          SDL_UpdateTexture(texture, nullptr, live.rgba.data(), width * 4);
+          SDL_RenderClear(renderer);
+          SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+          SDL_RenderPresent(renderer);
+          ++frame;
+          if (!output.empty() && frames > 0 && frame == frames) {
+            write_bmp(live, output);
+          }
+          finish_frame();
+          continue;
+        }
         player_moving = false;
         for (auto& actor : animated_actors) {
           actor->advance_animation(dt);
@@ -7917,6 +8785,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // The Vulkan surface/swapchain references the SDL window. Destroy the backend
       // before the window, or SDL teardown leaves Vulkan holding a dangling surface
       // and the process crashes (SIGSEGV) when a standalone area transition returns.
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+      if (cut_audio) {
+        cut_audio.reset();
+      }
+#endif
       gpu_backend.reset();
       if (texture != nullptr) SDL_DestroyTexture(texture);
       if (renderer != nullptr) SDL_DestroyRenderer(renderer);

@@ -396,6 +396,99 @@ coordinates are already in the area frame and no stage transform is applied.
   `tests/test_cutscene_playback.py` (448 passed / 17 skipped); native test
   `cutscene_playback_tests` (ctest 40/40).
 
+## VO lip-sync: FaceFX (`.fxa` / `.fxe`) and `SpeakLine` / `AnimateFace`
+
+Facts read from DAODecomp (GOG 1.05.13263.0):
+
+* **Engine path.** `FacialAnimationManager` (`src/Animation/FacialAnimationManager.cpp`,
+  singleton `0x00C39F30`, ctor `0x0084D7E0`) starts the FaceFX SDK (`Initialize`
+  `0x0084C720`, extensions `.fxa` / `.fxe`), caches anim sets
+  (`LoadAnimSet` `0x0084E1E0`, `LoadAnimSetInternal` `0x0084DEA0`,
+  `LoadAnimSetFromResource` `0x0084DBA0`, `LoadAnimSetFromHandle` `0x0084E070`),
+  answers `GetAnimDuration` (`0x0084E3F0`), creates per-actor players
+  (`CreatePlayer` `0x0084D3A0`) and ticks them in `UpdatePlayers`
+  (`0x0084CAF0`). `FacialAnimationPlayer::ApplyPose` is `0x0084F550`;
+  `Object::GetFacialAnimationPlayer` is `0x0054F840`.
+* **Asset record.** `.fxa` = FaceFX actor blueprint (`FxActor` v3: master bone
+  list `FxMasterBoneList` v2 with `default_<bone>` records, compiled face graph
+  `FxCompiledFaceGraph` v0 with node type / min / max / operation / links,
+  phoneme map `FxPhonemeMap` v0). `.fxe` = animation set (`FxAnimSet` v6 with
+  group, owning actor and `FxAnim` v6 entries holding `FxAnimCurve` v1 keys
+  `(time, value, inSlope, outSlope)` and values). Both are BIOE archives version
+  1710 with the class-version directory and string table also decoded by our
+  readers. `FxCompiledFaceGraph::Update` evaluates node types (1 = link-fn node,
+  2 = time, otherwise track value plus link sum/product/attenuation with
+  linkFnType 9, clipped to `[minimum, maximum]`); `FxActorInstance::Tick` drives
+  curve time and `ApplyPose` (engine axes: FaceFX z-up cm and `(w,x,y,z)`
+  quaternions are converted to Y-up m and `(x,z,y,-w)`).
+* **Skeleton binding.** `Object::SetFacialAnimationPlayer` (`src/Rendering/Object.cpp`,
+  `0x0054F840` neighbourhood) walks the skeleton tree from the node named
+  `Neck`: level 0 = descendants of `Neck` up to (not including) `headBase`;
+  level 1 = `headBase` descendants up to `mouthBase`; level 2 = `mouthBase`
+  and all descendants. A node binds when its name equals a FaceFX bone name
+  with the `default_` prefix stripped. `fa_head_move` is the play level; only
+  bones with level >= head move are driven. Morph head `.mmh` field **6248**
+  (`hf_uhm_basa_0.mmh` -> `humanfemale.fxa`, `hm_uhm_basa_0.mmh` ->
+  `humanmale.fxa`, `ef_uhm_basa_0.mmh` -> `elffemale.fxa`).
+* **`ActionSpeakLine` (23)** ctor `0x007DC0D0`, `Update` `0x007CF840`:
+  fields `0x15ba` lipsync set, `0x15bb` VO bank, `0x16` locstring strref,
+  `0x15bc` `faHeadMove` byte, `0x15bd` `isTextOnly` byte. `stop` is forced to
+  `1e10`, so the action fires once when `tLocal < 0.001 && tLocal - dt <= 0`
+  (skip in seek mode). `Conversation::BuildVoiceOverName` (`0x007F2B70`)
+  builds `<bank>/VO/<strref>` and picks suffix `_f` only when the **party
+  leader** is female **and** `SoundManager::EventExists(base + "_f")`, else
+  `_m`. Non-text-only lines load `LoadSoundProject(bank)`, resolve the voice
+  event and `LoadAnimSet(<strref><suffix>)`; the facial group name is the same
+  string. `FacialAnimationPlayer::PlayAnimation(set, group, soundEvent,
+  faHeadMove, false)` couples the facial clock to the sound playback position;
+  the curve position starts at `-startOffset` (`startOffset = abs(start_time)`
+  when the anim starts negative; measured in the base set: `113410_m` starts at
+  `-0.301667`, `113900_m` at `-0.271667`), so the **voice is heard** when the
+  curve position reaches 0, i.e. `track.start - start_time` (0.3017 s after
+  the line starts for `113410_m`). If no face player/anim set exists the voice
+  starts at `track.start` instead. `isTextOnly` lines do neither.
+* **`ActionAnimateFace` (44)** ctor `0x007DD1B0`, `Update` `0x007CE9A0`,
+  `SetPaused` `0x007CE990`: `0x16` locstring strref, `0x15bc` head move; set
+  and group are both `<strref>_m` (hard-coded `_m`), plays silently at the
+  action start (same lead-in offset) and re-seeks on seek mode.
+* **Corpus evidence.** Index has **17 `.fxa`** (e.g. `humanfemale.fxa` in
+  `packages/core/data/chargen.rim` 48,270 B, `humanmale.fxa`, `elfmale.fxa`,
+  `elffemale.fxa`, `dwarfmale.fxa`, `qunarimale.fxa`; addin V2.2
+  `toolsface.erf` variants stay opaque) and **59,634 `.fxe`** (a 300-entry
+  sample resolves all in
+  `modules/single player/audio/vo/en-us/facialanimations/modulefacialanimations.erf`;
+  addin sets sit in their own face archives). Loose VO banks are 2,449 `.fsb`
+  + 2,417 `.fev` in `modules/single player/audio/vo/en-us/vo/` and addin
+  directories. `113410_hannah_bless.cut` lines have `no_vo_in_game = 0`;
+  `113900.cut` `arl150cr_lloyd` line `113900`: strref 113900, bank
+  `arl150cr_lloyd`, head move 0. `.fxe` curves are phoneme/gesture names
+  (`jawOpen`, `pucker`, `upperLipCurlOut`, `frownLeft/Right`,
+  `lowerLipUpLeft/Right`, `upperLipDownLeft/Right`, `jawRotateDown/Up`,
+  `O_mouth`, `sneerLeft/Right`, `tongueUP`, `smileLeft/Right`,
+  `E_GESTURE_*`, `E_Angry_Squint`), each key curve paired with the owning actor
+  name. `113410_m` has 51 curves, `owningActor = humanfemale`, group
+  `113410_m`, `-0.301667`..`10.6817`; `113900_m` (8,727 B) has 46 curves,
+  `owningActor = humanmale`, `-0.271667`..`3.76166`.
+* **Sound dependency.** `SoundManager::EventExists` lives in the
+  un-reversed `fev` event table (4,713/729 resolved family keys are the
+  current FEV ceiling, phase 40); the viewer approximates `_f` existence by
+  checking the loose FSB bank for a `<strref>_f.wav` sample. VO sample payloads
+  are raw MP3 frames (`ff fb`/`ff f3` sync; `arl110cr_hannah.fsb` 3,731,424 B,
+  `113410_m.wav` decodes to 513,792 stereo 48 kHz frames = 10.68 s, peak 16947).
+* **File hashes for the recorded captures.** `humanfemale.fxa` container
+  `packages/core/data/chargen.rim` sha256
+  `baa84094078f4ac69d3221cf1735e8399bbdb883e68cecbf0a7e2c58bc7abefe`
+  (entry sha256 `a1cfcbc1bf2c379b2786b11730f26a762b8a0720310bbaa0c2956a705171eb76`);
+  `113410_m.fxe` and `113900_m.fxe` container
+  `modules/single player/audio/vo/en-us/facialanimations/modulefacialanimations.erf`
+  sha256 `de2f07dfb3db6d8f3e718f92f43ca81e909350bd5002b51cac025cb43df43577`
+  (entry hashes `dd16801264f3a79f9ad699f98028aa1bff62f4d72c00f3851f9b39ca94f16302` /
+  `be80e1d41865278760e2dc8ed603d7afaf812b5ab6f7d630da28e15014b4dda6`);
+  `arl110cr_hannah.fsb` sha256
+  `529400b9bc54ef160a56b6d66dbb33350f08d6dde44d8b5cb0d400201a5ffed5`,
+  `arl110cr_hannah.fev` sha256
+  `fbe95fa6082aed61f76ed4f8bc4194e7aa3139ff21dda4893be3dae96a4716b0`.
+
 ## Recorded unknowns
 
 - Exact layering/category precedence when several actions write the same
@@ -404,8 +497,14 @@ coordinates are already in the area frame and no stage transform is applied.
   general.
 - `da_dof`/`da_bloom` frame-buffer effects are parsed but not rendered;
   `da_colorfade` is implemented.
-- Voice playback, lip-sync/facial animation (`ActionSpeakLine` 23 and the
-  FaceFX `.fxe` sets) and head tracking are sampled/read but not applied.
+* Voice playback, lip-sync/facial animation (`ActionSpeakLine` 23 / `AnimateFace`
+  44 with FaceFX `.fxe`/`.fxa`) are implemented in the viewer (phase 44.4);
+  `_f` suffix existence uses an FSB sample-presence proxy for the un-decoded
+  FEV event table, and `headtracking` (28) still only parsed/sampled, not
+  applied.
+* Extraction of the `.fxe` assets: all index entries are readable V2.0 in the
+  base installation; V2.2 addin `face.erf`/`toolsface.erf` entries stay
+  opaque per the DLC rule.
 - `ActionSnapToWalkmesh` (type 38) and the `JumpToPlace` walkmesh snap use a
   caller-supplied triangle-soup down-trace; the engine's collision mask `0x24`
   and high-mask-byte hit filter are not modeled (all soup triangles count).

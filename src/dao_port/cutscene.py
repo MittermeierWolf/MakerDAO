@@ -123,6 +123,8 @@ _T_CAMERA_HENCHMAN = 0x15C3
 _T_ACTIVE_CAMERA = 0x15EA
 _T_LIPSYNC_SET = 0x15BA
 _T_VO_BANK = 0x15BB
+_T_FA_HEAD_MOVE = 0x15BC
+_T_NO_VO_INGAME = 0x15BD
 _T_HEADTRACK_TARGET = 0x15F4
 _T_HEADTRACK_SPEED = 0x15F5
 _T_HEADTRACK_REALIGN_START = 0x15FC
@@ -219,6 +221,8 @@ class CutTrack:
     strref: int = 0
     lipsync_set: str = ""
     vo_bank: str = ""
+    fa_head_move: int = 0
+    no_vo_in_game: int = 0
     # ActionSound / ActionChangeVisibility / ActionHeadtracking / Link / DrawWeapon
     sound: str = ""
     visible: int = 0
@@ -441,6 +445,8 @@ def _read_track(track: object) -> CutTrack | None:
         strref=_strref(track.get(_T_LOCSTRING)),
         lipsync_set=_text(track.get(_T_LIPSYNC_SET)),
         vo_bank=_text(track.get(_T_VO_BANK)),
+        fa_head_move=_int(track.get(_T_FA_HEAD_MOVE)),
+        no_vo_in_game=_int(track.get(_T_NO_VO_INGAME)),
         sound=_text(track.get(_T_SOUND)),
         visible=_int(track.get(_T_VISIBLE)),
         headtrack_target=_int(track.get(_T_HEADTRACK_TARGET), -1),

@@ -11,7 +11,7 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 40/40, `pytest` 448, VM parity 253/253.
+Numbers for this state: `ctest` 41/41, `pytest` 451, VM parity 253/253.
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -52,6 +52,18 @@ Latest work (phases 42.30–42.35 and 44; details in the Work State sections bel
   across areas like `dao-game`, releases the Vulkan backend before any SDL window
   teardown, and clears `door.collision_bodies` whenever the Jolt world is rebuilt
   (toggling noclip off) so a later door open never removes stale body ids and crashes.
+- **VO lip-sync and cut playback in the viewer (phase 44.4):**
+  `ActionSpeakLine` (23) / `ActionAnimateFace` (44) now drive FaceFX
+  (`src/dao_port/facefx.py` and `native/.../facefx.cpp`, BIOE 1710 `.fxa` /
+  `.fxe`, shared canonical digests and `dao-facefx` / `compare_facefx.py`).
+  The `.mmh` field `6248` names the face blueprint (`humanfemale.fxa`,
+  `humanmale.fxa`, ...), the viewer binds it to the skeleton from `Neck` /
+  `headBase` / `mouthBase` and applies evaluated bone poses; interactive
+  `--cut ... --interactive` plays the cut loop with voice from the loose FSB
+  bank decoded by FFmpeg (MP3), subtitles (`--cut-subtitles`), stripped
+  `fa_head_move`/`no_vo_in_game` fields. 32 FaceFX parity pairs 0 mismatches;
+  `compare_cutplay.py` unchanged 0 mismatches; `113410_hannah_bless.cut` audio
+  `113410_m.wav` decodes to 513,792 stereo 48 kHz frames, peak 16947.
 - **Cutscene playback data path (phase 44):** `.cut` now decodes the complete
   action-track schema (top-level area `0xbc2`, `0x1399` `.stg` stage, FPS,
   resources; actor origin/final transforms and mapping tag; action types 4
@@ -2714,6 +2726,44 @@ of reference and data.
   with role templates (`native/build/scratch/cut113410_t10_after.bmp`) shows
   the coherent grounded over-the-shoulder OWNER/PLAYER two-shot.  Docs updated
   in both phase-44 files.
+
+### Completed (phase 44.4 — FaceFX VO lip-sync and interactive cut playback)
+
+- **FaceFX (`.fxa` / `.fxe`) Python oracle + native mirror:** `facefx.py` and
+  `native/include/dao/world/facefx.hpp` + `native/src/world/facefx.cpp` decode
+  BIOE 1710 actor blueprints and animation sets, evaluate curves/face graph/
+  bone poses in engine axes (z-up cm -> Y-up m, quaternion `(w,x,y,z)` ->
+  `(x,z,y,-w)`), and share canonical digests. `dao-facefx` +
+  `compare_facefx.py`: 32 `(fxa,fxe)` pairs, **0 mismatches / 0 errors**;
+  golden `humanfemale.fxa` digest `d3753feda0a00433`, `113410_m.fxe`
+  `3a97c96b50b33c00`, poses t=0.3 `7dc5d47c7ef9967d`, t=1.0
+  `bb74610d9e6bb26f`. New tests pin Hermite/linear curves, graph evaluation,
+  bone conversion and canonical digests.
+- **Data:** `.mmh` field `6248` exposed as `facial_blueprint` in both model
+  readers (`hf_uhm_basa_0.mmh` -> `humanfemale.fxa`, `hm_...` ->
+  `humanmale.fxa`); cut tracks parse `0x15bc` `fa_head_move` and `0x15bd`
+  `no_vo_in_game` (excluded from existing canonical digests). Index facts:
+  17 `.fxa`, 59,634 `.fxe`, 2,449 `.fsb`/2,417 `.fev` loose VO banks.
+- **Viewer:** binds the blueprint to skeleton nodes from `Neck`/`headBase`/
+  `mouthBase` (level 0/1/2; 36 bindings on the 104-node skeleton) and applies
+  the latest SpeakLine/AnimateFace pose with play level `fa_head_move`; picks
+  `_f` only for a female PLAYER template with a `_f.wav` sample in the loose
+  FSB bank, else `_m`; ActionAnimateFace uses `_m` silently and
+  `no_vo_in_game` skips both. Interactive `--cut ... --interactive` loops the
+  cut with authored camera, samples face/body each frame, triggers the voice
+  at `track.start + max(0, -anim.start_time)` (`+0.301667 s` for
+  `113410_m`), uses SDL 48 kHz stereo output and FFmpeg libavcodec/swresample
+  MP3 decode via `CMAKE` pkg-config; `--cut-subtitles` and Esc work. Measured:
+  `arl110cr_hannah/113410_m` = 513,792 stereo frames (10.68 s), peak 16947;
+  `113410_hannah_bless.cut` t=1 static render shows the speaker's mouth open
+  and a 5-frame strip (t=0..2 s, 0.5 s step) shows a natural closed/open/
+  closing cycle with no face deformation.
+- **Verified:** `compare_cutplay --limit 30` 0 mismatches (unchanged);
+  `ctest` **41/41** (new `facefx` test); `pytest` **451 passed**, 17 skipped.
+  Docs: `docs/reverse-engineering/phase-44-cutscene-playback.md` (FaceFX
+  section with exe addresses, field names and file sha256) and
+  `docs/native/phase-44-cutscene-playback.md` (phase 44.4 notes, validation,
+  open).
 
 ### Active
 
