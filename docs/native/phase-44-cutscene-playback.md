@@ -489,6 +489,30 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches (sampler unchanged); viewer renders
   `native/build/scratch/party_test.bmp` and `henchman_test.bmp`.
 
+## Phase 44.11 — category-50 conversation camera turn offset handoff
+
+- The Python and native playback samplers gained an optional
+  `conversation_turn_offset` input (degrees, default zero) and a
+  `conversation_camera_turn_offset` output, encoded in the shared canonical
+  digest after `camera_fov`. The active camera actor applies
+  `(1 - t/3) * input` to its orientation while `t <= 3.0` at the category-50
+  boundary, then active `ActionShake` type-1 deltas on that camera actor are
+  added to the handoff offset. Tests
+  `test_conversation_camera_turn_offset_scales_and_hands_off` (Python) and
+  `test_conversation_camera_turn_offset_handoff` (native) pin the scaling,
+  orientation, cutoff and zero-after-3 s behavior.
+- Viewer/tool: `dao-area-view` and `dao-cutplay` accept
+  `--conversation-turn-offset x,y,z`; `dao-cutplay --verbose` prints
+  `turnOffset`. Defaults are zero so existing renders/frames are unchanged;
+  the full conversation runtime that feeds the previous offset and consumes
+  the handoff is still future.
+- **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches; `dao-area-view` with
+  `--conversation-turn-offset 30,10,0` rendered `native/build/scratch/turn_test.bmp`.
+- **Open:** `da_dof`/`da_bloom` lack a decompiled renderer implementation (only
+  `.ffx.xml`/`.fxo` assets in the install); `realignStart`/`realignCont`, real
+  party/game-state auto-feed, and script-driven ambient behaviour remain.
+
 ## Open
 
 - Camera-rig look-at amendments (`looking_at_type` 1/2/3:

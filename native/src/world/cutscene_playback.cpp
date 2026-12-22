@@ -585,39 +585,46 @@ std::vector<double> shake_make_noise(const CutTrack& track) {
   return out;
 }
 
+std::optional<Vec3> shake_delta(const CutTrack& track, double t) {
+  if (track.type_id != 20 || (track.shake_type != 1 && track.shake_type != 2) ||
+      !active_at(track, t) || track.curves.size() < 3) {
+    return std::nullopt;
+  }
+  const auto base = shake_make_noise(track);
+  if (base.empty()) {
+    return std::nullopt;
+  }
+  std::vector<double> tables[3];
+  for (int curve_index = 0; curve_index < 3; ++curve_index) {
+    const auto& curve = track.curves[static_cast<std::size_t>(curve_index)];
+    tables[curve_index].resize(base.size());
+    for (std::size_t j = 0; j < base.size(); ++j) {
+      tables[curve_index][j] =
+          base[j] * static_cast<double>(curve_value_at(curve, static_cast<double>(j) * 0.01));
+    }
+  }
+  const int count = static_cast<int>(base.size());
+  int index = static_cast<int>((t - track.start) / 0.01);
+  index = std::max(0, std::min(count - 1, index));
+  return Vec3{tables[0][static_cast<std::size_t>(index)],
+              tables[1][static_cast<std::size_t>(index)],
+              tables[2][static_cast<std::size_t>(index)]};
+}
+
 std::pair<Vec3, Vec4> apply_shake(const CutActor& actor, double t, Vec3 pos, Vec4 ori,
                                   const Vec4& stage_orientation) {
   for (const auto& track : actor.tracks) {
-    if (track.type_id != 20 || (track.shake_type != 1 && track.shake_type != 2) ||
-        !active_at(track, t)) {
+    if (track.type_id != 20 || (track.shake_type != 1 && track.shake_type != 2)) {
       continue;
     }
-    if (track.curves.size() < 3) {
+    const auto delta = shake_delta(track, t);
+    if (!delta) {
       continue;
     }
-    const auto base = shake_make_noise(track);
-    if (base.empty()) {
-      continue;
-    }
-    std::vector<double> tables[3];
-    for (int curve_index = 0; curve_index < 3; ++curve_index) {
-      const auto& curve = track.curves[static_cast<std::size_t>(curve_index)];
-      tables[curve_index].resize(base.size());
-      for (std::size_t j = 0; j < base.size(); ++j) {
-        tables[curve_index][j] =
-            base[j] * static_cast<double>(curve_value_at(curve, static_cast<double>(j) * 0.01));
-      }
-    }
-    const int count = static_cast<int>(base.size());
-    int index = static_cast<int>((t - track.start) / 0.01);
-    index = std::max(0, std::min(count - 1, index));
-    const Vec3 delta{tables[0][static_cast<std::size_t>(index)],
-                     tables[1][static_cast<std::size_t>(index)],
-                     tables[2][static_cast<std::size_t>(index)]};
     if (track.shake_type == 1) {
-      ori = quat_mul(ori, yaw_pitch_roll(delta[0], delta[1], delta[2]));
+      ori = quat_mul(ori, yaw_pitch_roll((*delta)[0], (*delta)[1], (*delta)[2]));
     } else {
-      pos = add3(pos, quat_rotate(stage_orientation, delta));
+      pos = add3(pos, quat_rotate(stage_orientation, *delta));
     }
   }
   return {pos, ori};
@@ -816,7 +823,8 @@ bool load_stage(dao::content::ResourceManager& manager, const std::string& stage
 PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* stage,
                                const StagePlacement& placement,
                                const GroundHeightQuery& ground_height,
-                               const ActorHeightQuery& actor_height) {
+                               const ActorHeightQuery& actor_height,
+                               const std::array<double, 3>& conversation_turn_offset) {
   int camera_id = -1;
   for (const auto& actor : scene.actors) {
     for (const auto& track : actor.tracks) {
@@ -830,6 +838,7 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
   result.time = t;
   result.camera_index = camera_id;
   bool camera_found = false;
+  Vec3 conversation_out{0.0, 0.0, 0.0};
   for (const auto& actor : scene.actors) {
     bool visible = true;
     double best_visible_time = -std::numeric_limits<double>::infinity();
@@ -904,6 +913,31 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
     if (snap_active && ground_height) {
       world_pos = snap_to_walkmesh(ground_height, world_pos);
     }
+    // Category 50 boundary: active camera actor applies the previous
+    // conversation turn offset scaled by (1 - t/3) while t <= 3, then active
+    // shake type-1 deltas are added to the conversation handoff offset.
+    if (camera_id >= 0 && actor.index == camera_id) {
+      conversation_out = Vec3{0.0, 0.0, 0.0};
+      if (t <= 3.0) {
+        const double scale = 1.0 - t / 3.0;
+        const Vec3 offset{conversation_turn_offset[0] * scale,
+                          conversation_turn_offset[1] * scale,
+                          conversation_turn_offset[2] * scale};
+        conversation_out = offset;
+        if (offset[0] != 0.0 || offset[1] != 0.0 || offset[2] != 0.0) {
+          world_ori = quat_mul(
+              world_ori, yaw_pitch_roll(offset[0], offset[1], offset[2]));
+        }
+      }
+      for (const auto& track : actor.tracks) {
+        if (track.type_id == 20 && track.shake_type == 1) {
+          const auto delta = shake_delta(track, t);
+          if (delta) {
+            conversation_out = add3(conversation_out, *delta);
+          }
+        }
+      }
+    }
     const auto [shake_pos, shake_ori] =
         apply_shake(actor, t, world_pos, world_ori, placement.orientation);
     world_pos = shake_pos;
@@ -926,6 +960,7 @@ PlaybackSample sample_playback(const CutScene& scene, double t, const Stage* sta
     out.speak_vo_bank = speak_vo;
     out.headtrack = headtrack;
     result.actors.push_back(std::move(out));
+    result.conversation_camera_turn_offset = conversation_out;
     if (!camera_found && camera_id >= 0 && actor.index == camera_id) {
       camera_found = true;
       result.camera_position = world_pos;
@@ -1007,6 +1042,9 @@ std::uint64_t digest_playback(const PlaybackSample& sample) {
     put_quant(value);
   }
   put_quant(sample.camera_fov);
+  for (const double value : sample.conversation_camera_turn_offset) {
+    put_quant(value);
+  }
   put_int(sample.fade_active ? 1 : 0);
   for (const double value : sample.fade_colour) {
     put_quant(value);

@@ -149,6 +149,26 @@ def test_active_camera_switches_and_fov_follows_camera() -> None:
     assert late.camera_fov == 30.0
 
 
+def test_conversation_camera_turn_offset_scales_and_hands_off() -> None:
+    event = CutTrack(
+        type_id=11, start=0.0, end=0.0, name="", curves=(), active_camera=3
+    )
+    master = CutActor(tag="MASTER", template="", index=0, tracks=(event,))
+    camera = CutActor(tag="Camera", template="", index=3, tracks=())
+    scene = _scene((master, camera))
+    mid = sample(scene, 1.5, conversation_turn_offset=(30.0, 10.0, 0.0))
+    assert abs(mid.conversation_camera_turn_offset[0] - 15.0) < 1e-6
+    assert abs(mid.conversation_camera_turn_offset[1] - 5.0) < 1e-6
+    expected = yaw_pitch_roll(15.0, 5.0, 0.0)
+    for got, want in zip(mid.camera_orientation, expected):
+        assert abs(got - want) < 1e-4
+    end = sample(scene, 3.0, conversation_turn_offset=(30.0, 10.0, 0.0))
+    assert end.conversation_camera_turn_offset == (0.0, 0.0, 0.0)
+    assert end.camera_orientation == (0.0, 0.0, 0.0, 1.0)
+    late = sample(scene, 3.5, conversation_turn_offset=(30.0, 10.0, 0.0))
+    assert late.conversation_camera_turn_offset == (0.0, 0.0, 0.0)
+
+
 def test_animation_clip_time_and_weight() -> None:
     weight = _curve([(1.0, 0.0), (3.0, 100.0)], [1])
     clip = CutTrack(

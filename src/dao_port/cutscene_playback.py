@@ -101,6 +101,10 @@ class PlaybackSample:
     actors: tuple[ActorSample, ...]
     fade_active: bool = False
     fade_colour: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    # Conversation::cameraTurnOffset to hand off after this cut: the
+    # conversationTurnOffset input scaled by (1 - t/3) while t <= 3, plus
+    # active camera-shake type-1 deltas added by ActionShake::Update.
+    conversation_camera_turn_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
     digest: int = 0
 
 
@@ -776,6 +780,22 @@ def _shake_tables(track: CutTrack) -> list[tuple[float, ...]]:
     return tables
 
 
+def _shake_delta(track: CutTrack, t: float) -> tuple[float, float, float] | None:
+    if track.type_id != 20 or track.shake_type not in (1, 2):
+        return None
+    if not active_at(track, t):
+        return None
+    tables = _shake_tables(track)
+    if len(tables) < 3:
+        return None
+    index = int((t - track.start) / 0.01)
+    count = len(tables[0])
+    if count == 0:
+        return None
+    index = max(0, min(count - 1, index))
+    return (tables[0][index], tables[1][index], tables[2][index])
+
+
 def _apply_shake(
     actor: CutActor,
     t: float,
@@ -786,17 +806,9 @@ def _apply_shake(
     for track in actor.tracks:
         if track.type_id != 20 or track.shake_type not in (1, 2):
             continue
-        if not active_at(track, t):
+        delta = _shake_delta(track, t)
+        if delta is None:
             continue
-        tables = _shake_tables(track)
-        if len(tables) < 3:
-            continue
-        index = int((t - track.start) / 0.01)
-        count = len(tables[0])
-        if count == 0:
-            continue
-        index = max(0, min(count - 1, index))
-        delta = (tables[0][index], tables[1][index], tables[2][index])
         if track.shake_type == 1:
             ori = quat_mul(ori, yaw_pitch_roll(delta[0], delta[1], delta[2]))
         else:
@@ -840,6 +852,7 @@ def sample(
     stage_orientation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
     ground_height: Callable[[float, float, float], float | None] | None = None,
     actor_height: Callable[[CutActor], float] | None = None,
+    conversation_turn_offset: tuple[float, float, float] = (0.0, 0.0, 0.0),
 ) -> PlaybackSample:
     camera_id: int | None = None
     for actor in scene.actors:
@@ -855,6 +868,7 @@ def sample(
     camera_position = (0.0, 0.0, 0.0)
     camera_orientation = (0.0, 0.0, 0.0, 1.0)
     camera_fov = 45.0
+    conversation_out = (0.0, 0.0, 0.0)
     for actor in scene.actors:
         visible = True
         best_visible_time = -math.inf
@@ -928,6 +942,30 @@ def sample(
         )
         if snap_active and ground_height is not None:
             world_pos = _snap_to_walkmesh(ground_height, world_pos)
+        # Category 50 boundary (Actor::UpdateBetweenCategories): the active
+        # camera actor hands the previous conversation turn offset back into
+        # the conversation while t <= 3 s: first the scaled offset is applied
+        # to the camera orientation, then active shake type-1 deltas are
+        # added to the conversation offset (ActionShake::Update).
+        if camera_id is not None and actor.index == camera_id:
+            conversation_out = (0.0, 0.0, 0.0)
+            if t <= 3.0:
+                scale = 1.0 - t / 3.0
+                offset = (
+                    conversation_turn_offset[0] * scale,
+                    conversation_turn_offset[1] * scale,
+                    conversation_turn_offset[2] * scale,
+                )
+                conversation_out = offset
+                if offset != (0.0, 0.0, 0.0):
+                    world_ori = quat_mul(
+                        world_ori, yaw_pitch_roll(offset[0], offset[1], offset[2])
+                    )
+            for track in actor.tracks:
+                if track.type_id == 20 and track.shake_type == 1:
+                    delta = _shake_delta(track, t)
+                    if delta is not None:
+                        conversation_out = add3(conversation_out, delta)
         world_pos, world_ori = _apply_shake(
             actor, t, world_pos, world_ori, stage_orientation
         )
@@ -1015,6 +1053,7 @@ def sample(
         actors=tuple(actor_samples),
         fade_active=fade_active,
         fade_colour=fade_colour,
+        conversation_camera_turn_offset=conversation_out,
     )
     return PlaybackSample(
         time=result.time,
@@ -1025,6 +1064,7 @@ def sample(
         actors=result.actors,
         fade_active=result.fade_active,
         fade_colour=result.fade_colour,
+        conversation_camera_turn_offset=result.conversation_camera_turn_offset,
         digest=digest_sample(result),
     )
 
@@ -1056,6 +1096,8 @@ def canonical_bytes(sample_value: PlaybackSample) -> bytes:
     for value in sample_value.camera_orientation:
         put_quant(value)
     put_quant(sample_value.camera_fov)
+    for value in sample_value.conversation_camera_turn_offset:
+        put_quant(value)
     put_int(1 if sample_value.fade_active else 0)
     for value in sample_value.fade_colour:
         put_quant(value)

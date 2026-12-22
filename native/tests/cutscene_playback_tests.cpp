@@ -1,3 +1,4 @@
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <iostream>
@@ -109,6 +110,41 @@ void test_playback_sampling() {
   CHECK(sample_playback(scene, 3.5).actors[2].clips.empty());
   CHECK(sample_playback(scene, 2.0).digest == sample.digest);
   CHECK(sample_playback(scene, 1.0).digest != sample.digest);
+}
+
+void test_conversation_camera_turn_offset_handoff() {
+  CutScene scene;
+  scene.duration = 4.0;
+  CutActor master;
+  master.tag = "MASTER";
+  CutTrack active;
+  active.type_id = 11;
+  active.active_camera = 3;
+  master.tracks.push_back(active);
+  scene.actors.push_back(master);
+  CutActor camera;
+  camera.tag = "Camera";
+  camera.index = 3;
+  scene.actors.push_back(camera);
+
+  const std::array<double, 3> input{30.0, 10.0, 0.0};
+  const PlaybackSample mid =
+      sample_playback(scene, 1.5, nullptr, StagePlacement{}, {}, {}, input);
+  CHECK_NEAR(mid.conversation_camera_turn_offset[0], 15.0, 1e-6);
+  CHECK_NEAR(mid.conversation_camera_turn_offset[1], 5.0, 1e-6);
+  const std::array<double, 4> expected{0.04324621745963609, 0.0056934725397687356,
+                                       0.13040196020729425, 0.9905012255519768};
+  for (std::size_t index = 0; index < 4; ++index) {
+    CHECK_NEAR(mid.camera_orientation[index], expected[index], 1e-4);
+  }
+  const PlaybackSample end =
+      sample_playback(scene, 3.0, nullptr, StagePlacement{}, {}, {}, input);
+  CHECK_NEAR(end.conversation_camera_turn_offset[0], 0.0, 1e-9);
+  CHECK_NEAR(end.conversation_camera_turn_offset[1], 0.0, 1e-9);
+  CHECK_NEAR(end.camera_orientation[3], 1.0, 1e-9);
+  const PlaybackSample late =
+      sample_playback(scene, 3.5, nullptr, StagePlacement{}, {}, {}, input);
+  CHECK_NEAR(late.conversation_camera_turn_offset[0], 0.0, 1e-9);
 }
 
 void test_headtracking_sample() {
@@ -472,6 +508,7 @@ int main() {
   try {
     test_curve_semantics();
     test_playback_sampling();
+    test_conversation_camera_turn_offset_handoff();
     test_headtracking_sample();
     test_jump_to_place_look_at_orientation();
     test_jump_to_camera_default_and_unresolved();
