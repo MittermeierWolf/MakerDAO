@@ -91,15 +91,19 @@ def patch_number(container: str) -> int:
     return int(match.group(1)) if match else -1
 
 
-def candidate_order(candidate: ResourceCandidate) -> tuple[int, int, int, str]:
+def candidate_order(candidate: ResourceCandidate) -> tuple[int, int, int, int, str]:
     """Ordering key used by the heuristic resolution.
 
-    Higher layer precedence wins, then the higher manifest ``Priority``, then
-    the newest patch, then a stable path order. This is deliberately centralized
-    so a later runtime can replace one policy instead of duplicating sort logic.
+    Readable containers win over opaque V2.2 containers first (the port cannot
+    decrypt V2.2 payloads, so a readable copy with the same name is preferred
+    rather than shadowing it with unreadable bytes). Then higher layer
+    precedence wins, then the higher manifest ``Priority``, then the newest
+    patch, then a stable path order. This is deliberately centralized so a
+    later runtime can replace one policy instead of duplicating sort logic.
     """
 
     return (
+        1 if candidate.version == "V2.2" else 0,
         -candidate.precedence,
         -(candidate.manifest_priority if candidate.manifest_priority is not None else -1),
         -patch_number(candidate.container),

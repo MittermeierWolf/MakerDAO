@@ -1,8 +1,27 @@
 # Phase 44 — Cutscene playback sampler (`.cut` / `.stg` / `CURV`)
 
-Status: data path complete in Python and C++ (identical digests) and one
-headless cutscene frame renders through `dao-area-view --cut` (authored camera,
-cut actors bound to area creatures by tag, active clips posed).
+Status: data path complete in Python and C++ (identical digests) and cutscene
+frames render through `dao-area-view --cut` (authored camera, cut actors bound
+to area creatures by tag, active clips posed). Together with the follow-up
+phases below, playback now also covers ambient NPCs, head tracking, color
+fades, looping pose clips, static/linked/weapon models and aged morph faces.
+
+## Cutscene playback capabilities (summary through phase 44.20)
+
+- `.cut` / `.stg` / `CURV` / `.cub` sampler with Python↔C++ shared digests;
+  authored cameras and FOV, actor transforms/JumpToPlace/JumpToCamera/ground
+  snap/camera-rig look-at, visibility, weighted animation layers, loop wrap.
+- Actor binding by mapping tag, role templates (`--cut-role`, `--party`,
+  `--owner`), `creatureResRef` fallback, static `modelResRef` bodies,
+  `ActionLinkToActor` (27) props, `ActionDrawWeapon` (41) equipped weapon
+  meshes on `Prop01`/`Prop02`, FaceFX VO lip-sync (`SpeakLine`/`AnimateFace`,
+  `.fxa`/`.fxe`), FSB voice audio, subtitles, LookAt type 28 with smoothing
+  and eye realignment, category-50 conversation turn offset, `da_colorfade`
+  overlay in still and interactive paths, ambient area NPCs with idle
+  patterns advancing with the cut.
+- Still open: full face shader (age normal map, BSSRDF, facial hair/makeup
+  tint masks), `da_dof`/`da_bloom`/`da_motionblur`, cut/placeable scripts
+  driving ambients, sound/gore/AutoAdjustHeight actions, sheathed weapons.
 
 ## What was added
 
@@ -552,6 +571,28 @@ two-shot of OWNER and PLAYER with both actors grounded.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
+
+## Phase 44.21 — floor payload resolution, creature heads, aged morph faces
+
+- **Readable payloads first:** C++ `ResourceManager::read_resolution` uses
+  `read_entry_payload` (inflates zlib) and both Python/C++ `candidate_order`
+  rank non-V2.2 containers ahead of opaque V2.2 copies. Fixes `ltl400d`
+  Kal'Hirol smith floor: room models 540 → 2,752 (unique 108 → 172), `rooms
+  17 ... missing 742` vs 2,954 before, `floor_fixed.bmp` continuous.
+- **Pre-baked creature heads:** `apr_base` `Head` `HED_DHLa` now resolves to
+  `cn_hed_dhla_0.mmh` (`HED_DCPa` remains the human decapitation stump);
+  `418933` hurlocks log `cn_hed_dhla_0.mmh`, `heads_fixed.bmp` shows heads.
+- **Morph face material maps:** `read_head_morph` parses `FaceM1` (23002,
+  0x59dc texture overrides, 0x59dd vector params) and `ActorBody::finalize`
+  blends `mml_tDiffuse` + `mml_tAgeDiffuseMap` by the clamped sum of
+  `mml_fAgeBlendWeight` components into a per-body texture. Hannah:
+  `elfa_0d` base + `olda_0d` age, weight sum 1.14 → 1.0; user confirmed
+  older; `hannah_aged_hd.bmp`. Age normal map / BSSRDF / facial hair /
+  makeup tint-mask effects remain open.
+- **Verified:** `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches; frames
+  `native/build/scratch/floor_fixed.bmp`, `heads_fixed.bmp`,
+  `hannah_aged_hd.bmp`.
 
 ## Phase 44.20 — equipped cut weapons (`ActionDrawWeapon` 41)
 

@@ -189,7 +189,7 @@ std::vector<std::byte> ResourceManager::read_resolution(const Resolution& resolu
     throw ResourceManagerError("resource \"" + resolution.name + "\" was not found");
   }
   try {
-    return read_entry_bytes(root_ / resolution.winner->container, resolution.winner->name);
+    return read_entry_payload(root_ / resolution.winner->container, resolution.winner->name);
   } catch (const std::exception& exception) {
     throw ResourceManagerError(exception.what());
   }

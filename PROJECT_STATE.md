@@ -11,7 +11,7 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 41/41, `pytest` 455, VM parity 253/253.
+Numbers for this state: `ctest` 41/41, `pytest` 457, VM parity 253/253.
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -2976,6 +2976,30 @@ of reference and data.
   400 `.phy` files. `.opf` static scene stays unfiltered (remaining gap).
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
+
+### Completed (phase 44.21 — cutscene area floor, creature heads, aged morph faces)
+
+- **Floor (`ltl400d` Kal'Hirol smith):** the opaque V2.2 Addins copies of
+  `dfi_floor_*`/`dfi_wall_*` (4-way tie) were shadowing the readable V2.0
+  `packages/core_ep1` copies, so 2,954/3,596 room placements failed
+  `parse_mmh`. `candidate_order` now prefers non-V2.2 readable copies and C++
+  `ResourceManager::read_resolution` inflates via `read_entry_payload`.
+  Rooms now load 2,752 models (172 unique); floor continuous in
+  `floor_fixed.bmp`.
+- **Hurlock heads:** `apr_base` row 16 Head `HED_DHLa` now adds pre-baked
+  `cn_hed_dhla_0.mmh` (non-`dcp` `HED_*`); `418933` heads attached in
+  `heads_fixed.bmp`.
+- **Aged face:** `read_head_morph` parses `.mor` FaceM1 material overrides
+  (`23002`/`0x59dc`/`0x59dd`); `ActorBody::finalize` blends
+  `mml_tDiffuse` + `mml_tAgeDiffuseMap` (`uh_hed_elfa_0d` + `uh_hed_olda_0d`
+  for Hannah) by the clamped sum of `mml_fAgeBlendWeight` (Hannah 1.14→1.0).
+  Remaining face shader effects (age normal map, BSSRDF, facial hair/makeup
+  tint masks) still open.
+- **Validation:** `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches. Docs:
+  `docs/reverse-engineering/phase-44-cutscene-playback.md` (summary +
+  phase 44.21), `docs/native/phase-44-cutscene-playback.md` (summary +
+  phase 44.21).
 
 ### Completed (phase 44.20 — equipped cut weapons)
 
