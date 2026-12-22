@@ -2810,22 +2810,31 @@ of reference and data.
   mapping `lookcenter/up/down` to `mh_o.headmid/high/low.ani` (head/neck bones)
   and `lookeyescenter/up/down` to `mh_o.eyemid/high/low.ani` (eye bones). It
   implements `PartLookAtController` smoothing/speed/limits and `LookAt` target
-  rotation against skeleton `eyeLookAt` hook and target actor eye and appends
-  the additive layers. The Body controller has no clips in the overlay.
-  Still frames/`--cut-frames` replay from t=0 at cut fps to reproduce the
-  smoothing state; interactive shares and resets state on loop.
-- **Verified visually:** `113410_hannah_bless.cut` (PLAYER headtracking target
-  OWNER from 0.998 s): Vulkan t=0 vs t=2 shows the player's head/neck turning
-  toward Hannah while the torso/shoulders stay upright, no deformation (the
-  first attempt used `humanoid_ranged_overlay.anb`'s torso-bending `mh_c.b_look*`
-  clips and was replaced with the correct overlay); `--cut-frames 5 --cut-fps
-  0.5` wrote frames 0/2/4/6/8 normally (2.8 s). 1:1 addresses/algorithms and hashes in
+  rotation against the model crust hook eye (hook 5, fallback 6 then 1; parsed
+  from `.mmh` field 6235 with its parent skeleton-node transform) and target
+  actor eye, and appends the additive layers. The earlier skeleton `eyeLookAt`
+  helper (`0.736 m` ahead of the model) reversed the target direction so the
+  player looked away from Hannah; fixed. The Body controller has no clips in
+  the overlay. Still frames/`--cut-frames` replay from t=0 at cut fps to
+  reproduce the smoothing state; interactive shares and resets state on loop.
+- **Verified numerically + visually:** `113410_hannah_bless.cut` (PLAYER
+  headtracking target OWNER from 0.998 s): at t=2 the player target is 8.56°
+  yaw left / 7.2° pitch down, eye `(-10.133,1.118,1.795)` toward Hannah's eye
+  `(-11.255,1.503,1.645)`; the posed head forward `(-0.938,0.322,-0.125)`
+  matches the target direction. Vulkan t=0 vs t=2 shows head/neck turning
+  while the torso/shoulders stay upright, no deformation (the first attempt
+  used `humanoid_ranged_overlay.anb`'s torso-bending `mh_c.b_look*` clips and was
+  replaced with the correct overlay); `--cut-frames 5 --cut-fps 0.5` wrote
+  frames 0/2/4/6/8 normally (2.8 s). 1:1 addresses/algorithms and hashes in
   `docs/reverse-engineering/phase-44-cutscene-playback.md`.
 - **Open remainder:** `realignStart`/`realignCont` actor orientation realign
   path; `da_dof`/`da_bloom`; action category precedence remaining;
   `cameraTurnOffset` conversation handoff; party selection/roster and real
-  conversation owner. `ctest` 41/41, `pytest` 452 / 17 skipped,
-  `compare_cutplay --limit 30` 0 mismatches.
+  conversation owner. Ambient area creatures (e.g. praying Chantry NPCs around
+  Hannah) are not assembled in cut playback yet — cuts only drive their listed
+  actors; `113410` headtracking targets only OWNER (Hannah), no hidden NPC.
+  `ctest` 41/41, `pytest` 452 / 17 skipped, `compare_cutplay --limit 30`
+  0 mismatches.
 
 ### Active
 
@@ -2836,6 +2845,13 @@ of reference and data.
   `HENCH:<tag>` resolves by tag and `HENCHMAN n` by slot, and resolve `OWNER`
   from the conversation owner id instead of the nearest-creature fallback
   (currently 50/60 sampled cuts within 8 m; displaced stages stay unmapped).
+- **Reminder — ambient NPCs in cut playback:** `113410_hannah_bless.cut`'s 17
+  actors are MASTER, four cameras, OWNER, PLAYER and `HENCH:gen00fl_*`
+  companions only; the praying Chantry NPCs visible in the original are
+  ambient area creatures, not cut actors. A cut viewer that should match the
+  original frame has to draw ambient `.are` creatures (excluding cut-bound
+  actors) when playing a cut. Headtracking targets are cut actor ids
+  (PLAYER -> OWNER here), so there is no hidden tracking target.
 - `apr_base` `10050` head is the **decapitation stump**
   (`hf_hed_dcp_0.msh`, submesh `HF_HED_DCP_NeckM1`, material `uh_hed_dcp`) and
   stays **out** of the assembly — including it was my error, corrected: a

@@ -383,7 +383,8 @@ two-shot of OWNER and PLAYER with both actors grounded.
   which maps `lookcenter/up/down` to `mh_o.headmid/high/low.ani`
   (head/neck bones) and `lookeyescenter/up/down` to `mh_o.eyemid/high/low.ani`
   (eye bones); the V2.2 addin copies stay opaque. Runs the decompiled `LookAt` /
-  `PartLookAtController` smoothing against each actor's `eyeLookAt` hook and
+  `PartLookAtController` smoothing against each actor's crust hook 5 eye
+  placement (then hook 6, then 1; `.mmh` field 6235 attached to `Head`) and
   target actor eye, and appends the additive layers to the cut pose. For
   stills and `--cut-frames`, the viewer first replays the cut from t=0 at cut
   fps (1/fps substeps) so the head-tracking state is the engine's at that time;

@@ -615,20 +615,31 @@ Read from DAODecomp (`src/Conversation/Cutscene.cpp`, `src/Animation/LookAt.cpp`
 * `LookAt::RecomputeTargetRotation` (`0x006CA250`): direction = targetEye -
   ownEye; `world = FromYawPitchRoll(ToAngle(dir), Elevation(dir), 0)`
   (`ToAngle = atan2(-x, y)`, `Elevation = atan2(z, horizontal)`, Y-forward Z-up);
-  `targetRotation = conjugate(eyeOrientation) * world`, yaw/pitch clamped to
-  +/-90. Eye placement is the model crust hook id 5 (`eyeLookAt`), fallback
-  id 6 then 1; `GetModelPlacement` returns eye position.
+  `targetRotation = conjugate(eyeOrientation) * world`. Eye placement
+  (`LookAt::GetModelEyePlacement` line 217) uses crust hook id **5**
+  (`LookAt::GetModelEyePlacement` 0x006CA450; `Object::FindCrustHookNode`
+  0x00547D20), then fallback **6**, then **1**. Crust hooks are `.mmh` object
+  nodes with field 6235 = hook id (e.g. `CrustHook1`, `CrustHook2`): hook 5 is
+  attached to skeleton node `Head` with local field 6047 trsl
+  `(0.10297, -0.01896, ~0)`; hook 1 lives on a body part (`Chest1`). The
+  skeleton `eyeLookAt`/`eyeLookAtBase` nodes are not the eye hook: they sit
+  `0.736 m` in front of the model (`(0, 0.736, 1.738)`) and using them as the
+  eye placed both actors' eyes almost on top of each other, reversing the
+  target direction (head looked away from the speaker).
 * Viewer implementation (phase 44.6): `native/tools/dao-area-view.cpp` loads
   `look_at.gda`/`anim_base.gda`, the base V2.0 `humanoid_overlay.anb` and the
   six additive `mh_o.head*` / `mh_o.eye*` clips, binds the layers to the
-  skeleton (head/neck and eye bones), derives eye placement from skeleton node
-  `eyeLookAt` transformed by the actor sample, reproduces the
-  smoothing/weights and 1/fps substep timing, and for arbitrary still/cut-frame
-  times replays the cut from t=0 to match the LookAt state. The V2.2 addin
-  copies of `humanoid_overlay.anb` stay opaque; the loader picks the first
-  non-V2.2 candidate. `113410_hannah_bless.cut` at t=2 shows the player's
-  head/neck turning toward Hannah while the torso/shoulders stay upright
-  (side-by-side render check).
+  skeleton (head/neck and eye bones), derives eye placement from model crust
+  hook 5 (then 6, then 1; parsed from `.mmh` field 6235 with its parent node
+  transform), reproduces the smoothing/weights and 1/fps substep timing, and
+  for arbitrary still/cut-frame times replays the cut from t=0 to match the
+  LookAt state. The V2.2 addin copies of `humanoid_overlay.anb` stay opaque;
+  the loader picks the first non-V2.2 candidate. At `113410_hannah_bless.cut`
+  t=2 the player target is 8.56° yaw left / 7.2° pitch down (toward Hannah), the
+  hook eye is `(-10.133,1.118,1.795)` against Hannah's
+  `(-11.255,1.503,1.645)`, and the posed head points at `(-0.938,0.322,-0.125)`
+  vs the target direction `(-0.938,0.322,-0.125)`; head/neck turn while the
+  torso/shoulders stay upright.
 * The canonical playback encoding gained optional headtrack fields
   (active flag, target id, turn speed, realign flags) in both Python and C++;
   digest constants quoted in phase 44.1–44.5 are historical (pre-44.6).
@@ -642,9 +653,9 @@ Read from DAODecomp (`src/Conversation/Cutscene.cpp`, `src/Animation/LookAt.cpp`
 - `da_dof`/`da_bloom` frame-buffer effects are parsed but not rendered;
   `da_colorfade` is implemented. Head tracking (28) is implemented (phase
   44.6) with the real `humanoid_overlay.anb` head/neck and eye clips; its
-  `realignStart`/`realignCont` actor orientation realignment is not applied,
-  and the eye-placement hook falls back to `eyeLookAtBase`/`headBase` when
-  `eyeLookAt` is absent.
+  `realignStart`/`realignCont` actor orientation realignment is not applied;
+  without a crust hook the viewer falls back to skeleton `eyeLookAt`/
+  `eyeLookAtBase` rather than the engine's false return (actor position).
 * Voice playback, lip-sync/facial animation (`ActionSpeakLine` 23 / `AnimateFace`
   44 with FaceFX `.fxe`/`.fxa`) are implemented in the viewer (phase 44.4);
   `_f` suffix existence uses an FSB sample-presence proxy for the un-decoded
