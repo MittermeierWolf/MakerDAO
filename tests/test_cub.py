@@ -46,8 +46,8 @@ def test_digest_distinguishes_node_order() -> None:
 
 
 def test_field_helpers() -> None:
-    from dao_port.cub import _float, _int, _text
-    from dao_port.gff4 import FieldValue
+    from dao_port.cub import _float, _int, _read_node, _text
+    from dao_port.gff4 import FieldValue, Struct
 
     text = FieldValue(label=0xFB8, label_tag=None, type=14, type_name="string",
                       is_list=False, value="transition_9_8\x00")
@@ -58,3 +58,22 @@ def test_field_helpers() -> None:
     integer = FieldValue(label=0xFBE, label_tag=None, type=5, type_name="sint32",
                          is_list=False, value=-1)
     assert _int(integer, -1) == -1
+
+    node = Struct(
+        template_index=0,
+        label=0,
+        label_tag=None,
+        fields=(
+            FieldValue(0xFB8, None, 14, "string", False, "pose_27\x00"),
+            FieldValue(0xFB9, None, 14, "string", False, "mh.dg_bless_lp.ani\x00"),
+            FieldValue(0xFBA, None, 8, "float32", False, 0.0),
+            FieldValue(0xFBB, None, 5, "sint32", False, 1),
+            FieldValue(0xFBC, None, 5, "sint32", False, 0),
+            FieldValue(0xFBD, None, 5, "sint32", False, 0),
+            FieldValue(0xFBE, None, 5, "sint32", False, 79),
+        ),
+    )
+    parsed = _read_node(node)
+    assert parsed is not None
+    assert parsed.playback_flags == 1
+    assert parsed.links == (1, 0, 0, 79)

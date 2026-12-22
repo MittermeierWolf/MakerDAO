@@ -2977,6 +2977,16 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.18 — looping cut pose clips)
+
+- `.cub` node 0xfbb playback flags (bit 0 NoLoop) parsed Python/native and used
+  when evaluating cut clips: looping nodes wrap sample time, NoLoop clamps.
+  Fixes Hannah in `113410_hannah_bless.cut` (`pose_27` → `mh.dg_bless_lp.ani`,
+  4.1 s loop at 1.447 speed = 2.83 s) freezing after 2.83 s while her head
+  kept moving. Verified frames `hannah_loop_2.6/3.0/5.0.bmp`.
+- **Validation:** `ctest` 41/41, `pytest` 455 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ### Completed (phase 44.17 — static `modelResRef` cut actors)
 
 - Cut actors with a `modelResRef` template (doors/props/arrows) now build a

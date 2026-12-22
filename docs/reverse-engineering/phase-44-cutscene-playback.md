@@ -913,6 +913,27 @@ Read from DAODecomp `src/Conversation/Cutscene.cpp:4287`
   `_actor_placement`/`actor_placement` before GAD animation (category 13 < 20),
   in lockstep Python/native so the canonical digest matches.
 
+## Cub animation playback flags and looping pose clips (phase 44.18)
+
+- `.cub` node fields (GFF4 `AnimationTreeNode*`, DAODecomp
+  `AnimationTreeBuilder::FillGff` 0x00817EB0 / `include/Animation/AnimationTree.h`):
+  `0xfb8` name, `0xfb9` clip, `0xfba` weight, `0xfbb` playback flags (bit 0 =
+  NoLoop), `0xfbc` first child, `0xfbd` child count, `0xfbe` parent index. The
+  legacy `links` tuple in `cub.py`/`cub.cpp` is the same four ints
+  (`0xfbb..0xfbe`), so digests stay unchanged; `playback_flags` is now parsed
+  explicitly (`ModelAnimationTree::IsLooping` 0x00813CA0: `(flags & 1) == 0`).
+- `EC::Cutscene::Actor::UpdatePose` (0x007D6140) passes an unbounded
+  `clipTime = (t - transitionLength - transitionDelay) * poseSpeed` to
+  `SetAnimationTime`; the animation tree's `Entry::SetTime` (0x00813670)
+  converts seconds to a 16-bit normalized playhead, so looping nodes wrap.
+  `113410_hannah_bless.cut` OWNER has `pose = 27`, `pose_speed = 1.44747`,
+  `pose_27 -> mh.dg_bless_lp.ani` (length 4.1 s, playback flags 0 => loop,
+  loop period 2.83 s) and `transition_0_27 -> mh.dg_bless_en.ani`; the viewer
+  previously clamped the pose sample at 4.1 s so the body froze at 2.83 s
+  while LookAt/eyejitter kept the head moving. `apply_cut_body_layers` now
+  wraps clip time modulo length for looping nodes (flags bit 0 clear) and
+  clamps NoLoop nodes.
+
 ## Recorded unknowns
 
 - Exact layering/category precedence when several actions write the same

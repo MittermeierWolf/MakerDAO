@@ -10,8 +10,11 @@ Observed layout (verified across 150 files):
 * ``0xfb5`` ``list`` -- tree nodes
 
 Node: ``0xfb8`` name (e.g. ``transition_9_8``), ``0xfb9`` ``str`` clip file
-(``*.ani`` or empty for the root), ``0xfba`` ``float`` weight, and four ``int``
-links ``0xfbb``/``0xfbc``/``0xfbd``/``0xfbe`` (-1 = none, else a node index).
+(``*.ani`` or empty for the root), ``0xfba`` ``float`` weight, ``0xfbb``
+``int`` playback flags (bit 0 = NoLoop; ``(flags & 1) == 0`` loops), ``0xfbc``
+first child, ``0xfbd`` child count, ``0xfbe`` parent index.  ``links`` is the
+legacy four-int view of ``0xfbb..0xfbe`` used by the canonical digest; the
+named fields mirror Gff4 ``AnimationTreeNode*`` field ids.
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ class CubNode:
     clip: str
     weight: float
     links: tuple[int, int, int, int]
+    playback_flags: int = 0
 
 
 @dataclass(frozen=True)
@@ -92,6 +96,7 @@ def _read_node(node: object) -> CubNode | None:
             _int(node.get(_N_LINKS[2]), -1),
             _int(node.get(_N_LINKS[3]), -1),
         ),
+        playback_flags=_int(node.get(_N_LINKS[0]), 0),
     )
 
 

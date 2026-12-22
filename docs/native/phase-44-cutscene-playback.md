@@ -553,6 +553,21 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.18 — cub playback flags, looping cut pose clips
+
+- Parsed `.cub` node `0xfbb` as `playback_flags` (bit 0 = NoLoop) alongside the
+  legacy `links` tuple (same values; canonical digests unchanged), matching
+  GFF4 `AnimationTreeNodeFlags` and `ModelAnimationTree::IsLooping`.
+- `apply_cut_body_layers` now wraps clip sample time modulo clip length when
+  the cub node loops (`(playback_flags & 1) == 0`) and clamps NoLoop nodes.
+  This fixes `113410_hannah_bless.cut`: OWNER `pose_27`/`mh.dg_bless_lp.ani`
+  (4.1 s at `pose_speed=1.44747`, period 2.83 s) previously froze the body
+  after 2.83 s while head LookAt/eyejitter kept moving. Verified frames
+  `native/build/scratch/hannah_loop_2.6.bmp`, `_3.0.bmp`, `_5.0.bmp`: Hannah
+  cycles back from raised open hand to lowered arms and keeps moving at 5 s.
+- **Validation:** `ctest` 41/41, `pytest` 455 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Phase 44.17 — static `modelResRef` cut actors
 
 - After mapping/role binding and before the creature fallback, a cut actor
