@@ -58,6 +58,9 @@ struct PlaybackSample {
   std::vector<ActorSample> actors;
   bool fade_active = false;
   std::array<double, 4> fade_colour{0.0, 0.0, 0.0, 0.0};
+  // Conversation::cameraTurnOffset handed off after the cut: the scaled
+  // conversationTurnOffset input while t <= 3 plus active camera shake deltas.
+  std::array<double, 3> conversation_camera_turn_offset{0.0, 0.0, 0.0};
   std::uint64_t digest = 0;
 };
 
@@ -93,7 +96,8 @@ using ActorHeightQuery = std::function<double(const CutActor&)>;
     const CutScene& scene, double t, const Stage* stage = nullptr,
     const StagePlacement& placement = StagePlacement{},
     const GroundHeightQuery& ground_height = {},
-    const ActorHeightQuery& actor_height = {});
+    const ActorHeightQuery& actor_height = {},
+    const std::array<double, 3>& conversation_turn_offset = {0.0, 0.0, 0.0});
 
 /// FNV-1a 64 over the shared (1e-5 quantized) playback encoding.
 [[nodiscard]] std::uint64_t digest_playback(const PlaybackSample& sample);

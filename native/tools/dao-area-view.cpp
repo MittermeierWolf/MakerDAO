@@ -4651,6 +4651,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // camera, the cut actors that map to area creatures, and their active clips.
   std::string cut_name;
   double cut_time = 0.0;
+  // Conversation::cameraTurnOffset handed into the cut (degrees, scaled by
+  // (1 - t/3) on the active camera while t <= 3 and handed back with shake).
+  std::array<double, 3> conversation_turn_offset{0.0, 0.0, 0.0};
   bool cut_requested = false;
   int cut_frames = 1;
   double cut_fps = 10.0;
@@ -4813,6 +4816,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       cut_fps = std::max(0.001, std::stod(argv[++index]));
     } else if (argument == "--cut-subtitles") {
       cut_subtitles = true;
+    } else if (argument == "--conversation-turn-offset" && index + 1 < argc) {
+      const std::string text = argv[++index];
+      if (std::sscanf(text.c_str(), "%lf,%lf,%lf", &conversation_turn_offset[0],
+                      &conversation_turn_offset[1], &conversation_turn_offset[2]) != 3) {
+        std::cerr << "dao-area-view: --conversation-turn-offset expects x,y,z\n";
+        co_return 2;
+      }
     } else if (argument == "--cut-role" && index + 1 < argc) {
       const std::string spec = argv[++index];
       const auto equals = spec.find('=');
@@ -5479,7 +5489,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       cut_stage_placement =
           dao::world::stage_world_placement(manager, scene.area, scene.stage);
       cut_sample = dao::world::sample_playback(
-          scene, cut_time, cut_has_stage ? &*cut_stage_data : nullptr, cut_stage_placement);
+          scene, cut_time, cut_has_stage ? &*cut_stage_data : nullptr, cut_stage_placement,
+          {}, {}, conversation_turn_offset);
       cut_actor_heights.assign(cut_sample->actors.size(), 1.75);
       if (!scene.cub.empty()) {
         std::string cub_entry = scene.cub;
@@ -8398,7 +8409,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const double sim_time = lookat_simulated_time + step;
         const auto sim_sample = dao::world::sample_playback(
             scene, sim_time, cut_has_stage ? &*cut_stage_data : nullptr,
-            cut_stage_placement, cut_ground_height, cut_actor_height);
+            cut_stage_placement, cut_ground_height, cut_actor_height,
+            conversation_turn_offset);
         setup_cut_bodies_base(sim_sample, sim_time, false);
         apply_cut_bodies_with_lookat();
         drive_cut_lookat_at(sim_sample, scene, sim_time);
@@ -8408,7 +8420,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     if (cut_requested && cut_sample.has_value() && cut_scene_data.has_value()) {
       cut_sample = dao::world::sample_playback(
           *cut_scene_data, cut_time, cut_has_stage ? &*cut_stage_data : nullptr,
-          cut_stage_placement, cut_ground_height, cut_actor_height);
+          cut_stage_placement, cut_ground_height, cut_actor_height,
+          conversation_turn_offset);
       for (auto& actor_body : animated_actors) {
         if (actor_body == nullptr || actor_body->cut_actor_index < 0 ||
             static_cast<std::size_t>(actor_body->cut_actor_index) >=
@@ -9095,7 +9108,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const double frame_time = cut_time + static_cast<double>(frame) / cut_fps;
         cut_sample = dao::world::sample_playback(
             *cut_scene_data, frame_time, cut_has_stage ? &*cut_stage_data : nullptr,
-            cut_stage_placement, cut_ground_height, cut_actor_height);
+            cut_stage_placement, cut_ground_height, cut_actor_height,
+            conversation_turn_offset);
         simulate_lookat_to(frame_time);
         refresh_cut_bodies_final(*cut_sample, frame_time);
         const auto to_render = [](const std::array<double, 3>& value) {
@@ -9707,7 +9721,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           cut_time = cut_play_time;
           cut_sample = dao::world::sample_playback(
               *cut_scene_data, cut_play_time, cut_has_stage ? &*cut_stage_data : nullptr,
-              cut_stage_placement, cut_ground_height, cut_actor_height);
+              cut_stage_placement, cut_ground_height, cut_actor_height,
+              conversation_turn_offset);
           simulate_lookat_to(cut_play_time);
           refresh_cut_bodies_final(*cut_sample, cut_play_time);
           const auto cut_to_render = [](const std::array<double, 3>& value) {

@@ -2827,14 +2827,17 @@ of reference and data.
   replaced with the correct overlay); `--cut-frames 5 --cut-fps 0.5` wrote
   frames 0/2/4/6/8 normally (2.8 s). 1:1 addresses/algorithms and hashes in
   `docs/reverse-engineering/phase-44-cutscene-playback.md`.
-- **Open remainder:** `realignStart`/`realignCont` actor orientation realign
-  path; `da_dof`/`da_bloom`; action category precedence remaining;
-  `cameraTurnOffset` conversation handoff; party selection/roster and real
-  conversation owner; ambient area creatures are drawn in cut playback (phase
+- **Open remainder:** `realignStart`/`realignCont` actor eye-orientation
+  realignment path; `da_dof`/`da_bloom` (no decompiled renderer implementation
+  yet); arbitrary action category precedence remaining (category-50 camera
+  turn-offset handoff is sampled since phase 44.11); real conversation runtime
+  feeding/consuming `cameraTurnOffset`; real saved-game party/roster and
+  conversation owner auto-feed (`--party`/`--owner` flags implement the exact
+  rules since phase 44.10); ambient area creatures are drawn in cut playback (phase
   44.7) and their `AMBIENT_ANIM_PATTERN` poses (praying/sit_on_ground) are
   honoured since phase 44.8 (cut/placeable scripts still not driving them);
   `113410` headtracking targets only OWNER (Hannah), no hidden NPC.
-  `ctest` 41/41, `pytest` 452 / 17 skipped, `compare_cutplay --limit 30`
+  `ctest` 41/41, `pytest` 453 / 17 skipped, `compare_cutplay --limit 30`
   0 mismatches.
 
 ### Completed (phase 44.7 — ambient area creatures in cut playback)
@@ -2915,6 +2918,29 @@ of reference and data.
   game state); flags are the exact runtime context interface.
 - **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
+
+### Completed (phase 44.11 — category-50 conversation camera turn offset handoff)
+
+- **Sampler parity:** optional `conversation_turn_offset` input (degrees) and
+  `conversation_camera_turn_offset` output added in Python and C++; canonical
+  digest encodes the 3 quantized values after `camera_fov`. Active camera actor
+  applies `(1 - t/3) * input` to its orientation while `t <= 3.0` at the
+  category-50 boundary, then active `ActionShake` type-1 deltas on that actor
+  are added to the handoff offset. New tests
+  `test_conversation_camera_turn_offset_scales_and_hands_off` and
+  `test_conversation_camera_turn_offset_handoff`.
+- **Viewer/tools:** `--conversation-turn-offset x,y,z` on `dao-area-view` and
+  `dao-cutplay`; `dao-cutplay --verbose` prints `turnOffset`. Defaults zero
+  leave existing renders unchanged; a real conversation runtime to feed/consume
+  the value does not exist yet.
+- **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches; frame
+  `native/build/scratch/turn_test.bmp` rendered.
+- **Remaining cutscene work:** `da_dof`/`da_bloom` (no decompiled renderer
+  implementation; only `.ffx.xml`/`.fxo` assets), `realignStart`/
+  `realignCont` eye-orientation realignment, arbitrary action category
+  precedence beyond sampled categories, real saved-game party/owner auto-feed,
+  and cut/placeable scripts driving ambient NPCs beyond ambient patterns.
 
 ### Active
 

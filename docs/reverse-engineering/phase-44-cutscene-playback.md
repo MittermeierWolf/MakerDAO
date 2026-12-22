@@ -742,18 +742,48 @@ Read from DAODecomp (`src/Conversation/Cutscene.cpp`, `src/Animation/LookAt.cpp`
   (active flag, target id, turn speed, realign flags) in both Python and C++;
   digest constants quoted in phase 44.1–44.5 are historical (pre-44.6).
 
+## Conversation camera turn offset handoff (category 50, phase 44.11)
+
+Read from DAODecomp `src/Conversation/Cutscene.cpp`:
+* `CutscenePlayer::conversationTurnOffset` (`+0x180`) is copied from
+  `Conversation::cameraTurnOffset` in `Conversation::MakeLineCutscene`
+  (`src/Conversation/CConversation.cpp:857`).
+* `Actor::UpdateBetweenCategories(fromCategory, toCategory, time)` runs when
+  `fromCategory < 50 && toCategory >= 50`; after the optional `cameraTarget`
+  orientation block, if `player->cameraActor == this && player->conversation`:
+  it zeroes `conversation->cameraTurnOffset`, and while `time <= 3.0` sets
+  `offset = (1 - time/3) * player->conversationTurnOffset`, post-multiplies
+  the actor's stage-local orientation by `FromYawPitchRoll(offset.x, offset.y,
+  offset.z)`, and stores `conversation->cameraTurnOffset = offset`.
+  `ActionShake::Update` (`shake_type == 1`) then adds its sampled delta to
+  that conversation offset when the active camera actor is shaking.
+* Sampler (phase 44.11): optional input `conversation_turn_offset` (degrees,
+  default zero) and output `conversation_camera_turn_offset` = scaled input
+  while `t <= 3.0` + active shake type-1 deltas on the active camera actor.
+  The camera actor's orientation applies the scaled input before shake.
+  Canonical playback digest appends the 3 quantized values after `camera_fov`
+  in lockstep Python/C++. Viewer and `dao-cutplay` accept
+  `--conversation-turn-offset x,y,z`; `--verbose` prints `turnOffset`.
+* `cameraTarget` (`0x1459`) was zero/-1 in a 300-cut scan, so its category-50
+  orientation block is not observable in the sampled corpus. A real
+  conversation runtime to feed/consume the turn offset is still future.
+
 ## Recorded unknowns
 
 - Exact layering/category precedence when several actions write the same
   property beyond the implemented JumpToPlace(10) < Animation/GAD(20) <
-  Shake(50) ordering; the sampler does not sort arbitrary categories in
+  Shake(50) ordering (category-50 conversation camera turn offset is sampled
+  since phase 44.11); the sampler does not sort arbitrary categories in
   general.
 - `da_dof`/`da_bloom` frame-buffer effects are parsed but not rendered;
-  `da_colorfade` is implemented. Head tracking (28) is implemented (phase
-  44.6) with the real `humanoid_overlay.anb` head/neck and eye clips; its
-  `realignStart`/`realignCont` actor orientation realignment is not applied;
-  without a crust hook the viewer falls back to skeleton `eyeLookAt`/
-  `eyeLookAtBase` rather than the engine's false return (actor position).
+  `da_colorfade` is implemented. Their `.ffx.xml`/`.fxo` assets exist in the
+  install but DAODecomp has no frame-buffer/shader renderer implementation to
+  port 1:1. Head tracking (28) is implemented (phase 44.6) with the real
+  `humanoid_overlay.anb` head/neck and eye clips; its
+  `realignStart`/`realignCont` actor eye-orientation realignment is not
+  applied; without a crust hook the viewer falls back to skeleton
+  `eyeLookAt`/`eyeLookAtBase` rather than the engine's false return (actor
+  position).
 * Voice playback, lip-sync/facial animation (`ActionSpeakLine` 23 / `AnimateFace`
   44 with FaceFX `.fxe`/`.fxa`) are implemented in the viewer (phase 44.4);
   `_f` suffix existence uses an FSB sample-presence proxy for the un-decoded

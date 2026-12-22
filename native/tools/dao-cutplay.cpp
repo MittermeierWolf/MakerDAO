@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -53,6 +55,7 @@ int main(int argc, char** argv) {
     fs::path root;
     std::optional<std::string> cut_name;
     std::vector<double> times;
+    std::array<double, 3> conversation_turn_offset{0.0, 0.0, 0.0};
     bool verbose = false;
     bool ground = false;
     for (int index = 1; index < argc; ++index) {
@@ -83,6 +86,15 @@ int main(int argc, char** argv) {
         verbose = true;
       } else if (argument == "--ground") {
         ground = true;
+      } else if (argument == "--conversation-turn-offset") {
+        if (index + 1 >= argc) {
+          throw std::runtime_error("--conversation-turn-offset requires x,y,z");
+        }
+        const std::string text = argv[++index];
+        if (std::sscanf(text.c_str(), "%lf,%lf,%lf", &conversation_turn_offset[0],
+                        &conversation_turn_offset[1], &conversation_turn_offset[2]) != 3) {
+          throw std::runtime_error("--conversation-turn-offset expects x,y,z");
+        }
       } else if (argument.starts_with('-')) {
         throw std::runtime_error("unknown option: " + std::string(argument));
       } else if (root.empty()) {
@@ -163,13 +175,17 @@ int main(int argc, char** argv) {
     std::cout << "digest\t" << hex_digest(scene.digest) << '\n';
     for (const double time : times) {
       const PlaybackSample sample = dao::world::sample_playback(
-          scene, time, has_stage ? &stage : nullptr, placement, ground_height);
+          scene, time, has_stage ? &stage : nullptr, placement, ground_height, {},
+          conversation_turn_offset);
       std::cout << "sample\t" << std::setprecision(10) << time << '\t'
                 << hex_digest(sample.digest) << '\n';
       if (verbose) {
         std::cout << "  camera\t" << sample.camera_index << '\t'
                   << sample.camera_position[0] << '\t' << sample.camera_position[1] << '\t'
-                  << sample.camera_position[2] << "\tfov\t" << sample.camera_fov << '\n';
+                  << sample.camera_position[2] << "\tfov\t" << sample.camera_fov << '\t'
+                  << "turnOffset\t" << sample.conversation_camera_turn_offset[0] << '\t'
+                  << sample.conversation_camera_turn_offset[1] << '\t'
+                  << sample.conversation_camera_turn_offset[2] << '\n';
         for (const auto& actor : sample.actors) {
           std::cout << "  actor\t" << actor.index << '\t' << actor.tag << '\t'
                     << actor.position[0] << '\t' << actor.position[1] << '\t' << actor.position[2]
