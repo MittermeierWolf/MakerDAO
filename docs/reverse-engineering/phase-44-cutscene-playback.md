@@ -1037,6 +1037,28 @@ diffuse `(0.93,0.23,0.61)`, eye shadow `(0.89,0.44,0.49)`, blush
 as the clothing-style skin weight and tinted it with the global skin colour,
 which both missed lip/eye/blush tints and put skin colour on the lips.
 
+## Walk-mode player face pipeline (phase 44.27)
+
+`dao-game` launches `dao-area-view --player <utc> --interactive`, whose walking
+player is built by the separate `PlayerBody`/`build_player_body` path rather
+than the cut/ambient `ActorBody` path. That path only applied whole-material
+tints, so the player in a `--player` walk scene had no `.mor` face palette,
+age diffuse, eyebrow/stubble mask or face normal-map shading (`nobrow.jpg`
+showed a smooth blank brow on the walk-mode player).
+
+The `.mor` face layers were extracted into shared helpers (`FaceShadeInputs`,
+`face_shade_from_morph`, `bake_morph_face_texture`, `apply_morph_face_normal_map`,
+`is_face_material_name`) and `build_player_body` now uses them: age diffuse
+blend, `mml_vTintMaskColours` skin/lip/eye/blush palette, `uh_hed_stb_0t`
+eyebrow/beard mask with the row-120 split, and DXT5nm base/age normal-map
+vertex-normal perturbation. Per-body baked textures are owned by
+`PlayerBody::morph_textures` (`unique_ptr`, stable addresses), and the
+clothing-style alpha skin-mask path is disabled for palette-baked faces to
+avoid double tinting. Verified on `bhn100ar_castle_cousland` with
+`--player player_placeholder_human_m`: `DAO_MORPH_DEBUG` logs
+`player face uh_hed_masa palette=1 hair=1`, and `walk_player_brows2.bmp`
+shows eyebrows on the walk-mode player.
+
 ## `.dds` suffix fix and brows loading (phase 44.26)
 
 The `dds_name` helper used while loading morph textures compared the last
