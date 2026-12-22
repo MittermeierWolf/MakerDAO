@@ -5268,6 +5268,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // ``--cut-role <tag>=<utc>`` (or ``--player <utc>`` for PLAYER) supplies a
     // template and a synthetic creature is spawned with the cut actor's tag.
     std::vector<AreaObject> cut_role_objects;
+    std::set<const AreaObject*> synthetic_cut_objects;
     std::vector<std::pair<std::string, std::string>> effective_roles = cut_roles;
     if (cut_requested && !player_template.empty()) {
       effective_roles.emplace_back("PLAYER", player_template);
@@ -5582,6 +5583,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         synthetic.position = actor.position;
         synthetic.orientation = actor.orientation;
         cut_role_objects.push_back(std::move(synthetic));
+        synthetic_cut_objects.insert(&cut_role_objects.back());
         creatures.push_back(&cut_role_objects.back());
         std::cout << (from_role ? "cut role " : "cut auto ") << actor.tag
                   << " template=" << template_resref << '\n';
@@ -5605,7 +5607,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       }
       const dao::world::ActorSample* cut_actor =
           cut_requested ? find_cut_actor(object->tag.value_or("")) : nullptr;
-      if (cut_requested && cut_actor == nullptr) {
+      const bool ambient_cut_creature =
+          cut_requested && cut_actor == nullptr &&
+          synthetic_cut_objects.count(object) == 0 &&
+          cut_object_alias.count(lower_text(object->tag.value_or(""))) == 0 &&
+          cut_actor_by_tag.count(lower_text(object->tag.value_or(""))) == 0 &&
+          cut_actor_by_suffix.count(lower_text(object->tag.value_or(""))) == 0;
+      if (cut_requested && cut_actor == nullptr && !ambient_cut_creature) {
         continue;
       }
       const std::array<double, 3> object_position =
@@ -5726,7 +5734,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // In the interactive shell the placed NPCs are live bodies so their
       // skeletons idle instead of being frozen into one static batch.  A
       // cutscene actor is always a live body: its clips are posed at cut time.
-      const bool live_actor = (interactive && anim_name.empty()) || cut_actor != nullptr;
+      // Ambient area NPCs visible during cut playback (e.g. the praying
+      // Chantry crowd) are also live bodies with a deterministic idle clip.
+      const bool live_actor =
+          (interactive && anim_name.empty()) || cut_actor != nullptr ||
+          (ambient_cut_creature && anim_name.empty());
       std::unique_ptr<ActorBody> live_body;
       if (live_actor) {
         live_body = std::make_unique<ActorBody>();
@@ -7814,7 +7826,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     };
     const auto apply_cut_bodies_with_lookat = [&]() {
       for (auto& body : animated_actors) {
-        if (!body) {
+        if (!body || body->cut_actor_index < 0) {
           continue;
         }
         body->append_look_at_layers();

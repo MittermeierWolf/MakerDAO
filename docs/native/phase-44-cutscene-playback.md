@@ -403,6 +403,28 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `docs/reverse-engineering/phase-44-cutscene-playback.md` (Head tracking
   section).
 
+## Phase 44.7 — ambient area creatures in cut playback
+
+- The cut viewer now keeps ambient `.are` creatures alive during `--cut`
+  playback instead of drawing only cut cast actors: area creatures not bound to
+  a cut actor (no alias, not in cut tag/suffix table, not a synthetic role
+  object) are assembled at their area placements as live bodies using the
+  deterministic crowd idle pose (`idle_for(tag)` hash -> `cs_crowd.idle01`,
+  `crbck01` or `cridl01` with per-tag phase). Cut actors still follow the stage
+  sample and cut layers; the LookAt/final refresh paths skip ambient bodies
+  (`cut_actor_index < 0`) so their palette is not replaced by bind pose.
+- **Evidence:** `arl110ar_chantry` has 17 `.are` creatures; `113410` binds
+  `arl110cr_hannah` to `OWNER` and synthesizes PLAYER, leaving 16 ambient
+  creatures; the Vulkan t=2 frame shows an additional Chantry woman behind
+  Hannah (and a figure at the right edge), with no duplicate Hannah or broken
+  mesh. `area ... creatures 18, tried 18, bound 18`; `npc animation 18 live
+  actor(s)`. Interactive cut playback advances ambient idle clips with `dt`.
+- **Not yet:** cut/area scripts or kneeling/praying ambient patterns do not
+  drive these NPCs; only the crowd idle hash is used.
+- **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches; frame check
+  `native/build/scratch/ambient_t2.bmp`.
+
 ## Open
 
 - Camera-rig look-at amendments (`looking_at_type` 1/2/3:

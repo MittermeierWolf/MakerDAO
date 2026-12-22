@@ -534,6 +534,31 @@ Read from DAODecomp:
   owner reliably. A real conversation context (`CutscenePlayer::ownerId`) is
   needed for those; the cut scene viewer must not invent one.
 
+## Ambient area creatures during cut playback
+
+* The `.cut` file only lists cut actors; ambient `.are` creatures are not in the
+  cut cast and are not driven by cut actions. In `arl110ar_chantry` the `.are`
+  places **17** creatures: `arl110cr_teagan`, `arl100cr_tomas`,
+  `arl110cr_hannah`, `arl110cr_kaitlyn`, `arl110cr_old_f_1`,
+  `arl110cr_old_m_ambient1`, `arl110cr_child_f_1`, `arl110cr_child_m_1`,
+  `arl110cr_villager_ambient1`, `arl110cr_villager_ambient2`, `arl140cr_bevin`,
+  `arl100cr_murdock`, `arl110cr_child_m_2`, `arl110cr_child_f_2`,
+  `arl110cr_old_f_2`, `lite_fite_widow_irenia`, `lite_red_jetta`. Only
+  `arl110cr_hannah` is bound to the `113410_hannah_bless.cut` cast (mapped to
+  `OWNER`); the other 16 are ambient scenery in the original frame.
+* Viewer rule (phase 44.7): when `--cut` is active, every area creature that is
+  not bound to a cut actor and whose tag is not a cut actor/anchor/hidden tag
+  is still assembled at its `.are` position/orientation as an ambient live
+  body. Ambient bodies keep their deterministic crowd idle clip
+  (`idle_for(tag)` hash over `cs_crowd.idle01/crbck01/cridl01` with per-tag
+  phase) and are never overwritten by the cut clip layers or LookAt layers;
+  synthetic cut-role creatures and cut-tag/hidden actors stay excluded. They
+  remain in world placement while cut actors follow the stage sample. In the
+  `113410` t=2 frame one additional Chantry woman is visible behind Hannah
+  (and a figure enters at the right edge); there is no T-pose or duplicate
+  Hannah. Cut-specific ambient animations/scripts (e.g. kneeling/praying
+  poses) are not yet driven — only the crowd idle patterns.
+
 ## Head tracking (ActionHeadtracking, type 28) and engine LookAt
 
 Read from DAODecomp (`src/Conversation/Cutscene.cpp`, `src/Animation/LookAt.cpp`,
