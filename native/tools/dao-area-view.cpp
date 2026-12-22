@@ -1036,6 +1036,96 @@ void la_set_eye_and_target(LookAtState& look_at, const LaTarget& target) {
   look_at.dirty = true;
 }
 
+struct CrustHookTransform {
+  std::string parent_node;
+  std::array<double, 3> translation{0.0, 0.0, 0.0};
+};
+
+void la_walk_crust_hooks(const dao::gff4::Struct4& node, const std::string& parent_name,
+                         int wanted_hook, std::optional<CrustHookTransform>& result) {
+  if (result.has_value()) {
+    return;
+  }
+  const auto* name_field = node.get(6000);
+  const auto* hook_field = node.get(6235);
+  std::string node_name = parent_name;
+  const bool is_hook = hook_field != nullptr;
+  if (name_field != nullptr && name_field->value.kind == dao::gff4::ValueKind::text) {
+    std::string text = name_field->value.text;
+    const auto nul = text.find('\0');
+    if (nul != std::string::npos) {
+      text.resize(nul);
+    }
+    if (!is_hook) {
+      node_name = text;
+    }
+  }
+  if (is_hook && hook_field->value.kind == dao::gff4::ValueKind::integer &&
+      static_cast<int>(hook_field->value.integer) == wanted_hook) {
+    const auto find_translation = [](const dao::gff4::Struct4& current,
+                                     const auto& self,
+                                     std::array<double, 3>& out) -> bool {
+      const auto* trsl = current.get(6047);
+      if (trsl != nullptr && trsl->value.kind == dao::gff4::ValueKind::numbers &&
+          trsl->value.numbers.size() >= 3) {
+        for (int i = 0; i < 3; ++i) {
+          out[static_cast<std::size_t>(i)] = trsl->value.numbers[static_cast<std::size_t>(i)];
+        }
+        return true;
+      }
+      for (const auto& field : current.fields) {
+        const auto& value = field.value;
+        if (value.kind == dao::gff4::ValueKind::struct_value && value.structure &&
+            self(*value.structure, self, out)) {
+          return true;
+        }
+        if (value.kind == dao::gff4::ValueKind::list) {
+          for (const auto& item : value.list) {
+            if (item.kind == dao::gff4::ValueKind::struct_value && item.structure &&
+                self(*item.structure, self, out)) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    };
+    std::array<double, 3> translation{0.0, 0.0, 0.0};
+    if (find_translation(node, find_translation, translation)) {
+      result = CrustHookTransform{parent_name, translation};
+      return;
+    }
+  }
+  for (const auto& field : node.fields) {
+    const auto& value = field.value;
+    if (value.kind == dao::gff4::ValueKind::struct_value && value.structure) {
+      la_walk_crust_hooks(*value.structure, node_name, wanted_hook, result);
+    } else if (value.kind == dao::gff4::ValueKind::list) {
+      for (const auto& item : value.list) {
+        if (item.kind == dao::gff4::ValueKind::struct_value && item.structure) {
+          la_walk_crust_hooks(*item.structure, node_name, wanted_hook, result);
+        }
+      }
+    }
+  }
+}
+
+[[nodiscard]] std::optional<CrustHookTransform> find_crust_hook(
+    std::span<const std::byte> hierarchy_bytes, int hook_id) {
+  dao::gff4::GFF4File document;
+  try {
+    document = dao::gff4::parse_gff4(hierarchy_bytes, "mmh", 1'000'000);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  if (!document.top_level) {
+    return std::nullopt;
+  }
+  std::optional<CrustHookTransform> result;
+  la_walk_crust_hooks(*document.top_level, std::string(), hook_id, result);
+  return result;
+}
+
 [[nodiscard]] Mat4 y_up_to_z_up() {
   Mat4 matrix;
   matrix.m[0] = 1.0F;
@@ -3088,6 +3178,13 @@ struct Accumulator {
     int eye_node_index = -1;
     std::array<double, 3> eye_local{0.0, 0.0, 0.0};
     bool has_eye_node = false;
+    // Real LookAt eye hook: .mmh `crst` hook 5 (CrustHook1, child of Head);
+    // fallback hook 6 then 1 per LookAt::GetModelEyePlacement.
+    bool has_eye_hook = false;
+    int eye_hook_priority = 99;
+    std::string eye_hook_parent;
+    std::array<double, 3> eye_hook_translation{0.0, 0.0, 0.0};
+    int eye_hook_parent_index = -1;
     // FaceFX face rig: blueprint (from the UHM head hierarchy's 6248 field),
     // skeleton-node bindings and the pose evaluated for the current frame.
     std::string facial_blueprint_name;
@@ -3277,27 +3374,50 @@ struct Accumulator {
         local.push_back(dao::physics::pose_from(&translations[index], &rotations[index]));
       }
       const auto worlds = dao::world::node_world_poses(*skeleton, local);
-      if (eye_node_index < 0) {
-        const auto find_eye = [&](const char* wanted) -> int {
+      if (has_eye_hook) {
+        if (eye_hook_parent_index < 0) {
           for (std::size_t index = 0; index < nodes.size(); ++index) {
-            if (lower_text(nodes[index].name) == wanted) {
-              return static_cast<int>(index);
+            if (lower_text(nodes[index].name) == lower_text(eye_hook_parent)) {
+              eye_hook_parent_index = static_cast<int>(index);
+              break;
             }
           }
-          return -1;
-        };
-        eye_node_index = find_eye("eyelookat");
-        if (eye_node_index < 0) {
-          eye_node_index = find_eye("eyelookatbase");
         }
-        if (eye_node_index < 0) {
-          eye_node_index = find_eye("headbase");
+        if (eye_hook_parent_index >= 0 &&
+            static_cast<std::size_t>(eye_hook_parent_index) < worlds.size()) {
+          const auto& parent_pose = worlds[static_cast<std::size_t>(eye_hook_parent_index)];
+          const double tx = eye_hook_translation[0];
+          const double ty = eye_hook_translation[1];
+          const double tz = eye_hook_translation[2];
+          eye_local = {
+              parent_pose[0] * tx + parent_pose[1] * ty + parent_pose[2] * tz + parent_pose[9],
+              parent_pose[3] * tx + parent_pose[4] * ty + parent_pose[5] * tz + parent_pose[10],
+              parent_pose[6] * tx + parent_pose[7] * ty + parent_pose[8] * tz + parent_pose[11]};
+          has_eye_node = true;
         }
-      }
-      if (eye_node_index >= 0 && static_cast<std::size_t>(eye_node_index) < worlds.size()) {
-        const auto& eye_pose = worlds[static_cast<std::size_t>(eye_node_index)];
-        eye_local = {eye_pose[9], eye_pose[10], eye_pose[11]};
-        has_eye_node = true;
+      } else {
+        if (eye_node_index < 0) {
+          const auto find_eye = [&](const char* wanted) -> int {
+            for (std::size_t index = 0; index < nodes.size(); ++index) {
+              if (lower_text(nodes[index].name) == wanted) {
+                return static_cast<int>(index);
+              }
+            }
+            return -1;
+          };
+          eye_node_index = find_eye("eyelookat");
+          if (eye_node_index < 0) {
+            eye_node_index = find_eye("eyelookatbase");
+          }
+          if (eye_node_index < 0) {
+            eye_node_index = find_eye("headbase");
+          }
+        }
+        if (eye_node_index >= 0 && static_cast<std::size_t>(eye_node_index) < worlds.size()) {
+          const auto& eye_pose = worlds[static_cast<std::size_t>(eye_node_index)];
+          eye_local = {eye_pose[9], eye_pose[10], eye_pose[11]};
+          has_eye_node = true;
+        }
       }
       const auto matrices = dao::world::skin_matrices(*skeleton, worlds);
       palette.resize(matrices.size());
@@ -5860,6 +5980,23 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
         }
         if (live_body != nullptr) {
+          // Search every body part, preferring hook 5 (eyes) wherever it is
+          // attached over the fallback hooks 6 then 1 on other parts.
+          for (const int hook_id : {5, 6, 1}) {
+            const int priority = hook_id == 5 ? 0 : (hook_id == 6 ? 1 : 2);
+            if (priority >= live_body->eye_hook_priority) {
+              continue;
+            }
+            const auto hook = find_crust_hook(hierarchy_bytes, hook_id);
+            if (hook) {
+              live_body->has_eye_hook = true;
+              live_body->eye_hook_priority = priority;
+              live_body->eye_hook_parent = hook->parent_node;
+              live_body->eye_hook_parent_index = -1;
+              live_body->eye_hook_translation = hook->translation;
+              break;
+            }
+          }
           try {
             auto it = skeletons.find(mesh_name);
             if (it == skeletons.end()) {
