@@ -1852,7 +1852,13 @@ struct HeadMorph {
   std::string face_normal;
   std::string face_age_diffuse;
   std::string face_age_normal;
+  std::string face_brow_stubble;
   float face_age_weight = 0.0F;
+  /// ``g_vFacialHairWeights``: [0] eyebrow blend weights across the four
+  /// RGBA mask channels of ``mml_tBrowStubble``; [1] beard/stubble weights.
+  std::array<std::array<float, 4>, 2> facial_hair_weights{};
+  std::array<float, 4> facial_hair_colour{};
+  bool has_facial_hair = false;
   /// ``mml_vTintMaskColours``: [0]/[1] diffuse/specular opacities (RGBA
   /// channels), [2]/[3] lip diffuse/specular, [4]/[5] eye shadow,
   /// [6]/[7] blush, [8]/[9] skin.
@@ -1944,6 +1950,8 @@ struct HeadMorph {
             morph.face_age_diffuse = value;
           } else if (key == "mml_tAgeNormalMap") {
             morph.face_age_normal = value;
+          } else if (key == "mml_tBrowStubble") {
+            morph.face_brow_stubble = value;
           }
         }
       }
@@ -1961,6 +1969,42 @@ struct HeadMorph {
           }
           const auto key = trim_nul(key_field->value.text);
           const auto* values = item.structure->get(0x11);
+          if (key == "g_vFacialHairColour" || key == "g_vFacialHairWeights") {
+            if (values == nullptr) {
+              continue;
+            }
+            std::vector<std::array<float, 4>> vectors;
+            if (values->value.kind == dao::gff4::ValueKind::list) {
+              for (const auto& vec : values->value.list) {
+                if (vec.numbers.size() < 4) {
+                  continue;
+                }
+                std::array<float, 4> parsed{};
+                for (int component = 0; component < 4; ++component) {
+                  parsed[static_cast<std::size_t>(component)] =
+                      static_cast<float>(vec.numbers[static_cast<std::size_t>(component)]);
+                }
+                vectors.push_back(parsed);
+              }
+            } else if (values->value.numbers.size() >= 4) {
+              std::array<float, 4> parsed{};
+              for (int component = 0; component < 4; ++component) {
+                parsed[static_cast<std::size_t>(component)] =
+                    static_cast<float>(values->value.numbers[static_cast<std::size_t>(component)]);
+              }
+              vectors.push_back(parsed);
+            }
+            if (key == "g_vFacialHairColour" && !vectors.empty()) {
+              morph.facial_hair_colour = vectors[0];
+              morph.has_facial_hair = true;
+            } else if (key == "g_vFacialHairWeights" && !vectors.empty()) {
+              for (std::size_t index = 0; index < 2 && index < vectors.size(); ++index) {
+                morph.facial_hair_weights[index] = vectors[index];
+              }
+              morph.has_facial_hair = true;
+            }
+            continue;
+          }
           if (key == "mml_vTintMaskColours") {
             if (values == nullptr) {
               continue;
@@ -3379,6 +3423,10 @@ struct Accumulator {
     float face_age_weight = 0.0F;
     std::array<std::array<float, 4>, 10> face_tint_mask_colours{};
     bool has_face_tint_mask_colours = false;
+    std::string face_brow_stubble_override;
+    std::array<std::array<float, 4>, 2> facial_hair_weights{};
+    std::array<float, 4> facial_hair_colour{};
+    bool has_facial_hair = false;
     /// Morph-owned blended textures referenced by DrawItems (unique_ptr keeps
     /// the addresses stable across vector growth).
     std::vector<std::unique_ptr<dao::render::Texture>> morph_textures;
@@ -3460,6 +3508,16 @@ struct Accumulator {
             material.tint_class == 2 && lowered_name.find("_hed") != std::string::npos;
         const bool bake_face_palette =
             face_material && has_face_tint_mask_colours && material.tint_mask.width > 0;
+        bool facial_hair_active = false;
+        if (face_material && has_facial_hair) {
+          for (const auto& weights : facial_hair_weights) {
+            for (const float value : weights) {
+              if (std::fabs(value) > 0.001F) {
+                facial_hair_active = true;
+              }
+            }
+          }
+        }
         if (material.tint_class == 1 && hair_ok) {
           source = hair_colour;
           batch.tint_luminance = true;
@@ -3484,15 +3542,17 @@ struct Accumulator {
             (lowered_name.find("_hed") != std::string::npos || material.tint_class == 2)) {
           std::fprintf(stderr,
                        "finalize skin material=%s class=%d tex=%dx%d hed=%d palette=%d "
-                       "face=%s age=%s w=%g\n",
+                       "hair=%d face=%s age=%s w=%g\n",
                        name.c_str(), material.tint_class, material.texture.width,
                        material.texture.height, face_material ? 1 : 0,
-                       bake_face_palette ? 1 : 0, face_diffuse_override.c_str(),
-                       face_age_diffuse_override.c_str(), face_age_weight);
+                       bake_face_palette ? 1 : 0, facial_hair_active ? 1 : 0,
+                       face_diffuse_override.c_str(), face_age_diffuse_override.c_str(),
+                       face_age_weight);
         }
         dao::render::Texture face_override;
         bool has_face_override = false;
-        if (face_material && (!face_diffuse_override.empty() || bake_face_palette)) {
+        if (face_material &&
+            (!face_diffuse_override.empty() || bake_face_palette || facial_hair_active)) {
           dao::render::Texture base_face;
           auto dds_name = [](std::string raw) {
             std::transform(raw.begin(), raw.end(), raw.begin(),
@@ -3564,6 +3624,55 @@ struct Accumulator {
                 for (int component = 0; component < 3; ++component) {
                   base_face.rgba[pixel + component] = static_cast<std::uint8_t>(
                       std::clamp(output[component] + 0.5F, 0.0F, 255.0F));
+                }
+              }
+            }
+          }
+          if (loaded && facial_hair_active && base_face.width > 0 && base_face.height > 0) {
+            dao::render::Texture stubble;
+            const std::string stubble_name = dds_name(
+                face_brow_stubble_override.empty() ? "uh_hed_stb_0t.dds"
+                                                   : face_brow_stubble_override);
+            if (load_dds_resource(manager, stubble_name, stubble) &&
+                stubble.width > 0 && stubble.height > 0) {
+              const float hair_r = std::clamp(facial_hair_colour[0], 0.0F, 1.0F) * 255.0F;
+              const float hair_g = std::clamp(facial_hair_colour[1], 0.0F, 1.0F) * 255.0F;
+              const float hair_b = std::clamp(facial_hair_colour[2], 0.0F, 1.0F) * 255.0F;
+              for (std::int32_t y = 0; y < base_face.height; ++y) {
+                const int sy = std::clamp(
+                    static_cast<int>((y * stubble.height) / base_face.height), 0,
+                    stubble.height - 1);
+                for (std::int32_t x = 0; x < base_face.width; ++x) {
+                  const int sx = std::clamp(
+                      static_cast<int>((x * stubble.width) / base_face.width), 0,
+                      stubble.width - 1);
+                  const auto* texel =
+                      stubble.rgba.data() +
+                      (static_cast<std::size_t>(sy) * stubble.width + sx) * 4;
+                  float brow_mask = 0.0F;
+                  float beard_mask = 0.0F;
+                  for (int channel = 0; channel < 4; ++channel) {
+                    const float sample = static_cast<float>(texel[channel]) / 255.0F;
+                    brow_mask += sample * std::clamp(
+                        facial_hair_weights[0][static_cast<std::size_t>(channel)], 0.0F, 1.0F);
+                    beard_mask += sample * std::clamp(
+                        facial_hair_weights[1][static_cast<std::size_t>(channel)], 0.0F, 1.0F);
+                  }
+                  const float mask = std::clamp(brow_mask + beard_mask, 0.0F, 1.0F);
+                  if (mask <= 0.0F) {
+                    continue;
+                  }
+                  const std::size_t pixel =
+                      (static_cast<std::size_t>(y) * base_face.width + x) * 4;
+                  const float inverse = 1.0F - mask;
+                  const float hair[3] = {hair_r, hair_g, hair_b};
+                  for (int component = 0; component < 3; ++component) {
+                    const float blended =
+                        static_cast<float>(base_face.rgba[pixel + component]) * inverse +
+                        hair[component] * mask;
+                    base_face.rgba[pixel + component] = static_cast<std::uint8_t>(
+                        std::clamp(blended + 0.5F, 0.0F, 255.0F));
+                  }
                 }
               }
             }
@@ -6933,6 +7042,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         live_body->face_age_weight = morph.face_age_weight;
         live_body->face_tint_mask_colours = morph.tint_mask_colours;
         live_body->has_face_tint_mask_colours = morph.has_tint_mask_colours;
+        live_body->face_brow_stubble_override = morph.face_brow_stubble;
+        live_body->facial_hair_weights = morph.facial_hair_weights;
+        live_body->facial_hair_colour = morph.facial_hair_colour;
+        live_body->has_facial_hair = morph.has_facial_hair;
         live_body->geometry.begin_actor();
       }
       if (std::getenv("DAO_AREA_DEBUG") != nullptr) {

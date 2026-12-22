@@ -572,6 +572,18 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.23 — eyebrows and facial hair/stubble
+
+- Parse `.mor` FaceM1 `g_vFacialHairWeights` (2 vectors: brow and
+  beard/stubble channel weights) and `g_vFacialHairColour`; `ActorBody::
+  finalize` bakes the `uh_hed_stb_0t` RGBA mask channel mix into the face
+  diffuse after the age/palette passes, linear blend toward the hair colour.
+- Verified 113410 at t=5 (`hannah_hair.bmp`): eyebrows visible on men/Hannah,
+  no white/inverted masks, `DAO_MORPH_DEBUG` logs `hair=1`. Brow/stubble
+  normal maps and strand shading still open.
+- **Validation:** `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Phase 44.22 — face tint-mask palette (skin/lips/eye shadow/blush)
 
 - `read_head_morph` parses `FaceM1` `mml_vTintMaskColours` (10 `Vector4f`);
