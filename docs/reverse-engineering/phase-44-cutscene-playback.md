@@ -1,8 +1,34 @@
 # Phase 44 — Cutscene playback semantics (`.cut` actions, `CURV`, `.stg`)
 
-Status: field semantics, curve evaluation, stage placement and playback sampling
-implemented in the Python oracle and the C++ port (identical digests).  The
-remaining piece is wiring the sampler into a rendered frame (see Open).
+Status: cutscene playback semantics are implemented in the Python oracle and
+the C++ port (identical digests), and the viewer renders authored cutscene
+frames interactively and offscreen through both backends. Sections below keep
+the per-phase evidence in chronological order; phase numbers are not sorted.
+
+## What cutscene playback covers now (phases 44–44.20)
+
+- **Data readers:** `.cut` action tracks (`0x14b4`, 24 action ids observed),
+  `.stg` placements/cameras, `.cub` blend-tree nodes including `playback_flags`
+  NoLoop (`0xfbb`), exact `CURV` Bezier/linear/step evaluation, FaceFX `.fxa` /
+  `.fxe` and FSB voice playback, `.mor` morph meshes/tints/material overrides.
+- **Sampler (Python + C++, identical digests):** authored cameras/FOV, actor
+  placement (`origin` + MoveSpline/Rotate, JumpToPlace, JumpToCamera, ground
+  snap, camera-rig look-at), actor visibility, animation layers with speed,
+  offset, weight curves and looping wrap, additive LookAt head tracking with
+  eye-hook realignment, category-50 `cameraTurnOffset` handoff, `da_colorfade`,
+  static `modelResRef` props, `ActionLinkToActor` (27) attachments and equipped
+  weapon models (41/`EquipWeaponModel`).
+- **Viewer:** `dao-area-view --cut <cut> --cut-time T` renders offscreen or
+  `--interactive` (software or Vulkan); binds cut actors to area creatures by
+  mapping tag or role (`--cut-role`), `--party` active-party slots, `--owner`,
+  spawns ambient area NPCs with their ambient idle patterns advancing with the
+  cut, applies FaceFX VO lip-sync + subtitles + FSB audio, software/Vulkan
+  color fade, looping pose clips, linked/armed static props and head tracking.
+- **Still open in the renderer:** full face shader effects (age normal map,
+  BSSRDF, facial-hair/stubble, tattoo/makeup tint-mask layers), `da_dof` /
+  `da_bloom` / `da_motionblur`, cut/placeable scripts driving ambient NPCs,
+  script/sound actions (31), gore/AutoAdjustHeight and sheathed weapon
+  placement. See "Recorded unknowns" below and phase 44.21.
 
 ## Sources and evidence
 
@@ -991,6 +1017,48 @@ Read from DAODecomp `src/Conversation/Cutscene.cpp:4287`
   while LookAt/eyejitter kept the head moving. `apply_cut_body_layers` now
   wraps clip time modulo length for looping nodes (flags bit 0 clear) and
   clamps NoLoop nodes.
+
+## Area floor, creature heads and aged face maps (phase 44.21)
+
+Three defects exposed by the 418933 Kal'Hirol smith cut and 113410 Hannah's
+blessing were traced to data-resolution and material rules:
+
+- **Missing environment floor (`ltl400d`).** The 17 `.rml` rooms name 3,596
+  model placements. For `dfi_floor_02_0.mmh` (and the other `dfi_*` floor/
+  wall/roof meshes) four containers tie: `Addins/dao_prc_gib/core/data/...`
+  and `Addins/dao_prc_gib/module/...` and `Addins/dao_prc_str/module/...`
+  (all opaque `V2.2`, payload starts `0x31 0x7f ...`, not `GFF`) and
+  `packages/core_ep1/data/modelhierarchies.erf` (`V2.0`, payload starts
+  `GFF V4.0PC`). The old ordering picked the opaque Addins copy, so
+  `parse_mmh` failed with `missing GFF signature` (2,954 of 3,596 placements
+  missing; only 540 drawn). `candidate_order` now ranks readable non-V2.2
+  candidates before opaque V2.2 copies (port fallback, not an engine rule);
+  `ltl400d` then loads 2,752 models (172 unique) and the floor is continuous
+  in `native/build/scratch/floor_fixed.bmp`. Also `ResourceManager::
+  read_resolution` in C++ now calls `read_entry_payload` (zlib inflate) like
+  the Python oracle, instead of raw stored bytes.
+- **Headless hurlocks (`apr_base.gda` Head).** `apr_base` row 16
+  (`Hurlock - Normal`, body `CN_BDY_HLKa`) carries `0x2742` = `HED_DHLa`.
+  `HED_*` is not always the decapitation stub: `HED_DCPa` (human rows) is the
+  stump, while `HED_DHLa`/`HED_DGLa` name pre-baked creature heads
+  `cn_hed_dhla_0.mmh` / `cn_hed_dgla_0.mmh`. The viewer and `assemble_body`
+  now append `cn_hed_<code>_0.mmh` for non-`dcp` `HED_*` when the resource
+  resolves. `418933` logs `cn_hed_dhla_0.mmh` on every hurlock and
+  `heads_fixed.bmp` shows heads attached.
+- **Smooth young face on Hannah.** `hf_arl110cr_hannah.mor` node `FaceM1`
+  (morph field `23002`, material texture list `0x59dc`, vector list `0x59dd`)
+  overrides the face material's textures: `mml_tDiffuse =
+  uh_hed_elfa_0d`, `mml_tNormalMap = uh_hed_elfa_0n`,
+  `mml_tAgeDiffuseMap = uh_hed_olda_0d`,
+  `mml_tAgeNormalMap = uh_hed_olda_0n`; `mml_fAgeBlendWeight` (6 vectors) has
+  nonzero components at vector 2 alpha `0.63` and vector 5 alpha `0.51`
+  (sum 1.14). `uh_hed_olda_0d` is the aged face diffuse (forehead/eye/mouth
+  wrinkles, jowls, age spots); blending it into the base texture by the
+  clamped sum of the blend-weight components (Viewer) gives Hannah the
+  aged look. `hannah_aged_hd.bmp` verified at 5 s; the user confirmed she
+  reads older. Remaining face-shader effects (age normal map, skin scattering
+  BSSRDF, facial hair/stubble, tattoo/makeup tint-mask channels) are not yet
+  rendered.
 
 ## Recorded unknowns
 

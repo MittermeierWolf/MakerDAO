@@ -237,9 +237,17 @@ def assemble_body(document: GFF3File, appearance: object, gender: str,
 
 
 def _head_parts(appearance: object, gender: str, manager: ResourceManager) -> list[Part]:
-    """Head base + face + eyes + lashes for a humanoid appearance row."""
+    """Head base + face + eyes + lashes, or a pre-baked ``cn_hed_*`` head."""
 
     prefix = body_prefix(appearance, gender)
+    head = str(getattr(appearance, "head", "") or "").strip().rstrip("\x00")
+    if head.upper().startswith("HED_") and not head.upper().startswith("HED_DCP"):
+        prebaked = f"cn_hed_{head[4:].lower()}_0.mmh"
+        resolution = manager.resolve(prebaked)
+        if resolution.winner is not None:
+            variation = Variation(variation_id=0, label="Head", slot="hed", code="", suffix="")
+            return [Part(item="head:prebaked", table="head", variation=variation,
+                         meshes=(resolution.winner.name,))]
     wanted = [
         (f"{prefix}_uhm_basa_0.mmh", "head:face"),
         (f"{prefix}_uem_basa_0.mmh", "head:eyes"),

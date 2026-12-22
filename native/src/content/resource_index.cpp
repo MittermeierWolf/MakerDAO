@@ -201,6 +201,11 @@ int patch_number(const std::string& container) {
 }  // namespace
 
 bool candidate_order_less(const ResourceCandidate& left, const ResourceCandidate& right) {
+  const bool left_protected = left.version.has_value() && *left.version == "V2.2";
+  const bool right_protected = right.version.has_value() && *right.version == "V2.2";
+  if (left_protected != right_protected) {
+    return !left_protected;
+  }
   if (left.precedence != right.precedence) {
     return left.precedence > right.precedence;
   }

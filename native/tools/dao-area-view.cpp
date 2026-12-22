@@ -1841,13 +1841,18 @@ struct SkySettings {
   return texture.width > 0 && texture.height > 0;
 }
 
-/// Head recipe (``.mor``) of one actor: meshes plus the tint ids of its skin,
-/// eyes and hair.
+/// Head recipe (``.mor``) of one actor: meshes, the tint ids of its skin, eyes
+/// and hair, and the FaceM1 material overrides (diffuse / age maps + weights).
 struct HeadMorph {
   std::vector<std::string> meshes;
   std::string skin_tint;
   std::string eye_tint;
   std::string hair_tint;
+  std::string face_diffuse;
+  std::string face_normal;
+  std::string face_age_diffuse;
+  std::string face_age_normal;
+  float face_age_weight = 0.0F;
 };
 
 [[nodiscard]] std::string trim_nul(std::string text) {
@@ -1894,6 +1899,90 @@ struct HeadMorph {
         morph.eye_tint = text;
       }
     }
+  }
+  // 23002 lists per-material morph nodes; FaceM1 carries texture parameter
+  // overrides (0x59dc: name/value pairs) and vector parameters (0x59dd).
+  if (const auto* nodes = document.top_level->get(23002); nodes != nullptr) {
+    for (const auto& node_value : nodes->value.list) {
+      if (node_value.kind != dao::gff4::ValueKind::struct_value ||
+          !node_value.structure) {
+        continue;
+      }
+      const auto& node = *node_value.structure;
+      const auto* name_field = node.get(2);
+      if (name_field == nullptr ||
+          name_field->value.kind != dao::gff4::ValueKind::text ||
+          trim_nul(name_field->value.text) != "FaceM1") {
+        continue;
+      }
+      if (const auto* texture_params = node.get(0x59dc);
+          texture_params != nullptr &&
+          texture_params->value.kind == dao::gff4::ValueKind::list) {
+        for (const auto& item : texture_params->value.list) {
+          if (item.kind != dao::gff4::ValueKind::struct_value || !item.structure) {
+            continue;
+          }
+          const auto* key_field = item.structure->get(2);
+          const auto* value_field = item.structure->get(0x59db);
+          if (key_field == nullptr || value_field == nullptr ||
+              key_field->value.kind != dao::gff4::ValueKind::text ||
+              value_field->value.kind != dao::gff4::ValueKind::text) {
+            continue;
+          }
+          const auto key = trim_nul(key_field->value.text);
+          const auto value = trim_nul(value_field->value.text);
+          if (key == "mml_tDiffuse") {
+            morph.face_diffuse = value;
+          } else if (key == "mml_tNormalMap") {
+            morph.face_normal = value;
+          } else if (key == "mml_tAgeDiffuseMap") {
+            morph.face_age_diffuse = value;
+          } else if (key == "mml_tAgeNormalMap") {
+            morph.face_age_normal = value;
+          }
+        }
+      }
+      if (const auto* vector_params = node.get(0x59dd);
+          vector_params != nullptr &&
+          vector_params->value.kind == dao::gff4::ValueKind::list) {
+        for (const auto& item : vector_params->value.list) {
+          if (item.kind != dao::gff4::ValueKind::struct_value || !item.structure) {
+            continue;
+          }
+          const auto* key_field = item.structure->get(2);
+          if (key_field == nullptr ||
+              key_field->value.kind != dao::gff4::ValueKind::text ||
+              trim_nul(key_field->value.text) != "mml_fAgeBlendWeight") {
+            continue;
+          }
+          const auto* values = item.structure->get(0x11);
+          if (values == nullptr) {
+            continue;
+          }
+          if (values->value.kind == dao::gff4::ValueKind::list) {
+            for (const auto& vec : values->value.list) {
+              for (const auto number : vec.numbers) {
+                morph.face_age_weight +=
+                    std::clamp(static_cast<float>(number), 0.0F, 1.0F);
+              }
+            }
+          } else {
+            for (const auto number : values->value.numbers) {
+              morph.face_age_weight +=
+                  std::clamp(static_cast<float>(number), 0.0F, 1.0F);
+            }
+          }
+          morph.face_age_weight = std::clamp(morph.face_age_weight, 0.0F, 1.0F);
+        }
+      }
+    }
+  }
+  if (std::getenv("DAO_MORPH_DEBUG") != nullptr &&
+      (!morph.face_diffuse.empty() || !morph.face_age_diffuse.empty() ||
+       morph.face_age_weight > 0.0F)) {
+    std::fprintf(stderr, "morph %s face=%s age=%s weight=%g\n", entry.c_str(),
+                 morph.face_diffuse.c_str(), morph.face_age_diffuse.c_str(),
+                 morph.face_age_weight);
   }
   return morph;
 }
@@ -3247,6 +3336,12 @@ struct Accumulator {
     std::string hair_tint;
     std::string skin_tint;
     std::string eye_tint;
+    std::string face_diffuse_override;
+    std::string face_age_diffuse_override;
+    float face_age_weight = 0.0F;
+    /// Morph-owned blended textures referenced by DrawItems (unique_ptr keeps
+    /// the addresses stable across vector growth).
+    std::vector<std::unique_ptr<dao::render::Texture>> morph_textures;
     std::vector<dao::render::Mat4> palette;
     /// Model-space world matrices of skeleton nodes from the last posed frame
     /// (bind pose or cut layers), used to attach linked static cut models.
@@ -3318,16 +3413,17 @@ struct Accumulator {
       for (auto& [name, batch] : geometry.batches) {
         const auto& material = materials.get(name);
         const float* source = nullptr;
+        std::string lowered_name = name;
+        std::transform(lowered_name.begin(), lowered_name.end(), lowered_name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (material.tint_class == 1 && hair_ok) {
           source = hair_colour;
           batch.tint_luminance = true;
         } else if (material.tint_class == 2 && skin_ok) {
-          std::string lowered = name;
-          std::transform(lowered.begin(), lowered.end(), lowered.begin(),
-                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-          if (material.tint_mask.width > 0 || lowered.find("_nud") != std::string::npos ||
-              lowered.find("_hed") != std::string::npos ||
-              lowered.find("_hnd") != std::string::npos) {
+          if (material.tint_mask.width > 0 ||
+              lowered_name.find("_nud") != std::string::npos ||
+              lowered_name.find("_hed") != std::string::npos ||
+              lowered_name.find("_hnd") != std::string::npos) {
             source = skin_colour;
           }
         } else if (material.tint_class == 3 && eye_ok) {
@@ -3336,8 +3432,61 @@ struct Accumulator {
         if (source != nullptr) {
           std::copy(source, source + 4, batch.tint);
         }
+        if (std::getenv("DAO_MORPH_DEBUG") != nullptr &&
+            (lowered_name.find("_hed") != std::string::npos || material.tint_class == 2)) {
+          std::fprintf(stderr, "finalize skin material=%s class=%d tex=%dx%d hed=%d face=%s age=%s w=%g\n",
+                       name.c_str(), material.tint_class, material.texture.width,
+                       material.texture.height,
+                       lowered_name.find("_hed") != std::string::npos ? 1 : 0,
+                       face_diffuse_override.c_str(), face_age_diffuse_override.c_str(),
+                       face_age_weight);
+        }
+        dao::render::Texture face_override;
+        bool has_face_override = false;
+        if (material.tint_class == 2 &&
+            lowered_name.find("_hed") != std::string::npos &&
+            !face_diffuse_override.empty()) {
+          dao::render::Texture base_face;
+          auto dds_name = [](std::string raw) {
+            std::transform(raw.begin(), raw.end(), raw.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (raw.size() < 4 || raw.compare(raw.size() - 4, 4, "dds") != 0) {
+              raw += ".dds";
+            }
+            return raw;
+          };
+          if (load_dds_resource(manager, dds_name(face_diffuse_override), base_face)) {
+            if (!face_age_diffuse_override.empty() && face_age_weight > 0.0F) {
+              dao::render::Texture age_face;
+              if (load_dds_resource(manager, dds_name(face_age_diffuse_override), age_face) &&
+                  age_face.width == base_face.width && age_face.height == base_face.height) {
+                const float weight = std::clamp(face_age_weight, 0.0F, 1.0F);
+                const float inverse = 1.0F - weight;
+                for (std::size_t pixel = 0;
+                     pixel + 3 < base_face.rgba.size() && pixel + 3 < age_face.rgba.size();
+                     pixel += 4) {
+                  for (int channel = 0; channel < 3; ++channel) {
+                    const float blended =
+                        static_cast<float>(base_face.rgba[pixel + channel]) * inverse +
+                        static_cast<float>(age_face.rgba[pixel + channel]) * weight;
+                    base_face.rgba[pixel + channel] =
+                        static_cast<std::uint8_t>(std::clamp(blended + 0.5F, 0.0F, 255.0F));
+                  }
+                }
+              }
+            }
+            face_override = std::move(base_face);
+            has_face_override = true;
+          }
+        }
         dao::render::DrawItem item;
-        item.texture = material.texture.width > 0 ? &material.texture : nullptr;
+        if (has_face_override) {
+          auto owned = std::make_unique<dao::render::Texture>(std::move(face_override));
+          item.texture = owned.get();
+          morph_textures.push_back(std::move(owned));
+        } else {
+          item.texture = material.texture.width > 0 ? &material.texture : nullptr;
+        }
         item.tint_mask = material.tint_mask.width > 0 ? &material.tint_mask : nullptr;
         item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit && !batch.lightmapped;
         item.alpha_test = material.alpha_test;
@@ -6649,6 +6798,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
         }
       }
+      // Pre-baked creature bodies name their head in ``apr_base`` Head
+      // (``HED_DHLa`` -> ``cn_hed_dhla_0.mmh``) instead of a ``.mor``.
+      if (morph.meshes.empty()) {
+        std::string head_ref = trim_nul(appearance->head);
+        if (head_ref.size() > 4 && lower_text(head_ref.substr(0, 4)) == "hed_" &&
+            lower_text(head_ref.substr(4, 3)) != "dcp") {
+          const std::string head_entry =
+              "cn_hed_" + lower_text(head_ref.substr(4)) + "_0.mmh";
+          if (!manager.resolve(head_entry).missing() &&
+              std::find(meshes.begin(), meshes.end(), head_entry) == meshes.end()) {
+            meshes.push_back(head_entry);
+          }
+        }
+      }
       const auto placement =
           dao::render::placement_matrix(object_position, object_orientation);
       const auto world = Mat4::multiply(y_up_to_z_up(), placement);
@@ -6670,6 +6833,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         live_body->hair_tint = morph.hair_tint;
         live_body->skin_tint = morph.skin_tint;
         live_body->eye_tint = morph.eye_tint;
+        live_body->face_diffuse_override = morph.face_diffuse;
+        live_body->face_age_diffuse_override = morph.face_age_diffuse;
+        live_body->face_age_weight = morph.face_age_weight;
         live_body->geometry.begin_actor();
       }
       if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
@@ -7884,12 +8050,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 hierarchy = dao::world::parse_mmh(manager.read_resolution(resolution), mesh_name);
                 const auto mesh_resolution = manager.resolve(hierarchy.mesh_name);
                 if (mesh_resolution.missing()) {
+                  if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+                    std::cerr << "  room mesh miss " << hierarchy.mesh_name << " for " << mesh_name
+                              << std::endl;
+                  }
                   ++room_missing;
                   continue;
                 }
                 mesh = dao::world::parse_msh(manager.read_resolution(mesh_resolution),
                                              hierarchy.mesh_name);
-              } catch (const std::exception&) {
+              } catch (const std::exception& error) {
+                if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+                  std::cerr << "  room error " << mesh_name << ": " << error.what() << std::endl;
+                }
                 ++room_missing;
                 continue;
               }

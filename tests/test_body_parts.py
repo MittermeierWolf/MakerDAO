@@ -30,6 +30,20 @@ class _StubManager:
         return _StubResolution(name if name in self.allowed else None)
 
 
+def test_prebaked_creature_head_replaces_generic_parts() -> None:
+    """``apr_base`` Head ``HED_DHLa`` names ``cn_hed_dhla_0.mmh`` for hurlocks."""
+
+    manager = _StubManager({"cn_hed_dhla_0.mmh"})
+    parts = _head_parts(
+        Appearance(type_id=16, name="Hurlock", model="CN_BDY_HLKa", head="HED_DHLa"),
+        "hm",
+        manager,
+    )
+    assert len(parts) == 1
+    assert parts[0].meshes == ("cn_hed_dhla_0.mmh",)
+    assert parts[0].item == "head:prebaked"
+
+
 def test_living_head_is_face_eyes_and_lashes_without_the_stump() -> None:
     """``*_hed_dcp_*`` is the decapitation prop; a living head must not use it."""
 

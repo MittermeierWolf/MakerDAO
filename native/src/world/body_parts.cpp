@@ -351,6 +351,29 @@ std::vector<Part> assemble_body(const gff3::GFF3File& document, const Appearance
     }
   }
 
+  // apr_base ``Head`` is ``HED_DCPa`` for living humanoids (the decapitation
+  // stump) and a pre-baked creature head such as ``HED_DHLa`` for hurlocks.
+  // Prefer the pre-baked ``cn_hed_<code>_0`` mesh when it resolves.
+  {
+    std::string head_ref = appearance.head;
+    const auto nul = head_ref.find('\0');
+    if (nul != std::string::npos) {
+      head_ref.resize(nul);
+    }
+    if (head_ref.size() > 4 && lower_ascii(head_ref.substr(0, 4)) == "hed_" &&
+        lower_ascii(head_ref.substr(4, 3)) != "dcp") {
+      const std::string prebaked =
+          "cn_hed_" + lower_ascii(head_ref.substr(4)) + "_0.mmh";
+      if (manager.resolve(prebaked).winner.has_value()) {
+        Variation variation;
+        variation.label = "Head";
+        variation.slot = "hed";
+        parts.push_back(Part{"head:prebaked", "head", variation, {prebaked}});
+        return parts;  // pre-baked head includes face, eyes and lashes
+      }
+    }
+  }
+
   // apr_base 10050 (``*_hed_dcp_*``) is the decapitation stump, not a living
   // head: skip it. The living head is face + eyes + lashes, which every ``.mop``
   // preset references with a fixed name; only the hair varies per character.

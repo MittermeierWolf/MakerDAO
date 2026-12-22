@@ -14,11 +14,12 @@ def make_candidate(
     language: str | None = None,
     enabled: bool | None = None,
     priority: int | None = None,
+    version: str = "V2.0",
 ) -> ResourceCandidate:
     return ResourceCandidate(
         name=name,
         container=container,
-        version="V2.0",
+        version=version,
         offset=0,
         stored_bytes=0,
         unpacked_bytes=None,
@@ -200,6 +201,24 @@ def test_active_addin_outranks_core(tmp_path: Path) -> None:
     manager = _manager(tmp_path, [addin, core], active_addins=["DAO_PRC_GIB"])
 
     assert manager.resolve("sample.gda").winner.container == addin.container
+
+
+def test_readable_candidate_wins_over_opaque_v22_copy(tmp_path: Path) -> None:
+    protected = make_candidate(
+        "sample.gda",
+        "Addins/dao_prc_gib/module/data/2da.erf",
+        layer="addins",
+        precedence=300,
+        version="V2.2",
+    )
+    readable = make_candidate("sample.gda", "packages/core/data/base.erf")
+    manager = _manager(tmp_path, [protected, readable])
+
+    resolution = manager.resolve("sample.gda")
+
+    assert resolution.winner is not None
+    assert resolution.winner.container == "packages/core/data/base.erf"
+    assert resolution.winner.version == "V2.0"
 
 
 def test_tie_is_reported_when_layer_and_priority_are_equal(tmp_path: Path) -> None:
