@@ -295,7 +295,11 @@ SoftwareBackend::RasterVertex SoftwareBackend::project(const Vertex& vertex,
       if (distance >= reach) {
         continue;
       }
-      const float attenuation = 1.0F - distance / reach;
+      // ch1.psh / face0.psh: `saturate(d/reach)`, `theta = 2*pi*(0.25*t+0.5) - pi
+      // = pi/2*t`, `sincos`, diffuse * cos^2(theta)`.
+      const float ratio = std::clamp(distance / reach, 0.0F, 1.0F);
+      const float cosine = std::cos(0.5F * 3.14159265358979323846F * ratio);
+      const float attenuation = cosine * cosine;
       const float inverse = 1.0F / std::max(distance, 1e-5F);
       const float ndl =
           std::max(0.0F, (wnx * dx + wny * dy + wnz * dz) * inverse);

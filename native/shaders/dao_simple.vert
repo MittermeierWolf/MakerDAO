@@ -86,7 +86,11 @@ void main() {
       if (distance >= reach) {
         continue;
       }
-      const float attenuation = 1.0 - distance / reach;
+      // Exact DAO shader falloff (ch1.psh / face0.psh):
+      // saturate(d/reach) -> fract(0.25*t+0.5) -> angle = 2*pi*f - pi -> cos^2.
+      const float ratio = clamp(distance / reach, 0.0, 1.0);
+      const float cosine = cos(0.5 * 3.14159265358979323846 * ratio);
+      const float attenuation = cosine * cosine;
       const float ndl = max(0.0, dot(world_normal, to_light / max(distance, 1e-5)));
       accum += frame.light_colour[index].rgb * (ndl * attenuation);
     }

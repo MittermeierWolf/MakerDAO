@@ -572,6 +572,21 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.30 — exact room membership and light falloff from decomp/shaders
+
+- Collision soup triangles carry ARL `EnvRoomID`; `.phy` box shapes are
+  tessellated; `CollisionSoup::room_at` mirrors `IAreaLayout::RoomAt` (raycast
+  down from `z+2`, mask 0x20, first valid room id). Actor lighting picks the
+  light set for that room (Castle Cousland player now room 4).
+- Point-light attenuation replaced by the exact `ch1.psh`/`face0.psh` formula
+  `cos²(pi/2 * saturate(distance/reach))` in software and Vulkan.
+- Moving actors no longer receive `_ll` `nalt` ambient (`ChooseForMoving`
+  passes `chooseAmbient=false`; global ambient is 0 at normal detail).
+- **Verified:** `DAO_LIGHT_DEBUG` reports `hrt201d_4.rml` and `ambient=0.000`;
+  shaders disassembled with `D3DDisassemble`; `ctest` 41/41, `pytest` 457
+  passed / 17 skipped, `compare_cutplay --limit 30` 0 mismatches. Specular and
+  `levelStatic` prop lighting remain pending.
+
 ## Phase 44.29 — room character lights for actors
 
 - Parse room `_lc.mmh` static point lights (`nplt`, affectDomain 1) and

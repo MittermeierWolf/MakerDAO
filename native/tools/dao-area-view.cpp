@@ -100,6 +100,10 @@ using dao::world::VariationTables;
 
 namespace {
 
+struct CollisionSoup;
+const CollisionSoup* g_collision_soup = nullptr;
+[[nodiscard]] int collision_room_at(double x, double y, double z);
+
 /// Area world is Z-up; part skeletons are authored Y-up.
 [[nodiscard]] std::string lower_text(std::string text) {
   std::transform(text.begin(), text.end(), text.begin(),
@@ -2445,6 +2449,7 @@ struct CharacterPointLight {
 
 struct CharacterLightSet {
   std::string entry;
+  int room_id = -1;
   std::array<float, 3> anchor{};
   bool has_anchor = false;
   std::vector<CharacterPointLight> lights;
@@ -2582,23 +2587,36 @@ void collect_character_point_lights(const dao::gff4::Value4& value,
 /// world-lit block. Rooms whose ``_lc`` anchors are closest are the actor's
 /// room; each room's three ``Char_*`` lights are then evaluated in world space.
 void apply_character_lighting(dao::render::DrawItem& item, const Mat4& world,
-                              const std::array<double, 3>& actor_position) {
+                              const std::array<double, 3>& actor_render_position,
+                              const std::array<double, 3>& actor_area_position) {
   if (character_light_sets.empty()) {
     return;
   }
   const CharacterLightSet* best = nullptr;
-  float best_distance = std::numeric_limits<float>::max();
-  for (const auto& set : character_light_sets) {
-    if (set.lights.empty()) {
-      continue;
+  const int actor_room = collision_room_at(actor_area_position[0], actor_area_position[1],
+                                           actor_area_position[2]);
+  if (actor_room >= 0) {
+    for (const auto& set : character_light_sets) {
+      if (set.room_id == actor_room && !set.lights.empty()) {
+        best = &set;
+        break;
+      }
     }
-    const float dx = set.anchor[0] - static_cast<float>(actor_position[0]);
-    const float dy = set.anchor[1] - static_cast<float>(actor_position[1]);
-    const float dz = set.anchor[2] - static_cast<float>(actor_position[2]);
-    const float distance = dx * dx + dy * dy + dz * dz;
-    if (distance < best_distance) {
-      best_distance = distance;
-      best = &set;
+  }
+  if (best == nullptr) {
+    float best_distance = std::numeric_limits<float>::max();
+    for (const auto& set : character_light_sets) {
+      if (set.lights.empty()) {
+        continue;
+      }
+      const float dx = set.anchor[0] - static_cast<float>(actor_render_position[0]);
+      const float dy = set.anchor[1] - static_cast<float>(actor_render_position[1]);
+      const float dz = set.anchor[2] - static_cast<float>(actor_render_position[2]);
+      const float distance = dx * dx + dy * dy + dz * dz;
+      if (distance < best_distance) {
+        best_distance = distance;
+        best = &set;
+      }
     }
   }
   if (best == nullptr) {
@@ -2618,11 +2636,14 @@ void apply_character_lighting(dao::render::DrawItem& item, const Mat4& world,
     destination.reach = source.reach;
     destination.colour[3] = source.colour[3];
   }
-  if (best->has_ambient) {
-    for (std::size_t component = 0; component < 4; ++component) {
-      item.lighting.ambient[component] = best->ambient[component];
-    }
-  }
+  // `ChooseForMoving` is called with `chooseAmbient=false`; the vertex shader's
+  // ambient comes from the light-probe irradiance + RenderContext ambient
+  // (0.0 at normal detail), not from the `_ll` nalt ambient group. Keep ambient
+  // zero for moving actors.
+  item.lighting.ambient[0] = 0.0F;
+  item.lighting.ambient[1] = 0.0F;
+  item.lighting.ambient[2] = 0.0F;
+  item.lighting.ambient[3] = 1.0F;
   if (std::getenv("DAO_LIGHT_DEBUG") != nullptr) {
     std::fprintf(stderr, "char lights %s anchor %.2f %.2f %.2f count=%d ambient=%.3f\n",
                  best->entry.c_str(), best->anchor[0], best->anchor[1], best->anchor[2],
@@ -2662,9 +2683,56 @@ void apply_character_lighting(dao::render::DrawItem& item, const Mat4& world,
 struct CollisionSoup {
   std::vector<float> vertices;
   std::vector<std::uint32_t> triangles;
+  /// ARL EnvRoomID of the room model each triangle belongs to (-1 for the
+  /// environment's static opf scene), matching the physics actor room ids the
+  /// engine reads back in ``IAreaLayout::RoomAt``.
+  std::vector<int> triangle_room;
   std::size_t models = 0;
   std::size_t shapes = 0;
   std::size_t static_scenes = 0;
+
+  /// Room id of the highest surface under ``(x, y)`` within the raycast window
+  /// ``[z, z + 2]`` (``IAreaLayout::RoomAt`` casts down from ``z + 2`` with
+  /// direction -Z and takes the first collision with a room id).
+  [[nodiscard]] int room_at(double x, double y, double z) const {
+    const double ceiling = z + 2.0;
+    int best_room = -1;
+    double best_height = -std::numeric_limits<double>::infinity();
+    for (std::size_t index = 0; index + 2 < triangles.size(); index += 3) {
+      const std::uint32_t ia = triangles[index] * 3;
+      const std::uint32_t ib = triangles[index + 1] * 3;
+      const std::uint32_t ic = triangles[index + 2] * 3;
+      if (ic + 2 >= vertices.size()) {
+        continue;
+      }
+      const double ax = vertices[ia], ay = vertices[ia + 1], az = vertices[ia + 2];
+      const double bx = vertices[ib], by = vertices[ib + 1], bz = vertices[ib + 2];
+      const double cx = vertices[ic], cy = vertices[ic + 1], cz = vertices[ic + 2];
+      const double determinant = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (determinant > -1e-9 && determinant < 1e-9) {
+        continue;
+      }
+      const double wa = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / determinant;
+      const double wb = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / determinant;
+      const double wc = 1.0 - wa - wb;
+      if (wa < -1e-6 || wb < -1e-6 || wc < -1e-6) {
+        continue;
+      }
+      const double height = wa * az + wb * bz + wc * cz;
+      if (height > ceiling) {
+        continue;
+      }
+      const int room = (index / 3) < triangle_room.size() ? triangle_room[index / 3] : -1;
+      if (room < 0) {
+        continue;
+      }
+      if (height > best_height) {
+        best_height = height;
+        best_room = room;
+      }
+    }
+    return best_room;
+  }
 
   /// Highest triangle surface under ``(x, y)``; nothing above ``ceiling`` counts.
   [[nodiscard]] std::optional<float> height_at(double x, double y,
@@ -2702,6 +2770,10 @@ struct CollisionSoup {
     return best;
   }
 };
+
+int collision_room_at(double x, double y, double z) {
+  return g_collision_soup != nullptr ? g_collision_soup->room_at(x, y, z) : -1;
+}
 
 /// Add the environment's static PhysX scene (``<env>.opf``) to the soup.
 void append_opf_soup(CollisionSoup& soup, const ResourceManager& manager,
@@ -2748,8 +2820,13 @@ void append_opf_soup(CollisionSoup& soup, const ResourceManager& manager,
   const auto base = static_cast<std::uint32_t>(soup.vertices.size() / 3);
   soup.vertices.insert(soup.vertices.end(), static_soup.vertices.begin(),
                        static_soup.vertices.end());
-  for (const auto index : static_soup.triangles) {
-    soup.triangles.push_back(base + static_cast<std::uint32_t>(index));
+  for (std::size_t index = 0; index + 2 < static_soup.triangles.size(); index += 3) {
+    soup.triangles.push_back(base + static_cast<std::uint32_t>(static_soup.triangles[index]));
+    soup.triangles.push_back(
+        base + static_cast<std::uint32_t>(static_soup.triangles[index + 1]));
+    soup.triangles.push_back(
+        base + static_cast<std::uint32_t>(static_soup.triangles[index + 2]));
+    soup.triangle_room.push_back(-1);
   }
   ++soup.static_scenes;
   if (std::getenv("DAO_COLLISION_DEBUG") != nullptr) {
@@ -3090,7 +3167,8 @@ struct Pose {
 
 /// Add one placed model's static collision meshes to the soup.
 void append_phy_soup(CollisionSoup& soup, const ResourceManager& manager,
-                     const std::string& model_file, const Pose& world) {
+                     const std::string& model_file, const Pose& world,
+                     int room_id = -1) {
   std::string stem = model_file;
   const auto slash = stem.find_last_of("/\\");
   if (slash != std::string::npos) {
@@ -3120,22 +3198,57 @@ void append_phy_soup(CollisionSoup& soup, const ResourceManager& manager,
   }
   bool contributed = false;
   for (const auto& shape : scene.shapes) {
-    if (!shape.mesh || shape.mesh->vertices.empty() || shape.mesh->triangles.empty()) {
-      continue;
-    }
-    // Actor::TraceGroundHeight raycasts downward with query mask 0x24 and
-    // discards hits whose collisionMask high-byte bit 0 is set
-    // (GetFlagByte(collisionMask) & 1, i.e. 0x01000000).  Shapes not selected
-    // by 0x24 (e.g. non-walkable 0x80010000 level geometry) do not support
-    // cutscene walkmesh snapping.
     if ((shape.collision_mask & 0x24U) == 0 ||
         (shape.collision_mask & 0x01000000U) != 0) {
+      // Actor::TraceGroundHeight raycasts downward with query mask 0x24 and
+      // discards hits whose collisionMask high-byte bit 0 is set
+      // (GetFlagByte(collisionMask) & 1, i.e. 0x01000000).
       continue;
     }
     const auto shape_orientation = shape.rotation;
     const auto shape_position = shape.position;
     const Pose placed =
         compose_pose(world, pose_from(&shape_position, &shape_orientation, 1.0));
+    if (!shape.mesh || shape.mesh->vertices.empty() || shape.mesh->triangles.empty()) {
+      if (shape.kind != dao::physics::ShapeKind::box || !shape.dimensions) {
+        continue;
+      }
+      // ``.phy`` box dimensions are half extents; tessellate the 12 faces so
+      // room raycasts (``IAreaLayout::RoomAt``) can hit convex room geometry.
+      const double hx = std::abs((*shape.dimensions)[0]);
+      const double hy = std::abs((*shape.dimensions)[1]);
+      const double hz = std::abs((*shape.dimensions)[2]);
+      if (!(hx > 0.0) || !(hy > 0.0) || !(hz > 0.0)) {
+        continue;
+      }
+      static constexpr double kCorners[8][3] = {
+          {-1, -1, -1}, {1, -1, -1}, {-1, 1, -1}, {1, 1, -1},
+          {-1, -1, 1},  {1, -1, 1},  {-1, 1, 1},  {1, 1, 1}};
+      static constexpr int kFaces[12][3] = {
+          {0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4},
+          {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5}, {3, 7, 5}};
+      const auto base = static_cast<std::uint32_t>(soup.vertices.size() / 3);
+      for (const auto& corner : kCorners) {
+        const double x = corner[0] * hx;
+        const double y = corner[1] * hy;
+        const double z = corner[2] * hz;
+        const double wx = placed.r[0] * x + placed.r[1] * y + placed.r[2] * z + placed.t[0];
+        const double wy = placed.r[3] * x + placed.r[4] * y + placed.r[5] * z + placed.t[1];
+        const double wz = placed.r[6] * x + placed.r[7] * y + placed.r[8] * z + placed.t[2];
+        soup.vertices.insert(soup.vertices.end(),
+                             {static_cast<float>(wx), static_cast<float>(wy),
+                              static_cast<float>(wz)});
+      }
+      for (const auto& face : kFaces) {
+        soup.triangles.push_back(base + static_cast<std::uint32_t>(face[0]));
+        soup.triangles.push_back(base + static_cast<std::uint32_t>(face[1]));
+        soup.triangles.push_back(base + static_cast<std::uint32_t>(face[2]));
+        soup.triangle_room.push_back(room_id);
+      }
+      ++soup.shapes;
+      contributed = true;
+      continue;
+    }
     const auto base = static_cast<std::uint32_t>(soup.vertices.size() / 3);
     const auto& source = shape.mesh->vertices;
     for (std::size_t v = 0; v + 2 < source.size(); v += 3) {
@@ -3152,8 +3265,11 @@ void append_phy_soup(CollisionSoup& soup, const ResourceManager& manager,
                            {static_cast<float>(wx), static_cast<float>(wy),
                             static_cast<float>(wz)});
     }
-    for (const auto index : shape.mesh->triangles) {
-      soup.triangles.push_back(base + index);
+    for (std::size_t index = 0; index + 2 < shape.mesh->triangles.size(); index += 3) {
+      soup.triangles.push_back(base + shape.mesh->triangles[index]);
+      soup.triangles.push_back(base + shape.mesh->triangles[index + 1]);
+      soup.triangles.push_back(base + shape.mesh->triangles[index + 2]);
+      soup.triangle_room.push_back(room_id);
     }
     ++soup.shapes;
     contributed = true;
@@ -4872,7 +4988,8 @@ struct Accumulator {
         item.transform = combined;
         item.normals = normal_matrix;
         apply_character_lighting(item, world,
-                                 {world.m[12], world.m[13], world.m[14]});
+                                 {world.m[12], world.m[13], world.m[14]},
+                                 {world.m[12], -world.m[14], world.m[13]});
         if (!palette.empty()) {
           item.palette = palette.data();
           item.palette_size = palette.size();
@@ -5126,7 +5243,7 @@ struct PlayerBody {
       item.transform = combined;
       item.normals = normal_matrix;
       apply_character_lighting(item, world,
-                               {world.m[12], world.m[13], world.m[14]});
+                               {world.m[12], world.m[13], world.m[14]}, position);
       if (!palette.empty()) {
         item.palette = palette.data();
         item.palette_size = palette.size();
@@ -8894,6 +9011,64 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // pixels, which shows up as flickering floor. The key is file + position +
       // orientation, so distinct placements are never dropped.
       std::set<std::string> placed_once;
+      std::map<std::string, int> room_id_by_file;
+      if (!area_env.empty()) {
+        if (const auto area_path = find_area_layout(manager.root(), area_env)) {
+          try {
+            std::ifstream input(*area_path, std::ios::binary);
+            std::vector<char> bytes((std::istreambuf_iterator<char>(input)),
+                                    std::istreambuf_iterator<char>());
+            const auto document = dao::gff4::parse_gff4(
+                std::as_bytes(std::span(bytes.data(), bytes.size())), *area_path);
+            if (document.top_level) {
+              if (const auto* rooms_field = document.top_level->get(3016);
+                  rooms_field != nullptr && rooms_field->value.kind == dao::gff4::ValueKind::list) {
+                for (const auto& room_value : rooms_field->value.list) {
+                  if (room_value.kind != dao::gff4::ValueKind::struct_value ||
+                      !room_value.structure) {
+                    continue;
+                  }
+                  const auto* id_field = room_value.structure->get(3031);
+                  const auto* file_field = room_value.structure->get(3033);
+                  if (id_field == nullptr || file_field == nullptr ||
+                      id_field->value.kind != dao::gff4::ValueKind::integer) {
+                    continue;
+                  }
+                  std::string file = file_field->value.text;
+                  while (!file.empty() && file.back() == '\0') {
+                    file.pop_back();
+                  }
+                  room_id_by_file[file] = static_cast<int>(id_field->value.integer);
+                }
+              }
+            }
+          } catch (const std::exception&) {
+          }
+        }
+      }
+      const auto room_id_for_layout = [&](const std::string& entry, const std::string& source) {
+        const auto found = room_id_by_file.find(source);
+        if (found != room_id_by_file.end()) {
+          return found->second;
+        }
+        std::string stem = entry;
+        if (const auto dot = stem.find_last_of('.'); dot != std::string::npos) {
+          stem = stem.substr(0, dot);
+        }
+        const auto by_name = room_id_by_file.find(stem);
+        if (by_name != room_id_by_file.end()) {
+          return by_name->second;
+        }
+        // Room layout names end in ``_<EnvRoomID>`` for standard interiors.
+        const auto underscore = stem.find_last_of('_');
+        if (underscore != std::string::npos) {
+          try {
+            return std::stoi(stem.substr(underscore + 1));
+          } catch (const std::exception&) {
+          }
+        }
+        return -1;
+      };
       if (!env.empty()) {
         for (const auto& [container, entries] : room_layouts_of(manager, env)) {
           for (const auto& entry : entries) {
@@ -8903,6 +9078,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             } catch (const std::exception&) {
               continue;
             }
+            const std::string source_name = container;
+            const int layout_room_id = room_id_for_layout(entry, source_name);
             ++rooms;
             for (const auto& model : layout.models) {
               {
@@ -8945,7 +9122,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 const auto model_pose =
                     pose_from(model_position, model_orientation, model.scale.value_or(1.0));
                 append_phy_soup(collision, manager, model.file,
-                                compose_pose(room_pose, model_pose));
+                                compose_pose(room_pose, model_pose), layout_room_id);
               }
               if (room_anchor.has_value()) {
                 const auto& anchor = *room_anchor;
@@ -9017,6 +9194,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                         character_light_sets.emplace_back();
                         target = &character_light_sets.back();
                         target->entry = layout.entry;
+                        target->room_id = layout_room_id;
                       }
                       std::vector<CharacterPointLight> lights;
                       dao::gff4::Value4 root;
@@ -9036,7 +9214,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                           target->lights.push_back(light);
                         }
                         if (std::getenv("DAO_LIGHT_DEBUG") != nullptr) {
-                          std::cerr << "char light set " << layout.entry << ' ' << model.file
+                          std::cerr << "char light set " << layout.entry << " room "
+                                    << target->room_id << ' ' << model.file
                                     << " anchor " << target->anchor[0] << ' '
                                     << target->anchor[1] << ' ' << target->anchor[2]
                                     << " lights " << target->lights.size() << " ambient "
@@ -10031,6 +10210,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // Ground trace for ``Actor::SnapToWalkmesh`` (JumpToPlace and
     // ActionSnapToWalkmesh).  The collision soup is complete once the room and
     // prop geometry has been appended above.
+    g_collision_soup = &collision;
     const auto cut_ground_height = [&collision](double x, double y,
                                                 double ceiling) -> std::optional<double> {
       const auto height = collision.height_at(x, y, ceiling);
