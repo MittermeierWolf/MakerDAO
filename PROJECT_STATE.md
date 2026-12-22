@@ -2977,6 +2977,21 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.30 — exact room membership and light falloff from decomp/shaders)
+
+- Room membership now mirrors `CCObject::UpdateRoom` -> `IAreaLayout::RoomAt`:
+  collision soup triangles tagged with ARL `EnvRoomID`, `.phy` box shapes
+  tessellated, downward `z+2` raycast with mask 0x20; Castle Cousland walk
+  player resolves to room 4 (`hrt201d_4.rml`).
+- Replaced linear light falloff with the disassembled `ch1.psh`/`face0.psh`
+  formula `cos²(pi/2 * saturate(d/reach))` in both renderers; removed `_ll`
+  `nalt` ambient from moving actors (`ChooseForMoving(..., chooseAmbient=false)`,
+  global ambient 0). `face.mat.xml` / `character.mat.xml` skin/falloff
+  parameters recorded in docs/reverse-engineering.
+- **Verified:** `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches; `DAO_LIGHT_DEBUG` shows room 4 and
+  ambient 0. Specular skin term and `levelStatic` prop lighting pending.
+
 ### Completed (phase 44.29 — room character lights for actors)
 
 - Parsed per-room environment `_lc.mmh` `nplt` domain-1 static lights

@@ -1078,13 +1078,89 @@ lightmap. Software/Vulkan frames verified (`hannah_lit2.bmp`: warm candle key
 vs cooler ambient sides on faces/clothing; `walk_light_sw.bmp` / `vk_lights.bmp`
 for the origin player).
 
-Limitations/unverified: (1) the exact engine shader falloff equation beyond
-`reach` is not recovered from the decompilation; the linear `(1 - d/reach)`
-term is the current implementation and needs visual calibration against
-original frames. (2) Room membership currently uses the nearest `_lc` anchor;
-the exact room-grid membership (engine `GetRoomId`) and door room-visibility
-lists are not wired yet. (3) `_ll` lamp/bounce lights (affectDomain 2) are not
-yet applied to props/placeables.
+Limitations/unverified: the exact room membership and shader falloff are
+resolved in phase 44.30 below; (1) the shader computes specular and face BSSRDF
+terms we still do not evaluate; (2) `_ll` level lights (affectDomain 2) are not
+yet applied to props/placeables; the decomp `ChooseForLevel` algorithm is
+recorded in 44.30.
+
+## Decomp/shader answers: room membership and exact light falloff (phase 44.30)
+
+The previous phase had two guesses that DAODecomp and the shipped shaders
+resolve:
+
+### Room membership (`CCObject::UpdateRoom` -> `CCArea::RoomAt`)
+
+`CCObject::UpdateRoom` (`src/Game/CCObject.cpp`) computes `p = position +
+(0,0,GetHeight(0))` and calls `area->RoomAt(&p)`. `CCArea::RoomAt` forwards to
+`EC::ChunkManager::RoomAt`, which inherits `IAreaLayout::RoomAt`
+(`src/World/IAreaLayout.cpp:580`): raycast from `(x, y, z + 2.0)` in direction
+`(0,0,-1)` with mask `0x20`; iterate the collision results and return the first
+with `id != -1` and `!IsFlag()` mapped through `GetRoomById(id)`; if none hit,
+return the layout chunk. Collision actor room ids come from the room model's
+`roomId` (`CRoom::roomId`, set from ARL `EnvRoomID` field 3031; see
+`IAreaLayout::Load` interior branch and `ChunkManager::LoadInteriorRooms`).
+`CCObject::SetRoom` copies `room->roomId` to `CCObject::roomId`, which the
+renderer uses in `LightManagerDefault::ChooseForMoving` (`mesh->GetRoomId()`).
+
+The viewer now stores `ARL EnvRoomID` on every collision-soup triangle and
+raycasts the same 2 m downward window (`CollisionSoup::room_at`). `.phy` room
+collision is mostly convex boxes: `append_phy_soup` now tessellates
+`ShapeKind::box` back into 12 triangles (half extents, matching
+`world_builder.cpp`), otherwise the floor was missing from the soup and the
+raycast returned no room. For the `bhn100ar_castle_cousland` walk start
+`(-39.4262,-4.55476,0.05)` the result is room id 4 (`hrt201d_4.rml`), replacing
+the earlier nearest-`_lc`-anchor guess room 8.
+
+### Exact point-light attenuation (`ch1.psh` / `face0.psh`)
+
+The shaders are D3D9 `ps_3_0` bytecode directly inside
+`packages/core/data/shaders.erf` entries (`ch1.psh.fxo` sha256
+`75aa3eb4c9d8bec78b868ee7b9796bef686e67fbf5fdbca334c99607f0067a02`;
+`face0.psh.fxo` sha256
+`86c62cb2cdc192a557512e44ed56e1c8adb8e06efbc8ea8c802c8a8cfc6dabb3`).
+Disassembling them shows the per-light loop for static registers c0/c1,
+c5/c6, c7/c8 and dynamic c9/c11:
+
+```
+d   = length(lightPos - worldPos)          // rsq, rcp
+t   = saturate(d / reach)                  // rcp cX.w, mul_sat
+q   = fract(0.25 * t + 0.5)                // mad 0.25,0.5; frc
+a   = 2*pi*q - pi = (pi/2) * t             // mad 2pi,-pi
+att = cos(a)^2                             // sincos; mul x,x
+NdotL = max(dot(N, normalize(lightPos - worldPos)), 0)
+diffuse += lightColour.rgb * (NdotL * att)
+```
+
+`LightState::Fill` writes position `(x,y,z,Reach)` and colour
+`lightColour * light->intensity * flickerMultiplier * slotWeight`; `b0`/`b1`/
+`b2` gate dynamic/static lights and `b3` gates the sun (`Ndot(-sunDir)`,
+`c2`/`c3`). Both backends now use `cos^2(pi/2 * saturate(d/reach))` instead of
+the linear `1 - d/reach` guess. The ch1 shader also evaluates a Blinn
+specular term (`pow(NdotH, exponent)` times the same attenuation and light
+colour); our diffuse-only path still omits that term.
+
+### Ambient and level lights
+
+`LightManagerDefault::ChooseForMoving` is called with `chooseAmbient=false`
+(`ChooseLightsOf`, `src/Rendering/LightManagerDefault.cpp:1134`), so moving
+actors do **not** receive `_ll`'s `nalt` ambient via `ambientGroup`.
+`LightState::Fill` adds `renderContext->ambientColor`, which `Renderer.cpp:172`
+sets to `0.0` (only `0.2` at lowest graphics detail), plus any selected
+`ambientGroup` lights. The previous phase's use of the `_ll` `nalt` ambient on
+actors was therefore wrong; actor ambient is now zero. `nalt` remains useful
+for level objects: `AddObject` puts static point lights with `affectDomain !=
+1` into `levelStatic`, dynamic ones into `levelDynamic`, light type 2 into
+`ambient`, and `ChooseForLevel` (lines 784-860) chooses `levelStatic`,
+`levelDynamic`, `ambient` only when the owner has flag `0x10000`, and probes,
+using the room and other-room ids. Applying `levelStatic` to props/placeables
+is still pending, but the exact selection path is now recorded.
+
+`face.mat.xml`/`character.mat.xml` also expose skin parameters (not yet all
+implemented): `g_vAmbientMult 0.5`, `g_vScatterData [1,0.2,0.2,0.2]`,
+`SkinLighting_AttenuateLights 1`, `g_fBaseMultiplier`, `g_fRimPower`, and
+`mml_vFalloffParams` (`character` `0.65 10 1.5 1.5`, `face` `0 0 2 1`, the
+rim/specular falloff parameters; not the point-light attenuation above).
 
 ## Character-creator preset morphs (`.mop`) and the default origin player (phase 44.28)
 
