@@ -5888,6 +5888,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (creature_resref == "tools_null") {
             creature_resref.clear();
           }
+          if (explicit_template == "tools_null") {
+            explicit_template.clear();
+          }
           while (!explicit_template.empty() &&
                  (explicit_template.back() == '\0' || explicit_template.back() == ' ')) {
             explicit_template.pop_back();
@@ -6082,19 +6085,67 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         if (template_resref.empty()) {
           // The cut actor itself may name a creature template directly, or
           // carry a ``<role>:<template>`` tag (HENCH:gen00fl_dog, ...).
+          bool model_spawned = false;
           if (!explicit_template.empty() && !manager.resolve(explicit_template + ".utc").missing()) {
             template_resref = explicit_template;
-          } else if (!creature_resref.empty() && !conditional_hench &&
-                     !manager.resolve(creature_resref + ".utc").missing()) {
+          } else if (!conditional_hench && !explicit_template.empty()) {
+            // Actor::Bind modelResRef path: a non-empty CutsceneActorModelResRef
+            // creates a standalone model node (VFX, props, doors) rather than a
+            // creature. Render its bind/animated model as a cut actor body.
+            const auto hierarchy_resolution = manager.resolve(explicit_template + ".mmh");
+            if (!hierarchy_resolution.missing()) {
+              try {
+                const auto hierarchy_bytes = manager.read_resolution(hierarchy_resolution);
+                auto hierarchy = dao::world::parse_mmh(hierarchy_bytes,
+                                                       explicit_template + ".mmh");
+                const auto mesh_resolution = manager.resolve(hierarchy.mesh_name);
+                if (!mesh_resolution.missing()) {
+                  const auto mesh_bytes = manager.read_resolution(mesh_resolution);
+                  auto mesh = dao::world::parse_msh(mesh_bytes, hierarchy.mesh_name);
+                  auto model = dao::world::build_render_model(mesh, hierarchy);
+                  apply_submesh_node_transforms(model, hierarchy);
+                  auto body = std::make_unique<ActorBody>();
+                  const auto skin = dao::world::read_skin_data(mesh);
+                  body->geometry.begin_actor();
+                  body->geometry.append(model, Mat4{}, &skin, &hierarchy);
+                  try {
+                    auto skeleton = dao::world::parse_skeleton(hierarchy_bytes, hierarchy.mesh_name);
+                    if (!skeleton.nodes.empty()) {
+                      const auto [it, inserted] = skeletons.emplace(lower_text(explicit_template),
+                                                                    std::move(skeleton));
+                      body->skeleton = &it->second;
+                    }
+                  } catch (const std::exception&) {
+                  }
+                  body->cut_actor_index = static_cast<int>(slot);
+                  body->cut_actor_tag = actor_tag_trim;
+                  body->finalize(manager, actor_materials);
+                  if (body->active) {
+                    animated_actors.push_back(std::move(body));
+                    std::cout << "cut model " << actor_tag_trim << " template="
+                              << explicit_template << '\n';
+                    model_spawned = true;
+                  }
+                }
+              } catch (const std::exception&) {
+              }
+            }
+          }
+          if (!model_spawned && template_resref.empty() && !creature_resref.empty() &&
+              !conditional_hench && !manager.resolve(creature_resref + ".utc").missing()) {
             // Actor::Bind: when no mapped/role template is bound, a non-empty
             // CutsceneActorCreatureResRef is assembled from its .utc via
             // CAppearance::LoadFromCreatureTemplate.
             template_resref = creature_resref;
-          } else if (!conditional_hench && !suffix.empty() &&
-                     !manager.resolve(suffix + ".utc").missing()) {
+          } else if (!model_spawned && template_resref.empty() && !conditional_hench &&
+                     !suffix.empty() && !manager.resolve(suffix + ".utc").missing()) {
             template_resref = suffix;
-          } else if (!conditional_hench && !manager.resolve(actor_tag_trim + ".utc").missing()) {
+          } else if (!model_spawned && template_resref.empty() && !conditional_hench &&
+                     !manager.resolve(actor_tag_trim + ".utc").missing()) {
             template_resref = actor_tag_trim;
+          }
+          if (model_spawned) {
+            continue;
           }
         }
         if (template_resref.empty()) {
