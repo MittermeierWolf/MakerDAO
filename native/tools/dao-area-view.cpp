@@ -3248,6 +3248,12 @@ struct Accumulator {
     std::string skin_tint;
     std::string eye_tint;
     std::vector<dao::render::Mat4> palette;
+    /// Model-space world matrices of skeleton nodes from the last posed frame
+    /// (bind pose or cut layers), used to attach linked static cut models.
+    std::vector<dao::render::Mat4> cut_node_worlds;
+    bool cut_static_model = false;
+    int cut_link_target_actor_id = -1;
+    std::string cut_link_node;
 
     /// One cutscene animation layer: a clip sampled at a cut time with its
     /// weight curve (0..1).  Layers are combined per skeleton channel.
@@ -3469,6 +3475,24 @@ struct Accumulator {
         local.push_back(dao::physics::pose_from(&translations[index], &rotations[index]));
       }
       const auto worlds = dao::world::node_world_poses(*skeleton, local);
+      cut_node_worlds.resize(worlds.size());
+      for (std::size_t index = 0; index < worlds.size(); ++index) {
+        const auto& pose = worlds[index];
+        auto& matrix = cut_node_worlds[index];
+        matrix = Mat4{};
+        matrix.m[0] = static_cast<float>(pose[0]);
+        matrix.m[4] = static_cast<float>(pose[1]);
+        matrix.m[8] = static_cast<float>(pose[2]);
+        matrix.m[12] = static_cast<float>(pose[9]);
+        matrix.m[1] = static_cast<float>(pose[3]);
+        matrix.m[5] = static_cast<float>(pose[4]);
+        matrix.m[9] = static_cast<float>(pose[5]);
+        matrix.m[13] = static_cast<float>(pose[10]);
+        matrix.m[2] = static_cast<float>(pose[6]);
+        matrix.m[6] = static_cast<float>(pose[7]);
+        matrix.m[10] = static_cast<float>(pose[8]);
+        matrix.m[14] = static_cast<float>(pose[11]);
+      }
       if (has_eye_hook) {
         if (eye_hook_parent_index < 0) {
           for (std::size_t index = 0; index < nodes.size(); ++index) {
@@ -3541,6 +3565,20 @@ struct Accumulator {
       }
     }
 
+    /// Model-space node matrix by skeleton node name (bind/last posed frame).
+    const Mat4* cut_node_world(const std::string& node_name) const {
+      if (skeleton == nullptr || cut_node_worlds.size() != skeleton->nodes.size()) {
+        return nullptr;
+      }
+      const std::string wanted = lower_text(node_name);
+      for (std::size_t index = 0; index < skeleton->nodes.size(); ++index) {
+        if (lower_text(skeleton->nodes[index].name) == wanted) {
+          return &cut_node_worlds[index];
+        }
+      }
+      return nullptr;
+    }
+
     /// Add the current LookAt controller weights/time as additive clip layers.
     void append_look_at_layers() {
       if (look_at == nullptr || !look_at->loaded || look_at_state.state == 0) {
@@ -3596,6 +3634,24 @@ struct Accumulator {
         local = dao::world::blend_poses(local, start, blend);
       }
       const auto worlds = dao::world::node_world_poses(*skeleton, local);
+      cut_node_worlds.resize(worlds.size());
+      for (std::size_t index = 0; index < worlds.size(); ++index) {
+        const auto& pose = worlds[index];
+        auto& matrix = cut_node_worlds[index];
+        matrix = Mat4{};
+        matrix.m[0] = static_cast<float>(pose[0]);
+        matrix.m[4] = static_cast<float>(pose[1]);
+        matrix.m[8] = static_cast<float>(pose[2]);
+        matrix.m[12] = static_cast<float>(pose[9]);
+        matrix.m[1] = static_cast<float>(pose[3]);
+        matrix.m[5] = static_cast<float>(pose[4]);
+        matrix.m[9] = static_cast<float>(pose[5]);
+        matrix.m[13] = static_cast<float>(pose[10]);
+        matrix.m[2] = static_cast<float>(pose[6]);
+        matrix.m[6] = static_cast<float>(pose[7]);
+        matrix.m[10] = static_cast<float>(pose[8]);
+        matrix.m[14] = static_cast<float>(pose[11]);
+      }
       const auto matrices = dao::world::skin_matrices(*skeleton, worlds);
       palette.resize(matrices.size());
       for (std::size_t index = 0; index < matrices.size(); ++index) {
@@ -5354,6 +5410,31 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     dao::world::StagePlacement cut_stage_placement;
     bool cut_has_stage = false;
     std::map<std::string, dao::world::CubNode> cut_cub_nodes;
+    std::map<int, std::string> cut_weapon_part_names;
+    // weaponparts.gda: row id -> skeletal attachment node code (Prop01 = right
+    // hand, Prop02 = left hand; column 0x90028895 is read by
+    // ActionLinkToActor and AnimBaseWield::AttachWeaponToNode).
+    const auto cut_node_name = [&](int node_id) -> std::string {
+      if (cut_weapon_part_names.empty()) {
+        const auto table = la_read_gda(manager, "weaponparts.gda");
+        if (table.has_value()) {
+          for (const auto& row : table->rows) {
+            const auto* id_field = row->get(10005);
+            const auto* name_field = la_gda_cell(*table, row, 0x90028895);
+            if (id_field == nullptr ||
+                id_field->value.kind != dao::gff4::ValueKind::integer ||
+                name_field == nullptr ||
+                name_field->value.kind != dao::gff4::ValueKind::text) {
+              continue;
+            }
+            cut_weapon_part_names.emplace(static_cast<int>(id_field->value.integer),
+                                         trim_nul(name_field->value.text));
+          }
+        }
+      }
+      const auto found = cut_weapon_part_names.find(node_id);
+      return found != cut_weapon_part_names.end() ? found->second : std::string();
+    };
     std::map<std::string, std::vector<std::size_t>> cut_actor_by_tag;
     // Cut actor -> area creature alias established while resolving mapping tags
     // (OWNER is the nearest area creature; plain tags alias their area object).
@@ -6138,6 +6219,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   }
                   body->cut_actor_index = static_cast<int>(slot);
                   body->cut_actor_tag = actor_tag_trim;
+                  body->cut_static_model = true;
                   body->finalize(manager, actor_materials);
                   if (body->active) {
                     animated_actors.push_back(std::move(body));
@@ -8482,6 +8564,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         const std::size_t slot = static_cast<std::size_t>(body->cut_actor_index);
         const auto& actor_sample = smp.actors[slot];
+        if (body->cut_static_model) {
+          int target_id = -1;
+          std::string node_name;
+          for (const auto& track : scene.actors[slot].tracks) {
+            if (track.type_id == 27 && sample_time >= track.start - 0.0001 &&
+                sample_time <= track.end + 0.0001) {
+              target_id = track.link_actor_target;
+              node_name = cut_node_name(track.link_actor_node);
+            }
+          }
+          body->cut_link_target_actor_id = target_id;
+          body->cut_link_node = std::move(node_name);
+        }
         body->cut_actor_visible = actor_sample.visible;
         body->world = Mat4::multiply(
             y_up_to_z_up(),
@@ -8499,6 +8594,48 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         body->append_look_at_layers();
         body->apply_cut_layers();
+      }
+      // ActionLinkToActor (27): attach static model actors (arrows, props) to
+      // a target actor's skeletal node (weaponparts.gda row -> node name).
+      if (!cut_scene_data.has_value()) {
+        return;
+      }
+      const auto& scene = *cut_scene_data;
+      for (auto& body : animated_actors) {
+        if (!body || !body->cut_static_model || body->cut_link_target_actor_id < 0) {
+          continue;
+        }
+        int parent_slot = -1;
+        for (std::size_t slot = 0; slot < scene.actors.size(); ++slot) {
+          if (scene.actors[slot].index == body->cut_link_target_actor_id) {
+            parent_slot = static_cast<int>(slot);
+            break;
+          }
+        }
+        if (parent_slot < 0) {
+          continue;
+        }
+        ActorBody* parent = nullptr;
+        for (auto& candidate : animated_actors) {
+          if (candidate && candidate->cut_actor_index == parent_slot) {
+            parent = candidate.get();
+            break;
+          }
+        }
+        if (parent == nullptr) {
+          continue;
+        }
+        const Mat4* node_world =
+            body->cut_link_node.empty() ? nullptr : parent->cut_node_world(body->cut_link_node);
+        if (node_world != nullptr) {
+          body->world = Mat4::multiply(parent->world, *node_world);
+          body->cut_actor_visible = parent->cut_actor_visible;
+          if (std::getenv("DAO_CUT_DEBUG") != nullptr) {
+            std::fprintf(stderr, "cut link %s -> actor %d node %s\n",
+                         body->cut_actor_tag.c_str(), body->cut_link_target_actor_id,
+                         body->cut_link_node.c_str());
+          }
+        }
       }
     };
     const auto sync_cut_ambient_time = [&](double time) {

@@ -2977,6 +2977,16 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.19 — static model `ActionLinkToActor`)
+
+- Static model cut actors (arrows/props) now follow active `LinkToActor` (27)
+  tracks onto the target actor's skeletal node (`weaponparts.gda` row → node
+  code; Prop01 right hand/Prop02 left hand) via parent-world × node-matrix
+  transforms. `418933.cut` `plc_arrow_01` follows actor 20 at t=0.1 and actor
+  26 at t=0.4 (`DAO_CUT_DEBUG=1` logs, frames `arrow_link_0.1/0.4.bmp`).
+- **Validation:** `ctest` 41/41, `pytest` 455 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ### Completed (phase 44.18 — looping cut pose clips)
 
 - `.cub` node 0xfbb playback flags (bit 0 NoLoop) parsed Python/native and used

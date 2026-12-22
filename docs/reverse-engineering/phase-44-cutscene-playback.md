@@ -913,6 +913,26 @@ Read from DAODecomp `src/Conversation/Cutscene.cpp:4287`
   `_actor_placement`/`actor_placement` before GAD animation (category 13 < 20),
   in lockstep Python/native so the canonical digest matches.
 
+## LinkToActor (27) static-model attachment (phase 44.19)
+
+- Facts from DAODecomp `ActionLinkToActor::Update` (0x007D1A40) and
+  `ActionLinkToActor::Unlink` (0x007D??): `name` is resolved from
+  `nodeId` through `g_rules` table `0x5b` (`weaponparts.gda` in the install:
+  GDA row id 14 → column `0x90028895` = `Prop01` "right hand", row 15 →
+  `Prop02` "left hand"; row 4 left hip `Prop05`, row 7 right hip `Prop12`,
+  etc.). An empty `name` targets the root node. `useOffset == false` attaches
+  the child object directly to the target actor's `ObjectNode`; when
+  `useOffset` is set (cut state 5) it keeps the stage-local offset relative to
+  `originPos`/`originOri` and copies the node's world transform into the
+  actor every update. `tLocal >= stop - start` detaches.
+- `418933.cut` `plc_arrow_01` has two type-27 tracks: 0.0–0.18 → actor id 20
+  (`hurlock_lbow_axe`, node 14 `Prop01`) and 0.32→∞ → actor id 26
+  (`hurlock_mace_dead2`, node 14 `Prop01`. The viewer now keeps model-space
+  skeleton node matrices from `apply_cut_layers` and draws linked static
+  models at `parent.world * node_world` (debug `DAO_CUT_DEBUG=1` prints
+  `cut link ... -> actor ... node ...`). Verified logs at t=0.1 (actor 20)
+  and t=0.4 (actor 26).
+
 ## Cub animation playback flags and looping pose clips (phase 44.18)
 
 - `.cub` node fields (GFF4 `AnimationTreeNode*`, DAODecomp
