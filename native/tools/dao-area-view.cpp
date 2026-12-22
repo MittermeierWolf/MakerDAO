@@ -5695,6 +5695,29 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                            double time) {
       body.use_cut_layers = true;
       body.cut_layers.clear();
+      const auto push_layer = [&](const std::string& node_name,
+                                  const dao::world::Animation* anim, double sample_time,
+                                  double weight) {
+        if (anim != nullptr && weight > 0.0) {
+          double layer_time = sample_time;
+          const auto node_it = cut_cub_nodes.find(lower_text(node_name));
+          const bool looping =
+              node_it != cut_cub_nodes.end() &&
+              (node_it->second.playback_flags & 1) == 0;
+          if (anim->length > 0.0) {
+            if (looping) {
+              layer_time -= std::floor(layer_time / anim->length) * anim->length;
+            } else if (layer_time > anim->length) {
+              layer_time = anim->length;
+            }
+          }
+          if (layer_time < 0.0) {
+            layer_time = 0.0;
+          }
+          body.cut_layers.push_back(
+              ActorBody::ClipLayer{anim, layer_time, weight});
+        }
+      };
       // Base idle pose (``pose_<N>``) with Actor::UpdatePose transitions:
       // previous pose until transitionDelay, ``transition_<prev>_<cur>`` clip
       // length blended over the next transitionLength seconds (0.5 s ramp),
@@ -5712,28 +5735,25 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                         std::to_string(pose_id))
                 : nullptr;
         const double transition_length = trans_anim != nullptr ? trans_anim->length : 0.0;
-        const auto push_layer = [&](const dao::world::Animation* anim, double sample_time,
-                                    double weight) {
-          if (anim != nullptr && weight > 0.0) {
-            body.cut_layers.push_back(
-                ActorBody::ClipLayer{anim, sample_time, weight});
-          }
-        };
+        const std::string prev_node = "pose_" + std::to_string(prev_id);
+        const std::string trans_node =
+            "transition_" + std::to_string(prev_id) + "_" + std::to_string(pose_id);
         if (prev_anim != nullptr && time < delay) {
-          push_layer(prev_anim, time, 1.0);
+          push_layer(prev_node, prev_anim, time, 1.0);
         } else if (trans_anim != nullptr && time < delay + transition_length) {
           const double clip_time = time - delay;
           if (clip_time <= 0.5) {
             const double blend = std::max(0.0, clip_time * 2.0);
-            push_layer(prev_anim, time, 1.0);
-            push_layer(trans_anim, clip_time, blend);
+            push_layer(prev_node, prev_anim, time, 1.0);
+            push_layer(trans_node, trans_anim, clip_time, blend);
           } else {
-            push_layer(trans_anim, clip_time, 1.0);
+            push_layer(trans_node, trans_anim, clip_time, 1.0);
           }
         } else {
           const double pose_time =
               std::max(0.0, time - delay - transition_length) * actor_sample.pose_speed;
-          push_layer(resolve_cut_clip_anim(actor_sample.pose_clip), pose_time, 1.0);
+          push_layer(actor_sample.pose_clip, resolve_cut_clip_anim(actor_sample.pose_clip),
+                     pose_time, 1.0);
         }
       }
       for (const auto& clip : actor_sample.clips) {
@@ -5746,8 +5766,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         const dao::world::Animation* clip_anim = resolve_cut_clip_anim(clip.clip);
         if (clip_anim != nullptr) {
-          body.cut_layers.push_back(
-              ActorBody::ClipLayer{clip_anim, clip.clip_time, clip.weight});
+          push_layer(clip.clip, clip_anim, clip.clip_time, clip.weight);
         }
       }
     };

@@ -93,6 +93,7 @@ CubTree parse_cub(std::span<const std::byte> data, std::string source) {
       node.name = text_of(structure, kNodeName);
       node.clip = text_of(structure, kNodeClip);
       node.weight = double_of(structure, kNodeWeight);
+      node.playback_flags = int_of(structure, kNodeLink0, 0);
       for (int index = 0; index < 4; ++index) {
         node.links[static_cast<std::size_t>(index)] =
             int_of(structure, kNodeLink0 + static_cast<std::uint32_t>(index), -1);

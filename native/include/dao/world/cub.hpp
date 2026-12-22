@@ -16,7 +16,12 @@ struct CubNode {
   std::string name;
   std::string clip;
   double weight = 0.0;
+  /// Legacy four-int view of GFF fields 0xfbb..0xfbe (flags, first child,
+  /// child count, parent).  ``links[0]`` is the playback flags.
   std::array<int, 4> links{-1, -1, -1, -1};
+  /// GFF 0xfbb ``AnimationTreeNodeFlags``; bit 0 = NoLoop, so looping clips
+  /// have ``(playback_flags & 1) == 0`` (ModelAnimationTree::IsLooping).
+  int playback_flags = 0;
 };
 
 /// A ``.cub`` blend tree (``ANBT V1.0``). Mirrors ``dao_port.cub``.
