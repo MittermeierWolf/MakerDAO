@@ -1938,6 +1938,158 @@ struct HeadMorph {
       }
     }
   }
+  // Character-creator presets (``.mop``) store the FaceM1 material overrides in
+  // flattened GFF4 lists (0x59e6 scalars, 0x59e7 vector4s, 0x59ee textures)
+  // instead of the ``.mor`` per-node structs below. Defaults follow
+  // ``face.mat.xml`` (tints 2..9 white, opacities 0 for 0/1).
+  bool is_preset_morph = false;
+  if (document.top_level->get(0x59e6) != nullptr ||
+      document.top_level->get(0x59e7) != nullptr ||
+      document.top_level->get(0x59ee) != nullptr) {
+    is_preset_morph = true;
+    for (std::size_t index = 0; index < morph.tint_mask_colours.size(); ++index) {
+      for (std::size_t component = 0; component < 4; ++component) {
+        morph.tint_mask_colours[index][component] = index >= 2 ? 1.0F : 0.0F;
+      }
+    }
+  }
+  if (is_preset_morph) {
+    std::array<float, 24> age_weights{};
+    bool saw_age_weights = false;
+    auto apply_float = [](const dao::gff4::FieldValue4& field) -> float {
+      if (field.value.kind == dao::gff4::ValueKind::number) {
+        return static_cast<float>(field.value.number);
+      }
+      if (field.value.kind == dao::gff4::ValueKind::integer) {
+        return static_cast<float>(field.value.integer);
+      }
+      if (!field.value.numbers.empty()) {
+        return static_cast<float>(field.value.numbers[0]);
+      }
+      return 0.0F;
+    };
+    auto apply_int = [](const dao::gff4::FieldValue4& field) -> int {
+      if (field.value.kind == dao::gff4::ValueKind::integer) {
+        return static_cast<int>(field.value.integer);
+      }
+      if (field.value.kind == dao::gff4::ValueKind::number) {
+        return static_cast<int>(field.value.number);
+      }
+      if (!field.value.numbers.empty()) {
+        return static_cast<int>(field.value.numbers[0]);
+      }
+      return 0;
+    };
+    auto read_text_field = [](const dao::gff4::FieldValue4* field) -> std::string {
+      if (field != nullptr && field->value.kind == dao::gff4::ValueKind::text) {
+        return trim_nul(field->value.text);
+      }
+      return {};
+    };
+    if (const auto* scalars = document.top_level->get(0x59e6);
+        scalars != nullptr && scalars->value.kind == dao::gff4::ValueKind::list) {
+      for (const auto& item : scalars->value.list) {
+        if (item.kind != dao::gff4::ValueKind::struct_value || !item.structure) {
+          continue;
+        }
+        const auto node = read_text_field(item.structure->get(0x59e1));
+        if (node != "FaceM1") {
+          continue;
+        }
+        const auto param = read_text_field(item.structure->get(0x59e2));
+        const auto* index_field = item.structure->get(0x59e3);
+        const auto* value_field = item.structure->get(0x59e4);
+        if (index_field == nullptr || value_field == nullptr) {
+          continue;
+        }
+        const int index = apply_int(*index_field);
+        const float value = apply_float(*value_field);
+        if (param == "g_vFacialHairWeights" && index >= 0 && index < 8) {
+          morph.facial_hair_weights[static_cast<std::size_t>(index / 4)]
+                                    [static_cast<std::size_t>(index % 4)] = value;
+          morph.has_facial_hair = true;
+        } else if (param == "g_vFacialHairColour" && index >= 0 && index < 4) {
+          morph.facial_hair_colour[static_cast<std::size_t>(index)] = value;
+          morph.has_facial_hair = true;
+        } else if (param == "mml_fAgeBlendWeight" && index >= 0 && index < 24) {
+          age_weights[static_cast<std::size_t>(index)] = value;
+          saw_age_weights = true;
+        } else if (param == "mml_vTintMaskColours" && index >= 0 && index < 40) {
+          morph.tint_mask_colours[static_cast<std::size_t>(index / 4)]
+                                 [static_cast<std::size_t>(index % 4)] = value;
+          morph.has_tint_mask_colours = true;
+        }
+      }
+    }
+    if (const auto* vectors = document.top_level->get(0x59e7);
+        vectors != nullptr && vectors->value.kind == dao::gff4::ValueKind::list) {
+      for (const auto& item : vectors->value.list) {
+        if (item.kind != dao::gff4::ValueKind::struct_value || !item.structure) {
+          continue;
+        }
+        const auto node = read_text_field(item.structure->get(0x59e1));
+        if (node != "FaceM1") {
+          continue;
+        }
+        const auto param = read_text_field(item.structure->get(0x59e2));
+        const auto* index_field = item.structure->get(0x59e3);
+        const auto* value_field = item.structure->get(0x59e5);
+        if (index_field == nullptr || value_field == nullptr ||
+            value_field->value.numbers.size() < 4) {
+          continue;
+        }
+        const int index = apply_int(*index_field);
+        std::array<float, 4> vector{};
+        for (std::size_t component = 0; component < 4; ++component) {
+          vector[component] = static_cast<float>(value_field->value.numbers[component]);
+        }
+        if (param == "g_vFacialHairColour" && index == 0) {
+          morph.facial_hair_colour = vector;
+          morph.has_facial_hair = true;
+        } else if (param == "mml_vTintMaskColours" && index >= 0 && index < 10) {
+          morph.tint_mask_colours[static_cast<std::size_t>(index)] = vector;
+          morph.has_tint_mask_colours = true;
+        } else if (param == "mml_fAgeBlendWeight" && index >= 0 && index < 6) {
+          for (std::size_t component = 0; component < 4; ++component) {
+            age_weights[static_cast<std::size_t>(index) * 4 + component] = vector[component];
+          }
+          saw_age_weights = true;
+        }
+      }
+    }
+    if (const auto* textures = document.top_level->get(0x59ee);
+        textures != nullptr && textures->value.kind == dao::gff4::ValueKind::list) {
+      for (const auto& item : textures->value.list) {
+        if (item.kind != dao::gff4::ValueKind::struct_value || !item.structure) {
+          continue;
+        }
+        const auto node = read_text_field(item.structure->get(0x59eb));
+        if (node != "FaceM1") {
+          continue;
+        }
+        const auto param = read_text_field(item.structure->get(0x59ec));
+        const auto value = read_text_field(item.structure->get(0x59ed));
+        if (param == "mml_tDiffuse") {
+          morph.face_diffuse = value;
+        } else if (param == "mml_tNormalMap") {
+          morph.face_normal = value;
+        } else if (param == "mml_tAgeDiffuseMap") {
+          morph.face_age_diffuse = value;
+        } else if (param == "mml_tAgeNormalMap") {
+          morph.face_age_normal = value;
+        } else if (param == "mml_tBrowStubble") {
+          morph.face_brow_stubble = value;
+        }
+      }
+    }
+    if (saw_age_weights) {
+      float total = 0.0F;
+      for (const float weight : age_weights) {
+        total += std::clamp(weight, 0.0F, 1.0F);
+      }
+      morph.face_age_weight = std::clamp(total, 0.0F, 1.0F);
+    }
+  }
   // 23002 lists per-material morph nodes; FaceM1 carries texture parameter
   // overrides (0x59dc: name/value pairs) and vector parameters (0x59dd).
   if (const auto* nodes = document.top_level->get(23002); nodes != nullptr) {
@@ -4789,7 +4941,8 @@ struct PlayerBody {
 /// meshes cannot be read.
 bool build_player_body(PlayerBody& body, const ResourceManager& manager,
                        const AppearanceTable& appearances, VariationTables& tables,
-                       std::string_view template_name, std::string& error) {
+                       std::string_view template_name, std::string& error,
+                       std::string_view head_morph_override = {}) {
   std::string entry(template_name);
   if (entry.find('.') == std::string::npos) {
     entry += ".utc";
@@ -4844,6 +4997,13 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
   if (morph.meshes.empty() && appearance->model.empty()) {
     morph = default_head_morph(manager, *appearance,
                                dao::world::gender_code(*document.root));
+  }
+  if (!head_morph_override.empty()) {
+    morph = read_head_morph(manager, head_morph_override);
+    if (morph.meshes.empty() && appearance->model.empty()) {
+      morph = default_head_morph(manager, *appearance,
+                                 dao::world::gender_code(*document.root));
+    }
   }
   std::vector<std::string> meshes = appearance->mesh_names();
   bool wears_helmet = false;
@@ -5724,6 +5884,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // ``--player <utc>`` spawns the origin's creature as the visible walking body
   // (``player_placeholder_human_m`` etc); empty keeps the old camera-only view.
   std::string player_template;
+  // ``--player-morph <mop|mor>`` overrides the template's head recipe; the
+  // character-creator presets (``HM_CPS_P01.mop`` etc) carry their own hair,
+  // face textures and facial-hair weights.
+  std::string player_morph;
   // ``--talk`` starts the conversation with the nearest creature that has one, and
   // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
   // verified in a still frame without a keyboard.
@@ -5852,6 +6016,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       idle = true;
     } else if (argument == "--player" && index + 1 < argc) {
       player_template = argv[++index];
+    } else if (argument == "--player-morph" && index + 1 < argc) {
+      player_morph = argv[++index];
     } else if (argument == "--anim" && index + 1 < argc) {
       anim_name = argv[++index];
     } else if (argument == "--time" && index + 1 < argc) {
@@ -10200,7 +10366,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     if (!player_template.empty() && !cut_requested) {
       std::string player_error;
       if (!build_player_body(player_body, manager, appearances, tables, player_template,
-                             player_error)) {
+                             player_error, player_morph)) {
         std::cerr << "dao-area-view: " << player_error << '\n';
         co_return 1;
       }

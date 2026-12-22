@@ -1037,6 +1037,39 @@ diffuse `(0.93,0.23,0.61)`, eye shadow `(0.89,0.44,0.49)`, blush
 as the clothing-style skin weight and tinted it with the global skin colour,
 which both missed lip/eye/blush tints and put skin colour on the lips.
 
+## Character-creator preset morphs (`.mop`) and the default origin player (phase 44.28)
+
+`chargenmorphcfg.xml` lists the head presets: the first human/elf/dwarf males
+are `HM_CPS_P01.mop`, `EM_CPS_P01.mop`, `DM_CPS_P01.mop` (all in
+`packages/core/data/chargen.rim`). These `.mop` files use a compressed GFF4
+layout: top-level `0x59d8`/`0x59d9` hold the same mesh/tint lists as `.mor`,
+then `0x59e6` is a list of scalar overrides (23009 node, 23010 parameter,
+23011 flattened index, 23012 float), `0x59e7` vector4 overrides (23009,
+23010, 23011, 23013 vec4), `0x59ee` texture overrides (23019 node, 23020
+parameter, 23021 value) and `0x59ea` face-shape modifiers (23016 target,
+23017 weight). Defaults are `face.mat.xml`'s `mml_vTintMaskColours`
+(entries 0/1 black zero, 2..9 white) and zeroed age/facial-hair arrays; scalar
+`mml_vTintMaskColours` indices are flattened components, e.g. index 3 sets
+entry 0 alpha, index 7 entry 1 alpha.
+
+`HM_CPS_P01.mop` (matched against the original Human Noble screenshot):
+meshes `HM_UHM_BASa_0`, `hm_uem_basa_0`, `hm_har_hb4a_0`, `hm_ulm_basa_0`;
+tints `t1_skn_001`, `t3_eye_grn`, `t3_har_dbr`; FaceM1 diffuse
+`uh_hed_dwfa_0d`, age `uh_hed_elfa_0d`, age weight 0.72, facial-hair colour
+`(0.16,0.06,0.04)`, brow weights `(0,0,1,0)` (channel B eyebrow mask), beard
+weights `(0,0.72,0,0.57)` (G soul patch + A cheek/sideburn stubble), no
+moustache. This matches the original's fair skin, dark auburn swept hair,
+dark eyebrows, clean upper lip, chin tuft and jaw/cheek stubble.
+
+The `.mor` fallback `hm_gen_player.mor` is a generic placeholder (light-brown
+parted `hm_har_hc2a` hair, goatee/moustache) and does **not** match the
+original origin default. `dao-game` now passes the first race preset to
+`dao-area-view --player-morph` (human noble/mage `HM_CPS_P01.mop`, elf
+`EM_CPS_P01.mop`, dwarf `DM_CPS_P01.mop`), and `build_player_body` reads
+`.mop` presets through the same morph-face pipeline. Face-shape morph targets
+(`0x59ea`) are recorded but not yet applied; that remains for the character
+creator.
+
 ## Walk-mode player face pipeline (phase 44.27)
 
 `dao-game` launches `dao-area-view --player <utc> --interactive`, whose walking

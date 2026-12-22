@@ -2977,6 +2977,17 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.28 — `.mop` presets and default origin player)
+
+- Parsed chargen `.mop` morphs in `read_head_morph` (scalar/vec4/texture
+  override lists with `face.mat.xml` defaults) and added `--player-morph`;
+  `dao-game` passes `HM_CPS_P01.mop`/`EM_CPS_P01.mop`/`DM_CPS_P01.mop` for
+  the six origins. Verified P01 matches the original Human Noble default
+  (dark auburn swept hair, fair skin, dark brows, no moustache, chin patch,
+  cheek/jaw stubble; debug weights `brow=(0,0,1,0) beard=(0,0.72,0,0.57)`).
+  `ctest` 41/41, `pytest` 457 passed / 17 skipped, `compare_cutplay --limit
+  30` 0 mismatches.
+
 ### Completed (phase 44.27 — walk-mode player face pipeline)
 
 - Shared `.mor` face helpers (`FaceShadeInputs`, `bake_morph_face_texture`,

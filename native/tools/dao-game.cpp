@@ -60,15 +60,19 @@ struct Origin {
   /// ``player_placeholder_<race>_<gender>`` creature template spawned as the
   /// player's visible walking body in that origin's opening area.
   const char* player;
+  /// Character-creator head preset for that origin's default player
+  /// (``chargenmorphcfg.xml``; the first human/elf/dwarf male preset is the
+  /// game's default face/hair/facial-hair recipe).
+  const char* player_morph;
 };
 
 constexpr Origin kOrigins[] = {
-    {"Human Noble", "bhn100ar_castle_cousland", "player_placeholder_human_m"},
-    {"Dalish Elf", "bed200ar_dalish_camp", "player_placeholder_elf_m"},
-    {"City Elf", "den300ar_elven_alienage", "player_placeholder_elf_m"},
-    {"Mage", "bhm500ar_tower_harrowing", "player_placeholder_human_m"},
-    {"Dwarf Noble", "bdn120ar_royal_palace", "player_placeholder_dwarf_m"},
-    {"Dwarf Commoner", "bdc200ar_slums", "player_placeholder_dwarf_m"},
+    {"Human Noble", "bhn100ar_castle_cousland", "player_placeholder_human_m", "HM_CPS_P01.mop"},
+    {"Dalish Elf", "bed200ar_dalish_camp", "player_placeholder_elf_m", "EM_CPS_P01.mop"},
+    {"City Elf", "den300ar_elven_alienage", "player_placeholder_elf_m", "EM_CPS_P01.mop"},
+    {"Mage", "bhm500ar_tower_harrowing", "player_placeholder_human_m", "HM_CPS_P01.mop"},
+    {"Dwarf Noble", "bdn120ar_royal_palace", "player_placeholder_dwarf_m", "DM_CPS_P01.mop"},
+    {"Dwarf Commoner", "bdc200ar_slums", "player_placeholder_dwarf_m", "DM_CPS_P01.mop"},
 };
 constexpr int kOriginCount = static_cast<int>(sizeof(kOrigins) / sizeof(kOrigins[0]));
 
@@ -705,6 +709,7 @@ int main(int argc, char** argv) {
   std::filesystem::path menu_prefix;
   std::string area = kOrigins[0].area;
   std::string player = kOrigins[0].player;
+  std::string player_morph = kOrigins[0].player_morph;
   bool area_override = false;
   std::string shot;
   std::filesystem::path loading_prefix;
@@ -795,11 +800,16 @@ int main(int argc, char** argv) {
   // The viewer takes the root and an area; quoting every part keeps paths with spaces
   // (the install path has two) intact through the shell. The origin's placeholder
   // creature template becomes the player's visible walking body.
-  const auto launch_command = [&](const std::string& target, const std::string& player_template) {
+  const auto launch_command = [&](const std::string& target, const std::string& player_template,
+                                  const std::string& morph) {
     std::vector<std::string> parts = {viewer.string(), root.string(), "--area", target,
                                       "--player", player_template, "--rooms", "--props",
                                       "--interactive", "--width", std::to_string(width),
                                       "--height", std::to_string(height)};
+    if (!morph.empty()) {
+      parts.push_back("--player-morph");
+      parts.push_back(morph);
+    }
     if (gpu) {
       // Vulkan presents straight to the swapchain and vsync paces the loop; the
       // software path has to be paced by hand (see --fps in dao-area-view).
@@ -819,9 +829,9 @@ int main(int argc, char** argv) {
   // compositor, no Vulkan), retries once on the software renderer instead of leaving the
   // player with nothing. ``dry_run`` only prints the equivalent standalone command.
   const auto run_viewer = [&](SDL_Window* target_window, const std::string& target,
-                              const std::string& player_template) {
+                              const std::string& player_template, const std::string& morph) {
     if (dry_run) {
-      const std::string line = launch_command(target, player_template);
+      const std::string line = launch_command(target, player_template, morph);
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
       return;
@@ -843,6 +853,10 @@ int main(int argc, char** argv) {
         }
         arguments.push_back("--player");
         arguments.push_back(player_template);
+        if (!morph.empty()) {
+          arguments.push_back("--player-morph");
+          arguments.push_back(morph);
+        }
         arguments.push_back("--rooms");
         arguments.push_back("--props");
         arguments.push_back("--interactive");
@@ -979,6 +993,7 @@ int main(int argc, char** argv) {
   bool launch_requested = false;
   std::string launch_area;
   std::string launch_player;
+  std::string launch_morph;
   int frame_count = 0;
   if (activate) {
     SDL_Event press{};
@@ -1017,10 +1032,12 @@ int main(int argc, char** argv) {
           } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
             area = kOrigins[origin].area;
             player = kOrigins[origin].player;
+            player_morph = kOrigins[origin].player_morph;
             std::printf("dao-game: %s -> area %s\n", kOrigins[origin].name, area.c_str());
             std::fflush(stdout);
             launch_area = area;
             launch_player = player;
+            launch_morph = player_morph;
             launch_requested = true;
             running = false;
           }
@@ -1062,6 +1079,7 @@ int main(int argc, char** argv) {
                 std::fflush(stdout);
                 launch_area = area;
                 launch_player = player;
+                launch_morph = player_morph;
                 launch_requested = true;
                 running = false;
                 break;
@@ -1125,7 +1143,7 @@ int main(int argc, char** argv) {
   SDL_DestroyTexture(texture);
   SDL_DestroyRenderer(renderer);
   if (launch_requested) {
-    run_viewer(window, launch_area, launch_player);
+    run_viewer(window, launch_area, launch_player, launch_morph);
   }
   SDL_DestroyWindow(window);
   SDL_Quit();
