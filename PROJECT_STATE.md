@@ -2977,6 +2977,15 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.14 — interactive `da_colorfade` overlay)
+
+- Interactive cut playback now draws the sampled `da_colorfade` as a
+  fullscreen blended backend quad, fixing missing fades on software and
+  Vulkan presenting paths (still frames keep the surface blend). Verified
+  `404587.cut` t=9.4 → black frame `native/build/scratch/fade_inter.bmp`.
+- **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ### Active
 
 - **Reminder — party selection / cutscene cast:** cut files list every possible

@@ -553,6 +553,18 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.14 — interactive `da_colorfade` overlay
+
+- Interactive cut playback now draws the sampled `da_colorfade` colour as a
+  fullscreen blended quad through the backend (`draw_cut_fade_overlay`), so
+  both the SDL software path and the Vulkan presenting path carry the fade
+  (the presenting path never returns resolved pixels). Still/offscreen frames
+  retain the exact surface blend.
+- **Verified:** `404587.cut` at t=9.4 (fade track 8.13 s, 1.89 s to black)
+  produced a black interactive frame `native/build/scratch/fade_inter.bmp`;
+  sampler digest unchanged. `ctest` 41/41, `pytest` 453 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Open
 
 - Camera-rig look-at amendments (`looking_at_type` 1/2/3:

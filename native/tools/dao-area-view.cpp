@@ -4583,6 +4583,34 @@ void draw_cut_subtitle_overlay(dao::render::Backend& backend, HudMeshes& meshes,
   draw_piece(meshes.white, &text_atlas, 0.92F, 0.92F, 0.92F, 1.0F);
 }
 
+/// Draw a ``da_colorfade`` colour as one fullscreen blended quad through the
+/// backend so it works on both the software surface and the presenting GPU
+/// path (which never returns pixels to the CPU).
+void draw_cut_fade_overlay(dao::render::Backend& backend, HudMeshes& meshes, int width,
+                           int height, bool active, const std::array<double, 4>& colour) {
+  if (!active) {
+    return;
+  }
+  const float alpha = static_cast<float>(std::clamp(colour[3], 0.0, 1.0));
+  if (alpha <= 0.0F) {
+    return;
+  }
+  meshes.panel.vertices.clear();
+  meshes.panel.indices.clear();
+  dao::ui::append_solid_rect(meshes.panel, 0, 0, width, height, width, height);
+  meshes.register_with(backend);
+  dao::render::DrawItem item;
+  item.mesh = &meshes.panel;
+  item.texture = &dao::ui::solid_texture();
+  item.blend = dao::render::Blend::Alpha;
+  item.depth_test = false;
+  item.tint[0] = static_cast<float>(std::clamp(colour[0], 0.0, 1.0));
+  item.tint[1] = static_cast<float>(std::clamp(colour[1], 0.0, 1.0));
+  item.tint[2] = static_cast<float>(std::clamp(colour[2], 0.0, 1.0));
+  item.tint[3] = alpha;
+  backend.draw(item);
+}
+
 /// Composite a sampled ``da_colorfade`` colour (RGBA, 0..1) over the finished
 /// frame: out = scene * (1 - a) + colour * a, including alpha=1 black fades.
 void apply_cut_color_fade(dao::render::Surface& surface, bool active,
@@ -9508,6 +9536,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
 #endif
       HudMeshes hud_meshes;
       HudMeshes cut_play_subtitles;
+      HudMeshes cut_play_fade;
       int cut_play_last_line = 0;
       // Separate meshes: the dialogue box clears the buffers it draws into, and the
       // backends rasterise after the whole frame is recorded, so sharing them erased the
@@ -9943,6 +9972,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           } else {
             cut_play_last_line = 0;
           }
+          draw_cut_fade_overlay(backend, cut_play_fade, render_width, render_height,
+                                cut_sample->fade_active, cut_sample->fade_colour);
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
           if (cut_audio) {
             for (std::size_t actor_index = 0; actor_index < cut_scene_data->actors.size();
