@@ -1037,6 +1037,30 @@ diffuse `(0.93,0.23,0.61)`, eye shadow `(0.89,0.44,0.49)`, blush
 as the clothing-style skin weight and tinted it with the global skin colour,
 which both missed lip/eye/blush tints and put skin colour on the lips.
 
+## Face normal maps: DXT5nm decode and vertex-normal perturbation (phase 44.24)
+
+DAO PC normal maps are DXT5 (`phase 9/21`): the tangent-space X component is
+in the **alpha** channel, Y is the grayscale RGB channel (R/G/B decode nearly
+equal, with R==B from RGB565 quantisation), and Z is reconstructed. Decoding
+to ordinary RGB uses `x = A/127.5 - 1`, `y = G/127.5 - 1`,
+`z = sqrt(1 - x² - y²)`. Decoding as RGB directly turned `uh_hed_olda_0n`
+into a dark, mottled face (`hannah_normals.bmp`); DXT5nm decoding fixed it
+(`hannah_normals2.bmp`).
+
+`FaceM1` `mml_tNormalMap` (or the `.mor` `mml_tNormalMap` override, e.g.
+Hannah `uh_hed_elfa_0n`) and `mml_tAgeNormalMap` (`uh_hed_olda_0n`) are loaded
+per actor; the age map is blended in vector space by `face_age_weight` and
+renormalized. The viewer computes per-vertex tangents from the face batch's
+triangle positions/UVs, orthogonalizes T/B against the vertex normal, samples
+the normal map at each vertex's UV, and writes the perturbed normal back into
+`Vertex.nx/ny/nz`. Both backends evaluate lighting from the view-space vertex
+normal, so this gives the face normal detail a real shading response without a
+vertex-format or shader change (`apply_vertex_normal_map`,
+`unpack_dxt5nm_normal`). Limitation: it is per-vertex, not per-pixel; tangent
+attributes/per-pixel sampling, the brow/stubble normal map
+(`mml_tBrowStubbleNormal`), specular/BSSRDF skin shading and the remaining
+`Face.mat` parameters are still open.
+
 ## Facial hair: eyebrows and stubble (phase 44.23)
 
 `Face.mat.xml` declares `g_vFacialHairWeights` (2 `Vector4f`: first = eyebrow
