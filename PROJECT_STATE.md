@@ -2827,11 +2827,11 @@ of reference and data.
   replaced with the correct overlay); `--cut-frames 5 --cut-fps 0.5` wrote
   frames 0/2/4/6/8 normally (2.8 s). 1:1 addresses/algorithms and hashes in
   `docs/reverse-engineering/phase-44-cutscene-playback.md`.
-- **Open remainder:** `realignStart`/`realignCont` actor eye-orientation
-  realignment path; `da_dof`/`da_bloom` (no decompiled renderer implementation
+- **Open remainder:** `da_dof`/`da_bloom` (no decompiled renderer implementation
   yet); arbitrary action category precedence remaining (category-50 camera
-  turn-offset handoff is sampled since phase 44.11); real conversation runtime
-  feeding/consuming `cameraTurnOffset`; real saved-game party/roster and
+  turn-offset handoff is sampled since phase 44.11; realignStart/realignCont
+  eye-orientation realignment is applied since phase 44.12); real conversation
+  runtime feeding/consuming `cameraTurnOffset`; real saved-game party/roster and
   conversation owner auto-feed (`--party`/`--owner` flags implement the exact
   rules since phase 44.10); ambient area creatures are drawn in cut playback (phase
   44.7) and their `AMBIENT_ANIM_PATTERN` poses (praying/sit_on_ground) are
@@ -2939,6 +2939,27 @@ of reference and data.
 - **Remaining cutscene work:** `da_dof`/`da_bloom` (no decompiled renderer
   implementation; only `.ffx.xml`/`.fxo` assets), `realignStart`/
   `realignCont` eye-orientation realignment, arbitrary action category
+  precedence beyond sampled categories, real saved-game party/owner auto-feed,
+  and cut/placeable scripts driving ambient NPCs beyond ambient patterns.
+
+### Completed (phase 44.12 — realignStart/realignCont eye-orientation realignment)
+
+- **Viewer LookAt:** parse `.mmh` hook rotation (6048), compute posed
+  `eye_hook_model_rotation`, store `eye_offset_rotation` and realign flags per
+  LookAt, run the category-20 realign boundary (initial t=0, active
+  `realignCont`, 10° tolerance, sticky forced) and `realignStart` at action
+  start; eye orientation is `actorOrientation * eyeOffsetRotation`.
+  `DAO_LOOKAT_DEBUG` prints realign state/offset.
+- **Verified:** `113410_hannah_bless.cut` PLAYER t=2 offset
+  `(-0.0095,0.0179,0.0107,0.9997)` (~1.1°); `400668_friend_leaves.cut`
+  realignStart+realignCont actors update offsets each frame; software and
+  Vulkan frames normal (`native/build/scratch/realign400668.bmp`,
+  `realign_vk.bmp`). `--party` missing value now prints the expected
+  comma-separated active-party syntax.
+- **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+- **Remaining cutscene work:** `da_dof`/`da_bloom` (no decompiled renderer
+  implementation; only `.ffx.xml`/`.fxo` assets), arbitrary action category
   precedence beyond sampled categories, real saved-game party/owner auto-feed,
   and cut/placeable scripts driving ambient NPCs beyond ambient patterns.
 
