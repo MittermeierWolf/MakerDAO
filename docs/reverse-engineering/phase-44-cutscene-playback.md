@@ -534,6 +534,91 @@ Read from DAODecomp:
   owner reliably. A real conversation context (`CutscenePlayer::ownerId`) is
   needed for those; the cut scene viewer must not invent one.
 
+## Head tracking (ActionHeadtracking, type 28) and engine LookAt
+
+Read from DAODecomp (`src/Conversation/Cutscene.cpp`, `src/Animation/LookAt.cpp`,
+`src/Animation/PartConfig.cpp`, `src/Animation/PartLookAtController.cpp`):
+
+* `ActionHeadtracking::ActionHeadtracking` `0x007DA820`: `0x15f5` speed
+  (float, default 1.0 when absent), `0x15f4` target actor id (dword, default
+  `0xFFFFFFFF`), `0x15fc` realignStart and `0x15fd` realignCont (bytes, any
+  nonzero is true); `lookAtTime` starts at 0 (`+0x34`).
+* `ActionHeadtracking::Update` `0x007D0D00`: first active frame calls
+  `LookAt::Enable`, `SetTurnSpeedMultiplier(turnSpeed)`, and if `realignStart`
+  sets `realignWanted/realignSkipsToleranceTest/realignForced` and calls
+  `Actor::RealignOrientation(start + tLocal)`; each frame resolves
+  `FindActorById(targetActorId)` (self target becomes null), calls
+  `other->GetModelPlacement(&position, 0, 0, realign)` (the other actor's eye
+  hook placement) and `SetTargetPosition(hasTarget, &position)`. Timing uses
+  `step = 1/fps` and `while (step + lookAtTime <= tLocal) { lookAtTime += step;
+  lookAt->Apply(step, false); }`.
+* Corpus probe (80 cuts, 693 type-28 tracks): speeds ~0.33..1.0 (average
+  ~0.7), 6 tracks with realignStart=realignCont=255, 2 with realignStart=255;
+  target ids are cut actor ids (e.g. `113410_hannah_bless.cut`: OWNER target
+  -1 from 0.697 s, PLAYER target 6=OWNER from 0.998 s, `HENCH:gen00fl_dog`
+  target 4=Camera3).
+* LookAt part settings come from `look_at.gda` (`packages/core/data/2da.erf`,
+  sha256 `5c09c04f2db51fa75454ad56328ad3247a303acdba6aab5b79ace891342cad89`):
+  row 0 Eyes, row 1 Head, row 2 Body. `PartConfig::Load` (`0x007F5C40`) reads
+  the columns by hash: `0xe7e6a1ac` centreRow, `0xbdcc8db6` upRow,
+  `0x351a7c8` downRow, `0xdb26d384` minSpeed, `0xb5a85ae` maxSpeed,
+  `0xd7c2bef0` slowCos, `0x2f08bee7` fastCos, `0x7e06fd39` maxAllowedYaw,
+  `0xdd4f889a` maxAllowedPitch, `0x926b199e` minAnimYaw, `0xa4877bf`
+  maxAnimYaw, `0xdaf76ae3` minAnimPitch, `0xc04d2885` maxAnimPitch.
+  All angles are degrees converted with `3.14159f/180`; slow/fast are
+  half-angle cosines; allowed yaw/pitch are clamped to `[0, maxAnim]` and
+  `[0, -minAnim]`.
+  Observed rows:
+  - Eyes: centre/up/down anim ids 12/13/14, min/max speed 360/360, slow/fast
+    10/25, allowed yaw/pitch 20/10;
+  - Head: ids 4/5/6, speed 20..200, slow/fast 20/55, allowed yaw/pitch 45/10,
+    clip yaw/pitch range -45..45;
+  - Body: ids 7/8/9, speed 96..96, slow/fast 10/25, allowed yaw/pitch 45/30.
+* `anim_base.gda` (`packages/core/data/2da.erf`, sha256
+  `2f8094bd41d99a9d9b7b8cf5b32e36735a69c9631493083c4b06116d0abcf822`) maps
+  anim ids to names (`0x7a398af9`): 4..9 Look [Body] Center/Up/Down,
+  12..14 Look Eyes Center/Up/Down. `humanoid_ranged_overlay.anb`
+  (`packages/core/data/anims.erf`, sha256
+  `b4566c6fc428ff9473d9143c8660fb2dd90e9f7d69b1b875ec7a5251e0bf30dc`)
+  loads exactly three overlay clips:
+  `lookcenter` -> `mh_c.b_lookcenter.ani` (`fa22583c...`),
+  `lookup` -> `mh_c.b_lookup.ani` (`fa94dae1...`),
+  `lookdown` -> `mh_c.b_lookdown.ani` (`5de92839...`), each additive, 3.0333 s,
+  channels `lowerback/chest/chest1/chest2_rotation`. No `lookbody*` or
+  `lookeyes*` `.ani` exists under that prefix, so in this data only the Head
+  controller has clips (`HasAnimationById` false for body/eyes).
+* `PartLookAtController::Update` (`0x007F53E0`): clamps the target quaternion's
+  yaw/pitch to `TurnLimit` (mix of allowed pitch/yaw by axis Z weight); picks
+  angular speed by dot4(rotation, target) mapped between fastCos/slowCos and
+  min/max speed, keeping the previous speed as a floor; steps by
+  `newSpeed*dt` around `normalize(cross(rotation.GetYAxis, q.GetYAxis))`, or
+  snaps to q when the remaining angle is within the step; clamps yaw/pitch to
+  the clip range; computes centre=1-up (pitch>0) or 1-down (pitch<=0) and
+  `time = sweepLength * (yaw-minAnimYaw)/(maxAnimYaw-minAnimYaw) + 1/30`.
+  `NormalizedToClipTime` (`0x007F53C0`) and `StartClips` (`0x007F5A20`) use
+  `sweepLength = centreLengthMs*0.001 - 1/30` (= 3.0 s here).
+* `LookAt::Apply` (`0x006CA990`) applies body (followBody=0), head
+  (followHead=1), eyes (followEyes=1): each `ApplyPart` multiplies the target
+  quaternion by the inverse of the controller rotation; `LookAt::Enable`
+  (`0x006CAB00`) sets state 1, recomputes the target and resets speeds.
+* `LookAt::RecomputeTargetRotation` (`0x006CA250`): direction = targetEye -
+  ownEye; `world = FromYawPitchRoll(ToAngle(dir), Elevation(dir), 0)`
+  (`ToAngle = atan2(-x, y)`, `Elevation = atan2(z, horizontal)`, Y-forward Z-up);
+  `targetRotation = conjugate(eyeOrientation) * world`, yaw/pitch clamped to
+  +/-90. Eye placement is the model crust hook id 5 (`eyeLookAt`), fallback
+  id 6 then 1; `GetModelPlacement` returns eye position.
+* Viewer implementation (phase 44.6): `native/tools/dao-area-view.cpp` loads
+  `look_at.gda`/`anim_base.gda` and the three `mh_c.b_look*` clips, binds the
+  additive layers to the skeleton (they hit `lowerback/chest/chest1/chest2`),
+  derives eye placement from skeleton node `eyeLookAt` transformed by the actor
+  sample, reproduces the smoothing/weights and 1/fps substep timing, and for
+  arbitrary still/cut-frame times replays the cut from t=0 to match the
+  LookAt state. `113410_hannah_bless.cut` at t=2 shows the player's head and
+  upper torso turning toward Hannah (side-by-side render check).
+* The canonical playback encoding gained optional headtrack fields
+  (active flag, target id, turn speed, realign flags) in both Python and C++;
+  digest constants quoted in phase 44.1–44.5 are historical (pre-44.6).
+
 ## Recorded unknowns
 
 - Exact layering/category precedence when several actions write the same
@@ -541,12 +626,14 @@ Read from DAODecomp:
   Shake(50) ordering; the sampler does not sort arbitrary categories in
   general.
 - `da_dof`/`da_bloom` frame-buffer effects are parsed but not rendered;
-  `da_colorfade` is implemented.
+  `da_colorfade` is implemented. Head tracking (28) is implemented (phase
+  44.6); its `realignStart`/`realignCont` actor orientation realignment is not
+  applied, and the eye-placement hook falls back to `eyeLookAtBase`/`headBase`
+  when `eyeLookAt` is absent.
 * Voice playback, lip-sync/facial animation (`ActionSpeakLine` 23 / `AnimateFace`
   44 with FaceFX `.fxe`/`.fxa`) are implemented in the viewer (phase 44.4);
   `_f` suffix existence uses an FSB sample-presence proxy for the un-decoded
-  FEV event table, and `headtracking` (28) still only parsed/sampled, not
-  applied.
+  FEV event table.
 * Extraction of the `.fxe` assets: all index entries are readable V2.0 in the
   base installation; V2.2 addin `face.erf`/`toolsface.erf` entries stay
   opaque per the DLC rule.

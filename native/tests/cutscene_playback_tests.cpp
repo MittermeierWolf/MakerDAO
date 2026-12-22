@@ -111,6 +111,35 @@ void test_playback_sampling() {
   CHECK(sample_playback(scene, 1.0).digest != sample.digest);
 }
 
+void test_headtracking_sample() {
+  CutScene scene;
+  scene.duration = 4.0;
+  CutActor actor;
+  actor.tag = "OWNER";
+  actor.index = 4;
+  CutTrack tracking;
+  tracking.type_id = 28;
+  tracking.start = 1.0;
+  tracking.end = 3.0;
+  tracking.headtrack_target = 77;
+  tracking.headtrack_speed = 0.5;
+  tracking.headtrack_realign_start = 255;
+  actor.tracks.push_back(tracking);
+  scene.actors.push_back(actor);
+  CHECK(!sample_playback(scene, 0.5).actors[0].headtrack.has_value());
+  const auto active = sample_playback(scene, 1.5).actors[0].headtrack;
+  CHECK(active.has_value());
+  CHECK(active->target_actor_id == 77);
+  CHECK_NEAR(active->turn_speed, 0.5, 1e-9);
+  CHECK(active->realign_start);
+  CHECK(!active->realign_cont);
+  CHECK(!sample_playback(scene, 3.5).actors[0].headtrack.has_value());
+
+  CutTrack defaults;
+  defaults.type_id = 28;
+  CHECK_NEAR(defaults.headtrack_speed, 1.0, 1e-9);
+}
+
 void test_jump_to_place_look_at_orientation() {
   CutScene scene;
   CutActor actor;
@@ -443,6 +472,7 @@ int main() {
   try {
     test_curve_semantics();
     test_playback_sampling();
+    test_headtracking_sample();
     test_jump_to_place_look_at_orientation();
     test_jump_to_camera_default_and_unresolved();
     test_jump_to_camera_henchman_rig();

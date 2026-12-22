@@ -547,7 +547,7 @@ CutScene parse_cut(std::span<const std::byte> data, std::string source) {
           track.sound = text_of(*track_struct, kTrackSound);
           track.visible = int_of(*track_struct, kTrackVisible);
           track.headtrack_target = int_or(*track_struct, kTrackHeadtrackTarget, -1);
-          track.headtrack_speed = double_of(*track_struct, kTrackHeadtrackSpeed);
+          track.headtrack_speed = double_or(*track_struct, kTrackHeadtrackSpeed, 1.0);
           track.headtrack_realign_start = int_of(*track_struct, kTrackHeadtrackRealignStart);
           track.headtrack_realign_cont = int_of(*track_struct, kTrackHeadtrackRealignCont);
           track.link_actor_target = int_or(*track_struct, kTrackLinkActorTarget, -1);

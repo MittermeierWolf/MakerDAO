@@ -227,7 +227,7 @@ class CutTrack:
     sound: str = ""
     visible: int = 0
     headtrack_target: int = -1
-    headtrack_speed: float = 0.0
+    headtrack_speed: float = 1.0
     headtrack_realign_start: int = 0
     headtrack_realign_cont: int = 0
     link_actor_target: int = -1
@@ -450,7 +450,7 @@ def _read_track(track: object) -> CutTrack | None:
         sound=_text(track.get(_T_SOUND)),
         visible=_int(track.get(_T_VISIBLE)),
         headtrack_target=_int(track.get(_T_HEADTRACK_TARGET), -1),
-        headtrack_speed=_float(track.get(_T_HEADTRACK_SPEED)),
+        headtrack_speed=_float(track.get(_T_HEADTRACK_SPEED), 1.0),
         headtrack_realign_start=_int(track.get(_T_HEADTRACK_REALIGN_START)),
         headtrack_realign_cont=_int(track.get(_T_HEADTRACK_REALIGN_CONT)),
         link_actor_target=_int(track.get(_T_LINK_ACTOR_TARGET), -1),
