@@ -13,4 +13,9 @@ namespace dao::world {
 /// engine and the Python oracle.
 [[nodiscard]] float curve_value_at(const CurveKey& curve, double t);
 
+/// ``EC::Cutscene::Curve::SlopeAt`` (0x007D2760): slope of the segment at
+/// ``t`` (Bezier derivative / segment length, or linear delta / length; step
+/// curves and curves with <=1 key return 0).
+[[nodiscard]] float curve_slope_at(const CurveKey& curve, double t);
+
 }  // namespace dao::world

@@ -61,6 +61,58 @@ def _solve_parameter(points: tuple[tuple[float, float], ...], time: float) -> fl
     return mid
 
 
+def _bezier_derivative(points: tuple[tuple[float, float], ...], time: float) -> float:
+    """Bezier::DerivativeAt (0x007CCF90): the curve-value derivative."""
+    s = _solve_parameter(points, time)
+    term = ((3.0 - s * 12.0) + s * 9.0 * s) * points[1][1]
+    term += points[0][1] * ((s * 6.0 - 3.0 * s * s) - 3.0)
+    term += points[2][1] * (s * 6.0 - s * 9.0 * s)
+    term += points[3][1] * (3.0 * s * s)
+    return f32(term)
+
+
+def slope_at(curve: CurveKey, t: float) -> float:
+    """Evaluate Cutscene::Curve::SlopeAt (0x007D2760) at time ``t``."""
+    points = curve.points
+    count = len(points)
+    if count <= 1:
+        return 0.0
+    time = f32(t)
+    first_time = f32(points[0].a)
+    last_time = f32(points[count - 1].a)
+    if time <= first_time:
+        time = first_time
+    elif time >= last_time:
+        time = last_time
+    index = 0
+    for i in range(1, count):
+        if f32(points[i].a) >= time:
+            index = i - 1
+            break
+    next_index = index + 1
+    segment = f32(f32(points[next_index].a) - f32(points[index].a))
+    if segment <= 1e-6:
+        return 0.0
+    tangent = curve.tangents[index] if index < len(curve.tangents) else None
+    kind = tangent.kind if tangent is not None else 0
+    if kind == 0:
+        p0 = (f32(points[index].a), f32(points[index].b))
+        p3 = (f32(points[next_index].a), f32(points[next_index].b))
+        if tangent is not None:
+            c1 = (f32(tangent.in_a), f32(tangent.in_b))
+            c2 = (f32(tangent.out_a), f32(tangent.out_b))
+        else:
+            c1 = (0.0, 0.0)
+            c2 = (0.0, 0.0)
+        controls = (p0, c1, c2, p3)
+        return f32(_bezier_derivative(controls, time) / segment)
+    if kind == 1:
+        v0 = f32(points[index].b)
+        v1 = f32(points[next_index].b)
+        return f32(f32(v1 - v0) / segment)
+    return 0.0
+
+
 def value_at(curve: CurveKey, t: float) -> float:
     """Evaluate ``curve`` at cutscene time ``t`` (seconds)."""
 

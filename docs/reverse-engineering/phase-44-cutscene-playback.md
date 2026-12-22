@@ -89,7 +89,7 @@ action switch in the executable):
 | 32 | ChangeVisibility | `0x1630` visible |
 | 33/34/35 | Light radius/intensity/color | curves |
 | 38 | SnapToWalkmesh | no extra fields |
-| 39 | OrientationFollowsCurve | — |
+| 39 | OrientationFollowsCurve | `Curve::SlopeAt` of the last active MoveSpline (17) curves; sets stage-local orientation to `FromYawPitchRoll(ToAngle(travelSlope),0,0)` (implemented phase 44.16) |
 | 41 | DrawWeapon | `0x1662` main, `0x1663` off |
 | 42 | PlayMovie | — |
 | 43 | AutoAdjustHeight | — |
@@ -887,6 +887,28 @@ Read from DAODecomp `src/Conversation/Cutscene.cpp:4287`
   (`native/build/scratch/fade_inter.bmp`); sampler fade values unchanged.
 - `ctest` 41/41, `pytest` 453 passed / 17 skipped, `compare_cutplay --limit 30`
   0 mismatches.
+
+## OrientationFollowsCurve + Curve::SlopeAt (phase 44.16)
+
+- Facts from DAODecomp `src/Conversation/Cutscene.cpp`:
+  `EC::Cutscene::Curve::SlopeAt` (`0x007D2760`) clamps `t` to the first/last
+  vertex time, segment index is the first vertex (from 1) whose time >= `t`
+  minus one, returns 0 when the segment is `<= 1e-6` (`Math::EPSILON`) or
+  `count <= 1`; transition kind 0 = `Bezier::DerivativeAt(points, t) / seg`
+  (`0x007CCF90`: `(3-12s+9s²)p1y + p0y(6s-3s²-3) + p2y(6s-9s²) + p3y(3s²)` at
+  `s = SolveParameter(points, t)`), kind 1 = `(v2-v1)/seg`, default 0.
+  The Bezier branch ignores the `seg` time directly in the derivative, exactly
+  as decompiled.
+- `ActionMoveSpline::Update` (type 17) evaluates `SlopeAt` on curves 0..2 at
+  `start + tLocal` and stores `travelSlope`; the value persists after the
+  spline ends. `ActionOrientationFollowsCurve::Update` (type 39, category 13)
+  calls `SetStageLocalOrientation(Quaternion::FromYawPitchRoll(
+  Vector3::ToAngle(travelSlope), 0, 0), 1)`, where
+  `ToAngle(x,y,z) = atan2(-x, y) * 180/3.14159` degrees.
+- Implemented in `src/dao_port/curve.py` (`slope_at`) and
+  `native/src/world/curve.cpp` (`curve_slope_at`), then wired into
+  `_actor_placement`/`actor_placement` before GAD animation (category 13 < 20),
+  in lockstep Python/native so the canonical digest matches.
 
 ## Recorded unknowns
 

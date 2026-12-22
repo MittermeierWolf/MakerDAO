@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .curve import value_at
+from .curve import slope_at, value_at
 from .cutscene import CutActor, CutScene, CutTrack, read_cut_bytes
 from .stage import Stage, StageCamera, read_stage_bytes
 
@@ -46,6 +46,7 @@ ACTION_ACTIVE_CAMERA = 11
 ACTION_CAMERA_FOV = 13
 ACTION_MOVE_SPLINE = 17
 ACTION_ROTATE = 18
+ACTION_ORIENTATION_FOLLOWS_CURVE = 39
 ACTION_JUMP_TO_CAMERA = 24
 ACTION_JUMP_TO_PLACE = 25
 ACTION_SNAP_TO_WALKMESH = 38
@@ -556,6 +557,25 @@ def _actor_placement(
                 pitch = _curve_or(track, 1, t, 0.0)
                 roll = _curve_or(track, 2, t, 0.0)
                 ori = quat_mul(actor.origin_ori, yaw_pitch_roll(yaw, pitch, roll))
+    # ActionMoveSpline also records travelSlope = SlopeAt(curve 0..2) and
+    # ActionOrientationFollowsCurve (category 13) turns the stage-local
+    # orientation to ToAngle(travelSlope).
+    travel_slope = (0.0, 0.0, 0.0)
+    for track in actor.tracks:
+        if track.type_id != ACTION_MOVE_SPLINE or track.start > t + 0.0001:
+            continue
+        if not active_at(track, t) and track.end >= t:
+            continue
+        sample_time = min(max(t, track.start), track.end)
+        travel_slope = (
+            slope_at(track.curves[0], sample_time) if len(track.curves) > 0 else 0.0,
+            slope_at(track.curves[1], sample_time) if len(track.curves) > 1 else 0.0,
+            slope_at(track.curves[2], sample_time) if len(track.curves) > 2 else 0.0,
+        )
+    for track in actor.tracks:
+        if track.type_id == ACTION_ORIENTATION_FOLLOWS_CURVE and active_at(track, t):
+            angle = math.atan2(-travel_slope[0], travel_slope[1]) * (180.0 / 3.14159)
+            ori = yaw_pitch_roll(angle, 0.0, 0.0)
     return pos, ori, placement_track
 
 

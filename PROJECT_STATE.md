@@ -11,7 +11,7 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 41/41, `pytest` 452, VM parity 253/253.
+Numbers for this state: `ctest` 41/41, `pytest` 455, VM parity 253/253.
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -2976,6 +2976,14 @@ of reference and data.
   400 `.phy` files. `.opf` static scene stays unfiltered (remaining gap).
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
+
+### Completed (phase 44.16 — `OrientationFollowsCurve` 39)
+
+- Added `curve_slope_at` (`Curve::SlopeAt` + `Bezier::DerivativeAt` facts)
+  and wired MoveSpline `travelSlope` + `ActionOrientationFollowsCurve` (type
+  39, category 13) into Python/native playback in lockstep; before GAD
+  animation 20. Verified unit tests both sides, `compare_cutplay --limit 150`
+  150/150, `ctest` 41/41, `pytest` 455 passed / 17 skipped.
 
 ### Completed (phase 44.15 — cut-only `creatureResRef` fallback)
 

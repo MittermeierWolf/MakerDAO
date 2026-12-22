@@ -80,6 +80,38 @@ def test_curve_linear_step_and_bezier() -> None:
     assert value_at(bezier, 2.0) == 10.0
 
 
+def test_curve_slope_linear_step_and_bezier() -> None:
+    from dao_port.curve import slope_at
+
+    linear = _curve([(0.0, 0.0), (2.0, 10.0)], [1])
+    assert abs(slope_at(linear, 1.0) - 5.0) < 1e-4
+    step = _curve([(0.0, 0.0), (2.0, 10.0)], [2])
+    assert slope_at(step, 1.0) == 0.0
+    bezier = _curve(
+        [(0.0, 0.0), (2.0, 10.0)],
+        [0],
+        controls=[(2.0 / 3.0, 0.0, 4.0 / 3.0, 10.0)],
+    )
+    assert abs(slope_at(bezier, 1.0) - 7.5) < 1e-2
+
+
+def test_orientation_follows_move_spline_travel_slope() -> None:
+    move = CutTrack(
+        type_id=17,
+        start=0.0,
+        end=10.0,
+        name="",
+        curves=(_curve([(0.0, 0.0), (10.0, 20.0)], [1]), _const(0.0), _const(0.0)),
+    )
+    follow = CutTrack(type_id=39, start=0.0, end=10.0, name="", curves=())
+    actor = CutActor(tag="A", template="", index=1, tracks=(move, follow))
+    sampled = sample(_scene((actor,)), 1.0, Stage(places=(), cameras=()))
+    orientation = sampled.actors[0].orientation
+    expected = yaw_pitch_roll(-90.0, 0.0, 0.0)
+    for got, want in zip(orientation, expected):
+        assert abs(got - want) < 1e-4
+
+
 def test_yaw_pitch_roll_matches_recorded_quaternion() -> None:
     q = yaw_pitch_roll(-75.026, 2.944, 0.0)
     expected = (0.02038, -0.01564, -0.60874, 0.79295)
