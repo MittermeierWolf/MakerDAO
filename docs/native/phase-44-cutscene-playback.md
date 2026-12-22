@@ -419,11 +419,33 @@ two-shot of OWNER and PLAYER with both actors grounded.
   Hannah (and a figure at the right edge), with no duplicate Hannah or broken
   mesh. `area ... creatures 18, tried 18, bound 18`; `npc animation 18 live
   actor(s)`. Interactive cut playback advances ambient idle clips with `dt`.
-- **Not yet:** cut/area scripts or kneeling/praying ambient patterns do not
-  drive these NPCs; only the crowd idle hash is used.
+- **Remaining:** cut-specific scripts and placeable interactions still do not
+  drive ambient NPCs; their `AMBIENT_ANIM_PATTERN` is now honoured (phase
+  44.8), including the kneeling `praying` loop and `sit_on_ground`.
 - **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
-  `compare_cutplay --limit 30` 0 mismatches; frame check
-  `native/build/scratch/ambient_t2.bmp`.
+  `compare_cutplay --limit 30` 0 mismatches (sampler data unchanged); Vulkan
+  `--cut-time 2.0` render `native/build/scratch/ambient_t2.bmp` checked.
+
+## Phase 44.8 — ambient animation patterns honoured
+
+- `dao-area-view` now reads `AMBIENT_ANIM_PATTERN` from each ambient creature's
+  `.utc` `VarTable`, parses `ambient_anim_patterns.gda` + `anim_base.gda` and
+  maps the first reachable type-5 loop through the base V2.0 `humanoid.anb`
+  tree names to a clip (`humanoid.anb` node `ambcrpry_loop` ->
+  `mh.am_cr_pry_lp.ani`, `wi_sitground_lp` -> `mh.wi_sit_grnd_lp.ani`). The
+  same resolver is used for `--idle`/interactive ambient bodies and for cut
+  playback; pattern 0/unresolvable patterns fall back to the `cs_crowd` idle
+  hash.
+- **Chantry data (`arl110ar_chantry`):** old_f_2/child_f_2/child_m_2 pattern 32
+  `praying` -> 650 Enter -> 652 Loop; child_f_1/child_m_1 pattern 23
+  `sit_on_ground` -> 921 Loop; old_f_1 pattern 62 has `-1.99` and falls back to
+  idle. At `113410` t=2 the background old woman is crouched/kneeling (praying
+  pose) instead of standing; no T-pose or deformations.
+- **Not interpreted yet:** fractional part of pattern floats (`.01`, `.03`,
+  `.99`; negative `-1.99` is a scripted/dynamic pattern).
+- **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches; Vulkan frame
+  `native/build/scratch/ambient_pray_t2.bmp` checked.
 
 ## Open
 

@@ -2830,10 +2830,10 @@ of reference and data.
 - **Open remainder:** `realignStart`/`realignCont` actor orientation realign
   path; `da_dof`/`da_bloom`; action category precedence remaining;
   `cameraTurnOffset` conversation handoff; party selection/roster and real
-  conversation owner; ambient area creatures are drawn in cut playback since
-  phase 44.7 (deterministic crowd idle only — cut-scripted kneeling/praying
-  ambient animations are not yet driven); `113410` headtracking targets only
-  OWNER (Hannah), no hidden NPC.
+  conversation owner; ambient area creatures are drawn in cut playback (phase
+  44.7) and their `AMBIENT_ANIM_PATTERN` poses (praying/sit_on_ground) are
+  honoured since phase 44.8 (cut/placeable scripts still not driving them);
+  `113410` headtracking targets only OWNER (Hannah), no hidden NPC.
   `ctest` 41/41, `pytest` 452 / 17 skipped, `compare_cutplay --limit 30`
   0 mismatches.
 
@@ -2860,6 +2860,27 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches (sampler data unchanged); Vulkan
   `--cut-time 2.0` render `native/build/scratch/ambient_t2.bmp` checked.
+
+### Completed (phase 44.8 — ambient animation patterns honoured)
+
+- **Viewer:** reads `AMBIENT_ANIM_PATTERN` from the `.utc` `VarTable` and
+  resolves `ambient_anim_patterns.gda` -> `anim_base.gda` anim id -> first
+  reachable type-5 loop -> base V2.0 `humanoid.anb` tree name -> animation clip
+  (`ambcrpry_loop` -> `mh.am_cr_pry_lp.ani`, `wi_sitground_lp` ->
+  `mh.wi_sit_grnd_lp.ani`); V2.2 addin copies stay opaque. Applied to `--idle`
+  and cut-playback ambient bodies; pattern 0/unresolved falls back to the
+  `cs_crowd` hash.
+- **Data / evidence:** `arl110ar_chantry` old_f_2/child_f_2/child_m_2 have
+  pattern 32 (`praying` -> 650 enter -> 652 loop, `mh.am_cr_pry_lp.ani`);
+  child_f_1/child_m_1 have pattern 23 (`sit_on_ground` -> 921 loop,
+  `mh.wi_sit_grnd_lp.ani`); old_f_1 has 62 (`-1.99` fallback). At
+  `113410_hannah_bless.cut` t=2 the woman behind Hannah is now crouched in the
+  praying loop rather than standing; `native/build/scratch/ambient_pray_t2.bmp`
+  checked.
+- **Open:** fractional part of the float pattern entries is ignored beyond
+  floor() (`.01`, `.03`, `.99`; `-1.99` negative = script/dynamic pattern).
+- **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
 
 ### Active
 
