@@ -557,7 +557,47 @@ Read from DAODecomp:
   `113410` t=2 frame one additional Chantry woman is visible behind Hannah
   (and a figure enters at the right edge); there is no T-pose or duplicate
   Hannah. Cut-specific ambient animations/scripts (e.g. kneeling/praying
-  poses) are not yet driven — only the crowd idle patterns.
+  poses) use the creature's `AMBIENT_ANIM_PATTERN` (phase 44.8 below); the
+  standing fallback is still the crowd idle hash.
+
+## Ambient animation patterns (`.utc` `AMBIENT_ANIM_PATTERN`)
+
+* Creature `.utc` templates carry `AMBIENT_ANIM_PATTERN` in their `VarTable`.
+  In `arl110ar_chantry` the values are:
+  `arl110cr_old_f_2` / `arl110cr_child_f_2` / `arl110cr_child_m_2` = **32**
+  (`praying`), `arl110cr_child_f_1` / `arl110cr_child_m_1` = **23**
+  (`sit_on_ground`), `arl110cr_old_f_1` = **62** (`interact_sit_chair`, row
+  value `-1.99`), and most other creatures (including Hannah) = 0 (engine
+  picks a standing pattern).
+* `ambient_anim_patterns.gda` (`packages/core/data/2da.erf`) columns:
+  row id, name, type, count, up to 13 float entries. The float's integer part
+  (`floor(v + 1e-4)`) is an `anim_base.gda` row id; the small fractional part
+  (`.01`, `.03`, `.99`, `-1.99` for the scripted chair pattern) is an
+  unconfirmed modifier/delay and is ignored for clip selection. `anim_base.gda`
+  row fields: col3 type (`5` = loop, `4` = transition/enter/exit, `1` =
+  pause/pose), col4 animation tree name, col7 next anim id. `humanoid.anb`
+  maps those tree names to `.ani` clips.
+* Observed chains:
+  - pattern 32 `praying` value `650.99` → anim 650 (`Crouch Pray Enter`,
+    `ambcrpry_enter`, next 652) → **652** `Crouch Pray Loop`
+    (`ambcrpry_loop`) → `mh.am_cr_pry_lp.ani`;
+  - pattern 23 `sit_on_ground` value `921.99` → **921** `Sit ground loop`
+    (`wi_sitground_lp`) → `mh.wi_sit_grnd_lp.ani`;
+  - pattern 117 `Praying Loop` `652.01` → **652** → same praying loop;
+  - pattern 8 `priest_blessing` `803.02` → 803 Enter → 805 `Priest Bless Loop`
+    (`dgbls_loop`) → `mh.dg_bless_lp.ani`;
+  - pattern 9 `crouching_praying_1` lists `1.01, 905.01, 650.01, 652.01,
+    651.01, 650.01, 652.01, 651.01, 906.01`; selecting the first type-5 loop
+    yields 652 as well.
+* Viewer (phase 44.8): reads `AMBIENT_ANIM_PATTERN` from the `.utc` VarTable,
+  loads `ambient_anim_patterns.gda`, `anim_base.gda` and base V2.0
+  `humanoid.anb` (V2.2 addin copies skipped), follows each entry's `next`
+  chain until a type-5 loop and plays that clip with the deterministic tag
+  phase; patterns with no resolvable clip (e.g. 62 with `-1.99`) or 0 fall
+  back to the crowd idle hash. At `113410` t=2 the old woman behind Hannah is
+  now crouched/kneeling in the praying pose instead of standing; the other
+  `sit_on_ground` children are seated. The fractional part of the pattern
+  values is not yet interpreted beyond floor() for the anim id.
 
 ## Head tracking (ActionHeadtracking, type 28) and engine LookAt
 

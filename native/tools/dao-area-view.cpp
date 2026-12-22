@@ -4960,6 +4960,194 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const double phase = static_cast<double>((hash >> 8) % 6000ULL) / 1000.0;
       return {clip, phase};
     };
+    // Real ambient animation patterns: AMBIENT_ANIM_PATTERN in a creature
+    // template's VarTable indexes ambient_anim_patterns.gda, whose anim ids
+    // index anim_base.gda (type 5 = loop, tree name, next id); humanoid.anb
+    // maps each tree name to its .ani clip. Patterns like `praying` (32) and
+    // `sit_on_ground` (23) resolve through enter/loop chains.
+    struct AmbientPatternRow {
+      int type = 0;
+      std::vector<double> values;
+    };
+    struct AmbientAnimRow {
+      int type = 0;
+      int next = 0;
+      std::string tree;
+    };
+    std::map<int, AmbientPatternRow> ambient_patterns;
+    std::map<int, AmbientAnimRow> ambient_anims;
+    std::map<std::string, std::string> humanoid_clips;
+    {
+      const auto value_double = [](const dao::gff4::Value4& v) -> double {
+        if (v.kind == dao::gff4::ValueKind::number) return v.number;
+        if (v.kind == dao::gff4::ValueKind::integer) return static_cast<double>(v.integer);
+        if (v.kind == dao::gff4::ValueKind::numbers && !v.numbers.empty()) {
+          return v.numbers.front();
+        }
+        return 0.0;
+      };
+      const auto trim_text = [](std::string text) {
+        const auto nul = text.find('\0');
+        if (nul != std::string::npos) text.resize(nul);
+        while (!text.empty() && (text.back() == '\0' || text.back() == ' ')) {
+          text.pop_back();
+        }
+        return text;
+      };
+      std::vector<std::byte> pattern_bytes;
+      if (la_read_payload_non_v22(manager, "ambient_anim_patterns.gda", pattern_bytes)) {
+        try {
+          const auto document =
+              dao::gff4::parse_gff4(pattern_bytes, "ambient_anim_patterns.gda", 1'000'000);
+          if (document.top_level) {
+            if (const auto* rows_field = document.top_level->get(10003);
+                rows_field != nullptr && rows_field->value.kind == dao::gff4::ValueKind::list) {
+              for (const auto& row_value : rows_field->value.list) {
+                if (row_value.kind != dao::gff4::ValueKind::struct_value || !row_value.structure) {
+                  continue;
+                }
+                const auto& row = *row_value.structure;
+                const auto* id_field = row.get(10005);
+                if (id_field == nullptr ||
+                    id_field->value.kind != dao::gff4::ValueKind::integer) {
+                  continue;
+                }
+                AmbientPatternRow entry;
+                if (const auto* type_field = row.get(10007);
+                    type_field != nullptr &&
+                    type_field->value.kind == dao::gff4::ValueKind::integer) {
+                  entry.type = static_cast<int>(type_field->value.integer);
+                }
+                const auto* count_field = row.get(10008);
+                const int count =
+                    count_field != nullptr &&
+                            count_field->value.kind == dao::gff4::ValueKind::integer
+                        ? static_cast<int>(count_field->value.integer)
+                        : 0;
+                for (int offset = 0; offset < 13; ++offset) {
+                  const auto* value_field = row.get(static_cast<std::uint32_t>(10009 + offset));
+                  if (value_field == nullptr) {
+                    break;
+                  }
+                  if (offset >= count) {
+                    break;
+                  }
+                  entry.values.push_back(value_double(value_field->value));
+                }
+                ambient_patterns.emplace(static_cast<int>(id_field->value.integer),
+                                         std::move(entry));
+              }
+            }
+          }
+        } catch (const std::exception&) {
+          ambient_patterns.clear();
+        }
+      }
+      std::vector<std::byte> anim_bytes;
+      if (la_read_payload_non_v22(manager, "anim_base.gda", anim_bytes)) {
+        try {
+          const auto document = dao::gff4::parse_gff4(anim_bytes, "anim_base.gda", 1'000'000);
+          if (document.top_level) {
+            if (const auto* rows_field = document.top_level->get(10003);
+                rows_field != nullptr && rows_field->value.kind == dao::gff4::ValueKind::list) {
+              for (const auto& row_value : rows_field->value.list) {
+                if (row_value.kind != dao::gff4::ValueKind::struct_value || !row_value.structure) {
+                  continue;
+                }
+                const auto& row = *row_value.structure;
+                const auto* id_field = row.get(10005);
+                if (id_field == nullptr ||
+                    id_field->value.kind != dao::gff4::ValueKind::integer) {
+                  continue;
+                }
+                AmbientAnimRow entry;
+                if (const auto* type_field = row.get(10008);
+                    type_field != nullptr &&
+                    type_field->value.kind == dao::gff4::ValueKind::integer) {
+                  entry.type = static_cast<int>(type_field->value.integer);
+                }
+                if (const auto* tree_field = row.get(10009);
+                    tree_field != nullptr &&
+                    tree_field->value.kind == dao::gff4::ValueKind::text) {
+                  entry.tree = trim_text(tree_field->value.text);
+                }
+                if (const auto* next_field = row.get(10012);
+                    next_field != nullptr &&
+                    next_field->value.kind == dao::gff4::ValueKind::integer) {
+                  entry.next = static_cast<int>(next_field->value.integer);
+                }
+                ambient_anims.emplace(static_cast<int>(id_field->value.integer), std::move(entry));
+              }
+            }
+          }
+        } catch (const std::exception&) {
+          ambient_anims.clear();
+        }
+      }
+      std::vector<std::byte> humanoid_bytes;
+      if (la_read_payload_non_v22(manager, "humanoid.anb", humanoid_bytes)) {
+        try {
+          const auto tree = dao::world::parse_cub(humanoid_bytes, "humanoid.anb");
+          for (const auto& node : tree.nodes) {
+            if (!node.name.empty() && !node.clip.empty()) {
+              humanoid_clips[lower_text(node.name)] = node.clip;
+            }
+          }
+        } catch (const std::exception&) {
+          humanoid_clips.clear();
+        }
+      }
+    }
+    const auto ambient_for = [&](std::string_view tag, int pattern) -> std::pair<std::string, double> {
+      const auto phase = idle_for(tag).second;
+      if (pattern > 0) {
+        const auto pattern_it = ambient_patterns.find(pattern);
+        if (pattern_it != ambient_patterns.end()) {
+          std::vector<int> ids;
+          for (const double raw : pattern_it->second.values) {
+            const int id = static_cast<int>(std::floor(raw + 0.0001));
+            if (id > 0) {
+              ids.push_back(id);
+            }
+          }
+          const auto clip_for = [&](int id) -> std::string {
+            const auto anim_it = ambient_anims.find(id);
+            if (anim_it == ambient_anims.end() || anim_it->second.tree.empty()) {
+              return {};
+            }
+            const auto clip_it = humanoid_clips.find(lower_text(anim_it->second.tree));
+            return clip_it != humanoid_clips.end() ? clip_it->second : std::string();
+          };
+          for (const int start : ids) {
+            int current = start;
+            for (int depth = 0; depth < 8; ++depth) {
+              const auto anim_it = ambient_anims.find(current);
+              if (anim_it == ambient_anims.end()) {
+                break;
+              }
+              if (anim_it->second.type == 5) {
+                const std::string clip = clip_for(current);
+                if (!clip.empty()) {
+                  return {clip, phase};
+                }
+                break;
+              }
+              if (anim_it->second.next <= 0 || anim_it->second.next == current) {
+                break;
+              }
+              current = anim_it->second.next;
+            }
+          }
+          for (const int id : ids) {
+            const std::string clip = clip_for(id);
+            if (!clip.empty()) {
+              return {clip, phase};
+            }
+          }
+        }
+      }
+      return idle_for(tag);
+    };
 
     // Cutscene playback state for ``--cut``: parsed stage, sampled actors and
     // the cub node -> clip mapping used to pose matching area creatures.
@@ -5635,6 +5823,53 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       if (!document.root) {
         continue;
       }
+      // Creature ambient state: AMBIENT_ANIM_PATTERN selects a pattern row in
+      // ambient_anim_patterns.gda; 0 lets the engine pick a standing pattern.
+      int ambient_pattern_id = 0;
+      if (const auto* var_table = document.root->find("VarTable"); var_table != nullptr) {
+        if (const auto* entries =
+                std::get_if<std::vector<dao::gff3::StructPtr>>(&var_table->value.storage);
+            entries != nullptr) {
+          for (const auto& entry : *entries) {
+            if (!entry) {
+              continue;
+            }
+            const auto* name_field = entry->find("Name");
+            if (name_field == nullptr) {
+              continue;
+            }
+            const auto* name = std::get_if<std::string>(&name_field->value.storage);
+            if (name == nullptr) {
+              continue;
+            }
+            std::string variable = *name;
+            const auto nul = variable.find('\0');
+            if (nul != std::string::npos) {
+              variable.resize(nul);
+            }
+            if (variable != "AMBIENT_ANIM_PATTERN") {
+              continue;
+            }
+            if (const auto* value_field = entry->find("Value"); value_field != nullptr) {
+              if (const auto* number =
+                      std::get_if<std::int64_t>(&value_field->value.storage)) {
+                ambient_pattern_id = static_cast<int>(*number);
+              } else if (const auto* real =
+                             std::get_if<double>(&value_field->value.storage)) {
+                ambient_pattern_id = static_cast<int>(*real);
+              } else if (const auto* text =
+                             std::get_if<std::string>(&value_field->value.storage)) {
+                try {
+                  ambient_pattern_id = std::stoi(*text);
+                } catch (const std::exception&) {
+                  ambient_pattern_id = 0;
+                }
+              }
+            }
+            break;
+          }
+        }
+      }
       const auto type_id = appearance_type(*document.root);
       const auto* appearance = type_id ? appearances.lookup(*type_id) : nullptr;
       if (appearance == nullptr) {
@@ -5895,7 +6130,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         double active_time = anim_time;
         std::string active_clip = anim_name;
         if (idle && !animation && object->tag) {
-          const auto [clip, phase] = idle_for(*object->tag);
+          const auto [clip, phase] = ambient_for(*object->tag, ambient_pattern_id);
           auto cached = idle_cache.find(clip);
           if (cached == idle_cache.end()) {
             const auto resolution = manager.resolve(clip);
@@ -6061,7 +6296,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     << " pos=" << cut_actor->position[0] << ' ' << cut_actor->position[1] << ' '
                     << cut_actor->position[2] << '\n';
         } else {
-          const auto [clip_name, phase] = idle_for(object->tag.value_or(""));
+          const auto [clip_name, phase] =
+              ambient_for(object->tag.value_or(""), ambient_pattern_id);
           auto cached = idle_cache.find(clip_name);
           if (cached == idle_cache.end()) {
             const auto resolution = manager.resolve(clip_name);
