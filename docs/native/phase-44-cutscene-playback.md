@@ -572,6 +572,20 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.22 — face tint-mask palette (skin/lips/eye shadow/blush)
+
+- `read_head_morph` parses `FaceM1` `mml_vTintMaskColours` (10 `Vector4f`);
+  `ActorBody::finalize` bakes the per-channel mask palette into the face
+  diffuse for `_hed` materials (R lips, G eye shadow, B blush, A skin using
+  `uh_hed_maka_0t` weights and `.mor` diffuse opacities/colours) and disables
+  the clothing-style red-channel tint-mask path for that face so the global
+  skin tint is not double-applied.
+- Verified 113410 at t=5 (`hannah_palette.bmp`): no neon colours/artifacts,
+  `palette=1` in `DAO_MORPH_DEBUG`; specular palette pairs and
+  facial-hair/age-normal/BSSRDF effects remain open.
+- **Validation:** `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Phase 44.21 — floor payload resolution, creature heads, aged morph faces
 
 - **Readable payloads first:** C++ `ResourceManager::read_resolution` uses
