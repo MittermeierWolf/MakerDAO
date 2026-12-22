@@ -20,7 +20,14 @@ layout(push_constant) uniform PushConstants {
 } push;
 
 layout(set = 0, binding = 0) uniform Frame {
-  mat4 normals;    // rotation for shading normals
+  mat4 normals;        // rotation for shading normals
+  mat4 world;          // model -> world (z-up) for room character lights
+  vec4 light_pos[3];   // xyz world position, w reach
+  vec4 light_colour[3];
+  vec4 ambient;
+  vec4 sun_direction;
+  vec4 sun_colour;
+  vec4 lighting_flags; // x: world_lit, y: light count
 } frame;
 
 layout(set = 2, binding = 0) readonly buffer Palette {
@@ -28,7 +35,7 @@ layout(set = 2, binding = 0) readonly buffer Palette {
 } palette;
 
 layout(location = 0) out vec2 out_uv;
-layout(location = 1) out float out_light;
+layout(location = 1) out vec3 out_light;
 layout(location = 2) out vec3 out_lightmap;
 
 void main() {
@@ -53,13 +60,48 @@ void main() {
   const mat4 model = mat4(in_model0, in_model1, in_model2, in_model3);
   gl_Position = push.transform * (model * position);
 
-  // Guard the normalise: level meshes carry zero-length normals, and GLSL
-  // normalize(vec3(0.0)) is NaN, which turned whole batches black. The CPU
-  // reference leaves such normals untouched, so light becomes the ambient term.
-  const vec3 transformed_normal = (frame.normals * vec4(normal, 0.0)).xyz;
-  const float normal_length = length(transformed_normal);
-  const vec3 view_normal = normal_length > 1e-5 ? transformed_normal / normal_length : vec3(0.0);
-  out_light = mix(1.0, 0.25 + 0.75 * max(0.0, view_normal.z), push.flags.x);
+  vec3 light_rgb = vec3(1.0);
+  if (frame.lighting_flags.x > 0.5) {
+    // Room character lights (``_lc.mmh``): three static point lights plus
+    // ambient/sun in world space, matching the software backend.
+    const vec4 world_position = frame.world * position;
+    const vec3 world_normal_raw = mat3(frame.world) * normal;
+    const float world_normal_length = length(world_normal_raw);
+    const vec3 world_normal = world_normal_length > 1e-5
+                                ? world_normal_raw / world_normal_length
+                                : vec3(0.0);
+    vec3 accum = frame.ambient.rgb;
+    if (dot(frame.sun_colour.rgb, frame.sun_colour.rgb) > 1e-8) {
+      const vec3 sun_dir = -normalize(frame.sun_direction.xyz);
+      accum += frame.sun_colour.rgb * max(0.0, dot(world_normal, sun_dir));
+    }
+    const int light_count = int(frame.lighting_flags.y + 0.5);
+    for (int index = 0; index < 3; ++index) {
+      if (index >= light_count) {
+        break;
+      }
+      const vec3 to_light = frame.light_pos[index].xyz - world_position.xyz;
+      const float distance = length(to_light);
+      const float reach = max(frame.light_pos[index].w, 1e-4);
+      if (distance >= reach) {
+        continue;
+      }
+      const float attenuation = 1.0 - distance / reach;
+      const float ndl = max(0.0, dot(world_normal, to_light / max(distance, 1e-5)));
+      accum += frame.light_colour[index].rgb * (ndl * attenuation);
+    }
+    light_rgb = accum;
+  } else {
+    // Guard the normalise: level meshes carry zero-length normals, and GLSL
+    // normalize(vec3(0.0)) is NaN, which turned whole batches black. The CPU
+    // reference leaves such normals untouched, so light becomes the ambient term.
+    const vec3 transformed_normal = (frame.normals * vec4(normal, 0.0)).xyz;
+    const float normal_length = length(transformed_normal);
+    const vec3 view_normal =
+        normal_length > 1e-5 ? transformed_normal / normal_length : vec3(0.0);
+    light_rgb = vec3(0.25 + 0.75 * max(0.0, view_normal.z));
+  }
+  out_light = mix(vec3(1.0), light_rgb, push.flags.x);
   out_uv = in_uv;
   out_lightmap = in_lightmap;
 }

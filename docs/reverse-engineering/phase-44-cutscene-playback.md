@@ -1037,6 +1037,55 @@ diffuse `(0.93,0.23,0.61)`, eye shadow `(0.89,0.44,0.49)`, blush
 as the clothing-style skin weight and tinted it with the global skin colour,
 which both missed lip/eye/blush tints and put skin colour on the lips.
 
+## Room character lights (`_lc.mmh` / `_ll.mmh`) and actor lighting (phase 44.29)
+
+Moving actors were still shaded with the viewer's old camera-relative headlight
+`0.25 + 0.75*max(0, view_normal.z)`; interiors bake their lighting into the
+room lightmap atlas, but characters are lit dynamically. Every environment
+room layout (`.rml`) also places light hierarchies:
+
+- `<env>_N_lc.mmh` — static point lights (`nplt`) with
+  `MMHNodeLightAffectDomain = 1`: `Char_ambient1`, `Char_bounce1`,
+  `Char_sun1`. Hrt201d room 8/10/11/12 examples: colour vectors
+  `Char_ambient1 [0.0315,0.0385,0.0945]`, `Char_bounce1 [0.532,0.336,0.168]`,
+  `Char_sun1 [0.52,0.572,0.793]` (room 8) / `[0.585,0.611,0.715]` (rooms 11/12),
+  radius/reach `600`, `isStatic=1`, version 0. Child `trsl` offsets are
+  distant around the room (e.g. room 8 ±90..140 units), which makes the
+  three lights behave almost like directional warm/cool side lights.
+- `<env>_N_ll.mmh` — level lights (`nplt` with `affectDomain=2`: lamp radius
+  6 / bounce radius 6) and one `nalt` ambient light (room 10
+  `[0.225,0.225,0.2475]`), which the engine's `LightManagerDefault::AddObject`
+  inserts into the `ambient` group (used by figures as well when
+  `ChooseForMoving` chooses ambient).
+
+The engine registers (`LightState::Fill`): three static point lights at
+`lightParams` position registers 0/5/7, colour registers 1/6/8 (xyz = colour *
+intensity * slot weight, w=reach), dynamic at 9/10 and 11/12, sun
+direction/colour at 2/3, ambient at 4. `ChooseForMoving` selects up to three
+`figureStatic` lights per actor by `intensity * (reach - distance)` (version 0)
+with room visibility filtering.
+
+The viewer now parses `nplt` domain-1 static lights from each room `_lc`
+hierarchy and the `nalt` ambient from `_ll` into per-room
+`CharacterLightSet`s, picks the set whose anchor (the `_lc` model world
+origin) is nearest the actor, and fills `DrawItem.world` / `world_lit` /
+`WorldLighting`. Both backends evaluate the lights in world space: software
+per-vertex in `render.cpp` (`N·L * clamp(1 - distance/reach)` + ambient +
+sun), Vulkan in the vertex shader from a per-draw uniform block (3 point
+lights, ambient, sun, world matrix). `PlayerBody` (walk mode) and every
+`ActorBody` (cut/ambient actors) use this block; room geometry keeps its baked
+lightmap. Software/Vulkan frames verified (`hannah_lit2.bmp`: warm candle key
+vs cooler ambient sides on faces/clothing; `walk_light_sw.bmp` / `vk_lights.bmp`
+for the origin player).
+
+Limitations/unverified: (1) the exact engine shader falloff equation beyond
+`reach` is not recovered from the decompilation; the linear `(1 - d/reach)`
+term is the current implementation and needs visual calibration against
+original frames. (2) Room membership currently uses the nearest `_lc` anchor;
+the exact room-grid membership (engine `GetRoomId`) and door room-visibility
+lists are not wired yet. (3) `_ll` lamp/bounce lights (affectDomain 2) are not
+yet applied to props/placeables.
+
 ## Character-creator preset morphs (`.mop`) and the default origin player (phase 44.28)
 
 `chargenmorphcfg.xml` lists the head presets: the first human/elf/dwarf males

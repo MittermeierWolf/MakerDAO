@@ -27,7 +27,7 @@ namespace {
 // materials plus masks and the HUD atlas; the old 64 cut off every texture after
 // the first 64 and left rooms untextured (and the HUD glyphs as solid blocks).
 constexpr std::uint32_t kMaxTextures = 2048;
-constexpr std::uint32_t kUniformSlotSize = 256;  // aligned, holds one mat4
+constexpr std::uint32_t kUniformSlotSize = 512;  // aligned, holds normals + world + lights
 // One slot per draw recorded in a frame. A full area with effect particles can
 // issue a few thousand small draws; 512 silently wrapped past the end of the
 // host-visible UBO and blanked the Vulkan frame.
@@ -42,6 +42,13 @@ constexpr std::uint32_t kPaletteSlots = 512;
 
 struct FrameUniforms {
   float normals[16];
+  float world[16];
+  float light_pos[3][4];
+  float light_colour[3][4];
+  float ambient[4];
+  float sun_direction[4];
+  float sun_colour[4];
+  float lighting_flags[4];  // x: world_lit, y: light count
 };
 
 struct PushConstants {
@@ -193,6 +200,9 @@ class VulkanBackend final : public Backend {
   bool pending_luminance_ = false;
   const Texture* pending_tint_mask_ = nullptr;
   float pending_tint_[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+  bool pending_world_lit_ = false;
+  Mat4 pending_world_{};
+  WorldLighting pending_lighting_{};
   std::uint32_t draw_index_ = 0;
   /// Next free bone matrix slot in the palette buffer, reset every frame.
   /// Without this every draw wrote at offset 0 and all draws sampled the last
@@ -1460,6 +1470,9 @@ void VulkanBackend::draw(const DrawItem& item) {
   pending_alpha_test_ = item.alpha_test;
   pending_luminance_ = item.tint_luminance;
   pending_tint_mask_ = item.tint_mask;
+  pending_world_lit_ = item.world_lit;
+  pending_world_ = item.world;
+  pending_lighting_ = item.lighting;
   for (int slot = 0; slot < 4; ++slot) {
     pending_tint_[slot] = item.tint[slot];
   }
@@ -1471,6 +1484,9 @@ void VulkanBackend::draw(const DrawItem& item) {
   pending_alpha_test_ = false;
   pending_luminance_ = false;
   pending_tint_mask_ = nullptr;
+  pending_world_lit_ = false;
+  pending_world_ = Mat4{};
+  pending_lighting_ = WorldLighting{};
   for (float& component : pending_tint_) {
     component = 1.0F;
   }
@@ -1566,6 +1582,52 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
   }
   const auto uniform_offset = static_cast<std::uint32_t>(uniform_slot * kUniformSlotSize);
   std::memcpy(uniforms_.normals, normals.m, sizeof(uniforms_.normals));
+  if (pending_world_lit_) {
+    std::memcpy(uniforms_.world, pending_world_.m, sizeof(uniforms_.world));
+    for (int index = 0; index < 3; ++index) {
+      uniforms_.light_pos[index][0] = 0.0F;
+      uniforms_.light_pos[index][1] = 0.0F;
+      uniforms_.light_pos[index][2] = 0.0F;
+      uniforms_.light_pos[index][3] = 1.0F;
+      uniforms_.light_colour[index][0] = 0.0F;
+      uniforms_.light_colour[index][1] = 0.0F;
+      uniforms_.light_colour[index][2] = 0.0F;
+      uniforms_.light_colour[index][3] = 1.0F;
+    }
+    for (int index = 0; index < pending_lighting_.count && index < 3; ++index) {
+      const auto& light = pending_lighting_.lights[index];
+      uniforms_.light_pos[index][0] = light.position[0];
+      uniforms_.light_pos[index][1] = light.position[1];
+      uniforms_.light_pos[index][2] = light.position[2];
+      uniforms_.light_pos[index][3] = light.reach;
+      for (int component = 0; component < 4; ++component) {
+        uniforms_.light_colour[index][component] = light.colour[component];
+      }
+    }
+    for (int component = 0; component < 4; ++component) {
+      uniforms_.ambient[component] = pending_lighting_.ambient[component];
+      uniforms_.sun_colour[component] = pending_lighting_.sun_colour[component];
+      if (component < 3) {
+        uniforms_.sun_direction[component] = pending_lighting_.sun_direction[component];
+      }
+    }
+    uniforms_.sun_direction[3] = 1.0F;
+    uniforms_.lighting_flags[0] = 1.0F;
+    uniforms_.lighting_flags[1] = static_cast<float>(
+        std::clamp(pending_lighting_.count, 0, 3));
+    uniforms_.lighting_flags[2] = 0.0F;
+    uniforms_.lighting_flags[3] = 0.0F;
+  } else {
+    std::memcpy(uniforms_.world, Mat4{}.m, sizeof(uniforms_.world));
+    std::memset(uniforms_.light_pos, 0, sizeof(uniforms_.light_pos));
+    std::memset(uniforms_.light_colour, 0, sizeof(uniforms_.light_colour));
+    for (int component = 0; component < 4; ++component) {
+      uniforms_.ambient[component] = 0.0F;
+      uniforms_.sun_direction[component] = 0.0F;
+      uniforms_.sun_colour[component] = 0.0F;
+      uniforms_.lighting_flags[component] = 0.0F;
+    }
+  }
   std::memcpy(static_cast<std::uint8_t*>(ubo_.mapped) + uniform_offset, &uniforms_,
               sizeof(uniforms_));
 

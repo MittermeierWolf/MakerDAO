@@ -1,7 +1,7 @@
 #version 450
 
 layout(location = 0) in vec2 in_uv;
-layout(location = 1) in float in_light;
+layout(location = 1) in vec3 in_light;
 layout(location = 2) in vec3 in_lightmap;
 
 layout(push_constant) uniform PushConstants {

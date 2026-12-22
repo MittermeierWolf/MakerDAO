@@ -572,6 +572,23 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.29 — room character lights for actors
+
+- Parse room `_lc.mmh` static point lights (`nplt`, affectDomain 1) and
+  `_ll.mmh` `nalt` ambient into per-room sets; apply the nearest room set to
+  walk-mode `PlayerBody` and cut/ambient `ActorBody` draws in world space.
+- Renderer: `DrawItem.world`/`world_lit`/`WorldLighting`; software per-vertex
+  lighting in `render.cpp`; Vulkan per-draw uniform block and vertex-shader
+  lighting in `dao_simple.vert`, `out_light` changed to RGB in both shaders;
+  `kUniformSlotSize` 256→512.
+- **Verified:** `DAO_LIGHT_DEBUG` for `bhn100ar_castle_cousland` selects room
+  `hrt201d_8` (`Char_sun1` cool + `Char_bounce1` warm + `Char_ambient1`, reach
+  600, ambient 0.225); software and Vulkan frames render without errors;
+  `113410_hannah_bless.cut` t=5 (`hannah_lit2.bmp`) shows warm/cool directional
+  shading on faces and clothing instead of the flat headlight.
+- **Pending:** exact shader falloff formula calibration, exact room-grid
+  membership, and applying `_ll` level lights to props.
+
 ## Phase 44.28 — `.mop` presets and default origin player
 
 - Parse character-creator `.mop` morphs in `read_head_morph` (`0x59e6`

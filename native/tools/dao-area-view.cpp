@@ -2433,6 +2433,203 @@ struct HeadMorph {
 }
 
 
+/// Static character lights from one environment room: ``_lc.mmh`` carries
+/// ``nplt`` nodes with ``affectDomain == 1`` (``Char_*``) that the engine's
+/// LightManager puts in ``figureStatic`` for moving actors. All positions are
+/// transformed to area world space (z-up).
+struct CharacterPointLight {
+  std::array<float, 3> position{};
+  float reach = 1.0F;
+  std::array<float, 4> colour{0.0F, 0.0F, 0.0F, 1.0F};
+};
+
+struct CharacterLightSet {
+  std::string entry;
+  std::array<float, 3> anchor{};
+  bool has_anchor = false;
+  std::vector<CharacterPointLight> lights;
+  std::array<float, 4> ambient{0.0F, 0.0F, 0.0F, 1.0F};
+  bool has_ambient = false;
+};
+
+std::vector<CharacterLightSet> character_light_sets;
+
+[[nodiscard]] float gff4_number(const dao::gff4::Value4& value, std::size_t index = 0) {
+  if (index < value.numbers.size()) {
+    return static_cast<float>(value.numbers[index]);
+  }
+  if (index == 0) {
+    if (value.kind == dao::gff4::ValueKind::number) {
+      return static_cast<float>(value.number);
+    }
+    if (value.kind == dao::gff4::ValueKind::integer) {
+      return static_cast<float>(value.integer);
+    }
+  }
+  return 0.0F;
+}
+
+[[nodiscard]] bool find_trsl_translation(const dao::gff4::Value4& value,
+                                         std::array<float, 3>& out) {
+  if (value.kind == dao::gff4::ValueKind::list) {
+    for (const auto& item : value.list) {
+      if (find_trsl_translation(item, out)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (value.kind != dao::gff4::ValueKind::struct_value || !value.structure) {
+    return false;
+  }
+  const auto& structure = *value.structure;
+  if (structure.label_tag && *structure.label_tag == "trsl") {
+    if (const auto* trsl = structure.get(6047); trsl != nullptr && trsl->value.numbers.size() >= 3) {
+      for (std::size_t index = 0; index < 3; ++index) {
+        out[index] = static_cast<float>(trsl->value.numbers[index]);
+      }
+      return true;
+    }
+  }
+  for (const auto& field : structure.fields) {
+    if (find_trsl_translation(field.value, out)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void collect_character_point_lights(const dao::gff4::Value4& value,
+                                    const std::array<float, 3>& base,
+                                    std::vector<CharacterPointLight>& out,
+                                    CharacterLightSet* ambient_target = nullptr) {
+  if (value.kind == dao::gff4::ValueKind::list) {
+    for (const auto& item : value.list) {
+      collect_character_point_lights(item, base, out, ambient_target);
+    }
+    return;
+  }
+  if (value.kind != dao::gff4::ValueKind::struct_value || !value.structure) {
+    return;
+  }
+  const auto& structure = *value.structure;
+  const std::string tag =
+      structure.label_tag ? *structure.label_tag : std::string{};
+  if (tag == "nalt") {
+    if (ambient_target != nullptr) {
+      if (const auto* colour_field = structure.get(6010); colour_field != nullptr) {
+        for (std::size_t index = 0; index < 4; ++index) {
+          ambient_target->ambient[index] = gff4_number(colour_field->value, index);
+        }
+        ambient_target->has_ambient = true;
+      }
+    }
+    return;
+  }
+  if (tag == "nplt") {
+    const auto* colour_field = structure.get(6007);
+    const auto* radius_field = structure.get(6008);
+    const auto* static_field = structure.get(6009);
+    const auto* domain_field = structure.get(6296);
+    if (colour_field == nullptr || radius_field == nullptr) {
+      return;
+    }
+    const float radius = gff4_number(radius_field->value);
+    const bool is_static = static_field == nullptr || gff4_number(static_field->value) != 0.0F;
+    const int domain = domain_field == nullptr
+                           ? 0
+                           : static_cast<int>(gff4_number(domain_field->value));
+    if (!is_static || radius <= 0.0F || domain != 1) {
+      return;
+    }
+    CharacterPointLight light;
+    for (std::size_t index = 0; index < 4; ++index) {
+      light.colour[index] = gff4_number(colour_field->value, index);
+    }
+    std::array<float, 3> local{};
+    // The light's trsl lives in the node's generic child list (field 6999).
+    for (const auto& field : structure.fields) {
+      if (find_trsl_translation(field.value, local)) {
+        break;
+      }
+    }
+    for (std::size_t index = 0; index < 3; ++index) {
+      light.position[index] = base[index] + local[index];
+    }
+    light.reach = radius;
+    out.push_back(light);
+    return;
+  }
+  if (tag == "trsl") {
+    return;
+  }
+  for (const auto& field : structure.fields) {
+    collect_character_point_lights(field.value, base, out, ambient_target);
+  }
+}
+
+[[nodiscard]] std::array<float, 3> transform_point(const Mat4& matrix,
+                                                  const std::array<float, 3>& point) {
+  return {matrix.m[0] * point[0] + matrix.m[4] * point[1] + matrix.m[8] * point[2] +
+              matrix.m[12],
+          matrix.m[1] * point[0] + matrix.m[5] * point[1] + matrix.m[9] * point[2] +
+              matrix.m[13],
+          matrix.m[2] * point[0] + matrix.m[6] * point[1] + matrix.m[10] * point[2] +
+              matrix.m[14]};
+}
+
+/// Pick the room char-light recipe nearest the actor and fill the draw item's
+/// world-lit block. Rooms whose ``_lc`` anchors are closest are the actor's
+/// room; each room's three ``Char_*`` lights are then evaluated in world space.
+void apply_character_lighting(dao::render::DrawItem& item, const Mat4& world,
+                              const std::array<double, 3>& actor_position) {
+  if (character_light_sets.empty()) {
+    return;
+  }
+  const CharacterLightSet* best = nullptr;
+  float best_distance = std::numeric_limits<float>::max();
+  for (const auto& set : character_light_sets) {
+    if (set.lights.empty()) {
+      continue;
+    }
+    const float dx = set.anchor[0] - static_cast<float>(actor_position[0]);
+    const float dy = set.anchor[1] - static_cast<float>(actor_position[1]);
+    const float dz = set.anchor[2] - static_cast<float>(actor_position[2]);
+    const float distance = dx * dx + dy * dy + dz * dz;
+    if (distance < best_distance) {
+      best_distance = distance;
+      best = &set;
+    }
+  }
+  if (best == nullptr) {
+    return;
+  }
+  item.world = world;
+  item.world_lit = true;
+  item.lighting = dao::render::WorldLighting{};
+  item.lighting.count = static_cast<int>(std::min<std::size_t>(best->lights.size(), 3));
+  for (int index = 0; index < item.lighting.count; ++index) {
+    const auto& source = best->lights[static_cast<std::size_t>(index)];
+    auto& destination = item.lighting.lights[index];
+    for (std::size_t component = 0; component < 3; ++component) {
+      destination.position[component] = source.position[component];
+      destination.colour[component] = source.colour[component];
+    }
+    destination.reach = source.reach;
+    destination.colour[3] = source.colour[3];
+  }
+  if (best->has_ambient) {
+    for (std::size_t component = 0; component < 4; ++component) {
+      item.lighting.ambient[component] = best->ambient[component];
+    }
+  }
+  if (std::getenv("DAO_LIGHT_DEBUG") != nullptr) {
+    std::fprintf(stderr, "char lights %s anchor %.2f %.2f %.2f count=%d ambient=%.3f\n",
+                 best->entry.c_str(), best->anchor[0], best->anchor[1], best->anchor[2],
+                 item.lighting.count, item.lighting.ambient[0]);
+  }
+}
+
 /// The navigation grid lives in a loose ``.arl`` next to the env directory, not
 /// in a container, so it is looked up on disk (base game and Addins).
 [[nodiscard]] std::optional<std::string> find_area_layout(const fs::path& root,
@@ -4674,6 +4871,8 @@ struct Accumulator {
         item.mesh = &live[index];
         item.transform = combined;
         item.normals = normal_matrix;
+        apply_character_lighting(item, world,
+                                 {world.m[12], world.m[13], world.m[14]});
         if (!palette.empty()) {
           item.palette = palette.data();
           item.palette_size = palette.size();
@@ -4926,6 +5125,8 @@ struct PlayerBody {
       item.mesh = &live[index];
       item.transform = combined;
       item.normals = normal_matrix;
+      apply_character_lighting(item, world,
+                               {world.m[12], world.m[13], world.m[14]});
       if (!palette.empty()) {
         item.palette = palette.data();
         item.palette_size = palette.size();
@@ -8792,6 +8993,68 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                              [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
               if (mesh_name.size() < 4 || mesh_name.compare(mesh_name.size() - 4, 4, ".mmh") != 0) {
                 mesh_name += ".mmh";
+              }
+              if (mesh_name.find("_lc.mmh") != std::string::npos ||
+                  mesh_name.find("_ll.mmh") != std::string::npos) {
+                // Room light hierarchies: no renderable mesh. ``_lc`` carries
+                // the static figure lights (`Char_*`, affectDomain 1); ``_ll``
+                // carries the room's `nalt` ambient light (used by figures too).
+                try {
+                  const auto light_resolution = manager.resolve(mesh_name);
+                  if (!light_resolution.missing()) {
+                    const auto light_document =
+                        dao::gff4::parse_gff4(manager.read_resolution(light_resolution),
+                                              mesh_name);
+                    if (light_document.top_level) {
+                      CharacterLightSet* target = nullptr;
+                      for (auto& existing : character_light_sets) {
+                        if (existing.entry == layout.entry) {
+                          target = &existing;
+                          break;
+                        }
+                      }
+                      if (target == nullptr) {
+                        character_light_sets.emplace_back();
+                        target = &character_light_sets.back();
+                        target->entry = layout.entry;
+                      }
+                      std::vector<CharacterPointLight> lights;
+                      dao::gff4::Value4 root;
+                      root.kind = dao::gff4::ValueKind::struct_value;
+                      root.structure = light_document.top_level;
+                      collect_character_point_lights(root, {0.0F, 0.0F, 0.0F}, lights, target);
+                      if (!lights.empty() || target->has_ambient) {
+                        const Mat4 light_world = Mat4::multiply(
+                            y_up_to_z_up(), room_model_matrix(layout, model, room_scale));
+                        if (!target->has_anchor) {
+                          target->anchor = {light_world.m[12], light_world.m[13],
+                                            light_world.m[14]};
+                          target->has_anchor = true;
+                        }
+                        for (auto light : lights) {
+                          light.position = transform_point(light_world, light.position);
+                          target->lights.push_back(light);
+                        }
+                        if (std::getenv("DAO_LIGHT_DEBUG") != nullptr) {
+                          std::cerr << "char light set " << layout.entry << ' ' << model.file
+                                    << " anchor " << target->anchor[0] << ' '
+                                    << target->anchor[1] << ' ' << target->anchor[2]
+                                    << " lights " << target->lights.size() << " ambient "
+                                    << (target->has_ambient ? 1 : 0) << '\n';
+                          for (const auto& light : target->lights) {
+                            std::cerr << "  light " << light.position[0] << ' '
+                                      << light.position[1] << ' ' << light.position[2]
+                                      << " reach " << light.reach << " colour "
+                                      << light.colour[0] << ' ' << light.colour[1] << ' '
+                                      << light.colour[2] << '\n';
+                          }
+                        }
+                      }
+                    }
+                  }
+                } catch (const std::exception&) {
+                }
+                continue;
               }
               if (mesh_name.rfind("fxe_", 0) == 0) {
                 try {
