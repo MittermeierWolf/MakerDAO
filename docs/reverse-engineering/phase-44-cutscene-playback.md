@@ -533,6 +533,31 @@ Read from DAODecomp:
   `100954.cut` 37.9 m, `115952.cut` 9.8 m) do not identify the conversation
   owner reliably. A real conversation context (`CutscenePlayer::ownerId`) is
   needed for those; the cut scene viewer must not invent one.
+* **Viewer cast context (phase 44.10):** the viewer accepts caller-supplied
+  runtime context matching `Conversation::ResolveObjectTag`:
+  * `--party <slot0>,<slot1>,...` = `CCParty::activePartyIds` in slot order
+    (`<utc>` templates without `.utc`); slot 0 is the leader/PLAYER source
+    unless `--player` overrides it. `HENCH:<resname>` scans slots `1..` and
+    matches by the `.utc` `Tag` (falling back to the template resref when the
+    tag is unavailable); `HENCHMAN <n>` uses slot `n`. If the area already
+    places a creature with the companion tag, that area object is bound
+    directly; otherwise a synthetic creature is spawned from the selected
+    template. Unselected companions stay hidden. Computed tags are printed
+    (`cut party N member(s): [i] tag=utc`).
+  * `--owner <area tag|utc>` resolves the conversation owner explicitly:
+    a matching area creature tag binds the owner object (with its real
+    placement used for the distance log), otherwise a readable `.utc` spawns
+    the owner template; an unresolvable explicit owner hides `OWNER` with an
+    error message instead of falling back. Without `--owner` the previous
+    nearest-area-creature (<= 8 m) approximation remains.
+  * Verified on `113410_hannah_bless.cut`: `--party
+    player_placeholder_human_m,gen00fl_alistair,gen00fl_dog --owner
+    arl110cr_hannah` prints `cut map OWNER -> arl110cr_hannah (explicit owner
+    0.276268 m)`, binds `HENCH:gen00fl_dog` and `gen00fl_alistair` to templates,
+    hides the other 8 unselected companions, and renders 20 creatures (17 area
+    + PLAYER + those two companions). `400105.cut` binds `HENCHMAN 1/2/3` to
+    active-party slots 1/2/3 (`gen00fl_alistair`, `gen00fl_dog`,
+    `gen00fl_leliana`).
 
 ## Ambient area creatures during cut playback
 

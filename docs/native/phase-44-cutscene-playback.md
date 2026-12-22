@@ -465,6 +465,30 @@ two-shot of OWNER and PLAYER with both actors grounded.
 - **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+## Phase 44.10 — caller-supplied active party and conversation owner
+
+- Cut cast mapping now accepts `--party` (ordered `activePartyIds` templates:
+  slot 0 leader/PLAYER, slots 1.. companions) and `--owner <area tag|utc>`.
+  `PLAYER` uses `--player` when given else the slot-0 party template;
+  `HENCH:<resname>` scans slots 1.. by template `Tag` (lowercase, resolved
+  from the `.utc` `Tag` field; resref fallback), binds an already-placed area
+  creature with that tag or spawns the selected template; `HENCHMAN <n>` uses
+  slot `n`; absent members stay hidden with `cut hide`. An explicit owner that
+  matches an area creature tag binds that object (log `explicit owner`), a
+  readable `.utc` spawns the owner template, and an unresolvable value hides
+  OWNER with an error; the nearest-area-creature <=8 m fallback remains when
+  `--owner` is omitted.
+- **Verified:** `113410_hannah_bless.cut` with
+  `--party player_placeholder_human_m,gen00fl_alistair,gen00fl_dog --owner
+  arl110cr_hannah` logged explicit owner map (0.276 m), bound dog + Alistair
+  and hid 8 unselected companions (20 creatures rendered); `400105.cut`
+  `--party player_placeholder_human_m,gen00fl_alistair,gen00fl_dog,gen00fl_leliana`
+  bound `HENCHMAN 1/2/3` to slots 1/2/3. Still requires actual game state/roster
+  data to fill these flags automatically.
+- **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches (sampler unchanged); viewer renders
+  `native/build/scratch/party_test.bmp` and `henchman_test.bmp`.
+
 ## Open
 
 - Camera-rig look-at amendments (`looking_at_type` 1/2/3:
