@@ -553,6 +553,23 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.17 — static `modelResRef` cut actors
+
+- After mapping/role binding and before the creature fallback, a cut actor
+  with a non-empty `modelResRef` (`0x1452`, excluding `tools_null`) whose
+  `.mmh`/`.msh` resolves is built as a static `ActorBody` (model geometry
+  appended at identity, optional skeleton parsed so cut type-4 clips can pose
+  it, cut actor index/tag recorded). This renders doors/props/arrows as cut
+  actors instead of hiding them.
+- **Verified:** `418933.cut` (`ltl400ar_kal_hirol_smith`) now logs
+  `cut model genip_door_dwn_lrg_r template=PLC_DoorLgDwf_01_0` and
+  `cut model plc_arrow_01 template=plc_arrow_01`; frame
+  `native/build/scratch/models_cut.bmp` renders the interior scene. VFX
+  templates (`fxa_bloodslice_c`, `fxm_bld_splatter_p`, `fxa_bloodmid_c`) have
+  zero submeshes / zero mesh chunks and remain without drawable geometry.
+- **Validation:** `ctest` 41/41, `pytest` 455 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Phase 44.16 — `OrientationFollowsCurve` (39) and `Curve::SlopeAt`
 
 - Implemented `curve_slope_at` Python/native from DAODecomp

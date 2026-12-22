@@ -389,8 +389,11 @@ coordinates are already in the area frame and no stage transform is applied.
   `EquipWeaponModel` for slots 3 and 4. The viewer (phase 44.15) now falls
   back to `creatureResRef + .utc` after mapping/role/template attempts, so
   cut-only creature variants whose tag differs from the template
-  (`hurlock_lsword_dead` → `hurlock_lsword`) render; static `modelResRef`
-  actors (VFX/props/doors) are still not spawned and remain an open gap.
+  (`hurlock_lsword_dead` → `hurlock_lsword`) render. Static `modelResRef`
+  actors (VFX/props/doors) are spawned as static model bodies in phase 44.17;
+  VFX templates such as `fxa_bloodslice_c` / `fxm_bld_splatter_p` /
+  `fxa_bloodmid_c` have `.mmh` submeshes 0 and `.msh` chunks 0, so they yield
+  no drawable geometry (their runtime effect is not a static model mesh).
 * **Animation clips**: active `PlayAnimation` (4) with `start<=t<=stop`
   evaluates curve 0 as weight `clamp(v/100, 0, 1)` and
   `clip_time = speed * clamp(t-start, 0, stop-start-0.001) + offset`.  The clip

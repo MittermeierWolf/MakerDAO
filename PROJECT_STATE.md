@@ -2977,6 +2977,16 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.17 — static `modelResRef` cut actors)
+
+- Cut actors with a `modelResRef` template (doors/props/arrows) now build a
+  static `ActorBody` from their `.mmh`/`.msh` (optional skeleton + cut clip
+  layers), instead of being hidden; VFX templates have zero submeshes and
+  remain non-drawable. Verified `418933.cut` logs door + `plc_arrow_01` model
+  bodies and renders `native/build/scratch/models_cut.bmp`.
+- **Validation:** `ctest` 41/41, `pytest` 455 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ### Completed (phase 44.16 — `OrientationFollowsCurve` 39)
 
 - Added `curve_slope_at` (`Curve::SlopeAt` + `Bezier::DerivativeAt` facts)
