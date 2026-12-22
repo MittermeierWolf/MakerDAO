@@ -572,6 +572,20 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.24 — face normal maps (DXT5nm decode, vertex-normal shading)
+
+- Unpack DAO PC DXT5nm normal maps (`X` in alpha, `Y` in RGB grayscale, `Z`
+  reconstructed) to RGB; blend `.mor` age normal maps in vector space by
+  `face_age_weight`; perturb face-batch vertex normals from per-vertex
+  tangents (triangle position/UV tangents orthogonalized against the vertex
+  normal) and sample the normal map at each UV.
+- Verified 113410 at t=5: wrong RGB decode made Hannah's profile dark/mottled
+  (`hannah_normals.bmp`); corrected DXT5nm decode yields natural shading
+  (`hannah_normals2.bmp`). Per-vertex only; per-pixel normal mapping,
+  brow/stubble normal maps, specular/BSSRDF remain open.
+- **Validation:** `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Phase 44.23 — eyebrows and facial hair/stubble
 
 - Parse `.mor` FaceM1 `g_vFacialHairWeights` (2 vectors: brow and

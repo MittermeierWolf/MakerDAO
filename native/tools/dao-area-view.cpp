@@ -1841,6 +1841,33 @@ struct SkySettings {
   return texture.width > 0 && texture.height > 0;
 }
 
+/// Resolve one ``<Texture Name=... ResName=...>`` binding of a ``.mao``.
+[[nodiscard]] std::string material_texture_name(const ResourceManager& manager,
+                                                std::string_view material_name,
+                                                std::string_view binding_name) {
+  const auto resolution = manager.resolve(std::string(material_name) + ".mao");
+  if (resolution.missing() || !resolution.winner) {
+    return {};
+  }
+  const auto& candidate = *resolution.winner;
+  if (candidate.version && *candidate.version == "V2.2") {
+    return {};
+  }
+  try {
+    const auto bytes = dao::content::read_entry_payload(manager.root() / candidate.container,
+                                                        candidate.name);
+    const auto material = dao::world::parse_mao(bytes, candidate.name);
+    for (const auto& binding : material.textures) {
+      if (binding.name == binding_name) {
+        return binding.resname;
+      }
+    }
+  } catch (const std::exception&) {
+    return {};
+  }
+  return {};
+}
+
 /// Head recipe (``.mor``) of one actor: meshes, the tint ids of its skin, eyes
 /// and hair, and the FaceM1 material overrides (diffuse / age maps + weights).
 struct HeadMorph {
@@ -2851,6 +2878,127 @@ struct Batch {
   std::vector<std::uint32_t> indices;
 };
 
+/// Convert a DAO PC normal map (DXT5nm: X in alpha, Y in the grayscale RGB
+/// channel, Z reconstructed) into an ordinary RGB tangent-space normal map so
+/// blending and sampling can use the standard decode.
+void unpack_dxt5nm_normal(dao::render::Texture& texture) {
+  for (std::size_t pixel = 0; pixel + 3 < texture.rgba.size(); pixel += 4) {
+    const float x = static_cast<float>(texture.rgba[pixel + 3]) / 127.5F - 1.0F;
+    const float y = static_cast<float>(texture.rgba[pixel + 1]) / 127.5F - 1.0F;
+    const float z = std::sqrt(std::max(0.0F, 1.0F - x * x - y * y));
+    texture.rgba[pixel + 0] =
+        static_cast<std::uint8_t>(std::clamp((x * 0.5F + 0.5F) * 255.0F + 0.5F, 0.0F, 255.0F));
+    texture.rgba[pixel + 1] =
+        static_cast<std::uint8_t>(std::clamp((y * 0.5F + 0.5F) * 255.0F + 0.5F, 0.0F, 255.0F));
+    texture.rgba[pixel + 2] =
+        static_cast<std::uint8_t>(std::clamp((z * 0.5F + 0.5F) * 255.0F + 0.5F, 0.0F, 255.0F));
+    texture.rgba[pixel + 3] = 255;
+  }
+}
+
+/// Perturb a batch's vertex normals with a tangent-space normal map. The
+/// software and Vulkan backends evaluate lighting per vertex from the view-space
+/// normal, so sampling the map at each vertex's UV gives the face/brow/age
+/// normal detail a real shading response without changing the vertex format.
+void apply_vertex_normal_map(Batch& batch, const dao::render::Texture& normal_map) {
+  if (batch.vertices.size() < 3 || batch.indices.size() < 3 || normal_map.width <= 0 ||
+      normal_map.height <= 0) {
+    return;
+  }
+  using Vec3 = std::array<float, 3>;
+  const auto subtract = [](const Vec3& a, const Vec3& b) { return Vec3{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
+  const auto add = [](Vec3& a, const Vec3& b) { a[0] += b[0]; a[1] += b[1]; a[2] += b[2]; };
+  const auto scale = [](const Vec3& a, float s) { return Vec3{a[0] * s, a[1] * s, a[2] * s}; };
+  const auto dot = [](const Vec3& a, const Vec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  const auto cross = [](const Vec3& a, const Vec3& b) {
+    return Vec3{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0]};
+  };
+  const auto normalize = [&](Vec3 v) {
+    const float length = std::sqrt(dot(v, v));
+    if (length > 1e-8F) {
+      v[0] /= length;
+      v[1] /= length;
+      v[2] /= length;
+    }
+    return v;
+  };
+  std::vector<Vec3> tangent(batch.vertices.size(), Vec3{0.0F, 0.0F, 0.0F});
+  std::vector<Vec3> bitangent(batch.vertices.size(), Vec3{0.0F, 0.0F, 0.0F});
+  for (std::size_t triangle = 0; triangle + 2 < batch.indices.size(); triangle += 3) {
+    const auto ia = batch.indices[triangle + 0];
+    const auto ib = batch.indices[triangle + 1];
+    const auto ic = batch.indices[triangle + 2];
+    if (ia >= batch.vertices.size() || ib >= batch.vertices.size() ||
+        ic >= batch.vertices.size()) {
+      continue;
+    }
+    const auto& a = batch.vertices[ia];
+    const auto& b = batch.vertices[ib];
+    const auto& c = batch.vertices[ic];
+    const Vec3 p0{a.px, a.py, a.pz};
+    const Vec3 p1{b.px, b.py, b.pz};
+    const Vec3 p2{c.px, c.py, c.pz};
+    const Vec3 e1 = subtract(p1, p0);
+    const Vec3 e2 = subtract(p2, p0);
+    const float du1 = b.u - a.u;
+    const float dv1 = b.v - a.v;
+    const float du2 = c.u - a.u;
+    const float dv2 = c.v - a.v;
+    const float determinant = du1 * dv2 - du2 * dv1;
+    if (std::fabs(determinant) < 1e-10F) {
+      continue;
+    }
+    const float inverse = 1.0F / determinant;
+    const Vec3 tri_tangent =
+        scale(subtract(scale(e1, dv2), scale(e2, dv1)), inverse);
+    const Vec3 tri_bitangent =
+        scale(subtract(scale(e2, du1), scale(e1, du2)), inverse);
+    add(tangent[ia], tri_tangent);
+    add(tangent[ib], tri_tangent);
+    add(tangent[ic], tri_tangent);
+    add(bitangent[ia], tri_bitangent);
+    add(bitangent[ib], tri_bitangent);
+    add(bitangent[ic], tri_bitangent);
+  }
+  for (std::size_t index = 0; index < batch.vertices.size(); ++index) {
+    auto& vertex = batch.vertices[index];
+    Vec3 normal = normalize(Vec3{vertex.nx, vertex.ny, vertex.nz});
+    if (normal[0] == 0.0F && normal[1] == 0.0F && normal[2] == 0.0F) {
+      continue;
+    }
+    Vec3 t = tangent[index];
+    t = subtract(t, scale(normal, dot(normal, t)));
+    if (dot(t, t) < 1e-12F) {
+      continue;
+    }
+    t = normalize(t);
+    Vec3 b = cross(normal, t);
+    if (dot(b, bitangent[index]) < 0.0F) {
+      b = scale(b, -1.0F);
+    }
+    float u = vertex.u - std::floor(vertex.u);
+    float v = vertex.v - std::floor(vertex.v);
+    const int sx = std::clamp(static_cast<int>(u * static_cast<float>(normal_map.width)), 0,
+                              normal_map.width - 1);
+    const int sy = std::clamp(static_cast<int>(v * static_cast<float>(normal_map.height)), 0,
+                              normal_map.height - 1);
+    const auto* texel = normal_map.rgba.data() +
+                        (static_cast<std::size_t>(sy) * normal_map.width + sx) * 4;
+    const Vec3 tangent_normal{
+        static_cast<float>(texel[0]) / 127.5F - 1.0F,
+        static_cast<float>(texel[1]) / 127.5F - 1.0F,
+        static_cast<float>(texel[2]) / 127.5F - 1.0F};
+    const Vec3 perturbed = normalize(
+        Vec3{tangent_normal[0] * t[0] + tangent_normal[1] * b[0] + tangent_normal[2] * normal[0],
+             tangent_normal[0] * t[1] + tangent_normal[1] * b[1] + tangent_normal[2] * normal[1],
+             tangent_normal[0] * t[2] + tangent_normal[1] * b[2] + tangent_normal[2] * normal[2]});
+    vertex.nx = perturbed[0];
+    vertex.ny = perturbed[1];
+    vertex.nz = perturbed[2];
+  }
+}
+
 struct Accumulator {
   std::vector<dao::render::Vertex> vertices;
   std::vector<std::uint32_t> indices;
@@ -3420,6 +3568,8 @@ struct Accumulator {
     std::string eye_tint;
     std::string face_diffuse_override;
     std::string face_age_diffuse_override;
+    std::string face_normal_override;
+    std::string face_age_normal_override;
     float face_age_weight = 0.0F;
     std::array<std::array<float, 4>, 10> face_tint_mask_colours{};
     bool has_face_tint_mask_colours = false;
@@ -3699,6 +3849,62 @@ struct Accumulator {
         item.tint_luminance = batch.tint_luminance;
         item.colour = batch.colour;
         items.push_back(item);
+        if (face_material && !batch.vertices.empty()) {
+          auto dds_name = [](std::string raw) {
+            std::transform(raw.begin(), raw.end(), raw.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (raw.size() < 4 || raw.compare(raw.size() - 4, 4, "dds") != 0) {
+              raw += ".dds";
+            }
+            return raw;
+          };
+          std::string normal_name = face_normal_override;
+          if (normal_name.empty()) {
+            normal_name = material_texture_name(manager, name, "mml_tNormalMap");
+          }
+          dao::render::Texture normal_map;
+          if (!normal_name.empty() &&
+              load_dds_resource(manager, dds_name(normal_name), normal_map)) {
+            unpack_dxt5nm_normal(normal_map);
+            if (!face_age_normal_override.empty() && face_age_weight > 0.0F) {
+              dao::render::Texture age_normal;
+              if (load_dds_resource(manager, dds_name(face_age_normal_override), age_normal) &&
+                  age_normal.width == normal_map.width &&
+                  age_normal.height == normal_map.height) {
+                unpack_dxt5nm_normal(age_normal);
+                const float weight = std::clamp(face_age_weight, 0.0F, 1.0F);
+                const float inverse = 1.0F - weight;
+                for (std::size_t pixel = 0;
+                     pixel + 3 < normal_map.rgba.size() &&
+                     pixel + 3 < age_normal.rgba.size();
+                     pixel += 4) {
+                  float vector[3]{};
+                  for (int channel = 0; channel < 3; ++channel) {
+                    const float base_value =
+                        static_cast<float>(normal_map.rgba[pixel + channel]) / 127.5F - 1.0F;
+                    const float age_value =
+                        static_cast<float>(age_normal.rgba[pixel + channel]) / 127.5F - 1.0F;
+                    vector[channel] = base_value * inverse + age_value * weight;
+                  }
+                  const float length = std::sqrt(vector[0] * vector[0] + vector[1] * vector[1] +
+                                                 vector[2] * vector[2]);
+                  if (length < 1e-5F) {
+                    vector[2] = 1.0F;
+                  } else {
+                    for (int channel = 0; channel < 3; ++channel) {
+                      vector[channel] /= length;
+                    }
+                  }
+                  for (int channel = 0; channel < 3; ++channel) {
+                    normal_map.rgba[pixel + channel] = static_cast<std::uint8_t>(std::clamp(
+                        (vector[channel] * 0.5F + 0.5F) * 255.0F + 0.5F, 0.0F, 255.0F));
+                  }
+                }
+              }
+            }
+            apply_vertex_normal_map(batch, normal_map);
+          }
+        }
         dao::render::MeshData mesh;
         mesh.indices = std::move(batch.indices);
         mesh.vertices = std::move(batch.vertices);
@@ -7039,6 +7245,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         live_body->eye_tint = morph.eye_tint;
         live_body->face_diffuse_override = morph.face_diffuse;
         live_body->face_age_diffuse_override = morph.face_age_diffuse;
+        live_body->face_normal_override = morph.face_normal;
+        live_body->face_age_normal_override = morph.face_age_normal;
         live_body->face_age_weight = morph.face_age_weight;
         live_body->face_tint_mask_colours = morph.tint_mask_colours;
         live_body->has_face_tint_mask_colours = morph.has_tint_mask_colours;

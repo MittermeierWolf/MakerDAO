@@ -2977,6 +2977,18 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.24 — face normal maps)
+
+- DAO PC DXT5nm normal maps decoded (X in alpha, Y in RGB grayscale, Z
+  reconstructed); `.mor` `mml_tNormalMap` / `mml_tAgeNormalMap` loaded and age
+  blended by `face_age_weight`; face-batch vertex normals perturbed from
+  per-vertex tangent frames and normal-map UV samples. Verified 113410 at 5 s:
+  RGB mis-decode (`hannah_normals.bmp`) went dark/mottled on Hannah's profile;
+  DXT5nm decode (`hannah_normals2.bmp`) natural. Per-vertex only; per-pixel,
+  brow/stubble normals, specular and BSSRDF remain open.
+- **Validation:** `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ### Completed (phase 44.23 — eyebrows and facial hair/stubble)
 
 - `read_head_morph` parses FaceM1 `g_vFacialHairWeights` (brow and
