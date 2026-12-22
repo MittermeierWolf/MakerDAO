@@ -132,12 +132,19 @@ Still open (same actor): hands, and pale hands. About the hands: the
 separate mesh. Tinting that whole material would recolor the fabric; the right thing is to
 multiply by the tint mask channel (`mml_tTintMask`).
 
-**Implemented**: `DrawItem.tint_mask` (sampled at the same UV; channel R is the
-blend weight between raw texel and tinted texel, in the software backend), and
-`dao-area-view` loads `mml_tTintMask` from the material and applies it to the whole
-`Character.mat` family — the mask decides which texels are skin, so the fabric stays
-intact. Result: 6 tinted materials on the actor, hands in a pale skin tone and
-clothing with the correct colors (verified in the frame).
+**Implemented**: `DrawItem.tint_mask` (sampled at the same UV; **channel A
+(alpha)** is the blend weight between raw texel and tinted texel, in both
+backends), and `dao-area-view` loads `mml_tTintMask` from the material and
+applies it to the whole `Character.mat` family — the mask decides which texels
+are skin, so the fabric stays intact. Result: 6 tinted materials on the actor,
+hands in a pale skin tone and clothing with the correct colors (verified in
+the frame). Correction (phase 44.25): the earlier note above said channel R;
+the mask's RGB channels are clothing **dye** masks (`pf_cth_coma_0t` encodes
+R/G/B garment panels, all black on `pf_rob_mora_0t`), and the exposed-skin
+weight is the **alpha** channel (`pf_rob_mora_0t` alpha paints the hand, chest
+and neckline islands). Using R left body skin untinted (`pf_rob_mora_0t` has
+R=0) while the face carried its skin palette, which is the head/body colour
+mismatch on Morrigan and other NPCs.
 
 ## Open problems in actor rendering (measured, not resolved)
 

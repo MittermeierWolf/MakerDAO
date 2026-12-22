@@ -572,6 +572,21 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.25 — skin tint mask alpha and brow/beard region split
+
+- `DrawItem.tint_mask` samples the **alpha** channel (exposed-skin weight),
+  matching `Character.mat` masks (`pf_rob_mora_0t` RGB=0, alpha=skin;
+  `pf_cth_coma_0t` RGB=dye panels); updates software `render.cpp` and Vulkan
+  `dao_simple.frag`. Fixes pale exposed-skin bodies vs tinted face/neck on
+  Morrigan and other NPCs.
+- Split `uh_hed_stb_0t` at row 120: rows <=120 drive the brow weight vector,
+  rows >120 the beard/stubble weight vector, so brow weights do not paint the
+  lower-channel beard region (Morrigan's G-channel soul-patch ghost hair).
+- **Verified:** `113410` at 5 s with Morrigan in the party
+  (`morrigan_fix2.bmp`): face/neck and chest/arm skin match; parsed hair
+  debug prints `brow=(0,0.68,0,0)` for Morrigan. `ctest` 41/41, `pytest` 457
+  passed / 17 skipped, `compare_cutplay --limit 30` 0 mismatches.
+
 ## Phase 44.24 — face normal maps (DXT5nm decode, vertex-normal shading)
 
 - Unpack DAO PC DXT5nm normal maps (`X` in alpha, `Y` in RGB grayscale, `Z`

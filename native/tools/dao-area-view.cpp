@@ -2093,6 +2093,16 @@ struct HeadMorph {
                  morph.face_diffuse.c_str(), morph.face_age_diffuse.c_str(),
                  morph.face_age_weight);
   }
+  if (std::getenv("DAO_MORPH_DEBUG") != nullptr && morph.has_facial_hair) {
+    std::fprintf(stderr,
+                 "morph %s hair colour=(%g,%g,%g) brow=(%g,%g,%g,%g) beard=(%g,%g,%g,%g)\n",
+                 entry.c_str(), morph.facial_hair_colour[0], morph.facial_hair_colour[1],
+                 morph.facial_hair_colour[2], morph.facial_hair_weights[0][0],
+                 morph.facial_hair_weights[0][1], morph.facial_hair_weights[0][2],
+                 morph.facial_hair_weights[0][3], morph.facial_hair_weights[1][0],
+                 morph.facial_hair_weights[1][1], morph.facial_hair_weights[1][2],
+                 morph.facial_hair_weights[1][3]);
+  }
   return morph;
 }
 
@@ -3803,10 +3813,17 @@ struct Accumulator {
                   float beard_mask = 0.0F;
                   for (int channel = 0; channel < 4; ++channel) {
                     const float sample = static_cast<float>(texel[channel]) / 255.0F;
-                    brow_mask += sample * std::clamp(
-                        facial_hair_weights[0][static_cast<std::size_t>(channel)], 0.0F, 1.0F);
-                    beard_mask += sample * std::clamp(
-                        facial_hair_weights[1][static_cast<std::size_t>(channel)], 0.0F, 1.0F);
+                    if (sy <= 120) {
+                      // Rows 83..120 hold the eyebrow strokes in all four
+                      // channels of uh_hed_stb_0t; the lower rows are beard
+                      // region masks (R jaw/chin, G soul patch, B mustache,
+                      // A sideburn/cheek).
+                      brow_mask += sample * std::clamp(
+                          facial_hair_weights[0][static_cast<std::size_t>(channel)], 0.0F, 1.0F);
+                    } else {
+                      beard_mask += sample * std::clamp(
+                          facial_hair_weights[1][static_cast<std::size_t>(channel)], 0.0F, 1.0F);
+                    }
                   }
                   const float mask = std::clamp(brow_mask + beard_mask, 0.0F, 1.0F);
                   if (mask <= 0.0F) {

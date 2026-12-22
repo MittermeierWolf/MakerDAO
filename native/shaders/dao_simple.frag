@@ -32,7 +32,7 @@ void main() {
     if (push.info.w > 1.5) {
       // Skin is painted inside the clothing atlas: the mask says how much of the
       // tint applies per texel, exactly as the software reference blends it.
-      float weight = texture(tint_mask, fract(in_uv)).r;
+      float weight = texture(tint_mask, fract(in_uv)).a;
       base = texel.rgb * (vec3(1.0) + (tint - vec3(1.0)) * weight);
     } else if (push.info.w > 0.5) {
       // Hair shells carry a mask, not a diffuse: brightness is the strand

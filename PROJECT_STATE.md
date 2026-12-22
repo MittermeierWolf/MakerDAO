@@ -2977,6 +2977,18 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.25 — skin tint mask alpha and brow/beard split)
+
+- `tint_mask` skin weight now uses the **alpha** channel (not red) in software
+  and Vulkan (`Character.mat` RGB = clothing dye masks, alpha = exposed-skin
+  weight); fixes pale body skin vs differently coloured face/neck on Morrigan
+  and other NPCs. Split `uh_hed_stb_0t` rows: <=120 eyebrows, >120
+  beard/stubble regions so brow weights don't add a ghost lower-channel patch.
+- **Verified:** `113410` t=5 with Morrigan in party (`morrigan_fix2.bmp`)
+  matched skin; `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches; corrected
+  `docs/native/phase-34-area-actor-scene.md`.
+
 ### Completed (phase 44.24 — face normal maps)
 
 - DAO PC DXT5nm normal maps decoded (X in alpha, Y in RGB grayscale, Z

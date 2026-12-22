@@ -1037,6 +1037,35 @@ diffuse `(0.93,0.23,0.61)`, eye shadow `(0.89,0.44,0.49)`, blush
 as the clothing-style skin weight and tinted it with the global skin colour,
 which both missed lip/eye/blush tints and put skin colour on the lips.
 
+## Skin tint mask channel and brow/beard region split (phase 44.25)
+
+The `Character.mat` family's `mml_tTintMask` texture uses **RGB as clothing dye
+masks** and **alpha as the exposed-skin tint weight** (the fourth tint pairing
+in `Face.mat.xml`: "4th colour pairing is meant specifically for skin
+tinting"). Examples: `pf_rob_mora_0t.dds` has RGB all zero and alpha painting
+the hand, chest/neckline and small exposed-skin islands; `pf_cth_coma_0t.dds`
+has coloured garment panels in RGB; `uh_hed_maka_0t.dds` has lips/eye
+shadow/blush in RGB and the skin mask in alpha. The software and Vulkan
+`tint_mask` branches previously sampled **R**, so clothing with R=0
+(`pf_rob_mora_0t` = Morrigan) never received the body skin tint while the face
+got its `.mor` palette, producing the pale-body / differently coloured
+head-and-neck mismatch across NPCs. Both branches now sample **alpha**
+(software `render.cpp` `mask[3]`; Vulkan `dao_simple.frag` `.a`).
+
+`uh_hed_stb_0t` packs each of its four channels with an eyebrow stroke region
+in rows 83–120 and a lower beard-region mask (R jaw/chin U rows 256–361, G
+small central patch rows 277–305, B mustache rows 205–277, A sideburn/cheek
+rows 121–414). Applying the brow weights to the whole channel also painted
+Morrigan's G-channel lower patch as a ghost moustache/soul patch. The viewer
+now uses `sy <= 120` for the eyebrow weight vector and `sy > 120` for the
+beard/stubble weight vector.
+
+Verified on `113410_hannah_bless.cut` at 5 s with Morrigan in the party:
+face/neck vs exposed chest/arms/hands match again (`morrigan_fix2.bmp`;
+`DAO_MORPH_DEBUG=1` prints parsed hair weights/colours). Remaining skin work:
+per-pixel normal maps, specular/BSSRDF shading, brow normal map and full
+clothing dye tint mapping.
+
 ## Face normal maps: DXT5nm decode and vertex-normal perturbation (phase 44.24)
 
 DAO PC normal maps are DXT5 (`phase 9/21`): the tangent-space X component is
