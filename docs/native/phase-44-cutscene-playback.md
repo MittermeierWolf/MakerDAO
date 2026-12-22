@@ -572,6 +572,17 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.26 — fix `.dds` suffix double-append for morph textures
+
+- `dds_name` compared the last four characters with `"dds"` instead of
+  `".dds"`, turning `uh_hed_stb_0t.dds` into `uh_hed_stb_0t.dds.dds`; the
+  stubble/brow overlay never loaded (and material-bound normal maps with
+  `.dds` were skipped). Fixed the suffix check; `DAO_MORPH_DEBUG` now reports
+  `face hair ... loaded=1 512x512` and the face texture gets the brow/beard
+  channel overlay. Row split (`sy<=120` brows, `>120` beard) kept.
+- **Validation:** `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Phase 44.25 — skin tint mask alpha and brow/beard region split
 
 - `DrawItem.tint_mask` samples the **alpha** channel (exposed-skin weight),

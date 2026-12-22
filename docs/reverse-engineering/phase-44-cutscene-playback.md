@@ -1037,6 +1037,19 @@ diffuse `(0.93,0.23,0.61)`, eye shadow `(0.89,0.44,0.49)`, blush
 as the clothing-style skin weight and tinted it with the global skin colour,
 which both missed lip/eye/blush tints and put skin colour on the lips.
 
+## `.dds` suffix fix and brows loading (phase 44.26)
+
+The `dds_name` helper used while loading morph textures compared the last
+four characters against `"dds"`, but an existing suffix is `".dds"`, so
+`uh_hed_stb_0t.dds` became `uh_hed_stb_0t.dds.dds`. The stubble load therefore
+failed for every character without a `.mor` `mml_tBrowStubble` override, and
+the brow/beard overlay silently never ran (despite `facial_hair_active=1`).
+With the comparison fixed to `".dds"`, `load_dds_resource` loads
+`uh_hed_stb_0t.dds` (512×512), the overlay runs (`DAO_MORPH_DEBUG` logs
+`face hair ... loaded=1`), and material-bound face normal maps with an
+explicit `.dds` also load instead of being skipped. The row split from phase
+44.25 remains (`sy <= 120` brows, `> 120` beard/stubble).
+
 ## Skin tint mask channel and brow/beard region split (phase 44.25)
 
 The `Character.mat` family's `mml_tTintMask` texture uses **RGB as clothing dye

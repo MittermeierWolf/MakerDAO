@@ -2977,6 +2977,15 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.26 — `.dds` suffix fix for brows/normal maps)
+
+- Fixed morph `dds_name` suffix check (`"dds"` → `".dds"`) so
+  `uh_hed_stb_0t.dds` no longer becomes `.dds.dds`; brows/beard overlay now
+  actually loads (`face hair ... loaded=1 512x512`), as do material-bound
+  face normal maps with `.dds`. Verified with `113410` at 5 s with Morrigan
+  in the party; `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ### Completed (phase 44.25 — skin tint mask alpha and brow/beard split)
 
 - `tint_mask` skin weight now uses the **alpha** channel (not red) in software
