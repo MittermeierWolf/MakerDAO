@@ -2882,6 +2882,21 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.9 — ambient NPC loops advance with cut playback)
+
+- **Viewer:** ambient bodies keep `ambient_base_time` (tag-hash phase) and
+  `refresh_cut_bodies_final` calls `set_animation_time(ambient_base_time +
+  cut_time)` on every cut refresh, so their idle/praying/sitting loops animate
+  in stills, `--cut-frames` and interactive cut playback (the interactive cut
+  branch skipped the normal `advance_animation(dt)` sweep). Cut loop wrap
+  resets `cut_play_time`/ambient phase; non-cut interactive playback still
+  advances by `dt`.
+- **Verified:** `--cut-frames 3 --cut-fps 1` produced `ambmove_0000..0002.bmp`
+  (t=1/2/3) with the kneeling woman and seated NPCs on their ambient loops
+  (`native/build/scratch/ambmove_crops.png`); cut sampler data unchanged.
+- **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ### Active
 
 - **Reminder — party selection / cutscene cast:** cut files list every possible
