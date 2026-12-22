@@ -1037,6 +1037,30 @@ diffuse `(0.93,0.23,0.61)`, eye shadow `(0.89,0.44,0.49)`, blush
 as the clothing-style skin weight and tinted it with the global skin colour,
 which both missed lip/eye/blush tints and put skin colour on the lips.
 
+## Facial hair: eyebrows and stubble (phase 44.23)
+
+`Face.mat.xml` declares `g_vFacialHairWeights` (2 `Vector4f`: first = eyebrow
+weights, second = beard/stubble weights), `g_vFacialHairColour`, and
+`mml_tBrowStubble` (default face materials bind `uh_hed_stb_0t.dds`, 512×512
+RGBA). `uh_hed_stb_0t` is a channel-packed hair mask: all channels carry
+eyebrow strokes, R carries the jaw/chin beard U, G a central lip/chin patch,
+B the mustache arch, and A the cheek/sideburn/jaw stubble. `.mor` weights
+pick which channels form the brows and facial hair, e.g. Hannah brow
+`[0,0,0.82,0]` beard `[0,0,0,0]`; Alistair brow `[0,0.69,0,0]` beard
+`[0.59,0.64,0,0]`; Duncan brow `[0,0,1,0]` beard `[0,0,1,1]`.
+
+Viewer implementation (phase 44.23): `read_head_morph` parses
+`g_vFacialHairColour` and `g_vFacialHairWeights` plus any
+`mml_tBrowStubble` override. `ActorBody::finalize` (after age diffuse and
+tint-mask palette) samples the stubble mask at the face texture resolution,
+computes `brow = Σ mask[c] * browWeight[c]` and
+`beard = Σ mask[c] * beardWeight[c]`, clamps their sum, and linearly blends
+the face diffuse toward `g_vFacialHairColour * 255` by that mask. Verified on
+`113410` at 5 s: men and Hannah have natural matching eyebrows with no
+inverted/white mask artifacts (`hannah_hair.bmp`, `DAO_MORPH_DEBUG=1` logs
+`hair=1`). Brow/stubble normal maps (`uh_hed_stb_0n` etc.) and strand
+shading are still ignored.
+
 Viewer implementation (phase 44.22): `read_head_morph` reads
 `mml_vTintMaskColours`; `ActorBody::finalize` bakes the palette into the
 per-actor face diffuse texture for `_hed` materials:

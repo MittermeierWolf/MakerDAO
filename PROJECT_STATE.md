@@ -2977,6 +2977,18 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.23 — eyebrows and facial hair/stubble)
+
+- `read_head_morph` parses FaceM1 `g_vFacialHairWeights` (brow and
+  beard/stubble channel weights), `g_vFacialHairColour` and any
+  `mml_tBrowStubble` override; `ActorBody::finalize` bakes the
+  `uh_hed_stb_0t` RGBA mask channel mix into the face diffuse toward the hair
+  colour after age/palette passes. Verified 113410 at 5 s (`hannah_hair.bmp`):
+  natural eyebrows, no mask artifacts; `hair=1` debug. Normal maps/strand
+  shading still open.
+- **Validation:** `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ### Completed (phase 44.22 — face tint-mask palette)
 
 - `.mor` FaceM1 `mml_vTintMaskColours` (10 vectors: diffuse/specular
