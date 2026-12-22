@@ -598,6 +598,14 @@ Read from DAODecomp:
   now crouched/kneeling in the praying pose instead of standing; the other
   `sit_on_ground` children are seated. The fractional part of the pattern
   values is not yet interpreted beyond floor() for the anim id.
+* Ambient bodies advance **with the cut timeline** (phase 44.9): each ambient
+  body remembers its deterministic starting phase (`ambient_base_time`) and
+  every cut refresh samples `animation_time = ambient_base_time + cut_time`
+  (mod the clip length, with the loop fade), so stills, `--cut-frames` and
+  interactive cut playback all move their idle/praying loops; interactive
+  loop-around resets the cut time to 0 and therefore the ambient phase too.
+  Earlier interactive cut playback skipped the normal `advance_animation(dt)`
+  path, leaving ambient NPCs frozen even though cut actors animated.
 
 ## Head tracking (ActionHeadtracking, type 28) and engine LookAt
 

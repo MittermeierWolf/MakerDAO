@@ -3154,6 +3154,10 @@ struct Accumulator {
     const dao::world::Skeleton* skeleton = nullptr;
     const dao::world::Animation* clip = nullptr;
     double animation_time = 0.0;
+    // Ambient NPCs in cut playback sample their idle/pattern loop at
+    // ambient_base_time + cut_time so they advance with the cut and reset
+    // deterministically on replay/loop.
+    double ambient_base_time = 0.0;
     std::string hair_tint;
     std::string skin_tint;
     std::string eye_tint;
@@ -3462,6 +3466,14 @@ struct Accumulator {
           cut_layers.push_back(ClipLayer{&*config.down_clip, part.time, part.down});
         }
       }
+    }
+
+    void set_animation_time(double time) {
+      if (use_cut_layers) {
+        return;
+      }
+      animation_time = time;
+      advance_animation(0.0);
     }
 
     void advance_animation(double dt) {
@@ -6319,6 +6331,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (cached != idle_cache.end()) {
             live_body->clip = &cached->second;
             live_body->animation_time = phase;
+            live_body->ambient_base_time = phase;
           }
           live_body->finalize(manager, actor_materials);
           live_body->advance_animation(0.0);
@@ -8069,6 +8082,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         body->apply_cut_layers();
       }
     };
+    const auto sync_cut_ambient_time = [&](double time) {
+      for (auto& body : animated_actors) {
+        if (!body || body->cut_actor_index >= 0 || body->use_cut_layers ||
+            body->clip == nullptr) {
+          continue;
+        }
+        body->set_animation_time(body->ambient_base_time + time);
+      }
+    };
     const auto drive_cut_lookat_at = [&](const dao::world::PlaybackSample& smp,
                                           const dao::world::CutScene& scene, double time) {
       if (!cut_scene_data.has_value() || !look_at_resources.has_value() ||
@@ -8180,6 +8202,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // Rebuild the layers so the refreshed LookAt weights/time are applied.
       setup_cut_bodies_base(smp, sample_time, true);
       apply_cut_bodies_with_lookat();
+      sync_cut_ambient_time(sample_time);
     };
     const auto simulate_lookat_to = [&](double target_time) {
       if (!cut_scene_data.has_value() || !cut_requested) {

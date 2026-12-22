@@ -447,6 +447,24 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; Vulkan frame
   `native/build/scratch/ambient_pray_t2.bmp` checked.
 
+## Phase 44.9 — ambient NPC loops advance with cut playback
+
+- Ambient live bodies now store their initial deterministic phase and
+  `dao-area-view` refreshes them with `set_animation_time(ambient_base_time +
+  cut_time)` from `refresh_cut_bodies_final`. The cut playback branch in the
+  interactive loop `continue`s before the normal `advance_animation(dt)` sweep,
+  so without this the ambient crowd stayed frozen on its initial pose while
+  cut actors moved. Stills, `--cut-frames` and interactive playback now all
+  sample the ambient loop from the cut timeline; wrapping the cut resets
+  `cut_play_time` to 0 and thus the ambient phase; normal non-cut interactive
+  playback still uses `advance_animation(dt)`.
+- **Verified:** `--cut-frames 3 --cut-fps 1 --offscreen .../ambmove.bmp`
+  (t=1/2/3) renders with the ambient praying/sitting bodies on their pattern
+  loops; `native/build/scratch/ambmove_crops.png` checked. Sampler digests
+  unchanged.
+- **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Open
 
 - Camera-rig look-at amendments (`looking_at_type` 1/2/3:
