@@ -768,6 +768,58 @@ Read from DAODecomp `src/Conversation/Cutscene.cpp`:
   orientation block is not observable in the sampled corpus. A real
   conversation runtime to feed/consume the turn offset is still future.
 
+## Head-tracking eye-orientation realignment (realignStart / realignCont, phase 44.12)
+
+Read from DAODecomp `src/Conversation/Cutscene.cpp`:
+* `Actor::UpdateBetweenCategories` at category 20 (`fromCategory <= 20 &&
+  toCategory > 20`) calls `GetLookAt()`; if `pose == -1 && previousPose != -1 &&
+  time < 0.0001` it resets to neutral, clears `eyeOffsetRotation`, and sets
+  `realignWanted/realignSkipsToleranceTest/realignForced`. If
+  `HasHeadtrackingAction()` (`0x007D09C0`, true if any type-28 action exists):
+  `time < 0.0001` sets `realignWanted = true`, `realignForced = true`, and when
+  `player->state == 5` also `realignSkipsToleranceTest = true`;
+  `HasRealignContAt(time)` (`0x007D0A50`) sets `realignWanted = true` for any
+  active type-28 action with `realignCont`; then `RealignOrientation(time)`.
+* `Actor::RealignOrientation` (`0x007D0B20`): `realignNow = realignForced ||
+  (time >= nextRealignTime && periodicRealignment)` (`periodicRealignment` is
+  false by default, so cut playback uses forced only); if
+  `movedThisStep && !realignNow` clears `realignWanted`; passes
+  `third = realignWanted ? &offset : null` into `GetModelPlacement`. If
+  `!realignSkipsToleranceTest && !realigned`, compares
+  `fabs(Dot4(newOffset, eyeOffsetRotation))` against
+  `cos(10° * 0.017453279346227646 / 2)` and skips accepting when the existing
+  offset is within the 10° tolerance; `realigned = third != null`;
+  `SetEyePlacement` stores the accepted `eyeOffsetRotation` and sets dirty.
+* `LookAt::GetModelEyePlacement` (`src/Animation/LookAt.cpp:217`) computes the
+  eye offset from the eye hook world rotation:
+  `outUp = conj(eyeRotation=objectOrientation) * hookWorldRotation *
+  s_modelEyeRotation * conj(headController.rotation)`, where
+  `s_modelEyeRotation = FromYawPitchRoll(-180, 0, -90)`. In the skeleton's
+  model space `hookWorldRotation` is `parentWorldRotation * hookLocalRotation`;
+  the `.mmh` `crst` hook local rotation is field 6048 (quaternionf x,y,z,w,
+  alongside field 6047 translation). For `hm_uhm_basa_0.mmh` the rest `Head`
+  world rotation times `s_modelEyeRotation` is identity, which confirms the
+  axes/order.
+* `ActionHeadtracking::Update` (`0x007D0D00`): on `firstFrame`, after
+  `Enable`/`SetTurnSpeedMultiplier`, `realignStart` sets
+  `realignWanted = true`, `realignSkipsToleranceTest = true`,
+  `realignForced = true`, then calls `RealignOrientation(start + tLocal)`.
+  Target placement comes from the target actor's `GetModelPlacement`; substeps
+  call `LookAt::Apply(step, false)` at the cut FPS and set `movedThisStep = 1`.
+* Viewer implementation (phase 44.12): `dao-area-view.cpp` parses hook rotation
+  (6048), stores `eye_hook_model_rotation` from each posed skeleton parent,
+  keeps per-LookAt `eye_offset_rotation`/realign flags, runs the category-20
+  realign boundary for every actor with a type-28 track (including the initial
+  t=0 update and realignCont active windows), applies `realignStart` at action
+  start, and sets `eye_orientation = actorOrientation * eyeOffsetRotation`
+  before `RecomputeTargetRotation`. `DAO_LOOKAT_DEBUG` prints the realign
+  state/offset. Verified on `113410_hannah_bless.cut` (PLAYER t=2 offset
+  `(-0.0095, 0.0179, 0.0107, 0.9997)` ≈ 1.1°) and
+  `400668_friend_leaves.cut` (PLAYER/OWNER/coa100cr_nidafriend with
+  realignStart+realignCont=255); frames render normally in software and Vulkan.
+* CLI fix: `--party` without a value now reports the expected comma-separated
+  active-party syntax instead of being treated as an unknown argument.
+
 ## Recorded unknowns
 
 - Exact layering/category precedence when several actions write the same
@@ -780,10 +832,11 @@ Read from DAODecomp `src/Conversation/Cutscene.cpp`:
   install but DAODecomp has no frame-buffer/shader renderer implementation to
   port 1:1. Head tracking (28) is implemented (phase 44.6) with the real
   `humanoid_overlay.anb` head/neck and eye clips; its
-  `realignStart`/`realignCont` actor eye-orientation realignment is not
-  applied; without a crust hook the viewer falls back to skeleton
-  `eyeLookAt`/`eyeLookAtBase` rather than the engine's false return (actor
-  position).
+  `realignStart`/`realignCont` actor eye-orientation realignment is implemented
+  in phase 44.12 (hook rotation field 6048, eyeOffsetRotation, category-20
+  boundary, 10° tolerance and forced sticky realign); without a crust hook the
+  viewer falls back to skeleton `eyeLookAt`/`eyeLookAtBase` rather than the
+  engine's false return (actor position).
 * Voice playback, lip-sync/facial animation (`ActionSpeakLine` 23 / `AnimateFace`
   44 with FaceFX `.fxe`/`.fxa`) are implemented in the viewer (phase 44.4);
   `_f` suffix existence uses an FSB sample-presence proxy for the un-decoded

@@ -553,6 +553,30 @@ using LaVec = std::array<double, 3>;
   return quat_mul_xyzw(quat_mul_xyzw(z, x), y);
 }
 
+/// Convert a row-major 3x4 pose's rotation block to the engine quaternion
+/// convention (x, y, z, w). Used for the crust-hook eye orientation.
+[[nodiscard]] LaQuat la_quat_from_pose(const double* pose) {
+  const double m00 = pose[0], m01 = pose[1], m02 = pose[2];
+  const double m10 = pose[3], m11 = pose[4], m12 = pose[5];
+  const double m20 = pose[6], m21 = pose[7], m22 = pose[8];
+  const double trace = m00 + m11 + m22;
+  LaQuat q{0.0, 0.0, 0.0, 1.0};
+  if (trace > 0.0) {
+    const double s = std::sqrt(trace + 1.0) * 2.0;
+    q = {(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s};
+  } else if (m00 > m11 && m00 > m22) {
+    const double s = std::sqrt(1.0 + m00 - m11 - m22) * 2.0;
+    q = {0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s};
+  } else if (m11 > m22) {
+    const double s = std::sqrt(1.0 + m11 - m00 - m22) * 2.0;
+    q = {(m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s};
+  } else {
+    const double s = std::sqrt(1.0 + m22 - m00 - m11) * 2.0;
+    q = {(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s};
+  }
+  return la_normalize(q);
+}
+
 [[nodiscard]] LaVec la_get_y_axis(const LaQuat& q) {
   const double x = q[0], y = q[1], z = q[2], w = q[3];
   return {(x * y - w * z) * 2.0, 1.0 - (x * x + z * z) * 2.0, (z * y + x * w) * 2.0};
@@ -622,6 +646,15 @@ struct LookAtState {
   double action_start = 0.0;
   double look_at_time = 0.0;
   bool action_first_frame = true;
+  // Engine Actor::realignStart/realignCont state (phase 44.12):
+  // eyeOffsetRotation, tolerance gate and the category-20 boundary forced
+  // realignment path from Actor::UpdateBetweenCategories/RealignOrientation.
+  LaQuat eye_offset_rotation{0.0, 0.0, 0.0, 1.0};
+  bool realign_wanted = false;
+  bool realign_skips_tolerance = false;
+  bool realign_forced = false;
+  bool realigned = false;
+  double next_realign_time = 0.0;
 };
 
 struct LaGdaTable {
@@ -1026,6 +1059,43 @@ void la_enable(LookAtState& look_at, const LookAtResources& resources) {
   }
 }
 
+/// Engine Actor::RealignOrientation (0x007D0B20).  Uses the already-computed
+/// model-space eye hook orientation and the current LookAt head controller
+/// rotation; `time` is the player clock (forced realigns are sticky).
+void la_realign_orientation(LookAtState& look_at, const LaQuat& hook_model_rotation,
+                            double time) {
+  static const LaQuat s_model_eye_rotation =
+      la_from_yaw_pitch_roll(-180.0, 0.0, -90.0);
+  bool realign_now = false;
+  if (look_at.realign_forced) {
+    realign_now = true;
+    look_at.next_realign_time += 1.0;
+  }
+  (void)realign_now;
+  (void)time;
+  if (!look_at.realign_wanted || !look_at.parts_initialized) {
+    return;
+  }
+  // GetModelEyePlacement: hookWorldRotation * s_modelEyeRotation *
+  // conjugate(headController.rotation), expressed in model space (the object
+  // orientation cancels against conjugate(eyeRotation) in the engine).
+  LaQuat offset = la_normalize(quat_mul_xyzw(
+      quat_mul_xyzw(hook_model_rotation, s_model_eye_rotation),
+      la_conjugate(look_at.parts[1].rotation)));
+  bool accept = true;
+  if (!look_at.realign_skips_tolerance && !look_at.realigned) {
+    const double d = std::fabs(la_dot4(offset, look_at.eye_offset_rotation));
+    const double half = 10.0 * 0.017453279346227646 * 0.5;
+    if (std::cos(half) < d) {
+      accept = false;
+    }
+  }
+  look_at.realigned = accept;
+  if (accept) {
+    look_at.eye_offset_rotation = offset;
+  }
+}
+
 void la_set_eye_and_target(LookAtState& look_at, const LaTarget& target) {
   look_at.eye_position = target.eye_position;
   look_at.eye_orientation = target.eye_orientation;
@@ -1039,6 +1109,7 @@ void la_set_eye_and_target(LookAtState& look_at, const LaTarget& target) {
 struct CrustHookTransform {
   std::string parent_node;
   std::array<double, 3> translation{0.0, 0.0, 0.0};
+  LaQuat rotation{0.0, 0.0, 0.0, 1.0};
 };
 
 void la_walk_crust_hooks(const dao::gff4::Struct4& node, const std::string& parent_name,
@@ -1062,27 +1133,27 @@ void la_walk_crust_hooks(const dao::gff4::Struct4& node, const std::string& pare
   }
   if (is_hook && hook_field->value.kind == dao::gff4::ValueKind::integer &&
       static_cast<int>(hook_field->value.integer) == wanted_hook) {
-    const auto find_translation = [](const dao::gff4::Struct4& current,
-                                     const auto& self,
-                                     std::array<double, 3>& out) -> bool {
-      const auto* trsl = current.get(6047);
-      if (trsl != nullptr && trsl->value.kind == dao::gff4::ValueKind::numbers &&
-          trsl->value.numbers.size() >= 3) {
-        for (int i = 0; i < 3; ++i) {
-          out[static_cast<std::size_t>(i)] = trsl->value.numbers[static_cast<std::size_t>(i)];
-        }
+    // crst hook local transform: label 6047 translation, label 6048 rotation
+    // (quaternionf x,y,z,w).  Search the hook subtree for both vectors.
+    const auto find_vector = [](const dao::gff4::Struct4& current,
+                                const auto& self, int label,
+                                std::vector<double>& out) -> bool {
+      const auto* field = current.get(label);
+      if (field != nullptr && field->value.kind == dao::gff4::ValueKind::numbers &&
+          !field->value.numbers.empty()) {
+        out = field->value.numbers;
         return true;
       }
-      for (const auto& field : current.fields) {
-        const auto& value = field.value;
+      for (const auto& child : current.fields) {
+        const auto& value = child.value;
         if (value.kind == dao::gff4::ValueKind::struct_value && value.structure &&
-            self(*value.structure, self, out)) {
+            self(*value.structure, self, label, out)) {
           return true;
         }
         if (value.kind == dao::gff4::ValueKind::list) {
           for (const auto& item : value.list) {
             if (item.kind == dao::gff4::ValueKind::struct_value && item.structure &&
-                self(*item.structure, self, out)) {
+                self(*item.structure, self, label, out)) {
               return true;
             }
           }
@@ -1090,9 +1161,20 @@ void la_walk_crust_hooks(const dao::gff4::Struct4& node, const std::string& pare
       }
       return false;
     };
-    std::array<double, 3> translation{0.0, 0.0, 0.0};
-    if (find_translation(node, find_translation, translation)) {
-      result = CrustHookTransform{parent_name, translation};
+    std::vector<double> translation;
+    if (find_vector(node, find_vector, 6047, translation) && translation.size() >= 3) {
+      std::array<double, 3> values{0.0, 0.0, 0.0};
+      for (int i = 0; i < 3; ++i) {
+        values[static_cast<std::size_t>(i)] = translation[static_cast<std::size_t>(i)];
+      }
+      LaQuat rotation{0.0, 0.0, 0.0, 1.0};
+      std::vector<double> rotation_values;
+      if (find_vector(node, find_vector, 6048, rotation_values) &&
+          rotation_values.size() >= 4) {
+        rotation = la_normalize({rotation_values[0], rotation_values[1],
+                                 rotation_values[2], rotation_values[3]});
+      }
+      result = CrustHookTransform{parent_name, values, rotation};
       return;
     }
   }
@@ -3182,6 +3264,9 @@ struct Accumulator {
     int eye_node_index = -1;
     std::array<double, 3> eye_local{0.0, 0.0, 0.0};
     bool has_eye_node = false;
+    LaQuat eye_hook_local_rotation{0.0, 0.0, 0.0, 1.0};
+    LaQuat eye_hook_model_rotation{0.0, 0.0, 0.0, 1.0};
+    bool has_eye_model_rotation = false;
     // Real LookAt eye hook: .mmh `crst` hook 5 (CrustHook1, child of Head);
     // fallback hook 6 then 1 per LookAt::GetModelEyePlacement.
     bool has_eye_hook = false;
@@ -3266,6 +3351,8 @@ struct Accumulator {
         return;
       }
       const auto& nodes = skeleton->nodes;
+      has_eye_node = false;
+      has_eye_model_rotation = false;
       std::vector<std::array<double, 3>> translations(nodes.size());
       std::vector<std::array<double, 4>> rotations(nodes.size());
       std::vector<std::array<double, 3>> bind_translations(nodes.size());
@@ -3398,6 +3485,10 @@ struct Accumulator {
               parent_pose[3] * tx + parent_pose[4] * ty + parent_pose[5] * tz + parent_pose[10],
               parent_pose[6] * tx + parent_pose[7] * ty + parent_pose[8] * tz + parent_pose[11]};
           has_eye_node = true;
+          const LaQuat parent_rotation = la_quat_from_pose(parent_pose.data());
+          eye_hook_model_rotation =
+              la_normalize(quat_mul_xyzw(parent_rotation, eye_hook_local_rotation));
+          has_eye_model_rotation = true;
         }
       } else {
         if (eye_node_index < 0) {
@@ -3421,6 +3512,8 @@ struct Accumulator {
           const auto& eye_pose = worlds[static_cast<std::size_t>(eye_node_index)];
           eye_local = {eye_pose[9], eye_pose[10], eye_pose[11]};
           has_eye_node = true;
+          eye_hook_model_rotation = la_quat_from_pose(eye_pose.data());
+          has_eye_model_rotation = true;
         }
       }
       const auto matrices = dao::world::skin_matrices(*skeleton, worlds);
@@ -4831,7 +4924,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         co_return 2;
       }
       cut_roles.emplace_back(spec.substr(0, equals), spec.substr(equals + 1));
-    } else if (argument == "--party" && index + 1 < argc) {
+    } else if (argument == "--party") {
+      if (index + 1 >= argc || std::string_view(argv[index + 1]).starts_with("--")) {
+        std::cerr << "dao-area-view: --party expects a comma-separated active party in slot "
+                     "order, e.g. --party player_placeholder_human_m,gen00fl_alistair,"
+                     "gen00fl_dog (slot 0 is the leader; companions start at slot 1)\n";
+        co_return 2;
+      }
       std::string spec = argv[++index];
       std::size_t start = 0;
       while (start <= spec.size()) {
@@ -6447,6 +6546,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               live_body->eye_hook_parent = hook->parent_node;
               live_body->eye_hook_parent_index = -1;
               live_body->eye_hook_translation = hook->translation;
+              live_body->eye_hook_local_rotation = hook->rotation;
               break;
             }
           }
@@ -8232,8 +8332,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // ActionHeadtracking (type 28). For arbitrary still times the viewer first
     // replays the cut from t=0 at the cut fps so the smoothing state matches.
     double lookat_simulated_time = 0.0;
+    bool lookat_started = false;
     const auto reset_cut_lookat = [&]() {
       lookat_simulated_time = 0.0;
+      lookat_started = false;
       for (auto& body : animated_actors) {
         if (!body) {
           continue;
@@ -8242,6 +8344,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         body->eye_node_index = -1;
         body->has_eye_node = false;
         body->eye_local = {0.0, 0.0, 0.0};
+        body->eye_hook_model_rotation = {0.0, 0.0, 0.0, 1.0};
+        body->has_eye_model_rotation = false;
       }
     };
     const auto setup_cut_bodies_base = [&](const dao::world::PlaybackSample& smp,
@@ -8305,20 +8409,47 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const dao::world::CutTrack* active_track = nullptr;
         int active_track_index = -1;
         int track_index = 0;
+        bool has_headtracking_action = false;
+        bool realign_cont_active = false;
         for (const auto& track : scene_actor.tracks) {
-          if (track.type_id == 28 && track.start <= time + 0.0001 &&
-              track.end >= time - 0.0001) {
-            active_track = &track;
-            active_track_index = track_index;
+          if (track.type_id == 28) {
+            has_headtracking_action = true;
+            if (track.start <= time + 0.0001 && track.end >= time - 0.0001) {
+              active_track = &track;
+              active_track_index = track_index;
+              if (track.headtrack_realign_cont) {
+                realign_cont_active = true;
+              }
+            }
           }
           ++track_index;
+        }
+        if (!has_headtracking_action) {
+          continue;
+        }
+        auto& look = body->look_at_state;
+        la_start_parts(look, *look_at_resources);
+        // Actor::UpdateBetweenCategories at category 20:
+        //   time < 0.0001 with any headtracking action sets wanted/forced
+        //   (player state 5 also skips the tolerance test);
+        //   active realignCont tracks keep wanted set;
+        //   RealignOrientation(time) updates eyeOffsetRotation.
+        if (time < 0.0001) {
+          look.realign_wanted = true;
+          look.realign_forced = true;
+          look.realign_skips_tolerance = true;
+        }
+        if (realign_cont_active) {
+          look.realign_wanted = true;
+        }
+        if (body->has_eye_model_rotation) {
+          la_realign_orientation(look, body->eye_hook_model_rotation, time);
         }
         if (active_track == nullptr || !actor_sample.headtrack.has_value()) {
           // The engine leaves LookAt enabled with its last weights when the
           // headtracking action ends; keep the current state/layers.
           continue;
         }
-        auto& look = body->look_at_state;
         const auto& headtrack = *actor_sample.headtrack;
         const bool new_action =
             look.action_track_index != active_track_index ||
@@ -8331,6 +8462,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           la_start_parts(look, *look_at_resources);
           la_enable(look, *look_at_resources);
           la_set_speed_multiplier(look, *look_at_resources, headtrack.turn_speed);
+          // ActionHeadtracking::Update first frame: realignStart forces a
+          // tolerance-free RealignOrientation at start + tLocal.
+          if (headtrack.realign_start) {
+            look.realign_wanted = true;
+            look.realign_skips_tolerance = true;
+            look.realign_forced = true;
+            if (body->has_eye_model_rotation) {
+              la_realign_orientation(look, body->eye_hook_model_rotation, time);
+            }
+          }
         }
         if (look.state == 0) {
           la_start_parts(look, *look_at_resources);
@@ -8372,10 +8513,22 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         LaTarget target;
         target.eye_position = eye_position;
-        target.eye_orientation = actor_sample.orientation;
+        target.eye_orientation =
+            quat_mul_xyzw(actor_sample.orientation, look.eye_offset_rotation);
         target.has_target = has_target;
         target.target_position = target_position;
         la_set_eye_and_target(look, target);
+        if (std::getenv("DAO_LOOKAT_DEBUG") != nullptr) {
+          std::cerr << "lookat realign " << scene_actor.tag << " t=" << time
+                    << " start=" << headtrack.realign_start
+                    << " cont=" << headtrack.realign_cont
+                    << " forced=" << look.realign_forced
+                    << " skips=" << look.realign_skips_tolerance
+                    << " offset=" << look.eye_offset_rotation[0] << ','
+                    << look.eye_offset_rotation[1] << ','
+                    << look.eye_offset_rotation[2] << ','
+                    << look.eye_offset_rotation[3] << '\n';
+        }
         const double local = std::max(0.0, time - active_track->start);
         while (look.look_at_time + step <= local + 1e-9) {
           look.look_at_time += step;
@@ -8405,6 +8558,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const auto& scene = *cut_scene_data;
       const double fps = scene.fps > 0.0 ? scene.fps : 30.0;
       const double step = 1.0 / fps;
+      if (!lookat_started) {
+        const auto zero_sample = dao::world::sample_playback(
+            scene, 0.0, cut_has_stage ? &*cut_stage_data : nullptr,
+            cut_stage_placement, cut_ground_height, cut_actor_height,
+            conversation_turn_offset);
+        setup_cut_bodies_base(zero_sample, 0.0, false);
+        apply_cut_bodies_with_lookat();
+        drive_cut_lookat_at(zero_sample, scene, 0.0);
+        lookat_started = true;
+      }
       while (lookat_simulated_time + step <= target_time + 1e-9) {
         const double sim_time = lookat_simulated_time + step;
         const auto sim_sample = dao::world::sample_playback(

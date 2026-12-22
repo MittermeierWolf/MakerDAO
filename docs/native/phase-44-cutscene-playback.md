@@ -513,6 +513,26 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `.ffx.xml`/`.fxo` assets in the install); `realignStart`/`realignCont`, real
   party/game-state auto-feed, and script-driven ambient behaviour remain.
 
+## Phase 44.12 — realignStart/realignCont eye-orientation realignment
+
+- Viewer LookAt now implements `Actor::RealignOrientation` and the
+  `ActionHeadtracking` realign flags: `.mmh` hook local rotation field 6048 is
+  parsed alongside translation 6047; per-frame `eye_hook_model_rotation` is
+  built from the posed parent rotation; per-LookAt `eye_offset_rotation`, the
+  category-20 realign boundary (including t=0 and active `realignCont`), 10°
+  tolerance gate, sticky `realignForced`, and `realignStart` at action start
+  are applied. The eye orientation passed to target recomputation is
+  `actorOrientation * eyeOffsetRotation`. `DAO_LOOKAT_DEBUG` reports the
+  realign state/offset.
+- **Verified:** `113410_hannah_bless.cut` t=2 offset for PLAYER is
+  `(-0.0095, 0.0179, 0.0107, 0.9997)` (~1.1°) with normal frames;
+  `400668_friend_leaves.cut` flags `start=1 cont=1` for PLAYER/OWNER/Nida
+  friend updated each frame and rendered normally; Vulkan still
+  `native/build/scratch/realign_vk.bmp` succeeds. `--party` with no value now
+  prints the active-party syntax error.
+- **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Open
 
 - Camera-rig look-at amendments (`looking_at_type` 1/2/3:
