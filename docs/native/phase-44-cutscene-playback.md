@@ -572,6 +572,21 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.27 — walk-mode player face pipeline
+
+- Extracted the `.mor` face layers into shared helpers (`FaceShadeInputs`,
+  `bake_morph_face_texture`, `apply_morph_face_normal_map`,
+  `is_face_material_name`) and wired `build_player_body` (the `dao-game`
+  `--player` walking body path) to them: age diffuse, tint-mask palette,
+  brow/beard mask with row-120 split, and DXT5nm normal-map vertex shading.
+  Baked textures are owned by `PlayerBody::morph_textures`; palette-baked
+  faces skip the clothing alpha skin mask.
+- Verified `bhn100ar_castle_cousland --player player_placeholder_human_m`:
+  `player face uh_hed_masa palette=1 hair=1`, eyebrows visible in
+  `walk_player_brows2.bmp` (walk-mode player previously blank in
+  `nobrow.jpg`). `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Phase 44.26 — fix `.dds` suffix double-append for morph textures
 
 - `dds_name` compared the last four characters with `"dds"` instead of

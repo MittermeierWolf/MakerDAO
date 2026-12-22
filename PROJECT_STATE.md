@@ -2977,6 +2977,20 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.27 — walk-mode player face pipeline)
+
+- Shared `.mor` face helpers (`FaceShadeInputs`, `bake_morph_face_texture`,
+  `apply_morph_face_normal_map`) wired into `build_player_body` (the
+  `dao-game --player --interactive` walk player): age diffuse, tint-mask
+  palette, brow/beard mask (row-120 split), and DXT5nm normal-map vertex
+  shading now match cut/ambient actors. `PlayerBody::morph_textures` owns
+  baked face textures; palette-baked faces skip the clothing alpha tint mask.
+- **Verified:** `bhn100ar_castle_cousland --player
+  player_placeholder_human_m`: debug `player face uh_hed_masa palette=1
+  hair=1`, eyebrows visible in `native/build/scratch/walk_player_brows2.bmp`;
+  `ctest` 41/41, `pytest` 457 passed / 17 skipped, `compare_cutplay --limit
+  30` 0 mismatches.
+
 ### Completed (phase 44.26 — `.dds` suffix fix for brows/normal maps)
 
 - Fixed morph `dds_name` suffix check (`"dds"` → `".dds"`) so
