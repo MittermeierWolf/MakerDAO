@@ -2977,6 +2977,19 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.22 — face tint-mask palette)
+
+- `.mor` FaceM1 `mml_vTintMaskColours` (10 vectors: diffuse/specular
+  opacities + diffuse/specular colour pairs for R lips, G eye shadow, B blush,
+  A skin) parsed with `read_head_morph`; baked into the per-actor face
+  diffuse texture in `ActorBody::finalize` with `uh_hed_maka_0t` mask
+  weights (mask R=lips, G=eyes, B=cheeks, A=skin). Skips the clothing-style
+  red-channel skin tint for palette-baked faces.
+- **Verified:** 113410 at 5 s `hannah_palette.bmp`, no artifacts,
+  `DAO_MORPH_DEBUG` logs `palette=1`; `ctest` 41/41, `pytest` 457 passed /
+  17 skipped, `compare_cutplay --limit 30` 0 mismatches. Specular palette
+  pairs, facial hair/stubble, age normal maps and BSSRDF remain open.
+
 ### Completed (phase 44.21 — cutscene area floor, creature heads, aged morph faces)
 
 - **Floor (`ltl400d` Kal'Hirol smith):** the opaque V2.2 Addins copies of

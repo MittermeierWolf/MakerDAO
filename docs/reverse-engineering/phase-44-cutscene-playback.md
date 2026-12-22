@@ -1018,6 +1018,35 @@ Read from DAODecomp `src/Conversation/Cutscene.cpp:4287`
   wraps clip time modulo length for looping nodes (flags bit 0 clear) and
   clamps NoLoop nodes.
 
+## Face tint-mask palette (phase 44.22)
+
+`Face.mat.xml` (`ParameterSet CommonFace`) defines `mml_vTintMaskColours` as
+10 `Vector4f` entries. Entries 0/1 are the diffuse/specular **opacities** for
+the four mask channels (R,G,B,A); entries 2..9 are interleaved diffuse/spec
+colour pairs per channel: R lips (2/3), G eye shadow (4/5), B blush (6/7),
+A skin (8/9). `uh_hed_maka_0t.dds` (512×512) stores those weights: R = lips,
+G = eyelid/eye shadow, B = cheeks/blush, A = exposed skin mask (RGB identity
+verified on the texture; A covers the face/ear/neck islands).
+
+The `.mor` `FaceM1` node carries `mml_vTintMaskColours`; e.g. Hannah has
+opacities `[0,0,0,1]` (skin only, skin diffuse `(0.94,0.86,0.66)` which
+matches `t1_skn_003` field 14006) while NPCs carry makeup values such as
+`df_bdc100cr_amb_f_1`: diffuse opacities `[0.68,0.74,0.86,1]`, lip
+diffuse `(0.93,0.23,0.61)`, eye shadow `(0.89,0.44,0.49)`, blush
+`(0.80,0.42,0.45)`. The old viewer path treated the face mask's *red* channel
+as the clothing-style skin weight and tinted it with the global skin colour,
+which both missed lip/eye/blush tints and put skin colour on the lips.
+
+Viewer implementation (phase 44.22): `read_head_morph` reads
+`mml_vTintMaskColours`; `ActorBody::finalize` bakes the palette into the
+per-actor face diffuse texture for `_hed` materials:
+`factor = 1 + (diffuseColour_c - 1) * (mask_c/255 * opacity_c)` per channel,
+then clears `item.tint_mask`/sets white tint so the clothing-style path does
+not double-apply. `hannah_palette.bmp` verified at 5 s with no artifacts
+(`DAO_MORPH_DEBUG=1` logs `palette=1`). Specular colours/opacities are not
+rendered yet (flat diffuse-only lighting); facial-hair/stubble and age normal
+maps remain open.
+
 ## Area floor, creature heads and aged face maps (phase 44.21)
 
 Three defects exposed by the 418933 Kal'Hirol smith cut and 113410 Hannah's
