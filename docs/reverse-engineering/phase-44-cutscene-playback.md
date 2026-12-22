@@ -489,6 +489,51 @@ Facts read from DAODecomp (GOG 1.05.13263.0):
   `arl110cr_hannah.fev` sha256
   `fbe95fa6082aed61f76ed4f8bc4194e7aa3139ff21dda4893be3dae96a4716b0`.
 
+## Cut actor mapping tags (`.cut` `0x1450` -> `0x1462` mapping tag)
+
+Read from DAODecomp:
+
+* `Conversation::ResolveObjectTag(tag, ownerId, includeInactive, index, found)`
+  (`src/Conversation/CConversation.cpp`, `0x007F2D80`):
+  * `OWNER` -> `ownerId` (the conversation owner; `0xFFFFFFFF` when no
+    conversation);
+  * `PLAYER` -> party leader (`CCParty::leader`);
+  * `HENCH:<resname>` (length > 9, starts with `HENCH`) -> scan
+    `CCParty::activePartyIds` from index 1, return the first creature whose
+    `tagText` equals `<resname>`;
+  * `HENCHMAN <n>` -> active party slot `n` (`activePartyIds[n]`, or -1 when
+    slot >= size, and -1 if it would be `ownerId`);
+  * any other tag -> `CCCreature::FindNearestByTag` on the creature with
+    `ownerId` (or the party leader when the owner is not a creature).
+* `CutscenePlayer::ResolveTag` calls `ResolveObjectTag(tag, ownerId, 0, n,
+  found)`. `CutscenePlayer::Bind()` (`src/Conversation/Cutscene.cpp`,
+  `0x007E36B0`) first resolves `mappingTag` (`0x1462`) unless it starts with
+  `HENCHMAN` (those consume `henchmanCounter` in order); a resolved live
+  object is bound with `BindObjectToActor` (`0x007E30B0`) and its object id is
+  added to `usedObjectIds`. An unresolved tag falls through to `modelResRef`
+  (`0x1452`/template) or `creatureResRef`; a cut-only actor with empty
+  resrefs and `tools_null` therefore stays unbound and draws no model.
+* `CutscenePlayer::MoveHenchmanActorsToEnd` (`0x007D7E00`) processes
+  `HENCHMAN <n>` actors after the fixed cast, sorted by slot character.
+* **Consequence:** the `113410_hannah_bless.cut` file contains actors for every
+  possible companion (`gen00fl_alistair`, `gen00fl_leliana`, `gen00fl_loghain`,
+  `gen00fl_morrigan`, `gen00fl_oghren`, `gen00fl_shale`, `gen00fl_sten`,
+  `gen00fl_wynne`, `gen00fl_zevran`, `HENCH:gen00fl_dog`), all with
+  `mappingTag = HENCH:<name>` and template `tools_null`. The engine only binds
+  the ones in the loaded party's `activePartyIds`; the rest have no model and
+  are invisible. The cut does not encode the active party; that is game state.
+  The viewer therefore hides every `HENCH:`/`HENCHMAN` actor unless a
+  `--cut-role` supplies a template (party selection is a future system).
+* `OWNER` is the conversation owner, which is not stored in the `.cut` as a
+  creature tag. The viewer approximates it by the **nearest active area
+  creature** to the `OWNER` sampled world position, limited to 8 m; in
+  `113410_hannah_bless.cut` that is `arl110cr_hannah` at 0.276 m (next closest
+  creature > 1.7 m). In a 60-cut sample, 50 have an `OWNER` creature within
+  8 m; cuts whose stage is displaced from the area creatures (e.g.
+  `100954.cut` 37.9 m, `115952.cut` 9.8 m) do not identify the conversation
+  owner reliably. A real conversation context (`CutscenePlayer::ownerId`) is
+  needed for those; the cut scene viewer must not invent one.
+
 ## Recorded unknowns
 
 - Exact layering/category precedence when several actions write the same

@@ -4229,6 +4229,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     bool cut_has_stage = false;
     std::map<std::string, dao::world::CubNode> cut_cub_nodes;
     std::map<std::string, std::vector<std::size_t>> cut_actor_by_tag;
+    // Cut actor -> area creature alias established while resolving mapping tags
+    // (OWNER is the nearest area creature; plain tags alias their area object).
+    std::map<std::string, std::size_t> cut_object_alias;
+    // Conditional party actors (HENCH/HENCHMAN) hidden until party selection.
+    std::set<std::size_t> cut_hidden_slots;
     std::map<std::string, std::vector<std::size_t>> cut_actor_by_suffix;
     std::map<std::string, std::size_t> cut_actor_tag_cursor;
     std::map<std::string, std::size_t> cut_actor_suffix_cursor;
@@ -4314,6 +4319,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         return nullptr;
       }
       const std::string wanted = lower_text(object_tag);
+      const auto alias = cut_object_alias.find(wanted);
+      if (alias != cut_object_alias.end() &&
+          alias->second < cut_sample->actors.size()) {
+        return &cut_sample->actors[alias->second];
+      }
       const auto take_next =
           [&](const std::map<std::string, std::vector<std::size_t>>& table,
               std::map<std::string, std::size_t>& cursors) -> const dao::world::ActorSample* {
@@ -4322,6 +4332,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           return nullptr;
         }
         std::size_t& cursor = cursors[wanted];
+        while (cursor < found->second.size() &&
+               cut_hidden_slots.count(found->second[cursor]) != 0) {
+          ++cursor;
+        }
         if (cursor >= found->second.size()) {
           return nullptr;
         }
@@ -4667,12 +4681,35 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     }
     if (cut_sample.has_value()) {
       cut_role_objects.reserve(cut_sample->actors.size());
-      for (const auto& actor : cut_sample->actors) {
-        const std::string tag_lower = lower_text(actor.tag);
-        const auto colon = actor.tag.find(':');
-        const std::string suffix = colon == std::string::npos ? std::string() : actor.tag.substr(colon + 1);
+      for (std::size_t slot = 0; slot < cut_sample->actors.size(); ++slot) {
+        const auto& actor = cut_sample->actors[slot];
+        const std::string actor_tag_trim =
+            trim_nul(actor.tag);
+        const std::string tag_lower = lower_text(actor_tag_trim);
+        const auto colon = actor_tag_trim.find(':');
+        const std::string suffix =
+            colon == std::string::npos ? std::string() : actor_tag_trim.substr(colon + 1);
         const std::string prefix_lower =
-            colon == std::string::npos ? tag_lower : lower_text(actor.tag.substr(0, colon));
+            colon == std::string::npos ? tag_lower
+                                       : lower_text(actor_tag_trim.substr(0, colon));
+        std::string mapping_tag_lower;
+        std::string explicit_template;
+        if (cut_scene_data.has_value() && slot < cut_scene_data->actors.size()) {
+          const auto& scene_actor = cut_scene_data->actors[slot];
+          mapping_tag_lower = lower_text(trim_nul(scene_actor.mapping_tag));
+          explicit_template = trim_nul(scene_actor.template_name);
+          while (!explicit_template.empty() &&
+                 (explicit_template.back() == '\0' || explicit_template.back() == ' ')) {
+            explicit_template.pop_back();
+          }
+          if (explicit_template.size() > 4 &&
+              explicit_template.substr(explicit_template.size() - 4) == ".utc") {
+            explicit_template.resize(explicit_template.size() - 4);
+          }
+          if (explicit_template == "tools_null") {
+            explicit_template.clear();
+          }
+        }
         std::string template_resref;
         bool from_role = false;
         for (const auto& [role, utc] : effective_roles) {
@@ -4683,30 +4720,95 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             break;
           }
         }
+        const std::string role_lower = lower_text(template_resref);
+        const bool role_is_placeholder =
+            role_lower.rfind("player_placeholder", 0) == 0;
+        const bool conditional_hench =
+            mapping_tag_lower.rfind("hench:", 0) == 0 ||
+            mapping_tag_lower.rfind("henchman ", 0) == 0 ||
+            tag_lower.rfind("hench:", 0) == 0 || tag_lower.rfind("henchman ", 0) == 0;
+        if (conditional_hench && template_resref.empty()) {
+          // Party slots are resolved by CCParty activePartyIds in the engine
+          // (Conversation::ResolveObjectTag); without party selection the
+          // unmapped HENCH* actor has no visible model.
+          cut_hidden_slots.insert(slot);
+          std::cout << "cut hide " << actor_tag_trim
+                    << " (party companion; no active party supplied)\n";
+          continue;
+        }
+        // OWNER resolves to the conversation owner, or nearest plain tag to
+        // it. Without a conversation, bind OWNER to the nearest active area
+        // creature at the actor's sampled world position (Hannah here).
+        const bool owner_mapping = mapping_tag_lower == "owner" || tag_lower == "owner";
+        const AreaObject* area_binding = nullptr;
+        double binding_distance = 0.0;
+        if (owner_mapping) {
+          double best = 1.0e30;
+          for (const auto& candidate : area.objects) {
+            if (candidate.kind != "creature" || !candidate.template_resref) {
+              continue;
+            }
+            if (candidate.active.has_value() && !*candidate.active) {
+              continue;
+            }
+            const double dx = actor.position[0] - candidate.position[0];
+            const double dy = actor.position[1] - candidate.position[1];
+            const double dz = actor.position[2] - candidate.position[2];
+            const double square = dx * dx + dy * dy + dz * dz;
+            if (square < best) {
+              best = square;
+              area_binding = &candidate;
+              binding_distance = std::sqrt(square);
+            }
+          }
+          if (area_binding != nullptr && binding_distance > 8.0) {
+            area_binding = nullptr;
+          }
+        } else if (!mapping_tag_lower.empty() && mapping_tag_lower != "player" &&
+                   mapping_tag_lower.rfind("hench", 0) != 0) {
+          double best = 1.0e30;
+          for (const auto& candidate : area.objects) {
+            if (candidate.kind != "creature" || !candidate.template_resref) {
+              continue;
+            }
+            if (candidate.active.has_value() && !*candidate.active) {
+              continue;
+            }
+            if (lower_text(candidate.tag.value_or("")) != mapping_tag_lower) {
+              continue;
+            }
+            const double dx = actor.position[0] - candidate.position[0];
+            const double dy = actor.position[1] - candidate.position[1];
+            const double dz = actor.position[2] - candidate.position[2];
+            const double square = dx * dx + dy * dy + dz * dz;
+            if (square < best) {
+              best = square;
+              area_binding = &candidate;
+              binding_distance = std::sqrt(square);
+            }
+          }
+        }
+        if (area_binding != nullptr &&
+            (role_lower.empty() || role_is_placeholder)) {
+          const std::string object_tag = lower_text(area_binding->tag.value_or(""));
+          if (!object_tag.empty()) {
+            cut_object_alias[object_tag] = slot;
+            std::cout << "cut map " << actor_tag_trim << " -> " << *area_binding->tag
+                      << " (" << (owner_mapping ? "nearest owner" : "mapping tag") << " "
+                      << binding_distance << " m)\n";
+            continue;
+          }
+        }
         if (template_resref.empty()) {
           // The cut actor itself may name a creature template directly, or
           // carry a ``<role>:<template>`` tag (HENCH:gen00fl_dog, ...).
-          std::string explicit_template;
-          if (cut_scene_data.has_value() && actor.index >= 0 &&
-              static_cast<std::size_t>(actor.index) < cut_scene_data->actors.size()) {
-            explicit_template =
-                cut_scene_data->actors[static_cast<std::size_t>(actor.index)].template_name;
-          }
-          while (!explicit_template.empty() &&
-                 (explicit_template.back() == '\0' || explicit_template.back() == ' ')) {
-            explicit_template.pop_back();
-          }
-          if (explicit_template.size() > 4 &&
-              explicit_template.substr(explicit_template.size() - 4) == ".utc") {
-            explicit_template.resize(explicit_template.size() - 4);
-          }
-          if (!explicit_template.empty() && explicit_template != "tools_null" &&
-              !manager.resolve(explicit_template + ".utc").missing()) {
+          if (!explicit_template.empty() && !manager.resolve(explicit_template + ".utc").missing()) {
             template_resref = explicit_template;
-          } else if (!suffix.empty() && !manager.resolve(suffix + ".utc").missing()) {
+          } else if (!conditional_hench && !suffix.empty() &&
+                     !manager.resolve(suffix + ".utc").missing()) {
             template_resref = suffix;
-          } else if (!manager.resolve(actor.tag + ".utc").missing()) {
-            template_resref = actor.tag;
+          } else if (!conditional_hench && !manager.resolve(actor_tag_trim + ".utc").missing()) {
+            template_resref = actor_tag_trim;
           }
         }
         if (template_resref.empty()) {
@@ -6763,7 +6865,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     }
     // Frame the whole cluster: a fixed distance parks the camera inside a big
     // actor's geometry (seen from the inside it looks like a glyph stipple).
-    if (!distance_given && !centers.empty()) {
+    if (!distance_given && !cut_requested && !centers.empty()) {
       // Frame the target actor, not the whole map: pull back by its own height
       // so the camera never ends up inside its geometry.
       const auto& box = accumulator.actor_bounds[nearest];
@@ -6815,7 +6917,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         distance = 6.0F;
       }
     }
-    if (render_rooms && !interactive && !distance_given && !has_look_at && tag_filter.empty()) {
+    if (cut_requested && !distance_given) {
+      // Cut scenes use the authored camera below; keep the near/far derivation
+      // finite. The actor/room framing heuristics read cut-role bounds that can
+      // be empty or infinite, which put inf into near_plane and NaN into the
+      // projection (software ignored z, Vulkan clipped the whole frame).
+      distance = 4.0F;
+    }
+    if (render_rooms && !interactive && !cut_requested && !distance_given && !has_look_at &&
+        tag_filter.empty()) {
       // With level geometry a still frame frames the whole scene from outside
       // instead of standing inside a wall. Interactive play keeps the normal
       // third-person distance; scene-extent framing made the follow camera
@@ -7163,6 +7273,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     auto draw_scene = [&](const dao::render::Mat4& view_projection,
                           const std::array<double, 3>& eye_render,
                           const std::array<double, 3>& target_render) {
+      if (std::getenv("DAO_VK_DIAG") != nullptr) {
+        std::fprintf(stderr,
+                     "draw_scene eye=%g,%g,%g target=%g,%g,%g items=%zu\n",
+                     eye_render[0], eye_render[1], eye_render[2], target_render[0],
+                     target_render[1], target_render[2], items.size());
+      }
       backend.begin_frame(render_width, render_height, dao::render::Color{24, 26, 30, 255});
       if (has_sky && std::getenv("DAO_NO_SKY") == nullptr) {
         dao::render::DrawItem sky;
