@@ -553,6 +553,22 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.19 — `ActionLinkToActor` (27) for static cut models
+
+- Loaded `weaponparts.gda` (row id → node code column `0x90028895`;
+  right hand = `Prop01`, left hand = `Prop02`) and kept the driven actor's
+  model-space skeleton node world matrices (`ActorBody::cut_node_worlds`,
+  filled from `node_world_poses` in `apply_cut_layers`/`advance_animation`).
+- Static `modelResRef` cut bodies now read active type-27 tracks at the sample
+  time and, when the target actor body has the node, draw at
+  `parent.world * node_world` with the parent's visibility.
+- **Verified:** `418933.cut` `plc_arrow_01` (two type-27 tracks) follows
+  `hurlock_lbow_axe` actor id 20 at t=0.1 and `hurlock_mace_dead2` actor id 26
+  at t=0.4; `DAO_CUT_DEBUG=1` logs `cut link plc_arrow_01 -> actor ... node
+  Prop01`; frames `native/build/scratch/arrow_link_0.1.bmp` / `_0.4.bmp`.
+- **Validation:** `ctest` 41/41, `pytest` 455 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Phase 44.18 — cub playback flags, looping cut pose clips
 
 - Parsed `.cub` node `0xfbb` as `playback_flags` (bit 0 = NoLoop) alongside the
