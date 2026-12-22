@@ -913,6 +913,44 @@ Read from DAODecomp `src/Conversation/Cutscene.cpp:4287`
   `_actor_placement`/`actor_placement` before GAD animation (category 13 < 20),
   in lockstep Python/native so the canonical digest matches.
 
+## Cut weapon models (`ActionDrawWeapon` / `EquipWeaponModel`, phase 44.20)
+
+- `.utc` `Equip_ItemList` entries: struct `type_id` is the GFF3
+  `INVENTORY_SLOT_*` id (0 main, 1 offhand, 2 ranged ammo, 6 boots, etc.);
+  `CAppearance::SlotOfInventorySlot` maps 0 → appearance slot 3 (main weapon),
+  1/2 → slot 4 (offhand). Entries carrying `SetNumber` 1 are the alternate
+  weapon set and skipped by `CAppearance::LoadFromCreatureTemplate`; primary
+  entries have `SetNumber` absent or 0 (e.g. `hurlock_lsword` has longsword
+  SetNumber 0 and longbow SetNumber 1).
+- `EquipWeaponModel` 0x006A4E00 resolves a weapon slot through
+  `Items::GetVariationModelName(baseItem, variation)` →
+  `baseitems.gda`/variation table row: the model is
+  `w_<slot>_<code><suffix>_0.mmh` (no race/gender prefix), e.g. item
+  `gen_im_wep_mel_lsw_drk` variation 7 → `longsword_variation.gda` row 7
+  `lsw`/`dss`/`a` → `w_lsw_dssa_0.mmh`; shield
+  `gen_im_arm_shd_lrg_drk` → `lround_shield_variation.gda` row 3 →
+  `w_shd_dsla_0.mmh`. Item tag families: `wep` token `lsw/gsw/lbw/sbw/cbw/
+  mce|mac/mal/dgr/axe/bax|gax/stf/wnd` → corresponding `*_variation.gda`;
+  `arm_shd` `lrg/kit/twr/sml` → shield variation tables.
+- `ActionDrawWeapon` (41) updates every frame while active, calling
+  `AttachSlot(3/4, columnHash)`; drawn column hashes are `0x48859b70` (main)
+  and `0x9cc4a4af` (off), sheathed `0x7083f7d4` / `0xa4c2c80b`. The former
+  values come from `baseitems.gda` (`g_rules->GetInt(6, baseItem, hash)`) and
+  are not yet parsed generically; the viewer resolves node ids through
+  `weaponparts.gda` (row 14 `Prop01` right hand, row 15 `Prop02` left hand) and
+  draws main/off weapons when the latest type-41 track with `start <= t` has
+  drawMain/drawOff non-zero. Sheathed placement/attachment is not implemented
+  (weapons stay hidden when no drawn action applies).
+- Implemented in `native/tools/dao-area-view.cpp`: `spawn_cut_weapons` parses
+  the template `.utc` / item `.uti`, resolves the variation row/mesh, builds a
+  static `ActorBody`, and `setup_cut_bodies_base` / `apply_cut_bodies_with_lookat`
+  set visibility from the parent's type-41 tracks and world =
+  `parent.world * parent.cut_node_world(Prop01|Prop02)`. Verified `418933.cut`
+  at t=0.5: 11 hurlock weapon meshes spawn (longsword/mace/axe/longbow/shield
+  `w_lsw_dssa_0`, `w_mce_dsmca_0`, `w_axe_ax01a_0`, `w_lbw_dslba_0`,
+  `w_shd_dsla_0`) and attach with visible=1 at the expected hand heights;
+  frame `native/build/scratch/weapons_cut.bmp`.
+
 ## LinkToActor (27) static-model attachment (phase 44.19)
 
 - Facts from DAODecomp `ActionLinkToActor::Update` (0x007D1A40) and

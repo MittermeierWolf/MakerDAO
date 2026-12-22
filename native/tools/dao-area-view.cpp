@@ -3254,6 +3254,10 @@ struct Accumulator {
     bool cut_static_model = false;
     int cut_link_target_actor_id = -1;
     std::string cut_link_node;
+    bool cut_weapon_model = false;
+    int cut_weapon_parent_slot = -1;
+    int cut_weapon_slot = 0;
+    std::string cut_weapon_node;
 
     /// One cutscene animation layer: a clip sampled at a cut time with its
     /// weight curve (0..1).  Layers are combined per skeleton channel.
@@ -5902,6 +5906,182 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     std::vector<std::unique_ptr<ActorBody>> animated_actors;
     MaterialCache actor_materials(manager);
 
+    // Cut weapon models: Equip_ItemList entries in slots 3 (main) and 4
+    // (offhand/shield) of the primary weapon set (``SetNumber`` absent/0)
+    // resolve through their item tag's ``*_variation.gda`` row to
+    // ``w_<slot>_<code><suffix>_0.mmh`` and attach to Prop01/Prop02.
+    const auto cut_weapon_table = [](const std::string& item_tag) -> std::string {
+      std::vector<std::string> parts;
+      std::size_t begin = 0;
+      const std::string lowered = lower_text(item_tag);
+      while (begin <= lowered.size()) {
+        const std::size_t dot = lowered.find('_', begin);
+        if (dot == std::string::npos) {
+          parts.push_back(lowered.substr(begin));
+          break;
+        }
+        parts.push_back(lowered.substr(begin, dot - begin));
+        begin = dot + 1;
+      }
+      if (parts.size() < 5) {
+        return {};
+      }
+      const std::string& kind = parts[2];
+      const std::string& family = parts[4];
+      if (kind == "wep") {
+        if (family == "lsw") return "longsword_variation.gda";
+        if (family == "gsw") return "greatsword_variation.gda";
+        if (family == "lbw") return "longbow_variation.gda";
+        if (family == "sbw") return "shortbow_variation.gda";
+        if (family == "cbw") return "crossbow_variation.gda";
+        if (family == "mce" || family == "mac") return "mace_variation.gda";
+        if (family == "mal") return "maul_variation.gda";
+        if (family == "dgr") return "dagger_variation.gda";
+        if (family == "axe") return "waraxe_variation.gda";
+        if (family == "bax" || family == "gax") return "battleaxe_variation.gda";
+        if (family == "stf") return "staff_variation.gda";
+        if (family == "wnd") return "wand_variation.gda";
+      } else if (kind == "arm" && parts[3] == "shd") {
+        if (family == "lrg") return "lround_shield_variation.gda";
+        if (family == "kit") return "kite_shield_variation.gda";
+        if (family == "twr") return "tower_shield_variation.gda";
+        if (family == "sml") return "sround_shield_variation.gda";
+      }
+      return {};
+    };
+    const auto spawn_cut_weapons = [&](int parent_slot, const std::string& utc_resref) {
+      const auto utc_resolution = manager.resolve(utc_resref + ".utc");
+      if (utc_resolution.missing() ||
+          (utc_resolution.winner->version && *utc_resolution.winner->version == "V2.2")) {
+        return;
+      }
+      dao::gff3::GFF3File utc_document;
+      try {
+        utc_document = dao::gff3::parse_gff3(manager.read_resolution(utc_resolution),
+                                             utc_resolution.winner->name);
+      } catch (const std::exception&) {
+        return;
+      }
+      if (!utc_document.root) {
+        return;
+      }
+      const auto* equipment = utc_document.root->find("Equip_ItemList");
+      if (equipment == nullptr) {
+        return;
+      }
+      const auto* slots = std::get_if<std::vector<dao::gff3::StructPtr>>(&equipment->value.storage);
+      if (slots == nullptr) {
+        return;
+      }
+      for (const auto& slot_struct : *slots) {
+        if (!slot_struct) {
+          continue;
+        }
+        const int inventory_slot = static_cast<int>(slot_struct->type_id);
+        int weapon_slot = 0;
+        if (inventory_slot == 0) {
+          weapon_slot = 3;
+        } else if (inventory_slot == 1 || inventory_slot == 2) {
+          weapon_slot = 4;
+        } else {
+          continue;
+        }
+        if (const auto* set_field = slot_struct->find("SetNumber"); set_field != nullptr) {
+          if (const auto* set_value = std::get_if<std::int64_t>(&set_field->value.storage);
+              set_value != nullptr && *set_value == 1) {
+            continue;
+          }
+        }
+        const auto* res_field = slot_struct->find("TemplateResRef");
+        if (res_field == nullptr) {
+          continue;
+        }
+        const auto* res_text = std::get_if<std::string>(&res_field->value.storage);
+        if (res_text == nullptr || res_text->empty()) {
+          continue;
+        }
+        std::string item_resref = *res_text;
+        const auto nul = item_resref.find('\0');
+        if (nul != std::string::npos) {
+          item_resref.resize(nul);
+        }
+        const std::string table_name = cut_weapon_table(item_resref);
+        if (table_name.empty()) {
+          continue;
+        }
+        const auto item_resolution = manager.resolve_variant(item_resref + ".uti");
+        if (!item_resolution.winner) {
+          continue;
+        }
+        dao::gff3::GFF3File item_document;
+        try {
+          item_document = dao::gff3::parse_gff3(manager.read_resolution(item_resolution),
+                                               item_resolution.winner->name);
+        } catch (const std::exception&) {
+          continue;
+        }
+        const auto variation_pair = dao::world::item_variation(item_document);
+        if (!variation_pair) {
+          continue;
+        }
+        const dao::world::Variation* variation = nullptr;
+        try {
+          const auto& table = tables.table(table_name);
+          const auto found = table.find(variation_pair->second);
+          if (found != table.end()) {
+            variation = &found->second;
+          }
+        } catch (const std::exception&) {
+          continue;
+        }
+        if (variation == nullptr || variation->slot.empty()) {
+          continue;
+        }
+        const std::string base = "w_" + lower_text(variation->slot) + "_" +
+                                 lower_text(variation->code) + lower_text(variation->suffix);
+        std::string weapon_mesh_name;
+        for (const int variant : {0, 1, 2}) {
+          const std::string candidate = base + "_" + std::to_string(variant) + ".mmh";
+          if (!manager.resolve(candidate).missing()) {
+            weapon_mesh_name = candidate;
+            break;
+          }
+        }
+        if (weapon_mesh_name.empty()) {
+          continue;
+        }
+        const auto hierarchy_resolution = manager.resolve(weapon_mesh_name);
+        const auto hierarchy_bytes = manager.read_resolution(hierarchy_resolution);
+        try {
+          auto hierarchy = dao::world::parse_mmh(hierarchy_bytes, weapon_mesh_name);
+          const auto mesh_resolution = manager.resolve(hierarchy.mesh_name);
+          if (mesh_resolution.missing()) {
+            continue;
+          }
+          const auto mesh_bytes = manager.read_resolution(mesh_resolution);
+          auto mesh = dao::world::parse_msh(mesh_bytes, hierarchy.mesh_name);
+          auto model = dao::world::build_render_model(mesh, hierarchy);
+          apply_submesh_node_transforms(model, hierarchy);
+          auto weapon = std::make_unique<ActorBody>();
+          weapon->geometry.begin_actor();
+          weapon->geometry.append(model, Mat4{}, nullptr, &hierarchy);
+          weapon->finalize(manager, actor_materials);
+          if (!weapon->active) {
+            continue;
+          }
+          weapon->cut_weapon_model = true;
+          weapon->cut_weapon_parent_slot = parent_slot;
+          weapon->cut_weapon_slot = weapon_slot;
+          weapon->cut_weapon_node = weapon_slot == 3 ? "Prop01" : "Prop02";
+          weapon->cut_actor_visible = false;
+          std::cout << "cut weapon " << parent_slot << " slot=" << weapon_slot
+                    << " item=" << item_resref << " mesh=" << weapon_mesh_name << '\n';
+          animated_actors.push_back(std::move(weapon));
+        } catch (const std::exception&) {
+        }
+      }
+    };
+
     Accumulator accumulator;
     std::vector<const AreaObject*> creatures;
     for (const auto& object : area.objects) {
@@ -6858,7 +7038,17 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             }
           }
         }
+        const bool cut_actor_weapons =
+            cut_requested && cut_actor != nullptr && cut_scene_data.has_value() &&
+            cut_sample.has_value();
+        const int cut_actor_slot_for_weapons =
+            cut_actor_weapons ? static_cast<int>(cut_actor - cut_sample->actors.data()) : -1;
+        const std::string weapon_template =
+            cut_actor_weapons ? object->template_resref.value_or("") : std::string();
         animated_actors.push_back(std::move(live_body));
+        if (cut_actor_weapons && !weapon_template.empty()) {
+          spawn_cut_weapons(cut_actor_slot_for_weapons, weapon_template);
+        }
       }
       if (any) {
         ++bound;
@@ -8586,6 +8776,29 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           update_cut_face_pose(*body, scene.actors[slot], sample_time);
         }
       }
+      // Weapon attachment/visibility: ActionDrawWeapon (41) on the parent
+      // actor sets main (slot 3) / offhand (slot 4) drawn; persistence uses
+      // the latest track whose start has been reached.
+      for (auto& body : animated_actors) {
+        if (!body || !body->cut_weapon_model) {
+          continue;
+        }
+        const int parent_slot = body->cut_weapon_parent_slot;
+        if (parent_slot < 0 || static_cast<std::size_t>(parent_slot) >= smp.actors.size()) {
+          continue;
+        }
+        bool drawn = false;
+        if (static_cast<std::size_t>(parent_slot) < scene.actors.size()) {
+          for (const auto& track : scene.actors[parent_slot].tracks) {
+            if (track.type_id == 41 && track.start <= sample_time + 0.0001) {
+              drawn = body->cut_weapon_slot == 3 ? track.draw_weapon_main != 0
+                                                 : track.draw_weapon_off != 0;
+            }
+          }
+        }
+        body->cut_actor_visible =
+            drawn && smp.actors[static_cast<std::size_t>(parent_slot)].visible;
+      }
     };
     const auto apply_cut_bodies_with_lookat = [&]() {
       for (auto& body : animated_actors) {
@@ -8635,6 +8848,35 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                          body->cut_actor_tag.c_str(), body->cut_link_target_actor_id,
                          body->cut_link_node.c_str());
           }
+        }
+      }
+      // Equipped cut weapons follow the parent actor's Prop01/Prop02 node.
+      for (auto& body : animated_actors) {
+        if (!body || !body->cut_weapon_model) {
+          continue;
+        }
+        ActorBody* parent = nullptr;
+        for (auto& candidate : animated_actors) {
+          if (candidate && candidate->cut_actor_index == body->cut_weapon_parent_slot) {
+            parent = candidate.get();
+            break;
+          }
+        }
+        if (parent == nullptr) {
+          continue;
+        }
+        const Mat4* node_world = parent->cut_node_world(body->cut_weapon_node);
+        if (node_world != nullptr) {
+          body->world = Mat4::multiply(parent->world, *node_world);
+          if (std::getenv("DAO_CUT_DEBUG") != nullptr) {
+            std::fprintf(stderr, "cut weapon attach slot=%d node=%s pos=%g,%g,%g visible=%d\n",
+                         body->cut_weapon_slot, body->cut_weapon_node.c_str(),
+                         body->world.m[12], body->world.m[13], body->world.m[14],
+                         body->cut_actor_visible ? 1 : 0);
+          }
+        } else if (std::getenv("DAO_CUT_DEBUG") != nullptr) {
+          std::fprintf(stderr, "cut weapon missing node %s for parent %d\n",
+                       body->cut_weapon_node.c_str(), body->cut_weapon_parent_slot);
         }
       }
     };

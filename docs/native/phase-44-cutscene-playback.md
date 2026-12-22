@@ -553,6 +553,25 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.20 — equipped cut weapons (`ActionDrawWeapon` 41)
+
+- Parse primary-war-set `Equip_ItemList` entries (slots 3/4; skip `SetNumber`
+  1), resolve item `.uti` `ModelVariation` via item-tag variation tables to
+  `w_<slot>_<code><suffix>_0.mmh`, build static `ActorBody`s attached to
+  parent `Prop01` (main) / `Prop02` (offhand/shield) with
+  `parent.world * cut_node_world(node)`.
+- Visibility follows the latest type-41 `ActionDrawWeapon` track with
+  `start <= t` (`draw_weapon_main`/`draw_weapon_off`); absent/false tracks
+  stay hidden (sheathed placement not implemented; baseitems column-hash node
+  mapping not parsed, uses weaponparts right/left hand).
+- **Verified:** `418933.cut` at t=0.5 logs 11 weapon bodies (hurlock
+  longswords `w_lsw_dssa_0`, maces `w_mce_dsmca_0`, axe `w_axe_ax01a_0`,
+  longbow `w_lbw_dslba_0`, shield `w_shd_dsla_0`) attached with `visible=1`
+  at hand transforms (`DAO_CUT_DEBUG=1` `cut weapon attach ...`);
+  frame `native/build/scratch/weapons_cut.bmp`.
+- **Validation:** `ctest` 41/41, `pytest` 455 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Phase 44.19 — `ActionLinkToActor` (27) for static cut models
 
 - Loaded `weaponparts.gda` (row id → node code column `0x90028895`;
