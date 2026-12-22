@@ -5871,10 +5871,23 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                        : lower_text(actor_tag_trim.substr(0, colon));
         std::string mapping_tag_lower;
         std::string explicit_template;
+        std::string creature_resref;
         if (cut_scene_data.has_value() && slot < cut_scene_data->actors.size()) {
           const auto& scene_actor = cut_scene_data->actors[slot];
           mapping_tag_lower = lower_text(trim_nul(scene_actor.mapping_tag));
           explicit_template = trim_nul(scene_actor.template_name);
+          creature_resref = trim_nul(scene_actor.creature);
+          while (!creature_resref.empty() &&
+                 (creature_resref.back() == '\0' || creature_resref.back() == ' ')) {
+            creature_resref.pop_back();
+          }
+          if (creature_resref.size() > 4 &&
+              lower_text(creature_resref.substr(creature_resref.size() - 4)) == ".utc") {
+            creature_resref.resize(creature_resref.size() - 4);
+          }
+          if (creature_resref == "tools_null") {
+            creature_resref.clear();
+          }
           while (!explicit_template.empty() &&
                  (explicit_template.back() == '\0' || explicit_template.back() == ' ')) {
             explicit_template.pop_back();
@@ -6071,6 +6084,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           // carry a ``<role>:<template>`` tag (HENCH:gen00fl_dog, ...).
           if (!explicit_template.empty() && !manager.resolve(explicit_template + ".utc").missing()) {
             template_resref = explicit_template;
+          } else if (!creature_resref.empty() && !conditional_hench &&
+                     !manager.resolve(creature_resref + ".utc").missing()) {
+            // Actor::Bind: when no mapped/role template is bound, a non-empty
+            // CutsceneActorCreatureResRef is assembled from its .utc via
+            // CAppearance::LoadFromCreatureTemplate.
+            template_resref = creature_resref;
           } else if (!conditional_hench && !suffix.empty() &&
                      !manager.resolve(suffix + ".utc").missing()) {
             template_resref = suffix;

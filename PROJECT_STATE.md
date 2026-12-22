@@ -2977,6 +2977,17 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.15 — cut-only `creatureResRef` fallback)
+
+- Cut-only actors now fall back to the `creatureResRef` `.utc` (field 0x1458)
+  after mapping/role/template, per `Actor::Bind`; `0x1452` is documented as a
+  model resref. Verified `418933.cut` spells the dead hurlock variants using
+  `hurlock_lsword`/`hurlock_mace` templates (previously hidden) plus the
+  tag-matched ones; still missing static model actors (VFX/props/doors) and
+  `ActionDrawWeapon` weapon meshes.
+- **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ### Completed (phase 44.14 — interactive `da_colorfade` overlay)
 
 - Interactive cut playback now draws the sampled `da_colorfade` as a
