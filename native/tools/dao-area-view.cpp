@@ -3717,7 +3717,7 @@ struct Accumulator {
           auto dds_name = [](std::string raw) {
             std::transform(raw.begin(), raw.end(), raw.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (raw.size() < 4 || raw.compare(raw.size() - 4, 4, "dds") != 0) {
+            if (raw.size() < 4 || raw.compare(raw.size() - 4, 4, ".dds") != 0) {
               raw += ".dds";
             }
             return raw;
@@ -3793,8 +3793,15 @@ struct Accumulator {
             const std::string stubble_name = dds_name(
                 face_brow_stubble_override.empty() ? "uh_hed_stb_0t.dds"
                                                    : face_brow_stubble_override);
-            if (load_dds_resource(manager, stubble_name, stubble) &&
-                stubble.width > 0 && stubble.height > 0) {
+            const bool stubble_loaded =
+                load_dds_resource(manager, stubble_name, stubble) &&
+                stubble.width > 0 && stubble.height > 0;
+            if (std::getenv("DAO_MORPH_DEBUG") != nullptr) {
+              std::fprintf(stderr, "face hair %s active=%d name=%s loaded=%d %dx%d\n",
+                           name.c_str(), facial_hair_active ? 1 : 0, stubble_name.c_str(),
+                           stubble_loaded ? 1 : 0, stubble.width, stubble.height);
+            }
+            if (stubble_loaded) {
               const float hair_r = std::clamp(facial_hair_colour[0], 0.0F, 1.0F) * 255.0F;
               const float hair_g = std::clamp(facial_hair_colour[1], 0.0F, 1.0F) * 255.0F;
               const float hair_b = std::clamp(facial_hair_colour[2], 0.0F, 1.0F) * 255.0F;
@@ -3870,7 +3877,7 @@ struct Accumulator {
           auto dds_name = [](std::string raw) {
             std::transform(raw.begin(), raw.end(), raw.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (raw.size() < 4 || raw.compare(raw.size() - 4, 4, "dds") != 0) {
+            if (raw.size() < 4 || raw.compare(raw.size() - 4, 4, ".dds") != 0) {
               raw += ".dds";
             }
             return raw;
