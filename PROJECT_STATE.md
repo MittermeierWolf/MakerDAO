@@ -2977,6 +2977,20 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.29 — room character lights for actors)
+
+- Parsed per-room environment `_lc.mmh` `nplt` domain-1 static lights
+  (`Char_ambient1`/`Char_bounce1`/`Char_sun1`, reach 600) and `_ll.mmh` `nalt`
+  ambient; applied nearest room set to walk `PlayerBody` and cut/ambient
+  `ActorBody` via `DrawItem.world/world_lit/WorldLighting`. Software per-vertex
+  and Vulkan vertex-shader world lighting (RGB `out_light`, 512-byte uniform
+  slots).
+- **Verified:** `DAO_LIGHT_DEBUG` picks `hrt201d_8` for Castle Cousland player;
+  `hannah_lit2.bmp` shows warm/cool directional shading on faces/clothing;
+  Vulkan frame `vk_lights.bmp` renders clean; `ctest` 41/41, `pytest` 457
+  passed / 17 skipped, `compare_cutplay --limit 30` 0 mismatches. Exact shader
+  falloff/room-grid membership remain calibration items.
+
 ### Completed (phase 44.28 — `.mop` presets and default origin player)
 
 - Parsed chargen `.mop` morphs in `read_head_morph` (scalar/vec4/texture

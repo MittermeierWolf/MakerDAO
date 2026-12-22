@@ -66,6 +66,25 @@ enum class Blend {
   Additive, ///< add texel colour to the target (fire, glow sprites)
 };
 
+/// One static point light for actor lighting (``_lc.mmh`` ``nplt`` nodes:
+/// world position, reach/radius, and RGBA colour). Actors are lit by the
+/// room's ``Char_*`` lights; room geometry keeps its baked lightmap.
+struct WorldLight {
+  float position[3] = {0.0F, 0.0F, 0.0F};
+  float reach = 1.0F;
+  float colour[4] = {0.0F, 0.0F, 0.0F, 1.0F};
+};
+
+/// Per-draw lighting block: three static point lights (the engine's static
+/// register set) plus ambient and sun, in world space (z-up area coordinates).
+struct WorldLighting {
+  int count = 0;
+  WorldLight lights[3]{};
+  float ambient[4] = {0.0F, 0.0F, 0.0F, 1.0F};
+  float sun_direction[3] = {0.0F, 0.0F, 0.0F};
+  float sun_colour[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+};
+
 /// One draw: geometry, placement and shading inputs. The backend owns no state
 /// of a caller's; the same item can be reused every frame.
 struct DrawItem {
@@ -78,6 +97,12 @@ struct DrawItem {
   Mat4 transform{};
   /// Rotation applied to normals for shading (translation/perspective excluded).
   Mat4 normals{};
+  /// Model-space -> world matrix (z-up) for world-space actor lighting. Only
+  /// used when ``world_lit`` is true; other draws use the legacy view-normal
+  /// headlight or their baked lightmap.
+  Mat4 world{};
+  bool world_lit = false;
+  WorldLighting lighting{};
   /// ``false`` uses ``colour`` flat; ``true`` shades by the view-space normal.
   bool lit = false;
   /// Multiplied into sampled texels (hair/skin tint, and the HUD's text colour).

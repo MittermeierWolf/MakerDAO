@@ -247,6 +247,69 @@ SoftwareBackend::RasterVertex SoftwareBackend::project(const Vertex& vertex,
   if (!lit) {
     return out;
   }
+  if (item.world_lit) {
+    // Static point lights / ambient / sun from the room's character light
+    // recipe (``_lc.mmh``), evaluated in world space (z-up). The result is
+    // carried in the three lightmap channels so the rasteriser's existing
+    // per-channel multiplication applies unchanged.
+    const auto& world = item.world;
+    const float wx = world.m[0] * px + world.m[4] * py + world.m[8] * pz + world.m[12];
+    const float wy = world.m[1] * px + world.m[5] * py + world.m[9] * pz + world.m[13];
+    const float wz = world.m[2] * px + world.m[6] * py + world.m[10] * pz + world.m[14];
+    float wnx = world.m[0] * nx + world.m[4] * ny + world.m[8] * nz;
+    float wny = world.m[1] * nx + world.m[5] * ny + world.m[9] * nz;
+    float wnz = world.m[2] * nx + world.m[6] * ny + world.m[10] * nz;
+    const float wlength = std::sqrt(wnx * wnx + wny * wny + wnz * wnz);
+    if (wlength > 1e-5F) {
+      wnx /= wlength;
+      wny /= wlength;
+      wnz /= wlength;
+    }
+    const auto& lighting = item.lighting;
+    float lr = lighting.ambient[0];
+    float lg = lighting.ambient[1];
+    float lb = lighting.ambient[2];
+    if (lighting.sun_colour[0] > 0.0F || lighting.sun_colour[1] > 0.0F ||
+        lighting.sun_colour[2] > 0.0F) {
+      float sdx = -lighting.sun_direction[0];
+      float sdy = -lighting.sun_direction[1];
+      float sdz = -lighting.sun_direction[2];
+      const float slen = std::sqrt(sdx * sdx + sdy * sdy + sdz * sdz);
+      if (slen > 1e-5F) {
+        sdx /= slen;
+        sdy /= slen;
+        sdz /= slen;
+        const float ndl = std::max(0.0F, wnx * sdx + wny * sdy + wnz * sdz);
+        lr += lighting.sun_colour[0] * ndl;
+        lg += lighting.sun_colour[1] * ndl;
+        lb += lighting.sun_colour[2] * ndl;
+      }
+    }
+    for (int index = 0; index < lighting.count && index < 3; ++index) {
+      const auto& light = lighting.lights[index];
+      const float dx = light.position[0] - wx;
+      const float dy = light.position[1] - wy;
+      const float dz = light.position[2] - wz;
+      const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+      const float reach = std::max(light.reach, 1e-4F);
+      if (distance >= reach) {
+        continue;
+      }
+      const float attenuation = 1.0F - distance / reach;
+      const float inverse = 1.0F / std::max(distance, 1e-5F);
+      const float ndl =
+          std::max(0.0F, (wnx * dx + wny * dy + wnz * dz) * inverse);
+      const float weight = ndl * attenuation;
+      lr += light.colour[0] * weight;
+      lg += light.colour[1] * weight;
+      lb += light.colour[2] * weight;
+    }
+    out.light = 1.0F;
+    out.lr = lr;
+    out.lg = lg;
+    out.lb = lb;
+    return out;
+  }
   const float vnx = normals.m[0] * nx + normals.m[4] * ny + normals.m[8] * nz;
   const float vny = normals.m[1] * nx + normals.m[5] * ny + normals.m[9] * nz;
   const float vnz = normals.m[2] * nx + normals.m[6] * ny + normals.m[10] * nz;
