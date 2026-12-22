@@ -35,6 +35,7 @@ MMH_NAME = 6000
 MMH_MESH_NAME = 6005
 MMH_BONE_COUNT = 6256
 MMH_NODES = 6999
+MMH_FACIAL_BLUEPRINT = 6248
 
 MSHH_GROUP = 6000   # mesh group name (e.g. "Mesh1"), not the chunk name
 MSHH_MATERIAL = 6001
@@ -82,6 +83,7 @@ class ModelHierarchy:
     bone_count: int
     submeshes: tuple[ModelSubmesh, ...]
     digest: int
+    facial_blueprint: str = ""
 
     def submesh_for(self, chunk_name: str) -> ModelSubmesh | None:
         wanted = chunk_name.casefold()
@@ -420,12 +422,15 @@ def read_mmh_bytes(data: bytes, *, max_elements: int = 1_000_000) -> ModelHierar
             )
         )
 
+    facial_blueprint = _optional_string(top, MMH_FACIAL_BLUEPRINT)
+
     hierarchy = ModelHierarchy(
         name=name,
         mesh_name=mesh_name,
         bone_count=bone_count,
         submeshes=tuple(submeshes),
         digest=0,
+        facial_blueprint=facial_blueprint.strip("\x00").strip(),
     )
     digest = _compute_hierarchy_digest(hierarchy)
     return ModelHierarchy(
@@ -434,6 +439,7 @@ def read_mmh_bytes(data: bytes, *, max_elements: int = 1_000_000) -> ModelHierar
         bone_count=bone_count,
         submeshes=tuple(submeshes),
         digest=digest,
+        facial_blueprint=facial_blueprint.strip("\x00").strip(),
     )
 
 

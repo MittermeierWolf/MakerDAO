@@ -81,6 +81,7 @@ add_library(dao_core STATIC
   src/world/stage.cpp
   src/world/curve.cpp
   src/world/cutscene_playback.cpp
+  src/world/facefx.cpp
   src/world/cub.cpp
   src/world/assembly.cpp
   src/world/actor_collision.cpp
@@ -340,6 +341,10 @@ add_executable(dao-cutplay tools/dao-cutplay.cpp)
 target_link_libraries(dao-cutplay PRIVATE dao_core)
 dao_enable_warnings(dao-cutplay)
 
+add_executable(dao-facefx tools/dao-facefx.cpp)
+target_link_libraries(dao-facefx PRIVATE dao_core)
+dao_enable_warnings(dao-facefx)
+
 add_executable(dao-dialog tools/dao-dialog.cpp)
 target_link_libraries(dao-dialog PRIVATE dao_core)
 dao_enable_warnings(dao-dialog)
@@ -351,10 +356,22 @@ dao_enable_warnings(dao-actors)
 # The renderer tool is optional: it links SDL2 and is the only presentation
 # binary. The headless runtime and all other tools build without it.
 find_package(SDL2 QUIET)
+find_package(PkgConfig QUIET)
+set(DAO_FFMPEG_FOUND OFF)
+if(PkgConfig_FOUND)
+  pkg_check_modules(DAO_FFMPEG QUIET IMPORTED_TARGET libavcodec libavformat libavutil libswresample)
+  if(DAO_FFMPEG_FOUND)
+    message(STATUS "dao: FFmpeg audio decode enabled for dao-area-view (LGPL)")
+  endif()
+endif()
 if(SDL2_FOUND)
   add_library(dao-area-view-lib STATIC tools/dao-area-view.cpp)
   target_link_libraries(dao-area-view-lib PUBLIC dao_core SDL2::SDL2)
   target_compile_definitions(dao-area-view-lib PRIVATE DAO_HAVE_SDL=1 DAO_AREA_VIEW_NO_MAIN=1)
+  if(DAO_FFMPEG_FOUND)
+    target_link_libraries(dao-area-view-lib PUBLIC PkgConfig::DAO_FFMPEG)
+    target_compile_definitions(dao-area-view-lib PRIVATE DAO_HAVE_FFMPEG=1)
+  endif()
   target_include_directories(dao-area-view-lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
   add_executable(dao-area-view tools/dao-area-view-main.cpp)
@@ -563,6 +580,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-cutscene-playback-tests PRIVATE dao_core)
   dao_enable_warnings(dao-cutscene-playback-tests)
   add_test(NAME cutscene_playback COMMAND dao-cutscene-playback-tests)
+
+  add_executable(dao-facefx-tests tests/facefx_tests.cpp)
+  target_link_libraries(dao-facefx-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-facefx-tests)
+  add_test(NAME facefx COMMAND dao-facefx-tests)
 
   add_executable(dao-render-tests tests/render_tests.cpp)
   target_link_libraries(dao-render-tests PRIVATE dao_core)

@@ -85,6 +85,8 @@ struct CutTrack {
   int strref = 0;
   std::string lipsync_set;
   std::string vo_bank;
+  int fa_head_move = 0;
+  int no_vo_in_game = 0;
   // ActionSound / ActionChangeVisibility / ActionHeadtracking / Link / DrawWeapon
   std::string sound;
   int visible = 0;

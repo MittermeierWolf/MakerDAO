@@ -89,6 +89,8 @@ constexpr std::uint32_t kTrackCameraHenchman = 0x15C3;
 constexpr std::uint32_t kTrackActiveCamera = 0x15EA;
 constexpr std::uint32_t kTrackLipsyncSet = 0x15BA;
 constexpr std::uint32_t kTrackVoBank = 0x15BB;
+constexpr std::uint32_t kTrackFaHeadMove = 0x15BC;
+constexpr std::uint32_t kTrackNoVoIngame = 0x15BD;
 constexpr std::uint32_t kTrackHeadtrackTarget = 0x15F4;
 constexpr std::uint32_t kTrackHeadtrackSpeed = 0x15F5;
 constexpr std::uint32_t kTrackHeadtrackRealignStart = 0x15FC;
@@ -540,6 +542,8 @@ CutScene parse_cut(std::span<const std::byte> data, std::string source) {
           track.strref = locstring_strref(*track_struct, kTrackLocstring);
           track.lipsync_set = text_of(*track_struct, kTrackLipsyncSet);
           track.vo_bank = text_of(*track_struct, kTrackVoBank);
+          track.fa_head_move = int_of(*track_struct, kTrackFaHeadMove);
+          track.no_vo_in_game = int_of(*track_struct, kTrackNoVoIngame);
           track.sound = text_of(*track_struct, kTrackSound);
           track.visible = int_of(*track_struct, kTrackVisible);
           track.headtrack_target = int_or(*track_struct, kTrackHeadtrackTarget, -1);

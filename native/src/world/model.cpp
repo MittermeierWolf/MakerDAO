@@ -25,6 +25,7 @@ namespace {
 constexpr std::uint32_t kName = 6000;     // top-level name and mshh group name
 constexpr std::uint32_t kMeshName = 6005;
 constexpr std::uint32_t kBoneCount = 6256;
+constexpr std::uint32_t kFacialBlueprint = 6248;
 constexpr std::uint32_t kMaterial = 6001;
 constexpr std::uint32_t kSuffix = 6004;
 constexpr std::uint32_t kSubmesh = 6006;  // sub-mesh name, matches a chunk name
@@ -462,6 +463,7 @@ ModelHierarchy parse_mmh(std::span<const std::byte> data, std::string source) {
   hierarchy.name = require_text(top, kName, "model");
   hierarchy.mesh_name = require_text(top, kMeshName, "model");
   hierarchy.bone_count = require_u32(top, kBoneCount, "model");
+  hierarchy.facial_blueprint = optional_text(top, kFacialBlueprint);
 
   std::vector<const gff4::Struct4*> mshh_nodes;
   for (const auto& field : top.fields) {
