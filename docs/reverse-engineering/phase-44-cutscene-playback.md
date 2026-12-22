@@ -368,14 +368,29 @@ coordinates are already in the area frame and no stage transform is applied.
     wide shot.
   - Secondary Camera (id 5) has `JumpToCamera` target `cam_pc` active all the
     time: rig pos `(-3,-1,1.776)`, FOV 25, an over-the-shoulder close shot.
-* **Cut actor template resolution**: `CutActor.template` (`0x1452`) is
-  `tools_null` for role actors (`PLAYER`, `OWNER`, `HENCHMAN n`) and for many
-  cut-only NPCs, but holds a real `.utc` resref for props/doors/creatures
-  (253 of 2,435 actors in a 200-cut scan).  A `<role>:<template>` tag names a
+* **Cut actor template resolution**: `CutActor.template` (`0x1452` =
+  `CutsceneActorModelResRef`) is `tools_null` for role actors (`PLAYER`,
+  `OWNER`, `HENCHMAN n`) and for many cut-only NPCs; a non-empty value is a
+  **model** resref (e.g. `fxa_bloodslice_c`, `plc_arrow_01`,
+  `PLC_DoorLgDwf_01_0`, 253 of 2,435 actors in a 200-cut scan), not a `.utc`.
+  `CutActor.creature` (`0x1458` = `CutsceneActorCreatureResRef`) is the
+  creature `.utc` used when no mapped object/model binds; in `418933.cut` the
+  dead hurlock actors carry tags like `hurlock_lsword_dead` with
+  `creature = hurlock_lsword`. A `<role>:<template>` tag names a creature
   template directly (`HENCH:gen00fl_dog` → `gen00fl_dog.utc`), and 586 actors'
   full tag resolves a `.utc`.  Tags are **not unique**: `100306.cut` has three
   `urn110cr_chantry_guard` actors at distinct positions, so bindings must be
   per tag occurrence, not a name→single-actor map.
+* **Actor::Bind model order** (`src/Conversation/Cutscene.cpp:6880`,
+  `CutscenePlayer::Bind`): mapped `mappingTag` object first; then non-empty
+  `modelResRef` (`CreateModelNode`, `CreateModelNodeFromFile` when
+  `crustTarget != -1`); else non-empty `creatureResRef` assembled through
+  `CAppearance::LoadFromCreatureTemplate` + `BuildAppearanceModel` +
+  `EquipWeaponModel` for slots 3 and 4. The viewer (phase 44.15) now falls
+  back to `creatureResRef + .utc` after mapping/role/template attempts, so
+  cut-only creature variants whose tag differs from the template
+  (`hurlock_lsword_dead` → `hurlock_lsword`) render; static `modelResRef`
+  actors (VFX/props/doors) are still not spawned and remain an open gap.
 * **Animation clips**: active `PlayAnimation` (4) with `start<=t<=stop`
   evaluates curve 0 as weight `clamp(v/100, 0, 1)` and
   `clip_time = speed * clamp(t-start, 0, stop-start-0.001) + offset`.  The clip
@@ -513,8 +528,10 @@ Read from DAODecomp:
   `HENCHMAN` (those consume `henchmanCounter` in order); a resolved live
   object is bound with `BindObjectToActor` (`0x007E30B0`) and its object id is
   added to `usedObjectIds`. An unresolved tag falls through to `modelResRef`
-  (`0x1452`/template) or `creatureResRef`; a cut-only actor with empty
-  resrefs and `tools_null` therefore stays unbound and draws no model.
+  (`0x1452`/template, a model node) or `creatureResRef` (`0x1458`, a `.utc`
+  creature template assembled with appearance/weapons); a cut-only actor with
+  empty resrefs and `tools_null` therefore stays unbound and draws no model.
+  The viewer resolves the `creatureResRef` fallback since phase 44.15.
 * `CutscenePlayer::MoveHenchmanActorsToEnd` (`0x007D7E00`) processes
   `HENCHMAN <n>` actors after the fixed cast, sorted by slot character.
 * **Consequence:** the `113410_hannah_bless.cut` file contains actors for every

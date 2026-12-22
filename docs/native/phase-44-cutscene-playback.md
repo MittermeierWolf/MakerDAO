@@ -553,6 +553,23 @@ two-shot of OWNER and PLAYER with both actors grounded.
   `compare_cutplay --limit 30` 0 mismatches; software/Vulkan frames
   `native/build/scratch/groundfix.bmp`, `groundfix2.bmp`, `realign_vk.bmp`.
 
+## Phase 44.15 — cut-only `creatureResRef` fallback
+
+- Cut actors with no area mapping/role/template now fall back to the `.utc`
+  named by `CutActor.creature` (`0x1458`, `CutsceneActorCreatureResRef`),
+  matching `Actor::Bind`: after mapped object → `modelResRef` model node →
+  `creatureResRef` assembled creature. Corrected the docs: `0x1452` is a
+  model resref, not a `.utc`.
+- **Verified:** `418933.cut` (`ltl400ar_kal_hirol_smith`) now spawns the
+  previously invisible dead hurlocks (`hurlock_lsword_dead` →
+  template `hurlock_lsword`, `hurlock_mace_dead` → `hurlock_mace`, etc.) in
+  addition to tag-matched hurlocks; frame `native/build/scratch/creatures_cut.bmp`.
+- **Remaining:** static `modelResRef` cut actors (VFX/props/doors such as
+  `fxa_bloodslice_c`, `plc_arrow_01`, `PLC_DoorLgDwf_01_0`) need the model-node
+  path; weapons attached by `ActionDrawWeapon` also remain unrendered.
+- **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches.
+
 ## Phase 44.14 — interactive `da_colorfade` overlay
 
 - Interactive cut playback now draws the sampled `da_colorfade` colour as a
