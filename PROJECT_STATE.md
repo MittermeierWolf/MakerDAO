@@ -2830,11 +2830,36 @@ of reference and data.
 - **Open remainder:** `realignStart`/`realignCont` actor orientation realign
   path; `da_dof`/`da_bloom`; action category precedence remaining;
   `cameraTurnOffset` conversation handoff; party selection/roster and real
-  conversation owner. Ambient area creatures (e.g. praying Chantry NPCs around
-  Hannah) are not assembled in cut playback yet — cuts only drive their listed
-  actors; `113410` headtracking targets only OWNER (Hannah), no hidden NPC.
+  conversation owner; ambient area creatures are drawn in cut playback since
+  phase 44.7 (deterministic crowd idle only — cut-scripted kneeling/praying
+  ambient animations are not yet driven); `113410` headtracking targets only
+  OWNER (Hannah), no hidden NPC.
   `ctest` 41/41, `pytest` 452 / 17 skipped, `compare_cutplay --limit 30`
   0 mismatches.
+
+### Completed (phase 44.7 — ambient area creatures in cut playback)
+
+- **Viewer:** cut playback now assembles ambient `.are` creatures that are not
+  bound to cut actors (excluding cut-tag/hidden/synthetic role objects) as live
+  bodies at their area placements with the deterministic crowd idle pose
+  (`idle_for` tag hash -> `cs_crowd.idle01/crbck01/cridl01`, per-tag phase).
+  Cut-bound actors (alias mapping, e.g. Hannah -> `OWNER`) still use the cut
+  sample/stage placement and cut layers; ambient bodies are skipped by the cut
+  layer/LookAt/final refresh loops so their idle palette is not overwritten.
+  Both still frames/`--cut-frames` and interactive cut playback share the path;
+  interactive advances ambient idle clips with `dt`.
+- **Evidence (`arl110ar_chantry`, 17 area creatures):** `113410_hannah_bless.cut`
+  maps `arl110cr_hannah` -> `OWNER` (0.276 m) and synthetic PLAYER; the other 16
+  area creatures are rendered; at t=2 an additional Chantry woman is visible
+  behind Hannah plus a cropped figure at the right edge, with no duplicate
+  Hannah/T-pose/missing mesh. `area ... creatures 18, bound 18`, `npc animation
+  18 live actor(s)`; `vertices 0/triangles 0` because all are live bodies.
+- **Remaining:** ambient crowd animations come from the deterministic idle
+  patterns, not from area/cut scripts or placeable state (praying/kneeling
+  poses still need the real ambient pattern/script data).
+- **Validation:** `ctest` 41/41, `pytest` 452 passed / 17 skipped,
+  `compare_cutplay --limit 30` 0 mismatches (sampler data unchanged); Vulkan
+  `--cut-time 2.0` render `native/build/scratch/ambient_t2.bmp` checked.
 
 ### Active
 
@@ -2845,13 +2870,15 @@ of reference and data.
   `HENCH:<tag>` resolves by tag and `HENCHMAN n` by slot, and resolve `OWNER`
   from the conversation owner id instead of the nearest-creature fallback
   (currently 50/60 sampled cuts within 8 m; displaced stages stay unmapped).
-- **Reminder — ambient NPCs in cut playback:** `113410_hannah_bless.cut`'s 17
-  actors are MASTER, four cameras, OWNER, PLAYER and `HENCH:gen00fl_*`
-  companions only; the praying Chantry NPCs visible in the original are
-  ambient area creatures, not cut actors. A cut viewer that should match the
-  original frame has to draw ambient `.are` creatures (excluding cut-bound
-  actors) when playing a cut. Headtracking targets are cut actor ids
-  (PLAYER -> OWNER here), so there is no hidden tracking target.
+- **Reminder — ambient NPCs in cut playback (resolved phase 44.7):**
+  `113410_hannah_bless.cut`'s 17 actors are MASTER, four cameras, OWNER, PLAYER
+  and `HENCH:gen00fl_*` companions only; the praying Chantry NPCs visible in the
+  original are ambient area creatures, not cut actors. The viewer now draws
+  ambient `.are` creatures not bound to cut actors at their area placements with
+  the deterministic crowd idle pose (16 of the 17 choir-area creatures for
+  `arl110ar_chantry`, Hannah is bound to `OWNER`). Cut-scripted kneeling/praying
+  ambient animations are still not driven. Headtracking targets are cut actor
+  ids (PLAYER -> OWNER here), so there is no hidden tracking target.
 - `apr_base` `10050` head is the **decapitation stump**
   (`hf_hed_dcp_0.msh`, submesh `HF_HED_DCP_NeckM1`, material `uh_hed_dcp`) and
   stays **out** of the assembly — including it was my error, corrected: a
