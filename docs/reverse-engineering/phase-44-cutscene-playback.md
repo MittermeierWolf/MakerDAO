@@ -853,6 +853,24 @@ Read from DAODecomp `src/Conversation/Cutscene.cpp:4287`
   because its XML `group` is not mapped to these collision-mask bits; record
   that as the remaining trace-filter gap.
 
+## Interactive `da_colorfade` presentation (phase 44.14)
+
+- Still/frames applied the sampled `da_colorfade` colour by blending the
+  resolved RGBA surface (`apply_cut_color_fade`), but interactive cut playback
+  never applied it, and the Vulkan presenting path never returns a surface at
+  all (`resolve()` is empty; the swapchain image is blitted directly). Added
+  `draw_cut_fade_overlay`: a fullscreen blended unlit quad drawn through the
+  backend (`Blend::Alpha`, `depth_test=false`, solid texture tinted by the
+  sampled RGBA), so interactive cut playback now honors the fade on both
+  software and present/Vulkan paths. Still offscreen frames keep using the
+  surface blend.
+- Verified on `404587.cut` (`stb200ar_blackmarsh_fade`; `da_colorfade` track
+  8.13 s → ∞, StartColour `(0,0,0,0)` to EndColour `(0,0,0,1)` over 1.89 s):
+  interactive software at t=9.4 renders a black frame
+  (`native/build/scratch/fade_inter.bmp`); sampler fade values unchanged.
+- `ctest` 41/41, `pytest` 453 passed / 17 skipped, `compare_cutplay --limit 30`
+  0 mismatches.
+
 ## Recorded unknowns
 
 - Exact layering/category precedence when several actions write the same
