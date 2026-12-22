@@ -486,7 +486,7 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
               item.tint_mask->height - 1);
           const auto* mask = item.tint_mask->rgba.data() +
                              (static_cast<std::size_t>(my) * item.tint_mask->width + mx) * 4;
-          const float weight = static_cast<float>(mask[0]) / 255.0F;
+          const float weight = static_cast<float>(mask[3]) / 255.0F;
           const auto blend = [&](std::uint8_t channel, int slot) {
             const float raw = static_cast<float>(channel) * light * lm[slot];
             const float tinted_value =
