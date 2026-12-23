@@ -2292,3 +2292,51 @@ blessing were traced to data-resolution and material rules:
   passed / 17 skipped, `ctest` 41/41, compare_dialog 200/0, compare_cutplay
   30/0.
 
+## Phase 44.40 — SetStageByTag requires a cut StageResRef and a line stage tag
+
+- **Datum (install):** `dog00cr_main.dlg` line 200 (root 200, strref 168755)
+  line cut `25693_m.cut` has `CutsceneStageResRef` (cut field 5017) empty,
+  `area=bhn100ar_castle_cousland`, `duration=20.0 s`, and
+  line field 12100 `ConversationStageName=zz2p_100_dog`. Its 23 cut actors
+  have world-space positions near the castle kitchen (player ≈
+  (-66.84,37.77,3.0), Gilmore ≈ (-66.04,36.97,3.0), Camera 7 ≈
+  (-64.95,41.44,4.36)); raw input `25693_m.cut` actor final positions confirm
+  world coordinates. Line 201 (`dog_intro.stg`, 2.03 s) carries a stage
+  resref and uses the placed `zz2p_100_dog` StageEntry at
+  (-66.397,42.043,3.0), orientation (0,0,-0.8434,0.5373).
+- **Engine (DAODecomp `594ba3be...`):**
+  - `GameModeDialog.cpp:802`:
+    `lineCutscene->SetStageByTag(ECBase::ECString(conversation->GetLineStageName(line)))`,
+    return value ignored; `lineCutscene->Start()` always follows.
+  - `Cutscene.cpp:2860 CutscenePlayer::SetStageByTag`:
+    `if (g_clientExoApp != 0 && !stageResRef.empty() && tag.size() != 0)`.
+    A cut with empty `stageResRef` (CutsceneStageResRef 5017) returns false
+    before any stage lookup or loading. Ctor sets `stagePosition(0,0,0)`,
+    `stageOrientation(0,0,0,1)` (line 6593), and `stageResource`/`stage` are
+    only populated inside SetStageByTag (lines 2897–2902). `SetStage` also
+    requires `stageResRef.size() != 0` (line 717).
+  - With no stage resref, actor/camera curves are already world coordinates;
+    `Actor::GetStageLocalPosition`/`GetWorldPosition` transform through
+    identity stage placement.
+- **Viewer fix:** gate the emulated stage lookup/placement/load on
+  `!cut.stage.empty() && !line.stage_name.empty()`. Otherwise
+  `cut_stage_placement` is identity, `cut_has_stage=false`, no `.stg` parse,
+  and `sample_playback` uses the cut coordinates directly. For cuts with both
+  values, keep `SetStageByTag` semantics: `stage_at_current_location`
+  places the stage at speaker pos/facing party leader; else ARE
+  `StageList` entry by line stage tag; skip only when a named stage is not
+  placed.
+- **Evidence:** before the fix, `DAO_TALK_NODE=200` logged `placement=
+  'zz2p_100_dog' (-66.397,42.043,3.000)` and cut camera
+  `(-1.39,83.39,7.36)` (beige void); after the fix, debug logs `stage=''
+  line_stage='zz2p_100_dog' placement='' (0.000,0.000,0.000)`, camera
+  `(-64.95,41.44,4.36)`, and `dog_fixed.png`/`dog200_late.png` render the
+  kitchen walls, props, player/Gilmore and dog. Line 201 still logs
+  `placement='zz2p_100_dog'` and renders its dog/bark shot.
+- **Contract:** native `dao-area-view.cpp` dialogue-cut stage setup; no
+  change to standalone `.cut` playback; future stage placement work should
+  reproduce `CCArea::FindNearestNamedEntry` when same-tag entries differ and
+  handle stage-less embedded cuts with empty stage resrefs (already covered
+  by the identity path). Validation: `ctest` 41/41, `pytest` 465/17,
+  compare_dialog 200/0, compare_cutplay 30/0.
+

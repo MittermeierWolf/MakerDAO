@@ -1333,3 +1333,54 @@ line.
   (`utc_template_actor`) should be spawned by the viewer when no area body
   exists; audit helper/placeable actor handling separately from creature
   binding. No further per-cut fixes are implied by `pose == -1`.
+
+## Phase 44.40 — dog cut (25693_m) stage placement: do not place a stage when the cut has no StageResRef
+
+- **Symptom:** interacting with `gen00fl_dog` in `bhn100ar_castle_cousland`
+  (`dog00cr_main.dlg`) showed the first two cut scenes (the room/map missing)
+  as an unrendered beige void with the characters floating outside the
+  building.
+- **Data:** `dog00cr_main.dlg` root `200` links `461` → `201`. Line 200's
+  line cut references `25693_m.cut`: `area='bhn100ar_castle_cousland'`,
+  `stage=''` (empty StageResRef), `duration=20.0 s`; the line's field 12100
+  `ConversationStageName` is `zz2p_100_dog`; actors/camera tracks are
+  world-space near the castle kitchen (`bhn100cr_gilmore` ≈ (-66.1,38.5,3.0),
+  `PLAYER` ≈ (-66.8,38.8,3.0), camera ≈ (-64.95,41.44,4.36)). Line 201's
+  embedded cut has `stage='dog_intro.stg'` and works with the placed
+  `zz2p_100_dog` stage.
+- **Engine rule (DAODecomp):** `GameModeDialog.cpp:802` calls
+  `lineCutscene->SetStageByTag(conversation->GetLineStageName(line))` and
+  ignores a false return. `CutscenePlayer::SetStageByTag`
+  (`src/Conversation/Cutscene.cpp:2860`) begins
+  `if (g_clientExoApp != 0 && !stageResRef.empty() && tag.size() != 0)`;
+  when the cut has no StageResRef it returns immediately, leaving
+  `stagePosition=(0,0,0)` / `stageOrientation=identity` (ctor line 6593) and
+  never loads the stage template (`stageResource` is only loaded inside
+  SetStageByTag line 2897). The cut's track coordinates are therefore used
+  directly without any stage-placement transform.
+- **Viewer bug / fix:** the viewer always called `stage_world_placement` (or
+  `stage_at_current_location`) using `stage_tag = line.stage_name.empty() ?
+  loaded.stage : line.stage_name`, even when `loaded.stage` was empty, then
+  passed the non-identity `zz2p_100_dog` placement to `sample_playback`.
+  That transformed world-space cut coordinates to around (-1.39,83.39,7.36),
+  outside castle rooms, leaving geometry unrendered. The viewer now gates
+  the SetStageByTag emulation on `!loaded.stage.empty() &&
+  !line.stage_name.empty()`; otherwise placement is identity, `cut_has_stage`
+  is false and no stage template is loaded. Only a cut with both the stage
+  resref and line stage tag resolves/loads the stage and placement.
+- **Verified:** `DAO_TALK_NODE=200 DAO_CUT_DEBUG=1` logs
+  `stage='' line_stage='zz2p_100_dog' placement='' (0.000,0.000,0.000)` and
+  camera `(-64.95,41.44,4.36)` with slots around the kitchen; rendered frames
+  `dog_fixed.png` (early shot with Gilmore/player in front of walls) and
+  `dog200_late.png` (dog close-up in the storage room) show all geometry;
+  `DAO_TALK_NODE=201` still places `dog_intro.stg` via `zz2p_100_dog` and
+  renders the bark shot with the dog visible. Full validation: `ctest` 41/41,
+  `pytest` 465 passed / 17 skipped, `compare_dialog --limit 200` 0,
+  `compare_cutplay --limit 30` 0.
+- **Open:** raw `<desc>`/`<DogName/?>` dialogue markup and `<act>` choices are
+  still displayed literally in subtitles/choices (separate dialogue text
+  formatting task); first-cut dog helper actors (`ss_dog_breath_sniff`,
+  `bhn100_dog_swt`, static wood/stone cut props) remain unbound helper actors
+  from the phase 44.39 audit; stage lookup for multiple same-tag stage entries
+  still takes the first match rather than `FindNearestNamedEntry` distance
+  ordering when positions differ (here entries are ~1 cm apart).

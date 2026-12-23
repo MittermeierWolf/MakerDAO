@@ -12361,74 +12361,89 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         cut_scene_data = std::move(*scene);
         const auto& loaded = *cut_scene_data;
         const std::string area_for_stage = loaded.area.empty() ? area_name : loaded.area;
-        const std::string stage_tag =
-            line.stage_name.empty() ? loaded.stage : line.stage_name;
-        if (line.stage_at_current_location) {
-          // CutscenePlayer::SetStageByTag with stageAtCurrentLocation: place the
-          // stage at the speaking participant's position, facing away from the
-          // party leader (direction = leader - speaker; Vector3::ToAngle).
-          std::string speaker = lower_text(line.speaker);
-          if (speaker.empty() || speaker == "owner") {
-            speaker = lower_text(dialogue.owner_tag);
-          }
-          std::optional<std::array<double, 3>> speaker_pos;
-          if (speaker == "player") {
-            speaker_pos = std::array<double, 3>{player_x, player_y, player_z};
-          } else {
-            for (const auto* object : creatures) {
-              if (lower_text(object->tag.value_or("")) == speaker) {
-                speaker_pos = object->position;
-                break;
+        // GameModeDialog calls CutscenePlayer::SetStageByTag(GetLineStageName(line)),
+        // and SetStageByTag starts with:
+        //   if (g_clientExoApp != 0 && !stageResRef.empty() && tag.size() != 0)
+        // With a cut that has no StageResRef (cut.stage empty) the call returns
+        // immediately: stagePosition/stageOrientation stay identity and the
+        // stage template is not loaded. Such cuts carry world-space actor and
+        // camera coordinates (e.g. dog00cr_main line 200 / 25693_m.cut, whose
+        // line stage_name is zz2p_100_dog but cut stage is empty); applying the
+        // line's area stage placement to them moved the whole cut off-map.
+        const bool stage_by_tag = !loaded.stage.empty() && !line.stage_name.empty();
+        cut_stage_placement = dao::world::StagePlacement{};
+        if (stage_by_tag) {
+          if (line.stage_at_current_location) {
+            // CutscenePlayer::SetStageByTag with stageAtCurrentLocation: place the
+            // stage at the speaking participant's position, facing away from the
+            // party leader (direction = leader - speaker; Vector3::ToAngle).
+            std::string speaker = lower_text(line.speaker);
+            if (speaker.empty() || speaker == "owner") {
+              speaker = lower_text(dialogue.owner_tag);
+            }
+            std::optional<std::array<double, 3>> speaker_pos;
+            if (speaker == "player") {
+              speaker_pos = std::array<double, 3>{player_x, player_y, player_z};
+            } else {
+              for (const auto* object : creatures) {
+                if (lower_text(object->tag.value_or("")) == speaker) {
+                  speaker_pos = object->position;
+                  break;
+                }
               }
             }
-          }
-          if (!speaker_pos.has_value()) {
-            std::printf("dialog cut: %s line %u speaker '%s' not in area; skipping\n",
-                        dialogue.title.c_str(), node, line.speaker.c_str());
-            std::fflush(stdout);
-            cut_scene_data.reset();
-            return;
-          }
-          double dir_x = player_x - (*speaker_pos)[0];
-          double dir_y = player_y - (*speaker_pos)[1];
-          const double length = std::hypot(dir_x, dir_y);
-          if (length > 1.0e-6) {
-            dir_x /= length;
-            dir_y /= length;
+            if (!speaker_pos.has_value()) {
+              std::printf("dialog cut: %s line %u speaker '%s' not in area; skipping\n",
+                          dialogue.title.c_str(), node, line.speaker.c_str());
+              std::fflush(stdout);
+              cut_scene_data.reset();
+              return;
+            }
+            double dir_x = player_x - (*speaker_pos)[0];
+            double dir_y = player_y - (*speaker_pos)[1];
+            const double length = std::hypot(dir_x, dir_y);
+            if (length > 1.0e-6) {
+              dir_x /= length;
+              dir_y /= length;
+            } else {
+              dir_x = 0.0;
+              dir_y = 1.0;
+            }
+            const double angle = std::atan2(-dir_x, dir_y);
+            cut_stage_placement.position = *speaker_pos;
+            cut_stage_placement.orientation = {0.0, 0.0, std::sin(angle * 0.5),
+                                               std::cos(angle * 0.5)};
+            cut_stage_placement.name = line.stage_name;
           } else {
-            dir_x = 0.0;
-            dir_y = 1.0;
-          }
-          const double angle = std::atan2(-dir_x, dir_y);
-          cut_stage_placement.position = *speaker_pos;
-          cut_stage_placement.orientation = {0.0, 0.0, std::sin(angle * 0.5),
-                                             std::cos(angle * 0.5)};
-          cut_stage_placement.name = stage_tag;
-        } else {
-          cut_stage_placement =
-              dao::world::stage_world_placement(manager, area_for_stage, stage_tag);
-          if (!line.stage_name.empty() && cut_stage_placement.name.empty()) {
-            std::printf("dialog cut: stage '%s' is not placed in area %s; skipping %s line %u\n",
-                        stage_tag.c_str(), area_for_stage.c_str(), dialogue.title.c_str(), node);
-            std::fflush(stdout);
-            cut_scene_data.reset();
-            return;
+            cut_stage_placement =
+                dao::world::stage_world_placement(manager, area_for_stage, line.stage_name);
+            if (cut_stage_placement.name.empty()) {
+              std::printf("dialog cut: stage '%s' is not placed in area %s; skipping %s line %u\n",
+                          line.stage_name.c_str(), area_for_stage.c_str(), dialogue.title.c_str(),
+                          node);
+              std::fflush(stdout);
+              cut_scene_data.reset();
+              return;
+            }
           }
         }
         if (std::getenv("DAO_CUT_DEBUG") != nullptr) {
           std::fprintf(stderr,
-                       "dialog cut area='%s' current='%s' stage='%s' tag='%s' "
+                       "dialog cut area='%s' current='%s' stage='%s' line_stage='%s' "
                        "at_location=%d placement='%s' (%.3f,%.3f,%.3f)\n",
                        loaded.area.c_str(), area_name.c_str(), loaded.stage.c_str(),
-                       stage_tag.c_str(), line.stage_at_current_location ? 1 : 0,
+                       line.stage_name.c_str(), line.stage_at_current_location ? 1 : 0,
                        cut_stage_placement.name.c_str(), cut_stage_placement.position[0],
                        cut_stage_placement.position[1], cut_stage_placement.position[2]);
         }
-        dao::world::Stage stage;
-        cut_has_stage = dao::world::load_stage(manager, loaded.stage, stage);
+        cut_has_stage = false;
         cut_stage_data.reset();
-        if (cut_has_stage) {
-          cut_stage_data = std::move(stage);
+        if (stage_by_tag) {
+          dao::world::Stage stage;
+          if (dao::world::load_stage(manager, loaded.stage, stage)) {
+            cut_has_stage = true;
+            cut_stage_data = std::move(stage);
+          }
         }
         cut_cub_nodes.clear();
         if (!loaded.cub.empty()) {
