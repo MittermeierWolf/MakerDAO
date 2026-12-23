@@ -1253,3 +1253,83 @@ line.
   `bhn100cr_guard` slot without mapping remains unbound; participant pose
   clock after a `pose -1` line is modelled as reset; no automated all-cuts
   audit is committed yet.
+
+## Phase 44.39 — all-dialogue/all-cut pose audit
+
+- **Tool:** `src/dao_port/cut_audit.py` (reusable audit logic/tests) and
+  `native/tools/audit_cuts.py` (CLI). It reads `DRAGON AGE` installation data
+  read-only, skips V2.2 protected payloads without decrypting, audits every
+  loadable `.cut` plus all `.dlg` embedded and CUTR cuts, parses each cut's
+  `.cub`/`.dlb`, resolves the area/inferred area from `.are` creature tags,
+  and writes a full JSON/TSV report. Parallel worker processes make a full
+  sweep practical (~3m30s on this install with 10 workers; sequential ~15 min).
+  - Also refactored `cutscene.read_cut_structure` (shared with
+    `read_cut_bytes`) and added `DialogLine.cut_struct` (excluded from
+    canonical digest/equality) so embedded `.dlg` cuts are parsed from one
+    GFF4 read instead of two.
+  - Classifications: `master`, `camera`, `owner`, `player`, `henchman`,
+    `creature` (matches an area creature tag), `non_creature_area_object`,
+    `utc_template_actor` (tag resolves a standalone `.utc`),
+    `helper_actor` (cut helper/model/VFX tag, no area-object shape/no `.utc`),
+    `actor_unknown_area`, `unbound_actor`.
+  - Findings: `pose_minus_one` (all `pose == -1` slots, engine ambient
+    fallback), `empty_cub` (cut has no `.cub`/`.dlb` authored; checks skipped),
+    `missing_cub`, `missing_pose`, `missing_transition`, `missing_clip`,
+    `unbound_actor`, `dialogue_missing_cut`, `malformed_embedded_cut`,
+    `unreadable_cut`, `unreadable_dialogue`.
+- **Full sweep result (this install, `--workers 10`, JSON/TSV in
+  `native/build/scratch/cut_audit.{json,tsv}`):**
+  - 3,156 `.cut` files audited (542 V2.2 skipped), 1,754 `.dlg` files
+    audited (81 V2.2 skipped), 32,534 embedded cuts + 2,719 CUTR refs (0
+    missing, 0 unreadable), 35,306 cubs parsed (384 empty, 0 missing), 288,431
+    actor slots. Area resolved for 22,869 scenes; unresolved for 12,821
+    (mostly role-only cuts).
+  - 107,403 findings:
+    - `pose_minus_one`: 92,216 — camera 45,499, master 35,668,
+      helper_actor 3,891, utc_template_actor 3,564, creature 2,596,
+      unbound_actor 458, player 201, non_creature_area_object 166,
+      henchman 144, owner 21, actor_unknown_area 8. All are handled by the
+      shared ambient-idle base-layer fix; they are informational, not
+      per-scene edits.
+    - `empty_cub`: 384 — embedded cuts with an empty cub field
+      (`str510_morrigan.dlg` 127, `str000_ariane.dlg` 60,
+      `str200_sec_mys_art.dlg` 47, `str210_statue.dlg` 44, ...). This is
+      authored absence, not a missing resource; per-actor pose checks are
+      skipped for them (e.g. `str000_ariane` line 1 uses stage
+      `2p_200_bronze_r.stg`, actors pose 0). The phase 44.38 missing-pose
+      ambient fallback covers them.
+    - `missing_pose`: 4 — `cir100_carroll.dlg` lines 24/25 (`pose_100` on
+      OWNER), `ntb100cr_gheyna.dlg` line 7 (`pose_100` on HENCHMAN 1),
+      `zevran_main.dlg` line 13 (`pose_134` on OWNER). These are real authored
+      pose ids absent from the `.dlb`; viewer falls back to ambient idle.
+    - `missing_transition`: 382 — 270 with delay 0, 112 with delay >0; top
+      nodes `transition_130_17` (21), `transition_0_2` (15),
+      `transition_2_0` (14); roles owner 160, creature 98, henchman 80,
+      player 36, unbound 8. Engine's `UpdatePose` clears an unresolvable
+      transition clip (delay/previous-pose fallback still applies), so these
+      are authored omissions rather than bind-pose risks.
+    - `unbound_actor`: 14,417 candidates — `utc_template_actor` 9,808 (party
+      companions / standalone creature templates e.g. `gen00fl_alistair` 850,
+      `gen00fl_shale` 778, `pre100cr_knight_1` 379), `helper_actor` 3,891
+      (VFX/med_move/final/behind/side/lookat/noble crowd anchors),
+      `non_creature_area_object` 167 (placeable/door actors), genuinely
+      unmatched `unbound_actor` 551 (top tags `den100ip_card_1` 130,
+      `ntb100cr_elf_male_06` 46, `ntb100cr_halla_wounded` 42). These are
+      audit leads for viewer template spawning/cut placeables or area-tag
+      mismatches, not all defects.
+  - `dialogue_cut_references` in JSON lists the dialogue line refs for
+    affected external cuts (2,711 cuts referenced).
+- **Usage:** `.venv/bin/python native/tools/audit_cuts.py "<install root>"
+  --workers 8 --json native/build/scratch/cut_audit.json --tsv
+  native/build/scratch/cut_audit.tsv --examples 8`; `--limit N` for smoke
+  tests, `--no-dialogues`, `--no-infer-area` flags. Unit tests:
+  `tests/test_cut_audit.py` (7 scene/role/empty-cub/unit tests plus the
+  existing cutscene/dialog parser regressions).
+- **Validation:** full `pytest`, `ctest` 41/41, `compare_dialog
+  --limit 200` 0 mismatches, `compare_cutplay --limit 30` 0 mismatches;
+  audit rerun produced the counts above.
+- **Next triage from the audit:** inspect the 4 missing pose ids and the
+  551 genuinely unmatched named actors; check whether cut template actors
+  (`utc_template_actor`) should be spawned by the viewer when no area body
+  exists; audit helper/placeable actor handling separately from creature
+  binding. No further per-cut fixes are implied by `pose == -1`.

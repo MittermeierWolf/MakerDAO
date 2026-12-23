@@ -2228,8 +2228,67 @@ blessing were traced to data-resolution and material rules:
   `compare_dialog --limit 200` 0 mismatches, `compare_cutplay --limit 30` 0
   mismatches.
 - **Open:** exact engine ambient pattern per mapped creature
-  (`ambientAnimPattern` / existing blendtree state) is approximated by the
+  `ambientAnimPattern` / existing blendtree state) is approximated by the
   viewer's tag-seeded ambient clip; an all-dialogue/all-cut data audit for
   pose -1 and missing cub entries is not yet automated; guard actor slot 8
   has no mapping and stays unbound.
+
+## Phase 44.39 — corpus audit results (read-only, install data)
+
+- **Command (reproducible):**
+  `PYTHONPATH=src .venv/bin/python native/tools/audit_cuts.py "<install root>"
+  --workers 10 --json native/build/scratch/cut_audit.json --tsv
+  native/build/scratch/cut_audit.tsv --examples 8`
+  (tool: `src/dao_port/cut_audit.py`; pure scene audit `audit_scene`;
+  parallel worker processes; SDK-less, read-only; V2.2 payloads skipped).
+- **Corpus scope:** resource index has 3,698 `.cut` names and 1,835 `.dlg`
+  names. Loadable sweep audited 3,156 `.cut` files (542 V2.2 protected
+  skipped), 1,754 `.dlg` files (81 V2.2 protected skipped), 288,431 actor
+  slots, 35,306 cub trees (384 cuts authored with an empty cub field, 0
+  missing resources), 32,534 embedded dialogue cuts and 2,719 CUTR
+  references (0 unresolvable); no unreadable cut/dlg/cub.
+- **Findings (107,403 total):**
+  - `pose_minus_one` 92,216: camera 45,499, master 35,668; engine
+    `Actor::UpdatePose` ignores pose when `usesPose = pose != -1` and leaves
+    the mapped creature's ambient blendtree; viewer's ambient base fallback
+    handles the entire class (no per-cut edits).
+  - `empty_cub` 384: embedded cuts with empty `cub` field
+    (`str510_morrigan.dlg` 127, `str000_ariane.dlg` 60,
+    `str200_sec_mys_art.dlg` 47, `str210_statue.dlg` 44,
+    `str200_templarhadley.dlg` 31, `str000_finn.dlg` 26,
+    `str200_sandal.dlg` 17, `str000_dog.dlg` 12, ...). They use a stage
+    (e.g. `2p_200_bronze_r.stg`) and pose 0 actors but no `.cub`/`.dlb`;
+    node checks are skipped; missing-pose ambient fallback covers them.
+  - `missing_pose` 4: `cir100_carroll.dlg` line 24/25 (`pose_100`),
+    `ntb100cr_gheyna.dlg` line 7 (`pose_100`), `zevran_main.dlg` line 13
+    (`pose_134`).
+  - `missing_transition` 382: 270 delay 0 / 112 delay >0; top
+    `transition_130_17` 21, `transition_0_2` 15, `transition_2_0` 14;
+    `Actor::UpdatePose` clears a missing transition clip, so these degrade to
+    delay/previous-pose + current pose, not bind pose.
+  - `unbound_actor` 14,417 candidates, split by role:
+    `utc_template_actor` 9,808 (standalone `.utc` templates such as
+    `gen00fl_alistair` 850, `gen00fl_shale` 778, `pre100cr_knight_1` 379;
+    party/cut-spawnable), `helper_actor` 3,891 (VFX 1 219, med_move 173,
+    final/behind/side/lookat/noble anchors, pose -1 helper tags),
+    `non_creature_area_object` 167 (door/placeable actors, e.g.
+    `urn200ip_entrance`), genuinely unmatched `unbound_actor` 551 (top tags
+    `den100ip_card_1` 130, `ntb100cr_elf_male_06` 46,
+    `ntb100cr_halla_wounded` 42). These split leads from real binding gaps;
+    area resolution is inferred from actor tags when a cut carries no area
+    field, so unmatched tags are triage candidates rather than proven bugs.
+- **Interpretation:** the only class touching `pose == -1` is covered by one
+  shared rule; `empty_cub` is authored absence; `missing_transition` is
+  authored omission handled by engine fallback; the actionable follow-ups are
+  the 4 missing pose ids, 551 unmatched area actors, and viewer support for
+  `.utc` template/party actors and cut placeables. JSON/TSV keep every slot
+  with `source`, `actor_index`, `tag`, `role`, `pose`, `previous_pose`,
+  `transition_delay`, `cub`, `node`, `area`, `dialogue`, `line`, `detail`;
+  `dialogue_cut_references` lists the dialogue line refs of affected external
+  cuts (2,711 cuts referenced).
+- **Tests:** `tests/test_cut_audit.py` (7 tests: pose/transition/clip checks,
+  missing cub vs empty cub, role classification template/helper/roles,
+  area-unknown non-flagging) plus existing parser tests; full suite 465
+  passed / 17 skipped, `ctest` 41/41, compare_dialog 200/0, compare_cutplay
+  30/0.
 

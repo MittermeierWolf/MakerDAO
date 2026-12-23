@@ -33,6 +33,16 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 
 Latest work (phases 42.30–42.35 and 44; details in the Work State sections below):
 
+- **All-dialogue/all-cut pose audit (phase 44.39):** added read-only
+  `src/dao_port/cut_audit.py` + `native/tools/audit_cuts.py` (parallel,
+  JSON/TSV, skips protected V2.2) covering every `.cut` and `.dlg` embedded /
+  CUTR cut. Full sweep audited 3,156 cuts, 1,754 dialogues, 32,534 embedded
+  cuts, 288,431 actor slots, 35,306 cubs: 92,216 `pose == -1` (all handled by
+  shared ambient fallback; mostly camera/master), 384 authored empty cubs
+  (skipped node checks), 4 missing pose ids (`pose_100`/`pose_134`),
+  382 missing transition nodes (authored; engine clears them), and 14,417
+  unbound-actor candidates split into 9,808 `.utc` templates, 3,891 helper
+  actors, 167 non-creature placeables, 551 genuinely unmatched tags.
 - **Cut actors with `pose == -1` keep ambient idle (phase 44.38):** the
   bind-pose/A-pose seen in Duncan's wide hall shot (dialogue line 78,
   external cut `25781_m.cut`) came from actors whose cut pose is `-1`
@@ -3205,6 +3215,25 @@ of reference and data.
   mismatches.
 - **Open:** all-cuts data audit for pose -1/missing cub nodes not yet
   automated; ambient clip choice approximates engine per-creature pattern.
+
+### Completed (phase 44.39 — all-dialogue/all-cut pose audit)
+
+- Added `src/dao_port/cut_audit.py` (`audit_scene` pure + parallel
+  `audit_installation`) and `native/tools/audit_cuts.py` CLI with JSON/TSV
+  output; `cutscene.read_cut_structure` and `DialogLine.cut_struct` let
+  embedded `.dlg` cuts parse from one GFF4 read; unit tests in
+  `tests/test_cut_audit.py`.
+- Full sweep: 3,156 `.cut`/1,754 `.dlg` assets (V2.2 skipped), 32,534
+  embedded + 2,719 CUTR cuts, 288,431 actor slots, 35,306 cubs; 107,403
+  findings: `pose_minus_one` 92,216, `empty_cub` 384, `missing_pose` 4,
+  `missing_transition` 382, `unbound_actor` 14,417 (9,808 `.utc` template,
+  3,891 helper, 167 non-creature placeable, 551 genuinely unmatched).
+  Findings/references written to `native/build/scratch/cut_audit.{json,tsv}`.
+- **Verified:** `pytest` 465 passed / 17 skipped; `ctest` 41/41;
+  `compare_dialog --limit 200` 0; `compare_cutplay --limit 30` 0.
+- **Open:** triage 551 genuinely unmatched area actors and 4 missing pose
+  ids; consider viewer `.utc` template/party spawning and cut placeable
+  handling; empty-cub embedded cuts skip node checks by design.
 
 ### Completed (phase 44.31 — walk dialogue plays the line's cut scene)
 

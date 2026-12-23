@@ -492,9 +492,13 @@ def _read_actor(actor: object) -> CutActor | None:
     )
 
 
-def read_cut_bytes(data: bytes) -> CutScene:
-    document = read_gff4_bytes(data)
-    top = document.top_level
+def read_cut_structure(top: Struct) -> CutScene:
+    """Build a :class:`CutScene` from an already-parsed ``CUT `` struct.
+
+    Embedded dialogue line cuts store the ``CUT `` struct inside the ``.dlg``
+    (field 12211 wrapper → field 0 inner struct) rather than as a standalone
+    GFF4 file, so the structure parser is shared with :func:`read_cut_bytes`.
+    """
     actors = [
         parsed
         for parsed in (_read_actor(item) for item in _elements(top.get(_L_ACTORS)))
@@ -518,6 +522,11 @@ def read_cut_bytes(data: bytes) -> CutScene:
         henchman_tag=_text(top.get(_L_HENCHMAN_TAG)),
         resources=_strings(top.get(_L_RESOURCES)),
     )
+
+
+def read_cut_bytes(data: bytes) -> CutScene:
+    document = read_gff4_bytes(data)
+    return read_cut_structure(document.top_level)
 
 
 def read_cut_file(path: str | Path) -> CutScene:
