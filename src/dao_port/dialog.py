@@ -25,7 +25,7 @@ struct ``0x2fb3`` (``0x0`` -> ``0x138f`` ``.dlb``, ``0x1399`` ``.stg``,
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .gff4 import FieldValue, Struct, read_gff4_bytes
@@ -93,6 +93,10 @@ class DialogLine:
     no_vo_in_game: bool = False  # line field 12216
     skip: bool = False  # line field 12214
     kind: str = "NTRY"  # node template label: NTRY (spoken line) or RPLY (reply)
+    # Embedded ``CUT `` struct (line field 12211 wrapper → field 0), when
+    # present. Excluded from equality/repr and the canonical digest; callers
+    # that inspect line cuts can pass it to ``cutscene.read_cut_structure``.
+    cut_struct: Struct | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -165,6 +169,7 @@ def _read_line(line: Struct, kind: str | None = None) -> DialogLine:
     has_stage, sound, stage, actor_count = _stage(line)
     cut_kind = ""
     cut_resref = ""
+    cut_struct: Struct | None = None
     field = line.get(_L_STAGE)
     inner_field = field.value.get(_S_INNER) if field is not None and isinstance(field.value, Struct) else None
     if inner_field is not None and isinstance(inner_field.value, Struct):
@@ -174,6 +179,7 @@ def _read_line(line: Struct, kind: str | None = None) -> DialogLine:
             cut_resref = _text(inner.get(_L_CUT_RESREF))
         elif inner.label_tag == "CUT ":
             cut_kind = "embedded"
+            cut_struct = inner
     imap_count = len(_elements(line.get(_L_IMAP)))
     condition_plot_guid = ""
     condition_plot_flag = 0
@@ -209,6 +215,7 @@ def _read_line(line: Struct, kind: str | None = None) -> DialogLine:
         no_vo_in_game=_int(line.get(_L_NO_VO)) != 0,
         skip=_int(line.get(_L_SKIP)) != 0,
         kind=(kind or line.label_tag or "NTRY").strip("\x00") or "NTRY",
+        cut_struct=cut_struct,
     )
 
 
