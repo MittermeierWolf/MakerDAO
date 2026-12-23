@@ -18,10 +18,13 @@ from dao_port.savegame import (
     SavedPlaceable,
     SavedPlayer,
     SavedPlotFlag,
+    copy_character_xml_for,
     discover_save_slots,
     discovery_canonical_lines,
     parse_save_bytes,
     patch_save_bytes,
+    portable_documents_root,
+    portable_save_path,
     read_profile,
     read_save,
 )
@@ -237,3 +240,25 @@ def test_discovery_of_real_characters_and_slots():
     assert any(line.startswith("CHARACTER\tAedan\t1\tAedan") for line in lines)
     assert any(line.startswith("CHARACTER\tHero\t0\tАлександра") for line in lines)
     assert sum(line.startswith("SLOT\t") for line in lines) == 23
+
+
+def test_portable_documents_root_and_slot_path(monkeypatch, tmp_path):
+    monkeypatch.delenv("DAO_SAVES", raising=False)
+    repo_root = Path(__file__).resolve().parents[1]
+    assert portable_documents_root() == repo_root / "saves"
+    slot_path = portable_save_path("Aedan", "AutoSave_1", tmp_path)
+    assert slot_path == tmp_path / "Characters" / "Aedan" / "Saves" / "AutoSave_1" / "savegame.das"
+
+    monkeypatch.setenv("DAO_SAVES", str(tmp_path / "custom"))
+    assert portable_documents_root() == tmp_path / "custom"
+
+
+@pytest.mark.skipif(not REAL_SAVES.exists(), reason="local DAO saves not mounted")
+def test_character_xml_copied_to_portable_slot(tmp_path):
+    base = REAL_SAVES / "Characters/Aedan/Saves/AutoSave_1/savegame.das"
+    target = portable_save_path("Aedan", "Portable_1", tmp_path)
+    target.parent.mkdir(parents=True)
+    assert copy_character_xml_for(base, target) is True
+    copied = tmp_path / "Characters" / "Aedan" / "Aedan.xml"
+    assert copied.is_file()
+    assert copied.read_bytes() == (REAL_SAVES / "Characters/Aedan/Aedan.xml").read_bytes()

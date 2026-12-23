@@ -41,7 +41,7 @@ def main() -> int:
         print(f"  native only: {line[:240]}")
     ok = (
         python_lines == native_lines
-        and result.stderr.strip() == f"slots {len(slots)}"
+        and f"slots {len(slots)}" in result.stderr.splitlines()
     )
     return 0 if ok else 1
 

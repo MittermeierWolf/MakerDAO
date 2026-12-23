@@ -11,11 +11,13 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 43/43, `pytest` 475 passed / 17 skipped, VM parity
+Numbers for this state: `ctest` 43/43, `pytest` 477 passed / 17 skipped, VM parity
 253/253. `compare_plot_table` 1193/1193 plots (0 only/mismatch; 186 protected
 V2.2 skipped). `compare_savegame` 4 sampled real saves 0 mismatches
 (1,129/1,131/11,011/12,810 lines) plus byte-identical patch-writer output.
 `compare_saves_discovery` 23 slots / 25 lines (0 mismatches).
+Portable save root: `<repo>/saves` (`DAO_SAVES` / `DAO_DOCUMENTS` /
+`--documents` overrides; `.gitignore` excludes `saves/`, `*.das`, `*.das.met`).
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -36,6 +38,17 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 ```
 
 Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections below):
+
+- **Portable saves (phase 45.5):** default save root is `<repo>/saves`
+  (Documents-shaped `Characters/<name>/<name>.xml` + `Saves/<slot>/`),
+  resolved by walking up to `PROJECT_STATE.md`; `DAO_SAVES` overrides the root,
+  `dao-game` also honours `DAO_DOCUMENTS` / `--documents`.  `saves/`, `*.das`,
+  `*.das.met` are gitignored.  `dao-saves` defaults to it and has
+  `--print-root`; `dao-save --portable-slot <character>/<slot>` imports/writes
+  into it (copies `.met` + character XML); `dao-area-view --save-slot
+  <character>/<slot>` writes runtime state there.  Verified via `DAO_SAVES` in
+  scratch: Aedan identity import, XML copy, 2 listed slots, viewer save, game
+  discovery.  Existing Proton saves untouched; import on demand.
 
 - **Save-slot discovery + `dao-game` loading (phase 45.4):** `CharacterXml`
   parses `Aedan/Aedan.xml` (Hero lacks XML; fallback name from `.met`),
@@ -3293,6 +3306,24 @@ of reference and data.
 - **Open:** triage 551 genuinely unmatched area actors and 4 missing pose
   ids; consider viewer `.utc` template/party spawning and cut placeable
   handling; empty-cub embedded cuts skip node checks by design.
+
+### Completed (phase 45.5 — portable saves)
+
+- `portable_documents_root` / `portable_save_path` / `copy_character_xml_for`
+  in Python and C++: default `<repo>/saves` (walk to `PROJECT_STATE.md`;
+  exe-dir fallback), `DAO_SAVES` root override, `DAO_DOCUMENTS`/`--documents`
+  for `dao-game`; `.gitignore` excludes `saves/`, `*.das`, `*.das.met`.
+- `dao-saves` default portable + `--print-root`/`--portable`;
+  `dao-save --portable-slot <character>/<slot>`; viewer `--save-slot
+  <character>/<slot>` writes portable save and copies `.met`/character XML;
+  `dao-game` defaults to portable discovery.
+- Verified with `DAO_SAVES=scratch`: Aedan AutoSave identity import (359,404
+  bytes, XML copied), 2 slots listed, viewer `Manual_1` saved at
+  (-30,5,0.00912002), game discovered 2 saves.  Existing Proton saves untouched.
+- **Verified:** ctest 43/43; pytest 477 passed / 17 skipped;
+  compare_saves_discovery 25/0; compare_savegame 1,129 lines + byte-identical.
+- **Open:** launcher save-path selection, multi-slot load UI, from-scratch
+  save generation, import existing saves on demand.
 
 ### Completed (phase 45.4 — character XML and save-slot discovery/menu load)
 

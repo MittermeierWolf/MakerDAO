@@ -6534,6 +6534,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // player position/orientation/placeholder template, plot words and door states.
   std::string load_save_path;
   std::string save_out_path;
+  std::string save_slot;
   // ``--waypoint <tag>`` places the player on that ARE waypoint; area transitions
   // pass the destination waypoint from the script's DoAreaTransition call.
   std::string spawn_waypoint;
@@ -6649,6 +6650,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       load_save_path = argv[++index];
     } else if (argument == "--save-out" && index + 1 < argc) {
       save_out_path = argv[++index];
+    } else if (argument == "--save-slot" && index + 1 < argc) {
+      save_slot = argv[++index];
     } else if (argument == "--waypoint" && index + 1 < argc) {
       spawn_waypoint = argv[++index];
     } else if (argument == "--use" && index + 1 < argc) {
@@ -14373,7 +14376,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   " camera (%.2f, %.2f, %.2f) mode %s\n",
                   frame, travelled, blocked, player_x, player_y, fly_eye[0], fly_eye[1],
                   fly_eye[2], noclip ? "noclip" : (fly_mode ? "fly" : "walk"));
-      if (loaded_save && !save_out_path.empty()) {
+      if (loaded_save && (!save_out_path.empty() || !save_slot.empty())) {
         // First runtime save writer: patch the loaded base save with the
         // current player pose, persisted plot words and door states.  `.met`
         // is copied by write_save; unsupported string changes stay untouched.
@@ -14420,9 +14423,34 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
         }
         try {
-          const auto written =
-              dao::content::write_save(load_save_path, save_out_path, output);
-          std::printf("save-out: wrote %zu bytes to %s\n", written, save_out_path.c_str());
+          std::filesystem::path output_path = save_out_path;
+          bool portable_slot = false;
+          if (!save_slot.empty()) {
+            const auto slash = save_slot.find('/');
+            if (slash == std::string::npos || slash == 0 || slash + 1 >= save_slot.size()) {
+              std::cerr << "dao-area-view: --save-slot expects <character>/<slot>\n";
+            } else {
+              const auto root = dao::content::portable_documents_root();
+              output_path = dao::content::portable_save_path(
+                  save_slot.substr(0, slash), save_slot.substr(slash + 1), root);
+              std::error_code error;
+              std::filesystem::create_directories(output_path.parent_path(), error);
+              portable_slot = true;
+            }
+          }
+          if (!output_path.empty()) {
+            const auto written =
+                dao::content::write_save(load_save_path, output_path, output);
+            if (portable_slot) {
+              const bool xml_copied =
+                  dao::content::copy_character_xml_for(load_save_path, output_path);
+              std::printf("save-out: wrote %zu bytes to %s (character XML %s)\n", written,
+                          output_path.string().c_str(), xml_copied ? "copied" : "not present");
+            } else {
+              std::printf("save-out: wrote %zu bytes to %s\n", written,
+                          output_path.string().c_str());
+            }
+          }
         } catch (const std::exception& error) {
           std::cerr << "dao-area-view: cannot write save " << save_out_path << ": "
                     << error.what() << '\n';

@@ -16,6 +16,11 @@ ghidra-project/
 rea-evidence/
 analysis-dumps/
 
+# Portable saves/user data (never commit DAO saves; DAO_SAVES can relocate)
+saves/
+*.das
+*.das.met
+
 # Local build output
 build/
 out/
