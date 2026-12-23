@@ -92,6 +92,7 @@ class DialogLine:
     condition_script: str = ""  # line field 12208 / 12303
     no_vo_in_game: bool = False  # line field 12216
     skip: bool = False  # line field 12214
+    kind: str = "NTRY"  # node template label: NTRY (spoken line) or RPLY (reply)
 
 
 @dataclass(frozen=True)
@@ -146,7 +147,7 @@ def _stage(line: Struct) -> tuple[bool, str, str, int]:
     return True, sound, stage, len(actors)
 
 
-def _read_line(line: Struct) -> DialogLine:
+def _read_line(line: Struct, kind: str | None = None) -> DialogLine:
     talk_field = line.get(_L_TALK)
     strref = 0
     text = ""
@@ -207,6 +208,7 @@ def _read_line(line: Struct) -> DialogLine:
         condition_script=condition_script,
         no_vo_in_game=_int(line.get(_L_NO_VO)) != 0,
         skip=_int(line.get(_L_SKIP)) != 0,
+        kind=(kind or line.label_tag or "NTRY").strip("\x00") or "NTRY",
     )
 
 
@@ -218,7 +220,20 @@ def read_dlg_bytes(data: bytes) -> DialogFile:
     name = _text(top.get(_L_NAME))
     roots = tuple(int(item) for item in _elements(top.get(_L_ROOTS)) if isinstance(item, int))
     line_elements = _elements(top.get(_L_LINES))
-    lines = tuple(_read_line(element) for element in line_elements if isinstance(element, Struct))
+    lines = tuple(
+        _read_line(
+            element,
+            kind=(
+                document.template_by_index(element.template_index).label_tag
+                if 0 <= element.template_index < len(document.templates)
+                else None
+            ),
+        )
+        if isinstance(element, Struct)
+        else None
+        for element in line_elements
+        if isinstance(element, Struct)
+    )
     return DialogFile(name=name, roots=roots, lines=lines)
 
 
@@ -259,6 +274,7 @@ def canonical(dialog: DialogFile) -> str:
                     line.condition_script,
                     "1" if line.no_vo_in_game else "0",
                     "1" if line.skip else "0",
+                    line.kind,
                 )
             )
         )

@@ -184,7 +184,6 @@ void read_stage(const gff4::Struct4& line, DialogLine& out) {
   out.skip = int_of(line, kSkip) != 0;
   return out;
 }
-
 void append_numbers(std::string& out, const std::vector<int>& values) {
   for (std::size_t index = 0; index < values.size(); ++index) {
     if (index != 0) {
@@ -246,6 +245,8 @@ std::string canonical_dialog(const DialogFile& dialog) {
     out += line.no_vo_in_game ? "1" : "0";
     out.push_back('|');
     out += line.skip ? "1" : "0";
+    out.push_back('|');
+    out += line.kind;
   }
   return out;
 }
@@ -268,9 +269,22 @@ DialogFile parse_dlg(std::span<const std::byte> data, std::string source) {
 
   const auto* lines = top.get(kLines);
   if (lines != nullptr) {
-    for_each_element(top, kLines, [&dialog](const gff4::Value4& item) {
+    for_each_element(top, kLines, [&dialog, &document](const gff4::Value4& item) {
       if (const auto* line = as_struct(item); line != nullptr) {
-        dialog.lines.push_back(read_line(*line));
+        DialogLine parsed = read_line(*line);
+        if (line->template_index >= 0 &&
+            static_cast<std::size_t>(line->template_index) <
+                document.templates.size()) {
+          const auto label_tag =
+              document.templates[static_cast<std::size_t>(line->template_index)].tag();
+          if (label_tag.has_value()) {
+            parsed.kind = *label_tag;
+            while (!parsed.kind.empty() && parsed.kind.back() == '\0') {
+              parsed.kind.pop_back();
+            }
+          }
+        }
+        dialog.lines.push_back(std::move(parsed));
       }
     });
   }

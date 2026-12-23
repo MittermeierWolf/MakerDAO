@@ -1093,3 +1093,51 @@ line.
   seen/used tracking (`12206` visibility), `ConversationLineFastPath` (12215)
   reply reordering, and `skip` (`12214`) remain unimplemented. Non-cut speaker
   VO sample lookup for `HasVO` is still open from phase 44.34.
+
+## Phase 44.36 — NTRY/RPLY graph roles, pose continuity across cuts
+
+- **The `.dlg` node template is `NTRY` (spoken entry) or `RPLY` (reply).**
+  Both readers now expose `DialogLine.kind` from the GFF4 node template label
+  (`NTRY`/`RPLY`; canonical token ends `|kind`). `DialogSession` is role-aware:
+  - a `RPLY` node is never displayed or offered as a spoken line; taking it
+    follows its first available non-`RPLY` child (`Conversation::Advance` /
+    `FirstAvailable`);
+  - a `NTRY` line offers only available `RPLY` children with non-empty text;
+    an empty `RPLY` child is kept as `firstEmpty` and becomes the single empty
+    reply only when no non-empty replies exist (`OfferReplies`);
+  - a silent `NTRY` cue with no cut routes through its empty reply or direct
+    entry child; a terminal `NTRY` ends through `TakeReply(-1)`/`Advance`.
+  This fixes the Duncan/Father scene where nodes 90→223 (`RPLY` empty, speaker
+  PLAYER)→91 (`NTRY OWNER`, "your son", flag 260) or 93 (`NTRY OWNER`,
+  "your daughter", unconditional fallback)→224/225→92/94 (father "my sons" /
+  "my daughter"): the "If I might be so bold…" lines are `dao: bhn100cr_duncan`
+  spoken lines, never player choices, and the hero gender selects the
+  matching pair. A static `--talk` run at `--at -18.13 -2.98 0.38` prints
+  father 25797 → Duncan "your son…" → father "my sons" for male, and Duncan
+  "your daughter…" → father "my daughter" for `--hero-gender female`.
+- **Conversation participant pose continuity.** `Cutscene::Actor::
+  UpdatePoseTransition` reads/writes `Conversation::Participant.poseId` and
+  `poseTime` across each line cut: a new cut actor takes the participant's
+  previous pose id when present, continues `poseTime` into the previous pose
+  during `transitionDelay`/`transitionLength`, and `Actor::UpdatePose` updates
+  the participant pose clock each tick. Same-pose consecutive lines therefore
+  continue the pose loop at `(t * poseSpeed + poseTimeIn)` instead of
+  restarting at 0; changed poses blend `pose_<prev>` at `t + poseTimeIn`
+  through `transition_<prev>_<cur>` and start the new pose after the blend.
+  The viewer now keeps per-body participant pose state (`poseId`, `poseTime`)
+  plus per-line previous-pose/time-in state, cleared only on conversation
+  start/end; line transitions no longer reset the pose. `DAO_POSE_DEBUG=1`
+  prints each line's `prev/cur/time_in/delay/transition`; Arl Howe line 0→11
+  shows the carried pose clock (`time_in` ~2.1/3.7/4.1 s for player/father/Howe
+  when the next cut starts) instead of 0.
+- **Verified:** `ctest` 41/41 (new `dialog_session` tests for reply-node
+  routing and conditional child entries); `pytest` 458 passed / 17 skipped;
+  `compare_dialog --limit 200` 0 mismatches; `compare_cutplay --limit 30` 0
+  mismatches. Static Duncan check for male/female as above; `--hero-gender`
+  still selects the character-creation plot flags.
+- **Remaining:** participant `ambientAnimPattern`/post-conversation ambient
+  restore is not modelled; facial/lipsync animation timing is still on the
+  cut clock rather than per-participant state; pose continuity covers line-cut
+  `pose_<N>`/transition clips only (action clips still restart with each line
+  cut, as `CutscenePlayer` creates a fresh line cut). Plot progress beyond
+  character generation remains open.

@@ -159,6 +159,16 @@ DialogFile read_dlg_bytes(std::span<const std::byte> data, std::string source) {
       line.stage_name = strip_nulls(text_of(node->get(kDialogStageName)));
       line.stage_at_current_location =
           integer_of(node->get(kDialogStageAtCurrentLocation)) != 0;
+      if (node->template_index >= 0 &&
+          static_cast<std::size_t>(node->template_index) <
+              document.templates.size() &&
+          document.templates[static_cast<std::size_t>(node->template_index)]
+              .tag()
+              .has_value()) {
+        line.kind = strip_nulls(
+            *document.templates[static_cast<std::size_t>(node->template_index)]
+                 .tag());
+      }
       if (const auto* condition = node->get(kDialogCondition);
           condition != nullptr && condition->value.kind == ValueKind::struct_value &&
           condition->value.structure) {
