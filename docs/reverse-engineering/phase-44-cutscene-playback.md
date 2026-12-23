@@ -1651,3 +1651,170 @@ blessing were traced to data-resolution and material rules:
   template currently resolves to `Cutscene Player Placeholder`);
   condition/plot-aware root selection and the missing guard string
   `152185` remain open from phase 44.32.
+
+## Phase 44.34 — walk hover FloatyStats, RMB conversation, conversation layout
+
+### Engine rules (DAODecomp `594ba3be1a8c93af7f4a84696b7559d992bb3d23`, GOG 1.05.13263.0; install files)
+
+- **Conversation movie has no speaker-name element.** `conversation.gfx`
+  (`gui.erf`, extracted with `native/tools/extract_gfx.py`; decompiled with
+  FFDec to XML + AS):
+  - root timeline children: `Background_mc` (char 46, depth 1),
+    `LetterboxTop_mc` (char 44, depth 3), `LetterboxBottom_mc` (char 44,
+    depth 5), `ButtonContainer_mc` (char 42, depth 7),
+    `MainTextContainer_mc` (char 23, depth 11). There is no header/title text.
+  - subtitle text is `MainTextContainer_mc/MainTextBox_mc/Text_mc` (char 18):
+    Dragon Text 16 px, fill `RGB(206,184,116)` = `#ceb874`, plain text
+    (16 px runtime). `TextBacking_mc`
+    (char 21) is a `1024×70` rectangle black at alpha 127 (≈50 %); its
+    `intro` label is alpha 20→256 with small vertical creep.
+  - `Conversation.as::UpdateMainTextImpl` sets `TextBacking_mc._height =
+    Text_mc._height + 10 + 40`, `TextBacking_mc._y = Text_mc._y - 10/2 - 40`,
+    `TextBacking_mc._x = (OriginalStageWidth - Stage.width)/2`,
+    `TextBacking_mc._width = Stage.width`, and `SetOutline(true)` (8-direction
+    black outline in `TextField.as`); it hides `TextBacking_mc` when the
+    letterbox reaches `MAX_LETTERBOX_HEIGHT`.
+  - choices live in `ButtonContainer_mc/ResponseBackgroundContainer_mc`
+    (char 42 `intro` slides y `2420 → 2234 → … → 0` over ~14 frames;
+    `Buttons_mc` char 41 enters at y 1000 on frame 11). `UpdateResponses`
+    clamps at 6 (`m_nNumResponses > 6`), sets `m_nResponseHeight = 21`, and
+    fills every label from `ExternalCommands.GetValue("Conversation.Responses.<i>.Text")`;
+    label text is `"<i+1>. <text> "`; `ResponseBackground_mc` (char 40)
+    `full` frame is shape 19 (black alpha 127) scaled to `1380×175`; the
+    `gradiant` frame (shape 38, linear black alpha 0→255 ratio 0→181) is used
+    when responses exceed the letterbox height. `Conversation.as` makes the
+    bottom response container bottom-left aligned (`AlignedLayout`).
+  - UI fonts in `gui.erf`: `DefineFont3Tag fontID=1 "Nogard"` (`nogard.ttf`,
+    172,132 B) and `fontID=2 "Dragon Text"` (`nogard_text.ttf`, 144,720 B,
+    family TYPO/Ray Larabie 2006). The exported TrueType fonts are identical
+    resources used by the viewer.
+- **Subtitle options and delayed re-show (`Conversation.as`, `GameModeDialog.cpp`, `CClientOptions.cpp`).**
+  - `CClientOptions` registers `subtitlesLevel` with default `0`
+    (`RegisterOption(this, 0, subtitlesLevel, 0, "SubtitlesLevel")`,
+    `src/App/CClientOptions.cpp`); `EclipseGame_Main.cpp` sets level `1` when
+    the locale differs from the VO language. Level semantics confirmed by the
+    movie/engine: `0` = no subtitles, `1` = conversations only (ambient
+    manager skips its floaty when `subtitlesLevel <= 1` and the ambient line
+    has voice), `2` = conversations + ambient (`CAmbientDialogManager.cpp:164`
+    calls `FloatyLayer::AddMessageFloaty(speakerObject, text, 3, 0xffffff, 0)`
+    when `!hasVoice || subtitlesLevel > 1`); option labels are the three shown
+    in the supplied options screenshot.
+  - `Conversation.as::UpdateMainText` reads `ClientOptions.GameOptions.SubtitlesLevel`.
+    At `<= 0` with `Conversation.HasVO != 0` it hides `MainTextContainer_mc`
+    and stores the text as callback; otherwise `UpdateMainTextImpl` shows it
+    immediately. `OnNPCLineFinished` (called by `GameModeDialog` when the
+    speaker voice finishes, including from `Cutscene.cpp` during a line cut)
+    does `setInterval(Conversation.UpdateMainTextImpl, 5000, callbackText)`
+    when replies are pending. So a voiced line hidden by subtitles-off comes
+    back on top after **5 seconds** while the replies stay on the bottom.
+  - `GameModeDialog::ShowLine` / `Update`: cut line timer is
+    `lineCutscene->runTime` (or `s_noVoiceLineSeconds = 1.0f` for
+    `playUntilVoCompletes` with `IsLineNoVOIngame`); no-cut voice length is
+    `object->GetAnimation()->GetVoiceLength()`; `hasVoice` for a no-cut line is
+    `object->GetAnimation()->HasVoice()` after `PlayVoice`; empty replies
+    auto-continue on `IsSpeakerVoiceFinished`, non-empty replies trigger the
+    Flash callback. `s_noVoiceLineSeconds = 1.0f` and
+    `s_replyLeadSeconds = 0.3f` are the local constants in `ShowLine`.
+- **Hover name is a walk-mode Floaty, not dialogue UI.**
+  - `floatylayer.gfx` (`FloatyLayer.as`) declares symbol index `FLOATY_SYMBOL_STATS = 0`
+    and exported symbol `FloatyStats` (sprite 30): `HealthBarBoss_mc`
+    (char 26 @ `(-1200,96)`), `HealthBar_mc` (char 27 @ `(-600,0)`,
+    scale 0.99980164) and `Name_mc` (char 29 @ `(-2281,-479)` twips = `(-114.05,-23.95)` px). `Name_mc`/`name_m` text defaults to
+    `<p align='center'><font face='$BodyFont' size='14' color='#ffffff'>Creature Name</font></p>`,
+    centre field, shadow style `s{0,1}{1,1}{1,0}`; `SetShadow(true)` and
+    rank colour are applied in `StatsFloaty::Update`.
+  - `Floaty::Update` (`src/GUI/Floaty.cpp`) adds
+    `targetObject->GetHeight(false) + 0.10000000149011612` to
+    `targetObject->position.z` before `WorldToStage`; kind 1 (`FloatyStats`)
+    skips the room ray-visibility test (`IsKind(1) || IsKind(2)` →
+    unobstructed). `StatsFloaty::Update` reads
+    `targetObject->nameAttribute.GetValueAddress()->GetText()` and falls back
+    to `tagAttribute.Get()` when empty; `s.rank = c->rank.Get()`, `flags = 1`
+    for a plain friendly creature with name only (2 = health bar, 3 for
+    hostile/party/in-combat; extra bits for mana/party/dead/hostile).
+  - `CCCreature::UpdateInteractionMarker(bool force, bool highlightHeld)`:
+    create = `(cursorTargeted || highlighted || force) && IsActive() &&
+    deactivationPending == 0 && !IsDead() && IsPickable() && CanGlow() &&
+    visible && IsWithinCameraRange() && IsObjectNearCameraFocus(this)`;
+    `CreateStatsFloaty` calls `FloatyLayer::AddFloaty(this, 1)` (stats kind),
+    otherwise `DestroyStatsFloaty`. `CCCreature::SetMouseOver` sets
+    `mouseOver` and calls `UpdateGlow`; it does not set the name — the name is
+    the stats floaty created by the marker update. `UpdateInteractionMarkers`
+    is driven from `GameModeExplore::Update` (`GameModeExplore.cpp:1546`).
+- **Right mouse button opens the hovered creature's conversation.**
+  - `InputWord.cpp` mouse code table: `Mouse::LeftClick` = 12 (`0xc`),
+    `Mouse::RightClick` = 13 (`0xd`), `MakeMouse(code, mods)` packs
+    `code | mods | 0x20000000`.
+  - `Input::SetPerformActionKeys` (`src/Input/Input.cpp:384–405`) binds
+    `PerformPrimaryAction` to `MakeMouse(0xd, 0)` (right click) and
+    `PerformSecondaryAction` to `MakeMouse(0xd, 0x100000)` (shift/alternate
+    right click); `mappings->AddMapping("PerformPrimaryAction",
+    InputWord().SetMouse(0x10000))` maps the press to
+    `PerformPrimaryActionOnTargetUnderCursorMessage` (`Input.cpp:602`).
+  - `GameModeExplore::HandleMessage(PerformPrimaryActionOnTargetUnderCursorMessage)`
+    gets `GetObjectById(cursorObject)` and `GetPrimaryActionKind(target)`
+    (`GameModeExplore.cpp:1230`); for a non-party, non-stealth living
+    non-hostile creature with `dialogNotEmpty != 0` and game mode != combat
+    that kind is `3`; `GetObjectCursorName` maps kind 3 to the `converse`
+    cursor. `PerformActionOnTarget` case 3 (`GameModeExplore.cpp:3293–3343`)
+    takes the controlled party member and calls `orders->Talk(id, target,
+    empty)` and focuses the explore camera on the pair. This is why the
+    original starts conversation from the **hovered** target with RMB, not
+    with a separate talk key.
+- **Viewer contract (phase 44.34).**
+  - `--subtitles` accepts `none/0`, `conversations/1`, `ambient/all/2`; the
+    former `--cut-subtitles` remains the explicit cut-playback switch.
+  - `dialogue_line_has_vo` is true when the active cut has an `ActionSpeakLine`
+    (type 23) track with `no_vo_in_game == 0` and a strref; at level 0 the
+    overlay computes `line_visible = !(subtitles_level <= 0 &&
+    dialogue_line_has_vo) || (dialogue_reveal_at >= 0 && dialogue_ui_time >=
+    dialogue_reveal_at)`. `dialogue_reveal_at` is set when the cut finishes
+    (`dialogue_ui_time + 5.0`) if replies are pending; `finish_dialogue_line`
+    starts the timer once (matching `OnNPCLineFinished`'s 5 s interval). The
+    line strip/backing and text hide together via `line_visible=false`.
+  - Hover picking: per-frame walk-camera ray from eye through the mouse NDC
+    (same `tan(0.45)` projection as the renderer), AABB per area creature,
+    nearest ray hit, capped at 20 m from the player; hovered state is cleared
+    in dialogue, cut, mouse-look, noclip or `--no-hud`. The name is drawn
+    after the 3-D scene, using `Dragon Text` at `14 × height/768`, centred at
+    screen position of `(pos.x, pos.z + 1.75 + 0.1, -pos.y)` (render-space
+    world up), with a black shadow, and rank colour from
+    `creatureranks.gda` (`HASH_COLOR` 3521861138) looked up from the `.utc`
+    `Rank` field (both native and Python `AreaTemplate` readers expose
+    `rank`).
+  - Right mouse button: `start_talk_with` calls `begin_dialogue` on the
+    hovered `AreaObject` (not `begin_nearest_dialogue`); the `T` key stays as
+    a headless/debug shortcut. Synthetic input `rmb`/`lmb`/`mmb` verifies the
+    real SDL event branch.
+  - Conversation overlay: top strip/drawn line; bottom band/choices; no
+    speaker header. The overlay uses `FontFace::load_bytes` on the install's
+    `nogard_text.ttf` (body) / `nogard.ttf` (title) with bitmap fallback.
+- **Installed-data probes.**
+  - `FloatyLayer`/`conversation` GFX are read from `gui.erf`; font payloads
+    resolve through the resource manager; `fc-scan` reports family `Nogard`
+    and `Dragon Text` (TYPO/2006).
+  - Probe arl howe `.utc` `bhn100cr_arl_howe.utc`: `Rank=4` (Boss) in
+    `creatureranks.gda`; `HASH_COLOR` = 16737792 (`#FF7F00`); `LocName`
+    strref 34245 → `Arl Howe`.
+- **Validation (phase 44.34):** `ctest` 41/41; `pytest` 457 passed / 17 skipped;
+  `compare_dialog --limit 200` 0 mismatches; `compare_cutplay --limit 30` 0
+  mismatches. Headless runs (software backend, 1280×720 unless noted):
+  - `bhn100ar_castle_cousland --at -40.5 -8.0 0`, `--interactive --walk`,
+    mouse (656,250), `DAO_HOVER_DEBUG=1`: logs `hover: bhn100cr_arl_howe`;
+    `native/build/scratch/hover_name.bmp` shows the orange `Arl Howe` nameplate
+    above the NPC with no dialogue header;
+  - `DAO_SIM_INPUT=5:rmb:1,6:rmb:0` at (656,250): dialogue starts on
+    `bhn100cr_arlhowe` (line 0 cut 0.93 s); `--subtitles 1` frame 100
+    (`native/build/scratch/hover_talk.bmp`) shows `Yes?` on the top strip and
+    six replies on the bottom band;
+  - `--subtitles 0`, 960×540, `DAO_MOUSE=492,187`: frame 110
+    (`sub0_hidden.bmp`) hides the top line while replies remain; frame 410
+    (`sub0_revealed.bmp`) shows the line after the 5 s delay.
+- **Open (44.34):** `dialogue_line_has_vo` for lines without a cut is not
+  derived from the conversation VO bank sample (they are treated as no-VO;
+  the 5 s hold then does not run on them); hover pick is an AABB ray, not the
+  engine's cursor/physics pick; fixed 1.85 m name height instead of
+  `GetHeight(false)`; reply radio buttons are digit-driven only; health bar /
+  hostile flags and ambient dialogue playback are not drawn/played by this
+  viewer yet.
+

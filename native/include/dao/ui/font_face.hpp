@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -37,6 +39,10 @@ class FontFace {
   /// Rasterises ASCII 32..126 at ``pixel_height``. Returns null when the face cannot be
   /// loaded (missing file, or a build without FreeType).
   static std::unique_ptr<FontFace> load(const std::string& path, int pixel_height);
+
+  /// Same, from an in-memory TrueType/OpenType payload (the install's gui.erf fonts).
+  static std::unique_ptr<FontFace> load_bytes(std::span<const std::byte> data,
+                                              int pixel_height);
 
   /// First readable font among the usual system locations; null when there is none.
   static std::unique_ptr<FontFace> load_default(int pixel_height);

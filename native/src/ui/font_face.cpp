@@ -8,7 +8,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <vector>
 
 #if defined(DAO_HAVE_FREETYPE)
@@ -95,12 +98,36 @@ std::unique_ptr<FontFace> FontFace::load(const std::string& path, int pixel_heig
   if (path.empty() || pixel_height <= 0) {
     return nullptr;
   }
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    return nullptr;
+  }
+  std::vector<char> bytes((std::istreambuf_iterator<char>(file)),
+                          std::istreambuf_iterator<char>());
+  if (bytes.empty()) {
+    return nullptr;
+  }
+  return load_bytes(std::span<const std::byte>(reinterpret_cast<const std::byte*>(bytes.data()),
+                                               bytes.size()),
+                    pixel_height);
+}
+
+std::unique_ptr<FontFace> FontFace::load_bytes(std::span<const std::byte> data,
+                                               int pixel_height) {
+  if (data.empty() || pixel_height <= 0) {
+    return nullptr;
+  }
   FT_Library library = nullptr;
   if (FT_Init_FreeType(&library) != 0) {
     return nullptr;
   }
   FT_Face face = nullptr;
-  if (FT_New_Face(library, path.c_str(), 0, &face) != 0) {
+  // FreeType reads from this buffer for the lifetime of the face; the vector
+  // outlives the rasterisation loop below.
+  std::vector<FT_Byte> memory(data.size());
+  std::memcpy(memory.data(), data.data(), data.size());
+  if (FT_New_Memory_Face(library, memory.data(), static_cast<FT_Long>(memory.size()), 0,
+                         &face) != 0) {
     FT_Done_FreeType(library);
     return nullptr;
   }
@@ -207,6 +234,13 @@ std::unique_ptr<FontFace> FontFace::load_default(int pixel_height) {
 
 std::unique_ptr<FontFace> FontFace::load(const std::string& path, int pixel_height) {
   static_cast<void>(path);
+  static_cast<void>(pixel_height);
+  return nullptr;
+}
+
+std::unique_ptr<FontFace> FontFace::load_bytes(std::span<const std::byte> data,
+                                               int pixel_height) {
+  static_cast<void>(data);
   static_cast<void>(pixel_height);
   return nullptr;
 }

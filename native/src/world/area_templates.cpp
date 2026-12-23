@@ -86,6 +86,18 @@ using dao::hash::Fnv1a64;
   return std::nullopt;
 }
 
+[[nodiscard]] std::optional<std::int32_t> int_field(const Struct3& root,
+                                                    std::string_view label) {
+  const auto* field = find_field(root, label);
+  if (field == nullptr) {
+    return std::nullopt;
+  }
+  if (const auto* value = std::get_if<std::int64_t>(&field->value.storage)) {
+    return static_cast<std::int32_t>(*value);
+  }
+  return std::nullopt;
+}
+
 void hash_struct(Fnv1a64& hasher, const Struct3& value, std::set<std::uint32_t>& active);
 
 void hash_value(Fnv1a64& hasher, const Value& value, std::set<std::uint32_t>& active) {
@@ -191,6 +203,7 @@ AreaTemplate read_area_template_bytes(std::span<const std::byte> data,
   result.conversation = string_field(*result.root, "Conversation");
   result.dialog_resref = string_field(*result.root, "DialogResRef");
   result.event_script = string_field(*result.root, "EventScript");
+  result.rank = int_field(*result.root, "Rank");
   return result;
 }
 

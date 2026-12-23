@@ -38,6 +38,9 @@ struct AreaTemplate {
   std::optional<std::string> conversation;
   std::optional<std::string> dialog_resref;
   std::optional<std::string> event_script;
+  /// Creature rank row in ``creatureranks.gda`` (the UTC ``Rank`` field). The
+  /// floaty name colour and whether the health bar is shown come from this.
+  std::optional<std::int32_t> rank;
 };
 
 /// Existence lookup for one conversation or script resref. The target payload
