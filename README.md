@@ -111,6 +111,19 @@ placeholder creature templates until campaign roster data is wired in):
 Add `--cut-subtitles` to draw the active `ActionSpeakLine` line from the talk
 tables, or `--cut-frames N --cut-fps F` to write a numbered sequence.
 
+## Portable saves
+
+By default the reimplementation keeps saves in a portable, gitignored `saves/`
+directory next to the project/executable (Documents-shaped:
+`Characters/<name>/<name>.xml` and `Saves/<slot>/savegame.das(.met)`). Override
+the location with `DAO_SAVES=<dir>`; `dao-game` also accepts `--documents <dir>`
+or `DAO_DOCUMENTS=<dir>`. List slots with `./native/build/dao-saves`; import an
+existing save with `./native/build/dao-save <source.das> --portable-slot
+<Character>/<Slot>`; save runtime state into a portable slot with
+`./native/build/dao-area-view ... --load-save <base.das> --save-slot
+<Character>/<Slot>`. Saves and `*.das` files are gitignored and must never be
+committed.
+
 ## Repository layout
 
 | Path | Purpose |

@@ -270,6 +270,42 @@ strings.  Both `gff4.py` and `gff4.cpp` now resolve the pointer;
   compare_savegame 4/4 byte-identical patches; compare_saves_discovery 25/25
   lines (0 only/mismatch); compare_plot_table 1193/0.
 
+### Portable saves (phase 45.5)
+
+- **Portable default:** tools resolve the Documents-shaped save root as
+  `<reimplementation root>/saves` (walking up from the source/executable to the
+  directory holding `PROJECT_STATE.md`; if installed without that marker, the
+  fallback is `saves` beside the executable).  `DAO_SAVES` overrides the whole
+  root; `DAO_DOCUMENTS` and `--documents` override it for `dao-game`;
+  `--documents` overrides it for `dao-saves`.  Layout is
+  `saves/Characters/<character>/<character>.xml` plus
+  `saves/Characters/<character>/Saves/<slot>/savegame.das(.met)`, matching the
+  original Documents tree so the existing readers/XML/`.met` logic works
+  unchanged.  `.gitignore` excludes `saves/`, `*.das`, `*.das.met` (saves are
+  never committed).
+- `dao-saves` with no argument lists the portable root; `dao-saves --print-root`
+  prints it.
+- `dao-save <source.das> --portable-slot <character>/<slot>` imports/writes a
+  patched save into the portable tree, copies `.met` and copies the character
+  XML when the  source is under `Characters/<character>/`.
+- `dao-area-view --load-save <base> --save-slot <character>/<slot>` writes
+  runtime state (player pose, plot words, door states) directly into the
+  portable tree, copies `.met`, and adds `<character>.xml` when missing.
+- **Verification** (using `DAO_SAVES=native/build/scratch/portable_test`, so the
+  project's real `saves/` stayed untouched): imported Aedan AutoSave with
+  `--portable-slot Aedan/AutoSave_1` -> byte-identical 359,404-byte save,
+  copied `.met`, copied `Aedan.xml`; `dao-saves --portable` reports 2 slots and
+  `CHARACTER Aedan 1 ...`; a viewer run with `--save-slot Aedan/Manual_1` writes
+  `pos=(-30,5,0.00912002)`; `dao-game` with no `--documents` discovers the
+  portable root (2 slots, Load Game target `Aedan/Manual_1` in the test root).
+  Existing saves in the Proton Documents tree were not copied or modified;
+  `dao-save <existing> --portable-slot ...` imports them on demand.  A future
+  launcher can choose between portable and installed Documents via these
+  overrides.
+- **Validation:** ctest 43/43; pytest 477 passed / 17 skipped;
+  compare_saves_discovery 23 slots / 25 lines (0 mismatches);
+  compare_savegame Aedan 1,129 lines + byte-identical patch.
+
 ## Next: real DAO save files
 
 - DAO1 saves are **not** ERF containers. `SaveGame::Read` checks the raw file

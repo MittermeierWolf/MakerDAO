@@ -1005,6 +1005,65 @@ def discover_save_slots(documents: str | Path) -> list[SaveSlotInfo]:
     return slots
 
 
+def portable_documents_root() -> Path:
+    """Default portable Documents root, stored next to the reimplementation.
+
+    ``DAO_SAVES`` overrides the whole Documents-shaped root.  Otherwise walk up
+    from this source file to the repository root (the directory holding
+    ``PROJECT_STATE.md``) and use ``<root>/saves``; fall back to a ``saves``
+    directory beside this module.  This layout matches the Documents tree
+    (``Characters/<name>/...`` and ``Settings/Profile.dap``) and stays inside
+    the project for portable runs.  It is intentionally gitignored.
+    """
+    import os
+
+    override = os.environ.get("DAO_SAVES", "").strip()
+    if override:
+        return Path(override)
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "PROJECT_STATE.md").is_file():
+            return parent / "saves"
+    return here.parent / "saves"
+
+
+def portable_save_path(
+    character: str, slot: str, documents: str | Path | None = None
+) -> Path:
+    """Path of one portable save slot under a Documents-shaped root."""
+    root = Path(documents) if documents is not None else portable_documents_root()
+    return root / "Characters" / character / "Saves" / slot / "savegame.das"
+
+
+def copy_character_xml_for(base_save: str | Path, target_save: str | Path) -> bool:
+    """Copy a character XML next to a portable save when the base has one."""
+    base = Path(base_save)
+    target = Path(target_save)
+    # .../Characters/<name>/Saves/<slot>/savegame.das
+    try:
+        characters_index = base.parts.index("Characters")
+    except ValueError:
+        return False
+    if characters_index + 1 >= len(base.parts):
+        return False
+    character = base.parts[characters_index + 1]
+    character_dir = Path(*base.parts[: characters_index + 2])
+    xml_path = character_dir / f"{character}.xml"
+    if not xml_path.is_file():
+        candidates = sorted(character_dir.glob("*.xml"))
+        if not candidates:
+            return False
+        xml_path = candidates[0]
+    # target is <root>/Characters/<name>/Saves/<slot>/savegame.das
+    parts = target.parts
+    target_character_dir = Path(*parts[: parts.index("Characters") + 2]) if "Characters" in parts else target.parent
+    target_character_dir.mkdir(parents=True, exist_ok=True)
+    destination = target_character_dir / f"{character}.xml"
+    if not destination.is_file():
+        destination.write_bytes(xml_path.read_bytes())
+    return True
+
+
 def discovery_canonical_lines(slots: list[SaveSlotInfo]) -> list[str]:
     """Deterministic projection for the Python/native discovery comparator."""
     lines: list[str] = []

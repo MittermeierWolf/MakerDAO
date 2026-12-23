@@ -207,6 +207,17 @@ struct SaveSlotInfo {
 [[nodiscard]] std::vector<std::string> discovery_canonical_lines(
     const std::vector<SaveSlotInfo>& slots);
 
+/// Default portable Documents root stored next to the reimplementation.
+/// ``DAO_SAVES`` overrides it; otherwise walks up from the executable to the
+/// directory containing ``PROJECT_STATE.md`` and returns ``<root>/saves``.
+[[nodiscard]] std::filesystem::path portable_documents_root();
+[[nodiscard]] std::filesystem::path portable_save_path(std::string_view character,
+                                                       std::string_view slot,
+                                                       const std::filesystem::path& documents);
+/// Copy a character XML next to a portable save when the base save has one.
+[[nodiscard]] bool copy_character_xml_for(const std::filesystem::path& base_save,
+                                          const std::filesystem::path& target_save);
+
 [[nodiscard]] ProfileData read_profile(const std::filesystem::path& path);
 
 }  // namespace dao::content

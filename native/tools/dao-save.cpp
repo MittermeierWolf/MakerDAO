@@ -12,6 +12,7 @@ int main(int argc, char** argv) {
   const std::filesystem::path save_path = argv[1];
   std::optional<std::filesystem::path> met_path;
   std::optional<std::filesystem::path> patch_out_path;
+  std::string portable_slot;
   bool summary = false;
   std::size_t limit = 0;
   for (int index = 2; index < argc; ++index) {
@@ -20,6 +21,8 @@ int main(int argc, char** argv) {
       met_path = std::filesystem::path(argv[++index]);
     } else if (argument == "--patch-out" && index + 1 < argc) {
       patch_out_path = std::filesystem::path(argv[++index]);
+    } else if (argument == "--portable-slot" && index + 1 < argc) {
+      portable_slot = argv[++index];
     } else if (argument == "--summary") {
       summary = true;
     } else if (argument == "--limit" && index + 1 < argc) {
@@ -31,6 +34,23 @@ int main(int argc, char** argv) {
   }
   try {
     const auto save = dao::content::read_save(save_path, met_path);
+    if (!portable_slot.empty()) {
+      const auto slash = portable_slot.find('/');
+      if (slash == std::string::npos || slash == 0 || slash + 1 >= portable_slot.size()) {
+        std::cerr << "dao-save: --portable-slot expects <character>/<slot>\n";
+        return 2;
+      }
+      const auto documents = dao::content::portable_documents_root();
+      const auto output = dao::content::portable_save_path(
+          portable_slot.substr(0, slash), portable_slot.substr(slash + 1), documents);
+      std::error_code error;
+      std::filesystem::create_directories(output.parent_path(), error);
+      const auto written = dao::content::write_save(save_path, output, save);
+      const bool xml_copied = dao::content::copy_character_xml_for(save_path, output);
+      std::printf("portable save: wrote %zu bytes to %s (character XML %s)\n", written,
+                  output.string().c_str(), xml_copied ? "copied" : "not present");
+      return 0;
+    }
     if (patch_out_path.has_value()) {
       const auto written =
           dao::content::write_save(save_path, *patch_out_path, save);

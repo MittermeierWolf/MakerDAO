@@ -96,6 +96,30 @@ game-state plan.  The full RE evidence and field ids are in
 - **Verified:** ctest 43/43; pytest 475 passed / 17 skipped;
   compare_saves_discovery 25/0; compare_savegame 4/4 byte-identical patches.
 
+## Phase 45.5 — portable save root
+
+- Added `portable_documents_root` / `portable_save_path` /
+  `copy_character_xml_for` (Python + C++): default root is `<repo>/saves`
+  discovered by walking up to `PROJECT_STATE.md`, exe-dir `saves` fallback,
+  overridden by `DAO_SAVES`; `dao-game` also honours `DAO_DOCUMENTS` and
+  `--documents`, and now defaults to the portable root.  `.gitignore` ignores
+  `saves/`, `*.das` and `*.das.met`.
+- `dao-saves` defaults to the portable root and accepts `--print-root` and
+  `--portable`; `dao-save --portable-slot <character>/<slot>` writes to
+  `saves/Characters/<character>/Saves/<slot>/savegame.das`, copies `.met` and
+  character XML; `dao-area-view --save-slot <character>/<slot>` writes runtime
+  state into the same portable layout (with `.met` and XML copy).
+- Verified in `native/build/scratch/portable_test` via `DAO_SAVES`: identity
+  import of Aedan AutoSave (359,404 bytes), XML copied; `dao-saves` lists 2
+  slots; viewer saved Manual_1 at (-30,5,0.00912002); `dao-game` without
+  `--documents` discovers portable saves.  User's Proton saves remain untouched.
+- **Validation:** ctest 43/43; pytest 477 passed / 17 skipped;
+  compare_saves_discovery 25/0; compare_savegame 1,129 lines + byte-identical.
+- **Open:** launcher save-path selection UI; default `saves/` folder has no
+  imported data until the user runs `dao-save <source> --portable-slot ...`
+  (existing saves were not copied automatically); multi-slot load UI; from-
+  scratch save generation.
+
 ## Validation
 
 - `ctest --test-dir native/build --output-on-failure`: 43/43 (includes

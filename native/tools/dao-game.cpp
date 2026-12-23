@@ -1023,6 +1023,10 @@ int main(int argc, char** argv) {
     const char* env_documents = std::getenv("DAO_DOCUMENTS");
     if (env_documents != nullptr && *env_documents != '\0') {
       documents_dir = env_documents;
+    } else {
+      // Portable default: saves live next to the reimplementation unless a
+      // launcher / --documents / DAO_DOCUMENTS / DAO_SAVES chooses otherwise.
+      documents_dir = dao::content::portable_documents_root();
     }
   }
   if (!documents_dir.empty()) {

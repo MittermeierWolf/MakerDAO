@@ -4,6 +4,7 @@
 #include <bit>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <system_error>
@@ -971,6 +972,103 @@ std::vector<SaveSlotInfo> discover_save_slots(const std::filesystem::path& docum
     }
   }
   return slots;
+}
+
+std::filesystem::path portable_documents_root() {
+  if (const char* override_path = std::getenv("DAO_SAVES");
+      override_path != nullptr && *override_path != '\0') {
+    return std::filesystem::path(override_path);
+  }
+  std::error_code error;
+  std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", error);
+  if (error) {
+    self = std::filesystem::current_path(error);
+  }
+  if (!self.empty()) {
+    std::filesystem::path parent = self.parent_path();
+    for (int depth = 0; depth < 8 && !parent.empty(); ++depth) {
+      if (std::filesystem::is_regular_file(parent / "PROJECT_STATE.md", error)) {
+        return parent / "saves";
+      }
+      const auto next = parent.parent_path();
+      if (next == parent) {
+        break;
+      }
+      parent = next;
+    }
+    return self.parent_path() / "saves";
+  }
+  return std::filesystem::path("saves");
+}
+
+std::filesystem::path portable_save_path(std::string_view character, std::string_view slot,
+                                         const std::filesystem::path& documents) {
+  return documents / "Characters" / std::string(character) / "Saves" / std::string(slot) /
+         "savegame.das";
+}
+
+bool copy_character_xml_for(const std::filesystem::path& base_save,
+                            const std::filesystem::path& target_save) {
+  std::vector<std::string> parts;
+  for (const auto& part : base_save) {
+    parts.push_back(part.string());
+  }
+  std::size_t index = parts.size();
+  for (std::size_t i = 0; i < parts.size(); ++i) {
+    if (parts[i] == "Characters") {
+      index = i;
+      break;
+    }
+  }
+  if (index + 1 >= parts.size()) {
+    return false;
+  }
+  const std::string character = parts[index + 1];
+  std::filesystem::path character_dir;
+  for (std::size_t i = 0; i <= index + 1; ++i) {
+    character_dir /= parts[i];
+  }
+  std::filesystem::path xml_path = character_dir / (character + ".xml");
+  std::error_code error;
+  if (!std::filesystem::is_regular_file(xml_path, error)) {
+    std::vector<std::filesystem::path> candidates;
+    for (const auto& entry : std::filesystem::directory_iterator(character_dir, error)) {
+      if (entry.is_regular_file(error) && entry.path().extension() == ".xml") {
+        candidates.push_back(entry.path());
+      }
+    }
+    if (candidates.empty()) {
+      return false;
+    }
+    std::sort(candidates.begin(), candidates.end());
+    xml_path = candidates.front();
+  }
+  std::vector<std::string> target_parts;
+  for (const auto& part : target_save) {
+    target_parts.push_back(part.string());
+  }
+  std::filesystem::path target_character_dir;
+  std::size_t target_index = target_parts.size();
+  for (std::size_t i = 0; i < target_parts.size(); ++i) {
+    if (target_parts[i] == "Characters") {
+      target_index = i;
+      break;
+    }
+  }
+  if (target_index + 1 < target_parts.size()) {
+    for (std::size_t i = 0; i <= target_index + 1; ++i) {
+      target_character_dir /= target_parts[i];
+    }
+  } else {
+    target_character_dir = target_save.parent_path();
+  }
+  std::filesystem::create_directories(target_character_dir, error);
+  const auto destination = target_character_dir / (character + ".xml");
+  if (!std::filesystem::is_regular_file(destination, error)) {
+    std::filesystem::copy_file(xml_path, destination,
+                               std::filesystem::copy_options::overwrite_existing, error);
+  }
+  return std::filesystem::is_regular_file(destination, error);
 }
 
 std::vector<std::string> discovery_canonical_lines(const std::vector<SaveSlotInfo>& slots) {
