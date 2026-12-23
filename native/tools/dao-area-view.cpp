@@ -7640,6 +7640,25 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       }
       return &anim_it->second;
     };
+    // Conversation participants carry their pose state (poseId, poseTime)
+    // across line cuts (Cutscene::Actor::UpdatePoseTransition / Conversation::
+    // Participant): a changed pose blends pose_<prev> at the continued time
+    // through transition_<prev>_<new> and restarts the new pose at 0; an
+    // unchanged pose keeps playing without resetting. Keyed by live body.
+    struct CutPoseState {
+      int pose_id = -1;
+      double pose_time = 0.0;
+      bool initialized = false;
+    };
+    struct CutLinePoseState {
+      int prev_id = -1;
+      double pose_time_in = 0.0;
+      bool has_transition = false;
+      double delay = 0.0;
+      bool initialized = false;
+    };
+    std::map<const ActorBody*, CutPoseState> cut_pose_states;
+    std::map<const ActorBody*, CutLinePoseState> cut_line_pose_states;
     // Rebuild a live body's clip layers from the sampled cut actor: each active
     // clip resolves through its cub node to a .ani and samples at clip time.
     const auto apply_cut_body_layers = [&](ActorBody& body,
@@ -7670,15 +7689,50 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               ActorBody::ClipLayer{anim, layer_time, weight});
         }
       };
-      // Base idle pose (``pose_<N>``) with Actor::UpdatePose transitions:
+      // Base idle pose (``pose_<N>``) with Actor::UpdatePose transitions.
       // previous pose until transitionDelay, ``transition_<prev>_<cur>`` clip
       // length blended over the next transitionLength seconds (0.5 s ramp),
       // then the current pose at (t - delay - transitionLength) * poseSpeed.
       if (!actor_sample.pose_clip.empty()) {
         const int pose_id = std::atoi(actor_sample.pose_clip.c_str() + 5);
-        const int prev_id = actor_sample.previous_pose;
-        const bool has_transition = prev_id >= 0 && prev_id != pose_id;
-        const double delay = has_transition ? actor_sample.transition_delay : 0.0;
+        auto& participant_pose = cut_pose_states[&body];
+        auto& line_pose = cut_line_pose_states[&body];
+        if (!line_pose.initialized) {
+          // Actor::UpdatePoseTransition at line-cut creation: previous pose
+          // comes from the conversation participant when it already has one,
+          // otherwise from the cut actor's previous_pose field; poseTimeIn is
+          // the participant's continuing pose clock; a pose change resets the
+          // participant's pose clock for the new pose.
+          const int prev_from_participant =
+              participant_pose.initialized ? participant_pose.pose_id : -1;
+          line_pose.prev_id = prev_from_participant >= 0 ? prev_from_participant
+                                                         : actor_sample.previous_pose;
+          line_pose.pose_time_in =
+              participant_pose.initialized ? participant_pose.pose_time : 0.0;
+          line_pose.has_transition =
+              line_pose.prev_id >= 0 && line_pose.prev_id != pose_id;
+          line_pose.delay = line_pose.has_transition ? actor_sample.transition_delay : 0.0;
+          line_pose.initialized = true;
+          participant_pose.pose_id = pose_id;
+          participant_pose.initialized = true;
+          if (line_pose.has_transition) {
+            participant_pose.pose_time = 0.0;
+          }
+          if (std::getenv("DAO_POSE_DEBUG") != nullptr) {
+            std::fprintf(stderr,
+                         "pose: %s prev=%d cur=%d time_in=%.3f delay=%.3f transition=%d\n",
+                         body.source_tag.c_str(), line_pose.prev_id, pose_id,
+                         line_pose.pose_time_in, line_pose.delay,
+                         resolve_cut_clip_anim("transition_" + std::to_string(line_pose.prev_id) +
+                                               "_" + std::to_string(pose_id)) != nullptr
+                             ? 1
+                             : 0);
+          }
+        }
+        const int prev_id = line_pose.prev_id;
+        const bool has_transition = line_pose.has_transition;
+        const double delay = line_pose.delay;
+        const double pose_time_in = line_pose.pose_time_in;
         const dao::world::Animation* prev_anim =
             has_transition ? resolve_cut_clip_anim("pose_" + std::to_string(prev_id)) : nullptr;
         const dao::world::Animation* trans_anim =
@@ -7691,21 +7745,23 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const std::string trans_node =
             "transition_" + std::to_string(prev_id) + "_" + std::to_string(pose_id);
         if (prev_anim != nullptr && time < delay) {
-          push_layer(prev_node, prev_anim, time, 1.0);
+          push_layer(prev_node, prev_anim, time + pose_time_in, 1.0);
         } else if (trans_anim != nullptr && time < delay + transition_length) {
           const double clip_time = time - delay;
           if (clip_time <= 0.5) {
             const double blend = std::max(0.0, clip_time * 2.0);
-            push_layer(prev_node, prev_anim, time, 1.0);
+            push_layer(prev_node, prev_anim, time + pose_time_in, 1.0);
             push_layer(trans_node, trans_anim, clip_time, blend);
           } else {
             push_layer(trans_node, trans_anim, clip_time, 1.0);
           }
         } else {
           const double pose_time =
+              (has_transition ? 0.0 : pose_time_in) +
               std::max(0.0, time - delay - transition_length) * actor_sample.pose_speed;
           push_layer(actor_sample.pose_clip, resolve_cut_clip_anim(actor_sample.pose_clip),
                      pose_time, 1.0);
+          participant_pose.pose_time = pose_time;
         }
       }
       for (const auto& clip : actor_sample.clips) {
@@ -12527,6 +12583,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         dialogue_line_finished = false;
         dialogue_callback_pending = false;
         dialogue_reveal_at = -1.0;
+        cut_line_pose_states.clear();
         maybe_start_dialogue_cut();
         if (!dialogue_cut_active) {
           // No attached cut: GameModeDialog::PlaceDialogueCamera frames the
@@ -12563,6 +12620,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         dialogue_reveal_at = -1.0;
         dialogue.session.reset();
         dialogue.open = false;
+        cut_pose_states.clear();
+        cut_line_pose_states.clear();
       };
       // GameModeDialog::Update auto-continues when the finished line offers
       // exactly one empty reply (``offeredReplies.size() == 1 &&
@@ -12737,6 +12796,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // Starting a conversation needs the player's position, which the walk logic owns;
       // the lambda reads it at call time.
       const auto start_talk_after_begin = [&]() {
+        cut_pose_states.clear();
+        cut_line_pose_states.clear();
         const TalkTexts& texts = load_texts();
         // CCObject::nameAttribute comes from the placed creature's template LocName
         // (string ref into the merged talk table). Resolve it for the owner and for

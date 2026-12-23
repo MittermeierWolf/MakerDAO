@@ -35,6 +35,7 @@ struct DialogLine {
   std::string condition_script;     // field 12208 / 12303
   bool no_vo_in_game = false;       // field 12216
   bool skip = false;                // field 12214
+  std::string kind = "NTRY";        // node template label: NTRY or RPLY
 };
 
 /// A decoded ``.dlg`` (GFF4 ``DLG``) conversation tree.

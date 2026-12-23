@@ -44,7 +44,7 @@ def test_canonical_format_is_stable() -> None:
     # name, roots joined, then the single line token.
     assert text.startswith("alistair_main\x1f0\x1f")
     token = text.split("\x1f")[2]
-    assert token == "OWNER|PLAYER|100|1,2|0,0,0,0,0|0|||0|0||||0||0|1||0|0"
+    assert token == "OWNER|PLAYER|100|1,2|0,0,0,0,0|0|||0|0||||0||0|1||0|0|NTRY"
 
 
 def test_digest_excludes_free_text() -> None:
@@ -141,3 +141,4 @@ def test_condition_and_flags_are_parsed() -> None:
     assert parsed.condition_script == ""
     assert parsed.no_vo_in_game is True
     assert parsed.skip is True
+    assert parsed.kind == "RPLY"

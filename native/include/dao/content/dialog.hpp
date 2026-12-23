@@ -66,6 +66,7 @@ struct DialogLine {
   std::string condition_script;
   bool no_vo_in_game = false;
   bool skip = false;
+  std::string kind = "NTRY";
 };
 
 struct DialogFile {

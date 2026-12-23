@@ -36,6 +36,7 @@ dao::content::DialogLine line(std::string speaker, std::string text,
   value.speaker = std::move(speaker);
   value.text = std::move(text);
   value.links = std::move(links);
+  value.kind = value.speaker == "PLAYER" ? "RPLY" : "NTRY";
   return value;
 }
 
@@ -149,6 +150,31 @@ void test_gender_plot_condition_filters_replies() {
   check_text(session.text(), "The topic has come up.", "child line after choosing");
 }
 
+void test_reply_node_routes_to_conditional_entry() {
+  dao::content::DialogFile dialog;
+  dialog.roots = {0};
+  dialog.lines.push_back(line("OWNER", "Somebody is looking for recruits.", {1}));
+  dialog.lines.push_back(line("PLAYER", "", {2, 3}));  // empty auto reply
+  dao::content::DialogLine son = line("OWNER", "Your son is a candidate.", {});
+  son.condition_plot_guid = "64F06DB1ED4B49F18DF326A0B1C2D06C";
+  son.condition_plot_flag = 260;
+  dialog.lines.push_back(son);
+  dialog.lines.push_back(line("OWNER", "Your daughter is a candidate.", {}));
+  const std::map<std::uint32_t, std::string> texts;
+  const auto male = [](const std::string&, int flag) { return flag == 260; };
+  dao::content::DialogSession m(dialog, texts, 0, "father", male);
+  check(m.choices().size() == 1, "the empty reply is the only offered reply");
+  check(m.advance(), "taking the empty reply selects a child entry");
+  check(m.speaker() == "father", "the selected entry is the owner's line");
+  check_text(m.text(), "Your son is a candidate.", "male hero selects the son entry");
+  check(m.choices().empty(), "the selected entry is not a choice list");
+
+  dao::content::DialogSession f(dialog, texts, 0, "father", {});
+  check(f.advance(), "female hero advances through the same empty reply");
+  check_text(f.text(), "Your daughter is a candidate.",
+             "unconditional daughter entry is the fallback");
+}
+
 void test_condition_plot_test_false_and_scripts() {
   dao::content::DialogLine line_a;
   line_a.condition_plot_guid = "G";
@@ -175,6 +201,7 @@ int main() {
   test_talk_table_overrides_inline_text();
   test_empty_conversation_is_inactive();
   test_gender_plot_condition_filters_replies();
+  test_reply_node_routes_to_conditional_entry();
   test_condition_plot_test_false_and_scripts();
   if (failures == 0) {
     std::printf("dialog session tests passed\n");

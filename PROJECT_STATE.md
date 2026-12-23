@@ -33,6 +33,18 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 
 Latest work (phases 42.30–42.35 and 44; details in the Work State sections below):
 
+- **Dialogue graph roles and smooth line transitions (phase 44.36):**
+  `.dlg` node kinds (`NTRY` spoken entry / `RPLY` reply) are parsed and the
+  `DialogSession` is role-aware. `RPLY` nodes are never shown as lines or
+  choices: an empty `RPLY` such as Duncan node 223 routes to its first
+  available `NTRY` child, so the son/daughter "If I might be so bold…" lines
+  are spoken by `bhn100cr_duncan` (male: "your son"/"my sons"; female: "your
+  daughter"/"my daughter"), not offered as player choices. Conversation pose
+  state (`poseId`/`poseTime`) persists across line cuts as in
+  `Cutscene::Actor::UpdatePoseTransition`, so consecutive same-pose lines
+  continue the looping pose clip instead of resetting and pose changes blend
+  through `transition_<prev>_<cur>`. `DAO_POSE_DEBUG=1` logs carried
+  pose clocks. Docs: phase 44.36 in the two phase-44 files.
 - **Plot/continuous dialogue UX (phase 44.35):** `.dlg` line conditions
   (12208 plot GUID/flag/test/script) now filter replies and roots through
   `DialogSession`; the viewer populates `gen00pt_class_race_gend` from
@@ -3103,6 +3115,30 @@ of reference and data.
 - **Open:** only the chargen plot GUID is set (no VM plot manager yet); only
   `zz_return_false` condition script; seen/used lines, fast-path reply reorder,
   SkipLine wait; non-cut HasVO sample lookup.
+
+### Completed (phase 44.36 — NTRY/RPLY graph roles and pose continuity)
+
+- Node templates `NTRY`/`RPLY` parsed as `DialogLine.kind` in Python and both
+  C++ readers (canonical token appends `|kind`). `DialogSession::settle` never
+  displays a `RPLY`: it follows the first available non-`RPLY` child;
+  `OfferReplies`-style filtering offers non-empty `RPLY` replies, falling back
+  to the first empty reply; `advance`/`choose` follow `Advance` semantics.
+  Duncan/father lines 90→223→91/93→224/225→92/94 now play as Duncan/father
+  spoken lines selected by hero gender, with no son/daughter choice list.
+- Conversation pose continuity: per-body participant `poseId`/`poseTime` and
+  per-line `previousPose`/`poseTimeIn`/transition state in `dao-area-view`;
+  same pose continues looping from the carried clock, pose changes blend
+  `pose_<prev>` at `time + poseTimeIn` through `transition_<prev>_<cur>`.
+  State clears on conversation start/close; `DAO_POSE_DEBUG=1` logs init
+  values (Arl Howe line 0→11 carries 2.1/3.7/4.1 s pose clocks).
+- **Verified:** `ctest` 41/41 (new reply-node routing test); `pytest` 458
+  passed / 17 skipped; `compare_dialog --limit 200` 0 mismatches;
+  `compare_cutplay --limit 30` 0 mismatches. Static Duncan run at
+  `--at -18.13 -2.98 0.38` prints male son/sons and female daughter/daughter
+  spoken lines.
+- **Open:** participant ambient pattern restore after conversation;
+  facial/lipsync participant state; action-clip continuity across lines;
+  plot progress beyond chargen.
 
 ### Completed (phase 44.31 — walk dialogue plays the line's cut scene)
 

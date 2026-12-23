@@ -79,14 +79,53 @@ std::string resolve_text(const DialogLine& line,
 
 void DialogSession::settle() {
   std::set<std::uint32_t> seen;
+  constexpr std::uint32_t kNoChild = 0xFFFFFFFFu;
   while (node_ < dialog_.lines.size() && seen.insert(node_).second) {
     const DialogLine& line = dialog_.lines[node_];
-    choices_.clear();
-    for (const std::uint32_t link : line.links) {
-      if (link < dialog_.lines.size() &&
-          dialog_line_available(dialog_.lines[link], plot_flags_)) {
-        choices_.push_back(link);
+
+    // A reply node (RPLY) is never shown: Conversation::Advance(reply) takes
+    // its first available entry child (FirstAvailable) and plays that line.
+    if (line.kind == "RPLY") {
+      std::uint32_t next = kNoChild;
+      for (const std::uint32_t link : line.links) {
+        if (link < dialog_.lines.size() && dialog_.lines[link].kind != "RPLY" &&
+            dialog_line_available(dialog_.lines[link], plot_flags_)) {
+          next = link;
+          break;
+        }
       }
+      if (next == kNoChild) {
+        break;
+      }
+      node_ = next;
+      continue;
+    }
+
+    // Conversation::OfferReplies on a spoken entry line (NTRY): available
+    // reply children with non-empty text are offered; an empty reply is kept
+    // as firstEmpty and only offered when no non-empty reply exists.
+    choices_.clear();
+    std::uint32_t first_empty = kNoChild;
+    for (const std::uint32_t link : line.links) {
+      if (link >= dialog_.lines.size()) {
+        continue;
+      }
+      const DialogLine& child = dialog_.lines[link];
+      if (!dialog_line_available(child, plot_flags_)) {
+        continue;
+      }
+      if (child.kind == "RPLY") {
+        if (resolve_text(child, texts_).empty()) {
+          if (first_empty == kNoChild) {
+            first_empty = link;
+          }
+        } else {
+          choices_.push_back(link);
+        }
+      }
+    }
+    if (choices_.empty() && first_empty != kNoChild) {
+      choices_.push_back(first_empty);
     }
 
     const std::string role = clean(line.speaker);
@@ -95,15 +134,30 @@ void DialogSession::settle() {
                    : (role == "PLAYER" ? "player" : role);
     text_ = resolve_text(line, texts_);
 
-    // A silent node with one link is a cue, not a line: step through it. A
-    // node that carries a cut scene is staged even when it has no text, so
-    // keep it as the current line for cut playback.
+    // A silent node with no cut is a cue: PlayLine passes it and Advance(-1)
+    // follows its first available direct entry child. If it only routes
+    // through an empty reply, settle that reply first (which selects its child).
     if (text_.empty() && line.cut_kind.empty()) {
       if (choices_.size() == 1) {
-        node_ = choices_.front();
-        continue;
+        const DialogLine& choice = dialog_.lines[choices_.front()];
+        if (choice.kind == "RPLY" && resolve_text(choice, texts_).empty()) {
+          node_ = choices_.front();
+          continue;
+        }
       }
       if (choices_.empty()) {
+        std::uint32_t next = kNoChild;
+        for (const std::uint32_t link : line.links) {
+          if (link < dialog_.lines.size() && dialog_.lines[link].kind != "RPLY" &&
+              dialog_line_available(dialog_.lines[link], plot_flags_)) {
+            next = link;
+            break;
+          }
+        }
+        if (next != kNoChild) {
+          node_ = next;
+          continue;
+        }
         // Silent exit node (a reply with no children / final empty node).
         break;
       }
@@ -131,22 +185,44 @@ bool DialogSession::advance() {
     // More than one link is a player decision; it cannot be skipped.
     return false;
   }
-  if (choices_.empty()) {
-    active_ = false;
-    return false;
+  constexpr std::uint32_t kNoChild = 0xFFFFFFFFu;
+  if (choices_.size() == 1) {
+    // TakeReply(0): the single offered reply (possibly empty) is taken and
+    // its first available child line is played.
+    node_ = choices_.front();
+    settle();
+    return active_;
   }
-  node_ = choices_.front();
-  settle();
-  return active_;
+  // No reply nodes: Conversation::Advance(-1) follows the first available
+  // direct entry child of the current line.
+  if (node_ < dialog_.lines.size()) {
+    const DialogLine& line = dialog_.lines[node_];
+    std::uint32_t next = kNoChild;
+    for (const std::uint32_t link : line.links) {
+      if (link < dialog_.lines.size() && dialog_.lines[link].kind != "RPLY" &&
+          dialog_line_available(dialog_.lines[link], plot_flags_)) {
+        next = link;
+        break;
+      }
+    }
+    if (next != kNoChild) {
+      node_ = next;
+      settle();
+      return active_;
+    }
+  }
+  active_ = false;
+  choices_.clear();
+  return false;
 }
 
 bool DialogSession::choose(std::size_t index) {
   if (!active_ || index >= choices_.size()) {
     return false;
   }
-  // Conversation::Advance(reply): the chosen node is a reply (speaker PLAYER);
-  // it runs its action and is not shown as a line, then the first child line is
-  // played. A reply with no children ends the conversation.
+  // Conversation::Advance(reply): the chosen RPLY node is not shown as a line;
+  // it runs its action and first available child entry is played. A reply with
+  // no available child ends the conversation.
   const std::uint32_t reply = choices_[index];
   if (reply >= dialog_.lines.size()) {
     active_ = false;
@@ -154,14 +230,8 @@ bool DialogSession::choose(std::size_t index) {
     return false;
   }
   const auto& links = dialog_.lines[reply].links;
-  if (links.empty()) {
-    active_ = false;
-    choices_.clear();
-    return false;
-  }
-  // Conversation::Advance(reply): FirstAvailable over the reply's children.
   for (const std::uint32_t child : links) {
-    if (child < dialog_.lines.size() &&
+    if (child < dialog_.lines.size() && dialog_.lines[child].kind != "RPLY" &&
         dialog_line_available(dialog_.lines[child], plot_flags_)) {
       node_ = child;
       settle();

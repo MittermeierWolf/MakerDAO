@@ -1939,3 +1939,107 @@ blessing were traced to data-resolution and material rules:
   line tracking, `ConversationLineFastPath` reply reorder and `SkipLine` are
   still not modelled; no-cut `HasVO` lookup remains open.
 
+## Phase 44.36 — NTRY/RPLY graph roles and conversation pose continuity
+
+### Engine rules (DAODecomp `594ba3be1a8c93af7f4a84696b7559d992bb3d23`, GOG 1.05.13263.0; install files)
+
+- **Dialogue node kinds are GFF4 template labels `NTRY` (0x4E545259) and
+  `RPLY` (0x52504C59).** `ConversationFile::LineChildCount/LineChildren` read
+  the `12400` child list; `Conversation::OfferReplies` scans children of the
+  current `NTRY` line and only adds `RPLY` children for which
+  `IsLineAvailable` is true, storing an empty reply as `firstEmpty`;
+  `GameModeDialog::Update`/`TakeReply` then calls `Advance(reply)` whose
+  `FirstAvailable(count, lines)` takes the first available non-`RPLY` child
+  and calls `PlayLine` (so a `RPLY` node is never a spoken line).
+  With no reply nodes, `Advance(-1)` uses `currentLine` as reply and selects
+  the first available direct entry child; an empty child list ends the
+  conversation (`MarkFinished`).
+- **Duncan/Father example (`bhn100cr_duncan.dlg`, nodes 90–94, 223–225):**
+  - 90 `NTRY` speaker `bhn100cr_father` strref 25797 → child 223;
+  - 223 `RPLY` speaker `PLAYER` strref 25932 (empty) → children 91 and 93;
+  - 91 `NTRY` speaker `OWNER` strref 25800 "If I might be so bold, I would
+    suggest that your son is also an excellent candidate." — plot
+    `gen00pt_class_race_gend` flag 260 `GEN_GENDER_MALE`;
+  - 93 `NTRY` speaker `OWNER` strref 25798 "…your daughter is also an
+    excellent candidate." — no condition (the female fallback);
+  - 91 → 224 (`RPLY`, empty) → 92 (`NTRY` speaker `bhn100cr_father` strref
+    25801 "Honor though that might be, this is one of my sons we're talking
+    about.", children 226,227,228,231); 93 → 225 (`RPLY` empty) → 94 (`NTRY`
+    father strref 25799 "this is my daughter we're talking about.").
+  Because 223 is `RPLY`, the son/daughter lines are Duncan's spoken lines
+  selected by the plot condition, not player choices. (Our earlier
+  role-blind session showed 223's two children as choices.)
+- **Conversation participant pose state across line cuts
+  (`EC::Cutscene::Actor::UpdatePoseTransition` / `UpdatePose`,
+  `Conversation::Participant::poseId/poseTime`, `makeLineCutscene`).**
+  - Every line cut creates a new `CutscenePlayer` with `holdAtEnd = true`, so
+    a new `EC::Cutscene::Actor` per line cut; `UpdatePoseTransition` queries
+    `FindConversationParticipant()`: if `p->poseId != -1`, `previousPose` is
+    taken from the participant's poseId; `p->poseId = pose`;
+    `poseTimeIn = p->poseTime`; `p->ambientAnimPattern = ambientAnimPattern`.
+  - If `pose == previousPoseId || previousPoseId == -1`, `transitionDelay = 0`
+    and no previous/transition clip is used. Otherwise `previousPoseClip =
+    pose_<previousPose>`, `transitionClip = transition_<previousPose>_<pose>`,
+    and if the participant exists `p->poseTime = 0.0f` (the new pose clock
+    restarts while the previous pose keeps its captured `poseTimeIn` during
+    the blend).
+  - `UpdatePose(t)`: while `t < transitionDelay` plays `previousPoseClip` at
+    `t + poseTimeIn`; for `t < transitionDelay + transitionLength` plays
+    `transitionClip` at `t - transitionDelay` (blending old pose weight
+    `1 - clipTime*2` for the first 0.5 s); afterwards plays the current pose
+    at `(t - transitionDelay - transitionLength) * poseSpeed + poseTimeIn`
+    (with `poseTimeIn` zeroed only if a previous-pose clip existed), sets
+    `participant->poseTime = clipTime`, and loops the cub node.
+  - Consequence: consecutive lines with the same pose continue the looping
+    pose clip from its prior time; a pose change blends from the continuing
+    previous pose through `transition_<prev>_<cur>` instead of snapping back
+    to `pose_0`/t=0. Observed in `.dlb`: `bhn100cr_duncan.dlb` nodes
+    `pose_0`, `pose_5`, `pose_8`, `pose_9`, `pose_35`, `pose_36`, `pose_131`
+    and every `transition_*` (including `transition_0_9`, `transition_9_0`)
+    have `playback_flags = 0` (all 104 nodes loop); line cuts 90 (OWNER pose 0
+    prev 0), 91 (OWNER pose 9 prev 0 delay 0.365 s), 92 (OWNER pose 9 prev 9),
+    94 (OWNER pose 9 prev 0 delay 1.969 s), actor fields 0x145B/0x1462/0x1463
+    as sampled via `dao_port.cutscene`.
+- **Contract (phase 44.36).**
+  - `dao_port.dialog` / `dao::content` / `dao::world` `DialogLine.kind` is
+    parsed from the node template (`NTRY`/`RPLY`), included in the canonical
+    dialog token (`|kind`), and tested (`_read_line` RPLY case; compare_dialog
+    0 mismatches).
+  - `DialogSession` filters/offers replies exactly by node kind:
+    `settle()` never activates a `RPLY` node (it follows its first available
+    non-`RPLY` child); on a `NTRY` line it offers only non-empty available
+    `RPLY` replies, using the first empty available reply as the sole choice
+    if there are no non-empty ones; `advance()` takes the sole reply or the
+    first direct entry child; `choose()` takes the chosen `RPLY`'s first
+    available entry child. `test_reply_node_routes_to_conditional_entry`
+    covers the 223-style empty reply selecting 91 vs 93.
+  - Viewer pose state: `cut_pose_states` (participant `poseId`, `poseTime`) and
+    `cut_line_pose_states` (per-line previous pose, `poseTimeIn`, transition
+    delay/flag) in `dao-area-view.cpp`; `apply_cut_body_layers` initializes
+    once per line from participant state, continues old pose at
+    `time + poseTimeIn`, blends `transition_<prev>_<cur>`, and updates the
+    participant clock in the final pose branch. Maps are cleared at
+    conversation start/close; `DAO_POSE_DEBUG=1` logs init values.
+  - **Verified:** `ctest` 41/41; `pytest` 458 passed / 17 skipped;
+    `compare_dialog --limit 200` 0 mismatches; `compare_cutplay --limit 30`
+    0 mismatches. Static `--talk --talk-advance 12` at `bhn100cr_duncan`
+    (`--at -18.13 -2.98 0.38`, 320×180) prints:
+    - male: father "Duncan is looking…" → `dao: bhn100cr_duncan: If I might be
+      so bold, I would suggest that your son is also an excellent candidate.`
+      → father "…this is one of my sons we're talking about." → the 3 player
+      choices;
+    - female (`--hero-gender female`): Duncan "…your daughter is also an
+      excellent candidate." → father "…this is my daughter we're talking
+      about." → same 3 player choices.
+    Interactive Arl Howe pose probe (`DAO_POSE_DEBUG=1`, line 0→11): line 11
+    logs `prev=0 cur=0 time_in=2.099/3.740/4.137` for PLAYER/father/Howe,
+    confirming pose clocks carry across the cut boundary instead of 0.
+  - **Tests added:** `test_reply_node_routes_to_conditional_entry` in
+    `native/tests/dialog_session_tests.cpp`; `_read_line` RPLY kind check in
+    `tests/test_dialog.py`; canonical dialog tokens updated for the `kind`
+    field.
+  - **Open:** participant `ambientAnimPattern` restore after conversation,
+    facial/lipsync participant state, and action-clip continuation across
+    lines (torch/eyejitter etc. start at each new line cut) are not yet
+    modelled; other plot GUIDs and VM plot management remain open.
+
