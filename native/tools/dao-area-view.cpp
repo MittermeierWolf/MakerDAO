@@ -5587,6 +5587,8 @@ struct HudMeshes {
   dao::render::MeshData gold;
   dao::render::MeshData white;
   dao::render::MeshData panel;
+  dao::render::MeshData backdrop;
+  dao::render::MeshData shadow;
   bool registered = false;
 
   void register_with(dao::render::Backend& backend) {
@@ -5596,6 +5598,8 @@ struct HudMeshes {
     backend.mark_dynamic(gold);
     backend.mark_dynamic(white);
     backend.mark_dynamic(panel);
+    backend.mark_dynamic(backdrop);
+    backend.mark_dynamic(shadow);
     registered = true;
   }
 };
@@ -5643,8 +5647,9 @@ void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int widt
       dao::ui::append_face_text(meshes.gold, *face, target, margin, baseline, width, height);
     }
     dao::ui::append_face_text(meshes.white, *face,
-                              "WASD MOVE  E USE  F FLY-WALK  KP/ WALK-JOG  T TALK  WHEEL ZOOM", margin,
-                              height - margin - (face->line_height() - ascent), width, height);
+                              "WASD MOVE  E USE  F FLY-WALK  KP/ WALK-JOG  RMB TALK  WHEEL ZOOM",
+                              margin, height - margin - (face->line_height() - ascent), width,
+                              height);
 
     meshes.register_with(backend);
     const auto draw_text = [&](dao::render::MeshData& mesh, float red, float green, float blue) {
@@ -5696,7 +5701,7 @@ void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int widt
   if (!target.empty()) {
     dao::ui::append_text(meshes.gold, target, margin, y, unit, width, height);
   }
-  dao::ui::append_text(meshes.white, "WASD MOVE  E USE  F FLY-WALK  KP/ WALK-JOG  T TALK  WHEEL ZOOM",
+  dao::ui::append_text(meshes.white, "WASD MOVE  E USE  F FLY-WALK  KP/ WALK-JOG  RMB TALK  WHEEL ZOOM",
                        margin, height / pixel_scale - margin - dao::ui::kGlyphHeight * unit,
                        unit, width, height);
 
@@ -5815,6 +5820,37 @@ using TalkTexts = std::map<std::uint32_t, std::string>;
   return name;
 }
 
+/// Resolves a creature template's ``Rank`` row (creatureranks.gda). Cached by template.
+[[nodiscard]] int resolve_template_rank(dao::content::ResourceManager& manager,
+                                        const std::string& template_name,
+                                        std::map<std::string, int>& cache) {
+  std::string base = template_name;
+  if (base.size() > 4 && base.substr(base.size() - 4) == ".utc") {
+    base.resize(base.size() - 4);
+  }
+  if (base.empty()) {
+    return 0;
+  }
+  const std::string key = lower_text(base);
+  if (const auto found = cache.find(key); found != cache.end()) {
+    return found->second;
+  }
+  int rank = 0;
+  try {
+    const auto resolution = manager.resolve(base + ".utc");
+    if (!resolution.missing() && resolution.winner.has_value()) {
+      const std::string resource = resolution.winner->name;
+      const auto payload = manager.read_resolution(resolution);
+      const auto area_template =
+          dao::world::read_area_template_bytes(payload, resource, resource);
+      rank = area_template.rank.value_or(0);
+    }
+  } catch (const std::exception&) {
+  }
+  cache.emplace(key, rank);
+  return rank;
+}
+
 void merge_talk_table(const std::filesystem::path& path, TalkTexts& texts) {
   if (!std::filesystem::exists(path)) {
     return;
@@ -5851,6 +5887,35 @@ void merge_talk_table(const std::filesystem::path& path, TalkTexts& texts) {
     }
   }
   return texts;
+}
+
+/// Loads the UI typeface the interface itself ships: ``nogard.ttf`` is $TitleFont
+/// (Nogard) and ``nogard_text.ttf`` is $BodyFont (Dragon Text, the conversation,
+/// cutscene subtitle and floaty face). ``--font`` is the debug override.
+[[nodiscard]] std::unique_ptr<dao::ui::FontFace> load_ui_face(
+    const ResourceManager& manager, const std::string& override_path,
+    const char* resource_name, int pixel_height) {
+  if (pixel_height <= 0) {
+    return nullptr;
+  }
+  if (!override_path.empty()) {
+    return dao::ui::FontFace::load(override_path, pixel_height);
+  }
+  const auto resolution = manager.resolve(resource_name);
+  if (!resolution.missing() && resolution.winner.has_value()) {
+    try {
+      const auto bytes = manager.read_resolution(resolution);
+      if (!bytes.empty()) {
+        if (auto face = dao::ui::FontFace::load_bytes(
+                std::span<const std::byte>(bytes.data(), bytes.size()), pixel_height);
+            face != nullptr) {
+          return face;
+        }
+      }
+    } catch (const std::exception&) {
+    }
+  }
+  return dao::ui::FontFace::load_default(pixel_height);
 }
 
 /// A conversation as the player sees it: one line at a time, ``Space`` advancing.
@@ -5930,7 +5995,7 @@ bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& tex
 /// Picks the creature closest to ``(x, y)`` that actually has something to say.
 bool begin_nearest_dialogue(dao::content::ResourceManager& manager, const TalkTexts& texts,
                             const std::vector<const AreaObject*>& creatures, double x, double y,
-                            Dialogue& dialogue) {
+                            Dialogue& dialogue, const AreaObject** chosen = nullptr) {
   std::vector<std::pair<double, const AreaObject*>> ordered;
   ordered.reserve(creatures.size());
   for (const auto* creature : creatures) {
@@ -5946,6 +6011,9 @@ bool begin_nearest_dialogue(dao::content::ResourceManager& manager, const TalkTe
   for (std::size_t index = 0; index < ordered.size(); ++index) {
     if (ordered[index].second->template_resref.has_value() &&
         begin_dialogue(manager, texts, *ordered[index].second, dialogue, last_reason)) {
+      if (chosen != nullptr) {
+        *chosen = ordered[index].second;
+      }
       return true;
     }
   }
@@ -5976,164 +6044,322 @@ void report_line(const Dialogue& dialogue) {
   std::fflush(stdout);
 }
 
-/// Dialogue box: translucent panel, speaker line, the text, and numbered replies.
+/// One wrapped line measured with a real face.
+struct FaceTextLine {
+  std::string text;
+  int width = 0;
+};
+
+[[nodiscard]] std::vector<FaceTextLine> layout_face_lines(const dao::ui::FontFace& face,
+                                                          std::string_view text,
+                                                          int max_pixels) {
+  std::string normalized;
+  normalized.reserve(text.size());
+  for (const char character : text) {
+    if (character != '\r') {
+      normalized.push_back(character);
+    }
+  }
+  std::vector<FaceTextLine> lines;
+  const auto add_line = [&](std::string line) {
+    const int width = face.text_width(line);
+    lines.push_back({std::move(line), width});
+  };
+  std::size_t index = 0;
+  while (index <= normalized.size()) {
+    const std::size_t newline = normalized.find('\n', index);
+    const std::size_t end = newline == std::string::npos ? normalized.size() : newline;
+    const std::string chunk = normalized.substr(index, end - index);
+    std::string current;
+    std::size_t cursor = 0;
+    while (cursor < chunk.size()) {
+      while (cursor < chunk.size() && chunk[cursor] == ' ') {
+        ++cursor;
+      }
+      if (cursor >= chunk.size()) {
+        break;
+      }
+      const std::size_t word_end = chunk.find(' ', cursor);
+      const std::string word =
+          chunk.substr(cursor, word_end == std::string::npos ? std::string::npos
+                                                             : word_end - cursor);
+      const std::string candidate = current.empty() ? word : current + " " + word;
+      if (!current.empty() && max_pixels > 0 && face.text_width(candidate) > max_pixels) {
+        add_line(current);
+        current = word;
+      } else {
+        current = candidate;
+      }
+      if (word_end == std::string::npos) {
+        break;
+      }
+      cursor = word_end + 1;
+    }
+    if (!current.empty() || lines.empty() || end < normalized.size()) {
+      add_line(current);
+    }
+    if (newline == std::string::npos) {
+      break;
+    }
+    index = newline + 1;
+  }
+  return lines;
+}
+
+/// Six-draw overlay pipeline: translucent panel/backing, black outline copies, then
+/// the coloured ink. Every mesh is kept alive on ``meshes`` until the backend resolves.
+void draw_overlay_layers(dao::render::Backend& backend, HudMeshes& meshes,
+                         const dao::ui::FontFace* face, float red, float green, float blue,
+                         bool draw_panel, bool draw_backdrop) {
+  meshes.register_with(backend);
+  const auto draw_piece = [&](dao::render::MeshData& mesh,
+                              const dao::render::Texture* texture, float tr, float tg,
+                              float tb, float alpha) {
+    if (mesh.vertices.empty()) {
+      return;
+    }
+    dao::render::DrawItem item;
+    item.mesh = &mesh;
+    item.texture = texture;
+    item.blend = dao::render::Blend::Alpha;
+    item.depth_test = false;
+    item.tint[0] = tr;
+    item.tint[1] = tg;
+    item.tint[2] = tb;
+    item.tint[3] = alpha;
+    backend.draw(item);
+  };
+  const bool use_face = face != nullptr && face->valid();
+  const dao::render::Texture& text_atlas = use_face ? face->atlas() : dao::ui::glyph_atlas();
+  if (draw_panel) {
+    draw_piece(meshes.panel, &dao::ui::solid_texture(), 0.0F, 0.0F, 0.0F, 0.5F);
+  }
+  if (draw_backdrop) {
+    draw_piece(meshes.backdrop, &dao::ui::solid_texture(), 0.0F, 0.0F, 0.0F, 0.5F);
+  }
+  draw_piece(meshes.shadow, &text_atlas, 0.0F, 0.0F, 0.0F, 1.0F);
+  draw_piece(meshes.gold, &text_atlas, red, green, blue, 1.0F);
+}
+
+/// Conversation UI, reproduced from ``conversation.gfx`` / ``Conversation.as``:
+/// the spoken line sits at the top centre in Dragon Text 16 px gold ``#ceb874``
+/// with an 8-direction black outline over a 50 % black TextBacking strip, and
+/// the numbered replies sit bottom-left in the same face/colour over the 50 %
+/// black ResponseBackground band. There is no speaker header in the original
+/// conversation movie (the name is only a walk-mode hover floaty).
 void draw_dialogue_overlay(dao::render::Backend& backend, HudMeshes& meshes, int width,
                            int height, const Dialogue& dialogue, int pixel_scale = 1,
-                           const dao::ui::FontFace* face = nullptr, bool show_choices = true) {
+                           const dao::ui::FontFace* face = nullptr, bool show_choices = true,
+                           bool show_line = true) {
   if (!dialogue.active()) {
     return;
   }
   const auto* session = dialogue.session.get();
-  const auto choice_texts = session->choice_texts();
-  const bool has_choices = show_choices && session->choices().size() > 1;
-
   meshes.gold.vertices.clear();
   meshes.gold.indices.clear();
   meshes.white.vertices.clear();
   meshes.white.indices.clear();
   meshes.panel.vertices.clear();
   meshes.panel.indices.clear();
+  meshes.backdrop.vertices.clear();
+  meshes.backdrop.indices.clear();
+  meshes.shadow.vertices.clear();
+  meshes.shadow.indices.clear();
 
   const bool use_face = face != nullptr && face->valid();
-  const int unit = use_face ? pixel_scale : dao::ui::hud_scale(height, pixel_scale);
-  const int margin = 8 * unit;
-  // Line step and text origin differ between the two font paths; keep them in one place.
-  const int step = use_face ? face->line_height() + 3 * pixel_scale
-                            : (dao::ui::kGlyphHeight + 2) * unit;
-  const int ascent = use_face ? face->ascent() : dao::ui::kGlyphHeight * unit;
-  const auto draw_line = [&](dao::render::MeshData& mesh, std::string_view text, int x,
-                             int baseline) {
+  const double scale = static_cast<double>(height) /
+                       static_cast<double>(pixel_scale > 0 ? pixel_scale : 1) / 768.0;
+  const int glyph_scale = use_face ? pixel_scale : dao::ui::hud_scale(height, pixel_scale);
+  const int outline =
+      std::max(1, static_cast<int>(std::lround(std::max(1.0, scale * 1.0))));
+  const auto append_face_line = [&](dao::render::MeshData& mesh, std::string_view text, int x,
+                                    int baseline) {
     if (use_face) {
       dao::ui::append_face_text(mesh, *face, text, x, baseline, width, height);
     } else {
-      dao::ui::append_text(mesh, text, x, baseline - ascent, unit, width, height);
+      dao::ui::append_text(mesh, text, x, baseline - dao::ui::kGlyphHeight * glyph_scale,
+                           glyph_scale, width, height);
     }
   };
-  const int text_width = [&] {
-    if (!use_face) {
-      return (width - margin * 4) / (dao::ui::kGlyphAdvance * unit);
-    }
-    return width - margin * 4;
-  }();
-
-  const int body_lines = 2;
-  const int choice_lines = has_choices ? static_cast<int>(choice_texts.size()) : 0;
-  const int panel_height = step * (1 + body_lines + choice_lines + 1) + margin;
-  const int panel_y = std::max(margin, height - panel_height - margin);
-  const int panel_width = width - margin * 2;
-  dao::ui::append_solid_rect(meshes.panel, margin, panel_y, panel_width, panel_height, width,
-                             height);
-
-  char buffer[320];
-  {
-    const std::string speaker = dialogue_speaker_name(dialogue);
-    std::snprintf(buffer, sizeof(buffer), "%s", speaker.empty() ? "SPEAKER" : speaker.c_str());
-  }
-  int baseline = panel_y + margin / 2 + ascent;
-  draw_line(meshes.gold, buffer, margin * 2, baseline);
-  baseline += step + step / 2;
-
-  if (use_face) {
-    dao::ui::append_face_text_wrapped(meshes.white, *face, session->text(), margin * 2,
-                                      baseline, text_width, width, height);
-  } else {
-    dao::ui::append_text_wrapped(meshes.white, session->text(), margin * 2,
-                                 baseline - ascent, unit, text_width, width, height);
-  }
-  baseline += step * body_lines;
-
-  for (std::size_t index = 0; index < choice_texts.size() && has_choices; ++index) {
-    std::snprintf(buffer, sizeof(buffer), "%zu) %s", index + 1, choice_texts[index].c_str());
-    draw_line(meshes.gold, buffer, margin * 2, baseline);
-    baseline += step;
-  }
-
-  std::snprintf(buffer, sizeof(buffer), has_choices ? "PRESS 1-%zu TO REPLY   ESC CLOSE"
-                                                    : "SPACE NEXT   ESC CLOSE",
-                choice_texts.size());
-  draw_line(meshes.white, buffer, margin * 2, panel_y + panel_height - margin / 2);
-
-  meshes.register_with(backend);
-  const auto draw_piece = [&](dao::render::MeshData& mesh,
-                              const dao::render::Texture* texture, float red, float green,
-                              float blue, float alpha) {
-    if (mesh.vertices.empty()) {
+  const auto append_outlined_line = [&](std::string_view text, int x, int baseline,
+                                        bool centered) {
+    if (text.empty()) {
       return;
     }
-    dao::render::DrawItem item;
-    item.mesh = &mesh;
-    item.texture = texture;
-    item.blend = dao::render::Blend::Alpha;
-    item.depth_test = false;
-    item.tint[0] = red;
-    item.tint[1] = green;
-    item.tint[2] = blue;
-    item.tint[3] = alpha;
-    backend.draw(item);
+    int draw_x = x;
+    if (centered && use_face) {
+      draw_x = (width - face->text_width(text)) / 2;
+    }
+    static constexpr int kOutlineOffsets[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0},
+                                                 {1, 0},   {-1, 1}, {0, 1},  {1, 1}};
+    for (const auto& offset : kOutlineOffsets) {
+      append_face_line(meshes.shadow, text, draw_x + offset[0] * outline,
+                       baseline + offset[1] * outline);
+    }
+    append_face_line(meshes.gold, text, draw_x, baseline);
   };
-  const dao::render::Texture& text_atlas =
-      use_face ? face->atlas() : dao::ui::glyph_atlas();
-  draw_piece(meshes.panel, &dao::ui::solid_texture(), 0.04F, 0.05F, 0.06F, 0.85F);
-  draw_piece(meshes.white, &text_atlas, 0.92F, 0.92F, 0.92F, 1.0F);
-  draw_piece(meshes.gold, &text_atlas, 0.84F, 0.75F, 0.47F, 1.0F);
+
+  bool has_panel = false;
+  if (show_line && use_face) {
+    const int margin = std::max(4, static_cast<int>(std::lround(27.0 * scale)));
+    const auto lines = layout_face_lines(*face, session->text(), width - margin * 2);
+    if (!lines.empty() && !(lines.size() == 1 && lines[0].text.empty())) {
+      const int step = face->line_height() + std::max(1, static_cast<int>(std::lround(2.0 * scale)));
+      const int top = std::max(2, static_cast<int>(std::lround(5.0 * scale)));
+      int baseline = top + face->ascent();
+      for (const auto& line : lines) {
+        append_outlined_line(line.text, 0, baseline, true);
+        baseline += step;
+      }
+      // Conversation.as: TextBacking._height = Text_mc._height + 10 + 40.
+      const int strip_height =
+          std::min(height, static_cast<int>(std::lround(lines.size() * step + 50.0 * scale)));
+      dao::ui::append_solid_rect(meshes.panel, 0, 0, width, strip_height, width, height);
+      has_panel = true;
+    }
+  } else if (show_line && !use_face && !session->text().empty()) {
+    const int unit = glyph_scale;
+    const int margin = 8 * unit;
+    const int max_chars = std::max(1, (width - margin * 2) / (dao::ui::kGlyphAdvance * unit));
+    const int lines =
+        dao::ui::append_text_wrapped(meshes.gold, session->text(), margin, margin, unit, max_chars,
+                                     width, height);
+    const int strip_height =
+        std::min(height, margin + lines * (dao::ui::kGlyphHeight + 2) * unit + 6 * unit);
+    dao::ui::append_solid_rect(meshes.panel, 0, 0, width, strip_height, width, height);
+    has_panel = true;
+  }
+
+  const auto choice_texts = session->choice_texts();
+  const std::size_t shown = std::min<std::size_t>(choice_texts.size(), 6);
+  const bool has_choices = show_choices && shown > 1;
+  if (has_choices && use_face) {
+    const int band_height =
+        std::min(height, static_cast<int>(std::lround(175.0 * scale)));
+    dao::ui::append_solid_rect(meshes.backdrop, 0, height - band_height, width, band_height,
+                               width, height);
+    const int left_x = static_cast<int>(std::lround(width * (73.0 / 1024.0)));
+    const int step =
+        std::max(face->line_height(), static_cast<int>(std::lround(21.0 * scale)));
+    const int bottom_margin = std::max(2, static_cast<int>(std::lround(14.0 * scale)));
+    int baseline = height - bottom_margin - static_cast<int>(shown - 1) * step;
+    char buffer[512];
+    for (std::size_t index = 0; index < shown; ++index) {
+      std::snprintf(buffer, sizeof(buffer), "%zu. %s", index + 1, choice_texts[index].c_str());
+      append_outlined_line(buffer, left_x, baseline, false);
+      baseline += step;
+    }
+  } else if (has_choices) {
+    const int unit = glyph_scale;
+    const int step = (dao::ui::kGlyphHeight + 4) * unit;
+    const int left_x = 12 * unit;
+    int baseline = height - 8 * unit - (static_cast<int>(shown) - 1) * step;
+    char buffer[512];
+    for (std::size_t index = 0; index < shown; ++index) {
+      std::snprintf(buffer, sizeof(buffer), "%zu. %s", index + 1, choice_texts[index].c_str());
+      append_face_line(meshes.gold, buffer, left_x, baseline);
+      baseline += step;
+    }
+  }
+
+  // #ceb874: the conversation movie's body colour.
+  draw_overlay_layers(backend, meshes, face, 206.0F / 255.0F, 184.0F / 255.0F, 116.0F / 255.0F,
+                      has_panel, has_choices && use_face);
 }
 
-/// Cutscene subtitle: bottom panel with the active speak-line text.
+/// Cutscene subtitle, from ``cutscene.gfx``: top-centred Dragon Text 16 px in
+/// ``#cfbe5f`` (the cutscene SubtitleBox sits at the top of the frame, unlike
+/// the old debug bottom panel).
 void draw_cut_subtitle_overlay(dao::render::Backend& backend, HudMeshes& meshes, int width,
                                int height, std::string_view text, int pixel_scale = 1,
                                const dao::ui::FontFace* face = nullptr) {
   if (text.empty()) {
     return;
   }
+  meshes.gold.vertices.clear();
+  meshes.gold.indices.clear();
   meshes.white.vertices.clear();
   meshes.white.indices.clear();
   meshes.panel.vertices.clear();
   meshes.panel.indices.clear();
+  meshes.backdrop.vertices.clear();
+  meshes.backdrop.indices.clear();
+  meshes.shadow.vertices.clear();
+  meshes.shadow.indices.clear();
+
   const bool use_face = face != nullptr && face->valid();
-  const int unit = use_face ? pixel_scale : dao::ui::hud_scale(height, pixel_scale);
-  const int margin = 8 * unit;
-  const int step = use_face ? face->line_height() + 3 * pixel_scale
-                            : (dao::ui::kGlyphHeight + 2) * unit;
-  const int ascent = use_face ? face->ascent() : dao::ui::kGlyphHeight * unit;
-  const int text_width = use_face ? width - margin * 4
-                                  : (width - margin * 4) / (dao::ui::kGlyphAdvance * unit);
-  const auto append = [&](int y) {
-    if (use_face) {
-      return dao::ui::append_face_text_wrapped(meshes.white, *face, text, margin * 2,
-                                                y + ascent, text_width, width, height);
+  const double scale = static_cast<double>(height) /
+                       static_cast<double>(pixel_scale > 0 ? pixel_scale : 1) / 768.0;
+  if (!use_face) {
+    const int unit = dao::ui::hud_scale(height, pixel_scale);
+    const int margin = 8 * unit;
+    const int max_chars = std::max(1, (width - margin * 2) / (dao::ui::kGlyphAdvance * unit));
+    dao::ui::append_text_wrapped(meshes.gold, text, margin, margin, unit, max_chars, width, height);
+    draw_overlay_layers(backend, meshes, nullptr, 207.0F / 255.0F, 190.0F / 255.0F,
+                        95.0F / 255.0F, false, false);
+    return;
+  }
+  const int outline = std::max(1, static_cast<int>(std::lround(std::max(1.0, scale))));
+  const int margin = std::max(4, static_cast<int>(std::lround(27.0 * scale)));
+  const auto lines = layout_face_lines(*face, text, width - margin * 2);
+  if (lines.empty()) {
+    return;
+  }
+  const int step = face->line_height() + std::max(1, static_cast<int>(std::lround(2.0 * scale)));
+  const int top = static_cast<int>(std::lround(25.0 * scale));
+  int baseline = top + face->ascent();
+  static constexpr int kOutlineOffsets[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0},
+                                               {1, 0},   {-1, 1}, {0, 1},  {1, 1}};
+  for (const auto& line : lines) {
+    if (line.text.empty()) {
+      baseline += step;
+      continue;
     }
-    return dao::ui::append_text_wrapped(meshes.white, text, margin * 2, y, unit, text_width,
-                                        width, height);
-  };
-  const int lines = append(0);
+    const int x = (width - line.width) / 2;
+    for (const auto& offset : kOutlineOffsets) {
+      dao::ui::append_face_text(meshes.shadow, *face, line.text, x + offset[0] * outline,
+                                baseline + offset[1] * outline, width, height);
+    }
+    dao::ui::append_face_text(meshes.gold, *face, line.text, x, baseline, width, height);
+    baseline += step;
+  }
+  // #cfbe5f: the cutscene SubtitleText colour.
+  draw_overlay_layers(backend, meshes, face, 207.0F / 255.0F, 190.0F / 255.0F, 95.0F / 255.0F,
+                      false, false);
+}
+
+/// Walk-mode hover nameplate: FloatyStats / name_m (Dragon Text 14 px, shadow
+/// style s{0,1}{1,1}{1,0}, centred above the target's GetHeight()+0.1 point).
+void draw_floating_name_overlay(dao::render::Backend& backend, HudMeshes& meshes, int width,
+                                int height, int center_x, int baseline, std::string_view text,
+                                int pixel_scale = 1, const dao::ui::FontFace* face = nullptr,
+                                const std::array<float, 3>& rgb = {1.0F, 1.0F, 1.0F}) {
+  if (text.empty() || face == nullptr || !face->valid()) {
+    return;
+  }
+  meshes.gold.vertices.clear();
+  meshes.gold.indices.clear();
   meshes.white.vertices.clear();
   meshes.white.indices.clear();
-  const int panel_height = (lines > 0 ? lines : 1) * step + margin * 2;
-  const int panel_y = std::max(margin, height - panel_height - margin);
-  dao::ui::append_solid_rect(meshes.panel, margin, panel_y, width - margin * 2, panel_height,
-                             width, height);
-  (void)append(panel_y + margin);
-  meshes.register_with(backend);
-  const auto draw_piece = [&](dao::render::MeshData& mesh,
-                              const dao::render::Texture* texture, float red, float green,
-                              float blue, float alpha) {
-    if (mesh.vertices.empty()) {
-      return;
-    }
-    dao::render::DrawItem item;
-    item.mesh = &mesh;
-    item.texture = texture;
-    item.blend = dao::render::Blend::Alpha;
-    item.depth_test = false;
-    item.tint[0] = red;
-    item.tint[1] = green;
-    item.tint[2] = blue;
-    item.tint[3] = alpha;
-    backend.draw(item);
-  };
-  const dao::render::Texture& text_atlas = use_face ? face->atlas() : dao::ui::glyph_atlas();
-  draw_piece(meshes.panel, &dao::ui::solid_texture(), 0.04F, 0.05F, 0.06F, 0.85F);
-  draw_piece(meshes.white, &text_atlas, 0.92F, 0.92F, 0.92F, 1.0F);
+  meshes.panel.vertices.clear();
+  meshes.panel.indices.clear();
+  meshes.backdrop.vertices.clear();
+  meshes.backdrop.indices.clear();
+  meshes.shadow.vertices.clear();
+  meshes.shadow.indices.clear();
+
+  const int text_width = face->text_width(text);
+  const int x = center_x - text_width / 2;
+  const double scale = static_cast<double>(height) /
+                       static_cast<double>(pixel_scale > 0 ? pixel_scale : 1) / 768.0;
+  const int offset = std::max(1, static_cast<int>(std::lround(std::max(1.0, scale))));
+  static constexpr int kShadowOffsets[3][2] = {{0, 1}, {1, 1}, {1, 0}};
+  for (const auto& shadow : kShadowOffsets) {
+    dao::ui::append_face_text(meshes.shadow, *face, text, x + shadow[0] * offset,
+                              baseline + shadow[1] * offset, width, height);
+  }
+  dao::ui::append_face_text(meshes.gold, *face, text, x, baseline, width, height);
+  draw_overlay_layers(backend, meshes, face, rgb[0], rgb[1], rgb[2], false, false);
 }
 
 /// Draw a ``da_colorfade`` colour as one fullscreen blended quad through the
@@ -6336,6 +6562,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   int cut_frames = 1;
   double cut_fps = 10.0;
   bool cut_subtitles = false;
+  // ClientOptions.GameOptions.SubtitlesLevel (CClientOptions registers default 0):
+  // 0 = No Subtitles, 1 = Conversations Only, 2 = Conversations and Ambient Dialogues.
+  int subtitles_level = 0;
   // ``--cut-role <tag|role>=<utc>`` spawns a cut role actor (e.g. PLAYER) from
   // that creature template; repeatable.
   std::vector<std::pair<std::string, std::string>> cut_roles;
@@ -6500,6 +6729,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       cut_fps = std::max(0.001, std::stod(argv[++index]));
     } else if (argument == "--cut-subtitles") {
       cut_subtitles = true;
+    } else if (argument == "--subtitles" && index + 1 < argc) {
+      const std::string value = argv[++index];
+      if (value == "0" || value == "none" || value == "no" || value == "off") {
+        subtitles_level = 0;
+      } else if (value == "1" || value == "conversations" || value == "conversation" ||
+                 value == "dialog" || value == "on") {
+        subtitles_level = 1;
+      } else if (value == "2" || value == "all" || value == "ambient" || value == "full") {
+        subtitles_level = 2;
+      } else {
+        std::cerr << "dao-area-view: --subtitles expects 0|1|2 "
+                     "(none / conversations / conversations+ambient)\n";
+        co_return 2;
+      }
     } else if (argument == "--conversation-turn-offset" && index + 1 < argc) {
       const std::string text = argv[++index];
       if (std::sscanf(text.c_str(), "%lf,%lf,%lf", &conversation_turn_offset[0],
@@ -6566,6 +6809,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   if (!floor_probes.empty() || walk_test_steps > 0 || path_query) {
     render_rooms = true;
   }
+  if (cut_subtitles && subtitles_level == 0) {
+    subtitles_level = 1;
+  }
+  cut_subtitles = subtitles_level >= 1;
   if (cut_requested) {
     // A cutscene frame is the scene itself: rooms and props on unless the
     // caller chose layers explicitly; no HUD in a still cutscene render.
@@ -6615,6 +6862,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // Overlay text: a real typeface sized to the frame, or the 5x7 bitmap font as fallback.
     // ~19 px at 1080p reads cleanly without swallowing the scene.
     std::unique_ptr<dao::ui::FontFace> hud_face;
+    std::unique_ptr<dao::ui::FontFace> overlay_face;
+    std::unique_ptr<dao::ui::FontFace> hover_face;
     if (!font_disabled) {
       const int font_pixels = std::clamp(height / 56, 11, 30);
       hud_face = font_path.empty() ? dao::ui::FontFace::load_default(font_pixels)
@@ -6624,6 +6873,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     font_path.empty() ? "system font" : font_path.c_str());
       } else {
         std::printf("text: no typeface available, using the 5x7 bitmap font\n");
+      }
+      // conversation.gfx / cutscene.gfx use Dragon Text 16 px on the 1024x768 stage;
+      // floatylayer.gfx name_m uses 14 px. Scale the authored pixel sizes to the
+      // requested frame height so the proportions stay the movie's.
+      const int dialogue_px =
+          std::max(8, static_cast<int>(std::lround(16.0 * static_cast<double>(height) / 768.0)));
+      const int floaty_px =
+          std::max(8, static_cast<int>(std::lround(14.0 * static_cast<double>(height) / 768.0)));
+      overlay_face =
+          load_ui_face(manager, font_path, "nogard_text.ttf", dialogue_px);
+      hover_face = load_ui_face(manager, font_path, "nogard_text.ttf", floaty_px);
+      if (overlay_face != nullptr) {
+        std::printf("text: dialogue %d px face (Dragon Text), floaty %d px\n", dialogue_px,
+                    floaty_px);
       }
     }
     const std::string area_entry =
@@ -11517,7 +11780,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             }
             if (cut_subtitles && !line_text.empty()) {
               draw_cut_subtitle_overlay(backend, cut_subtitle_meshes, render_width, render_height,
-                                        line_text, supersample, hud_face.get());
+                                        line_text, supersample, overlay_face.get());
             }
           } else {
             last_cut_line_strref = 0;
@@ -11671,6 +11934,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       bool dialogue_cut_active = false;
       bool dialogue_cut_ended = false;
       bool dialogue_camera_active = false;
+      // Walk-mode hover target (FloatyStats on the creature under the cursor);
+      // right mouse button starts this creature's conversation.
+      const AreaObject* hovered_creature = nullptr;
+      const AreaObject* last_debug_hovered = nullptr;
       double dialogue_cut_duration = 0.0;
       bool cut_playback = cut_requested && cut_scene_data.has_value();
       double cut_play_time = cut_time;
@@ -11718,6 +11985,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // backends rasterise after the whole frame is recorded, so sharing them erased the
       // status HUD.
       HudMeshes dialogue_meshes;
+      HudMeshes hover_meshes;
       Dialogue dialogue;
       std::map<std::string, std::string> dialogue_name_cache;
       TalkTexts talk_texts;
@@ -11733,12 +12001,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         return talk_texts;
       };
-      // A conversation line can carry its own cut scene: either an embedded
-      // ``CUT `` struct in the .dlg line (the common case) or a ``CUTR`` resref
-      // naming <resref>.cut. The game plays it with the authored stage camera
-      // and actor animation, then returns to the dialogue line. Reuse the cut
+      // A conversation line can carry its own cut scene: an embedded ``CUT ``
+      // struct in the .dlg line (the common case) or a ``CUTR`` resref naming
+      // <resref>.cut. The game plays it with the authored stage camera and
+      // actor animation, then returns to the dialogue line. Reuse the cut
       // playback state/lambdas so walk dialogue gets the same camera, poses,
       // FaceFX and voice as ``--cut``.
+      // Conversation.as subtitle state: SubtitlesLevel 0 hides a voiced NPC line
+      // (MainTextContainer hidden, m_bDoCallback=true); when the line finishes and
+      // replies exist, OnNPCLineFinished schedules UpdateMainTextImpl after 5000 ms.
+      bool dialogue_line_has_vo = false;
+      bool dialogue_line_finished = false;
+      bool dialogue_callback_pending = false;
+      double dialogue_reveal_at = -1.0;
+      double dialogue_ui_time = 0.0;
       const auto end_dialogue_cut = [&]() {
         if (!dialogue_cut_active) {
           return;
@@ -12084,10 +12360,53 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
         }
 #endif
+        bool line_has_vo = false;
+        for (const auto& cut_actor : loaded.actors) {
+          for (const auto& track : cut_actor.tracks) {
+            if (track.type_id == 23 && track.no_vo_in_game == 0 && track.strref != 0 &&
+                !track.vo_bank.empty()) {
+              line_has_vo = true;
+              break;
+            }
+          }
+          if (line_has_vo) {
+            break;
+          }
+        }
+        dialogue_line_has_vo = line_has_vo;
         std::printf("dialog cut: %s line %u (%s) stage=%s cub=%s actors=%zu bound=%zu duration=%.2fs\n",
                     dialogue.title.c_str(), node, cut_label.c_str(), loaded.stage.c_str(),
                     loaded.cub.c_str(), loaded.actors.size(), bound, duration);
         std::fflush(stdout);
+      };
+      const auto dialogue_has_replies = [&]() -> bool {
+        if (!dialogue.active()) {
+          return false;
+        }
+        const std::size_t count = dialogue.session->choices().size();
+        if (count == 0) {
+          return false;
+        }
+        if (count == 1) {
+          const auto texts = dialogue.session->choice_texts();
+          return !texts.empty() && !texts[0].empty() && texts[0] != "(continue)";
+        }
+        return true;
+      };
+      const auto finish_dialogue_line = [&]() {
+        if (!dialogue.active() || dialogue_line_finished) {
+          return;
+        }
+        dialogue_line_finished = true;
+        if (dialogue_callback_pending && dialogue_has_replies()) {
+          dialogue_reveal_at = dialogue_ui_time + 5.0;
+          if (std::getenv("DAO_DLG_SUB_DEBUG") != nullptr) {
+            std::printf("dialog subtitle: line finished with replies; reveal scheduled +5.0s\n");
+            std::fflush(stdout);
+          }
+        } else {
+          dialogue_callback_pending = false;
+        }
       };
       // GameModeDialog keeps the conversation camera live until the conversation
       // itself ends. A finished line cut is held on its last frame (CutscenePlayer
@@ -12106,6 +12425,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           cut_audio->stop();
         }
 #endif
+        finish_dialogue_line();
       };
       const auto start_current_line_presentation = [&]() {
         if (dialogue_cut_active) {
@@ -12115,6 +12435,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         if (!dialogue.active()) {
           return false;
         }
+        dialogue_line_has_vo = false;
+        dialogue_line_finished = false;
+        dialogue_callback_pending = false;
+        dialogue_reveal_at = -1.0;
         maybe_start_dialogue_cut();
         if (!dialogue_cut_active) {
           // No attached cut: GameModeDialog::PlaceDialogueCamera frames the
@@ -12126,6 +12450,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                       dialogue.session->node());
           std::fflush(stdout);
         }
+        if (subtitles_level <= 0 && dialogue_line_has_vo) {
+          dialogue_callback_pending = true;
+          if (std::getenv("DAO_DLG_SUB_DEBUG") != nullptr) {
+            std::printf("dialog subtitle: SubtitlesLevel 0 + HasVO -> line hidden while speaking\n");
+            std::fflush(stdout);
+          }
+        }
+        if (!dialogue_cut_active) {
+          finish_dialogue_line();
+        }
         return true;
       };
       const auto close_conversation = [&]() {
@@ -12135,6 +12469,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         dialogue_camera_active = false;
         dialogue_cut_ended = false;
         suppress_player_body = false;
+        dialogue_line_has_vo = false;
+        dialogue_line_finished = false;
+        dialogue_callback_pending = false;
+        dialogue_reveal_at = -1.0;
         dialogue.session.reset();
         dialogue.open = false;
       };
@@ -12266,60 +12604,77 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       };
       // Starting a conversation needs the player's position, which the walk logic owns;
       // the lambda reads it at call time.
-      const auto start_talk = [&]() {
-        if (begin_nearest_dialogue(manager, load_texts(), creatures, player_x, player_y,
-                                   dialogue)) {
-          const TalkTexts& texts = load_texts();
-          // CCObject::nameAttribute comes from the placed creature's template LocName
-          // (string ref into the merged talk table). Resolve it for the owner and for
-          // every explicit speaker tag a line names, so the dialogue header and stdout
-          // show display names (e.g. "Arl Howe") rather than internal tags/resrefs.
-          dialogue.speaker_names.clear();
-          if (!dialogue.owner_tag.empty() && !dialogue.owner_name.empty()) {
-            dialogue.speaker_names[lower_text(dialogue.owner_tag)] = dialogue.owner_name;
+      const auto start_talk_after_begin = [&]() {
+        const TalkTexts& texts = load_texts();
+        // CCObject::nameAttribute comes from the placed creature's template LocName
+        // (string ref into the merged talk table). Resolve it for the owner and for
+        // every explicit speaker tag a line names, so stdout shows display names
+        // (e.g. "Arl Howe") rather than internal tags/resrefs.
+        dialogue.speaker_names.clear();
+        if (!dialogue.owner_tag.empty() && !dialogue.owner_name.empty()) {
+          dialogue.speaker_names[lower_text(dialogue.owner_tag)] = dialogue.owner_name;
+        }
+        if (!player_template.empty()) {
+          const std::string player_name =
+              resolve_template_display_name(manager, texts, player_template,
+                                            dialogue_name_cache);
+          if (!player_name.empty()) {
+            dialogue.speaker_names["player"] = player_name;
           }
-          if (!player_template.empty()) {
-            const std::string player_name =
-                resolve_template_display_name(manager, texts, player_template,
-                                              dialogue_name_cache);
-            if (!player_name.empty()) {
-              dialogue.speaker_names["player"] = player_name;
-            }
+        }
+        for (const auto& line : dialogue.file.lines) {
+          const std::string raw = clean_display_text(line.speaker);
+          const std::string key = lower_text(raw);
+          if (key.empty() || key == "owner" || key == "player" ||
+              dialogue.speaker_names.count(key) != 0) {
+            continue;
           }
-          for (const auto& line : dialogue.file.lines) {
-            const std::string raw = clean_display_text(line.speaker);
-            const std::string key = lower_text(raw);
-            if (key.empty() || key == "owner" || key == "player" ||
-                dialogue.speaker_names.count(key) != 0) {
+          std::string template_resref = raw;
+          bool found_object = false;
+          for (const auto* object : creatures) {
+            if (lower_text(object->tag.value_or("")) != key) {
               continue;
             }
-            std::string template_resref = raw;
-            bool found_object = false;
-            for (const auto* object : creatures) {
-              if (lower_text(object->tag.value_or("")) != key) {
-                continue;
-              }
-              found_object = true;
-              if (object->template_resref.has_value()) {
-                template_resref = *object->template_resref;
-              }
-              break;
+            found_object = true;
+            if (object->template_resref.has_value()) {
+              template_resref = *object->template_resref;
             }
-            const std::string name = resolve_template_display_name(
-                manager, texts, template_resref, dialogue_name_cache);
-            if (!name.empty()) {
-              dialogue.speaker_names[key] = name;
-            } else if (!found_object) {
-              // GameModeDialog ShowLine: a speaker object that does not exist is labelled
-              // "Missing - <tag>" rather than silently borrowing another name.
-              dialogue.speaker_names[key] = "Missing - " + raw;
-            }
+            break;
           }
-          std::printf("talk: %s (%zu nodes)\n", dialogue.title.c_str(),
-                      dialogue.file.lines.size());
+          const std::string name = resolve_template_display_name(
+              manager, texts, template_resref, dialogue_name_cache);
+          if (!name.empty()) {
+            dialogue.speaker_names[key] = name;
+          } else if (!found_object) {
+            // GameModeDialog ShowLine: a speaker object that does not exist is labelled
+            // "Missing - <tag>" rather than silently borrowing another name.
+            dialogue.speaker_names[key] = "Missing - " + raw;
+          }
+        }
+        std::printf("talk: %s (%zu nodes)\n", dialogue.title.c_str(),
+                    dialogue.file.lines.size());
+        std::fflush(stdout);
+        report_line(dialogue);
+        start_current_line_presentation();
+      };
+      // Right mouse button on a hovered creature (the original explore-mode
+      // interaction) opens that exact creature's conversation, not just the nearest one.
+      const auto start_talk_with = [&](const AreaObject& object) {
+        std::string reason;
+        if (!begin_dialogue(manager, load_texts(), object, dialogue, reason)) {
+          std::printf("talk: %s (%s)\n", object.tag.value_or("?").c_str(),
+                      reason.empty() ? "no conversation" : reason.c_str());
           std::fflush(stdout);
-          report_line(dialogue);
-          start_current_line_presentation();
+          return false;
+        }
+        start_talk_after_begin();
+        return true;
+      };
+      const auto start_talk = [&]() {
+        const AreaObject* chosen = nullptr;
+        if (begin_nearest_dialogue(manager, load_texts(), creatures, player_x, player_y,
+                                   dialogue, &chosen)) {
+          start_talk_after_begin();
         }
       };
       auto last = std::chrono::steady_clock::now();
@@ -12415,12 +12770,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // same static world that the capsule walks in.
       ensure_walk_body();
 
-      // ``DAO_SIM_INPUT`` injects synthetic key events into the real handler, so
-      // the input path can be exercised without a keyboard: "5:f:1,6:f:0".
+      // ``DAO_SIM_INPUT`` injects synthetic input events into the real handler, so
+      // the input path can be exercised without a keyboard: ``5:f:1,6:f:0`` for keys
+      // and ``20:rmb:1,21:rmb:0`` for mouse buttons.
       struct SimKey {
         int frame = 0;
         SDL_Keycode key = 0;
         bool down = false;
+        bool mouse = false;
+        std::uint8_t button = 0;
       };
       std::vector<SimKey> simulated;
       if (const char* script = std::getenv("DAO_SIM_INPUT")) {
@@ -12436,8 +12794,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (first != std::string::npos && second != std::string::npos) {
             SimKey entry;
             entry.frame = std::stoi(token.substr(0, first));
-            entry.key = static_cast<SDL_Keycode>(token[first + 1]);
+            const std::string name = token.substr(first + 1, second - first - 1);
             entry.down = token.substr(second + 1) == "1";
+            if (name == "rmb" || name == "lmb" || name == "mmb") {
+              entry.mouse = true;
+              entry.button = name == "rmb" ? SDL_BUTTON_RIGHT
+                                            : (name == "lmb" ? SDL_BUTTON_LEFT : SDL_BUTTON_MIDDLE);
+            } else {
+              entry.key = static_cast<SDL_Keycode>(name.empty() ? 0 : name[0]);
+            }
             simulated.push_back(entry);
           }
           if (comma == std::string::npos) {
@@ -12446,16 +12811,26 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           position = comma + 1;
         }
       }
+      const auto creature_ranks = la_read_gda(manager, "creatureranks.gda");
+      std::map<std::string, int> hover_rank_cache;
 
       while (running && (frames <= 0 || frame < frames)) {
         for (const auto& entry : simulated) {
           if (entry.frame == frame) {
             SDL_Event injected{};
-            injected.type = entry.down ? SDL_KEYDOWN : SDL_KEYUP;
-            injected.key.type = injected.type;
-            injected.key.state = entry.down ? SDL_PRESSED : SDL_RELEASED;
-            injected.key.repeat = 0;
-            injected.key.keysym.sym = entry.key;
+            if (entry.mouse) {
+              injected.type = entry.down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+              injected.button.type = injected.type;
+              injected.button.button = entry.button;
+              injected.button.clicks = 1;
+              injected.button.state = entry.down ? SDL_PRESSED : SDL_RELEASED;
+            } else {
+              injected.type = entry.down ? SDL_KEYDOWN : SDL_KEYUP;
+              injected.key.type = injected.type;
+              injected.key.state = entry.down ? SDL_PRESSED : SDL_RELEASED;
+              injected.key.repeat = 0;
+              injected.key.keysym.sym = entry.key;
+            }
             SDL_PushEvent(&injected);
           }
         }
@@ -12471,8 +12846,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             running = false;
           } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_RIGHT) {
             if (!dialogue.active() && !dialogue_cut_active && !dialogue_camera_active) {
-              mouse_look = true;
-              SDL_SetRelativeMouseMode(SDL_TRUE);
+              if (!fly_mode && hovered_creature != nullptr) {
+                // Explore mode: right mouse button on an NPC opens that NPC's
+                // conversation (instead of starting the camera drag).
+                start_talk_with(*hovered_creature);
+              } else {
+                mouse_look = true;
+                SDL_SetRelativeMouseMode(SDL_TRUE);
+              }
             }
           } else if (event.type == SDL_MOUSEBUTTONDOWN &&
                      event.button.button == SDL_BUTTON_LEFT && !dialogue.active()) {
@@ -12694,6 +13075,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const bool has_cut_scene = cut_playback && cut_scene_data.has_value();
         const bool has_dialogue_camera = dialogue_camera_active && dialogue.active();
         if (has_cut_scene || has_dialogue_camera) {
+          if (dialogue.active() || dialogue_cut_active || dialogue_camera_active) {
+            dialogue_ui_time += dt;
+          }
           const double draw_begin = now_ms();
           std::array<double, 3> eye_render{};
           std::array<double, 3> target_render{};
@@ -12712,6 +13096,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     cut_audio->stop();
                   }
 #endif
+                  finish_dialogue_line();
                 }
               } else {
                 // CutscenePlayer holdAtEnd: hold the last cut frame/camera while
@@ -12795,9 +13180,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               std::fflush(stdout);
               cut_play_last_line = line_actor->speak_strref;
             }
-            if (cut_subtitles && !line_text.empty()) {
+            if (!dialogue.active() && cut_subtitles && !line_text.empty()) {
               draw_cut_subtitle_overlay(backend, cut_play_subtitles, render_width, render_height,
-                                        line_text, supersample, hud_face.get());
+                                        line_text, supersample, overlay_face.get());
             }
           } else {
             cut_play_last_line = 0;
@@ -12806,8 +13191,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                 cut_sample->fade_active, cut_sample->fade_colour);
           if (dialogue.active() && !no_hud) {
             const bool show_choices = !dialogue_cut_active || dialogue_cut_ended;
+            const bool line_visible =
+                !(subtitles_level <= 0 && dialogue_line_has_vo) ||
+                (dialogue_reveal_at >= 0.0 && dialogue_ui_time >= dialogue_reveal_at);
             draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue, 1,
-                                  hud_face.get(), show_choices);
+                                  overlay_face.get(), show_choices, line_visible);
           }
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
           if (cut_audio) {
@@ -12858,8 +13246,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
 #endif
           } else if (dialogue.active() && !no_hud) {
+            const bool line_visible =
+                !(subtitles_level <= 0 && dialogue_line_has_vo) ||
+                (dialogue_reveal_at >= 0.0 && dialogue_ui_time >= dialogue_reveal_at);
             draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue, 1,
-                                  hud_face.get(), true);
+                                  overlay_face.get(), true, line_visible);
           }
           if (presenting) {
             const double resolve_begin = now_ms();
@@ -13228,8 +13619,169 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                       << ' ' << walk_target[2] << " desired " << follow_distance << " actual "
                       << effective_distance << std::endl;
           }
-          draw_scene(build_projection(walk_target, cam_yaw, cam_pitch, effective_distance),
-                     walk_eye, walk_target);
+          const auto walk_projection =
+              build_projection(walk_target, cam_yaw, cam_pitch, effective_distance);
+          const AreaObject* new_hovered = nullptr;
+          if (hover_mouse_valid && !no_hud && !noclip && !mouse_look && !dialogue.active() &&
+              !dialogue_cut_active && !dialogue_camera_active) {
+            std::array<double, 3> forward{walk_target[0] - walk_eye[0],
+                                          walk_target[1] - walk_eye[1],
+                                          walk_target[2] - walk_eye[2]};
+            const double forward_len = std::sqrt(forward[0] * forward[0] +
+                                                  forward[1] * forward[1] +
+                                                  forward[2] * forward[2]);
+            if (forward_len > 1e-9) {
+              for (double& value : forward) {
+                value /= forward_len;
+              }
+              std::array<double, 3> right{
+                  forward[1] * world_up[2] - forward[2] * world_up[1],
+                  forward[2] * world_up[0] - forward[0] * world_up[2],
+                  forward[0] * world_up[1] - forward[1] * world_up[0]};
+              const double right_len = std::sqrt(right[0] * right[0] + right[1] * right[1] +
+                                                 right[2] * right[2]);
+              if (right_len > 1e-9) {
+                for (double& value : right) {
+                  value /= right_len;
+                }
+                const std::array<double, 3> up{right[1] * forward[2] - right[2] * forward[1],
+                                               right[2] * forward[0] - right[0] * forward[2],
+                                               right[0] * forward[1] - right[1] * forward[0]};
+                const double aspect = static_cast<double>(render_width) / render_height;
+                const double tan_half = std::tan(0.45);
+                const double ndc_x =
+                    static_cast<double>(hover_mouse_x) / render_width * 2.0 - 1.0;
+                const double ndc_y =
+                    1.0 - static_cast<double>(hover_mouse_y) / render_height * 2.0;
+                std::array<double, 3> direction{
+                    forward[0] + right[0] * ndc_x * aspect * tan_half + up[0] * ndc_y * tan_half,
+                    forward[1] + right[1] * ndc_x * aspect * tan_half + up[1] * ndc_y * tan_half,
+                    forward[2] + right[2] * ndc_x * aspect * tan_half + up[2] * ndc_y * tan_half};
+                const double direction_len =
+                    std::sqrt(direction[0] * direction[0] + direction[1] * direction[1] +
+                              direction[2] * direction[2]);
+                if (direction_len > 1e-9) {
+                  for (double& value : direction) {
+                    value /= direction_len;
+                  }
+                  // Render (x, y, z) = area (x, z, -y).
+                  const std::array<double, 3> origin{walk_eye[0], -walk_eye[2], walk_eye[1]};
+                  const std::array<double, 3> ray{direction[0], -direction[2], direction[1]};
+                  double best_t = std::numeric_limits<double>::max();
+                  for (const auto* creature : creatures) {
+                    const auto& pos = creature->position;
+                    const std::array<double, 3> minimum{pos[0] - 0.45, pos[1] - 0.45,
+                                                        pos[2] - 0.05};
+                    const std::array<double, 3> maximum{pos[0] + 0.45, pos[1] + 0.45,
+                                                        pos[2] + 1.85};
+                    double t_min = 0.0;
+                    double t_max = std::numeric_limits<double>::max();
+                    bool hit = true;
+                    for (int axis = 0; axis < 3; ++axis) {
+                      if (std::abs(ray[axis]) < 1e-9) {
+                        if (origin[axis] < minimum[axis] || origin[axis] > maximum[axis]) {
+                          hit = false;
+                        }
+                        continue;
+                      }
+                      double t1 = (minimum[axis] - origin[axis]) / ray[axis];
+                      double t2 = (maximum[axis] - origin[axis]) / ray[axis];
+                      if (t1 > t2) {
+                        std::swap(t1, t2);
+                      }
+                      t_min = std::max(t_min, t1);
+                      t_max = std::min(t_max, t2);
+                      if (t_min > t_max) {
+                        hit = false;
+                      }
+                    }
+                    if (!hit || t_max < 0.0 || t_max > 25.0 || t_min >= best_t) {
+                      continue;
+                    }
+                    const double distance_to_player =
+                        std::hypot(pos[0] - player_x, pos[1] - player_y);
+                    if (distance_to_player > 20.0) {
+                      continue;
+                    }
+                    best_t = t_min;
+                    new_hovered = creature;
+                  }
+                }
+              }
+            }
+          }
+          hovered_creature = new_hovered;
+          if (std::getenv("DAO_HOVER_DEBUG") != nullptr &&
+              hovered_creature != last_debug_hovered) {
+            last_debug_hovered = hovered_creature;
+            std::fprintf(stderr, "hover: %s\n",
+                         hovered_creature != nullptr
+                             ? hovered_creature->tag.value_or("(untagged)").c_str()
+                             : "(none)");
+          }
+          draw_scene(walk_projection, walk_eye, walk_target);
+          if (hovered_creature != nullptr && hover_face != nullptr) {
+            const TalkTexts& texts = load_texts();
+            std::string display_name;
+            if (hovered_creature->template_resref.has_value()) {
+              display_name = resolve_template_display_name(
+                  manager, texts, *hovered_creature->template_resref, dialogue_name_cache);
+            }
+            if (display_name.empty()) {
+              display_name = hovered_creature->tag.value_or("");
+            }
+            if (!display_name.empty()) {
+              int rank = 0;
+              if (hovered_creature->template_resref.has_value()) {
+                rank = resolve_template_rank(manager, *hovered_creature->template_resref,
+                                             hover_rank_cache);
+              }
+              std::array<float, 3> name_rgb{1.0F, 1.0F, 1.0F};
+              if (creature_ranks.has_value()) {
+                for (const auto& row : creature_ranks->rows) {
+                  const auto id_hash = creature_ranks->columns.empty()
+                                           ? 0u
+                                           : creature_ranks->columns.front();
+                  const double row_id =
+                      la_gda_number(*creature_ranks, row, id_hash, -1.0);
+                  if (static_cast<int>(std::lround(row_id)) != rank) {
+                    continue;
+                  }
+                  const double colour_value =
+                      la_gda_number(*creature_ranks, row, 3521861138u, 16777215.0);
+                  const auto packed = static_cast<std::uint32_t>(std::lround(colour_value));
+                  name_rgb = {static_cast<float>((packed >> 16) & 0xFF) / 255.0F,
+                              static_cast<float>((packed >> 8) & 0xFF) / 255.0F,
+                              static_cast<float>(packed & 0xFF) / 255.0F};
+                  break;
+                }
+              }
+              const auto& pos = hovered_creature->position;
+              const double point_x = pos[0];
+              const double point_y = pos[2] + 1.75 + 0.1;
+              const double point_z = -pos[1];
+              const auto& m = walk_projection;
+              const float cx = m.m[0] * point_x + m.m[4] * point_y + m.m[8] * point_z + m.m[12];
+              const float cy = m.m[1] * point_x + m.m[5] * point_y + m.m[9] * point_z + m.m[13];
+              const float cw = m.m[3] * point_x + m.m[7] * point_y + m.m[11] * point_z + m.m[15];
+              if (cw > 1e-4F) {
+                const int sx =
+                    static_cast<int>(std::lround((cx / cw * 0.5F + 0.5F) * render_width));
+                const int sy =
+                    static_cast<int>(std::lround((0.5F - cy / cw * 0.5F) * render_height));
+                if (sx >= -render_width && sx <= render_width * 2 && sy >= -render_height &&
+                    sy <= render_height * 2) {
+                  const double scale =
+                      static_cast<double>(render_height) / 768.0;
+                  const int baseline =
+                      sy - static_cast<int>(std::lround(4.0 * scale));
+                  draw_floating_name_overlay(backend, hover_meshes, render_width, render_height,
+                                             sx, baseline, display_name, 1, hover_face.get(),
+                                             name_rgb);
+                }
+              }
+            }
+          }
         }
 
         {
@@ -13258,8 +13810,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             draw_hud_overlay(backend, hud_meshes, width, height, area_name, mode, eye, player,
                              travelled, blocked, frame, target, 1, hud_face.get());
             if (dialogue.active()) {
+              const bool line_visible =
+                  !(subtitles_level <= 0 && dialogue_line_has_vo) ||
+                  (dialogue_reveal_at >= 0.0 && dialogue_ui_time >= dialogue_reveal_at);
               draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue, 1,
-                                    hud_face.get());
+                                    overlay_face.get(), true, line_visible);
             }
           }
         }
@@ -13362,7 +13917,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           report_line(dialogue);
         }
         draw_dialogue_overlay(backend, still_dialogue, width * supersample,
-                              height * supersample, dialogue, supersample, hud_face.get());
+                              height * supersample, dialogue, supersample, overlay_face.get());
       }
     }
     HudMeshes cut_subtitle_meshes;
@@ -13380,7 +13935,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   << " \"" << line_text << "\"\n";
         if (cut_subtitles && !line_text.empty()) {
           draw_cut_subtitle_overlay(backend, cut_subtitle_meshes, render_width, render_height,
-                                    line_text, supersample, hud_face.get());
+                                    line_text, supersample, overlay_face.get());
         }
       }
     }

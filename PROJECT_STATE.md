@@ -33,6 +33,19 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 
 Latest work (phases 42.30–42.35 and 44; details in the Work State sections below):
 
+- **Walk conversation UX (phase 44.34):** hover over a walk-mode creature shows
+  its name via the Floaty layer (`FloatyStats`, game body font `Dragon Text`,
+  rank colour from `creatureranks.gda`, no box); right mouse button starts that
+  creature's conversation (RMB = `PerformPrimaryAction` in the decomp input
+  map; `T` remains debug). The dialogue box no longer has a speaker header:
+  `conversation.gfx` draws the current line on top over a 50 % black strip
+  and up to six replies at the bottom-left over a 50 % black band (Dragon Text,
+  `#ceb874`, outline). `--subtitles 0|1|2` selects none / conversations /
+  conversations+ambient; with subtitles off a voiced line hides and returns
+  after 5 s (`Conversation.as::OnNPCLineFinished`). The viewer now loads
+  `nogard.ttf` / `nogard_text.ttf` from `gui.erf` (`FontFace::load_bytes`).
+  Docs: `docs/native/phase-44-cutscene-playback.md` phase 44.34,
+  `docs/reverse-engineering/phase-44-cutscene-playback.md` phase 44.34.
 - **Area transitions load the destination** (`DoAreaTransition`): both VMs now
   have the stack/self fixes and the engine calls `placeable_core` and the
   transition scripts use (`GetPartyLeader`, `GetArea`, `IsHero`, `GetPlaceableAction`,
@@ -3018,6 +3031,42 @@ of reference and data.
 - **Next:** hero display name from character creation/save (placeholder
   template currently resolves `Cutscene Player Placeholder`); condition roots
   and guard strref 152185 remain open.
+
+### Completed (phase 44.34 — walk hover name, RMB talk, original dialogue UI)
+
+- Walk-mode hover now shows the creature's display name from the Floaty
+  `FloatyStats` symbol (not a dialogue header): screen ray/AABB pick, template
+  `LocName` fallback tag, `nogard_text.ttf` body face at 14 × height/768,
+  dragon-rank colour from `creatureranks.gda` (`AreaTemplate.rank` added in
+  native and Python readers), black shadow, positioned over the head; disabled
+  in dialogue/cut/mouse-look/noclip/`--no-hud`.
+- Right mouse button on the hovered creature starts that exact creature's
+  conversation (`start_talk_with` → `begin_dialogue`); `DAO_SIM_INPUT` supports
+  `rmb`/`lmb`/`mmb`; HUD hint reads `RMB TALK`; `T` retained as debug.
+- Conversation overlay rebuilt from `conversation.gfx`/`Conversation.as`:
+  - no speaker header anywhere in the movie; top current line over a full-width
+    black 50 % strip with 8-direction outline, `#ceb874`, Dragon Text 16
+    authored (`height/768` scale), backing height text+50;
+  - bottom-left up to 6 responses at x = width·73/1024, 21-authored pitch,
+    14-authored bottom margin, over the 50 % black `ResponseBackground` band
+    175-authored high; `#ceb874`, `<n>. <text>`, outline;
+  - `--subtitles 0|1|2` = none / conversations / conversations+ambient; voiced
+    line (`ActionSpeakLine` with `no_vo_in_game == 0`) hides at level 0 and
+    returns after `dialogue_reveal_at` = cut end + 5 s when replies are pending
+    (`OnNPCLineFinished` 5000 ms); line strip hides/shows with text.
+- `FontFace::load_bytes` uses `FT_New_Memory_Face` on the install's
+  `gui.erf` `nogard.ttf` / `nogard_text.ttf`; bitmap HUD fallback retained.
+- **Verified:** `ctest` 41/41; `pytest` 457 passed / 17 skipped;
+  `compare_dialog --limit 200` 0 mismatches; `compare_cutplay --limit 30` 0
+  mismatches. Headless probes: `hover: bhn100cr_arl_howe` and
+  `native/build/scratch/hover_name.bmp` (orange `Arl Howe`); RMB frame 100
+  `hover_talk.bmp` (`Yes?` top, six replies bottom, no header);
+  `--subtitles 0` frame 110 hidden / frame 410 revealed
+  (`sub0_hidden.bmp`, `sub0_revealed.bmp`).
+- **Open:** non-cut `HasVO` from the VO bank sample is not yet read; hover pick
+  is an AABB ray rather than engine cursor/physics pick; fixed 1.85 m name
+  height; digit-only reply selection; floaty health bar/flags and ambient
+  playback not drawn/played.
 
 ### Completed (phase 44.31 — walk dialogue plays the line's cut scene)
 

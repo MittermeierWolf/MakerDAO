@@ -69,6 +69,7 @@ class AreaTemplate:
     conversation: str | None
     dialog_resref: str | None
     event_script: str | None
+    rank: int | None = None
 
 
 @dataclass(frozen=True)
@@ -194,6 +195,13 @@ def _string(root: Struct3, label: str) -> str | None:
     return field.value
 
 
+def _int(root: Struct3, label: str) -> int | None:
+    field = root.fields.get(label)
+    if field is None or not isinstance(field.value, int) or isinstance(field.value, bool):
+        return None
+    return field.value
+
+
 def _locstring(root: Struct3, label: str) -> dict[str, object] | None:
     field = root.fields.get(label)
     if field is None or field.type != 12 or not isinstance(field.value, dict):
@@ -243,6 +251,7 @@ def read_area_template_bytes(
         conversation=_string(root, "Conversation"),
         dialog_resref=_string(root, "DialogResRef"),
         event_script=_string(root, "EventScript"),
+        rank=_int(root, "Rank"),
     )
 
 

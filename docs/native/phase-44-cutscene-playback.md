@@ -966,3 +966,70 @@ line.
   engine; the headless `--player` placeholder template resolves to its shipped
   `Cutscene Player Placeholder` LocName. Condition/plot-aware dialogue roots
   and the missing guard strref 152185 remain open from phase 44.32.
+
+## Phase 44.34 — walk hover name, right-click talk, original dialogue layout
+
+- Walk mode now draws the hovered creature's name from the Floaty layer's
+  `FloatyStats` symbol (not from the conversation box) and starts that exact
+  creature's conversation on right mouse button. The old `T` key remains as a
+  debug convenience; the HUD hint reads `RMB TALK`. The phase 44.33 speaker
+  header was removed from the dialogue box: `conversation.swf` has no name
+  element, only the subtitle (`MainTextContainer_mc` on top) and replies
+  (`ButtonContainer_mc` at the bottom).
+- Hover name (`draw_floating_name_overlay`):
+  - screen ray from the walk camera tests each area creature's AABB
+    (`±0.45 m` xy, `z−0.05…z+1.85`), ignores actors farther than 20 m from the
+    player, and picks the closest hit; disabled with `--no-hud`, noclip, mouse
+    look, or an active dialogue/cut;
+  - text is the template `.utc` `LocName` resolved through the merged talk
+    table, falling back to the area tag; face is `nogard_text.ttf` (game
+    `$BodyFont` "Dragon Text") at `14 × height/768` px; centre-aligned over the
+    head at `z + 1.85 + 0.1` with a black shadow; colour comes from the
+    creature's `Rank` row in `creatureranks.gda` (`HASH_COLOR` 3521861138; Arl
+    Howe is rank 4 `#FF7F00`);
+  - `DAO_HOVER_DEBUG=1` prints hover transitions.
+- Right-click input: `SDL_MOUSEBUTTONDOWN` with `SDL_BUTTON_RIGHT` over a
+  hovered creature calls `start_talk_with`, which begins that creature's
+  dialogue (not the nearest one). The synthetic input path understands
+  `rmb:1`/`rmb:0` so the real event handler is tested (`DAO_SIM_INPUT=...`).
+  Without a hover target RMB still owns mouse-look as before.
+- Conversation overlay now follows `conversation.gfx`:
+  - top: the current line, centred over a full-width black 50 % `TextBacking`
+    strip (`height = line height + 50 ✕ scale`, authored `1024×70`), Dragon
+    Text 16 authored (`height/768` scale), colour `#ceb874`, 8-direction black
+    outline; the strip is hidden with the text when the line is hidden (`--subtitles 0` + VO);
+  - bottom: up to 6 replies (`Conversation.as` clamp), bottom-left at
+    `x = width×73/1024`, `21 ✕ scale` row pitch, bottom margin `14 ✕ scale`,
+    over a full-width 50 % black band (`ResponseBackground` `full` frame `175`
+    authored high); colour `#ceb874`, outline; text `<n>. <reply>`; no header;
+  - `--subtitles 0|1|2` maps the three options (none / conversations only /
+    conversations + ambient); a line with VO is hidden only at level 0 and is
+    re-shown `5000 ms` after the cut finishes when replies are pending
+    (`Conversation.as::OnNPCLineFinished`); `--subtitles 2` is accepted for the
+    ambient option (ambient runtime is not yet played by the viewer).
+- Fonts now come from the install's `gui.erf` (`nogard.ttf` title,
+  `nogard_text.ttf` body) through the new `FontFace::load_bytes`
+  (`FT_New_Memory_Face`), with `--font` still as the debug override and the
+  bitmap HUD as the no-FreeType fallback.
+- **Verified:** `ctest` 41/41; `pytest` 457 passed / 17 skipped;
+  `compare_dialog --limit 200` 0 mismatches; `compare_cutplay --limit 30` 0
+  mismatches. Headless (software, dummy SDL video) at 1280×720 from
+  `bhn100ar_castle_cousland --at -40.5 -8.0 0`:
+  - mouse at (656,250) over Arl Howe → `DAO_HOVER_DEBUG` logs
+    `hover: bhn100cr_arl_howe`, `native/build/scratch/hover_name.bmp` shows
+    orange `Arl Howe` above him; no dialogue box/header;
+  - `DAO_SIM_INPUT="5:rmb:1,6:rmb:0"` at (656,250) starts
+    `bhn100cr_arlhowe` (`talk: ...`, line 0 cut 0.93 s); frame 100 with
+    `--subtitles 1` (`native/build/scratch/hover_talk.bmp`) shows `Yes?` on
+    top and six replies at the bottom, no speaker header;
+  - `--subtitles 0` at 960×540: frame 110 has the top line hidden
+    (`sub0_hidden.bmp`), frame 410 shows it again after the 5 s delay with the
+    replies still offered (`sub0_revealed.bmp`);
+  - `find_strref 34245` resolves `Arl Howe`; template `Rank` comes from
+    `bhn100cr_arl_howe.utc` (`Rank=4` in `creatureranks.gda` → `16737792`).
+- **Remaining:** non-cut lines do not yet look up their `HasVO` sample in the
+  conversation VO bank (they are treated as no-VO for the 5 s hold); hover
+  picking is an AABB ray rather than the engine's cursor/physics pick; hover
+  height uses a fixed 1.85 m instead of the creature's `GetHeight(false)`;
+  reply selection is still numeric digits (no mouse highlight), and the
+  Floating health bar / hostile flags (`flags` bits 2/4/8) are not drawn.
