@@ -1,0 +1,774 @@
+"""Read Dragon Age: Origins save-game files (GFF V4) without modifying them.
+
+A save is a raw GFF4 file ``GFF V4.0``/``PC  ``/``SAVE``/``V1.1`` (not an ERF
+container), accompanied by ``<save>.met`` with file type ``SVMT``/``V1.1``.
+Facts and field labels come from DAODecomp ``src/Save/SaveGame.cpp`` and
+``include/Gff4/FieldIds.h``; the reader only extracts gameplay data, never
+writes to a save directory.
+
+Real saves used to ground the layout live in the user's Documents folder
+(``Characters/Aedan/Saves/*`` and ``Characters/Hero/Saves/*``); the files
+themselves are never copied into this repository.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import gff4
+from .gff4 import GFF4Error
+
+# GFF4 labels (DAODecomp include/Gff4/FieldIds.h).
+AREA_LIST = 16001
+PLAYER_CHAR = 16002
+PARTY_LIST = 16003
+SAVE_VERSION = 16004
+GAME_STATE = 16005
+ADDINS_LIST = 16006
+STORY_SO_FAR = 16008
+
+SAVE_BUILD_NUMBER = 16770
+SAVE_VERSION_INTERNAL = 16771
+SAVE_CHEAT_USED = 16007
+
+# Saved player (field 16208 SavegamePlayerCharChar, template CRP1).
+OBJECT_TEMPLATE_RESREF = 3
+OBJECT_POSITION = 4
+OBJECT_ORIENTATION = 5
+OBJECT_ID = 23
+OBJECT_ACTIVE = 16201
+OBJECT_EVENT_SCRIPT = 16221
+OBJECT_TAG = 16222
+OBJECT_IMMORTAL = 16220
+OBJECT_PLOT = 16250
+OBJECT_NAME = 16255
+OBJECT_RANK = 16612
+PLAYER_CHAR_CHAR = 16208
+PLAYER_APPEARANCE = 16320
+PLAYER_SOUND_SET = 16951
+PLAYER_MAP_ZOOM = 16295
+PLAYER_MAP_LEGEND = 16296
+PLAYER_TIME_PLAYED = 16298
+
+APPEARANCE_TYPE = 16321
+APPEARANCE_GENDER = 16322
+APPEARANCE_MORPH_NAME = 16328
+
+# Party / plot manager.
+PARTY_MONEY = 16212
+PARTY_SELECTED_CHARACTER = 16270
+PARTY_LEADER = 16278
+PARTY_PLOT_MANAGER = 16400
+PLOT_LIST = 16401
+PLOT_GUID = 16402
+PLOT_FLAGS_1 = 16403
+PLOT_FLAGS_2 = 16404
+PLOT_FLAGS_3 = 16405
+PLOT_FLAGS_4 = 16406
+JOURNAL_UNREAD_CODEX_LIST = 16521
+
+# Campaign / version.
+CAMPAIGN_RESOURCE = 16014
+SAVEGAME_PLOT_MANAGER = 16400
+
+# Area save (generic root element template ARE1).
+AREA_TEMPLATE_RESREF = 1
+AREA_OBJECT_ID = 23
+AREA_PLACEABLES = 16010
+AREA_CREATURES = 16011
+AREA_TRIGGERS = 16012
+AREA_WAYPOINTS = 16015
+AREA_MAP = 16016
+AREA_ROOMS_VIEWED = 16018
+AREA_SOUNDS = 16019
+AREA_MIN_CREATURE_IMPORTANCE = 16020
+
+PLACEABLE_STATE = 16100
+PLACEABLE_USABLE = 16102
+
+CREATURE_HEALTH = 16251
+CREATURE_MAX_HEALTH = 16252
+CREATURE_GROUP = 16451
+CREATURE_TEAM = 16453
+
+WAYPOINT_MAP_NOTE = 16710
+WAYPOINT_MAP_NOTE_ENABLED = 16711
+WAYPOINT_MAP_NOTE_TEXT = 16712
+WAYPOINT_MAP_NOTE_TYPE = 16713
+WAYPOINT_MAP_NOTE_LOC_TEXT = 16714
+
+# Metadata (.met, SVMT V1.1).
+META_DESCRIPTION = 16511
+META_AREA_NAME = 16800
+META_TIME_PLAYED = 16801
+META_LEVEL = 16802
+META_CLASS = 16803
+META_GENDER = 16804
+META_RACE = 16805
+META_BACKGROUND = 16806
+META_NAME = 16807
+META_SAVE_NAME = 16808
+META_MODULE_LIST = 16809
+META_MODULE_OVERRIDE_LIST = 16810
+
+# Profile settings (Profile.dap, PSAV V1.0).
+PROFILE_BUILD_NUMBER = 26000
+PROFILE_INITIAL_BUILD_NUMBER = 26001
+PROFILE_LAST_USED = 26002
+PROFILE_PROFILES = 26003
+PROFILE_ADDINS = 26100
+PROFILE_OFFERS = 26101
+
+
+class SaveGameError(ValueError):
+    """Raised when a save file is malformed or not a DAO save."""
+
+
+def _clean(text: str) -> str:
+    return text.replace("\x00", "").rstrip(" \t\r\n")
+
+
+def _field(struct: gff4.Struct | None, label: int) -> gff4.FieldValue | None:
+    return None if struct is None else struct.get(label)
+
+
+def _as_struct(value: object) -> gff4.Struct | None:
+    if isinstance(value, gff4.Struct):
+        return value
+    if isinstance(value, gff4.FieldValue):
+        return _as_struct(value.value)
+    inner = getattr(value, "structure", None)
+    if isinstance(inner, gff4.Struct):
+        return inner
+    return None
+
+
+def _struct_elements(field_value: gff4.FieldValue | None) -> list[gff4.Struct]:
+    """Structs from either a struct list or a generic list."""
+    if field_value is None:
+        return []
+    value = field_value.value
+    out: list[gff4.Struct] = []
+    if isinstance(value, list):
+        for item in value:
+            struct = _as_struct(item)
+            if struct is not None:
+                out.append(struct)
+    else:
+        struct = _as_struct(value)
+        if struct is not None:
+            if struct.template_index == -1:
+                # Generic list: each indexed field holds one element struct.
+                for entry in struct.fields:
+                    item = _as_struct(entry.value)
+                    if item is not None:
+                        out.append(item)
+            else:
+                out.append(struct)
+    return out
+
+
+def _int(struct: gff4.Struct | None, label: int, default: int = 0) -> int:
+    value = _field(struct, label)
+    if value is None:
+        return default
+    raw = value.value
+    if isinstance(raw, bool):
+        return int(raw)
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, float):
+        return int(raw)
+    return default
+
+
+def _text(struct: gff4.Struct | None, label: int, default: str = "") -> str:
+    value = _field(struct, label)
+    if value is None:
+        return default
+    raw = value.value
+    return _clean(raw) if isinstance(raw, str) else default
+
+
+def _tlk(struct: gff4.Struct | None, label: int) -> tuple[int, str]:
+    value = _field(struct, label)
+    if value is None:
+        return 0, ""
+    raw = value.value
+    if isinstance(raw, dict):
+        return int(raw.get("strref", 0) or 0), _clean(str(raw.get("text", "") or ""))
+    return 0, ""
+
+
+def _floats(struct: gff4.Struct | None, label: int, default: tuple[float, ...]) -> tuple[float, ...]:
+    value = _field(struct, label)
+    if value is None or not isinstance(value.value, list):
+        return default
+    return tuple(float(entry) for entry in value.value)
+
+
+def _ints(struct: gff4.Struct | None, label: int) -> tuple[int, ...]:
+    value = _field(struct, label)
+    if value is None or not isinstance(value.value, list):
+        return ()
+    return tuple(int(entry) for entry in value.value)
+
+
+def _fmt_floats(values: tuple[float, ...]) -> str:
+    return ",".join(f"{value:.6f}" for value in values)
+
+
+@dataclass(frozen=True)
+class SaveMetadata:
+    description: str = ""
+    area_name: str = ""
+    time_played: int = 0
+    level: int = 0
+    class_id: int = 0
+    gender: int = 0
+    race: int = 0
+    background: int = 0
+    name: str = ""
+    save_name: str = ""
+    module_list: str = ""
+    module_override_list: str = ""
+
+    @classmethod
+    def parse_bytes(cls, data: bytes, source: str = "<memory>") -> "SaveMetadata":
+        document = gff4.read_gff4_bytes(data)
+        if document.header.file_type.strip() != "SVMT":
+            raise SaveGameError(f"{source}: not a SVMT save metadata file")
+        return cls.parse_struct(document.top_level, source)
+
+    @classmethod
+    def parse_struct(
+        cls, struct: gff4.Struct, source: str = "<memory>"
+    ) -> "SaveMetadata":
+        return cls(
+            description=_text(struct, META_DESCRIPTION),
+            area_name=_text(struct, META_AREA_NAME),
+            time_played=_int(struct, META_TIME_PLAYED),
+            level=_int(struct, META_LEVEL),
+            class_id=_int(struct, META_CLASS),
+            gender=_int(struct, META_GENDER),
+            race=_int(struct, META_RACE),
+            background=_int(struct, META_BACKGROUND),
+            name=_text(struct, META_NAME),
+            save_name=_text(struct, META_SAVE_NAME),
+            module_list=_text(struct, META_MODULE_LIST),
+            module_override_list=_text(struct, META_MODULE_OVERRIDE_LIST),
+        )
+
+
+@dataclass(frozen=True)
+class SavedPlayer:
+    template_resref: str
+    position: tuple[float, float, float]
+    orientation: tuple[float, float, float, float]
+    object_id: int
+    name: str
+    name_strref: int
+    active: bool
+    appearance_type: int = 0
+    appearance_gender: int = 0
+    appearance_morph_name: str = ""
+    sound_set: str = ""
+    map_zoom: float = 0.0
+    map_legend: int = 0
+    time_played: int = 0
+
+
+@dataclass(frozen=True)
+class SavedPlotFlag:
+    guid: str
+    words: tuple[int, int, int, int]
+
+    @property
+    def any_set(self) -> bool:
+        return any(self.words)
+
+
+@dataclass(frozen=True)
+class SavedPlaceable:
+    template_resref: str
+    position: tuple[float, float, float]
+    orientation: tuple[float, float, float, float]
+    object_id: int
+    state: int
+    usable: bool
+    active: bool
+    tag: str
+    plot: bool
+
+
+@dataclass(frozen=True)
+class SavedCreature:
+    template_resref: str
+    position: tuple[float, float, float]
+    orientation: tuple[float, float, float, float]
+    object_id: int
+    active: bool
+    tag: str
+    plot: bool
+    health: int
+    max_health: int
+    rank: int
+    group_id: int
+    team_id: int
+
+
+@dataclass(frozen=True)
+class SavedWaypoint:
+    tag: str
+    position: tuple[float, float, float]
+    orientation: tuple[float, float, float, float]
+    object_id: int
+    active: bool
+    map_note: bool
+    map_note_enabled: bool
+    map_note_type: int
+
+
+@dataclass(frozen=True)
+class SavedArea:
+    resref: str
+    object_id: int
+    placeables: tuple[SavedPlaceable, ...] = ()
+    creatures: tuple[SavedCreature, ...] = ()
+    waypoints: tuple[SavedWaypoint, ...] = ()
+    trigger_count: int = 0
+    sound_count: int = 0
+    area_map: tuple[int, ...] = ()
+    rooms_viewed: tuple[int, ...] = ()
+    min_creature_importance: int = 0
+
+
+@dataclass(frozen=True)
+class SaveGame:
+    version_build: int
+    version_internal: int
+    cheat_used: bool
+    campaign_resource: str
+    areas: tuple[SavedArea, ...]
+    player: SavedPlayer
+    party_leader_id: int
+    selected_character_id: int
+    money: int
+    plot_flags: tuple[SavedPlotFlag, ...]
+    unread_codex: tuple[str, ...]
+    metadata: SaveMetadata | None = None
+    extra_area_count: int = 0
+
+    @property
+    def area(self) -> SavedArea:
+        if not self.areas:
+            raise SaveGameError("save has no area")
+        return self.areas[0]
+
+    def plot_words(self, guid: str) -> tuple[int, int, int, int]:
+        key = guid.lower()
+        for entry in self.plot_flags:
+            if entry.guid.lower() == key:
+                return entry.words
+        return (0, 0, 0, 0)
+
+    def canonical_lines(self) -> list[str]:
+        """Deterministic projection shared with the native reader/comparator."""
+        lines: list[str] = [
+            "\t".join(
+                [
+                    "VERSION",
+                    str(self.version_build),
+                    str(self.version_internal),
+                    "1" if self.cheat_used else "0",
+                ]
+            ),
+            "\t".join(["CAMPAIGN", self.campaign_resource]),
+            "\t".join(
+                [
+                    "PARTY",
+                    str(self.party_leader_id),
+                    str(self.selected_character_id),
+                    str(self.money),
+                    str(len(self.plot_flags)),
+                    str(len(self.unread_codex)),
+                    str(self.extra_area_count),
+                ]
+            ),
+            "\t".join(
+                [
+                    "PLAYER",
+                    self.player.template_resref,
+                    _fmt_floats(self.player.position),
+                    _fmt_floats(self.player.orientation),
+                    str(self.player.object_id),
+                    self.player.name,
+                    str(self.player.name_strref),
+                    "1" if self.player.active else "0",
+                    str(self.player.appearance_type),
+                    str(self.player.appearance_gender),
+                    self.player.appearance_morph_name,
+                    self.player.sound_set,
+                    f"{self.player.map_zoom:.6f}",
+                    str(self.player.map_legend),
+                    str(self.player.time_played),
+                ]
+            ),
+        ]
+        if self.metadata is not None:
+            meta = self.metadata
+            lines.append(
+                "\t".join(
+                    [
+                        "META",
+                        meta.description,
+                        meta.area_name,
+                        str(meta.time_played),
+                        str(meta.level),
+                        str(meta.class_id),
+                        str(meta.gender),
+                        str(meta.race),
+                        str(meta.background),
+                        meta.name,
+                        meta.save_name,
+                        meta.module_list,
+                        meta.module_override_list,
+                    ]
+                )
+            )
+        for entry in sorted(self.plot_flags, key=lambda item: item.guid.lower()):
+            lines.append(
+                "\t".join(
+                    [
+                        "PLOT",
+                        entry.guid,
+                        str(entry.words[0]),
+                        str(entry.words[1]),
+                        str(entry.words[2]),
+                        str(entry.words[3]),
+                    ]
+                )
+            )
+        for codex in sorted(self.unread_codex):
+            lines.append(f"CODEX\t{codex}")
+        for area in self.areas:
+            lines.append(
+                "\t".join(
+                    [
+                        "AREA",
+                        area.resref,
+                        str(area.object_id),
+                        str(len(area.placeables)),
+                        str(len(area.creatures)),
+                        str(len(area.waypoints)),
+                        str(area.trigger_count),
+                        str(area.sound_count),
+                        str(area.min_creature_importance),
+                        ",".join(str(bit) for bit in area.area_map),
+                        ",".join(str(room) for room in area.rooms_viewed),
+                    ]
+                )
+            )
+            for placeable in area.placeables:
+                lines.append(
+                    "\t".join(
+                        [
+                            "PLACEABLE",
+                            placeable.template_resref,
+                            _fmt_floats(placeable.position),
+                            _fmt_floats(placeable.orientation),
+                            str(placeable.object_id),
+                            str(placeable.state),
+                            "1" if placeable.usable else "0",
+                            "1" if placeable.active else "0",
+                            placeable.tag,
+                            "1" if placeable.plot else "0",
+                        ]
+                    )
+                )
+            for creature in area.creatures:
+                lines.append(
+                    "\t".join(
+                        [
+                            "CREATURE",
+                            creature.template_resref,
+                            _fmt_floats(creature.position),
+                            _fmt_floats(creature.orientation),
+                            str(creature.object_id),
+                            "1" if creature.active else "0",
+                            creature.tag,
+                            "1" if creature.plot else "0",
+                            str(creature.health),
+                            str(creature.max_health),
+                            str(creature.rank),
+                            str(creature.group_id),
+                            str(creature.team_id),
+                        ]
+                    )
+                )
+            for waypoint in area.waypoints:
+                lines.append(
+                    "\t".join(
+                        [
+                            "WAYPOINT",
+                            waypoint.tag,
+                            _fmt_floats(waypoint.position),
+                            _fmt_floats(waypoint.orientation),
+                            str(waypoint.object_id),
+                            "1" if waypoint.active else "0",
+                            "1" if waypoint.map_note else "0",
+                            "1" if waypoint.map_note_enabled else "0",
+                            str(waypoint.map_note_type),
+                        ]
+                    )
+                )
+        return lines
+
+
+def _parse_player(root: gff4.Struct) -> SavedPlayer:
+    player_section = _as_struct(_field(root, PLAYER_CHAR))
+    player_struct = _as_struct(_field(player_section, PLAYER_CHAR_CHAR))
+    if player_struct is None:
+        raise SaveGameError("save has no player character struct")
+    name_strref, name = _tlk(player_struct, OBJECT_NAME)
+    appearance = _as_struct(_field(player_struct, PLAYER_APPEARANCE))
+    return SavedPlayer(
+        template_resref=_text(player_struct, OBJECT_TEMPLATE_RESREF),
+        position=_floats(player_struct, OBJECT_POSITION, (0.0, 0.0, 0.0))[:3],
+        orientation=_floats(player_struct, OBJECT_ORIENTATION, (0.0, 0.0, 0.0, 1.0))[:4],
+        object_id=_int(player_struct, OBJECT_ID),
+        name=name,
+        name_strref=name_strref,
+        active=_int(player_struct, OBJECT_ACTIVE) != 0,
+        appearance_type=_int(appearance, APPEARANCE_TYPE),
+        appearance_gender=_int(appearance, APPEARANCE_GENDER),
+        appearance_morph_name=_text(appearance, APPEARANCE_MORPH_NAME),
+        sound_set=_text(player_struct, PLAYER_SOUND_SET),
+        map_zoom=float(_field(player_section, PLAYER_MAP_ZOOM).value) if _field(player_section, PLAYER_MAP_ZOOM) else 0.0,
+        map_legend=_int(player_section, PLAYER_MAP_LEGEND),
+        time_played=_int(player_section, PLAYER_TIME_PLAYED),
+    )
+
+
+def _parse_area(struct: gff4.Struct) -> SavedArea:
+    placeables = []
+    for entry in _struct_elements(_field(struct, AREA_PLACEABLES)):
+        placeables.append(
+            SavedPlaceable(
+                template_resref=_text(entry, OBJECT_TEMPLATE_RESREF),
+                position=_floats(entry, OBJECT_POSITION, (0.0, 0.0, 0.0))[:3],
+                orientation=_floats(entry, OBJECT_ORIENTATION, (0.0, 0.0, 0.0, 1.0))[:4],
+                object_id=_int(entry, OBJECT_ID),
+                state=_int(entry, PLACEABLE_STATE),
+                usable=_int(entry, PLACEABLE_USABLE) != 0,
+                active=_int(entry, OBJECT_ACTIVE) != 0,
+                tag=_text(entry, OBJECT_TAG),
+                plot=_int(entry, OBJECT_PLOT) != 0,
+            )
+        )
+    creatures = []
+    for entry in _struct_elements(_field(struct, AREA_CREATURES)):
+        creatures.append(
+            SavedCreature(
+                template_resref=_text(entry, OBJECT_TEMPLATE_RESREF),
+                position=_floats(entry, OBJECT_POSITION, (0.0, 0.0, 0.0))[:3],
+                orientation=_floats(entry, OBJECT_ORIENTATION, (0.0, 0.0, 0.0, 1.0))[:4],
+                object_id=_int(entry, OBJECT_ID),
+                active=_int(entry, OBJECT_ACTIVE) != 0,
+                tag=_text(entry, OBJECT_TAG),
+                plot=_int(entry, OBJECT_PLOT) != 0,
+                health=_int(entry, CREATURE_HEALTH),
+                max_health=_int(entry, CREATURE_MAX_HEALTH),
+                rank=_int(entry, OBJECT_RANK),
+                group_id=_int(entry, CREATURE_GROUP),
+                team_id=_int(entry, CREATURE_TEAM),
+            )
+        )
+    waypoints = []
+    for entry in _struct_elements(_field(struct, AREA_WAYPOINTS)):
+        waypoints.append(
+            SavedWaypoint(
+                tag=_text(entry, OBJECT_TAG),
+                position=_floats(entry, OBJECT_POSITION, (0.0, 0.0, 0.0))[:3],
+                orientation=_floats(entry, OBJECT_ORIENTATION, (0.0, 0.0, 0.0, 1.0))[:4],
+                object_id=_int(entry, OBJECT_ID),
+                active=_int(entry, OBJECT_ACTIVE) != 0,
+                map_note=_int(entry, WAYPOINT_MAP_NOTE) != 0,
+                map_note_enabled=_int(entry, WAYPOINT_MAP_NOTE_ENABLED) != 0,
+                map_note_type=_int(entry, WAYPOINT_MAP_NOTE_TYPE),
+            )
+        )
+    triggers = _field(struct, AREA_TRIGGERS)
+    trigger_count = 0
+    if triggers is not None:
+        trigger_struct = _as_struct(triggers.value)
+        if trigger_struct is not None and trigger_struct.template_index == -1:
+            trigger_count = len(trigger_struct.fields)
+        elif isinstance(triggers.value, list):
+            trigger_count = len(triggers.value)
+        elif trigger_struct is not None:
+            trigger_count = 1
+    return SavedArea(
+        resref=_text(struct, AREA_TEMPLATE_RESREF),
+        object_id=_int(struct, AREA_OBJECT_ID),
+        placeables=tuple(placeables),
+        creatures=tuple(creatures),
+        waypoints=tuple(waypoints),
+        trigger_count=trigger_count,
+        sound_count=len(_struct_elements(_field(struct, AREA_SOUNDS))),
+        area_map=_ints(struct, AREA_MAP),
+        rooms_viewed=_ints(struct, AREA_ROOMS_VIEWED),
+        min_creature_importance=_int(struct, AREA_MIN_CREATURE_IMPORTANCE),
+    )
+
+
+def parse_save_bytes(
+    data: bytes, metadata: SaveMetadata | None = None, source: str = "<memory>"
+) -> SaveGame:
+    document = gff4.read_gff4_bytes(data, max_elements=5_000_000)
+    header = document.header
+    if header.file_type.strip() != "SAVE":
+        raise SaveGameError(f"{source}: not a SAVE file ({header.file_type!r})")
+    if header.signature != "V4.0" or header.platform != "PC  ":
+        raise SaveGameError(f"{source}: unsupported save header")
+    root = document.top_level
+    version = _as_struct(_field(root, SAVE_VERSION))
+    campaign = _as_struct(_field(root, 16000))
+    party = _as_struct(_field(root, PARTY_LIST))
+    plot_manager = _as_struct(_field(party, PARTY_PLOT_MANAGER))
+    plots: list[SavedPlotFlag] = []
+    for entry in _struct_elements(_field(plot_manager, PLOT_LIST)):
+        plots.append(
+            SavedPlotFlag(
+                guid=_text(entry, PLOT_GUID),
+                words=(
+                    _int(entry, PLOT_FLAGS_1) & 0xFFFFFFFF,
+                    _int(entry, PLOT_FLAGS_2) & 0xFFFFFFFF,
+                    _int(entry, PLOT_FLAGS_3) & 0xFFFFFFFF,
+                    _int(entry, PLOT_FLAGS_4) & 0xFFFFFFFF,
+                ),
+            )
+        )
+    unread_field = _field(plot_manager, JOURNAL_UNREAD_CODEX_LIST)
+    unread: list[str] = []
+    if unread_field is not None and isinstance(unread_field.value, list):
+        unread = [_clean(entry) for entry in unread_field.value if isinstance(entry, str)]
+    areas_structs = _struct_elements(_field(root, AREA_LIST))
+    areas = tuple(_parse_area(entry) for entry in areas_structs)
+    return SaveGame(
+        version_build=_int(version, SAVE_BUILD_NUMBER),
+        version_internal=_int(version, SAVE_VERSION_INTERNAL),
+        cheat_used=_int(version, SAVE_CHEAT_USED) != 0,
+        campaign_resource=_text(campaign, CAMPAIGN_RESOURCE),
+        areas=areas,
+        player=_parse_player(root),
+        party_leader_id=_int(party, PARTY_LEADER),
+        selected_character_id=_int(party, PARTY_SELECTED_CHARACTER),
+        money=_int(party, PARTY_MONEY),
+        plot_flags=tuple(plots),
+        unread_codex=tuple(unread),
+        metadata=metadata,
+        extra_area_count=max(0, len(areas) - 1),
+    )
+
+
+def read_save(path: str | Path, metadata_path: str | Path | None = None) -> SaveGame:
+    save_path = Path(path)
+    data = save_path.read_bytes()
+    meta: SaveMetadata | None = None
+    if metadata_path is not None:
+        meta_path = Path(metadata_path)
+    else:
+        candidate = Path(str(save_path) + ".met")
+        meta_path = candidate if candidate.exists() else None
+    if meta_path is not None:
+        meta = SaveMetadata.parse_bytes(meta_path.read_bytes(), str(meta_path))
+    return parse_save_bytes(data, meta, str(save_path))
+
+
+@dataclass(frozen=True)
+class ProfileAddin:
+    name: str
+    shown: bool = False
+    enabled: bool = False
+
+
+@dataclass(frozen=True)
+class ProfileData:
+    build_number: int = 0
+    initial_build_number: int = 0
+    last_used_profile: str = ""
+    addin_count: int = 0
+    offer_count: int = 0
+    addins: tuple[ProfileAddin, ...] = field(default=())
+
+
+def read_profile(path: str | Path) -> ProfileData:
+    document = gff4.read_gff4_bytes(Path(path).read_bytes())
+    if document.header.file_type.strip() != "PSAV":
+        raise SaveGameError("not a PSAV profile file")
+    root = document.top_level
+    addins: list[ProfileAddin] = []
+    for entry in _struct_elements(_field(root, PROFILE_ADDINS)):
+        addins.append(
+            ProfileAddin(
+                name=_text(entry, 26102),
+                shown=_int(entry, 26103) != 0,
+                enabled=_int(entry, 26104) != 0,
+            )
+        )
+    offers_field = _field(root, PROFILE_OFFERS)
+    offer_count = 0
+    if offers_field is not None:
+        offer_struct = _as_struct(offers_field.value)
+        if isinstance(offers_field.value, list):
+            offer_count = len(offers_field.value)
+        elif offer_struct is not None and offer_struct.template_index == -1:
+            offer_count = len(offer_struct.fields)
+    return ProfileData(
+        build_number=_int(root, PROFILE_BUILD_NUMBER),
+        initial_build_number=_int(root, PROFILE_INITIAL_BUILD_NUMBER),
+        last_used_profile=_text(root, PROFILE_LAST_USED),
+        addin_count=len(addins),
+        offer_count=offer_count,
+        addins=tuple(addins),
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Decode a DAO savegame .das (read-only)")
+    parser.add_argument("save", type=Path)
+    parser.add_argument("--met", type=Path, default=None)
+    parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--summary", action="store_true")
+    args = parser.parse_args(argv)
+    save = read_save(args.save, args.met)
+    if args.summary:
+        area = save.area
+        print(
+            f"build={save.version_build} area={area.resref} "
+            f"player={save.player.name!r} pos=({save.player.position[0]:.4f},"
+            f"{save.player.position[1]:.4f},{save.player.position[2]:.4f}) "
+            f"placeables={len(area.placeables)} creatures={len(area.creatures)} "
+            f"waypoints={len(area.waypoints)} plots={len(save.plot_flags)} "
+            f"nonzero_plots={sum(1 for p in save.plot_flags if p.any_set)}"
+        )
+        if save.metadata:
+            print(
+                f"meta: name={save.metadata.name!r} area={save.metadata.area_name!r} "
+                f"level={save.metadata.level} gender={save.metadata.gender} "
+                f"race={save.metadata.race} class={save.metadata.class_id} "
+                f"background={save.metadata.background}"
+            )
+        return 0
+    lines = save.canonical_lines()
+    for line in lines[: args.limit] if args.limit else lines:
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

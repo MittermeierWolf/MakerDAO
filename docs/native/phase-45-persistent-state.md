@@ -33,17 +33,49 @@ game-state plan.  The full RE evidence and field ids are in
   native test `dao-plot-table-tests` (`plot-table` ctest) and Python
   `tests/test_plot_table.py`.
 
+## Phase 45.2 — real save-game reader and `--load-save`
+
+- Fixed a GFF4 reader bug exposed by retail saves: fixed `tlkstring` fields
+  are 8 bytes (strref + data-relative UTF-16 pointer; 0/0xFFFFFFFF empty), not
+  inline lengths.  Both Python and C++ readers updated; native GFF4 fixture
+  updated to the real layout.
+- Added `src/dao_port/savegame.py` and `native/{include,src}/…/content/savegame.{hpp,cpp}`:
+  raw GFF4 `SAVE V1.1` `.das` + sibling `SVMT V1.1` `.met` + `Psav` profile
+  reader.  Extracted version, campaign, player (template/pos/orient/name/
+  appearance/sound), party (leader/selected/money/plot manager 972 entries/
+  codex), area (placeables with state, 57 creatures, 33 waypoints, triggers/
+  map/rooms/sounds).
+- Tools/tests: `dao-save`, `compare_savegame.py`, `tests/test_savegame.py`,
+  `native/tests/savegame_tests.cpp`.  Four sampled real saves compare 0
+  mismatches (1,129 / 1,131 / 11,011 / 12,810 canonical lines); all 23 local
+  saves parsed by the Python oracle.
+- `dao-area-view --load-save <savegame.das>` now seeds area, player pos/yaw/
+  placeholder template, saved plot words, and door open/locked/useable state
+  from saved placeables.  Verified Aedan AutoSave renders the Castle Cousland
+  room with the player at (-37.9,-10.0) and `save:` log line.
+- `Profile.dap` inspected: build 13263, profile/addin/offer lists only; no
+  save references.  Character XML is per folder (`Aedan/Aedan.xml`), absent
+  from Hero; no save/settings files were modified.
+- **Known limits:** save writer (serializer) is still pending; viewer still
+  spawns creatures from the ARE rather than applying saved creature state;
+  menu save list / XML discovery not wired.
+
 ## Validation
 
-- `ctest --test-dir native/build --output-on-failure`: 42/42.
-- `.venv/bin/pytest -q`: 469 passed, 17 skipped.
+- `ctest --test-dir native/build --output-on-failure`: 43/43 (includes
+  `plot-table` and `savegame`).
+- `.venv/bin/pytest -q`: 472 passed, 17 skipped with the real saves mounted
+  (the real-save test skips when the Proton Documents folder is absent).
 - `compare_plot_table.py <root>`: 1193 Python plots, 1193 native plots,
   `only_python 0`, `only_native 0`, summary counts identical
   (`protected 186`, `failed 0`).
-- `compare_dialog.py <root> --limit 200`: 0 mismatches.
-- `compare_cutplay.py <root> --limit 30`: 0 mismatches.
+- `compare_savegame.py <4 sampled saves>`: 0 mismatches
+  (1,129 / 1,131 / 11,011 / 12,810 lines).
+- `compare_dialog.py <root> --limit 50`: 0 mismatches.
+- `compare_cutplay.py <root> --limit 10`: 0 mismatches.
 - `dao-plot-table` takes about 0.85 s; headless `dao-area-view --limit 1`
-  startup about 1.1 s.
+  startup about 1.1 s. `dao-area-view --load-save Aedan/savegame.das` rendered
+  the Castle Cousland room at (-37.9,-10.0).
 
 ## Next step (persistent game state)
 

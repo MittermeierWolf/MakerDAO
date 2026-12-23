@@ -11,9 +11,10 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 42/42, `pytest` 469 passed / 17 skipped, VM parity
+Numbers for this state: `ctest` 43/43, `pytest` 472 passed / 17 skipped, VM parity
 253/253. `compare_plot_table` 1193/1193 plots (0 only/mismatch; 186 protected
-V2.2 skipped).
+V2.2 skipped). `compare_savegame` 4 sampled real saves 0 mismatches
+(1,129/1,131/11,011/12,810 lines).
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -33,7 +34,19 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
     --limit 40 --offscreen native/build/scratch/check.bmp --width 1920 --height 1080
 ```
 
-Latest work (phases 42.30–42.35, 44 and 45.1; details in the Work State sections below):
+Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections below):
+
+- **Real save reader + --load-save (phase 45.2):** fixed GFF4 fixed-struct
+  `tlkstring` decoding (8-byte strref + relative UTF-16 pointer), added
+  Python/native `savegame` readers for raw GFF4 `SAVE V1.1` `.das` + `SVMT`
+  `.met` + `Psav` `Profile.dap`, and `dao-save`/`compare_savegame.py` tools.
+  Four sampled user saves (Aedan Auto/Quick, Hero Slot_1/Slot_21) match 0
+  mismatches across 1,129/1,131/11,011/12,810 canonical lines; all 23 local
+  saves parse. `dao-area-view --load-save` seeds area, player pos/yaw/
+  placeholder template, saved plot words and door open/locked/useable state;
+  Aedan AutoSave renders Castle Cousland at (-37.9,-10.0). `Profile.dap`
+  has profile/addin/offer lists only, no save references; character XML is
+  per folder. Docs: phase-45-persistent-state.md.
 
 - **Persistent-state foundation / real plot tables (phase 45.1):**
   `plot_table.py` and native `plot_table.{hpp,cpp}` load all shipping `.plo`
@@ -3262,6 +3275,32 @@ of reference and data.
 - **Open:** triage 551 genuinely unmatched area actors and 4 missing pose
   ids; consider viewer `.utc` template/party spawning and cut placeable
   handling; empty-cub embedded cuts skip node checks by design.
+
+### Completed (phase 45.2 — real save-game reader, real saves loaded)
+
+- Real saves mounted at the user's Proton Documents path (read-only):
+  2 Aedan + 21 Hero saves, all parse; generated no repo fixtures.
+- Fixed GFF4 `tlkstring` field decoding in Python and C++ (8-byte strref +
+  data-relative UTF-16 pointer, 0/0xFFFFFFFF = empty); updated
+  `gff4_values_tests.cpp`.
+- Added `savegame.py` / `savegame.{hpp,cpp}`, `dao-save`,
+  `compare_savegame.py`, `tests/test_savegame.py`, `savegame_tests.cpp`.
+- Four sampled saves compare identically: 1,129/1,131/11,011/12,810 lines,
+  0 mismatches. Aedan AutoSave: build 13263, area bhn100ar_castle_cousland,
+  player Aedan at (-37.8555,-10.0017,0.0228), 972 plot entries/50 nonzero,
+  56 placeables, 57 creatures, 33 waypoints; `.met` Castle Cousland level1
+  race3 class1 gender1. All 23 saves parse.
+- `dao-area-view --load-save` loads area, player pose/template, saved plot
+  words, door open/locked/useable state; rendered Aedan room successfully.
+- `Profile.dap` decoded (build13263, 1 profile, 19 addins, 9 offers; no save
+  references; settings untouched). Hero lacks character XML; Aedan XML matches
+  save attributes.
+- **Verified:** ctest 43/43; pytest 472 passed / 17 skipped; compare_savegame
+  4/4 0; compare_plot_table 1193/0; compare_dialog limit 50 0; compare_cutplay
+  limit 10 0.
+- **Next/open:** GFF4 save writer/serializer; apply saved creature state
+  (positions/active/health) in viewer instead of ARE spawns; save slot/menu
+  UI and XML/`.met` discovery; plot scripts >127.
 
 ### Completed (phase 45.1 — real plot tables and VM plot flags)
 

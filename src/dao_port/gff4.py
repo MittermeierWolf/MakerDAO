@@ -354,7 +354,14 @@ class _Reader:
             return self._ascii_string(position)
         if field.type == 17:
             strref = self.uint32(position)
-            return {"strref": strref, "text": self._string(position + 4)}
+            text_relative = self.uint32(position + 4)
+            if text_relative in (0, 0xFFFFFFFF):
+                return {"strref": strref, "text": ""}
+            # GFF4 fixed tlkString fields are 8 bytes: talk-table id followed by
+            # a data-relative pointer to the UTF-16 string (same as string
+            # fields, where a 0xFFFFFFFF pointer means no text).  The string is
+            # not inline: the struct template size is fixed.
+            return {"strref": strref, "text": self._string(self.header.data_offset + text_relative)}
         size = TYPE_SIZES.get(field.type)
         if size is None:
             raise GFF4Error(f"unsupported scalar type {field.type} ({field.type_name})")

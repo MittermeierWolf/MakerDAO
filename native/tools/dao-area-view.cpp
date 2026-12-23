@@ -40,6 +40,7 @@
 #include "dao/content/dialog.hpp"
 #include "dao/content/dialog_session.hpp"
 #include "dao/content/plot_table.hpp"
+#include "dao/content/savegame.hpp"
 #include "dao/content/talk_table.hpp"
 #include "dao/ui/hud.hpp"
 #include "dao/world/area_templates.hpp"
@@ -6529,6 +6530,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     co_return 2;
   }
   std::string area_name;
+  // ``--load-save <savegame.das>`` seeds the run from a real DAO save: area,
+  // player position/orientation/placeholder template, plot words and door states.
+  std::string load_save_path;
   // ``--waypoint <tag>`` places the player on that ARE waypoint; area transitions
   // pass the destination waypoint from the script's DoAreaTransition call.
   std::string spawn_waypoint;
@@ -6640,6 +6644,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     const std::string_view argument = argv[index];
     if (argument == "--area" && index + 1 < argc) {
       area_name = argv[++index];
+    } else if (argument == "--load-save" && index + 1 < argc) {
+      load_save_path = argv[++index];
     } else if (argument == "--waypoint" && index + 1 < argc) {
       spawn_waypoint = argv[++index];
     } else if (argument == "--use" && index + 1 < argc) {
@@ -6876,6 +6882,55 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       co_return 2;
     }
   }
+  std::optional<dao::content::SaveGame> loaded_save;
+  std::optional<double> loaded_yaw;
+  if (!load_save_path.empty()) {
+    try {
+      loaded_save = dao::content::read_save(load_save_path);
+    } catch (const std::exception& error) {
+      std::cerr << "dao-area-view: cannot read save " << load_save_path << ": " << error.what()
+                << '\n';
+      co_return 1;
+    }
+    const auto& save = *loaded_save;
+    const auto& save_area = save.area();
+    if (area_name.empty()) {
+      area_name = save_area.resref;
+    }
+    if (!has_look_at) {
+      look_at = save.player.position;
+      has_look_at = true;
+    }
+    const double qx = save.player.orientation[0];
+    const double qy = save.player.orientation[1];
+    const double qz = save.player.orientation[2];
+    const double qw = save.player.orientation[3];
+    loaded_yaw = std::atan2(2.0 * (qw * qz + qx * qy),
+                            1.0 - 2.0 * (qy * qy + qz * qz));
+    if (player_template.empty()) {
+      const std::string sound = lower_text(save.player.sound_set);
+      std::string race;
+      if (sound.find("dwarf") != std::string::npos) {
+        race = "dwarf";
+      } else if (sound.find("elf") != std::string::npos) {
+        race = "elf";
+      } else {
+        race = "human";
+      }
+      const bool female =
+          sound.find("female") != std::string::npos ||
+          (sound.size() > 6 && sound.compare(0, 6, "ss_pc_") == 0 && sound[6] == 'f');
+      const std::string candidate =
+          "player_placeholder_" + race + (female ? "_f" : "_m");
+      player_template = candidate;
+    }
+    std::printf("save: build=%d area=%s player='%s' pos=(%.4f, %.4f, %.4f) plots=%zu "
+                "placeables=%zu creatures=%zu\n",
+                save.version_build, save_area.resref.c_str(), save.player.name.c_str(),
+                save.player.position[0], save.player.position[1], save.player.position[2],
+                save.plot_flags.size(), save_area.placeables.size(), save_area.creatures.size());
+    std::fflush(stdout);
+  }
   // A floor query needs the placed models, which are only walked when room
   // geometry is enabled.
   if (!floor_probes.empty() || walk_test_steps > 0 || path_query) {
@@ -6943,6 +6998,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     plot_state->set_computed(gen_guid,
                              hero_class == "mage" ? 256 : (hero_class == "rogue" ? 257 : 258),
                              true);
+  }
+  if (loaded_save) {
+    for (const auto& saved_plot : loaded_save->plot_flags) {
+      plot_state->words[lower_text(saved_plot.guid)] = saved_plot.words;
+    }
   }
   const dao::content::PlotFlagQuery plot_flag_lookup =
       [plot_state](const std::string& guid, int flag) {
@@ -9338,6 +9398,29 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           // defaults such as PickLock/KeyRequired.
           door.locked = initial_state == 1;
           door.open = initial_state == 2 || initial_state == 4;
+          if (loaded_save) {
+            // Saved placeable state (SavegameAreaPlaceableState, field 16100)
+            // uses the same StateCnt_Door enum: 0 Closed_Unlocked, 1
+            // Closed_Locked, 2 Open, 3 Dead, 4 Open_1, 5 Dead_2. Match the
+            // save placeable by template resref and world position.
+            const auto& saved_placeables = loaded_save->area().placeables;
+            for (const auto& saved : saved_placeables) {
+              if (lower_text(saved.template_resref) !=
+                  lower_text(*object.template_resref)) {
+                continue;
+              }
+              const double dx = saved.position[0] - object.position[0];
+              const double dy = saved.position[1] - object.position[1];
+              const double dz = saved.position[2] - object.position[2];
+              if (dx * dx + dy * dy + dz * dz > 0.01 * 0.01) {
+                continue;
+              }
+              door.locked = saved.state == 1;
+              door.open = saved.state == 2 || saved.state == 4;
+              door.useable = saved.usable && saved.state < 3;
+              break;
+            }
+          }
           door.moving = false;
           door.key_required = template_key_required;
           door.pick_lock = template_pick_lock;
@@ -11463,7 +11546,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     PlayerBody player_body;
     bool suppress_player_body = false;
     std::array<double, 3> player_start{0.0, 0.0, 0.0};
-    double spawn_yaw = 0.0;
+    double spawn_yaw = loaded_yaw.value_or(0.0);
     if (!spawn_waypoint.empty()) {
       const auto same_tag = [&](const std::optional<std::string>& tag) {
         if (!tag.has_value()) {
