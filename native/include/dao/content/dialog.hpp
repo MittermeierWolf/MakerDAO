@@ -3,11 +3,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace dao::gff4 {
+struct Struct4;
+}
 
 namespace dao::content {
 
@@ -26,6 +31,10 @@ inline constexpr std::uint32_t kDialogSpeaker = 12202;
 inline constexpr std::uint32_t kDialogListener = 12203;
 inline constexpr std::uint32_t kDialogTalk = 12201;
 inline constexpr std::uint32_t kDialogLinks = 12400;
+inline constexpr std::uint32_t kDialogCut = 12211;
+inline constexpr std::uint32_t kDialogCutResref = 12210;
+inline constexpr std::uint32_t kDialogStageName = 12100;
+inline constexpr std::uint32_t kDialogStageAtCurrentLocation = 12104;
 
 /// One node of the conversation graph.
 ///
@@ -37,6 +46,13 @@ struct DialogLine {
   std::uint32_t strref = 0;
   std::string text;
   std::vector<std::uint32_t> links;
+  /// The line's attached cut scene: an embedded ``CUT `` struct (fields read
+  /// directly by ``parse_cut_structure``) or a ``CUTR`` resref naming <x>.cut.
+  std::string cut_kind;
+  std::string cut_resref;
+  std::shared_ptr<gff4::Struct4> cut_struct;
+  std::string stage_name;
+  bool stage_at_current_location = false;
 };
 
 struct DialogFile {

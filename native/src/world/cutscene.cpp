@@ -455,7 +455,11 @@ CutScene parse_cut(std::span<const std::byte> data, std::string source) {
   if (!document.top_level) {
     throw CutSceneError("missing .cut top-level struct");
   }
-  const auto& top = *document.top_level;
+  return parse_cut_structure(*document.top_level);
+}
+
+CutScene parse_cut_structure(const gff4::Struct4& top, std::string source) {
+  (void)source;
   CutScene scene;
   scene.end_script = text_of(top, kEndScript);
   scene.cub = text_of(top, kCub);

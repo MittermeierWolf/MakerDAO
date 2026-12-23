@@ -2977,6 +2977,25 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.31 — walk dialogue plays the line's cut scene)
+
+- Walk-mode `T` conversations now play each line's attached cut scene with the
+  authored stage camera, `.dlb`/`.cub` poses, FaceFX, lookat and voice; auto-end
+  at `CutsceneRunTime`, Space/T skip + advance, digits reply; hidden synthetic
+  `PLAYER` cut actor; line stage placement uses ARE `StageList` tag (12100) and
+  `SetStageAtCurrentLocation` (12104); unplaced cross-area line cuts are
+  skipped.
+- Dialog parser (Python + both native copies) exposes line cut / stage fields;
+  canonical tokens extended; `parse_cut_structure` decodes embedded `CUT `
+  structs. `.dlb` blend trees and CutsceneRunTime duration handled.
+- Cut actors fall back to room `_ll` levelStatic lights + `_ll` `nalt` ambient
+  when no `_lc` figure lights exist (bhn200 `hrt201n_12709`).
+- **Verified:** `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_dialog --limit 200` 0 mismatches, `compare_cutplay --limit 30`
+  0 mismatches; headless walk runs for Castle Cousland Arl Howe
+  (`howe_cut2.bmp`) and Castle After Siege father/mother lines
+  (`dialogue_cut_pose.bmp`, `dialogue_advance.bmp`).
+
 ### Completed (phase 44.30 — exact room membership and light falloff from decomp/shaders)
 
 - Room membership now mirrors `CCObject::UpdateRoom` -> `IAreaLayout::RoomAt`:

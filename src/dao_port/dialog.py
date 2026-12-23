@@ -46,6 +46,9 @@ _L_TALK = 0x2FA9
 _L_LINKS = 0x3070
 _L_FLAGS = (0x2FAD, 0x2FAE, 0x2FB7, 0x2FB8, 0x2FB9)
 _L_STAGE = 0x2FB3
+_L_CUT_RESREF = 12210
+_L_STAGE_NAME = 12100
+_L_STAGE_AT_CURRENT = 12104
 _L_IMAP = 0x30D4
 
 # Stage labels.
@@ -70,6 +73,10 @@ class DialogLine:
     stage: str
     actor_count: int
     imap_count: int
+    cut_kind: str = ""  # "" | "embedded" | "resref"
+    cut_resref: str = ""
+    stage_name: str = ""  # line field 12100: ARE stage tag for the cut scene
+    stage_at_current_location: bool = False  # line field 12104
 
 
 @dataclass(frozen=True)
@@ -140,6 +147,17 @@ def _read_line(line: Struct) -> DialogLine:
         _int(line.get(0x2FB9)),
     )
     has_stage, sound, stage, actor_count = _stage(line)
+    cut_kind = ""
+    cut_resref = ""
+    field = line.get(_L_STAGE)
+    inner_field = field.value.get(_S_INNER) if field is not None and isinstance(field.value, Struct) else None
+    if inner_field is not None and isinstance(inner_field.value, Struct):
+        inner = inner_field.value
+        if inner.label_tag == "CUTR":
+            cut_kind = "resref"
+            cut_resref = _text(inner.get(_L_CUT_RESREF))
+        elif inner.label_tag == "CUT ":
+            cut_kind = "embedded"
     imap_count = len(_elements(line.get(_L_IMAP)))
     return DialogLine(
         speaker=_text(line.get(_L_SPEAKER)),
@@ -153,6 +171,10 @@ def _read_line(line: Struct) -> DialogLine:
         stage=stage,
         actor_count=actor_count,
         imap_count=imap_count,
+        cut_kind=cut_kind,
+        cut_resref=cut_resref,
+        stage_name=_text(line.get(_L_STAGE_NAME)),
+        stage_at_current_location=_int(line.get(_L_STAGE_AT_CURRENT)) != 0,
     )
 
 
@@ -195,6 +217,10 @@ def canonical(dialog: DialogFile) -> str:
                     line.stage,
                     str(line.actor_count),
                     str(line.imap_count),
+                    line.cut_kind,
+                    line.cut_resref,
+                    line.stage_name,
+                    "1" if line.stage_at_current_location else "0",
                 )
             )
         )
