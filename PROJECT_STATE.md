@@ -11,10 +11,10 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 43/43, `pytest` 472 passed / 17 skipped, VM parity
+Numbers for this state: `ctest` 43/43, `pytest` 473 passed / 17 skipped, VM parity
 253/253. `compare_plot_table` 1193/1193 plots (0 only/mismatch; 186 protected
 V2.2 skipped). `compare_savegame` 4 sampled real saves 0 mismatches
-(1,129/1,131/11,011/12,810 lines).
+(1,129/1,131/11,011/12,810 lines) plus byte-identical patch-writer output.
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -35,6 +35,15 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 ```
 
 Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections below):
+
+- **Save writer + saved creature restore (phase 45.3):** viewer applies saved
+  creature rows (57/57 on Aedan); Python/native `patch_save_bytes`/`write_save`
+  patches existing GFF4 saves (player pose, party ids/money, plot words,
+  placeable states, creature pose/active/rank/group/team) while preserving
+  templates/layout; unchanged model round-trips byte-for-byte on 4 real saves.
+  `dao-area-view --load-save ... --save-out <das>` writes current player yaw/
+  position, plot words and door states plus copied `.met`; verified Aedan
+  AutoSave moved to (-30,5) produces a parseable 359,404-byte save.
 
 - **Real save reader + --load-save (phase 45.2):** fixed GFF4 fixed-struct
   `tlkstring` decoding (8-byte strref + relative UTF-16 pointer), added
@@ -3275,6 +3284,27 @@ of reference and data.
 - **Open:** triage 551 genuinely unmatched area actors and 4 missing pose
   ids; consider viewer `.utc` template/party spawning and cut placeable
   handling; empty-cub embedded cuts skip node checks by design.
+
+### Completed (phase 45.3 — saved creatures and patch save writer)
+
+- `dao-area-view --load-save` applies saved creatures (tag, exact template+
+  position, nearest same template; Aedan 57/57).
+- `patch_save_bytes`/`write_save` in Python and C++: patches player pose/
+  active/appearance, party leader/selected/money, plot words, placeable
+  state/usable/active/plot, creature pose/active/plot/rank/group/team into the
+  base GFF4 save; preserves templates/strings/layout; byte-identical identity
+  on 4 real saves in both languages; `.met` copied.
+- `dao-save --patch-out <out>` and viewer `--save-out <out>`; verified Aedan
+  AutoSave moved via `--at -30 5 0` writes 359,404-byte save that parses with
+  pos (-30,5,0.00912002), 972 plots, 56 placeables, 57 creatures + `.met`.
+- Corrected creature health claim: CRP1 template 33 has no 16251/16252
+  health fields (16209 stat pointer null for most ambient creatures); health
+  not persisted there.
+- **Verified:** ctest 43/43; pytest 473 passed / 17 skipped; compare_savegame
+  4/4 with byte-identical patch; compare_plot_table 1193/0; compare_dialog
+  limit 50 0; compare_cutplay limit 10 0.
+- **Open:** from-scratch save writer (base-save patching only now), string
+  edits/new entries, menu save-slot listing/XML discovery, plot scripts >127.
 
 ### Completed (phase 45.2 — real save-game reader, real saves loaded)
 

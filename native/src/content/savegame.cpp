@@ -1,9 +1,11 @@
 #include "dao/content/savegame.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <system_error>
 #include <utility>
 
@@ -527,6 +529,227 @@ SaveGame read_save(const std::filesystem::path& save_path,
                                          meta_path->string());
   }
   return parse_save_bytes(data, std::move(metadata), save_path.string());
+}
+
+namespace {
+
+struct PatchContext {
+  const gff4::GFF4File& document;
+  std::vector<std::byte>& buffer;
+
+  const gff4::FieldDeclaration* declaration(const gff4::Struct4& target, std::uint32_t label) {
+    if (target.template_index < 0) {
+      return nullptr;
+    }
+    const auto& tmpl = document.template_by_index(target.template_index);
+    for (const auto& field : tmpl.fields) {
+      if (field.label == label) {
+        return &field;
+      }
+    }
+    return nullptr;
+  }
+
+  void put_int(const gff4::Struct4& target, std::uint32_t label, std::int64_t value) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr) {
+      return;
+    }
+    const std::size_t offset = static_cast<std::size_t>(target.position) + decl->offset;
+    const std::size_t size = decl->type == 0 || decl->type == 1   ? 1
+                             : decl->type == 2 || decl->type == 3 ? 2
+                             : decl->type == 4 || decl->type == 5 || decl->type == 8
+                                 ? 4
+                             : decl->type == 6 || decl->type == 7 ? 8
+                                                                 : 0;
+    if (size == 0 || offset + size > buffer.size()) {
+      return;
+    }
+    std::uint64_t raw = 0;
+    if (decl->type == 8) {
+      const float as_float = static_cast<float>(value);
+      raw = std::bit_cast<std::uint32_t>(as_float);
+    } else if (decl->type == 1 || decl->type == 3 || decl->type == 5 || decl->type == 7) {
+      const std::int64_t signed_value = value;
+      raw = std::bit_cast<std::uint64_t>(signed_value);
+    } else {
+      raw = static_cast<std::uint64_t>(value);
+    }
+    for (std::size_t index = 0; index < size; ++index) {
+      buffer[offset + index] =
+          static_cast<std::byte>((raw >> (8 * index)) & 0xFFU);
+    }
+  }
+
+  void put_floats(const gff4::Struct4& target, std::uint32_t label,
+                  const std::vector<double>& values, std::size_t max_count) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr) {
+      return;
+    }
+    if (decl->type != 10 && decl->type != 12 && decl->type != 13 && decl->type != 15 &&
+        decl->type != 16) {
+      return;
+    }
+    const std::size_t offset = static_cast<std::size_t>(target.position) + decl->offset;
+    for (std::size_t index = 0; index < values.size() && index < max_count; ++index) {
+      const float value = static_cast<float>(values[index]);
+      const std::uint32_t raw = std::bit_cast<std::uint32_t>(value);
+      if (offset + index * 4 + 4 > buffer.size()) {
+        break;
+      }
+      for (std::size_t byte = 0; byte < 4; ++byte) {
+        buffer[offset + index * 4 + byte] =
+            static_cast<std::byte>((raw >> (8 * byte)) & 0xFFU);
+      }
+    }
+  }
+};
+
+}  // namespace
+
+std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const SaveGame& save) {
+  const auto document = gff4::parse_gff4(base, "save-base", 5'000'000);
+  std::vector<std::byte> buffer(base.begin(), base.end());
+  if (!document.top_level) {
+    return buffer;
+  }
+  PatchContext context{document, buffer};
+  const auto& root = *document.top_level;
+
+  const auto* player_section = field_struct(&root, kPlayerChar);
+  const auto* player_struct = field_struct(player_section, kPlayerCharChar);
+  if (player_struct != nullptr) {
+    context.put_floats(*player_struct, kObjectPosition,
+                       {save.player.position[0], save.player.position[1],
+                        save.player.position[2]},
+                       3);
+    context.put_floats(*player_struct, kObjectOrientation,
+                       {save.player.orientation[0], save.player.orientation[1],
+                        save.player.orientation[2], save.player.orientation[3]},
+                       4);
+    context.put_int(*player_struct, kObjectActive, save.player.active ? 1 : 0);
+    if (const auto* appearance = field_struct(player_struct, kPlayerAppearance);
+        appearance != nullptr) {
+      context.put_int(*appearance, kAppearanceType, save.player.appearance_type);
+      context.put_int(*appearance, kAppearanceGender, save.player.appearance_gender);
+    }
+  }
+
+  const auto* party = field_struct(&root, kPartyList);
+  if (party != nullptr) {
+    context.put_int(*party, kPartyLeader, save.party_leader_id);
+    context.put_int(*party, kPartySelectedCharacter, save.selected_character_id);
+    context.put_int(*party, kPartyMoney, save.money);
+    if (const auto* plot_manager = field_struct(party, kPartyPlotManager);
+        plot_manager != nullptr) {
+      std::map<std::string, const gff4::Struct4*> raw_plots;
+      for (const auto* entry : struct_elements(field(plot_manager, kPlotList))) {
+        raw_plots[lower_ascii(text(entry, kPlotGuid))] = entry;
+      }
+      for (const auto& saved_plot : save.plot_flags) {
+        const auto found = raw_plots.find(lower_ascii(saved_plot.guid));
+        if (found == raw_plots.end()) {
+          continue;
+        }
+        context.put_int(*found->second, kPlotFlags1, saved_plot.words[0]);
+        context.put_int(*found->second, kPlotFlags2, saved_plot.words[1]);
+        context.put_int(*found->second, kPlotFlags3, saved_plot.words[2]);
+        context.put_int(*found->second, kPlotFlags4, saved_plot.words[3]);
+      }
+    }
+  }
+
+  std::vector<const gff4::Struct4*> raw_areas;
+  if (const auto* area_field = field(&root, kAreaList); area_field != nullptr) {
+    if (area_field->value.kind == gff4::ValueKind::struct_value &&
+        area_field->value.structure) {
+      const auto& outer = area_field->value.structure;
+      if (outer->template_index == -1) {
+        for (const auto& entry : outer->fields) {
+          if (entry.value.kind == gff4::ValueKind::struct_value &&
+              entry.value.structure) {
+            raw_areas.push_back(entry.value.structure.get());
+          }
+        }
+      }
+    } else if (area_field->value.kind == gff4::ValueKind::list) {
+      for (const auto& entry : area_field->value.list) {
+        if (entry.kind == gff4::ValueKind::struct_value && entry.structure) {
+          raw_areas.push_back(entry.structure.get());
+        }
+      }
+    }
+  }
+  for (std::size_t area_index = 0;
+       area_index < raw_areas.size() && area_index < save.areas.size(); ++area_index) {
+    const auto& raw_area = *raw_areas[area_index];
+    const auto& saved_area = save.areas[area_index];
+    const auto raw_placeables = struct_elements(field(&raw_area, kAreaPlaceables));
+    for (std::size_t index = 0;
+         index < raw_placeables.size() && index < saved_area.placeables.size(); ++index) {
+      const auto& raw = *raw_placeables[index];
+      const auto& saved = saved_area.placeables[index];
+      context.put_int(raw, kPlaceableState, saved.state);
+      context.put_int(raw, kPlaceableUsable, saved.usable ? 1 : 0);
+      context.put_int(raw, kObjectActive, saved.active ? 1 : 0);
+      context.put_int(raw, kObjectPlot, saved.plot ? 1 : 0);
+    }
+    const auto raw_creatures = struct_elements(field(&raw_area, kAreaCreatures));
+    for (std::size_t index = 0;
+         index < raw_creatures.size() && index < saved_area.creatures.size(); ++index) {
+      const auto& raw = *raw_creatures[index];
+      const auto& saved = saved_area.creatures[index];
+      context.put_floats(
+          raw, kObjectPosition,
+          {saved.position[0], saved.position[1], saved.position[2]}, 3);
+      context.put_floats(
+          raw, kObjectOrientation,
+          {saved.orientation[0], saved.orientation[1], saved.orientation[2],
+           saved.orientation[3]},
+          4);
+      context.put_int(raw, kObjectActive, saved.active ? 1 : 0);
+      context.put_int(raw, kObjectPlot, saved.plot ? 1 : 0);
+      context.put_int(raw, kCreatureHealth, saved.health);
+      context.put_int(raw, kCreatureMaxHealth, saved.max_health);
+      context.put_int(raw, kObjectRank, saved.rank);
+      context.put_int(raw, kCreatureGroup, saved.group_id);
+      context.put_int(raw, kCreatureTeam, saved.team_id);
+    }
+  }
+  return buffer;
+}
+
+std::size_t write_save(const std::filesystem::path& base_path,
+                       const std::filesystem::path& output_path, const SaveGame& save) {
+  const auto base = read_file(base_path, "save base");
+  const auto patched = patch_save_bytes(base, save);
+  std::ofstream stream(output_path, std::ios::binary | std::ios::trunc);
+  if (!stream) {
+    throw SaveGameError("cannot write save " + output_path.string());
+  }
+  if (!patched.empty()) {
+    stream.write(reinterpret_cast<const char*>(patched.data()),
+                 static_cast<std::streamsize>(patched.size()));
+  }
+  if (!stream) {
+    throw SaveGameError("short write for save " + output_path.string());
+  }
+  const std::filesystem::path meta = base_path.string() + ".met";
+  std::error_code error;
+  if (std::filesystem::exists(meta, error)) {
+    const auto meta_bytes = read_file(meta, "save metadata");
+    const std::filesystem::path output_meta = output_path.string() + ".met";
+    std::ofstream meta_stream(output_meta, std::ios::binary | std::ios::trunc);
+    if (!meta_stream) {
+      throw SaveGameError("cannot write save metadata " + output_meta.string());
+    }
+    if (!meta_bytes.empty()) {
+      meta_stream.write(reinterpret_cast<const char*>(meta_bytes.data()),
+                        static_cast<std::streamsize>(meta_bytes.size()));
+    }
+  }
+  return patched.size();
 }
 
 const SavedArea& SaveGame::area() const {

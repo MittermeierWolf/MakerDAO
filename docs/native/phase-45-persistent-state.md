@@ -60,11 +60,31 @@ game-state plan.  The full RE evidence and field ids are in
   spawns creatures from the ARE rather than applying saved creature state;
   menu save list / XML discovery not wired.
 
+## Phase 45.3 — saved creatures and runtime `--save-out`
+
+- `dao-area-view --load-save` now applies saved creature position, orientation
+  and active flag onto ARE rows (tag match, exact position+template, then
+  nearest same-template; Aedan 57/57 applied).
+- Added `patch_save_bytes` / `write_save` in `savegame.py` and
+  `savegame.{hpp,cpp}`: keeps the base GFF4 save's templates and layout,
+  patches player pose/active/appearance, party ids/money, plot words,
+  placeable states and creature pose/active/plot/rank/group/team.  An
+  unchanged model round-trips byte-for-byte; the sibling `.met` is copied.
+- `dao-save <save> --patch-out <out>` exposes the writer; compare_savegame now
+  also verifies byte-identical patch output in both languages.
+- `dao-area-view --load-save <base> --save-out <out>` writes current player
+  position/yaw, plot words and door states at interactive exit.  Verified
+  with Aedan AutoSave moved via `--at -30 5 0`: 359,404-byte output parses
+  with pos (-30,5,0.00912002), 972 plots, 56 placeables, 57 creatures.
+- **Known limits:** patch writer only updates existing structure/strings stay
+  untouched; no from-scratch save yet; creature health is not stored in CRP1
+  template 33; menu save list/XML discovery pending.
+
 ## Validation
 
 - `ctest --test-dir native/build --output-on-failure`: 43/43 (includes
   `plot-table` and `savegame`).
-- `.venv/bin/pytest -q`: 472 passed, 17 skipped with the real saves mounted
+- `.venv/bin/pytest -q`: 473 passed, 17 skipped with the real saves mounted
   (the real-save test skips when the Proton Documents folder is absent).
 - `compare_plot_table.py <root>`: 1193 Python plots, 1193 native plots,
   `only_python 0`, `only_native 0`, summary counts identical

@@ -14,6 +14,7 @@ themselves are never copied into this repository.
 from __future__ import annotations
 
 import argparse
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -736,6 +737,144 @@ def read_profile(path: str | Path) -> ProfileData:
         offer_count=offer_count,
         addins=tuple(addins),
     )
+
+
+def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
+    """Patch gameplay values into an existing GFF4 save byte buffer.
+
+    This is the first save writer: it keeps the original save's templates,
+    untouched campaign/world/journal data and layout, updating only the player
+    pose/active state, plot flag words, placeable states and creature
+    pose/active/combat fields.  A model read unchanged from the same base
+    round-trips byte-for-byte.  Changing string lengths (names, tags) or adding
+    plot entries is not supported yet.
+    """
+    document = gff4.read_gff4_bytes(base, max_elements=5_000_000)
+    buffer = bytearray(base)
+
+    def put_int(target: gff4.Struct, label: int, value: int) -> None:
+        template = document.templates[target.template_index]
+        declaration = next((f for f in template.fields if f.label == label), None)
+        if declaration is None:
+            return
+        offset = target.position + declaration.offset
+        code = declaration.type
+        if code == 0:
+            struct.pack_into("<B", buffer, offset, value & 0xFF)
+        elif code == 1:
+            struct.pack_into("<b", buffer, offset, value)
+        elif code == 2:
+            struct.pack_into("<H", buffer, offset, value & 0xFFFF)
+        elif code == 3:
+            struct.pack_into("<h", buffer, offset, value)
+        elif code == 4:
+            struct.pack_into("<I", buffer, offset, value & 0xFFFFFFFF)
+        elif code == 5:
+            struct.pack_into("<i", buffer, offset, value)
+        elif code == 6:
+            struct.pack_into("<Q", buffer, offset, value & 0xFFFFFFFFFFFFFFFF)
+        elif code == 7:
+            struct.pack_into("<q", buffer, offset, value)
+        elif code == 8:
+            struct.pack_into("<f", buffer, offset, float(value))
+
+    def put_floats(target: gff4.Struct, label: int, values: tuple[float, ...]) -> None:
+        template = document.templates[target.template_index]
+        declaration = next((f for f in template.fields if f.label == label), None)
+        if declaration is None or declaration.type not in (10, 12, 13, 15, 16):
+            return
+        offset = target.position + declaration.offset
+        for index, entry in enumerate(values):
+            if declaration.type == 10 and index >= 3:
+                break
+            if declaration.type in (12, 13, 15) and index >= 4:
+                break
+            if declaration.type == 16 and index >= 16:
+                break
+            struct.pack_into("<f", buffer, offset + index * 4, float(entry))
+
+    root = document.top_level
+    player_section = _as_struct(root.get(PLAYER_CHAR))
+    player_struct = _as_struct(player_section.get(PLAYER_CHAR_CHAR)) if player_section else None
+    if player_struct is not None:
+        put_floats(player_struct, OBJECT_POSITION, tuple(save.player.position))
+        put_floats(player_struct, OBJECT_ORIENTATION, tuple(save.player.orientation))
+        put_int(player_struct, OBJECT_ACTIVE, 1 if save.player.active else 0)
+        appearance = _as_struct(player_struct.get(PLAYER_APPEARANCE))
+        if appearance is not None:
+            put_int(appearance, APPEARANCE_TYPE, save.player.appearance_type)
+            put_int(appearance, APPEARANCE_GENDER, save.player.appearance_gender)
+
+    party = _as_struct(root.get(PARTY_LIST))
+    if party is not None:
+        put_int(party, PARTY_LEADER, save.party_leader_id)
+        put_int(party, PARTY_SELECTED_CHARACTER, save.selected_character_id)
+        put_int(party, PARTY_MONEY, save.money)
+        plot_manager = _as_struct(party.get(PARTY_PLOT_MANAGER))
+        if plot_manager is not None:
+            raw_plots = _struct_elements(plot_manager.get(PLOT_LIST))
+            by_guid: dict[str, gff4.Struct] = {}
+            for entry in raw_plots:
+                by_guid[_text(entry, PLOT_GUID).lower()] = entry
+            for saved_plot in save.plot_flags:
+                entry = by_guid.get(saved_plot.guid.lower())
+                if entry is None:
+                    continue
+                for label, word in zip(
+                    (PLOT_FLAGS_1, PLOT_FLAGS_2, PLOT_FLAGS_3, PLOT_FLAGS_4),
+                    saved_plot.words,
+                ):
+                    put_int(entry, label, word)
+
+    raw_areas: list[gff4.Struct] = []
+    area_field = root.get(AREA_LIST)
+    if area_field is not None:
+        outer = _as_struct(area_field)
+        if outer is not None and outer.template_index == -1:
+            for entry in outer.fields:
+                inner = _as_struct(entry)
+                if inner is not None:
+                    raw_areas.append(inner)
+        elif isinstance(area_field.value, list):
+            for entry in area_field.value:
+                inner = _as_struct(entry)
+                if inner is not None:
+                    raw_areas.append(inner)
+    for raw_area, saved_area in zip(raw_areas, save.areas):
+        raw_placeables = _struct_elements(raw_area.get(AREA_PLACEABLES))
+        for raw, saved in zip(raw_placeables, saved_area.placeables):
+            put_int(raw, PLACEABLE_STATE, saved.state)
+            put_int(raw, PLACEABLE_USABLE, 1 if saved.usable else 0)
+            put_int(raw, OBJECT_ACTIVE, 1 if saved.active else 0)
+            put_int(raw, OBJECT_PLOT, 1 if saved.plot else 0)
+        raw_creatures = _struct_elements(raw_area.get(AREA_CREATURES))
+        for raw, saved in zip(raw_creatures, saved_area.creatures):
+            put_floats(raw, OBJECT_POSITION, tuple(saved.position))
+            put_floats(raw, OBJECT_ORIENTATION, tuple(saved.orientation))
+            put_int(raw, OBJECT_ACTIVE, 1 if saved.active else 0)
+            put_int(raw, OBJECT_PLOT, 1 if saved.plot else 0)
+            put_int(raw, CREATURE_HEALTH, saved.health)
+            put_int(raw, CREATURE_MAX_HEALTH, saved.max_health)
+            put_int(raw, OBJECT_RANK, saved.rank)
+            put_int(raw, CREATURE_GROUP, saved.group_id)
+            put_int(raw, CREATURE_TEAM, saved.team_id)
+    return bytes(buffer)
+
+
+def write_save(base_path: str | Path, output_path: str | Path, save: SaveGame) -> int:
+    """Write ``save`` patched onto the ``base_path`` save to ``output_path``.
+
+    The sibling ``.met`` is copied unchanged when present.  Returns the number
+    of bytes written to the ``.das`` file.
+    """
+    base = Path(base_path)
+    output = Path(output_path)
+    data = patch_save_bytes(base.read_bytes(), save)
+    output.write_bytes(data)
+    meta = Path(str(base) + ".met")
+    if meta.exists():
+        Path(str(output) + ".met").write_bytes(meta.read_bytes())
+    return len(data)
 
 
 def main(argv: list[str] | None = None) -> int:
