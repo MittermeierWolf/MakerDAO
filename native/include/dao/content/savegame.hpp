@@ -1,0 +1,159 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace dao::content {
+
+class SaveGameError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+struct SaveMetadata {
+  std::string description;
+  std::string area_name;
+  std::int64_t time_played = 0;
+  std::int32_t level = 0;
+  std::int32_t class_id = 0;
+  std::int32_t gender = 0;
+  std::int32_t race = 0;
+  std::int32_t background = 0;
+  std::string name;
+  std::string save_name;
+  std::string module_list;
+  std::string module_override_list;
+
+  [[nodiscard]] static SaveMetadata parse_bytes(std::span<const std::byte> data,
+                                                std::string source = {});
+};
+
+struct SavedPlayer {
+  std::string template_resref;
+  std::array<double, 3> position = {0.0, 0.0, 0.0};
+  std::array<double, 4> orientation = {0.0, 0.0, 0.0, 1.0};
+  std::int32_t object_id = 0;
+  std::string name;
+  std::uint32_t name_strref = 0;
+  bool active = false;
+  std::int32_t appearance_type = 0;
+  std::int32_t appearance_gender = 0;
+  std::string appearance_morph_name;
+  std::string sound_set;
+  double map_zoom = 0.0;
+  std::int32_t map_legend = 0;
+  std::int32_t time_played = 0;
+};
+
+struct SavedPlotFlag {
+  std::string guid;
+  std::array<std::uint32_t, 4> words = {0, 0, 0, 0};
+
+  [[nodiscard]] bool any_set() const noexcept {
+    return (words[0] | words[1] | words[2] | words[3]) != 0;
+  }
+};
+
+struct SavedPlaceable {
+  std::string template_resref;
+  std::array<double, 3> position = {0.0, 0.0, 0.0};
+  std::array<double, 4> orientation = {0.0, 0.0, 0.0, 1.0};
+  std::int32_t object_id = 0;
+  std::int32_t state = 0;
+  bool usable = false;
+  bool active = false;
+  std::string tag;
+  bool plot = false;
+};
+
+struct SavedCreature {
+  std::string template_resref;
+  std::array<double, 3> position = {0.0, 0.0, 0.0};
+  std::array<double, 4> orientation = {0.0, 0.0, 0.0, 1.0};
+  std::int32_t object_id = 0;
+  bool active = false;
+  std::string tag;
+  bool plot = false;
+  std::int32_t health = 0;
+  std::int32_t max_health = 0;
+  std::int32_t rank = 0;
+  std::int32_t group_id = 0;
+  std::int32_t team_id = 0;
+};
+
+struct SavedWaypoint {
+  std::string tag;
+  std::array<double, 3> position = {0.0, 0.0, 0.0};
+  std::array<double, 4> orientation = {0.0, 0.0, 0.0, 1.0};
+  std::int32_t object_id = 0;
+  bool active = false;
+  bool map_note = false;
+  bool map_note_enabled = false;
+  std::int32_t map_note_type = 0;
+};
+
+struct SavedArea {
+  std::string resref;
+  std::int32_t object_id = 0;
+  std::vector<SavedPlaceable> placeables;
+  std::vector<SavedCreature> creatures;
+  std::vector<SavedWaypoint> waypoints;
+  std::size_t trigger_count = 0;
+  std::size_t sound_count = 0;
+  std::vector<std::int32_t> area_map;
+  std::vector<std::int32_t> rooms_viewed;
+  std::int32_t min_creature_importance = 0;
+};
+
+struct SaveGame {
+  std::int32_t version_build = 0;
+  std::int32_t version_internal = 0;
+  bool cheat_used = false;
+  std::string campaign_resource;
+  std::vector<SavedArea> areas;
+  SavedPlayer player;
+  std::int32_t party_leader_id = 0;
+  std::int32_t selected_character_id = 0;
+  std::int32_t money = 0;
+  std::vector<SavedPlotFlag> plot_flags;
+  std::vector<std::string> unread_codex;
+  std::optional<SaveMetadata> metadata;
+  std::size_t extra_area_count = 0;
+
+  [[nodiscard]] const SavedArea& area() const;
+  [[nodiscard]] std::array<std::uint32_t, 4> plot_words(std::string_view guid) const;
+  [[nodiscard]] std::vector<std::string> canonical_lines() const;
+};
+
+[[nodiscard]] SaveGame parse_save_bytes(std::span<const std::byte> data,
+                                        std::optional<SaveMetadata> metadata = std::nullopt,
+                                        std::string source = {});
+[[nodiscard]] SaveGame read_save(const std::filesystem::path& save_path,
+                                 const std::optional<std::filesystem::path>& metadata_path =
+                                     std::nullopt);
+
+struct ProfileAddin {
+  std::string name;
+  bool shown = false;
+  bool enabled = false;
+};
+
+struct ProfileData {
+  std::int32_t build_number = 0;
+  std::int32_t initial_build_number = 0;
+  std::string last_used_profile;
+  std::size_t addin_count = 0;
+  std::size_t offer_count = 0;
+  std::vector<ProfileAddin> addins;
+};
+
+[[nodiscard]] ProfileData read_profile(const std::filesystem::path& path);
+
+}  // namespace dao::content

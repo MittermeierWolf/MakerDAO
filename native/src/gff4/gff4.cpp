@@ -364,7 +364,12 @@ class Reader {
         Value4 value;
         value.kind = ValueKind::tlk;
         value.strref = reader_.u32le(position);
-        value.text = read_string(position + 4);
+        // Fixed tlkString fields are 8 bytes: talk-table id followed by a
+        // data-relative pointer to the UTF-16 string (0xFFFFFFFF means none).
+        const auto relative = reader_.u32le(position + 4);
+        if (relative != 0 && relative != 0xFFFFFFFFu) {
+          value.text = read_string(data_offset() + relative);
+        }
         return value;
       }
       default:

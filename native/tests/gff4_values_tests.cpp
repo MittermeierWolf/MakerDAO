@@ -273,7 +273,8 @@ void test_scalar_values() {
   builder.put_utf16(0x400, u"h\u00e9llo");
   builder.put_ascii_string(40, "abc");
   builder.put_u32(48, 42);
-  builder.put_utf16(52, u"talk");
+  builder.put_u32(52, 0x420);
+  builder.put_utf16(0x420, u"talk");
   builder.put_u8(64, 200);
   builder.put_u8(65, static_cast<std::uint8_t>(-3));
   builder.put_u16(66, 50000);

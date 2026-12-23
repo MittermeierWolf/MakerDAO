@@ -98,6 +98,108 @@ declared void and leaves no stack value.
 - Read speed: `dao-plot-table` 0.85 s; `dao-area-view` startup rose to about
   1.1 s for the one-area headless render.
 
+## Real save files mounted (phase 45.2)
+
+The user supplied two folders under the Steam Proton Documents tree:
+
+```
+Characters/Aedan/Saves/{AutoSave_1,QuickSave_1}/savegame.das(.met)
+Characters/Hero/Saves/Slot_1..Slot_21/savegame.das(.met)
+Settings/Profile.dap
+```
+
+All reads are read-only; no save or settings file was modified or copied into
+the repository.  There are 23 `.das` files (2 Aedan + 21 Hero); all 23 parse.
+
+### GFF4 reader correction found by the saves: fixed tlkString layout
+
+A fixed-struct `tlkstring` (field type 17) is 8 bytes: a uint32 talk-table
+strref followed by a uint32 **data-relative pointer** to the UTF-16 string
+(0 and 0xFFFFFFFF mean no text).  The previous readers treated bytes at
+`position+4` as an inline string length, which happened to look empty on
+`.plo` records with a zero pointer but failed on the Aedan player name
+(`Aedan` at `data_offset + 0x2F23C`; strref 215786) and on the campaign
+strings.  Both `gff4.py` and `gff4.cpp` now resolve the pointer;
+`native/tests/gff4_values_tests.cpp` fixture was updated to the real layout.
+
+### Save layout observed in Aedan AutoSave_1 (build 13263, internal 1)
+
+- Root header: `GFF V4.0PC  SAVEV1.1`, 78 struct templates, data offset
+  0x25D0.  Sibling `.met`: `GFF V4.0PC  SVMTV1.1`, 1 template.
+- Root 16004 `SavegameVersion`: 16007 cheat 0, 16770 build 13263, 16771
+  internal 1.
+- Root 16000 `SavegameCampaign`: 16014 campaign resource `single player`,
+  group list 3 entries, journal, world map (`bhn01al_castle_cousland` /
+  `bhn100ar_castle_cousland`), script vars; 16008 story so far; 16006 addins
+  19 entries; 16500 world DB 3 id pools.
+- Root 16001 `SavegameAreaList`: generic list of ARE1 structs (template 45).
+  ARE1 field 1 = area resref, 23 = area object id, 16010 placeables
+  (`PLC1`, template 34; fields 3 resref, 4 position, 5 orientation, 23
+  ObjectID, 16100 placeable state, 16102 usable, 16201 active, 16222 tag,
+  16250 plot), 16011 creatures (CRP1, template 33; 57), 16012 triggers
+  (46), 16015 waypoints (33), 16016 area map bytes (113), 16018 rooms viewed
+  (10), 16019 sounds (74), 16020 min creature importance (1).
+- Root 16002 `SavegamePlayerchar` → 16208 `SavegamePlayerCharChar` (CRP1,
+  template 53): 3 template resref `default_player`, 4 position
+  `(-37.8555107, -10.0016975, 0.0228390)`, 5 orientation
+  `(0, 0, -0.0436196, 0.9990482)`, 23 ObjectID 130, 16255 name tlkstrref
+  215786 `"Aedan"`, 16320 appearance (type 15, gender 1, morph empty),
+  16951 sound set `ss_pc_mhuman_wise`, 16295 map zoom 1.0, 16296 legend 0,
+  16298 time played 81.
+- Root 16003 `SavegamePartyList` (PRTY template 62): 16278 party leader 130,
+  16270 selected character 130, 16212 money 0, 16400 plot manager
+  (`PLMR` template 58) → 16401 plot list of 972 `PLEN` entries (16402 GUID
+  string, 16403..16406 four uint32 flag words), 16521 unread codex 5; 50
+  entries have nonzero words (all in words 0/1 for this save).
+- `.met` SVMT fields: 16511 description, 16800 area name `Castle Cousland`,
+  16801 time 81, 16802 level 1, 16803 class 1, 16804 gender 1, 16805 race 3,
+  16806 background 5, 16807 name `Aedan`, 16808 save name empty, 16809
+  `single player;`, 16810 `SP;`.
+- Character XML `Aedan/Aedan.xml` agrees: `PlayerCharacter Name="Aedan"
+  Race="3" Class="1" Gender="1" Origin="5" SoundSet="ss_pc_mhuman_wise"
+  Level="1"` and equipment slots; Hero has no XML folder file.
+- Aedan QuickSave_1 differs at player pos `(-34.4430, -5.7880, 0.0618)`,
+  orientation `(0,0,0.6994736,0.7146585)`, time 758, 52 nonzero plots,
+  17 rooms viewed; same area/placeable/creature counts.
+- Hero saves (21 slots, 1.6–13.1 MB): build 9353/internal 1, 898 plot
+  entries (e.g. Slot_1 614 nonzero; Slot_21 630 nonzero), player name
+  `Александра`, sound set `ss_pc_fdwarf_sultry`, appearance type 3/gender 2,
+  area in the `.das` list `bdn110ar_proving` for sampled slots while their
+  `.met` area names are localized (`Лагерь`, `Остагар`, `После коронации`);
+  all parse and expose their full area/creature/placeable state.
+- `Settings/Profile.dap` (PSAV V1.0, 6 templates): 26000 build 13263,
+  26001 initial build 13263, 26002 `default`, 26003 one profile struct
+  (account `default`, achievement data/list, addin tokens), 26100 19 addin
+  entries (name/shown/enabled/token/user), 26101 9 offer entries.  It holds
+  no character or save-slot references; the per-character XML sits beside the
+  character folder (Aedan has one, Hero does not).  We did not overwrite or
+  edit it.
+
+### Reader / tools / viewer
+
+- Python `savegame.py` and native `savegame.{hpp,cpp}` decode the same model:
+  version, campaign, player, party/plot flags/codex, area placeables,
+  creatures, waypoints, triggers/map/rooms/sounds, `.met`, and `Profile.dap`.
+- `native/tools/dao-save.cpp` prints canonical lines or `--summary`;
+  `native/tools/compare_savegame.py` compares Python/native output line for
+  line.  On the four sampled saves (Aedan Auto, Aedan Quick, Hero Slot_1,
+  Hero Slot_21) it reports 1,129 / 1,131 / 11,011 / 12,810 identical lines and
+  0 mismatches.
+- `dao-area-view --load-save <savegame.das>` seeds area, player position and
+  yaw, placeholder player template from the saved sound set (race/gender),
+  saved plot words, and door open/locked/useable state from saved placeables
+  matched by template resref + position.  Loading Aedan AutoSave renders the
+  Castle Cousland room with the player at `(-37.9,-10.0)` and logged
+  `save: build=13263 area=bhn100ar_castle_cousland player='Aedan' ...`.
+  Saved creature state is parsed but the viewer still spawns creatures from
+  the ARE; overlay/hiding dead creatures is next.
+- Tests: Python `tests/test_savegame.py` (skips the real corpus check when
+  saves are not mounted) and native `native/tests/savegame_tests.cpp`
+  (`savegame` ctest).  Full validation: ctest 43/43, pytest 472 passed/17
+  skipped with saves mounted, compare_savegame 4/4 0 mismatches,
+  compare_plot_table 1193/0, compare_dialog limit 50 0, compare_cutplay
+  limit 10 0.
+
 ## Next: real DAO save files
 
 - DAO1 saves are **not** ERF containers. `SaveGame::Read` checks the raw file
