@@ -6626,6 +6626,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // verified in a still frame without a keyboard.
   bool talk_requested = false;
   int talk_advance = 0;
+  int talk_start_node = 0;
   // Overlay typeface: empty means "find a system font"; ``--no-font`` keeps the bitmap font.
   std::string font_path;
   bool font_disabled = false;
@@ -6697,6 +6698,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     } else if (argument == "--no-hud") {
       no_hud = true;
     } else if (argument == "--talk") {
+      talk_requested = true;
+    } else if (argument == "--talk-node" && index + 1 < argc) {
+      talk_start_node = std::stoi(argv[++index]);
       talk_requested = true;
     } else if (argument == "--talk-advance" && index + 1 < argc) {
       talk_advance = std::stoi(argv[++index]);
@@ -7702,8 +7706,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // previous pose until transitionDelay, ``transition_<prev>_<cur>`` clip
       // length blended over the next transitionLength seconds (0.5 s ramp),
       // then the current pose at (t - delay - transitionLength) * poseSpeed.
+      const auto push_ambient_base_layer = [&]() {
+        if (body.clip == nullptr) {
+          return;
+        }
+        double ambient_time = body.ambient_base_time + time;
+        if (body.clip->length > 0.0) {
+          ambient_time -= std::floor(ambient_time / body.clip->length) * body.clip->length;
+        }
+        body.cut_layers.push_back(ActorBody::ClipLayer{body.clip, ambient_time, 1.0});
+      };
       if (!actor_sample.pose_clip.empty()) {
         const int pose_id = std::atoi(actor_sample.pose_clip.c_str() + 5);
+        const dao::world::Animation* current_pose_anim =
+            resolve_cut_clip_anim(actor_sample.pose_clip);
         auto& participant_pose = cut_pose_states[&body];
         auto& line_pose = cut_line_pose_states[&body];
         if (!line_pose.initialized) {
@@ -7765,12 +7781,40 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             push_layer(trans_node, trans_anim, clip_time, 1.0);
           }
         } else {
-          const double pose_time =
-              (has_transition ? 0.0 : pose_time_in) +
-              std::max(0.0, time - delay - transition_length) * actor_sample.pose_speed;
-          push_layer(actor_sample.pose_clip, resolve_cut_clip_anim(actor_sample.pose_clip),
-                     pose_time, 1.0);
-          participant_pose.pose_time = pose_time;
+          if (current_pose_anim != nullptr) {
+            const double pose_time =
+                (has_transition ? 0.0 : pose_time_in) +
+                std::max(0.0, time - delay - transition_length) * actor_sample.pose_speed;
+            push_layer(actor_sample.pose_clip, current_pose_anim, pose_time, 1.0);
+            participant_pose.pose_time = pose_time;
+          } else {
+            // A cut actor naming a pose node absent from its .cub/.dlb would
+            // otherwise leave the mixer with no base layer and show bind pose.
+            push_ambient_base_layer();
+            if (std::getenv("DAO_CUT_DEBUG") != nullptr) {
+              std::fprintf(stderr, "cut pose clip missing: %s %s -> ambient fallback\n",
+                           body.source_tag.c_str(), actor_sample.pose_clip.c_str());
+            }
+          }
+        }
+      } else {
+        // Actor::UpdatePose returns immediately when !usesPose (cut actor
+        // pose == -1: Actor ctor usesPose = pose != -1, UpdatePose line 3629).
+        // The engine therefore leaves the mapped creature's existing
+        // ambient blendtree playing instead of posing it; applying no base
+        // layer in our layer mixer fell back to bind/A-pose. Carry the
+        // ambient idle clip as the base layer for pose == -1 actors.
+        auto& participant_pose = cut_pose_states[&body];
+        if (participant_pose.initialized && participant_pose.pose_id != -1) {
+          participant_pose.pose_time = 0.0;
+        }
+        participant_pose.pose_id = -1;
+        participant_pose.initialized = true;
+        push_ambient_base_layer();
+        if (std::getenv("DAO_POSE_DEBUG") != nullptr) {
+          std::fprintf(stderr, "pose: %s usesPose=0 ambient=%s time=%.3f\n",
+                       body.source_tag.c_str(),
+                       body.clip != nullptr ? body.clip->name.c_str() : "(none)", time);
         }
       }
       for (const auto& clip : actor_sample.clips) {
@@ -7785,6 +7829,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         if (clip_anim != nullptr) {
           push_layer(clip.clip, clip_anim, clip.clip_time, clip.weight);
         }
+      }
+      if (const char* layer_tag = std::getenv("DAO_LAYER_DEBUG");
+          layer_tag != nullptr && lower_text(body.source_tag) == lower_text(layer_tag)) {
+        std::fprintf(stderr, "layers %s t=%.3f pose=%s nlayers=%zu:", body.source_tag.c_str(),
+                     time, actor_sample.pose_clip.c_str(), body.cut_layers.size());
+        for (const auto& layer : body.cut_layers) {
+          std::fprintf(stderr, " [%s %.3f w=%.3f add=%d]", layer.animation->name.c_str(),
+                       layer.time, layer.weight, layer.animation->additive ? 1 : 0);
+        }
+        std::fprintf(stderr, "\n");
       }
     };
 
@@ -12842,6 +12896,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         cut_pose_states.clear();
         cut_line_pose_states.clear();
         const TalkTexts& texts = load_texts();
+        int requested_start_node = talk_start_node;
+        if (requested_start_node == 0) {
+          if (const char* start_node_env = std::getenv("DAO_TALK_NODE");
+              start_node_env != nullptr) {
+            requested_start_node = std::atoi(start_node_env);
+          }
+        }
+        if (requested_start_node > 0 && dialogue.session != nullptr &&
+            static_cast<std::size_t>(requested_start_node) < dialogue.file.lines.size()) {
+          dialogue.session = std::make_unique<dao::content::DialogSession>(
+              dialogue.file, texts, static_cast<std::uint32_t>(requested_start_node),
+              dialogue.owner_tag, plot_flag_lookup);
+        }
         // CCObject::nameAttribute comes from the placed creature's template LocName
         // (string ref into the merged talk table). Resolve it for the owner and for
         // every explicit speaker tag a line names, so stdout shows display names

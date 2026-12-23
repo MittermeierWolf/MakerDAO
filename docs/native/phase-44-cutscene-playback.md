@@ -1197,3 +1197,59 @@ line.
   blue-violet highlight remains the earlier approximation); LookAt state is
   per body and not reset on non-cut line gaps; remaining phase 44.36 opens
   (`ambientAnimPattern`, action-clip continuity, VM plot manager) unchanged.
+
+## Phase 44.38 — cut actors with no pose (`pose == -1`) keep their ambient idle (fixes the bind-pose “T-pose”)
+
+- **Observed:** in Duncan's conversation (`bhn100cr_duncan.dlg`, wide shot
+  line 78, external cut `25781_m.cut` with cub `25781_m.cub`) one grey-haired
+  noble briefly stands in the bind A/T-pose in the wide hall shot. The cut
+  has `bhn100cr_arl_howe` pose **0**, `PLAYER` pose 0, `bhn100cr_guard1`
+  pose 0, but `OWNER` (Duncan) and `bhn100cr_father` have **pose -1**
+  (and another `bhn100cr_guard` slot with no mapping also pose -1). This is
+  not an Arl Howe pose bug: the grey-haired figure in that shot is one of
+  the pose -1 actors.
+- **Engine rule:** `EC::Cutscene::Actor::Actor` sets `usesPose = pose != -1`;
+  `Actor::UpdatePose` begins `if (!usesPose) return;`, and `Actor::Reset`/
+  destructor removes pose clips only under `usesPose`. A `pose == -1`
+  actor never removes or replaces the mapped creature's animation — the
+  creature's existing blendtree/idle continues through the cut. Our viewer
+  set `use_cut_layers = true` and pushed no base layer when
+  `actor_sample.pose_clip` was empty, so `ActorBody::apply_cut_layers`
+  started from skeleton bind pose (arms-out A-pose, read as T-pose).
+- **Fix (general, not per cut):**
+  - `apply_cut_body_layers` now pushes the body's ambient idle clip as a
+    looping base layer (`ambient_base_time + cut_time`) when the cut actor
+    has `pose == -1`, and records `participant_pose.pose_id = -1` for the
+    conversation participant transition bookkeeping.
+  - The same ambient fallback applies when an actor names a `pose_<N>` node
+    absent from its `.cub`/`.dlb` (instead of leaving the mixer with bind
+    pose); `DAO_CUT_DEBUG` reports `cut pose clip missing`.
+  - The engine's transition rules still apply for valid poses: previous
+    pose until `transitionDelay` (weighted by `1 - animationWeightSum`),
+    `transition_<prev>_<cur>` for its clip length (0.5 s blend), then
+    `pose_<cur>` at `(t - delay - transitionLength) * poseSpeed`.
+  - Debug hooks kept for QA: `--talk-node`/`DAO_TALK_NODE=<n>` starts a
+    conversation session at a line node for inspecting its cut directly;
+    `DAO_LAYER_DEBUG=<tag>` prints that body's cut layers each sample;
+    `DAO_POSE_DEBUG` logs `usesPose=0 ambient=...`.
+- **Verified:** `DAO_TALK_NODE=78` with `DAO_POSE_DEBUG=1` logs
+  `pose: bhn100cr_father usesPose=0 ambient=cs_crowd.cridl01.ani` and
+  `pose: bhn100cr_duncan usesPose=0 ambient=cs_crowd.crbck01.ani`; the
+  rendered 640×360 line-78 frame (`node78_fix.png`) shows the grey-haired
+  noble and Duncan in normal arms-down idle poses in the wide hall shot
+  with the central player figure and background guard (the same framing as
+  `animation.jpg`). No per-line data was edited.
+- **Why this class does not require per-cutscene fixes:** this was a missing
+  engine-level fallback in the shared cut-actor layer mixer. Invalid/missing
+  pose data now degrades to ambient idle for every dialogue/cut across all
+  areas. Continue to fix root rules (pose/transition, LookAt, camera, stage,
+  script/VO) in the shared layer and validate data-driven defects with sweeps
+  (scan cuts for `pose -1`, absent cub pose/transition nodes, unbound actors);
+  only genuinely authored scene differences (camera curves, stage placement,
+  per-actor pose ids) stay data-driven.
+- **Open:** the viewer uses its selected ambient idle clip (the creature
+  animation pattern in the engine is retained per mapped creature; the cut
+  `ambientAnimPattern` field is read as 0 on these actors); the Line-78
+  `bhn100cr_guard` slot without mapping remains unbound; participant pose
+  clock after a `pose -1` line is modelled as reset; no automated all-cuts
+  audit is committed yet.
