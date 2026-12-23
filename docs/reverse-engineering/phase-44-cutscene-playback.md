@@ -1578,13 +1578,76 @@ blessing were traced to data-resolution and material rules:
     line 24 cut 2.93 s; after line 24 ends, T → silent terminal line 57 closes
     the conversation, and W moves the player (`travelled 0.22 m`,
     `native/build/scratch/howe_exit_walk.bmp`).
-- **Open:** overlay header still prints the dialogue resref and raw speaker tag
-  instead of the localized display name; the no-cut fallback can show the wrong
+- **Open (speaker header resolved in phase 44.33):** the dialogue header now
+  resolves template `LocName` display names; the no-cut fallback can show the wrong
   remote speaker when the chosen root is wrong for the area (e.g. Castle
   Cousland `bhn100cr_father` root 0 resolves to `bhn100cr_mother` at
   `(-86.41,-6.84)` while the player stands at the father); condition/plot-aware
-  root selection and per-entity display names remain the next conversation
-  fidelity work. Guard root text (strref `152185`) is absent from the loaded
-  talk table (`197911` strings), so `DialogSession::settle` skipped the empty
-  owner node into a PLAYER reply node in the probe `bhn100cr_guard2`; talk-table
-  layering for module strings needs the same loading check as cut subtitles.
+  root selection remains the next conversation fidelity work. Guard root text
+  (strref `152185`) is absent from the loaded talk table (`197911` strings), so
+  `DialogSession::settle` skipped the empty owner node into a PLAYER reply node
+  in the probe `bhn100cr_guard2`; talk-table layering for module strings needs
+  the same loading check as cut subtitles.
+
+## Phase 44.33 — speaker display names from template LocName
+
+### Engine rules (DAODecomp, GOG 1.05.13263.0)
+
+- Dialogue speaker labelling uses the CCObject's `nameAttribute`
+  (`SmartData::Attribute<TlkString>`), not its tag or the conversation resref:
+  `GameModeDialog::ShowLine` reads
+  `object->nameAttribute.GetValueAddress()` for the journal name
+  (`GameModeDialog.cpp:768`) and `speakerName` for the dialogue UI
+  (`GameModeDialog.cpp:864`); a missing speaker object is labelled
+  `Missing - <line speaker tag>` (`GameModeDialog.cpp:905`).
+  `object->tagText` is used for suppressed logs, not as the visible header.
+- `CCObject::ReadGff` fills `nameAttribute` with the GFF3 `LocName`
+  `CExoLocString` (`CCObject.cpp:3020`). For placed area creatures the
+  `CreatureList` row in `bhn100ar_castle_cousland.are` carries no `LocName`
+  field; the template `.utc` supplies it.
+- `nameAttribute` is a talk-table string reference when non-zero, otherwise an
+  inline localized string. Probe from the install:
+  - `bhn100cr_arl_howe.utc` LocName string_ref `34245` →
+    `core_en-us`/`singleplayer_en-us` merged table `"Arl Howe\0"`;
+  - `bhn100cr_father.utc` `34243` → `"Teyrn Bryce Cousland\0"`;
+  - `bhn100cr_mother.utc` `34251` → `"Teyrna Eleanor\0"`;
+  - `bhn100cr_guard.utc` `127653` → `"Guard\0"`;
+  - `bhn100cr_cook.utc` `34249` → `"Cook\0"`;
+  - merged core (`69,126` entries) + `modules/single player/data/talktables/
+    singleplayer_en-us.tlk` (`194,753` entries) has `197,911` unique ids after
+    core-first/module-second layering.
+  Templates carry NUL-terminated strings; they must be cleaned at the UI
+  boundary.
+- The placeholder player template `player_placeholder_human_m.utc` has
+  string_ref `187517` → `"Cutscene Player Placeholder\0"`; real hero names
+  come from character creation/save (`CCParty` `GetFirstNameString` /
+  `GetLastNameString`), not from this template. Reply PLAYER nodes are not
+  shown as lines (`Conversation::Advance`), so they do not normally surface in
+  the dialogue header.
+
+### Contract (phase 44.33)
+
+- Viewer helpers: `resolve_locstring_display` resolves a `dao::gff3::LocString`
+  via `string_ref` first, then inline per-language text; `clean_display_text`
+  strips NULs/whitespace. `resolve_template_display_name` parses a creature
+  template `.utc` once and caches its resolved `LocName`.
+- `Dialogue` keeps an owner display name and a speaker-name map keyed by
+  lower-case tag (`OWNER` stores under the owner tag, `PLAYER` under `player`).
+  `start_talk` resolves the owner template name, the `--player` template name,
+  and every explicit speaker tag named by a line: an area creature's
+  `TemplateResRef` supplies the template, otherwise the tag is tried as a
+  template name; a genuinely missing speaker uses the decomp `Missing -
+  <tag>` label. `dialogue_speaker_name` supplies both `report_line` stdout
+  (`dao: Arl Howe: Yes?`) and the dialogue overlay header.
+- The overlay header now draws the resolved speaker display name alone; the
+  internal conversation resref and raw area tag are no longer shown.
+- **Verified:** `native/build/scratch/howe_names.bmp` header reads
+  `Arl Howe` (was `bhn100cr_arlhowe   bhn100cr_arl_howe`); stdout:
+  `dao: Arl Howe: Yes?` for `bhn100cr_arlhowe.dlg` line 0 and
+  `dao: Teyrna Eleanor: Maker's blood, what's happening? You're bleeding!` for
+  `bhn100cr_father.dlg` line 0 (explicit speaker tag). `ctest` 41/41;
+  `pytest` 457 passed / 17 skipped.
+- **Remaining:** hero display name from character creation/save (placeholder
+  template currently resolves to `Cutscene Player Placeholder`);
+  condition/plot-aware root selection and the missing guard string
+  `152185` remain open from phase 44.32.

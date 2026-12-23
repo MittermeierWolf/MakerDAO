@@ -939,8 +939,30 @@ line.
   - `native/build/scratch/howe_flow.bmp` — digit 1, child line 1 cut 4.92 s;
   - `native/build/scratch/howe_exit_walk.bmp` — reply 6 → line 24 cut 2.93 s →
     T on silent terminal line 57 ends conversation; W moves 0.22 m.
-- **Remaining:** localized speaker/display name instead of resref/raw tag in
-  the dialogue header; condition/plot-aware root selection (Castle Cousland
-  father root 0 resolves to the remote mother, so its no-cut fallback frames
-  her far away); module talk-table strings such as guard strref 152185 are
-  missing from the 197911-string table (settle skips the owner line).
+- **Remaining (speaker header resolved in phase 44.33):** condition/plot-aware
+  root selection (Castle Cousland father root 0 resolves to the remote mother,
+  so its no-cut fallback frames her far away); module talk-table strings such
+  as guard strref 152185 are missing from the 197911-string table (settle skips
+  the owner line).
+
+## Phase 44.33 — speaker display names in the dialogue header
+
+- Replaced the raw `dialogue resref   speaker tag` header with the resolved
+  CCObject display name: template `.utc` `LocName` (`CEXOLOCSTRING`) resolved
+  through the core-first/module-second merged talk table (or inline language
+  text), stripped of NUL/whitespace. Creator template parses are cached across
+  a conversation.
+- Names are resolved for the conversation owner, the `--player` template, and
+  explicit speaker tags on lines (via the matching area creature's
+  `TemplateResRef`, else the tag as a template name). A missing speaker uses
+  the decomp `Missing - <tag>` label. `report_line` stdout and the overlay
+  header both use the same display name.
+- **Verified:** `native/build/scratch/howe_names.bmp` shows `Arl Howe` as the
+  dialogue header (no resref/raw tag); headless stdout prints
+  `dao: Arl Howe: Yes?` and, for the explicit `bhn100cr_mother` speaker in
+  `bhn100cr_father.dlg`, `dao: Teyrna Eleanor: Maker's blood, what's
+  happening? You're bleeding!`. `ctest` 41/41; `pytest` 457 passed / 17 skipped.
+- **Remaining:** hero name comes from character creation/save in the real
+  engine; the headless `--player` placeholder template resolves to its shipped
+  `Cutscene Player Placeholder` LocName. Condition/plot-aware dialogue roots
+  and the missing guard strref 152185 remain open from phase 44.32.

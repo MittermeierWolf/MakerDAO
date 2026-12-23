@@ -5737,6 +5737,84 @@ void draw_hud_overlay(dao::render::Backend& backend, HudMeshes& meshes, int widt
 /// the ids a conversation actually uses.
 using TalkTexts = std::map<std::uint32_t, std::string>;
 
+/// Table strings are NUL-terminated in place (and occasionally space padded); strip at
+/// the UI boundary so names and lines do not carry padding.
+[[nodiscard]] std::string clean_display_text(std::string text) {
+  text.erase(std::remove(text.begin(), text.end(), '\0'), text.end());
+  const auto first = std::find_if_not(text.begin(), text.end(), [](unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+  });
+  const auto last = std::find_if_not(text.rbegin(), text.rend(), [](unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+  }).base();
+  if (first >= last) {
+    return {};
+  }
+  return std::string(first, last);
+}
+
+/// Resolves a GFF3 ``CEXOLOCSTRING`` the way the engine's talk-table lookup does:
+/// a non-zero string reference wins from the merged table, otherwise the inline
+/// per-language entry (English language id 0 first) supplies the text.
+[[nodiscard]] std::string resolve_locstring_display(
+    const std::optional<dao::gff3::LocString>& locstring, const TalkTexts& texts) {
+  if (!locstring.has_value()) {
+    return {};
+  }
+  if (locstring->string_ref != 0) {
+    const auto found = texts.find(locstring->string_ref);
+    if (found != texts.end()) {
+      const std::string cleaned = clean_display_text(found->second);
+      if (!cleaned.empty()) {
+        return cleaned;
+      }
+    }
+  }
+  for (const auto& [language, value] : locstring->strings) {
+    (void)language;
+    const std::string cleaned = clean_display_text(value);
+    if (!cleaned.empty()) {
+      return cleaned;
+    }
+  }
+  return {};
+}
+
+/// Resolves a creature template's ``LocName`` display name. Cached per template because a
+/// conversation can name several speakers and the template payload is parsed once.
+[[nodiscard]] std::string resolve_template_display_name(
+    dao::content::ResourceManager& manager, const TalkTexts& texts,
+    const std::string& template_name, std::map<std::string, std::string>& cache) {
+  std::string base = template_name;
+  if (base.size() > 4 && base.substr(base.size() - 4) == ".utc") {
+    base.resize(base.size() - 4);
+  }
+  if (base.empty()) {
+    return {};
+  }
+  const std::string key = lower_text(base);
+  const auto cached = cache.find(key);
+  if (cached != cache.end()) {
+    return cached->second;
+  }
+  std::string name;
+  try {
+    const auto resolution = manager.resolve(base + ".utc");
+    if (!resolution.missing() && resolution.winner.has_value()) {
+      const std::string resource = resolution.winner->name;
+      const auto payload = manager.read_resolution(resolution);
+      const auto area_template = dao::world::read_area_template_bytes(
+          payload, resource, resource);
+      name = resolve_locstring_display(area_template.loc_name, texts);
+    }
+  } catch (const std::exception&) {
+    // A missing or unreadable optional template only loses its display name, never the
+    // conversation.
+  }
+  cache.emplace(key, name);
+  return name;
+}
+
 void merge_talk_table(const std::filesystem::path& path, TalkTexts& texts) {
   if (!std::filesystem::exists(path)) {
     return;
@@ -5781,12 +5859,34 @@ void merge_talk_table(const std::filesystem::path& path, TalkTexts& texts) {
 struct Dialogue {
   std::string title;
   std::string owner_tag;
+  /// Display names resolved from each speaker object's template ``LocName`` (string ref
+  /// into the merged talk table, or inline locstring text). Keyed by lower-case speaker
+  /// tag; ``owner`` is stored under the owner tag and ``player`` under "player".
+  std::string owner_name;
+  std::map<std::string, std::string> speaker_names;
   dao::content::DialogFile file;  ///< kept alive: the session points into it
   std::unique_ptr<dao::content::DialogSession> session;
   bool open = false;
 
   [[nodiscard]] bool active() const { return open && session != nullptr && session->active(); }
 };
+
+/// The speaker label drawn above a dialogue line: the CCObject nameAttribute equivalent
+/// (template LocName), never the internal area tag or conversation resref.
+[[nodiscard]] std::string dialogue_speaker_name(const Dialogue& dialogue) {
+  if (dialogue.session == nullptr) {
+    return {};
+  }
+  const std::string raw = dialogue.session->speaker();
+  if (raw.empty()) {
+    return {};
+  }
+  const auto found = dialogue.speaker_names.find(lower_text(raw));
+  if (found != dialogue.speaker_names.end()) {
+    return found->second;
+  }
+  return raw;
+}
 
 /// Loads ``<template>.utc``, follows its ``Conversation``/``DialogResRef`` resref and opens
 /// the conversation at its first node. Returns false with ``reason`` set when the creature
@@ -5801,6 +5901,7 @@ bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& tex
   const auto payload = manager.read(template_name);
   const auto area_template =
       dao::world::read_area_template_bytes(payload, template_name, template_name);
+  dialogue.owner_name = resolve_locstring_display(area_template.loc_name, texts);
   // Creatures carry ``DialogResRef``; ``Conversation`` is the placeable (UTP) field. Both
   // point at a ``.dlg``, so accept either and let the field name say which it was.
   const auto& resref = area_template.dialog_resref.has_value() ? area_template.dialog_resref
@@ -5861,8 +5962,9 @@ void report_line(const Dialogue& dialogue) {
     return;
   }
   const auto* session = dialogue.session.get();
+  const std::string speaker = dialogue_speaker_name(dialogue);
   if (!session->text().empty()) {
-    std::printf("dao: %s: %s\n", session->speaker().empty() ? "?" : session->speaker().c_str(),
+    std::printf("dao: %s: %s\n", speaker.empty() ? "?" : speaker.c_str(),
                 session->text().c_str());
   }
   if (session->choices().size() > 1) {
@@ -5923,8 +6025,10 @@ void draw_dialogue_overlay(dao::render::Backend& backend, HudMeshes& meshes, int
                              height);
 
   char buffer[320];
-  std::snprintf(buffer, sizeof(buffer), "%s   %s", dialogue.title.c_str(),
-                session->speaker().empty() ? "SPEAKER" : session->speaker().c_str());
+  {
+    const std::string speaker = dialogue_speaker_name(dialogue);
+    std::snprintf(buffer, sizeof(buffer), "%s", speaker.empty() ? "SPEAKER" : speaker.c_str());
+  }
   int baseline = panel_y + margin / 2 + ascent;
   draw_line(meshes.gold, buffer, margin * 2, baseline);
   baseline += step + step / 2;
@@ -11615,6 +11719,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // status HUD.
       HudMeshes dialogue_meshes;
       Dialogue dialogue;
+      std::map<std::string, std::string> dialogue_name_cache;
       TalkTexts talk_texts;
       bool talk_texts_loaded = false;
       const auto load_texts = [&]() -> const TalkTexts& {
@@ -12164,6 +12269,52 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const auto start_talk = [&]() {
         if (begin_nearest_dialogue(manager, load_texts(), creatures, player_x, player_y,
                                    dialogue)) {
+          const TalkTexts& texts = load_texts();
+          // CCObject::nameAttribute comes from the placed creature's template LocName
+          // (string ref into the merged talk table). Resolve it for the owner and for
+          // every explicit speaker tag a line names, so the dialogue header and stdout
+          // show display names (e.g. "Arl Howe") rather than internal tags/resrefs.
+          dialogue.speaker_names.clear();
+          if (!dialogue.owner_tag.empty() && !dialogue.owner_name.empty()) {
+            dialogue.speaker_names[lower_text(dialogue.owner_tag)] = dialogue.owner_name;
+          }
+          if (!player_template.empty()) {
+            const std::string player_name =
+                resolve_template_display_name(manager, texts, player_template,
+                                              dialogue_name_cache);
+            if (!player_name.empty()) {
+              dialogue.speaker_names["player"] = player_name;
+            }
+          }
+          for (const auto& line : dialogue.file.lines) {
+            const std::string raw = clean_display_text(line.speaker);
+            const std::string key = lower_text(raw);
+            if (key.empty() || key == "owner" || key == "player" ||
+                dialogue.speaker_names.count(key) != 0) {
+              continue;
+            }
+            std::string template_resref = raw;
+            bool found_object = false;
+            for (const auto* object : creatures) {
+              if (lower_text(object->tag.value_or("")) != key) {
+                continue;
+              }
+              found_object = true;
+              if (object->template_resref.has_value()) {
+                template_resref = *object->template_resref;
+              }
+              break;
+            }
+            const std::string name = resolve_template_display_name(
+                manager, texts, template_resref, dialogue_name_cache);
+            if (!name.empty()) {
+              dialogue.speaker_names[key] = name;
+            } else if (!found_object) {
+              // GameModeDialog ShowLine: a speaker object that does not exist is labelled
+              // "Missing - <tag>" rather than silently borrowing another name.
+              dialogue.speaker_names[key] = "Missing - " + raw;
+            }
+          }
           std::printf("talk: %s (%zu nodes)\n", dialogue.title.c_str(),
                       dialogue.file.lines.size());
           std::fflush(stdout);
