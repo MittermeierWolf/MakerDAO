@@ -70,14 +70,23 @@ void DialogSession::settle() {
                    : (role == "PLAYER" ? "player" : role);
     text_ = resolve_text(line, texts_);
 
-    // A silent node with one link is a cue, not a line: step through it.
-    if (text_.empty() && choices_.size() == 1) {
-      node_ = choices_.front();
-      continue;
+    // A silent node with one link is a cue, not a line: step through it. A
+    // node that carries a cut scene is staged even when it has no text, so
+    // keep it as the current line for cut playback.
+    if (text_.empty() && line.cut_kind.empty()) {
+      if (choices_.size() == 1) {
+        node_ = choices_.front();
+        continue;
+      }
+      if (choices_.empty()) {
+        // Silent exit node (a reply with no children / final empty node).
+        break;
+      }
     }
     active_ = true;
     return;
   }
+  node_ = dialog_.lines.size();
   active_ = false;
   choices_.clear();
 }
@@ -110,7 +119,22 @@ bool DialogSession::choose(std::size_t index) {
   if (!active_ || index >= choices_.size()) {
     return false;
   }
-  node_ = choices_[index];
+  // Conversation::Advance(reply): the chosen node is a reply (speaker PLAYER);
+  // it runs its action and is not shown as a line, then the first child line is
+  // played. A reply with no children ends the conversation.
+  const std::uint32_t reply = choices_[index];
+  if (reply >= dialog_.lines.size()) {
+    active_ = false;
+    choices_.clear();
+    return false;
+  }
+  const auto& links = dialog_.lines[reply].links;
+  if (links.empty()) {
+    active_ = false;
+    choices_.clear();
+    return false;
+  }
+  node_ = links.front();
   settle();
   return active_;
 }

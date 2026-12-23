@@ -900,3 +900,47 @@ two-shot of OWNER and PLAYER with both actors grounded.
   father line 0 is the after-siege cut and is skipped there); lighting probe /
   render-flag confirmation for cut actors; full visual review of every origin
   area's dialogue cuts.
+
+## Phase 44.32 — conversation stays in dialogue mode until it ends
+
+This fixes the phase-44.31 behaviour where a finished line cut returned
+immediately to free-walk and where a chosen reply was displayed as a PLAYER
+line.
+
+- `DialogSession::choose` now follows `Conversation::Advance(reply)`
+  (`src/Conversation/CConversation.cpp:1320`): the selected reply runs on, its
+  first child becomes the current NPC line, and a reply with no children ends
+  the conversation. Reply nodes are not displayed as spoken lines; selecting
+  Arl Howe's reply 1 goes straight to owner line 1's cut. `settle` keeps silent
+  lines that carry cuts and closes on silent terminal nodes.
+- Walk input is locked for the whole conversation (WASD, Q/E, arrows, mouse
+  look/zoom, gait/fly toggles). `GameModeDialog::Update` only leaves the
+  dialogue camera when the conversation finishes.
+- Finished line cuts are held (`CutscenePlayer holdAtEnd=true`): play time is
+  clamped at `CutsceneRunTime`, the audio is stopped, and the cut samples its
+  last camera/pose while replies remain active. Choices are hidden until the
+  cut reaches its runtime or Space/T skips it to the end; digits are ignored
+  while the cut is running. Space/T with multiple replies skips the cut and
+  keeps the held camera; it no longer ends the cut and returns to walk.
+- Lines without a cut use the decomp `GameModeDialog::PlaceDialogueCamera`
+  formula (speaker position/facing + eye attachment from the body skeleton or
+  default height 1.75, controlled player position, 0.9 m offset rotated 15°,
+  eye target with the decomp nudge, FOV 40/aspect, snap) and the same
+  conversation lock. Choosing another reply transitions from the old cut to
+  the child line's cut/dialogue camera; Esc or a terminal/exit reply restores
+  the walk camera and input.
+- `DAO_DLG_CAM_DEBUG=1` prints the computed no-cut camera/speaker/player/eye
+  values.
+- **Verified:** `ctest` 41/41; `pytest` 457 passed / 17 skipped;
+  `compare_dialog --limit 200` and `compare_cutplay --limit 30` 0 mismatches.
+  Headless Arl Howe probes:
+  - `native/build/scratch/howe_held.bmp` — 70 frames after T, cut 0.93 s held
+    on final frame with replies; W held 30–50 (`travelled 0.00 m`);
+  - `native/build/scratch/howe_flow.bmp` — digit 1, child line 1 cut 4.92 s;
+  - `native/build/scratch/howe_exit_walk.bmp` — reply 6 → line 24 cut 2.93 s →
+    T on silent terminal line 57 ends conversation; W moves 0.22 m.
+- **Remaining:** localized speaker/display name instead of resref/raw tag in
+  the dialogue header; condition/plot-aware root selection (Castle Cousland
+  father root 0 resolves to the remote mother, so its no-cut fallback frames
+  her far away); module talk-table strings such as guard strref 152185 are
+  missing from the 197911-string table (settle skips the owner line).

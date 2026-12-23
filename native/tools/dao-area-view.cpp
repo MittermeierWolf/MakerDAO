@@ -5877,13 +5877,13 @@ void report_line(const Dialogue& dialogue) {
 /// Dialogue box: translucent panel, speaker line, the text, and numbered replies.
 void draw_dialogue_overlay(dao::render::Backend& backend, HudMeshes& meshes, int width,
                            int height, const Dialogue& dialogue, int pixel_scale = 1,
-                           const dao::ui::FontFace* face = nullptr) {
+                           const dao::ui::FontFace* face = nullptr, bool show_choices = true) {
   if (!dialogue.active()) {
     return;
   }
   const auto* session = dialogue.session.get();
   const auto choice_texts = session->choice_texts();
-  const bool has_choices = session->choices().size() > 1;
+  const bool has_choices = show_choices && session->choices().size() > 1;
 
   meshes.gold.vertices.clear();
   meshes.gold.indices.clear();
@@ -11565,6 +11565,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       bool running = true;
       int frame = 0;
       bool dialogue_cut_active = false;
+      bool dialogue_cut_ended = false;
+      bool dialogue_camera_active = false;
       double dialogue_cut_duration = 0.0;
       bool cut_playback = cut_requested && cut_scene_data.has_value();
       double cut_play_time = cut_time;
@@ -11637,6 +11639,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           return;
         }
         dialogue_cut_active = false;
+        dialogue_cut_ended = false;
         cut_playback = false;
         cut_requested = false;
         suppress_player_body = false;
@@ -11942,6 +11945,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         cut_playback = true;
         cut_requested = true;
         dialogue_cut_active = true;
+        dialogue_cut_ended = false;
+        dialogue_camera_active = false;
         suppress_player_body = true;
         cut_sample = dao::world::sample_playback(
             loaded, 0.0, cut_has_stage ? &*cut_stage_data : nullptr, cut_stage_placement,
@@ -11979,6 +11984,181 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     loaded.cub.c_str(), loaded.actors.size(), bound, duration);
         std::fflush(stdout);
       };
+      // GameModeDialog keeps the conversation camera live until the conversation
+      // itself ends. A finished line cut is held on its last frame (CutscenePlayer
+      // holdAtEnd=true) while replies are offered; the chosen reply is not shown as
+      // a line (Conversation::Advance runs it and plays its child line); only a
+      // reply with no children / Esc returns to free walking.
+      const auto skip_dialogue_cut_to_end = [&]() {
+        if (!dialogue_cut_active || !cut_scene_data.has_value() || dialogue_cut_ended) {
+          return;
+        }
+        cut_play_time = dialogue_cut_duration;
+        cut_time = cut_play_time;
+        dialogue_cut_ended = true;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+        if (cut_audio) {
+          cut_audio->stop();
+        }
+#endif
+      };
+      const auto start_current_line_presentation = [&]() {
+        if (dialogue_cut_active) {
+          end_dialogue_cut();
+        }
+        dialogue_camera_active = false;
+        if (!dialogue.active()) {
+          return false;
+        }
+        maybe_start_dialogue_cut();
+        if (!dialogue_cut_active) {
+          // No attached cut: GameModeDialog::PlaceDialogueCamera frames the
+          // speaking participant and the controlled player until the conversation
+          // ends, so walking never resumes between dialogue lines.
+          dialogue_camera_active = true;
+          suppress_player_body = false;
+          std::printf("dialog camera: %s node %u (no line cut)\n", dialogue.title.c_str(),
+                      dialogue.session->node());
+          std::fflush(stdout);
+        }
+        return true;
+      };
+      const auto close_conversation = [&]() {
+        if (dialogue_cut_active) {
+          end_dialogue_cut();
+        }
+        dialogue_camera_active = false;
+        dialogue_cut_ended = false;
+        suppress_player_body = false;
+        dialogue.session.reset();
+        dialogue.open = false;
+      };
+      // GameModeDialog::PlaceDialogueCamera, reproduced from DAODecomp. It places
+      // the camera 0.9 units from the speaker toward the controlled player (or
+      // along the speaker facing vector when they coincide), rotated 15 degrees,
+      // at the speaker's eye height, looking at the eyes. Returns
+      // {camera_x, camera_y, camera_z, target_x, target_y, target_z, fov_degrees}
+      // in area coordinates.
+      const auto dialogue_camera_pose = [&]() -> std::array<double, 7> {
+        const double fallback_fov = 40.0;
+        std::array<double, 3> player_pos{player_x, player_y, player_z};
+        if (!dialogue.active()) {
+          return {player_pos[0] - std::sin(player_yaw) * 3.0, player_pos[1] - std::cos(player_yaw) * 3.0,
+                  player_pos[2] + 1.75, player_pos[0], player_pos[1], player_pos[2] + 1.5,
+                  fallback_fov};
+        }
+        const std::size_t node = dialogue.session->node();
+        std::array<double, 3> obj_pos = player_pos;
+        std::array<double, 3> forward{-std::sin(player_yaw), std::cos(player_yaw), 0.0};
+        std::string speaker = "player";
+        if (node < dialogue.file.lines.size()) {
+          speaker = lower_text(dialogue.file.lines[node].speaker);
+          if (speaker.empty() || speaker == "owner") {
+            speaker = lower_text(dialogue.owner_tag);
+          }
+        }
+        if (speaker != "player") {
+          for (const auto* object : creatures) {
+            if (lower_text(object->tag.value_or("")) != speaker) {
+              continue;
+            }
+            obj_pos = object->position;
+            const auto& q = object->orientation;
+            forward = {2.0 * (q[0] * q[1] - q[3] * q[2]),
+                       1.0 - 2.0 * (q[0] * q[0] + q[2] * q[2]),
+                       2.0 * (q[2] * q[1] + q[0] * q[3])};
+            const double length = std::sqrt(forward[0] * forward[0] + forward[1] * forward[1] +
+                                            forward[2] * forward[2]);
+            if (length > 1.0e-6) {
+              forward[0] /= length;
+              forward[1] /= length;
+              forward[2] /= length;
+            } else {
+              forward = {0.0, 1.0, 0.0};
+            }
+            break;
+          }
+        }
+        // Creature::EyesLocal: use the skeleton eye hook/model space eye when
+        // available, otherwise the engine default height (1.75).
+        std::array<double, 3> eye = {obj_pos[0], obj_pos[1], obj_pos[2] + 1.75};
+        for (auto& body : animated_actors) {
+          if (!body || lower_text(body->source_tag) != speaker) {
+            continue;
+          }
+          std::optional<std::array<float, 3>> eye_model;
+          if (body->has_eye_node) {
+            eye_model = {static_cast<float>(body->eye_local[0]),
+                         static_cast<float>(body->eye_local[1]),
+                         static_cast<float>(body->eye_local[2])};
+          } else if (body->skeleton != nullptr &&
+                     body->cut_node_worlds.size() == body->skeleton->nodes.size()) {
+            // Ambient bodies have no LookAt eye hook, but their posed skeleton
+            // still carries the head/eye nodes; use the same eye attachment
+            // nodes CCObject::GetModelEyePlacement resolves (hook order).
+            static constexpr const char* kEyeNodes[] = {"eyelookat", "eyelookatbase",
+                                                        "headbase", "head"};
+            for (const char* wanted : kEyeNodes) {
+              for (std::size_t node_index = 0; node_index < body->skeleton->nodes.size();
+                   ++node_index) {
+                if (lower_text(body->skeleton->nodes[node_index].name) != wanted) {
+                  continue;
+                }
+                const auto& node_pose = body->cut_node_worlds[node_index];
+                eye_model = {node_pose.m[12], node_pose.m[13], node_pose.m[14]};
+                break;
+              }
+              if (eye_model.has_value()) {
+                break;
+              }
+            }
+          }
+          if (eye_model.has_value()) {
+            const std::array<float, 3> eye_render = transform_point(body->home_world, *eye_model);
+            const std::array<double, 3> eye_area{eye_render[0], -eye_render[2], eye_render[1]};
+            if (eye_area[2] > obj_pos[2] + 0.5 && eye_area[2] < obj_pos[2] + 2.6) {
+              eye = eye_area;
+            }
+          }
+          break;
+        }
+        const std::array<double, 3> eye_vec{eye[0] - obj_pos[0], eye[1] - obj_pos[1],
+                                            eye[2] - obj_pos[2]};
+        std::array<double, 3> offset{forward[0] * 0.9, forward[1] * 0.9, 0.0};
+        // GetCameraPartner returns the controlled hero/creature (the player body
+        // in walk mode). Stage the camera toward the partner from the speaker's
+        // eye; a zero vector falls back to the speaker facing vector.
+        double dx = player_x - obj_pos[0] - eye_vec[0];
+        double dy = player_y - obj_pos[1] - eye_vec[1];
+        double length = std::hypot(dx, dy);
+        if (length > 1.0e-6) {
+          offset = {dx / length * 0.9, dy / length * 0.9, 0.0};
+        }
+        constexpr double c15 = 0.9659258262890683;
+        constexpr double s15 = 0.2588190451025207;
+        const std::array<double, 3> planar{offset[0] * c15 - offset[1] * s15,
+                                           offset[0] * s15 + offset[1] * c15, offset[2]};
+        const std::array<double, 3> base{obj_pos[0] + eye_vec[0], obj_pos[1] + eye_vec[1],
+                                         obj_pos[2] + eye_vec[2]};
+        const std::array<double, 3> camera{base[0] + planar[0], base[1] + planar[1],
+                                           base[2] + planar[2]};
+        std::array<double, 3> look{eye_vec[0], eye_vec[1], eye_vec[2] - 0.06};
+        look[0] += planar[0] * 0.00060915947 + planar[1] * 0.034899496;
+        look[1] += planar[1] * 0.00060915947 - planar[0] * 0.034899496;
+        const std::array<double, 3> target{obj_pos[0] + look[0], obj_pos[1] + look[1],
+                                           obj_pos[2] + look[2]};
+        if (std::getenv("DAO_DLG_CAM_DEBUG") != nullptr) {
+          std::fprintf(stderr,
+                       "dialog cam speaker='%s' obj=(%.2f,%.2f,%.2f) fwd=(%.2f,%.2f,%.2f) "
+                       "player=(%.2f,%.2f,%.2f) eye=(%.2f,%.2f,%.2f) cam=(%.2f,%.2f,%.2f) "
+                       "target=(%.2f,%.2f,%.2f)\n",
+                       speaker.c_str(), obj_pos[0], obj_pos[1], obj_pos[2], forward[0],
+                       forward[1], forward[2], player_x, player_y, player_z, eye[0], eye[1],
+                       eye[2], camera[0], camera[1], camera[2], target[0], target[1], target[2]);
+        }
+        return {camera[0], camera[1], camera[2], target[0], target[1], target[2],
+                fallback_fov};
+      };
       // Starting a conversation needs the player's position, which the walk logic owns;
       // the lambda reads it at call time.
       const auto start_talk = [&]() {
@@ -11988,7 +12168,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                       dialogue.file.lines.size());
           std::fflush(stdout);
           report_line(dialogue);
-          maybe_start_dialogue_cut();
+          start_current_line_presentation();
         }
       };
       auto last = std::chrono::steady_clock::now();
@@ -12139,8 +12319,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (event.type == SDL_QUIT) {
             running = false;
           } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_RIGHT) {
-            mouse_look = true;
-            SDL_SetRelativeMouseMode(SDL_TRUE);
+            if (!dialogue.active() && !dialogue_cut_active && !dialogue_camera_active) {
+              mouse_look = true;
+              SDL_SetRelativeMouseMode(SDL_TRUE);
+            }
           } else if (event.type == SDL_MOUSEBUTTONDOWN &&
                      event.button.button == SDL_BUTTON_LEFT && !dialogue.active()) {
             interact_requested = true;
@@ -12150,14 +12332,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             SDL_SetRelativeMouseMode(SDL_FALSE);
           } else if (event.type == SDL_MOUSEWHEEL) {
             // Wheel up zooms in, wheel down zooms out; shared by fly and walk.
-            distance = std::clamp(distance - static_cast<float>(event.wheel.y) * 0.75F, 1.5F,
-                                  60.0F);
+            if (!dialogue.active() && !dialogue_cut_active && !dialogue_camera_active) {
+              distance = std::clamp(distance - static_cast<float>(event.wheel.y) * 0.75F, 1.5F,
+                                    60.0F);
+            }
           } else if (event.type == SDL_MOUSEMOTION && mouse_look) {
             // Mouse right turns right; mouse up looks up (pitch decreases).
-            cam_yaw += static_cast<double>(event.motion.xrel) * 0.0035;
-            cam_pitch += static_cast<double>(event.motion.yrel) * 0.0035;
+            if (!dialogue.active() && !dialogue_cut_active && !dialogue_camera_active) {
+              cam_yaw += static_cast<double>(event.motion.xrel) * 0.0035;
+              cam_pitch += static_cast<double>(event.motion.yrel) * 0.0035;
+            }
           } else if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
             const bool down_state = event.type == SDL_KEYDOWN;
+            const bool conversation_locked =
+                dialogue.active() || dialogue_cut_active || dialogue_camera_active;
             if (down_state && std::getenv("DAO_KEY_DEBUG") != nullptr) {
               std::printf("key sym 0x%x scancode %d name '%s' -> effective '%s'\n",
                           static_cast<unsigned>(event.key.keysym.sym),
@@ -12172,49 +12360,39 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             switch (sym) {
               case SDLK_ESCAPE:
                 // Esc closes a conversation first; a second press leaves the area.
-                if (dialogue.active() || dialogue_cut_active) {
-                  if (dialogue_cut_active) {
-                    end_dialogue_cut();
-                  }
-                  dialogue.session.reset();
-                  dialogue.open = false;
+                if (dialogue.active() || dialogue_cut_active || dialogue_camera_active) {
+                  close_conversation();
                 } else {
                   running = false;
                 }
                 break;
               case SDLK_t:
-                if (down_state) {
-                  if (dialogue_cut_active) {
-                    end_dialogue_cut();
-                  }
-                  if (dialogue.active()) {
-                    if (dialogue.session->advance()) {
-                      report_line(dialogue);
-                      maybe_start_dialogue_cut();
-                    }
-                  } else {
-                    start_talk();
-                  }
-                }
-                break;
               case SDLK_SPACE:
-                if (down_state && dialogue.active()) {
-                  if (dialogue_cut_active) {
-                    end_dialogue_cut();
+                if (down_state) {
+                  if (dialogue.active()) {
+                    const std::size_t choice_count = dialogue.session->choices().size();
+                    const bool cut_running = dialogue_cut_active && !dialogue_cut_ended;
+                    if (choice_count > 1) {
+                      // Space/Skip ends the line cut and offers its replies; it
+                      // does not leave the conversation camera or pick a reply.
+                      if (cut_running) {
+                        skip_dialogue_cut_to_end();
+                      }
+                      std::printf("talk: choose a reply (1-%zu)\n", choice_count);
+                      std::fflush(stdout);
+                    } else if (dialogue.session->advance()) {
+                      report_line(dialogue);
+                      start_current_line_presentation();
+                    } else {
+                      std::printf("talk: end of conversation\n");
+                      std::fflush(stdout);
+                      close_conversation();
+                    }
+                  } else if (sym == SDLK_t) {
+                    start_talk();
+                  } else if (noclip) {
+                    up = down_state;
                   }
-                  if (dialogue.session->advance()) {
-                    report_line(dialogue);
-                    maybe_start_dialogue_cut();
-                  } else if (dialogue.session->choices().size() > 1) {
-                    std::printf("talk: choose a reply (1-%zu)\n",
-                                dialogue.session->choices().size());
-                    std::fflush(stdout);
-                  } else {
-                    std::printf("talk: end of conversation\n");
-                    std::fflush(stdout);
-                  }
-                } else if (noclip) {
-                  up = down_state;
                 }
                 break;
               case SDLK_1:
@@ -12227,26 +12405,41 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               case SDLK_8:
               case SDLK_9:
                 if (down_state && dialogue.active()) {
-                  if (dialogue_cut_active) {
-                    end_dialogue_cut();
-                  }
                   const std::size_t choice = static_cast<std::size_t>(sym - SDLK_1);
-                  if (dialogue.session->choose(choice)) {
-                    report_line(dialogue);
-                    maybe_start_dialogue_cut();
-                  } else if (choice >= dialogue.session->choices().size()) {
+                  const std::size_t choice_count = dialogue.session->choices().size();
+                  if (choice_count <= 1) {
+                    break;
+                  }
+                  if (dialogue_cut_active && !dialogue_cut_ended) {
+                    std::printf("talk: wait for the line cut (SPACE/T skips it)\n");
+                    std::fflush(stdout);
+                    break;
+                  }
+                  if (choice >= choice_count) {
                     std::printf("talk: no reply %zu\n", choice + 1);
                     std::fflush(stdout);
+                    break;
+                  }
+                  const bool continued = dialogue.session->choose(choice);
+                  if (continued && dialogue.session->active()) {
+                    report_line(dialogue);
+                    start_current_line_presentation();
+                  } else {
+                    std::printf("talk: end of conversation\n");
+                    std::fflush(stdout);
+                    close_conversation();
                   }
                 }
                 break;
-              case SDLK_w: forward = down_state; break;
-              case SDLK_s: backward = down_state; break;
-              case SDLK_a: strafe_left = down_state; break;
-              case SDLK_d: strafe_right = down_state; break;
-              case SDLK_q: down = down_state; break;
+              case SDLK_w: forward = conversation_locked ? false : down_state; break;
+              case SDLK_s: backward = conversation_locked ? false : down_state; break;
+              case SDLK_a: strafe_left = conversation_locked ? false : down_state; break;
+              case SDLK_d: strafe_right = conversation_locked ? false : down_state; break;
+              case SDLK_q: down = conversation_locked ? false : down_state; break;
               case SDLK_e:
-                if (fly_mode) {
+                if (conversation_locked) {
+                  up = false;
+                } else if (fly_mode) {
                   up = down_state;
                 } else if (down_state && !event.key.repeat) {
                   interact_requested = true;
@@ -12273,7 +12466,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 break;
               case SDLK_f:
               case SDLK_TAB:
-                if (down_state) {
+                if (down_state && !conversation_locked) {
                   if (noclip) {
                     noclip = false;
                     walk_body.reset();
@@ -12298,18 +12491,18 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               // Keypad / (and the main / key) toggles between walking and jogging.
               case SDLK_KP_DIVIDE:
               case SDLK_SLASH:
-                if (down_state && !event.key.repeat) {
+                if (down_state && !event.key.repeat && !conversation_locked) {
                   jogging = !jogging;
                   std::printf("gait: %s\n", jogging ? "jog" : "walk");
                   std::fflush(stdout);
                 }
                 break;
               // Yaw grows to the right (forward is (sin yaw, cos yaw)).
-              case SDLK_LEFT: turn_left = down_state; break;
-              case SDLK_RIGHT: turn_right = down_state; break;
+              case SDLK_LEFT: turn_left = conversation_locked ? false : down_state; break;
+              case SDLK_RIGHT: turn_right = conversation_locked ? false : down_state; break;
               // Pitch grows downwards (forward.y is -sin pitch).
-              case SDLK_UP: tilt_up = down_state; break;
-              case SDLK_DOWN: tilt_down = down_state; break;
+              case SDLK_UP: tilt_up = conversation_locked ? false : down_state; break;
+              case SDLK_DOWN: tilt_down = conversation_locked ? false : down_state; break;
               default: break;
             }
           }
@@ -12337,59 +12530,101 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           turn_right = turn_right || held(SDL_SCANCODE_RIGHT);
           tilt_up = tilt_up || held(SDL_SCANCODE_UP);
           tilt_down = tilt_down || held(SDL_SCANCODE_DOWN);
+          if (dialogue.active() || dialogue_cut_active || dialogue_camera_active) {
+            forward = backward = strafe_left = strafe_right = false;
+            up = down = boost = turn_left = turn_right = tilt_up = tilt_down = false;
+            mouse_look = false;
+          }
         }
         const auto now = std::chrono::steady_clock::now();
         double dt = std::chrono::duration<double>(now - last).count();
         last = now;
         dt = std::clamp(dt, 0.001, 0.05);
-        if (dialogue_cut_active && cut_playback && cut_scene_data.has_value() &&
-            dialogue_cut_duration > 0.0 && cut_play_time > dialogue_cut_duration) {
-          end_dialogue_cut();
-        }
-        if (cut_playback && cut_scene_data.has_value()) {
+        const bool has_cut_scene = cut_playback && cut_scene_data.has_value();
+        const bool has_dialogue_camera = dialogue_camera_active && dialogue.active();
+        if (has_cut_scene || has_dialogue_camera) {
           const double draw_begin = now_ms();
-          const double previous_time = cut_play_time;
-          cut_play_time += dt;
+          std::array<double, 3> eye_render{};
+          std::array<double, 3> target_render{};
+          double fov_degrees = 45.0;
+          double previous_time = cut_play_time;
           bool wrapped = false;
-          if (!dialogue_cut_active && cut_scene_data->duration > 0.0 &&
-              cut_play_time > cut_scene_data->duration) {
-            cut_play_time = 0.0;
-            wrapped = true;
-            reset_cut_lookat();
-            cut_voice_triggered.clear();
+          if (has_cut_scene) {
+            if (dialogue_cut_active) {
+              if (!dialogue_cut_ended) {
+                cut_play_time += dt;
+                if (dialogue_cut_duration > 0.0 && cut_play_time >= dialogue_cut_duration) {
+                  cut_play_time = dialogue_cut_duration;
+                  dialogue_cut_ended = true;
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
-            if (cut_audio) {
-              cut_audio->stop();
-            }
+                  if (cut_audio) {
+                    cut_audio->stop();
+                  }
 #endif
-            cut_play_last_line = 0;
+                }
+              } else {
+                // CutscenePlayer holdAtEnd: hold the last cut frame/camera while
+                // replies are offered; the next line or closing ends the cut.
+                cut_play_time = dialogue_cut_duration;
+              }
+            } else {
+              cut_play_time += dt;
+              if (cut_scene_data->duration > 0.0 &&
+                  cut_play_time > cut_scene_data->duration) {
+                cut_play_time = 0.0;
+                wrapped = true;
+                reset_cut_lookat();
+                cut_voice_triggered.clear();
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+                if (cut_audio) {
+                  cut_audio->stop();
+                }
+#endif
+                cut_play_last_line = 0;
+              }
+            }
+            cut_time = cut_play_time;
+            cut_sample = dao::world::sample_playback(
+                *cut_scene_data, cut_play_time, cut_has_stage ? &*cut_stage_data : nullptr,
+                cut_stage_placement, cut_ground_height, cut_actor_height,
+                conversation_turn_offset);
+            simulate_lookat_to(cut_play_time);
+            refresh_cut_bodies_final(*cut_sample, cut_play_time);
+            const auto cut_to_render = [](const std::array<double, 3>& value) {
+              return std::array<double, 3>{value[0], value[2], -value[1]};
+            };
+            eye_render = cut_to_render(cut_sample->camera_position);
+            const auto cut_forward =
+                rotate_vector(cut_sample->camera_orientation, {0.0, 1.0, 0.0});
+            target_render = cut_to_render(
+                {cut_sample->camera_position[0] + cut_forward[0] * 10.0,
+                 cut_sample->camera_position[1] + cut_forward[1] * 10.0,
+                 cut_sample->camera_position[2] + cut_forward[2] * 10.0});
+            fov_degrees = cut_sample->camera_fov > 0.0 ? cut_sample->camera_fov : 45.0;
+          } else {
+            for (auto& actor : animated_actors) {
+              actor->advance_animation(dt);
+            }
+            if (player_body.active) {
+              const double half_yaw = 0.5 * player_yaw;
+              player_body.set_pose({player_x, player_y, player_z},
+                                   {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)});
+              player_body.advance_animation(dt, false, jogging);
+            }
+            const auto pose = dialogue_camera_pose();
+            eye_render = {pose[0], pose[2], -pose[1]};
+            target_render = {pose[3], pose[5], -pose[4]};
+            fov_degrees = pose[6];
           }
-          cut_time = cut_play_time;
-          cut_sample = dao::world::sample_playback(
-              *cut_scene_data, cut_play_time, cut_has_stage ? &*cut_stage_data : nullptr,
-              cut_stage_placement, cut_ground_height, cut_actor_height,
-              conversation_turn_offset);
-          simulate_lookat_to(cut_play_time);
-          refresh_cut_bodies_final(*cut_sample, cut_play_time);
-          const auto cut_to_render = [](const std::array<double, 3>& value) {
-            return std::array<double, 3>{value[0], value[2], -value[1]};
-          };
-          const auto cut_eye = cut_to_render(cut_sample->camera_position);
-          const auto cut_forward = rotate_vector(cut_sample->camera_orientation, {0.0, 1.0, 0.0});
-          const auto cut_target = cut_to_render(
-              {cut_sample->camera_position[0] + cut_forward[0] * 10.0,
-               cut_sample->camera_position[1] + cut_forward[1] * 10.0,
-               cut_sample->camera_position[2] + cut_forward[2] * 10.0});
-          const double cut_fov_degrees =
-              cut_sample->camera_fov > 0.0 ? cut_sample->camera_fov : 45.0;
           const double cut_aspect = static_cast<double>(render_width) / render_height;
           const double cut_fov = std::clamp(
-              (cut_fov_degrees / cut_aspect) * 3.14159265358979323846 / 180.0, 0.05, 2.8);
-          const auto cut_view = make_look_at(cut_eye, cut_target, world_up);
+              (fov_degrees / cut_aspect) * 3.14159265358979323846 / 180.0, 0.05, 2.8);
+          const auto cut_view = make_look_at(eye_render, target_render, world_up);
           const auto cut_projection = Mat4::multiply(
               make_perspective(cut_fov, cut_aspect, near_plane, far_plane), cut_view);
-          draw_scene(cut_projection, cut_eye, cut_target);
+          draw_scene(cut_projection, eye_render, target_render);
 
+          if (has_cut_scene) {
           const dao::world::ActorSample* line_actor = nullptr;
           for (const auto& candidate : cut_sample->actors) {
             if (candidate.speak_strref != 0) {
@@ -12419,8 +12654,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           draw_cut_fade_overlay(backend, cut_play_fade, render_width, render_height,
                                 cut_sample->fade_active, cut_sample->fade_colour);
           if (dialogue.active() && !no_hud) {
+            const bool show_choices = !dialogue_cut_active || dialogue_cut_ended;
             draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue, 1,
-                                  hud_face.get());
+                                  hud_face.get(), show_choices);
           }
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
           if (cut_audio) {
@@ -12470,6 +12706,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             }
           }
 #endif
+          } else if (dialogue.active() && !no_hud) {
+            draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue, 1,
+                                  hud_face.get(), true);
+          }
           if (presenting) {
             const double resolve_begin = now_ms();
             backend.resolve();
