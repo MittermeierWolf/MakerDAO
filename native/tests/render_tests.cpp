@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
@@ -149,6 +150,35 @@ void test_hair_luminance_tint_not_overwritten() {
   CHECK(pixel[2] < 150);  // not the raw packed 255 blue channel
 }
 
+void test_glow_tint_formula() {
+  // ch1.psh c29 / face0.psh c48 (mml_vTintColor):
+  // (1 - tint.a) * saturate(colour / (1 - tint.rgb)).
+  auto quad = full_quad(0.5F);
+  SoftwareBackend backend;
+  backend.begin_frame(4, 4, Color{0, 0, 0, 255});
+  DrawItem item;
+  item.mesh = &quad;
+  item.lit = false;
+  item.colour = Color{100, 150, 200, 255};
+  item.glow[0] = 120.0F / 255.0F;
+  item.glow[1] = 100.0F / 255.0F;
+  item.glow[2] = 50.0F / 255.0F;
+  item.glow[3] = 0.0F;
+  backend.draw(item);
+  const auto surface = backend.resolve();
+  const auto* pixel = surface.pixel(2, 2);
+  CHECK(pixel != nullptr);
+  const auto expected = [](int channel, float tint) {
+    const float value = static_cast<float>(channel) / 255.0F;
+    const float division = value / (1.0F - tint);
+    return static_cast<int>(std::clamp(division, 0.0F, 1.0F) * 255.0F);
+  };
+  CHECK(pixel[0] == expected(100, 120.0F / 255.0F));
+  CHECK(pixel[1] == expected(150, 100.0F / 255.0F));
+  CHECK(pixel[2] == expected(200, 50.0F / 255.0F));
+  CHECK(pixel[0] > 100 && pixel[1] > 150 && pixel[2] > 200);
+}
+
 void test_determinism() {
   SoftwareBackend first;
   SoftwareBackend second;
@@ -175,6 +205,7 @@ int main() {
     test_texture_sampling();
     test_lit_shading_uses_view_normal();
     test_hair_luminance_tint_not_overwritten();
+    test_glow_tint_formula();
     test_determinism();
     std::cout << "render tests passed\n";
     return 0;

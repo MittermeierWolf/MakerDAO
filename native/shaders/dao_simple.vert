@@ -17,6 +17,7 @@ layout(push_constant) uniform PushConstants {
   vec4 colour;     // flat colour / tint
   vec4 flags;      // x: lit, y: textured, z: skinned
   vec4 info;       // reserved
+  vec4 glow;       // mml_vTintColor: rgb glow denominator, a = tint alpha
 } push;
 
 layout(set = 0, binding = 0) uniform Frame {

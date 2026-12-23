@@ -2043,3 +2043,119 @@ blessing were traced to data-resolution and material rules:
     lines (torch/eyejitter etc. start at each new line cut) are not yet
     modelled; other plot GUIDs and VM plot management remain open.
 
+## Phase 44.37 — hover glow values, talk distance, persistent LookAt
+
+### Engine rules (DAODecomp `594ba3be1a8c93af7f4a84696b7559d992bb3d23`, GOG 1.05.13263.0; install files)
+
+- **Creature glow colours (`CCCreature::SetGlow`, `CCCreature::SetMouseOver`,
+  `CCObject::UpdateGlow`, `GameModeExplore::SetHoverObject`).**
+  - `src/Game/CCCreature.cpp` static constants:
+    `g_glowColorHostile[3] = {130.0f/255.0f, 40.0f/255.0f, 40.0f/255.0f}`
+    (0x00C0220C) and `g_glowColorFriendly[3] = {120.0f/255.0f,
+    100.0f/255.0f, 50.0f/255.0f}` (0x00C02218).
+  - `CCCreature::SetGlow(mode)`: 0 → `anim->SetTintColor(&Vector3::Zero(),
+    false)`; 1 → `isHostile.Get() ? g_glowColorHostile :
+    g_glowColorFriendly`; `SetMouseOver(1)` calls `UpdateGlow()`.
+  - `CCObject::UpdateGlow`: `CanGlow()` requires shownInRoom, active and
+    interactive; placeable `trapDetected` → mode 2; `g_objectGlowEnabled != 0`
+    (Tab highlight message) or `mouseOver != 0` or `dragSelectHighlight != 0`
+    or `areaTargetHighlight != 0` → `SetGlow(1)`; else 0.
+  - `CCCreature::CanGlow` additionally requires not dead, `IsPickable()`;
+    `UpdateInteractionMarker` gates the name Floaty on `IsWithinCameraRange()`
+    and `IsObjectNearCameraFocus(this)`.
+  - `GameModeExplore::SetHoverObject` changes `mouseOver` only on the old/new
+    cursor object (calls `SetMouseOver(0/1)`).
+- **Shader implementation of `mml_vTintColor` (installed shader bytecode).**
+  - Instrument `ch1.psh.fxo` (sha256 `75aa3eb4...`, phase 44 extract) and
+    `face0.psh.fxo` (`86c62cb2...`) with `D3DDisassemble`; parse their D3D9
+    CTAB comment: `mml_vTintColor` maps to pixel constant register `c29`
+    (count 1) in `ch1.psh` and `c48` in `face0.psh`; `mml_fOpacityMultiplier`
+    is c27/c47, `g_fGoreThreshold` c30/c49, `mml_vTintMaskColours` c12 count10.
+  - `ch1.asm` lines 217–225 / `face0.asm` lines 409–416:
+    `r0 = (1 - tint.a, 1 - tint.r, 1 - tint.g, 1 - tint.b)`;
+    `r2 = rcp(1 - tint.rgb)`;
+    `sat(colour * r2) * (1 - tint.a)`; then fog blend:
+    `oC0 = (1-alpha)*saturate(colour / (1 - tint.rgb))` before fog blend to
+    `mml_vFogParams` colour by the fog factor.
+  - `Object` `tintColor` is initialized `(0,0,0,0)`
+    (`GraphicsStructures::Object::Object`); `Object::SetTintColor(Vector3*)`
+    writes RGB and preserves `tintColor.w`; `SetTintAlpha` is used separately
+    for room darkness (`CRoom::Show`, `CCPlaceable::AIUpdate`) and
+    `GameModePartyPicker::StageEntry::SetTint`. Glow calls only
+    `SetTintColor`, so tint alpha remains 0: the glow performs a per-channel
+    boost `saturate(colour / (1 - glow.rgb))`, preserving texture/lighting and
+    warming it, not a flat recolour. `ObjectNodeMesh::SetTintColor` clamps
+    each RGB component >=1 to 0.98.
+  - The XML comment in `character.mat.xml` ("alpha acts as the lerp value")
+    describes a different tint intent; the shipped pixel-shader formula above
+    is the implemented one.
+  - Viewer implementation: `DrawItem.glow[4]`; software applies
+    `clamp(clamp(colour/(1-glow.rgb),0,1)*(1-glow.a))` after lighting/tint
+    and before blending; Vulkan push constants extended by `vec4 glow`
+    (112→128 bytes) and `dao_simple.frag` performs the same formula;
+    `ActorBody::draw` sets `{120,100,50}/255` for the hovered body only.
+- **Talk range (`GameModeExplore::PerformActionOnTarget` action 3,
+  `Orders::Talk`, `CSCommandHandler::StartConversationStart`).**
+  - `PerformActionOnTarget` case 3 calls `orders->Talk(selectedId,
+    targetId, empty)`; `Orders::Talk` checks `groupHostility` and queues
+    `COMMAND_TYPE_START_CONVERSATION` (the engine walks the selected creature
+    to the target; it does not reject far targets).
+  - `StartConversationStart`: `float radius = target->GetInteractionRadius()`
+    (from `InteractRadius` template field, `CCObject::ReadFieldFLOAT`; 0 in
+    all sampled shipped `.utc` creature templates); if 0,
+    `distance = max(3.0, AppearanceRadius(creature) + kCreatureReachDistance)`
+    with `kCreatureReachDistance = 1.0f` (`CCCreature.cpp:190`) and
+    `CAppearance::SizeFromAprBase` default radius `0.6f` (overridden by
+    `apr_base.gda` field hash `0xb04db298`, left default) → 3.0 m; adds move
+    subaction 0xf with that stop distance then the conversation subaction 0xc.
+    If radius != 0, it computes an approach point behind the target using
+    `PersonalSpace + radius`.
+  - Because the viewer has no talk-order movement, RMB enforces the same
+    3.0 m stop distance from the target position; the door-style nearest
+    bounds check (3.5 m around door/prop AABB) was the model for near use.
+- **LookAt ownership across dialogue line cuts
+  (`CConversation.cpp:941/1480/1631`, `Cutscene.cpp:2126/2223/3686/4147/4221`,
+  `GameModeDialog.cpp:805–838`).**
+  - `LookAt` lives on each creature (`CCreature::GetLookAt()`) and is reused
+    across conversation lines; `Conversation::Participant` persists for the
+    conversation duration. `EC::Cutscene::Actor::Reset`:
+    `if (p == 0 && lk != 0) { lk->ResetToNeutralNoRestart();
+    lk->StartPartClips(); }` — i.e. it does reset the head when there is no
+    conversation participant, and leaves it alone for participants.
+  - `ActionHeadtracking::Update` firstFrame: `lookAt->Enable()`,
+    `SetTurnSpeedMultiplier(turnSpeed)`, target position; `Reset()` only resets
+    per-action `lookAtTime`/firstFrame. `Actor::UpdateBetweenCategories`
+    invalidates realign flags at t=0 if a headtracking action exists and runs
+    `RealignOrientation`; `Actor::UpdatePose` calls `ResetToNeutral` only when
+    no pose is playing and no transition clip and `previousPose != pose` (pose
+    change), not for an ordinary line swap with the same pose.
+  - Viewer: `continue_cut_lookat_to_next_line` resets
+    `lookat_simulated_time=0`, `lookat_started=false`, `action_track_index=-1`,
+    `action_start=0`, `look_at_time=0`, `action_first_frame=true` while
+    preserving `look.parts[]` rotation/weights, `look.state`, `look.dirty`,
+    `look.eye_offset_rotation` and `eye_hook_model_rotation`; full
+    `reset_cut_lookat()` remains at conversation start/end and static replay.
+- **Contract (phase 44.37).**
+  - `DrawItem.glow[4]` + software/Vulkan shader formula + tests
+    (`render_tests.cpp::test_glow_tint_formula`, `vulkan_render_tests.cpp`
+    glow parity).
+  - Interactive RMB handler checks distance ≤ 3.0 m; prints too-far message;
+    only starts `start_talk_with` when near. Static `--talk` debug remains
+    unrestricted.
+  - Hover glow applied only to the hovered actor body in walk mode and only
+    while no dialogue is active.
+  - **Verified:** `ctest` 41/41; `pytest` 458 passed / 17 skipped;
+    `compare_dialog --limit 200` 0 mismatches; `compare_cutplay --limit 30` 0
+    mismatches; glow pixel diff 4,300 px at 1280×720 (bbox 603,0–926,339);
+    far RMB at 4.77 m prints `talk: bhn100cr_arl_howe is too far (4.77 m >
+    3.0 m)`, near RMB at 1.85 m opens line 0; `DAO_LOOKAT_DEBUG=1` line 0→11
+    shows `lookat new action OWNER track=7 state=1` (state preserved instead
+    of reset to 0).
+  - **Open:** hostile glow colour is defined/testable but no hostility
+    simulation selects it in viewer; placeables still use the earlier
+    blue-violet highlight approximation (their exact decomp blue is
+    `{70,70,170}/255`, mode 2 red `{130,40,40}/255`); hover name visibility
+    still uses the 20 m ray cutoff rather than `IsObjectNearCameraFocus`; no
+    auto-walk to distant talk targets; LookAt state is not carried across
+    non-cut lines (no cut actor exists there).
+

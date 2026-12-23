@@ -9,6 +9,7 @@ layout(push_constant) uniform PushConstants {
   vec4 colour;
   vec4 flags;
   vec4 info;
+  vec4 glow;  // mml_vTintColor: rgb glow denominator, a = 1 - tint alpha
 } push;
 
 layout(set = 1, binding = 0) uniform sampler2D diffuse;
@@ -43,5 +44,12 @@ void main() {
       base = texel.rgb * tint;
     }
   }
-  out_colour = vec4(base * in_light * in_lightmap, out_alpha);
+  vec3 shaded = base * in_light * in_lightmap;
+  // Character material mml_vTintColor (ch1.psh c29 / face0.psh c48):
+  // (1 - tint.a) * saturate(colour / (1 - tint.rgb)).
+  const vec3 tint_denominator = max(vec3(1.0) - clamp(push.glow.rgb, vec3(0.0), vec3(0.98)),
+                                    vec3(1.0e-5));
+  shaded = clamp(shaded / tint_denominator, vec3(0.0), vec3(1.0)) *
+           clamp(1.0 - push.glow.a, 0.0, 1.0);
+  out_colour = vec4(shaded, out_alpha);
 }

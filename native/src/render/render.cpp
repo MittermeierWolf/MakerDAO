@@ -562,12 +562,6 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
                 std::clamp(raw + (tinted_value - raw) * weight, 0.0F, 255.0F));
           };
           colour = Color{blend(texel[0], 0), blend(texel[1], 1), blend(texel[2], 2), 255};
-          depth_[offset] = depth;
-          color_[offset * 4 + 0] = colour.r;
-          color_[offset * 4 + 1] = colour.g;
-          color_[offset * 4 + 2] = colour.b;
-          color_[offset * 4 + 3] = 255;
-          continue;
         }
         // Lighting belongs here too: this branch used to multiply by the tint
         // only, so every textured surface came out unlit while the GPU path
@@ -586,6 +580,20 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
                        static_cast<std::uint8_t>(std::clamp(item.colour.g * light * lm[1], 0.0F, 255.0F)),
                        static_cast<std::uint8_t>(std::clamp(item.colour.b * light * lm[2], 0.0F, 255.0F)),
                        255};
+      }
+      if (item.glow[0] != 0.0F || item.glow[1] != 0.0F || item.glow[2] != 0.0F ||
+          item.glow[3] != 0.0F) {
+        const float alpha_factor = std::clamp(1.0F - item.glow[3], 0.0F, 1.0F);
+        auto boost = [&](std::uint8_t channel, int slot) {
+          const float denominator = 1.0F - std::clamp(item.glow[slot], 0.0F, 0.98F);
+          const float value = static_cast<float>(channel) / 255.0F;
+          const float division =
+              denominator > 1.0E-5F ? value / denominator : value;
+          return static_cast<std::uint8_t>(
+              std::clamp(std::clamp(division, 0.0F, 1.0F) * alpha_factor, 0.0F, 1.0F) * 255.0F);
+        };
+        colour = Color{boost(colour.r, 0), boost(colour.g, 1), boost(colour.b, 2),
+                       colour.a};
       }
       if (item.blend == Blend::Additive) {
         if (texel_alpha == 0) {

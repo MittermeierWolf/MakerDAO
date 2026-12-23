@@ -1141,3 +1141,59 @@ line.
   `pose_<N>`/transition clips only (action clips still restart with each line
   cut, as `CutscenePlayer` creates a fresh line cut). Plot progress beyond
   character generation remains open.
+
+## Phase 44.37 — NPC hover glow, talk range, persistent LookAt across lines
+
+- **Hover glow (exact engine values/shader formula).** `CCCreature::SetGlow(1)`
+  uses `g_glowColorFriendly = {120/255, 100/255, 50/255}` (hostile `{130/255,
+  40/255, 40/255}`); `GameModeExplore::SetHoverObject` → `SetMouseOver` →
+  `UpdateGlow`/`SetGlow` drives it. The character shader's `mml_vTintColor`
+  (CTAB register **c29** in `ch1.psh.fxo`, **c48** in `face0.psh.fxo`)
+  applies `(1 - tint.a) * saturate(colour / (1 - tint.rgb))` after lighting;
+  `Object::SetTintColor` leaves the object's tint alpha at 0, so the friendly
+  glow boosts the actor's lit colour by `1/(1 - {120,100,50}/255)` per channel
+  (warm brightening, textures preserved). `DrawItem.glow[4]` implements the
+  formula in both the software and Vulkan backends (push constants grown to
+  128 bytes; `dao_simple.vert`/`.frag` match); `ActorBody::draw(..., glow)`
+  applies the friendly pair only to the hovered walk-mode NPC (disabled during
+  dialogue). Verified `glow_hover.bmp` vs `glow_nohover.bmp` (1280×720): 4,300
+  pixels >3/255 change, bbox (603,0)-(926,339), sum RGB Δ
+  (+113320,+33538,-3684), the orange name tag unchanged in position; render
+  and Vulkan tests pin the formula (`100,150,200` → `188,246,248`-range warm
+  boost).
+- **Right-click talk requires proximity.** `GameModeExplore::
+  PerformActionOnTarget(action 3)` → `Orders::Talk` →
+  `CCCreature::QueueStartConversation`; `CSCommandHandler::StartConversationStart`
+  computes a walk-up distance `max(3.0, appearance radius 0.6 +
+  kCreatureReachDistance 1.0) = 3.0 m` when the target has no `.utc`
+  `InteractRadius` (the shipped creature templates sampled carry no such
+  field). Because the viewer has no talk-order pathing, RMB now starts the
+  conversation only when the player is within 3.0 m of the hovered NPC and
+  otherwise prints `talk: <tag> is too far (X m > 3.0 m)` and does nothing
+  (same near-check style as door `E`, but measured to the NPC centre as
+  `StartConversationStart` does). Verified: far spawn `(-40.5,-8)` at 4.77 m
+  logs too far and no conversation; near spawn `(-39.2,-5.2)` at 1.85 m opens
+  `bhn100cr_arlhowe` line 0.
+- **Head LookAt state persists across dialogue line cuts.** The creature's
+  `LookAt` is engine state on the creature/conversation participant;
+  `EC::Cutscene::Actor::Reset` clears to neutral only when
+  `FindConversationParticipant() == 0`, and `ActionHeadtracking::Update`'s
+  first frame only enables/sets speed/target. The viewer previously called
+  `reset_cut_lookat()` at the end and start of every line, snapping the
+  head/eye controller to identity; it now keeps `LookAtState` (controller
+  rotation, blend weights, `eyeOffsetRotation`) across lines, resets only the
+  per-line action clock/track index (`continue_cut_lookat_to_next_line`), and
+  calls the full reset only on conversation start/end or static cut replay.
+  `DAO_LOOKAT_DEBUG=1` on Arl Howe line 0→11 now logs `lookat new action
+  OWNER ... state=1` (previously the reset forced `state=0` and identity
+  rotation); eye-offset realign follows the engine's category-20 rules.
+- **Verified:** `ctest` 41/41 (incl. new render/Vulkan glow tests); `pytest`
+  458 passed / 17 skipped; `compare_dialog --limit 200` 0 mismatches;
+  `compare_cutplay --limit 30` 0 mismatches; far/near RMB and glow pixel checks
+  above.
+- **Open:** hostile glow colour is implemented in the shader/test data but the
+  viewer has no combat hostility simulation so it always uses the friendly
+  colour; hover glow is for walk-mode NPCs only (not placeables, whose
+  blue-violet highlight remains the earlier approximation); LookAt state is
+  per body and not reset on non-cut line gaps; remaining phase 44.36 opens
+  (`ambientAnimPattern`, action-clip continuity, VM plot manager) unchanged.

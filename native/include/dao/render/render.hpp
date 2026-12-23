@@ -111,6 +111,11 @@ struct DrawItem {
   /// Hair shells store a strand/luminance map, not a diffuse: use the texel's
   /// brightness as detail and take the hue from ``tint``.
   bool tint_luminance = false;
+  /// Object tint/glow: the engine character shader computes
+  /// ``(1 - glow.a) * saturate(colour / (1 - glow.rgb))`` after lighting
+  /// (``mml_vTintColor`` in ``ch1.psh``/``face0.psh``; CTAB register c29/c48;
+  /// ``SelectCharacter.mat`` comment). All-zero means no change.
+  float glow[4] = {0.0F, 0.0F, 0.0F, 0.0F};
   /// Optional label for diagnostics (``DAO_PIXEL_DEBUG``), never used for shading.
   const char* debug_name = nullptr;
   /// Drop texels with zero alpha. DAO materials decide blending by state, and
