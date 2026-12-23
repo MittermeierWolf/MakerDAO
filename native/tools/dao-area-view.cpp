@@ -2452,7 +2452,8 @@ struct CharacterLightSet {
   int room_id = -1;
   std::array<float, 3> anchor{};
   bool has_anchor = false;
-  std::vector<CharacterPointLight> lights;
+  std::vector<CharacterPointLight> lights;        // affectDomain 1 (figure lights)
+  std::vector<CharacterPointLight> level_lights;  // affectDomain != 1 (level static)
   std::array<float, 4> ambient{0.0F, 0.0F, 0.0F, 1.0F};
   bool has_ambient = false;
 };
@@ -2507,10 +2508,11 @@ std::vector<CharacterLightSet> character_light_sets;
 void collect_character_point_lights(const dao::gff4::Value4& value,
                                     const std::array<float, 3>& base,
                                     std::vector<CharacterPointLight>& out,
-                                    CharacterLightSet* ambient_target = nullptr) {
+                                    CharacterLightSet* ambient_target = nullptr,
+                                    std::vector<CharacterPointLight>* level_out = nullptr) {
   if (value.kind == dao::gff4::ValueKind::list) {
     for (const auto& item : value.list) {
-      collect_character_point_lights(item, base, out, ambient_target);
+      collect_character_point_lights(item, base, out, ambient_target, level_out);
     }
     return;
   }
@@ -2544,7 +2546,7 @@ void collect_character_point_lights(const dao::gff4::Value4& value,
     const int domain = domain_field == nullptr
                            ? 0
                            : static_cast<int>(gff4_number(domain_field->value));
-    if (!is_static || radius <= 0.0F || domain != 1) {
+    if (!is_static || radius <= 0.0F || (domain != 1 && level_out == nullptr)) {
       return;
     }
     CharacterPointLight light;
@@ -2562,14 +2564,18 @@ void collect_character_point_lights(const dao::gff4::Value4& value,
       light.position[index] = base[index] + local[index];
     }
     light.reach = radius;
-    out.push_back(light);
+    if (domain == 1) {
+      out.push_back(light);
+    } else {
+      level_out->push_back(light);
+    }
     return;
   }
   if (tag == "trsl") {
     return;
   }
   for (const auto& field : structure.fields) {
-    collect_character_point_lights(field.value, base, out, ambient_target);
+    collect_character_point_lights(field.value, base, out, ambient_target, level_out);
   }
 }
 
@@ -2588,35 +2594,63 @@ void collect_character_point_lights(const dao::gff4::Value4& value,
 /// room; each room's three ``Char_*`` lights are then evaluated in world space.
 void apply_character_lighting(dao::render::DrawItem& item, const Mat4& world,
                               const std::array<double, 3>& actor_render_position,
-                              const std::array<double, 3>& actor_area_position) {
+                              const std::array<double, 3>& actor_area_position,
+                              bool cut_actor = false) {
   if (character_light_sets.empty()) {
     return;
   }
   const CharacterLightSet* best = nullptr;
   const int actor_room = collision_room_at(actor_area_position[0], actor_area_position[1],
                                            actor_area_position[2]);
-  if (actor_room >= 0) {
-    for (const auto& set : character_light_sets) {
-      if (set.room_id == actor_room && !set.lights.empty()) {
-        best = &set;
-        break;
-      }
+  bool use_level_lights = false;
+  // Walking creatures are rendered with flag 0x4000: ChooseForMoving picks the
+  // room's affectDomain-1 figure lights (`_lc`). Cutscene actors are level
+  // objects: ChooseForLevel normally uses the room's affectDomain!=1
+  // levelStatic lights (`_ll`); when a room only has figure lights, those still
+  // apply. Prefer figure lights when present so existing validated rooms keep
+  // their look, and fall back to the room's level lights in rooms without `_lc`.
+  const auto find_room_set = [&](bool level) -> const CharacterLightSet* {
+    if (actor_room < 0) {
+      return nullptr;
     }
-  }
-  if (best == nullptr) {
-    float best_distance = std::numeric_limits<float>::max();
     for (const auto& set : character_light_sets) {
-      if (set.lights.empty()) {
+      if (set.room_id != actor_room) {
         continue;
       }
-      const float dx = set.anchor[0] - static_cast<float>(actor_render_position[0]);
-      const float dy = set.anchor[1] - static_cast<float>(actor_render_position[1]);
-      const float dz = set.anchor[2] - static_cast<float>(actor_render_position[2]);
-      const float distance = dx * dx + dy * dy + dz * dz;
-      if (distance < best_distance) {
-        best_distance = distance;
-        best = &set;
+      if ((level ? !set.level_lights.empty() : !set.lights.empty())) {
+        return &set;
       }
+    }
+    return nullptr;
+  };
+  best = find_room_set(false);
+  if (best == nullptr && cut_actor) {
+    best = find_room_set(true);
+    use_level_lights = best != nullptr;
+  }
+  if (best == nullptr) {
+    const auto nearest = [&](bool level) -> const CharacterLightSet* {
+      const CharacterLightSet* closest = nullptr;
+      float best_distance = std::numeric_limits<float>::max();
+      for (const auto& set : character_light_sets) {
+        if (level ? set.level_lights.empty() : set.lights.empty()) {
+          continue;
+        }
+        const float dx = set.anchor[0] - static_cast<float>(actor_render_position[0]);
+        const float dy = set.anchor[1] - static_cast<float>(actor_render_position[1]);
+        const float dz = set.anchor[2] - static_cast<float>(actor_render_position[2]);
+        const float distance = dx * dx + dy * dy + dz * dz;
+        if (distance < best_distance) {
+          best_distance = distance;
+          closest = &set;
+        }
+      }
+      return closest;
+    };
+    best = nearest(false);
+    if (best == nullptr && cut_actor) {
+      best = nearest(true);
+      use_level_lights = best != nullptr;
     }
   }
   if (best == nullptr) {
@@ -2625,9 +2659,10 @@ void apply_character_lighting(dao::render::DrawItem& item, const Mat4& world,
   item.world = world;
   item.world_lit = true;
   item.lighting = dao::render::WorldLighting{};
-  item.lighting.count = static_cast<int>(std::min<std::size_t>(best->lights.size(), 3));
+  const auto& source_lights = use_level_lights ? best->level_lights : best->lights;
+  item.lighting.count = static_cast<int>(std::min<std::size_t>(source_lights.size(), 3));
   for (int index = 0; index < item.lighting.count; ++index) {
-    const auto& source = best->lights[static_cast<std::size_t>(index)];
+    const auto& source = source_lights[static_cast<std::size_t>(index)];
     auto& destination = item.lighting.lights[index];
     for (std::size_t component = 0; component < 3; ++component) {
       destination.position[component] = source.position[component];
@@ -2644,6 +2679,11 @@ void apply_character_lighting(dao::render::DrawItem& item, const Mat4& world,
   item.lighting.ambient[1] = 0.0F;
   item.lighting.ambient[2] = 0.0F;
   item.lighting.ambient[3] = 1.0F;
+  if (use_level_lights && best->has_ambient) {
+    for (int channel = 0; channel < 3; ++channel) {
+      item.lighting.ambient[channel] = best->ambient[static_cast<std::size_t>(channel)];
+    }
+  }
   if (std::getenv("DAO_LIGHT_DEBUG") != nullptr) {
     std::fprintf(stderr, "char lights %s anchor %.2f %.2f %.2f count=%d ambient=%.3f\n",
                  best->entry.c_str(), best->anchor[0], best->anchor[1], best->anchor[2],
@@ -4279,6 +4319,8 @@ struct Accumulator {
     std::vector<dao::render::MeshData> live;
     std::vector<dao::render::DrawItem> items;
     Mat4 world{};
+    Mat4 home_world{};
+    std::string source_tag;
     const dao::world::Skeleton* skeleton = nullptr;
     const dao::world::Animation* clip = nullptr;
     double animation_time = 0.0;
@@ -4989,7 +5031,8 @@ struct Accumulator {
         item.normals = normal_matrix;
         apply_character_lighting(item, world,
                                  {world.m[12], world.m[13], world.m[14]},
-                                 {world.m[12], -world.m[14], world.m[13]});
+                                 {world.m[12], -world.m[14], world.m[13]},
+                                 cut_actor_index >= 0);
         if (!palette.empty()) {
           item.palette = palette.data();
           item.palette_size = palette.size();
@@ -5737,6 +5780,7 @@ void merge_talk_table(const std::filesystem::path& path, TalkTexts& texts) {
 /// node offers more than one.
 struct Dialogue {
   std::string title;
+  std::string owner_tag;
   dao::content::DialogFile file;  ///< kept alive: the session points into it
   std::unique_ptr<dao::content::DialogSession> session;
   bool open = false;
@@ -5769,6 +5813,7 @@ bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& tex
   const auto dialog_payload = manager.read(conversation + ".dlg");
   dialogue.file = dao::content::read_dlg_bytes(dialog_payload, conversation);
   const std::string owner = object.tag.value_or(std::string{"OWNER"});
+  dialogue.owner_tag = owner;
   const std::uint32_t start = dialogue.file.roots.empty() ? 0 : dialogue.file.roots.front();
   dialogue.session = std::make_unique<dao::content::DialogSession>(dialogue.file, texts, start,
                                                                    owner);
@@ -7090,6 +7135,23 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // template and a synthetic creature is spawned with the cut actor's tag.
     std::vector<AreaObject> cut_role_objects;
     std::set<const AreaObject*> synthetic_cut_objects;
+    // Walk mode keeps a hidden ActorBody for the cut-only ``PLAYER`` role so a
+    // conversation's embedded cut scene can bind the player without rebuilding
+    // the area. It is never drawn as an ambient NPC.
+    AreaObject dialog_player_object;
+    bool dialog_player_spawned = false;
+    if (interactive && !player_template.empty() && !cut_requested) {
+      dialog_player_object.kind = "creature";
+      dialog_player_object.template_resref = player_template;
+      if (dialog_player_object.template_resref->size() > 4 &&
+          dialog_player_object.template_resref->substr(
+              dialog_player_object.template_resref->size() - 4) == ".utc") {
+        dialog_player_object.template_resref->resize(
+            dialog_player_object.template_resref->size() - 4);
+      }
+      dialog_player_object.tag = "PLAYER";
+      dialog_player_spawned = true;
+    }
     std::vector<std::pair<std::string, std::string>> effective_roles = cut_roles;
     if (cut_requested && !player_template.empty()) {
       effective_roles.emplace_back("PLAYER", player_template);
@@ -7823,6 +7885,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     std::size_t bound = 0;
     int unreadable_models = 0;
     std::size_t parts = 0;
+    if (dialog_player_spawned) {
+      creatures.insert(creatures.begin(), &dialog_player_object);
+    }
     for (const auto* object : creatures) {
       if (static_cast<int>(placed) >= limit) {
         break;
@@ -8030,6 +8095,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       if (live_actor) {
         live_body = std::make_unique<ActorBody>();
         live_body->world = world;
+        live_body->home_world = world;
+        live_body->source_tag = object->tag.value_or("");
         live_body->look_at = look_at_resources ? &*look_at_resources : nullptr;
         live_body->hair_tint = morph.hair_tint;
         live_body->skin_tint = morph.skin_tint;
@@ -8427,6 +8494,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       }
       if (any) {
         ++bound;
+      }
+    }
+    if (dialog_player_spawned) {
+      creatures.erase(std::remove(creatures.begin(), creatures.end(), &dialog_player_object),
+                      creatures.end());
+      for (auto& body : animated_actors) {
+        if (body->source_tag == "PLAYER") {
+          body->cut_actor_visible = false;
+        }
       }
     }
 
@@ -9197,11 +9273,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                         target->room_id = layout_room_id;
                       }
                       std::vector<CharacterPointLight> lights;
+                      std::vector<CharacterPointLight> level_lights;
                       dao::gff4::Value4 root;
                       root.kind = dao::gff4::ValueKind::struct_value;
                       root.structure = light_document.top_level;
-                      collect_character_point_lights(root, {0.0F, 0.0F, 0.0F}, lights, target);
-                      if (!lights.empty() || target->has_ambient) {
+                      collect_character_point_lights(root, {0.0F, 0.0F, 0.0F}, lights, target,
+                                                     &level_lights);
+                      if (!lights.empty() || !level_lights.empty() || target->has_ambient) {
                         const Mat4 light_world = Mat4::multiply(
                             y_up_to_z_up(), room_model_matrix(layout, model, room_scale));
                         if (!target->has_anchor) {
@@ -9213,15 +9291,27 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                           light.position = transform_point(light_world, light.position);
                           target->lights.push_back(light);
                         }
+                        for (auto light : level_lights) {
+                          light.position = transform_point(light_world, light.position);
+                          target->level_lights.push_back(light);
+                        }
                         if (std::getenv("DAO_LIGHT_DEBUG") != nullptr) {
                           std::cerr << "char light set " << layout.entry << " room "
                                     << target->room_id << ' ' << model.file
                                     << " anchor " << target->anchor[0] << ' '
                                     << target->anchor[1] << ' ' << target->anchor[2]
-                                    << " lights " << target->lights.size() << " ambient "
+                                    << " lights " << target->lights.size() << " level "
+                                    << target->level_lights.size() << " ambient "
                                     << (target->has_ambient ? 1 : 0) << '\n';
                           for (const auto& light : target->lights) {
                             std::cerr << "  light " << light.position[0] << ' '
+                                      << light.position[1] << ' ' << light.position[2]
+                                      << " reach " << light.reach << " colour "
+                                      << light.colour[0] << ' ' << light.colour[1] << ' '
+                                      << light.colour[2] << '\n';
+                          }
+                          for (const auto& light : target->level_lights) {
+                            std::cerr << "  level light " << light.position[0] << ' '
                                       << light.position[1] << ' ' << light.position[2]
                                       << " reach " << light.reach << " colour "
                                       << light.colour[0] << ' ' << light.colour[1] << ' '
@@ -10760,6 +10850,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // same anchor ``--walk-test`` uses), otherwise the area centre converted
     // back from the renderer's Y-up space.
     PlayerBody player_body;
+    bool suppress_player_body = false;
     std::array<double, 3> player_start{0.0, 0.0, 0.0};
     double spawn_yaw = 0.0;
     if (!spawn_waypoint.empty()) {
@@ -10886,7 +10977,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       for (const auto& door : doors) {
         door.draw(backend, view_projection);
       }
-      player_body.draw(backend, view_projection);
+      if (!suppress_player_body) {
+        player_body.draw(backend, view_projection);
+      }
 
       // Hover highlight: project each usable placeable's world AABB into the
       // current frame and draw a slight blue overlay when the cursor is over it.
@@ -11471,7 +11564,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       bool tilt_down = false;
       bool running = true;
       int frame = 0;
-      const bool cut_playback = cut_requested && cut_scene_data.has_value();
+      bool dialogue_cut_active = false;
+      double dialogue_cut_duration = 0.0;
+      bool cut_playback = cut_requested && cut_scene_data.has_value();
       double cut_play_time = cut_time;
       std::set<std::pair<std::size_t, std::size_t>> cut_voice_triggered;
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
@@ -11531,6 +11626,359 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         return talk_texts;
       };
+      // A conversation line can carry its own cut scene: either an embedded
+      // ``CUT `` struct in the .dlg line (the common case) or a ``CUTR`` resref
+      // naming <resref>.cut. The game plays it with the authored stage camera
+      // and actor animation, then returns to the dialogue line. Reuse the cut
+      // playback state/lambdas so walk dialogue gets the same camera, poses,
+      // FaceFX and voice as ``--cut``.
+      const auto end_dialogue_cut = [&]() {
+        if (!dialogue_cut_active) {
+          return;
+        }
+        dialogue_cut_active = false;
+        cut_playback = false;
+        cut_requested = false;
+        suppress_player_body = false;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+        if (cut_audio) {
+          cut_audio->stop();
+        }
+#endif
+        for (auto& body : animated_actors) {
+          if (!body) {
+            continue;
+          }
+          body->cut_actor_index = -1;
+          body->cut_actor_tag.clear();
+          body->cut_layers.clear();
+          body->use_cut_layers = false;
+          body->cut_actor_visible = body->source_tag != "PLAYER";
+          body->world = body->home_world;
+          body->face_pose.clear();
+          body->face_level = 0;
+          body->face_bindings.clear();
+          body->face_blueprint = nullptr;
+          if (body->clip != nullptr) {
+            body->set_animation_time(body->ambient_base_time);
+            body->advance_animation(0.0);
+          }
+        }
+        reset_cut_lookat();
+        cut_scene_data.reset();
+        cut_stage_data.reset();
+        cut_sample.reset();
+        cut_has_stage = false;
+        cut_actor_by_tag.clear();
+        cut_actor_by_suffix.clear();
+        cut_cub_nodes.clear();
+        cut_actor_heights.clear();
+        cut_voice_triggered.clear();
+        cut_play_last_line = 0;
+        cut_play_time = 0.0;
+        cut_time = 0.0;
+        dialogue_cut_duration = 0.0;
+      };
+      const auto maybe_start_dialogue_cut = [&]() {
+        if (dialogue_cut_active || !dialogue.active()) {
+          return;
+        }
+        const std::uint32_t node = dialogue.session->node();
+        if (node >= dialogue.file.lines.size()) {
+          return;
+        }
+        const auto& line = dialogue.file.lines[node];
+        if (line.cut_kind.empty()) {
+          return;
+        }
+        std::optional<dao::world::CutScene> scene;
+        std::string cut_label;
+        try {
+          if (line.cut_kind == "embedded" && line.cut_struct) {
+            cut_label = dialogue.title + ":line" + std::to_string(node);
+            scene = dao::world::parse_cut_structure(*line.cut_struct, cut_label);
+          } else if (line.cut_kind == "resref" && !line.cut_resref.empty()) {
+            std::string entry = line.cut_resref;
+            if (entry.size() < 4 || entry.substr(entry.size() - 4) != ".cut") {
+              entry += ".cut";
+            }
+            cut_label = entry;
+            const auto resolution = manager.resolve(entry);
+            if (resolution.missing()) {
+              std::printf("dialog cut: missing %s for %s line %u\n", entry.c_str(),
+                          dialogue.title.c_str(), node);
+              std::fflush(stdout);
+              return;
+            }
+            if (resolution.winner->version && *resolution.winner->version == "V2.2") {
+              std::printf("dialog cut: %s is protected V2.2 content, skipped\n", entry.c_str());
+              std::fflush(stdout);
+              return;
+            }
+            scene = dao::world::parse_cut(manager.read_resolution(resolution),
+                                          resolution.winner->name);
+          }
+        } catch (const std::exception& error) {
+          std::printf("dialog cut: %s line %u not loaded: %s\n", dialogue.title.c_str(), node,
+                      error.what());
+          std::fflush(stdout);
+          return;
+        }
+        if (!scene.has_value()) {
+          return;
+        }
+        if (!scene->area.empty() && !area_name.empty() &&
+            lower_text(scene->area) != lower_text(area_name)) {
+          std::printf("dialog cut: %s targets area %s, current area %s; skipping\n",
+                      cut_label.c_str(), scene->area.c_str(), area_name.c_str());
+          std::fflush(stdout);
+          return;
+        }
+        cut_scene_data = std::move(*scene);
+        const auto& loaded = *cut_scene_data;
+        const std::string area_for_stage = loaded.area.empty() ? area_name : loaded.area;
+        const std::string stage_tag =
+            line.stage_name.empty() ? loaded.stage : line.stage_name;
+        if (line.stage_at_current_location) {
+          // CutscenePlayer::SetStageByTag with stageAtCurrentLocation: place the
+          // stage at the speaking participant's position, facing away from the
+          // party leader (direction = leader - speaker; Vector3::ToAngle).
+          std::string speaker = lower_text(line.speaker);
+          if (speaker.empty() || speaker == "owner") {
+            speaker = lower_text(dialogue.owner_tag);
+          }
+          std::optional<std::array<double, 3>> speaker_pos;
+          if (speaker == "player") {
+            speaker_pos = std::array<double, 3>{player_x, player_y, player_z};
+          } else {
+            for (const auto* object : creatures) {
+              if (lower_text(object->tag.value_or("")) == speaker) {
+                speaker_pos = object->position;
+                break;
+              }
+            }
+          }
+          if (!speaker_pos.has_value()) {
+            std::printf("dialog cut: %s line %u speaker '%s' not in area; skipping\n",
+                        dialogue.title.c_str(), node, line.speaker.c_str());
+            std::fflush(stdout);
+            cut_scene_data.reset();
+            return;
+          }
+          double dir_x = player_x - (*speaker_pos)[0];
+          double dir_y = player_y - (*speaker_pos)[1];
+          const double length = std::hypot(dir_x, dir_y);
+          if (length > 1.0e-6) {
+            dir_x /= length;
+            dir_y /= length;
+          } else {
+            dir_x = 0.0;
+            dir_y = 1.0;
+          }
+          const double angle = std::atan2(-dir_x, dir_y);
+          cut_stage_placement.position = *speaker_pos;
+          cut_stage_placement.orientation = {0.0, 0.0, std::sin(angle * 0.5),
+                                             std::cos(angle * 0.5)};
+          cut_stage_placement.name = stage_tag;
+        } else {
+          cut_stage_placement =
+              dao::world::stage_world_placement(manager, area_for_stage, stage_tag);
+          if (!line.stage_name.empty() && cut_stage_placement.name.empty()) {
+            std::printf("dialog cut: stage '%s' is not placed in area %s; skipping %s line %u\n",
+                        stage_tag.c_str(), area_for_stage.c_str(), dialogue.title.c_str(), node);
+            std::fflush(stdout);
+            cut_scene_data.reset();
+            return;
+          }
+        }
+        if (std::getenv("DAO_CUT_DEBUG") != nullptr) {
+          std::fprintf(stderr,
+                       "dialog cut area='%s' current='%s' stage='%s' tag='%s' "
+                       "at_location=%d placement='%s' (%.3f,%.3f,%.3f)\n",
+                       loaded.area.c_str(), area_name.c_str(), loaded.stage.c_str(),
+                       stage_tag.c_str(), line.stage_at_current_location ? 1 : 0,
+                       cut_stage_placement.name.c_str(), cut_stage_placement.position[0],
+                       cut_stage_placement.position[1], cut_stage_placement.position[2]);
+        }
+        dao::world::Stage stage;
+        cut_has_stage = dao::world::load_stage(manager, loaded.stage, stage);
+        cut_stage_data.reset();
+        if (cut_has_stage) {
+          cut_stage_data = std::move(stage);
+        }
+        cut_cub_nodes.clear();
+        if (!loaded.cub.empty()) {
+          std::string cub_entry = loaded.cub;
+          if (cub_entry.size() < 4 ||
+              (cub_entry.substr(cub_entry.size() - 4) != ".cub" &&
+               cub_entry.substr(cub_entry.size() - 4) != ".dlb")) {
+            cub_entry += ".cub";
+          }
+          const auto cub_resolution = manager.resolve(cub_entry);
+          if (!cub_resolution.missing()) {
+            try {
+              const auto tree = dao::world::parse_cub(manager.read_resolution(cub_resolution),
+                                                      cub_resolution.winner->name);
+              for (const auto& cub_node : tree.nodes) {
+                cut_cub_nodes.emplace(lower_text(cub_node.name), cub_node);
+              }
+            } catch (const std::exception&) {
+            }
+          }
+        }
+        cut_actor_heights.assign(loaded.actors.size(), 1.75);
+        cut_sample = dao::world::sample_playback(
+            loaded, 0.0, cut_has_stage ? &*cut_stage_data : nullptr, cut_stage_placement,
+            cut_ground_height, cut_actor_height, conversation_turn_offset);
+        cut_actor_by_tag.clear();
+        cut_actor_by_suffix.clear();
+        cut_actor_tag_cursor.clear();
+        cut_actor_suffix_cursor.clear();
+        for (std::size_t index = 0; index < cut_sample->actors.size(); ++index) {
+          const auto& actor = cut_sample->actors[index];
+          cut_actor_by_tag[lower_text(actor.tag)].push_back(index);
+          const auto colon = actor.tag.find(':');
+          if (colon != std::string::npos) {
+            cut_actor_by_suffix[lower_text(actor.tag.substr(colon + 1))].push_back(index);
+          }
+        }
+        std::map<std::string, ActorBody*> bodies_by_tag;
+        for (auto& body : animated_actors) {
+          if (!body) {
+            continue;
+          }
+          body->cut_actor_index = -1;
+          body->cut_actor_tag.clear();
+          body->cut_layers.clear();
+          body->use_cut_layers = false;
+          body->cut_actor_visible = body->source_tag != "PLAYER";
+          body->world = body->home_world;
+          body->face_pose.clear();
+          body->face_level = 0;
+          body->face_bindings.clear();
+          body->face_blueprint = nullptr;
+          const std::string tag = lower_text(body->source_tag);
+          if (!tag.empty()) {
+            bodies_by_tag.emplace(tag, body.get());
+          }
+        }
+        reset_cut_lookat();
+        const std::string owner_tag = lower_text(dialogue.owner_tag);
+        const auto find_body = [&](const std::string& tag) -> ActorBody* {
+          const auto it = bodies_by_tag.find(lower_text(tag));
+          return it == bodies_by_tag.end() ? nullptr : it->second;
+        };
+        std::size_t bound = 0;
+        for (std::size_t index = 0; index < loaded.actors.size(); ++index) {
+          const auto& actor = loaded.actors[index];
+          const std::string tag = lower_text(actor.tag);
+          const std::string mapping = lower_text(actor.mapping_tag);
+          ActorBody* body = nullptr;
+          if (mapping == "owner" || tag == "owner" || tag.rfind("owner:", 0) == 0 ||
+              tag.rfind("owner_", 0) == 0) {
+            body = find_body(owner_tag);
+          }
+          if (body == nullptr &&
+              (mapping == "player" || tag == "player" || tag.rfind("player", 0) == 0 ||
+               tag.rfind("henchman:player", 0) == 0)) {
+            body = find_body("PLAYER");
+          }
+          if (body == nullptr && !mapping.empty() && mapping != "owner" && mapping != "player") {
+            body = find_body(mapping);
+          }
+          if (body == nullptr) {
+            body = find_body(tag);
+          }
+          if (body == nullptr) {
+            const auto colon = tag.find(':');
+            if (colon != std::string::npos) {
+              body = find_body(tag.substr(colon + 1));
+            }
+          }
+          if (body == nullptr && !actor.creature.empty()) {
+            body = find_body(actor.creature);
+          }
+          if (body == nullptr) {
+            continue;
+          }
+          body->cut_actor_index = static_cast<int>(index);
+          body->cut_actor_tag = actor.tag;
+          body->cut_actor_visible = true;
+          if (!body->facial_blueprint_name.empty() && body->skeleton != nullptr) {
+            if (const auto* blueprint = face_blueprint_for(body->facial_blueprint_name)) {
+              bind_face_rig(*body, *blueprint);
+            }
+          }
+          ++bound;
+        }
+        // Embedded line cuts carry CutsceneRunTime (usually the spoken-line
+        // length, e.g. 2.78 s). Only fall back to the last finite track end when
+        // it is absent; track ends use a 1e10 sentinel (and camera shake tracks
+        // may span 60 s), so those must not extend a dialogue line.
+        double duration = 0.0;
+        if (loaded.duration > 0.0 && loaded.duration < 1000.0) {
+          duration = loaded.duration;
+        } else {
+          for (const auto& actor : loaded.actors) {
+            for (const auto& track : actor.tracks) {
+              if (track.end > 0.0 && track.end < 1000.0) {
+                duration = std::max(duration, track.end + 0.25);
+              }
+            }
+          }
+        }
+        if (duration <= 0.05) {
+          duration = 5.0;
+        }
+        dialogue_cut_duration = duration;
+        cut_play_time = 0.0;
+        cut_time = 0.0;
+        cut_voice_triggered.clear();
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+        cut_voice_pcm.clear();
+#endif
+        cut_play_last_line = 0;
+        lookat_started = false;
+        cut_playback = true;
+        cut_requested = true;
+        dialogue_cut_active = true;
+        suppress_player_body = true;
+        cut_sample = dao::world::sample_playback(
+            loaded, 0.0, cut_has_stage ? &*cut_stage_data : nullptr, cut_stage_placement,
+            cut_ground_height, cut_actor_height, conversation_turn_offset);
+        simulate_lookat_to(0.0);
+        refresh_cut_bodies_final(*cut_sample, 0.0);
+        if (std::getenv("DAO_CUT_DEBUG") != nullptr) {
+          std::fprintf(stderr,
+                       "dialog cut camera=(%.2f,%.2f,%.2f) ori=(%.2f,%.2f,%.2f,%.2f) fov=%.1f "
+                       "slots=%zu\n",
+                       cut_sample->camera_position[0], cut_sample->camera_position[1],
+                       cut_sample->camera_position[2], cut_sample->camera_orientation[0],
+                       cut_sample->camera_orientation[1], cut_sample->camera_orientation[2],
+                       cut_sample->camera_orientation[3], cut_sample->camera_fov,
+                       cut_sample->actors.size());
+          for (std::size_t ai = 0; ai < cut_sample->actors.size(); ++ai) {
+            const auto& as = cut_sample->actors[ai];
+            std::fprintf(stderr, "  cut slot %zu %s pos=(%.2f,%.2f,%.2f) pose=%s\n", ai,
+                         as.tag.c_str(), as.position[0], as.position[1], as.position[2],
+                         as.pose_clip.c_str());
+          }
+        }
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+        if (!cut_audio) {
+          cut_audio = std::make_unique<VoiceAudioOutput>();
+          if (!cut_audio->open()) {
+            std::printf("dialog cut audio: no audio device, continuing silent\n");
+            std::fflush(stdout);
+            cut_audio.reset();
+          }
+        }
+#endif
+        std::printf("dialog cut: %s line %u (%s) stage=%s cub=%s actors=%zu bound=%zu duration=%.2fs\n",
+                    dialogue.title.c_str(), node, cut_label.c_str(), loaded.stage.c_str(),
+                    loaded.cub.c_str(), loaded.actors.size(), bound, duration);
+        std::fflush(stdout);
+      };
       // Starting a conversation needs the player's position, which the walk logic owns;
       // the lambda reads it at call time.
       const auto start_talk = [&]() {
@@ -11540,6 +11988,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                       dialogue.file.lines.size());
           std::fflush(stdout);
           report_line(dialogue);
+          maybe_start_dialogue_cut();
         }
       };
       auto last = std::chrono::steady_clock::now();
@@ -11723,7 +12172,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             switch (sym) {
               case SDLK_ESCAPE:
                 // Esc closes a conversation first; a second press leaves the area.
-                if (dialogue.active()) {
+                if (dialogue.active() || dialogue_cut_active) {
+                  if (dialogue_cut_active) {
+                    end_dialogue_cut();
+                  }
                   dialogue.session.reset();
                   dialogue.open = false;
                 } else {
@@ -11732,9 +12184,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 break;
               case SDLK_t:
                 if (down_state) {
+                  if (dialogue_cut_active) {
+                    end_dialogue_cut();
+                  }
                   if (dialogue.active()) {
                     if (dialogue.session->advance()) {
                       report_line(dialogue);
+                      maybe_start_dialogue_cut();
                     }
                   } else {
                     start_talk();
@@ -11743,8 +12199,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 break;
               case SDLK_SPACE:
                 if (down_state && dialogue.active()) {
+                  if (dialogue_cut_active) {
+                    end_dialogue_cut();
+                  }
                   if (dialogue.session->advance()) {
                     report_line(dialogue);
+                    maybe_start_dialogue_cut();
                   } else if (dialogue.session->choices().size() > 1) {
                     std::printf("talk: choose a reply (1-%zu)\n",
                                 dialogue.session->choices().size());
@@ -11767,9 +12227,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               case SDLK_8:
               case SDLK_9:
                 if (down_state && dialogue.active()) {
+                  if (dialogue_cut_active) {
+                    end_dialogue_cut();
+                  }
                   const std::size_t choice = static_cast<std::size_t>(sym - SDLK_1);
                   if (dialogue.session->choose(choice)) {
                     report_line(dialogue);
+                    maybe_start_dialogue_cut();
                   } else if (choice >= dialogue.session->choices().size()) {
                     std::printf("talk: no reply %zu\n", choice + 1);
                     std::fflush(stdout);
@@ -11878,12 +12342,17 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         double dt = std::chrono::duration<double>(now - last).count();
         last = now;
         dt = std::clamp(dt, 0.001, 0.05);
+        if (dialogue_cut_active && cut_playback && cut_scene_data.has_value() &&
+            dialogue_cut_duration > 0.0 && cut_play_time > dialogue_cut_duration) {
+          end_dialogue_cut();
+        }
         if (cut_playback && cut_scene_data.has_value()) {
           const double draw_begin = now_ms();
           const double previous_time = cut_play_time;
           cut_play_time += dt;
           bool wrapped = false;
-          if (cut_scene_data->duration > 0.0 && cut_play_time > cut_scene_data->duration) {
+          if (!dialogue_cut_active && cut_scene_data->duration > 0.0 &&
+              cut_play_time > cut_scene_data->duration) {
             cut_play_time = 0.0;
             wrapped = true;
             reset_cut_lookat();
@@ -11949,6 +12418,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
           draw_cut_fade_overlay(backend, cut_play_fade, render_width, render_height,
                                 cut_sample->fade_active, cut_sample->fade_colour);
+          if (dialogue.active() && !no_hud) {
+            draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue, 1,
+                                  hud_face.get());
+          }
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
           if (cut_audio) {
             for (std::size_t actor_index = 0; actor_index < cut_scene_data->actors.size();

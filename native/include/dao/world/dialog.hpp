@@ -25,6 +25,10 @@ struct DialogLine {
   std::string stage;  // .stg
   int actor_count = 0;
   int imap_count = 0;
+  std::string cut_kind;    // "" | "embedded" | "resref"
+  std::string cut_resref;  // CUTR 12210 when cut_kind == "resref"
+  std::string stage_name;  // field 12100: ARE stage tag for the line cut
+  bool stage_at_current_location = false;  // field 12104
 };
 
 /// A decoded ``.dlg`` (GFF4 ``DLG``) conversation tree.

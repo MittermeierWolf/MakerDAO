@@ -855,3 +855,48 @@ two-shot of OWNER and PLAYER with both actors grounded.
 - Settle action category ordering for overlapping actions; `cameraTurnOffset`
   from camera shake (`shake_type 1` adds its delta to the conversation turn
   offset, which is not sampled).
+
+## Phase 44.31 — walk dialogue plays the line's cut scene
+
+- `dao-area-view --interactive` walk mode now uses the dialogue line's attached
+  cut scene instead of only the 2D text overlay. On T / Space / a numbered
+  reply, the viewer:
+  - decodes the line's embedded `CUT ` struct (`parse_cut_structure`) or its
+    `CUTR` resref (`<name>.cut`, V2.2 still skipped);
+  - resolves the stage from field 12100 through the current ARE `StageList`
+    (and handles `ConversationStageAtCurrentLocation` per `SetStageByTag`);
+    skips a named line cut whose stage is not placed in the current area;
+  - loads the `.stg` and the line blend tree (`.dlb` or `.cub`, `ANBT`), applies
+    authored cameras/poses/FaceFX/lookat/voice using the existing cut playback
+    lambdas, binds `OWNER`/`PLAYER`/area actors to existing live bodies
+    (a hidden synthetic `PLAYER` ActorBody is built from `--player` in
+    interactive walk so the controlled `PlayerBody` is not duplicated), and
+    hides the controlled player body while the cut runs;
+  - ends at `CutsceneRunTime` (e.g. `bhn100cr_father` line 0 2.78 s,
+    `bhn100cr_arlhowe` line 0 0.93 s), returning to the walk camera with the
+    dialogue overlay still on the line; Space/T during a cut skips the cut and
+    advances to the next line (starting its cut if it has one), digits choose a
+    reply and Esc closes the conversation.
+- Cut actors use the room's `_lc` figure lights when present, otherwise the
+  room's `_ll` affectDomain!=1 levelStatic lights + `_ll` `nalt` ambient
+  (rooms such as `hrt201n_12709` have no `_lc`; `_ll` has three domain-2 lights
+  and ambient, making the bhn200 father/mother cut scene visible instead of
+  black). Walking actors keep `ChooseForMoving` figure lights and ambient 0.
+- Dialog parser contract extended (Python + both native parsers) with
+  `cut_kind`, `cut_resref`, `stage_name`, `stage_at_current_location`; the
+  dialog canonical token includes those fields.
+- **Verified:** `ctest` 41/41; `pytest` 457 passed / 17 skipped;
+  `compare_dialog --limit 200` 200 checked / 0 mismatches;
+  `compare_cutplay --limit 30` 30 checked / 0 mismatches. Headless walk runs:
+  - `bhn200ar_castle_after_siege --at -68.847 47.176 3.0` T → father line 0
+    cut `bhn200st_father_1.stg`, `.dlb` poses, duration 2.78 s, bound 3, voice
+    `bhn100cr_father/26155_m`; auto-end then T → line 1 cut 6.65 s
+    (`native/build/scratch/dialogue_cut_pose.bmp`,
+    `native/build/scratch/dialogue_advance.bmp`);
+  - `bhn100ar_castle_cousland --at -37.66 -4.17 0` T → Arl Howe line 0 cut
+    `bhn100cr_arlhowe.stg`, duration 0.93 s
+    (`native/build/scratch/howe_cut2.bmp`).
+- **Remaining:** condition/script-aware conversation roots (Castle Cousland's
+  father line 0 is the after-siege cut and is skipped there); lighting probe /
+  render-flag confirmation for cut actors; full visual review of every origin
+  area's dialogue cuts.

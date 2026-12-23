@@ -9,6 +9,10 @@
 #include <string>
 #include <vector>
 
+namespace dao::gff4 {
+struct Struct4;
+}
+
 namespace dao::world {
 
 /// A ``VERT`` control point (``5370``/``5371``), exposed raw.
@@ -150,6 +154,9 @@ class CutSceneError : public std::runtime_error {
 
 /// Parse a ``.cut`` payload: stage, actors and their typed action tracks.
 [[nodiscard]] CutScene parse_cut(std::span<const std::byte> data, std::string source = {});
+/// Decode a cut scene from an embedded ``CUT `` struct inside a ``.dlg`` line.
+[[nodiscard]] CutScene parse_cut_structure(const gff4::Struct4& top,
+                                           std::string source = {});
 
 [[nodiscard]] CutScene read_cut(const std::filesystem::path& path);
 

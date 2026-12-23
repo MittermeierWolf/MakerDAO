@@ -27,6 +27,9 @@ constexpr std::uint32_t kStageInner = 0x0;
 constexpr std::uint32_t kStageSound = 0x138F;
 constexpr std::uint32_t kStageScene = 0x1399;
 constexpr std::uint32_t kStageActors = 0x1450;
+constexpr std::uint32_t kCutResref = 12210;
+constexpr std::uint32_t kStageName = 12100;
+constexpr std::uint32_t kStageAtCurrentLocation = 12104;
 
 [[nodiscard]] std::string strip_nulls(std::string text) {
   while (!text.empty() && text.back() == '\0') {
@@ -125,6 +128,8 @@ void for_each_element(const gff4::Struct4& structure, std::uint32_t label, Fn&& 
 }
 
 void read_stage(const gff4::Struct4& line, DialogLine& out) {
+  out.stage_name = text_of(line, kStageName);
+  out.stage_at_current_location = int_of(line, kStageAtCurrentLocation) != 0;
   const auto* inner = child_struct(line, kStage);
   if (inner == nullptr) {
     return;
@@ -137,6 +142,13 @@ void read_stage(const gff4::Struct4& line, DialogLine& out) {
   out.sound = text_of(*stage_struct, kStageSound);
   out.stage = text_of(*stage_struct, kStageScene);
   out.actor_count = static_cast<int>(element_count(*stage_struct, kStageActors));
+  const std::string tag = stage_struct->label_tag ? *stage_struct->label_tag : std::string{};
+  if (tag == "CUTR") {
+    out.cut_kind = "resref";
+    out.cut_resref = text_of(*stage_struct, kCutResref);
+  } else if (tag == "CUT ") {
+    out.cut_kind = "embedded";
+  }
 }
 
 [[nodiscard]] DialogLine read_line(const gff4::Struct4& line) {
@@ -198,6 +210,14 @@ std::string canonical_dialog(const DialogFile& dialog) {
     out += std::to_string(line.actor_count);
     out.push_back('|');
     out += std::to_string(line.imap_count);
+    out.push_back('|');
+    out += line.cut_kind;
+    out.push_back('|');
+    out += line.cut_resref;
+    out.push_back('|');
+    out += line.stage_name;
+    out.push_back('|');
+    out += line.stage_at_current_location ? "1" : "0";
   }
   return out;
 }

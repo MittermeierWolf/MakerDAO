@@ -1397,3 +1397,100 @@ blessing were traced to data-resolution and material rules:
 - Camera view axis is local `+Y`, confirmed by the rendered framings; FOV
   conversion (`viewFov / aspect` as vertical FOV) is confirmed from the engine
   pipeline.
+
+## Phase 44.31 — dialogue line cut scenes (walk-mode integration)
+
+### Observed facts from shipped data
+
+- `.dlg` line field `12211` (`ConversationLineCut`) is a generic container whose
+  field `0` is a struct labelled `CUT ` (embedded CutScene) or `CUTR` (a
+  cutscene resref in field `12210` `ConversationLineCutResRef`). The embedded
+  struct carries the same CutScene fields as a `.cut` file: `5000`
+  `CutsceneRunTime`, `5007` `CutsceneBlendtree` (a `.dlb` or `.cub` `ANBT V1.0`
+  blend tree, not always named `.cub`), `5017` `CutsceneStageResRef` (the `.stg`
+  resource), `5200` actors/tracks.
+- Line fields `12100` `ConversationStageName` (ARE `StageList` tag) and `12104`
+  `ConversationStageAtCurrentLocation` (byte). The stage tag is not the `.stg`
+  resref: `bhn100cr_father.dlg` line 0 has stage name `bhn200st_father` while
+  its stage resource is `bhn200st_father_1.stg`; `bhn100cr_arlhowe.dlg` line 0
+  has stage name/resource `bhn100cr_arlhowe`.
+- Examples (extracted from the real install, payload SHA-256):
+  `bhn100cr_father.dlg` `c97c2c13...4789f` line 0: embedded cut, stage
+  `bhn200st_father_1.stg`, blend tree `bhn100cr_father.dlb`
+  (`a81d841a...b5dc`), runtime 2.78333 s, actors `MASTER`, `Primary Camera`,
+  `bhn100cr_mother`, `OWNER`, `PLAYER`, `HENCH:gen00fl_dog`;
+  `bhn100cr_arlhowe.dlg` `cbeb8999...60b3` line 0: embedded cut, stage
+  `bhn100cr_arlhowe.stg`, runtime 0.9333 s. `bhn200st_father_1.stg`
+  `5b22bfa8...0dee4` has places `node3_mother`, `node2_father`, `node1_player`,
+  `dog` and camera `cam3_1_1` (FOV 25).
+- The `bhn100cr_father` line-0 cut targets `bhn200ar_castle_after_siege`'s
+  stage list (`bhn200st_father` at `(-70.96, 45.42, 3.0)`); the same dialogue
+  is also placed in `bhn100ar_castle_cousland`, whose `StageList` has no
+  `bhn200st_father` entry. `SetStageByTag` would fail for that line in Castle
+  Cousland; the viewer therefore skips a named line cut that is not placed in
+  the current area.
+
+### Engine rules (DAODecomp, GOG 1.05.13263.0)
+
+- `CConversation::MakeLineCutscene` (`src/Conversation/CConversation.cpp:830`)
+  creates a `CutscenePlayer`: if `GetLineCutResRef(line)` is non-empty it loads
+  `<resref>.cut`; otherwise it reads the embedded cut struct from the line and
+  names the player from the line's `strref`. It sets owner/conversation/line/
+  `conversationTurnOffset`, `holdAtEnd=true`, `yieldWhileBinding=false`,
+  blocking load, and stage settings:
+  `SetStageAtCurrentLocation(GetLineStageAtCurrentLocation(line))`; if true,
+  `SetStageSpeaker(LineSpeaker(line))` and releases non-speaker/non-player
+  participants.
+- `GameModeDialog.cpp:802` (`CutscenePlayer::SetStageByTag` caller) passes
+  `GetLineStageName(line)` (field 12100), then starts the cut and sets the
+  line timer to `runTime` (`CutsceneRunTime`), unless the no-VO path applies.
+- `CutscenePlayer::SetStageByTag` (`src/Conversation/Cutscene.cpp:2860`) with
+  `stageAtCurrentLocation`: stage position is the speaking participant's
+  position; direction is `normalize(partyLeader.position - speaker.position)`
+  and rotation is `Quaternion::FromAxisAngle(Z, ToAngle(direction))` where
+  `Vector3::ToAngle(v) = atan2(-v.x, v.y)` in radians (angle passes through
+  degrees and back to radians). Without it: `CCArea::FindNearestNamedEntry(tag,
+  leaderPosition)` matches `StageList.Tag` and uses the entry position /
+  `q.GetYAxis()` direction via the same `ToAngle`/`FromAxisAngle` conversion.
+  The `.stg` resource itself is `CutsceneStageResRef` (5017).
+- Cut line poses come from the line's blend tree `.dlb`/`.cub`
+  (`CutsceneBlendtree` 5007); `pose_35` / `pose_36` etc. are required for
+  kneeling/crouched staging (the `bhn200st_father_1` close-up camera is
+  waist-height because the actors are posed down). `.dlb` and `.cub` are both
+  `ANBT V1.0` GFF4 blend trees.
+- Lighting: walking creatures use `ChooseForMoving` (figure lights, affectDomain
+  1 from `_lc`), while cutscene actors are level objects whose `ChooseForLevel`
+  path picks `levelStatic` lights (affectDomain != 1, normally from the room's
+  `_ll`) plus optional room ambient (`_ll` `nalt`). This is an implementation
+  inference from the light tables and visual verification, not yet confirmed
+  against a render-flag capturable in DAODecomp: `hrt201n_12709` (the room of
+  `bhn200st_father`) has no `_lc` model, only `_ll` with three domain-2 `nplt`
+  lights (reach 5) and `nalt` ambient `(0,0,0.11)`; using only `_lc` evidence
+  made those cut actors black. Figure lights are still preferred when a room
+  has them so previous validated rooms are unchanged.
+
+### Contract
+
+- `DialogLine` in `src/dao_port/dialog.py`, native `dao::world::DialogFile`
+  and `dao::content::DialogFile` now expose `cut_kind` (`embedded`/`resref`),
+  `cut_resref`, `stage_name`, `stage_at_current_location`; canonical dialog
+  tokens append those four fields (C++/Python lockstep). `dao::world::
+  parse_cut_structure` decodes an embedded `CUT ` struct with the same parser
+  as `.cut` files.
+- **Verified:** `compare_dialog --limit 200`: 200 checked, 0 mismatches;
+  `compare_cutplay --limit 30`: 30 checked, 0 mismatches; `ctest` 41/41,
+  `pytest` 457 passed / 17 skipped.
+
+## Recorded unknowns (phase 44.31)
+
+- Conversation selection still walks the flat node graph without evaluating
+  line condition scripts/plot flags; roots that belong to another area can be
+  offered (the unplaced `bhn200st_father` line in Castle Cousland is detected
+  and skipped, leaving text-only dialogue).
+- Actual cut actor render flags (`0x4000`/`0x10000`) and light-probe
+  contribution are not yet decoded; cut actor lighting uses the `_ll`
+  levelStatic fallback described above.
+- `.dlb` vs `.cub` naming is accepted for `CutsceneBlendtree`; standalone
+  `--cut` cub loader still only appends `.cub` for extensionless values.
+- `.mop` picker morphs / default male head beard difference remains open from
+  phase 44.27.

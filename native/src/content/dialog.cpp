@@ -69,6 +69,43 @@ void read_talk(const Struct4Ptr& node, DialogLine& line) {
   }
 }
 
+[[nodiscard]] std::string strip_nulls(std::string text) {
+  while (!text.empty() && text.back() == '\0') {
+    text.pop_back();
+  }
+  return text;
+}
+
+/// ``.dlg`` line field 12211 wraps the cut payload in a generic struct whose
+/// field 0 is either ``CUT `` (an embedded CutScene) or ``CUTR`` (resref 12210).
+void read_line_cut(const Struct4Ptr& node, DialogLine& line) {
+  if (!node) {
+    return;
+  }
+  const auto* cut = node->get(kDialogCut);
+  if (cut == nullptr || cut->value.kind != ValueKind::struct_value ||
+      !cut->value.structure) {
+    return;
+  }
+  const auto* inner = cut->value.structure->get(0);
+  if (inner == nullptr || inner->value.kind != ValueKind::struct_value ||
+      !inner->value.structure) {
+    return;
+  }
+  const auto& structure = *inner->value.structure;
+  const std::string tag = structure.label_tag ? *structure.label_tag : std::string{};
+  if (tag == "CUTR") {
+    line.cut_kind = "resref";
+    const auto* resref = structure.get(kDialogCutResref);
+    if (resref != nullptr && resref->value.kind == ValueKind::text) {
+      line.cut_resref = strip_nulls(resref->value.text);
+    }
+  } else if (tag == "CUT ") {
+    line.cut_kind = "embedded";
+    line.cut_struct = inner->value.structure;
+  }
+}
+
 [[nodiscard]] std::vector<std::uint32_t> read_links(const Struct4Ptr& node) {
   std::vector<std::uint32_t> links;
   if (!node) {
@@ -114,10 +151,14 @@ DialogFile read_dlg_bytes(std::span<const std::byte> data, std::string source) {
     DialogLine line;
     const Struct4Ptr& node = node_field.value.structure;
     if (node) {
-      line.speaker = text_of(node->get(kDialogSpeaker));
-      line.listener = text_of(node->get(kDialogListener));
+      line.speaker = strip_nulls(text_of(node->get(kDialogSpeaker)));
+      line.listener = strip_nulls(text_of(node->get(kDialogListener)));
       read_talk(node, line);
       line.links = read_links(node);
+      read_line_cut(node, line);
+      line.stage_name = strip_nulls(text_of(node->get(kDialogStageName)));
+      line.stage_at_current_location =
+          integer_of(node->get(kDialogStageAtCurrentLocation)) != 0;
     }
     dialog.lines.push_back(std::move(line));
   }
