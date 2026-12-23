@@ -200,6 +200,45 @@ strings.  Both `gff4.py` and `gff4.cpp` now resolve the pointer;
   compare_plot_table 1193/0, compare_dialog limit 50 0, compare_cutplay
   limit 10 0.
 
+### Creature-state application and patch save writer (phase 45.3)
+
+- **Saved creature rows applied in the viewer:** the ARE and save both list 57
+  creatures for Aedan's Castle Cousland save, but the orders differ and most
+  saved creature `Tag` fields are empty.  Matching by nonempty tag first, then
+  template resref + exact position (within 0.01 m), then nearest same-template
+  row restores position, orientation and `SavegameObjectActive` for 57/57
+  rows.  The area's initial active flags already agree (18 inactive).
+- **Save writer (`patch_save_bytes` / `write_save`):**
+  - The first serializer patches gameplay values into an existing GFF4 save
+    buffer using the parsed template field offsets and `Struct.position`
+    values.  It preserves the base save's templates, string blocks, untouched
+    campaign/world/journal data and layout byte-for-byte.
+  - Patched fields: player position (CRP1 field 4, vector3f), orientation
+    (field 5, quaternionf), active (16201), appearance type/gender; party
+    leader/selected/money; plot flag words 16403..16406 for each matching GUID;
+    placeable state (16100), usable (16102), active (16201), plot (16250); and
+    creature position/orientation/active/plot/rank/group/team fields.
+  - Note: save template 33 (CRP1) has no 16251/16252 health fields (its
+    16209 stats pointer is null for most ambient creatures); health is not a
+    persisted field there and is not claimed as patched.
+  - The sibling `.met` is copied unchanged by `write_save`.  Changing strings
+    (name/tag lengths) or adding plot/area entries is not supported yet.
+  - Identity check: `patch_save_bytes(base, read_save(base)) == base` for all
+    four sampled real saves in both Python and C++ (compare_savegame checks
+    byte-identical output).  A mutated model round-trips the changed player
+    pose/flag/placeable/creature values in the Python test.
+- **Viewer `--save-out <path>`:** at the end of an interactive run seeded with
+  `--load-save`, writes the patched save (player current position and yaw,
+  persisted plot words, door open/locked/useable state mapped to placeable
+  state, sibling `.met` copied).  Verification: loading Aedan AutoSave with
+  `--at -30 5 0 --save-out native/build/scratch/aedan_saved_out.das` wrote
+  359,404 bytes; `dao-save --summary` on the output shows
+  `pos=(-30,5,0.00912002)`, 972 plots, 56 placeables, 57 creatures and the
+  copied `.met`.  No user save or Settings file was touched.
+- **Validation:** ctest 43/43; pytest 473 passed / 17 skipped;
+  compare_savegame 4/4 with byte-identical patch check; compare_plot_table
+  1193/0; compare_dialog limit 50 0; compare_cutplay limit 10 0.
+
 ## Next: real DAO save files
 
 - DAO1 saves are **not** ERF containers. `SaveGame::Read` checks the raw file

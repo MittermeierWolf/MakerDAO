@@ -139,6 +139,19 @@ struct SaveGame {
                                  const std::optional<std::filesystem::path>& metadata_path =
                                      std::nullopt);
 
+/// Patch gameplay values from ``save`` into an existing GFF4 save byte buffer.
+/// Keeps the base save's templates/layout and all untouched fields; a model
+/// read unchanged from the same base round-trips byte-for-byte.  String
+/// changes (name/tag) and new plot entries are not supported yet.
+[[nodiscard]] std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base,
+                                                      const SaveGame& save);
+
+/// Write the patched save and copy the sibling ``.met`` unchanged when present.
+/// Returns the ``.das`` byte count.
+[[nodiscard]] std::size_t write_save(const std::filesystem::path& base_path,
+                                     const std::filesystem::path& output_path,
+                                     const SaveGame& save);
+
 struct ProfileAddin {
   std::string name;
   bool shown = false;

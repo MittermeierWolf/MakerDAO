@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+import tempfile
 from pathlib import Path
 
-from dao_port.savegame import read_save
+from dao_port.savegame import patch_save_bytes, read_save
 
 
 def main() -> int:
@@ -42,6 +43,28 @@ def main() -> int:
             and not only_python
             and not only_native
         )
+        # Patch writer: an unchanged model must reproduce the base bytes in both
+        # implementations (templates, strings, untouched structures preserved).
+        base = path.read_bytes()
+        python_patch = patch_save_bytes(base, save)
+        patch_ok = python_patch == base
+        with tempfile.TemporaryDirectory() as temp_dir:
+            out_path = Path(temp_dir) / "patched.das"
+            patch_result = subprocess.run(
+                [str(args.tool), str(path), "--patch-out", str(out_path)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if patch_result.returncode != 0 or not out_path.exists():
+                patch_ok = False
+                print(f"FAIL {path}: native patch writer error {patch_result.stderr.strip()[:300]}")
+            else:
+                native_patch = out_path.read_bytes()
+                if native_patch != python_patch:
+                    patch_ok = False
+                if native_patch != base:
+                    patch_ok = False
         if not ok:
             mismatches += 1
             print(
@@ -52,8 +75,11 @@ def main() -> int:
                 print(f"  python only: {line[:220]}")
             for line in sorted(only_native)[:3]:
                 print(f"  native only: {line[:220]}")
+        elif not patch_ok:
+            mismatches += 1
+            print(f"FAIL {path}: patch writer is not byte-identical to base")
         else:
-            print(f"OK {path}: {len(python_lines)} canonical lines")
+            print(f"OK {path}: {len(python_lines)} canonical lines + byte-identical patch")
     print(f"checked\t{checked}")
     print(f"mismatches\t{mismatches}")
     return 0 if mismatches == 0 else 1

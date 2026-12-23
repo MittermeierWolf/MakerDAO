@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from dao_port.savegame import (
     SavedPlayer,
     SavedPlotFlag,
     parse_save_bytes,
+    patch_save_bytes,
     read_profile,
     read_save,
 )
@@ -141,3 +143,52 @@ def test_real_aedan_save_and_all_local_saves():
     assert profile.offer_count == 9
     assert profile.addins[0].name == "DAO_PRC_NRX_1"
     assert profile.addins[0].enabled
+
+
+@pytest.mark.skipif(not REAL_SAVES.exists(), reason="local DAO saves not mounted")
+def test_patch_writer_identity_and_mutations():
+    path = REAL_SAVES / "Characters/Aedan/Saves/AutoSave_1/savegame.das"
+    base = path.read_bytes()
+    save = read_save(path)
+    assert patch_save_bytes(base, save) == base
+
+    changed_player = replace(
+        save.player,
+        position=(-12.5, 34.25, 1.5),
+        orientation=(0.0, 0.0, 0.25, 0.9682458),
+        active=False,
+    )
+    first_plot = replace(save.plot_flags[0], words=(0xAABBCCDD, 2, 0, 0x80000000))
+    plots = (first_plot,) + save.plot_flags[1:]
+    first_placeable = replace(save.area.placeables[0], state=2, usable=False, plot=True)
+    first_creature = replace(
+        save.area.creatures[0],
+        position=(9.0, 8.0, 7.0),
+        orientation=(0.0, 0.0, 0.5, 0.8660254),
+        active=False,
+        plot=True,
+    )
+    changed_area = replace(
+        save.area,
+        placeables=(first_placeable,) + save.area.placeables[1:],
+        creatures=(first_creature,) + save.area.creatures[1:],
+    )
+    changed = replace(save, player=changed_player, plot_flags=plots, areas=(changed_area,))
+    patched = patch_save_bytes(base, changed)
+    assert len(patched) == len(base)
+    parsed = parse_save_bytes(patched)
+    assert parsed.player.position == pytest.approx((-12.5, 34.25, 1.5))
+    assert parsed.player.orientation == pytest.approx((0.0, 0.0, 0.25, 0.9682458))
+    assert parsed.player.active is False
+    assert parsed.plot_flags[0].words == (0xAABBCCDD, 2, 0, 0x80000000)
+    assert parsed.area.placeables[0].state == 2
+    assert parsed.area.placeables[0].usable is False
+    assert parsed.area.placeables[0].plot is True
+    assert parsed.area.creatures[0].position == pytest.approx((9.0, 8.0, 7.0))
+    assert parsed.area.creatures[0].active is False
+    assert parsed.area.creatures[0].plot is True
+    # Untouched structures stay intact.
+    assert parsed.area.resref == save.area.resref
+    assert len(parsed.area.placeables) == len(save.area.placeables)
+    assert len(parsed.area.creatures) == len(save.area.creatures)
+    assert parsed.plot_flags[1].words == save.plot_flags[1].words

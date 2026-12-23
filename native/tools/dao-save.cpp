@@ -11,12 +11,15 @@ int main(int argc, char** argv) {
   }
   const std::filesystem::path save_path = argv[1];
   std::optional<std::filesystem::path> met_path;
+  std::optional<std::filesystem::path> patch_out_path;
   bool summary = false;
   std::size_t limit = 0;
   for (int index = 2; index < argc; ++index) {
     const std::string argument = argv[index];
     if (argument == "--met" && index + 1 < argc) {
       met_path = std::filesystem::path(argv[++index]);
+    } else if (argument == "--patch-out" && index + 1 < argc) {
+      patch_out_path = std::filesystem::path(argv[++index]);
     } else if (argument == "--summary") {
       summary = true;
     } else if (argument == "--limit" && index + 1 < argc) {
@@ -28,6 +31,12 @@ int main(int argc, char** argv) {
   }
   try {
     const auto save = dao::content::read_save(save_path, met_path);
+    if (patch_out_path.has_value()) {
+      const auto written =
+          dao::content::write_save(save_path, *patch_out_path, save);
+      std::cout << "patched " << written << " bytes -> " << patch_out_path->string() << '\n';
+      return 0;
+    }
     if (summary) {
       const auto& area = save.area();
       std::size_t nonzero = 0;

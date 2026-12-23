@@ -6533,6 +6533,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // ``--load-save <savegame.das>`` seeds the run from a real DAO save: area,
   // player position/orientation/placeholder template, plot words and door states.
   std::string load_save_path;
+  std::string save_out_path;
   // ``--waypoint <tag>`` places the player on that ARE waypoint; area transitions
   // pass the destination waypoint from the script's DoAreaTransition call.
   std::string spawn_waypoint;
@@ -6646,6 +6647,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       area_name = argv[++index];
     } else if (argument == "--load-save" && index + 1 < argc) {
       load_save_path = argv[++index];
+    } else if (argument == "--save-out" && index + 1 < argc) {
+      save_out_path = argv[++index];
     } else if (argument == "--waypoint" && index + 1 < argc) {
       spawn_waypoint = argv[++index];
     } else if (argument == "--use" && index + 1 < argc) {
@@ -7064,8 +7067,67 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       std::cerr << "dao-area-view: area not found: " << area_entry << '\n';
       co_return 1;
     }
-    const auto area = dao::world::read_area_objects_from_rim(
+    auto area = dao::world::read_area_objects_from_rim(
         manager.root() / area_resolution.winner->container, area_resolution.winner->name);
+    if (loaded_save) {
+      // Restore saved creature positions, orientations and active flags onto
+      // the ARE creature rows.  Saved creatures are not necessarily in ARE
+      // order and their saved Tag field is often empty; match by tag first
+      // when present, else by template resref + exact position, else nearest
+      // same-template row.
+      const auto& saved_creatures = loaded_save->area().creatures;
+      std::vector<bool> matched_saved(saved_creatures.size(), false);
+      auto distance_sq = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+        const double dx = a[0] - b[0];
+        const double dy = a[1] - b[1];
+        const double dz = a[2] - b[2];
+        return dx * dx + dy * dy + dz * dz;
+      };
+      std::size_t matched = 0;
+      for (auto& object : area.objects) {
+        if (object.kind != "creature" || !object.template_resref) {
+          continue;
+        }
+        const std::string wanted_template = lower_text(*object.template_resref);
+        const std::string wanted_tag = lower_text(object.tag.value_or(""));
+        std::optional<std::size_t> best;
+        double best_score = 1e30;
+        for (std::size_t index = 0; index < saved_creatures.size(); ++index) {
+          if (matched_saved[index]) {
+            continue;
+          }
+          const auto& saved = saved_creatures[index];
+          if (lower_text(saved.template_resref) != wanted_template) {
+            continue;
+          }
+          const std::string saved_tag = lower_text(saved.tag);
+          double score = distance_sq(saved.position, object.position);
+          if (!wanted_tag.empty() && saved_tag == wanted_tag) {
+            score = -1.0;  // exact tag match wins
+          } else if (score <= 0.01 * 0.01) {
+            score = 0.0;   // exact position match next
+          } else {
+            score += 1000.0;  // moved/ambiguous fallback: nearest same template
+          }
+          if (!best.has_value() || score < best_score) {
+            best = index;
+            best_score = score;
+          }
+        }
+        if (!best.has_value()) {
+          continue;
+        }
+        matched_saved[*best] = true;
+        const auto& saved = saved_creatures[*best];
+        object.position = saved.position;
+        object.orientation = saved.orientation;
+        object.active = saved.active;
+        ++matched;
+      }
+      std::printf("save: applied %zu/%zu saved creatures to area rows\n", matched,
+                  saved_creatures.size());
+      std::fflush(stdout);
+    }
 
     if (!use_object_tag.empty()) {
       const auto equal_tag = [](std::string a, std::string b) {
@@ -14311,6 +14373,62 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   " camera (%.2f, %.2f, %.2f) mode %s\n",
                   frame, travelled, blocked, player_x, player_y, fly_eye[0], fly_eye[1],
                   fly_eye[2], noclip ? "noclip" : (fly_mode ? "fly" : "walk"));
+      if (loaded_save && !save_out_path.empty()) {
+        // First runtime save writer: patch the loaded base save with the
+        // current player pose, persisted plot words and door states.  `.met`
+        // is copied by write_save; unsupported string changes stay untouched.
+        auto output = *loaded_save;
+        output.player.position = {player_x, player_y, player_z};
+        output.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5),
+                                     std::cos(player_yaw * 0.5)};
+        for (auto& entry : output.plot_flags) {
+          const auto found = plot_state->words.find(lower_text(entry.guid));
+          if (found != plot_state->words.end()) {
+            entry.words = found->second;
+          }
+        }
+        if (!output.areas.empty()) {
+          auto& placeables = output.areas.front().placeables;
+          for (const auto& door : doors) {
+            if (door.object_index >= area.objects.size()) {
+              continue;
+            }
+            const auto& object = area.objects[door.object_index];
+            if (!object.template_resref) {
+              continue;
+            }
+            const std::string wanted = lower_text(*object.template_resref);
+            for (auto& saved : placeables) {
+              if (lower_text(saved.template_resref) != wanted) {
+                continue;
+              }
+              const double dx = saved.position[0] - object.position[0];
+              const double dy = saved.position[1] - object.position[1];
+              const double dz = saved.position[2] - object.position[2];
+              if (dx * dx + dy * dy + dz * dz > 0.02 * 0.02) {
+                continue;
+              }
+              const std::int32_t previous = saved.state;
+              saved.state = door.locked ? 1 : (door.open ? 2 : 0);
+              saved.usable = door.useable;
+              saved.active = true;
+              if (!door.useable && previous >= 3) {
+                saved.state = previous;
+              }
+              break;
+            }
+          }
+        }
+        try {
+          const auto written =
+              dao::content::write_save(load_save_path, save_out_path, output);
+          std::printf("save-out: wrote %zu bytes to %s\n", written, save_out_path.c_str());
+        } catch (const std::exception& error) {
+          std::cerr << "dao-area-view: cannot write save " << save_out_path << ": "
+                    << error.what() << '\n';
+        }
+        std::fflush(stdout);
+      }
       // The Vulkan surface/swapchain references the SDL window. Destroy the backend
       // before the window, or SDL teardown leaves Vulkan holding a dangling surface
       // and the process crashes (SIGSEGV) when a standalone area transition returns.
