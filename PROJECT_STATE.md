@@ -2997,10 +2997,27 @@ of reference and data.
   0 mismatches; headless Arl Howe held-cut/flow/exit probes
   (`howe_held.bmp`, `howe_flow.bmp`, `howe_exit_walk.bmp`), walk resume after
   exit (`travelled 0.22 m`), zero movement during cut.
-- **Next conversation fidelity:** localized speaker display names; condition
-  and plot-aware dialogue roots (Castle Cousland father root 0 resolves to the
-  remote mother); module talk-table string layering (guard strref 152185 is
-  missing from the 197911-string set).
+- **Next conversation fidelity:** condition and plot-aware dialogue roots
+  (Castle Cousland father root 0 resolves to the remote mother); module
+  talk-table string layering (guard strref 152185 is missing from the
+  197911-string set).
+
+### Completed (phase 44.33 — speaker display names from template LocName)
+
+- CCObject-equivalent speaker names: `LocName` `CExoLocString` from creature
+  `.utc` templates resolved through the core-first/module-second talk table
+  (inline language fallback; NUL/whitespace cleaned), cached per template.
+- `Dialogue` maps owner, `--player`, and explicit line speaker tags to display
+  names (area creature `TemplateResRef` else direct template; missing speaker
+  → `Missing - <tag>` per ShowLine). `report_line` and overlay header both
+  show the display name; header no longer prints conversation resref/raw tag.
+- **Verified:** `howe_names.bmp` header `Arl Howe`; stdout
+  `dao: Arl Howe: Yes?` and `dao: Teyrna Eleanor: Maker's blood, what's
+  happening? You're bleeding!` for explicit tag in father dialogue; `ctest`
+  41/41; `pytest` 457 passed / 17 skipped.
+- **Next:** hero display name from character creation/save (placeholder
+  template currently resolves `Cutscene Player Placeholder`); condition roots
+  and guard strref 152185 remain open.
 
 ### Completed (phase 44.31 — walk dialogue plays the line's cut scene)
 
