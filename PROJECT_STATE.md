@@ -33,6 +33,15 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 
 Latest work (phases 42.30–42.35 and 44; details in the Work State sections below):
 
+- **Dog cut stage placement fix (phase 44.40):** `dog00cr_main.dlg` line 200
+  (`25693_m.cut`) has an empty cut StageResRef but line stage tag
+  `zz2p_100_dog`; engine `SetStageByTag` returns immediately when the cut has
+  no stage resref, leaving identity placement, while the viewer used the line
+  tag to look up `zz2p_100_dog`'s area placement and transformed world-space
+  cut/camera coordinates off-map (beige void). Stage lookup/load is now
+  gated on both cut stage resref and line stage tag; line 200 renders the
+  kitchen room with camera (-64.95,41.44,4.36); line 201 with
+  `dog_intro.stg` still renders. Docs: phase 44.40.
 - **All-dialogue/all-cut pose audit (phase 44.39):** added read-only
   `src/dao_port/cut_audit.py` + `native/tools/audit_cuts.py` (parallel,
   JSON/TSV, skips protected V2.2) covering every `.cut` and `.dlg` embedded /
@@ -3234,6 +3243,24 @@ of reference and data.
 - **Open:** triage 551 genuinely unmatched area actors and 4 missing pose
   ids; consider viewer `.utc` template/party spawning and cut placeable
   handling; empty-cub embedded cuts skip node checks by design.
+
+### Completed (phase 44.40 — dog cut stage placement gating)
+
+- Root cause: `dog00cr_main.dlg` line 200 cut `25693_m.cut` has empty cut
+  StageResRef while line stage tag is `zz2p_100_dog`; engine
+  `CutscenePlayer::SetStageByTag` returns early when cut stage resref is
+  empty (identity placement, no stage template), but viewer applied the area
+  stage placement to world-space coordinates, moving camera/actors off-map.
+- Fix: stage lookup/placement/load only when cut stage and line stage tag are
+  both non-empty; identity placement otherwise. Verified `DAO_TALK_NODE=200`
+  debug placement identity, camera (-64.95,41.44,4.36) and rendered kitchen
+  frames with dog; line 201 (`dog_intro.stg`) unchanged.
+- **Verified:** `ctest` 41/41; `pytest` 465 passed / 17 skipped;
+  `compare_dialog --limit 200` 0 mismatches; `compare_cutplay --limit 30` 0
+  mismatches.
+- **Open:** raw `<desc>`/`<DogName/?>`/`<act>` markup in subtitles/choices;
+  stage-less dialogue cuts still skip cut helper actors (dog sniffs/effects);
+  multi-entry same-tag stage placement ordering approximate.
 
 ### Completed (phase 44.31 — walk dialogue plays the line's cut scene)
 
