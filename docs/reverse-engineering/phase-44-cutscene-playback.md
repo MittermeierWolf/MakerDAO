@@ -2159,3 +2159,77 @@ blessing were traced to data-resolution and material rules:
     auto-walk to distant talk targets; LookAt state is not carried across
     non-cut lines (no cut actor exists there).
 
+## Phase 44.38 — pose == -1 cut actors retain the ambient blendtree
+
+### Engine facts (DAODecomp `594ba3be1a8c93af7f4a84696b7559d992bb3d23`; install data)
+
+- `src/Conversation/Cutscene.cpp`:
+  - `EC::Cutscene::Actor::Actor` (around 0x007DFC60 / line 5982):
+    `usesPose = pose != -1; ECBase::ECString::Format(&poseClip, L"pose_%d",
+    pose);` and reads `ambientAnimPattern` from `CutsceneActorAmbientAnim`
+    field 5225.
+  - `EC::Cutscene::Actor::UpdatePose` (0x007D6140 / line 3626): first
+    statement `if (!usesPose) return;`. So a cut actor with `pose == -1`
+    never calls `PlayOrUpdateAnimation` for `pose_<N>`, never removes a
+    previous pose clip, and leaves the mapped creature's blendtree/ambient
+    animation untouched through the cut.
+  - `EC::Cutscene::Actor::UpdatePoseTransition` (0x007CE490 / line 1073):
+    updates the persistent `Conversation::Participant::poseId/poseTime/
+    ambientAnimPattern` when present; the transition clip
+    `transition_<previousPose>_<pose>` and `pose_<previousPose>` are
+    formatted only when `previousPoseId != -1` and `pose != previousPoseId`;
+    a `previousPoseId == -1` forces `transitionDelay = 0`.
+  - `EC::Cutscene::Actor::Reset` (0x007D8920 / line 4227) and `~Actor`
+    (line 6216) remove `poseClip` / `transitionClip` / `previousPoseClip`
+    only when `usesPose` is true.
+  - `Actor::UpdatePose` when `usesPose` is true: previous pose while
+    `t < transitionDelay` with weight `1 - animationWeightSum`; transition
+    clip for `transitionLength` with the 0.5 s ramp `blend = clipTime*2`;
+    then current pose at
+    `(t - transitionLength - transitionDelay) * poseSpeed + poseTimeIn`.
+    `Actor::CollectStepTimes` splits substeps at `transitionDelay +
+    transitionLength`; `Actor::UpdateBetweenCategories` calls `UpdatePose`
+    for categories <=20 and >20.
+- **Evidence from `bhn100cr_duncan.dlg` line 78 (25781_m.cut)**:
+  - CUTR field 12211 resref `25781_m` → `25781_m.cut` (CUT V4.0, duration
+    5.25 s, cub `25781_m.cub`).
+  - Actor slots: index 3 `bhn100cr_arl_howe` pose **0** prev -1;
+    index 5 `PLAYER` pose 0 prev -1; index 6 `OWNER` pose **-1** prev -1;
+    index 7 `bhn100cr_father` pose **-1** prev -1; index 8 `bhn100cr_guard`
+    pose -1 no mapping; index 11 `bhn100cr_guard` pose 0 map
+    `bhn100cr_guard1`.
+  - `25781_m.cub` nodes contain `pose_0 -> mh.po_pose_a.ani` and the
+    transition set; there is no `pose` node for `-1` by design.
+  - Contrast: external cuts `25796.cut` (line 84) and `25791.cut` (line 89)
+    give all four visible actors pose 0 or 9; embedded lines 90-100 give
+    Arl Howe pose 9 (prev 0 delay 2.641 in line 90), Duncan/father pose 0/9.
+    Hence the bind-pose appearance is specific to line 78's
+    `usesPose == false` actors, not an Arl Howe pose transition.
+- **Viewer fix / contract:**
+  - `ActorBody::apply_cut_layers` is shared by every dialogue cut and static
+    cut; when a cut actor has no `pose_clip` (`pose == -1`), push
+    `body.clip` (viewer-selected ambient idle, e.g. `cs_crowd.cridl01.ani` /
+    `cs_crowd.crbck01.ani`) at looped `ambient_base_time + cut_time` weight 1
+    as the base layer, and set the participant `pose_id = -1`. If a named
+    pose node resolves to no animation (missing from the cub), fall back to
+    the same ambient base and log `cut pose clip missing`.
+  - Valid-pose transitions remain unchanged (previous pose/delay →
+    `transition_prev_cur` ramp → `pose_cur` at poseSpeed), preserving phase
+    44.36/44.37 continuity.
+  - QA hooks: `--talk-node` / env `DAO_TALK_NODE` selects the starting line
+    node; `DAO_LAYER_DEBUG=<tag>` prints each cut layer with clip, time,
+    weight and additive flag; `DAO_POSE_DEBUG` logs `usesPose=0 ambient=...`
+    and pose transitions.
+- **Verified:** `DAO_TALK_NODE=78 DAO_POSE_DEBUG=1` logs `usesPose=0 ambient`
+  for `bhn100cr_father` and `bhn100cr_duncan`; rendered 640×360 frame
+  `native/build/scratch/node78_fix.png` shows the wide hall composition of
+  `animation.jpg` with all figures in arms-down ambient/pose-0 stances (no
+  A/T-pose). Full validation: `ctest` 41/41, `pytest` 458 passed/17 skipped,
+  `compare_dialog --limit 200` 0 mismatches, `compare_cutplay --limit 30` 0
+  mismatches.
+- **Open:** exact engine ambient pattern per mapped creature
+  (`ambientAnimPattern` / existing blendtree state) is approximated by the
+  viewer's tag-seeded ambient clip; an all-dialogue/all-cut data audit for
+  pose -1 and missing cub entries is not yet automated; guard actor slot 8
+  has no mapping and stays unbound.
+

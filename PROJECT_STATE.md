@@ -33,6 +33,18 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 
 Latest work (phases 42.30–42.35 and 44; details in the Work State sections below):
 
+- **Cut actors with `pose == -1` keep ambient idle (phase 44.38):** the
+  bind-pose/A-pose seen in Duncan's wide hall shot (dialogue line 78,
+  external cut `25781_m.cut`) came from actors whose cut pose is `-1`
+  (`OWNER` Duncan and `bhn100cr_father`; that line's `bhn100cr_arl_howe` has
+  pose 0). `EC::Cutscene::Actor::UpdatePose` returns immediately when
+  `!usesPose` (`usesPose = pose != -1`), leaving the mapped creature's
+  ambient blendtree playing; the shared layer mixer now uses the body's
+  ambient idle clip as a looping base layer for pose `-1` (and as fallback
+  when a named pose node is absent from the cub), fixing the class for all
+  conversations/cuts rather than per scene. Added
+  `--talk-node`/`DAO_TALK_NODE` and `DAO_LAYER_DEBUG` QA hooks; verified
+  line 78 renders arms-down ambient idles. Docs: phase 44.38.
 - **Hover glow, talk range, persistent head LookAt (phase 44.37):**
   hovering a walk-mode NPC applies the engine's exact friendly glow
   (`{120,100,50}/255`, hostile `{130,40,40}/255`; `CCCreature::SetGlow`) via
@@ -3175,6 +3187,24 @@ of reference and data.
 - **Open:** no hostility selection for glow (always friendly), no auto-walk to
   distant talk targets, placeable blue highlight still approximate, hover name
   still 20 m cutoff.
+
+### Completed (phase 44.38 — pose -1 ambient idle fallback)
+
+- Diagnosed Duncan dialogue line 78 (`25781_m.cut`): `OWNER` and
+  `bhn100cr_father` have cut pose `-1` (`usesPose=false`); engine's
+  `Actor::UpdatePose` returns early and leaves the creature's ambient
+  blendtree, while our layer mixer had no base layer and showed skeleton
+  bind pose (arms-out A/T-pose).
+- Added shared ambient base layer for `pose == -1` and missing `pose_<N>`
+  nodes in `apply_cut_body_layers`; valid pose transitions unchanged.
+- QA hooks: `--talk-node N` / `DAO_TALK_NODE=N` starts at a line node;
+  `DAO_LAYER_DEBUG=<tag>` logs cut layers. Verified line 78 frame and
+  `DAO_POSE_DEBUG` (`usesPose=0 ambient=...`).
+- **Verified:** `ctest` 41/41; `pytest` 458 passed / 17 skipped;
+  `compare_dialog --limit 200` 0 mismatches; `compare_cutplay --limit 30` 0
+  mismatches.
+- **Open:** all-cuts data audit for pose -1/missing cub nodes not yet
+  automated; ambient clip choice approximates engine per-creature pattern.
 
 ### Completed (phase 44.31 — walk dialogue plays the line's cut scene)
 
