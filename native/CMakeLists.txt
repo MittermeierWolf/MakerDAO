@@ -46,6 +46,7 @@ add_library(dao_core STATIC
   src/content/script_vm.cpp
   src/content/dialog.cpp
   src/content/dialog_session.cpp
+  src/content/plot_table.cpp
   src/content/talk_table.cpp
   src/content/talk_table_set.cpp
   src/gff3/gff3.cpp
@@ -349,6 +350,10 @@ add_executable(dao-dialog tools/dao-dialog.cpp)
 target_link_libraries(dao-dialog PRIVATE dao_core)
 dao_enable_warnings(dao-dialog)
 
+add_executable(dao-plot-table tools/dao-plot-table.cpp)
+target_link_libraries(dao-plot-table PRIVATE dao_core)
+dao_enable_warnings(dao-plot-table)
+
 add_executable(dao-actors tools/dao-actors.cpp)
 target_link_libraries(dao-actors PRIVATE dao_core)
 dao_enable_warnings(dao-actors)
@@ -515,6 +520,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-script-vm-tests PRIVATE dao_core)
   dao_enable_warnings(dao-script-vm-tests)
   add_test(NAME script-vm COMMAND dao-script-vm-tests)
+
+  add_executable(dao-plot-table-tests tests/plot_table_tests.cpp)
+  target_link_libraries(dao-plot-table-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-plot-table-tests)
+  add_test(NAME plot-table COMMAND dao-plot-table-tests)
 
   add_executable(dao-script-ldf-tests tests/script_ldf_tests.cpp)
   target_link_libraries(dao-script-ldf-tests PRIVATE dao_core)
