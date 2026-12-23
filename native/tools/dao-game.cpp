@@ -12,6 +12,7 @@
 
 #include "dao/input/keyboard.hpp"
 #include "dao/runtime/area_view.hpp"
+#include "dao/content/savegame.hpp"
 #include "dao/ui/font5x7.hpp"
 #include "dao/ui/font_face.hpp"
 
@@ -715,6 +716,8 @@ int main(int argc, char** argv) {
   std::filesystem::path loading_prefix;
   std::string loading_shot;
   std::filesystem::path viewer;
+  std::filesystem::path direct_save;
+  std::filesystem::path documents_dir;
   int frames = 0;
   bool dry_run = false;
   bool activate = false;
@@ -748,6 +751,10 @@ int main(int argc, char** argv) {
       gpu = false;
     } else if (argument == "--viewer" && index + 1 < argc) {
       viewer = argv[++index];  // explicit path to dao-area-view
+    } else if (argument == "--load-save" && index + 1 < argc) {
+      direct_save = argv[++index];
+    } else if (argument == "--documents" && index + 1 < argc) {
+      documents_dir = argv[++index];
     } else if (argument == "--dry-run") {
       dry_run = true;  // print what New Game would launch, do not start it
     } else if (argument == "--activate") {
@@ -801,11 +808,19 @@ int main(int argc, char** argv) {
   // (the install path has two) intact through the shell. The origin's placeholder
   // creature template becomes the player's visible walking body.
   const auto launch_command = [&](const std::string& target, const std::string& player_template,
-                                  const std::string& morph) {
-    std::vector<std::string> parts = {viewer.string(), root.string(), "--area", target,
-                                      "--player", player_template, "--rooms", "--props",
-                                      "--interactive", "--width", std::to_string(width),
-                                      "--height", std::to_string(height)};
+                                  const std::string& morph, const std::string& save_path) {
+    std::vector<std::string> parts = {viewer.string(), root.string()};
+    if (!save_path.empty()) {
+      parts.push_back("--load-save");
+      parts.push_back(save_path);
+    } else {
+      parts.push_back("--area");
+      parts.push_back(target);
+      parts.push_back("--player");
+      parts.push_back(player_template);
+    }
+    parts.insert(parts.end(), {"--rooms", "--props", "--interactive", "--width",
+                               std::to_string(width), "--height", std::to_string(height)});
     if (!morph.empty()) {
       parts.push_back("--player-morph");
       parts.push_back(morph);
@@ -829,15 +844,17 @@ int main(int argc, char** argv) {
   // compositor, no Vulkan), retries once on the software renderer instead of leaving the
   // player with nothing. ``dry_run`` only prints the equivalent standalone command.
   const auto run_viewer = [&](SDL_Window* target_window, const std::string& target,
-                              const std::string& player_template, const std::string& morph) {
+                              const std::string& player_template, const std::string& morph,
+                              const std::string& save_path) {
     if (dry_run) {
-      const std::string line = launch_command(target, player_template, morph);
+      const std::string line = launch_command(target, player_template, morph, save_path);
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
       return;
     }
     std::string next_area = target;
     std::string next_waypoint;
+    std::string next_save = save_path;
     for (;;) {
       LoadingScreen loading = build_loading_screen(loading_prefix, next_area);
       const auto invoke = [&](bool use_gpu, int& status,
@@ -845,14 +862,19 @@ int main(int argc, char** argv) {
         std::vector<std::string> arguments;
         arguments.push_back(viewer.string());
         arguments.push_back(root.string());
-        arguments.push_back("--area");
-        arguments.push_back(next_area);
-        if (!next_waypoint.empty()) {
-          arguments.push_back("--waypoint");
-          arguments.push_back(next_waypoint);
+        if (!next_save.empty()) {
+          arguments.push_back("--load-save");
+          arguments.push_back(next_save);
+        } else {
+          arguments.push_back("--area");
+          arguments.push_back(next_area);
+          if (!next_waypoint.empty()) {
+            arguments.push_back("--waypoint");
+            arguments.push_back(next_waypoint);
+          }
+          arguments.push_back("--player");
+          arguments.push_back(player_template);
         }
-        arguments.push_back("--player");
-        arguments.push_back(player_template);
         if (!morph.empty()) {
           arguments.push_back("--player-morph");
           arguments.push_back(morph);
@@ -905,6 +927,7 @@ int main(int argc, char** argv) {
       std::fflush(stdout);
       next_area = transition.area;
       next_waypoint = transition.waypoint;
+      next_save.clear();
     }
   };
 
@@ -994,6 +1017,53 @@ int main(int argc, char** argv) {
   std::string launch_area;
   std::string launch_player;
   std::string launch_morph;
+  std::string launch_save;
+  std::optional<dao::content::SaveSlotInfo> menu_save;
+  if (documents_dir.empty()) {
+    const char* env_documents = std::getenv("DAO_DOCUMENTS");
+    if (env_documents != nullptr && *env_documents != '\0') {
+      documents_dir = env_documents;
+    }
+  }
+  if (!documents_dir.empty()) {
+    try {
+      const auto slots = dao::content::discover_save_slots(documents_dir);
+      const dao::content::SaveSlotInfo* latest = nullptr;
+      std::filesystem::file_time_type latest_time{};
+      for (const auto& slot : slots) {
+        std::error_code error;
+        const auto modified = std::filesystem::last_write_time(slot.save_path, error);
+        if (!latest || (!error && modified > latest_time)) {
+          latest = &slot;
+          latest_time = error ? std::filesystem::file_time_type{} : modified;
+        }
+      }
+      if (latest != nullptr) {
+        menu_save = *latest;
+        std::printf("dao-game: discovered %zu save(s); Load Game target %s/%s\n", slots.size(),
+                    menu_save->character_folder.c_str(), menu_save->save_folder.c_str());
+        std::fflush(stdout);
+      }
+    } catch (const std::exception& error) {
+      std::fprintf(stderr, "dao-game: cannot discover saves under %s: %s\n",
+                   documents_dir.string().c_str(), error.what());
+    }
+  }
+  if (!direct_save.empty()) {
+    try {
+      const auto save = dao::content::read_save(direct_save);
+      launch_area = save.area().resref;
+      launch_save = direct_save.string();
+      launch_requested = true;
+      std::printf("dao-game: --load-save %s -> area %s\n", direct_save.string().c_str(),
+                  launch_area.c_str());
+      std::fflush(stdout);
+    } catch (const std::exception& error) {
+      std::fprintf(stderr, "dao-game: cannot load save %s: %s\n", direct_save.string().c_str(),
+                   error.what());
+      return 1;
+    }
+  }
   int frame_count = 0;
   if (activate) {
     SDL_Event press{};
@@ -1094,8 +1164,27 @@ int main(int argc, char** argv) {
             } else if (row.clip == "QuitButton") {
               running = false;
             } else if (row.clip == "LoadGameButton") {
-              status = "Load Game: no save yet";
-              std::printf("dao-game: %s\n", status.c_str());
+              if (menu_save.has_value()) {
+                try {
+                  const auto save = dao::content::read_save(menu_save->save_path);
+                  launch_area = save.area().resref;
+                  launch_save = menu_save->save_path.string();
+                  launch_player.clear();
+                  launch_morph.clear();
+                  launch_requested = true;
+                  running = false;
+                  status = "Load Game: " + menu_save->character_folder + "/" +
+                           menu_save->save_folder;
+                  std::printf("dao-game: %s -> area %s\n", status.c_str(),
+                              launch_area.c_str());
+                } catch (const std::exception& error) {
+                  status = std::string("Load Game failed: ") + error.what();
+                  std::printf("dao-game: %s\n", status.c_str());
+                }
+              } else {
+                status = "Load Game: no save yet";
+                std::printf("dao-game: %s\n", status.c_str());
+              }
               std::fflush(stdout);
             } else {
               status = row.text + ": not wired yet";
@@ -1143,7 +1232,7 @@ int main(int argc, char** argv) {
   SDL_DestroyTexture(texture);
   SDL_DestroyRenderer(renderer);
   if (launch_requested) {
-    run_viewer(window, launch_area, launch_player, launch_morph);
+    run_viewer(window, launch_area, launch_player, launch_morph, launch_save);
   }
   SDL_DestroyWindow(window);
   SDL_Quit();

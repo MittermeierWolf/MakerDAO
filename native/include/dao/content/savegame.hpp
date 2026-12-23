@@ -167,6 +167,46 @@ struct ProfileData {
   std::vector<ProfileAddin> addins;
 };
 
+struct CharacterXml {
+  std::string name;
+  std::string folder;
+  std::string portrait;
+  std::string avatar;
+  std::int32_t race = 0;
+  std::int32_t class_id = 0;
+  std::int32_t gender = 0;
+  std::string area;
+  std::int32_t origin = 0;
+  std::string sound_set;
+  std::int32_t money = 0;
+  std::int32_t current_health = 0;
+  std::int32_t max_health = 0;
+  std::int32_t current_stamina = 0;
+  std::int32_t max_stamina = 0;
+  std::int32_t level = 0;
+  std::int32_t xp = 0;
+  std::int32_t xp_needed = 0;
+  std::string platform;
+  std::int32_t tint = 0;
+
+  [[nodiscard]] static CharacterXml parse_text(std::string_view text);
+};
+
+struct SaveSlotInfo {
+  std::string character_folder;
+  std::string save_folder;
+  std::filesystem::path save_path;
+  std::optional<std::string> metadata_path;
+  bool has_character_xml = false;
+  std::optional<CharacterXml> character;
+  std::optional<SaveMetadata> metadata;
+};
+
+[[nodiscard]] std::vector<SaveSlotInfo> discover_save_slots(
+    const std::filesystem::path& documents);
+[[nodiscard]] std::vector<std::string> discovery_canonical_lines(
+    const std::vector<SaveSlotInfo>& slots);
+
 [[nodiscard]] ProfileData read_profile(const std::filesystem::path& path);
 
 }  // namespace dao::content

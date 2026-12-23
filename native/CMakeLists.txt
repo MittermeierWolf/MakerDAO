@@ -359,6 +359,10 @@ add_executable(dao-save tools/dao-save.cpp)
 target_link_libraries(dao-save PRIVATE dao_core)
 dao_enable_warnings(dao-save)
 
+add_executable(dao-saves tools/dao-saves.cpp)
+target_link_libraries(dao-saves PRIVATE dao_core)
+dao_enable_warnings(dao-saves)
+
 add_executable(dao-actors tools/dao-actors.cpp)
 target_link_libraries(dao-actors PRIVATE dao_core)
 dao_enable_warnings(dao-actors)

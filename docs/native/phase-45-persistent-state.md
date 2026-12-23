@@ -80,6 +80,22 @@ game-state plan.  The full RE evidence and field ids are in
   untouched; no from-scratch save yet; creature health is not stored in CRP1
   template 33; menu save list/XML discovery pending.
 
+## Phase 45.4 — character XML + save-slot discovery and `dao-game` loading
+
+- Added `CharacterXml`, `SaveSlotInfo`, `discover_save_slots`,
+  `discovery_canonical_lines` (Python and C++), reading the `Aedan/Aedan.xml`
+  attributes and optionally missing character XML for Hero (fallback `.met`
+  name).  `dao-saves` CLI and `compare_saves_discovery.py` match 23 slots /
+  25 canonical lines exactly.
+- `dao-game --load-save <savegame.das>` launches the viewer directly with the
+  save; `--documents <dir>` / `DAO_DOCUMENTS` discovers saves for the menu's
+  Load Game row, which launches the newest `.das` by mtime and reports
+  `Load Game: Character/Slot`.  Dry-run command verified.
+- **Known limits:** no multi-slot load screen/selection yet; only the newest
+  discovered save is picked by Load Game.
+- **Verified:** ctest 43/43; pytest 475 passed / 17 skipped;
+  compare_saves_discovery 25/0; compare_savegame 4/4 byte-identical patches.
+
 ## Validation
 
 - `ctest --test-dir native/build --output-on-failure`: 43/43 (includes

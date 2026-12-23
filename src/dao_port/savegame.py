@@ -18,6 +18,7 @@ import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 from . import gff4
 from .gff4 import GFF4Error
@@ -875,6 +876,192 @@ def write_save(base_path: str | Path, output_path: str | Path, save: SaveGame) -
     if meta.exists():
         Path(str(output) + ".met").write_bytes(meta.read_bytes())
     return len(data)
+
+
+@dataclass(frozen=True)
+class CharacterXml:
+    name: str = ""
+    folder: str = ""
+    portrait: str = ""
+    avatar: str = ""
+    race: int = 0
+    class_id: int = 0
+    gender: int = 0
+    area: str = ""
+    origin: int = 0
+    sound_set: str = ""
+    money: int = 0
+    current_health: int = 0
+    max_health: int = 0
+    current_stamina: int = 0
+    max_stamina: int = 0
+    level: int = 0
+    xp: int = 0
+    xp_needed: int = 0
+    platform: str = ""
+    tint: int = 0
+
+    @classmethod
+    def parse_text(cls, text: str) -> "CharacterXml":
+        root = ElementTree.fromstring(text)
+        if root.tag != "PlayerCharacter":
+            raise SaveGameError("character XML root is not PlayerCharacter")
+
+        def attr(name: str, default: str = "") -> str:
+            return root.attrib.get(name, default)
+
+        def int_attr(name: str) -> int:
+            try:
+                return int(attr(name, "0") or "0")
+            except ValueError:
+                return 0
+
+        return cls(
+            name=attr("Name"),
+            folder=attr("Folder"),
+            portrait=attr("Portrait"),
+            avatar=attr("Avatar"),
+            race=int_attr("Race"),
+            class_id=int_attr("Class"),
+            gender=int_attr("Gender"),
+            area=attr("Area"),
+            origin=int_attr("Origin"),
+            sound_set=attr("SoundSet"),
+            money=int_attr("Money"),
+            current_health=int_attr("CurrentHealth"),
+            max_health=int_attr("MaxHealth"),
+            current_stamina=int_attr("CurrentStamina"),
+            max_stamina=int_attr("MaxStamina"),
+            level=int_attr("Level"),
+            xp=int_attr("XP"),
+            xp_needed=int_attr("XPNeeded"),
+            platform=attr("Platform"),
+            tint=int_attr("Tint"),
+        )
+
+
+@dataclass(frozen=True)
+class SaveSlotInfo:
+    character_folder: str
+    save_folder: str
+    save_path: Path
+    metadata_path: Path | None
+    has_character_xml: bool
+    character: CharacterXml | None
+    metadata: SaveMetadata | None
+
+
+def parse_character_xml(path: str | Path) -> CharacterXml:
+    return CharacterXml.parse_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def discover_save_slots(documents: str | Path) -> list[SaveSlotInfo]:
+    """Discover Characters/<folder>/Saves/<slot>/savegame.das (.met).
+
+    Read-only; character XML is optional (Aedan has one, Hero does not).  Order
+    is deterministic: character folder name, then save folder name.
+    """
+    base = Path(documents)
+    characters = base / "Characters"
+    slots: list[SaveSlotInfo] = []
+    if not characters.is_dir():
+        return slots
+    for character_dir in sorted(p for p in characters.iterdir() if p.is_dir()):
+        xml_path = character_dir / f"{character_dir.name}.xml"
+        if not xml_path.is_file():
+            candidates = sorted(character_dir.glob("*.xml"))
+            xml_path = candidates[0] if candidates else xml_path
+        character: CharacterXml | None = None
+        if xml_path.is_file():
+            try:
+                character = parse_character_xml(xml_path)
+            except (SaveGameError, ElementTree.ParseError, OSError):
+                character = None
+        saves_dir = character_dir / "Saves"
+        if not saves_dir.is_dir():
+            continue
+        for save_dir in sorted(p for p in saves_dir.iterdir() if p.is_dir()):
+            save_path = save_dir / "savegame.das"
+            if not save_path.is_file():
+                continue
+            meta_path = Path(str(save_path) + ".met")
+            metadata: SaveMetadata | None = None
+            if meta_path.is_file():
+                try:
+                    metadata = SaveMetadata.parse_bytes(meta_path.read_bytes(), str(meta_path))
+                except (GFF4Error, SaveGameError, ValueError):
+                    metadata = None
+            slots.append(
+                SaveSlotInfo(
+                    character_folder=character_dir.name,
+                    save_folder=save_dir.name,
+                    save_path=save_path,
+                    metadata_path=meta_path if meta_path.is_file() else None,
+                    has_character_xml=xml_path.is_file() and character is not None,
+                    character=character,
+                    metadata=metadata,
+                )
+            )
+    return slots
+
+
+def discovery_canonical_lines(slots: list[SaveSlotInfo]) -> list[str]:
+    """Deterministic projection for the Python/native discovery comparator."""
+    lines: list[str] = []
+    by_character: dict[str, list[SaveSlotInfo]] = {}
+    for slot in slots:
+        by_character.setdefault(slot.character_folder, []).append(slot)
+    for folder in sorted(by_character):
+        entries = by_character[folder]
+        xml = entries[0].character
+        has_xml = entries[0].has_character_xml and xml is not None
+        fallback_name = next(
+            (entry.metadata.name for entry in entries if entry.metadata and entry.metadata.name),
+            "",
+        )
+        lines.append(
+            "\t".join(
+                [
+                    "CHARACTER",
+                    folder,
+                    "1" if has_xml else "0",
+                    xml.name if has_xml and xml else fallback_name,
+                    str(xml.race if has_xml and xml else 0),
+                    str(xml.class_id if has_xml and xml else 0),
+                    str(xml.gender if has_xml and xml else 0),
+                    str(xml.origin if has_xml and xml else 0),
+                    xml.area if has_xml and xml else "",
+                    xml.sound_set if has_xml and xml else "",
+                    str(xml.level if has_xml and xml else 0),
+                    str(xml.xp if has_xml and xml else 0),
+                    str(xml.xp_needed if has_xml and xml else 0),
+                    xml.platform if has_xml and xml else "",
+                ]
+            )
+        )
+        for slot in entries:
+            metadata = slot.metadata
+            lines.append(
+                "\t".join(
+                    [
+                        "SLOT",
+                        folder,
+                        slot.save_folder,
+                        "1" if has_xml else "0",
+                        "1" if slot.metadata_path is not None else "0",
+                        metadata.area_name if metadata else "",
+                        metadata.name if metadata else "",
+                        str(metadata.time_played if metadata else 0),
+                        str(metadata.level if metadata else 0),
+                        str(metadata.class_id if metadata else 0),
+                        str(metadata.gender if metadata else 0),
+                        str(metadata.race if metadata else 0),
+                        str(metadata.background if metadata else 0),
+                        metadata.save_name if metadata else "",
+                    ]
+                )
+            )
+    return lines
 
 
 def main(argv: list[str] | None = None) -> int:

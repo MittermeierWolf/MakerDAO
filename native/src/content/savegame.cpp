@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "dao/gff4/gff4.hpp"
+#include "dao/xml/xml.hpp"
 
 namespace dao::content {
 namespace {
@@ -845,6 +846,178 @@ std::vector<std::string> SaveGame::canonical_lines() const {
            format_floats4(waypoint.orientation), std::to_string(waypoint.object_id),
            waypoint.active ? "1" : "0", waypoint.map_note ? "1" : "0",
            waypoint.map_note_enabled ? "1" : "0", std::to_string(waypoint.map_note_type)}));
+    }
+  }
+  return lines;
+}
+
+CharacterXml CharacterXml::parse_text(std::string_view text) {
+  const auto root = dao::xml::parse(text);
+  if (root.name != "PlayerCharacter") {
+    throw SaveGameError("character XML root is not PlayerCharacter");
+  }
+  const auto attribute = [&](std::string_view name) -> std::string {
+    const auto* value = root.attribute(name);
+    return value != nullptr ? *value : std::string();
+  };
+  const auto int_attribute = [&](std::string_view name) -> std::int32_t {
+    const std::string value = attribute(name);
+    if (value.empty()) {
+      return 0;
+    }
+    try {
+      return static_cast<std::int32_t>(std::stoll(value));
+    } catch (const std::exception&) {
+      return 0;
+    }
+  };
+  CharacterXml character;
+  character.name = attribute("Name");
+  character.folder = attribute("Folder");
+  character.portrait = attribute("Portrait");
+  character.avatar = attribute("Avatar");
+  character.race = int_attribute("Race");
+  character.class_id = int_attribute("Class");
+  character.gender = int_attribute("Gender");
+  character.area = attribute("Area");
+  character.origin = int_attribute("Origin");
+  character.sound_set = attribute("SoundSet");
+  character.money = int_attribute("Money");
+  character.current_health = int_attribute("CurrentHealth");
+  character.max_health = int_attribute("MaxHealth");
+  character.current_stamina = int_attribute("CurrentStamina");
+  character.max_stamina = int_attribute("MaxStamina");
+  character.level = int_attribute("Level");
+  character.xp = int_attribute("XP");
+  character.xp_needed = int_attribute("XPNeeded");
+  character.platform = attribute("Platform");
+  character.tint = int_attribute("Tint");
+  return character;
+}
+
+std::vector<SaveSlotInfo> discover_save_slots(const std::filesystem::path& documents) {
+  std::vector<SaveSlotInfo> slots;
+  const std::filesystem::path characters = documents / "Characters";
+  std::error_code error;
+  if (!std::filesystem::is_directory(characters, error)) {
+    return slots;
+  }
+  std::vector<std::filesystem::path> character_dirs;
+  for (const auto& entry : std::filesystem::directory_iterator(characters, error)) {
+    if (entry.is_directory(error)) {
+      character_dirs.push_back(entry.path());
+    }
+  }
+  std::sort(character_dirs.begin(), character_dirs.end());
+  for (const auto& character_dir : character_dirs) {
+    const std::string folder = character_dir.filename().string();
+    std::filesystem::path xml_path = character_dir / (folder + ".xml");
+    if (!std::filesystem::is_regular_file(xml_path, error)) {
+      std::vector<std::filesystem::path> xml_candidates;
+      for (const auto& entry : std::filesystem::directory_iterator(character_dir, error)) {
+        if (entry.is_regular_file(error) && entry.path().extension() == ".xml") {
+          xml_candidates.push_back(entry.path());
+        }
+      }
+      std::sort(xml_candidates.begin(), xml_candidates.end());
+      xml_path = xml_candidates.empty() ? std::filesystem::path() : xml_candidates.front();
+    }
+    std::optional<CharacterXml> character;
+    if (!xml_path.empty() && std::filesystem::is_regular_file(xml_path, error)) {
+      try {
+        const auto bytes = read_file(xml_path, "character XML");
+        std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        character = CharacterXml::parse_text(text);
+      } catch (const std::exception&) {
+        character.reset();
+      }
+    }
+    const std::filesystem::path saves_dir = character_dir / "Saves";
+    if (!std::filesystem::is_directory(saves_dir, error)) {
+      continue;
+    }
+    std::vector<std::filesystem::path> save_dirs;
+    for (const auto& entry : std::filesystem::directory_iterator(saves_dir, error)) {
+      if (entry.is_directory(error)) {
+        save_dirs.push_back(entry.path());
+      }
+    }
+    std::sort(save_dirs.begin(), save_dirs.end());
+    for (const auto& save_dir : save_dirs) {
+      const auto save_path = save_dir / "savegame.das";
+      if (!std::filesystem::is_regular_file(save_path, error)) {
+        continue;
+      }
+      SaveSlotInfo slot;
+      slot.character_folder = folder;
+      slot.save_folder = save_dir.filename().string();
+      slot.save_path = save_path;
+      slot.has_character_xml =
+          character.has_value() && !xml_path.empty() &&
+          std::filesystem::is_regular_file(xml_path, error);
+      slot.character = character;
+      const auto meta_path = std::filesystem::path(save_path.string() + ".met");
+      if (std::filesystem::is_regular_file(meta_path, error)) {
+        slot.metadata_path = meta_path.string();
+        try {
+          slot.metadata =
+              SaveMetadata::parse_bytes(read_file(meta_path, "save metadata"),
+                                       meta_path.string());
+        } catch (const std::exception&) {
+          slot.metadata.reset();
+        }
+      }
+      slots.push_back(std::move(slot));
+    }
+  }
+  return slots;
+}
+
+std::vector<std::string> discovery_canonical_lines(const std::vector<SaveSlotInfo>& slots) {
+  std::vector<std::string> lines;
+  std::map<std::string, std::vector<const SaveSlotInfo*>> by_character;
+  for (const auto& slot : slots) {
+    by_character[slot.character_folder].push_back(&slot);
+  }
+  for (const auto& [folder, entries] : by_character) {
+    const auto* xml = entries.front()->character ? &*entries.front()->character : nullptr;
+    const bool has_xml = entries.front()->has_character_xml && xml != nullptr;
+    std::string fallback_name;
+    if (!has_xml) {
+      for (const auto* entry : entries) {
+        if (entry->metadata && !entry->metadata->name.empty()) {
+          fallback_name = entry->metadata->name;
+          break;
+        }
+      }
+    }
+    lines.push_back(join_fields(
+        {"CHARACTER", folder, has_xml ? "1" : "0",
+         has_xml && xml != nullptr ? xml->name : fallback_name,
+         std::to_string(has_xml && xml != nullptr ? xml->race : 0),
+         std::to_string(has_xml && xml != nullptr ? xml->class_id : 0),
+         std::to_string(has_xml && xml != nullptr ? xml->gender : 0),
+         std::to_string(has_xml && xml != nullptr ? xml->origin : 0),
+         has_xml && xml != nullptr ? xml->area : std::string(),
+         has_xml && xml != nullptr ? xml->sound_set : std::string(),
+         std::to_string(has_xml && xml != nullptr ? xml->level : 0),
+         std::to_string(has_xml && xml != nullptr ? xml->xp : 0),
+         std::to_string(has_xml && xml != nullptr ? xml->xp_needed : 0),
+         has_xml && xml != nullptr ? xml->platform : std::string()}));
+    for (const auto* slot : entries) {
+      const auto* metadata = slot->metadata ? &*slot->metadata : nullptr;
+      lines.push_back(join_fields(
+          {"SLOT", folder, slot->save_folder, has_xml ? "1" : "0",
+           slot->metadata_path.has_value() ? "1" : "0",
+           metadata != nullptr ? metadata->area_name : std::string(),
+           metadata != nullptr ? metadata->name : std::string(),
+           std::to_string(metadata != nullptr ? metadata->time_played : 0),
+           std::to_string(metadata != nullptr ? metadata->level : 0),
+           std::to_string(metadata != nullptr ? metadata->class_id : 0),
+           std::to_string(metadata != nullptr ? metadata->gender : 0),
+           std::to_string(metadata != nullptr ? metadata->race : 0),
+           std::to_string(metadata != nullptr ? metadata->background : 0),
+           metadata != nullptr ? metadata->save_name : std::string()}));
     }
   }
   return lines;
