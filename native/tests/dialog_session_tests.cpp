@@ -87,13 +87,19 @@ void test_choose_takes_a_reply() {
   check_text(choices[0], "I need to see the lord.", "first reply text");
 
   check(session.choose(0), "choosing continues the conversation");
-  check_text(session.speaker(), "player", "the reply is the player's");
-  check_text(session.text(), "I need to see the lord.", "chosen reply is shown");
-  check(session.advance(), "the reply leads on");
-  check_text(session.text(), "This way.", "owner answers");
-
+  check_text(session.speaker(), "guard", "the child line is the owner's");
+  check_text(session.text(), "This way.", "the chosen reply leads straight to its child line");
   check(!session.advance(), "a node with no links ends the conversation");
   check(!session.active(), "session is finished");
+}
+
+void test_end_reply_finishes() {
+  const auto dialog = sample();
+  const std::map<std::uint32_t, std::string> texts;
+  dao::content::DialogSession session(dialog, texts, 0, "guard");
+  session.advance();
+  check(!session.choose(1), "a reply without children ends the conversation");
+  check(!session.active(), "session is finished after the exit reply");
 }
 
 void test_talk_table_overrides_inline_text() {
@@ -119,6 +125,7 @@ int main() {
   test_walks_past_silent_nodes();
   test_choice_is_required();
   test_choose_takes_a_reply();
+  test_end_reply_finishes();
   test_talk_table_overrides_inline_text();
   test_empty_conversation_is_inactive();
   if (failures == 0) {

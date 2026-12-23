@@ -2977,6 +2977,31 @@ of reference and data.
 - **Validation:** `ctest` 41/41, `pytest` 453 passed / 17 skipped,
   `compare_cutplay --limit 30` 0 mismatches.
 
+### Completed (phase 44.32 — conversation camera/state machine until dialogue ends)
+
+- `DialogSession::choose` follows `Conversation::Advance(reply)`: the chosen
+  reply goes directly to its child NPC line (its cut starts immediately); reply
+  nodes are not shown as lines; replies with no children / silent terminal
+  lines end the conversation; silent nodes with cuts are kept.
+- Conversation input locks walk/mouse/gait/fly until the conversation ends;
+  finished line cuts hold their last frame/camera (`holdAtEnd=true`) while
+  replies are offered; choices/digits are gated on cut end (Space/T skips the
+  cut to its held end without walking); Space/T with multiple replies never
+  leaves the dialogue camera. Esc / exit reply / terminal node close the
+  dialogue and restore walk.
+- No-cut lines use the decomp `PlaceDialogueCamera` formula (speaker position
+  + facing, skeleton eye/head node or 1.75 fallback, player partner, 0.9 m
+  offset rotated 15°, eye target + nudge, FOV 40/aspect, snap).
+- **Verified:** `ctest` 41/41, `pytest` 457 passed / 17 skipped,
+  `compare_dialog --limit 200` 0 mismatches, `compare_cutplay --limit 30`
+  0 mismatches; headless Arl Howe held-cut/flow/exit probes
+  (`howe_held.bmp`, `howe_flow.bmp`, `howe_exit_walk.bmp`), walk resume after
+  exit (`travelled 0.22 m`), zero movement during cut.
+- **Next conversation fidelity:** localized speaker display names; condition
+  and plot-aware dialogue roots (Castle Cousland father root 0 resolves to the
+  remote mother); module talk-table string layering (guard strref 152185 is
+  missing from the 197911-string set).
+
 ### Completed (phase 44.31 — walk dialogue plays the line's cut scene)
 
 - Walk-mode `T` conversations now play each line's attached cut scene with the

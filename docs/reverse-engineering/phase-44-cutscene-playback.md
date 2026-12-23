@@ -1494,3 +1494,97 @@ blessing were traced to data-resolution and material rules:
   `--cut` cub loader still only appends `.cub` for extensionless values.
 - `.mop` picker morphs / default male head beard difference remains open from
   phase 44.27.
+
+## Phase 44.32 — dialogue camera/state machine until conversation end
+
+### Engine rules (DAODecomp, GOG 1.05.13263.0)
+
+- **Selected replies are not played lines.** `GameModeDialog::TakeReply` calls
+  `Conversation::Advance(reply)` (`src/Conversation/CConversation.cpp:1320`).
+  `Advance` runs the reply node's line action (`RunLineAction(reply)`), then
+  takes the first available *child* of the reply and calls `PlayLine` on it
+  (`ShowLine(LineSpeaker(child), child)`). If the reply has no children,
+  `Advance` returns false and `MarkFinished()` ends the conversation. This is
+  why a chosen dialogue option immediately plays the NPC's answer cut; the
+  PLAYER reply node itself is never passed to `ShowLine` and normally carries
+  no cut. A terminal silent line with no links ends the conversation.
+- **Finished line cuts are held, not removed.** `GameModeDialog::Update`
+  (`src/GameModes/GameModeDialog.cpp` around 300–380) updates `lineCutscene`
+  while `lineHasCut`; when `IsFinished()` it calls `OfferReplies(npcLine)`,
+  clears `lineTimer` and enables reply input, but does **not** destroy the
+  cut. `CutscenePlayer` was created with `holdAtEnd=true` in
+  `Conversation::MakeLineCutscene` (`CConversation.cpp:830`), so it stays in
+  state 3 (finished) while its final camera/pose is returned by
+  `CameraRig::GetCameraView`. The player chooses replies over the held cut
+  camera; walking input does not run because `GameModeDialog` is the active
+  game mode. Walking resumes only after `MarkFinished` → `EndConversation`.
+- `GameModeDialog::ShowLine` destroys the previous `lineCutscene` when the next
+  line starts (saving its final camera position/orientation), then creates the
+  new line cut, or when the line has no cut calls `PlaceDialogueCamera()`
+  (camera still controlled by the dialogue mode; never the walk camera).
+- **`PlaceDialogueCamera` facts** (`GameModeDialog.cpp:404`):
+  - `CCObject::orientation` is a facing direction vector, not a quaternion:
+    `CCArea` stores it from `placementRotation.GetYAxis()` (see
+    `src/World/CCArea.cpp:1859`). `Vector3::ToAngle` is `atan2(-x, y)` and
+    `Quaternion::FromYawPitchRoll(yaw, pitch, 0)` turns that facing into a
+    rotation; `CameraRig::StartLookAt(target=obj, offset=look)` adds `look` to
+    `obj.position`.
+  - `offset = orientation * 0.9`. With `partner = GetCameraPartner()` (the
+    controlled player creature in walk mode): `eye` is
+    `EyesLocal()` (the eye-hook model position, or
+    `(0,0,g_defaultCreatureHeight=1.75)` when there is no eye attachment)
+    rotated by the facing quaternion; `delta = (partner.position - obj.position
+    - eye.xy, 0)` normalized then scaled by `0.9` (zero when speaker ==
+    partner). The camera sits at `obj.position + eye +` the offset rotated
+    `15°` (`cos 0.9659258`, `sin 0.25881904`). Look direction is
+    `eye - (0,0,0.06)` offset from `obj.position`, with the decomp's small
+    planar nudge (`DialogueNudgeScale 0.00060915947` and `0.034899496`), FOV
+    `40 / aspect`, snap (0 s).
+  - `EyesLocal()` averages eye bones; hook/model fallback order in this code is
+    the LookAt eye attachments `eyelookat` → `eyelookatbase` → `headbase` →
+    `head`.
+
+### Viewer contract (phase 44.32)
+
+- `dao::content::DialogSession::choose`: follows `Conversation::Advance(reply)`:
+  selected reply node's first child becomes the current line; a reply with no
+  children deactivates the session (exit). Silent nodes without cuts step
+  through when they have one child, and a silent terminal node deactivates
+  the session. `settle` keeps a silent node that has a cut (cue cut) instead
+  of skipping it.
+- While a conversation is active the viewer locks walk input (WASD, Q/E,
+  arrows, mouse look/zoom, gait and fly toggles) and renders either:
+  - the active/held line cut (`CutscenePlayer` hold-at-end semantics: clamp
+    `cut_play_time` at `CutsceneRunTime`, stop audio, keep sampling the last
+    frame and camera); choices are hidden until the cut reaches its runtime or
+    Space/T skips it to the end, and digits are ignored while the cut runs;
+    or
+  - the no-cut `PlaceDialogueCamera` view computed from the current line's
+    speaker position/facing, the ambient body's skeleton eye/head node (fallback
+    height 1.75), the controlled player position, and the decomp formula above.
+- Space/T on a line with multiple replies skips the cut to its held end and
+  prints the reply choices instead of walking; a chosen reply immediately
+  replaces the old cut with the child line's cut (or the no-cut dialogue camera).
+  Only a reply with no children, a terminal line, or Esc closes the dialogue and
+  restores the walk camera/input.
+- **Verified:** `ctest` 41/41; `pytest` 457 passed / 17 skipped;
+  `compare_dialog --limit 200` 0 mismatches; `compare_cutplay --limit 30`
+  0 mismatches. Headless Castle Cousland Arl Howe (`--at -37.66 -4.17 0`):
+  - T → line 0 cut `bhn100cr_arlhowe.stg` 0.93 s, holds last cut frame with
+    six replies (`native/build/scratch/howe_held.bmp`), W held during/past the
+    cut leaves position unchanged (`travelled 0.00 m`);
+  - Space/T during the cut skips to choices without walking; digit 1 → child
+    line 1 cut 4.92 s (`native/build/scratch/howe_flow.bmp`); digit 6 → child
+    line 24 cut 2.93 s; after line 24 ends, T → silent terminal line 57 closes
+    the conversation, and W moves the player (`travelled 0.22 m`,
+    `native/build/scratch/howe_exit_walk.bmp`).
+- **Open:** overlay header still prints the dialogue resref and raw speaker tag
+  instead of the localized display name; the no-cut fallback can show the wrong
+  remote speaker when the chosen root is wrong for the area (e.g. Castle
+  Cousland `bhn100cr_father` root 0 resolves to `bhn100cr_mother` at
+  `(-86.41,-6.84)` while the player stands at the father); condition/plot-aware
+  root selection and per-entity display names remain the next conversation
+  fidelity work. Guard root text (strref `152185`) is absent from the loaded
+  talk table (`197911` strings), so `DialogSession::settle` skipped the empty
+  owner node into a PLAYER reply node in the probe `bhn100cr_guard2`; talk-table
+  layering for module strings needs the same loading check as cut subtitles.
