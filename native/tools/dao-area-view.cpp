@@ -5015,7 +5015,8 @@ struct Accumulator {
       }
     }
 
-    void draw(dao::render::Backend& backend, const Mat4& view_projection) {
+    void draw(dao::render::Backend& backend, const Mat4& view_projection,
+              bool hover_glow_enabled = false) {
       if (!active || live.size() != items.size() || !cut_actor_visible) {
         return;
       }
@@ -5029,6 +5030,14 @@ struct Accumulator {
         item.mesh = &live[index];
         item.transform = combined;
         item.normals = normal_matrix;
+        if (hover_glow_enabled) {
+          // CCreature::SetGlow(1): g_glowColorFriendly {120,100,50}/255 for a
+          // non-hostile creature, tint alpha left at the object's value (0).
+          item.glow[0] = 120.0F / 255.0F;
+          item.glow[1] = 100.0F / 255.0F;
+          item.glow[2] = 50.0F / 255.0F;
+          item.glow[3] = 0.0F;
+        }
         apply_character_lighting(item, world,
                                  {world.m[12], world.m[13], world.m[14]},
                                  {world.m[12], -world.m[14], world.m[13]},
@@ -10849,6 +10858,26 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         body->has_eye_model_rotation = false;
       }
     };
+    // A dialogue line cut is a new CutscenePlayer, but the creature's LookAt
+    // object belongs to the persistent conversation participant: only the
+    // per-action clock resets, while the head/eye controller rotation, blend
+    // weights and eyeOffsetRotation stay. Resetting them made the head snap
+    // neutral at every line (EC::Cutscene::Actor::Reset calls
+    // ResetToNeutralNoRestart only when FindConversationParticipant() == 0).
+    const auto continue_cut_lookat_to_next_line = [&]() {
+      lookat_simulated_time = 0.0;
+      lookat_started = false;
+      for (auto& body : animated_actors) {
+        if (!body) {
+          continue;
+        }
+        auto& look = body->look_at_state;
+        look.action_track_index = -1;
+        look.action_start = 0.0;
+        look.look_at_time = 0.0;
+        look.action_first_frame = true;
+      }
+    };
     const auto setup_cut_bodies_base = [&](const dao::world::PlaybackSample& smp,
                                             double sample_time, bool include_face) {
       if (!cut_scene_data.has_value()) {
@@ -11073,6 +11102,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           look.action_start = active_track->start;
           look.look_at_time = 0.0;
           look.action_first_frame = true;
+          if (std::getenv("DAO_LOOKAT_DEBUG") != nullptr) {
+            std::fprintf(stderr,
+                         "lookat new action %s track=%d state=%d head=(%.3f,%.3f,%.3f,%.3f) "
+                         "eyeoff=(%.3f,%.3f,%.3f,%.3f)\n",
+                         scene_actor.tag.c_str(), active_track_index, look.state,
+                         look.parts[1].rotation[0], look.parts[1].rotation[1],
+                         look.parts[1].rotation[2], look.parts[1].rotation[3],
+                         look.eye_offset_rotation[0], look.eye_offset_rotation[1],
+                         look.eye_offset_rotation[2], look.eye_offset_rotation[3]);
+          }
           la_start_parts(look, *look_at_resources);
           la_enable(look, *look_at_resources);
           la_set_speed_multiplier(look, *look_at_resources, headtrack.turn_speed);
@@ -11451,6 +11490,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     int hover_mouse_x = 0;
     int hover_mouse_y = 0;
     bool hover_mouse_valid = false;
+    std::string hover_glow_tag;
     std::optional<WalkBody> walk_body;
     const auto fire_clock_start = std::chrono::steady_clock::now();
     auto draw_scene = [&](const dao::render::Mat4& view_projection,
@@ -11483,7 +11523,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         backend.draw(entry);
       }
       for (auto& actor : animated_actors) {
-        actor->draw(backend, view_projection);
+        const bool glow =
+            !hover_glow_tag.empty() &&
+            lower_text(actor->source_tag) == hover_glow_tag;
+        actor->draw(backend, view_projection, glow);
       }
       for (const auto& door : doors) {
         door.draw(backend, view_projection);
@@ -12192,7 +12235,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             body->advance_animation(0.0);
           }
         }
-        reset_cut_lookat();
         cut_scene_data.reset();
         cut_stage_data.reset();
         cut_sample.reset();
@@ -12390,7 +12432,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             bodies_by_tag.emplace(tag, body.get());
           }
         }
-        reset_cut_lookat();
+        continue_cut_lookat_to_next_line();
         const std::string owner_tag = lower_text(dialogue.owner_tag);
         const auto find_body = [&](const std::string& tag) -> ActorBody* {
           const auto it = bodies_by_tag.find(lower_text(tag));
@@ -12622,6 +12664,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         dialogue.open = false;
         cut_pose_states.clear();
         cut_line_pose_states.clear();
+        reset_cut_lookat();
       };
       // GameModeDialog::Update auto-continues when the finished line offers
       // exactly one empty reply (``offeredReplies.size() == 1 &&
@@ -13043,8 +13086,24 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             if (!dialogue.active() && !dialogue_cut_active && !dialogue_camera_active) {
               if (!fly_mode && hovered_creature != nullptr) {
                 // Explore mode: right mouse button on an NPC opens that NPC's
-                // conversation (instead of starting the camera drag).
-                start_talk_with(*hovered_creature);
+                // conversation (instead of starting the camera drag), but only
+                // while the player is near. Original click-to-talk queues
+                // StartConversationStart (CSCommandHandler.cpp): with no
+                // .utc InteractRadius it walks to max(3.0, appearance radius
+                // 0.6 + kCreatureReachDistance 1.0) = 3.0 m before starting.
+                const auto& npc = hovered_creature->position;
+                const double dx = static_cast<double>(npc[0]) - player_x;
+                const double dy = static_cast<double>(npc[1]) - player_y;
+                const double npc_distance = std::sqrt(dx * dx + dy * dy);
+                constexpr double kTalkRange = 3.0;
+                if (npc_distance <= kTalkRange) {
+                  start_talk_with(*hovered_creature);
+                } else {
+                  std::printf("talk: %s is too far (%.2f m > %.1f m)\n",
+                              hovered_creature->tag.value_or("(untagged)").c_str(),
+                              npc_distance, kTalkRange);
+                  std::fflush(stdout);
+                }
               } else {
                 mouse_look = true;
                 SDL_SetRelativeMouseMode(SDL_TRUE);
@@ -13552,6 +13611,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const std::array<double, 3> look_target{fly_eye[0] + look[0], fly_eye[1] + look[1],
                                                   fly_eye[2] + look[2]};
           player_body.advance_animation(dt, false, jogging);
+          hover_glow_tag.clear();
           draw_scene(build_view(fly_eye, look_target), fly_eye, look_target);
         } else {
           if (interact_requested && !dialogue.active()) {
@@ -13918,6 +13978,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             }
           }
           hovered_creature = new_hovered;
+          hover_glow_tag.clear();
+          if (!dialogue.active() && hovered_creature != nullptr &&
+              hovered_creature->tag.has_value()) {
+            hover_glow_tag = lower_text(*hovered_creature->tag);
+          }
           if (std::getenv("DAO_HOVER_DEBUG") != nullptr &&
               hovered_creature != last_debug_hovered) {
             last_debug_hovered = hovered_creature;

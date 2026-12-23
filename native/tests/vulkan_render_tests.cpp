@@ -303,6 +303,42 @@ int main() {
       CHECK(centre_software[1] == centre_vulkan[1]);
     }
 
+    // Hover glow (mml_vTintColor): both backends apply
+    // (1 - a) * saturate(colour / (1 - tint.rgb)) after lighting.
+    {
+      DrawItem glow_item;
+      glow_item.mesh = &mesh;
+      glow_item.lit = false;
+      glow_item.colour = Color{100, 150, 200, 255};
+      glow_item.glow[0] = 120.0F / 255.0F;
+      glow_item.glow[1] = 100.0F / 255.0F;
+      glow_item.glow[2] = 50.0F / 255.0F;
+      glow_item.glow[3] = 0.0F;
+      software.begin_frame(32, 32, Color{0, 0, 0, 255});
+      software.draw(glow_item);
+      const auto software_glow = software.resolve();
+      vulkan->begin_frame(32, 32, Color{0, 0, 0, 255});
+      vulkan->draw(glow_item);
+      const auto vulkan_glow = vulkan->resolve();
+      const auto centre_software = software_glow.pixel(16, 16);
+      const auto centre_vulkan = vulkan_glow.pixel(16, 16);
+      CHECK(centre_software != nullptr && centre_vulkan != nullptr);
+      std::cout << "glow software rgb " << static_cast<int>(centre_software[0]) << ' '
+                << static_cast<int>(centre_software[1]) << ' '
+                << static_cast<int>(centre_software[2]) << " vulkan "
+                << static_cast<int>(centre_vulkan[0]) << ' '
+                << static_cast<int>(centre_vulkan[1]) << ' '
+                << static_cast<int>(centre_vulkan[2]) << '\n';
+      CHECK(std::abs(static_cast<int>(centre_software[0]) -
+                     static_cast<int>(centre_vulkan[0])) <= 2);
+      CHECK(std::abs(static_cast<int>(centre_software[1]) -
+                     static_cast<int>(centre_vulkan[1])) <= 2);
+      CHECK(std::abs(static_cast<int>(centre_software[2]) -
+                     static_cast<int>(centre_vulkan[2])) <= 2);
+      CHECK(centre_software[0] > 100 && centre_software[1] > 150 &&
+            centre_software[2] > 200);
+    }
+
     // An empty frame must still match the clear colour on both backends.
     vulkan->begin_frame(32, 32, Color{7, 8, 9, 255});
     const auto cleared = vulkan->resolve();

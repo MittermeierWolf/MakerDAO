@@ -56,9 +56,10 @@ struct PushConstants {
   float colour[4];
   float flags[4];
   float info[4];
+  float glow[4];
 };
 
-static_assert(sizeof(PushConstants) == 112, "push constants must fit 112 bytes");
+static_assert(sizeof(PushConstants) == 128, "push constants must fit 128 bytes");
 
 [[nodiscard]] std::string error_text(const char* what, VkResult result) {
   return std::string(what) + " failed (" + std::to_string(static_cast<int>(result)) + ")";
@@ -200,6 +201,7 @@ class VulkanBackend final : public Backend {
   bool pending_luminance_ = false;
   const Texture* pending_tint_mask_ = nullptr;
   float pending_tint_[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+  float pending_glow_[4] = {0.0F, 0.0F, 0.0F, 0.0F};
   bool pending_world_lit_ = false;
   Mat4 pending_world_{};
   WorldLighting pending_lighting_{};
@@ -1475,6 +1477,7 @@ void VulkanBackend::draw(const DrawItem& item) {
   pending_lighting_ = item.lighting;
   for (int slot = 0; slot < 4; ++slot) {
     pending_tint_[slot] = item.tint[slot];
+    pending_glow_[slot] = item.glow[slot];
   }
   draw_instanced(*item.mesh, item.texture, Mat4{}, item.normals, item.lit, item.colour,
                  std::span<const Instance>(&single, 1));
@@ -1489,6 +1492,9 @@ void VulkanBackend::draw(const DrawItem& item) {
   pending_lighting_ = WorldLighting{};
   for (float& component : pending_tint_) {
     component = 1.0F;
+  }
+  for (float& component : pending_glow_) {
+    component = 0.0F;
   }
 }
 
@@ -1576,6 +1582,9 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
   constants.info[1] = pending_tint_[1];
   constants.info[2] = pending_tint_[2];
   constants.info[3] = pending_luminance_ ? 1.0F : (pending_tint_mask_ != nullptr ? 2.0F : 0.0F);
+  for (int slot = 0; slot < 4; ++slot) {
+    constants.glow[slot] = pending_glow_[slot];
+  }
   const auto uniform_slot = std::min(uniform_slot_, kUniformSlots - 1U);
   if (uniform_slot_ < kUniformSlots) {
     ++uniform_slot_;

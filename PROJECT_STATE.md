@@ -33,6 +33,20 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 
 Latest work (phases 42.30–42.35 and 44; details in the Work State sections below):
 
+- **Hover glow, talk range, persistent head LookAt (phase 44.37):**
+  hovering a walk-mode NPC applies the engine's exact friendly glow
+  (`{120,100,50}/255`, hostile `{130,40,40}/255`; `CCCreature::SetGlow`) via
+  the character shader's `mml_vTintColor` formula
+  `(1 - tint.a) * saturate(colour / (1 - tint.rgb))` (CTAB c29/c48), implemented
+  in `DrawItem.glow` on both software and Vulkan. Right-click conversation now
+  requires the player within 3.0 m of the NPC (the engine's
+  `StartConversationStart` stop distance `max(3.0, radius + 1.0)` with default
+  radius 0.6); farther clicks print `talk: ... is too far` and do nothing.
+  The creature's `LookAt`/head-tracking state persists across dialogue line
+  cuts instead of resetting at each line (`Actor::Reset` only resets neutral
+  when there is no conversation participant); `DAO_LOOKAT_DEBUG=1` shows
+  line-11 `state=1` carried from line 0. Docs: phase 44.37 in the two phase-44
+  files.
 - **Dialogue graph roles and smooth line transitions (phase 44.36):**
   `.dlg` node kinds (`NTRY` spoken entry / `RPLY` reply) are parsed and the
   `DialogSession` is role-aware. `RPLY` nodes are never shown as lines or
@@ -3139,6 +3153,28 @@ of reference and data.
 - **Open:** participant ambient pattern restore after conversation;
   facial/lipsync participant state; action-clip continuity across lines;
   plot progress beyond chargen.
+
+### Completed (phase 44.37 — NPC hover glow, talk range, persistent LookAt)
+
+- Hover glow: `DrawItem.glow[4]` + software/Vulkan formula
+  `(1-tint.a)*saturate(colour/(1-tint.rgb))`; `ActorBody::draw` applies the
+  friendly `{120,100,50}/255` colour to the hovered walk NPC (off during
+  dialogue); hostile `{130,40,40}/255` documented/available in tests.
+  Verified 4,300-pixel warm boost in `glow_hover.bmp` vs `glow_nohover.bmp`.
+- Talk range: interactive RMB starts the conversation only if horizontal
+  distance to the hovered NPC is ≤ 3.0 m (`StartConversationStart`
+  `max(3.0, appearance radius 0.6 + kCreatureReachDistance 1.0)`); otherwise
+  logs too-far. Verified 4.77 m rejects, 1.85 m opens Arl Howe line 0.
+- Head continuity: `LookAtState` persists across dialogue line cuts; only the
+  per-line action clock/track index resets (`continue_cut_lookat_to_next_line`);
+  full reset only at conversation start/end/static replay. Verified
+  `lookat new action OWNER track=7 state=1` at line 11 (was reset to 0).
+- **Verified:** `ctest` 41/41; `pytest` 458 passed / 17 skipped;
+  `compare_dialog --limit 200` 0 mismatches; `compare_cutplay --limit 30` 0
+  mismatches.
+- **Open:** no hostility selection for glow (always friendly), no auto-walk to
+  distant talk targets, placeable blue highlight still approximate, hover name
+  still 20 m cutoff.
 
 ### Completed (phase 44.31 — walk dialogue plays the line's cut scene)
 
