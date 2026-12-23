@@ -10,7 +10,10 @@
 #include <string_view>
 #include <vector>
 
+#include <memory>
+
 #include "dao/content/ncs.hpp"
+#include "dao/content/plot_table.hpp"
 
 namespace dao::content {
 
@@ -94,8 +97,13 @@ struct GameState {
   std::set<std::string> followers;
   std::map<std::string, std::set<std::int32_t>> modal_abilities;
   std::string module;
+  /// Real plot table and persisted flag words (phase 45). Null keeps a fresh
+  /// runtime tableless: every plot flag reads unset and writes are refused.
+  std::shared_ptr<PlotState> plots;
 
   [[nodiscard]] bool modal_active(const std::string& tag, std::int32_t ability) const;
+  [[nodiscard]] bool plot_flag(const std::string& guid, std::int32_t flag) const;
+  [[nodiscard]] bool set_plot_flag(const std::string& guid, std::int32_t flag, bool value);
 };
 
 struct Decision {

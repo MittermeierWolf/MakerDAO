@@ -71,7 +71,10 @@ constexpr std::uint16_t kSetWorldMapLocationStatus = 753;
 constexpr std::uint16_t kGetPlotEntryName = 665;
 constexpr std::uint16_t kGetPlotResRef = 742;
 constexpr std::uint16_t kGetPartyPlotFlag = 660;
+constexpr std::uint16_t kSetPartyPlotFlag = 661;
 constexpr std::uint16_t kGetPlotFlagName = 743;
+constexpr std::uint16_t kGetPlotRewardId = 181;
+constexpr std::uint16_t kGetPlotGuid = 853;
 constexpr std::uint16_t kGetM2daRows = 11;
 constexpr std::uint16_t kGetM2daRowIdFromRowIndex = 856;
 constexpr std::uint16_t kGetM2daInt = 667;
@@ -105,6 +108,7 @@ constexpr std::uint16_t kGetDebugHelpersEnabled = 331;
     case kSetLocalInt:
     case kSetLocalString:
     case kHandleEvent:
+    case kSetPartyPlotFlag:
     case kSendGameEventRunDatabase:
     case kSetMusicIntensity:
     case kSetLoadHint:
@@ -318,6 +322,14 @@ bool GameState::modal_active(const std::string& tag, std::int32_t ability) const
     return false;
   }
   return entry->second.count(ability) != 0;
+}
+
+bool GameState::plot_flag(const std::string& guid, std::int32_t flag) const {
+  return plots && plots->get_flag(guid, flag);
+}
+
+bool GameState::set_plot_flag(const std::string& guid, std::int32_t flag, bool value) {
+  return plots && plots->set_flag(guid, flag, value);
 }
 
 VariableValue VariableValue::from_int(std::int64_t value) {
@@ -977,7 +989,51 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     }
     return make_int(0);
   }
-  if (routine == kGetPlotEntryName || routine == kGetPartyPlotFlag || routine == kGetM2daRows ||
+  if (routine == kGetPartyPlotFlag) {
+    const Value plot = argument(1);
+    const std::string guid = plot.kind == ValueKind::text ? plot.text : std::string();
+    return make_int(state_.plot_flag(guid, static_cast<std::int32_t>(as_int(argument(2))))
+                        ? 1
+                        : 0);
+  }
+  if (routine == kSetPartyPlotFlag) {
+    const Value plot = argument(1);
+    const std::string guid = plot.kind == ValueKind::text ? plot.text : std::string();
+    if (!guid.empty()) {
+      (void)state_.set_plot_flag(guid, static_cast<std::int32_t>(as_int(argument(2))),
+                                 as_int(argument(3)) != 0);
+    }
+    return make_int(0);
+  }
+  if (routine == kGetPlotEntryName || routine == kGetPlotResRef ||
+      routine == kGetPlotFlagName || routine == kGetPlotRewardId ||
+      routine == kGetPlotGuid) {
+    const Value key = argument(0);
+    const std::string text_key = key.kind == ValueKind::text ? key.text : std::string();
+    const PlotDefinition* entry = nullptr;
+    if (state_.plots) {
+      entry = routine == kGetPlotGuid ? state_.plots->table().find_resref(text_key)
+                                      : state_.plots->table().find_guid(text_key);
+    }
+    if (routine == kGetPlotEntryName) {
+      return make_int(entry != nullptr ? static_cast<std::int64_t>(entry->name_strref) : 0);
+    }
+    if (routine == kGetPlotGuid) {
+      return make_text(entry != nullptr ? entry->guid : std::string());
+    }
+    if (routine == kGetPlotResRef) {
+      return make_text(entry != nullptr ? entry->resref : std::string());
+    }
+    const PlotFlagDefinition* declared = nullptr;
+    if (entry != nullptr) {
+      declared = entry->flag(static_cast<std::int32_t>(as_int(argument(1))));
+    }
+    if (routine == kGetPlotFlagName) {
+      return make_text(declared != nullptr ? declared->name : std::string());
+    }
+    return make_int(declared != nullptr ? declared->reward_id : 0);
+  }
+  if (routine == kGetM2daRows ||
       routine == kGetM2daRowIdFromRowIndex || routine == kGetM2daInt ||
       routine == kGetArraySize || routine == kGetGameMode || routine == kIsDead ||
       routine == kIsObjectHostile || routine == kGetAppearanceType ||
@@ -993,8 +1049,7 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     }
     return make_int(0);
   }
-  if (routine == kGetPlotResRef || routine == kGetPlotFlagName || routine == kGetM2daString ||
-      routine == kGetStringByStringId) {
+  if (routine == kGetM2daString || routine == kGetStringByStringId) {
     return make_text("");
   }
   if (routine == kGetM2daFloat || routine == kGetCreatureProperty) {

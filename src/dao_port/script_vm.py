@@ -103,7 +103,10 @@ SET_WORLD_MAP_LOCATION_STATUS = 753
 GET_PLOT_ENTRY_NAME = 665
 GET_PLOT_RESREF = 742
 GET_PARTY_PLOT_FLAG = 660
+SET_PARTY_PLOT_FLAG = 661
 GET_PLOT_FLAG_NAME = 743
+GET_PLOT_REWARD_ID = 181
+GET_PLOT_GUID = 853
 #: 2DA table queries: no 2DA tables are loaded yet; rows are 0 and strings empty.
 GET_M2DA_ROWS = 11
 GET_M2DA_ROW_ID_FROM_ROW_INDEX = 856
@@ -135,6 +138,7 @@ GET_DEBUG_HELPERS_ENABLED = 331
 #: value on the stack. Pushing one for them shifted every later SP-relative local access.
 VOID_ROUTINES = frozenset({
     SET_LOCAL_INT, SET_LOCAL_STRING, HANDLE_EVENT, SEND_GAME_EVENT_RUN_DATABASE,
+    SET_PARTY_PLOT_FLAG,
     SET_MUSIC_INTENSITY, SET_LOAD_HINT, SET_WORLD_MAP_LOCATION_STATUS,
     SET_PLACEABLE_ACTION_RESULT, LOG_TRACE, SIGNAL_EVENT, SET_OBJECT_ACTIVE,
     APPLY_EFFECT_VISUAL_EFFECT, DISPLAY_STATUS_MESSAGE, DISPLAY_FLOATY_MESSAGE,
@@ -224,9 +228,20 @@ class GameState:
     followers: set[str] = field(default_factory=set)
     modal_abilities: dict[str, set[int]] = field(default_factory=dict)
     module: str = ""
+    #: Real plot table and persisted flag words (phase 45). None keeps a fresh
+    #: runtime tableless: every plot flag reads unset and writes are refused.
+    plots: object | None = None
 
     def modal_active(self, tag: str, ability: int) -> bool:
         return ability in self.modal_abilities.get(tag, set())
+
+    def plot_flag(self, guid: str, flag: int) -> bool:
+        return bool(self.plots is not None and self.plots.get_flag(guid, flag))
+
+    def set_plot_flag(self, guid: str, flag: int, value: bool) -> bool:
+        if self.plots is None:
+            return False
+        return bool(self.plots.set_flag(guid, flag, value))
 
 
 @dataclass
@@ -666,7 +681,45 @@ class Machine:
                     waypoint.strip().lower() != "none":
                 return _int(15)  # PLACEABLE_ACTION_AREA_TRANSITION
             return _int(0)
-        if routine in (GET_PLOT_ENTRY_NAME, GET_PARTY_PLOT_FLAG, GET_M2DA_ROWS,
+        if routine == GET_PARTY_PLOT_FLAG:
+            guid = arguments[1].data if len(arguments) > 1 else ""
+            flag = arguments[2].data if len(arguments) > 2 else 0
+            return _int(
+                1
+                if isinstance(guid, str)
+                and isinstance(flag, (int, float))
+                and self.state.plot_flag(guid, int(flag))
+                else 0
+            )
+        if routine == SET_PARTY_PLOT_FLAG:
+            guid = arguments[1].data if len(arguments) > 1 else ""
+            flag = arguments[2].data if len(arguments) > 2 else 0
+            value = arguments[3].data if len(arguments) > 3 else 0
+            if isinstance(guid, str) and isinstance(flag, (int, float)):
+                self.state.set_plot_flag(guid, int(flag), bool(value))
+            return _int(0)
+        if routine in (GET_PLOT_ENTRY_NAME, GET_PLOT_RESREF, GET_PLOT_FLAG_NAME,
+                       GET_PLOT_REWARD_ID, GET_PLOT_GUID):
+            plots = self.state.plots
+            key = str(arguments[0].data) if arguments and isinstance(arguments[0].data, str) else ""
+            entry = None
+            if plots is not None:
+                entry = (plots.table.find_resref(key) if routine == GET_PLOT_GUID
+                         else plots.table.find_guid(key))
+            if routine == GET_PLOT_ENTRY_NAME:
+                return _int(entry.name_strref if entry is not None else 0)
+            if routine == GET_PLOT_GUID:
+                return _text(entry.guid if entry is not None else "")
+            if routine == GET_PLOT_RESREF:
+                return _text(entry.resref if entry is not None else "")
+            flag = arguments[1].data if len(arguments) > 1 else 0
+            declared = None
+            if entry is not None and isinstance(flag, (int, float)):
+                declared = entry.flag(int(flag))
+            if routine == GET_PLOT_FLAG_NAME:
+                return _text(declared.name if declared is not None else "")
+            return _int(declared.reward_id if declared is not None else 0)
+        if routine in (GET_M2DA_ROWS,
                        GET_M2DA_ROW_ID_FROM_ROW_INDEX, GET_M2DA_INT, GET_ARRAY_SIZE,
                        GET_GAME_MODE, IS_DEAD, IS_OBJECT_HOSTILE, IS_CONTROLLED,
                        GET_APPEARANCE_TYPE, GET_STEALTH_ENABLED, GET_DEBUG_HELPERS_ENABLED):
@@ -676,8 +729,7 @@ class Machine:
                 tag = state.tag if state is not None else ""
                 return _int(1 if self.state.hero_tag and tag == self.state.hero_tag else 0)
             return _int(0)
-        if routine in (GET_PLOT_RESREF, GET_PLOT_FLAG_NAME, GET_M2DA_STRING,
-                       GET_STRING_BY_STRING_ID):
+        if routine in (GET_M2DA_STRING, GET_STRING_BY_STRING_ID):
             return _text("")
         if routine == GET_M2DA_FLOAT:
             return Value(TYPE_FLOAT, 0.0)

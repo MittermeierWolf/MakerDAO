@@ -11,7 +11,9 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 41/41, `pytest` 457, VM parity 253/253.
+Numbers for this state: `ctest` 42/42, `pytest` 469 passed / 17 skipped, VM parity
+253/253. `compare_plot_table` 1193/1193 plots (0 only/mismatch; 186 protected
+V2.2 skipped).
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -31,8 +33,25 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
     --limit 40 --offscreen native/build/scratch/check.bmp --width 1920 --height 1080
 ```
 
-Latest work (phases 42.30–42.35 and 44; details in the Work State sections below):
+Latest work (phases 42.30–42.35, 44 and 45.1; details in the Work State sections below):
 
+- **Persistent-state foundation / real plot tables (phase 45.1):**
+  `plot_table.py` and native `plot_table.{hpp,cpp}` load all shipping `.plo`
+  (`PLTS V1.0`) resources: 1,193 plots parsed, 186 protected V2.2 addin
+  resources skipped; comparator `compare_plot_table.py` matches 0/0. `PlotState`
+  holds the engine's four 32-bit flag words per GUID (bits 0..127; flags above
+  127 read host-computed values because plot scripts are not executed yet).
+  `GameState.plots` and both VMs now implement `GetPartyPlotFlag` (660),
+  `SetPartyPlotFlag` (661), `GetPlotEntryName` (665, plot name strref),
+  `GetPlotResRef` (742), `GetPlotFlagName` (743), `GetPlotFlagRewardId` (181)
+  and `GetPlotGUID` (853). The viewer loads the real plot table and uses it
+  for dialogue conditions and trigger/placeable scripts; the character-creation
+  plot flags 256..263 stay host-computed from `--player` /
+  `--hero-gender|race|class` (they are >127 and script-driven). Docs:
+  `docs/reverse-engineering/phase-45-persistent-state.md`,
+  `docs/native/phase-45-persistent-state.md`. Validation: ctest 42/42,
+  pytest 469/17, compare_plot_table 1193/0, compare_dialog 200/0,
+  compare_cutplay 30/0.
 - **Dog cut stage placement fix (phase 44.40):** `dog00cr_main.dlg` line 200
   (`25693_m.cut`) has an empty cut StageResRef but line stage tag
   `zz2p_100_dog`; engine `SetStageByTag` returns immediately when the cut has
@@ -3243,6 +3262,28 @@ of reference and data.
 - **Open:** triage 551 genuinely unmatched area actors and 4 missing pose
   ids; consider viewer `.utc` template/party spawning and cut placeable
   handling; empty-cub embedded cuts skip node checks by design.
+
+### Completed (phase 45.1 — real plot tables and VM plot flags)
+
+- `src/dao_port/plot_table.py`, `native/include/dao/content/plot_table.hpp`,
+  `native/src/content/plot_table.cpp`, `native/tools/dao-plot-table.cpp`,
+  `native/tools/compare_plot_table.py`, `native/tests/plot_table_tests.cpp`,
+  `tests/test_plot_table.py`.
+- Real install corpus: 1,193 `.plo` resources parsed, 1,193 plots, 186
+  protected V2.2 skipped, 0 failed; Python/native canonical lines identical.
+- `GameState.plots` + VM routines 660/661/665/742/743/181/853 implemented in
+  both languages; viewer uses real plot state for dialogue and scripts.
+- **Correction recorded:** DAO1 saves are raw GFF V4 `.das` files (`SAVE V1.1`,
+  `PC  `), not ERF containers; metadata is a separate `.met` GFF4 (`SVMT
+  V1.1`) per `SaveGame.cpp`. Plot state save shape is root 16003 →
+  `SavegamePlotManager` 16400 → `PLEN` list 16401 (GUID 16402, words
+  16403..16406). No retail `.das` exists locally; GFF4 save writer/reader and
+  runtime save/load are the next milestone.
+- **Verified:** ctest 42/42; pytest 469 passed / 17 skipped;
+  compare_plot_table 1193 matches, 0 only/either; compare_dialog limit 200 0;
+  compare_cutplay limit 30 0; `dao-plot-table` 0.85 s.
+- **Open:** plot scripts for flags >127; journal/codex side effects; save/load
+  serializer; runtime save/load of player/doors/creatures.
 
 ### Completed (phase 44.40 — dog cut stage placement gating)
 

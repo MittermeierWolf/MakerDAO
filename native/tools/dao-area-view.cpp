@@ -39,6 +39,7 @@
 #include "dao/ui/font5x7.hpp"
 #include "dao/content/dialog.hpp"
 #include "dao/content/dialog_session.hpp"
+#include "dao/content/plot_table.hpp"
 #include "dao/content/talk_table.hpp"
 #include "dao/ui/hud.hpp"
 #include "dao/world/area_templates.hpp"
@@ -3062,7 +3063,8 @@ struct WalkBody {
 std::vector<dao::content::AreaTransitionRequest> fire_trigger_volume(
     const ResourceManager& manager, const dao::world::AreaObjects& area,
     const dao::world::TriggerVolume& volume, std::string_view area_name,
-    const std::string& hero_tag) {
+    const std::string& hero_tag,
+    const std::shared_ptr<dao::content::PlotState>& plots) {
   const auto& object = area.objects[volume.object_index];
   try {
     const auto template_resolution = manager.resolve(volume.template_resref + ".utt");
@@ -3079,6 +3081,7 @@ std::vector<dao::content::AreaTransitionRequest> fire_trigger_volume(
     dao::content::GameState game_state;
     game_state.module = std::string(area_name);
     game_state.hero_tag = hero_tag;
+    game_state.plots = plots;
     const auto run = dao::world::run_trigger_event(state, object, manager, game_state, 8);
     std::printf(
         "    event trigger_enter script %s instructions %zu halted %s decisions %zu writes %zu "
@@ -3103,7 +3106,8 @@ std::vector<dao::content::AreaTransitionRequest> fire_trigger_volume(
 /// Returns that script's ``DoAreaTransition`` requests (empty when it did not ask).
 std::vector<dao::content::AreaTransitionRequest> fire_placeable_use(
     const ResourceManager& manager, const dao::world::AreaObjects& area,
-    std::size_t object_index, std::string_view area_name, const std::string& hero_tag) {
+    std::size_t object_index, std::string_view area_name, const std::string& hero_tag,
+    const std::shared_ptr<dao::content::PlotState>& plots) {
   if (object_index >= area.objects.size()) {
     return {};
   }
@@ -3126,6 +3130,7 @@ std::vector<dao::content::AreaTransitionRequest> fire_placeable_use(
     dao::content::GameState game_state;
     game_state.module = std::string(area_name);
     game_state.hero_tag = hero_tag;
+    game_state.plots = plots;
     const auto run = dao::world::run_placeable_use_script(state, object, manager, game_state, 14);
     std::printf(
         "    event placeable_use script %s instructions %zu halted %s decisions %zu writes %zu "
@@ -6871,40 +6876,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       co_return 2;
     }
   }
-  // Hero generation plot flags: gen00pt_class_race_gend.plo
-  // (GUID 64F06DB1ED4B49F18DF326A0B1C2D06C) carries the eight character-creation
-  // flags; gender and race come from the --player template suffix when not
-  // overridden, class defaults to warrior. Other plot GUIDs are treated as
-  // unset (the same state as a fresh conversation before their scripts run).
-  std::map<std::string, std::set<int>> active_plot_flags;
-  {
-    const std::string template_lower = lower_text(player_template);
-    std::string gender = hero_gender;
-    if (gender.empty()) {
-      gender = (template_lower.find("_f") != std::string::npos ||
-                template_lower.find("female") != std::string::npos)
-                   ? "female"
-                   : "male";
-    }
-    std::string race = hero_race;
-    if (race.empty()) {
-      race = template_lower.find("dwarf") != std::string::npos
-                 ? "dwarf"
-                 : (template_lower.find("elf") != std::string::npos ? "elf" : "human");
-    }
-    auto& flags =
-        active_plot_flags["64f06db1ed4b49f18df326a0b1c2d06c"];
-    flags.insert(gender == "female" ? 259 : 260);  // GEN_GENDER_FEMALE / MALE
-    flags.insert(race == "dwarf" ? 261 : (race == "elf" ? 262 : 263));
-    flags.insert(hero_class == "mage" ? 256
-                                      : (hero_class == "rogue" ? 257 : 258));
-  }
-  const dao::content::PlotFlagQuery plot_flag_lookup =
-      [active_plot_flags](const std::string& guid, int flag) {
-        const auto found = active_plot_flags.find(lower_text(guid));
-        return found != active_plot_flags.end() &&
-               found->second.find(flag) != found->second.end();
-      };
   // A floor query needs the placed models, which are only walked when room
   // geometry is enabled.
   if (!floor_probes.empty() || walk_test_steps > 0 || path_query) {
@@ -6941,6 +6912,42 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
 
   try {
     ResourceManager manager(root);
+  // Real plot table (all .plo resources) with persisted flag words. The
+  // character-creation plot (gen00pt_class_race_gend, GUID
+  // 64F06DB1ED4B49F18DF326A0B1C2D06C) declares flags 256..263 above the 128
+  // stored bits; the engine answers those by running its plot script. This
+  // runtime does not run plot scripts yet, so the host supplies the computed
+  // creation flags from the same hero gender/race/class inputs as before.
+  auto plot_table = std::make_shared<dao::content::PlotTable>(
+      dao::content::PlotTable::load(manager));
+  auto plot_state = std::make_shared<dao::content::PlotState>(plot_table);
+  {
+    const std::string template_lower = lower_text(player_template);
+    std::string gender = hero_gender;
+    if (gender.empty()) {
+      gender = (template_lower.find("_f") != std::string::npos ||
+                template_lower.find("female") != std::string::npos)
+                   ? "female"
+                   : "male";
+    }
+    std::string race = hero_race;
+    if (race.empty()) {
+      race = template_lower.find("dwarf") != std::string::npos
+                 ? "dwarf"
+                 : (template_lower.find("elf") != std::string::npos ? "elf" : "human");
+    }
+    const std::string gen_guid = "64f06db1ed4b49f18df326a0b1c2d06c";
+    plot_state->set_computed(gen_guid, gender == "female" ? 259 : 260, true);
+    plot_state->set_computed(gen_guid, race == "dwarf" ? 261 : (race == "elf" ? 262 : 263),
+                             true);
+    plot_state->set_computed(gen_guid,
+                             hero_class == "mage" ? 256 : (hero_class == "rogue" ? 257 : 258),
+                             true);
+  }
+  const dao::content::PlotFlagQuery plot_flag_lookup =
+      [plot_state](const std::string& guid, int flag) {
+        return plot_state->get_flag(guid, flag);
+      };
     std::optional<LookAtResources> look_at_resources;
     try {
       look_at_resources = load_look_at_resources(manager);
@@ -7023,7 +7030,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       }
       const auto requested =
           fire_placeable_use(manager, area, *index, area.tag.value_or(area_name),
-                             player_template);
+                             player_template, plot_state);
       for (const auto& request : requested) {
         if (!request.area.empty() && request.area != "world_map" && transition != nullptr) {
           transition->requested = true;
@@ -10505,7 +10512,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
 
         fire_trigger_volume(manager, area, trigger_volumes[crossing.volume_index],
-                            area.tag.value_or(area_name), player_template);
+                            area.tag.value_or(area_name), player_template, plot_state);
       }
       co_return 0;
     }
@@ -13772,7 +13779,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 std::fflush(stdout);
                 const auto requested = fire_placeable_use(
                     manager, area, door.object_index, area.tag.value_or(area_name),
-                    player_template);
+                    player_template, plot_state);
                 for (const auto& request : requested) {
                   if (!request.area.empty() && request.area != "world_map" && transition != nullptr) {
                     transition->requested = true;
@@ -13795,7 +13802,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 std::fflush(stdout);
                 const auto requested = fire_placeable_use(
                     manager, area, prop.object_index, area.tag.value_or(area_name),
-                    player_template);
+                    player_template, plot_state);
                 for (const auto& request : requested) {
                   if (!request.area.empty() && request.area != "world_map" && transition != nullptr) {
                     transition->requested = true;
@@ -13894,7 +13901,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 std::fflush(stdout);
                 const auto requested = fire_trigger_volume(
                     manager, area, trigger_volumes[index], area.tag.value_or(area_name),
-                    player_template);
+                    player_template, plot_state);
                 for (const auto& request : requested) {
                   if (!request.area.empty() && request.area != "world_map" && transition != nullptr) {
                     transition->requested = true;
