@@ -49,7 +49,16 @@ _L_STAGE = 0x2FB3
 _L_CUT_RESREF = 12210
 _L_STAGE_NAME = 12100
 _L_STAGE_AT_CURRENT = 12104
+_L_COND = 12208
+_L_NO_VO = 12216
+_L_SKIP = 12214
 _L_IMAP = 0x30D4
+
+# Line condition struct (12208).
+_C_PLOT_GUID = 12300
+_C_PLOT_FLAG = 12301
+_C_PLOT_TEST = 12302
+_C_SCRIPT = 12303
 
 # Stage labels.
 _S_INNER = 0x0
@@ -77,6 +86,12 @@ class DialogLine:
     cut_resref: str = ""
     stage_name: str = ""  # line field 12100: ARE stage tag for the cut scene
     stage_at_current_location: bool = False  # line field 12104
+    condition_plot_guid: str = ""  # line field 12208 / 12300
+    condition_plot_flag: int = 0  # line field 12208 / 12301
+    condition_plot_test: bool = True  # line field 12208 / 12302 (defaults true)
+    condition_script: str = ""  # line field 12208 / 12303
+    no_vo_in_game: bool = False  # line field 12216
+    skip: bool = False  # line field 12214
 
 
 @dataclass(frozen=True)
@@ -159,6 +174,17 @@ def _read_line(line: Struct) -> DialogLine:
         elif inner.label_tag == "CUT ":
             cut_kind = "embedded"
     imap_count = len(_elements(line.get(_L_IMAP)))
+    condition_plot_guid = ""
+    condition_plot_flag = 0
+    condition_plot_test = True
+    condition_script = ""
+    cond_field = line.get(_L_COND)
+    if cond_field is not None and isinstance(cond_field.value, Struct):
+        cond = cond_field.value
+        condition_plot_guid = _text(cond.get(_C_PLOT_GUID))
+        condition_plot_flag = _int(cond.get(_C_PLOT_FLAG))
+        condition_plot_test = _int(cond.get(_C_PLOT_TEST), 1) != 0
+        condition_script = _text(cond.get(_C_SCRIPT))
     return DialogLine(
         speaker=_text(line.get(_L_SPEAKER)),
         listener=_text(line.get(_L_LISTENER)),
@@ -175,6 +201,12 @@ def _read_line(line: Struct) -> DialogLine:
         cut_resref=cut_resref,
         stage_name=_text(line.get(_L_STAGE_NAME)),
         stage_at_current_location=_int(line.get(_L_STAGE_AT_CURRENT)) != 0,
+        condition_plot_guid=condition_plot_guid,
+        condition_plot_flag=condition_plot_flag,
+        condition_plot_test=condition_plot_test,
+        condition_script=condition_script,
+        no_vo_in_game=_int(line.get(_L_NO_VO)) != 0,
+        skip=_int(line.get(_L_SKIP)) != 0,
     )
 
 
@@ -221,6 +253,12 @@ def canonical(dialog: DialogFile) -> str:
                     line.cut_resref,
                     line.stage_name,
                     "1" if line.stage_at_current_location else "0",
+                    line.condition_plot_guid,
+                    str(line.condition_plot_flag),
+                    "1" if line.condition_plot_test else "0",
+                    line.condition_script,
+                    "1" if line.no_vo_in_game else "0",
+                    "1" if line.skip else "0",
                 )
             )
         )

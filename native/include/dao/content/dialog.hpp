@@ -35,6 +35,13 @@ inline constexpr std::uint32_t kDialogCut = 12211;
 inline constexpr std::uint32_t kDialogCutResref = 12210;
 inline constexpr std::uint32_t kDialogStageName = 12100;
 inline constexpr std::uint32_t kDialogStageAtCurrentLocation = 12104;
+inline constexpr std::uint32_t kDialogCondition = 12208;
+inline constexpr std::uint32_t kDialogCondPlotGuid = 12300;
+inline constexpr std::uint32_t kDialogCondPlotFlag = 12301;
+inline constexpr std::uint32_t kDialogCondPlotTest = 12302;
+inline constexpr std::uint32_t kDialogCondScript = 12303;
+inline constexpr std::uint32_t kDialogNoVOInGame = 12216;
+inline constexpr std::uint32_t kDialogSkip = 12214;
 
 /// One node of the conversation graph.
 ///
@@ -53,6 +60,12 @@ struct DialogLine {
   std::shared_ptr<gff4::Struct4> cut_struct;
   std::string stage_name;
   bool stage_at_current_location = false;
+  std::string condition_plot_guid;
+  int condition_plot_flag = 0;
+  bool condition_plot_test = true;
+  std::string condition_script;
+  bool no_vo_in_game = false;
+  bool skip = false;
 };
 
 struct DialogFile {

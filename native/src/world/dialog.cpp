@@ -30,6 +30,13 @@ constexpr std::uint32_t kStageActors = 0x1450;
 constexpr std::uint32_t kCutResref = 12210;
 constexpr std::uint32_t kStageName = 12100;
 constexpr std::uint32_t kStageAtCurrentLocation = 12104;
+constexpr std::uint32_t kCondition = 12208;
+constexpr std::uint32_t kCondPlotGuid = 12300;
+constexpr std::uint32_t kCondPlotFlag = 12301;
+constexpr std::uint32_t kCondPlotTest = 12302;
+constexpr std::uint32_t kCondScript = 12303;
+constexpr std::uint32_t kNoVOInGame = 12216;
+constexpr std::uint32_t kSkip = 12214;
 
 [[nodiscard]] std::string strip_nulls(std::string text) {
   while (!text.empty() && text.back() == '\0') {
@@ -166,6 +173,15 @@ void read_stage(const gff4::Struct4& line, DialogLine& out) {
   out.listener = text_of(line, kListener);
   read_stage(line, out);
   out.imap_count = static_cast<int>(element_count(line, kImap));
+  if (const auto* condition = child_struct(line, kCondition); condition != nullptr) {
+    out.condition_plot_guid = text_of(*condition, kCondPlotGuid);
+    out.condition_plot_flag = int_of(*condition, kCondPlotFlag);
+    const auto* test = condition->get(kCondPlotTest);
+    out.condition_plot_test = test == nullptr || int_of(*condition, kCondPlotTest) != 0;
+    out.condition_script = text_of(*condition, kCondScript);
+  }
+  out.no_vo_in_game = int_of(line, kNoVOInGame) != 0;
+  out.skip = int_of(line, kSkip) != 0;
   return out;
 }
 
@@ -218,6 +234,18 @@ std::string canonical_dialog(const DialogFile& dialog) {
     out += line.stage_name;
     out.push_back('|');
     out += line.stage_at_current_location ? "1" : "0";
+    out.push_back('|');
+    out += line.condition_plot_guid;
+    out.push_back('|');
+    out += std::to_string(line.condition_plot_flag);
+    out.push_back('|');
+    out += line.condition_plot_test ? "1" : "0";
+    out.push_back('|');
+    out += line.condition_script;
+    out.push_back('|');
+    out += line.no_vo_in_game ? "1" : "0";
+    out.push_back('|');
+    out += line.skip ? "1" : "0";
   }
   return out;
 }

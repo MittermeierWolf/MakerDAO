@@ -40,7 +40,7 @@ void test_canonical_format() {
   dialog.roots = {0};
   dialog.lines = {line()};
   const std::string expected = std::string("alistair_main") + '\x1f' + "0" + '\x1f' +
-                               "OWNER|PLAYER|100|1,2|0,0,0,0,0|0|||0|0||||0";
+                               "OWNER|PLAYER|100|1,2|0,0,0,0,0|0|||0|0||||0||0|1||0|0";
   CHECK(canonical_dialog(dialog) == expected);
 }
 
@@ -79,7 +79,7 @@ void test_stage_token() {
   staged.imap_count = 2;
   dialog.lines = {staged};
   const std::string expected =
-      std::string("x") + '\x1f' + '\x1f' + "OWNER|PLAYER|100|1,2|0,0,0,0,0|1|s.dlb|s.stg|3|2||||0";
+      std::string("x") + '\x1f' + '\x1f' + "OWNER|PLAYER|100|1,2|0,0,0,0,0|1|s.dlb|s.stg|3|2||||0||0|1||0|0";
   CHECK(canonical_dialog(dialog) == expected);
 }
 

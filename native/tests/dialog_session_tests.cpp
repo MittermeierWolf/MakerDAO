@@ -119,6 +119,52 @@ void test_empty_conversation_is_inactive() {
   check(!session.active(), "an empty conversation never becomes active");
 }
 
+/// Two gender replies (GEN_GENDER_FEMALE / GEN_GENDER_MALE plot flags) to the
+/// same owner line: only the flag matching the hero is offered.
+dao::content::DialogFile gender_dialog() {
+  dao::content::DialogFile dialog;
+  dialog.roots = {0};
+  dialog.lines.push_back(line("OWNER", "Yes?", {1, 2}));
+  dao::content::DialogLine son = line("PLAYER", "Your son is interested in me?", {3});
+  son.condition_plot_guid = "64F06DB1ED4B49F18DF326A0B1C2D06C";
+  son.condition_plot_flag = 259;
+  dialog.lines.push_back(son);
+  dao::content::DialogLine daughter = line("PLAYER", "Your daughter is interested in me?", {3});
+  daughter.condition_plot_guid = "64F06DB1ED4B49F18DF326A0B1C2D06C";
+  daughter.condition_plot_flag = 260;
+  dialog.lines.push_back(daughter);
+  dialog.lines.push_back(line("OWNER", "The topic has come up.", {}));
+  return dialog;
+}
+
+void test_gender_plot_condition_filters_replies() {
+  const auto dialog = gender_dialog();
+  const std::map<std::uint32_t, std::string> texts;
+  const auto male = [](const std::string&, int flag) { return flag == 260; };
+  dao::content::DialogSession session(dialog, texts, 0, "howe", male);
+  check(session.choices().size() == 1, "only the male reply is offered");
+  check_text(session.choice_texts().front(), "Your daughter is interested in me?",
+             "male hero sees the daughter option");
+  check(session.choose(0), "the surviving reply continues");
+  check_text(session.text(), "The topic has come up.", "child line after choosing");
+}
+
+void test_condition_plot_test_false_and_scripts() {
+  dao::content::DialogLine line_a;
+  line_a.condition_plot_guid = "G";
+  line_a.condition_plot_flag = 7;
+  line_a.condition_plot_test = false;
+  check(dao::content::dialog_line_available(line_a, {}), "unset flag satisfies expected=false");
+  check(!dao::content::dialog_line_available(
+            line_a, [](const std::string&, int) { return true; }),
+        "set flag fails expected=false");
+  line_a.condition_plot_test = true;
+  line_a.condition_script = "zz_return_false";
+  check(!dao::content::dialog_line_available(
+            line_a, [](const std::string&, int) { return true; }),
+        "zz_return_false condition script hides its line");
+}
+
 }  // namespace
 
 int main() {
@@ -128,6 +174,8 @@ int main() {
   test_end_reply_finishes();
   test_talk_table_overrides_inline_text();
   test_empty_conversation_is_inactive();
+  test_gender_plot_condition_filters_replies();
+  test_condition_plot_test_false_and_scripts();
   if (failures == 0) {
     std::printf("dialog session tests passed\n");
     return 0;

@@ -1033,3 +1033,63 @@ line.
   height uses a fixed 1.85 m instead of the creature's `GetHeight(false)`;
   reply selection is still numeric digits (no mouse highlight), and the
   Floating health bar / hostile flags (`flags` bits 2/4/8) are not drawn.
+
+## Phase 44.35 — plot-conditioned replies, automatic line chains, held idle
+
+- **Gender/race/class choices are plot-conditioned replies, not separate UI
+  logic.** `.dlg` lines store a condition struct (field `12208`, `PLOT`):
+  `12300` plot GUID, `12301` flag, `12302` expected test (byte, default 1),
+  `12303` condition script. Both dialogue readers now expose
+  `condition_plot_guid`, `condition_plot_flag`, `condition_plot_test`,
+  `condition_script`, plus `skip` (`12214`) and `no_vo_in_game` (`12216`); the
+  canonical dialog token appends them (lockstep Python/native).
+  `gen00pt_class_race_gend.plo` (GUID `64F06DB1ED4B49F18DF326A0B1C2D06C`) has
+  `GEN_CLASS_MAGE=256`, `ROGUE=257`, `WARRIOR=258`, `GEN_GENDER_FEMALE=259`,
+  `GEN_GENDER_MALE=260`, `GEN_RACE_DWARF=261`, `ELF=262`, `HUMAN=263`. Arl Howe
+  line 0's two replies are `25281` "Your son is interested in me?" (flag 259)
+  and `25279` "Your daughter is interested in me?" (flag 260); line 11's
+  Delilah/Thomas replies are flag 260/259. `DialogSession` now filters offered
+  replies, reply children and roots with `Conversation::IsLineAvailable`'s
+  plot/script predicate (`PlotConditionHolds`; `zz_return_false` is the only
+  shipped condition script). The viewer derives the eight character-creation
+  flags from `--player` (`human_m`, `human_f`, `elf_*`, `dwarf_*`) with
+  `--hero-gender male|female`, `--hero-race human|elf|dwarf`, `--hero-class
+  warrior|rogue|mage` overrides; other plot GUIDs are unset.
+- **Single empty replies auto-continue.** `Conversation::OfferReplies` stores
+  the first empty reply and `GameModeDialog::Update` calls `TakeReply(0)`
+  automatically when the offered list has exactly one empty entry and
+  `continueWaitsForClick` is false; a reply with no children/terminal line ends
+  through `TakeReply(-1)`/`Advance`. The viewer now drains consecutive single
+  empty replies and terminal lines after the line cut ends (or immediately for
+  no-cut lines), so Arl Howe line 12 (`3.83 s`), 16 (`8.43 s`) and 17 (`9.83 s`)
+  play without Space/T; a line with `no_vo_in_game` still waits for input.
+- **Held line cut keeps idle animation.** `CutscenePlayer::Update` state 3 only
+  clamps `accumulator/frame` to `lastFrame` while `!ended`; after `ended` the
+  clock continues past `CutsceneRunTime` and `Step(dt, playAll=false)` updates
+  tracks whose stop is the `1e10` sentinel. The `.dlb` `pose_0`/`pose_4` nodes
+  have `playback_flags=0` (looping), so the conversation actors and ambient
+  loops keep breathing/animating while replies are chosen. The viewer's
+  `dialogue_cut_ended` branch now advances `cut_play_time += dt` instead of
+  pinning it at `dialogue_cut_duration`; camera curves clamp at their final
+  keys while pose and ambient loops continue.
+- **Verified:** `ctest` 41/41; `pytest` 458 passed / 17 skipped;
+  `compare_dialog --limit 200` 0 mismatches; `compare_cutplay --limit 30` 0
+  mismatches. Headless Arl Howe runs (dummy SDL video, software backend):
+  - male (`player_placeholder_human_m`): line 0 choices include
+    `Your daughter is interested in me?` and omit `Your son...`; line 11
+    choices include `Delilah` and omit `Thomas`;
+  - female (`--hero-gender female`): line 0 choices show
+    `Your son is interested in me?` and omit `Your daughter...`;
+  - after choosing female/male reply 2 at line 0 and reply 1 at line 11, the
+    log advances through lines 12, 16 and 17 with no key events after the line-11
+    choice (`DAO_SIM_INPUT` only had the RMB and two digit events);
+  - `hold_a.bmp` (frame 100) vs `hold_b.bmp` (frame 180) differ in the scene
+    region (28,356 pixels >12/255, bbox x 0–640, y 34–278) with identical
+    framing/UI: held pose/ambient loops are animating while replies wait.
+- **Remaining:** only the character-creation plot GUID is populated; other plot
+  GUIDs are treated unset until area/plot scripts drive a plot manager
+  (`GetPlotFlag`/`SetPlotFlag` in the VM), so progress-gated dialogue branches
+  remain unmodelled. Condition scripts other than `zz_return_false`, line
+  seen/used tracking (`12206` visibility), `ConversationLineFastPath` (12215)
+  reply reordering, and `skip` (`12214`) remain unimplemented. Non-cut speaker
+  VO sample lookup for `HasVO` is still open from phase 44.34.

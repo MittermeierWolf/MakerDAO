@@ -5957,7 +5957,8 @@ struct Dialogue {
 /// the conversation at its first node. Returns false with ``reason`` set when the creature
 /// simply has nothing to say.
 bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& texts,
-                    const AreaObject& object, Dialogue& dialogue, std::string& reason) {
+                    const AreaObject& object, Dialogue& dialogue, std::string& reason,
+                    const dao::content::PlotFlagQuery& plot_flags = {}) {
   if (!object.template_resref.has_value()) {
     reason = "creature has no template";
     return false;
@@ -5980,9 +5981,25 @@ bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& tex
   dialogue.file = dao::content::read_dlg_bytes(dialog_payload, conversation);
   const std::string owner = object.tag.value_or(std::string{"OWNER"});
   dialogue.owner_tag = owner;
-  const std::uint32_t start = dialogue.file.roots.empty() ? 0 : dialogue.file.roots.front();
-  dialogue.session = std::make_unique<dao::content::DialogSession>(dialogue.file, texts, start,
-                                                                   owner);
+  // Conversation::FirstAvailableStart(): the first root whose plot/script
+  // condition holds (roots.front() when no condition filters it).
+  std::uint32_t start = dialogue.file.roots.empty() ? 0 : dialogue.file.roots.front();
+  bool start_available = false;
+  for (const std::uint32_t root : dialogue.file.roots) {
+    if (root < dialogue.file.lines.size() &&
+        dao::content::dialog_line_available(dialogue.file.lines[root], plot_flags)) {
+      start = root;
+      start_available = true;
+      break;
+    }
+  }
+  if (!dialogue.file.roots.empty() && !start_available) {
+    reason = "conversation has no available root";
+    dialogue.open = false;
+    return false;
+  }
+  dialogue.session = std::make_unique<dao::content::DialogSession>(
+      dialogue.file, texts, start, owner, plot_flags);
   dialogue.title = conversation;
   dialogue.open = dialogue.session->active();
   if (!dialogue.open) {
@@ -5995,7 +6012,8 @@ bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& tex
 /// Picks the creature closest to ``(x, y)`` that actually has something to say.
 bool begin_nearest_dialogue(dao::content::ResourceManager& manager, const TalkTexts& texts,
                             const std::vector<const AreaObject*>& creatures, double x, double y,
-                            Dialogue& dialogue, const AreaObject** chosen = nullptr) {
+                            Dialogue& dialogue, const AreaObject** chosen = nullptr,
+                            const dao::content::PlotFlagQuery& plot_flags = {}) {
   std::vector<std::pair<double, const AreaObject*>> ordered;
   ordered.reserve(creatures.size());
   for (const auto* creature : creatures) {
@@ -6010,7 +6028,8 @@ bool begin_nearest_dialogue(dao::content::ResourceManager& manager, const TalkTe
   std::string last_reason;
   for (std::size_t index = 0; index < ordered.size(); ++index) {
     if (ordered[index].second->template_resref.has_value() &&
-        begin_dialogue(manager, texts, *ordered[index].second, dialogue, last_reason)) {
+        begin_dialogue(manager, texts, *ordered[index].second, dialogue, last_reason,
+                       plot_flags)) {
       if (chosen != nullptr) {
         *chosen = ordered[index].second;
       }
@@ -6584,6 +6603,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // character-creator presets (``HM_CPS_P01.mop`` etc) carry their own hair,
   // face textures and facial-hair weights.
   std::string player_morph;
+  // Hero generation flags for dialogue line plot conditions
+  // (gen00pt_class_race_gend: GEN_GENDER_FEMALE=259, GEN_GENDER_MALE=260,
+  // GEN_RACE_DWARF=261, GEN_RACE_ELF=262, GEN_RACE_HUMAN=263,
+  // GEN_CLASS_MAGE=256, GEN_CLASS_ROGUE=257, GEN_CLASS_WARRIOR=258). Empty
+  // gender/race are inferred from the --player template name; class defaults
+  // to warrior. ``--hero-*`` overrides them for testing other characters.
+  std::string hero_gender;
+  std::string hero_race;
+  std::string hero_class = "warrior";
   // ``--talk`` starts the conversation with the nearest creature that has one, and
   // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
   // verified in a still frame without a keyboard.
@@ -6714,6 +6742,32 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       player_template = argv[++index];
     } else if (argument == "--player-morph" && index + 1 < argc) {
       player_morph = argv[++index];
+    } else if (argument == "--hero-gender" && index + 1 < argc) {
+      const std::string value = lower_text(argv[++index]);
+      if (value == "m" || value == "male" || value == "1") {
+        hero_gender = "male";
+      } else if (value == "f" || value == "female" || value == "0") {
+        hero_gender = "female";
+      } else {
+        std::cerr << "dao-area-view: --hero-gender expects male|female\n";
+        co_return 2;
+      }
+    } else if (argument == "--hero-race" && index + 1 < argc) {
+      const std::string value = lower_text(argv[++index]);
+      if (value == "human" || value == "elf" || value == "dwarf") {
+        hero_race = value;
+      } else {
+        std::cerr << "dao-area-view: --hero-race expects human|elf|dwarf\n";
+        co_return 2;
+      }
+    } else if (argument == "--hero-class" && index + 1 < argc) {
+      const std::string value = lower_text(argv[++index]);
+      if (value == "warrior" || value == "rogue" || value == "mage") {
+        hero_class = value;
+      } else {
+        std::cerr << "dao-area-view: --hero-class expects warrior|rogue|mage\n";
+        co_return 2;
+      }
     } else if (argument == "--anim" && index + 1 < argc) {
       anim_name = argv[++index];
     } else if (argument == "--time" && index + 1 < argc) {
@@ -6804,6 +6858,40 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       co_return 2;
     }
   }
+  // Hero generation plot flags: gen00pt_class_race_gend.plo
+  // (GUID 64F06DB1ED4B49F18DF326A0B1C2D06C) carries the eight character-creation
+  // flags; gender and race come from the --player template suffix when not
+  // overridden, class defaults to warrior. Other plot GUIDs are treated as
+  // unset (the same state as a fresh conversation before their scripts run).
+  std::map<std::string, std::set<int>> active_plot_flags;
+  {
+    const std::string template_lower = lower_text(player_template);
+    std::string gender = hero_gender;
+    if (gender.empty()) {
+      gender = (template_lower.find("_f") != std::string::npos ||
+                template_lower.find("female") != std::string::npos)
+                   ? "female"
+                   : "male";
+    }
+    std::string race = hero_race;
+    if (race.empty()) {
+      race = template_lower.find("dwarf") != std::string::npos
+                 ? "dwarf"
+                 : (template_lower.find("elf") != std::string::npos ? "elf" : "human");
+    }
+    auto& flags =
+        active_plot_flags["64f06db1ed4b49f18df326a0b1c2d06c"];
+    flags.insert(gender == "female" ? 259 : 260);  // GEN_GENDER_FEMALE / MALE
+    flags.insert(race == "dwarf" ? 261 : (race == "elf" ? 262 : 263));
+    flags.insert(hero_class == "mage" ? 256
+                                      : (hero_class == "rogue" ? 257 : 258));
+  }
+  const dao::content::PlotFlagQuery plot_flag_lookup =
+      [active_plot_flags](const std::string& guid, int flag) {
+        const auto found = active_plot_flags.find(lower_text(guid));
+        return found != active_plot_flags.end() &&
+               found->second.find(flag) != found->second.end();
+      };
   // A floor query needs the placed models, which are only walked when room
   // geometry is enabled.
   if (!floor_probes.empty() || walk_test_steps > 0 || path_query) {
@@ -12476,6 +12564,50 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         dialogue.session.reset();
         dialogue.open = false;
       };
+      // GameModeDialog::Update auto-continues when the finished line offers
+      // exactly one empty reply (``offeredReplies.size() == 1 &&
+      // !continueWaitsForClick && (reply == -1 || text empty) -> TakeReply(0)``),
+      // and a line with no children auto-finishes through TakeReply(-1). A line
+      // whose field 12216 (ConversationLineNoVOIngame) is set waits for the
+      // Continue click instead.
+      const auto current_line_auto_continues = [&]() -> bool {
+        if (!dialogue.active()) {
+          return false;
+        }
+        if (dialogue_cut_active && !dialogue_cut_ended) {
+          return false;
+        }
+        const std::uint32_t node = dialogue.session->node();
+        const bool no_vo_wait =
+            node < dialogue.file.lines.size() && dialogue.file.lines[node].no_vo_in_game &&
+            !dialogue_cut_active;
+        if (no_vo_wait) {
+          return false;
+        }
+        const auto& choices = dialogue.session->choices();
+        if (choices.size() > 1) {
+          return false;
+        }
+        if (choices.size() == 1) {
+          const auto texts = dialogue.session->choice_texts();
+          if (!texts.empty() && !texts[0].empty() && texts[0] != "(continue)") {
+            return false;
+          }
+        }
+        return true;
+      };
+      const auto drain_automatic_lines = [&]() {
+        for (int guard = 0; guard < 64 && dialogue.active() && current_line_auto_continues();
+             ++guard) {
+          const bool continued = dialogue.session->advance();
+          if (!continued || !dialogue.session->active()) {
+            close_conversation();
+            return;
+          }
+          report_line(dialogue);
+          start_current_line_presentation();
+        }
+      };
       // GameModeDialog::PlaceDialogueCamera, reproduced from DAODecomp. It places
       // the camera 0.9 units from the speaker toward the controlled player (or
       // along the speaker facing vector when they coincide), rotated 15 degrees,
@@ -12656,12 +12788,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         std::fflush(stdout);
         report_line(dialogue);
         start_current_line_presentation();
+        drain_automatic_lines();
       };
       // Right mouse button on a hovered creature (the original explore-mode
       // interaction) opens that exact creature's conversation, not just the nearest one.
       const auto start_talk_with = [&](const AreaObject& object) {
         std::string reason;
-        if (!begin_dialogue(manager, load_texts(), object, dialogue, reason)) {
+        if (!begin_dialogue(manager, load_texts(), object, dialogue, reason,
+                            plot_flag_lookup)) {
           std::printf("talk: %s (%s)\n", object.tag.value_or("?").c_str(),
                       reason.empty() ? "no conversation" : reason.c_str());
           std::fflush(stdout);
@@ -12673,7 +12807,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const auto start_talk = [&]() {
         const AreaObject* chosen = nullptr;
         if (begin_nearest_dialogue(manager, load_texts(), creatures, player_x, player_y,
-                                   dialogue, &chosen)) {
+                                   dialogue, &chosen, plot_flag_lookup)) {
           start_talk_after_begin();
         }
       };
@@ -12915,6 +13049,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     } else if (dialogue.session->advance()) {
                       report_line(dialogue);
                       start_current_line_presentation();
+                      drain_automatic_lines();
                     } else {
                       std::printf("talk: end of conversation\n");
                       std::fflush(stdout);
@@ -12956,6 +13091,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   if (continued && dialogue.session->active()) {
                     report_line(dialogue);
                     start_current_line_presentation();
+                    drain_automatic_lines();
                   } else {
                     std::printf("talk: end of conversation\n");
                     std::fflush(stdout);
@@ -13072,6 +13208,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         double dt = std::chrono::duration<double>(now - last).count();
         last = now;
         dt = std::clamp(dt, 0.001, 0.05);
+        // Finished line cuts keep the clock running (CutscenePlayer holdAtEnd
+        // advances accumulator/clock beyond CutsceneRunTime), so pose_<N>
+        // looping clips and ambient NPC loops keep animating while replies are
+        // chosen. The single empty reply chains advance here too.
+        if (dialogue.active()) {
+          drain_automatic_lines();
+        }
         const bool has_cut_scene = cut_playback && cut_scene_data.has_value();
         const bool has_dialogue_camera = dialogue_camera_active && dialogue.active();
         if (has_cut_scene || has_dialogue_camera) {
@@ -13099,9 +13242,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   finish_dialogue_line();
                 }
               } else {
-                // CutscenePlayer holdAtEnd: hold the last cut frame/camera while
-                // replies are offered; the next line or closing ends the cut.
-                cut_play_time = dialogue_cut_duration;
+                // CutscenePlayer holdAtEnd: the finished line cut keeps its
+                // accumulator advancing past CutsceneRunTime; pose_<N> loops
+                // (all flags 0 / looping in .dlb) and ambient NPC loops keep
+                // playing while replies are offered. The camera curves hold
+                // their final keys.
+                cut_play_time += dt;
               }
             } else {
               cut_play_time += dt;
@@ -13900,7 +14046,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const TalkTexts texts = load_talk_tables(root);
       Dialogue dialogue;
       // Render space is (x, z, -y) of area space, so the camera maps back to (x, -z).
-      if (begin_nearest_dialogue(manager, texts, creatures, eye[0], -eye[2], dialogue)) {
+      if (begin_nearest_dialogue(manager, texts, creatures, eye[0], -eye[2], dialogue,
+                                 nullptr, plot_flag_lookup)) {
         std::printf("talk: %s (%zu nodes)\n", dialogue.title.c_str(),
                     dialogue.file.lines.size());
         report_line(dialogue);

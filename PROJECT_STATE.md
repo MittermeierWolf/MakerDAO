@@ -33,6 +33,17 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 
 Latest work (phases 42.30–42.35 and 44; details in the Work State sections below):
 
+- **Plot/continuous dialogue UX (phase 44.35):** `.dlg` line conditions
+  (12208 plot GUID/flag/test/script) now filter replies and roots through
+  `DialogSession`; the viewer populates `gen00pt_class_race_gend` from
+  `--player` / `--hero-gender|race|class`, so a male hero sees "Your
+  daughter is interested in me?" and a female hero "Your son..." (and the
+  matching Delilah/Thomas line-11 replies). Single empty replies and terminal
+  lines auto-continue (`TakeReply(0)` / `TakeReply(-1)`), so Arl Howe lines
+  12→16→17 play without Space/T. The held line cut keeps its clock advancing
+  past `CutsceneRunTime`, so `pose_<N>`/.dlb loops and ambient NPC loops keep
+  animating while replies wait. Docs: phase 44.35 sections in the same two
+  files.
 - **Walk conversation UX (phase 44.34):** hover over a walk-mode creature shows
   its name via the Floaty layer (`FloatyStats`, game body font `Dragon Text`,
   rank colour from `creatureranks.gda`, no box); right mouse button starts that
@@ -3067,6 +3078,31 @@ of reference and data.
   is an AABB ray rather than engine cursor/physics pick; fixed 1.85 m name
   height; digit-only reply selection; floaty health bar/flags and ambient
   playback not drawn/played.
+
+### Completed (phase 44.35 — plot conditions, auto-continue, held idle clock)
+
+- `.dlg` readers (Python + both C++ copies) expose line condition fields
+  (12208: plot GUID/flag/test/condition script), `no_vo_in_game` (12216) and
+  `skip` (12214); canonical token appends them. `DialogSession` filters roots,
+  replies and reply children by plot condition/script (`zz_return_false`).
+- Viewer derives `gen00pt_class_race_gend` flags from `--player` and
+  `--hero-gender|race|class` (`GEN_GENDER_FEMALE 259`, `MALE 260`, races
+  261–263, classes 256–258); other plot GUIDs unset. Arl Howe line 0 now offers
+  only daughter (male) or son (female); line 11 offers only Delilah (male) or
+  Thomas (female).
+- Auto-continuation matches `GameModeDialog::Update`: one empty reply or a
+  terminal line advances after the cut ends / immediately for no-cut lines;
+  `no_vo_in_game` still waits. Held line cuts continue `cut_play_time` past
+  `CutsceneRunTime` instead of freezing, so `.dlb` looping poses and ambient
+  NPCs animate while choices are offered.
+- **Verified:** `ctest` 41/41; `pytest` 458 passed / 17 skipped;
+  `compare_dialog --limit 200` 0 mismatches; `compare_cutplay --limit 30` 0
+  mismatches. Male/female line-0/line-11 choice filters; continuation 11→12→16→17
+  from simulated RMB + two digit presses only; held frames
+  `hold_a.bmp` / `hold_b.bmp` differ in the scene with identical camera/UI.
+- **Open:** only the chargen plot GUID is set (no VM plot manager yet); only
+  `zz_return_false` condition script; seen/used lines, fast-path reply reorder,
+  SkipLine wait; non-cut HasVO sample lookup.
 
 ### Completed (phase 44.31 — walk dialogue plays the line's cut scene)
 
