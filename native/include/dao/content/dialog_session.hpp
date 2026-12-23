@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -9,6 +10,16 @@
 #include "dao/content/dialog.hpp"
 
 namespace dao::content {
+
+/// Whether one plot flag is currently set, keyed by the conversation's plot GUID
+/// (``.dlg`` line condition 12208: 12300 GUID and 12301 flag).
+using PlotFlagQuery = std::function<bool(const std::string& guid, int flag)>;
+
+/// ``Conversation::IsLineAvailable`` subset: plot condition (if any) and the
+/// condition script (the only shipped one is ``zz_return_false``). Seen/used
+/// tracking is not modelled here.
+[[nodiscard]] bool dialog_line_available(const DialogLine& line,
+                                         const PlotFlagQuery& plot_flags = {});
 
 /// A conversation as the player walks it.
 ///
@@ -19,7 +30,8 @@ namespace dao::content {
 class DialogSession {
  public:
   DialogSession(const DialogFile& dialog, const std::map<std::uint32_t, std::string>& texts,
-                std::uint32_t start = 0, std::string_view owner_tag = {});
+                std::uint32_t start = 0, std::string_view owner_tag = {},
+                PlotFlagQuery plot_flags = {});
 
   [[nodiscard]] bool active() const { return active_; }
   [[nodiscard]] std::uint32_t node() const { return node_; }
@@ -43,6 +55,7 @@ class DialogSession {
   const DialogFile& dialog_;
   const std::map<std::uint32_t, std::string>& texts_;
   std::string owner_tag_;
+  PlotFlagQuery plot_flags_;
   std::uint32_t node_ = 0;
   bool active_ = false;
   std::string speaker_;

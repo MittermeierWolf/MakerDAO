@@ -29,6 +29,12 @@ struct DialogLine {
   std::string cut_resref;  // CUTR 12210 when cut_kind == "resref"
   std::string stage_name;  // field 12100: ARE stage tag for the line cut
   bool stage_at_current_location = false;  // field 12104
+  std::string condition_plot_guid;  // field 12208 / 12300
+  int condition_plot_flag = 0;      // field 12208 / 12301
+  bool condition_plot_test = true;  // field 12208 / 12302 (defaults true)
+  std::string condition_script;     // field 12208 / 12303
+  bool no_vo_in_game = false;       // field 12216
+  bool skip = false;                // field 12214
 };
 
 /// A decoded ``.dlg`` (GFF4 ``DLG``) conversation tree.

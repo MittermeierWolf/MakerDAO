@@ -159,6 +159,21 @@ DialogFile read_dlg_bytes(std::span<const std::byte> data, std::string source) {
       line.stage_name = strip_nulls(text_of(node->get(kDialogStageName)));
       line.stage_at_current_location =
           integer_of(node->get(kDialogStageAtCurrentLocation)) != 0;
+      if (const auto* condition = node->get(kDialogCondition);
+          condition != nullptr && condition->value.kind == ValueKind::struct_value &&
+          condition->value.structure) {
+        line.condition_plot_guid =
+            strip_nulls(text_of(condition->value.structure->get(kDialogCondPlotGuid)));
+        line.condition_plot_flag = static_cast<int>(
+            integer_of(condition->value.structure->get(kDialogCondPlotFlag)));
+        const auto* test = condition->value.structure->get(kDialogCondPlotTest);
+        line.condition_plot_test =
+            test == nullptr || integer_of(test) != 0;
+        line.condition_script =
+            strip_nulls(text_of(condition->value.structure->get(kDialogCondScript)));
+      }
+      line.no_vo_in_game = integer_of(node->get(kDialogNoVOInGame)) != 0;
+      line.skip = integer_of(node->get(kDialogSkip)) != 0;
     }
     dialog.lines.push_back(std::move(line));
   }

@@ -44,7 +44,7 @@ def test_canonical_format_is_stable() -> None:
     # name, roots joined, then the single line token.
     assert text.startswith("alistair_main\x1f0\x1f")
     token = text.split("\x1f")[2]
-    assert token == "OWNER|PLAYER|100|1,2|0,0,0,0,0|0|||0|0||||0"
+    assert token == "OWNER|PLAYER|100|1,2|0,0,0,0,0|0|||0|0||||0||0|1||0|0"
 
 
 def test_digest_excludes_free_text() -> None:
@@ -108,3 +108,36 @@ def test_elements_collapses_both_shapes() -> None:
     )
     assert _elements(struct_list) == []
     assert _elements(None) == []
+
+
+def test_condition_and_flags_are_parsed() -> None:
+    from dao_port.dialog import _read_line
+
+    condition = Struct(
+        template_index=30,
+        label=0x33465250,
+        label_tag="PLOT",
+        fields=(
+            FieldValue(12300, None, 14, "string", False, "64F06DB1ED4B49F18DF326A0B1C2D06C\x00"),
+            FieldValue(12301, None, 5, "sint32", False, 260),
+            FieldValue(12302, None, 0, "uint8", False, 255),
+            FieldValue(12303, None, 14, "string", False, "\x00"),
+        ),
+    )
+    line = Struct(
+        template_index=33,
+        label=0x594C5052,
+        label_tag="RPLY",
+        fields=(
+            FieldValue(12208, None, 30, "struct", False, condition),
+            FieldValue(12214, None, 0, "uint8", False, 1),
+            FieldValue(12216, None, 0, "uint8", False, 1),
+        ),
+    )
+    parsed = _read_line(line)
+    assert parsed.condition_plot_guid == "64F06DB1ED4B49F18DF326A0B1C2D06C"
+    assert parsed.condition_plot_flag == 260
+    assert parsed.condition_plot_test is True
+    assert parsed.condition_script == ""
+    assert parsed.no_vo_in_game is True
+    assert parsed.skip is True

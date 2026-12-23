@@ -1,6 +1,7 @@
 #include "dao/content/dialog_session.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <set>
 #include <string>
@@ -26,10 +27,33 @@ std::string clean(std::string text) {
 
 }  // namespace
 
+bool dialog_line_available(const DialogLine& line, const PlotFlagQuery& plot_flags) {
+  if (!line.condition_script.empty()) {
+    std::string script = line.condition_script;
+    for (char& character : script) {
+      character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+    }
+    if (script == "zz_return_false") {
+      return false;
+    }
+  }
+  if (!line.condition_plot_guid.empty()) {
+    const bool active = plot_flags ? plot_flags(line.condition_plot_guid,
+                                                line.condition_plot_flag)
+                                   : false;
+    if (active != line.condition_plot_test) {
+      return false;
+    }
+  }
+  return true;
+}
+
 DialogSession::DialogSession(const DialogFile& dialog,
                              const std::map<std::uint32_t, std::string>& texts,
-                             std::uint32_t start, std::string_view owner_tag)
-    : dialog_(dialog), texts_(texts), owner_tag_(owner_tag), node_(start) {
+                             std::uint32_t start, std::string_view owner_tag,
+                             PlotFlagQuery plot_flags)
+    : dialog_(dialog), texts_(texts), owner_tag_(owner_tag),
+      plot_flags_(std::move(plot_flags)), node_(start) {
   settle();
 }
 
@@ -59,7 +83,8 @@ void DialogSession::settle() {
     const DialogLine& line = dialog_.lines[node_];
     choices_.clear();
     for (const std::uint32_t link : line.links) {
-      if (link < dialog_.lines.size()) {
+      if (link < dialog_.lines.size() &&
+          dialog_line_available(dialog_.lines[link], plot_flags_)) {
         choices_.push_back(link);
       }
     }
@@ -134,9 +159,18 @@ bool DialogSession::choose(std::size_t index) {
     choices_.clear();
     return false;
   }
-  node_ = links.front();
-  settle();
-  return active_;
+  // Conversation::Advance(reply): FirstAvailable over the reply's children.
+  for (const std::uint32_t child : links) {
+    if (child < dialog_.lines.size() &&
+        dialog_line_available(dialog_.lines[child], plot_flags_)) {
+      node_ = child;
+      settle();
+      return active_;
+    }
+  }
+  active_ = false;
+  choices_.clear();
+  return false;
 }
 
 }  // namespace dao::content
