@@ -11,10 +11,11 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 43/43, `pytest` 473 passed / 17 skipped, VM parity
+Numbers for this state: `ctest` 43/43, `pytest` 475 passed / 17 skipped, VM parity
 253/253. `compare_plot_table` 1193/1193 plots (0 only/mismatch; 186 protected
 V2.2 skipped). `compare_savegame` 4 sampled real saves 0 mismatches
 (1,129/1,131/11,011/12,810 lines) plus byte-identical patch-writer output.
+`compare_saves_discovery` 23 slots / 25 lines (0 mismatches).
 Software frame at 1080p with 40 creatures: 19.6 ms (`draw` 2.8 + `resolve` 15.9).
 
 Commands (fish):
@@ -35,6 +36,14 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 ```
 
 Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections below):
+
+- **Save-slot discovery + `dao-game` loading (phase 45.4):** `CharacterXml`
+  parses `Aedan/Aedan.xml` (Hero lacks XML; fallback name from `.met`),
+  `discover_save_slots` finds 23 slots (2 Aedan + 21 Hero), `dao-saves` /
+  `compare_saves_discovery.py` match 25 canonical lines exactly.
+  `dao-game --load-save <das>` launches the viewer with a real save;
+  `--documents` / `DAO_DOCUMENTS` discovers saves and Load Game launches the
+  newest slot (status `Load Game: Character/Slot`); dry-run verified.
 
 - **Save writer + saved creature restore (phase 45.3):** viewer applies saved
   creature rows (57/57 on Aedan); Python/native `patch_save_bytes`/`write_save`
@@ -3284,6 +3293,21 @@ of reference and data.
 - **Open:** triage 551 genuinely unmatched area actors and 4 missing pose
   ids; consider viewer `.utc` template/party spawning and cut placeable
   handling; empty-cub embedded cuts skip node checks by design.
+
+### Completed (phase 45.4 — character XML and save-slot discovery/menu load)
+
+- `CharacterXml`/`SaveSlotInfo` + `discover_save_slots`/`discovery_canonical_lines`
+  in Python and C++; parses Aedan XML attributes, handles missing Hero XML via
+  `.met` fallback name; 23 slots / 25 lines match `compare_saves_discovery.py`.
+- `native/tools/dao-saves.cpp`, `compare_saves_discovery.py`, tests in
+  `tests/test_savegame.py`.
+- `dao-game --load-save` launches viewer with save; `--documents` /
+  `DAO_DOCUMENTS` finds saves and Load Game launches newest `.das` by mtime,
+  logging `Load Game: Character/Slot`; dry-run verified Aedan AutoSave command.
+- **Verified:** ctest 43/43; pytest 475 passed / 17 skipped;
+  compare_saves_discovery 25/0; compare_savegame 4/4 byte-identical.
+- **Open:** multi-slot load UI/selection, from-scratch save generation,
+  string edits/new plot entries, plot scripts >127.
 
 ### Completed (phase 45.3 — saved creatures and patch save writer)
 

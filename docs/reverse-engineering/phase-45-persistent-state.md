@@ -239,6 +239,37 @@ strings.  Both `gff4.py` and `gff4.cpp` now resolve the pointer;
   compare_savegame 4/4 with byte-identical patch check; compare_plot_table
   1193/0; compare_dialog limit 50 0; compare_cutplay limit 10 0.
 
+### Save-slot discovery, character XML, and menu loading (phase 45.4)
+
+- **Character XML (`CharacterXml`):** `Aedan/Aedan.xml` is a
+  `PlayerCharacter` element whose attributes match the save metadata
+  (`Name=Aedan`, `Folder=Aedan`, `Race=3`, `Class=1`, `Gender=1`,
+  `Origin=5`, `SoundSet=ss_pc_mhuman_wise`, `Level=1`, `XP=0`, `XPNeeded=1`,
+  `MaxHealth=140`, `Platform=PC`, portrait/avatar filenames) plus
+  `EquippedItems`, talent/skill/stat lists.  Hero has no character XML file;
+  the `.met` name (`Александра`) is the fallback display name.
+- **Discovery (`discover_save_slots` / `discover_document_saves`):** reads
+  `Characters/<folder>/` (optional `<folder>.xml` or first `*.xml`) and
+  `Saves/<slot>/savegame.das` + optional `.met` read-only, sorted by character
+  folder then save folder.  On the user's Documents tree it finds 2 Aedan
+  slots (both with XML) + 21 Hero slots (none with XML) = 23 slots.
+  Canonical projection has 3 `CHARACTER` lines + 23 `SLOT` lines = 25 lines,
+  matching Python/native exactly (`compare_saves_discovery.py`: 0 mismatches).
+- **Tools:** `native/build/dao-saves <documents>` prints the canonical lines;
+  Python oracle exposes `discover_save_slots`, `discovery_canonical_lines`,
+  `CharacterXml.parse_text`, `parse_character_xml`.
+- **Game shell:** `dao-game --load-save <savegame.das>` bypasses New Game and
+  launches `dao-area-view --load-save <path>`; `dao-game --documents <dir>`
+  (or `DAO_DOCUMENTS` env) discovers saves and the menu's Load Game row launches
+  the newest save (by `.das` write time) with status `Load Game:
+  <Character>/<Slot>`.  Dry-run verified with Aedan AutoSave:
+  `would run ... --load-save ... --rooms --props --interactive ...`.  There
+  is still no multi-slot load UI/selection screen; the menu picks one newest
+  slot.
+- **Validation:** ctest 43/43; pytest 475 passed / 17 skipped;
+  compare_savegame 4/4 byte-identical patches; compare_saves_discovery 25/25
+  lines (0 only/mismatch); compare_plot_table 1193/0.
+
 ## Next: real DAO save files
 
 - DAO1 saves are **not** ERF containers. `SaveGame::Read` checks the raw file

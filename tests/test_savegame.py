@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from dao_port.savegame import (
+    CharacterXml,
     ProfileAddin,
     ProfileData,
     SaveGame,
@@ -17,6 +18,8 @@ from dao_port.savegame import (
     SavedPlaceable,
     SavedPlayer,
     SavedPlotFlag,
+    discover_save_slots,
+    discovery_canonical_lines,
     parse_save_bytes,
     patch_save_bytes,
     read_profile,
@@ -192,3 +195,45 @@ def test_patch_writer_identity_and_mutations():
     assert len(parsed.area.placeables) == len(save.area.placeables)
     assert len(parsed.area.creatures) == len(save.area.creatures)
     assert parsed.plot_flags[1].words == save.plot_flags[1].words
+
+
+def test_character_xml_parse_and_optional_fields():
+    xml = (
+        '<PlayerCharacter Name="Tester" Folder="Tester" Portrait="p.png" '
+        'Avatar="a.jpg" Race="3" Class="1" Gender="1" Area="" Origin="5" '
+        'SoundSet="ss_pc_mhuman_wise" Money="0" CurrentHealth="140" MaxHealth="140" '
+        'CurrentStamina="100" MaxStamina="100" Level="1" XP="0" XPNeeded="1" '
+        'Platform="PC" Tint="1"><SpellList /></PlayerCharacter>'
+    )
+    parsed = CharacterXml.parse_text(xml)
+    assert parsed.name == "Tester"
+    assert parsed.race == 3 and parsed.class_id == 1 and parsed.gender == 1
+    assert parsed.origin == 5 and parsed.sound_set == "ss_pc_mhuman_wise"
+    assert parsed.max_health == 140 and parsed.level == 1
+    with pytest.raises(Exception):
+        CharacterXml.parse_text("<NotACharacter />")
+
+
+@pytest.mark.skipif(not REAL_SAVES.exists(), reason="local DAO saves not mounted")
+def test_discovery_of_real_characters_and_slots():
+    slots = discover_save_slots(REAL_SAVES)
+    assert len(slots) == 23
+    characters = {slot.character_folder for slot in slots}
+    assert characters == {"Aedan", "Hero"}
+    aedan = [slot for slot in slots if slot.character_folder == "Aedan"]
+    assert len(aedan) == 2
+    assert all(slot.has_character_xml for slot in aedan)
+    assert aedan[0].character is not None and aedan[0].character.name == "Aedan"
+    assert aedan[0].character.race == 3 and aedan[0].character.class_id == 1
+    assert aedan[0].character.origin == 5
+    assert aedan[0].metadata is not None and aedan[0].metadata.area_name == "Castle Cousland"
+
+    hero = [slot for slot in slots if slot.character_folder == "Hero"]
+    assert len(hero) == 21
+    assert all(not slot.has_character_xml for slot in hero)
+    assert all(slot.metadata is not None and slot.metadata.name == "Александра" for slot in hero)
+
+    lines = discovery_canonical_lines(slots)
+    assert any(line.startswith("CHARACTER\tAedan\t1\tAedan") for line in lines)
+    assert any(line.startswith("CHARACTER\tHero\t0\tАлександра") for line in lines)
+    assert sum(line.startswith("SLOT\t") for line in lines) == 23
