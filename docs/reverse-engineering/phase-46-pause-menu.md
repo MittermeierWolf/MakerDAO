@@ -109,6 +109,14 @@
     `AreaTransitionOutcome::return_to_menu`; `dao-game` rebuilds the menu
     renderer/textures on the shared window, re-discovers saves and shows the
     main menu again instead of terminating.
+- **Event-coordinate fix (third playtest log).** The log showed
+  `SDL_GetMouseState` returning out-of-window positions for clicks (`raw=(2047,843)`,
+  `(1979,680)`, … in a 1912x998 window), so clicks were hit-testing completely
+  wrong stage points and hover used stale coordinates. Menu hover and clicks
+  now use the window-client-relative `SDL_MOUSEMOTION`/`SDL_MOUSEBUTTONDOWN`
+  event coordinates directly; the per-frame pointer poll was removed and the
+  jitter anchor is reset to a sentinel on each screen transition so the first
+  real motion event (or click) establishes focus.
 - **Hit-target fix (debug log playtest).** The debug log showed adjacent pause
   entries both matching the same pointer position: the authored plaques are
   57 px tall on a 50 px stride, so their rectangles overlap by 7 px. Hover
