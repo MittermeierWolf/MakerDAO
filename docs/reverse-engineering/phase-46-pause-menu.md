@@ -255,6 +255,64 @@ Re-read with
   "\n"` when save list has only that entry).  Native still leaves deletion
   unwired; buttons log the not-wired notice.
 
+### From-scratch GFF4 save writer (New Game sessions)
+
+- A New Game session has no loaded base GFF4 to patch (the patch writer only
+  preserves/updates fields already present in a retail save).  The from-scratch
+  writer emits a complete `SAVE V1.1` GFF4 and sibling `SVMT V1.1` `.met` using
+  the same root labels as retail saves:
+  - root template 0 fields in declaration order: `16000` Campaign (struct 1),
+    `16001` AreaList (struct list 2), `16002` PlayerChar (struct 6),
+    `16003` PartyList (struct 9), `16004` SaveVersion (struct 12);
+  - nested templates in DFS registration order: 1 Campaign (`16014` string),
+    2 Area (`1` resref, `23` object id, `16010` placeables list, `16011`
+    creatures list, `16015` waypoints list, `16020` min creature importance),
+    3 Placeable (`3,4,5,23,16100 state,16101 usable,16201 active,16222 tag,16250 plot`),
+    4 Creature (`3,4,5,23,16201,16222,16250,16236 health,16237 max health,
+    16240 rank,16241 group,16245 team`), 5 Waypoint (`4,5,23,16201,16222,
+    16710 map note,16711 note enabled,16713 note type`), 6 PlayerChar (`16208`
+    player struct, `16295` zoom float, `16296` legend byte, `16298` time),
+    7 Player (`3,4,5,23,16255` tlkString name, `16201`, `16320` appearance
+    struct, `16951` sound set, `16250`), 8 Appearance (`16321` type, `16322`
+    gender, `16328` morph), 9 Party (`16278` leader, `16270` selected,
+    `16212` money, `16400` plot manager), 10 PlotManager (`16401` plot list),
+    11 PlotEntry (`16402` GUID string, `16403..16406` four flag words),
+    12 SaveVersion (`16007` cheat byte, `16770` build, `16771` internal);
+  - `SVMT` template 0 has the 12 retail metadata fields `16500..16510`,
+    `16514`: strings 16500 description, 16501 area, 16508 name, 16509 save
+    name, 16510 module, 16514 module overrides; ints 16502 time, 16503 level,
+    16504 class, 16505 gender, 16506 race, 16507 background.
+- Physical GFF4 layout: 28-byte header (`GFF V4.0PC  ` + 4-char file type +
+  `V1.1` + LE template count + LE data offset), 16-byte templates (BE label,
+  LE field count, LE field offset or `0xFFFFFFFF`, LE size), 12-byte field
+  declarations (LE label, `(flags << 16) | type`, LE offset), 4-byte aligned
+  data.  Inline structs/lists allocate at their parent offset; struct lists
+  are a 4-byte count (+`0xFFFFFFFF` for empty) followed by inline entries;
+  strings are a 4-byte UTF-16 code-unit count followed by LE units (empty ->
+  `0xFFFFFFFF` pointer); tlkString is LE strref + string pointer.
+- Plot flags are the full 1,193-entry shipping plot table serialized sorted by
+  lowercase GUID; placeables/creatures/waypoints come from the live ARE object
+  map (`CREATURE`, `PLACEABLE`, `WAYPOINT`) and doors update placeable state;
+  player pose/yaw, area display name, time played and 0.8 s save banner are
+  live.  A New Game save in Castle Cousland is 122,384 bytes (56 placeables, 57
+  creatures, 1,193 plots); `.met` is 362 bytes and carries the typed save name
+  (`Castle Couslande` after typing an extra `e` in the headless test).
+- Cross-language parity: Python `savegame.build_save_bytes` /
+  `build_metadata_bytes` and C++ `dao::content::build_save_bytes` /
+  `build_metadata_bytes` produce identical bytes; the fixture test locks both
+  to FNV-1a 64 `0x53229D0EDBF119C3` (SAVE, 1,516 bytes) and
+  `0xC1EECDD1BACF2F5B` (SVMT, 346 bytes) / SHA-256 values in the Python test.
+  Rebuilding the C++ New Game output in Python is also byte-identical (SHA-256
+  `4bcdbe2f...f013e673` for the 122,384-byte `.das`, metadata `7ce5f8d4...`.
+- Headless replay: `DAO_SIM_INPUT` Esc, Down, Enter (Save Game), Enter (New
+  Save), `e`, Enter writes
+  `Characters/Hero/Saves/Slot_1/savegame.das` + `.met`; `dao-save --summary`
+  reports build 13263 / 1193 plots / 56 placeables / 57 creatures, `dao-saves`
+  lists `Castle Couslande`, and `dao-area-view --load-save` applies 57/57
+  creatures and renders.  Overwriting an existing slot from a loaded save uses
+  the patch writer and rewrites `.met` with the typed name; after a
+  from-scratch save the session keeps that file as its base.
+
 ## Validation (fourth pass)
 
 - `ctest --test-dir native/build --output-on-failure`: 44/44.

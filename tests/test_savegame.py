@@ -18,6 +18,8 @@ from dao_port.savegame import (
     SavedPlaceable,
     SavedPlayer,
     SavedPlotFlag,
+    build_metadata_bytes,
+    build_save_bytes,
     copy_character_xml_for,
     discover_save_slots,
     discovery_canonical_lines,
@@ -262,3 +264,80 @@ def test_character_xml_copied_to_portable_slot(tmp_path):
     copied = tmp_path / "Characters" / "Aedan" / "Aedan.xml"
     assert copied.is_file()
     assert copied.read_bytes() == (REAL_SAVES / "Characters/Aedan/Aedan.xml").read_bytes()
+
+
+def test_fresh_save_writer_roundtrip_and_cross_language_digest():
+    """From-scratch SAVE + SVMT bytes; the C++ test asserts the same FNV64."""
+    import hashlib
+
+    placeable = SavedPlaceable(
+        "test_door", (4.0, 5.0, 6.0), (0.0, 0.0, 0.0, 1.0), 10, 2, True, True, "", False
+    )
+    save = SaveGame(
+        version_build=13263,
+        version_internal=1,
+        cheat_used=False,
+        campaign_resource="single player",
+        areas=(SavedArea(resref="test_area", object_id=5, placeables=(placeable,)),),
+        player=SavedPlayer(
+            template_resref="default_player",
+            position=(1.0, 2.0, 3.0),
+            orientation=(0.0, 0.0, 0.0, 1.0),
+            object_id=42,
+            name="Tester",
+            name_strref=7,
+            active=True,
+            appearance_type=3,
+            appearance_gender=2,
+            appearance_morph_name="",
+            sound_set="ss_pc_fdwarf_sultry",
+            map_zoom=1.0,
+            map_legend=0,
+            time_played=9,
+        ),
+        party_leader_id=42,
+        selected_character_id=42,
+        money=17,
+        plot_flags=(SavedPlotFlag("BBBB", (2, 0, 0, 0)), SavedPlotFlag("AAAA", (1, 0, 0, 0))),
+        unread_codex=(),
+    )
+    metadata = SaveMetadata(
+        description="Story",
+        area_name="Test Area",
+        time_played=42,
+        level=2,
+        class_id=1,
+        gender=2,
+        race=1,
+        background=5,
+        name="Tester",
+        save_name="Name",
+        module_list="single player;",
+        module_override_list="SP;",
+    )
+    payload = build_save_bytes(save)
+    meta_bytes = build_metadata_bytes(metadata)
+    assert len(payload) == 1516
+    assert hashlib.sha256(payload).hexdigest() == (
+        "d4e8f4694c28a31d12b8cc604733678005639de0c3dd2d17edf87dafa640fcfc"
+    )
+    assert len(meta_bytes) == 346
+    assert hashlib.sha256(meta_bytes).hexdigest() == (
+        "82e9a54095b27f9c483a94bb14f99ef45cd237248cb442a6192b3bcffff5c3b2"
+    )
+    parsed = parse_save_bytes(payload)
+    assert parsed.player == save.player
+    assert parsed.area.placeables == save.area.placeables
+    assert parsed.plot_flags == (SavedPlotFlag("AAAA", (1, 0, 0, 0)),
+                                 SavedPlotFlag("BBBB", (2, 0, 0, 0)))
+    assert SaveMetadata.parse_bytes(meta_bytes) == metadata
+
+    def fnv64(data: bytes) -> int:
+        value = 0xCBF29CE484222325
+        for byte in data:
+            value ^= byte
+            value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+        return value
+
+    assert fnv64(payload) == 0x53229D0EDBF119C3
+    assert fnv64(meta_bytes) == 0xC1EECDD1BACF2F5B

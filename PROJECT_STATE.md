@@ -11,7 +11,7 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 44/44, `pytest` 477 passed / 17 skipped, VM parity
+Numbers for this state: `ctest` 44/44, `pytest` 478 passed / 17 skipped, VM parity
 253/253. `compare_plot_table` 1193/1193 plots (0 only/mismatch; 186 protected
 V2.2 skipped). `compare_savegame` 4 sampled real saves 0 mismatches
 (1,129/1,131/11,011/12,810 lines) plus byte-identical patch-writer output.
@@ -50,8 +50,13 @@ Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections
   localized strings. `save_menu_layout.hpp` records the extracted rectangles;
   details and source hashes are in `docs/native/phase-46-pause-menu.md` and
   `docs/reverse-engineering/phase-46-pause-menu.md`. Latest validation:
-  ctest 44/44, pytest 477 passed / 17 skipped, plus headless `DAO_SIM_INPUT`
-  @x/y click/hover runs (new commit `054225f`).
+  ctest 44/44, pytest 478 passed / 17 skipped, plus headless `DAO_SIM_INPUT`
+  @x/y click/hover runs (commit `054225f`). **From-scratch New Game saves**
+  now write a complete `SAVE V1.1` GFF4 + `SVMT` `.met` (build 13263, 1,193
+  plot flags, live ARE objects, typed save name) via
+  `build_save_bytes/write_new_save` in both Python and C++ (byte-identical;
+  fixture FNV64 locked); headless save/load replay verified (`Slot_1`,
+  122,384 bytes, 57/57 creatures restored).
 - **Save-select menu layout (phase 45.6):** Load Game now opens a save-select
   screen built from `saveload.gfx` coordinates/labels: title top right, save
   list left with gold gradient selected row, screenshot thumbnail from

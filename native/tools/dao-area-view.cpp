@@ -13555,14 +13555,124 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
       };
       const auto build_save_game = [&]() -> std::optional<dao::content::SaveGame> {
-        if (!loaded_save) {
-          return std::nullopt;
+        dao::content::SaveGame output;
+        const std::string template_lower = lower_text(player_template);
+        std::string gender = hero_gender;
+        if (gender.empty()) {
+          gender = (template_lower.find("_f") != std::string::npos ||
+                    template_lower.find("female") != std::string::npos)
+                       ? "female"
+                       : "male";
         }
-        auto output = *loaded_save;
+        std::string race = hero_race;
+        if (race.empty()) {
+          race = template_lower.find("dwarf") != std::string::npos
+                     ? "dwarf"
+                     : (template_lower.find("elf") != std::string::npos ? "elf" : "human");
+        }
+        const bool female = gender == "female";
+        const std::int32_t race_id = race == "dwarf" ? 1 : (race == "elf" ? 2 : 3);
+        const std::int32_t gender_id = female ? 2 : 1;
+        const std::int32_t class_id =
+            hero_class == "mage" ? 3 : (hero_class == "rogue" ? 2 : 1);
+        if (loaded_save) {
+          output = *loaded_save;
+        } else {
+          // Brand-new session: there is no base save to patch, so build the
+          // complete model from the live area, player and plot state.
+          output.version_build = 13263;
+          output.version_internal = 1;
+          output.cheat_used = false;
+          output.campaign_resource = "single player";
+          output.party_leader_id = 130;
+          output.selected_character_id = 130;
+          output.money = 0;
+          output.player.template_resref = "default_player";
+          output.player.object_id = 130;
+          output.player.name = current_character_name;
+          output.player.name_strref = 0;
+          output.player.active = true;
+          output.player.appearance_type = 0;
+          output.player.appearance_gender = gender_id;
+          output.player.sound_set =
+              std::string("ss_pc_") + (female ? "f" : "m") + race + "_wise";
+          output.player.map_zoom = 1.0;
+          output.player.map_legend = 0;
+          dao::content::SavedArea saved_area;
+          saved_area.resref = area_name;
+          saved_area.object_id = 7;
+          saved_area.min_creature_importance = 1;
+          for (std::size_t index = 0; index < area.objects.size(); ++index) {
+            const auto& object = area.objects[index];
+            if (!object.template_resref.has_value()) {
+              continue;
+            }
+            const std::int32_t object_id = static_cast<std::int32_t>(1000 + index);
+            if (object.kind == "creature") {
+              dao::content::SavedCreature saved;
+              saved.template_resref = *object.template_resref;
+              saved.position = object.position;
+              saved.orientation = object.orientation;
+              saved.object_id = object_id;
+              saved.active = object.active.value_or(true);
+              saved.tag = object.tag.value_or("");
+              saved.plot = false;
+              saved.health = 0;
+              saved.max_health = 0;
+              saved.rank = 0;
+              saved.group_id = static_cast<std::int32_t>(object.group.value_or(0));
+              saved.team_id = 0;
+              saved_area.creatures.push_back(std::move(saved));
+            } else if (object.kind == "placeable") {
+              dao::content::SavedPlaceable saved;
+              saved.template_resref = *object.template_resref;
+              saved.position = object.position;
+              saved.orientation = object.orientation;
+              saved.object_id = object_id;
+              saved.state = static_cast<std::int32_t>(object.initial_state.value_or(0));
+              saved.usable = true;
+              saved.active = object.active.value_or(true);
+              saved.tag = object.tag.value_or("");
+              saved.plot = false;
+              saved_area.placeables.push_back(std::move(saved));
+            } else if (object.kind == "waypoint") {
+              dao::content::SavedWaypoint saved;
+              saved.tag = object.tag.value_or("");
+              saved.position = object.position;
+              saved.orientation = object.orientation;
+              saved.object_id = object_id;
+              saved.active = true;
+              saved.map_note = false;
+              saved.map_note_enabled = false;
+              saved.map_note_type = 0;
+              saved_area.waypoints.push_back(std::move(saved));
+            }
+          }
+          output.areas.push_back(std::move(saved_area));
+          for (const auto& [key, definition] : plot_table->entries) {
+            dao::content::SavedPlotFlag saved;
+            saved.guid = !definition.guid.empty() ? definition.guid : key;
+            const auto found = plot_state->words.find(key);
+            if (found != plot_state->words.end()) {
+              saved.words = found->second;
+            } else {
+              saved.words = definition.flags_words;
+            }
+            output.plot_flags.push_back(std::move(saved));
+          }
+        }
         output.player.position = {player_x, player_y, player_z};
         output.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5),
                                      std::cos(player_yaw * 0.5)};
+        output.player.active = true;
         output.player.time_played = static_cast<std::int32_t>(current_time_played());
+        if (output.player.name.empty()) {
+          output.player.name = current_character_name;
+        }
+        if (output.player.sound_set.empty()) {
+          output.player.sound_set =
+              std::string("ss_pc_") + (female ? "f" : "m") + race + "_wise";
+        }
         for (auto& entry : output.plot_flags) {
           const auto found = plot_state->words.find(lower_text(entry.guid));
           if (found != plot_state->words.end()) {
@@ -13601,6 +13711,35 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             }
           }
         }
+        // Metadata (.met): preserve existing story/module text when overwriting
+        // a discovered save; a brand-new session derives its identity from the
+        // origin/hero inputs and the current area.
+        dao::content::SaveMetadata metadata;
+        if (loaded_save && loaded_save->metadata) {
+          metadata = *loaded_save->metadata;
+        } else {
+          metadata.level = 1;
+          metadata.class_id = class_id;
+          metadata.gender = gender_id;
+          metadata.race = race_id;
+          metadata.background = 5;
+          metadata.name = current_character_name;
+          metadata.module_list = "single player;";
+          metadata.module_override_list = "SP;";
+        }
+        metadata.area_name = current_area_display_name();
+        metadata.time_played = current_time_played();
+        if (metadata.name.empty()) {
+          metadata.name = current_character_name;
+        }
+        metadata.save_name = game_menu.name_input;
+        if (metadata.module_list.empty()) {
+          metadata.module_list = "single player;";
+        }
+        if (metadata.module_override_list.empty()) {
+          metadata.module_override_list = "SP;";
+        }
+        output.metadata = metadata;
         return output;
       };
       const auto open_save_screen = [&]() {
@@ -13657,6 +13796,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         std::error_code error;
         if (std::filesystem::is_directory(saves_dir, error)) {
           for (const auto& entry : std::filesystem::directory_iterator(saves_dir, error)) {
+            if (!std::filesystem::is_regular_file(entry.path() / "savegame.das", error) ||
+                error) {
+              continue;
+            }
             const std::string name = entry.path().filename().string();
             const auto underscore = name.rfind('_');
             if (underscore == std::string::npos) {
@@ -13685,16 +13828,41 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         std::filesystem::create_directories(target.parent_path(), error);
         auto model = build_save_game();
         if (!model) {
-          std::printf("menu: cannot save yet without a loaded base save\n");
+          std::printf("menu: cannot build save model\n");
           std::fflush(stdout);
           return false;
         }
+        const bool from_scratch = !loaded_save;
+        const dao::content::SaveMetadata metadata =
+            model->metadata.value_or(dao::content::SaveMetadata{});
         try {
-          const auto written =
-              dao::content::write_save(load_save_path, target, *model);
-          const bool xml_copied = dao::content::copy_character_xml_for(load_save_path, target);
-          std::printf("menu: saving '%s' -> %s (%zu bytes, character XML %s)\n",
+          std::size_t written = 0;
+          bool xml_copied = false;
+          if (from_scratch) {
+            written = dao::content::write_new_save(target, {}, *model, metadata);
+          } else {
+            const std::filesystem::path base =
+                load_save_path.empty() ? target : std::filesystem::path(load_save_path);
+            written = dao::content::write_save(base, target, *model);
+            // Keep the sibling .met in sync with the typed save name and
+            // current area/time while preserving the base's other metadata.
+            const auto meta_bytes = dao::content::build_metadata_bytes(metadata);
+            std::ofstream meta_handle(target.string() + ".met",
+                                      std::ios::binary | std::ios::trunc);
+            if (meta_handle) {
+              meta_handle.write(reinterpret_cast<const char*>(meta_bytes.data()),
+                                static_cast<std::streamsize>(meta_bytes.size()));
+            }
+            xml_copied = dao::content::copy_character_xml_for(base, target);
+          }
+          if (from_scratch) {
+            // The session now has a base save for subsequent overwrites.
+            loaded_save = *model;
+            load_save_path = target.string();
+          }
+          std::printf("menu: saving '%s' -> %s (%zu bytes, %s save, character XML %s)\n",
                       game_menu.name_input.c_str(), target.string().c_str(), written,
+                      from_scratch ? "new from-scratch" : "patched",
                       xml_copied ? "copied" : "not present");
           std::fflush(stdout);
           return true;
