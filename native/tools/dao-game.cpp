@@ -668,9 +668,18 @@ int run_area_with_loading(SDL_Window* window, const LoadingScreen& loading,
   dao::runtime::LoadingHandoff handoff;
   auto task = dao::runtime::run_area_view(static_cast<int>(argv.size()), argv.data(), window,
                                           &handoff, transition);
+  const bool trace = std::getenv("DAO_TRACE_VIEWER") != nullptr;
   std::atomic<bool> worker_finished{false};
-  std::thread worker([&task, &worker_finished]() {
+  std::thread worker([&task, &worker_finished, trace]() {
+    if (trace) {
+      std::printf("dao-game: worker resume start\n");
+      std::fflush(stdout);
+    }
     task.resume();
+    if (trace) {
+      std::printf("dao-game: worker resume returned\n");
+      std::fflush(stdout);
+    }
     worker_finished.store(true, std::memory_order_release);
   });
 
@@ -678,6 +687,11 @@ int run_area_with_loading(SDL_Window* window, const LoadingScreen& loading,
     SDL_SetWindowTitle(window, "Dragon Age: Origins");
   }
   SDL_Renderer* renderer = window != nullptr ? SDL_CreateRenderer(window, -1, 0) : nullptr;
+  if (trace) {
+    std::printf("dao-game: loading renderer=%p err='%s'\n", static_cast<void*>(renderer),
+                renderer != nullptr ? "" : SDL_GetError());
+    std::fflush(stdout);
+  }
   if (renderer != nullptr) {
     SDL_RenderSetLogicalSize(renderer, 0, 0);
   }
@@ -893,7 +907,7 @@ int main(int argc, char** argv) {
   // Runs the viewer in-process and, when the GPU window cannot be created (driver,
   // compositor, no Vulkan), retries once on the software renderer instead of leaving the
   // player with nothing. ``dry_run`` only prints the equivalent standalone command.
-  const auto run_viewer = [&](SDL_Window* target_window, const std::string& target,
+  const auto run_viewer = [&](SDL_Window*& target_window, const std::string& target,
                               const std::string& player_template, const std::string& morph,
                               const std::string& save_path) -> bool {
     if (dry_run) {
@@ -905,8 +919,47 @@ int main(int argc, char** argv) {
     std::string next_area = target;
     std::string next_waypoint;
     std::string next_save = save_path;
+    const bool trace = std::getenv("DAO_TRACE_VIEWER") != nullptr;
     for (;;) {
+      // Give every viewer / loading-screen pass a clean SDL window.  Reusing
+      // the window after a Vulkan-presented viewer exited crashed SDL's
+      // renderer/swapchain re-creation on load transitions (and could leave a
+      // dangling Vulkan surface); a fresh window keeps the menu/loading
+      // renderer and the Vulkan backend independent.
+      if (target_window != nullptr) {
+        SDL_DestroyWindow(target_window);
+        target_window = nullptr;
+      }
+      {
+        Uint32 flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE |
+                       (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+        const bool headless = std::strcmp(SDL_GetCurrentVideoDriver(), "dummy") == 0;
+        if (gpu && !headless) {
+          flags |= SDL_WINDOW_VULKAN;
+        }
+        target_window = SDL_CreateWindow("Dragon Age: Origins", SDL_WINDOWPOS_CENTERED,
+                                         SDL_WINDOWPOS_CENTERED, width, height, flags);
+        if (target_window == nullptr && gpu && !headless) {
+          gpu = false;
+          flags &= ~SDL_WINDOW_VULKAN;
+          target_window = SDL_CreateWindow("Dragon Age: Origins", SDL_WINDOWPOS_CENTERED,
+                                           SDL_WINDOWPOS_CENTERED, width, height, flags);
+        }
+        if (target_window == nullptr) {
+          std::fprintf(stderr, "dao-game: viewer window: %s\n", SDL_GetError());
+          return false;
+        }
+      }
+      if (trace) {
+        std::printf("dao-game: run_viewer loop area='%s' save='%s'\n", next_area.c_str(),
+                    next_save.c_str());
+        std::fflush(stdout);
+      }
       LoadingScreen loading = build_loading_screen(loading_prefix, next_area);
+      if (trace) {
+        std::printf("dao-game: loading screen built (%dx%d)\n", loading.width, loading.height);
+        std::fflush(stdout);
+      }
       const auto invoke = [&](bool use_gpu, int& status,
                               dao::runtime::AreaTransitionOutcome& transition) {
         std::vector<std::string> arguments;
@@ -952,6 +1005,12 @@ int main(int argc, char** argv) {
       int status = 0;
       dao::runtime::AreaTransitionOutcome transition;
       invoke(gpu, status, transition);
+      if (trace) {
+        std::printf("dao-game: viewer returned status=%d load_save='%s' return=%d area='%s'\n",
+                    status, transition.load_save.c_str(), transition.return_to_menu ? 1 : 0,
+                    transition.area.c_str());
+        std::fflush(stdout);
+      }
       // Exit code 2 is the viewer rejecting its arguments (no root, unknown flag); retrying
       // without --present would fail the same way and hide the real reason.
       if (gpu && status != 0 && status != 2) {
@@ -976,6 +1035,11 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
         next_save = transition.load_save;
         next_area.clear();
+        try {
+          next_area = dao::content::read_save(next_save).area().resref;
+        } catch (const std::exception&) {
+          // The viewer reports the real failure when it reopens the slot.
+        }
         next_waypoint.clear();
         continue;
       }

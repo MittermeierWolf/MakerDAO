@@ -124,11 +124,43 @@
     the pointer over Save Game brightens only that plaque; moving off returns
     to rest; keyboard Down brightens Resume; click at Save Game still opens
     the save screen.
+  - **Sixth playtest fixes (menu performance/flicker, load crash, Escape):**
+    - Vulkan texture cache root cause: `VulkanBackend::texture_set` was keyed
+      only by `Texture*`, and the viewer allocated a fresh `Texture` per menu
+      redraw. Heap-address reuse hit cached descriptors from the previous
+      screen, showing Pause and SaveSelect alternately while the mouse moved
+      (flicker), while every redraw also recreated and leaked a 1920x1080
+      `VkImage` + mip chain (frametime heartbeat spikes). `Texture` now has
+      `revision` and `mipmaps`; the viewer renders into one persistent UI
+      texture; the Vulkan slot reuses its image/view when the shape matches,
+      re-uploads when the revision changes, skips mips for screen overlays,
+      and reuses one host staging buffer. `dao-vulkan-tests` locks mutable
+      revision and size-change behaviour.
+    - Load-save crash: the relaunch loop reused the SDL window after a
+      Vulkan-presented viewer destroyed its surface/swapchain, and the next
+      loading screen / SDL_Renderer on that window crashed (user SIGSEGV
+      right after `dao-game: loading save`). Each viewer/loading pass now
+      gets a fresh SDL window with the same flags (passing the new pointer
+      back to the main menu), and the save relaunch derives the loading hint
+      area from the `.das`. Repeated load transitions verified on both dummy
+      software and Xvfb Vulkan (three viewer passes, no crash).
+    - `SaveLoad.as` `FinishScene` calls `MainMenu.ShowContents`, so the
+      Cancel button returns to Pause; Escape from Save/Load select now closes
+      the whole menu stack back to gameplay (user request), and the next
+      Escape reopens Pause on the first screen with `focus=-1`.
+    - `Behaviour/PushButton.as` plays `Down_mc` (gold outline) forward on
+      mouse down and fires `OnButtonAction` on release (`OnButtonUp`), not on
+      press. Pause clicks now hold `pause_pressed` while the button is down,
+      cancel if the pointer rolls out, draw `Down_mc` while held, and activate
+      on release over the same button; verified with a held-press screenshot
+      (gold outline around Resume) and release -> Save Game screen.
+    - `DAO_TRACE_VIEWER=1` logs the viewer loop, loading renderer, worker
+      handoff stages and transition fields for headless diagnosis.
 
 ## Validation
 
 - `ctest --test-dir native/build --output-on-failure`: 44/44.
-- `.venv/bin/pytest -q`: 477 passed / 17 skipped.
+- `.venv/bin/pytest -q`: 478 passed / 17 skipped.
 - Headless viewer runs with `DAO_SIM_INPUT` confirmed: pause screen (labels,
   focus, login, dimmed world), Save Game screen, save-name prompt, `Saving
   game...` banner and `Slot_2` save output (`compare_savegame.py` 1129 lines,
@@ -137,11 +169,7 @@
 
 ## Open
 
-- Wire Delete Save/Options/Profile/character-select; add in-game loading after
-  Load Game beyond the viewer relaunch; pause during cutscenes.
+- Wire Delete Save/Options/Profile/character-select; pause during cutscenes.
 - Save-name overwrite prompt and creature health / journal / codex persistence
   for New Game saves (the minimal writer only carries the fields documented
   above).
-- RollOver/Down button artwork and FocusManager state (next fix, based on
-  `mainmenu.gfx` char38/31/35 animation and the `_apply` color-transform parser
-  fix).

@@ -7171,6 +7171,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       std::printf("save: applied %zu/%zu saved creatures to area rows\n", matched,
                   saved_creatures.size());
       std::fflush(stdout);
+      if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
+        std::printf("viewer-trace: after creature apply\n");
+        std::fflush(stdout);
+      }
     }
 
     if (!use_object_tag.empty()) {
@@ -7253,6 +7257,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const double phase = static_cast<double>((hash >> 8) % 6000ULL) / 1000.0;
       return {clip, phase};
     };
+    if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
+      std::printf("viewer-trace: after ambient setup\n");
+      std::fflush(stdout);
+    }
     // Real ambient animation patterns: AMBIENT_ANIM_PATTERN in a creature
     // template's VarTable indexes ambient_anim_patterns.gda, whose anim ids
     // index anim_base.gda (type 5 = loop, tree name, next id); humanoid.anb
@@ -8028,6 +8036,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           anim_name);
       std::cout << "animation " << animation->name << " t=" << anim_time << '/'
                 << animation->length << '\n';
+    }
+    if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
+      std::printf("viewer-trace: before layout\n");
+      std::fflush(stdout);
     }
     // The ARE names its environment (``Layout``); it drives both the room
     // geometry and the navigation grid lookup.
@@ -9258,6 +9270,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 << " unreadable model(s): protected addin payload, left opaque on "
                    "purpose\n";
     }
+    if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
+      std::printf("viewer-trace: before area summary\n");
+      std::fflush(stdout);
+    }
     std::cout << "area " << area_entry << ": creatures " << creatures.size() << ", tried "
               << placed << ", bound " << bound << ", part models " << parts << ", morphs "
               << morphs << ", vertices " << accumulator.vertices.size() << ", triangles "
@@ -10443,8 +10459,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // distance). Render at ``supersample`` times the size and box-filter down.
     const int render_width = width * supersample;
     const int render_height = height * supersample;
+    if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
+      std::printf("viewer-trace: after room models\n");
+      std::fflush(stdout);
+    }
     // All CPU-side loading is done: hand the coroutine back to the main thread so it
     // can tear down the animated loading screen and present the area on the same window.
+    if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
+      std::printf("viewer-trace: pre-handoff\n");
+      std::fflush(stdout);
+    }
     if (handoff != nullptr) {
       co_await LoadingHandoffAwaiter{handoff};
     }
@@ -13382,7 +13406,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       dao::ui::SaveMenuState save_menu_state;
       dao::ui::GameMenuState game_menu;
       std::vector<std::uint8_t> ui_canvas(static_cast<std::size_t>(width) * height * 4, 0);
-      std::unique_ptr<dao::render::Texture> ui_texture;
+      // One persistent overlay texture: backends cache uploads by address, so
+      // allocating a fresh Texture per redraw hit stale cache entries (flicker)
+      // or leaked a VkImage every frame (frametime spikes).  Render straight
+      // into its rgba buffer and bump revision to trigger a re-upload.
+      dao::render::Texture ui_texture;
+      ui_texture.width = width;
+      ui_texture.height = height;
+      ui_texture.rgba = ui_canvas;
+      ui_texture.mipmaps = false;
+      bool ui_texture_ready = false;
       dao::render::MeshData ui_mesh;
       {
         const float positions[4][2] = {{-1.0F, 1.0F}, {1.0F, 1.0F}, {-1.0F, -1.0F},
@@ -13507,13 +13540,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const auto redraw_ui_overlay = [&]() {
         const auto redraw_started = std::chrono::steady_clock::now();
         game_menu.time_seconds = ui_time_seconds;
-        game_menu_renderer.render(ui_canvas, width, height, game_menu, save_menu_state,
+        game_menu_renderer.render(ui_texture.rgba, width, height, game_menu, save_menu_state,
                                   save_menu_renderer, localize_menu);
-        auto texture = std::make_unique<dao::render::Texture>();
-        texture->width = width;
-        texture->height = height;
-        texture->rgba = ui_canvas;
-        ui_texture = std::move(texture);
+        ++ui_texture.revision;
+        ui_texture_ready = true;
         ui_dirty = false;
         last_caret_phase = static_cast<int>(ui_time_seconds * 2.0);
         if (menu_debug) {
@@ -13533,12 +13563,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
       };
       const auto draw_ui_overlay = [&]() {
-        if (!game_menu.active() || !ui_texture) {
+        if (!game_menu.active() || !ui_texture_ready) {
           return;
         }
         dao::render::DrawItem item;
         item.mesh = &ui_mesh;
-        item.texture = ui_texture.get();
+        item.texture = &ui_texture;
         item.lit = false;
         item.blend = dao::render::Blend::Alpha;
         item.depth_test = false;
@@ -14155,11 +14185,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                             key == SDLK_SPACE) && !key_repeat) {
                   activate_save_row();
                 } else if (key == SDLK_ESCAPE && !key_repeat) {
+                  // Escape from the save/load screen closes the whole menu
+                  // stack back to gameplay; the next Escape opens the first
+                  // pause screen again.  (The Cancel button still goes back
+                  // to MainMenu like SaveLoad.as FinishScene.)
                   clear_pause_hover();
-                  game_menu.screen = dao::ui::GameMenuScreen::Pause;
-                  ui_dirty = true;
+                  game_menu.pause_focus = -1;
                   std::printf("menu: save/load screen cancelled\n");
-                  std::fflush(stdout);
+                  resume_from_menu();
                 } else if (key == SDLK_DELETE && !key_repeat) {
                   std::printf("menu: Delete Save: not wired yet\n");
                   std::fflush(stdout);
@@ -14220,6 +14253,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                       std::fflush(stdout);
                     }
                   }
+                  // PushButton onRollOutHitArea cancels a held press when the
+                  // pointer leaves the hit area.
+                  if (game_menu.pause_pressed >= 0 && picked != game_menu.pause_pressed) {
+                    game_menu.pause_pressed = -1;
+                    ui_dirty = true;
+                  }
                 }
               }
             } else if (event.type == SDL_MOUSEBUTTONDOWN &&
@@ -14243,8 +14282,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 if (game_menu.screen == dao::ui::GameMenuScreen::Pause) {
                   const int picked = pause_button_at(sx, sy);
                   if (picked >= 0) {
+                    // SharedLibrary.PushButton shows Down_mc (gold outline)
+                    // while held and fires OnButtonAction on release, not on
+                    // press.  Activating on press made the outline invisible.
                     game_menu.pause_pressed = picked;
-                    activate_pause(picked);
+                    ui_dirty = true;
                   }
                 } else if (game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
                   const int button = game_menu_renderer.popup_button_at(
@@ -14325,8 +14367,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                        event.button.button == SDL_BUTTON_LEFT) {
               if (game_menu.screen == dao::ui::GameMenuScreen::Pause &&
                   game_menu.pause_pressed >= 0) {
+                const int pressed = game_menu.pause_pressed;
                 game_menu.pause_pressed = -1;
                 ui_dirty = true;
+                double sx = 0.0;
+                double sy = 0.0;
+                if (stage_from_window(event.button.x, event.button.y, sx, sy) &&
+                    pause_button_at(sx, sy) == pressed) {
+                  activate_pause(pressed);
+                }
               }
             }
             if (game_menu.screen != screen_before_menu_event || !game_menu.active()) {

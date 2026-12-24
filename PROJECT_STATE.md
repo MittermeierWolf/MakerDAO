@@ -51,7 +51,10 @@ Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections
   details and source hashes are in `docs/native/phase-46-pause-menu.md` and
   `docs/reverse-engineering/phase-46-pause-menu.md`. Latest validation:
   ctest 44/44, pytest 478 passed / 17 skipped, plus headless `DAO_SIM_INPUT`
-  @x/y click/hover runs (commit `054225f`). **From-scratch New Game saves**
+  @x/y click/hover runs (commit `054225f`). Load-save relaunch now recreates
+  the SDL window per viewer/loading pass (no crash after a saved New Game);
+  Escape from Save/Load closes all menus; see phase-46 docs sixth playtest.
+  **From-scratch New Game saves**
   now write a complete `SAVE V1.1` GFF4 + `SVMT` `.met` (build 13263, 1,193
   plot flags, live ARE objects, typed save name) via
   `build_save_bytes/write_new_save` in both Python and C++ (byte-identical;
@@ -62,10 +65,19 @@ Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections
   (not the gold outline, which is `Down_mc` `MainMenu_I20` while pressed).
   `pause_hover` is separate from keyboard `pause_focus`, plays forward/back
   in ~0.15 s, and clears when the pointer leaves; the label stays `#ceb874`.
+  Held pause clicks now follow `PushButton.as` (outline while mouse is down,
+  action on release; roll-out cancels), Escape from Save/Load closes the
+  whole menu stack and the next Escape opens Pause again.
+  Headless renders confirm rest (faint plaques only), hover Save Game (only
+  Save bright), leave (rest), keyboard Down (Resume bright), click Save Game,
+  and the held-press gold outline.  `dao-vulkan-tests` now locks mutable UI
+  texture revision/resize re-upload (fixes Pause↔SaveSelect flicker from
+  pointer-keyed cache hits and the per-redraw `VkImage` leak/frametime
+  spikes).  `dao-game` gives each viewer/loading pass a fresh SDL window after
+  a Vulkan-presented viewer exits, fixing the crash when loading a just-saved
+  game; repeated load transitions run on dummy software and Xvfb Vulkan.
   Found while verifying against the files: `dao_port/gfx.py` `_apply` dropped
-  PlaceObject2 move color transforms. Headless renders confirm rest (faint
-  plaques only), hover Save Game (only Save bright), leave (rest), keyboard
-  Down (Resume bright) and click Save Game.
+  PlaceObject2 move color transforms.
 - **Save-select menu layout (phase 45.6):** Load Game now opens a save-select
   screen built from `saveload.gfx` coordinates/labels: title top right, save
   list left with gold gradient selected row, screenshot thumbnail from

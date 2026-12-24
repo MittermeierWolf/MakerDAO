@@ -57,6 +57,13 @@ struct Texture {
   std::int32_t width = 0;
   std::int32_t height = 0;
   std::vector<std::uint8_t> rgba;
+  /// Increment when ``rgba`` changes in place.  Backends cache uploads by
+  /// texture address, so a mutable texture (the menu overlay) must bump this
+  /// to be re-uploaded; 0 is the normal immutable value.
+  std::uint64_t revision = 0;
+  /// Screen-space overlays sample 1:1 and do not need a mip chain; skipping
+  /// it keeps per-redraw uploads cheap.
+  bool mipmaps = true;
 };
 
 /// How a draw combines with what is already in the colour buffer.

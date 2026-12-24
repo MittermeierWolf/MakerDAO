@@ -339,6 +339,42 @@ int main() {
             centre_software[2] > 200);
     }
 
+    // A mutable texture edited in place must re-upload when its revision bumps
+    // (the pause-menu overlay).  Size changes on the same pointer must also
+    // refresh the cached image/view instead of sampling stale contents.
+    {
+      Texture live;
+      live.width = 1;
+      live.height = 1;
+      live.rgba = {220, 20, 20, 255};
+      live.mipmaps = false;
+      DrawItem live_item;
+      live_item.mesh = &mesh;
+      live_item.texture = &live;
+      live_item.lit = false;
+      vulkan->begin_frame(32, 32, Color{0, 0, 0, 255});
+      vulkan->draw(live_item);
+      const auto red = vulkan->resolve();
+      CHECK(red.pixel(16, 16) != nullptr && red.pixel(16, 16)[0] > 180);
+
+      live.rgba = {20, 20, 220, 255};
+      live.revision = 1;
+      vulkan->begin_frame(32, 32, Color{0, 0, 0, 255});
+      vulkan->draw(live_item);
+      const auto blue = vulkan->resolve();
+      CHECK(blue.pixel(16, 16) != nullptr && blue.pixel(16, 16)[2] > 180);
+
+      live.width = 2;
+      live.height = 2;
+      live.rgba = {20, 220, 20, 255, 20, 220, 20, 255,
+                   20, 220, 20, 255, 20, 220, 20, 255};
+      live.revision = 2;
+      vulkan->begin_frame(32, 32, Color{0, 0, 0, 255});
+      vulkan->draw(live_item);
+      const auto green = vulkan->resolve();
+      CHECK(green.pixel(16, 16) != nullptr && green.pixel(16, 16)[1] > 180);
+    }
+
     // An empty frame must still match the clear colour on both backends.
     vulkan->begin_frame(32, 32, Color{7, 8, 9, 255});
     const auto cleared = vulkan->resolve();
