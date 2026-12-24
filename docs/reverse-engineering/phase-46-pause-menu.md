@@ -368,3 +368,40 @@ Re-read with
   button at stage (853,678) returns to Pause; keyboard Up/Down no longer wraps
   and Enter with no focus does nothing.  Capture frames confirmed pause
   (no initial highlight), Save Game and popup renders.
+
+### Menu redraw cache, load relaunch and PushButton release (sixth playtest)
+
+- Observed facts from the Python/Scaleform exports and the engine path:
+  - `SaveLoad.as` `FinishScene` calls `MainMenu.ShowContents`; its Cancel
+    button therefore returns to the pause screen.  The user-facing Escape
+    path closes the whole menu stack (gameplay resumes); the next Escape
+    reopens MainMenu at screen 1 with no focus.
+  - `Behaviour.PushButton.as`: `onPressHitArea` -> `OnButtonDown()` calls
+    `Down_mc.PlayForward()` and does not fire `OnButtonAction`; the action
+    fires in `OnButtonUp(false)` on release (`ActionOnPress` false for the
+    pause buttons), and `onRollOutHitArea`/`onDragOutHitArea` call
+    `OnButtonUp(true)` (play backward, no action).  Activating on mouse-down
+    skipped the visible `Down_mc` gold outline entirely.
+- Diagnostic facts:
+  - `VulkanBackend::texture_set` cached by `Texture*` only; the viewer
+    allocated a new `Texture` per redraw.  Reused heap addresses returned
+    descriptors for the previous screen (Pause vs SaveLoad flicker), and each
+    redraw created a new 1920x1080 image + mip chain that stayed in the cache
+    (unbounded VRAM growth / heartbeat frametime).  Fix: `Texture::revision`,
+    `Texture::mipmaps`; persistent viewer canvas; slot revision/shape check +
+    in-place re-upload; one host staging buffer; `dao-vulkan-tests` regression
+    for revision and size change.
+  - `dao-game` load-save relaunch reused the SDL window after the
+    Vulkan-presented viewer destroyed its surface/swapchain.  Recreating the
+    SDL_Renderer for the loading screen on that window crashed/died on the
+    user's desktop (`dao-game: loading save ...` -> SIGSEGV).  Fix: fresh
+    SDL window per viewer/loading pass, `run_viewer` receives `SDL_Window*&`
+    and the main menu restores its renderer on the new pointer; loading hint
+    area comes from the `.das`.  Verified 3 consecutive viewer passes with
+    dummy software and Xvfb Vulkan.
+- Validation (sixth pass): `ctest` 44/44 (including the new mutable-texture
+  Vulkan test), `pytest` 478 passed / 17 skipped; headless `DAO_SIM_INPUT`
+  confirmed Escape from LoadSelect logs `save/load screen cancelled` then
+  `resumed`, next Escape logs `paused` with `redraw screen=1 focus=-1`, next
+  Escape resumes; held mouse press on Resume renders the `Down_mc` gold
+  outline and release opens Save Game.

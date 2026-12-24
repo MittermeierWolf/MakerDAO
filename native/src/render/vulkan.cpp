@@ -102,6 +102,10 @@ class VulkanBackend final : public Backend {
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
     VkDescriptorSet set = VK_NULL_HANDLE;
+    std::uint64_t revision = 0;
+    std::int32_t width = 0;
+    std::int32_t height = 0;
+    bool mipmaps = true;
   };
   struct MeshSlot {
     Buffer vertices;
@@ -160,6 +164,7 @@ class VulkanBackend final : public Backend {
   VkDescriptorSet ubo_set_ = VK_NULL_HANDLE;
   VkDescriptorSet palette_set_ = VK_NULL_HANDLE;
   Buffer palettes_{};
+  Buffer upload_staging_{};
   std::uint32_t palette_slot_ = 0;
   VkSampler sampler_ = VK_NULL_HANDLE;
   float max_anisotropy_ = 1.0F;
@@ -351,6 +356,7 @@ VulkanBackend::~VulkanBackend() {
   destroy_buffer(readback_);
   destroy_buffer(ubo_);
   destroy_buffer(palettes_);
+  destroy_buffer(upload_staging_);
   vkDestroySampler(device_, sampler_, nullptr);
   vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
   vkDestroyPipeline(device_, pipeline_alpha_, nullptr);
@@ -591,56 +597,87 @@ bool VulkanBackend::upload_texture(const Texture& texture, TextureSlot& slot) {
     return false;
   }
   const auto bytes = texture.rgba.size();
-  auto staging = create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                   VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-  write_buffer(staging, texture.rgba.data(), bytes);
+  // Reuse one host staging buffer for texture uploads.  The menu overlay is
+  // re-uploaded on every hover animation frame; allocating/freeing an 8 MB
+  // buffer each time caused allocator stalls and uneven frametimes.
+  if (upload_staging_.buffer == VK_NULL_HANDLE || upload_staging_.size < bytes) {
+    destroy_buffer(upload_staging_);
+    upload_staging_ = create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  }
+  Buffer staging_ref = upload_staging_;
+  write_buffer(staging_ref, texture.rgba.data(), bytes);
+  VkBuffer staging_handle = upload_staging_.buffer;
 
-  VkImageCreateInfo image{};
-  image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-  image.imageType = VK_IMAGE_TYPE_2D;
-  image.format = VK_FORMAT_R8G8B8A8_UNORM;
-  image.extent = {static_cast<std::uint32_t>(texture.width),
-                  static_cast<std::uint32_t>(texture.height), 1};
   const auto max_dimension =
       static_cast<std::uint32_t>(std::max(texture.width, texture.height));
   std::uint32_t mip_levels = 1;
-  while ((1U << mip_levels) <= max_dimension) {
-    ++mip_levels;
-  }
-  image.mipLevels = mip_levels;
-  image.arrayLayers = 1;
-  image.samples = VK_SAMPLE_COUNT_1_BIT;
-  image.tiling = VK_IMAGE_TILING_OPTIMAL;
-  image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                VK_IMAGE_USAGE_SAMPLED_BIT;
-  if (vkCreateImage(device_, &image, nullptr, &slot.image) != VK_SUCCESS) {
-    destroy_buffer(staging);
-    return false;
-  }
-  VkMemoryRequirements requirements{};
-  vkGetImageMemoryRequirements(device_, slot.image, &requirements);
-  VkMemoryAllocateInfo allocate{};
-  allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-  allocate.allocationSize = requirements.size;
-  allocate.memoryTypeIndex = memory_type(requirements.memoryTypeBits,
-                                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-  const auto image_allocate =
-      vkAllocateMemory(device_, &allocate, nullptr, &slot.memory);
-  if (image_allocate != VK_SUCCESS) {
-    if (std::getenv("DAO_VK_DIAG") != nullptr) {
-      std::fprintf(stderr, "texture image allocation failed: %s (%dx%d, %llu bytes)\n",
-                   error_text("vkAllocateMemory", image_allocate).c_str(), texture.width,
-                   texture.height,
-                   static_cast<unsigned long long>(requirements.size));
+  if (texture.mipmaps) {
+    while ((1U << mip_levels) <= max_dimension) {
+      ++mip_levels;
     }
-    vkDestroyImage(device_, slot.image, nullptr);
-    slot.image = VK_NULL_HANDLE;
-    slot.memory = VK_NULL_HANDLE;
-    destroy_buffer(staging);
-    return false;
   }
-  vkBindImageMemory(device_, slot.image, slot.memory, 0);
+  // Mutable textures (the menu overlay) keep the same pointer and image; only
+  // their contents are copied again.  Recreating the VkImage and its memory on
+  // every hover redraw leaked GPU resources and broke the pointer-keyed cache.
+  const bool reuse_image = slot.image != VK_NULL_HANDLE && slot.view != VK_NULL_HANDLE &&
+                           slot.width == texture.width && slot.height == texture.height &&
+                           slot.mipmaps == texture.mipmaps;
+  if (!reuse_image) {
+    if (slot.view != VK_NULL_HANDLE) {
+      vkDestroyImageView(device_, slot.view, nullptr);
+      slot.view = VK_NULL_HANDLE;
+    }
+    if (slot.image != VK_NULL_HANDLE) {
+      vkDestroyImage(device_, slot.image, nullptr);
+      slot.image = VK_NULL_HANDLE;
+    }
+    if (slot.memory != VK_NULL_HANDLE) {
+      vkFreeMemory(device_, slot.memory, nullptr);
+      slot.memory = VK_NULL_HANDLE;
+    }
+  }
+
+  if (!reuse_image) {
+    VkImageCreateInfo image{};
+    image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    image.imageType = VK_IMAGE_TYPE_2D;
+    image.format = VK_FORMAT_R8G8B8A8_UNORM;
+    image.extent = {static_cast<std::uint32_t>(texture.width),
+                    static_cast<std::uint32_t>(texture.height), 1};
+    image.mipLevels = mip_levels;
+    image.arrayLayers = 1;
+    image.samples = VK_SAMPLE_COUNT_1_BIT;
+    image.tiling = VK_IMAGE_TILING_OPTIMAL;
+    image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                  VK_IMAGE_USAGE_SAMPLED_BIT;
+    if (vkCreateImage(device_, &image, nullptr, &slot.image) != VK_SUCCESS) {
+      return false;
+    }
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(device_, slot.image, &requirements);
+    VkMemoryAllocateInfo allocate{};
+    allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate.allocationSize = requirements.size;
+    allocate.memoryTypeIndex = memory_type(requirements.memoryTypeBits,
+                                           VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    const auto image_allocate =
+        vkAllocateMemory(device_, &allocate, nullptr, &slot.memory);
+    if (image_allocate != VK_SUCCESS) {
+      if (std::getenv("DAO_VK_DIAG") != nullptr) {
+        std::fprintf(stderr, "texture image allocation failed: %s (%dx%d, %llu bytes)\n",
+                     error_text("vkAllocateMemory", image_allocate).c_str(), texture.width,
+                     texture.height,
+                     static_cast<unsigned long long>(requirements.size));
+      }
+      vkDestroyImage(device_, slot.image, nullptr);
+      slot.image = VK_NULL_HANDLE;
+      slot.memory = VK_NULL_HANDLE;
+      return false;
+    }
+    vkBindImageMemory(device_, slot.image, slot.memory, 0);
+  }
 
   one_time([&](VkCommandBuffer buffer) {
     VkImageMemoryBarrier barrier{};
@@ -659,7 +696,7 @@ bool VulkanBackend::upload_texture(const Texture& texture, TextureSlot& slot) {
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageExtent = {static_cast<std::uint32_t>(texture.width),
                           static_cast<std::uint32_t>(texture.height), 1};
-    vkCmdCopyBufferToImage(buffer, staging.buffer, slot.image,
+    vkCmdCopyBufferToImage(buffer, staging_handle, slot.image,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
     // Mip chain: without it, distant and grazing surfaces crawl as the camera
     // moves (the sampler has a single level and picks aliasing-prone texels).
@@ -711,15 +748,23 @@ bool VulkanBackend::upload_texture(const Texture& texture, TextureSlot& slot) {
                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
                          &barrier);
   });
-  destroy_buffer(staging);
 
-  VkImageViewCreateInfo view{};
-  view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-  view.image = slot.image;
-  view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-  view.format = VK_FORMAT_R8G8B8A8_UNORM;
-  view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mip_levels, 0, 1};
-  return vkCreateImageView(device_, &view, nullptr, &slot.view) == VK_SUCCESS;
+  if (slot.view == VK_NULL_HANDLE) {
+    VkImageViewCreateInfo view{};
+    view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view.image = slot.image;
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view.format = VK_FORMAT_R8G8B8A8_UNORM;
+    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mip_levels, 0, 1};
+    if (vkCreateImageView(device_, &view, nullptr, &slot.view) != VK_SUCCESS) {
+      return false;
+    }
+  }
+  slot.revision = texture.revision;
+  slot.width = texture.width;
+  slot.height = texture.height;
+  slot.mipmaps = texture.mipmaps;
+  return true;
 }
 
 void VulkanBackend::create_pipeline() {
@@ -1295,9 +1340,10 @@ VkDescriptorSet VulkanBackend::texture_set(const Texture* texture, const Texture
   const bool diag = std::getenv("DAO_VK_DIAG") != nullptr;
   if (diag) {
     static int calls = 0;
-    std::fprintf(stderr, "texture_set call %d ptr %p size %dx%d\n", ++calls,
+    std::fprintf(stderr, "texture_set call %d ptr %p size %dx%d rev %llu\n", ++calls,
                  static_cast<const void*>(texture), texture ? texture->width : 0,
-                 texture ? texture->height : 0);
+                 texture ? texture->height : 0,
+                 texture ? static_cast<unsigned long long>(texture->revision) : 0ULL);
   }
   const auto masked = std::make_pair(texture, mask);
   if (mask != nullptr) {
@@ -1306,13 +1352,49 @@ VkDescriptorSet VulkanBackend::texture_set(const Texture* texture, const Texture
       return found->second.set;
     }
   } else if (texture != nullptr) {
-    const auto found = textures_.find(texture);
+    auto found = textures_.find(texture);
     if (found != textures_.end()) {
-      return found->second.set;
+      TextureSlot& slot = found->second;
+      if (slot.set != VK_NULL_HANDLE && slot.revision == texture->revision &&
+          slot.width == texture->width && slot.height == texture->height &&
+          slot.mipmaps == texture->mipmaps) {
+        return slot.set;
+      }
+      // A mutable texture (menu overlay) was edited in place: re-upload it.
+      // upload_texture reuses the image/view when the shape is unchanged, so
+      // the descriptor set stays valid without leaking GPU images each frame.
+      const bool same_view = slot.view != VK_NULL_HANDLE && slot.width == texture->width &&
+                             slot.height == texture->height &&
+                             slot.mipmaps == texture->mipmaps;
+      if (!upload_texture(*texture, slot)) {
+        return VK_NULL_HANDLE;
+      }
+      if (!same_view && slot.set != VK_NULL_HANDLE) {
+        std::array<VkDescriptorImageInfo, 2> images{};
+        images[0].sampler = sampler_;
+        images[0].imageView = slot.view;
+        images[0].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        images[1].sampler = sampler_;
+        images[1].imageView = white_.view;
+        images[1].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        std::array<VkWriteDescriptorSet, 2> writes{};
+        for (std::size_t binding = 0; binding < writes.size(); ++binding) {
+          writes[binding].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+          writes[binding].dstSet = slot.set;
+          writes[binding].dstBinding = static_cast<std::uint32_t>(binding);
+          writes[binding].descriptorCount = 1;
+          writes[binding].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+          writes[binding].pImageInfo = &images[binding];
+        }
+        vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(writes.size()),
+                               writes.data(), 0, nullptr);
+      }
+      return slot.set;
     }
   } else if (white_set_ != VK_NULL_HANDLE) {
     return white_set_;
   }
+
   VkDescriptorSet set = VK_NULL_HANDLE;
   VkDescriptorSetAllocateInfo allocate{};
   allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
