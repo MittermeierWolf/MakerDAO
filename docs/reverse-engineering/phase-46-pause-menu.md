@@ -313,6 +313,48 @@ Re-read with
   the patch writer and rewrites `.met` with the typed name; after a
   from-scratch save the session keeps that file as its base.
 
+### Pause button state art (mainmenu.gfx char38 `bu_escape_m`)
+
+- `bu_escape_m` (char38) has one frame placing `RollOver_mc` (char31),
+  `Down_mc` (char35) and `Disable_mc` (char37); `MainMenu.as` sets button
+  labels and chains a rollover sound onto `onRollOverHitArea`.
+- `dao_port/gfx.py` `_apply()` ignored color transforms on PlaceObject2
+  "move" updates (a placement without HasCharacter merged matrix/ratio/name
+  but kept the old `mult_alpha`/`add_alpha`).  `Placement.has_color` now
+  records HasColorTransform and the merge applies the new color transform.
+  This is what previously hid the RollOver animation (all frames looked
+  identical at alpha 0.8).
+- Extracted RollOver_mc char31 frame data (60 fps, 10 frames):
+  frame 0 depth1 char30 alpha 0.80078125, depth3 char30 alpha 0.0; frames
+  1..9 depth1 0.82421875, 0.84375, 0.8671875, 0.890625, 0.91015625,
+  0.93359375, 0.95703125, 0.9765625, 1.0; depth3 0.109375, 0.22265625,
+  0.33203125, 0.4453125, 0.5546875, 0.66796875, 0.77734375, 0.890625, 1.0.
+  char30 -> sprite30 -> shape29 -> `MainMenu_I1C.dds` (294x57).  Normal/hover
+  therefore differs only by the plaque alpha/duplicate layer, not the gold
+  outline.
+- `Down_mc` char35 frame0 empty, frame1 places char34 (sprite34 -> shape33 ->
+  `MainMenu_I20.dds`, 294x57 gold outline) and char17 ButtonText_MC at alpha
+  1.0.  `SharedLibrary.PushButton`/`Behaviour.PushButton` plays Down_mc
+  forward on mouse down and backward on up; `MainMenu.ms_bCanShowPopup`
+  guards Exit confirmation.
+- `Disable_mc` char37 frame1 places char36 (sprite36 -> shape29) and text at
+  alpha 0.5.
+- `RollOver.as` handlers: `onRollOverHitArea` PlayForward, `onRollOutHitArea`
+  PlayBackward (`MovieController` on RollOver_mc); `FocusItem.NavigateOn/Off`
+  call those same handlers.  `MainMenu.as` PC path does not call
+  `FocusManager.SetCurrentFocus`, so mouse rollover is per-button RollOver_mc
+  state independent of FocusManager focus.  `MainMenu.HideContents` hides
+  Menu_mc when pushing SaveLoad/Options/Community screens.
+- Bake/runtime facts: `bake_pause_menu.py` removes char38 clips from
+  `pause_chrome` and writes `pause_button_normal` (char30 shape29, 294x57)
+  plus `pause_button_focus` (char34 shape33 Down overlay, 294x57) on straight
+  RGBA.  `GameMenuState` carries `pause_hover` (separate from `pause_focus`),
+  per-button `pause_rollover` progress (0..1, 9/60 s) and `pause_pressed` for
+  Down; the renderer composes the normal plaque twice with the extracted
+  alpha pair per frame, shows Down only while held, and keeps label color
+  `#ceb874`.  `clear_pause_hover` resets hover/pressed/rollover on screens
+  that hide the pause menu.
+
 ## Validation (fourth pass)
 
 - `ctest --test-dir native/build --output-on-failure`: 44/44.

@@ -13742,6 +13742,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         output.metadata = metadata;
         return output;
       };
+      const auto clear_pause_hover = [&]() {
+        game_menu.pause_hover = -1;
+        game_menu.pause_pressed = -1;
+        game_menu.pause_rollover.fill(0.0);
+      };
       const auto open_save_screen = [&]() {
         try {
           const auto root = dao::content::portable_documents_root();
@@ -13750,6 +13755,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                             current_character_name,
                                             current_area_display_name(),
                                             current_time_played());
+          clear_pause_hover();
           game_menu.screen = dao::ui::GameMenuScreen::SaveSelect;
           ui_dirty = true;
           std::printf("menu: Save Game (%s, %s)\n", current_character_folder.c_str(),
@@ -13765,6 +13771,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const auto slots = dao::content::discover_save_slots(root);
           save_menu_state.mode = dao::ui::SaveMenuMode::Load;
           save_menu_state.populate(slots);
+          clear_pause_hover();
           game_menu.screen = dao::ui::GameMenuScreen::LoadSelect;
           ui_dirty = true;
           std::printf("menu: Load Game (%zu save(s))\n", slots.size());
@@ -13890,12 +13897,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         std::printf("menu: resumed\n");
         std::fflush(stdout);
       };
-      std::function<void()> activate_pause;
+      std::function<void(int)> activate_pause;
       std::function<void()> activate_save_row;
       std::function<void()> activate_exit_choice;
       std::function<void()> activate_name_choice;
-      activate_pause = [&]() {
-        switch (game_menu.pause_focus) {
+      activate_pause = [&](int index) {
+        game_menu.pause_pressed = -1;
+        switch (index) {
           case 0:
             resume_from_menu();
             break;
@@ -13914,6 +13922,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             std::fflush(stdout);
             break;
           case 5:
+            clear_pause_hover();
             game_menu.screen = dao::ui::GameMenuScreen::ExitConfirm;
             game_menu.modal_focus = 0;
             ui_dirty = true;
@@ -14123,7 +14132,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   }
                 } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
                             key == SDLK_SPACE) && !key_repeat && game_menu.pause_focus >= 0) {
-                  activate_pause();
+                  activate_pause(game_menu.pause_focus);
                 } else if (key == SDLK_ESCAPE && !key_repeat) {
                   resume_from_menu();
                 }
@@ -14146,6 +14155,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                             key == SDLK_SPACE) && !key_repeat) {
                   activate_save_row();
                 } else if (key == SDLK_ESCAPE && !key_repeat) {
+                  clear_pause_hover();
                   game_menu.screen = dao::ui::GameMenuScreen::Pause;
                   ui_dirty = true;
                   std::printf("menu: save/load screen cancelled\n");
@@ -14201,8 +14211,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 double sy = 0.0;
                 if (stage_from_window(mouse_x, mouse_y, sx, sy)) {
                   const int picked = pause_button_at(sx, sy);
-                  if (picked >= 0 && game_menu.pause_focus != picked) {
-                    game_menu.pause_focus = picked;
+                  if (game_menu.pause_hover != picked) {
+                    game_menu.pause_hover = picked;
                     ui_dirty = true;
                     if (menu_debug) {
                       std::printf("menu-debug: hover event=(%d,%d) stage=(%.1f,%.1f) -> %d\n",
@@ -14233,8 +14243,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 if (game_menu.screen == dao::ui::GameMenuScreen::Pause) {
                   const int picked = pause_button_at(sx, sy);
                   if (picked >= 0) {
-                    game_menu.pause_focus = picked;
-                    activate_pause();
+                    game_menu.pause_pressed = picked;
+                    activate_pause(picked);
                   }
                 } else if (game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
                   const int button = game_menu_renderer.popup_button_at(
@@ -14294,6 +14304,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     save_menu_state.next_character();
                     ui_dirty = true;
                   } else if (kCancelButton.contains(sx, sy)) {
+                    clear_pause_hover();
                     game_menu.screen = dao::ui::GameMenuScreen::Pause;
                     ui_dirty = true;
                     std::printf("menu: save/load screen cancelled\n");
@@ -14309,6 +14320,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     }
                   }
                 }
+              }
+            } else if (event.type == SDL_MOUSEBUTTONUP &&
+                       event.button.button == SDL_BUTTON_LEFT) {
+              if (game_menu.screen == dao::ui::GameMenuScreen::Pause &&
+                  game_menu.pause_pressed >= 0) {
+                game_menu.pause_pressed = -1;
+                ui_dirty = true;
               }
             }
             if (game_menu.screen != screen_before_menu_event || !game_menu.active()) {
@@ -14602,6 +14620,28 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           dt = 0.0;
         } else {
           elapsed_play_seconds += real_dt;
+        }
+        // RollOver_mc is a 10-frame 60 fps tween (frames 0..9, ~0.15 s):
+        // mouse hover and FocusManager focus each drive the button's playhead
+        // forward while active and backward when left (RollOver.as
+        // PlayForward/PlayBackward; FocusItem NavigateOn/NavigateOff).
+        if (game_menu.active() && game_menu.screen == dao::ui::GameMenuScreen::Pause) {
+          const double toolbar_step = real_dt / (9.0 / 60.0);
+          for (std::size_t index = 0; index < game_menu.pause_rollover.size(); ++index) {
+            const bool active = static_cast<int>(index) == game_menu.pause_hover ||
+                                static_cast<int>(index) == game_menu.pause_focus;
+            const double target = active ? 1.0 : 0.0;
+            double& progress = game_menu.pause_rollover[index];
+            const double before = progress;
+            if (progress < target) {
+              progress = std::min(target, progress + toolbar_step);
+            } else if (progress > target) {
+              progress = std::max(target, progress - toolbar_step);
+            }
+            if (progress != before) {
+              ui_dirty = true;
+            }
+          }
         }
         if (game_menu.active() &&
             (ui_dirty ||

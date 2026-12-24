@@ -92,6 +92,39 @@
     `lmb`/`rmb` and a `move` pseudo-event for headless click/hover tests;
     `DAO_MENU_DEBUG=1` also logs menu key presses.
 
+- **Pause buttons (RollOver / Down, fifth playtest):** the gold outline was
+  wrongly drawn as the hover/focus highlight.  Re-reading `mainmenu.gfx` after
+  fixing `dao_port/gfx.py` `_apply()` (PlaceObject2 `move` with a color
+  transform ignored the new alpha) shows char38 `bu_escape_m` is a
+  SharedLibrary.PushButton with:
+  - `RollOver_mc` char31: 10-frame 60 fps animation, two copies of char30
+    -> sprite30 -> shape29 (`MainMenu_I1C`, 294x57).  Frame0 has depth1 alpha
+    0.80078125 and depth3 alpha 0; frames 1..9 ramp depth1 to 1.0 and depth3
+    0->1.0 (values in `game_menu.cpp`).  RollOver.as plays this forward on
+    `onRollOverHitArea` and backward on `onRollOutHitArea`; FocusItem
+    `NavigateOn/Off` call the same handlers; MainMenu.as chains the rollover
+    sound onto `onRollOverHitArea`.  Hover is therefore a brightening of the
+    normal plaque, not a ring.
+  - `Down_mc` char35 frame1 overlays char34 -> sprite34 -> shape33
+    (`MainMenu_I20`, 294x57 gold outline) while the button is held; it is not
+    the focus/hover art.  `Disable_mc` char37 frame1 dims the plaque and text
+    to alpha 0.5 (unused in pause; Save is always enabled in-game).
+  - Mouse RollOver is independent of FocusManager focus: on PC MainMenu
+    never sets an initial focus, moving the mouse onto a button plays that
+    button's RollOver without changing `pause_focus`, moving off plays it
+    backward (`pause_hover = -1`), and keyboard focus plays its own RollOver.
+  - `bake_pause_menu.py` now removes the char38 button clips from
+    `pause_chrome` and renders the two 294x57 source sprites separately:
+    `pause_button_normal` (char30) and `pause_button_focus` named for the
+    Down overlay (char34).  The runtime draws normal/hover per button using
+    the frame alpha table, animates progress at 9/60 s, overlays Down only
+    while pressed, keeps the label at `#ceb874` in all states, and clears
+    hover/rollover state when leaving Pause for Save/Load/Exit screens.
+  - Headless validation: rest has six faint plaques and no highlight; moving
+    the pointer over Save Game brightens only that plaque; moving off returns
+    to rest; keyboard Down brightens Resume; click at Save Game still opens
+    the save screen.
+
 ## Validation
 
 - `ctest --test-dir native/build --output-on-failure`: 44/44.
