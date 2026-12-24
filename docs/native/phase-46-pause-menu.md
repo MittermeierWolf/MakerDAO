@@ -40,6 +40,12 @@
   instead of re-activating buttons. `DAO_MENU_DEBUG=1` prints hover/click
   raw+stage coordinates and window/render sizes.
 
+- Hit-target fix from the `DAO_MENU_DEBUG` playtest log: pause entries overlap
+  by 7 px in the movie (57 px plaques on a 50 px stride), so one pointer
+  position matched two entries (hover last, click first). Both hover and
+  click now use one disjoint band lookup plus a 3 px jitter threshold; the
+  Save/Load screen's overlapping primary/bottom buttons get explicit
+  priority/partitioned hit regions.
 - Buffering/performance fix (second playtest): scrim fills, 1:1 native-size
   blits and pixel blending were optimized (hover/focus redraw ~4 ms, modal
   ~12 ms); the talk table, glyph atlases and chrome are pre-warmed at viewer
