@@ -62,24 +62,25 @@ Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections
   122,384 bytes, 57/57 creatures restored).
 - **Pause button art and state, MangoHud load fix, character saves (phase 46,
   latest):** the RollOver tween brightens plaques, and the gold outlined
-  `MainMenu_I20` plaque now appears on **hover and keyboard focus** as well
-  as while pressed (user retail correction); labels stay `#ceb874`.  Held
-  clicks follow `PushButton.as` (action on release; roll-out cancels).
-  Escape from Save/Load closes all menus; the next Escape opens Pause again.
-  In-game load crash fixed: systemd coredumps showed `SDL_CreateRenderer`
-  entering MangoHud's OpenGL hook (`eglGetProcAddress`) after a Vulkan
-  viewer; menu/loading SDL renderers now force the software driver
-  (`driver=software`).  `bake_menu.py --mode start` also writes `title_enabled`
-  (Load Game ungreyed) and `dao-game` selects it whenever saves exist.
-  New Game allocates a fresh `Characters/HeroN` folder passed as
-  `--character`; saves are stored/filtered per character (in-game Load Game
-  only lists the current character's slots).  Headless renders confirm rest,
-  hover outline, held outline, enabled/dimmed title; repeated loads under
-  MangoHud + dummy/Xvfb work.  `dao-vulkan-tests` locks mutable UI texture
-  revision/resize re-upload (previous pointer-cache flicker and `VkImage`
-  leak fix).  `dao-game` also gives each viewer/loading pass a fresh SDL
-  window.  Found while verifying against the files: `dao_port/gfx.py`
-  `_apply` dropped PlaceObject2 move color transforms.
+  `MainMenu_I20` plaque now appears on hover and keyboard focus as well as
+  while pressed; labels stay `#ceb874`.  Held clicks follow `PushButton.as`
+  (action on release; roll-out cancels).  Escape from Save/Load closes all
+  menus; the next Escape opens Pause again.  In-game Load crash fixed:
+  systemd coredumps showed `SDL_CreateRenderer` entering MangoHud's OpenGL
+  hook (`eglGetProcAddress`) after a Vulkan viewer; `dao-game` now creates
+  one SDL software renderer at startup and keeps it (and its textures)
+  alive for all loading screens and for the main menu after Exit Game, so
+  no SDL_CreateRenderer runs after Vulkan.  Baked `title_enabled` ungreyed
+  Load Game is selected whenever saves exist.  New Game allocates a fresh
+  `Characters/HeroN` folder passed as `--character`; saves are stored and
+  filtered per character (in-game Load Game only shows the current
+  character).  `dao-game` passes `--walk`, so sessions start in walk
+  character mode, not fly (F still toggles).  Headless runs confirm hover/
+  held outlines, enabled/dimmed title, repeated loads under MangoHud Xvfb,
+  Exit Game -> main menu cleanly, `camera mode: walk`.  `dao-vulkan-tests`
+  locks mutable UI texture revision/resize re-upload.  Found while
+  verifying against the files: `dao_port/gfx.py` `_apply` dropped
+  PlaceObject2 move color transforms.
 - **Save-select menu layout (phase 45.6):** Load Game now opens a save-select
   screen built from `saveload.gfx` coordinates/labels: title top right, save
   list left with gold gradient selected row, screenshot thumbnail from

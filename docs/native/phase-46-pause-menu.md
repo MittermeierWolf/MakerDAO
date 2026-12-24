@@ -136,14 +136,11 @@
       re-uploads when the revision changes, skips mips for screen overlays,
       and reuses one host staging buffer. `dao-vulkan-tests` locks mutable
       revision and size-change behaviour.
-    - Load-save crash: the relaunch loop reused the SDL window after a
-      Vulkan-presented viewer destroyed its surface/swapchain, and the next
-      loading screen / SDL_Renderer on that window crashed (user SIGSEGV
-      right after `dao-game: loading save`). Each viewer/loading pass now
-      gets a fresh SDL window with the same flags (passing the new pointer
-      back to the main menu), and the save relaunch derives the loading hint
-      area from the `.das`. Repeated load transitions verified on both dummy
-      software and Xvfb Vulkan (three viewer passes, no crash).
+    - Load-save crash: initially blamed on reusing the SDL window after a
+      Vulkan-presented viewer; the coredumps later showed the real cause was
+      the next `SDL_CreateRenderer` tripping MangoHud's OpenGL hook (see the
+      seventh/eighth playtest fixes below).  The window is now kept for the
+      process lifetime and the startup renderer is shared across GPU passes.
     - `SaveLoad.as` `FinishScene` calls `MainMenu.ShowContents`, so the
       Cancel button returns to Pause; Escape from Save/Load select now closes
       the whole menu stack back to gameplay (user request), and the next
@@ -187,6 +184,24 @@
     - Pause-button gold outline now appears on mouse hover and keyboard focus
       (as well as while held), matching the original feel requested in the
       playtest; verified with a hovered Save Game render.
+
+    - **Eighth playtest fixes (Exit Game crash, walk-first start):**
+    - New coredump (13:30): after Exit Game returned from the viewer, `main`
+      called `SDL_CreateRenderer` again and the same MangoHud OpenGL hook
+      (`eglGetProcAddress`) segfaulted even with the software-renderer flags.
+      Fix: the GPU path now keeps the single startup SDL renderer, streaming
+      texture and save texture alive for the whole process and passes that
+      shared renderer to every loading screen; no `SDL_CreateRenderer` is
+      called after a Vulkan viewer runs.  The per-pass SDL window recreation
+      was removed (the window and renderer stay valid).  The software fallback
+      still releases/recreates the menu renderer around its own SDL viewer.
+      Verified on Xvfb Vulkan: repeated Load Game transitions and Exit Game ->
+      main menu (`viewer returned return=1`, `main menu restored`,
+      `focus -> New Game`) complete cleanly.
+    - `dao-game` now passes `--walk` to every viewer launch, so New Game and
+      loaded saves start in the playable third-person walk mode instead of the
+      detached fly camera; F still toggles fly.  Verified log
+      `camera mode: walk` through Exit Game -> main menu.
 
 ## Validation
 

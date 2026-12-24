@@ -674,8 +674,8 @@ LoadingScreen build_loading_screen(const std::filesystem::path& prefix,
   return loading;
 }
 
-int run_area_with_loading(SDL_Window* window, const LoadingScreen& loading,
-                          std::vector<std::string> arguments,
+int run_area_with_loading(SDL_Window* window, SDL_Renderer* shared_renderer,
+                          const LoadingScreen& loading, std::vector<std::string> arguments,
                           dao::runtime::AreaTransitionOutcome* transition) {
   std::vector<char*> argv;
   argv.reserve(arguments.size());
@@ -703,8 +703,16 @@ int run_area_with_loading(SDL_Window* window, const LoadingScreen& loading,
   if (window != nullptr) {
     SDL_SetWindowTitle(window, "Dragon Age: Origins");
   }
-  SDL_Renderer* renderer =
-      window != nullptr ? SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE) : nullptr;
+  // Reuse the menu's long-lived SDL renderer whenever it is available.  Creating
+  // a fresh SDL renderer after a Vulkan viewer ran crashes MangoHud's OpenGL
+  // hook on a real desktop (SDL's GL/EGL loader called eglGetProcAddress); one
+  // renderer created at startup avoids the second SDL_CreateRenderer call.
+  bool owns_renderer = false;
+  SDL_Renderer* renderer = shared_renderer;
+  if (renderer == nullptr && window != nullptr) {
+    renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
+    owns_renderer = true;
+  }
   if (trace) {
     SDL_RendererInfo renderer_info{};
     const char* renderer_name = "none";
@@ -766,7 +774,7 @@ int run_area_with_loading(SDL_Window* window, const LoadingScreen& loading,
   if (texture != nullptr) {
     SDL_DestroyTexture(texture);
   }
-  if (renderer != nullptr) {
+  if (owns_renderer && renderer != nullptr) {
     SDL_DestroyRenderer(renderer);
   }
   worker.join();
@@ -942,7 +950,7 @@ int main(int argc, char** argv) {
       parts.push_back("--character");
       parts.push_back(character);
     }
-    parts.insert(parts.end(), {"--rooms", "--props", "--interactive", "--width",
+    parts.insert(parts.end(), {"--rooms", "--props", "--interactive", "--walk", "--width",
                                std::to_string(width), "--height", std::to_string(height)});
     if (!morph.empty()) {
       parts.push_back("--player-morph");
@@ -966,7 +974,8 @@ int main(int argc, char** argv) {
   // Runs the viewer in-process and, when the GPU window cannot be created (driver,
   // compositor, no Vulkan), retries once on the software renderer instead of leaving the
   // player with nothing. ``dry_run`` only prints the equivalent standalone command.
-  const auto run_viewer = [&](SDL_Window*& target_window, const std::string& target,
+  const auto run_viewer = [&](SDL_Window*& target_window, SDL_Renderer* shared_renderer,
+                              const std::string& target,
                               const std::string& player_template, const std::string& morph,
                               const std::string& save_path, const std::string& character) -> bool {
     if (dry_run) {
@@ -982,35 +991,6 @@ int main(int argc, char** argv) {
     std::string next_character = character;
     const bool trace = std::getenv("DAO_TRACE_VIEWER") != nullptr;
     for (;;) {
-      // Give every viewer / loading-screen pass a clean SDL window.  Reusing
-      // the window after a Vulkan-presented viewer exited crashed SDL's
-      // renderer/swapchain re-creation on load transitions (and could leave a
-      // dangling Vulkan surface); a fresh window keeps the menu/loading
-      // renderer and the Vulkan backend independent.
-      if (target_window != nullptr) {
-        SDL_DestroyWindow(target_window);
-        target_window = nullptr;
-      }
-      {
-        Uint32 flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE |
-                       (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-        const bool headless = std::strcmp(SDL_GetCurrentVideoDriver(), "dummy") == 0;
-        if (gpu && !headless) {
-          flags |= SDL_WINDOW_VULKAN;
-        }
-        target_window = SDL_CreateWindow("Dragon Age: Origins", SDL_WINDOWPOS_CENTERED,
-                                         SDL_WINDOWPOS_CENTERED, width, height, flags);
-        if (target_window == nullptr && gpu && !headless) {
-          gpu = false;
-          flags &= ~SDL_WINDOW_VULKAN;
-          target_window = SDL_CreateWindow("Dragon Age: Origins", SDL_WINDOWPOS_CENTERED,
-                                           SDL_WINDOWPOS_CENTERED, width, height, flags);
-        }
-        if (target_window == nullptr) {
-          std::fprintf(stderr, "dao-game: viewer window: %s\n", SDL_GetError());
-          return false;
-        }
-      }
       if (trace) {
         std::printf("dao-game: run_viewer loop area='%s' save='%s'\n", next_area.c_str(),
                     next_save.c_str());
@@ -1050,6 +1030,9 @@ int main(int argc, char** argv) {
         arguments.push_back("--rooms");
         arguments.push_back("--props");
         arguments.push_back("--interactive");
+        // The game starts on foot with the playable character, not detached
+        // fly camera; F still toggles free-fly inside the viewer.
+        arguments.push_back("--walk");
         arguments.push_back("--width");
         arguments.push_back(std::to_string(width));
         arguments.push_back("--height");
@@ -1060,8 +1043,8 @@ int main(int argc, char** argv) {
           arguments.push_back("--present");
         }
         try {
-          status = run_area_with_loading(target_window, loading, std::move(arguments),
-                                         &transition);
+          status = run_area_with_loading(target_window, shared_renderer, loading,
+                                         std::move(arguments), &transition);
         } catch (const std::exception& error) {
           std::fprintf(stderr, "dao-game: area view failed: %s\n", error.what());
           status = 1;
@@ -1366,26 +1349,28 @@ int main(int argc, char** argv) {
       launch_character.clear();
       dirty = true;
       frame_count = 0;
-      // The area viewer created and destroyed its own SDL renderer on the
-      // shared window; rebuild the menu's renderer and streaming textures.
-      renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
+      // The GPU viewer shares the startup SDL renderer/textures so we never call
+      // SDL_CreateRenderer after Vulkan ran (MangoHud's GL hook crashes there).
+      // Only the software fallback destroyed its own renderer around the viewer.
       if (renderer == nullptr) {
-        std::fprintf(stderr, "dao-game: menu renderer after return: %s\n", SDL_GetError());
-        running = false;
-        launch_requested = false;
-        break;
-      }
-      SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
-      texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
-                                  SDL_TEXTUREACCESS_STATIC, menu.stage_width,
-                                  menu.stage_height);
-      save_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
-                                       SDL_TEXTUREACCESS_STATIC, 1920, 1080);
-      if (texture == nullptr || save_texture == nullptr) {
-        std::fprintf(stderr, "dao-game: menu texture after return: %s\n", SDL_GetError());
-        running = false;
-        launch_requested = false;
-        break;
+        renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
+        if (renderer == nullptr) {
+          std::fprintf(stderr, "dao-game: menu renderer after return: %s\n", SDL_GetError());
+          running = false;
+          launch_requested = false;
+          break;
+        }
+        texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                    SDL_TEXTUREACCESS_STATIC, menu.stage_width,
+                                    menu.stage_height);
+        save_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                         SDL_TEXTUREACCESS_STATIC, 1920, 1080);
+        if (texture == nullptr || save_texture == nullptr) {
+          std::fprintf(stderr, "dao-game: menu texture after return: %s\n", SDL_GetError());
+          running = false;
+          launch_requested = false;
+          break;
+        }
       }
       SDL_SetWindowTitle(window, "Dragon Age: Origins — native runtime");
       if (!documents_dir.empty()) {
@@ -1578,23 +1563,28 @@ int main(int argc, char** argv) {
     if (!launch_requested) {
       break;
     }
-    // SDL allows one renderer per window on the dummy/GL paths; release the
-    // menu's surfaces before the viewer creates its own on the shared window.
-    if (save_texture != nullptr) {
-      SDL_DestroyTexture(save_texture);
-      save_texture = nullptr;
-    }
-    if (texture != nullptr) {
-      SDL_DestroyTexture(texture);
-      texture = nullptr;
-    }
-    if (renderer != nullptr) {
-      SDL_DestroyRenderer(renderer);
-      renderer = nullptr;
+    // GPU viewers present through Vulkan and share the menu's long-lived SDL
+    // renderer for loading screens and the returned main menu.  The software
+    // viewer still creates its own SDL renderer on the shared window, so
+    // release the menu surfaces only for that path.
+    const bool keep_menu_renderer = gpu;
+    if (!keep_menu_renderer) {
+      if (save_texture != nullptr) {
+        SDL_DestroyTexture(save_texture);
+        save_texture = nullptr;
+      }
+      if (texture != nullptr) {
+        SDL_DestroyTexture(texture);
+        texture = nullptr;
+      }
+      if (renderer != nullptr) {
+        SDL_DestroyRenderer(renderer);
+        renderer = nullptr;
+      }
     }
     const bool returned_to_menu =
-        run_viewer(window, launch_area, launch_player, launch_morph, launch_save,
-                   launch_character);
+        run_viewer(window, keep_menu_renderer ? renderer : nullptr, launch_area, launch_player,
+                   launch_morph, launch_save, launch_character);
     if (!returned_to_menu) {
       break;
     }
