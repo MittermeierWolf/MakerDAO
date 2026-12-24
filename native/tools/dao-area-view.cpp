@@ -17,6 +17,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <span>
 #include <iostream>
@@ -42,7 +43,9 @@
 #include "dao/content/plot_table.hpp"
 #include "dao/content/savegame.hpp"
 #include "dao/content/talk_table.hpp"
+#include "dao/ui/game_menu.hpp"
 #include "dao/ui/hud.hpp"
+#include "dao/ui/save_menu.hpp"
 #include "dao/world/area_templates.hpp"
 #include "dao/render/placement.hpp"
 #include "dao/render/render.hpp"
@@ -6492,6 +6495,43 @@ bool write_bmp(const dao::render::Surface& surface, const std::string& path) {
 
 namespace dao::runtime {
 namespace {
+
+std::filesystem::path menu_art_directory() {
+  if (const char* configured = std::getenv("DAO_MENU_DIR"); configured != nullptr &&
+                                                               *configured != '\0') {
+    return std::filesystem::path(configured);
+  }
+  std::error_code error;
+  const auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
+  if (!error) {
+    const auto candidate = exe.parent_path() / "menu";
+    if (std::filesystem::is_regular_file(candidate / "pause_chrome.rgba")) {
+      return candidate;
+    }
+  }
+  const auto cwd = std::filesystem::current_path();
+  for (const auto& candidate :
+       {cwd / "native" / "build" / "menu", cwd / "menu", cwd / "build" / "menu"}) {
+    if (std::filesystem::is_regular_file(candidate / "pause_chrome.rgba")) {
+      return candidate;
+    }
+  }
+  return exe.parent_path() / "menu";
+}
+
+std::string character_folder_from_save_path(const std::filesystem::path& path) {
+  const auto parts = path.lexically_normal();
+  bool next = false;
+  for (const auto& part : parts) {
+    if (next) {
+      return part.string();
+    }
+    if (part == "Characters") {
+      next = true;
+    }
+  }
+  return "Hero";
+}
 
 struct LoadingHandoffAwaiter {
   LoadingHandoff* handoff;
@@ -13275,8 +13315,33 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               entry.mouse = true;
               entry.button = name == "rmb" ? SDL_BUTTON_RIGHT
                                             : (name == "lmb" ? SDL_BUTTON_LEFT : SDL_BUTTON_MIDDLE);
+            } else if (name.size() == 1) {
+              entry.key = static_cast<SDL_Keycode>(static_cast<unsigned char>(name[0]));
             } else {
-              entry.key = static_cast<SDL_Keycode>(name.empty() ? 0 : name[0]);
+              const std::string lowered = lower_text(name);
+              if (lowered == "esc" || lowered == "escape") {
+                entry.key = SDLK_ESCAPE;
+              } else if (lowered == "up") {
+                entry.key = SDLK_UP;
+              } else if (lowered == "down") {
+                entry.key = SDLK_DOWN;
+              } else if (lowered == "left") {
+                entry.key = SDLK_LEFT;
+              } else if (lowered == "right") {
+                entry.key = SDLK_RIGHT;
+              } else if (lowered == "enter" || lowered == "return") {
+                entry.key = SDLK_RETURN;
+              } else if (lowered == "space") {
+                entry.key = SDLK_SPACE;
+              } else if (lowered == "backspace") {
+                entry.key = SDLK_BACKSPACE;
+              } else if (lowered == "tab") {
+                entry.key = SDLK_TAB;
+              } else if (lowered == "delete") {
+                entry.key = SDLK_DELETE;
+              } else {
+                entry.key = 0;
+              }
             }
             simulated.push_back(entry);
           }
@@ -13288,6 +13353,385 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       }
       const auto creature_ranks = la_read_gda(manager, "creatureranks.gda");
       std::map<std::string, int> hover_rank_cache;
+
+      // In-game pause / save / load / exit menu. The overlay is rendered on
+      // the CPU as straight-alpha RGBA and drawn through the backend as one
+      // full-screen alpha-blended quad, so it works in software and Vulkan
+      // presenting mode alike.
+      const std::filesystem::path menu_art = menu_art_directory();
+      dao::ui::SaveMenuRenderer save_menu_renderer(menu_art);
+      dao::ui::GameMenuRenderer game_menu_renderer(menu_art);
+      dao::ui::SaveMenuState save_menu_state;
+      dao::ui::GameMenuState game_menu;
+      std::vector<std::uint8_t> ui_canvas(static_cast<std::size_t>(width) * height * 4, 0);
+      std::unique_ptr<dao::render::Texture> ui_texture;
+      dao::render::MeshData ui_mesh;
+      {
+        const float positions[4][2] = {{-1.0F, 1.0F}, {1.0F, 1.0F}, {-1.0F, -1.0F},
+                                       {1.0F, -1.0F}};
+        const float uvs[4][2] = {{0.0F, 0.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}, {1.0F, 1.0F}};
+        for (int index = 0; index < 4; ++index) {
+          dao::render::Vertex vertex;
+          vertex.px = positions[index][0];
+          vertex.py = positions[index][1];
+          vertex.pz = 0.0F;
+          vertex.nz = 1.0F;
+          vertex.u = uvs[index][0];
+          vertex.v = uvs[index][1];
+          ui_mesh.vertices.push_back(vertex);
+        }
+        ui_mesh.indices = {0, 1, 2, 2, 1, 3};
+      }
+      bool ui_dirty = false;
+      double ui_time_seconds = 0.0;
+      double saving_remaining = 0.0;
+      double elapsed_play_seconds = 0.0;
+      int last_caret_phase = -1;
+      std::string pending_save_slot;
+      bool pending_save_new = false;
+      bool ui_text_input_started = false;
+      const std::string current_character_folder =
+          load_save_path.empty() ? std::string("Hero")
+                                 : character_folder_from_save_path(load_save_path);
+      const std::string current_character_name = [&]() {
+        if (loaded_save && loaded_save->metadata &&
+            !loaded_save->metadata->name.empty()) {
+          return loaded_save->metadata->name;
+        }
+        if (loaded_save && !loaded_save->player.name.empty()) {
+          return loaded_save->player.name;
+        }
+        return current_character_folder;
+      }();
+      const auto current_area_display_name = [&]() {
+        if (loaded_save && loaded_save->metadata &&
+            !loaded_save->metadata->area_name.empty()) {
+          return loaded_save->metadata->area_name;
+        }
+        return area_name;
+      };
+      const auto current_time_played = [&]() -> std::uint32_t {
+        const auto base = loaded_save && loaded_save->metadata
+                              ? static_cast<double>(loaded_save->metadata->time_played)
+                              : 0.0;
+        return static_cast<std::uint32_t>(std::max(0.0, base + elapsed_play_seconds));
+      };
+      const auto localize_menu = [&](std::uint32_t strref,
+                                     std::string_view fallback) -> std::string {
+        const TalkTexts& texts = load_texts();
+        const auto found = texts.find(strref);
+        if (found != texts.end()) {
+          std::string cleaned = found->second;
+          while (!cleaned.empty() &&
+                 (cleaned.back() == '\0' || cleaned.back() == '\r' || cleaned.back() == '\n')) {
+            cleaned.pop_back();
+          }
+          if (!cleaned.empty()) {
+            return cleaned;
+          }
+        }
+        return std::string(fallback);
+      };
+      const auto redraw_ui_overlay = [&]() {
+        game_menu.time_seconds = ui_time_seconds;
+        game_menu_renderer.render(ui_canvas, width, height, game_menu, save_menu_state,
+                                  save_menu_renderer, localize_menu);
+        auto texture = std::make_unique<dao::render::Texture>();
+        texture->width = width;
+        texture->height = height;
+        texture->rgba = ui_canvas;
+        ui_texture = std::move(texture);
+        ui_dirty = false;
+        last_caret_phase = static_cast<int>(ui_time_seconds * 2.0);
+      };
+      const auto draw_ui_overlay = [&]() {
+        if (!game_menu.active() || !ui_texture) {
+          return;
+        }
+        dao::render::DrawItem item;
+        item.mesh = &ui_mesh;
+        item.texture = ui_texture.get();
+        item.lit = false;
+        item.blend = dao::render::Blend::Alpha;
+        item.depth_test = false;
+        item.tint[0] = 1.0F;
+        item.tint[1] = 1.0F;
+        item.tint[2] = 1.0F;
+        item.tint[3] = 1.0F;
+        backend.draw(item);
+      };
+      const auto stop_ui_text_input = [&]() {
+        if (ui_text_input_started) {
+          SDL_StopTextInput();
+          ui_text_input_started = false;
+        }
+      };
+      const auto build_save_game = [&]() -> std::optional<dao::content::SaveGame> {
+        if (!loaded_save) {
+          return std::nullopt;
+        }
+        auto output = *loaded_save;
+        output.player.position = {player_x, player_y, player_z};
+        output.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5),
+                                     std::cos(player_yaw * 0.5)};
+        output.player.time_played = static_cast<std::int32_t>(current_time_played());
+        for (auto& entry : output.plot_flags) {
+          const auto found = plot_state->words.find(lower_text(entry.guid));
+          if (found != plot_state->words.end()) {
+            entry.words = found->second;
+          }
+        }
+        if (!output.areas.empty()) {
+          auto& placeables = output.areas.front().placeables;
+          for (const auto& door : doors) {
+            if (door.object_index >= area.objects.size()) {
+              continue;
+            }
+            const auto& object = area.objects[door.object_index];
+            if (!object.template_resref) {
+              continue;
+            }
+            const std::string wanted = lower_text(*object.template_resref);
+            for (auto& saved : placeables) {
+              if (lower_text(saved.template_resref) != wanted) {
+                continue;
+              }
+              const double dx = saved.position[0] - object.position[0];
+              const double dy = saved.position[1] - object.position[1];
+              const double dz = saved.position[2] - object.position[2];
+              if (dx * dx + dy * dy + dz * dz > 0.02 * 0.02) {
+                continue;
+              }
+              const std::int32_t previous = saved.state;
+              saved.state = door.locked ? 1 : (door.open ? 2 : 0);
+              saved.usable = door.useable;
+              saved.active = true;
+              if (!door.useable && previous >= 3) {
+                saved.state = previous;
+              }
+              break;
+            }
+          }
+        }
+        return output;
+      };
+      const auto open_save_screen = [&]() {
+        try {
+          const auto root = dao::content::portable_documents_root();
+          const auto slots = dao::content::discover_save_slots(root);
+          save_menu_state.populate_for_save(slots, current_character_folder,
+                                            current_character_name,
+                                            current_area_display_name(),
+                                            current_time_played());
+          game_menu.screen = dao::ui::GameMenuScreen::SaveSelect;
+          ui_dirty = true;
+          std::printf("menu: Save Game (%s, %s)\n", current_character_folder.c_str(),
+                      current_area_display_name().c_str());
+        } catch (const std::exception& error) {
+          std::printf("menu: cannot open save list: %s\n", error.what());
+        }
+        std::fflush(stdout);
+      };
+      const auto open_load_screen = [&]() {
+        try {
+          const auto root = dao::content::portable_documents_root();
+          const auto slots = dao::content::discover_save_slots(root);
+          save_menu_state.mode = dao::ui::SaveMenuMode::Load;
+          save_menu_state.populate(slots);
+          game_menu.screen = dao::ui::GameMenuScreen::LoadSelect;
+          ui_dirty = true;
+          std::printf("menu: Load Game (%zu save(s))\n", slots.size());
+        } catch (const std::exception& error) {
+          std::printf("menu: cannot open load list: %s\n", error.what());
+        }
+        std::fflush(stdout);
+      };
+      const auto open_name_prompt = [&](bool new_slot, const std::filesystem::path& target,
+                                        const std::string& default_name) {
+        pending_save_new = new_slot;
+        pending_save_slot = target.string();
+        game_menu.name_input = default_name;
+        game_menu.modal_focus = 0;
+        game_menu.screen = dao::ui::GameMenuScreen::SaveName;
+        ui_dirty = true;
+        if (std::getenv("DAO_SIM_INPUT") == nullptr) {
+          SDL_StartTextInput();
+          ui_text_input_started = true;
+        }
+        std::printf("menu: name save prompt default='%s'\n", default_name.c_str());
+        std::fflush(stdout);
+      };
+      const auto next_manual_slot = [&]() -> std::string {
+        const auto root = dao::content::portable_documents_root();
+        const auto saves_dir = root / "Characters" / current_character_folder / "Saves";
+        int maximum = 0;
+        std::error_code error;
+        if (std::filesystem::is_directory(saves_dir, error)) {
+          for (const auto& entry : std::filesystem::directory_iterator(saves_dir, error)) {
+            const std::string name = entry.path().filename().string();
+            const auto underscore = name.rfind('_');
+            if (underscore == std::string::npos) {
+              continue;
+            }
+            const std::string suffix = name.substr(underscore + 1);
+            if (!suffix.empty() &&
+                std::all_of(suffix.begin(), suffix.end(),
+                            [](unsigned char c) { return std::isdigit(c) != 0; })) {
+              maximum = std::max(maximum, std::stoi(suffix));
+            }
+          }
+        }
+        return "Slot_" + std::to_string(maximum + 1);
+      };
+      const auto perform_save = [&]() {
+        std::filesystem::path target;
+        if (pending_save_new || pending_save_slot.empty()) {
+          const auto root = dao::content::portable_documents_root();
+          target = dao::content::portable_save_path(current_character_folder,
+                                                    next_manual_slot(), root);
+        } else {
+          target = pending_save_slot;
+        }
+        std::error_code error;
+        std::filesystem::create_directories(target.parent_path(), error);
+        auto model = build_save_game();
+        if (!model) {
+          std::printf("menu: cannot save yet without a loaded base save\n");
+          std::fflush(stdout);
+          return false;
+        }
+        try {
+          const auto written =
+              dao::content::write_save(load_save_path, target, *model);
+          const bool xml_copied = dao::content::copy_character_xml_for(load_save_path, target);
+          std::printf("menu: saving '%s' -> %s (%zu bytes, character XML %s)\n",
+                      game_menu.name_input.c_str(), target.string().c_str(), written,
+                      xml_copied ? "copied" : "not present");
+          std::fflush(stdout);
+          return true;
+        } catch (const std::exception& error_save) {
+          std::printf("menu: save failed: %s\n", error_save.what());
+          std::fflush(stdout);
+          return false;
+        }
+      };
+      const auto begin_saving_overlay = [&]() {
+        stop_ui_text_input();
+        game_menu.screen = dao::ui::GameMenuScreen::Saving;
+        saving_remaining = 0.8;
+        ui_dirty = true;
+      };
+      const auto leave_name_prompt = [&]() {
+        stop_ui_text_input();
+        game_menu.screen = dao::ui::GameMenuScreen::SaveSelect;
+        ui_dirty = true;
+      };
+      const auto resume_from_menu = [&]() {
+        stop_ui_text_input();
+        game_menu.resume();
+        ui_dirty = true;
+        std::printf("menu: resumed\n");
+        std::fflush(stdout);
+      };
+      std::function<void()> activate_pause;
+      std::function<void()> activate_save_row;
+      std::function<void()> activate_exit_choice;
+      std::function<void()> activate_name_choice;
+      activate_pause = [&]() {
+        switch (game_menu.pause_focus) {
+          case 0:
+            resume_from_menu();
+            break;
+          case 1:
+            open_save_screen();
+            break;
+          case 2:
+            open_load_screen();
+            break;
+          case 3:
+            std::printf("menu: Options: not wired yet\n");
+            std::fflush(stdout);
+            break;
+          case 4:
+            std::printf("menu: Player Profile: not wired yet\n");
+            std::fflush(stdout);
+            break;
+          case 5:
+            game_menu.screen = dao::ui::GameMenuScreen::ExitConfirm;
+            game_menu.modal_focus = 0;
+            ui_dirty = true;
+            std::printf("menu: Exit Game confirmation\n");
+            std::fflush(stdout);
+            break;
+          default:
+            break;
+        }
+      };
+      activate_save_row = [&]() {
+        const auto* selected = save_menu_state.selected_slot();
+        if (selected == nullptr) {
+          return;
+        }
+        if (game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
+          std::printf("menu: load selected %s\n", selected->save_path.string().c_str());
+          if (transition != nullptr && !selected->save_path.empty()) {
+            transition->load_save = selected->save_path.string();
+          }
+          running = false;
+          std::fflush(stdout);
+          return;
+        }
+        if (selected->is_new_save) {
+          open_name_prompt(true, {}, current_area_display_name());
+        } else {
+          open_name_prompt(false, selected->save_path, selected->label);
+        }
+      };
+      activate_exit_choice = [&]() {
+        if (game_menu.modal_focus == 0) {
+          std::printf("menu: Exit Game -> return to main menu\n");
+          if (transition != nullptr) {
+            transition->return_to_menu = true;
+          }
+          running = false;
+          std::fflush(stdout);
+        } else {
+          game_menu.screen = dao::ui::GameMenuScreen::Pause;
+          ui_dirty = true;
+          std::printf("menu: Exit Game cancelled\n");
+          std::fflush(stdout);
+        }
+      };
+      activate_name_choice = [&]() {
+        if (game_menu.modal_focus == 0) {
+          if (perform_save()) {
+            begin_saving_overlay();
+          }
+        } else {
+          leave_name_prompt();
+          std::printf("menu: save name cancelled\n");
+          std::fflush(stdout);
+        }
+      };
+      const auto stage_from_window = [&](int wx, int wy, double& sx,
+                                         double& sy) -> bool {
+        int window_width = width;
+        int window_height = height;
+        if (window != nullptr) {
+          SDL_GetWindowSize(window, &window_width, &window_height);
+        }
+        if (window_width <= 0 || window_height <= 0) {
+          return false;
+        }
+        const double rx = static_cast<double>(wx) * width / window_width;
+        const double ry = static_cast<double>(wy) * height / window_height;
+        const double scale = std::min(width / 1920.0, height / 1080.0);
+        const double ox = (width - 1024.0 * scale) / 2.0;
+        const double oy = (height - 768.0 * scale) / 2.0;
+        sx = (rx - ox) / scale;
+        sy = (ry - oy) / scale;
+        return true;
+      };
 
       while (running && (frames <= 0 || frame < frames)) {
         for (const auto& entry : simulated) {
@@ -13317,6 +13761,184 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         bool interact_requested = false;
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+          if (game_menu.active()) {
+            if (event.type == SDL_QUIT) {
+              running = false;
+            } else if (event.type == SDL_TEXTINPUT) {
+              if (game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
+                for (const char* cursor = event.text.text; *cursor != '\0'; ++cursor) {
+                  if (game_menu.name_input.size() < 48 && *cursor >= 32 && *cursor < 127) {
+                    game_menu.name_input.push_back(*cursor);
+                  }
+                }
+                ui_dirty = true;
+              }
+            } else if (event.type == SDL_KEYDOWN) {
+              const SDL_Keycode key = dao::input::effective_key(event.key);
+              const bool ctrl = (event.key.keysym.mod &
+                                 (KMOD_CTRL | KMOD_ALT | KMOD_GUI | KMOD_CAPS)) != 0;
+              const bool text_capture = ui_text_input_started;
+              if (game_menu.screen == dao::ui::GameMenuScreen::Pause) {
+                if (key == SDLK_UP || key == SDLK_w) {
+                  game_menu.pause_focus = (game_menu.pause_focus + 5) % 6;
+                  ui_dirty = true;
+                } else if (key == SDLK_DOWN || key == SDLK_s) {
+                  game_menu.pause_focus = (game_menu.pause_focus + 1) % 6;
+                  ui_dirty = true;
+                } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER ||
+                           key == SDLK_SPACE) {
+                  activate_pause();
+                } else if (key == SDLK_ESCAPE) {
+                  resume_from_menu();
+                }
+              } else if (game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
+                         game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
+                if (key == SDLK_UP || key == SDLK_w) {
+                  save_menu_state.move_selection(-1);
+                  ui_dirty = true;
+                } else if (key == SDLK_DOWN || key == SDLK_s) {
+                  save_menu_state.move_selection(1);
+                  ui_dirty = true;
+                } else if (key == SDLK_TAB || key == SDLK_LEFT || key == SDLK_a ||
+                           key == SDLK_RIGHT || key == SDLK_d) {
+                  if (game_menu.screen == dao::ui::GameMenuScreen::LoadSelect &&
+                      save_menu_state.mode == dao::ui::SaveMenuMode::Load) {
+                    save_menu_state.next_character();
+                    ui_dirty = true;
+                  }
+                } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER ||
+                           key == SDLK_SPACE) {
+                  activate_save_row();
+                } else if (key == SDLK_ESCAPE) {
+                  game_menu.screen = dao::ui::GameMenuScreen::Pause;
+                  ui_dirty = true;
+                  std::printf("menu: save/load screen cancelled\n");
+                  std::fflush(stdout);
+                } else if (key == SDLK_DELETE) {
+                  std::printf("menu: Delete Save: not wired yet\n");
+                  std::fflush(stdout);
+                }
+              } else if (game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
+                if (key == SDLK_ESCAPE) {
+                  leave_name_prompt();
+                  std::printf("menu: save name cancelled\n");
+                  std::fflush(stdout);
+                } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER ||
+                           key == SDLK_SPACE) {
+                  activate_name_choice();
+                } else if (key == SDLK_TAB || key == SDLK_LEFT || key == SDLK_RIGHT) {
+                  game_menu.modal_focus = (game_menu.modal_focus + 1) % 2;
+                  ui_dirty = true;
+                } else if (key == SDLK_BACKSPACE || key == SDLK_DELETE) {
+                  if (!game_menu.name_input.empty()) {
+                    game_menu.name_input.pop_back();
+                    ui_dirty = true;
+                  }
+                } else if (!text_capture && !ctrl && key >= 32 && key < 127) {
+                  if (game_menu.name_input.size() < 48) {
+                    game_menu.name_input.push_back(static_cast<char>(key));
+                    ui_dirty = true;
+                  }
+                }
+              } else if (game_menu.screen == dao::ui::GameMenuScreen::ExitConfirm) {
+                if (key == SDLK_ESCAPE) {
+                  game_menu.screen = dao::ui::GameMenuScreen::Pause;
+                  ui_dirty = true;
+                  std::printf("menu: Exit Game cancelled\n");
+                  std::fflush(stdout);
+                } else if (key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_TAB ||
+                           key == SDLK_UP || key == SDLK_DOWN ||
+                           key == SDLK_a || key == SDLK_d) {
+                  game_menu.modal_focus = (game_menu.modal_focus + 1) % 2;
+                  ui_dirty = true;
+                } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER ||
+                           key == SDLK_SPACE) {
+                  activate_exit_choice();
+                }
+              }
+            } else if (event.type == SDL_MOUSEMOTION) {
+              double sx = 0.0;
+              double sy = 0.0;
+              if (game_menu.screen == dao::ui::GameMenuScreen::Pause &&
+                  stage_from_window(event.motion.x, event.motion.y, sx, sy) &&
+                  sx >= 365.0 && sx <= 659.0) {
+                const int offsets[6] = {0, 50, 100, 150, 200, 300};
+                for (int index = 0; index < 6; ++index) {
+                  const double top = 216.0 + offsets[index];
+                  if (sy >= top && sy <= top + 57.0 && game_menu.pause_focus != index) {
+                    game_menu.pause_focus = index;
+                    ui_dirty = true;
+                  }
+                }
+              }
+            } else if (event.type == SDL_MOUSEBUTTONDOWN &&
+                       event.button.button == SDL_BUTTON_LEFT) {
+              double sx = 0.0;
+              double sy = 0.0;
+              if (stage_from_window(event.button.x, event.button.y, sx, sy)) {
+                if (game_menu.screen == dao::ui::GameMenuScreen::Pause) {
+                  const int offsets[6] = {0, 50, 100, 150, 200, 300};
+                  for (int index = 0; index < 6; ++index) {
+                    const double top = 216.0 + offsets[index];
+                    if (sx >= 365.0 && sx <= 659.0 && sy >= top && sy <= top + 57.0) {
+                      game_menu.pause_focus = index;
+                      activate_pause();
+                      break;
+                    }
+                  }
+                } else if (game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
+                  if (sy >= 416.0 && sy <= 462.0) {
+                    if (sx >= 250.0 && sx < 500.0) {
+                      game_menu.modal_focus = 0;
+                      activate_name_choice();
+                    } else if (sx >= 500.0 && sx <= 750.0) {
+                      game_menu.modal_focus = 1;
+                      activate_name_choice();
+                    }
+                  }
+                } else if (game_menu.screen == dao::ui::GameMenuScreen::ExitConfirm) {
+                  if (sy >= 408.0 && sy <= 452.0) {
+                    if (sx >= 210.0 && sx < 512.0) {
+                      game_menu.modal_focus = 0;
+                      activate_exit_choice();
+                    } else if (sx >= 512.0 && sx <= 814.0) {
+                      game_menu.modal_focus = 1;
+                      activate_exit_choice();
+                    }
+                  }
+                } else if (game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
+                           game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
+                  const auto* group = save_menu_state.group();
+                  const std::size_t count = group != nullptr ? group->slots.size() : 0;
+                  if (sx >= 4.0 && sx <= 504.0 && sy >= 100.0 && count > 0) {
+                    std::size_t first_row = 0;
+                    if (save_menu_state.selected >= 13) {
+                      first_row = save_menu_state.selected - 12;
+                    }
+                    const int row = static_cast<int>((sy - 100.0) / 30.0);
+                    if (row >= 0 && row < 13) {
+                      const std::size_t picked = first_row + static_cast<std::size_t>(row);
+                      if (picked < count) {
+                        save_menu_state.selected = picked;
+                        ui_dirty = true;
+                      }
+                    }
+                  } else if (sx >= 725.0 && sx <= 981.0 && sy >= 655.0 && sy <= 701.0) {
+                    game_menu.screen = dao::ui::GameMenuScreen::Pause;
+                    ui_dirty = true;
+                    std::printf("menu: save/load screen cancelled\n");
+                    std::fflush(stdout);
+                  } else if (sx >= 485.0 && sx <= 741.0 && sy >= 655.0 && sy <= 701.0) {
+                    std::printf("menu: Delete Save: not wired yet\n");
+                    std::fflush(stdout);
+                  } else if (sx >= 533.0 && sx <= 933.0 && sy >= 619.0 && sy <= 670.0) {
+                    activate_save_row();
+                  }
+                }
+              }
+            }
+            continue;
+          }
           if (event.type == SDL_QUIT) {
             running = false;
           } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_RIGHT) {
@@ -13382,11 +14004,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             const SDL_Keycode sym = dao::input::effective_key(event.key);
             switch (sym) {
               case SDLK_ESCAPE:
-                // Esc closes a conversation first; a second press leaves the area.
+                // Esc closes a conversation first; in normal play it opens the
+                // pause menu (Resume/Save/Load/Options/Profile/Exit Game).
                 if (dialogue.active() || dialogue_cut_active || dialogue_camera_active) {
                   close_conversation();
-                } else {
-                  running = false;
+                } else if (down_state) {
+                  mouse_look = false;
+                  SDL_SetRelativeMouseMode(SDL_FALSE);
+                  forward = backward = strafe_left = strafe_right = false;
+                  up = down = boost = turn_left = turn_right = tilt_up = tilt_down = false;
+                  game_menu.open_pause();
+                  ui_dirty = true;
+                  std::printf("menu: paused\n");
+                  std::fflush(stdout);
                 }
                 break;
               case SDLK_t:
@@ -13565,6 +14195,35 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         double dt = std::chrono::duration<double>(now - last).count();
         last = now;
         dt = std::clamp(dt, 0.001, 0.05);
+        const double real_dt = dt;
+        ui_time_seconds += real_dt;
+        game_menu.time_seconds = ui_time_seconds;
+        if (game_menu.active()) {
+          if (game_menu.screen == dao::ui::GameMenuScreen::Saving) {
+            saving_remaining -= real_dt;
+            if (saving_remaining <= 0.0) {
+              game_menu.screen = dao::ui::GameMenuScreen::None;
+              ui_dirty = true;
+              std::printf("menu: saving finished, resuming gameplay\n");
+              std::fflush(stdout);
+            }
+          }
+          // The game is paused behind every menu screen (including the
+          // Saving game... banner): no player/actor/camera simulation runs.
+          forward = backward = strafe_left = strafe_right = false;
+          up = down = boost = turn_left = turn_right = tilt_up = tilt_down = false;
+          mouse_look = false;
+          interact_requested = false;
+          dt = 0.0;
+        } else {
+          elapsed_play_seconds += real_dt;
+        }
+        if (game_menu.active() &&
+            (ui_dirty ||
+             (game_menu.screen == dao::ui::GameMenuScreen::SaveName &&
+              last_caret_phase != static_cast<int>(ui_time_seconds * 2.0)))) {
+          redraw_ui_overlay();
+        }
         // Finished line cuts keep the clock running (CutscenePlayer holdAtEnd
         // advances accumulator/clock beyond CutsceneRunTime), so pose_<N>
         // looping clips and ambient NPC loops keep animating while replies are
@@ -13755,6 +14414,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue, 1,
                                   overlay_face.get(), true, line_visible);
           }
+          draw_ui_overlay();
           if (presenting) {
             const double resolve_begin = now_ms();
             backend.resolve();
@@ -14314,7 +14974,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
           const double eye[3] = {fly_eye[0], fly_eye[1], fly_eye[2]};
           const double player[2] = {player_x, player_y};
-          if (!no_hud) {
+          const bool hide_hud_for_menu =
+              game_menu.active() &&
+              game_menu.screen != dao::ui::GameMenuScreen::Saving;
+          if (!no_hud && !hide_hud_for_menu) {
             const char* mode = noclip ? "NOCLIP" : (fly_mode ? "FLY" : "WALK");
             draw_hud_overlay(backend, hud_meshes, width, height, area_name, mode, eye, player,
                              travelled, blocked, frame, target, 1, hud_face.get());
@@ -14328,6 +14991,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
         }
 
+        draw_ui_overlay();
         if (presenting) {
           // The backend blits to the swapchain and presents inside resolve().
           const double resolve_begin = now_ms();

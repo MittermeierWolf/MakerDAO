@@ -895,12 +895,12 @@ int main(int argc, char** argv) {
   // player with nothing. ``dry_run`` only prints the equivalent standalone command.
   const auto run_viewer = [&](SDL_Window* target_window, const std::string& target,
                               const std::string& player_template, const std::string& morph,
-                              const std::string& save_path) {
+                              const std::string& save_path) -> bool {
     if (dry_run) {
       const std::string line = launch_command(target, player_template, morph, save_path);
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
-      return;
+      return false;
     }
     std::string next_area = target;
     std::string next_waypoint;
@@ -964,10 +964,23 @@ int main(int argc, char** argv) {
         invoke(false, status, transition);
       }
       if (status != 0) {
-        return;
+        return false;
+      }
+      if (transition.return_to_menu) {
+        std::printf("dao-game: returning to the main menu\n");
+        std::fflush(stdout);
+        return true;
+      }
+      if (!transition.load_save.empty()) {
+        std::printf("dao-game: loading save %s\n", transition.load_save.c_str());
+        std::fflush(stdout);
+        next_save = transition.load_save;
+        next_area.clear();
+        next_waypoint.clear();
+        continue;
       }
       if (!transition.requested || transition.area.empty()) {
-        return;
+        return false;
       }
       std::printf("dao-game: loading destination area %s", transition.area.c_str());
       if (!transition.waypoint.empty()) {
@@ -1186,7 +1199,62 @@ int main(int argc, char** argv) {
       SDL_PushEvent(&press);
     }
   }
-  while (running) {
+  bool first_menu_iteration = true;
+  while (true) {
+    if (!first_menu_iteration) {
+      // Returned from the area viewer through Exit Game -> Exit: reset the
+      // main menu and rediscover saves for the Load Game row.
+      running = true;
+      screen = Screen::Menu;
+      origin = 0;
+      focus = 0;
+      for (std::size_t index = 0; index < menu.rows.size(); ++index) {
+        if (menu.rows[index].clip == "NewGameButton") {
+          focus = index;
+          break;
+        }
+      }
+      launch_requested = false;
+      launch_area.clear();
+      launch_player.clear();
+      launch_morph.clear();
+      launch_save.clear();
+      dirty = true;
+      frame_count = 0;
+      // The area viewer created and destroyed its own SDL renderer on the
+      // shared window; rebuild the menu's renderer and streaming textures.
+      renderer = SDL_CreateRenderer(window, -1, 0);
+      if (renderer == nullptr) {
+        std::fprintf(stderr, "dao-game: menu renderer after return: %s\n", SDL_GetError());
+        running = false;
+        launch_requested = false;
+        break;
+      }
+      SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
+      texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                  SDL_TEXTUREACCESS_STATIC, menu.stage_width,
+                                  menu.stage_height);
+      save_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                       SDL_TEXTUREACCESS_STATIC, 1920, 1080);
+      if (texture == nullptr || save_texture == nullptr) {
+        std::fprintf(stderr, "dao-game: menu texture after return: %s\n", SDL_GetError());
+        running = false;
+        launch_requested = false;
+        break;
+      }
+      SDL_SetWindowTitle(window, "Dragon Age: Origins — native runtime");
+      if (!documents_dir.empty()) {
+        try {
+          const auto slots = dao::content::discover_save_slots(documents_dir);
+          save_state.populate(slots);
+        } catch (const std::exception&) {
+        }
+      }
+      std::printf("dao-game: main menu restored\n");
+      std::fflush(stdout);
+    }
+    first_menu_iteration = false;
+    while (running) {
     SDL_Event event;
     while (SDL_PollEvent(&event) != 0) {
       if (event.type == SDL_QUIT) {
@@ -1358,6 +1426,29 @@ int main(int argc, char** argv) {
       running = false;
     }
     SDL_Delay(16);
+    }
+    if (!launch_requested) {
+      break;
+    }
+    // SDL allows one renderer per window on the dummy/GL paths; release the
+    // menu's surfaces before the viewer creates its own on the shared window.
+    if (save_texture != nullptr) {
+      SDL_DestroyTexture(save_texture);
+      save_texture = nullptr;
+    }
+    if (texture != nullptr) {
+      SDL_DestroyTexture(texture);
+      texture = nullptr;
+    }
+    if (renderer != nullptr) {
+      SDL_DestroyRenderer(renderer);
+      renderer = nullptr;
+    }
+    const bool returned_to_menu =
+        run_viewer(window, launch_area, launch_player, launch_morph, launch_save);
+    if (!returned_to_menu) {
+      break;
+    }
   }
 
   if (!shot.empty()) {
@@ -1370,11 +1461,14 @@ int main(int argc, char** argv) {
     }
   }
 
-  SDL_DestroyTexture(save_texture);
-  SDL_DestroyTexture(texture);
-  SDL_DestroyRenderer(renderer);
-  if (launch_requested) {
-    run_viewer(window, launch_area, launch_player, launch_morph, launch_save);
+  if (save_texture != nullptr) {
+    SDL_DestroyTexture(save_texture);
+  }
+  if (texture != nullptr) {
+    SDL_DestroyTexture(texture);
+  }
+  if (renderer != nullptr) {
+    SDL_DestroyRenderer(renderer);
   }
   SDL_DestroyWindow(window);
   SDL_Quit();

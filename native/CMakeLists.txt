@@ -64,6 +64,7 @@ add_library(dao_core STATIC
   src/render/placement.cpp
   src/render/render.cpp
   src/ui/font_face.cpp
+  src/ui/game_menu.cpp
   src/ui/save_menu.cpp
   src/runtime/runtime.cpp
   src/world/area_collision.cpp

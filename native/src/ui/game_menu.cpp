@@ -1,0 +1,570 @@
+#include "dao/ui/game_menu.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cctype>
+#include <fstream>
+#include <string>
+#include <utility>
+
+#include "dao/ui/font_face.hpp"
+
+namespace dao::ui {
+
+namespace {
+
+constexpr int kStageWidth = 1024;
+constexpr int kStageHeight = 768;
+constexpr std::uint8_t kGold[4] = {206, 184, 116, 255};
+constexpr std::uint8_t kGoldBright[4] = {246, 222, 156, 255};
+constexpr std::uint8_t kGoldSoft[4] = {150, 130, 84, 255};
+constexpr std::uint8_t kCream[4] = {232, 220, 192, 255};
+constexpr std::uint8_t kShadow[4] = {10, 6, 2, 170};
+constexpr std::uint8_t kGoldDim[4] = {138, 124, 100, 255};
+
+// Geometry measured from mainmenu.gfx (Menu_mc frame 12): buttons are the
+// 294x57 plaques at x=365 with 50 px row spacing, Exit separated by 100 px.
+constexpr int kPauseButtonX = 365;
+constexpr int kPauseButtonY = 216;
+constexpr int kPauseButtonW = 294;
+constexpr int kPauseButtonH = 57;
+constexpr int kPauseOffsets[6] = {0, 50, 100, 150, 200, 300};
+constexpr std::uint32_t kPauseStrrefs[6] = {336209, 336194, 169422,
+                                            169423, 378170, 336210};
+constexpr const char* kPauseFallbacks[6] = {"Resume Game", "Save Game", "Load Game",
+                                            "Options",     "Player Profile", "Exit Game"};
+
+constexpr int kNameBoxX = 132;
+constexpr int kNameBoxY = 280;
+constexpr int kNameBoxW = 760;
+constexpr int kNameBoxH = 220;
+constexpr int kNameInputX = 170;
+constexpr int kNameInputY = 348;
+constexpr int kNameInputW = 684;
+constexpr int kNameInputH = 44;
+constexpr int kNameButtonX = 250;
+constexpr int kNameButtonY = 416;
+constexpr int kNameButtonW = 500;
+constexpr int kNameButtonH = 46;
+
+constexpr int kExitBoxX = 170;
+constexpr int kExitBoxY = 280;
+constexpr int kExitBoxW = 684;
+constexpr int kExitBoxH = 196;
+constexpr int kExitButtonY = 408;
+constexpr int kExitButtonH = 44;
+
+constexpr int kBannerX = 232;
+constexpr int kBannerY = 344;
+constexpr int kBannerW = 560;
+constexpr int kBannerH = 46;
+
+std::string clean_text(std::string value) {
+  while (!value.empty() && (value.back() == '\0' || value.back() == '\r' ||
+                            value.back() == '\n' || value.back() == ' ')) {
+    value.pop_back();
+  }
+  return value;
+}
+
+std::unique_ptr<FontFace> load_serif_face(int pixel_height) {
+  for (const char* candidate :
+       {"/usr/share/fonts/noto/NotoSerif-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        "/usr/share/fonts/liberation/LiberationSerif-Regular.ttf"}) {
+    if (std::filesystem::exists(candidate)) {
+      if (auto face = FontFace::load(candidate, pixel_height)) {
+        return face;
+      }
+    }
+  }
+  return FontFace::load_default(pixel_height);
+}
+
+GameMenuImage read_image(const std::filesystem::path& directory, const std::string& name) {
+  GameMenuImage image;
+  std::ifstream size_handle(directory / (name + ".size"));
+  int width = 0;
+  int height = 0;
+  if (!(size_handle >> width >> height) || width <= 0 || height <= 0) {
+    return image;
+  }
+  std::ifstream handle(directory / (name + ".rgba"), std::ios::binary);
+  if (!handle) {
+    return image;
+  }
+  const std::size_t expected =
+      static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
+  std::vector<std::uint8_t> bytes(expected);
+  handle.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(expected));
+  if (handle.gcount() != static_cast<std::streamsize>(expected)) {
+    return image;
+  }
+  image.width = width;
+  image.height = height;
+  image.rgba = std::move(bytes);
+  return image;
+}
+
+void blend_pixel(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y,
+                 const std::uint8_t colour[4], double alpha) {
+  if (x < 0 || y < 0 || x >= width || y >= height || alpha <= 0.0) {
+    return;
+  }
+  alpha = std::min(1.0, alpha);
+  const std::size_t index = (static_cast<std::size_t>(y) * width + x) * 4;
+  auto* pixel = canvas.data() + index;
+  const double source_alpha = (colour[3] / 255.0) * alpha;
+  if (source_alpha <= 0.0) {
+    return;
+  }
+  const double dest_alpha = pixel[3] / 255.0;
+  const double out_alpha = source_alpha + dest_alpha * (1.0 - source_alpha);
+  if (out_alpha <= 0.0) {
+    return;
+  }
+  for (int channel = 0; channel < 3; ++channel) {
+    const double value = (colour[channel] * source_alpha +
+                          pixel[channel] * dest_alpha * (1.0 - source_alpha)) /
+                         out_alpha;
+    pixel[channel] = static_cast<std::uint8_t>(std::clamp(value, 0.0, 255.0) + 0.5);
+  }
+  pixel[3] = static_cast<std::uint8_t>(std::clamp(out_alpha * 255.0, 0.0, 255.0) + 0.5);
+}
+
+void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y, int w,
+               int h, const std::uint8_t colour[4], double alpha = 1.0) {
+  for (int row = std::max(0, y); row < std::min(height, y + h); ++row) {
+    for (int column = std::max(0, x); column < std::min(width, x + w); ++column) {
+      blend_pixel(canvas, width, height, column, row, colour, alpha);
+    }
+  }
+}
+
+void draw_line(std::vector<std::uint8_t>& canvas, int width, int height, int x0, int y0, int x1,
+               int y1, const std::uint8_t colour[4]) {
+  const int dx = std::abs(x1 - x0);
+  const int dy = std::abs(y1 - y0);
+  const int sx = x0 < x1 ? 1 : -1;
+  const int sy = y0 < y1 ? 1 : -1;
+  int error = dx - dy;
+  int x = x0;
+  int y = y0;
+  for (;;) {
+    blend_pixel(canvas, width, height, x, y, colour, 1.0);
+    if (x == x1 && y == y1) {
+      break;
+    }
+    const int e2 = 2 * error;
+    if (e2 > -dy) {
+      error -= dy;
+      x += sx;
+    }
+    if (e2 < dx) {
+      error += dx;
+      y += sy;
+    }
+  }
+}
+
+void draw_rect_border(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y,
+                      int w, int h, const std::uint8_t colour[4], int thickness = 1) {
+  for (int offset = 0; offset < thickness; ++offset) {
+    draw_line(canvas, width, height, x + offset, y + offset, x + w - 1 - offset, y + offset,
+              colour);
+    draw_line(canvas, width, height, x + offset, y + h - 1 - offset, x + w - 1 - offset,
+              y + h - 1 - offset, colour);
+    draw_line(canvas, width, height, x + offset, y + offset, x + offset, y + h - 1 - offset,
+              colour);
+    draw_line(canvas, width, height, x + w - 1 - offset, y + offset, x + w - 1 - offset,
+              y + h - 1 - offset, colour);
+  }
+}
+
+void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int dst_x, int dst_y,
+                int dst_w, int dst_h, const std::uint8_t* source, int source_w, int source_h) {
+  if (source == nullptr || source_w <= 0 || source_h <= 0 || dst_w <= 0 || dst_h <= 0) {
+    return;
+  }
+  for (int y = 0; y < dst_h; ++y) {
+    const int target_y = dst_y + y;
+    if (target_y < 0 || target_y >= height) {
+      continue;
+    }
+    const double sy = (static_cast<double>(y) + 0.5) * source_h / dst_h - 0.5;
+    const int y0 = std::clamp(static_cast<int>(std::floor(sy)), 0, source_h - 1);
+    const int y1 = std::clamp(y0 + 1, 0, source_h - 1);
+    const double fy = std::clamp(sy - y0, 0.0, 1.0);
+    for (int x = 0; x < dst_w; ++x) {
+      const int target_x = dst_x + x;
+      if (target_x < 0 || target_x >= width) {
+        continue;
+      }
+      const double sx = (static_cast<double>(x) + 0.5) * source_w / dst_w - 0.5;
+      const int x0 = std::clamp(static_cast<int>(std::floor(sx)), 0, source_w - 1);
+      const int x1 = std::clamp(x0 + 1, 0, source_w - 1);
+      const double fx = std::clamp(sx - x0, 0.0, 1.0);
+      const auto sample = [&](int px, int py, int channel) -> double {
+        return source[(static_cast<std::size_t>(py) * source_w + px) * 4 + channel];
+      };
+      double channels[4] = {0.0, 0.0, 0.0, 0.0};
+      for (int channel = 0; channel < 4; ++channel) {
+        const double top = sample(x0, y0, channel) * (1.0 - fx) + sample(x1, y0, channel) * fx;
+        const double bottom = sample(x0, y1, channel) * (1.0 - fx) + sample(x1, y1, channel) * fx;
+        channels[channel] = top * (1.0 - fy) + bottom * fy;
+      }
+      const double alpha = channels[3] / 255.0;
+      if (alpha <= 0.001) {
+        continue;
+      }
+      const std::size_t index = (static_cast<std::size_t>(target_y) * width + target_x) * 4;
+      auto* pixel = canvas.data() + index;
+      const double dest_alpha = pixel[3] / 255.0;
+      const double out_alpha = alpha + dest_alpha * (1.0 - alpha);
+      if (out_alpha <= 0.0) {
+        continue;
+      }
+      for (int channel = 0; channel < 3; ++channel) {
+        const double value =
+            (channels[channel] * alpha + pixel[channel] * dest_alpha * (1.0 - alpha)) /
+            out_alpha;
+        pixel[channel] = static_cast<std::uint8_t>(std::clamp(value, 0.0, 255.0) + 0.5);
+      }
+      pixel[3] = static_cast<std::uint8_t>(std::clamp(out_alpha * 255.0, 0.0, 255.0) + 0.5);
+    }
+  }
+}
+
+void draw_text(std::vector<std::uint8_t>& canvas, int width, int height, const FontFace& face,
+               std::string_view text, int pen_x, int baseline, const std::uint8_t colour[4]) {
+  const auto& atlas = face.atlas();
+  int pen = pen_x;
+  for (const char raw : text) {
+    const auto& metric = face.glyph(raw);
+    for (int row = 0; row < metric.height; ++row) {
+      for (int column = 0; column < metric.width; ++column) {
+        const std::size_t atlas_index =
+            (static_cast<std::size_t>(metric.y + row) * atlas.width + metric.x + column) * 4;
+        if (atlas_index + 3 >= atlas.rgba.size()) {
+          continue;
+        }
+        const std::uint8_t coverage = atlas.rgba[atlas_index + 3];
+        if (coverage == 0) {
+          continue;
+        }
+        blend_pixel(canvas, width, height, pen + metric.bearing_x + column,
+                    baseline - metric.bearing_y + row, colour, coverage / 255.0);
+      }
+    }
+    pen += metric.advance;
+  }
+}
+
+void draw_text_shadowed(std::vector<std::uint8_t>& canvas, int width, int height,
+                        const FontFace& face, std::string_view text, int pen_x, int baseline,
+                        const std::uint8_t colour[4]) {
+  draw_text(canvas, width, height, face, text, pen_x + 1, baseline + 1, kShadow);
+  draw_text(canvas, width, height, face, text, pen_x, baseline, colour);
+}
+
+std::vector<std::string> wrap_text(const FontFace& face, std::string_view text, int max_width) {
+  std::vector<std::string> lines;
+  std::size_t line_start = 0;
+  while (line_start <= text.size()) {
+    const std::size_t newline = text.find('\n', line_start);
+    const std::string_view paragraph =
+        newline == std::string_view::npos ? text.substr(line_start)
+                                          : text.substr(line_start, newline - line_start);
+    std::string line;
+    std::size_t position = 0;
+    while (position < paragraph.size()) {
+      while (position < paragraph.size() && paragraph[position] == ' ') {
+        ++position;
+      }
+      std::size_t end = position;
+      while (end < paragraph.size() && paragraph[end] != ' ') {
+        ++end;
+      }
+      if (end == position) {
+        break;
+      }
+      const std::string word(paragraph.substr(position, end - position));
+      position = end;
+      const std::string candidate = line.empty() ? word : line + " " + word;
+      if (!line.empty() && face.text_width(candidate) > max_width) {
+        lines.push_back(line);
+        line = word;
+      } else {
+        line = candidate;
+      }
+    }
+    if (!line.empty()) {
+      lines.push_back(line);
+    }
+    if (newline == std::string_view::npos) {
+      break;
+    }
+    line_start = newline + 1;
+  }
+  return lines;
+}
+
+}  // namespace
+
+void GameMenuArt::load(const std::filesystem::path& directory) {
+  pause_chrome = read_image(directory, "pause_chrome");
+  pause_button_focus = read_image(directory, "pause_button_focus");
+}
+
+struct GameMenuRenderer::Impl {
+  GameMenuArt art;
+  std::unique_ptr<FontFace> title_face;
+  std::unique_ptr<FontFace> button_face;
+  std::unique_ptr<FontFace> body_face;
+  std::unique_ptr<FontFace> dialog_face;
+  std::unique_ptr<FontFace> small_face;
+  bool ready = false;
+};
+
+GameMenuRenderer::GameMenuRenderer(const std::filesystem::path& art_directory)
+    : impl_(std::make_unique<Impl>()) {
+  impl_->art.load(art_directory);
+  impl_->ready = impl_->art.pause_chrome.valid();
+  impl_->title_face = load_serif_face(24);
+  impl_->button_face = load_serif_face(18);
+  impl_->body_face = load_serif_face(14);
+  impl_->dialog_face = load_serif_face(16);
+  impl_->small_face = load_serif_face(12);
+}
+
+GameMenuRenderer::~GameMenuRenderer() = default;
+GameMenuRenderer::GameMenuRenderer(GameMenuRenderer&&) noexcept = default;
+GameMenuRenderer& GameMenuRenderer::operator=(GameMenuRenderer&&) noexcept = default;
+
+bool GameMenuRenderer::ready() const {
+  return impl_ != nullptr && impl_->ready;
+}
+
+void GameMenuRenderer::render(
+    std::vector<std::uint8_t>& canvas, int width, int height, const GameMenuState& state,
+    const SaveMenuState& save_state, const SaveMenuRenderer& save_renderer,
+    const std::function<std::string(std::uint32_t, std::string_view)>& localize) const {
+  if (impl_ == nullptr || state.screen == GameMenuScreen::None ||
+      canvas.size() < static_cast<std::size_t>(width) * height * 4) {
+    return;
+  }
+  std::fill(canvas.begin(), canvas.end(), std::uint8_t{0});
+  const auto text = [&](std::uint32_t strref, std::string_view fallback) {
+    return localize ? localize(strref, fallback) : clean_text(std::string(fallback));
+  };
+  const double scale = std::min(width / 1920.0, height / 1080.0);
+  const int origin_x = static_cast<int>(std::lround((width - kStageWidth * scale) / 2.0));
+  const int origin_y = static_cast<int>(std::lround((height - kStageHeight * scale) / 2.0));
+  const auto px = [&](double x) { return origin_x + static_cast<int>(std::lround(x * scale)); };
+  const auto py = [&](double y) { return origin_y + static_cast<int>(std::lround(y * scale)); };
+  const auto ps = [&](double value) {
+    return std::max(1, static_cast<int>(std::lround(value * scale)));
+  };
+  const std::uint8_t scrim[4] = {0, 0, 0, 150};
+
+  const auto draw_pause = [&]() {
+    fill_rect(canvas, width, height, 0, 0, width, height, scrim);
+    if (impl_->art.pause_chrome.valid()) {
+      blit_image(canvas, width, height, px(0), py(0), ps(kStageWidth), ps(kStageHeight),
+                 impl_->art.pause_chrome.rgba.data(), impl_->art.pause_chrome.width,
+                 impl_->art.pause_chrome.height);
+    } else {
+      fill_rect(canvas, width, height, px(280), py(170), ps(464), ps(430), kGoldSoft, 0.30);
+    }
+    if (impl_->button_face) {
+      for (int index = 0; index < 6; ++index) {
+        const int y = kPauseButtonY + kPauseOffsets[index];
+        const bool focused = index == state.pause_focus;
+        if (focused && impl_->art.pause_button_focus.valid()) {
+          blit_image(canvas, width, height, px(kPauseButtonX), py(y), ps(kPauseButtonW),
+                     ps(impl_->art.pause_button_focus.height),
+                     impl_->art.pause_button_focus.rgba.data(),
+                     impl_->art.pause_button_focus.width,
+                     impl_->art.pause_button_focus.height);
+        }
+        const std::string label = text(kPauseStrrefs[index], kPauseFallbacks[index]);
+        const int label_width = impl_->button_face->text_width(label);
+        const int x_text = px(kPauseButtonX + kPauseButtonW / 2.0) - label_width / 2;
+        const int baseline = py(y) + (ps(kPauseButtonH) - impl_->button_face->line_height()) / 2 +
+                             impl_->button_face->ascent();
+        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text,
+                           baseline, focused ? kGoldBright : kGold);
+      }
+      // Login prompt bottom-left from mainmenu.gfx LoginWidgetContainer.
+      const std::string login = text(325624, "Log In");
+      draw_text_shadowed(canvas, width, height, *impl_->button_face, login, px(4),
+                         py(717) + impl_->button_face->ascent(), kGold);
+      if (impl_->small_face) {
+        const std::string desc = text(378159, "(Click here to connect to the Dragon Age servers)");
+        draw_text_shadowed(canvas, width, height, *impl_->small_face, desc, px(2),
+                           py(748) + impl_->small_face->ascent(), kGoldSoft);
+      }
+    }
+  };
+
+  if (state.screen == GameMenuScreen::Pause) {
+    draw_pause();
+    return;
+  }
+  if (state.screen == GameMenuScreen::SaveSelect ||
+      state.screen == GameMenuScreen::LoadSelect) {
+    save_renderer.render(canvas, width, height, save_state, localize, nullptr, 0, 0, true);
+    return;
+  }
+  if (state.screen == GameMenuScreen::Saving) {
+    // In-game saving banner: the live scene stays visible, the game is paused
+    // by the viewer while this overlay is showing.
+    fill_rect(canvas, width, height, px(kBannerX), py(kBannerY), ps(kBannerW), ps(kBannerH),
+              kShadow, 0.55);
+    const std::uint8_t fill[4] = {12, 8, 4, 225};
+    fill_rect(canvas, width, height, px(kBannerX), py(kBannerY), ps(kBannerW), ps(kBannerH),
+              fill);
+    draw_line(canvas, width, height, px(kBannerX), py(kBannerY), px(kBannerX + kBannerW),
+              py(kBannerY), kGoldSoft);
+    draw_line(canvas, width, height, px(kBannerX), py(kBannerY + kBannerH),
+              px(kBannerX + kBannerW), py(kBannerY + kBannerH), kGoldSoft);
+    draw_line(canvas, width, height, px(kBannerX - 36), py(kBannerY + kBannerH / 2),
+              px(kBannerX), py(kBannerY + kBannerH / 2), kGoldSoft);
+    draw_line(canvas, width, height, px(kBannerX + kBannerW), py(kBannerY + kBannerH / 2),
+              px(kBannerX + kBannerW + 36), py(kBannerY + kBannerH / 2), kGoldSoft);
+    if (impl_->button_face) {
+      const std::string label = text(336213, "Saving game...");
+      const int label_width = impl_->button_face->text_width(label);
+      const int x_text = px(kBannerX + kBannerW / 2.0) - label_width / 2;
+      const int baseline = py(kBannerY) +
+                           (ps(kBannerH) - impl_->button_face->line_height()) / 2 +
+                           impl_->button_face->ascent();
+      draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text, baseline,
+                         kGoldBright);
+    }
+    return;
+  }
+  if (state.screen == GameMenuScreen::SaveName) {
+    save_renderer.render(canvas, width, height, save_state, localize, nullptr, 0, 0, true);
+    const std::uint8_t modal_scrim[4] = {0, 0, 0, 135};
+    fill_rect(canvas, width, height, 0, 0, width, height, modal_scrim);
+    const std::uint8_t panel[4] = {7, 6, 4, 238};
+    fill_rect(canvas, width, height, px(kNameBoxX), py(kNameBoxY), ps(kNameBoxW),
+              ps(kNameBoxH), panel);
+    draw_rect_border(canvas, width, height, px(kNameBoxX), py(kNameBoxY), ps(kNameBoxW),
+                     ps(kNameBoxH), kGoldSoft, 2);
+    draw_rect_border(canvas, width, height, px(kNameBoxX + 4), py(kNameBoxY + 4),
+                     ps(kNameBoxW - 8), ps(kNameBoxH -8), kGoldDim, 1);
+    if (impl_->button_face) {
+      const std::string prompt = text(363233, "Please name this saved game.");
+      const int prompt_width = impl_->button_face->text_width(prompt);
+      draw_text_shadowed(canvas, width, height, *impl_->button_face, prompt,
+                         px(kNameBoxX + kNameBoxW / 2.0) - prompt_width / 2,
+                         py(kNameBoxY + 38) + impl_->button_face->ascent(), kGold);
+    }
+    const std::uint8_t field[4] = {24, 17, 10, 245};
+    fill_rect(canvas, width, height, px(kNameInputX), py(kNameInputY), ps(kNameInputW),
+              ps(kNameInputH), field);
+    draw_rect_border(canvas, width, height, px(kNameInputX), py(kNameInputY), ps(kNameInputW),
+                     ps(kNameInputH), kGoldSoft, 1);
+    if (impl_->button_face) {
+      const int baseline = py(kNameInputY) +
+                           (ps(kNameInputH) - impl_->button_face->line_height()) / 2 +
+                           impl_->button_face->ascent();
+      draw_text(canvas, width, height, *impl_->button_face, state.name_input,
+                px(kNameInputX + 10), baseline, kCream);
+      const int text_width = impl_->button_face->text_width(state.name_input);
+      if (std::fmod(state.time_seconds, 1.0) < 0.55) {
+        const int caret_x = px(kNameInputX + 10) + text_width + ps(2);
+        draw_line(canvas, width, height, caret_x, py(kNameInputY + 8), caret_x,
+                  py(kNameInputY + kNameInputH - 8), kCream);
+      }
+    }
+    const std::uint8_t button_fill[4] = {28, 19, 10, 245};
+    fill_rect(canvas, width, height, px(kNameButtonX), py(kNameButtonY), ps(kNameButtonW),
+              ps(kNameButtonH), button_fill);
+    draw_rect_border(canvas, width, height, px(kNameButtonX), py(kNameButtonY),
+                     ps(kNameButtonW), ps(kNameButtonH), kGoldSoft, 1);
+    draw_line(canvas, width, height, px(kNameButtonX + kNameButtonW / 2), py(kNameButtonY),
+              px(kNameButtonX + kNameButtonW / 2), py(kNameButtonY + kNameButtonH), kGoldDim);
+    if (impl_->button_face) {
+      const auto draw_dialog_button = [&](double cx, const std::string& label, bool focused) {
+        const int baseline = py(kNameButtonY) +
+                             (ps(kNameButtonH) - impl_->button_face->line_height()) / 2 +
+                             impl_->button_face->ascent();
+        const int label_width = impl_->button_face->text_width(label);
+        const int x_text = px(cx) - label_width / 2;
+        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text,
+                           baseline, focused ? kGoldBright : kGold);
+        if (focused) {
+          draw_line(canvas, width, height, x_text - ps(8), baseline + ps(4),
+                    x_text + label_width + ps(8), baseline + ps(4), kGoldBright);
+        }
+      };
+      draw_dialog_button(kNameButtonX + kNameButtonW * 0.25, "Save", state.modal_focus == 0);
+      draw_dialog_button(kNameButtonX + kNameButtonW * 0.75, "Cancel",
+                         state.modal_focus == 1);
+    }
+    return;
+  }
+  if (state.screen == GameMenuScreen::ExitConfirm) {
+    draw_pause();
+    const std::uint8_t modal_scrim[4] = {0, 0, 0, 145};
+    fill_rect(canvas, width, height, 0, 0, width, height, modal_scrim);
+    const std::uint8_t panel[4] = {7, 6, 4, 245};
+    fill_rect(canvas, width, height, px(kExitBoxX), py(kExitBoxY), ps(kExitBoxW),
+              ps(kExitBoxH), panel);
+    draw_rect_border(canvas, width, height, px(kExitBoxX), py(kExitBoxY), ps(kExitBoxW),
+                     ps(kExitBoxH), kGoldSoft, 2);
+    draw_rect_border(canvas, width, height, px(kExitBoxX + 4), py(kExitBoxY + 4),
+                     ps(kExitBoxW - 8), ps(kExitBoxH - 8), kGoldDim, 1);
+    if (impl_->dialog_face) {
+      std::string message = text(
+          325620,
+          "Are you sure you want to quit the game in progress and return to the main menu?");
+      // The retail dialog breaks after "progress" (two balanced lines).
+      const std::string break_word = "progress and";
+      const auto break_at = message.find(break_word);
+      if (break_at != std::string::npos) {
+        const auto split = break_at + std::string("progress").size();
+        message.replace(split, 1, "\n");
+      }
+      const auto lines = wrap_text(*impl_->dialog_face, message, ps(kExitBoxW - 90));
+      int baseline = py(kExitBoxY + 30) + impl_->dialog_face->ascent();
+      for (const auto& line : lines) {
+        const int line_width = impl_->dialog_face->text_width(line);
+        draw_text_shadowed(canvas, width, height, *impl_->dialog_face, line,
+                           px(kExitBoxX + kExitBoxW / 2.0) - line_width / 2, baseline,
+                           kGoldBright);
+        baseline += impl_->dialog_face->line_height() + ps(4);
+      }
+    }
+    draw_line(canvas, width, height, px(kExitBoxX + 20), py(kExitBoxY + 110),
+              px(kExitBoxX + kExitBoxW - 20), py(kExitBoxY + 110), kGoldDim);
+    const double left_cx = kExitBoxX + kExitBoxW * 0.32;
+    const double right_cx = kExitBoxX + kExitBoxW * 0.68;
+    draw_line(canvas, width, height, px(kExitBoxX + kExitBoxW / 2.0), py(kExitButtonY - 8),
+              px(kExitBoxX + kExitBoxW / 2.0), py(kExitButtonY + kExitButtonH), kGoldDim);
+    if (impl_->button_face) {
+      const auto draw_dialog_button = [&](double cx, const std::string& label, bool focused) {
+        const int baseline = py(kExitButtonY) +
+                             (ps(kExitButtonH) - impl_->button_face->line_height()) / 2 +
+                             impl_->button_face->ascent();
+        const int label_width = impl_->button_face->text_width(label);
+        const int x_text = px(cx) - label_width / 2;
+        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text,
+                           baseline, focused ? kGoldBright : kGold);
+        if (focused) {
+          draw_line(canvas, width, height, x_text - ps(8), baseline + ps(4),
+                    x_text + label_width + ps(8), baseline + ps(4), kGoldBright);
+        }
+      };
+      draw_dialog_button(left_cx, "Exit", state.modal_focus == 0);
+      draw_dialog_button(right_cx, "Cancel", state.modal_focus == 1);
+    }
+    return;
+  }
+}
+
+}  // namespace dao::ui

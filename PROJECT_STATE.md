@@ -39,6 +39,16 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 
 Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections below):
 
+- **In-game pause / save / load / exit menu (phase 46):** `Esc` in the area
+  viewer now opens the `mainmenu.gfx` pause menu over the paused live frame
+  instead of ending the program. Pause chrome/labels are drawn as a
+  backend-composited overlay; Save Game opens the Save-mode layout (`New Save`
+  + existing slots), the name prompt defaults to the location, the patched
+  save is written to the portable root and `Saving game...` shows while the
+  game is paused; Load Game relaunches the viewer from the chosen save; Exit
+  Game's confirmation dialog returns `dao-game` to the main menu in the same
+  window. `bake_pause_menu.py` (run by `bake_menu.py --mode start`) bakes the
+  chrome. Details in `docs/native/phase-46-pause-menu.md`.
 - **Save-select menu layout (phase 45.6):** Load Game now opens a save-select
   screen built from `saveload.gfx` coordinates/labels: title top right, save
   list left with gold gradient selected row, screenshot thumbnail from
@@ -3318,6 +3328,30 @@ of reference and data.
 - **Open:** triage 551 genuinely unmatched area actors and 4 missing pose
   ids; consider viewer `.utc` template/party spawning and cut placeable
   handling; empty-cub embedded cuts skip node checks by design.
+
+### Completed (phase 46 — in-game pause / save / load / exit menu)
+
+- `GameMenuState` / `GameMenuRenderer` (`dao/ui/game_menu.{hpp,cpp}`) render the
+  `mainmenu.gfx` pause chrome, localized six-entry menu, focus plaque, login
+  prompt, save-name modal, saving banner and exit confirmation as a
+  straight-alpha overlay; `bake_pause_menu.py` (also called by
+  `bake_menu.py --mode start`) bakes `pause_chrome` and `pause_button_focus`.
+- `SaveMenuRenderer` gained `SaveMenuMode::Save`, `populate_for_save`,
+  overlay compositing and Save-mode rules (New Save row, existing saves,
+  dimmed Delete Save, no Switch Character/Last played/story).
+- `dao-area-view`: Esc opens pause (simulation frozen while any menu screen or
+  Saving banner is active); keyboard/mouse driving of pause, Save/Load lists,
+  save-name text input, saving and exit confirmation; overlay drawn through
+  backend for software and Vulkan; Save writes to portable `Slot_N` from the
+  loaded base save + character XML; Load emits `load_save`; Exit emits
+  `return_to_menu`; `DAO_SIM_INPUT` named keys.
+- `dao-game`: loop handles `load_save` relaunch and `return_to_menu` main-menu
+  restoration with renderer/texture recreation in the same window.
+- **Verified:** ctest 44/44, pytest 477/17; headless pause screen, Save screen,
+  name prompt, saving banner + Slot_2 output (compare_savegame 1129 lines, 0
+  mismatches), exit confirm, and full `dao-game` Exit Game → main menu flow.
+- **Open:** persist typed save names into `.met`; saving without a base save;
+  Delete Save/Options/Profile/character-select; pause during cutscenes.
 
 ### Completed (phase 45.6 — save-select menu layout)
 

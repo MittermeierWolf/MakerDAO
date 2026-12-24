@@ -111,6 +111,31 @@ placeholder creature templates until campaign roster data is wired in):
 Add `--cut-subtitles` to draw the active `ActionSpeakLine` line from the talk
 tables, or `--cut-frames N --cut-fps F` to write a numbered sequence.
 
+## In-game pause menu
+
+Pressing `Esc` in `dao-area-view` during normal play opens the in-game pause
+menu instead of closing the viewer. The menu follows `mainmenu.gfx`'s settled
+frame (Resume Game, Save Game, Load Game, Options, Player Profile, Exit Game)
+and is drawn as a transparent overlay over the paused live scene through the
+render backend, so it works with both the software renderer and Vulkan
+`--present`.
+
+- `Save Game` opens the Save-mode save list (`New Save` first, then the current
+  character's existing saves). Choosing a row opens the save-name prompt
+  (`Please name this saved game.`, pre-filled with the current location name).
+  Confirming writes a patched save into the portable `saves/` root, briefly
+  shows the centered `Saving game...` banner (the game stays paused), then
+  resumes.
+- `Load Game` opens the normal Load screen; choosing a slot relaunches the
+  viewer at that save when hosted by `dao-game`.
+- `Exit Game` shows the confirmation dialog (`Are you sure you want to quit
+  the game in progress and return to the main menu?`); `Exit` ends the area
+  and returns `dao-game` to the main menu in the same window.
+- `Options`, `Player Profile` and `Delete Save` are present but not wired yet.
+- `bake_menu.py --mode start` also runs `bake_pause_menu.py`, which bakes the
+  pause chrome and focus plaque from `mainmenu.gfx`. Run `dao-area-view` with
+  `--load-save <savegame.das>` to test the save flow end to end.
+
 ## Save-select menu
 
 `Load Game` in `dao-game` opens the save-select layout extracted from
