@@ -39,16 +39,19 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 
 Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections below):
 
-- **In-game pause / save / load / exit menu (phase 46):** `Esc` in the area
-  viewer now opens the `mainmenu.gfx` pause menu over the paused live frame
-  instead of ending the program. Pause chrome/labels are drawn as a
-  backend-composited overlay; Save Game opens the Save-mode layout (`New Save`
-  + existing slots), the name prompt defaults to the location, the patched
-  save is written to the portable root and `Saving game...` shows while the
-  game is paused; Load Game relaunches the viewer from the chosen save; Exit
-  Game's confirmation dialog returns `dao-game` to the main menu in the same
-  window. `bake_pause_menu.py` (run by `bake_menu.py --mode start`) bakes the
-  chrome. Details in `docs/native/phase-46-pause-menu.md`.
+- **In-game pause / save / load / exit menu (phase 46, updated):** `Esc` in the area
+  viewer opens the `mainmenu.gfx` pause menu over the paused live frame. Pause
+  hit-testing uses the authored 294x57 plaques and Scaleform topmost-depth
+  order; PC starts with no focused item (first arrow picks Resume, navigation
+  clamps, no wrap). Save/load rows use the 500x352 mask, 32 px OptimizedList
+  stride, authored HitArea rectangles and 300 ms double-click; labels/date/
+  Last played follow SaveLoadProxy and DateTimeLocalization. Save-name and
+  exit popups use the popuplayer DiagPop_2_m layout with baked art and
+  localized strings. `save_menu_layout.hpp` records the extracted rectangles;
+  details and source hashes are in `docs/native/phase-46-pause-menu.md` and
+  `docs/reverse-engineering/phase-46-pause-menu.md`. Latest validation:
+  ctest 44/44, pytest 477 passed / 17 skipped, plus headless `DAO_SIM_INPUT`
+  @x/y click/hover runs (new commit `054225f`).
 - **Save-select menu layout (phase 45.6):** Load Game now opens a save-select
   screen built from `saveload.gfx` coordinates/labels: title top right, save
   list left with gold gradient selected row, screenshot thumbnail from
