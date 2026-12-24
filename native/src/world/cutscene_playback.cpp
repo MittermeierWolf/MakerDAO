@@ -753,14 +753,29 @@ std::vector<ClipSample> actor_clips(const CutActor& actor, double t) {
   std::vector<ClipSample> clips;
   for (std::size_t track_index = 0; track_index < actor.tracks.size(); ++track_index) {
     const auto& track = actor.tracks[track_index];
-    if (track.type_id != kActionAnimation || !active_at(track, t) || track.clip.empty()) {
+    if (track.type_id != kActionAnimation || track.clip.empty()) {
+      continue;
+    }
+    // Engine ActionPlayAnimation::Update seeds the clip into the actor's
+    // animation tree at tLocal 0; a zero-duration (Start == Stop) animation
+    // action is such a persistent base clip until a later non-additive action
+    // removes it.  Keep it active from Start (without claming its clock) so
+    // cut actors show their authored base clip instead of bind/T-pose.
+    const bool zero_duration = track.end == track.start;
+    if (zero_duration) {
+      if (t + kTimeEpsilon < track.start) {
+        continue;
+      }
+    } else if (!active_at(track, t)) {
       continue;
     }
     double local = t - track.start;
-    const double duration = track.end - track.start;
-    const double last = duration - 0.001;
-    if (last < local) {
-      local = last;
+    if (!zero_duration) {
+      const double duration = track.end - track.start;
+      const double last = duration - 0.001;
+      if (last < local) {
+        local = last;
+      }
     }
     if (local < 0.0) {
       local = 0.0;

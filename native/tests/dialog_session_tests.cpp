@@ -2,6 +2,7 @@
 //
 // Built on synthetic DialogFile values so no game data is needed.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <map>
@@ -191,6 +192,21 @@ void test_condition_plot_test_false_and_scripts() {
         "zz_return_false condition script hides its line");
 }
 
+void test_line_played_callback_covers_replies() {
+  const auto dialog = sample();
+  const std::map<std::uint32_t, std::string> texts;
+  std::vector<std::uint32_t> played;
+  dao::content::DialogSession session(
+      dialog, texts, 0, "guard", {},
+      [&played](std::uint32_t node) { played.push_back(node); });
+  check(!played.empty() && played.front() == 0, "entry line action runs when played");
+  session.advance();
+  check(session.choose(0), "choose takes reply node 3");
+  check(std::find(played.begin(), played.end(), 3) != played.end(),
+        "chosen RPLY action runs (Conversation::TakeReply)");
+  check(played.back() == 5, "the child entry line action runs after the reply");
+}
+
 }  // namespace
 
 int main() {
@@ -203,6 +219,7 @@ int main() {
   test_gender_plot_condition_filters_replies();
   test_reply_node_routes_to_conditional_entry();
   test_condition_plot_test_false_and_scripts();
+  test_line_played_callback_covers_replies();
   if (failures == 0) {
     std::printf("dialog session tests passed\n");
     return 0;

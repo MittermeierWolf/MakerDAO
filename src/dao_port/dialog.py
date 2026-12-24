@@ -50,15 +50,19 @@ _L_CUT_RESREF = 12210
 _L_STAGE_NAME = 12100
 _L_STAGE_AT_CURRENT = 12104
 _L_COND = 12208
+_L_ACTION = 12209
+_L_END = 12003
 _L_NO_VO = 12216
 _L_SKIP = 12214
 _L_IMAP = 0x30D4
 
-# Line condition struct (12208).
+# Line condition/action and conversation-end structs share these fields
+# (12208/12209 and top-level 12003).
 _C_PLOT_GUID = 12300
 _C_PLOT_FLAG = 12301
 _C_PLOT_TEST = 12302
 _C_SCRIPT = 12303
+_C_SCRIPT_PARAMETER = 12304
 
 # Stage labels.
 _S_INNER = 0x0
@@ -92,6 +96,13 @@ class DialogLine:
     condition_script: str = ""  # line field 12208 / 12303
     no_vo_in_game: bool = False  # line field 12216
     skip: bool = False  # line field 12214
+    # Line action slot (12209): Conversation::RunLineAction applies the plot
+    # flag / script when the line is played (DAODecomp CConversation.cpp:1355).
+    action_plot_guid: str = ""
+    action_plot_flag: int = -1
+    action_plot_test: bool = True
+    action_script: str = ""
+    action_script_parameter: int = 0
     kind: str = "NTRY"  # node template label: NTRY (spoken line) or RPLY (reply)
     # Embedded ``CUT `` struct (line field 12211 wrapper → field 0), when
     # present. Excluded from equality/repr and the canonical digest; callers
@@ -104,6 +115,13 @@ class DialogFile:
     name: str
     roots: tuple[int, ...]
     lines: tuple[DialogLine, ...]
+    # Conversation-end action (12003): Conversation::~Conversation runs it
+    # (DAODecomp CConversation.cpp:932).
+    end_plot_guid: str = ""
+    end_plot_flag: int = -1
+    end_plot_test: bool = True
+    end_script: str = ""
+    end_script_parameter: int = 0
 
 
 def _elements(field: FieldValue | None) -> list[object]:
@@ -185,13 +203,41 @@ def _read_line(line: Struct, kind: str | None = None) -> DialogLine:
     condition_plot_flag = 0
     condition_plot_test = True
     condition_script = ""
-    cond_field = line.get(_L_COND)
-    if cond_field is not None and isinstance(cond_field.value, Struct):
-        cond = cond_field.value
-        condition_plot_guid = _text(cond.get(_C_PLOT_GUID))
-        condition_plot_flag = _int(cond.get(_C_PLOT_FLAG))
-        condition_plot_test = _int(cond.get(_C_PLOT_TEST), 1) != 0
-        condition_script = _text(cond.get(_C_SCRIPT))
+    condition_script_parameter = 0
+
+    def read_action_slot(slot_field: object) -> tuple[str, int, bool, str, int]:
+        if slot_field is None or not isinstance(slot_field.value, Struct):
+            return "", -1, True, "", 0
+        slot = slot_field.value
+        return (
+            _text(slot.get(_C_PLOT_GUID)),
+            _int(slot.get(_C_PLOT_FLAG), -1),
+            _int(slot.get(_C_PLOT_TEST), 1) != 0,
+            _text(slot.get(_C_SCRIPT)),
+            _int(slot.get(_C_SCRIPT_PARAMETER), 0),
+        )
+
+    if line.get(_L_COND) is not None:
+        (
+            condition_plot_guid,
+            condition_plot_flag,
+            condition_plot_test,
+            condition_script,
+            condition_script_parameter,
+        ) = read_action_slot(line.get(_L_COND))
+    else:
+        condition_plot_guid = ""
+        condition_plot_flag = 0
+        condition_plot_test = True
+        condition_script = ""
+        condition_script_parameter = 0
+    (
+        action_plot_guid,
+        action_plot_flag,
+        action_plot_test,
+        action_script,
+        action_script_parameter,
+    ) = read_action_slot(line.get(_L_ACTION))
     return DialogLine(
         speaker=_text(line.get(_L_SPEAKER)),
         listener=_text(line.get(_L_LISTENER)),
@@ -212,6 +258,11 @@ def _read_line(line: Struct, kind: str | None = None) -> DialogLine:
         condition_plot_flag=condition_plot_flag,
         condition_plot_test=condition_plot_test,
         condition_script=condition_script,
+        action_plot_guid=action_plot_guid,
+        action_plot_flag=action_plot_flag,
+        action_plot_test=action_plot_test,
+        action_script=action_script,
+        action_script_parameter=action_script_parameter,
         no_vo_in_game=_int(line.get(_L_NO_VO)) != 0,
         skip=_int(line.get(_L_SKIP)) != 0,
         kind=(kind or line.label_tag or "NTRY").strip("\x00") or "NTRY",
@@ -241,7 +292,29 @@ def read_dlg_bytes(data: bytes) -> DialogFile:
         for element in line_elements
         if isinstance(element, Struct)
     )
-    return DialogFile(name=name, roots=roots, lines=lines)
+    end_plot_guid = ""
+    end_plot_flag = -1
+    end_plot_test = True
+    end_script = ""
+    end_script_parameter = 0
+    end_field = top.get(_L_END)
+    if end_field is not None and isinstance(end_field.value, Struct):
+        end = end_field.value
+        end_plot_guid = _text(end.get(_C_PLOT_GUID))
+        end_plot_flag = _int(end.get(_C_PLOT_FLAG), -1)
+        end_plot_test = _int(end.get(_C_PLOT_TEST), 1) != 0
+        end_script = _text(end.get(_C_SCRIPT))
+        end_script_parameter = _int(end.get(_C_SCRIPT_PARAMETER), 0)
+    return DialogFile(
+        name=name,
+        roots=roots,
+        lines=lines,
+        end_plot_guid=end_plot_guid,
+        end_plot_flag=end_plot_flag,
+        end_plot_test=end_plot_test,
+        end_script=end_script,
+        end_script_parameter=end_script_parameter,
+    )
 
 
 def read_dlg_file(path: Path) -> DialogFile:
@@ -256,7 +329,15 @@ def canonical(dialog: DialogFile) -> str:
     C++ implementation must build this identical string.
     """
 
-    parts: list[str] = [dialog.name, ",".join(str(root) for root in dialog.roots)]
+    parts: list[str] = [
+        dialog.name,
+        ",".join(str(root) for root in dialog.roots),
+        dialog.end_plot_guid,
+        str(dialog.end_plot_flag),
+        "1" if dialog.end_plot_test else "0",
+        dialog.end_script,
+        str(dialog.end_script_parameter),
+    ]
     for line in dialog.lines:
         parts.append(
             "|".join(
@@ -279,6 +360,11 @@ def canonical(dialog: DialogFile) -> str:
                     str(line.condition_plot_flag),
                     "1" if line.condition_plot_test else "0",
                     line.condition_script,
+                    line.action_plot_guid,
+                    str(line.action_plot_flag),
+                    "1" if line.action_plot_test else "0",
+                    line.action_script,
+                    str(line.action_script_parameter),
                     "1" if line.no_vo_in_game else "0",
                     "1" if line.skip else "0",
                     line.kind,

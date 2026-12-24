@@ -182,10 +182,50 @@ DialogFile read_dlg_bytes(std::span<const std::byte> data, std::string source) {
         line.condition_script =
             strip_nulls(text_of(condition->value.structure->get(kDialogCondScript)));
       }
+      if (const auto* action = node->get(kDialogAction);
+          action != nullptr && action->value.kind == ValueKind::struct_value &&
+          action->value.structure) {
+        const auto& slot = *action->value.structure;
+        auto read_int = [&](std::uint32_t label, int fallback) {
+          const auto* field = slot.get(label);
+          if (field == nullptr || field->value.kind != ValueKind::integer) {
+            return fallback;
+          }
+          return static_cast<int>(field->value.integer);
+        };
+        line.action_plot_guid = strip_nulls(text_of(slot.get(kDialogCondPlotGuid)));
+        line.action_plot_flag = read_int(kDialogCondPlotFlag, -1);
+        const auto* test = slot.get(kDialogCondPlotTest);
+        line.action_plot_test =
+            test == nullptr ||
+            (test->value.kind == ValueKind::integer ? test->value.integer != 0 : true);
+        line.action_script = strip_nulls(text_of(slot.get(kDialogCondScript)));
+        line.action_script_parameter = read_int(kDialogScriptParameter, 0);
+      }
       line.no_vo_in_game = integer_of(node->get(kDialogNoVOInGame)) != 0;
       line.skip = integer_of(node->get(kDialogSkip)) != 0;
     }
     dialog.lines.push_back(std::move(line));
+  }
+  if (const auto* end = document.top_level->get(kDialogEnd);
+      end != nullptr && end->value.kind == ValueKind::struct_value &&
+      end->value.structure) {
+    const auto& slot = *end->value.structure;
+    auto read_int = [&](std::uint32_t label, int fallback) {
+      const auto* field = slot.get(label);
+      if (field == nullptr || field->value.kind != ValueKind::integer) {
+        return fallback;
+      }
+      return static_cast<int>(field->value.integer);
+    };
+    dialog.end_plot_guid = strip_nulls(text_of(slot.get(kDialogCondPlotGuid)));
+    dialog.end_plot_flag = read_int(kDialogCondPlotFlag, -1);
+    const auto* test = slot.get(kDialogCondPlotTest);
+    dialog.end_plot_test =
+        test == nullptr ||
+        (test->value.kind == ValueKind::integer ? test->value.integer != 0 : true);
+    dialog.end_script = strip_nulls(text_of(slot.get(kDialogCondScript)));
+    dialog.end_script_parameter = read_int(kDialogScriptParameter, 0);
   }
   return dialog;
 }

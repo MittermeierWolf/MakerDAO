@@ -60,6 +60,20 @@ Latest work (phases 42.30–42.35, 44, 45, 46 and 47; details in the Work State 
   `docs/reverse-engineering/phase-47-new-game-intro.md`.  Validation:
   build clean, ctest 44/44, pytest 478 passed / 17 skipped,
   compare_cutscene 3,156/0 (542 V2.2 skipped), compare_cutplay 40/0.
+  **Follow-up (same phase):** cut animation playback keeps zero-duration
+  (`Start == Stop`) base clips active from their Start (plus ambient fallback
+  for cut actors), fixing the father T-pose in `bhn100cs_intro.cut` (renders
+  t=30/40/50 normal); dialog line action (12209) and conversation-end action
+  (12003) plot GUID/flag/value/script fields are parsed, canonical-digested
+  and applied on `NTRY` play and chosen/auto `RPLY` replies, so Duncan's exit
+  reply sets `BHN_TALKED_TO_DUNCAN` (and father line62 sets
+  `BHN_TALKED_TO_FATHER`); `dao-area-view --opening-talk <tag>` auto-starts
+  Duncan's conversation after `--apply-cut-final` (log starts `talk:
+  bhn100cr_duncan`, cut line strref 25781); `Esc` skips a `--cut-once` pass
+  (`cut playback: skipped with Escape`), verified skipping both intro cuts in
+  `dao-game`.  Validation: ctest 44/44, pytest 478/17, compare_dialog 50/0,
+  compare_cutscene 80/0, compare_cutplay 40/0.  Details in phase-47 docs
+  "Follow-up" sections.
 
 - **In-game pause / save / load / exit menu (phase 46, updated):** `Esc` in the area
   viewer opens the `mainmenu.gfx` pause menu over the paused live frame. Pause
@@ -4017,16 +4031,18 @@ discarded. Still to do: identify the exact pair of floors (ask the user for coor
 
 ## Next Move
 
-Live next steps (after phase 47):
-1. **Plot flag progression during play:** execute the cut/area trigger scripts
-   through the script VM (or hook the `gen00cs_cutscene_end` caller locals
-   `CUTSCENE_SET_PLOT` / `CUTSCENE_SET_PLOT_FLAG`) so new-game/dialogue/cut
-   events write flags that the save writer persists; verify a flag change from
-   a real trigger or cut then save/reload it.
+Live next steps (after phase 47 follow-up):
+1. **Script-action and area/trigger progression:** dialogue line actions now
+   write plot flags; remaining work is to execute dialogue script actions and
+   the cut/area trigger scripts (`bhn100ar_castle_cousland.ncs`,
+   `gen00cs_cutscene_end` caller locals `CUTSCENE_SET_PLOT*`) through the
+   script VM so new-game/dialogue/cut events write flags the save writer
+   persists; verify a flag change from a real trigger or cut then save/reload
+   it.
 2. Correct the Dalish Elf / City Elf `kOrigins` areas to match their intro
    cut resources (`bed100ar_forest_clearing`, `bec110ar_players_house`) and
-   wire their intro cuts; combine the new-game intro passes to avoid extra
-   area loads.
+   wire their intro cuts and any opening talks; combine the new-game intro
+   passes to avoid extra area loads.
 3. Creature health persistence, journal/codex side effects of SetPlotFlag,
    and launcher save-path options remain open from phase 46.
 

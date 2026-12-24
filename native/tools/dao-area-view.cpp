@@ -6548,10 +6548,46 @@ struct Dialogue {
   std::map<std::string, std::string> speaker_names;
   dao::content::DialogFile file;  ///< kept alive: the session points into it
   std::unique_ptr<dao::content::DialogSession> session;
+  dao::content::PlotState* plot_state = nullptr;
+  std::int32_t last_action_node = -1;
   bool open = false;
 
   [[nodiscard]] bool active() const { return open && session != nullptr && session->active(); }
 };
+
+/// Conversation::RunAction: apply a line/conversation-end plot action to the
+/// party PlotManager state. Script actions are logged when unimplemented.
+void apply_dialog_plot_action(Dialogue& dialogue, const std::string& plot_guid,
+                              int plot_flag, bool plot_test,
+                              const std::string& script, const char* phase) {
+  if (dialogue.plot_state == nullptr) {
+    return;
+  }
+  if (!plot_guid.empty() && plot_flag >= 0) {
+    const bool applied =
+        dialogue.plot_state->set_flag(plot_guid, plot_flag, plot_test);
+    std::printf("dialogue %s: plot %s[%d] = %d%s\n", phase, plot_guid.c_str(),
+                plot_flag, plot_test ? 1 : 0,
+                applied ? "" : " (undeclared/persisted flag not written)");
+    std::fflush(stdout);
+  }
+  if (!script.empty()) {
+    std::printf("dialogue %s: script action '%s' is not executed yet\n", phase,
+                script.c_str());
+    std::fflush(stdout);
+  }
+}
+
+void apply_dialog_line_node(Dialogue& dialogue, std::uint32_t node) {
+  if (dialogue.plot_state == nullptr || node >= dialogue.file.lines.size() ||
+      node == static_cast<std::uint32_t>(dialogue.last_action_node)) {
+    return;
+  }
+  dialogue.last_action_node = static_cast<std::int32_t>(node);
+  const auto& line = dialogue.file.lines[node];
+  apply_dialog_plot_action(dialogue, line.action_plot_guid, line.action_plot_flag,
+                           line.action_plot_test, line.action_script, "line action");
+}
 
 /// The speaker label drawn above a dialogue line: the CCObject nameAttribute equivalent
 /// (template LocName), never the internal area tag or conversation resref.
@@ -6580,6 +6616,8 @@ bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& tex
     reason = "creature has no template";
     return false;
   }
+  dialogue.plot_state = nullptr;
+  dialogue.last_action_node = -1;
   const std::string template_name = *object.template_resref + ".utc";
   const auto payload = manager.read(template_name);
   const auto area_template =
@@ -6616,7 +6654,10 @@ bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& tex
     return false;
   }
   dialogue.session = std::make_unique<dao::content::DialogSession>(
-      dialogue.file, texts, start, owner, plot_flags);
+      dialogue.file, texts, start, owner, plot_flags,
+      [&dialogue](std::uint32_t played_node) {
+        apply_dialog_line_node(dialogue, played_node);
+      });
   dialogue.title = conversation;
   dialogue.open = dialogue.session->active();
   if (!dialogue.open) {
@@ -6661,11 +6702,12 @@ bool begin_nearest_dialogue(dao::content::ResourceManager& manager, const TalkTe
 
 /// Prints the current line (and the replies it offers) so a conversation is verifiable from
 /// the terminal, without a keyboard.
-void report_line(const Dialogue& dialogue) {
+void report_line(Dialogue& dialogue) {
   if (!dialogue.active()) {
     return;
   }
   const auto* session = dialogue.session.get();
+  apply_dialog_line_node(dialogue, session->node());
   const std::string speaker = dialogue_speaker_name(dialogue);
   if (!session->text().empty()) {
     std::printf("dao: %s: %s\n", speaker.empty() ? "?" : speaker.c_str(),
@@ -7240,6 +7282,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   bool cut_requested = false;
   bool cut_once = false;
   std::string apply_cut_final_name;
+  std::string opening_talk_tag;
   int cut_frames = 1;
   double cut_fps = 10.0;
   bool cut_subtitles = false;
@@ -7455,6 +7498,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       cut_once = true;
     } else if (argument == "--apply-cut-final" && index + 1 < argc) {
       apply_cut_final_name = argv[++index];
+    } else if (argument == "--opening-talk" && index + 1 < argc) {
+      opening_talk_tag = argv[++index];
     } else if (argument == "--cut-time" && index + 1 < argc) {
       cut_time = std::stod(argv[++index]);
     } else if (argument == "--cut-frames" && index + 1 < argc) {
@@ -9823,6 +9868,36 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           live_body->cut_actor_tag = cut_actor->tag;
           live_body->cut_actor_index = static_cast<int>(cut_actor - cut_sample->actors.data());
           live_body->cut_actor_visible = cut_actor->visible;
+          // Cut actors with pose == -1 (and gaps between action clips) keep the
+          // mapped creature's ambient idle as their base layer; without this
+          // body.clip the cut layer mixer had no base animation and fell back
+          // to the skeleton bind/T-pose while no ActionPlayAnimation clip was
+          // active (phase 47 T-pose in bhn100cs_intro).
+          const auto [ambient_clip_name, ambient_phase] =
+              ambient_for(object->tag.value_or(""), ambient_pattern_id);
+          auto ambient_cached = idle_cache.find(ambient_clip_name);
+          if (ambient_cached == idle_cache.end()) {
+            const auto resolution = manager.resolve(ambient_clip_name);
+            if (!resolution.missing()) {
+              try {
+                ambient_cached = idle_cache
+                                     .emplace(ambient_clip_name,
+                                              dao::world::parse_ani(
+                                                  dao::content::read_entry_payload(
+                                                      manager.root() / resolution.winner->container,
+                                                      resolution.winner->name),
+                                                  ambient_clip_name))
+                                     .first;
+              } catch (const std::exception&) {
+                ambient_cached = idle_cache.end();
+              }
+            }
+          }
+          if (ambient_cached != idle_cache.end()) {
+            live_body->clip = &ambient_cached->second;
+            live_body->animation_time = ambient_phase;
+            live_body->ambient_base_time = ambient_phase;
+          }
           apply_cut_body_layers(*live_body, *cut_actor, cut_time);
           live_body->finalize(manager, actor_materials);
           if (!live_body->facial_blueprint_name.empty() && live_body->skeleton != nullptr) {
@@ -13617,6 +13692,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         if (dialogue_cut_active) {
           end_dialogue_cut();
         }
+        if (dialogue.open && dialogue.plot_state != nullptr) {
+          apply_dialog_plot_action(dialogue, dialogue.file.end_plot_guid,
+                                   dialogue.file.end_plot_flag,
+                                   dialogue.file.end_plot_test,
+                                   dialogue.file.end_script, "end action");
+        }
         dialogue_camera_active = false;
         dialogue_cut_ended = false;
         suppress_player_body = false;
@@ -13626,6 +13707,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         dialogue_reveal_at = -1.0;
         dialogue.session.reset();
         dialogue.open = false;
+        dialogue.last_action_node = -1;
         cut_pose_states.clear();
         cut_line_pose_states.clear();
         reset_cut_lookat();
@@ -13805,6 +13887,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const auto start_talk_after_begin = [&]() {
         cut_pose_states.clear();
         cut_line_pose_states.clear();
+        dialogue.plot_state = plot_state.get();
         const TalkTexts& texts = load_texts();
         int requested_start_node = talk_start_node;
         if (requested_start_node == 0) {
@@ -13817,7 +13900,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             static_cast<std::size_t>(requested_start_node) < dialogue.file.lines.size()) {
           dialogue.session = std::make_unique<dao::content::DialogSession>(
               dialogue.file, texts, static_cast<std::uint32_t>(requested_start_node),
-              dialogue.owner_tag, plot_flag_lookup);
+              dialogue.owner_tag, plot_flag_lookup,
+              [&dialogue](std::uint32_t played_node) {
+                apply_dialog_line_node(dialogue, played_node);
+              });
         }
         // CCObject::nameAttribute comes from the placed creature's template LocName
         // (string ref into the merged talk table). Resolve it for the owner and for
@@ -13892,6 +13978,24 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           start_talk_after_begin();
         }
       };
+      if (!opening_talk_tag.empty()) {
+        const AreaObject* opening_object = nullptr;
+        for (const auto* candidate : creatures) {
+          if (candidate != nullptr && candidate->tag.has_value() &&
+              lower_text(*candidate->tag) == lower_text(opening_talk_tag)) {
+            opening_object = candidate;
+            break;
+          }
+        }
+        if (opening_object != nullptr) {
+          std::printf("opening talk: auto-starting %s\n", opening_talk_tag.c_str());
+          std::fflush(stdout);
+          start_talk_with(*opening_object);
+        } else {
+          std::printf("opening talk: no creature tagged %s\n", opening_talk_tag.c_str());
+          std::fflush(stdout);
+        }
+      }
       auto last = std::chrono::steady_clock::now();
       // Milliseconds since an arbitrary origin; used for pacing and the stats line.
       const auto now_ms = [] {
@@ -15165,6 +15269,22 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             const SDL_Keycode sym = dao::input::effective_key(event.key);
             switch (sym) {
               case SDLK_ESCAPE:
+                // The initial new-game cutscene passes are skip-able: Esc
+                // ends the current cut immediately so testing does not wait
+                // for the full movie/cut duration (dao-game then starts the
+                // next pass or gameplay).
+                if (down_state && cut_once && cut_playback && !game_menu.active()) {
+                  running = false;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+                  if (cut_audio) {
+                    cut_audio->stop();
+                  }
+                  cut_movie_overlay.stop_audio(cut_audio.get());
+#endif
+                  std::printf("cut playback: skipped with Escape\n");
+                  std::fflush(stdout);
+                  break;
+                }
                 // Esc closes a conversation first; in normal play it opens the
                 // pause menu (Resume/Save/Load/Options/Profile/Exit Game).
                 if (dialogue.active() || dialogue_cut_active || dialogue_camera_active) {

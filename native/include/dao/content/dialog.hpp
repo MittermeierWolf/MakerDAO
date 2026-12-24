@@ -36,10 +36,13 @@ inline constexpr std::uint32_t kDialogCutResref = 12210;
 inline constexpr std::uint32_t kDialogStageName = 12100;
 inline constexpr std::uint32_t kDialogStageAtCurrentLocation = 12104;
 inline constexpr std::uint32_t kDialogCondition = 12208;
+inline constexpr std::uint32_t kDialogAction = 12209;
+inline constexpr std::uint32_t kDialogEnd = 12003;
 inline constexpr std::uint32_t kDialogCondPlotGuid = 12300;
 inline constexpr std::uint32_t kDialogCondPlotFlag = 12301;
 inline constexpr std::uint32_t kDialogCondPlotTest = 12302;
 inline constexpr std::uint32_t kDialogCondScript = 12303;
+inline constexpr std::uint32_t kDialogScriptParameter = 12304;
 inline constexpr std::uint32_t kDialogNoVOInGame = 12216;
 inline constexpr std::uint32_t kDialogSkip = 12214;
 
@@ -66,6 +69,11 @@ struct DialogLine {
   std::string condition_script;
   bool no_vo_in_game = false;
   bool skip = false;
+  std::string action_plot_guid;
+  int action_plot_flag = -1;
+  bool action_plot_test = true;
+  std::string action_script;
+  int action_script_parameter = 0;
   std::string kind = "NTRY";
 };
 
@@ -73,6 +81,11 @@ struct DialogFile {
   std::string source;
   std::vector<std::uint32_t> roots;
   std::vector<DialogLine> lines;
+  std::string end_plot_guid;
+  int end_plot_flag = -1;
+  bool end_plot_test = true;
+  std::string end_script;
+  int end_script_parameter = 0;
 };
 
 /// Decode one already-inflated ``.dlg`` payload.
