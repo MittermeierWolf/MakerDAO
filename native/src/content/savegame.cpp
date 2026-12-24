@@ -5,8 +5,12 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <functional>
+#include <initializer_list>
 #include <map>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -33,6 +37,7 @@ constexpr std::uint32_t kObjectPosition = 4;
 constexpr std::uint32_t kObjectOrientation = 5;
 constexpr std::uint32_t kObjectId = 23;
 constexpr std::uint32_t kObjectActive = 16201;
+constexpr std::uint32_t kObjectTag = 16222;
 constexpr std::uint32_t kObjectPlot = 16250;
 constexpr std::uint32_t kObjectName = 16255;
 constexpr std::uint32_t kObjectRank = 16612;
@@ -531,6 +536,791 @@ SaveGame read_save(const std::filesystem::path& save_path,
                                          meta_path->string());
   }
   return parse_save_bytes(data, std::move(metadata), save_path.string());
+}
+
+namespace {
+
+// Small deterministic GFF4 encoder for fresh saves and metadata.  Mirrors the
+// Python oracle's _encode_gff4: inline structs, inline struct lists, pointer
+// strings (UTF-16LE with a unit count) and fixed tlkString (strref + pointer).
+// The schema order below must stay identical to dao_port/savegame.py.
+struct GffValue {
+  enum class Kind { Scalar, Text, Struct, List } kind = Kind::Scalar;
+  std::uint32_t label = 0;
+  std::int64_t integer = 0;
+  double number = 0.0;
+  std::array<double, 4> components{0.0, 0.0, 0.0, 0.0};
+  int component_count = 0;
+  std::uint32_t strref = 0;
+  std::string text;
+  std::vector<GffValue> fields;
+  std::vector<GffValue> items;
+
+  [[nodiscard]] const GffValue* field(std::uint32_t wanted) const {
+    for (const auto& entry : fields) {
+      if (entry.label == wanted) {
+        return &entry;
+      }
+    }
+    return nullptr;
+  }
+};
+
+GffValue gv_scalar(std::int64_t value) {
+  GffValue out;
+  out.kind = GffValue::Kind::Scalar;
+  out.integer = value;
+  return out;
+}
+
+GffValue gv_float(double value) {
+  GffValue out;
+  out.kind = GffValue::Kind::Scalar;
+  out.number = value;
+  return out;
+}
+
+GffValue gv_vector(std::initializer_list<double> values) {
+  GffValue out;
+  out.kind = GffValue::Kind::Scalar;
+  int index = 0;
+  for (const double value : values) {
+    if (index < 4) {
+      out.components[static_cast<std::size_t>(index)] = value;
+    }
+    ++index;
+  }
+  out.component_count = std::min(index, 4);
+  return out;
+}
+
+GffValue gv_text(std::string text) {
+  GffValue out;
+  out.kind = GffValue::Kind::Text;
+  out.text = std::move(text);
+  return out;
+}
+
+GffValue gv_tlk(std::uint32_t strref, std::string text) {
+  GffValue out;
+  out.kind = GffValue::Kind::Text;
+  out.strref = strref;
+  out.text = std::move(text);
+  return out;
+}
+
+GffValue gv_struct() {
+  GffValue out;
+  out.kind = GffValue::Kind::Struct;
+  return out;
+}
+
+GffValue gv_list() {
+  GffValue out;
+  out.kind = GffValue::Kind::List;
+  return out;
+}
+
+void gv_set(GffValue& parent, std::uint32_t label, GffValue value) {
+  value.label = label;
+  parent.fields.push_back(std::move(value));
+}
+
+struct RawGffField {
+  std::uint32_t label = 0;
+  std::uint16_t type = 0;
+  std::uint16_t flags = 0;
+  int child = -1;
+};
+
+struct CompiledGffField {
+  std::uint32_t label = 0;
+  std::uint16_t code = 0;
+  std::uint16_t flags = 0;
+  std::uint32_t offset = 0;
+  std::uint32_t size = 0;
+  int child = -1;
+};
+
+struct GffTemplateDef {
+  std::uint32_t label = 0;
+  std::uint32_t size = 0;
+  std::vector<RawGffField> raw;
+  std::vector<CompiledGffField> fields;
+};
+
+RawGffField raw_scalar(std::uint32_t label, std::uint16_t type, std::uint16_t flags = 0) {
+  RawGffField field;
+  field.label = label;
+  field.type = type;
+  field.flags = flags;
+  return field;
+}
+
+RawGffField raw_child(std::uint32_t label, int child, std::uint16_t flags) {
+  RawGffField field;
+  field.label = label;
+  field.flags = flags;
+  field.child = child;
+  return field;
+}
+
+std::uint32_t scalar_size(std::uint16_t type) {
+  switch (type) {
+    case 0:
+    case 1:
+      return 1;
+    case 2:
+    case 3:
+      return 2;
+    case 4:
+    case 5:
+    case 8:
+      return 4;
+    case 6:
+    case 7:
+    case 9:
+      return 8;
+    case 10:
+      return 12;
+    case 12:
+    case 13:
+    case 15:
+      return 16;
+    case 16:
+      return 64;
+    case 18:
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+void compile_gff4_schema(std::vector<GffTemplateDef>& templates) {
+  std::vector<std::int64_t> sizes(templates.size(), -1);
+  std::function<std::uint32_t(int)> compute_size = [&](int index) -> std::uint32_t {
+    if (sizes[static_cast<std::size_t>(index)] >= 0) {
+      return static_cast<std::uint32_t>(sizes[static_cast<std::size_t>(index)]);
+    }
+    std::uint32_t offset = 0;
+    for (const auto& field : templates[static_cast<std::size_t>(index)].raw) {
+      std::uint32_t field_size = 0;
+      if (field.child >= 0) {
+        field_size = (field.flags & gff4::kFlagList) != 0
+                         ? 4U
+                         : compute_size(field.child);
+      } else if (field.type == 14) {
+        field_size = 4;
+      } else if (field.type == 17) {
+        field_size = 8;
+      } else {
+        field_size = scalar_size(field.type);
+        if (field_size == 0) {
+          throw SaveGameError("unsupported save scalar type");
+        }
+      }
+      const std::uint32_t align = std::min<std::uint32_t>(4, field_size);
+      offset = (offset + align - 1) / align * align + field_size;
+    }
+    const std::uint32_t aligned = (offset + 3) / 4 * 4;
+    templates[static_cast<std::size_t>(index)].size = aligned;
+    sizes[static_cast<std::size_t>(index)] = aligned;
+    return aligned;
+  };
+  for (std::size_t index = 0; index < templates.size(); ++index) {
+    compute_size(static_cast<int>(index));
+  }
+  for (auto& template_def : templates) {
+    std::uint32_t offset = 0;
+    for (const auto& field : template_def.raw) {
+      CompiledGffField compiled;
+      compiled.label = field.label;
+      compiled.flags = field.flags;
+      compiled.child = field.child;
+      std::uint32_t field_size = 0;
+      if (field.child >= 0) {
+        compiled.code = static_cast<std::uint16_t>(field.child);
+        field_size = (field.flags & gff4::kFlagList) != 0
+                         ? 4U
+                         : templates[static_cast<std::size_t>(field.child)].size;
+      } else if (field.type == 14) {
+        compiled.code = 14;
+        field_size = 4;
+      } else if (field.type == 17) {
+        compiled.code = 17;
+        field_size = 8;
+      } else {
+        compiled.code = field.type;
+        field_size = scalar_size(field.type);
+      }
+      const std::uint32_t align = std::min<std::uint32_t>(4, field_size);
+      offset = (offset + align - 1) / align * align;
+      compiled.offset = offset;
+      compiled.size = field_size;
+      template_def.fields.push_back(compiled);
+      offset += field_size;
+    }
+  }
+}
+
+std::vector<std::uint16_t> utf8_to_utf16_units(std::string_view text) {
+  std::vector<std::uint16_t> units;
+  std::size_t index = 0;
+  const auto take = [&](std::size_t at) -> std::uint32_t {
+    return at < text.size() ? static_cast<unsigned char>(text[at]) : 0U;
+  };
+  while (index < text.size()) {
+    const std::uint32_t first = take(index);
+    std::uint32_t code_point = 0xFFFD;
+    std::size_t length = 1;
+    if (first < 0x80) {
+      code_point = first;
+    } else if ((first & 0xE0) == 0xC0 && index + 1 < text.size()) {
+      code_point = ((first & 0x1F) << 6) | (take(index + 1) & 0x3F);
+      length = 2;
+      if (code_point < 0x80) {
+        code_point = 0xFFFD;
+      }
+    } else if ((first & 0xF0) == 0xE0 && index + 2 < text.size()) {
+      code_point = ((first & 0x0F) << 12) | ((take(index + 1) & 0x3F) << 6) |
+                   (take(index + 2) & 0x3F);
+      length = 3;
+      if (code_point < 0x800) {
+        code_point = 0xFFFD;
+      }
+    } else if ((first & 0xF8) == 0xF0 && index + 3 < text.size()) {
+      code_point = ((first & 0x07) << 18) | ((take(index + 1) & 0x3F) << 12) |
+                   ((take(index + 2) & 0x3F) << 6) | (take(index + 3) & 0x3F);
+      length = 4;
+      if (code_point < 0x10000 || code_point > 0x10FFFF) {
+        code_point = 0xFFFD;
+      }
+    }
+    if (code_point <= 0xFFFF) {
+      units.push_back(static_cast<std::uint16_t>(code_point));
+    } else {
+      const std::uint32_t residual = code_point - 0x10000;
+      units.push_back(static_cast<std::uint16_t>(0xD800 + (residual >> 10)));
+      units.push_back(static_cast<std::uint16_t>(0xDC00 + (residual & 0x3FF)));
+    }
+    index += length;
+  }
+  return units;
+}
+
+void write_le(std::vector<std::byte>& target, std::size_t at, const void* data,
+              std::size_t size) {
+  if (at + size > target.size()) {
+    target.resize(at + size, std::byte{0});
+  }
+  std::memcpy(target.data() + at, data, size);
+}
+
+std::vector<std::byte> encode_gff4(std::vector<GffTemplateDef> templates,
+                                   const GffValue& root_values, std::string_view file_type,
+                                   std::string_view type_version = "V1.1") {
+  compile_gff4_schema(templates);
+  const std::uint32_t template_count = static_cast<std::uint32_t>(templates.size());
+  std::uint32_t field_count = 0;
+  for (const auto& template_def : templates) {
+    field_count += static_cast<std::uint32_t>(template_def.fields.size());
+  }
+  const std::uint32_t field_offset = 0x1C + 16 * template_count;
+  const std::uint32_t data_offset = (field_offset + 12 * field_count + 3) / 4 * 4;
+  if (file_type.size() != 4 || type_version.size() != 4) {
+    throw SaveGameError("GFF4 file/type version must be four ASCII characters");
+  }
+
+  std::vector<std::byte> output;
+  output.reserve(data_offset + 1024);
+  const auto append_bytes = [&](const void* data, std::size_t size) {
+    const auto* begin = static_cast<const std::byte*>(data);
+    output.insert(output.end(), begin, begin + size);
+  };
+  const auto append_u32 = [&](std::uint32_t value) {
+    const std::byte bytes[4] = {static_cast<std::byte>(value & 0xFF),
+                                static_cast<std::byte>((value >> 8) & 0xFF),
+                                static_cast<std::byte>((value >> 16) & 0xFF),
+                                static_cast<std::byte>((value >> 24) & 0xFF)};
+    append_bytes(bytes, 4);
+  };
+  const auto append_u32_be = [&](std::uint32_t value) {
+    const std::byte bytes[4] = {static_cast<std::byte>((value >> 24) & 0xFF),
+                                static_cast<std::byte>((value >> 16) & 0xFF),
+                                static_cast<std::byte>((value >> 8) & 0xFF),
+                                static_cast<std::byte>(value & 0xFF)};
+    append_bytes(bytes, 4);
+  };
+  append_bytes("GFF ", 4);
+  append_bytes("V4.0", 4);
+  append_bytes("PC  ", 4);
+  append_bytes(file_type.data(), 4);
+  append_bytes(type_version.data(), 4);
+  append_u32(template_count);
+  append_u32(data_offset);
+
+  std::uint32_t next_field_offset = field_offset;
+  for (const auto& template_def : templates) {
+    append_u32_be(template_def.label);
+    append_u32(static_cast<std::uint32_t>(template_def.fields.size()));
+    append_u32(template_def.fields.empty() ? 0xFFFFFFFF : next_field_offset);
+    append_u32(template_def.size);
+    if (!template_def.fields.empty()) {
+      next_field_offset += 12 * static_cast<std::uint32_t>(template_def.fields.size());
+    }
+  }
+  for (const auto& template_def : templates) {
+    for (const auto& field : template_def.fields) {
+      append_u32(field.label);
+      append_u32((static_cast<std::uint32_t>(field.flags) << 16) | field.code);
+      append_u32(field.offset);
+    }
+  }
+  while (output.size() < data_offset) {
+    output.push_back(std::byte{0});
+  }
+
+  std::vector<std::byte> data(templates[0].size, std::byte{0});
+  std::size_t cursor = data.size();
+  const auto ensure = [&](std::size_t end) {
+    if (end > data.size()) {
+      data.resize(end, std::byte{0});
+    }
+    if (end > cursor) {
+      cursor = end;
+    }
+  };
+  const auto alloc = [&](std::size_t size) -> std::uint32_t {
+    cursor = (cursor + 3) / 4 * 4;
+    const std::size_t start = cursor;
+    ensure(start + size);
+    return static_cast<std::uint32_t>(start);
+  };
+  const auto put_u32 = [&](std::size_t at, std::uint32_t value) {
+    const std::byte bytes[4] = {static_cast<std::byte>(value & 0xFF),
+                                static_cast<std::byte>((value >> 8) & 0xFF),
+                                static_cast<std::byte>((value >> 16) & 0xFF),
+                                static_cast<std::byte>((value >> 24) & 0xFF)};
+    write_le(data, at, bytes, 4);
+  };
+  const auto add_string = [&](const std::string& text) -> std::uint32_t {
+    if (text.empty()) {
+      return 0xFFFFFFFF;
+    }
+    const auto units = utf8_to_utf16_units(text);
+    const std::uint32_t start = alloc(4 + units.size() * 2);
+    put_u32(start, static_cast<std::uint32_t>(units.size()));
+    std::size_t at = start + 4;
+    for (const std::uint16_t unit : units) {
+      data[at++] = static_cast<std::byte>(unit & 0xFF);
+      data[at++] = static_cast<std::byte>((unit >> 8) & 0xFF);
+    }
+    return start;
+  };
+
+  std::function<void(int, std::size_t, const GffValue&)> write_struct =
+      [&](int template_index, std::size_t base, const GffValue& values) {
+        const auto& template_def = templates[static_cast<std::size_t>(template_index)];
+        for (const auto& field : template_def.fields) {
+          const GffValue* value = values.field(field.label);
+          const std::size_t absolute = base + field.offset;
+          if (field.child >= 0) {
+            if ((field.flags & gff4::kFlagList) != 0) {
+              const auto& items = value != nullptr ? value->items : std::vector<GffValue>{};
+              if (items.empty()) {
+                put_u32(absolute, 0xFFFFFFFF);
+                continue;
+              }
+              const auto& child_template = templates[static_cast<std::size_t>(field.child)];
+              const std::uint32_t block =
+                  alloc(4 + items.size() * static_cast<std::size_t>(child_template.size));
+              put_u32(absolute, block);
+              put_u32(block, static_cast<std::uint32_t>(items.size()));
+              for (std::size_t index = 0; index < items.size(); ++index) {
+                write_struct(field.child,
+                             block + 4 + index * static_cast<std::size_t>(child_template.size),
+                             items[index]);
+              }
+            } else {
+              static const GffValue empty_struct = gv_struct();
+              write_struct(field.child, absolute, value != nullptr ? *value : empty_struct);
+            }
+            continue;
+          }
+          if (field.code == 14) {
+            const std::string text = value != nullptr ? value->text : std::string();
+            put_u32(absolute, add_string(text));
+            continue;
+          }
+          if (field.code == 17) {
+            const std::uint32_t strref = value != nullptr ? value->strref : 0U;
+            const std::string text = value != nullptr ? value->text : std::string();
+            put_u32(absolute, strref);
+            put_u32(absolute + 4, add_string(text));
+            continue;
+          }
+          const double number = value != nullptr ? value->number : 0.0;
+          const std::int64_t integer = value != nullptr ? value->integer : 0;
+          switch (field.code) {
+            case 0: {
+              const std::byte byte = static_cast<std::byte>(integer & 0xFF);
+              write_le(data, absolute, &byte, 1);
+              break;
+            }
+            case 2: {
+              const std::uint16_t word = static_cast<std::uint16_t>(integer & 0xFFFF);
+              const std::byte bytes[2] = {static_cast<std::byte>(word & 0xFF),
+                                          static_cast<std::byte>((word >> 8) & 0xFF)};
+              write_le(data, absolute, bytes, 2);
+              break;
+            }
+            case 4:
+              put_u32(absolute, static_cast<std::uint32_t>(integer & 0xFFFFFFFF));
+              break;
+            case 5:
+              put_u32(absolute, static_cast<std::uint32_t>(static_cast<std::int32_t>(integer)));
+              break;
+            case 8: {
+              const float converted = static_cast<float>(number);
+              write_le(data, absolute, &converted, sizeof(converted));
+              break;
+            }
+            case 10:
+            case 13: {
+              const int count = field.code == 10 ? 3 : 4;
+              for (int index = 0; index < count; ++index) {
+                const float converted =
+                    static_cast<float>(value != nullptr
+                                           ? value->components[static_cast<std::size_t>(index)]
+                                           : 0.0);
+                write_le(data, absolute + static_cast<std::size_t>(index) * 4, &converted,
+                         sizeof(converted));
+              }
+              break;
+            }
+            default:
+              throw SaveGameError("unsupported save scalar type");
+          }
+        }
+      };
+  write_struct(0, 0, root_values);
+
+  output.insert(output.end(), data.begin(), data.end());
+  return output;
+}
+
+GffTemplateDef template_version() {
+  GffTemplateDef def;
+  def.raw.push_back(raw_scalar(kSaveCheatUsed, 0));
+  def.raw.push_back(raw_scalar(kSaveBuildNumber, 5));
+  def.raw.push_back(raw_scalar(kSaveVersionInternal, 5));
+  return def;
+}
+
+std::vector<GffTemplateDef> save_templates() {
+  std::vector<GffTemplateDef> templates(13);
+  templates[0].raw = {
+      raw_child(kCampaign, 1, gff4::kFlagStruct),
+      raw_child(kAreaList, 2, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kPlayerChar, 6, gff4::kFlagStruct),
+      raw_child(kPartyList, 9, gff4::kFlagStruct),
+      raw_child(kSaveVersion, 12, gff4::kFlagStruct),
+  };
+  templates[1].raw = {raw_scalar(kCampaignResource, 14)};
+  templates[2].raw = {
+      raw_scalar(kAreaTemplateResRef, 14),
+      raw_scalar(kAreaObjectId, 4),
+      raw_child(kAreaPlaceables, 3, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kAreaCreatures, 4, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kAreaWaypoints, 5, gff4::kFlagList | gff4::kFlagStruct),
+      raw_scalar(kAreaMinCreatureImportance, 5),
+  };
+  templates[3].raw = {
+      raw_scalar(kObjectTemplateResRef, 14),
+      raw_scalar(kObjectPosition, 10),
+      raw_scalar(kObjectOrientation, 13),
+      raw_scalar(kObjectId, 5),
+      raw_scalar(kPlaceableState, 5),
+      raw_scalar(kPlaceableUsable, 0),
+      raw_scalar(kObjectActive, 0),
+      raw_scalar(kObjectTag, 14),
+      raw_scalar(kObjectPlot, 0),
+  };
+  templates[4].raw = {
+      raw_scalar(kObjectTemplateResRef, 14),
+      raw_scalar(kObjectPosition, 10),
+      raw_scalar(kObjectOrientation, 13),
+      raw_scalar(kObjectId, 5),
+      raw_scalar(kObjectActive, 0),
+      raw_scalar(kObjectTag, 14),
+      raw_scalar(kObjectPlot, 0),
+      raw_scalar(kCreatureHealth, 5),
+      raw_scalar(kCreatureMaxHealth, 5),
+      raw_scalar(kObjectRank, 4),
+      raw_scalar(kCreatureGroup, 4),
+      raw_scalar(kCreatureTeam, 5),
+  };
+  templates[5].raw = {
+      raw_scalar(kObjectPosition, 10),
+      raw_scalar(kObjectOrientation, 13),
+      raw_scalar(kObjectId, 5),
+      raw_scalar(kObjectActive, 0),
+      raw_scalar(kObjectTag, 14),
+      raw_scalar(kWaypointMapNote, 0),
+      raw_scalar(kWaypointMapNoteEnabled, 0),
+      raw_scalar(kWaypointMapNoteType, 4),
+  };
+  templates[6].raw = {
+      raw_child(kPlayerCharChar, 7, gff4::kFlagStruct),
+      raw_scalar(kPlayerMapZoom, 8),
+      raw_scalar(kPlayerMapLegend, 0),
+      raw_scalar(kPlayerTimePlayed, 5),
+  };
+  templates[7].raw = {
+      raw_scalar(kObjectTemplateResRef, 14),
+      raw_scalar(kObjectPosition, 10),
+      raw_scalar(kObjectOrientation, 13),
+      raw_scalar(kObjectId, 5),
+      raw_scalar(kObjectName, 17),
+      raw_scalar(kObjectActive, 0),
+      raw_child(kPlayerAppearance, 8, gff4::kFlagStruct),
+      raw_scalar(kPlayerSoundSet, 14),
+      raw_scalar(kObjectPlot, 0),
+  };
+  templates[8].raw = {
+      raw_scalar(kAppearanceType, 5),
+      raw_scalar(kAppearanceGender, 0),
+      raw_scalar(kAppearanceMorphName, 14),
+  };
+  templates[9].raw = {
+      raw_scalar(kPartyLeader, 4),
+      raw_scalar(kPartySelectedCharacter, 4),
+      raw_scalar(kPartyMoney, 5),
+      raw_child(kPartyPlotManager, 10, gff4::kFlagStruct),
+  };
+  templates[10].raw = {raw_child(kPlotList, 11, gff4::kFlagList | gff4::kFlagStruct)};
+  templates[11].raw = {
+      raw_scalar(kPlotGuid, 14),
+      raw_scalar(kPlotFlags1, 4),
+      raw_scalar(kPlotFlags2, 4),
+      raw_scalar(kPlotFlags3, 4),
+      raw_scalar(kPlotFlags4, 4),
+  };
+  templates[12] = template_version();
+  return templates;
+}
+
+GffValue build_save_root_values(const SaveGame& save) {
+  GffValue root = gv_struct();
+  {
+    GffValue campaign = gv_struct();
+    gv_set(campaign, kCampaignResource, gv_text(save.campaign_resource));
+    gv_set(root, kCampaign, std::move(campaign));
+  }
+  {
+    GffValue areas = gv_list();
+    for (const auto& area : save.areas) {
+      GffValue saved_area = gv_struct();
+      gv_set(saved_area, kAreaTemplateResRef, gv_text(area.resref));
+      gv_set(saved_area, kAreaObjectId, gv_scalar(area.object_id));
+      GffValue placeables = gv_list();
+      for (const auto& item : area.placeables) {
+        GffValue entry = gv_struct();
+        gv_set(entry, kObjectTemplateResRef, gv_text(item.template_resref));
+        gv_set(entry, kObjectPosition,
+               gv_vector({item.position[0], item.position[1], item.position[2]}));
+        gv_set(entry, kObjectOrientation,
+               gv_vector({item.orientation[0], item.orientation[1], item.orientation[2],
+                          item.orientation[3]}));
+        gv_set(entry, kObjectId, gv_scalar(item.object_id));
+        gv_set(entry, kPlaceableState, gv_scalar(item.state));
+        gv_set(entry, kPlaceableUsable, gv_scalar(item.usable ? 1 : 0));
+        gv_set(entry, kObjectActive, gv_scalar(item.active ? 1 : 0));
+        gv_set(entry, kObjectTag, gv_text(item.tag));
+        gv_set(entry, kObjectPlot, gv_scalar(item.plot ? 1 : 0));
+        placeables.items.push_back(std::move(entry));
+      }
+      gv_set(saved_area, kAreaPlaceables, std::move(placeables));
+      GffValue creatures = gv_list();
+      for (const auto& item : area.creatures) {
+        GffValue entry = gv_struct();
+        gv_set(entry, kObjectTemplateResRef, gv_text(item.template_resref));
+        gv_set(entry, kObjectPosition,
+               gv_vector({item.position[0], item.position[1], item.position[2]}));
+        gv_set(entry, kObjectOrientation,
+               gv_vector({item.orientation[0], item.orientation[1], item.orientation[2],
+                          item.orientation[3]}));
+        gv_set(entry, kObjectId, gv_scalar(item.object_id));
+        gv_set(entry, kObjectActive, gv_scalar(item.active ? 1 : 0));
+        gv_set(entry, kObjectTag, gv_text(item.tag));
+        gv_set(entry, kObjectPlot, gv_scalar(item.plot ? 1 : 0));
+        gv_set(entry, kCreatureHealth, gv_scalar(item.health));
+        gv_set(entry, kCreatureMaxHealth, gv_scalar(item.max_health));
+        gv_set(entry, kObjectRank, gv_scalar(item.rank));
+        gv_set(entry, kCreatureGroup, gv_scalar(item.group_id));
+        gv_set(entry, kCreatureTeam, gv_scalar(item.team_id));
+        creatures.items.push_back(std::move(entry));
+      }
+      gv_set(saved_area, kAreaCreatures, std::move(creatures));
+      GffValue waypoints = gv_list();
+      for (const auto& item : area.waypoints) {
+        GffValue entry = gv_struct();
+        gv_set(entry, kObjectPosition,
+               gv_vector({item.position[0], item.position[1], item.position[2]}));
+        gv_set(entry, kObjectOrientation,
+               gv_vector({item.orientation[0], item.orientation[1], item.orientation[2],
+                          item.orientation[3]}));
+        gv_set(entry, kObjectId, gv_scalar(item.object_id));
+        gv_set(entry, kObjectActive, gv_scalar(item.active ? 1 : 0));
+        gv_set(entry, kObjectTag, gv_text(item.tag));
+        gv_set(entry, kWaypointMapNote, gv_scalar(item.map_note ? 1 : 0));
+        gv_set(entry, kWaypointMapNoteEnabled, gv_scalar(item.map_note_enabled ? 1 : 0));
+        gv_set(entry, kWaypointMapNoteType, gv_scalar(item.map_note_type));
+        waypoints.items.push_back(std::move(entry));
+      }
+      gv_set(saved_area, kAreaWaypoints, std::move(waypoints));
+      gv_set(saved_area, kAreaMinCreatureImportance,
+             gv_scalar(area.min_creature_importance));
+      areas.items.push_back(std::move(saved_area));
+    }
+    gv_set(root, kAreaList, std::move(areas));
+  }
+  {
+    GffValue player_section = gv_struct();
+    GffValue player = gv_struct();
+    gv_set(player, kObjectTemplateResRef, gv_text(save.player.template_resref));
+    gv_set(player, kObjectPosition,
+           gv_vector({save.player.position[0], save.player.position[1],
+                      save.player.position[2]}));
+    gv_set(player, kObjectOrientation,
+           gv_vector({save.player.orientation[0], save.player.orientation[1],
+                      save.player.orientation[2], save.player.orientation[3]}));
+    gv_set(player, kObjectId, gv_scalar(save.player.object_id));
+    gv_set(player, kObjectName, gv_tlk(save.player.name_strref, save.player.name));
+    gv_set(player, kObjectActive, gv_scalar(save.player.active ? 1 : 0));
+    GffValue appearance = gv_struct();
+    gv_set(appearance, kAppearanceType, gv_scalar(save.player.appearance_type));
+    gv_set(appearance, kAppearanceGender, gv_scalar(save.player.appearance_gender));
+    gv_set(appearance, kAppearanceMorphName, gv_text(save.player.appearance_morph_name));
+    gv_set(player, kPlayerAppearance, std::move(appearance));
+    gv_set(player, kPlayerSoundSet, gv_text(save.player.sound_set));
+    gv_set(player, kObjectPlot, gv_scalar(0));
+    gv_set(player_section, kPlayerCharChar, std::move(player));
+    gv_set(player_section, kPlayerMapZoom, gv_float(save.player.map_zoom));
+    gv_set(player_section, kPlayerMapLegend, gv_scalar(save.player.map_legend));
+    gv_set(player_section, kPlayerTimePlayed, gv_scalar(save.player.time_played));
+    gv_set(root, kPlayerChar, std::move(player_section));
+  }
+  {
+    GffValue party = gv_struct();
+    gv_set(party, kPartyLeader, gv_scalar(save.party_leader_id));
+    gv_set(party, kPartySelectedCharacter, gv_scalar(save.selected_character_id));
+    gv_set(party, kPartyMoney, gv_scalar(save.money));
+    GffValue manager = gv_struct();
+    GffValue plots = gv_list();
+    std::vector<const SavedPlotFlag*> ordered;
+    ordered.reserve(save.plot_flags.size());
+    for (const auto& item : save.plot_flags) {
+      ordered.push_back(&item);
+    }
+    const auto lower = [](std::string value) {
+      for (char& character : value) {
+        character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+      }
+      return value;
+    };
+    std::sort(ordered.begin(), ordered.end(), [&](const SavedPlotFlag* left,
+                                                 const SavedPlotFlag* right) {
+      const std::string left_key = lower(left->guid);
+      const std::string right_key = lower(right->guid);
+      if (left_key != right_key) {
+        return left_key < right_key;
+      }
+      return left < right;
+    });
+    for (const SavedPlotFlag* item : ordered) {
+      GffValue entry = gv_struct();
+      gv_set(entry, kPlotGuid, gv_text(item->guid));
+      gv_set(entry, kPlotFlags1, gv_scalar(item->words[0] & 0xFFFFFFFF));
+      gv_set(entry, kPlotFlags2, gv_scalar(item->words[1] & 0xFFFFFFFF));
+      gv_set(entry, kPlotFlags3, gv_scalar(item->words[2] & 0xFFFFFFFF));
+      gv_set(entry, kPlotFlags4, gv_scalar(item->words[3] & 0xFFFFFFFF));
+      plots.items.push_back(std::move(entry));
+    }
+    gv_set(manager, kPlotList, std::move(plots));
+    gv_set(party, kPartyPlotManager, std::move(manager));
+    gv_set(root, kPartyList, std::move(party));
+  }
+  {
+    GffValue version = gv_struct();
+    gv_set(version, kSaveCheatUsed, gv_scalar(save.cheat_used ? 1 : 0));
+    gv_set(version, kSaveBuildNumber, gv_scalar(save.version_build));
+    gv_set(version, kSaveVersionInternal, gv_scalar(save.version_internal));
+    gv_set(root, kSaveVersion, std::move(version));
+  }
+  return root;
+}
+
+}  // namespace
+
+std::vector<std::byte> build_metadata_bytes(const SaveMetadata& metadata) {
+  std::vector<GffTemplateDef> templates(1);
+  templates[0].raw = {
+      raw_scalar(kMetaDescription, 14), raw_scalar(kMetaAreaName, 14),
+      raw_scalar(kMetaTimePlayed, 5),    raw_scalar(kMetaLevel, 5),
+      raw_scalar(kMetaClass, 5),         raw_scalar(kMetaGender, 5),
+      raw_scalar(kMetaRace, 5),          raw_scalar(kMetaBackground, 5),
+      raw_scalar(kMetaName, 14),         raw_scalar(kMetaSaveName, 14),
+      raw_scalar(kMetaModuleList, 14),   raw_scalar(kMetaModuleOverrideList, 14),
+  };
+  GffValue root = gv_struct();
+  gv_set(root, kMetaDescription, gv_text(metadata.description));
+  gv_set(root, kMetaAreaName, gv_text(metadata.area_name));
+  gv_set(root, kMetaTimePlayed, gv_scalar(metadata.time_played));
+  gv_set(root, kMetaLevel, gv_scalar(metadata.level));
+  gv_set(root, kMetaClass, gv_scalar(metadata.class_id));
+  gv_set(root, kMetaGender, gv_scalar(metadata.gender));
+  gv_set(root, kMetaRace, gv_scalar(metadata.race));
+  gv_set(root, kMetaBackground, gv_scalar(metadata.background));
+  gv_set(root, kMetaName, gv_text(metadata.name));
+  gv_set(root, kMetaSaveName, gv_text(metadata.save_name));
+  gv_set(root, kMetaModuleList, gv_text(metadata.module_list));
+  gv_set(root, kMetaModuleOverrideList, gv_text(metadata.module_override_list));
+  return encode_gff4(std::move(templates), root, "SVMT", "V1.1");
+}
+
+std::vector<std::byte> build_save_bytes(const SaveGame& save) {
+  return encode_gff4(save_templates(), build_save_root_values(save), "SAVE", "V1.1");
+}
+
+std::size_t write_new_save(const std::filesystem::path& save_path,
+                           const std::filesystem::path& metadata_path, const SaveGame& save,
+                           const SaveMetadata& metadata) {
+  const auto save_bytes = build_save_bytes(save);
+  const auto metadata_bytes = build_metadata_bytes(metadata);
+  std::error_code error;
+  if (!save_path.parent_path().empty()) {
+    std::filesystem::create_directories(save_path.parent_path(), error);
+  }
+  {
+    std::ofstream save_handle(save_path, std::ios::binary | std::ios::trunc);
+    if (!save_handle) {
+      throw SaveGameError("cannot open save output: " + save_path.string());
+    }
+    save_handle.write(reinterpret_cast<const char*>(save_bytes.data()),
+                      static_cast<std::streamsize>(save_bytes.size()));
+  }
+  {
+    const std::filesystem::path meta_path =
+        metadata_path.empty() ? std::filesystem::path(save_path.string() + ".met") : metadata_path;
+    std::ofstream meta_handle(meta_path, std::ios::binary | std::ios::trunc);
+    if (!meta_handle) {
+      throw SaveGameError("cannot open metadata output: " + meta_path.string());
+    }
+    meta_handle.write(reinterpret_cast<const char*>(metadata_bytes.data()),
+                      static_cast<std::streamsize>(metadata_bytes.size()));
+  }
+  return save_bytes.size();
 }
 
 namespace {

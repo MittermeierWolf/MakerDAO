@@ -740,6 +740,517 @@ def read_profile(path: str | Path) -> ProfileData:
     )
 
 
+@dataclass
+class _GffTemplate:
+    """Small GFF4 template definition used by the from-scratch save writer."""
+
+    label: int = 0
+    fields: list[tuple[int, object, int]] = field(default_factory=list)
+    index: int = -1
+    size: int = 0
+    compiled: list[tuple[int, int, int, int, int, "_GffTemplate | None"]] = field(
+        default_factory=list
+    )
+
+    def add(self, label: int, type_spec: object, flags: int = 0) -> "_GffTemplate":
+        self.fields.append((label, type_spec, flags))
+        return self
+
+
+def _compile_gff4_schema(root: _GffTemplate) -> list[_GffTemplate]:
+    templates: list[_GffTemplate] = []
+    lookup: dict[int, int] = {}
+
+    def register(template: _GffTemplate) -> int:
+        key = id(template)
+        if key in lookup:
+            return lookup[key]
+        index = len(templates)
+        lookup[key] = index
+        template.index = index
+        templates.append(template)
+        for _, type_spec, _ in template.fields:
+            if isinstance(type_spec, _GffTemplate):
+                register(type_spec)
+        return index
+
+    register(root)
+    if templates[0] is not root:
+        raise SaveGameError("root template must be template 0")
+
+    sizes: dict[int, int] = {}
+
+    def compute_size(template: _GffTemplate) -> int:
+        key = id(template)
+        if key in sizes:
+            return sizes[key]
+        offset = 0
+        for _, type_spec, flags in template.fields:
+            if isinstance(type_spec, _GffTemplate):
+                field_size = 4 if (flags & gff4.FLAG_LIST) else compute_size(type_spec)
+            elif type_spec == 17:
+                field_size = 8
+            elif type_spec == 14:
+                field_size = 4
+            else:
+                field_size = gff4.TYPE_SIZES[int(type_spec)]
+            align = min(4, field_size)
+            offset = (offset + align - 1) // align * align + field_size
+        sizes[key] = (offset + 3) // 4 * 4
+        template.size = sizes[key]
+        return template.size
+
+    for template in templates:
+        compute_size(template)
+
+    for template in templates:
+        offset = 0
+        compiled: list[tuple[int, int, int, int, int, "_GffTemplate | None"]] = []
+        for label, type_spec, flags in template.fields:
+            child: _GffTemplate | None = None
+            if isinstance(type_spec, _GffTemplate):
+                child = type_spec
+                code = child.index
+                field_size = 4 if (flags & gff4.FLAG_LIST) else child.size
+            elif type_spec == 17:
+                code = 17
+                field_size = 8
+            elif type_spec == 14:
+                code = 14
+                field_size = 4
+            else:
+                code = int(type_spec)
+                field_size = gff4.TYPE_SIZES[code]
+            align = min(4, field_size)
+            offset = (offset + align - 1) // align * align
+            compiled.append((label, code, flags, offset, field_size, child))
+            offset += field_size
+        template.compiled = compiled
+    return templates
+
+
+def _encode_gff4(
+    root: _GffTemplate,
+    root_values: dict[int, object],
+    file_type: str,
+    type_version: str = "V1.1",
+) -> bytes:
+    """Serialize a schema and values into a GFF V4.0 payload.
+
+    This is the inverse of the subset of GFF4 used by SAVE and SVMT: inline
+    structs, inline struct lists, pointer strings and the fixed tlkString
+    (string-ref + pointer to a length-prefixed UTF-16 string) used by save
+    files.  Layout is deterministic and mirrored by ``savegame.cpp``.
+    """
+
+    templates = _compile_gff4_schema(root)
+    template_count = len(templates)
+    field_count = sum(len(template.compiled) for template in templates)
+    field_offset = 0x1C + 16 * template_count
+    data_offset = (field_offset + 12 * field_count + 3) // 4 * 4
+    if len(file_type) != 4 or len(type_version) != 4:
+        raise SaveGameError("GFF4 file/type version must be four ASCII characters")
+
+    header = bytearray(
+        b"GFF " + b"V4.0" + b"PC  " + file_type.encode("ascii") + type_version.encode("ascii")
+    )
+    header += struct.pack("<II", template_count, data_offset)
+    template_table = bytearray()
+    declaration_table = bytearray()
+    next_field_offset = field_offset
+    for template in templates:
+        has_fields = bool(template.compiled)
+        template_table += struct.pack(">I", template.label)
+        template_table += struct.pack(
+            "<III",
+            len(template.compiled),
+            next_field_offset if has_fields else 0xFFFFFFFF,
+            template.size,
+        )
+        if has_fields:
+            next_field_offset += 12 * len(template.compiled)
+    for template in templates:
+        for label, code, flags, offset, _, _ in template.compiled:
+            declaration_table += struct.pack("<III", label, (flags << 16) | code, offset)
+
+    data = bytearray(templates[0].size)
+    cursor = len(data)
+
+    def ensure(end: int) -> None:
+        nonlocal cursor
+        if end > len(data):
+            data.extend(b"\x00" * (end - len(data)))
+        if end > cursor:
+            cursor = end
+
+    def alloc(size: int) -> int:
+        nonlocal cursor
+        cursor = (cursor + 3) // 4 * 4
+        start = cursor
+        ensure(start + size)
+        return start
+
+    def add_string(text: str) -> int:
+        if not text:
+            return 0xFFFFFFFF
+        encoded = text.encode("utf-16-le")
+        units = len(encoded) // 2
+        start = alloc(4 + len(encoded))
+        struct.pack_into("<I", data, start, units)
+        data[start + 4 : start + 4 + len(encoded)] = encoded
+        return start
+
+    def write_struct(template_index: int, base: int, values: dict[int, object]) -> None:
+        template = templates[template_index]
+        for label, code, flags, offset, _, child in template.compiled:
+            absolute = base + offset
+            if child is not None:
+                if flags & gff4.FLAG_LIST:
+                    entries = values.get(label) or []
+                    if not entries:
+                        ensure(absolute + 4)
+                        struct.pack_into("<I", data, absolute, 0xFFFFFFFF)
+                        continue
+                    block = alloc(4 + len(entries) * child.size)
+                    ensure(absolute + 4)
+                    struct.pack_into("<I", data, absolute, block)
+                    struct.pack_into("<I", data, block, len(entries))
+                    for index, entry in enumerate(entries):
+                        write_struct(child.index, block + 4 + index * child.size, entry)
+                else:
+                    write_struct(child.index, absolute, values.get(label) or {})
+                continue
+            if code == 14:
+                pointer = add_string(str(values.get(label, "") or ""))
+                ensure(absolute + 4)
+                struct.pack_into("<I", data, absolute, pointer)
+                continue
+            if code == 17:
+                raw = values.get(label)
+                if isinstance(raw, tuple):
+                    strref, text = raw
+                elif isinstance(raw, dict):
+                    strref, text = raw.get("strref", 0), raw.get("text", "")
+                else:
+                    strref, text = 0, str(raw or "")
+                pointer = add_string(str(text or ""))
+                ensure(absolute + 8)
+                struct.pack_into("<II", data, absolute, int(strref or 0), pointer)
+                continue
+            value = values.get(label, 0)
+            if code == 0:
+                ensure(absolute + 1)
+                struct.pack_into("<B", data, absolute, int(value) & 0xFF)
+            elif code == 2:
+                ensure(absolute + 2)
+                struct.pack_into("<H", data, absolute, int(value) & 0xFFFF)
+            elif code == 4:
+                ensure(absolute + 4)
+                struct.pack_into("<I", data, absolute, int(value) & 0xFFFFFFFF)
+            elif code == 5:
+                ensure(absolute + 4)
+                struct.pack_into("<i", data, absolute, int(value))
+            elif code == 8:
+                ensure(absolute + 4)
+                struct.pack_into("<f", data, absolute, float(value))
+            elif code == 10:
+                values3 = list(value)
+                ensure(absolute + 12)
+                struct.pack_into("<3f", data, absolute, *[float(x) for x in values3[:3]])
+            elif code == 13:
+                values4 = list(value)
+                ensure(absolute + 16)
+                struct.pack_into("<4f", data, absolute, *[float(x) for x in values4[:4]])
+            else:
+                raise SaveGameError(f"unsupported save scalar type {code}")
+
+    write_struct(0, 0, root_values)
+    padding = data_offset - (field_offset + 12 * field_count)
+    return bytes(header + template_table + declaration_table + b"\x00" * padding + data)
+
+
+def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
+    version = _GffTemplate().add(SAVE_CHEAT_USED, 0).add(SAVE_BUILD_NUMBER, 5).add(
+        SAVE_VERSION_INTERNAL, 5
+    )
+    campaign = _GffTemplate().add(CAMPAIGN_RESOURCE, 14)
+
+    appearance = (
+        _GffTemplate()
+        .add(APPEARANCE_TYPE, 5)
+        .add(APPEARANCE_GENDER, 0)
+        .add(APPEARANCE_MORPH_NAME, 14)
+    )
+    player = (
+        _GffTemplate()
+        .add(OBJECT_TEMPLATE_RESREF, 14)
+        .add(OBJECT_POSITION, 10)
+        .add(OBJECT_ORIENTATION, 13)
+        .add(OBJECT_ID, 5)
+        .add(OBJECT_NAME, 17)
+        .add(OBJECT_ACTIVE, 0)
+        .add(PLAYER_APPEARANCE, appearance, gff4.FLAG_STRUCT)
+        .add(PLAYER_SOUND_SET, 14)
+        .add(OBJECT_PLOT, 0)
+    )
+    player_section = (
+        _GffTemplate()
+        .add(PLAYER_CHAR_CHAR, player, gff4.FLAG_STRUCT)
+        .add(PLAYER_MAP_ZOOM, 8)
+        .add(PLAYER_MAP_LEGEND, 0)
+        .add(PLAYER_TIME_PLAYED, 5)
+    )
+
+    plot_entry = (
+        _GffTemplate()
+        .add(PLOT_GUID, 14)
+        .add(PLOT_FLAGS_1, 4)
+        .add(PLOT_FLAGS_2, 4)
+        .add(PLOT_FLAGS_3, 4)
+        .add(PLOT_FLAGS_4, 4)
+    )
+    plot_manager = _GffTemplate().add(
+        PLOT_LIST, plot_entry, gff4.FLAG_LIST | gff4.FLAG_STRUCT
+    )
+    party = (
+        _GffTemplate()
+        .add(PARTY_LEADER, 4)
+        .add(PARTY_SELECTED_CHARACTER, 4)
+        .add(PARTY_MONEY, 5)
+        .add(PARTY_PLOT_MANAGER, plot_manager, gff4.FLAG_STRUCT)
+    )
+
+    placeable = (
+        _GffTemplate()
+        .add(OBJECT_TEMPLATE_RESREF, 14)
+        .add(OBJECT_POSITION, 10)
+        .add(OBJECT_ORIENTATION, 13)
+        .add(OBJECT_ID, 5)
+        .add(PLACEABLE_STATE, 5)
+        .add(PLACEABLE_USABLE, 0)
+        .add(OBJECT_ACTIVE, 0)
+        .add(OBJECT_TAG, 14)
+        .add(OBJECT_PLOT, 0)
+    )
+    creature = (
+        _GffTemplate()
+        .add(OBJECT_TEMPLATE_RESREF, 14)
+        .add(OBJECT_POSITION, 10)
+        .add(OBJECT_ORIENTATION, 13)
+        .add(OBJECT_ID, 5)
+        .add(OBJECT_ACTIVE, 0)
+        .add(OBJECT_TAG, 14)
+        .add(OBJECT_PLOT, 0)
+        .add(CREATURE_HEALTH, 5)
+        .add(CREATURE_MAX_HEALTH, 5)
+        .add(OBJECT_RANK, 4)
+        .add(CREATURE_GROUP, 4)
+        .add(CREATURE_TEAM, 5)
+    )
+    waypoint = (
+        _GffTemplate()
+        .add(OBJECT_POSITION, 10)
+        .add(OBJECT_ORIENTATION, 13)
+        .add(OBJECT_ID, 5)
+        .add(OBJECT_ACTIVE, 0)
+        .add(OBJECT_TAG, 14)
+        .add(WAYPOINT_MAP_NOTE, 0)
+        .add(WAYPOINT_MAP_NOTE_ENABLED, 0)
+        .add(WAYPOINT_MAP_NOTE_TYPE, 4)
+    )
+    area = (
+        _GffTemplate()
+        .add(AREA_TEMPLATE_RESREF, 14)
+        .add(AREA_OBJECT_ID, 4)
+        .add(AREA_PLACEABLES, placeable, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
+        .add(AREA_CREATURES, creature, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
+        .add(AREA_WAYPOINTS, waypoint, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
+        .add(AREA_MIN_CREATURE_IMPORTANCE, 5)
+    )
+
+    root = (
+        _GffTemplate()
+        .add(16000, campaign, gff4.FLAG_STRUCT)
+        .add(AREA_LIST, area, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
+        .add(PLAYER_CHAR, player_section, gff4.FLAG_STRUCT)
+        .add(PARTY_LIST, party, gff4.FLAG_STRUCT)
+        .add(SAVE_VERSION, version, gff4.FLAG_STRUCT)
+    )
+    schemas = {
+        "version": version,
+        "campaign": campaign,
+        "appearance": appearance,
+        "player": player,
+        "player_section": player_section,
+        "plot_entry": plot_entry,
+        "plot_manager": plot_manager,
+        "party": party,
+        "placeable": placeable,
+        "creature": creature,
+        "waypoint": waypoint,
+        "area": area,
+    }
+    return root, schemas
+
+
+def _metadata_schema() -> _GffTemplate:
+    return (
+        _GffTemplate()
+        .add(META_DESCRIPTION, 14)
+        .add(META_AREA_NAME, 14)
+        .add(META_TIME_PLAYED, 5)
+        .add(META_LEVEL, 5)
+        .add(META_CLASS, 5)
+        .add(META_GENDER, 5)
+        .add(META_RACE, 5)
+        .add(META_BACKGROUND, 5)
+        .add(META_NAME, 14)
+        .add(META_SAVE_NAME, 14)
+        .add(META_MODULE_LIST, 14)
+        .add(META_MODULE_OVERRIDE_LIST, 14)
+    )
+
+
+def build_metadata_bytes(metadata: SaveMetadata) -> bytes:
+    """Serialize a fresh SVMT `.met` metadata file (same schema as retail)."""
+
+    values = {
+        META_DESCRIPTION: metadata.description,
+        META_AREA_NAME: metadata.area_name,
+        META_TIME_PLAYED: metadata.time_played,
+        META_LEVEL: metadata.level,
+        META_CLASS: metadata.class_id,
+        META_GENDER: metadata.gender,
+        META_RACE: metadata.race,
+        META_BACKGROUND: metadata.background,
+        META_NAME: metadata.name,
+        META_SAVE_NAME: metadata.save_name,
+        META_MODULE_LIST: metadata.module_list,
+        META_MODULE_OVERRIDE_LIST: metadata.module_override_list,
+    }
+    return _encode_gff4(_metadata_schema(), values, "SVMT", "V1.1")
+
+
+def build_save_bytes(save: SaveGame) -> bytes:
+    """Serialize a complete SAVE V1.1 GFF4 from the model, without a base save.
+
+    Used for a New Game session that has no loaded save to patch.  The layout
+    uses the same root field ids and nested field types as retail saves, but
+    only carries the gameplay fields this runtime understands; engine-only
+    campaign/world/journal blocks are omitted.
+    """
+
+    root, _ = _save_schema()
+    player = save.player
+    areas: list[dict[int, object]] = []
+    for area in save.areas:
+        placeables = []
+        for item in area.placeables:
+            placeables.append(
+                {
+                    OBJECT_TEMPLATE_RESREF: item.template_resref,
+                    OBJECT_POSITION: list(item.position),
+                    OBJECT_ORIENTATION: list(item.orientation),
+                    OBJECT_ID: item.object_id,
+                    PLACEABLE_STATE: item.state,
+                    PLACEABLE_USABLE: 1 if item.usable else 0,
+                    OBJECT_ACTIVE: 1 if item.active else 0,
+                    OBJECT_TAG: item.tag,
+                    OBJECT_PLOT: 1 if item.plot else 0,
+                }
+            )
+        creatures = []
+        for item in area.creatures:
+            creatures.append(
+                {
+                    OBJECT_TEMPLATE_RESREF: item.template_resref,
+                    OBJECT_POSITION: list(item.position),
+                    OBJECT_ORIENTATION: list(item.orientation),
+                    OBJECT_ID: item.object_id,
+                    OBJECT_ACTIVE: 1 if item.active else 0,
+                    OBJECT_TAG: item.tag,
+                    OBJECT_PLOT: 1 if item.plot else 0,
+                    CREATURE_HEALTH: item.health,
+                    CREATURE_MAX_HEALTH: item.max_health,
+                    OBJECT_RANK: item.rank,
+                    CREATURE_GROUP: item.group_id,
+                    CREATURE_TEAM: item.team_id,
+                }
+            )
+        waypoints = []
+        for item in area.waypoints:
+            waypoints.append(
+                {
+                    OBJECT_POSITION: list(item.position),
+                    OBJECT_ORIENTATION: list(item.orientation),
+                    OBJECT_ID: item.object_id,
+                    OBJECT_ACTIVE: 1 if item.active else 0,
+                    OBJECT_TAG: item.tag,
+                    WAYPOINT_MAP_NOTE: 1 if item.map_note else 0,
+                    WAYPOINT_MAP_NOTE_ENABLED: 1 if item.map_note_enabled else 0,
+                    WAYPOINT_MAP_NOTE_TYPE: item.map_note_type,
+                }
+            )
+        areas.append(
+            {
+                AREA_TEMPLATE_RESREF: area.resref,
+                AREA_OBJECT_ID: area.object_id,
+                AREA_PLACEABLES: placeables,
+                AREA_CREATURES: creatures,
+                AREA_WAYPOINTS: waypoints,
+                AREA_MIN_CREATURE_IMPORTANCE: area.min_creature_importance,
+            }
+        )
+
+    plots = sorted(save.plot_flags, key=lambda item: item.guid.lower())
+    plot_values = [
+        {
+            PLOT_GUID: item.guid,
+            PLOT_FLAGS_1: item.words[0] & 0xFFFFFFFF,
+            PLOT_FLAGS_2: item.words[1] & 0xFFFFFFFF,
+            PLOT_FLAGS_3: item.words[2] & 0xFFFFFFFF,
+            PLOT_FLAGS_4: item.words[3] & 0xFFFFFFFF,
+        }
+        for item in plots
+    ]
+    values = {
+        16000: {CAMPAIGN_RESOURCE: save.campaign_resource},
+        AREA_LIST: areas,
+        PLAYER_CHAR: {
+            PLAYER_CHAR_CHAR: {
+                OBJECT_TEMPLATE_RESREF: player.template_resref,
+                OBJECT_POSITION: list(player.position),
+                OBJECT_ORIENTATION: list(player.orientation),
+                OBJECT_ID: player.object_id,
+                OBJECT_NAME: (player.name_strref, player.name),
+                OBJECT_ACTIVE: 1 if player.active else 0,
+                PLAYER_APPEARANCE: {
+                    APPEARANCE_TYPE: player.appearance_type,
+                    APPEARANCE_GENDER: player.appearance_gender,
+                    APPEARANCE_MORPH_NAME: player.appearance_morph_name,
+                },
+                PLAYER_SOUND_SET: player.sound_set,
+                OBJECT_PLOT: 0,
+            },
+            PLAYER_MAP_ZOOM: player.map_zoom,
+            PLAYER_MAP_LEGEND: player.map_legend,
+            PLAYER_TIME_PLAYED: player.time_played,
+        },
+        PARTY_LIST: {
+            PARTY_LEADER: save.party_leader_id,
+            PARTY_SELECTED_CHARACTER: save.selected_character_id,
+            PARTY_MONEY: save.money,
+            PARTY_PLOT_MANAGER: {PLOT_LIST: plot_values},
+        },
+        SAVE_VERSION: {
+            SAVE_CHEAT_USED: 1 if save.cheat_used else 0,
+            SAVE_BUILD_NUMBER: save.version_build,
+            SAVE_VERSION_INTERNAL: save.version_internal,
+        },
+    }
+    return _encode_gff4(root, values, "SAVE", "V1.1")
+
+
 def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
     """Patch gameplay values into an existing GFF4 save byte buffer.
 

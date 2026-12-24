@@ -97,12 +97,74 @@ void test_plot_words_and_missing_area() {
   CHECK(threw);
 }
 
+void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
+  auto save = manual_save();
+  save.unread_codex.clear();
+  save.areas[0].area_map.clear();
+  save.areas[0].rooms_viewed.clear();
+  save.player.template_resref = "default_player";
+  save.player.position = {1.0, 2.0, 3.0};
+  save.player.orientation = {0.0, 0.0, 0.0, 1.0};
+  save.player.object_id = 42;
+  save.player.name = "Tester";
+  save.player.name_strref = 7;
+  save.player.active = true;
+  save.player.appearance_type = 3;
+  save.player.appearance_gender = 2;
+  save.player.appearance_morph_name.clear();
+  save.player.sound_set = "ss_pc_fdwarf_sultry";
+  save.player.map_zoom = 1.0;
+  save.player.map_legend = 0;
+  save.player.time_played = 9;
+  save.areas[0].placeables = {
+      {"test_door", {4.0, 5.0, 6.0}, {0.0, 0.0, 0.0, 1.0}, 10, 2, true, true, "", false}};
+  save.plot_flags = {{"BBBB", {2, 0, 0, 0}}, {"AAAA", {1, 0, 0, 0}}};
+  dao::content::SaveMetadata metadata;
+  metadata.description = "Story";
+  metadata.area_name = "Test Area";
+  metadata.time_played = 42;
+  metadata.level = 2;
+  metadata.class_id = 1;
+  metadata.gender = 2;
+  metadata.race = 1;
+  metadata.background = 5;
+  metadata.name = "Tester";
+  metadata.save_name = "Name";
+  metadata.module_list = "single player;";
+  metadata.module_override_list = "SP;";
+  const auto payload = dao::content::build_save_bytes(save);
+  const auto meta_bytes = dao::content::build_metadata_bytes(metadata);
+  const auto fnv64 = [](const std::vector<std::byte>& data) {
+    std::uint64_t value = 0xCBF29CE484222325ULL;
+    for (const auto item : data) {
+      value ^= static_cast<std::uint8_t>(item);
+      value *= 0x100000001B3ULL;
+    }
+    return value;
+  };
+  CHECK(payload.size() == 1516);
+  CHECK(fnv64(payload) == 0x53229D0EDBF119C3ULL);
+  CHECK(meta_bytes.size() == 346);
+  CHECK(fnv64(meta_bytes) == 0xC1EECDD1BACF2F5BULL);
+  const auto parsed = dao::content::parse_save_bytes(payload, metadata);
+  CHECK(parsed.version_build == 13263 && parsed.version_internal == 1);
+  CHECK(parsed.campaign_resource == "single player");
+  CHECK(parsed.player.name == "Tester" && parsed.player.object_id == 42);
+  CHECK(parsed.area().resref == "test_area" && parsed.area().placeables.size() == 1);
+  CHECK(parsed.plot_flags.size() == 2 && parsed.plot_flags[0].guid == "AAAA");
+  const auto parsed_meta =
+      dao::content::SaveMetadata::parse_bytes(meta_bytes, "memory");
+  CHECK(parsed_meta.save_name == "Name" && parsed_meta.level == 2 &&
+        parsed_meta.background == 5 && parsed_meta.description == "Story");
+}
+
 }  // namespace
 
 int main() {
   try {
     test_canonical_lines();
     test_plot_words_and_missing_area();
+    test_fresh_save_writer_roundtrip_and_cross_language_digest();
   } catch (const std::exception& error) {
     std::cerr << "savegame tests failed: " << error.what() << '\n';
     return 1;

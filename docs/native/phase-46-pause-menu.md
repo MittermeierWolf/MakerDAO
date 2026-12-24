@@ -104,6 +104,11 @@
 
 ## Open
 
-- Persist user-entered save names into `.met`; support saving without a loaded
-  base save; wire Delete Save/Options/Profile/character-select; add in-game
-  loading after Load Game beyond the viewer relaunch; pause during cutscenes.
+- Wire Delete Save/Options/Profile/character-select; add in-game loading after
+  Load Game beyond the viewer relaunch; pause during cutscenes.
+- Save-name overwrite prompt and creature health / journal / codex persistence
+  for New Game saves (the minimal writer only carries the fields documented
+  above).
+- RollOver/Down button artwork and FocusManager state (next fix, based on
+  `mainmenu.gfx` char38/31/35 animation and the `_apply` color-transform parser
+  fix).

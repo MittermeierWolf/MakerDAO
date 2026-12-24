@@ -146,6 +146,17 @@ struct SaveGame {
 [[nodiscard]] std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base,
                                                       const SaveGame& save);
 
+/// Serialize a fresh SVMT `.met` metadata file (same field schema as retail).
+[[nodiscard]] std::vector<std::byte> build_metadata_bytes(const SaveMetadata& metadata);
+
+/// Serialize a complete SAVE V1.1 GFF4 from the model without a base save.
+[[nodiscard]] std::vector<std::byte> build_save_bytes(const SaveGame& save);
+
+/// Write a fresh from-scratch save plus its SVMT metadata (New Game session).
+[[nodiscard]] std::size_t write_new_save(const std::filesystem::path& save_path,
+                                         const std::filesystem::path& metadata_path,
+                                         const SaveGame& save, const SaveMetadata& metadata);
+
 /// Write the patched save and copy the sibling ``.met`` unchanged when present.
 /// Returns the ``.das`` byte count.
 [[nodiscard]] std::size_t write_save(const std::filesystem::path& base_path,
