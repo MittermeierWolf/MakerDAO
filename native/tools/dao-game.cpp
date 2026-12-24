@@ -71,17 +71,33 @@ struct Origin {
   /// (``chargenmorphcfg.xml``; the first human/elf/dwarf male preset is the
   /// game's default face/hair/facial-hair recipe).
   const char* player_morph;
+  /// Origin intro cut (area-scoped cinematic played after the universal
+  /// game_intro.cut; extracted from the cut resources by area/resref).
+  const char* intro_cut;
 };
 
 constexpr Origin kOrigins[] = {
-    {"Human Noble", "bhn100ar_castle_cousland", "player_placeholder_human_m", "HM_CPS_P01.mop"},
-    {"Dalish Elf", "bed200ar_dalish_camp", "player_placeholder_elf_m", "EM_CPS_P01.mop"},
-    {"City Elf", "den300ar_elven_alienage", "player_placeholder_elf_m", "EM_CPS_P01.mop"},
-    {"Mage", "bhm500ar_tower_harrowing", "player_placeholder_human_m", "HM_CPS_P01.mop"},
-    {"Dwarf Noble", "bdn120ar_royal_palace", "player_placeholder_dwarf_m", "DM_CPS_P01.mop"},
-    {"Dwarf Commoner", "bdc200ar_slums", "player_placeholder_dwarf_m", "DM_CPS_P01.mop"},
+    {"Human Noble", "bhn100ar_castle_cousland", "player_placeholder_human_m", "HM_CPS_P01.mop",
+     "bhn100cs_intro.cut"},
+    {"Dalish Elf", "bed200ar_dalish_camp", "player_placeholder_elf_m", "EM_CPS_P01.mop", ""},
+    {"City Elf", "den300ar_elven_alienage", "player_placeholder_elf_m", "EM_CPS_P01.mop", ""},
+    {"Mage", "bhm500ar_tower_harrowing", "player_placeholder_human_m", "HM_CPS_P01.mop",
+     "bhmcs_intro.cut"},
+    {"Dwarf Noble", "bdn120ar_royal_palace", "player_placeholder_dwarf_m", "DM_CPS_P01.mop",
+     "bdncs_intro.cut"},
+    {"Dwarf Commoner", "bdc200ar_slums", "player_placeholder_dwarf_m", "DM_CPS_P01.mop",
+     "bdccs_intro.cut"},
 };
 constexpr int kOriginCount = static_cast<int>(sizeof(kOrigins) / sizeof(kOrigins[0]));
+
+[[nodiscard]] std::string origin_intro_cut_for_area(const std::string& area) {
+  for (const auto& origin : kOrigins) {
+    if (area == origin.area && origin.intro_cut != nullptr && *origin.intro_cut != '\0') {
+      return origin.intro_cut;
+    }
+  }
+  return {};
+}
 
 enum class Screen { Menu, Origins, SaveSelect };
 
@@ -1174,7 +1190,8 @@ int main(int argc, char** argv) {
   const auto run_viewer = [&](SDL_Window*& target_window,
                               const std::string& target,
                               const std::string& player_template, const std::string& morph,
-                              const std::string& save_path, const std::string& character) -> bool {
+                              const std::string& save_path, const std::string& character,
+                              bool new_game, const std::string& origin_intro_cut) -> bool {
     if (dry_run) {
       const std::string line =
           launch_command(target, player_template, morph, save_path, character);
@@ -1187,6 +1204,7 @@ int main(int argc, char** argv) {
     std::string next_save = save_path;
     std::string next_character = character;
     const bool trace = std::getenv("DAO_TRACE_VIEWER") != nullptr;
+    bool intro_played = !new_game;
     for (;;) {
       if (trace) {
         std::printf("dao-game: run_viewer loop area='%s' save='%s'\n", next_area.c_str(),
@@ -1199,11 +1217,21 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
       }
       const auto invoke = [&](bool use_gpu, int& status,
-                              dao::runtime::AreaTransitionOutcome& transition) {
+                              dao::runtime::AreaTransitionOutcome& transition,
+                              const std::string& cut_name = std::string()) {
         std::vector<std::string> arguments;
         arguments.push_back(viewer.string());
         arguments.push_back(root.string());
-        if (!next_save.empty()) {
+        if (!cut_name.empty()) {
+          // Standalone cutscene pass (new-game intro).  --cut-once exits when
+          // the cut reaches its RunTime instead of looping it.
+          arguments.push_back("--area");
+          arguments.push_back(next_area);
+          arguments.push_back("--cut");
+          arguments.push_back(cut_name);
+          arguments.push_back("--interactive");
+          arguments.push_back("--cut-once");
+        } else if (!next_save.empty()) {
           arguments.push_back("--load-save");
           arguments.push_back(next_save);
         } else {
@@ -1216,20 +1244,28 @@ int main(int argc, char** argv) {
           arguments.push_back("--player");
           arguments.push_back(player_template);
         }
-        if (!morph.empty()) {
-          arguments.push_back("--player-morph");
-          arguments.push_back(morph);
+        if (cut_name.empty()) {
+          if (!morph.empty()) {
+            arguments.push_back("--player-morph");
+            arguments.push_back(morph);
+          }
+          if (!next_character.empty()) {
+            arguments.push_back("--character");
+            arguments.push_back(next_character);
+          }
+          if (new_game && intro_played && !origin_intro_cut.empty()) {
+            // The origin intro cutscene moved its bound courtyard actors:
+            // apply FinalPos/FinalOri to the ARE rows before gameplay.
+            arguments.push_back("--apply-cut-final");
+            arguments.push_back(origin_intro_cut);
+          }
+          arguments.push_back("--rooms");
+          arguments.push_back("--props");
+          arguments.push_back("--interactive");
+          // The game starts on foot with the playable character, not detached
+          // fly camera; F still toggles free-fly inside the viewer.
+          arguments.push_back("--walk");
         }
-        if (!next_character.empty()) {
-          arguments.push_back("--character");
-          arguments.push_back(next_character);
-        }
-        arguments.push_back("--rooms");
-        arguments.push_back("--props");
-        arguments.push_back("--interactive");
-        // The game starts on foot with the playable character, not detached
-        // fly camera; F still toggles free-fly inside the viewer.
-        arguments.push_back("--walk");
         arguments.push_back("--width");
         arguments.push_back(std::to_string(width));
         arguments.push_back("--height");
@@ -1249,6 +1285,33 @@ int main(int argc, char** argv) {
       };
       int status = 0;
       dao::runtime::AreaTransitionOutcome transition;
+      if (!intro_played && next_save.empty()) {
+        intro_played = true;
+        std::vector<std::string> intro_cuts{"game_intro.cut"};
+        if (!origin_intro_cut.empty()) {
+          intro_cuts.push_back(origin_intro_cut);
+        }
+        for (const auto& cut_name : intro_cuts) {
+          std::printf("dao-game: playing new-game intro cut %s\n", cut_name.c_str());
+          std::fflush(stdout);
+          transition = {};
+          invoke(gpu, status, transition, cut_name);
+          if (gpu && status != 0 && status != 2) {
+            std::printf("dao-game: GPU intro cut failed (status %d); retrying with software\n",
+                        status);
+            std::fflush(stdout);
+            gpu = false;
+            transition = {};
+            invoke(false, status, transition, cut_name);
+          }
+          if (status != 0) {
+            std::printf("dao-game: intro cut %s failed with status %d\n", cut_name.c_str(),
+                        status);
+            std::fflush(stdout);
+            break;
+          }
+        }
+      }
       invoke(gpu, status, transition);
       if (trace) {
         std::printf("dao-game: viewer returned status=%d load_save='%s' return=%d area='%s'\n",
@@ -1408,6 +1471,7 @@ int main(int argc, char** argv) {
   std::string launch_morph;
   std::string launch_save;
   std::string launch_character;
+  std::string launch_intro_cut;
 
   dao::ui::SaveMenuState save_state;
   if (documents_dir.empty()) {
@@ -1656,6 +1720,9 @@ int main(int argc, char** argv) {
             launch_player = player;
             launch_morph = player_morph;
             launch_character = allocate_character_folder();
+            launch_intro_cut = kOrigins[origin].intro_cut != nullptr
+                                   ? kOrigins[origin].intro_cut
+                                   : std::string();
             launch_requested = true;
             running = false;
           }
@@ -1699,6 +1766,7 @@ int main(int argc, char** argv) {
                 launch_player = player;
                 launch_morph = player_morph;
                 launch_character = allocate_character_folder();
+                launch_intro_cut = origin_intro_cut_for_area(launch_area);
                 launch_requested = true;
                 running = false;
                 break;
@@ -1816,7 +1884,7 @@ int main(int argc, char** argv) {
     }
     const bool returned_to_menu =
         run_viewer(window, launch_area, launch_player, launch_morph, launch_save,
-                   launch_character);
+                   launch_character, launch_save.empty(), launch_intro_cut);
     if (!returned_to_menu) {
       break;
     }

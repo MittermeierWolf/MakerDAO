@@ -133,6 +133,7 @@ _T_LINK_ACTOR_TARGET = 0x15FE
 _T_LINK_ACTOR_NODE = 0x15FF
 _T_SOUND = 0x1626
 _T_VISIBLE = 0x1630
+_T_PLAY_MOVIE = 0x166C
 _T_DRAW_WEAPON_MAIN = 0x1662
 _T_DRAW_WEAPON_OFF = 0x1663
 _T_GORE = 0x1676
@@ -223,8 +224,10 @@ class CutTrack:
     vo_bank: str = ""
     fa_head_move: int = 0
     no_vo_in_game: int = 0
-    # ActionSound / ActionChangeVisibility / ActionHeadtracking / Link / DrawWeapon
+    # ActionSound / ActionPlayMovie / ActionChangeVisibility / ActionHeadtracking /
+    # Link / DrawWeapon
     sound: str = ""
+    movie: str = ""
     visible: int = 0
     headtrack_target: int = -1
     headtrack_speed: float = 1.0
@@ -448,6 +451,7 @@ def _read_track(track: object) -> CutTrack | None:
         fa_head_move=_int(track.get(_T_FA_HEAD_MOVE)),
         no_vo_in_game=_int(track.get(_T_NO_VO_INGAME)),
         sound=_text(track.get(_T_SOUND)),
+        movie=_text(track.get(_T_PLAY_MOVIE)),
         visible=_int(track.get(_T_VISIBLE)),
         headtrack_target=_int(track.get(_T_HEADTRACK_TARGET), -1),
         headtrack_speed=_float(track.get(_T_HEADTRACK_SPEED), 1.0),
@@ -644,6 +648,7 @@ def canonical_bytes(scene: CutScene) -> bytes:
             put_str(track.lipsync_set)
             put_str(track.vo_bank)
             put_str(track.sound)
+            put_str(track.movie)
             put_int(track.visible)
             put_int(track.headtrack_target)
             put_float(track.headtrack_speed)

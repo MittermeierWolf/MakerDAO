@@ -91,8 +91,10 @@ struct CutTrack {
   std::string vo_bank;
   int fa_head_move = 0;
   int no_vo_in_game = 0;
-  // ActionSound / ActionChangeVisibility / ActionHeadtracking / Link / DrawWeapon
+  // ActionSound / ActionPlayMovie / ActionChangeVisibility / ActionHeadtracking /
+  // Link / DrawWeapon
   std::string sound;
+  std::string movie;
   int visible = 0;
   int headtrack_target = -1;
   double headtrack_speed = 1.0;

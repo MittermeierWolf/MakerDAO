@@ -91,6 +91,7 @@ extern "C" {
 #include <libavutil/avutil.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/opt.h>
+#include <libswscale/swscale.h>
 #include <libswresample/swresample.h>
 }
 #endif
@@ -368,6 +369,13 @@ struct VoiceAudioOutput {
     SDL_QueueAudio(device, pcm.data(), static_cast<Uint32>(pcm.size() * sizeof(std::int16_t)));
   }
 
+  void enqueue(const std::vector<std::int16_t>& pcm) {
+    if (device == 0 || pcm.empty()) {
+      return;
+    }
+    SDL_QueueAudio(device, pcm.data(), static_cast<Uint32>(pcm.size() * sizeof(std::int16_t)));
+  }
+
   void stop() {
     if (device != 0) {
       SDL_ClearQueuedAudio(device);
@@ -495,6 +503,435 @@ struct VoiceAudioOutput {
   return {v[0] + 2.0 * (y * cz - z * cy), v[1] + 2.0 * (z * cx - x * cz),
           v[2] + 2.0 * (x * cy - y * cx)};
 }
+
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+// Bink movies referenced by cutscene action type 42 (ActionPlayMovie, field
+// 0x166C).  FFmpeg decodes the .bik payload; the cutscene timeline supplies
+// the local playback time (playback start = the track's Start time).
+[[nodiscard]] std::filesystem::path bink_movie_path(const std::filesystem::path& root,
+                                                    std::string name) {
+  if (name.find('.') == std::string::npos) {
+    name += ".bik";
+  }
+  const std::array<std::filesystem::path, 4> bases = {
+      root / "modules" / "single player" / "data" / "movies",
+      root / "packages" / "core" / "data" / "movies",
+      root / "modules" / "single player" / "addins",
+      root / "packages" / "core" / "data",
+  };
+  for (const auto& base : bases) {
+    const auto candidate = base / name;
+    std::error_code ec;
+    if (std::filesystem::exists(candidate, ec)) {
+      return candidate;
+    }
+  }
+  std::error_code ec;
+  if (std::filesystem::exists(root / name, ec)) {
+    return root / name;
+  }
+  return {};
+}
+
+class BikMovie {
+ public:
+  BikMovie() = default;
+  BikMovie(const BikMovie&) = delete;
+  BikMovie& operator=(const BikMovie&) = delete;
+
+  ~BikMovie() { close(); }
+
+  bool open(const std::filesystem::path& path) {
+    close();
+    if (path.empty()) {
+      return false;
+    }
+    if (avformat_open_input(&format_, path.string().c_str(), nullptr, nullptr) < 0 || format_ == nullptr) {
+      close();
+      return false;
+    }
+    if (avformat_find_stream_info(format_, nullptr) < 0) {
+      close();
+      return false;
+    }
+    video_stream_ = av_find_best_stream(format_, AVMEDIA_TYPE_VIDEO, -1, -1, &codec_def_, 0);
+    if (video_stream_ < 0) {
+      close();
+      return false;
+    }
+    stream_ = format_->streams[video_stream_];
+    codec_ = avcodec_alloc_context3(codec_def_);
+    if (codec_ == nullptr ||
+        avcodec_parameters_to_context(codec_, stream_->codecpar) < 0 ||
+        avcodec_open2(codec_, codec_def_, nullptr) < 0) {
+      close();
+      return false;
+    }
+    width_ = codec_->width;
+    height_ = codec_->height;
+    if (width_ <= 0 || height_ <= 0) {
+      close();
+      return false;
+    }
+    sws_ = sws_getContext(width_, height_, static_cast<AVPixelFormat>(codec_->pix_fmt), width_,
+                          height_, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+    frame_ = av_frame_alloc();
+    packet_ = av_packet_alloc();
+    if (sws_ == nullptr || frame_ == nullptr || packet_ == nullptr) {
+      close();
+      return false;
+    }
+    rgba_.resize(static_cast<std::size_t>(width_) * height_ * 4);
+    if (stream_->duration > 0) {
+      duration_ = static_cast<double>(stream_->duration) * av_q2d(stream_->time_base);
+    } else if (format_->duration > 0) {
+      duration_ = static_cast<double>(format_->duration) / AV_TIME_BASE;
+    } else {
+      duration_ = 0.0;
+    }
+    fps_numerator_ = stream_->avg_frame_rate.num;
+    fps_denominator_ = stream_->avg_frame_rate.den;
+    if (fps_numerator_ <= 0 || fps_denominator_ <= 0) {
+      const AVRational guessed = av_guess_frame_rate(format_, stream_, nullptr);
+      fps_numerator_ = guessed.num;
+      fps_denominator_ = guessed.den;
+    }
+    if (fps_numerator_ <= 0 || fps_denominator_ <= 0) {
+      fps_numerator_ = 30;
+      fps_denominator_ = 1;
+    }
+    return true;
+  }
+
+  void close() {
+    if (sws_ != nullptr) sws_freeContext(sws_);
+    sws_ = nullptr;
+    if (frame_ != nullptr) av_frame_free(&frame_);
+    frame_ = nullptr;
+    if (packet_ != nullptr) av_packet_free(&packet_);
+    packet_ = nullptr;
+    if (codec_ != nullptr) avcodec_free_context(&codec_);
+    codec_ = nullptr;
+    if (format_ != nullptr) avformat_close_input(&format_);
+    format_ = nullptr;
+    stream_ = nullptr;
+    video_stream_ = -1;
+    width_ = height_ = 0;
+    duration_ = 0.0;
+    frame_time_ = -1e9;
+    last_query_ = -1e9;
+    fallback_frames_ = 0;
+    have_image_ = false;
+    eof_ = false;
+    draining_ = false;
+  }
+
+  [[nodiscard]] bool is_open() const { return format_ != nullptr && codec_ != nullptr; }
+  [[nodiscard]] int width() const { return width_; }
+  [[nodiscard]] int height() const { return height_; }
+  [[nodiscard]] double duration() const { return duration_; }
+
+  bool seek(double target) {
+    if (!is_open()) {
+      return false;
+    }
+    const double clamped = std::max(0.0, target);
+    const std::int64_t timestamp =
+        static_cast<std::int64_t>(clamped / std::max(1e-9, av_q2d(stream_->time_base)));
+    if (av_seek_frame(format_, video_stream_, timestamp, AVSEEK_FLAG_BACKWARD) < 0) {
+      // Some Bink variants do not seek; restart from the first packet.
+      av_seek_frame(format_, video_stream_, 0, AVSEEK_FLAG_BACKWARD);
+      frame_time_ = -1e9;
+    }
+    avcodec_flush_buffers(codec_);
+    av_packet_unref(packet_);
+    av_frame_unref(frame_);
+    draining_ = false;
+    eof_ = false;
+    have_image_ = false;
+    frame_time_ = -1e9;
+    fallback_frames_ = 0;
+    return true;
+  }
+
+  // Decode the frame at or just before ``t`` seconds into an RGBA buffer.
+  bool image_at(double t, std::vector<std::uint8_t>& out_rgba, int& out_width,
+                int& out_height) {
+    if (!is_open() || rgba_.empty()) {
+      return false;
+    }
+    if (!have_image_ || t < last_query_ - 0.05 || t > frame_time_ + 2.0 ||
+        t + 1.0 < frame_time_) {
+      seek(std::max(0.0, t - 0.001));
+    }
+    last_query_ = t;
+    while ((!have_image_ || frame_time_ < t - 1e-4) && !eof_) {
+      if (!decode_next()) {
+        break;
+      }
+    }
+    if (!have_image_) {
+      return false;
+    }
+    out_rgba = rgba_;
+    out_width = width_;
+    out_height = height_;
+    return true;
+  }
+
+ private:
+  bool decode_next() {
+    if (!is_open() || eof_) {
+      return false;
+    }
+    for (;;) {
+      if (!draining_) {
+        const int read = av_read_frame(format_, packet_);
+        if (read < 0) {
+          draining_ = true;
+          avcodec_send_packet(codec_, nullptr);
+        } else if (packet_->stream_index == video_stream_) {
+          const int sent = avcodec_send_packet(codec_, packet_);
+          av_packet_unref(packet_);
+          if (sent < 0) {
+            continue;
+          }
+          // fall through to receive below
+        } else {
+          av_packet_unref(packet_);
+          continue;
+        }
+      }
+      const int received = avcodec_receive_frame(codec_, frame_);
+      if (received == AVERROR(EAGAIN)) {
+        if (draining_) {
+          eof_ = true;
+          return false;
+        }
+        continue;
+      }
+      if (received == AVERROR_EOF) {
+        eof_ = true;
+        return false;
+      }
+      if (received < 0) {
+        eof_ = true;
+        return false;
+      }
+      std::uint8_t* destination[4] = {rgba_.data(), nullptr, nullptr, nullptr};
+      int strides[4] = {width_ * 4, 0, 0, 0};
+      sws_scale(sws_, frame_->data, frame_->linesize, 0, height_, destination, strides);
+      const std::int64_t raw_pts = frame_->best_effort_timestamp;
+      if (raw_pts != AV_NOPTS_VALUE) {
+        frame_time_ = static_cast<double>(raw_pts) * av_q2d(stream_->time_base);
+      } else {
+        frame_time_ = static_cast<double>(fallback_frames_) *
+                      static_cast<double>(fps_denominator_) /
+                      static_cast<double>(fps_numerator_);
+      }
+      ++fallback_frames_;
+      have_image_ = true;
+      av_frame_unref(frame_);
+      return true;
+    }
+  }
+
+  AVFormatContext* format_ = nullptr;
+  AVCodecContext* codec_ = nullptr;
+  const AVCodec* codec_def_ = nullptr;
+  AVStream* stream_ = nullptr;
+  SwsContext* sws_ = nullptr;
+  AVFrame* frame_ = nullptr;
+  AVPacket* packet_ = nullptr;
+  int video_stream_ = -1;
+  int width_ = 0;
+  int height_ = 0;
+  double duration_ = 0.0;
+  double frame_time_ = -1e9;
+  double last_query_ = -1e9;
+  int fallback_frames_ = 0;
+  int fps_numerator_ = 30;
+  int fps_denominator_ = 1;
+  bool have_image_ = false;
+  bool eof_ = false;
+  bool draining_ = false;
+  std::vector<std::uint8_t> rgba_;
+};
+
+/// Decode the complete Bink audio track to interleaved stereo S16 PCM at
+/// ``out_rate``.  Returns an empty buffer when the movie has no audio.
+[[nodiscard]] std::vector<std::int16_t> decode_bink_audio(const std::filesystem::path& path,
+                                                          int out_rate = 48000) {
+  std::vector<std::int16_t> pcm;
+  AVFormatContext* format = nullptr;
+  if (avformat_open_input(&format, path.string().c_str(), nullptr, nullptr) < 0 ||
+      format == nullptr) {
+    if (format != nullptr) avformat_close_input(&format);
+    return pcm;
+  }
+  if (avformat_find_stream_info(format, nullptr) < 0) {
+    avformat_close_input(&format);
+    return pcm;
+  }
+  const AVCodec* codec_def = nullptr;
+  const int audio_stream =
+      av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, &codec_def, 0);
+  if (audio_stream < 0 || codec_def == nullptr) {
+    avformat_close_input(&format);
+    return pcm;
+  }
+  AVStream* stream = format->streams[audio_stream];
+  AVCodecContext* codec = avcodec_alloc_context3(codec_def);
+  AVPacket* packet = av_packet_alloc();
+  AVFrame* frame = av_frame_alloc();
+  SwrContext* swr = nullptr;
+  if (codec == nullptr || packet == nullptr || frame == nullptr ||
+      avcodec_parameters_to_context(codec, stream->codecpar) < 0 ||
+      avcodec_open2(codec, codec_def, nullptr) < 0) {
+    if (codec) avcodec_free_context(&codec);
+    if (packet) av_packet_free(&packet);
+    if (frame) av_frame_free(&frame);
+    avformat_close_input(&format);
+    return pcm;
+  }
+  const auto convert_frame = [&](AVFrame* decoded) {
+    if (swr == nullptr && decoded->ch_layout.nb_channels > 0 && decoded->sample_rate > 0) {
+      AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+      if (swr_alloc_set_opts2(&swr, &stereo, AV_SAMPLE_FMT_S16, out_rate, &decoded->ch_layout,
+                              static_cast<AVSampleFormat>(decoded->format), decoded->sample_rate,
+                              0, nullptr) == 0) {
+        if (swr_init(swr) < 0) {
+          swr_free(&swr);
+        }
+      }
+    }
+    if (swr == nullptr) {
+      return;
+    }
+    const int capacity = av_rescale_rnd(
+        swr_get_delay(swr, decoded->sample_rate) + decoded->nb_samples, out_rate,
+        decoded->sample_rate, AV_ROUND_UP);
+    if (capacity <= 0) {
+      return;
+    }
+    const std::size_t old_size = pcm.size();
+    pcm.resize(old_size + static_cast<std::size_t>(capacity) * 2);
+    std::uint8_t* out = reinterpret_cast<std::uint8_t*>(pcm.data() + old_size);
+    const int converted = swr_convert(swr, &out, capacity,
+                                      const_cast<const std::uint8_t**>(decoded->extended_data),
+                                      decoded->nb_samples);
+    if (converted > 0) {
+      pcm.resize(old_size + static_cast<std::size_t>(converted) * 2);
+    } else {
+      pcm.resize(old_size);
+    }
+  };
+  const auto drain_decoder = [&]() {
+    for (;;) {
+      const int result = avcodec_receive_frame(codec, frame);
+      if (result == AVERROR(EAGAIN) || result == AVERROR_EOF || result < 0) {
+        break;
+      }
+      convert_frame(frame);
+      av_frame_unref(frame);
+    }
+  };
+  while (!av_read_frame(format, packet)) {
+    if (packet->stream_index == audio_stream) {
+      if (avcodec_send_packet(codec, packet) >= 0) {
+        drain_decoder();
+      }
+    }
+    av_packet_unref(packet);
+  }
+  avcodec_send_packet(codec, nullptr);
+  drain_decoder();
+  if (swr != nullptr) {
+    const int capacity = av_rescale_rnd(swr_get_delay(swr, out_rate) + 256, out_rate, out_rate,
+                                        AV_ROUND_UP);
+    const std::size_t old_size = pcm.size();
+    pcm.resize(old_size + static_cast<std::size_t>(capacity) * 2);
+    std::uint8_t* out = reinterpret_cast<std::uint8_t*>(pcm.data() + old_size);
+    const int converted =
+        swr_convert(swr, &out, capacity, nullptr, 0);
+    if (converted > 0) {
+      pcm.resize(old_size + static_cast<std::size_t>(converted) * 2);
+    } else {
+      pcm.resize(old_size);
+    }
+    swr_free(&swr);
+  }
+  av_packet_free(&packet);
+  av_frame_free(&frame);
+  avcodec_free_context(&codec);
+  avformat_close_input(&format);
+  return pcm;
+}
+
+[[nodiscard]] double bink_movie_duration(const std::filesystem::path& root,
+                                         const std::string& movie_name) {
+  static std::map<std::string, double> cache;
+  const auto cached = cache.find(movie_name);
+  if (cached != cache.end()) {
+    return cached->second;
+  }
+  double duration = 0.0;
+  const auto path = bink_movie_path(root, movie_name);
+  AVFormatContext* format = nullptr;
+  if (!path.empty() &&
+      avformat_open_input(&format, path.string().c_str(), nullptr, nullptr) >= 0 &&
+      format != nullptr) {
+    if (avformat_find_stream_info(format, nullptr) >= 0) {
+      if (format->duration > 0) {
+        duration = static_cast<double>(format->duration) / AV_TIME_BASE;
+      } else {
+        const int stream = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        if (stream >= 0 && format->streams[stream]->duration > 0) {
+          duration = static_cast<double>(format->streams[stream]->duration) *
+                     av_q2d(format->streams[stream]->time_base);
+        }
+      }
+    }
+    avformat_close_input(&format);
+  }
+  cache[movie_name] = duration;
+  return duration;
+}
+
+struct CutMovieSelection {
+  std::string movie;
+  double start = 0.0;
+};
+
+/// The last PlayMovie track whose interval covers cut time ``t`` and whose
+/// movie has not finished yet (later Start overrides an earlier movie, the
+/// engine reuses the same player).
+[[nodiscard]] std::optional<CutMovieSelection> active_cut_movie(
+    const dao::world::CutScene& scene, double t, const std::filesystem::path& root) {
+  std::optional<CutMovieSelection> best;
+  for (const auto& actor : scene.actors) {
+    for (const auto& track : actor.tracks) {
+      if (track.type_id != 42 || track.movie.empty()) {
+        continue;
+      }
+      if (t + 1e-6 < track.start) {
+        continue;
+      }
+      if (track.end < 1e8 && t > track.end + 1e-6) {
+        continue;
+      }
+      const double duration = bink_movie_duration(root, track.movie);
+      if (duration > 0.0 && t >= track.start + duration) {
+        continue;
+      }
+      if (!best.has_value() || track.start > best->start) {
+        best = CutMovieSelection{track.movie, track.start};
+      }
+    }
+  }
+  return best;
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Engine LookAt (head tracking), DAODecomp addresses:
@@ -5623,6 +6060,167 @@ struct HudMeshes {
   }
 };
 
+/// Adds a textured rectangle in clip space (pixels measured from the top-left).
+/// Used by the cutscene movie overlay: frame pixels map 1:1 onto the rect.
+void append_textured_rect(dao::render::MeshData& mesh, int x, int y, int width, int height,
+                          int viewport_width, int viewport_height) {
+  if (width <= 0 || height <= 0 || viewport_width <= 0 || viewport_height <= 0) {
+    return;
+  }
+  const auto to_clip_x = [viewport_width](float pixel) {
+    return pixel / static_cast<float>(viewport_width) * 2.0F - 1.0F;
+  };
+  const auto to_clip_y = [viewport_height](float pixel) {
+    return 1.0F - pixel / static_cast<float>(viewport_height) * 2.0F;
+  };
+  const float xs[2] = {to_clip_x(static_cast<float>(x)),
+                       to_clip_x(static_cast<float>(x + width))};
+  const float ys[2] = {to_clip_y(static_cast<float>(y)),
+                       to_clip_y(static_cast<float>(y + height))};
+  const float us[2] = {0.0F, 1.0F};
+  const float vs[2] = {0.0F, 1.0F};
+  const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+  for (int row = 0; row < 2; ++row) {
+    for (int column = 0; column < 2; ++column) {
+      dao::render::Vertex vertex;
+      vertex.px = xs[column];
+      vertex.py = ys[row];
+      vertex.pz = 0.0F;
+      vertex.nz = 1.0F;
+      vertex.u = us[column];
+      vertex.v = vs[row];
+      mesh.vertices.push_back(vertex);
+    }
+  }
+  mesh.indices.insert(mesh.indices.end(),
+                      {base + 0, base + 1, base + 2, base + 2, base + 1, base + 3});
+}
+
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+/// Owns the current Bink movie of a cutscene (action type 42).  The
+/// cutscene clock drives frame selection, so the movie seeks/slides exactly
+/// as the timeline advances and restarts on a cutscene loop.
+struct CutMovieOverlay {
+  BikMovie movie;
+  std::string movie_name;
+  bool audio_checked = false;
+  bool audio_queued = false;
+  double last_local = -1e9;
+  dao::render::Texture texture;
+  dao::render::MeshData mesh;
+  bool registered = false;
+  int mesh_viewport_width = 0;
+  int mesh_viewport_height = 0;
+  int mesh_src_width = 0;
+  int mesh_src_height = 0;
+
+  bool update(const std::filesystem::path& root, const dao::world::CutScene& scene, double t,
+              dao::render::Backend& backend, VoiceAudioOutput* audio, int width, int height) {
+    const auto selection = active_cut_movie(scene, t, root);
+    if (!selection.has_value()) {
+      if (audio != nullptr && audio_queued) {
+        audio->stop();
+      }
+      audio_checked = false;
+      audio_queued = false;
+      movie_name.clear();
+      last_local = -1e9;
+      return false;
+    }
+    const double local = std::max(0.0, t - selection->start);
+    if (selection->movie != movie_name) {
+      movie_name = selection->movie;
+      const auto path = bink_movie_path(root, movie_name);
+      if (!movie.open(path)) {
+        if (audio != nullptr && audio_queued) {
+          audio->stop();
+        }
+        audio_checked = false;
+        audio_queued = false;
+        return false;
+      }
+      audio_checked = false;
+      audio_queued = false;
+      last_local = -1e9;
+    }
+    if (local + 0.1 < last_local) {
+      // Cutscene clock wrapped/restarted: replay the movie audio from 0.
+      if (audio != nullptr && audio_queued) {
+        audio->stop();
+      }
+      audio_checked = false;
+      audio_queued = false;
+    }
+    if (audio != nullptr && !audio_checked) {
+      const auto path = bink_movie_path(root, movie_name);
+      const auto pcm = decode_bink_audio(path);
+      if (!pcm.empty()) {
+        audio->stop();
+        audio->enqueue(pcm);
+        audio_queued = true;
+        std::printf("cut movie %s audio frames=%zu\n", movie_name.c_str(), pcm.size() / 2);
+        std::fflush(stdout);
+      }
+      audio_checked = true;
+    }
+    last_local = local;
+    std::vector<std::uint8_t> frame;
+    int frame_width = 0;
+    int frame_height = 0;
+    if (!movie.image_at(local, frame, frame_width, frame_height)) {
+      return false;
+    }
+    texture.width = frame_width;
+    texture.height = frame_height;
+    texture.rgba = std::move(frame);
+    texture.mipmaps = false;
+    ++texture.revision;
+    const double src_aspect = static_cast<double>(frame_width) / frame_height;
+    const double dst_aspect = static_cast<double>(width) / std::max(1, height);
+    int draw_width = width;
+    int draw_height = height;
+    if (src_aspect > dst_aspect) {
+      draw_height = static_cast<int>(std::lround(width / src_aspect));
+    } else {
+      draw_width = static_cast<int>(std::lround(height * src_aspect));
+    }
+    const int draw_x = (width - draw_width) / 2;
+    const int draw_y = (height - draw_height) / 2;
+    if (!registered || mesh_viewport_width != width || mesh_viewport_height != height ||
+        mesh_src_width != frame_width || mesh_src_height != frame_height) {
+      mesh.vertices.clear();
+      mesh.indices.clear();
+      append_textured_rect(mesh, draw_x, draw_y, draw_width, draw_height, width, height);
+      if (!registered) {
+        backend.mark_dynamic(mesh);
+        registered = true;
+      }
+      mesh_viewport_width = width;
+      mesh_viewport_height = height;
+      mesh_src_width = frame_width;
+      mesh_src_height = frame_height;
+    }
+    dao::render::DrawItem item;
+    item.mesh = &mesh;
+    item.texture = &texture;
+    item.lit = false;
+    item.blend = dao::render::Blend::Opaque;
+    item.depth_test = false;
+    item.debug_name = "cut-movie";
+    backend.draw(item);
+    return true;
+  }
+
+  void stop_audio(VoiceAudioOutput* audio) {
+    if (audio != nullptr && audio_queued) {
+      audio->stop();
+    }
+    audio_queued = false;
+    audio_checked = false;
+  }
+};
+#endif
+
 /// Draws the in-area HUD as blended, screen-space quads through the backend.
 ///
 /// It used to blend text into the returned surface on the CPU, which is why the HUD
@@ -6640,6 +7238,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // (1 - t/3) on the active camera while t <= 3 and handed back with shake).
   std::array<double, 3> conversation_turn_offset{0.0, 0.0, 0.0};
   bool cut_requested = false;
+  bool cut_once = false;
+  std::string apply_cut_final_name;
   int cut_frames = 1;
   double cut_fps = 10.0;
   bool cut_subtitles = false;
@@ -6849,6 +7449,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     } else if (argument == "--cut" && index + 1 < argc) {
       cut_name = argv[++index];
       cut_requested = true;
+    } else if (argument == "--cut") {
+      // handled above
+    } else if (argument == "--cut-once") {
+      cut_once = true;
+    } else if (argument == "--apply-cut-final" && index + 1 < argc) {
+      apply_cut_final_name = argv[++index];
     } else if (argument == "--cut-time" && index + 1 < argc) {
       cut_time = std::stod(argv[++index]);
     } else if (argument == "--cut-frames" && index + 1 < argc) {
@@ -7177,6 +7783,60 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
         std::printf("viewer-trace: after creature apply\n");
         std::fflush(stdout);
+      }
+    }
+
+    if (!apply_cut_final_name.empty()) {
+      // After a standalone cutscene the original moves bound creatures to the
+      // cut actor's FinalPos/FinalOri (stage placement applied) rather than
+      // leaving them at their pre-cutscene spawn rows.  New-game flow passes
+      // this for the origin intro cut so the courtyard actors stay where the
+      // cutscene left them, and new saves capture those positions.
+      std::string entry = apply_cut_final_name;
+      if (entry.find('.') == std::string::npos) {
+        entry += ".cut";
+      }
+      const auto resolution = manager.resolve(entry);
+      if (resolution.missing()) {
+        std::cerr << "dao-area-view: cut not found for --apply-cut-final: " << entry << '\n';
+        co_return 1;
+      }
+      try {
+        const auto bytes = manager.read_resolution(resolution);
+        const auto scene = dao::world::parse_cut(bytes, entry);
+        const auto placement =
+            dao::world::stage_world_placement(manager, scene.area, scene.stage);
+        std::size_t applied = 0;
+        for (const auto& actor : scene.actors) {
+          const std::string target_tag =
+              lower_text(actor.mapping_tag.empty() ? actor.tag : actor.mapping_tag);
+          if (target_tag.empty()) {
+            continue;
+          }
+          for (auto& object : area.objects) {
+            if (object.kind != "creature" || !object.tag.has_value() ||
+                lower_text(*object.tag) != target_tag) {
+              continue;
+            }
+            const auto rotated = rotate_vector(placement.orientation, actor.final_pos);
+            object.position = {placement.position[0] + rotated[0],
+                               placement.position[1] + rotated[1],
+                               placement.position[2] + rotated[2]};
+            object.orientation =
+                quat_mul_xyzw(placement.orientation, actor.final_ori);
+            ++applied;
+            std::printf("cut-final: %s -> %s pos=(%.2f, %.2f, %.2f)\n", actor.tag.c_str(),
+                        target_tag.c_str(), object.position[0], object.position[1],
+                        object.position[2]);
+            break;
+          }
+        }
+        std::printf("cut-final: applied %zu placements from %s\n", applied, entry.c_str());
+        std::fflush(stdout);
+      } catch (const std::exception& error) {
+        std::cerr << "dao-area-view: cannot apply cut final transforms from " << entry << ": "
+                  << error.what() << '\n';
+        co_return 1;
       }
     }
 
@@ -12202,6 +12862,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // the bound cut actors, follow the active camera and write numbered BMPs
       // next to ``--offscreen`` (stem_0000.bmp, stem_0001.bmp, ...).
       HudMeshes cut_subtitle_meshes;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+      CutMovieOverlay cut_movie_overlay;
+#endif
       int last_cut_line_strref = 0;
       reset_cut_lookat();
       for (int frame = 0; frame < cut_frames; ++frame) {
@@ -12227,6 +12890,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const auto frame_projection = Mat4::multiply(
             make_perspective(frame_fov, aspect_ratio, near_plane, far_plane), frame_view);
         draw_scene(frame_projection, frame_eye, frame_target);
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+        cut_movie_overlay.update(root, *cut_scene_data, frame_time, backend, nullptr,
+                                 render_width, render_height);
+#endif
         if (cut_sample.has_value()) {
           const dao::world::ActorSample* line_actor = nullptr;
           for (const auto& candidate : cut_sample->actors) {
@@ -12446,6 +13113,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       HudMeshes hud_meshes;
       HudMeshes cut_play_subtitles;
       HudMeshes cut_play_fade;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+      CutMovieOverlay cut_movie_overlay;
+#endif
       int cut_play_last_line = 0;
       // Separate meshes: the dialogue box clears the buffers it draws into, and the
       // backends rasterise after the whole frame is recorded, so sharing them erased the
@@ -13746,6 +14416,38 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               break;
             }
           }
+          // Persist runtime object moves (cutscene FinalPos/FinalOri, script
+          // moves) that changed area rows compared with the loaded save.
+          for (auto& saved : output.areas.front().creatures) {
+            if (saved.tag.empty()) {
+              continue;
+            }
+            const std::string wanted_tag = lower_text(saved.tag);
+            for (const auto& object : area.objects) {
+              if (object.kind != "creature" || !object.tag.has_value() ||
+                  lower_text(*object.tag) != wanted_tag) {
+                continue;
+              }
+              saved.position = object.position;
+              saved.orientation = object.orientation;
+              break;
+            }
+          }
+          for (auto& saved : placeables) {
+            if (saved.tag.empty()) {
+              continue;
+            }
+            const std::string wanted_tag = lower_text(saved.tag);
+            for (const auto& object : area.objects) {
+              if (object.kind != "placeable" || !object.tag.has_value() ||
+                  lower_text(*object.tag) != wanted_tag) {
+                continue;
+              }
+              saved.position = object.position;
+              saved.orientation = object.orientation;
+              break;
+            }
+          }
         }
         // Metadata (.met): preserve existing story/module text when overwriting
         // a discovered save; a brand-new session derives its identity from the
@@ -14757,16 +15459,24 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               cut_play_time += dt;
               if (cut_scene_data->duration > 0.0 &&
                   cut_play_time > cut_scene_data->duration) {
-                cut_play_time = 0.0;
-                wrapped = true;
-                reset_cut_lookat();
-                cut_voice_triggered.clear();
+                if (cut_once) {
+                  // New-game intro pass: finish this cut and return instead of
+                  // looping it; the host then starts the next pass.
+                  cut_play_time = cut_scene_data->duration;
+                  running = false;
+                } else {
+                  cut_play_time = 0.0;
+                  wrapped = true;
+                  reset_cut_lookat();
+                  cut_voice_triggered.clear();
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
-                if (cut_audio) {
-                  cut_audio->stop();
-                }
+                  if (cut_audio) {
+                    cut_audio->stop();
+                  }
+                  cut_movie_overlay.stop_audio(cut_audio.get());
 #endif
-                cut_play_last_line = 0;
+                  cut_play_last_line = 0;
+                }
               }
             }
             cut_time = cut_play_time;
@@ -14809,6 +15519,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const auto cut_projection = Mat4::multiply(
               make_perspective(cut_fov, cut_aspect, near_plane, far_plane), cut_view);
           draw_scene(cut_projection, eye_render, target_render);
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+          cut_movie_overlay.update(root, *cut_scene_data, cut_play_time, backend,
+                                   cut_audio.get(), render_width, render_height);
+#endif
 
           if (has_cut_scene) {
           const dao::world::ActorSample* line_actor = nullptr;
@@ -14873,6 +15587,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   continue;
                 }
                 cut_voice_triggered.insert(key);
+                // The movie owns its audio while a PlayMovie track is active;
+                // the cut's Speak tracks still supply the subtitles but must
+                // not double-play the VO from the FSB bank.
+                if (active_cut_movie(*cut_scene_data, trigger, root).has_value()) {
+                  continue;
+                }
                 const std::string cache_key = track.vo_bank + "\n" + group;
                 auto cached = cut_voice_pcm.find(cache_key);
                 if (cached == cut_voice_pcm.end()) {
@@ -15573,6 +16293,38 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               break;
             }
           }
+          // Persist runtime object moves (cutscene FinalPos/FinalOri, script
+          // moves) that changed area rows compared with the loaded save.
+          for (auto& saved : output.areas.front().creatures) {
+            if (saved.tag.empty()) {
+              continue;
+            }
+            const std::string wanted_tag = lower_text(saved.tag);
+            for (const auto& object : area.objects) {
+              if (object.kind != "creature" || !object.tag.has_value() ||
+                  lower_text(*object.tag) != wanted_tag) {
+                continue;
+              }
+              saved.position = object.position;
+              saved.orientation = object.orientation;
+              break;
+            }
+          }
+          for (auto& saved : placeables) {
+            if (saved.tag.empty()) {
+              continue;
+            }
+            const std::string wanted_tag = lower_text(saved.tag);
+            for (const auto& object : area.objects) {
+              if (object.kind != "placeable" || !object.tag.has_value() ||
+                  lower_text(*object.tag) != wanted_tag) {
+                continue;
+              }
+              saved.position = object.position;
+              saved.orientation = object.orientation;
+              break;
+            }
+          }
         }
         try {
           std::filesystem::path output_path = save_out_path;
@@ -15634,6 +16386,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // only holds a pointer to the vertices. A scope-local mesh here corrupted the frame.
     HudMeshes still_hud;
     HudMeshes still_dialogue;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+    CutMovieOverlay still_movie_overlay;
+    if (cut_requested && cut_scene_data.has_value()) {
+      still_movie_overlay.update(root, *cut_scene_data, cut_time, backend, nullptr,
+                                 render_width, render_height);
+    }
+#endif
     if (!no_hud) {
       draw_hud_overlay(backend, still_hud, width * supersample, height * supersample, area_name,
                        "STILL", nullptr, nullptr, 0.0, 0.0, 0, {}, supersample, hud_face.get());

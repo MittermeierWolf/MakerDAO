@@ -28,12 +28,14 @@ def _track(
     end: float = 1.0,
     name: str = "",
     curves: tuple[CurveKey, ...] | None = None,
+    movie: str = "",
 ) -> CutTrack:
     return CutTrack(
         type_id=type_id,
         start=start,
         end=end,
         name=name,
+        movie=movie,
         curves=(_curve(),) if curves is None else curves,
     )
 
@@ -83,9 +85,18 @@ def test_digest_tracks_structure() -> None:
         actors=(CutActor(tag="MASTER", template="tools_null", index=0,
                          tracks=(_track(curves=(CurveKey(2.0, (), ()),)),)),)
     )
+    other_movie = _scene(
+        actors=(CutActor(tag="MASTER", template="tools_null", index=0,
+                         tracks=(_track(type_id=42, movie="game_introduction"),)),)
+    )
     assert digest(base) != digest(other_duration)
     assert digest(base) != digest(other_track)
     assert digest(base) != digest(other_curve)
+    assert digest(other_movie) != digest(
+        _scene(actors=(CutActor(tag="MASTER", template="tools_null", index=0,
+                                tracks=(_track(type_id=42, movie="game_intro_head"),)),))
+    )
+    assert b"game_introduction" in canonical_bytes(other_movie)
 
 
 def test_digest_distinguishes_actor_order() -> None:

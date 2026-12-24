@@ -37,7 +37,29 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
     --limit 40 --offscreen native/build/scratch/check.bmp --width 1920 --height 1080
 ```
 
-Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections below):
+Latest work (phases 42.30–42.35, 44, 45, 46 and 47; details in the Work State sections below):
+
+- **New-game intro cutscenes + final actor placement (phase 47):** `CutTrack`
+  now parses/action type 42 PlayMovie (`CutTrack.movie`, field `0x166C`), and
+  `dao-area-view` decodes `.bik` video/audio through FFmpeg (libswscale) to
+  draw the movie full-screen over the cut timeline (second PlayMovie track
+  supersedes the first; SpeakLine VO suppressed during movie, subtitles kept).
+  Verified pixel-identical to `ffmpeg` frames at `game_intro`/`game_introduction`
+  (t=25) and `hn_intro_pt01` (t=10), and 3D courtyard renders after 27.67 s.
+  New `--cut-once` stops at cut duration; `dao-game` New Game now plays
+  `game_intro.cut` then the origin cut (`bhn100cs_intro.cut` for Human Noble,
+  plus Mage/Dwarf Noble/Dwarf Commoner mappings), then starts gameplay with
+  `--apply-cut-final`, applying bound creatures' stage-transformed
+  FinalPos/FinalOri (father, Arl Howe, two guards) to ARE rows; both save
+  writers sync moved creature/placeable rows into saves.  Verified real Hero
+  slot save + `bhn100cs_intro.cut` produced a save with father at
+  (-41.27,-5.62,0.40), Howe (-37.72,-4.18,-0.02), guards (-37.20,-5.24,0.06)
+  and (-37.31,-3.59,0.01).  Wiring starts both passes and returns to
+  gameplay; full ~4min run not played to completion in-session.  Docs:
+  `docs/native/phase-47-new-game-intro.md`,
+  `docs/reverse-engineering/phase-47-new-game-intro.md`.  Validation:
+  build clean, ctest 44/44, pytest 478 passed / 17 skipped,
+  compare_cutscene 3,156/0 (542 V2.2 skipped), compare_cutplay 40/0.
 
 - **In-game pause / save / load / exit menu (phase 46, updated):** `Esc` in the area
   viewer opens the `mainmenu.gfx` pause menu over the paused live frame. Pause
@@ -3995,7 +4017,20 @@ discarded. Still to do: identify the exact pair of floors (ask the user for coor
 
 ## Next Move
 
-Current priority: **physics**, step by step of the plan in
+Live next steps (after phase 47):
+1. **Plot flag progression during play:** execute the cut/area trigger scripts
+   through the script VM (or hook the `gen00cs_cutscene_end` caller locals
+   `CUTSCENE_SET_PLOT` / `CUTSCENE_SET_PLOT_FLAG`) so new-game/dialogue/cut
+   events write flags that the save writer persists; verify a flag change from
+   a real trigger or cut then save/reload it.
+2. Correct the Dalish Elf / City Elf `kOrigins` areas to match their intro
+   cut resources (`bed100ar_forest_clearing`, `bec110ar_players_house`) and
+   wire their intro cuts; combine the new-game intro passes to avoid extra
+   area loads.
+3. Creature health persistence, journal/codex side effects of SetPlotFlag,
+   and launcher save-path options remain open from phase 46.
+
+Historical phase 42 physics plan (kept below):
 `docs/native/phase-42-physics-and-state.md`. Steps 1–5 are done (probe, Jolt
 behind `dao::physics::World`, area static geometry in Jolt, character
 controller, real actors from the `.phy` as dynamic compound bodies).
