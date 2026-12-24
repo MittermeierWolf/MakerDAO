@@ -13387,6 +13387,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       double saving_remaining = 0.0;
       double elapsed_play_seconds = 0.0;
       int last_caret_phase = -1;
+      int last_menu_mouse_x = -1;
+      int last_menu_mouse_y = -1;
+      const bool menu_debug = std::getenv("DAO_MENU_DEBUG") != nullptr;
       std::string pending_save_slot;
       bool pending_save_new = false;
       bool ui_text_input_started = false;
@@ -13443,6 +13446,17 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         ui_texture = std::move(texture);
         ui_dirty = false;
         last_caret_phase = static_cast<int>(ui_time_seconds * 2.0);
+        if (menu_debug) {
+          int window_width = width;
+          int window_height = height;
+          if (window != nullptr) {
+            SDL_GetWindowSize(window, &window_width, &window_height);
+          }
+          std::printf("menu-debug: redraw screen=%d focus=%d window=%dx%d render=%dx%d\n",
+                      static_cast<int>(game_menu.screen), game_menu.pause_focus,
+                      window_width, window_height, width, height);
+          std::fflush(stdout);
+        }
       };
       const auto draw_ui_overlay = [&]() {
         if (!game_menu.active() || !ui_texture) {
@@ -13774,9 +13788,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 ui_dirty = true;
               }
             } else if (event.type == SDL_KEYDOWN) {
+              const bool key_repeat = event.key.repeat;
               const SDL_Keycode key = dao::input::effective_key(event.key);
-              const bool ctrl = (event.key.keysym.mod &
-                                 (KMOD_CTRL | KMOD_ALT | KMOD_GUI | KMOD_CAPS)) != 0;
+              const bool ctrl = (event.key.keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)) != 0;
               const bool text_capture = ui_text_input_started;
               if (game_menu.screen == dao::ui::GameMenuScreen::Pause) {
                 if (key == SDLK_UP || key == SDLK_w) {
@@ -13785,10 +13799,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 } else if (key == SDLK_DOWN || key == SDLK_s) {
                   game_menu.pause_focus = (game_menu.pause_focus + 1) % 6;
                   ui_dirty = true;
-                } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER ||
-                           key == SDLK_SPACE) {
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
+                            key == SDLK_SPACE) && !key_repeat) {
                   activate_pause();
-                } else if (key == SDLK_ESCAPE) {
+                } else if (key == SDLK_ESCAPE && !key_repeat) {
                   resume_from_menu();
                 }
               } else if (game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
@@ -13799,34 +13813,35 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 } else if (key == SDLK_DOWN || key == SDLK_s) {
                   save_menu_state.move_selection(1);
                   ui_dirty = true;
-                } else if (key == SDLK_TAB || key == SDLK_LEFT || key == SDLK_a ||
-                           key == SDLK_RIGHT || key == SDLK_d) {
+                } else if ((key == SDLK_TAB || key == SDLK_LEFT || key == SDLK_a ||
+                            key == SDLK_RIGHT || key == SDLK_d) && !key_repeat) {
                   if (game_menu.screen == dao::ui::GameMenuScreen::LoadSelect &&
                       save_menu_state.mode == dao::ui::SaveMenuMode::Load) {
                     save_menu_state.next_character();
                     ui_dirty = true;
                   }
-                } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER ||
-                           key == SDLK_SPACE) {
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
+                            key == SDLK_SPACE) && !key_repeat) {
                   activate_save_row();
-                } else if (key == SDLK_ESCAPE) {
+                } else if (key == SDLK_ESCAPE && !key_repeat) {
                   game_menu.screen = dao::ui::GameMenuScreen::Pause;
                   ui_dirty = true;
                   std::printf("menu: save/load screen cancelled\n");
                   std::fflush(stdout);
-                } else if (key == SDLK_DELETE) {
+                } else if (key == SDLK_DELETE && !key_repeat) {
                   std::printf("menu: Delete Save: not wired yet\n");
                   std::fflush(stdout);
                 }
               } else if (game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
-                if (key == SDLK_ESCAPE) {
+                if (key == SDLK_ESCAPE && !key_repeat) {
                   leave_name_prompt();
                   std::printf("menu: save name cancelled\n");
                   std::fflush(stdout);
-                } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER ||
-                           key == SDLK_SPACE) {
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
+                            key == SDLK_SPACE) && !key_repeat) {
                   activate_name_choice();
-                } else if (key == SDLK_TAB || key == SDLK_LEFT || key == SDLK_RIGHT) {
+                } else if ((key == SDLK_TAB || key == SDLK_LEFT || key == SDLK_RIGHT) &&
+                           !key_repeat) {
                   game_menu.modal_focus = (game_menu.modal_focus + 1) % 2;
                   ui_dirty = true;
                 } else if (key == SDLK_BACKSPACE || key == SDLK_DELETE) {
@@ -13841,41 +13856,40 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   }
                 }
               } else if (game_menu.screen == dao::ui::GameMenuScreen::ExitConfirm) {
-                if (key == SDLK_ESCAPE) {
+                if (key == SDLK_ESCAPE && !key_repeat) {
                   game_menu.screen = dao::ui::GameMenuScreen::Pause;
                   ui_dirty = true;
                   std::printf("menu: Exit Game cancelled\n");
                   std::fflush(stdout);
-                } else if (key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_TAB ||
-                           key == SDLK_UP || key == SDLK_DOWN ||
-                           key == SDLK_a || key == SDLK_d) {
+                } else if ((key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_TAB ||
+                            key == SDLK_UP || key == SDLK_DOWN ||
+                            key == SDLK_a || key == SDLK_d) && !key_repeat) {
                   game_menu.modal_focus = (game_menu.modal_focus + 1) % 2;
                   ui_dirty = true;
-                } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER ||
-                           key == SDLK_SPACE) {
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
+                            key == SDLK_SPACE) && !key_repeat) {
                   activate_exit_choice();
-                }
-              }
-            } else if (event.type == SDL_MOUSEMOTION) {
-              double sx = 0.0;
-              double sy = 0.0;
-              if (game_menu.screen == dao::ui::GameMenuScreen::Pause &&
-                  stage_from_window(event.motion.x, event.motion.y, sx, sy) &&
-                  sx >= 365.0 && sx <= 659.0) {
-                const int offsets[6] = {0, 50, 100, 150, 200, 300};
-                for (int index = 0; index < 6; ++index) {
-                  const double top = 216.0 + offsets[index];
-                  if (sy >= top && sy <= top + 57.0 && game_menu.pause_focus != index) {
-                    game_menu.pause_focus = index;
-                    ui_dirty = true;
-                  }
                 }
               }
             } else if (event.type == SDL_MOUSEBUTTONDOWN &&
                        event.button.button == SDL_BUTTON_LEFT) {
+              // Use the live pointer position (with relative mode off) rather
+              // than a possibly stale/warped motion coordinate.
+              if (SDL_GetRelativeMouseMode()) {
+                SDL_SetRelativeMouseMode(SDL_FALSE);
+              }
+              int mouse_x = 0;
+              int mouse_y = 0;
+              SDL_GetMouseState(&mouse_x, &mouse_y);
               double sx = 0.0;
               double sy = 0.0;
-              if (stage_from_window(event.button.x, event.button.y, sx, sy)) {
+              if (stage_from_window(mouse_x, mouse_y, sx, sy)) {
+                if (menu_debug) {
+                  std::printf("menu-debug: click raw=(%d,%d) stage=(%.1f,%.1f) screen=%d\n",
+                              mouse_x, mouse_y, sx, sy,
+                              static_cast<int>(game_menu.screen));
+                  std::fflush(stdout);
+                }
                 if (game_menu.screen == dao::ui::GameMenuScreen::Pause) {
                   const int offsets[6] = {0, 50, 100, 150, 200, 300};
                   for (int index = 0; index < 6; ++index) {
@@ -14199,6 +14213,43 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         ui_time_seconds += real_dt;
         game_menu.time_seconds = ui_time_seconds;
         if (game_menu.active()) {
+          // Menus are pointer-driven with an absolute cursor.  Clear any
+          // relative camera-look mode left over from gameplay, then sample the
+          // pointer once per frame (never from queued motion events, which can
+          // include warp/recentre noise and make the highlight jump).
+          if (SDL_GetRelativeMouseMode()) {
+            SDL_SetRelativeMouseMode(SDL_FALSE);
+          }
+          if (game_menu.screen == dao::ui::GameMenuScreen::Pause) {
+            int mouse_x = 0;
+            int mouse_y = 0;
+            SDL_GetMouseState(&mouse_x, &mouse_y);
+            if (mouse_x != last_menu_mouse_x || mouse_y != last_menu_mouse_y) {
+              last_menu_mouse_x = mouse_x;
+              last_menu_mouse_y = mouse_y;
+              double sx = 0.0;
+              double sy = 0.0;
+              if (stage_from_window(mouse_x, mouse_y, sx, sy) && sx >= 365.0 &&
+                  sx <= 659.0) {
+                const int offsets[6] = {0, 50, 100, 150, 200, 300};
+                for (int index = 0; index < 6; ++index) {
+                  const double top = 216.0 + offsets[index];
+                  if (sy >= top && sy <= top + 57.0 && game_menu.pause_focus != index) {
+                    game_menu.pause_focus = index;
+                    ui_dirty = true;
+                    if (menu_debug) {
+                      std::printf("menu-debug: hover raw=(%d,%d) stage=(%.1f,%.1f) -> %d\n",
+                                  mouse_x, mouse_y, sx, sy, index);
+                      std::fflush(stdout);
+                    }
+                  }
+                }
+              }
+            }
+          } else {
+            last_menu_mouse_x = -1;
+            last_menu_mouse_y = -1;
+          }
           if (game_menu.screen == dao::ui::GameMenuScreen::Saving) {
             saving_remaining -= real_dt;
             if (saving_remaining <= 0.0) {

@@ -109,6 +109,14 @@
     `AreaTransitionOutcome::return_to_menu`; `dao-game` rebuilds the menu
     renderer/textures on the shared window, re-discovers saves and shows the
     main menu again instead of terminating.
+- **Input hardening (after first playtest).** The menu no longer consumes
+  queued `SDL_MOUSEMOTION` events for highlighting: it clears any leftover
+  relative mouse mode (camera look) on entering/while inside the menu and
+  samples the live pointer once per frame with `SDL_GetMouseState`, only
+  updating focus when the pointer actually moves. Clicks also read the live
+  pointer coordinates; key auto-repeat only repeats Up/Down list movement and
+  never re-triggers Enter/Esc activation. `DAO_MENU_DEBUG=1` logs window/render
+  size, hover/click raw + stage coordinates and screen transitions.
 - **Test input hook.** `DAO_SIM_INPUT` now accepts key names in addition to
   single letters/mouse buttons: `esc`, `up`, `down`, `left`, `right`,
   `enter`, `space`, `backspace`, `tab`, `delete`.
