@@ -24,6 +24,11 @@ struct AreaTransitionOutcome {
   bool requested = false;
   std::string area;
   std::string waypoint;
+  /// Set by the in-game pause menu's Load Game entry: the host reloads the
+  /// viewer at this save file instead of returning to the main menu.
+  std::string load_save;
+  /// Set by Exit Game -> Exit: the host returns to the main menu.
+  bool return_to_menu = false;
 };
 
 /// Coroutine handle for one interactive area-view run. It can be resumed on a worker

@@ -24,12 +24,14 @@ namespace {
 constexpr int kStageWidth = 1024;
 constexpr int kStageHeight = 768;
 constexpr std::uint8_t kGold[4] = {206, 184, 116, 255};
+constexpr std::uint8_t kGoldDim[4] = {138, 124, 100, 255};
 constexpr std::uint8_t kGoldSoft[4] = {150, 130, 84, 255};
 constexpr std::uint8_t kWhite[4] = {255, 255, 255, 255};
 constexpr std::uint8_t kDarkText[4] = {33, 23, 12, 255};
 constexpr std::uint8_t kBorder[4] = {166, 166, 124, 180};
 constexpr std::uint8_t kShadow[4] = {10, 6, 2, 180};
 constexpr std::uint8_t kButtonFill[4] = {28, 19, 10, 210};
+constexpr std::uint8_t kButtonDim[4] = {0, 0, 0, 150};
 constexpr std::uint8_t kThumbBacking[4] = {0, 0, 0, 220};
 constexpr int kListX = 4;
 constexpr int kListY = 87;
@@ -165,11 +167,18 @@ void blend_pixel(std::vector<std::uint8_t>& canvas, int width, int height, int x
   if (source_alpha <= 0.0) {
     return;
   }
-  for (int channel = 0; channel < 3; ++channel) {
-    pixel[channel] = static_cast<std::uint8_t>(
-        pixel[channel] * (1.0 - source_alpha) + colour[channel] * source_alpha + 0.5);
+  const double dest_alpha = pixel[3] / 255.0;
+  const double out_alpha = source_alpha + dest_alpha * (1.0 - source_alpha);
+  if (out_alpha <= 0.0) {
+    return;
   }
-  pixel[3] = 255;
+  for (int channel = 0; channel < 3; ++channel) {
+    const double value = (colour[channel] * source_alpha +
+                          pixel[channel] * dest_alpha * (1.0 - source_alpha)) /
+                         out_alpha;
+    pixel[channel] = static_cast<std::uint8_t>(std::clamp(value, 0.0, 255.0) + 0.5);
+  }
+  pixel[3] = static_cast<std::uint8_t>(std::clamp(out_alpha * 255.0, 0.0, 255.0) + 0.5);
 }
 
 void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y, int w,
@@ -245,11 +254,18 @@ void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int ds
       }
       const std::size_t index = (static_cast<std::size_t>(target_y) * width + target_x) * 4;
       auto* pixel = canvas.data() + index;
-      for (int channel = 0; channel < 3; ++channel) {
-        pixel[channel] = static_cast<std::uint8_t>(
-            pixel[channel] * (1.0 - alpha) + channels[channel] * alpha + 0.5);
+      const double dest_alpha = pixel[3] / 255.0;
+      const double out_alpha = alpha + dest_alpha * (1.0 - alpha);
+      if (out_alpha <= 0.0) {
+        continue;
       }
-      pixel[3] = 255;
+      for (int channel = 0; channel < 3; ++channel) {
+        const double value = (channels[channel] * alpha +
+                              pixel[channel] * dest_alpha * (1.0 - alpha)) /
+                             out_alpha;
+        pixel[channel] = static_cast<std::uint8_t>(std::clamp(value, 0.0, 255.0) + 0.5);
+      }
+      pixel[3] = static_cast<std::uint8_t>(std::clamp(out_alpha * 255.0, 0.0, 255.0) + 0.5);
     }
   }
 }
@@ -446,6 +462,73 @@ void SaveMenuState::populate(const std::vector<dao::content::SaveSlotInfo>& slot
   }
 }
 
+void SaveMenuState::populate_for_save(const std::vector<dao::content::SaveSlotInfo>& slots,
+                                      const std::string& character_folder,
+                                      const std::string& character_name,
+                                      const std::string& area_name,
+                                      std::uint32_t time_played) {
+  mode = SaveMenuMode::Save;
+  groups.clear();
+  character_index = 0;
+  selected = 0;
+  current_character_folder = character_folder;
+  current_character_name = character_name;
+  SaveMenuGroup group;
+  group.folder = character_folder;
+  group.character_name = character_name.empty() ? character_folder : character_name;
+  SaveMenuSlot new_save;
+  new_save.label = "New Save";
+  new_save.area = area_name;
+  new_save.character_name = group.character_name;
+  new_save.time_played = time_played;
+  new_save.is_new_save = true;
+  group.slots.push_back(std::move(new_save));
+  std::vector<SaveMenuSlot> existing;
+  for (const auto& slot : slots) {
+    if (slot.character_folder != character_folder) {
+      continue;
+    }
+    SaveMenuSlot entry;
+    const std::string area = slot.metadata ? clean_text(slot.metadata->area_name) : std::string();
+    const std::string save_name =
+        slot.metadata ? clean_text(slot.metadata->save_name) : std::string();
+    entry.label = !save_name.empty() ? save_name : (!area.empty() ? area : slot.save_folder);
+    entry.area = area;
+    entry.story = slot.metadata ? clean_text(slot.metadata->description) : std::string();
+    entry.time_played =
+        static_cast<std::uint32_t>(slot.metadata ? slot.metadata->time_played : 0);
+    entry.character_name =
+        slot.metadata ? clean_text(slot.metadata->name) : group.character_name;
+    entry.last_played = format_file_mtime(slot.save_path);
+    entry.save_path = slot.save_path;
+    const auto screenshot = slot.save_path.parent_path() / "screen.dds";
+    if (std::filesystem::is_regular_file(screenshot)) {
+      entry.screenshot_path = screenshot;
+    }
+    existing.push_back(std::move(entry));
+  }
+  std::sort(existing.begin(), existing.end(),
+            [](const SaveMenuSlot& left, const SaveMenuSlot& right) {
+              std::error_code left_error;
+              std::error_code right_error;
+              const auto left_time =
+                  std::filesystem::last_write_time(left.save_path, left_error);
+              const auto right_time =
+                  std::filesystem::last_write_time(right.save_path, right_error);
+              if (left_error || right_error) {
+                return left.save_path < right.save_path;
+              }
+              if (left_time != right_time) {
+                return left_time > right_time;
+              }
+              return left.save_path < right.save_path;
+            });
+  for (auto& entry : existing) {
+    group.slots.push_back(std::move(entry));
+  }
+  groups.push_back(std::move(group));
+}
+
 const SaveMenuGroup* SaveMenuState::group() const {
   if (character_index >= groups.size()) {
     return nullptr;
@@ -515,7 +598,7 @@ void SaveMenuRenderer::render(
     std::vector<std::uint8_t>& canvas, int width, int height, const SaveMenuState& state,
     const std::function<std::string(std::uint32_t, std::string_view)>& localize,
     const std::vector<std::uint8_t>* backdrop, int backdrop_width,
-    int backdrop_height) const {
+    int backdrop_height, bool overlay) const {
   if (impl_ == nullptr || canvas.size() < static_cast<std::size_t>(width) * height * 4) {
     return;
   }
@@ -523,13 +606,20 @@ void SaveMenuRenderer::render(
     return localize ? localize(strref, fallback) : std::string(fallback);
   };
 
+  const bool save_mode = state.mode == SaveMenuMode::Save;
   // Background: the supplied scene (in-game pause) or the baked title plate.
-  // TempBackground2_mc in saveload.gfx darkens it with a 50% black scrim.
+  // In overlay mode the viewer composites this UI layer over the live game
+  // frame, so the canvas starts transparent and only the dark scrim is
+  // painted. TempBackground2_mc in saveload.gfx darkens the scene heavily.
   const std::uint8_t* source = nullptr;
   int source_w = 0;
   int source_h = 0;
-  if (backdrop != nullptr && !backdrop->empty() && backdrop_width > 0 &&
-      backdrop_height > 0) {
+  if (overlay) {
+    std::fill(canvas.begin(), canvas.end(), std::uint8_t{0});
+    const std::uint8_t scrim[4] = {0, 0, 0, 185};
+    fill_rect(canvas, width, height, 0, 0, width, height, scrim);
+  } else if (backdrop != nullptr && !backdrop->empty() && backdrop_width > 0 &&
+             backdrop_height > 0) {
     source = backdrop->data();
     source_w = backdrop_width;
     source_h = backdrop_height;
@@ -538,7 +628,7 @@ void SaveMenuRenderer::render(
     source_w = impl_->art.background.width;
     source_h = impl_->art.background.height;
   }
-  if (source != nullptr) {
+  if (!overlay && source != nullptr) {
     blit_image(canvas, width, height, 0, 0, width, height, source, source_w, source_h);
     // TempBackground2_mc covers the backdrop with a heavy dark scrim; the
     // retail Load Game shot is almost black around the interface.
@@ -549,7 +639,7 @@ void SaveMenuRenderer::render(
       }
       canvas[i + 3] = 255;
     }
-  } else {
+  } else if (!overlay) {
     std::fill(canvas.begin(), canvas.end(), std::uint8_t{0});
     for (std::size_t i = 0; i + 3 < canvas.size(); i += 4) {
       canvas[i] = 18;
@@ -665,12 +755,15 @@ void SaveMenuRenderer::render(
                        py(label_y[0]) + impl_->body_face->ascent(), kGold);
     draw_text_shadowed(canvas, width, height, *impl_->body_face, time_label, px(529),
                        py(label_y[1]) + impl_->body_face->ascent(), kGold);
-    draw_text_shadowed(canvas, width, height, *impl_->body_face, last_label, px(529),
-                       py(label_y[2]) + impl_->body_face->ascent(), kGold);
+    if (!save_mode) {
+      draw_text_shadowed(canvas, width, height, *impl_->body_face, last_label, px(529),
+                         py(label_y[2]) + impl_->body_face->ascent(), kGold);
+    }
     if (selected != nullptr) {
       const std::string values[3] = {selected->area, format_duration(selected->time_played),
                                      selected->last_played};
-      for (int index = 0; index < 3; ++index) {
+      const int value_count = save_mode ? 2 : 3;
+      for (int index = 0; index < value_count; ++index) {
         if (values[index].empty()) {
           continue;
         }
@@ -679,7 +772,7 @@ void SaveMenuRenderer::render(
                            px(939) - width_px,
                            py(label_y[index]) + impl_->body_face->ascent(), kGold);
       }
-      if (!selected->story.empty()) {
+      if (!save_mode && !selected->story.empty()) {
         const auto lines = wrap_text(*impl_->body_face, selected->story, ps(410));
         const int line_step = impl_->body_face->line_height() + 1;
         int baseline = py(455) + impl_->body_face->ascent();
@@ -698,7 +791,8 @@ void SaveMenuRenderer::render(
 
   // Title: LoadHeader_mc header_txt_mc TextField 197, right aligned at x937.
   if (impl_->title_face) {
-    const std::string title = text(169422, "Load Game");
+    const std::string title =
+        save_mode ? text(336194, "Save Game") : text(169422, "Load Game");
     const int width_px = impl_->title_face->text_width(title);
     draw_text_shadowed(canvas, width, height, *impl_->title_face, title, px(937) - width_px,
                        py(27) + impl_->title_face->ascent(), kGold);
@@ -706,7 +800,8 @@ void SaveMenuRenderer::render(
 
   // ButtonGroup geometry from the movie's button rollover shapes.
   const auto draw_button = [&](double x, double y, double w, double h,
-                               const SaveMenuImage& image, const std::string& label) {
+                               const SaveMenuImage& image, const std::string& label,
+                               const std::uint8_t* colour, bool dimmed = false) {
     if (image.valid()) {
       blit_image(canvas, width, height, px(x), py(y), ps(w), ps(h), image.rgba.data(),
                  image.width, image.height);
@@ -715,19 +810,28 @@ void SaveMenuRenderer::render(
       draw_line(canvas, width, height, px(x), py(y), px(x + w), py(y), kGoldSoft);
       draw_line(canvas, width, height, px(x), py(y + h), px(x + w), py(y + h), kGoldSoft);
     }
+    if (dimmed) {
+      fill_rect(canvas, width, height, px(x), py(y), ps(w), ps(h), kButtonDim);
+    }
     if (impl_->button_face) {
       const int text_width = impl_->button_face->text_width(label);
       const int x_text = px(x + w / 2.0) - text_width / 2;
       const int baseline = py(y) + (ps(h) - impl_->button_face->line_height()) / 2 +
                            impl_->button_face->ascent();
       draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text, baseline,
-                         kGold);
+                         colour);
     }
   };
-  draw_button(92, 619, 400, 51, impl_->art.button, text(336195, "Switch Character") + " ...");
-  draw_button(533, 619, 400, 51, impl_->art.button, text(169422, "Load Game"));
-  draw_button(485, 655, 256, 46, impl_->art.split, text(336200, "Delete Save"));
-  draw_button(725, 655, 256, 46, impl_->art.split, text(325484, "Cancel"));
+  if (!save_mode) {
+    draw_button(92, 619, 400, 51, impl_->art.button,
+                text(336195, "Switch Character") + " ...", kGold);
+  }
+  draw_button(533, 619, 400, 51, impl_->art.button,
+              save_mode ? text(336194, "Save Game") : text(169422, "Load Game"), kGold);
+  const bool delete_enabled = !(save_mode && selected != nullptr && selected->is_new_save);
+  draw_button(485, 655, 256, 46, impl_->art.split, text(336200, "Delete Save"),
+              delete_enabled ? kGold : kGoldDim, !delete_enabled);
+  draw_button(725, 655, 256, 46, impl_->art.split, text(325484, "Cancel"), kGold);
 }
 
 }  // namespace dao::ui

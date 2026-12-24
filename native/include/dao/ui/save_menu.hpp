@@ -12,6 +12,10 @@
 
 namespace dao::ui {
 
+/// Load lists every discovered save for every character; Save lists the
+/// current character's existing saves after the leading "New Save" row.
+enum class SaveMenuMode { Load, Save };
+
 /// One display row in the SaveLoad menu (mirrors SaveLoad.SaveFileList entry
 /// fields used by SaveFile.as: Name, Area, TimePlayed, LastPlayed, Story,
 /// Screenshot).
@@ -24,6 +28,7 @@ struct SaveMenuSlot {
   std::uint32_t time_played = 0;
   std::filesystem::path save_path;
   std::filesystem::path screenshot_path;
+  bool is_new_save = false;
 };
 
 struct SaveMenuGroup {
@@ -37,11 +42,18 @@ struct SaveMenuGroup {
 /// (the engine's SaveFileList order), characters keep the newest character at
 /// index 0.
 struct SaveMenuState {
+  SaveMenuMode mode = SaveMenuMode::Load;
   std::vector<SaveMenuGroup> groups;
   std::size_t character_index = 0;
   std::size_t selected = 0;
+  std::string current_character_folder;
+  std::string current_character_name;
 
   void populate(const std::vector<dao::content::SaveSlotInfo>& slots);
+  void populate_for_save(const std::vector<dao::content::SaveSlotInfo>& slots,
+                         const std::string& character_folder,
+                         const std::string& character_name, const std::string& area_name,
+                         std::uint32_t time_played = 0);
   [[nodiscard]] const SaveMenuGroup* group() const;
   [[nodiscard]] const SaveMenuSlot* selected_slot() const;
   void move_selection(int delta);
@@ -87,7 +99,7 @@ class SaveMenuRenderer {
               const SaveMenuState& state,
               const std::function<std::string(std::uint32_t, std::string_view)>& localize,
               const std::vector<std::uint8_t>* backdrop = nullptr, int backdrop_width = 0,
-              int backdrop_height = 0) const;
+              int backdrop_height = 0, bool overlay = false) const;
 
  private:
   struct Impl;

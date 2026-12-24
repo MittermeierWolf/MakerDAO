@@ -95,6 +95,31 @@ int main() {
   check(state.group() != nullptr && state.group()->folder == "Aedan",
         "Switch Character wraps around");
 
+  // Save-mode model: New Save first (selected), existing character saves
+  // after it, no character switching.
+  dao::ui::SaveMenuState save_state;
+  save_state.populate_for_save({auto_slot, quick_slot, hero_slot}, "Aedan", "Aedan",
+                               "Castle Cousland", 867);
+  check(save_state.mode == dao::ui::SaveMenuMode::Save, "save mode set");
+  check(save_state.group() != nullptr && save_state.group()->slots.size() == 3,
+        "New Save plus two existing Aedan slots");
+  check(save_state.selected_slot() != nullptr &&
+            save_state.selected_slot()->is_new_save &&
+            save_state.selected_slot()->label == "New Save",
+        "New Save is first and selected");
+  check(save_state.selected_slot() != nullptr &&
+            save_state.selected_slot()->area == "Castle Cousland" &&
+            save_state.selected_slot()->time_played == 867,
+        "New Save shows current location and playtime");
+  save_state.move_selection(1);
+  check(save_state.selected_slot() != nullptr &&
+            !save_state.selected_slot()->is_new_save &&
+            save_state.selected_slot()->label == "Castle Cousland",
+        "existing slot follows New Save and uses the saved name");
+  save_state.next_character();
+  check(save_state.group() != nullptr && save_state.group()->folder == "Aedan",
+        "save mode does not switch character");
+
   std::filesystem::remove_all(root, error);
   return failures == 0 ? 0 : 1;
 }

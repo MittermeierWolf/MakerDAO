@@ -151,6 +151,9 @@ def main(argv: list[str] | None = None) -> int:
         import bake_save_menu  # noqa: PLC0415 - save/load menu backdrop and art
 
         bake_save_menu.main([args.root, str(prefix.parent)])
+        import bake_pause_menu  # noqa: PLC0415 - in-game pause chrome
+
+        bake_pause_menu.main([args.root, str(prefix.parent)])
     return 0
 
 
