@@ -99,6 +99,7 @@ constexpr std::uint32_t kTrackLinkActorTarget = 0x15FE;
 constexpr std::uint32_t kTrackLinkActorNode = 0x15FF;
 constexpr std::uint32_t kTrackSound = 0x1626;
 constexpr std::uint32_t kTrackVisible = 0x1630;
+constexpr std::uint32_t kTrackPlayMovie = 0x166C;
 constexpr std::uint32_t kTrackDrawWeaponMain = 0x1662;
 constexpr std::uint32_t kTrackDrawWeaponOff = 0x1663;
 constexpr std::uint32_t kTrackGore = 0x1676;
@@ -424,6 +425,7 @@ std::uint64_t digest_cut(const CutScene& scene) {
       digest.str(track.lipsync_set);
       digest.str(track.vo_bank);
       digest.str(track.sound);
+      digest.str(track.movie);
       put_int(track.visible);
       put_int(track.headtrack_target);
       digest.f64(track.headtrack_speed);
@@ -549,6 +551,7 @@ CutScene parse_cut_structure(const gff4::Struct4& top, std::string source) {
           track.fa_head_move = int_of(*track_struct, kTrackFaHeadMove);
           track.no_vo_in_game = int_of(*track_struct, kTrackNoVoIngame);
           track.sound = text_of(*track_struct, kTrackSound);
+          track.movie = text_of(*track_struct, kTrackPlayMovie);
           track.visible = int_of(*track_struct, kTrackVisible);
           track.headtrack_target = int_or(*track_struct, kTrackHeadtrackTarget, -1);
           track.headtrack_speed = double_or(*track_struct, kTrackHeadtrackSpeed, 1.0);
