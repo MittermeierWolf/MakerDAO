@@ -13390,6 +13390,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       int last_menu_mouse_x = -1;
       int last_menu_mouse_y = -1;
       const bool menu_debug = std::getenv("DAO_MENU_DEBUG") != nullptr;
+      Uint32 menu_input_epoch = 0;
+      const auto reset_menu_input = [&]() {
+        // Drop any input buffered before a menu transition (keeps held/repeated
+        // keys and old clicks from replaying into the new screen), and remember
+        // the current pointer so hover only reacts after real movement.
+        SDL_FlushEvents(SDL_KEYDOWN, SDL_MOUSEBUTTONUP);
+        menu_input_epoch = SDL_GetTicks();
+        int mouse_x = 0;
+        int mouse_y = 0;
+        SDL_GetMouseState(&mouse_x, &mouse_y);
+        last_menu_mouse_x = mouse_x;
+        last_menu_mouse_y = mouse_y;
+      };
       std::string pending_save_slot;
       bool pending_save_new = false;
       bool ui_text_input_started = false;
@@ -13435,7 +13448,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         return std::string(fallback);
       };
+      // Warm the talk-table lookup, FreeType glyph atlases and baked chrome
+      // before gameplay starts so the first Esc press doesn't hitch while the
+      // input queue is live.
+      {
+        dao::ui::GameMenuState warm_state;
+        warm_state.open_pause();
+        dao::ui::SaveMenuState warm_save_state;
+        game_menu_renderer.render(ui_canvas, width, height, warm_state, warm_save_state,
+                                  save_menu_renderer, localize_menu);
+        std::fill(ui_canvas.begin(), ui_canvas.end(), std::uint8_t{0});
+      }
       const auto redraw_ui_overlay = [&]() {
+        const auto redraw_started = std::chrono::steady_clock::now();
         game_menu.time_seconds = ui_time_seconds;
         game_menu_renderer.render(ui_canvas, width, height, game_menu, save_menu_state,
                                   save_menu_renderer, localize_menu);
@@ -13452,9 +13477,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (window != nullptr) {
             SDL_GetWindowSize(window, &window_width, &window_height);
           }
-          std::printf("menu-debug: redraw screen=%d focus=%d window=%dx%d render=%dx%d\n",
+          const double redraw_ms =
+              std::chrono::duration<double, std::milli>(
+                  std::chrono::steady_clock::now() - redraw_started)
+                  .count();
+          std::printf("menu-debug: redraw screen=%d focus=%d window=%dx%d render=%dx%d %.1f ms\n",
                       static_cast<int>(game_menu.screen), game_menu.pause_focus,
-                      window_width, window_height, width, height);
+                      window_width, window_height, width, height, redraw_ms);
           std::fflush(stdout);
         }
       };
@@ -13757,11 +13786,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               injected.button.button = entry.button;
               injected.button.clicks = 1;
               injected.button.state = entry.down ? SDL_PRESSED : SDL_RELEASED;
+              injected.button.timestamp = SDL_GetTicks();
             } else {
               injected.type = entry.down ? SDL_KEYDOWN : SDL_KEYUP;
               injected.key.type = injected.type;
               injected.key.state = entry.down ? SDL_PRESSED : SDL_RELEASED;
               injected.key.repeat = 0;
+              injected.key.timestamp = SDL_GetTicks();
               injected.key.keysym.sym = entry.key;
             }
             SDL_PushEvent(&injected);
@@ -13778,7 +13809,31 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (game_menu.active()) {
             if (event.type == SDL_QUIT) {
               running = false;
-            } else if (event.type == SDL_TEXTINPUT) {
+            } else {
+              Uint32 event_time = 0;
+              switch (event.type) {
+                case SDL_KEYDOWN:
+                case SDL_KEYUP:
+                  event_time = event.key.timestamp;
+                  break;
+                case SDL_TEXTINPUT:
+                  event_time = event.text.timestamp;
+                  break;
+                case SDL_MOUSEMOTION:
+                  event_time = event.motion.timestamp;
+                  break;
+                case SDL_MOUSEBUTTONDOWN:
+                case SDL_MOUSEBUTTONUP:
+                  event_time = event.button.timestamp;
+                  break;
+                default:
+                  break;
+              }
+              if (event_time != 0 && event_time < menu_input_epoch) {
+                continue;
+              }
+              const auto screen_before_menu_event = game_menu.screen;
+            if (event.type == SDL_TEXTINPUT) {
               if (game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
                 for (const char* cursor = event.text.text; *cursor != '\0'; ++cursor) {
                   if (game_menu.name_input.size() < 48 && *cursor >= 32 && *cursor < 127) {
@@ -13951,6 +14006,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 }
               }
             }
+            if (game_menu.screen != screen_before_menu_event || !game_menu.active()) {
+              reset_menu_input();
+            }
+            }
             continue;
           }
           if (event.type == SDL_QUIT) {
@@ -14028,6 +14087,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   forward = backward = strafe_left = strafe_right = false;
                   up = down = boost = turn_left = turn_right = tilt_up = tilt_down = false;
                   game_menu.open_pause();
+                  reset_menu_input();
                   ui_dirty = true;
                   std::printf("menu: paused\n");
                   std::fflush(stdout);
@@ -14247,13 +14307,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               }
             }
           } else {
-            last_menu_mouse_x = -1;
-            last_menu_mouse_y = -1;
+            SDL_GetMouseState(&last_menu_mouse_x, &last_menu_mouse_y);
           }
           if (game_menu.screen == dao::ui::GameMenuScreen::Saving) {
             saving_remaining -= real_dt;
             if (saving_remaining <= 0.0) {
               game_menu.screen = dao::ui::GameMenuScreen::None;
+              reset_menu_input();
               ui_dirty = true;
               std::printf("menu: saving finished, resuming gameplay\n");
               std::fflush(stdout);

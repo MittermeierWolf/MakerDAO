@@ -116,7 +116,20 @@
   updating focus when the pointer actually moves. Clicks also read the live
   pointer coordinates; key auto-repeat only repeats Up/Down list movement and
   never re-triggers Enter/Esc activation. `DAO_MENU_DEBUG=1` logs window/render
-  size, hover/click raw + stage coordinates and screen transitions.
+  size, hover/click raw + stage coordinates, screen transitions and overlay
+  redraw time.
+- **Buffering fix (second playtest).** Overlay rendering was the input-lag
+  culprit: each hover/focus change redrew the whole 1920x1080 overlay with
+  per-pixel floating-point blending and bilinear blits, taking hundreds of ms
+  while SDL queued keyboard/mouse events; the buffered events then replayed
+  in bursts and flipped between screens. Rendering now uses direct scrim
+  writes, a 1:1 native-size fast blit path and integer/short-cut pixel blends,
+  bringing a hover/focus redraw to ~4 ms (12 ms for a modal with a second
+  scrim). The whole menu (talk table, glyph atlases, chrome) is pre-warmed at
+  viewer startup, menu transitions call `SDL_FlushEvents` plus an input-epoch
+  timestamp guard to discard events buffered before the transition, and the
+  pointer position is re-snapshotted so a stationary cursor cannot steal
+  keyboard focus.
 - **Test input hook.** `DAO_SIM_INPUT` now accepts key names in addition to
   single letters/mouse buttons: `esc`, `up`, `down`, `left`, `right`,
   `enter`, `space`, `backspace`, `tab`, `delete`.
