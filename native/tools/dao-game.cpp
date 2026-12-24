@@ -13,8 +13,10 @@
 #include "dao/input/keyboard.hpp"
 #include "dao/runtime/area_view.hpp"
 #include "dao/content/savegame.hpp"
+#include "dao/content/talk_table.hpp"
 #include "dao/ui/font5x7.hpp"
 #include "dao/ui/font_face.hpp"
+#include "dao/ui/save_menu.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -77,7 +79,49 @@ constexpr Origin kOrigins[] = {
 };
 constexpr int kOriginCount = static_cast<int>(sizeof(kOrigins) / sizeof(kOrigins[0]));
 
-enum class Screen { Menu, Origins };
+enum class Screen { Menu, Origins, SaveSelect };
+
+/// Localized labels for the save/load screen, read from the shipped talk
+/// tables (never invented).  Core labels live in core_en-us.tlk; module
+/// strings fall back to singleplayer_en-us.tlk.
+struct MenuStrings {
+  std::vector<dao::content::TalkTable> tables;
+
+  void load(const std::filesystem::path& root) {
+    const std::filesystem::path candidates[] = {
+        root / "packages" / "core" / "data" / "talktables" / "core_en-us.tlk",
+        root / "modules" / "single player" / "data" / "talktables" /
+            "singleplayer_en-us.tlk",
+        root / "packages" / "core_ep1" / "data" / "talktables" / "core_ep1_en-us.tlk",
+    };
+    for (const auto& candidate : candidates) {
+      if (!std::filesystem::is_regular_file(candidate)) {
+        continue;
+      }
+      try {
+        tables.push_back(dao::content::read_talk_table(candidate));
+      } catch (const std::exception&) {
+        // A missing/corrupt locale table leaves the English fallback strings.
+      }
+    }
+  }
+
+  std::string lookup(std::uint32_t strref, std::string_view fallback) const {
+    for (const auto& table : tables) {
+      if (const auto text = table.lookup(strref)) {
+        std::string cleaned = *text;
+        while (!cleaned.empty() && (cleaned.back() == '\0' || cleaned.back() == '\r' ||
+                                    cleaned.back() == '\n')) {
+          cleaned.pop_back();
+        }
+        if (!cleaned.empty()) {
+          return cleaned;
+        }
+      }
+    }
+    return std::string(fallback);
+  }
+};
 
 // The viewer lives next to this binary. Resolving it from our own path beats trusting
 // PATH: `dao-game "$ROOT"` from the repo root found nothing named dao-area-view.
@@ -722,6 +766,8 @@ int main(int argc, char** argv) {
   bool dry_run = false;
   bool activate = false;
   int pick = 0;
+  bool load_menu = false;
+  std::string focus_clip;
   // Window size for the menu and for the area viewer it launches. 1024x768 is the movie's
   // own size, not a sensible window on a modern display.
   int width = 1920;
@@ -761,6 +807,10 @@ int main(int argc, char** argv) {
       activate = true;  // press Enter once, so the menu path can be tested
     } else if (argument == "--pick" && index + 1 < argc) {
       pick = std::stoi(argv[++index]);  // Enter, digit, Enter: exercise the picker
+    } else if (argument == "--load-menu") {
+      load_menu = true;  // start on the save-select screen (headless testing)
+    } else if (argument == "--focus" && index + 1 < argc) {
+      focus_clip = argv[++index];  // choose a menu row by clip name for headless tests
     } else if (argument == "--width" && index + 1 < argc) {
       width = std::stoi(argv[++index]);
     } else if (argument == "--height" && index + 1 < argc) {
@@ -1003,14 +1053,18 @@ int main(int argc, char** argv) {
       break;
     }
   }
+  if (!focus_clip.empty()) {
+    for (std::size_t index = 0; index < menu.rows.size(); ++index) {
+      if (menu.rows[index].clip == focus_clip) {
+        focus = index;
+        break;
+      }
+    }
+  }
   std::printf("dao-game: menu has %zu rows, focus starts on %s\n", menu.rows.size(),
               menu.rows[focus].text.c_str());
-  Screen screen = Screen::Menu;
+  Screen screen = load_menu ? Screen::SaveSelect : Screen::Menu;
   int origin = 0;
-  std::vector<std::uint8_t> canvas;
-  compose(canvas, menu, focus, screen, origin);
-  SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
-  bool dirty = false;
 
   std::string status;
   bool launch_requested = false;
@@ -1018,7 +1072,8 @@ int main(int argc, char** argv) {
   std::string launch_player;
   std::string launch_morph;
   std::string launch_save;
-  std::optional<dao::content::SaveSlotInfo> menu_save;
+
+  dao::ui::SaveMenuState save_state;
   if (documents_dir.empty()) {
     const char* env_documents = std::getenv("DAO_DOCUMENTS");
     if (env_documents != nullptr && *env_documents != '\0') {
@@ -1032,27 +1087,51 @@ int main(int argc, char** argv) {
   if (!documents_dir.empty()) {
     try {
       const auto slots = dao::content::discover_save_slots(documents_dir);
-      const dao::content::SaveSlotInfo* latest = nullptr;
-      std::filesystem::file_time_type latest_time{};
-      for (const auto& slot : slots) {
-        std::error_code error;
-        const auto modified = std::filesystem::last_write_time(slot.save_path, error);
-        if (!latest || (!error && modified > latest_time)) {
-          latest = &slot;
-          latest_time = error ? std::filesystem::file_time_type{} : modified;
-        }
-      }
-      if (latest != nullptr) {
-        menu_save = *latest;
+      save_state.populate(slots);
+      if (const auto* selected = save_state.selected_slot();
+          selected != nullptr && save_state.group() != nullptr) {
         std::printf("dao-game: discovered %zu save(s); Load Game target %s/%s\n", slots.size(),
-                    menu_save->character_folder.c_str(), menu_save->save_folder.c_str());
-        std::fflush(stdout);
+                    save_state.group()->folder.c_str(),
+                    selected->save_path.parent_path().filename().string().c_str());
       }
+      std::fflush(stdout);
     } catch (const std::exception& error) {
       std::fprintf(stderr, "dao-game: cannot discover saves under %s: %s\n",
                    documents_dir.string().c_str(), error.what());
     }
   }
+  MenuStrings menu_strings;
+  menu_strings.load(root);
+  auto save_menu = std::make_unique<dao::ui::SaveMenuRenderer>(menu_prefix.parent_path());
+  std::vector<std::uint8_t> save_canvas(1920 * 1080 * 4, 0);
+  SDL_Texture* save_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                                SDL_TEXTUREACCESS_STATIC, 1920, 1080);
+  if (save_texture == nullptr) {
+    std::fprintf(stderr, "dao-game: save menu texture: %s\n", SDL_GetError());
+    SDL_DestroyTexture(texture);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 1;
+  }
+  const auto render_save_screen = [&]() {
+    save_menu->render(
+        save_canvas, 1920, 1080, save_state,
+        [&](std::uint32_t strref, std::string_view fallback) {
+          return menu_strings.lookup(strref, fallback);
+        });
+    SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), 1920 * 4);
+    SDL_RenderSetLogicalSize(renderer, 1920, 1080);
+  };
+  std::vector<std::uint8_t> canvas;
+  if (screen == Screen::SaveSelect) {
+    render_save_screen();
+  } else {
+    SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
+    compose(canvas, menu, focus, screen, origin);
+    SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
+  }
+  bool dirty = false;
   if (!direct_save.empty()) {
     try {
       const auto save = dao::content::read_save(direct_save);
@@ -1068,6 +1147,31 @@ int main(int argc, char** argv) {
       return 1;
     }
   }
+  const auto activate_save = [&](const dao::ui::SaveMenuSlot* slot) -> bool {
+    if (slot == nullptr) {
+      status = "Load Game: no save selected";
+      std::printf("dao-game: %s\n", status.c_str());
+      std::fflush(stdout);
+      return false;
+    }
+    try {
+      const auto save = dao::content::read_save(slot->save_path);
+      launch_area = save.area().resref;
+      launch_save = slot->save_path.string();
+      launch_player.clear();
+      launch_morph.clear();
+      launch_requested = true;
+      status = "Load Game: " + slot->label;
+      std::printf("dao-game: %s -> area %s\n", status.c_str(), launch_area.c_str());
+      std::fflush(stdout);
+      return true;
+    } catch (const std::exception& error) {
+      status = std::string("Load Game failed: ") + error.what();
+      std::printf("dao-game: %s\n", status.c_str());
+      std::fflush(stdout);
+      return false;
+    }
+  };
   int frame_count = 0;
   if (activate) {
     SDL_Event press{};
@@ -1090,6 +1194,33 @@ int main(int argc, char** argv) {
       } else if (event.type == SDL_KEYDOWN) {
         // Wayland can deliver keysym 0 for character keys; see dao/input/keyboard.hpp.
         const SDL_Keycode key = dao::input::effective_key(event.key);
+        if (screen == Screen::SaveSelect) {
+          if (key == SDLK_UP || key == SDLK_w) {
+            save_state.move_selection(-1);
+            dirty = true;
+          } else if (key == SDLK_DOWN || key == SDLK_s) {
+            save_state.move_selection(1);
+            dirty = true;
+          } else if (key == SDLK_LEFT || key == SDLK_a || key == SDLK_TAB ||
+                     key == SDLK_RIGHT || key == SDLK_d) {
+            save_state.next_character();
+            dirty = true;
+          } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
+            if (activate_save(save_state.selected_slot())) {
+              running = false;
+            }
+          } else if (key == SDLK_ESCAPE) {
+            screen = Screen::Menu;
+            dirty = true;
+            std::printf("dao-game: Load Game cancelled\n");
+            std::fflush(stdout);
+          } else if (key == SDLK_DELETE || key == SDLK_BACKSPACE) {
+            status = "Delete Save: not wired yet";
+            std::printf("dao-game: %s\n", status.c_str());
+            std::fflush(stdout);
+          }
+          continue;
+        }
         if (screen == Screen::Origins) {
           if (key >= SDLK_1 && key < SDLK_1 + kOriginCount) {
             origin = static_cast<int>(key - SDLK_1);
@@ -1168,28 +1299,18 @@ int main(int argc, char** argv) {
             } else if (row.clip == "QuitButton") {
               running = false;
             } else if (row.clip == "LoadGameButton") {
-              if (menu_save.has_value()) {
-                try {
-                  const auto save = dao::content::read_save(menu_save->save_path);
-                  launch_area = save.area().resref;
-                  launch_save = menu_save->save_path.string();
-                  launch_player.clear();
-                  launch_morph.clear();
-                  launch_requested = true;
-                  running = false;
-                  status = "Load Game: " + menu_save->character_folder + "/" +
-                           menu_save->save_folder;
-                  std::printf("dao-game: %s -> area %s\n", status.c_str(),
-                              launch_area.c_str());
-                } catch (const std::exception& error) {
-                  status = std::string("Load Game failed: ") + error.what();
-                  std::printf("dao-game: %s\n", status.c_str());
-                }
+              if (!save_state.groups.empty() && save_state.group() != nullptr &&
+                  !save_state.group()->slots.empty()) {
+                screen = Screen::SaveSelect;
+                dirty = true;
+                status = "Load Game: select a save";
+                std::printf("dao-game: %s\n", status.c_str());
+                std::fflush(stdout);
               } else {
                 status = "Load Game: no save yet";
                 std::printf("dao-game: %s\n", status.c_str());
+                std::fflush(stdout);
               }
-              std::fflush(stdout);
             } else {
               status = row.text + ": not wired yet";
               std::printf("dao-game: %s\n", status.c_str());
@@ -1203,9 +1324,17 @@ int main(int argc, char** argv) {
       }
     }
     if (dirty) {
-      compose(canvas, menu, focus, screen, origin);
-      SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
-      std::printf("dao-game: focus -> %s\n", menu.rows[focus].text.c_str());
+      if (screen == Screen::SaveSelect) {
+        render_save_screen();
+        if (const auto* selected = save_state.selected_slot(); selected != nullptr) {
+          std::printf("dao-game: selected save -> %s\n", selected->label.c_str());
+        }
+      } else {
+        SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
+        compose(canvas, menu, focus, screen, origin);
+        SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
+        std::printf("dao-game: focus -> %s\n", menu.rows[focus].text.c_str());
+      }
       std::fflush(stdout);
       dirty = false;
     }
@@ -1215,8 +1344,13 @@ int main(int argc, char** argv) {
     // twice: the menu zoomed with the window and the labels fell outside the frame.
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
-    SDL_Rect destination{0, 0, menu.stage_width, menu.stage_height};
-    SDL_RenderCopy(renderer, texture, nullptr, &destination);
+    if (screen == Screen::SaveSelect) {
+      SDL_Rect destination{0, 0, 1920, 1080};
+      SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
+    } else {
+      SDL_Rect destination{0, 0, menu.stage_width, menu.stage_height};
+      SDL_RenderCopy(renderer, texture, nullptr, &destination);
+    }
     SDL_RenderPresent(renderer);
     ++frame_count;
 
@@ -1227,12 +1361,16 @@ int main(int argc, char** argv) {
   }
 
   if (!shot.empty()) {
-    if (write_bmp(canvas.data(), menu.stage_width, menu.stage_height, shot)) {
-      std::printf("dao-game: wrote %s (focus on %s)\n", shot.c_str(),
-                  menu.rows[focus].text.c_str());
+    const bool save_screen = screen == Screen::SaveSelect;
+    if (write_bmp(save_screen ? save_canvas.data() : canvas.data(),
+                  save_screen ? 1920 : menu.stage_width,
+                  save_screen ? 1080 : menu.stage_height, shot)) {
+      std::printf("dao-game: wrote %s (screen %s)\n", shot.c_str(),
+                  save_screen ? "save-select" : menu.rows[focus].text.c_str());
     }
   }
 
+  SDL_DestroyTexture(save_texture);
   SDL_DestroyTexture(texture);
   SDL_DestroyRenderer(renderer);
   if (launch_requested) {

@@ -120,10 +120,41 @@ game-state plan.  The full RE evidence and field ids are in
   (existing saves were not copied automatically); multi-slot load UI; from-
   scratch save generation.
 
+## Phase 45.6 — save-select menu layout
+
+- Extracted the Load scene layout from `saveload.gfx` (1024x768; frame 40,
+  clips/positions/text fields/button shapes and art IDs above) and added
+  `native/tools/bake_save_menu.py` (also run by `bake_menu.py --mode start`)
+  for the 1920x1080 title backdrop, wide/split buttons, row highlight, icon
+  and fallback screenshot.  `screen.dds` from each save folder is decoded for
+  the thumbnail.
+- Added `dao::ui::SaveMenuState`/`SaveMenuRenderer`
+  (`native/include/dao/ui/save_menu.hpp`, `native/src/ui/save_menu.cpp`):
+  talks to the existing save discovery (newest first, character groups),
+  renders the 1024x768 layout centred at 1:1 on 1920x1080 (offset 448,156)
+  over a darkened backdrop, with talk-table labels and menu strings; accepts
+  an optional paused-game backdrop for the in-game layout.
+- `dao-game` Load Game now opens `Screen::SaveSelect` (no direct latest-save
+  launch): Up/Down selects, Left/Right/Tab/A/D cycles character, Enter/Space
+  loads into the viewer, Esc returns, Delete is reported unwired.  Added
+  `--load-menu` and `--focus <clip>` for headless checks.
+- Added `native/tests/save_menu_tests.cpp` (`save-menu` ctest) checking
+  newest-first slot ordering, label formatting, selection wrapping and
+  character cycling.
+- **Verified:** ctest 44/44; pytest 477 passed / 17 skipped;
+  compare_saves_discovery 25/0.  Headless main-menu flow screenshot and
+  `--load-menu --activate --dry-run` confirmed loading Aedan QuickSave_1
+  (`bhn100ar_castle_cousland`); portable root screenshot listed imported
+  slots.  Visual comparison against the supplied main-menu/ingame reference
+  screenshots matches layout, with font-metric wrapping and flat scrim vs
+  gradient as remaining differences.
+- **Open:** wire the in-game pause menu backdrop, Delete Save confirmation,
+  character-select screen, save creation from the menu.
+
 ## Validation
 
-- `ctest --test-dir native/build --output-on-failure`: 43/43 (includes
-  `plot-table` and `savegame`).
+- `ctest --test-dir native/build --output-on-failure`: 44/44 (includes
+  `plot-table`, `savegame`, `save-menu`).
 - `.venv/bin/pytest -q`: 473 passed, 17 skipped with the real saves mounted
   (the real-save test skips when the Proton Documents folder is absent).
 - `compare_plot_table.py <root>`: 1193 Python plots, 1193 native plots,

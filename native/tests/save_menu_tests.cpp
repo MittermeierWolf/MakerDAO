@@ -1,0 +1,100 @@
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <unistd.h>
+
+#include "dao/content/savegame.hpp"
+#include "dao/ui/save_menu.hpp"
+
+namespace {
+
+int failures = 0;
+
+void check(bool condition, const char* message) {
+  if (!condition) {
+    std::fprintf(stderr, "save_menu test failed: %s\n", message);
+    ++failures;
+  }
+}
+
+dao::content::SaveSlotInfo make_slot(const std::filesystem::path& root,
+                                     const std::string& character,
+                                     const std::string& save_folder,
+                                     const std::string& area,
+                                     const std::string& character_name,
+                                     const std::string& save_name) {
+  const auto save_path = root / "Characters" / character / "Saves" / save_folder /
+                         "savegame.das";
+  std::filesystem::create_directories(save_path.parent_path());
+  std::ofstream(save_path).put('x');
+  dao::content::SaveSlotInfo slot;
+  slot.character_folder = character;
+  slot.save_folder = save_folder;
+  slot.save_path = save_path;
+  dao::content::SaveMetadata metadata;
+  metadata.area_name = area;
+  metadata.name = character_name;
+  metadata.save_name = save_name;
+  metadata.time_played = 758;
+  metadata.description = "Story text";
+  slot.metadata = metadata;
+  dao::content::CharacterXml character_xml;
+  character_xml.name = character_name;
+  character_xml.folder = character;
+  slot.character = character_xml;
+  slot.has_character_xml = true;
+  return slot;
+}
+
+}  // namespace
+
+int main() {
+  const auto root =
+      std::filesystem::temp_directory_path() / ("dao_save_menu_tests_" + std::to_string(getpid()));
+  std::filesystem::remove_all(root);
+  auto auto_slot = make_slot(root, "Aedan", "AutoSave_1", "Castle Cousland", "Aedan", "");
+  auto quick_slot = make_slot(root, "Aedan", "QuickSave_1", "Castle Cousland", "Aedan", "");
+  auto hero_slot = make_slot(root, "Hero", "Slot_1", "Camp", "Hero", "Camp");
+  const auto now = std::filesystem::file_time_type::clock::now();
+  std::error_code error;
+  std::filesystem::last_write_time(auto_slot.save_path, now - std::chrono::hours(2), error);
+  std::filesystem::last_write_time(hero_slot.save_path, now - std::chrono::hours(1), error);
+  std::filesystem::last_write_time(quick_slot.save_path, now, error);
+
+  dao::ui::SaveMenuState state;
+  state.populate({auto_slot, quick_slot, hero_slot});
+  check(state.groups.size() == 2, "two characters discovered");
+  check(state.group() != nullptr && state.group()->folder == "Aedan",
+        "newest character (Aedan QuickSave) is first");
+  check(state.group() != nullptr && state.group()->character_name == "Aedan",
+        "character name comes from character XML");
+  check(state.group() != nullptr && state.group()->slots.size() == 2,
+        "Aedan has two slots");
+  check(state.selected_slot() != nullptr &&
+            state.selected_slot()->label == "Quick Save (1) - Castle Cousland",
+        "newest Quick Save label matches the engine's SaveFile.as text");
+  check(state.selected_slot() != nullptr && state.selected_slot()->time_played == 758,
+        "time played stored from metadata");
+  state.move_selection(1);
+  check(state.selected_slot() != nullptr &&
+            state.selected_slot()->label == "Auto-save (1) - Castle Cousland",
+        "second slot is the Auto-save");
+  state.move_selection(1);
+  check(state.selected == 0, "selection wraps at the end of the list");
+  state.move_selection(-1);
+  check(state.selected == 1, "selection wraps backwards");
+  state.next_character();
+  check(state.group() != nullptr && state.group()->folder == "Hero",
+        "Switch Character advances to the next character");
+  check(state.selected_slot() != nullptr &&
+            state.selected_slot()->label == "Save (1) - Camp",
+        "manual slot uses the custom save name");
+  state.next_character();
+  check(state.group() != nullptr && state.group()->folder == "Aedan",
+        "Switch Character wraps around");
+
+  std::filesystem::remove_all(root, error);
+  return failures == 0 ? 0 : 1;
+}

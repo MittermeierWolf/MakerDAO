@@ -306,6 +306,74 @@ strings.  Both `gff4.py` and `gff4.cpp` now resolve the pointer;
   compare_saves_discovery 23 slots / 25 lines (0 mismatches);
   compare_savegame Aedan 1,129 lines + byte-identical patch.
 
+### Save/load select screen layout from `saveload.gfx` (phase 45.6)
+
+- **Movie data:** `saveload.gfx` is a 1024x768, 99-frame GFX movie with six
+  `stop()` scenes (frames 1/20/40/60/81/99 = Save / Load / LoadEmpty /
+  SelectHero / SelectHeroEmpty, `SaveLoad.as::UpdateScene`).  The Load scene
+  (timeline frame 40, zero-based index 39) has root clips:
+  `SaveDetails_mc` at (517,75), `ScrollingSaveList_mc` at (4,87) with a
+  500x431 scroll viewport, `LoadHeader_mc` at (617,25), and the button group.
+  The save list item is `bu_savefile_m` (500x28 highlight image
+  `SaveLoad_I16`, item height 30, spacing 0); its text field is 18 px
+  (`$TitleFont`, right aligned) and the row label comes from engine
+  `SaveLoad.SaveFileList.<i>.Name`.  Details: screenshot thumbnail at (529,87)
+  410x231 (`SaveDetails_mc/Screenshot_mc/ScreenGrab_mc`), class icon at
+  (915,325) 24x24, player name right-aligned at x909 y329 (`#ffffff` in the
+  movie), metadata labels x529 y372/399/426 (`$BodyFont` 14) and right-aligned
+  values ending at x939, story text field at (526,455) width ~412 height 145
+  (`$TitleFont` 14), and header title right-aligned at x937 y27 (`$TitleFont`
+  24, `#ceb874`).  Button rollover shapes give rects: Switch Character
+  (92,619)-(492,670), Load Game (533,619)-(933,670), Delete Save
+  (485,655)-(741,701), Cancel (725,655)-(981,701).  Art IDs match
+  `SaveLoad_I4`/`SaveLoad_IB` for the wide buttons, `Login_I62`/`Login_I66`
+  for the split buttons, `SaveLoad_I16` for the selected row and
+  `DefaultClassIcon` for the icon.  `SaveFile.as` populates the right panel
+  from `SaveFileList.<i>` fields `Name`, `Slot`, `Area`, `TimePlayed`,
+  `LastPlayed`, `Story`, `ClassID`, `Screenshot`; `SaveLoad.as` localizes
+  `Load Game` (169422), `Switch Character` (336195), `Delete Save` (336200),
+  `Cancel` (325484), `Location` (363234), `Time played` (336197), `Last played`
+  (336196), `No saves` (336199) and reads `SaveLoad.CurrentHero`.
+- **Baked art (`native/tools/bake_save_menu.py`, also called by
+  `bake_menu.py --mode start`):** `save_bg.rgba` (1920x1080 title landscape
+  with StartButtons/Logo/Cloud/Login hidden), wide/split normal+hover button
+  art, the 500x28 row highlight, class icon and default screenshot fallback.
+  The selected slot's real `screen.dds` in the save folder is decoded through
+  the native DDS reader when present.
+- **Runtime (`native/src/ui/save_menu.cpp`, `dao::ui::SaveMenuRenderer`):**
+  renders the 1024x768 layout centred at native 1:1 scale on 1920x1080
+  (offset 448,156) over a heavily darkened backdrop (movie uses a gradient
+  scrim; the supplied retail screenshots calibrate the runtime scrim to a
+  0.30 multiplier).  The same renderer accepts a supplied paused-game
+  backdrop; the main-menu path uses the baked `save_bg` plate.  `dao-game`
+  now opens this screen from `LoadGameButton`; Up/Down (or W/S) selects a
+  slot, Left/Right/Tab/A/D cycles characters (`Switch Character ...`),
+  Enter/Space loads the selected slot (`--load-save` path into the viewer),
+  Esc returns to the main menu, Delete reports not wired.  `--load-menu`
+  starts on the screen and `--focus <clip>` chooses a menu row for headless
+  testing.  Slot rows sort newest first, so Aedan's `QuickSave_1` precedes
+  `AutoSave_1`; slot labels follow `SaveFile.as` formatting (`Quick Save (1) -
+  Castle Cousland`, `Auto-save (1) - Castle Cousland`, manual slots `Save (N)
+  - <custom name or area>`); time played is formatted `H:MM:SS` and Last
+  played comes from the save file mtime formatted `H:MM AM/PM, DD/MM/YYYY`.
+- **Verification:** headless screenshot
+  `SDL_VIDEODRIVER=dummy ./native/build/dao-game "$ROOT" --menu
+  native/build/menu/title --focus LoadGameButton --activate --documents
+  "$DOCS" --software --frames 2 --shot native/build/scratch/save_select_flow.bmp`
+  opens the layout via the real menu button-flow; `--load-menu --activate
+  --dry-run` prints `Load Game: Quick Save (1) - Castle Cousland -> area
+  bhn100ar_castle_cousland` and the viewer `--load-save` command; portable
+  save root test (`DAO_SAVES=scratch/portable_test`) lists the two imported
+  slots.  Layout compared against the supplied main-menu and in-game
+  reference screenshots: two-column geometry, title, list, thumbnail,
+  metadata, story and buttons match; remaining differences are the runtime's
+  FreeType serif metrics vs the GFX font (story wraps slightly differently)
+  and the flat scrim vs the movie's gradient fill.
+- **Limits:** the in-game pause menu itself is not wired in the viewer yet;
+  `SaveMenuRenderer::render` already takes a backdrop for that path.  Delete
+  Save confirmation and the character-select scene are not wired; the screen
+  cycles available characters instead.
+
 ## Next: real DAO save files
 
 - DAO1 saves are **not** ERF containers. `SaveGame::Read` checks the raw file
