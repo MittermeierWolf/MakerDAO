@@ -148,6 +148,9 @@ def main(argv: list[str] | None = None) -> int:
         import bake_loading  # noqa: PLC0415 - sibling tool, only needed for the start menu
 
         bake_loading.bake_loading(args.root, prefix.parent / "loading", resources)
+        import bake_save_menu  # noqa: PLC0415 - save/load menu backdrop and art
+
+        bake_save_menu.main([args.root, str(prefix.parent)])
     return 0
 
 

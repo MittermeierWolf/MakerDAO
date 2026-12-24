@@ -111,6 +111,18 @@ placeholder creature templates until campaign roster data is wired in):
 Add `--cut-subtitles` to draw the active `ActionSpeakLine` line from the talk
 tables, or `--cut-frames N --cut-fps F` to write a numbered sequence.
 
+## Save-select menu
+
+`Load Game` in `dao-game` opens the save-select layout extracted from
+`saveload.gfx` (1024x768 layout centred at 1:1 on the 1920x1080 glass). It
+lists discovered saves newest first, shows the selected slot's `screen.dds`
+thumbnail, character name, location, time played, last played time and story
+text, and draws Switch Character / Load Game / Delete Save / Cancel buttons.
+Up/Down select, Left/Right/Tab cycles characters, Enter loads the selected
+slot through `dao-area-view --load-save`, Esc returns to the main menu.
+`bake_menu.py --mode start` bakes the backdrop and button/slot art through
+`bake_save_menu.py`.
+
 ## Portable saves
 
 By default the reimplementation keeps saves in a portable, gitignored `saves/`

@@ -64,6 +64,7 @@ add_library(dao_core STATIC
   src/render/placement.cpp
   src/render/render.cpp
   src/ui/font_face.cpp
+  src/ui/save_menu.cpp
   src/runtime/runtime.cpp
   src/world/area_collision.cpp
   src/world/area_layout.cpp
@@ -539,6 +540,11 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-savegame-tests PRIVATE dao_core)
   dao_enable_warnings(dao-savegame-tests)
   add_test(NAME savegame COMMAND dao-savegame-tests)
+
+  add_executable(dao-save-menu-tests tests/save_menu_tests.cpp)
+  target_link_libraries(dao-save-menu-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-save-menu-tests)
+  add_test(NAME save-menu COMMAND dao-save-menu-tests)
 
   add_executable(dao-script-ldf-tests tests/script_ldf_tests.cpp)
   target_link_libraries(dao-script-ldf-tests PRIVATE dao_core)

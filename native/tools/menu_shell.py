@@ -50,6 +50,25 @@ PROFILES = {
         "layout": {"Background_mc": "scale", "Menu_mc": "bottom-right",
                    "LoginWidgetContainer_mc": "bottom-left"},
     },
+    "save_bg": {
+        # Landscape title artwork alone: the save/load Screen sits on top of
+        # this in the main menu (or on a paused in-game frame); no logo,
+        # buttons or cloud matte are part of the backdrop.
+        "gfx": "startmenu2.gfx",
+        "frame_overrides": {},
+        "root_frame": 40,
+        "alpha_overrides": {
+            "BlackContainer_mc": 0.0,
+            "StartButtons_mc": 0.0,
+            "LogoContainer_mc": 0.0,
+            "EdgeShadowContainer_mc": 1.0,
+            "LoginWidgetContainer_mc": 0.0,
+        },
+        "labels": {},
+        "hidden": {"ResumeButton", "ModuleButton", "ScreenshotsButton", "HitArea_mc",
+                   "Down_mc", "Cloud2_mc", "StartButtons_mc", "LoginWidgetContainer_mc"},
+        "layout": {"BackgroundImageContainer_mc": "scale"},
+    },
     "start": {
         "gfx": "startmenu2.gfx",
         "frame_overrides": {},

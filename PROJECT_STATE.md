@@ -11,7 +11,7 @@ readers: the area's static collision, the `CharacterVirtual` walking character a
 the area's creatures as dynamic compound bodies from their `.phy` (phase 42).
 The decision and the plan are in `docs/native/phase-42-physics-and-state.md`.
 
-Numbers for this state: `ctest` 43/43, `pytest` 477 passed / 17 skipped, VM parity
+Numbers for this state: `ctest` 44/44, `pytest` 477 passed / 17 skipped, VM parity
 253/253. `compare_plot_table` 1193/1193 plots (0 only/mismatch; 186 protected
 V2.2 skipped). `compare_savegame` 4 sampled real saves 0 mismatches
 (1,129/1,131/11,011/12,810 lines) plus byte-identical patch-writer output.
@@ -38,6 +38,18 @@ SDL_VIDEODRIVER=dummy ./native/build/dao-area-view "$ROOT" --area bhn100ar_castl
 ```
 
 Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections below):
+
+- **Save-select menu layout (phase 45.6):** Load Game now opens a save-select
+  screen built from `saveload.gfx` coordinates/labels: title top right, save
+  list left with gold gradient selected row, screenshot thumbnail from
+  `screen.dds`, player name/class icon, metadata (Location / Time played /
+  Last played), story paragraph, and Switch Character/Load Game/Delete
+  Save/Cancel buttons on the 1920x1080 title backdrop.  `dao-game` uses it
+  from `LoadGameButton`; Up/Down selects, Left/Right/Tab cycles characters,
+  Enter loads via `--load-save`, Esc returns.  `--load-menu`/`--focus` added
+  for headless tests; `bake_menu --mode start` also bakes the save art.
+  In-game paused-game backdrop is supported by `SaveMenuRenderer` but the
+  viewer pause menu itself is not wired yet.
 
 - **Portable saves (phase 45.5):** default save root is `<repo>/saves`
   (Documents-shaped `Characters/<name>/<name>.xml` + `Saves/<slot>/`),
@@ -3306,6 +3318,25 @@ of reference and data.
 - **Open:** triage 551 genuinely unmatched area actors and 4 missing pose
   ids; consider viewer `.utc` template/party spawning and cut placeable
   handling; empty-cub embedded cuts skip node checks by design.
+
+### Completed (phase 45.6 — save-select menu layout)
+
+- `saveload.gfx` Load layout extracted (1024x768 clips, positions, 14/18/24 px
+  text fields, button shapes/art IDs, talk-table labels); `SaveMenuState` /
+  `SaveMenuRenderer` added in `dao/ui/save_menu.{hpp,cpp}` and
+  `bake_save_menu.py` bakes the 1920x1080 title backdrop/buttons/highlight/
+  icon/default thumbnail (auto-run by `bake_menu --mode start`).
+- `dao-game` Load Game opens the screen instead of launching directly;
+  newest-first slots, character cycling, Enter loads `--load-save` into the
+  viewer, Esc back; Delete unwired.  `--load-menu`, `--focus <clip>` for
+  headless verification; `native/tests/save_menu_tests.cpp` ctest.
+- **Verified:** ctest 44/44; pytest 477 passed / 17 skipped;
+  compare_saves_discovery 0 mismatches; headless screenshot from the main-menu
+  Load Game flow and `--load-menu --activate --dry-run` loading Aedan
+  QuickSave_1 (`bhn100ar_castle_cousland`); portable-save test listing 2 slots;
+  visual layout compared to supplied main-menu/ingame screenshots.
+- **Open:** in-game viewer pause menu + backdrop, Delete Save confirmation,
+  character-select scene, save creation menu.
 
 ### Completed (phase 45.5 — portable saves)
 
