@@ -33,6 +33,13 @@
     Exit Game can restore the main menu in the same window.
 - `native/tests/save_menu_tests.cpp` covers Save-mode model behavior.
 
+- Input handling fix (after first playtest): mouse focus is polled from the
+  live absolute pointer (`SDL_GetMouseState`) once per frame only when the
+  pointer moved, relative camera-look mode is cleared while menus are open,
+  clicks use live pointer coordinates, and key repeat only navigates lists
+  instead of re-activating buttons. `DAO_MENU_DEBUG=1` prints hover/click
+  raw+stage coordinates and window/render sizes.
+
 ## Validation
 
 - `ctest --test-dir native/build --output-on-failure`: 44/44.
