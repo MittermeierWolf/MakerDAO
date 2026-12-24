@@ -9,8 +9,11 @@
 //   dao-game <root> --menu <prefix> [--area <name>] [--shot out.bmp] [--frames N]
 
 #include <SDL2/SDL.h>
+#include <SDL2/SDL_vulkan.h>
 
 #include "dao/input/keyboard.hpp"
+#include "dao/render/render.hpp"
+#include "dao/render/vulkan.hpp"
 #include "dao/runtime/area_view.hpp"
 #include "dao/content/savegame.hpp"
 #include "dao/content/talk_table.hpp"
@@ -674,7 +677,187 @@ LoadingScreen build_loading_screen(const std::filesystem::path& prefix,
   return loading;
 }
 
-int run_area_with_loading(SDL_Window* window, SDL_Renderer* shared_renderer,
+// Presents a straight-alpha RGBA overlay (title menu, save screen, loading
+// screen) through the Vulkan bridge on the shared SDL window.  Used after the
+// first SDL renderer has been released: SDL's own renderer cannot be created
+// or used safely after a Vulkan viewer ran (MangoHud's OpenGL hook crashes, and
+// sdl2-compat corrupts renderer state when Vulkan shares the SDL window).
+class VulkanOverlay {
+ public:
+  VulkanOverlay() = default;
+  ~VulkanOverlay() { close(); }
+  VulkanOverlay(const VulkanOverlay&) = delete;
+  VulkanOverlay& operator=(const VulkanOverlay&) = delete;
+
+  bool open(SDL_Window* window) {
+    close();
+#if defined(DAO_HAS_VULKAN)
+    if (window == nullptr) {
+      return false;
+    }
+    unsigned int extension_count = 0;
+    SDL_Vulkan_GetInstanceExtensions(window, &extension_count, nullptr);
+    if (extension_count == 0) {
+      return false;
+    }
+    std::vector<const char*> extensions(extension_count);
+    SDL_Vulkan_GetInstanceExtensions(window, &extension_count, extensions.data());
+    target_.instance_extensions = extensions;
+    target_.create_surface = [window](VkInstance instance) {
+      VkSurfaceKHR surface = VK_NULL_HANDLE;
+      if (!SDL_Vulkan_CreateSurface(window, instance, &surface)) {
+        return static_cast<VkSurfaceKHR>(VK_NULL_HANDLE);
+      }
+      return surface;
+    };
+    backend_ = dao::render::create_vulkan_backend(&target_);
+    if (!backend_) {
+      target_ = {};
+      return false;
+    }
+    texture_.mipmaps = false;
+    rebuild_mesh(1.0F, 1.0F);
+    return true;
+#else
+    static_cast<void>(window);
+    return false;
+#endif
+  }
+
+  void close() {
+    backend_.reset();
+    mesh_ = {};
+    texture_ = {};
+    window_ = nullptr;
+    letterbox_aspect = 0.0F;
+  }
+
+  [[nodiscard]] bool ready() const { return backend_ != nullptr; }
+
+  void set_image(const std::vector<std::uint8_t>& pixels, int width, int height) {
+    if (width <= 0 || height <= 0 ||
+        pixels.size() < static_cast<std::size_t>(width) * height * 4) {
+      return;
+    }
+    texture_.width = width;
+    texture_.height = height;
+    texture_.rgba = pixels;
+    ++texture_.revision;
+  }
+
+  void set_image(std::vector<std::uint8_t>&& pixels, int width, int height) {
+    if (width <= 0 || height <= 0 ||
+        pixels.size() < static_cast<std::size_t>(width) * height * 4) {
+      return;
+    }
+    texture_.width = width;
+    texture_.height = height;
+    texture_.rgba = std::move(pixels);
+    ++texture_.revision;
+  }
+
+  bool present(SDL_Window* window, int content_width, int content_height, bool letterbox) {
+#if defined(DAO_HAS_VULKAN)
+    if (backend_ == nullptr || window == nullptr || texture_.rgba.empty()) {
+      return false;
+    }
+    int drawable_width = 0;
+    int drawable_height = 0;
+    SDL_Vulkan_GetDrawableSize(window, &drawable_width, &drawable_height);
+    if (drawable_width <= 0 || drawable_height <= 0) {
+      SDL_GetWindowSize(window, &drawable_width, &drawable_height);
+    }
+    if (drawable_width <= 0 || drawable_height <= 0) {
+      return false;
+    }
+    if (!logged_present_ && std::getenv("DAO_TRACE_VIEWER") != nullptr) {
+      logged_present_ = true;
+      int ww = 0;
+      int wh = 0;
+      int wx = 0;
+      int wy = 0;
+      SDL_GetWindowSize(window, &ww, &wh);
+      SDL_GetWindowPosition(window, &wx, &wy);
+      std::printf("dao-game: overlay present drawable=%dx%d window=%dx%d at=%d,%d\n",
+                  drawable_width, drawable_height, ww, wh, wx, wy);
+      std::fflush(stdout);
+    }
+    float scale_x = 1.0F;
+    float scale_y = 1.0F;
+    if (letterbox && content_width > 0 && content_height > 0) {
+      const float content_aspect = static_cast<float>(content_width) / content_height;
+      const float window_aspect = static_cast<float>(drawable_width) / drawable_height;
+      const float ratio = letterbox_aspect > 0.0F ? letterbox_aspect : content_aspect;
+      if (window_aspect > ratio) {
+        scale_x = ratio / window_aspect;
+      } else {
+        scale_y = window_aspect / ratio;
+      }
+    }
+    if (scale_x != mesh_scale_x_ || scale_y != mesh_scale_y_) {
+      rebuild_mesh(scale_x, scale_y);
+      mesh_scale_x_ = scale_x;
+      mesh_scale_y_ = scale_y;
+    }
+    backend_->mark_dynamic(mesh_);
+    backend_->begin_frame(drawable_width, drawable_height, dao::render::Color{0, 0, 0, 255});
+    dao::render::DrawItem item;
+    item.mesh = &mesh_;
+    item.texture = &texture_;
+    item.lit = false;
+    item.blend = dao::render::Blend::Alpha;
+    item.depth_test = false;
+    item.tint[0] = 1.0F;
+    item.tint[1] = 1.0F;
+    item.tint[2] = 1.0F;
+    item.tint[3] = 1.0F;
+    backend_->draw(item);
+    backend_->resolve();
+    return true;
+#else
+    static_cast<void>(window);
+    static_cast<void>(content_width);
+    static_cast<void>(content_height);
+    static_cast<void>(letterbox);
+    return false;
+#endif
+  }
+
+  void set_aspect_override(float aspect) { letterbox_aspect = aspect; }
+
+ private:
+  void rebuild_mesh(float scale_x, float scale_y) {
+    mesh_ = {};
+    const float positions[4][2] = {{-scale_x, scale_y},
+                                   {scale_x, scale_y},
+                                   {-scale_x, -scale_y},
+                                   {scale_x, -scale_y}};
+    const float uvs[4][2] = {{0.0F, 0.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}, {1.0F, 1.0F}};
+    for (int index = 0; index < 4; ++index) {
+      dao::render::Vertex vertex;
+      vertex.px = positions[index][0];
+      vertex.py = positions[index][1];
+      vertex.pz = 0.0F;
+      vertex.nz = 1.0F;
+      vertex.u = uvs[index][0];
+      vertex.v = uvs[index][1];
+      mesh_.vertices.push_back(vertex);
+    }
+    mesh_.indices = {0, 1, 2, 2, 1, 3};
+  }
+
+  dao::render::WindowTarget target_;
+  std::unique_ptr<dao::render::Backend> backend_;
+  dao::render::MeshData mesh_;
+  dao::render::Texture texture_;
+  SDL_Window* window_ = nullptr;
+  float mesh_scale_x_ = 0.0F;
+  float mesh_scale_y_ = 0.0F;
+  float letterbox_aspect = 0.0F;
+  bool logged_present_ = false;
+};
+
+int run_area_with_loading(SDL_Window* window, bool prefer_vulkan,
                           const LoadingScreen& loading, std::vector<std::string> arguments,
                           dao::runtime::AreaTransitionOutcome* transition) {
   std::vector<char*> argv;
@@ -703,27 +886,33 @@ int run_area_with_loading(SDL_Window* window, SDL_Renderer* shared_renderer,
   if (window != nullptr) {
     SDL_SetWindowTitle(window, "Dragon Age: Origins");
   }
-  // Reuse the menu's long-lived SDL renderer whenever it is available.  Creating
-  // a fresh SDL renderer after a Vulkan viewer ran crashes MangoHud's OpenGL
-  // hook on a real desktop (SDL's GL/EGL loader called eglGetProcAddress); one
-  // renderer created at startup avoids the second SDL_CreateRenderer call.
-  bool owns_renderer = false;
-  SDL_Renderer* renderer = shared_renderer;
-  if (renderer == nullptr && window != nullptr) {
-    renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
-    owns_renderer = true;
-  }
-  if (trace) {
-    SDL_RendererInfo renderer_info{};
-    const char* renderer_name = "none";
-    if (renderer != nullptr && SDL_GetRendererInfo(renderer, &renderer_info) == 0 &&
-        renderer_info.name != nullptr) {
-      renderer_name = renderer_info.name;
+  // GPU viewers present through Vulkan, and SDL renderers/windows cannot be
+  // reused after that; render the loading screen through the same Vulkan
+  // bridge.  The software path still uses an owned SDL software renderer.
+  VulkanOverlay overlay;
+  if (prefer_vulkan && window != nullptr && overlay.open(window)) {
+    if (trace) {
+      std::printf("dao-game: loading renderer=overlay driver=vulkan overlay\n");
+      std::fflush(stdout);
     }
-    std::printf("dao-game: loading renderer=%p driver=%s err='%s'\n",
-                static_cast<void*>(renderer), renderer_name,
-                renderer != nullptr ? "" : SDL_GetError());
-    std::fflush(stdout);
+  }
+  bool owns_renderer = false;
+  SDL_Renderer* renderer = nullptr;
+  if (!overlay.ready() && window != nullptr) {
+    renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
+    owns_renderer = renderer != nullptr;
+    if (trace) {
+      SDL_RendererInfo renderer_info{};
+      const char* renderer_name = "none";
+      if (renderer != nullptr && SDL_GetRendererInfo(renderer, &renderer_info) == 0 &&
+          renderer_info.name != nullptr) {
+        renderer_name = renderer_info.name;
+      }
+      std::printf("dao-game: loading renderer=%p driver=%s err='%s'\n",
+                  static_cast<void*>(renderer), renderer_name,
+                  renderer != nullptr ? "" : SDL_GetError());
+      std::fflush(stdout);
+    }
   }
   if (renderer != nullptr) {
     SDL_RenderSetLogicalSize(renderer, 0, 0);
@@ -752,7 +941,14 @@ int run_area_with_loading(SDL_Window* window, SDL_Renderer* shared_renderer,
         quit_requested = true;
       }
     }
-    if (renderer != nullptr && texture != nullptr) {
+    if (overlay.ready()) {
+      const double seconds =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+      auto frame = compose_loading_frame(loading, seconds, false);
+      overlay.set_image(std::move(frame), loading.width, loading.height);
+      overlay.present(window, loading.width, loading.height, false);
+      ++loading_frames;
+    } else if (renderer != nullptr && texture != nullptr) {
       const double seconds =
           std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
       const auto frame = compose_loading_frame(loading, seconds, false);
@@ -771,6 +967,7 @@ int run_area_with_loading(SDL_Window* window, SDL_Renderer* shared_renderer,
   std::printf("dao-game: loading screen animated %d frame(s) over %.0f ms while the area loaded\n",
               loading_frames, loading_seconds * 1000.0);
   std::fflush(stdout);
+  overlay.close();
   if (texture != nullptr) {
     SDL_DestroyTexture(texture);
   }
@@ -974,7 +1171,7 @@ int main(int argc, char** argv) {
   // Runs the viewer in-process and, when the GPU window cannot be created (driver,
   // compositor, no Vulkan), retries once on the software renderer instead of leaving the
   // player with nothing. ``dry_run`` only prints the equivalent standalone command.
-  const auto run_viewer = [&](SDL_Window*& target_window, SDL_Renderer* shared_renderer,
+  const auto run_viewer = [&](SDL_Window*& target_window,
                               const std::string& target,
                               const std::string& player_template, const std::string& morph,
                               const std::string& save_path, const std::string& character) -> bool {
@@ -1043,7 +1240,7 @@ int main(int argc, char** argv) {
           arguments.push_back("--present");
         }
         try {
-          status = run_area_with_loading(target_window, shared_renderer, loading,
+          status = run_area_with_loading(target_window, use_gpu, loading,
                                          std::move(arguments), &transition);
         } catch (const std::exception& error) {
           std::fprintf(stderr, "dao-game: area view failed: %s\n", error.what());
@@ -1182,6 +1379,8 @@ int main(int argc, char** argv) {
 
   bool running = true;
   bool menu_load_enabled = false;
+  VulkanOverlay menu_overlay;
+  bool use_vulkan_menu = false;
   std::size_t focus = 0;
   for (std::size_t index = 0; index < menu.rows.size(); ++index) {
     if (menu.rows[index].clip == "NewGameButton") {
@@ -1258,8 +1457,10 @@ int main(int argc, char** argv) {
         [&](std::uint32_t strref, std::string_view fallback) {
           return menu_strings.lookup(strref, fallback);
         });
-    SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), 1920 * 4);
-    SDL_RenderSetLogicalSize(renderer, 1920, 1080);
+    if (renderer != nullptr) {
+      SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), 1920 * 4);
+      SDL_RenderSetLogicalSize(renderer, 1920, 1080);
+    }
   };
   std::vector<std::uint8_t> canvas;
   if (screen == Screen::SaveSelect) {
@@ -1349,10 +1550,22 @@ int main(int argc, char** argv) {
       launch_character.clear();
       dirty = true;
       frame_count = 0;
-      // The GPU viewer shares the startup SDL renderer/textures so we never call
-      // SDL_CreateRenderer after Vulkan ran (MangoHud's GL hook crashes there).
-      // Only the software fallback destroyed its own renderer around the viewer.
-      if (renderer == nullptr) {
+      // After a Vulkan viewer ran, SDL's renderer cannot be re-created or used
+      // (MangoHud aborts in SDL_CreateRenderer and sdl2-compat corrupts a
+      // renderer that shared the Vulkan window).  Present the returned main
+      // menu through the Vulkan overlay instead; the software/dummy path keeps
+      // using SDL.
+      const bool vulkan_menu = gpu && !headless_driver;
+      if (vulkan_menu) {
+        use_vulkan_menu = true;
+        if (!menu_overlay.open(window)) {
+          std::fprintf(stderr, "dao-game: Vulkan menu presenter unavailable after viewer\n");
+          running = false;
+          launch_requested = false;
+          break;
+        }
+      } else {
+        use_vulkan_menu = false;
         renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
         if (renderer == nullptr) {
           std::fprintf(stderr, "dao-game: menu renderer after return: %s\n", SDL_GetError());
@@ -1527,32 +1740,53 @@ int main(int argc, char** argv) {
     if (dirty) {
       if (screen == Screen::SaveSelect) {
         render_save_screen();
+        if (use_vulkan_menu && menu_overlay.ready()) {
+          menu_overlay.set_aspect_override(1920.0F / 1080.0F);
+          menu_overlay.set_image(save_canvas, 1920, 1080);
+        } else if (renderer != nullptr) {
+          SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), 1920 * 4);
+          SDL_RenderSetLogicalSize(renderer, 1920, 1080);
+        }
         if (const auto* selected = save_state.selected_slot(); selected != nullptr) {
           std::printf("dao-game: selected save -> %s\n", selected->label.c_str());
         }
       } else {
-        SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
+        if (renderer != nullptr) {
+          SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
+        }
         compose(canvas, menu, focus, screen, origin, menu_load_enabled);
-        SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
+        if (use_vulkan_menu && menu_overlay.ready()) {
+          menu_overlay.set_aspect_override(static_cast<float>(menu.stage_width) /
+                                           menu.stage_height);
+          menu_overlay.set_image(canvas, menu.stage_width, menu.stage_height);
+        } else if (renderer != nullptr) {
+          SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
+        }
         std::printf("dao-game: focus -> %s\n", menu.rows[focus].text.c_str());
       }
       std::fflush(stdout);
       dirty = false;
     }
 
-    // The renderer already works in the menu's own coordinate space (logical size above),
-    // so a full-rect blit is a full-frame blit. Scaling here as well applied the factor
-    // twice: the menu zoomed with the window and the labels fell outside the frame.
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-    SDL_RenderClear(renderer);
-    if (screen == Screen::SaveSelect) {
-      SDL_Rect destination{0, 0, 1920, 1080};
-      SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
-    } else {
-      SDL_Rect destination{0, 0, menu.stage_width, menu.stage_height};
-      SDL_RenderCopy(renderer, texture, nullptr, &destination);
+    if (use_vulkan_menu && menu_overlay.ready()) {
+      const bool save_screen = screen == Screen::SaveSelect;
+      menu_overlay.present(window, save_screen ? 1920 : menu.stage_width,
+                           save_screen ? 1080 : menu.stage_height, true);
+    } else if (renderer != nullptr) {
+      // The renderer already works in the menu's own coordinate space (logical size above),
+      // so a full-rect blit is a full-frame blit. Scaling here as well applied the factor
+      // twice: the menu zoomed with the window and the labels fell outside the frame.
+      SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+      SDL_RenderClear(renderer);
+      if (screen == Screen::SaveSelect) {
+        SDL_Rect destination{0, 0, 1920, 1080};
+        SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
+      } else {
+        SDL_Rect destination{0, 0, menu.stage_width, menu.stage_height};
+        SDL_RenderCopy(renderer, texture, nullptr, &destination);
+      }
+      SDL_RenderPresent(renderer);
     }
-    SDL_RenderPresent(renderer);
     ++frame_count;
 
     if (frames > 0 && frame_count >= frames) {
@@ -1563,28 +1797,26 @@ int main(int argc, char** argv) {
     if (!launch_requested) {
       break;
     }
-    // GPU viewers present through Vulkan and share the menu's long-lived SDL
-    // renderer for loading screens and the returned main menu.  The software
-    // viewer still creates its own SDL renderer on the shared window, so
-    // release the menu surfaces only for that path.
-    const bool keep_menu_renderer = gpu;
-    if (!keep_menu_renderer) {
-      if (save_texture != nullptr) {
-        SDL_DestroyTexture(save_texture);
-        save_texture = nullptr;
-      }
-      if (texture != nullptr) {
-        SDL_DestroyTexture(texture);
-        texture = nullptr;
-      }
-      if (renderer != nullptr) {
-        SDL_DestroyRenderer(renderer);
-        renderer = nullptr;
-      }
+    // Release the menu presenter before the viewer/loading screen takes over
+    // the window.  GPU paths no longer use any SDL renderer; the software
+    // viewer creates its own on the shared window.
+    menu_overlay.close();
+    use_vulkan_menu = false;
+    if (save_texture != nullptr) {
+      SDL_DestroyTexture(save_texture);
+      save_texture = nullptr;
+    }
+    if (texture != nullptr) {
+      SDL_DestroyTexture(texture);
+      texture = nullptr;
+    }
+    if (renderer != nullptr) {
+      SDL_DestroyRenderer(renderer);
+      renderer = nullptr;
     }
     const bool returned_to_menu =
-        run_viewer(window, keep_menu_renderer ? renderer : nullptr, launch_area, launch_player,
-                   launch_morph, launch_save, launch_character);
+        run_viewer(window, launch_area, launch_player, launch_morph, launch_save,
+                   launch_character);
     if (!returned_to_menu) {
       break;
     }
@@ -1600,6 +1832,7 @@ int main(int argc, char** argv) {
     }
   }
 
+  menu_overlay.close();
   if (save_texture != nullptr) {
     SDL_DestroyTexture(save_texture);
   }
