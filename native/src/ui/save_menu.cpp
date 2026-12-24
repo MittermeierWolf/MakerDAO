@@ -155,6 +155,15 @@ std::unique_ptr<FontFace> load_serif_face(int pixel_height) {
   return FontFace::load_default(pixel_height);
 }
 
+void fill_black_scrim(std::vector<std::uint8_t>& canvas, int width, int height,
+                      std::uint8_t alpha) {
+  std::fill(canvas.begin(), canvas.end(), std::uint8_t{0});
+  const std::size_t count = static_cast<std::size_t>(width) * height;
+  for (std::size_t index = 3; index < count * 4; index += 4) {
+    canvas[index] = alpha;
+  }
+}
+
 void blend_pixel(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y,
                  const std::uint8_t colour[4], double alpha) {
   if (x < 0 || y < 0 || x >= width || y >= height || alpha <= 0.0) {
@@ -163,15 +172,34 @@ void blend_pixel(std::vector<std::uint8_t>& canvas, int width, int height, int x
   alpha = std::min(1.0, alpha);
   const std::size_t index = (static_cast<std::size_t>(y) * width + x) * 4;
   auto* pixel = canvas.data() + index;
+  if (alpha >= 1.0 && colour[3] == 255) {
+    pixel[0] = colour[0];
+    pixel[1] = colour[1];
+    pixel[2] = colour[2];
+    pixel[3] = 255;
+    return;
+  }
   const double source_alpha = (colour[3] / 255.0) * alpha;
   if (source_alpha <= 0.0) {
     return;
   }
   const double dest_alpha = pixel[3] / 255.0;
-  const double out_alpha = source_alpha + dest_alpha * (1.0 - source_alpha);
-  if (out_alpha <= 0.0) {
+  if (dest_alpha <= 0.0) {
+    pixel[0] = colour[0];
+    pixel[1] = colour[1];
+    pixel[2] = colour[2];
+    pixel[3] = static_cast<std::uint8_t>(std::clamp(source_alpha * 255.0, 0.0, 255.0) + 0.5);
     return;
   }
+  if (dest_alpha >= 1.0) {
+    for (int channel = 0; channel < 3; ++channel) {
+      pixel[channel] = static_cast<std::uint8_t>(
+          pixel[channel] * (1.0 - source_alpha) + colour[channel] * source_alpha + 0.5);
+    }
+    pixel[3] = 255;
+    return;
+  }
+  const double out_alpha = source_alpha + dest_alpha * (1.0 - source_alpha);
   for (int channel = 0; channel < 3; ++channel) {
     const double value = (colour[channel] * source_alpha +
                           pixel[channel] * dest_alpha * (1.0 - source_alpha)) /
@@ -219,6 +247,58 @@ void draw_line(std::vector<std::uint8_t>& canvas, int width, int height, int x0,
 void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int dst_x, int dst_y,
                 int dst_w, int dst_h, const std::uint8_t* source, int source_w, int source_h) {
   if (source == nullptr || source_w <= 0 || source_h <= 0 || dst_w <= 0 || dst_h <= 0) {
+    return;
+  }
+  if (dst_w == source_w && dst_h == source_h) {
+    for (int y = 0; y < dst_h; ++y) {
+      const int target_y = dst_y + y;
+      if (target_y < 0 || target_y >= height) {
+        continue;
+      }
+      const int x_start = std::max(0, -dst_x);
+      const int x_end = std::min(source_w, width - dst_x);
+      const std::uint8_t* source_row =
+          source + static_cast<std::size_t>(y) * source_w * 4;
+      std::uint8_t* target_row =
+          canvas.data() + (static_cast<std::size_t>(target_y) * width + dst_x) * 4;
+      for (int x = x_start; x < x_end; ++x) {
+        const std::uint8_t* sp = source_row + static_cast<std::size_t>(x) * 4;
+        const std::uint8_t a = sp[3];
+        if (a == 0) {
+          continue;
+        }
+        std::uint8_t* dp = target_row + static_cast<std::size_t>(x) * 4;
+        if (a == 255) {
+          dp[0] = sp[0];
+          dp[1] = sp[1];
+          dp[2] = sp[2];
+          dp[3] = 255;
+          continue;
+        }
+        const double sa = a / 255.0;
+        const double da = dp[3] / 255.0;
+        if (da <= 0.0) {
+          dp[0] = sp[0];
+          dp[1] = sp[1];
+          dp[2] = sp[2];
+          dp[3] = a;
+          continue;
+        }
+        if (da >= 1.0) {
+          for (int c = 0; c < 3; ++c) {
+            dp[c] = static_cast<std::uint8_t>(dp[c] * (1.0 - sa) + sp[c] * sa + 0.5);
+          }
+          dp[3] = 255;
+          continue;
+        }
+        const double out_alpha = sa + da * (1.0 - sa);
+        for (int c = 0; c < 3; ++c) {
+          dp[c] = static_cast<std::uint8_t>(
+              std::clamp((sp[c] * sa + dp[c] * da * (1.0 - sa)) / out_alpha, 0.0, 255.0) + 0.5);
+        }
+        dp[3] = static_cast<std::uint8_t>(std::clamp(out_alpha * 255.0, 0.0, 255.0) + 0.5);
+      }
+    }
     return;
   }
   for (int y = 0; y < dst_h; ++y) {
@@ -615,9 +695,7 @@ void SaveMenuRenderer::render(
   int source_w = 0;
   int source_h = 0;
   if (overlay) {
-    std::fill(canvas.begin(), canvas.end(), std::uint8_t{0});
-    const std::uint8_t scrim[4] = {0, 0, 0, 185};
-    fill_rect(canvas, width, height, 0, 0, width, height, scrim);
+    fill_black_scrim(canvas, width, height, 185);
   } else if (backdrop != nullptr && !backdrop->empty() && backdrop_width > 0 &&
              backdrop_height > 0) {
     source = backdrop->data();

@@ -40,6 +40,12 @@
   instead of re-activating buttons. `DAO_MENU_DEBUG=1` prints hover/click
   raw+stage coordinates and window/render sizes.
 
+- Buffering/performance fix (second playtest): scrim fills, 1:1 native-size
+  blits and pixel blending were optimized (hover/focus redraw ~4 ms, modal
+  ~12 ms); the talk table, glyph atlases and chrome are pre-warmed at viewer
+  startup; screen transitions flush buffered SDL input and apply an input
+  timestamp epoch so old key/click events cannot replay into the new screen.
+
 ## Validation
 
 - `ctest --test-dir native/build --output-on-failure`: 44/44.
