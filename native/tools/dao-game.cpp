@@ -1205,6 +1205,7 @@ int main(int argc, char** argv) {
     std::string next_character = character;
     const bool trace = std::getenv("DAO_TRACE_VIEWER") != nullptr;
     bool intro_played = !new_game;
+    bool apply_intro_final = false;
     for (;;) {
       if (trace) {
         std::printf("dao-game: run_viewer loop area='%s' save='%s'\n", next_area.c_str(),
@@ -1253,7 +1254,7 @@ int main(int argc, char** argv) {
             arguments.push_back("--character");
             arguments.push_back(next_character);
           }
-          if (new_game && intro_played && !origin_intro_cut.empty()) {
+          if (apply_intro_final && !origin_intro_cut.empty()) {
             // The origin intro cutscene moved its bound courtyard actors:
             // apply FinalPos/FinalOri to the ARE rows before gameplay.
             arguments.push_back("--apply-cut-final");
@@ -1287,6 +1288,7 @@ int main(int argc, char** argv) {
       dao::runtime::AreaTransitionOutcome transition;
       if (!intro_played && next_save.empty()) {
         intro_played = true;
+        apply_intro_final = true;
         std::vector<std::string> intro_cuts{"game_intro.cut"};
         if (!origin_intro_cut.empty()) {
           intro_cuts.push_back(origin_intro_cut);
@@ -1313,6 +1315,7 @@ int main(int argc, char** argv) {
         }
       }
       invoke(gpu, status, transition);
+      apply_intro_final = false;
       if (trace) {
         std::printf("dao-game: viewer returned status=%d load_save='%s' return=%d area='%s'\n",
                     status, transition.load_save.c_str(), transition.return_to_menu ? 1 : 0,
