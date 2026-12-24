@@ -90,6 +90,7 @@ class Placement:
     has_character: bool = False
     has_matrix: bool = False
     has_ratio: bool = False
+    has_color: bool = False
     mult_alpha: float = 1.0
     add_alpha: float = 0.0
     clip_depth: int = 0
@@ -714,6 +715,7 @@ def _place2(body: bytes, pos: int) -> tuple[int, Placement | None]:
         placement.has_matrix = True
     if flags & 0x08:
         placement.mult_alpha, placement.add_alpha, pos = _read_color_transform(body, pos)
+        placement.has_color = True
     if flags & 0x10:
         (placement.ratio,) = struct.unpack_from("<H", body, pos)
         placement.has_ratio = True
@@ -748,6 +750,7 @@ def _place3(body: bytes, pos: int) -> tuple[int, Placement | None]:
         placement.has_matrix = True
     if flags1 & 0x08:
         placement.mult_alpha, placement.add_alpha, pos = _read_color_transform(body, pos)
+        placement.has_color = True
     if flags1 & 0x10:
         (placement.ratio,) = struct.unpack_from("<H", body, pos)
         placement.has_ratio = True
@@ -795,10 +798,17 @@ def _apply(display: dict[int, Placement], depth: int, placement: Placement | Non
                 display[depth] = merged
         else:
             merged = Placement(character=existing.character, matrix=existing.matrix,
-                               ratio=existing.ratio, name=existing.name, has_character=True,
-                               mult_alpha=existing.mult_alpha, add_alpha=existing.add_alpha)
+                               ratio=existing.ratio, name=placement.name or existing.name,
+                               has_character=True,
+                               mult_alpha=existing.mult_alpha, add_alpha=existing.add_alpha,
+                               blend=placement.blend or existing.blend,
+                               clip_depth=existing.clip_depth)
             if placement.has_matrix:
                 merged.matrix = placement.matrix
+            if placement.has_color:
+                merged.mult_alpha = placement.mult_alpha
+                merged.add_alpha = placement.add_alpha
+                merged.has_color = True
             if placement.has_ratio:
                 merged.ratio = placement.ratio
             display[depth] = merged

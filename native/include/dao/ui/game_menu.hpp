@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -29,6 +30,16 @@ struct GameMenuState {
   /// arrow picks the topmost item regardless of direction, GeometricContainer).
   /// 0 Resume, 1 Save, 2 Load, 3 Options, 4 Online Features/Profile, 5 Exit.
   int pause_focus = -1;
+  /// Mouse RollOver_mc index (0..5) or -1 when the pointer is off the buttons.
+  /// Separate from FocusManager's keyboard focus, matching MainMenu.as:
+  /// mouse rollover plays the button's RollOver animation without changing
+  /// the focused item, and leaves the button when the pointer moves off.
+  int pause_hover = -1;
+  /// Per-button RollOver_mc playhead (0 = frame0/rest, 1 = frame9/bright).
+  /// 10 frames at mainmenu.gfx's 60 fps -> ~0.15 s forward/backward.
+  std::array<double, 6> pause_rollover{0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  /// Button currently held down (Down_mc frame1 gold outline), -1 = none.
+  int pause_pressed = -1;
   int modal_focus = 0;   ///< SaveName: 0 Save / 1 Cancel; ExitConfirm: 0 Exit / 1 Cancel
   bool overwrite_prompt = false;  ///< SaveName opened on an existing row (LOC_OVERWRITE_SAVE)
   std::string name_input;
@@ -38,10 +49,16 @@ struct GameMenuState {
   void open_pause() {
     screen = GameMenuScreen::Pause;
     pause_focus = -1;
+    pause_hover = -1;
+    pause_pressed = -1;
+    pause_rollover.fill(0.0);
   }
   void resume() {
     screen = GameMenuScreen::None;
     pause_focus = -1;
+    pause_hover = -1;
+    pause_pressed = -1;
+    pause_rollover.fill(0.0);
   }
 };
 
@@ -55,7 +72,8 @@ struct GameMenuImage {
 
 struct GameMenuArt {
   GameMenuImage pause_chrome;
-  GameMenuImage pause_button_focus;
+  GameMenuImage pause_button_normal;  // mainmenu.gfx char30 shape29 MainMenu_I1C (294x57)
+  GameMenuImage pause_button_focus;   // mainmenu.gfx char34 Down_mc frame1 MainMenu_I20 (294x57)
   GameMenuImage popup_background;  // popuplayer.gfx DiagPop_2_m background (518x112)
   GameMenuImage popup_divider;     // popuplayer.gfx FootDivider shape 110 (344x25)
   GameMenuImage popup_button;      // popuplayer.gfx popup button shape 84 (253x46)

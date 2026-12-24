@@ -113,9 +113,13 @@ def test_apply_move_keeps_character() -> None:
                                  matrix=Matrix(tx=10.0, ty=20.0), has_matrix=True), remove=False)
     assert display[1].character == 5
     # A PlaceObject2 "move" without a character must update, not replace, the entry.
-    _apply(display, 1, Placement(matrix=Matrix(tx=30.0, ty=40.0), has_matrix=True), remove=False)
+    _apply(display, 1, Placement(matrix=Matrix(tx=30.0, ty=40.0), has_matrix=True,
+                                 mult_alpha=0.5, add_alpha=0.0, has_color=True), remove=False)
     assert display[1].character == 5
     assert display[1].matrix.tx == 30.0
+    assert display[1].mult_alpha == 0.5 and display[1].has_color
+    _apply(display, 1, Placement(mult_alpha=1.0, add_alpha=0.0, has_color=True), remove=False)
+    assert display[1].character == 5 and display[1].mult_alpha == 1.0
     _apply(display, 1, None, remove=True)
     assert 1 not in display
 

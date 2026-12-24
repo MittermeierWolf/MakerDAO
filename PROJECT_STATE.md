@@ -57,6 +57,15 @@ Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections
   `build_save_bytes/write_new_save` in both Python and C++ (byte-identical;
   fixture FNV64 locked); headless save/load replay verified (`Slot_1`,
   122,384 bytes, 57/57 creatures restored).
+- **Pause button art and state (phase 46, latest):** the hover highlight is
+  the `mainmenu.gfx` `RollOver_mc` 10-frame alpha tween on `MainMenu_I1C`
+  (not the gold outline, which is `Down_mc` `MainMenu_I20` while pressed).
+  `pause_hover` is separate from keyboard `pause_focus`, plays forward/back
+  in ~0.15 s, and clears when the pointer leaves; the label stays `#ceb874`.
+  Found while verifying against the files: `dao_port/gfx.py` `_apply` dropped
+  PlaceObject2 move color transforms. Headless renders confirm rest (faint
+  plaques only), hover Save Game (only Save bright), leave (rest), keyboard
+  Down (Resume bright) and click Save Game.
 - **Save-select menu layout (phase 45.6):** Load Game now opens a save-select
   screen built from `saveload.gfx` coordinates/labels: title top right, save
   list left with gold gradient selected row, screenshot thumbnail from

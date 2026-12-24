@@ -33,6 +33,16 @@ constexpr std::uint32_t kPauseStrrefs[6] = {336209, 336194, 169422,
                                             169423, 378170, 336210};
 constexpr const char* kPauseFallbacks[6] = {"Resume Game", "Save Game", "Load Game",
                                             "Options",     "Player Profile", "Exit Game"};
+// mainmenu.gfx RollOver_mc (char31) is a 10-frame 60 fps animation between
+// two copies of shape29/MainMenu_I1C (char30): depth 1 alpha fades
+// 0.80078125 -> 1.0 and depth 3 fades 0.0 -> 1.0.  Frames extracted after
+// fixing PlaceObject2 move/color-transform merging in dao_port/gfx.py.
+constexpr double kPauseRollAlpha1[10] = {
+    0.80078125, 0.82421875, 0.84375,  0.8671875, 0.890625,
+    0.91015625, 0.93359375, 0.95703125, 0.9765625, 1.0};
+constexpr double kPauseRollAlpha2[10] = {
+    0.0, 0.109375, 0.22265625, 0.33203125, 0.4453125,
+    0.5546875, 0.66796875, 0.77734375, 0.890625, 1.0};
 
 // popuplayer.gfx DiagPop_2_m (PopupLayer.as/LayOutProperly):
 //   dialog box OriginStageWidth/2, width 518 (Background_mc -259..259)
@@ -270,10 +280,13 @@ void draw_rect_border(std::vector<std::uint8_t>& canvas, int width, int height, 
 }
 
 void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int dst_x, int dst_y,
-                int dst_w, int dst_h, const std::uint8_t* source, int source_w, int source_h) {
-  if (source == nullptr || source_w <= 0 || source_h <= 0 || dst_w <= 0 || dst_h <= 0) {
+                int dst_w, int dst_h, const std::uint8_t* source, int source_w, int source_h,
+                double opacity = 1.0) {
+  if (source == nullptr || source_w <= 0 || source_h <= 0 || dst_w <= 0 || dst_h <= 0 ||
+      opacity <= 0.0) {
     return;
   }
+  opacity = std::clamp(opacity, 0.0, 1.0);
   if (dst_w == source_w && dst_h == source_h) {
     // Native-size fast path: the baked UI art is composited 1:1, and most of
     // its pixels are fully transparent or fully opaque.  This is the hot loop
@@ -296,20 +309,20 @@ void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int ds
           continue;
         }
         std::uint8_t* dp = target_row + static_cast<std::size_t>(x) * 4;
-        if (a == 255) {
+        if (a == 255 && opacity >= 0.999) {
           dp[0] = sp[0];
           dp[1] = sp[1];
           dp[2] = sp[2];
           dp[3] = 255;
           continue;
         }
-        const double sa = a / 255.0;
+        const double sa = a / 255.0 * opacity;
         const double da = dp[3] / 255.0;
         if (da <= 0.0) {
           dp[0] = sp[0];
           dp[1] = sp[1];
           dp[2] = sp[2];
-          dp[3] = a;
+          dp[3] = static_cast<std::uint8_t>(std::clamp(sa * 255.0, 0.0, 255.0) + 0.5);
           continue;
         }
         if (da >= 1.0) {
@@ -356,7 +369,7 @@ void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int ds
         const double bottom = sample(x0, y1, channel) * (1.0 - fx) + sample(x1, y1, channel) * fx;
         channels[channel] = top * (1.0 - fy) + bottom * fy;
       }
-      const double alpha = channels[3] / 255.0;
+      const double alpha = channels[3] / 255.0 * opacity;
       if (alpha <= 0.001) {
         continue;
       }
@@ -456,6 +469,7 @@ std::vector<std::string> wrap_text(const FontFace& face, std::string_view text, 
 
 void GameMenuArt::load(const std::filesystem::path& directory) {
   pause_chrome = read_image(directory, "pause_chrome");
+  pause_button_normal = read_image(directory, "pause_button_normal");
   pause_button_focus = read_image(directory, "pause_button_focus");
   popup_background = read_image(directory, "popup_background");
   popup_divider = read_image(directory, "popup_divider");
@@ -523,21 +537,36 @@ void GameMenuRenderer::render(
     if (impl_->button_face) {
       for (int index = 0; index < 6; ++index) {
         const int y = kPauseButtonY + kPauseOffsets[index];
-        const bool focused = index == state.pause_focus;
-        if (focused && impl_->art.pause_button_focus.valid()) {
+        const double progress =
+            std::clamp(state.pause_rollover[static_cast<std::size_t>(index)], 0.0, 1.0);
+        const int roll_frame =
+            std::clamp(static_cast<int>(std::lround(progress * 9.0)), 0, 9);
+        if (impl_->art.pause_button_normal.valid()) {
+          const auto& art = impl_->art.pause_button_normal;
           blit_image(canvas, width, height, px(kPauseButtonX), py(y), ps(kPauseButtonW),
-                     ps(impl_->art.pause_button_focus.height),
-                     impl_->art.pause_button_focus.rgba.data(),
-                     impl_->art.pause_button_focus.width,
-                     impl_->art.pause_button_focus.height);
+                     ps(kPauseButtonH), art.rgba.data(), art.width, art.height,
+                     kPauseRollAlpha1[roll_frame]);
+          if (kPauseRollAlpha2[roll_frame] > 0.0) {
+            blit_image(canvas, width, height, px(kPauseButtonX), py(y), ps(kPauseButtonW),
+                       ps(kPauseButtonH), art.rgba.data(), art.width, art.height,
+                       kPauseRollAlpha2[roll_frame]);
+          }
+        }
+        // Down_mc frame1 overlays MainMenu_I20 while the button is held.
+        if (state.pause_pressed == index && impl_->art.pause_button_focus.valid()) {
+          const auto& art = impl_->art.pause_button_focus;
+          blit_image(canvas, width, height, px(kPauseButtonX), py(y), ps(kPauseButtonW),
+                     ps(kPauseButtonH), art.rgba.data(), art.width, art.height);
         }
         const std::string label = text(kPauseStrrefs[index], kPauseFallbacks[index]);
         const int label_width = impl_->button_face->text_width(label);
         const int x_text = px(kPauseButtonX + kPauseButtonW / 2.0) - label_width / 2;
         const int baseline = py(y) + (ps(kPauseButtonH) - impl_->button_face->line_height()) / 2 +
                              impl_->button_face->ascent();
+        // ButtonText_MC is not part of RollOver_mc's alpha tween; its color
+        // stays the $TitleFont gold (#ceb874) in every button state.
         draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text,
-                           baseline, focused ? kGoldBright : kGold);
+                           baseline, kGold);
       }
       // Login prompt bottom-left from mainmenu.gfx LoginWidgetContainer.
       const std::string login = text(325624, "Log In");

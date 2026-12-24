@@ -9,8 +9,9 @@ labels because the runtime fills them from the talk table), renders the
 1024x768 layer on transparent black and un-premultiplies it into a straight
 RGBA overlay:
 
-  pause_chrome.{rgba,size}   1024x768 transparent pause menu layer
-  pause_button_focus.{rgba,size}  294x57 focus plaque (MainMenu_I20) if present
+  pause_chrome.{rgba,size}   1024x768 transparent pause menu layer (no button clips)
+  pause_button_normal.{rgba,size}  294x57 RollOver_mc char30 shape29 (MainMenu_I1C)
+  pause_button_focus.{rgba,size}   294x57 Down_mc frame1 char34 shape33 (MainMenu_I20)
   pause_chrome.png           preview composited over a dark background
 
 Usage:
@@ -29,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from dao_port.gfx import (  # noqa: E402
     Matrix,
+    Placement,
     _draw_display,
     link_imports,
     parse_movie,
@@ -103,8 +105,11 @@ def main(argv: list[str] | None = None) -> int:
         placement.mult_alpha = 1.0
 
     buttons = dict(sprites[78].frames[0])
-    for placement in buttons.values():
-        placement.mult_alpha = 1.0
+    for depth in list(buttons):
+        if buttons[depth].character == 38:  # bu_escape_m button clip
+            buttons.pop(depth)
+            continue
+        buttons[depth].mult_alpha = 1.0
     sprites[78].frames = [buttons]
     # The bottom-left login widget is no longer shown in the retail pause
     # screenshot; the shell draws the prompt itself when needed.
@@ -146,14 +151,37 @@ def main(argv: list[str] | None = None) -> int:
         preview[index + 3] = 255
     write_png(str(out_dir / "pause_chrome.png"), width, height, bytes(preview))
 
-    try:
-        loaded = loader("MainMenu_I20.dds")
-    except Exception:  # noqa: BLE001 - optional focus art
-        loaded = None
-    if loaded is not None:
-        rgba, iw, ih = loaded
-        write_rgba(out_dir / "pause_button_focus", bytes(rgba), iw, ih)
-        print(f"baked pause_button_focus.rgba {iw}x{ih}")
+    # Pause buttons are drawn per state by the runtime (RollOver_mc animation
+    # frames 0..9 on char38, Down_mc frame 1 on top).  Bake the two source
+    # sprites at their authored 294x57 size instead of an atlas crop:
+    #   char30 -> sprite30 -> shape29 -> MainMenu_I1C (normal plaque)
+    #   char34 -> sprite34 -> shape33 -> MainMenu_I20 (Down_mc gold outline)
+    def render_character(character_id: int, art_width: int = 294,
+                         art_height: int = 57) -> bytes:
+        layer = bytearray(art_width * art_height * 4)
+        display_single = {
+            1: Placement(character=character_id, matrix=Matrix(), has_character=True)
+        }
+        _draw_display(movie, display_single, Matrix(), layer, art_width, art_height,
+                      image_loader=loader)
+        for index in range(0, len(layer), 4):
+            alpha = layer[index + 3]
+            if alpha == 0:
+                layer[index] = layer[index + 1] = layer[index + 2] = 0
+                continue
+            if alpha < 255:
+                inverse = 255.0 / alpha
+                for channel in range(3):
+                    value = int(layer[index + channel] * inverse + 0.5)
+                    layer[index + channel] = min(255, value)
+        return bytes(layer)
+
+    normal_bytes = render_character(30)
+    write_rgba(out_dir / "pause_button_normal", normal_bytes, 294, 57)
+    down_bytes = render_character(34)
+    write_rgba(out_dir / "pause_button_focus", down_bytes, 294, 57)
+    print("baked pause_button_normal.rgba 294x57")
+    print("baked pause_button_focus.rgba (Down_mc) 294x57")
     print(f"baked pause_chrome.rgba {width}x{height} from mainmenu.gfx")
     return 0
 
