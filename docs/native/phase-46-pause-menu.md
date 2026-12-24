@@ -137,10 +137,12 @@
       and reuses one host staging buffer. `dao-vulkan-tests` locks mutable
       revision and size-change behaviour.
     - Load-save crash: initially blamed on reusing the SDL window after a
-      Vulkan-presented viewer; the coredumps later showed the real cause was
-      the next `SDL_CreateRenderer` tripping MangoHud's OpenGL hook (see the
-      seventh/eighth playtest fixes below).  The window is now kept for the
-      process lifetime and the startup renderer is shared across GPU passes.
+      Vulkan-presented viewer; the coredumps later showed the real causes
+      were the next `SDL_CreateRenderer` tripping MangoHud's OpenGL hook and
+      an SDL renderer corrupted by sharing the Vulkan window (see the
+      seventh/eighth/ninth playtest fixes below).  The startup SDL renderer
+      is released before the first viewer; loading screens and the returned
+      menu use the Vulkan overlay.
     - `SaveLoad.as` `FinishScene` calls `MainMenu.ShowContents`, so the
       Cancel button returns to Pause; Escape from Save/Load select now closes
       the whole menu stack back to gameplay (user request), and the next
@@ -185,23 +187,26 @@
       (as well as while held), matching the original feel requested in the
       playtest; verified with a hovered Save Game render.
 
-    - **Eighth playtest fixes (Exit Game crash, walk-first start):**
-    - New coredump (13:30): after Exit Game returned from the viewer, `main`
-      called `SDL_CreateRenderer` again and the same MangoHud OpenGL hook
-      (`eglGetProcAddress`) segfaulted even with the software-renderer flags.
-      Fix: the GPU path now keeps the single startup SDL renderer, streaming
-      texture and save texture alive for the whole process and passes that
-      shared renderer to every loading screen; no `SDL_CreateRenderer` is
-      called after a Vulkan viewer runs.  The per-pass SDL window recreation
-      was removed (the window and renderer stay valid).  The software fallback
-      still releases/recreates the menu renderer around its own SDL viewer.
-      Verified on Xvfb Vulkan: repeated Load Game transitions and Exit Game ->
-      main menu (`viewer returned return=1`, `main menu restored`,
-      `focus -> New Game`) complete cleanly.
-    - `dao-game` now passes `--walk` to every viewer launch, so New Game and
-      loaded saves start in the playable third-person walk mode instead of the
-      detached fly camera; F still toggles fly.  Verified log
-      `camera mode: walk` through Exit Game -> main menu.
+    - **Exit Game crash and walk-first start (eighth/ninth playtest):**
+      - Two more coredumps drove the final fix: the 13:30 core crashed in
+        `main`'s `SDL_CreateRenderer` after Exit Game (MangoHud OpenGL hook), and
+        the 13:51 core crashed inside `SDL_RenderSetLogicalSize` on the
+        long-lived SDL renderer that had shared the window with Vulkan
+        (sdl2-compat renderer state corrupted).  SDL's renderer therefore cannot
+        be created or used after a Vulkan viewer runs at all.  `dao-game` now has
+        a `VulkanOverlay` bridge that presents the loading screen and the
+        returned main menu/save screen through `create_vulkan_backend` on the
+        shared window as a textured quad (letterboxed for menu/save, full-window
+        for loading).  The startup SDL renderer is destroyed before the first
+        viewer and never recreated on the GPU path; the software/dummy path
+        keeps its SDL renderer path.  Verified on Xvfb Vulkan: loading screens,
+        repeated in-game Load Game transitions, and Exit Game -> main menu with
+        the full rendered title screen captured (logo, six rows, bright Load
+        Game, New Game focused) complete without crashing.
+      - `dao-game` now passes `--walk` to every viewer launch, so New Game and
+        loaded saves start in the playable third-person walk mode instead of the
+        detached fly camera; F still toggles fly.  Verified log
+        `camera mode: walk` through Exit Game -> main menu.
 
 ## Validation
 

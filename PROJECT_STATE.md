@@ -67,10 +67,13 @@ Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections
   (action on release; roll-out cancels).  Escape from Save/Load closes all
   menus; the next Escape opens Pause again.  In-game Load crash fixed:
   systemd coredumps showed `SDL_CreateRenderer` entering MangoHud's OpenGL
-  hook (`eglGetProcAddress`) after a Vulkan viewer; `dao-game` now creates
-  one SDL software renderer at startup and keeps it (and its textures)
-  alive for all loading screens and for the main menu after Exit Game, so
-  no SDL_CreateRenderer runs after Vulkan.  Baked `title_enabled` ungreyed
+  hook (`eglGetProcAddress`) after a Vulkan viewer, and a persistent SDL
+  renderer sharing the Vulkan window crashed inside SDL3
+  (`SDL_RenderSetLogicalSize`); `dao-game` now presents loading screens and
+  the returned main menu/save screen through a Vulkan overlay
+  (`VulkanOverlay`, fullscreen textured quad) once the startup SDL renderer
+  is released, so no SDL renderer is created or used after Vulkan.  Baked
+  `title_enabled` ungreyed
   Load Game is selected whenever saves exist.  New Game allocates a fresh
   `Characters/HeroN` folder passed as `--character`; saves are stored and
   filtered per character (in-game Load Game only shows the current
