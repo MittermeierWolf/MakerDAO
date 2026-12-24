@@ -89,8 +89,8 @@ int main() {
   check(state.group() != nullptr && state.group()->folder == "Hero",
         "Switch Character advances to the next character");
   check(state.selected_slot() != nullptr &&
-            state.selected_slot()->label == "Save (1) - Camp",
-        "manual slot uses the custom save name");
+            state.selected_slot()->label == "Camp",
+        "manual slot uses the custom save name without a Save (N) prefix");
   state.next_character();
   check(state.group() != nullptr && state.group()->folder == "Aedan",
         "Switch Character wraps around");
@@ -114,8 +114,8 @@ int main() {
   save_state.move_selection(1);
   check(save_state.selected_slot() != nullptr &&
             !save_state.selected_slot()->is_new_save &&
-            save_state.selected_slot()->label == "Castle Cousland",
-        "existing slot follows New Save and uses the saved name");
+            save_state.selected_slot()->label == "Quick Save (1) - Castle Cousland",
+        "existing slot follows New Save with the same AddSaveFileInfo label");
   save_state.next_character();
   check(save_state.group() != nullptr && save_state.group()->folder == "Aedan",
         "save mode does not switch character");

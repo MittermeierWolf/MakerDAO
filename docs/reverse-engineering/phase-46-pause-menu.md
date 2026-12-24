@@ -197,3 +197,74 @@
   unwired. Login prompt is drawn but not clickable.
 - Pause menu opens only in normal play (Esc still closes a conversation line
   first, as before); no pause during cutscenes yet.
+
+## Ground-truth UI facts recorded in this pass
+
+Source hashes (SHA-256, merged resources read from the install):
+`mainmenu.gfx` 6aaddee645a5779692d17d3999b583b8ab26d6c1dc1010d994a4fa4776010533,
+`saveload.gfx` 48bb12a06d26a01760757b49f23298993af2258f8225b1c7bfb32aec02774887,
+`popuplayer.gfx` 5710581275492afc69b06509f88a4df4260f6b5ab4acbe03d31aa3d5d1c35866,
+`datetimelocalization.gda` 9c6c2ce8197aa44f8f37330788b18431fe5f3e4ae3f15102753e3af461009b89.
+Re-read with
+`PYTHONPATH=src .venv/bin/python - <<... dao_port.gfx.parse_movie(rm.read(...)) ...>>`.
+
+- `mainmenu.gfx` Menu_mc char79 frame12 places char78 ButtonContainer at
+  (365,216); char78 frame0 depths: ResumeGame 63 y0, SaveGame 51 y50,
+  LoadGame 39 y100, Options 27 y150, Screenshots (OnlineFeatures init) 15
+  y200, Exit 1 y300; char38 button symbol covers 294x57.  MainMenu.as
+  SetupMainMenuInitFunctions calls FocusManager.SetCurrentFocus only for
+  non-PC or controller; default is no focus.  StartScene_Default adds a
+  GeometricContainer with BRD_IGNORE for Up/Down/Left/Right; with null
+  current focus FindNextValidIndex returns the topmost visible item (Resume)
+  for any direction, otherwise border directions ignore (no wrap).
+- `saveload.gfx` ScrollingSaveList_mc at (4,87): Viewport_mc (char35 scale
+  0.35039,0.50505) masks char34 (shape char? 355x431 at scale 4.0197,1.6172)
+  -> visible mask 500x352; Scrollbar_mc at (495,5).  OptimizedList.as uses
+  item height 30 plus fixed `_loc16_=2` gap -> stride 32.  bu_savefile_m
+  (exp30) Down_mc frame1 shows char24/SaveLoad_I16 500x28 alpha 0.801 at
+  item y1; module_bu_txt TextField bounds (-2,-2,498,23.6) at item (1.9,2)
+  right-aligned -> label right edge stage x=504, top y=row+2.
+  SaveLoad.SaveLoad.as sets no per-mode label differences; AddSaveFileInfo
+  prefixes manual empty vs QuickSave/AutoSave/PostCampaign localized prefix.
+- HitArea_mc facts: SaveLoad bu_big HitArea char75 world 346x26 -> button
+  transform scale (1.10405,1.06154) offset (-58,9.4) => 382x27.6; ArrowButton
+  /ArrowButton_Backward scale (0.68204,1.06154) offset (10/11,9.4) =>
+  236x27.6.  Clip origins: SaveButton (601,622), LoadButton (600,622),
+  Delete (485,655), Cancel (725,655), SelectHero (159,622).  Resulting
+  stage hit rects are in `native/include/dao/ui/save_menu_layout.hpp`.
+- `popuplayer.gfx` DiagPop_2_m frame1: Background_mc char108 at (-259,0)
+  scale y2.75 (inventory_I303 518x112, center alpha 192), Text_mc (-220.4,
+  68.8) width 434, HeadDivider char111 at (-173,50.5), FootDivider at
+  (-172, text bottom), InputField char176 (shape char5 450x36.9), Buttons_mc
+  (-245,..) with two DiagPop_2Bu buttons 237 px apart rotated -1 (253x46,
+  DialoguePop_I17); right button depth13 wins 16 px overlap.  PopupLayer.as
+  LayOutProperly: text height = line count * dynamic text height (start
+  char144 bounds height 98 for 4 lines), divider height 24.9, Background
+  height = Buttons.y + 46 - Text.y + 120, dialog top=(768-h)/2; root
+  Background_mc scrim alpha 0.5.  ShowDialogBox sets TextField maxChars=20.
+  Button labels: left TextField right-aligned ending 506.3, right mirrored
+  TextField left-aligned starting 516.05; labels use $TitleFont 18 #ceb874.
+  Strings: prompt 363233, overwrite 336206, delete confirm 336201, last-save
+  prefix 336202, Delete 336204, Cancel 325484, Exit 363223, Save 363239.
+- DateTimeLocalization `/datetimelocalization.gda` row en-us: elapsed
+  "[hh]:[mm]:[ss]" (hours unpadded), date "[12h]:[mm] [AM/PM], [d]/[M]/[yyyy]".
+  Trailing `\x00` padding in talk-table rows is stripped at render.
+- `SaveLoadProxy::HandleMessage(DeleteSaveGameMessage)` 0x006D16B0 deletes the
+  slot folder tree and refreshes saves/heroes; UI confirmation text in
+  SaveLoad.as (`LOC_DELETE_CONFIRMATION`, prepends `LOC_LAST_SAVE_PROMPT +
+  "\n"` when save list has only that entry).  Native still leaves deletion
+  unwired; buttons log the not-wired notice.
+
+## Validation (fourth pass)
+
+- `ctest --test-dir native/build --output-on-failure`: 44/44.
+- `.venv/bin/pytest -q`: 477 passed / 17 skipped.
+- Headless dummy-SDL software run at 1024x768 with `DAO_SIM_INPUT` window
+  coordinates (`lmb@512/335`, etc.): hover at stage (512,292.1) selects Save
+  (depth 51 over Load), click opens Save Game; row click at stage (253,103)
+  selects New Save and a second click within 300 ms opens the name prompt
+  defaulting to `Castle Cousland` (resolved ARE Name); popup Save click logs
+  `cannot save yet without a loaded base save`, popup Cancel returns, Cancel
+  button at stage (853,678) returns to Pause; keyboard Up/Down no longer wraps
+  and Enter with no focus does nothing.  Capture frames confirmed pause
+  (no initial highlight), Save Game and popup renders.

@@ -34,25 +34,62 @@ constexpr std::uint32_t kPauseStrrefs[6] = {336209, 336194, 169422,
 constexpr const char* kPauseFallbacks[6] = {"Resume Game", "Save Game", "Load Game",
                                             "Options",     "Player Profile", "Exit Game"};
 
-constexpr int kNameBoxX = 132;
-constexpr int kNameBoxY = 280;
-constexpr int kNameBoxW = 760;
-constexpr int kNameBoxH = 220;
-constexpr int kNameInputX = 170;
-constexpr int kNameInputY = 348;
-constexpr int kNameInputW = 684;
-constexpr int kNameInputH = 44;
-constexpr int kNameButtonX = 250;
-constexpr int kNameButtonY = 416;
-constexpr int kNameButtonW = 500;
-constexpr int kNameButtonH = 46;
+// popuplayer.gfx DiagPop_2_m (PopupLayer.as/LayOutProperly):
+//   dialog box OriginStageWidth/2, width 518 (Background_mc -259..259)
+//   Text_mc at (-220.4,68.8), field width 434; FootDivider_mc height 24.9
+//   DiagInputField 450x36.9; Buttons_mc at (-245, ...), two 252.9x46 buttons
+//   237 px apart (depth 1 left, depth 13 right -> right wins their 16 px overlap)
+//   Background height = Buttons.y + 46 - Text.y + 120; dialog top = (768-h)/2.
+constexpr double kPopupCenterX = 512.0;
+constexpr double kPopupWidth = 518.0;
+constexpr double kPopupX = 253.0;
+constexpr double kPopupTextX = -220.4;
+constexpr double kPopupTextY = 68.8;
+constexpr double kPopupTextWidth = 434.0;
+constexpr double kPopupDividerX = -172.0;
+constexpr double kPopupDividerHeight = 24.9;
+constexpr double kPopupInputWidth = 450.0;
+constexpr double kPopupInputHeight = 36.9;
+constexpr double kPopupButtonGroupX = -245.0;
+constexpr double kPopupButtonX1 = 0.0;
+constexpr double kPopupButtonX2 = 237.0;
+constexpr double kPopupButtonW = 252.9;
+constexpr double kPopupButtonH = 46.0;
 
-constexpr int kExitBoxX = 170;
-constexpr int kExitBoxY = 280;
-constexpr int kExitBoxW = 684;
-constexpr int kExitBoxH = 196;
-constexpr int kExitButtonY = 408;
-constexpr int kExitButtonH = 44;
+struct PopupMetrics {
+  int lines = 1;
+  double line_height = 24.0;
+  double text_height = 24.0;
+  double top = 0.0;
+  double height = 0.0;
+  double text_top = 0.0;
+  double divider_y = 0.0;
+  double input_y = 0.0;
+  double button_y = 0.0;
+};
+
+double popup_line_height(const FontFace* face) {
+  return face != nullptr ? static_cast<double>(face->line_height()) : 24.0;
+}
+
+PopupMetrics make_popup_metrics(int line_count, double line_height, bool with_input,
+                                const std::string& input_value) {
+  PopupMetrics metrics;
+  metrics.lines = std::max(1, line_count);
+  metrics.line_height = line_height;
+  metrics.text_height = metrics.lines * metrics.line_height;
+  const double foot_y = kPopupTextY + metrics.text_height;
+  const double input_y = foot_y + kPopupDividerHeight;
+  metrics.divider_y = foot_y;
+  metrics.input_y = input_y;
+  metrics.button_y =
+      with_input ? input_y + kPopupInputHeight : input_y;
+  metrics.height = metrics.button_y + kPopupButtonH - kPopupTextY + 120.0;
+  metrics.top = (kStageHeight - metrics.height) / 2.0;
+  metrics.text_top = metrics.top + kPopupTextY;
+  (void)input_value;
+  return metrics;
+}
 
 constexpr int kBannerX = 232;
 constexpr int kBannerY = 344;
@@ -420,6 +457,9 @@ std::vector<std::string> wrap_text(const FontFace& face, std::string_view text, 
 void GameMenuArt::load(const std::filesystem::path& directory) {
   pause_chrome = read_image(directory, "pause_chrome");
   pause_button_focus = read_image(directory, "pause_button_focus");
+  popup_background = read_image(directory, "popup_background");
+  popup_divider = read_image(directory, "popup_divider");
+  popup_button = read_image(directory, "popup_button");
 }
 
 struct GameMenuRenderer::Impl {
@@ -511,6 +551,116 @@ void GameMenuRenderer::render(
     }
   };
 
+  const auto draw_popup = [&](const std::string& message, bool with_input,
+                              const std::string& left_label,
+                              const std::string& right_label, int focus,
+                              const std::string& input_text) {
+    std::vector<std::string> lines;
+    if (impl_->button_face) {
+      lines = wrap_text(*impl_->button_face, message, ps(kPopupTextWidth));
+    }
+    if (lines.empty()) {
+      lines.push_back(message);
+    }
+    const double line_height = popup_line_height(impl_->button_face.get());
+    const PopupMetrics metrics = make_popup_metrics(
+        static_cast<int>(lines.size()), line_height, with_input, input_text);
+    if (impl_->art.popup_background.valid()) {
+      blit_image(canvas, width, height, px(kPopupX), py(metrics.top), ps(kPopupWidth),
+                 ps(metrics.height), impl_->art.popup_background.rgba.data(),
+                 impl_->art.popup_background.width, impl_->art.popup_background.height);
+    } else {
+      const std::uint8_t panel[4] = {7, 6, 4, 240};
+      fill_rect(canvas, width, height, px(kPopupX), py(metrics.top), ps(kPopupWidth),
+                ps(metrics.height), panel);
+      draw_rect_border(canvas, width, height, px(kPopupX), py(metrics.top), ps(kPopupWidth),
+                       ps(metrics.height), kGoldSoft, 1);
+    }
+    const auto draw_divider = [&](double local_x, double local_y) {
+      if (impl_->art.popup_divider.valid()) {
+        blit_image(canvas, width, height, px(kPopupCenterX + local_x), py(local_y),
+                   ps(impl_->art.popup_divider.width), ps(impl_->art.popup_divider.height),
+                   impl_->art.popup_divider.rgba.data(), impl_->art.popup_divider.width,
+                   impl_->art.popup_divider.height);
+      } else {
+        draw_line(canvas, width, height, px(kPopupCenterX + local_x), py(local_y),
+                  px(kPopupCenterX + local_x + 344), py(local_y), kGoldDim);
+      }
+    };
+    // HeadDivider_mc (char111) at (-173,50.5), FootDivider_mc at
+    // (-172, Text_mc.y + text height) -- PopupLayer.LayOutProperly.
+    draw_divider(-173.0, metrics.top + 50.5);
+    draw_divider(-172.0, metrics.top + metrics.divider_y);
+    if (impl_->button_face) {
+      const double text_center = kPopupCenterX + kPopupTextX + kPopupTextWidth / 2.0;
+      int baseline = py(metrics.text_top) + impl_->button_face->ascent();
+      for (const auto& line : lines) {
+        const int line_width = impl_->button_face->text_width(line);
+        draw_text_shadowed(canvas, width, height, *impl_->button_face, line,
+                           px(text_center) - line_width / 2, baseline, kGold);
+        baseline += ps(line_height);
+      }
+    }
+    if (with_input) {
+      const double input_x = kPopupCenterX - kPopupInputWidth / 2.0;
+      const double input_y = metrics.top + metrics.input_y;
+      const std::uint8_t input_fill[4] = {0, 0, 0, 220};
+      fill_rect(canvas, width, height, px(input_x), py(input_y), ps(kPopupInputWidth),
+                ps(kPopupInputHeight), input_fill);
+      draw_rect_border(canvas, width, height, px(input_x), py(input_y),
+                       ps(kPopupInputWidth), ps(kPopupInputHeight), kGoldSoft, 1);
+      if (impl_->button_face) {
+        const int text_width = impl_->button_face->text_width(input_text);
+        const int text_x = px(kPopupCenterX) - text_width / 2;
+        const int baseline = py(input_y) +
+                             (ps(kPopupInputHeight) - impl_->button_face->line_height()) / 2 +
+                             impl_->button_face->ascent();
+        draw_text(canvas, width, height, *impl_->button_face, input_text, text_x, baseline,
+                  kGold);
+        if (std::fmod(state.time_seconds, 1.0) < 0.55) {
+          const int caret_x = text_x + text_width + ps(2);
+          if (caret_x <= px(input_x + kPopupInputWidth - 6)) {
+            draw_line(canvas, width, height, caret_x, py(input_y + 8), caret_x,
+                      py(input_y + kPopupInputHeight - 8), kGold);
+          }
+        }
+      }
+    }
+    const double button_y = metrics.top + metrics.button_y;
+    const double left_x = kPopupCenterX + kPopupButtonGroupX + kPopupButtonX1;
+    const double right_x = kPopupCenterX + kPopupButtonGroupX + kPopupButtonX2;
+    const auto draw_popup_button = [&](double bx, const std::string& label, bool left_button,
+                                       bool focused) {
+      if (impl_->art.popup_button.valid()) {
+        blit_image(canvas, width, height, px(bx), py(button_y), ps(kPopupButtonW),
+                   ps(kPopupButtonH), impl_->art.popup_button.rgba.data(),
+                   impl_->art.popup_button.width, impl_->art.popup_button.height);
+      } else {
+        const std::uint8_t button_fill[4] = {28, 19, 10, 235};
+        fill_rect(canvas, width, height, px(bx), py(button_y), ps(kPopupButtonW),
+                  ps(kPopupButtonH), button_fill);
+        draw_rect_border(canvas, width, height, px(bx), py(button_y), ps(kPopupButtonW),
+                         ps(kPopupButtonH), kGoldSoft, 1);
+      }
+      if (impl_->button_face) {
+        const int label_width = impl_->button_face->text_width(label);
+        // Button1 TextField bounds right edge -> stage x=506.3 (right aligned);
+        // Button2 mirrored TextField bounds left edge -> stage x=516.05.
+        const int x_text =
+            left_button ? px(506.3) - label_width : px(516.05);
+        const int baseline = py(button_y + 12.5) + impl_->button_face->ascent();
+        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text,
+                           baseline, focused ? kGoldBright : kGold);
+        if (focused) {
+          draw_line(canvas, width, height, x_text, baseline + ps(4),
+                    x_text + label_width, baseline + ps(4), kGoldBright);
+        }
+      }
+    };
+    draw_popup_button(left_x, left_label, true, focus == 0);
+    draw_popup_button(right_x, right_label, false, focus == 1);
+  };
+
   if (state.screen == GameMenuScreen::Pause) {
     draw_pause();
     return;
@@ -550,122 +700,71 @@ void GameMenuRenderer::render(
   }
   if (state.screen == GameMenuScreen::SaveName) {
     save_renderer.render(canvas, width, height, save_state, localize, nullptr, 0, 0, true);
-    fill_black_scrim(canvas, width, height, 135, false);
-    const std::uint8_t panel[4] = {7, 6, 4, 238};
-    fill_rect(canvas, width, height, px(kNameBoxX), py(kNameBoxY), ps(kNameBoxW),
-              ps(kNameBoxH), panel);
-    draw_rect_border(canvas, width, height, px(kNameBoxX), py(kNameBoxY), ps(kNameBoxW),
-                     ps(kNameBoxH), kGoldSoft, 2);
-    draw_rect_border(canvas, width, height, px(kNameBoxX + 4), py(kNameBoxY + 4),
-                     ps(kNameBoxW - 8), ps(kNameBoxH -8), kGoldDim, 1);
-    if (impl_->button_face) {
-      const std::string prompt = text(363233, "Please name this saved game.");
-      const int prompt_width = impl_->button_face->text_width(prompt);
-      draw_text_shadowed(canvas, width, height, *impl_->button_face, prompt,
-                         px(kNameBoxX + kNameBoxW / 2.0) - prompt_width / 2,
-                         py(kNameBoxY + 38) + impl_->button_face->ascent(), kGold);
-    }
-    const std::uint8_t field[4] = {24, 17, 10, 245};
-    fill_rect(canvas, width, height, px(kNameInputX), py(kNameInputY), ps(kNameInputW),
-              ps(kNameInputH), field);
-    draw_rect_border(canvas, width, height, px(kNameInputX), py(kNameInputY), ps(kNameInputW),
-                     ps(kNameInputH), kGoldSoft, 1);
-    if (impl_->button_face) {
-      const int baseline = py(kNameInputY) +
-                           (ps(kNameInputH) - impl_->button_face->line_height()) / 2 +
-                           impl_->button_face->ascent();
-      draw_text(canvas, width, height, *impl_->button_face, state.name_input,
-                px(kNameInputX + 10), baseline, kCream);
-      const int text_width = impl_->button_face->text_width(state.name_input);
-      if (std::fmod(state.time_seconds, 1.0) < 0.55) {
-        const int caret_x = px(kNameInputX + 10) + text_width + ps(2);
-        draw_line(canvas, width, height, caret_x, py(kNameInputY + 8), caret_x,
-                  py(kNameInputY + kNameInputH - 8), kCream);
-      }
-    }
-    const std::uint8_t button_fill[4] = {28, 19, 10, 245};
-    fill_rect(canvas, width, height, px(kNameButtonX), py(kNameButtonY), ps(kNameButtonW),
-              ps(kNameButtonH), button_fill);
-    draw_rect_border(canvas, width, height, px(kNameButtonX), py(kNameButtonY),
-                     ps(kNameButtonW), ps(kNameButtonH), kGoldSoft, 1);
-    draw_line(canvas, width, height, px(kNameButtonX + kNameButtonW / 2), py(kNameButtonY),
-              px(kNameButtonX + kNameButtonW / 2), py(kNameButtonY + kNameButtonH), kGoldDim);
-    if (impl_->button_face) {
-      const auto draw_dialog_button = [&](double cx, const std::string& label, bool focused) {
-        const int baseline = py(kNameButtonY) +
-                             (ps(kNameButtonH) - impl_->button_face->line_height()) / 2 +
-                             impl_->button_face->ascent();
-        const int label_width = impl_->button_face->text_width(label);
-        const int x_text = px(cx) - label_width / 2;
-        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text,
-                           baseline, focused ? kGoldBright : kGold);
-        if (focused) {
-          draw_line(canvas, width, height, x_text - ps(8), baseline + ps(4),
-                    x_text + label_width + ps(8), baseline + ps(4), kGoldBright);
-        }
-      };
-      draw_dialog_button(kNameButtonX + kNameButtonW * 0.25, "Save", state.modal_focus == 0);
-      draw_dialog_button(kNameButtonX + kNameButtonW * 0.75, "Cancel",
-                         state.modal_focus == 1);
-    }
+    // PopupLayer root Background_mc is a full-screen black scrim at alpha 0.5.
+    fill_black_scrim(canvas, width, height, 128, false);
+    const std::string prompt =
+        state.overwrite_prompt
+            ? text(336206, "Are you sure you want to overwrite this saved game?")
+            : text(363233, "Please name this saved game.");
+    draw_popup(prompt, true, text(363239, "Save"), text(325484, "Cancel"),
+               state.modal_focus, state.name_input);
     return;
   }
   if (state.screen == GameMenuScreen::ExitConfirm) {
     draw_pause();
-    fill_black_scrim(canvas, width, height, 145, false);
-    const std::uint8_t panel[4] = {7, 6, 4, 245};
-    fill_rect(canvas, width, height, px(kExitBoxX), py(kExitBoxY), ps(kExitBoxW),
-              ps(kExitBoxH), panel);
-    draw_rect_border(canvas, width, height, px(kExitBoxX), py(kExitBoxY), ps(kExitBoxW),
-                     ps(kExitBoxH), kGoldSoft, 2);
-    draw_rect_border(canvas, width, height, px(kExitBoxX + 4), py(kExitBoxY + 4),
-                     ps(kExitBoxW - 8), ps(kExitBoxH - 8), kGoldDim, 1);
-    if (impl_->dialog_face) {
-      std::string message = text(
-          325620,
-          "Are you sure you want to quit the game in progress and return to the main menu?");
-      // The retail dialog breaks after "progress" (two balanced lines).
-      const std::string break_word = "progress and";
-      const auto break_at = message.find(break_word);
-      if (break_at != std::string::npos) {
-        const auto split = break_at + std::string("progress").size();
-        message.replace(split, 1, "\n");
-      }
-      const auto lines = wrap_text(*impl_->dialog_face, message, ps(kExitBoxW - 90));
-      int baseline = py(kExitBoxY + 30) + impl_->dialog_face->ascent();
-      for (const auto& line : lines) {
-        const int line_width = impl_->dialog_face->text_width(line);
-        draw_text_shadowed(canvas, width, height, *impl_->dialog_face, line,
-                           px(kExitBoxX + kExitBoxW / 2.0) - line_width / 2, baseline,
-                           kGoldBright);
-        baseline += impl_->dialog_face->line_height() + ps(4);
-      }
-    }
-    draw_line(canvas, width, height, px(kExitBoxX + 20), py(kExitBoxY + 110),
-              px(kExitBoxX + kExitBoxW - 20), py(kExitBoxY + 110), kGoldDim);
-    const double left_cx = kExitBoxX + kExitBoxW * 0.32;
-    const double right_cx = kExitBoxX + kExitBoxW * 0.68;
-    draw_line(canvas, width, height, px(kExitBoxX + kExitBoxW / 2.0), py(kExitButtonY - 8),
-              px(kExitBoxX + kExitBoxW / 2.0), py(kExitButtonY + kExitButtonH), kGoldDim);
-    if (impl_->button_face) {
-      const auto draw_dialog_button = [&](double cx, const std::string& label, bool focused) {
-        const int baseline = py(kExitButtonY) +
-                             (ps(kExitButtonH) - impl_->button_face->line_height()) / 2 +
-                             impl_->button_face->ascent();
-        const int label_width = impl_->button_face->text_width(label);
-        const int x_text = px(cx) - label_width / 2;
-        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text,
-                           baseline, focused ? kGoldBright : kGold);
-        if (focused) {
-          draw_line(canvas, width, height, x_text - ps(8), baseline + ps(4),
-                    x_text + label_width + ps(8), baseline + ps(4), kGoldBright);
-        }
-      };
-      draw_dialog_button(left_cx, "Exit", state.modal_focus == 0);
-      draw_dialog_button(right_cx, "Cancel", state.modal_focus == 1);
-    }
+    fill_black_scrim(canvas, width, height, 128, false);
+    const std::string message = text(
+        325620,
+        "Are you sure you want to quit the game in progress and return to the main menu?");
+    draw_popup(message, false, text(363223, "Exit"), text(325484, "Cancel"),
+               state.modal_focus, std::string());
     return;
   }
+}
+
+int GameMenuRenderer::popup_button_at(
+    const GameMenuState& state,
+    const std::function<std::string(std::uint32_t, std::string_view)>& localize,
+    double sx, double sy) const {
+  if (impl_ == nullptr || impl_->button_face == nullptr) {
+    return -1;
+  }
+  const auto text = [&](std::uint32_t strref, std::string_view fallback) {
+    return localize ? localize(strref, fallback) : clean_text(std::string(fallback));
+  };
+  std::string message;
+  bool with_input = false;
+  if (state.screen == GameMenuScreen::SaveName) {
+    message = state.overwrite_prompt
+                  ? text(336206, "Are you sure you want to overwrite this saved game?")
+                  : text(363233, "Please name this saved game.");
+    with_input = true;
+  } else if (state.screen == GameMenuScreen::ExitConfirm) {
+    message = text(
+        325620,
+        "Are you sure you want to quit the game in progress and return to the main menu?");
+  } else {
+    return -1;
+  }
+  auto lines = wrap_text(*impl_->button_face, message, static_cast<int>(kPopupTextWidth));
+  if (lines.empty()) {
+    lines.push_back(message);
+  }
+  const PopupMetrics metrics = make_popup_metrics(
+      static_cast<int>(lines.size()), popup_line_height(impl_->button_face.get()),
+      with_input, state.name_input);
+  const double button_y = metrics.top + metrics.button_y;
+  const double left_x = kPopupCenterX + kPopupButtonGroupX + kPopupButtonX1;
+  const double right_x = kPopupCenterX + kPopupButtonGroupX + kPopupButtonX2;
+  if (sx >= right_x && sx <= right_x + kPopupButtonW && sy >= button_y &&
+      sy <= button_y + kPopupButtonH) {
+    return 1;
+  }
+  if (sx >= left_x && sx <= left_x + kPopupButtonW && sy >= button_y &&
+      sy <= button_y + kPopupButtonH) {
+    return 0;
+  }
+  return -1;
 }
 
 }  // namespace dao::ui

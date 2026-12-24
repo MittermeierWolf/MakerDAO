@@ -38,6 +38,7 @@
 #include "dao/hash/fnv1a.hpp"
 #include "dao/input/keyboard.hpp"
 #include "dao/ui/font5x7.hpp"
+#include "dao/ui/save_menu_layout.hpp"
 #include "dao/content/dialog.hpp"
 #include "dao/content/dialog_session.hpp"
 #include "dao/content/plot_table.hpp"
@@ -13293,6 +13294,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         SDL_Keycode key = 0;
         bool down = false;
         bool mouse = false;
+        bool motion = false;
+        int x = 0;
+        int y = 0;
+        bool has_position = false;
         std::uint8_t button = 0;
       };
       std::vector<SimKey> simulated;
@@ -13309,9 +13314,22 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (first != std::string::npos && second != std::string::npos) {
             SimKey entry;
             entry.frame = std::stoi(token.substr(0, first));
-            const std::string name = token.substr(first + 1, second - first - 1);
+            std::string name = token.substr(first + 1, second - first - 1);
             entry.down = token.substr(second + 1) == "1";
-            if (name == "rmb" || name == "lmb" || name == "mmb") {
+            // Optional "@x/y" window coordinates, e.g. 12:lmb@960/400:1 or
+            // 10:move@960/400:0 ( '/' so the comma token separators stay intact).
+            if (const auto at = name.find('@'); at != std::string::npos) {
+              const auto slash = name.find('/', at + 1);
+              if (slash != std::string::npos) {
+                entry.x = std::stoi(name.substr(at + 1, slash - at - 1));
+                entry.y = std::stoi(name.substr(slash + 1));
+                entry.has_position = true;
+                name = name.substr(0, at);
+              }
+            }
+            if (name == "move") {
+              entry.motion = true;
+            } else if (name == "rmb" || name == "lmb" || name == "mmb") {
               entry.mouse = true;
               entry.button = name == "rmb" ? SDL_BUTTON_RIGHT
                                             : (name == "lmb" ? SDL_BUTTON_LEFT : SDL_BUTTON_MIDDLE);
@@ -13389,6 +13407,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       int last_caret_phase = -1;
       int last_menu_mouse_x = -1;
       int last_menu_mouse_y = -1;
+      Uint32 last_save_click_ticks = 0;
+      std::size_t last_save_click_index = static_cast<std::size_t>(-1);
       const bool menu_debug = std::getenv("DAO_MENU_DEBUG") != nullptr;
       Uint32 menu_input_epoch = 0;
       const auto reset_menu_input = [&]() {
@@ -13399,6 +13419,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         menu_input_epoch = SDL_GetTicks();
         last_menu_mouse_x = -100000;
         last_menu_mouse_y = -100000;
+        last_save_click_ticks = 0;
+        last_save_click_index = static_cast<std::size_t>(-1);
       };
       std::string pending_save_slot;
       bool pending_save_new = false;
@@ -13416,10 +13438,36 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         return current_character_folder;
       }();
-      const auto current_area_display_name = [&]() {
+      const auto current_area_display_name = [&]() -> std::string {
         if (loaded_save && loaded_save->metadata &&
             !loaded_save->metadata->area_name.empty()) {
           return loaded_save->metadata->area_name;
+        }
+        // A New Game has no loaded save metadata; the save-name default is
+        // ExternalCommands.GetValue("Area.Name"), i.e. the ARE root Name
+        // locstring resolved from the merged talk table (CCArea.cpp:2843).
+        if (!area_name.empty()) {
+          try {
+            const auto resolution = manager.resolve(area_name + ".are");
+            if (!resolution.missing() && resolution.winner.has_value()) {
+              const auto payload = manager.read_resolution(resolution);
+              const auto document = dao::gff3::parse_gff3(
+                  std::as_bytes(std::span(payload)), resolution.winner->name);
+              if (document.root != nullptr) {
+                if (const auto* field = document.root->find("Name");
+                    field != nullptr &&
+                    std::holds_alternative<dao::gff3::LocString>(field->value.storage)) {
+                  const auto name = resolve_locstring_display(
+                      std::get<dao::gff3::LocString>(field->value.storage), load_texts());
+                  if (!name.empty()) {
+                    return name;
+                  }
+                }
+              }
+            }
+          } catch (const std::exception&) {
+            // Missing/unreadable area template: keep the raw area resource.
+          }
         }
         return area_name;
       };
@@ -13587,10 +13635,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         std::fflush(stdout);
       };
       const auto open_name_prompt = [&](bool new_slot, const std::filesystem::path& target,
-                                        const std::string& default_name) {
+                                        const std::string& default_name, bool overwrite) {
         pending_save_new = new_slot;
         pending_save_slot = target.string();
         game_menu.name_input = default_name;
+        game_menu.overwrite_prompt = overwrite;
         game_menu.modal_focus = 0;
         game_menu.screen = dao::ui::GameMenuScreen::SaveName;
         ui_dirty = true;
@@ -13722,9 +13771,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           return;
         }
         if (selected->is_new_save) {
-          open_name_prompt(true, {}, current_area_display_name());
+          open_name_prompt(true, {}, current_area_display_name(), false);
         } else {
-          open_name_prompt(false, selected->save_path, selected->label);
+          open_name_prompt(false, selected->save_path, selected->label, true);
         }
       };
       activate_exit_choice = [&]() {
@@ -13754,18 +13803,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
       };
       const auto pause_button_at = [](double sx, double sy) -> int {
-        if (sx < 365.0 || sx > 659.0) {
-          return -1;
-        }
-        // The authored plaques are 57 px tall on a 50 px stride, so the
-        // button art overlaps by 7 px.  Hit-testing the raw rectangles made
-        // two entries match at once (hover ended on the last, click on the
-        // first) and made the highlight flip near every boundary.  Use
-        // disjoint bands centred on each button instead.
-        constexpr double bounds[7] = {216.0, 269.5, 319.5, 369.5,
-                                      419.5, 494.5, 600.0};
+        // MainMenu Menu_mc frame 12: six 294x57 plaques at (365,216) with
+        // offsets 0/50/100/150/200/300.  They intentionally overlap by 7 px;
+        // Scaleform HitTest_ShapesNoInvisible returns the topmost depth, and
+        // Resume is depth 63, Save 59, Load 55, Options 51, Profile 47, Exit 37.
+        constexpr double kRectY[6] = {216.0, 266.0, 316.0, 366.0, 416.0, 516.0};
         for (int index = 0; index < 6; ++index) {
-          if (sy >= bounds[index] && sy < bounds[index + 1]) {
+          if (sx >= 365.0 && sx <= 659.0 && sy >= kRectY[index] &&
+              sy <= kRectY[index] + 57.0) {
             return index;
           }
         }
@@ -13795,11 +13840,30 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         for (const auto& entry : simulated) {
           if (entry.frame == frame) {
             SDL_Event injected{};
-            if (entry.mouse) {
+            const Uint32 sim_window_id =
+                window != nullptr ? SDL_GetWindowID(window) : 0;
+            if (std::getenv("DAO_SIM_DEBUG") != nullptr) {
+              std::printf("sim-inject frame=%d type=%u mouse=%d motion=%d at=(%d,%d)\n",
+                          frame, static_cast<unsigned>(entry.mouse || entry.motion),
+                          entry.mouse ? 1 : 0, entry.motion ? 1 : 0, entry.x, entry.y);
+            }
+            if (entry.motion) {
+              injected.type = SDL_MOUSEMOTION;
+              injected.motion.type = SDL_MOUSEMOTION;
+              injected.motion.windowID = sim_window_id;
+              injected.motion.which = 0;
+              injected.motion.x = entry.x;
+              injected.motion.y = entry.y;
+              injected.motion.timestamp = SDL_GetTicks();
+            } else if (entry.mouse) {
               injected.type = entry.down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
               injected.button.type = injected.type;
+              injected.button.windowID = sim_window_id;
+              injected.button.which = 0;
               injected.button.button = entry.button;
               injected.button.clicks = 1;
+              injected.button.x = entry.x;
+              injected.button.y = entry.y;
               injected.button.state = entry.down ? SDL_PRESSED : SDL_RELEASED;
               injected.button.timestamp = SDL_GetTicks();
             } else {
@@ -13851,7 +13915,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             if (event.type == SDL_TEXTINPUT) {
               if (game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
                 for (const char* cursor = event.text.text; *cursor != '\0'; ++cursor) {
-                  if (game_menu.name_input.size() < 48 && *cursor >= 32 && *cursor < 127) {
+                  if (game_menu.name_input.size() < 20 && *cursor >= 32 && *cursor < 127) {
                     game_menu.name_input.push_back(*cursor);
                   }
                 }
@@ -13860,17 +13924,37 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             } else if (event.type == SDL_KEYDOWN) {
               const bool key_repeat = event.key.repeat;
               const SDL_Keycode key = dao::input::effective_key(event.key);
+              if (menu_debug) {
+                std::printf("menu-debug: key sym=0x%x screen=%d repeat=%d\n",
+                            static_cast<unsigned>(key), static_cast<int>(game_menu.screen),
+                            key_repeat ? 1 : 0);
+                std::fflush(stdout);
+              }
               const bool ctrl = (event.key.keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)) != 0;
               const bool text_capture = ui_text_input_started;
               if (game_menu.screen == dao::ui::GameMenuScreen::Pause) {
+                // GeometricContainer BRD_IGNORE: navigation does not wrap.  On
+                // PC MainMenu never calls SetCurrentFocus, so with no current
+                // focus FindNextValidIndex(null, direction) returns the topmost
+                // visible item (Resume) for any arrow direction.
                 if (key == SDLK_UP || key == SDLK_w) {
-                  game_menu.pause_focus = (game_menu.pause_focus + 5) % 6;
-                  ui_dirty = true;
+                  if (game_menu.pause_focus < 0) {
+                    game_menu.pause_focus = 0;
+                    ui_dirty = true;
+                  } else if (game_menu.pause_focus > 0) {
+                    --game_menu.pause_focus;
+                    ui_dirty = true;
+                  }
                 } else if (key == SDLK_DOWN || key == SDLK_s) {
-                  game_menu.pause_focus = (game_menu.pause_focus + 1) % 6;
-                  ui_dirty = true;
+                  if (game_menu.pause_focus < 0) {
+                    game_menu.pause_focus = 0;
+                    ui_dirty = true;
+                  } else if (game_menu.pause_focus < 5) {
+                    ++game_menu.pause_focus;
+                    ui_dirty = true;
+                  }
                 } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
-                            key == SDLK_SPACE) && !key_repeat) {
+                            key == SDLK_SPACE) && !key_repeat && game_menu.pause_focus >= 0) {
                   activate_pause();
                 } else if (key == SDLK_ESCAPE && !key_repeat) {
                   resume_from_menu();
@@ -13920,7 +14004,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     ui_dirty = true;
                   }
                 } else if (!text_capture && !ctrl && key >= 32 && key < 127) {
-                  if (game_menu.name_input.size() < 48) {
+                  if (game_menu.name_input.size() < 20) {
                     game_menu.name_input.push_back(static_cast<char>(key));
                     ui_dirty = true;
                   }
@@ -13945,23 +14029,17 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               if (game_menu.screen == dao::ui::GameMenuScreen::Pause) {
                 const int mouse_x = event.motion.x;
                 const int mouse_y = event.motion.y;
-                const int move_x = mouse_x - last_menu_mouse_x;
-                const int move_y = mouse_y - last_menu_mouse_y;
-                if (move_x * move_x + move_y * move_y >= 9) {
-                  last_menu_mouse_x = mouse_x;
-                  last_menu_mouse_y = mouse_y;
-                  double sx = 0.0;
-                  double sy = 0.0;
-                  if (stage_from_window(mouse_x, mouse_y, sx, sy)) {
-                    const int picked = pause_button_at(sx, sy);
-                    if (picked >= 0 && game_menu.pause_focus != picked) {
-                      game_menu.pause_focus = picked;
-                      ui_dirty = true;
-                      if (menu_debug) {
-                        std::printf("menu-debug: hover event=(%d,%d) stage=(%.1f,%.1f) -> %d\n",
-                                    mouse_x, mouse_y, sx, sy, picked);
-                        std::fflush(stdout);
-                      }
+                double sx = 0.0;
+                double sy = 0.0;
+                if (stage_from_window(mouse_x, mouse_y, sx, sy)) {
+                  const int picked = pause_button_at(sx, sy);
+                  if (picked >= 0 && game_menu.pause_focus != picked) {
+                    game_menu.pause_focus = picked;
+                    ui_dirty = true;
+                    if (menu_debug) {
+                      std::printf("menu-debug: hover event=(%d,%d) stage=(%.1f,%.1f) -> %d\n",
+                                  mouse_x, mouse_y, sx, sy, picked);
+                      std::fflush(stdout);
                     }
                   }
                 }
@@ -13991,55 +14069,76 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     activate_pause();
                   }
                 } else if (game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
-                  if (sy >= 416.0 && sy <= 462.0) {
-                    if (sx >= 250.0 && sx < 500.0) {
-                      game_menu.modal_focus = 0;
-                      activate_name_choice();
-                    } else if (sx >= 500.0 && sx <= 750.0) {
-                      game_menu.modal_focus = 1;
-                      activate_name_choice();
-                    }
+                  const int button = game_menu_renderer.popup_button_at(
+                      game_menu, localize_menu, sx, sy);
+                  if (button >= 0) {
+                    game_menu.modal_focus = button;
+                    activate_name_choice();
                   }
                 } else if (game_menu.screen == dao::ui::GameMenuScreen::ExitConfirm) {
-                  if (sy >= 408.0 && sy <= 452.0) {
-                    if (sx >= 210.0 && sx < 512.0) {
-                      game_menu.modal_focus = 0;
-                      activate_exit_choice();
-                    } else if (sx >= 512.0 && sx <= 814.0) {
-                      game_menu.modal_focus = 1;
-                      activate_exit_choice();
-                    }
+                  const int button = game_menu_renderer.popup_button_at(
+                      game_menu, localize_menu, sx, sy);
+                  if (button >= 0) {
+                    game_menu.modal_focus = button;
+                    activate_exit_choice();
                   }
                 } else if (game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
                            game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
+                  using namespace dao::ui::save_layout;
                   const auto* group = save_menu_state.group();
                   const std::size_t count = group != nullptr ? group->slots.size() : 0;
-                  if (sx >= 4.0 && sx <= 504.0 && sy >= 100.0 && count > 0) {
+                  const bool save_mode =
+                      game_menu.screen == dao::ui::GameMenuScreen::SaveSelect;
+                  if (sx >= kListX && sx <= kListX + kListWidth && sy >= kListY &&
+                      sy <= kListY + kListHeight && count > 0) {
                     std::size_t first_row = 0;
-                    if (save_menu_state.selected >= 13) {
-                      first_row = save_menu_state.selected - 12;
+                    if (save_menu_state.selected >=
+                        static_cast<std::size_t>(kVisibleRows)) {
+                      first_row = save_menu_state.selected - (kVisibleRows - 1);
                     }
-                    const int row = static_cast<int>((sy - 100.0) / 30.0);
-                    if (row >= 0 && row < 13) {
-                      const std::size_t picked = first_row + static_cast<std::size_t>(row);
+                    const int row =
+                        static_cast<int>(std::floor((sy - kListY) / kRowStride));
+                    if (row >= 0 && row < kVisibleRows) {
+                      const std::size_t picked =
+                          first_row + static_cast<std::size_t>(row);
                       if (picked < count) {
+                        const Uint32 now = SDL_GetTicks();
+                        const bool double_click =
+                            save_menu_state.selected == picked &&
+                            last_save_click_index == picked &&
+                            now - last_save_click_ticks <= 300;
                         save_menu_state.selected = picked;
                         ui_dirty = true;
+                        if (double_click || event.button.clicks >= 2) {
+                          last_save_click_ticks = 0;
+                          last_save_click_index = static_cast<std::size_t>(-1);
+                          activate_save_row();
+                        } else {
+                          last_save_click_ticks = now;
+                          last_save_click_index = picked;
+                        }
                       }
                     }
-                  } else if (sx >= 533.0 && sx <= 933.0 && sy >= 619.0 && sy <= 670.0) {
-                    // The Save/Load plaque overlaps the top 15 px of the
-                    // bottom row in the movie; give it priority there so a
-                    // click on its lower edge can't hit Delete/Cancel.
+                  } else if ((save_mode ? kPrimarySaveButton : kPrimaryLoadButton)
+                                 .contains(sx, sy)) {
                     activate_save_row();
-                  } else if (sx >= 733.0 && sx <= 981.0 && sy >= 655.0 && sy <= 701.0) {
+                  } else if (!save_mode && kSwitchCharacterButton.contains(sx, sy)) {
+                    save_menu_state.next_character();
+                    ui_dirty = true;
+                  } else if (kCancelButton.contains(sx, sy)) {
                     game_menu.screen = dao::ui::GameMenuScreen::Pause;
                     ui_dirty = true;
                     std::printf("menu: save/load screen cancelled\n");
                     std::fflush(stdout);
-                  } else if (sx >= 485.0 && sx < 733.0 && sy >= 655.0 && sy <= 701.0) {
-                    std::printf("menu: Delete Save: not wired yet\n");
-                    std::fflush(stdout);
+                  } else if (kDeleteButton.contains(sx, sy)) {
+                    const auto* selected = save_menu_state.selected_slot();
+                    const bool enabled =
+                        !(save_mode && selected != nullptr && selected->is_new_save) &&
+                        !(!save_mode && count == 0);
+                    if (enabled) {
+                      std::printf("menu: Delete Save: not wired yet\n");
+                      std::fflush(stdout);
+                    }
                   }
                 }
               }

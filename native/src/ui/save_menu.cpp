@@ -16,6 +16,7 @@
 
 #include "dao/render/dds.hpp"
 #include "dao/ui/font_face.hpp"
+#include "dao/ui/save_menu_layout.hpp"
 
 namespace dao::ui {
 
@@ -33,13 +34,13 @@ constexpr std::uint8_t kShadow[4] = {10, 6, 2, 180};
 constexpr std::uint8_t kButtonFill[4] = {28, 19, 10, 210};
 constexpr std::uint8_t kButtonDim[4] = {0, 0, 0, 150};
 constexpr std::uint8_t kThumbBacking[4] = {0, 0, 0, 220};
-constexpr int kListX = 4;
-constexpr int kListY = 87;
-constexpr int kListWidth = 500;
-constexpr int kListHeight = 431;
-constexpr int kFirstRowY = 100;
-constexpr int kRowStep = 30;
-constexpr int kVisibleRows = 13;
+constexpr int kListX = static_cast<int>(save_layout::kListX);
+constexpr int kListY = static_cast<int>(save_layout::kListY);
+constexpr int kListWidth = static_cast<int>(save_layout::kListWidth);
+constexpr int kListHeight = static_cast<int>(save_layout::kListHeight);
+constexpr int kRowStride = static_cast<int>(save_layout::kRowStride);
+constexpr int kRowHeight = static_cast<int>(save_layout::kRowHeight);
+constexpr int kVisibleRows = save_layout::kVisibleRows;
 
 std::string clean_text(std::string value) {
   while (!value.empty() && (value.back() == '\0' || value.back() == '\r' ||
@@ -76,15 +77,14 @@ std::string format_file_mtime(const std::filesystem::path& path) {
   const std::time_t time = std::chrono::system_clock::to_time_t(adjusted);
   std::tm local{};
   localtime_r(&time, &local);
+  // DateTimeLocalization en-us 0xa2 row 1: "[12h]:[mm] [AM/PM], [d]/[M]/[yyyy]".
+  // Hour/day/month are not zero-padded (12h = %d, mm = %02d).
+  const int hour12 = local.tm_hour % 12 == 0 ? 12 : local.tm_hour % 12;
+  const char* meridiem = local.tm_hour < 12 ? "AM" : "PM";
   char buffer[64];
-  if (std::strftime(buffer, sizeof(buffer), "%I:%M %p, %d/%m/%Y", &local) == 0) {
-    return {};
-  }
-  std::string result = buffer;
-  if (result.size() >= 2 && result[0] == '0') {
-    result.erase(result.begin());
-  }
-  return result;
+  std::snprintf(buffer, sizeof(buffer), "%d:%02d %s, %d/%d/%d", hour12, local.tm_min,
+                meridiem, local.tm_mday, local.tm_mon + 1, local.tm_year + 1900);
+  return buffer;
 }
 
 std::string slot_display_label(const dao::content::SaveSlotInfo& slot,
@@ -99,14 +99,18 @@ std::string slot_display_label(const dao::content::SaveSlotInfo& slot,
   }
   const std::string custom = slot.metadata ? clean_text(slot.metadata->save_name) : std::string();
   const std::string tail = !custom.empty() ? custom : area;
+  // DAODecomp SaveLoadProxy::AddSaveFileInfo: prefix is empty for manual
+  // slots, QuickSave_* -> LOC_QUICK_SAVE, AutoSave_* -> LOC_AUTOSAVE,
+  // PostCampaign_* -> LOC_POSTCAMPAIGN; the " (N) - " separator is only
+  // inserted when a prefix is present (0x52173/0x618db/0x6074a).
   if (prefix == "QuickSave" && !number.empty()) {
     return "Quick Save (" + number + ") - " + tail;
   }
   if (prefix == "AutoSave" && !number.empty()) {
     return "Auto-save (" + number + ") - " + tail;
   }
-  if (prefix == "Slot" && !number.empty()) {
-    return "Save (" + number + ") - " + tail;
+  if (prefix == "PostCampaign" && !number.empty()) {
+    return "Post-Campaign Save (" + number + ") - " + tail;
   }
   if (!custom.empty()) {
     return custom;
@@ -570,9 +574,7 @@ void SaveMenuState::populate_for_save(const std::vector<dao::content::SaveSlotIn
     }
     SaveMenuSlot entry;
     const std::string area = slot.metadata ? clean_text(slot.metadata->area_name) : std::string();
-    const std::string save_name =
-        slot.metadata ? clean_text(slot.metadata->save_name) : std::string();
-    entry.label = !save_name.empty() ? save_name : (!area.empty() ? area : slot.save_folder);
+    entry.label = slot_display_label(slot, area);
     entry.area = area;
     entry.story = slot.metadata ? clean_text(slot.metadata->description) : std::string();
     entry.time_played =
@@ -749,33 +751,46 @@ void SaveMenuRenderer::render(
       first_row = state.selected - kVisibleRows + 1;
     }
   }
-    if (slots != nullptr) {
-    for (std::size_t row = 0; row < kVisibleRows; ++row) {
-      const std::size_t index = first_row + row;
+  if (slots != nullptr) {
+    // List rows: OptimizedList places items with ItemHeight 30 and the
+    // hardcoded 2 px gap -> stride 32, starting at the ScrollingSaveList
+    // origin (4,87).  The 500x352 mask clips the list.
+    for (int row = 0; row < kVisibleRows; ++row) {
+      const std::size_t index = first_row + static_cast<std::size_t>(row);
       if (index >= slots->size()) {
         break;
       }
-      const int row_y = kFirstRowY + static_cast<int>(row) * kRowStep;
+      const int row_y = kListY + row * kRowStride;
+      if (row_y + static_cast<int>(kRowHeight) > kListY + kListHeight) {
+        break;
+      }
       const bool selected = index == state.selected;
+      const SaveMenuSlot& slot = (*slots)[index];
       if (selected && impl_->art.highlight.valid()) {
-        blit_image(canvas, width, height, px(kListX), py(row_y), ps(kListWidth),
-                   ps(impl_->art.highlight.height), impl_->art.highlight.rgba.data(),
-                   impl_->art.highlight.width, impl_->art.highlight.height);
+        // Down_mc frame 1 shows char24 (SaveLoad_I16, 500x28, alpha 0.801)
+        // at bu_savefile_m local (0,1).
+        blit_image(canvas, width, height, px(kListX), py(row_y + 1), ps(kListWidth),
+                   ps(save_layout::kRowHighlightHeight), impl_->art.highlight.rgba.data(), impl_->art.highlight.width,
+                   impl_->art.highlight.height);
       }
       if (impl_->button_face) {
-        const std::string& label = (*slots)[index].label;
+        const std::string label =
+            slot.is_new_save ? text(336242, "New Save") : slot.label;
         const int text_width = impl_->button_face->text_width(label);
-        const int x = px(kListX + kListWidth - 6) - text_width;
-        const int baseline = py(row_y + 3) + impl_->button_face->ascent();
+        // module_bu_txt TextField 25: bounds (-2,-2,498,23.6), align right;
+        // placed at item-local (1.9, 2) -> right edge x=500, top y=2.
+        const int x = px(kListX + kListWidth) - text_width;
+        const int baseline =
+            py(row_y + save_layout::kRowTextTop) + impl_->button_face->ascent();
         draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x, baseline,
-                           selected ? kDarkText : kGold);
+                           kGold);
       }
     }
     if (slots->empty() && impl_->button_face) {
       const std::string empty = text(336199, "No saves");
       const int x = px(kListX + kListWidth / 2) - impl_->button_face->text_width(empty) / 2;
       draw_text_shadowed(canvas, width, height, *impl_->button_face, empty, x,
-                         py(kFirstRowY + 30), kGold);
+                         py(kListY + 30) + impl_->button_face->ascent(), kGold);
     }
   }
 
@@ -817,9 +832,11 @@ void SaveMenuRenderer::render(
     draw_line(canvas, width, height, px(529), py(445), px(939), py(445), kGoldSoft);
     const std::string name = selected != nullptr ? selected->character_name : std::string();
     if (!name.empty()) {
+      // PlayerHeader_mc (3,251.95) in SaveDetails (517,75); PlayerName
+      // TextField bounds (-2,-2,387,...) at (520,326.95), right edge 907.
       const int width_px = impl_->body_face->text_width(name);
-      draw_text_shadowed(canvas, width, height, *impl_->body_face, name, px(909) - width_px,
-                         py(329) + impl_->body_face->ascent(), kWhite);
+      draw_text_shadowed(canvas, width, height, *impl_->body_face, name, px(907) - width_px,
+                         py(327) + impl_->body_face->ascent(), kWhite);
     }
     if (impl_->art.icon.valid()) {
       blit_image(canvas, width, height, px(915), py(325), ps(24), ps(24),
@@ -829,20 +846,21 @@ void SaveMenuRenderer::render(
     const std::string time_label = text(336197, "Time played");
     const std::string last_label = text(336196, "Last played");
     const int label_y[3] = {372, 399, 426};
-    draw_text_shadowed(canvas, width, height, *impl_->body_face, location_label, px(529),
+    draw_text_shadowed(canvas, width, height, *impl_->body_face, location_label, px(527),
                        py(label_y[0]) + impl_->body_face->ascent(), kGold);
-    draw_text_shadowed(canvas, width, height, *impl_->body_face, time_label, px(529),
+    draw_text_shadowed(canvas, width, height, *impl_->body_face, time_label, px(527),
                        py(label_y[1]) + impl_->body_face->ascent(), kGold);
-    if (!save_mode) {
-      draw_text_shadowed(canvas, width, height, *impl_->body_face, last_label, px(529),
+    const bool show_last =
+        !save_mode || (selected != nullptr && !selected->last_played.empty());
+    if (show_last) {
+      draw_text_shadowed(canvas, width, height, *impl_->body_face, last_label, px(527),
                          py(label_y[2]) + impl_->body_face->ascent(), kGold);
     }
     if (selected != nullptr) {
       const std::string values[3] = {selected->area, format_duration(selected->time_played),
                                      selected->last_played};
-      const int value_count = save_mode ? 2 : 3;
-      for (int index = 0; index < value_count; ++index) {
-        if (values[index].empty()) {
+      for (int index = 0; index < 3; ++index) {
+        if (values[index].empty() || (index == 2 && !show_last)) {
           continue;
         }
         const int width_px = impl_->body_face->text_width(values[index]);
@@ -851,7 +869,9 @@ void SaveMenuRenderer::render(
                            py(label_y[index]) + impl_->body_face->ascent(), kGold);
       }
       if (!save_mode && !selected->story.empty()) {
-        const auto lines = wrap_text(*impl_->body_face, selected->story, ps(410));
+        // StoryText_mc at DetailsData (9,296.75)+(0,83.25) -> (526,455);
+        // TextField char194 bounds x=-2..412 -> x=526, width 412.
+        const auto lines = wrap_text(*impl_->body_face, selected->story, ps(412));
         const int line_step = impl_->body_face->line_height() + 1;
         int baseline = py(455) + impl_->body_face->ascent();
         const int bottom = py(655);
@@ -859,7 +879,7 @@ void SaveMenuRenderer::render(
           if (baseline > bottom) {
             break;
           }
-          draw_text_shadowed(canvas, width, height, *impl_->body_face, line, px(529), baseline,
+          draw_text_shadowed(canvas, width, height, *impl_->body_face, line, px(526), baseline,
                              kGold);
           baseline += ps(line_step);
         }
@@ -867,13 +887,14 @@ void SaveMenuRenderer::render(
     }
   }
 
-  // Title: LoadHeader_mc header_txt_mc TextField 197, right aligned at x937.
+  // Title: LoadHeader_mc (617,25) / field char197 at (2,2) bounds (-2..320.4),
+  // align right -> right edge 939.4, top 25.
   if (impl_->title_face) {
     const std::string title =
         save_mode ? text(336194, "Save Game") : text(169422, "Load Game");
     const int width_px = impl_->title_face->text_width(title);
-    draw_text_shadowed(canvas, width, height, *impl_->title_face, title, px(937) - width_px,
-                       py(27) + impl_->title_face->ascent(), kGold);
+    draw_text_shadowed(canvas, width, height, *impl_->title_face, title, px(939) - width_px,
+                       py(25) + impl_->title_face->ascent(), kGold);
   }
 
   // ButtonGroup geometry from the movie's button rollover shapes.
@@ -901,12 +922,18 @@ void SaveMenuRenderer::render(
     }
   };
   if (!save_mode) {
+    // SelectHeroButton_mc (92,619) 400x51.
     draw_button(92, 619, 400, 51, impl_->art.button,
                 text(336195, "Switch Character") + " ...", kGold);
   }
-  draw_button(533, 619, 400, 51, impl_->art.button,
+  // SaveButton_mc clip origin (601,622)/LoadButton (600,622), rollover art
+  // shape 221 placed at (-67,-3) -> Save (534,619), Load (533,619).
+  draw_button(save_mode ? 534 : 533, 619, 400, 51, impl_->art.button,
               save_mode ? text(336194, "Save Game") : text(169422, "Load Game"), kGold);
-  const bool delete_enabled = !(save_mode && selected != nullptr && selected->is_new_save);
+  const bool empty_load = !save_mode && (slots == nullptr || slots->empty());
+  const bool delete_enabled =
+      !(save_mode && selected != nullptr && selected->is_new_save) && !empty_load;
+  // DeleteButton (485,655) and CloseButton (725,655), shape 228 257x46.
   draw_button(485, 655, 256, 46, impl_->art.split, text(336200, "Delete Save"),
               delete_enabled ? kGold : kGoldDim, !delete_enabled);
   draw_button(725, 655, 256, 46, impl_->art.split, text(325484, "Cancel"), kGold);
