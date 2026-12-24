@@ -25,19 +25,23 @@ enum class GameMenuScreen {
 
 struct GameMenuState {
   GameMenuScreen screen = GameMenuScreen::None;
-  int pause_focus = 0;   ///< 0 Resume, 1 Save, 2 Load, 3 Options, 4 Profile, 5 Exit
+  /// -1 = no FocusManager focus (PC MainMenu sets no default focus; the first
+  /// arrow picks the topmost item regardless of direction, GeometricContainer).
+  /// 0 Resume, 1 Save, 2 Load, 3 Options, 4 Online Features/Profile, 5 Exit.
+  int pause_focus = -1;
   int modal_focus = 0;   ///< SaveName: 0 Save / 1 Cancel; ExitConfirm: 0 Exit / 1 Cancel
+  bool overwrite_prompt = false;  ///< SaveName opened on an existing row (LOC_OVERWRITE_SAVE)
   std::string name_input;
   double time_seconds = 0.0;  ///< for the blinking caret
 
   [[nodiscard]] bool active() const { return screen != GameMenuScreen::None; }
   void open_pause() {
     screen = GameMenuScreen::Pause;
-    pause_focus = 0;
+    pause_focus = -1;
   }
   void resume() {
     screen = GameMenuScreen::None;
-    pause_focus = 0;
+    pause_focus = -1;
   }
 };
 
@@ -52,6 +56,9 @@ struct GameMenuImage {
 struct GameMenuArt {
   GameMenuImage pause_chrome;
   GameMenuImage pause_button_focus;
+  GameMenuImage popup_background;  // popuplayer.gfx DiagPop_2_m background (518x112)
+  GameMenuImage popup_divider;     // popuplayer.gfx FootDivider shape 110 (344x25)
+  GameMenuImage popup_button;      // popuplayer.gfx popup button shape 84 (253x46)
   void load(const std::filesystem::path& directory);
 };
 
@@ -77,6 +84,13 @@ class GameMenuRenderer {
               const SaveMenuRenderer& save_renderer,
               const std::function<std::string(std::uint32_t, std::string_view)>& localize)
       const;
+
+  /// PopupLayer.DiagPop_2_m button hit-test in stage coordinates: 0 = left
+  /// button, 1 = right button (depth 13, wins the 16 px overlap), -1 = none.
+  [[nodiscard]] int popup_button_at(
+      const GameMenuState& state,
+      const std::function<std::string(std::uint32_t, std::string_view)>& localize,
+      double sx, double sy) const;
 
  private:
   struct Impl;

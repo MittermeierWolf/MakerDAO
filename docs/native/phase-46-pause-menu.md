@@ -56,6 +56,42 @@
   startup; screen transitions flush buffered SDL input and apply an input
   timestamp epoch so old key/click events cannot replay into the new screen.
 
+- Ground-truth UI correction (fourth playtest, "do not guess"):
+  - Pause: hit test is the authored 294x57 plaques at (365, 216/266/316/366/
+    416/516) with Scaleform topmost-depth priority (Resume 63, Save 51,
+    Load 39, Options 27, Online Features/Profile 15, Exit 1), no jitter
+    threshold.  PC MainMenu leaves FocusManager without a current focus, so
+    open_pause starts `pause_focus = -1`; any arrow selects the topmost
+    Resume, then navigation clamps (GeometricContainer BRD_IGNORE on all
+    directions); Enter does nothing until a button is focused.
+  - Save/Load: list mask is 500x352 at (4,87) and rows use OptimizedList
+    stride 32 (item height 30 + 2 px gap), 11 fully visible rows, first row
+    at y=87, highlight 500x28 at row+1, right-aligned gold label whose right
+    edge is stage x=504 at top y=row+2.  Clicks hit-test those rows and the
+    movie's actual HitArea_mc rects for Save/Load plaque, Delete, Cancel and
+    Switch Character; double-click (300 ms, same row) activates like
+    StickyButton.  Details/title/player/story text coordinates now use the
+    DisplayList values (right edges 939/907, labels x527, story x526).
+  - Save labels match SaveLoadProxy::AddSaveFileInfo: manual slots show only
+    the title (no "Save (N) - " prefix), QuickSave/AutoSave/PostCampaign get
+    prefix + " (N) - "; Last played is shown in Save mode for existing rows
+    and hidden for New Save; Last played uses DateTimeLocalization
+    "[12h]:[mm] [AM/PM], [d]/[M]/[yyyy]" (no zero-padded hour/day/month).
+    New Save/empty-list labels are looked up from the talk table in render.
+  - SaveName/ExitConfirmation are the real popuplayer.gfx DiagPop_2_m layout
+    (518 wide at (253, top), 68.8 text inset, 434 text width, 24.9 divider,
+    450x36.9 input, two 252.9x46 buttons 237 px apart with right button on
+    top, LayOutProperly height = Buttons.y + 46 - Text.y + 120) with baked
+    popup_background/popup_divider/popup_button assets; localized Save/Cancel,
+    Exit/Cancel and overwrite prompt; 20-char name limit; Popups alpha-0.5
+    scrim.  Click hit-testing calls the renderer's popup_button_at() so the
+    right (topmost) button wins the 16 px overlap.
+  - New Game's save-name default resolves the ARE root Name locstring from
+    the merged talk table (Area.Name) instead of the raw area resource.
+  - `DAO_SIM_INPUT` supports optional window coordinates `@x/y` for
+    `lmb`/`rmb` and a `move` pseudo-event for headless click/hover tests;
+    `DAO_MENU_DEBUG=1` also logs menu key presses.
+
 ## Validation
 
 - `ctest --test-dir native/build --output-on-failure`: 44/44.

@@ -12,6 +12,9 @@ Writes raw RGBA + ``.size`` pairs next to the menu prefix (default
   save_highlight.{rgba,size}          selected-row gradient (SaveLoad_I16, 500x28)
   save_icon.{rgba,size}               class icon placeholder (DefaultClassIcon, 24x24)
   save_default_screenshot.{rgba,size} fallback screenshot (409x231)
+  popup_background.{rgba,size}       popuplayer.gfx DiagPop_2_m background (inventory_I303, 518x112)
+  popup_divider.{rgba,size}          popuplayer.gfx FootDivider shape (inventory_I307, 344x25)
+  popup_button.{rgba,size}           popuplayer.gfx popup button art (DialoguePop_I17, 253x46)
   save_bg.png                         human-readable backdrop
 
 Usage:
@@ -41,6 +44,9 @@ ASSETS = {
     "save_highlight": "SaveLoad_I16.dds",
     "save_icon": "DefaultClassIcon.dds",
     "save_default_screenshot": "dxt1_DefaultScreenshot.dds",
+    "popup_background": "inventory_I303.dds",
+    "popup_divider": "inventory_I307.dds",
+    "popup_button": "DialoguePop_I17.dds",
 }
 
 
