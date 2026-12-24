@@ -405,3 +405,39 @@ Re-read with
   `resumed`, next Escape logs `paused` with `redraw screen=1 focus=-1`, next
   Escape resumes; held mouse press on Resume renders the `Down_mc` gold
   outline and release opens Save Game.
+
+### MangoHud crash, title Load state and per-character saves (seventh playtest)
+
+- Coredump evidence (dao-game SIGSEGV, `si_code=SIGSEGV_MAPERR`, process run
+  under `mangohud` on the user's desktop): main thread stack
+  `SDL2 -> SDL3/libSDL -> libMangoHud_opengl.so -> eglGetProcAddress ->
+  libMangoHud_opengl.so -> unknown` at the loading-screen
+  `SDL_CreateRenderer` call; worker thread was in
+  `dao::gff4::Reader::scalar` reading the save.  This is a MangoHud OpenGL
+  hook crash triggered by SDL creating a GL/EGL renderer after the Vulkan
+  viewer ran, not save corruption.  All menu/loading textures are CPU RGBA
+  blits, so forcing `SDL_HINT_RENDER_DRIVER=software` and
+  `SDL_RENDERER_SOFTWARE` avoids the GL/EGL path entirely (`driver=software`
+  in trace).  The earlier window-recreation fix remains useful for
+  swapchain/surface isolation.
+- `startmenu2.gfx` bakes `LoadGameButton` dimmed via `Disable_mc`
+  (`only_under`) and `dimmed`; the runtime variant `title_enabled` is baked
+  by removing those two profile entries, making the label the same gold as
+  the other rows.  Runtime selects it when `discover_save_slots` is
+  non-empty.
+- Character attachment facts: saves live at
+  `Characters/<character>/Saves/<slot>/savegame.das`; a new game is a new
+  character, so no existing `Characters/<name>` folder may be reused
+  (`Hero`, `Hero2`, ...).  In-game Load Game is per current character
+  (`SaveSlotInfo::character_folder`); main-menu Load Game groups by
+  character and orders newest group/saves first.
+- Pause button hover: user observation/retail expectation is that the gold
+  outlined plaque appears on hover/focus alone; the renderer now overlays
+  `pause_button_focus` for hover, keyboard focus and pressed states, and
+  keeps the RollOver alpha tween underneath.  Hovered Save Game render
+  checked with vision.
+- Validation (seventh pass): `ctest` 44/44, `pytest` 478 passed / 17
+  skipped; `--shot` title with saves vs empty root (bright vs dimmed Load
+  Game); `--character Hero2` new-game save path + folder isolation;
+  in-game Load Game counts 0 for Hero3 and 1 for Hero2; repeated loads under
+  `mangohud` Xvfb with `driver=software`.

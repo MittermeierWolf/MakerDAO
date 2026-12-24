@@ -60,24 +60,26 @@ Latest work (phases 42.30–42.35, 44 and 45; details in the Work State sections
   `build_save_bytes/write_new_save` in both Python and C++ (byte-identical;
   fixture FNV64 locked); headless save/load replay verified (`Slot_1`,
   122,384 bytes, 57/57 creatures restored).
-- **Pause button art and state (phase 46, latest):** the hover highlight is
-  the `mainmenu.gfx` `RollOver_mc` 10-frame alpha tween on `MainMenu_I1C`
-  (not the gold outline, which is `Down_mc` `MainMenu_I20` while pressed).
-  `pause_hover` is separate from keyboard `pause_focus`, plays forward/back
-  in ~0.15 s, and clears when the pointer leaves; the label stays `#ceb874`.
-  Held pause clicks now follow `PushButton.as` (outline while mouse is down,
-  action on release; roll-out cancels), Escape from Save/Load closes the
-  whole menu stack and the next Escape opens Pause again.
-  Headless renders confirm rest (faint plaques only), hover Save Game (only
-  Save bright), leave (rest), keyboard Down (Resume bright), click Save Game,
-  and the held-press gold outline.  `dao-vulkan-tests` now locks mutable UI
-  texture revision/resize re-upload (fixes Pause↔SaveSelect flicker from
-  pointer-keyed cache hits and the per-redraw `VkImage` leak/frametime
-  spikes).  `dao-game` gives each viewer/loading pass a fresh SDL window after
-  a Vulkan-presented viewer exits, fixing the crash when loading a just-saved
-  game; repeated load transitions run on dummy software and Xvfb Vulkan.
-  Found while verifying against the files: `dao_port/gfx.py` `_apply` dropped
-  PlaceObject2 move color transforms.
+- **Pause button art and state, MangoHud load fix, character saves (phase 46,
+  latest):** the RollOver tween brightens plaques, and the gold outlined
+  `MainMenu_I20` plaque now appears on **hover and keyboard focus** as well
+  as while pressed (user retail correction); labels stay `#ceb874`.  Held
+  clicks follow `PushButton.as` (action on release; roll-out cancels).
+  Escape from Save/Load closes all menus; the next Escape opens Pause again.
+  In-game load crash fixed: systemd coredumps showed `SDL_CreateRenderer`
+  entering MangoHud's OpenGL hook (`eglGetProcAddress`) after a Vulkan
+  viewer; menu/loading SDL renderers now force the software driver
+  (`driver=software`).  `bake_menu.py --mode start` also writes `title_enabled`
+  (Load Game ungreyed) and `dao-game` selects it whenever saves exist.
+  New Game allocates a fresh `Characters/HeroN` folder passed as
+  `--character`; saves are stored/filtered per character (in-game Load Game
+  only lists the current character's slots).  Headless renders confirm rest,
+  hover outline, held outline, enabled/dimmed title; repeated loads under
+  MangoHud + dummy/Xvfb work.  `dao-vulkan-tests` locks mutable UI texture
+  revision/resize re-upload (previous pointer-cache flicker and `VkImage`
+  leak fix).  `dao-game` also gives each viewer/loading pass a fresh SDL
+  window.  Found while verifying against the files: `dao_port/gfx.py`
+  `_apply` dropped PlaceObject2 move color transforms.
 - **Save-select menu layout (phase 45.6):** Load Game now opens a save-select
   screen built from `saveload.gfx` coordinates/labels: title top right, save
   list left with gold gradient selected row, screenshot thumbnail from

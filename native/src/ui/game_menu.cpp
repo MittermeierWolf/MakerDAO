@@ -552,8 +552,13 @@ void GameMenuRenderer::render(
                        kPauseRollAlpha2[roll_frame]);
           }
         }
-        // Down_mc frame1 overlays MainMenu_I20 while the button is held.
-        if (state.pause_pressed == index && impl_->art.pause_button_focus.valid()) {
+        // In the original interface the gold outlined plaque is the hover /
+        // keyboard-focus state as well as the held-down state; the user sees
+        // it by simply moving the mouse over a button (PushButton RollOver /
+        // FocusItem), so draw it for hover, focus and pressed alike.
+        if ((state.pause_pressed == index || state.pause_hover == index ||
+             state.pause_focus == index) &&
+            impl_->art.pause_button_focus.valid()) {
           const auto& art = impl_->art.pause_button_focus;
           blit_image(canvas, width, height, px(kPauseButtonX), py(y), ps(kPauseButtonW),
                      ps(kPauseButtonH), art.rgba.data(), art.width, art.height);
