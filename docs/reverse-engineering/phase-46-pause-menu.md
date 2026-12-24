@@ -414,12 +414,11 @@ Re-read with
   libMangoHud_opengl.so -> unknown` at the loading-screen
   `SDL_CreateRenderer` call; worker thread was in
   `dao::gff4::Reader::scalar` reading the save.  This is a MangoHud OpenGL
-  hook crash triggered by SDL creating a GL/EGL renderer after the Vulkan
-  viewer ran, not save corruption.  All menu/loading textures are CPU RGBA
-  blits, so forcing `SDL_HINT_RENDER_DRIVER=software` and
-  `SDL_RENDERER_SOFTWARE` avoids the GL/EGL path entirely (`driver=software`
-  in trace).  The earlier window-recreation fix remains useful for
-  swapchain/surface isolation.
+  hook crash triggered by SDL creating a renderer after the Vulkan viewer
+  ran, not save corruption.  Menu/loading textures are CPU RGBA blits;
+  software hints alone did not prevent the crash on the real desktop, so
+  the final fix (eighth playtest) is a single startup SDL renderer shared
+  across loading/menu passes with no post-Vulkan `SDL_CreateRenderer`.
 - `startmenu2.gfx` bakes `LoadGameButton` dimmed via `Disable_mc`
   (`only_under`) and `dimmed`; the runtime variant `title_enabled` is baked
   by removing those two profile entries, making the label the same gold as
@@ -441,3 +440,26 @@ Re-read with
   Game); `--character Hero2` new-game save path + folder isolation;
   in-game Load Game counts 0 for Hero3 and 1 for Hero2; repeated loads under
   `mangohud` Xvfb with `driver=software`.
+
+### Exit Game crash and walk-first start (eighth playtest)
+
+- Coredump evidence (dao-game SIGSEGV at 13:30, still run under MangoHud):
+  `main+13330` called `SDL_CreateRenderer` on the return-to-menu path; the
+  stack again went `libSDL2-2.0 -> libSDL3 -> libMangoHud_opengl.so
+  eglGetProcAddress -> segfault`.  Passing `SDL_RENDERER_SOFTWARE` did not
+  stop SDL3's renderer setup from touching the MangoHud GL hook once a
+  Vulkan viewer had run.  Fix: create the SDL renderer once at startup and
+  keep it (plus the menu/save streaming textures) alive across the entire
+  GPU viewer session; `run_area_with_loading` borrows it instead of calling
+  `SDL_CreateRenderer`.  This avoids every post-Vulkan SDL renderer creation
+  on load transitions and on Exit Game -> main menu.  The per-pass window
+  recreation was removed; the software fallback path still owns its
+  renderer.
+- Game start camera: `dao-game` passes `--walk` to the viewer (in the
+  dry-run command and in-process argument list); `dao-area-view` retains
+  `--fly`/`--walk` switches, and the game shell now always starts on foot
+  in walk character mode.  The log line `camera mode: walk` confirms it.
+- Validation (eighth pass): `ctest` 44/44, `pytest` 478 passed / 17 skipped;
+  Xvfb Vulkan Exit Game -> main menu renders and exits cleanly with the
+  persistent renderer; repeated in-game loads still work; dummy software
+  Exit Game -> menu with `--walk` logs `camera mode: walk`.
