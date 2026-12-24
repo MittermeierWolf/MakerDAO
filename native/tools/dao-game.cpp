@@ -52,6 +52,7 @@ struct Menu {
   int stage_height = 768;
   std::vector<Row> rows;
   std::vector<std::uint8_t> pixels;  // RGBA8, stage sized
+  std::vector<std::uint8_t> pixels_enabled;  // Load Game ungreyed variant
 };
 
 // The six origins, in the order the menu offers them, each with the area where its
@@ -197,6 +198,22 @@ bool read_pixels(const std::filesystem::path& path, Menu& menu) {
   return true;
 }
 
+void read_optional_pixels(const std::filesystem::path& path, Menu& menu,
+                          std::vector<std::uint8_t>& destination) {
+  std::ifstream handle(path, std::ios::binary);
+  if (!handle) {
+    return;
+  }
+  const std::size_t expected =
+      static_cast<std::size_t>(menu.stage_width) * menu.stage_height * 4;
+  std::vector<std::uint8_t> bytes(expected);
+  handle.read(reinterpret_cast<char*>(bytes.data()),
+              static_cast<std::streamsize>(expected));
+  if (handle.gcount() == static_cast<std::streamsize>(expected)) {
+    destination = std::move(bytes);
+  }
+}
+
 bool write_bmp(const std::uint8_t* rgba, int width, int height, const std::string& path) {
   const int row_bytes = width * 3;
   const int padded = (row_bytes + 3) & ~3;
@@ -255,8 +272,8 @@ void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, 
 // is already a CPU image, and doing it here means ``--shot`` records exactly what the
 // window shows even on the dummy video driver.
 void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t focus,
-             Screen screen, int origin) {
-  canvas = menu.pixels;
+             Screen screen, int origin, bool load_enabled = false) {
+  canvas = load_enabled && !menu.pixels_enabled.empty() ? menu.pixels_enabled : menu.pixels;
   const std::uint8_t white[4] = {235, 235, 235, 255};
   const std::uint8_t gold[4] = {214, 190, 120, 255};
   const std::uint8_t dim[4] = {150, 150, 150, 255};
@@ -686,9 +703,17 @@ int run_area_with_loading(SDL_Window* window, const LoadingScreen& loading,
   if (window != nullptr) {
     SDL_SetWindowTitle(window, "Dragon Age: Origins");
   }
-  SDL_Renderer* renderer = window != nullptr ? SDL_CreateRenderer(window, -1, 0) : nullptr;
+  SDL_Renderer* renderer =
+      window != nullptr ? SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE) : nullptr;
   if (trace) {
-    std::printf("dao-game: loading renderer=%p err='%s'\n", static_cast<void*>(renderer),
+    SDL_RendererInfo renderer_info{};
+    const char* renderer_name = "none";
+    if (renderer != nullptr && SDL_GetRendererInfo(renderer, &renderer_info) == 0 &&
+        renderer_info.name != nullptr) {
+      renderer_name = renderer_info.name;
+    }
+    std::printf("dao-game: loading renderer=%p driver=%s err='%s'\n",
+                static_cast<void*>(renderer), renderer_name,
                 renderer != nullptr ? "" : SDL_GetError());
     std::fflush(stdout);
   }
@@ -871,8 +896,38 @@ int main(int argc, char** argv) {
   // The viewer takes the root and an area; quoting every part keeps paths with spaces
   // (the install path has two) intact through the shell. The origin's placeholder
   // creature template becomes the player's visible walking body.
+  // Saves live under Characters/<character>/Saves/<slot>.  A new game is a
+  // new character, so never attach its saves to a character folder that
+  // already exists (Hero, Hero2, Hero3, ...).
+  const auto allocate_character_folder = [&]() -> std::string {
+    const auto documents = documents_dir.empty() ? dao::content::portable_documents_root()
+                                                 : std::filesystem::path(documents_dir);
+    for (int index = 1; index < 100000; ++index) {
+      const std::string candidate =
+          index == 1 ? std::string("Hero") : "Hero" + std::to_string(index);
+      std::error_code error;
+      if (!std::filesystem::exists(documents / "Characters" / candidate, error)) {
+        return candidate;
+      }
+    }
+    return "Hero";
+  };
+  const auto character_folder_from_path = [](const std::string& path) -> std::string {
+    const auto parts = std::filesystem::path(path).lexically_normal();
+    bool next = false;
+    for (const auto& part : parts) {
+      if (next) {
+        return part.string();
+      }
+      if (part == "Characters") {
+        next = true;
+      }
+    }
+    return std::string();
+  };
   const auto launch_command = [&](const std::string& target, const std::string& player_template,
-                                  const std::string& morph, const std::string& save_path) {
+                                  const std::string& morph, const std::string& save_path,
+                                  const std::string& character) {
     std::vector<std::string> parts = {viewer.string(), root.string()};
     if (!save_path.empty()) {
       parts.push_back("--load-save");
@@ -882,6 +937,10 @@ int main(int argc, char** argv) {
       parts.push_back(target);
       parts.push_back("--player");
       parts.push_back(player_template);
+    }
+    if (!character.empty()) {
+      parts.push_back("--character");
+      parts.push_back(character);
     }
     parts.insert(parts.end(), {"--rooms", "--props", "--interactive", "--width",
                                std::to_string(width), "--height", std::to_string(height)});
@@ -909,9 +968,10 @@ int main(int argc, char** argv) {
   // player with nothing. ``dry_run`` only prints the equivalent standalone command.
   const auto run_viewer = [&](SDL_Window*& target_window, const std::string& target,
                               const std::string& player_template, const std::string& morph,
-                              const std::string& save_path) -> bool {
+                              const std::string& save_path, const std::string& character) -> bool {
     if (dry_run) {
-      const std::string line = launch_command(target, player_template, morph, save_path);
+      const std::string line =
+          launch_command(target, player_template, morph, save_path, character);
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
       return false;
@@ -919,6 +979,7 @@ int main(int argc, char** argv) {
     std::string next_area = target;
     std::string next_waypoint;
     std::string next_save = save_path;
+    std::string next_character = character;
     const bool trace = std::getenv("DAO_TRACE_VIEWER") != nullptr;
     for (;;) {
       // Give every viewer / loading-screen pass a clean SDL window.  Reusing
@@ -982,6 +1043,10 @@ int main(int argc, char** argv) {
           arguments.push_back("--player-morph");
           arguments.push_back(morph);
         }
+        if (!next_character.empty()) {
+          arguments.push_back("--character");
+          arguments.push_back(next_character);
+        }
         arguments.push_back("--rooms");
         arguments.push_back("--props");
         arguments.push_back("--interactive");
@@ -1035,6 +1100,9 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
         next_save = transition.load_save;
         next_area.clear();
+        if (const auto folder = character_folder_from_path(next_save); !folder.empty()) {
+          next_character = folder;
+        }
         try {
           next_area = dao::content::read_save(next_save).area().resref;
         } catch (const std::exception&) {
@@ -1067,11 +1135,17 @@ int main(int argc, char** argv) {
                  menu_prefix.string().c_str());
     return 1;
   }
+  read_optional_pixels(menu_prefix.string() + "_enabled.rgba", menu, menu.pixels_enabled);
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0) {
     std::fprintf(stderr, "dao-game: SDL_Init: %s\n", SDL_GetError());
     return 1;
   }
+  // The title/loading/pause backdrops are CPU-composited RGBA blits.  Force
+  // SDL's built-in software renderer: on a real desktop SDL otherwise creates
+  // an OpenGL/EGL context after a Vulkan viewer ran, which crashes MangoHud's
+  // OpenGL hook (eglGetProcAddress SIGSEGV) when loading a save in-game.
+  SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
   Uint32 window_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE |
                         (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
   // The dummy video driver used by the headless menu tests has no Vulkan
@@ -1092,7 +1166,8 @@ int main(int argc, char** argv) {
     window = SDL_CreateWindow("Dragon Age: Origins — native runtime", SDL_WINDOWPOS_CENTERED,
                               SDL_WINDOWPOS_CENTERED, width, height, window_flags);
   }
-  SDL_Renderer* renderer = window != nullptr ? SDL_CreateRenderer(window, -1, 0) : nullptr;
+  SDL_Renderer* renderer =
+      window != nullptr ? SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE) : nullptr;
   if (window == nullptr || renderer == nullptr) {
     std::fprintf(stderr, "dao-game: %s\n", SDL_GetError());
     SDL_Quit();
@@ -1123,6 +1198,7 @@ int main(int argc, char** argv) {
   }
 
   bool running = true;
+  bool menu_load_enabled = false;
   std::size_t focus = 0;
   for (std::size_t index = 0; index < menu.rows.size(); ++index) {
     if (menu.rows[index].clip == "NewGameButton") {
@@ -1149,6 +1225,7 @@ int main(int argc, char** argv) {
   std::string launch_player;
   std::string launch_morph;
   std::string launch_save;
+  std::string launch_character;
 
   dao::ui::SaveMenuState save_state;
   if (documents_dir.empty()) {
@@ -1164,6 +1241,7 @@ int main(int argc, char** argv) {
   if (!documents_dir.empty()) {
     try {
       const auto slots = dao::content::discover_save_slots(documents_dir);
+      menu_load_enabled = !slots.empty();
       save_state.populate(slots);
       if (const auto* selected = save_state.selected_slot();
           selected != nullptr && save_state.group() != nullptr) {
@@ -1205,7 +1283,7 @@ int main(int argc, char** argv) {
     render_save_screen();
   } else {
     SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
-    compose(canvas, menu, focus, screen, origin);
+    compose(canvas, menu, focus, screen, origin, menu_load_enabled);
     SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
   }
   bool dirty = false;
@@ -1214,6 +1292,7 @@ int main(int argc, char** argv) {
       const auto save = dao::content::read_save(direct_save);
       launch_area = save.area().resref;
       launch_save = direct_save.string();
+      launch_character = character_folder_from_path(launch_save);
       launch_requested = true;
       std::printf("dao-game: --load-save %s -> area %s\n", direct_save.string().c_str(),
                   launch_area.c_str());
@@ -1235,6 +1314,7 @@ int main(int argc, char** argv) {
       const auto save = dao::content::read_save(slot->save_path);
       launch_area = save.area().resref;
       launch_save = slot->save_path.string();
+      launch_character = character_folder_from_path(slot->save_path.string());
       launch_player.clear();
       launch_morph.clear();
       launch_requested = true;
@@ -1283,11 +1363,12 @@ int main(int argc, char** argv) {
       launch_player.clear();
       launch_morph.clear();
       launch_save.clear();
+      launch_character.clear();
       dirty = true;
       frame_count = 0;
       // The area viewer created and destroyed its own SDL renderer on the
       // shared window; rebuild the menu's renderer and streaming textures.
-      renderer = SDL_CreateRenderer(window, -1, 0);
+      renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
       if (renderer == nullptr) {
         std::fprintf(stderr, "dao-game: menu renderer after return: %s\n", SDL_GetError());
         running = false;
@@ -1310,6 +1391,7 @@ int main(int argc, char** argv) {
       if (!documents_dir.empty()) {
         try {
           const auto slots = dao::content::discover_save_slots(documents_dir);
+          menu_load_enabled = !slots.empty();
           save_state.populate(slots);
         } catch (const std::exception&) {
         }
@@ -1375,6 +1457,7 @@ int main(int argc, char** argv) {
             launch_area = area;
             launch_player = player;
             launch_morph = player_morph;
+            launch_character = allocate_character_folder();
             launch_requested = true;
             running = false;
           }
@@ -1417,6 +1500,7 @@ int main(int argc, char** argv) {
                 launch_area = area;
                 launch_player = player;
                 launch_morph = player_morph;
+                launch_character = allocate_character_folder();
                 launch_requested = true;
                 running = false;
                 break;
@@ -1463,7 +1547,7 @@ int main(int argc, char** argv) {
         }
       } else {
         SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
-        compose(canvas, menu, focus, screen, origin);
+        compose(canvas, menu, focus, screen, origin, menu_load_enabled);
         SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
         std::printf("dao-game: focus -> %s\n", menu.rows[focus].text.c_str());
       }
@@ -1509,7 +1593,8 @@ int main(int argc, char** argv) {
       renderer = nullptr;
     }
     const bool returned_to_menu =
-        run_viewer(window, launch_area, launch_player, launch_morph, launch_save);
+        run_viewer(window, launch_area, launch_player, launch_morph, launch_save,
+                   launch_character);
     if (!returned_to_menu) {
       break;
     }

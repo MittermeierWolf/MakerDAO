@@ -145,6 +145,32 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {str(row['clip']):28s} {str(row['text']):22s} "
               f"x={row['x']:.1f} y={row['y']:.1f}")
     if args.mode == "start":
+        # Runtime may enable the Load Game button dynamically (the baked
+        # title dims it because Disable_mc is authored for an empty save list).
+        # Bake a second full frame with LoadGameButton enabled; geometry and
+        # rows are identical, only the button art/text colour changes.
+        enabled_png = prefix.with_name(prefix.name + "_enabled").with_suffix(".png")
+        enabled_profile = dict(profile)
+        enabled_profile.pop("dimmed", None)
+        enabled_profile.pop("only_under", None)
+        captured.clear()
+        menu_shell.PROFILES["start"] = enabled_profile
+        menu_shell.write_png = capture
+        sys.argv = ["menu_shell.py", args.root, str(enabled_png), "--mode", "start"]
+        if args.size:
+            sys.argv += ["--size", args.size]
+        try:
+            status = menu_shell.main()
+        finally:
+            sys.argv = previous_argv
+            menu_shell.write_png = real_write_png
+            menu_shell.PROFILES["start"] = profile
+        if status == 0 and "data" in captured:
+            enabled_rgba = prefix.with_name(prefix.name + "_enabled").with_suffix(".rgba")
+            enabled_rgba.write_bytes(bytes(captured["data"]))  # type: ignore[arg-type]
+            print(f"baked {enabled_png} (Load Game enabled variant)")
+
+    if args.mode == "start":
         import bake_loading  # noqa: PLC0415 - sibling tool, only needed for the start menu
 
         bake_loading.bake_loading(args.root, prefix.parent / "loading", resources)

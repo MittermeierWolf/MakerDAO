@@ -6573,6 +6573,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   std::string area_name;
   // ``--load-save <savegame.das>`` seeds the run from a real DAO save: area,
   // player position/orientation/placeholder template, plot words and door states.
+  std::string character_folder;
   std::string load_save_path;
   std::string save_out_path;
   std::string save_slot;
@@ -6689,6 +6690,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       area_name = argv[++index];
     } else if (argument == "--load-save" && index + 1 < argc) {
       load_save_path = argv[++index];
+    } else if (argument == "--character" && index + 1 < argc) {
+      character_folder = argv[++index];
     } else if (argument == "--save-out" && index + 1 < argc) {
       save_out_path = argv[++index];
     } else if (argument == "--save-slot" && index + 1 < argc) {
@@ -12330,7 +12333,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       SDL_Renderer* renderer =
           presenting || window == nullptr
               ? nullptr
-              : SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
+              : SDL_CreateRenderer(window, -1, shared_window != nullptr
+                                                      ? SDL_RENDERER_SOFTWARE
+                                                      : SDL_RENDERER_ACCELERATED);
       SDL_Texture* texture =
           renderer != nullptr
               ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
@@ -13459,8 +13464,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       bool pending_save_new = false;
       bool ui_text_input_started = false;
       const std::string current_character_folder =
-          load_save_path.empty() ? std::string("Hero")
-                                 : character_folder_from_save_path(load_save_path);
+          !load_save_path.empty()
+              ? character_folder_from_save_path(load_save_path)
+              : (character_folder.empty() ? std::string("Hero") : character_folder);
       const std::string current_character_name = [&]() {
         if (loaded_save && loaded_save->metadata &&
             !loaded_save->metadata->name.empty()) {
@@ -13799,12 +13805,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         try {
           const auto root = dao::content::portable_documents_root();
           const auto slots = dao::content::discover_save_slots(root);
+          // Saves belong to the character that created them: the in-game load
+          // list only offers this character's own slots.
+          std::vector<dao::content::SaveSlotInfo> own;
+          for (const auto& slot : slots) {
+            if (slot.character_folder == current_character_folder) {
+              own.push_back(slot);
+            }
+          }
           save_menu_state.mode = dao::ui::SaveMenuMode::Load;
-          save_menu_state.populate(slots);
+          save_menu_state.populate(own);
           clear_pause_hover();
           game_menu.screen = dao::ui::GameMenuScreen::LoadSelect;
           ui_dirty = true;
-          std::printf("menu: Load Game (%zu save(s))\n", slots.size());
+          std::printf("menu: Load Game (%zu save(s))\n", own.size());
         } catch (const std::exception& error) {
           std::printf("menu: cannot open load list: %s\n", error.what());
         }

@@ -157,6 +157,37 @@
     - `DAO_TRACE_VIEWER=1` logs the viewer loop, loading renderer, worker
       handoff stages and transition fields for headless diagnosis.
 
+    - **Seventh playtest fixes (MangoHud load crash, Load Game ungrey, new
+    characters, hover outline):**
+    - Load-save crash root cause found in the systemd coredumps: the main
+      thread was inside `SDL_CreateRenderer` -> SDL's GL/EGL loader ->
+      `libMangoHud_opengl.so` `eglGetProcAddress`, after the Vulkan viewer had
+      run; the worker was parsing `savegame.das` at the same time.  The menu
+      and loading backdrops are CPU RGBA blits, so `dao-game` now sets
+      `SDL_HINT_RENDER_DRIVER=software` and creates every SDL renderer with
+      `SDL_RENDERER_SOFTWARE` (shared-window software viewer too).  Trace
+      confirms `loading renderer=... driver=software`; repeated in-game loads
+      work under MangoHud on Xvfb.
+    - Main menu Load Game is no longer permanently greyed: `bake_menu.py`
+      bakes `title_enabled.rgba/png` from `startmenu2.gfx` with
+      `LoadGameButton`'s `Disable_mc`/dim override removed, and `dao-game`
+      switches from the dimmed title frame to the enabled one whenever
+      `discover_save_slots` finds at least one save (startup and on returning
+      from a game).  Verified with `--shot`: bright Load Game with saves,
+      dimmed with an empty save root.
+    - New Game / origin start allocates a fresh character folder
+      (`Hero`, `Hero2`, `Hero3`, ...) not already under `Characters/`, passes
+      it to the viewer as `--character`, and the viewer uses that folder for
+      all from-scratch saves and save-list filtering.  The in-game Load Game
+      screen only lists slots belonging to the current character; the main
+      menu save screen still groups characters and can switch deliberately.
+      Verified `--character Hero2` writes
+      `Characters/Hero2/Saves/Slot_1`, `Hero3` opens `Load Game (0 save(s))`,
+      and `Hero2` opens `(1 save(s))`.
+    - Pause-button gold outline now appears on mouse hover and keyboard focus
+      (as well as while held), matching the original feel requested in the
+      playtest; verified with a hovered Save Game render.
+
 ## Validation
 
 - `ctest --test-dir native/build --output-on-failure`: 44/44.
