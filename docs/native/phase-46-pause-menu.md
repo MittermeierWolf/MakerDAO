@@ -40,6 +40,10 @@
   instead of re-activating buttons. `DAO_MENU_DEBUG=1` prints hover/click
   raw+stage coordinates and window/render sizes.
 
+- Event-coordinate fix (third playtest): `SDL_GetMouseState` returned
+  out-of-window coords in the log; hover/clicks now use `SDL_MOUSEMOTION` /
+  `SDL_MOUSEBUTTONDOWN` window-relative event coordinates directly, with the
+  poll loop removed.
 - Hit-target fix from the `DAO_MENU_DEBUG` playtest log: pause entries overlap
   by 7 px in the movie (57 px plaques on a 50 px stride), so one pointer
   position matched two entries (hover last, click first). Both hover and

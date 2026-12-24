@@ -13397,11 +13397,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         // the current pointer so hover only reacts after real movement.
         SDL_FlushEvents(SDL_KEYDOWN, SDL_MOUSEBUTTONUP);
         menu_input_epoch = SDL_GetTicks();
-        int mouse_x = 0;
-        int mouse_y = 0;
-        SDL_GetMouseState(&mouse_x, &mouse_y);
-        last_menu_mouse_x = mouse_x;
-        last_menu_mouse_y = mouse_y;
+        last_menu_mouse_x = -100000;
+        last_menu_mouse_y = -100000;
       };
       std::string pending_save_slot;
       bool pending_save_new = false;
@@ -13944,21 +13941,45 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   activate_exit_choice();
                 }
               }
+            } else if (event.type == SDL_MOUSEMOTION) {
+              if (game_menu.screen == dao::ui::GameMenuScreen::Pause) {
+                const int mouse_x = event.motion.x;
+                const int mouse_y = event.motion.y;
+                const int move_x = mouse_x - last_menu_mouse_x;
+                const int move_y = mouse_y - last_menu_mouse_y;
+                if (move_x * move_x + move_y * move_y >= 9) {
+                  last_menu_mouse_x = mouse_x;
+                  last_menu_mouse_y = mouse_y;
+                  double sx = 0.0;
+                  double sy = 0.0;
+                  if (stage_from_window(mouse_x, mouse_y, sx, sy)) {
+                    const int picked = pause_button_at(sx, sy);
+                    if (picked >= 0 && game_menu.pause_focus != picked) {
+                      game_menu.pause_focus = picked;
+                      ui_dirty = true;
+                      if (menu_debug) {
+                        std::printf("menu-debug: hover event=(%d,%d) stage=(%.1f,%.1f) -> %d\n",
+                                    mouse_x, mouse_y, sx, sy, picked);
+                        std::fflush(stdout);
+                      }
+                    }
+                  }
+                }
+              }
             } else if (event.type == SDL_MOUSEBUTTONDOWN &&
                        event.button.button == SDL_BUTTON_LEFT) {
-              // Use the live pointer position (with relative mode off) rather
-              // than a possibly stale/warped motion coordinate.
               if (SDL_GetRelativeMouseMode()) {
                 SDL_SetRelativeMouseMode(SDL_FALSE);
               }
-              int mouse_x = 0;
-              int mouse_y = 0;
-              SDL_GetMouseState(&mouse_x, &mouse_y);
+              // Event coordinates are window-client relative; SDL_GetMouseState
+              // can lag or report out-of-window positions on some backends.
+              const int mouse_x = event.button.x;
+              const int mouse_y = event.button.y;
               double sx = 0.0;
               double sy = 0.0;
               if (stage_from_window(mouse_x, mouse_y, sx, sy)) {
                 if (menu_debug) {
-                  std::printf("menu-debug: click raw=(%d,%d) stage=(%.1f,%.1f) screen=%d\n",
+                  std::printf("menu-debug: click event=(%d,%d) stage=(%.1f,%.1f) screen=%d\n",
                               mouse_x, mouse_y, sx, sy,
                               static_cast<int>(game_menu.screen));
                   std::fflush(stdout);
@@ -14290,44 +14311,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         ui_time_seconds += real_dt;
         game_menu.time_seconds = ui_time_seconds;
         if (game_menu.active()) {
-          // Menus are pointer-driven with an absolute cursor.  Clear any
-          // relative camera-look mode left over from gameplay, then sample the
-          // pointer once per frame (never from queued motion events, which can
-          // include warp/recentre noise and make the highlight jump).
+          // Clear any relative camera-look mode left over from gameplay;
+          // the menus use the absolute cursor delivered in event coords.
           if (SDL_GetRelativeMouseMode()) {
             SDL_SetRelativeMouseMode(SDL_FALSE);
-          }
-          if (game_menu.screen == dao::ui::GameMenuScreen::Pause) {
-            int mouse_x = 0;
-            int mouse_y = 0;
-            SDL_GetMouseState(&mouse_x, &mouse_y);
-            if (mouse_x != last_menu_mouse_x || mouse_y != last_menu_mouse_y) {
-              const int move_x = mouse_x - last_menu_mouse_x;
-              const int move_y = mouse_y - last_menu_mouse_y;
-              // Ignore sub-3px pointer jitter so tiny touchpad/mouse noise
-              // cannot flip between adjacent entries; keep the old anchor
-              // until the pointer has accumulated at least 3 px.
-              double sx = 0.0;
-              double sy = 0.0;
-              if (move_x * move_x + move_y * move_y >= 9) {
-                last_menu_mouse_x = mouse_x;
-                last_menu_mouse_y = mouse_y;
-                if (stage_from_window(mouse_x, mouse_y, sx, sy)) {
-                  const int picked = pause_button_at(sx, sy);
-                  if (picked >= 0 && game_menu.pause_focus != picked) {
-                    game_menu.pause_focus = picked;
-                    ui_dirty = true;
-                    if (menu_debug) {
-                      std::printf("menu-debug: hover raw=(%d,%d) stage=(%.1f,%.1f) -> %d\n",
-                                  mouse_x, mouse_y, sx, sy, picked);
-                      std::fflush(stdout);
-                    }
-                  }
-                }
-              }
-            }
-          } else {
-            SDL_GetMouseState(&last_menu_mouse_x, &last_menu_mouse_y);
           }
           if (game_menu.screen == dao::ui::GameMenuScreen::Saving) {
             saving_remaining -= real_dt;
