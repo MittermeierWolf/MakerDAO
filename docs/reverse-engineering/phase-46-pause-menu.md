@@ -109,6 +109,18 @@
     `AreaTransitionOutcome::return_to_menu`; `dao-game` rebuilds the menu
     renderer/textures on the shared window, re-discovers saves and shows the
     main menu again instead of terminating.
+- **Hit-target fix (debug log playtest).** The debug log showed adjacent pause
+  entries both matching the same pointer position: the authored plaques are
+  57 px tall on a 50 px stride, so their rectangles overlap by 7 px. Hover
+  picked the last matching entry while click picked the first, and one motion
+  event could reassign focus twice (`raw=(844,485)` → 2 then 3), explaining
+  both the highlight flipping and "clicking Save Game activated Resume". The
+  pause menu now hit-tests disjoint 50 px bands centred on each button
+  (`216, 269.5, 319.5, 369.5, 419.5, 494.5, 600`), with a 3 px pointer
+  movement threshold to ignore jitter. On the Save/Load screen the overlapping
+  movie button rectangles are similarly disambiguated: the primary
+  Save/Load plaque wins over the top 15 px of the bottom row, Delete Save ends
+  at x=733 and Cancel starts at x=733.
 - **Input hardening (after first playtest).** The menu no longer consumes
   queued `SDL_MOUSEMOTION` events for highlighting: it clears any leftover
   relative mouse mode (camera look) on entering/while inside the menu and

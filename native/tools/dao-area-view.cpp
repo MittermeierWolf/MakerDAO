@@ -13756,6 +13756,24 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           std::fflush(stdout);
         }
       };
+      const auto pause_button_at = [](double sx, double sy) -> int {
+        if (sx < 365.0 || sx > 659.0) {
+          return -1;
+        }
+        // The authored plaques are 57 px tall on a 50 px stride, so the
+        // button art overlaps by 7 px.  Hit-testing the raw rectangles made
+        // two entries match at once (hover ended on the last, click on the
+        // first) and made the highlight flip near every boundary.  Use
+        // disjoint bands centred on each button instead.
+        constexpr double bounds[7] = {216.0, 269.5, 319.5, 369.5,
+                                      419.5, 494.5, 600.0};
+        for (int index = 0; index < 6; ++index) {
+          if (sy >= bounds[index] && sy < bounds[index + 1]) {
+            return index;
+          }
+        }
+        return -1;
+      };
       const auto stage_from_window = [&](int wx, int wy, double& sx,
                                          double& sy) -> bool {
         int window_width = width;
@@ -13946,14 +13964,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   std::fflush(stdout);
                 }
                 if (game_menu.screen == dao::ui::GameMenuScreen::Pause) {
-                  const int offsets[6] = {0, 50, 100, 150, 200, 300};
-                  for (int index = 0; index < 6; ++index) {
-                    const double top = 216.0 + offsets[index];
-                    if (sx >= 365.0 && sx <= 659.0 && sy >= top && sy <= top + 57.0) {
-                      game_menu.pause_focus = index;
-                      activate_pause();
-                      break;
-                    }
+                  const int picked = pause_button_at(sx, sy);
+                  if (picked >= 0) {
+                    game_menu.pause_focus = picked;
+                    activate_pause();
                   }
                 } else if (game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
                   if (sy >= 416.0 && sy <= 462.0) {
@@ -13992,16 +14006,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                         ui_dirty = true;
                       }
                     }
-                  } else if (sx >= 725.0 && sx <= 981.0 && sy >= 655.0 && sy <= 701.0) {
+                  } else if (sx >= 533.0 && sx <= 933.0 && sy >= 619.0 && sy <= 670.0) {
+                    // The Save/Load plaque overlaps the top 15 px of the
+                    // bottom row in the movie; give it priority there so a
+                    // click on its lower edge can't hit Delete/Cancel.
+                    activate_save_row();
+                  } else if (sx >= 733.0 && sx <= 981.0 && sy >= 655.0 && sy <= 701.0) {
                     game_menu.screen = dao::ui::GameMenuScreen::Pause;
                     ui_dirty = true;
                     std::printf("menu: save/load screen cancelled\n");
                     std::fflush(stdout);
-                  } else if (sx >= 485.0 && sx <= 741.0 && sy >= 655.0 && sy <= 701.0) {
+                  } else if (sx >= 485.0 && sx < 733.0 && sy >= 655.0 && sy <= 701.0) {
                     std::printf("menu: Delete Save: not wired yet\n");
                     std::fflush(stdout);
-                  } else if (sx >= 533.0 && sx <= 933.0 && sy >= 619.0 && sy <= 670.0) {
-                    activate_save_row();
                   }
                 }
               }
@@ -14285,21 +14302,24 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             int mouse_y = 0;
             SDL_GetMouseState(&mouse_x, &mouse_y);
             if (mouse_x != last_menu_mouse_x || mouse_y != last_menu_mouse_y) {
-              last_menu_mouse_x = mouse_x;
-              last_menu_mouse_y = mouse_y;
+              const int move_x = mouse_x - last_menu_mouse_x;
+              const int move_y = mouse_y - last_menu_mouse_y;
+              // Ignore sub-3px pointer jitter so tiny touchpad/mouse noise
+              // cannot flip between adjacent entries; keep the old anchor
+              // until the pointer has accumulated at least 3 px.
               double sx = 0.0;
               double sy = 0.0;
-              if (stage_from_window(mouse_x, mouse_y, sx, sy) && sx >= 365.0 &&
-                  sx <= 659.0) {
-                const int offsets[6] = {0, 50, 100, 150, 200, 300};
-                for (int index = 0; index < 6; ++index) {
-                  const double top = 216.0 + offsets[index];
-                  if (sy >= top && sy <= top + 57.0 && game_menu.pause_focus != index) {
-                    game_menu.pause_focus = index;
+              if (move_x * move_x + move_y * move_y >= 9) {
+                last_menu_mouse_x = mouse_x;
+                last_menu_mouse_y = mouse_y;
+                if (stage_from_window(mouse_x, mouse_y, sx, sy)) {
+                  const int picked = pause_button_at(sx, sy);
+                  if (picked >= 0 && game_menu.pause_focus != picked) {
+                    game_menu.pause_focus = picked;
                     ui_dirty = true;
                     if (menu_debug) {
                       std::printf("menu-debug: hover raw=(%d,%d) stage=(%.1f,%.1f) -> %d\n",
-                                  mouse_x, mouse_y, sx, sy, index);
+                                  mouse_x, mouse_y, sx, sy, picked);
                       std::fflush(stdout);
                     }
                   }
