@@ -29,9 +29,10 @@ using PlotFlagQuery = std::function<bool(const std::string& guid, int flag)>;
 /// animation cues) are followed automatically so the player never sees an empty box.
 class DialogSession {
  public:
+  using LinePlayedCallback = std::function<void(std::uint32_t line_index)>;
   DialogSession(const DialogFile& dialog, const std::map<std::uint32_t, std::string>& texts,
                 std::uint32_t start = 0, std::string_view owner_tag = {},
-                PlotFlagQuery plot_flags = {});
+                PlotFlagQuery plot_flags = {}, LinePlayedCallback line_played = {});
 
   [[nodiscard]] bool active() const { return active_; }
   [[nodiscard]] std::uint32_t node() const { return node_; }
@@ -51,11 +52,17 @@ class DialogSession {
  private:
   /// Resolves the current node, following silent single-link nodes.
   void settle();
+  void notify_line_played(std::uint32_t node) {
+    if (line_played_ && node < dialog_.lines.size()) {
+      line_played_(node);
+    }
+  }
 
   const DialogFile& dialog_;
   const std::map<std::uint32_t, std::string>& texts_;
   std::string owner_tag_;
   PlotFlagQuery plot_flags_;
+  LinePlayedCallback line_played_;
   std::uint32_t node_ = 0;
   bool active_ = false;
   std::string speaker_;

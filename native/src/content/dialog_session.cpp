@@ -51,9 +51,9 @@ bool dialog_line_available(const DialogLine& line, const PlotFlagQuery& plot_fla
 DialogSession::DialogSession(const DialogFile& dialog,
                              const std::map<std::uint32_t, std::string>& texts,
                              std::uint32_t start, std::string_view owner_tag,
-                             PlotFlagQuery plot_flags)
+                             PlotFlagQuery plot_flags, LinePlayedCallback line_played)
     : dialog_(dialog), texts_(texts), owner_tag_(owner_tag),
-      plot_flags_(std::move(plot_flags)), node_(start) {
+      plot_flags_(std::move(plot_flags)), line_played_(std::move(line_played)), node_(start) {
   settle();
 }
 
@@ -100,6 +100,9 @@ void DialogSession::settle() {
       node_ = next;
       continue;
     }
+    // Conversation::PlayLine runs the line action once as the entry line is
+    // played; reply actions run in advance/choose below (TakeReply).
+    notify_line_played(node_);
 
     // Conversation::OfferReplies on a spoken entry line (NTRY): available
     // reply children with non-empty text are offered; an empty reply is kept
@@ -188,7 +191,8 @@ bool DialogSession::advance() {
   constexpr std::uint32_t kNoChild = 0xFFFFFFFFu;
   if (choices_.size() == 1) {
     // TakeReply(0): the single offered reply (possibly empty) is taken and
-    // its first available child line is played.
+    // its action runs before its first available child line is played.
+    notify_line_played(choices_.front());
     node_ = choices_.front();
     settle();
     return active_;
@@ -229,6 +233,7 @@ bool DialogSession::choose(std::size_t index) {
     choices_.clear();
     return false;
   }
+  notify_line_played(reply);
   const auto& links = dialog_.lines[reply].links;
   for (const std::uint32_t child : links) {
     if (child < dialog_.lines.size() && dialog_.lines[child].kind != "RPLY" &&

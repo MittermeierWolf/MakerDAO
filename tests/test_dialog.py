@@ -41,10 +41,12 @@ def _line(
 def test_canonical_format_is_stable() -> None:
     dialog = DialogFile(name="alistair_main", roots=(0,), lines=(_line(),))
     text = canonical(dialog)
-    # name, roots joined, then the single line token.
-    assert text.startswith("alistair_main\x1f0\x1f")
-    token = text.split("\x1f")[2]
-    assert token == "OWNER|PLAYER|100|1,2|0,0,0,0,0|0|||0|0||||0||0|1||0|0|NTRY"
+    # name, roots joined, conversation-end action slots, then the single line token.
+    assert text.startswith("alistair_main\x1f0\x1f\x1f-1\x1f1\x1f\x1f0\x1f")
+    token = text.split("\x1f")[-1]
+    assert token == (
+        "OWNER|PLAYER|100|1,2|0,0,0,0,0|0|||0|0||||0||0|1|||-1|1||0|0|0|NTRY"
+    )
 
 
 def test_digest_excludes_free_text() -> None:

@@ -153,3 +153,70 @@ DAODecomp facts (`src/Conversation/Cutscene.cpp`, GFF4 labels at
 - `--apply-cut-final <cut>` applies the stage-transformed FinalPos/FinalOri to
   matching creature rows before the gameplay viewer spawns bodies; the save
   writers sync changed ARE creature rows back into loaded saves.
+
+## Follow-up: T-pose, dialogue plot actions, Duncan opening talk, Esc skip
+
+### T-pose in the Human Noble real-time cut (`bhn100cs_intro.cut`)
+
+Extracted animation tracks (`dao_port.cutscene` dump, real install):
+
+- `bhn100cr_father` track 2: `cs_bryce.hn_intro__2`, start 0.0, end 0.0,
+  speed 1.0; later `cs_bryce.hn_intro__1` 45.0667–49.7667 and blot/
+  `cs_soldier.hn_intbry__1` 49.7667–64.5667.
+- `bhn100cr_arl_howe` track 2: `cs_allistair.ritual4__3`, start 0.0, end 0.0;
+  later `cs_allistair.ritual4__1` 33.8667–44.6333 etc.
+
+DAODecomp `ActionPlayAnimation::Update` seeds the clip into the actor's clip
+records at the action's `tLocal=0`; a zero-duration (`Start == Stop`) animation
+track is therefore a persistent base clip until a later non-additive action
+removes it, not an instant with no clip.  Our playback previously required
+`start <= t <= end`, so the base clips disappeared after t=0.001 and the
+skeleton fell back to bind/T-pose.  Python `cutscene_playback._actor_clips` and
+C++ `world::actor_clips` now treat `track.end == track.start` as active from
+`track.start` onward with a free-running local clock; the viewer also seeds a
+cut actor's mapped creature ambient idle as `body.clip` when its cut pose is
+-1, so gaps never render bind pose.  Verified by offscreen renders at t=30,
+40, 50 s and `cut actor bhn100cr_father clips=2/5` (normal arm poses in
+rendered frames).
+
+### Dialogue line/end plot actions (world state after Duncan)
+
+GFF4 dialog facts (`include/Gff4/FieldIds.h`, DAODecomp
+`src/Conversation/CConversation.cpp`):
+
+- Line `Action` slot field 12209 has the same struct layout as `Condition`
+  12208: `12300 ConversationPlotGuid`, `12301 ConversationPlotFlag`,
+  `12302 ConversationPlotValue` (byte test; 255 == true), `12303
+  ConversationScript`, `12304 ConversationScriptParameter`.
+- Top-level `ConversationEnd` field 12003 carries the same five fields and is
+  executed by `Conversation::~Conversation()` (`0x007F0F50`, ~line 932).
+- `Conversation::RunAction` (~line 121) sets the plot flag via the party
+  `PlotManager::SetPlotFlag(guid, flag, value != 0, true, ownerId)` and runs a
+  script action if present.  `RunLineAction` is called for an entry line in
+  `PlayLine` (~line 1355) and for the chosen `RPLY` reply in `TakeReply`
+  (~line 1132).
+
+Shipped Human Noble dialogue facts:
+
+- `bhn100cr_father.dlg` root61 line61 has `resref` cut `bhn100cs_intro`;
+  line62 text 26568 plays cut `26080.cut` and sets plot GUID
+  `4B60DEDA4A6F44049ECE62C49C4D1482` (`bhn000pt_talked_to`) flag 4 = 1
+  (`BHN_TALKED_TO_FATHER`).
+- `bhn100cr_duncan.dlg` has roots (0, 41, 78); root78 (no condition) plays
+  `25781_m.cut`; its final exit reply line249 (`RPLY`, no children) sets the
+  same plot GUID flag 3 = 1 (`BHN_TALKED_TO_DUNCAN`); root41 requires that
+  flag.
+- `bhn100cs_intro.cut` has no script literal caller: it is the cut attached to
+  father dialogue line61 (the GUI earlier auto-played the cut directly).  The
+  port keeps the new-game auto cut and now auto-opens the Duncan conversation
+  (tag `bhn100cr_duncan`) after `--apply-cut-final`, so the dialogue graph
+  starts its `25781_m.cut` and its line actions progress plot flags.
+
+### New-game Esc skip
+
+`dao-area-view --cut-once` cuts accept `Esc` as an immediate skip: the pass
+prints `cut playback: skipped with Escape`, stops cut audio/movie, exits 0, and
+`dao-game` continues to the next intro pass or gameplay.  Verified with
+`DAO_SIM_INPUT='5:esc:1,6:esc:0'`: one press exited the cut in 6 frames;
+through `dao-game` two presses skipped `game_intro.cut` and `bhn100cs_intro.cut`
+and reached the opening talk/logs.

@@ -118,12 +118,48 @@ restricting to creature rows.)
 - `compare_cutscene.py "$ROOT"` — checks 3,156, mismatches 0 (542 V2.2 skipped)
 - `compare_cutplay.py "$ROOT" --limit 40` — checked 40, mismatches 0
 
+## Follow-up fixes (T-pose, plot actions, Duncan auto-talk, Esc skip)
+
+- **Zero-duration cut animation tracks:** `cutscene_playback` (Python + C++)
+  treats `Start == Stop` animation tracks as persistent from `Start` instead
+  of active only at one instant; `dao-area-view` cut actors also get their
+  mapped creature's ambient idle as the base layer.  Offscreen renders of
+  `bhn100cs_intro.cut` at t=30/40/50 show father/Howe in normal idle poses;
+  `cut actor bhn100cr_father clips=2` (not bind pose).
+- **Dialogue plot actions:** `DialogLine` and `DialogFile` in Python and both
+  C++ readers now parse and canonical-digest the line action slot (12209) and
+  conversation-end action (12003).  `DialogSession` now exposes a line-played
+  callback, invoked for `NTRY` lines in `settle()` and for chosen/auto-taken
+  `RPLY` replies in `choose()`/`advance()` (mirroring `PlayLine`/`TakeReply`).
+  The viewer applies the action via `PlotState::set_flag` and logs
+  `dialogue line action: plot <GUID>[flag] = value`; conversation end actions
+  are applied in `close_conversation()`.  Verified with
+  `--opening-talk bhn100cr_father --talk-node 62`: prints
+  `dialogue line action: plot 4B60DEDA4A6F44049ECE62C49C4D1482[4] = 1`.
+  The plot state words are persisted by the save writers as before.
+- **`--opening-talk <tag>`:** after setup/`--apply-cut-final`, the viewer finds
+  the creature by tag and calls `start_talk_with` directly; `dao-game` passes
+  `--opening-talk bhn100cr_duncan` on the Human Noble gameplay pass (new
+  `Origin::opening_talk` column).  Verified in a dummy-SDL run:
+  `opening talk: auto-starting bhn100cr_duncan`, `talk: bhn100cr_duncan (250
+  nodes)`, `cut line OWNER strref=25781 ...`.
+- **Esc skips cut-only passes:** in the interactive handler, when `cut_once`
+  is active, `Escape` stops cut audio/movie, prints
+  `cut playback: skipped with Escape`, and exits the pass cleanly.  Verified
+  with `DAO_SIM_INPUT='5:esc:1,6:esc:0'` (6 frames) and through `dao-game`
+  for both `game_intro.cut` and `bhn100cs_intro.cut`.
+- **Validation after follow-up:** build clean; `ctest` 44/44 (added
+  `dialog_session` line-played callback test and updated canonical format
+  tests); pytest 478 passed / 17 skipped; `compare_dialog` 50 checks / 0
+  mismatches; `compare_cutscene --limit 80` 80/0; `compare_cutplay --limit
+  40` 40/0.
+
 ## Known limits / next
 
-- Plot flag progression still needs the live trigger/area scripts to run
-  (or the cut caller locals executed through the VM); `gen00cs_cutscene_end`
-  and `CUTSCENE_SET_PLOT*` are documented in the reverse-engineering note but
-  no script caller for `bhn100cs_intro.cut` was found in the .ncs corpus.
+- Plot flags now advance through dialogue line/end actions (including the
+  Duncan conversation's `BHN_TALKED_TO_DUNCAN`); script actions in dialogue
+  slots and area/cut trigger scripts (`bhn100ar_castle_cousland.ncs`,
+  `gen00cs_cutscene_end`) are still not executed by the VM.
 - Dalish Elf / City Elf `kOrigins` areas do not match their `*cs_intro.cut`
   areas yet (phase 47 leaves their intro cut empty).
 - Each new-game intro pass currently loads the area once per viewer pass

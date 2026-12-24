@@ -35,6 +35,12 @@ struct DialogLine {
   std::string condition_script;     // field 12208 / 12303
   bool no_vo_in_game = false;       // field 12216
   bool skip = false;                // field 12214
+  // Line action slot (12209); Conversation::RunLineAction applies it.
+  std::string action_plot_guid;
+  int action_plot_flag = -1;
+  bool action_plot_test = true;
+  std::string action_script;
+  int action_script_parameter = 0;
   std::string kind = "NTRY";        // node template label: NTRY or RPLY
 };
 
@@ -43,6 +49,12 @@ struct DialogFile {
   std::string name;
   std::vector<int> roots;
   std::vector<DialogLine> lines;
+  // Conversation-end action (12003); Conversation::~Conversation runs it.
+  std::string end_plot_guid;
+  int end_plot_flag = -1;
+  bool end_plot_test = true;
+  std::string end_script;
+  int end_script_parameter = 0;
   std::uint64_t digest = 0;
 };
 

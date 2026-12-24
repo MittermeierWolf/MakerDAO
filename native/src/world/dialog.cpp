@@ -31,10 +31,13 @@ constexpr std::uint32_t kCutResref = 12210;
 constexpr std::uint32_t kStageName = 12100;
 constexpr std::uint32_t kStageAtCurrentLocation = 12104;
 constexpr std::uint32_t kCondition = 12208;
+constexpr std::uint32_t kAction = 12209;
+constexpr std::uint32_t kEnd = 12003;
 constexpr std::uint32_t kCondPlotGuid = 12300;
 constexpr std::uint32_t kCondPlotFlag = 12301;
 constexpr std::uint32_t kCondPlotTest = 12302;
 constexpr std::uint32_t kCondScript = 12303;
+constexpr std::uint32_t kCondScriptParameter = 12304;
 constexpr std::uint32_t kNoVOInGame = 12216;
 constexpr std::uint32_t kSkip = 12214;
 
@@ -180,6 +183,14 @@ void read_stage(const gff4::Struct4& line, DialogLine& out) {
     out.condition_plot_test = test == nullptr || int_of(*condition, kCondPlotTest) != 0;
     out.condition_script = text_of(*condition, kCondScript);
   }
+  if (const auto* action = child_struct(line, kAction); action != nullptr) {
+    out.action_plot_guid = text_of(*action, kCondPlotGuid);
+    out.action_plot_flag = int_of(*action, kCondPlotFlag);
+    const auto* test = action->get(kCondPlotTest);
+    out.action_plot_test = test == nullptr || int_of(*action, kCondPlotTest) != 0;
+    out.action_script = text_of(*action, kCondScript);
+    out.action_script_parameter = int_of(*action, kCondScriptParameter);
+  }
   out.no_vo_in_game = int_of(line, kNoVOInGame) != 0;
   out.skip = int_of(line, kSkip) != 0;
   return out;
@@ -199,6 +210,16 @@ std::string canonical_dialog(const DialogFile& dialog) {
   std::string out = dialog.name;
   out.push_back('\x1f');
   append_numbers(out, dialog.roots);
+  out.push_back('\x1f');
+  out += dialog.end_plot_guid;
+  out.push_back('\x1f');
+  out += std::to_string(dialog.end_plot_flag);
+  out.push_back('\x1f');
+  out += dialog.end_plot_test ? "1" : "0";
+  out.push_back('\x1f');
+  out += dialog.end_script;
+  out.push_back('\x1f');
+  out += std::to_string(dialog.end_script_parameter);
   for (const auto& line : dialog.lines) {
     out.push_back('\x1f');
     out += line.speaker;
@@ -242,6 +263,16 @@ std::string canonical_dialog(const DialogFile& dialog) {
     out.push_back('|');
     out += line.condition_script;
     out.push_back('|');
+    out += line.action_plot_guid;
+    out.push_back('|');
+    out += std::to_string(line.action_plot_flag);
+    out.push_back('|');
+    out += line.action_plot_test ? "1" : "0";
+    out.push_back('|');
+    out += line.action_script;
+    out.push_back('|');
+    out += std::to_string(line.action_script_parameter);
+    out.push_back('|');
     out += line.no_vo_in_game ? "1" : "0";
     out.push_back('|');
     out += line.skip ? "1" : "0";
@@ -266,6 +297,14 @@ DialogFile parse_dlg(std::span<const std::byte> data, std::string source) {
   DialogFile dialog;
   dialog.name = text_of(top, kName);
   dialog.roots = ints_of(top, kRoots);
+  if (const auto* end = child_struct(top, kEnd); end != nullptr) {
+    dialog.end_plot_guid = text_of(*end, kCondPlotGuid);
+    dialog.end_plot_flag = int_of(*end, kCondPlotFlag);
+    const auto* test = end->get(kCondPlotTest);
+    dialog.end_plot_test = test == nullptr || int_of(*end, kCondPlotTest) != 0;
+    dialog.end_script = text_of(*end, kCondScript);
+    dialog.end_script_parameter = int_of(*end, kCondScriptParameter);
+  }
 
   const auto* lines = top.get(kLines);
   if (lines != nullptr) {

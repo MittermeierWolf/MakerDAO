@@ -839,15 +839,28 @@ def _apply_shake(
 def _actor_clips(actor: CutActor, t: float) -> tuple[ClipSample, ...]:
     clips: list[ClipSample] = []
     for track_index, track in enumerate(actor.tracks):
-        if track.type_id != ACTION_ANIMATION or not active_at(track, t):
+        if track.type_id != ACTION_ANIMATION or not track.clip:
             continue
-        if not track.clip:
+        # Engine Action::Advance calls Update only while start <= t <= stop, but
+        # ActionPlayAnimation::Update adds the clip into the actor's clipRecords
+        # and the animation tree keeps advancing/looping it until a later
+        # non-additive animation action's RemoveAnimationsNotCovering removes it.
+        # Zero-duration (Start == Stop) base animation tracks in the shipped cuts
+        # are such seeded clips (e.g. cs_bryce.hn_intro__2 at 0..0); treat them as
+        # persistent from Start so the actor has its authored base clip instead
+        # of falling back to bind pose / T-pose.
+        zero_duration = track.end == track.start
+        if zero_duration:
+            if t + _TIME_EPSILON < track.start:
+                continue
+        elif not active_at(track, t):
             continue
         local = t - track.start
-        duration = track.end - track.start
-        last = duration - 0.001
-        if last < local:
-            local = last
+        if not zero_duration:
+            duration = track.end - track.start
+            last = duration - 0.001
+            if last < local:
+                local = last
         if local < 0.0:
             local = 0.0
         clip_time = track.speed * local + track.offset
