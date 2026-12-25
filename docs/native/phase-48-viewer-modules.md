@@ -41,11 +41,12 @@ resource/area setup and `run_area_view` wiring.
   module `.cpp` files. Later passes can move large inline `ActorBody`/`DoorBody`
   methods out of `actors.hpp` if header compile time becomes an issue.
 - Follow-up split: CLI options, ambient resolution and cut lookup helpers were
-  also moved to modules; `dao-area-view.cpp` is 9,438 lines and still owns area
-  loading, the cut-binding state machine and the interactive event loop, which
-  share the `run_area_view` coroutine's local state. Those require a
-  state-owned `ViewerSession` rewrite (local declarations/lambdas become member
-  fields/methods) rather than a mechanical move; that is the remaining step.
+  moved to modules, followed by the cut face resolver, pose/layer binder,
+  LookAt simulation runtime and cut weapon spawner. `dao-area-view.cpp` is now
+  8,600 lines. Area loading/entity setup and the interactive event loop still
+  live in `run_area_view`; the event loop needs a state-owned `ViewerSession`
+  rewrite (local declarations/lambdas become member fields/methods) rather than
+  another mechanical move, and is the remaining step.
 
 ## Validation
 
