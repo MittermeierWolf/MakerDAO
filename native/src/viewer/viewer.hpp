@@ -28,4 +28,5 @@
 #include "viewer/menu_save_ops.hpp"
 #include "viewer/save_snapshot.hpp"
 #include "viewer/still_frame.hpp"
+#include "viewer/ui_wiring.hpp"
 #include "viewer/interactive_loop.hpp"

@@ -88,7 +88,10 @@ resource/area setup and `run_area_view` wiring.
   loading, reply/line-finish/auto-line draining, conversation start/close and
   opening-talk queue lambda bodies moved into `session_*` functions over a
   `DialogueSessionState` reference struct; shell keeps forwarding lambdas.
-  `dao-area-view.cpp` is 5,497 lines.
+- UI overlay / menu input wiring (`viewer/ui_wiring.hpp/.cpp`): the menu input
+  reset, area display name, time played, menu string localization, overlay
+  redraw and overlay draw lambda bodies moved into `ui_*` functions over a
+  `UiWiringState` reference struct. `dao-area-view.cpp` is 5,430 lines.
 
 ## Validation
 

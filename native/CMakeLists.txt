@@ -360,6 +360,7 @@ if(SDL2_FOUND)
     src/viewer/menu_save_ops.cpp
     src/viewer/save_snapshot.cpp
     src/viewer/still_frame.cpp
+    src/viewer/ui_wiring.cpp
   )
   target_include_directories(dao-area-view-lib PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(dao-area-view-lib PUBLIC dao_core SDL2::SDL2)
