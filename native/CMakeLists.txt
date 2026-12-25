@@ -332,6 +332,7 @@ endif()
 if(SDL2_FOUND)
   add_library(dao-area-view-lib STATIC
     tools/dao-area-view.cpp
+    src/viewer/actor_binding.cpp
     src/viewer/common.cpp
     src/viewer/audio.cpp
     src/viewer/look_at.cpp

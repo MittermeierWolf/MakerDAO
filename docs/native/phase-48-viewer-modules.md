@@ -95,8 +95,11 @@ resource/area setup and `run_area_view` wiring.
 - Menu activation wiring (`viewer/menu_save_ops.cpp`): the pause-menu
   `activate_pause` / `activate_save_row` / `activate_exit_choice` /
   `activate_name_choice` lambda bodies moved into `menu_activate_*` over a
-  `MenuActivationState` reference/callback struct. `dao-area-view.cpp` is
-  5,375 lines.
+  `MenuActivationState` reference/callback struct.
+- Placed-creature appearance binding (`viewer/actor_binding.hpp/.cpp`): the
+  per-creature template/appearance/morph/body-part/mesh loop moved into
+  `bind_placed_creatures(ActorBindingState&)`; `dao-area-view.cpp` is 4,757
+  lines.
 
 ## Validation
 

@@ -1,6 +1,7 @@
 #pragma once
 // Umbrella header for the extracted area-viewer modules.
 #include "viewer/common.hpp"
+#include "viewer/actor_binding.hpp"
 #include "viewer/audio.hpp"
 #include "viewer/look_at.hpp"
 #include "viewer/material.hpp"
