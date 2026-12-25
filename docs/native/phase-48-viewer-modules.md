@@ -67,7 +67,12 @@ resource/area setup and `run_area_view` wiring.
 - Save snapshot construction (`viewer/save_snapshot.hpp/.cpp`): the menu-save
   lambda body (`build_save_game`) moved into
   `build_save_snapshot(SaveSnapshotInput&)`; the shell keeps a thin lambda that
-  fills the input from local state. `dao-area-view.cpp` is 6,649 lines.
+  fills the input from local state.
+- Dialogue line-cut lifecycle (`viewer/dialogue_cut.hpp/.cpp`): the
+  `end_dialogue_cut` and `maybe_start_dialogue_cut` lambda bodies moved into
+  `dialogue_cut_end` / `dialogue_cut_maybe_start` over a `DialogueCutState`
+  reference struct built once; the shell keeps forwarding lambdas.
+  `dao-area-view.cpp` is 6,085 lines.
 
 ## Validation
 
