@@ -46,6 +46,9 @@ class Character {
   virtual std::array<double, 3> move(const std::array<double, 3>& direction,
                                      double speed, double dt) = 0;
   virtual std::array<double, 3> position() const = 0;
+  /// Teleport the capsule (cutscene FinalPos placement); clears its velocity
+  /// so the next move continues from the new location instead of snapping back.
+  virtual void set_position(const std::array<double, 3>& position) = 0;
   virtual bool on_ground() const = 0;
   virtual std::string_view backend_name() const = 0;
 };

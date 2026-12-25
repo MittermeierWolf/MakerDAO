@@ -7418,7 +7418,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   bool cut_once = false;
   bool cut_hud_requested = false;
   std::string apply_cut_final_name;
-  std::string opening_talk_tag;
+  std::vector<std::string> opening_talk_tags;
   int cut_frames = 1;
   double cut_fps = 10.0;
   bool cut_subtitles = false;
@@ -7637,7 +7637,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     } else if (argument == "--apply-cut-final" && index + 1 < argc) {
       apply_cut_final_name = argv[++index];
     } else if (argument == "--opening-talk" && index + 1 < argc) {
-      opening_talk_tag = argv[++index];
+      opening_talk_tags.push_back(argv[++index]);
+    } else if (argument == "--opening-talk-next" && index + 1 < argc) {
+      opening_talk_tags.push_back(argv[++index]);
     } else if (argument == "--cut-time" && index + 1 < argc) {
       cut_time = std::stod(argv[++index]);
     } else if (argument == "--cut-frames" && index + 1 < argc) {
@@ -13539,6 +13541,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const auto& ending_scene = *cut_scene_data;
           const auto ending_placement = cut_stage_placement;
           std::size_t final_applied = 0;
+          bool player_moved = false;
           for (auto& body : animated_actors) {
             if (!body || body->cut_actor_index < 0 || body->cut_static_model ||
                 body->cut_weapon_model) {
@@ -13570,6 +13573,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   y_up_to_z_up(),
                   dao::render::placement_matrix({player_x, player_y, player_z},
                                                 orientation));
+              player_moved = true;
               ++final_applied;
               std::printf("dialog cut-final: %s -> PLAYER pos=(%.2f, %.2f, %.2f)\n",
                           actor.tag.c_str(), player_x, player_y, player_z);
@@ -13595,6 +13599,18 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                           actor.tag.c_str(), wanted_tag.c_str(), object.position[0],
                           object.position[1], object.position[2]);
               break;
+            }
+          }
+          if (player_moved) {
+            // The walking capsule must move with the player: otherwise the
+            // first movement tick sweeps from the pre-cut location and
+            // overwrites player_x/y/z back to where the cutscene started.
+            if (walk_body && walk_body->character) {
+              walk_body->character->set_position({player_x, player_y, player_z});
+              walk_body->settle(20);
+              player_z = walk_body->character->position()[2];
+              std::printf("dialog cut-final: player capsule at (%.2f, %.2f, %.2f)\n",
+                          player_x, player_y, player_z);
             }
           }
           if (final_applied > 0) {
@@ -14341,24 +14357,31 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           start_talk_after_begin();
         }
       };
-      if (!opening_talk_tag.empty()) {
-        const AreaObject* opening_object = nullptr;
-        for (const auto* candidate : creatures) {
-          if (candidate != nullptr && candidate->tag.has_value() &&
-              lower_text(*candidate->tag) == lower_text(opening_talk_tag)) {
-            opening_object = candidate;
-            break;
+      std::vector<std::string> pending_opening_talks = opening_talk_tags;
+      const auto start_next_opening_talk = [&]() -> bool {
+        while (!pending_opening_talks.empty()) {
+          const std::string tag = pending_opening_talks.front();
+          pending_opening_talks.erase(pending_opening_talks.begin());
+          const AreaObject* opening_object = nullptr;
+          for (const auto* candidate : creatures) {
+            if (candidate != nullptr && candidate->tag.has_value() &&
+                lower_text(*candidate->tag) == lower_text(tag)) {
+              opening_object = candidate;
+              break;
+            }
           }
-        }
-        if (opening_object != nullptr) {
-          std::printf("opening talk: auto-starting %s\n", opening_talk_tag.c_str());
+          if (opening_object != nullptr) {
+            std::printf("opening talk: auto-starting %s\n", tag.c_str());
+            std::fflush(stdout);
+            start_talk_with(*opening_object);
+            return true;
+          }
+          std::printf("opening talk: no creature tagged %s\n", tag.c_str());
           std::fflush(stdout);
-          start_talk_with(*opening_object);
-        } else {
-          std::printf("opening talk: no creature tagged %s\n", opening_talk_tag.c_str());
-          std::fflush(stdout);
         }
-      }
+        return false;
+      };
+      start_next_opening_talk();
       auto last = std::chrono::steady_clock::now();
       // Milliseconds since an arbitrary origin; used for pacing and the stats line.
       const auto now_ms = [] {
@@ -15650,6 +15673,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 // Esc closes a conversation first; in normal play it opens the
                 // pause menu (Resume/Save/Load/Options/Profile/Exit Game).
                 if (dialogue.active() || dialogue_cut_active || dialogue_camera_active) {
+                  pending_opening_talks.clear();
                   close_conversation();
                 } else if (down_state) {
                   mouse_look = false;
@@ -15907,8 +15931,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         // advances accumulator/clock beyond CutsceneRunTime), so pose_<N>
         // looping clips and ambient NPC loops keep animating while replies are
         // chosen. The single empty reply chains advance here too.
+        // A conversation chain queued by --opening-talk/--opening-talk-next
+        // advances when the previous conversation has fully closed; Human
+        // Noble uses this to follow Teyrn Bryce's opening conversation (which
+        // contains both bhn100cs_intro and 26080) with Duncan's introduction.
         if (dialogue.active()) {
           drain_automatic_lines();
+        } else if (!dialogue_cut_active && !dialogue_camera_active && !game_menu.active() &&
+                   !pending_opening_talks.empty()) {
+          start_next_opening_talk();
         }
         const bool has_cut_scene = cut_playback && cut_scene_data.has_value();
         const bool has_dialogue_camera = dialogue_camera_active && dialogue.active();

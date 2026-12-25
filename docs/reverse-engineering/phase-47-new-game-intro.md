@@ -209,6 +209,74 @@ visibility, area-space position, `map=<mapping_tag>` when different and
 `speak=<strref>` when a line is active.  It is drawn in still, sequence and
 interactive paths (dialogue line cuts show the line cut name/duration).
 
+### Human Noble opening sequence, 26080 continuation, and player teleport (follow-up 3)
+
+The opening is **not** an origin cut standalone pass and is not split by a
+loading screen: `bhn100ar_castle_cousland.ncs` handles
+`EVENT_TYPE_AREALOAD_SPECIAL` (40) by logging `AREALOAD_SPECIAL STARTING!`,
+checking the once flag `AREA_DO_ONCE_A`, finding
+`bhn100cr_father` with `UT_GetNearestObjectByTag` (action 360) and calling
+its local `UT_Talk` wrapper (string `utlity_h.UT_Talk`) against that object.
+That opens Teyrn Bryce's conversation automatically as the area loads.
+
+Shipped dialogue facts (`bhn100cr_father.dlg`, 231 nodes, roots `0, 18, 19, 38, 61`):
+
+- Root61 has no condition and is the opening conversation. Line61 is an
+  `NTRY` OWNER line with empty text and cut resref `bhn100cs_intro`
+  (line stage field `bhn100st_intro2`, while the cut's own stage field is
+  empty).  Its single reply180 is an empty-text `RPLY` leading to line62.
+- Line62 is OWNER text 26080 with cut resref `26080` (stage field
+  `bhn100st_intro2`) and sets plot `4B60DEDA4A6F44049ECE62C49C4D1482`
+  (`bhn000pt_talked_to`) flag4 = 1 (`BHN_TALKED_TO_FATHER`).
+- Line63 onwards keep playing embedded cuts (`bhn100cr_father:line63`,
+  `:line64`, etc.) and resref cuts (`26119.cut`, `26098.cut`, ...) with
+  branching player replies; root38 requires `BHN_TALKED_TO_FATHER` and
+  becomes the later "Shouldn't you be off to your brother" root, so
+  root61 does not replay after the opening.
+- The `bhn100cr_duncan.dlg` root78 (`25781_m.cut`) is a separate
+  conversation; the port queues it after the opening conversation ends to
+  keep the existing automatic Duncan introduction in the new-game chain,
+  now after both halves of the Human Noble cinematic.
+
+Cut data and engine placement rules:
+
+- `bhn100cs_intro.cut` has an empty `StageResRef`.  DAODecomp
+  `GameModeDialog` calls `CutscenePlayer::SetStageByTag(GetLineStageName(line))`,
+  but `CutscenePlayer::SetStageByTag` starts with
+  `if (g_clientExoApp != 0 && !stageResRef.empty() && tag.size() != 0)`;
+  with an empty `stageResRef` it returns without loading a stage, so the
+  line's `bhn100st_intro2` field is ignored and the cut's FinalPos values
+  are world-space (father `-41.2739,-5.6162,0.4049`, Howe
+  `-37.7185,-4.1750,-0.0186`, guards, etc.).  Applying the area stage
+  placement to this cut would move the hall cast off-map.
+- `26080.cut` is 15.0 s, area `bhn100ar_castle_cousland`, stage
+  `bhn100st_intro2.stg`, 9 actors (Howe, OWNER=father, PLAYER, two guards,
+  cameras, helpers).  SpeakLine tracks: OWNER 26080 at 0.0–5.70 and Howe
+  26081 at 5.74–13.77.  The ARE stage `bhn100st_intro2` is placed at
+  `(-37.2, -5.48, 0.02)` with identity orientation; the cut's stage-local
+  FinalPos values transform to world positions, e.g. PLAYER local
+  `(-0.546,-6.916,0)` -> world `(-37.746,-12.396,0.02)`, OWNER
+  `(-0.785,-0.265,0)` -> `(-37.98,-5.74,0.02)`, Howe
+  `(-0.753,0.76,0)` -> `(-37.95,-4.72,0.02)`.
+- CutscenePlayer cleanup applies each line cut's FinalPos/FinalOri through
+  its stage placement when the line cut is destroyed (at the next line or
+  conversation close).  In one loaded area this gives line61 cut
+  `bhn100cs_intro` -> empty reply180 -> line62 cut `26080` (player appears)
+  -> remaining conversation with no loading screen between them.
+
+Player location teleport bug (follow-up 3): `end_dialogue_cut` updated
+`player_x/y/z` from the PLAYER actor's FinalPos, but the Jolt walking capsule
+(`WalkBody::character`) stayed at its pre-cut position.  On the first movement
+tick `character->move()` returned the old capsule position plus the small
+step, and the walk branch overwrote `player_x/y/z` with that value — the
+observed "cutscene moves me, then I move and snap back".  `dao::physics::Character`
+now has `set_position` (Null backend assigns its kinematic position; Jolt
+calls `CharacterVirtual::SetPosition` and zeroes linear velocity), and
+`end_dialogue_cut` teleports the capsule and settles it before walking resumes.
+Verified with simulated input: after the line62 cut placed the player at
+`(-37.74,-12.40,0.02)`, pressing W produced `travelled 0.30 m final
+(-37.57,-12.15)` instead of snapping back to `(-39.43,-4.55)`.
+
 ## Follow-up: T-pose, dialogue plot actions, Duncan opening talk, Esc skip
 
 ### T-pose in the Human Noble real-time cut (`bhn100cs_intro.cut`)

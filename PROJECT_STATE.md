@@ -87,6 +87,22 @@ Latest work (phases 42.30–42.35, 44, 45, 46 and 47; details in the Work State 
   478/17, compare_cutscene 80/0, compare_cutplay 40/0; dummy-SDL Duncan
   opening-talk logs three `dialog cut-final` placements.  Details in
   phase-47 documentation "Follow-up 2" sections.
+  **Follow-up 3 (same phase):** Human Noble no longer runs `bhn100cs_intro.cut`
+  as a separate cut pass; `dao-game` launches gameplay with
+  `--opening-talk bhn100cr_father --opening-talk-next bhn100cr_duncan`
+  (area script AREALOAD_SPECIAL auto-starts Teyrn Bryce root61, whose line61
+  cut is `bhn100cs_intro` and line62 cut is `26080` where the PLAYER appears),
+  then queues Duncan's root78 (`25781_m.cut`) so the two Human Noble halves
+  play back-to-back in one loaded area with no loading between them.  Added
+  `--opening-talk-next`/pending-talk queue and `Character::set_position`
+  (Jolt/Null) so dialogue line-cut FinalPos moves the walking capsule too and
+  the player no longer snaps back on first movement.  Verified with scripted
+  dummy-SDL runs: line61 -> final placements -> line62 -> PLAYER capsule
+  (-37.74,-12.40) -> embedded cuts -> `talk: end of conversation` ->
+  `opening talk: auto-starting bhn100cr_duncan` -> line78 cut/placements,
+  and W movement from the new position (`travelled 0.30 m final
+  (-37.57,-12.15)`).  Validation: ctest 44/44 (added physics teleport tests),
+  pytest 478/17.  Details in phase-47 docs "Follow-up 3" sections.
 
 - **In-game pause / save / load / exit menu (phase 46, updated):** `Esc` in the area
   viewer opens the `mainmenu.gfx` pause menu over the paused live frame. Pause

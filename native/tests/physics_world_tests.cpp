@@ -196,6 +196,14 @@ void test_character_null() {
   const auto p = character->move({1.0, 0.0, 0.0}, 2.0, 0.5);
   check(near(p[0], 2.0, 1e-9) && near(p[1], 2.0, 1e-9) && near(p[2], 3.0, 1e-9),
         "null character moves kinematically");
+  character->set_position({5.0, 6.0, 7.0});
+  const auto teleported = character->position();
+  check(near(teleported[0], 5.0, 1e-9) && near(teleported[1], 6.0, 1e-9) &&
+            near(teleported[2], 7.0, 1e-9),
+        "null character teleports");
+  const auto after = character->move({1.0, 0.0, 0.0}, 1.0, 0.5);
+  check(near(after[0], 5.5, 1e-9) && near(after[1], 6.0, 1e-9),
+        "null character continues from teleported position");
 }
 
 void test_character_jolt() {
@@ -223,6 +231,15 @@ void test_character_jolt() {
     check(character->on_ground(), "jolt character stands on the floor");
     check(near(character->position()[2], 1.0, 0.1),
           "character feet rest on the floor top");
+    character->set_position({2.0, 0.0, 1.0});
+    for (int i = 0; i < 30; ++i) {
+      character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+    }
+    check(near(character->position()[0], 2.0, 0.1) &&
+              near(character->position()[2], 1.0, 0.1),
+          "jolt character teleports and settles at the new position");
+    const auto step = character->move({1.0, 0.0, 0.0}, 1.0, 0.1);
+    check(step[0] > 2.02, "jolt character moves from the teleported position");
   }
 
   // Walk into a wall and stop.
