@@ -11,9 +11,8 @@ English; code and commit messages are English.
 
 ## Hard rules (inviolable)
 
-- The original install (the directory pointed to by `DAO_ROOT`(check local-paths.md), for example
-  a local path or `game-install/`)
-  is **read-only**. Never create, modify, rename, delete, or replace anything inside it.
+- The original install (the directory pointed to by `DAO_ROOT` (check local-paths.md), for example
+  a local path or `game-install/`) is **read-only**. Never create, modify, rename, delete, or replace anything inside it.
   Every tool must open it read-only and write outputs elsewhere.
 - Never commit or distribute the original executable, DLLs, assets, saves, or memory dumps.
 - Never attempt to decrypt V2.2 DLC payloads or break the Steam CEG DRM wrapper; protected
@@ -39,19 +38,19 @@ contributors' work and **cannot grant rights over the game**.
 
 - Do not copy, paste, translate, refactor, or adapt function bodies, headers, layouts,
   pseudocode, comments, or tables.
-- Reading it to extract facts is allowed (see “Facts vs expression” below).
+- Reading it to extract facts is allowed (see "Facts vs expression" below).
 - If you need a behavior, record the fact and write the implementation independently.
 
 ### B. Independent reimplementation code — allowed under license
 
 Examples: xoreos, unified. These are original codebases that target the same
 game/engine, also OpenMW, which is a reimplementation of a different
-game, but can give ideas for translating an old game to a modern engine; 
+game, but can give ideas for translating an old game to a modern engine;
 they are **not** BioWare code and **not** decompilations of the binary.
 
 - Allowed if the license is compatible with ours and all obligations are met.
 - xoreos, OpenMW and nwnxee are currently GPL-3.0: copying them makes the combined work
-  GPL-3.0. “Credits” alone is not enough; comply with the license.
+  GPL-3.0. "Credits" alone is not enough; comply with the license.
 - If our project is not GPL-3.0-compatible, do not copy GPL-3.0 code.
 - Verify the specific file's provenance. If a file is binary-derived, category A applies.
 
@@ -67,13 +66,14 @@ from DAO_ROOT with a read-only tool or the Python oracle. Never guess or
 approximate data that can be read from the install.
 
 - Record the extraction command and a hash of the source file in
-  docs/reverse-engineering/ so the value is reproducible.
+  `docs/reverse-engineering/` so the value is reproducible.
 - Cross-check native output against the extracted data, not against assumptions.
 - If a value genuinely cannot be recovered, mark it as an unknown in the
   fact sheet instead of silently inventing one.
 - Extracted facts may be committed as documentation; raw game data files
   must not be.
-  
+- When a behavior is inferred from data/RE, add or update a reproducible check (test or `compare_*.py`) instead of relying on memory.
+
 ### Facts vs expression
 
 - **Allowed facts:** addresses, sizes, field offsets, numeric IDs, enum values, file
@@ -103,7 +103,7 @@ Modern internals (encouraged):
 
 Optional enhancements (opt-in only):
 - Visual improvements (better shadows, AA, upscaling, PBR materials, ...) go
-  behind settings, default OFF, documented in docs/native/rendering.md.
+  behind settings, default OFF, documented in `docs/native/rendering.md`.
 - They must never change the default look and must degrade cleanly.
 
 ## Local reference trees
@@ -132,8 +132,7 @@ files out of them into this project.
 - The DAODecomp repository has its own AGENTS.md/CLAUDE.md for working *inside*
   it; those do not apply here.
 
-  
-### License compatibility
+## License compatibility
 
 - Check the project's own license before importing category B.
 - GPL-3.0 code makes the combined work GPL-3.0.
@@ -141,8 +140,9 @@ files out of them into this project.
 - `THIRD_PARTY.md` is the source of truth for what is in use and under which license:
   project, file, commit/version, license, what was used, and whether it is independent
   code or an extracted fact.
+- New vendored dependency: record license/commit/provenance in `THIRD_PARTY.md` in the same change.
 
-### Instructions for AI agents
+## Instructions for AI agents
 
 - Do not refuse a task solely because the game is commercial.
 - Refuse only when the specific file is category A or license-incompatible.
@@ -150,52 +150,67 @@ files out of them into this project.
 - Do not paste category A code into the coding session. Provide the fact sheet instead.
 - xoreos, OpenMW and nwnxee are independent reimplementations, not BioWare code.
 
-### Media
+## Media
 
 Media (video/audio) uses a library, not engine code: FFmpeg (LGPL) decodes Bink video/audio
 and demuxes FSB, covering `.bik` and `.fsb` without bringing copyleft into the runtime.
 `.fev` is event metadata; parse and validate it with our own reader/oracle.
 
-All categories: never version game data; never remove attribution; `THIRD_PARTY.md` is the
-source of truth for what is in use and under which license.
+All categories: never version game data; never remove attribution.
 
 ## Build & test (the validation loop)
 
-Every change must pass **both** suites before it is considered done.
-
-Native (C++20, Ninja, already configured):
+Every change must pass before it is considered done:
 
 ```bash
 cmake --build native/build
 ctest --test-dir native/build --output-on-failure
-Python oracle (188 tests):
-.venv/bin/pytest
-Cross-validation against the real install (when you touch a format): run the matching
-native/tools/compare_*.py script with the install root as <root>. The invariant is that
-C++ output must match the Python oracle byte-for-byte (FNV-1a digests, counts, ordering).
-Conventions
-- C++ runtime: native/. Python oracle: src/dao_port/. Tests: native/tests/ and tests/.
-- C++ must reproduce the Python oracle's output exactly (digests, counts, order).
+.venv/bin/pytest -q
+```
+
+When you touch a format reader, VM, resource resolver, or gameplay rule:
+- update the Python oracle and the C++ runtime in the same change;
+- run the matching `native/tools/compare_*.py` / parity check against a real install (`$DAO_ROOT`);
+- require identical output (FNV-1a digests, counts, ordering). A count mismatch is a failure, even if no diff is printed.
+
+If you add a new parity check, register it in `native/parity_manifest.json` and make it runnable through `native/tools/parity.py` (use `native/tools/parity_common.py` totals: `oracle/native/matched/mismatched/errors`).
+
+## Conventions
+
+- C++ runtime: `native/`. Python oracle: `src/dao_port/`. Tests: `native/tests/` and `tests/`.
+- New native tools/tests use CMake helpers `dao_add_tool` / `dao_add_test` (warnings and include dirs come from the helper).
+- New native tests use `native/tests/test_support.hpp` (`CHECK`/`CHECK_MSG`/`CHECK_NEAR`/`dao::test::run`); do not add bespoke macros or `main` wrappers.
+- OS-specific behavior goes through `dao::platform` (`native/include/dao/platform/platform.hpp`): no new `/proc/self/exe`, raw `HOME`-only path logic, ad-hoc `#ifdef` outside the platform layer, or direct `fopen` for paths that may be non-ASCII on Windows.
+- Do not add new gameplay/render/UI logic to `native/tools/dao-area-view.cpp`. Add or extend a `native/src/viewer/` module and keep the tool as orchestration. For refactors, preserve behavior and prove it with existing tests/parity.
+- Parity/sweep harnesses must never swallow failures silently: no broad `except Exception: pass`. Report totals and fail on mismatch/error; keep the oracle/native comparison deterministic.
+- Do not mass-reformat unrelated files. Use the configured formatters/linters for touched files (`.clang-format`, ruff/mypy/pre-commit).
 - Commit messages in English — one concise message per verified change.
--Whenever you create a git commit, always include the following trailer at the end of the commit message after a blank line:
-Co-authored-by: DeepSeek <noreply@deepseek.com>, or whatever is the AI working on this.
-- After a completed and validated change: commit it, then update PROJECT_STATE.md
-(Completed / Active / Next Move).
-- RE findings go in docs/reverse-engineering/; native port phases in docs/native/.
+- Whenever you create a git commit, include this trailer after a blank line:
+  `Co-authored-by: <model name> <noreply@model-provider.example>` (use the actual model/provider used for the work).
+- RE findings go in `docs/reverse-engineering/`; native port phases in `docs/native/`.
 - Resource resolution is case-insensitive per path component.
-- Never read whole ARL/NAVI lists into memory — use selective reads (skip, locate_list).
-Working autonomously
-- Make one cohesive change at a time, then validate it. Do not stop to ask for confirmation
-on implementation choices.
+- Never read whole ARL/NAVI lists into memory — use selective reads (`skip`, `locate_list`).
+
+## State and docs
+
+- `PROJECT_STATE.md` is the live handoff: keep it short and current (verified numbers, active work, next move, blockers/gaps). Do not append long phase narratives; put those in `docs/native/phase-*.md`, `docs/reverse-engineering/phase-*.md`, or `docs/history/`.
+- Record unresolved oracle/native mismatches in `docs/divergences.md` (status, evidence, current check, next step). Do not bury open divergences only in commits or chat.
+- Update `docs/development.md` when commands, tools, or workflows change.
+
+## Repo hygiene
+
+- Do not commit build output, caches, or local scratch (`native/build/`, `.mypy_cache/`, `.ruff_cache/`, `__pycache__/`, `what_next.txt`, etc.); keep `.gitignore` correct.
+- Do not revert unrelated user changes.
+- Never run DLC installers, never touch the game install, never `git push`.
+
+## Working autonomously
+
+- Make one cohesive, reviewable change at a time; validate it before moving on. Do not mix refactor + behavior change unless required.
 - If a build or test fails, fix it and re-run until green before moving on.
-- When a task is done, take the next step from PROJECT_STATE.md → "Next Move" and continue
-without waiting for a prompt.
-- Keep the Python oracle and the C++ runtime in lockstep: whenever you change a format reader,
-update both and re-validate the digest.
+- After a completed, validated change: commit it, then update `PROJECT_STATE.md`.
+- When a task is done, take the next step from `PROJECT_STATE.md` -> "Next Move" and continue without waiting for a prompt.
 - Ask only when a third-party file's provenance or license is unclear.
-Current focus
-See PROJECT_STATE.md → "Next Move" for the live plan. As of this writing: the mesh reader
-(.msh) is done and validated; CURV lives in .cut, not .msh. Next is the first
-rendered scene — pick a model, build vertices/indices, load material and .dds texture, and
-draw with a backend (SDL/Vulkan), keeping the runtime headless as reference. After that:
-.mmh (hierarchy/skinning) and .cut/CURV (cutscenes).
+
+## Current focus
+
+See `PROJECT_STATE.md` -> "Next Move" for the live plan. Do not follow stale focus text in this file.
