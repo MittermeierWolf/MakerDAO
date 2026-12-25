@@ -17,6 +17,7 @@
 #include "dao/runtime/area_view.hpp"
 #include "dao/content/savegame.hpp"
 #include "dao/content/talk_table.hpp"
+#include "dao/platform/platform.hpp"
 #include "dao/ui/font5x7.hpp"
 #include "dao/ui/font_face.hpp"
 #include "dao/ui/save_menu.hpp"
@@ -187,21 +188,6 @@ struct MenuStrings {
     return std::string(fallback);
   }
 };
-
-// The viewer lives next to this binary. Resolving it from our own path beats trusting
-// PATH: `dao-game "$ROOT"` from the repo root found nothing named dao-area-view.
-std::filesystem::path sibling_binary(const char* argv0, const char* name) {
-  std::error_code error;
-  std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", error);
-  if (error) {
-    self = std::filesystem::absolute(argv0, error);
-  }
-  const std::filesystem::path candidate = self.parent_path() / name;
-  if (!error && std::filesystem::exists(candidate, error)) {
-    return candidate;
-  }
-  return name;  // last resort: whatever PATH has
-}
 
 bool read_rows(const std::filesystem::path& path, Menu& menu) {
   std::ifstream handle(path);
@@ -1141,7 +1127,9 @@ int main(int argc, char** argv) {
     return 2;
   }
   if (viewer.empty()) {
-    viewer = sibling_binary(argv[0], "dao-area-view");
+    const std::string_view argv0 = argv[0] != nullptr ? std::string_view(argv[0])
+                                                      : std::string_view();
+    viewer = dao::platform::sibling_executable(argv0, "dao-area-view");
   }
   std::printf("dao-game: viewer %s (in-process)\n", viewer.string().c_str());
   if (loading_prefix.empty()) {

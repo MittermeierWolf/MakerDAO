@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "dao/platform/platform.hpp"
 #include "dao/world/area_collision.hpp"
 #include "dao/world/area_layout.hpp"
 #include "dao/world/navigation.hpp"
@@ -24,24 +25,6 @@ namespace fs = std::filesystem;
     return static_cast<char>(std::tolower(character));
   });
   return value;
-}
-
-[[nodiscard]] fs::path expand_home(const fs::path& path) {
-  const auto text = path.string();
-  if (text.empty() || text.front() != '~') {
-    return path;
-  }
-  const char* home = std::getenv("HOME");
-  if (home == nullptr || *home == '\0') {
-    return path;
-  }
-  if (text.size() == 1) {
-    return fs::path(home);
-  }
-  if (text[1] == '/' || text[1] == '\\') {
-    return fs::path(home) / text.substr(2);
-  }
-  return path;
 }
 
 [[nodiscard]] fs::path without_trailing_separator(fs::path path) {
@@ -81,7 +64,8 @@ EnvironmentPaths resolve_environment(std::string_view target,
     if (!root) {
       throw AreaSceneError("root is required to resolve an environment name");
     }
-    const auto directory = expand_home(*root) / "packages" / "core" / "env" / raw;
+    const auto directory =
+        dao::platform::expand_user_path(*root) / "packages" / "core" / "env" / raw;
     return EnvironmentPaths{directory, directory.parent_path() / (raw + ".arl")};
   }
 

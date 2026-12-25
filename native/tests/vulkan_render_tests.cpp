@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "dao/platform/platform.hpp"
 #include "dao/render/render.hpp"
 #include "dao/render/vulkan.hpp"
 
@@ -68,7 +69,10 @@ int main() {
   try {
     // The reference comparison is exact only with nearest sampling and no mips;
     // the default sampler is trilinear for on-screen quality.
-    setenv("DAO_VK_NEAREST", "1", 1);
+    if (!dao::platform::set_environment_variable("DAO_VK_NEAREST", "1")) {
+      std::cerr << "vulkan tests: cannot set DAO_VK_NEAREST\n";
+      return 1;
+    }
 
     if (!dao::render::vulkan_available() && dao::render::create_vulkan_backend() == nullptr) {
       std::cout << "vulkan tests skipped (no device)\n";

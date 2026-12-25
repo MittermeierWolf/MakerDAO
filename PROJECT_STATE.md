@@ -17,9 +17,9 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-25 after phase 50)
+## Current numbers (verified 2026-12-25 after phase 51)
 
-- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 44/44 (~0.53 s).
+- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 45/45 (~0.52 s, includes `platform`).
 - Python oracle: `.venv/bin/pytest -q`: 485 passed, 17 skipped (~4.6 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
@@ -45,6 +45,14 @@ Completed phase narratives and the full historical state were moved to
   sweeps and 2 optional save checks not run in that pass). Details:
   `docs/native/phase-50-parity-harnesses.md`; open mismatches are tracked in
   `docs/divergences.md`.
+- Platform layer: `dao::platform` (`native/include/dao/platform/platform.hpp`,
+  `native/src/platform/platform.cpp`) owns self path (`/proc/self/exe` vs
+  `GetModuleFileNameW`), user/home/path expansion, wide-path `open_file`,
+  process id, env helpers and `local_time`. All previous `/proc/self/exe`
+  readers, `HOME`-only expansions, `fopen(path.c_str())` writes, `localtime_r`,
+  test `getpid`/`setenv` call sites now use it; Windows branches are present
+  and source-reviewed, not yet compiled on MSVC. Details:
+  `docs/native/phase-51-platform-layer.md`.
 - VM parity: 253/253 scripts walk to declared length.
 - `compare_plot_table`: 1,193/1,193 plots, 0 only/mismatch (186 protected V2.2 skipped).
 - `compare_savegame`: 4 sampled real saves, 0 mismatches (1,129 / 1,131 / 11,011 / 12,810
@@ -98,8 +106,9 @@ state machine, dialogue/menu lambda wiring and frame presentation. Details:
 clean build, ctest 44/44, pytest 478/17, interactive smoke exit 0 including
 simulated `F` walk/fly toggle.
 
-Guardrail work phases 49–50 (CI, sanitizers/fuzzers, parity totals + runner,
-divergence ledger) is complete and documented in the phase files below.
+Guardrail work phases 49–51 (CI, sanitizers/fuzzers, parity totals + runner,
+divergence ledger, platform layer) is complete and documented in the phase
+files below.
 
 Other active game tracks are complete for their recorded scope (phase 44/47
 cutscenes and intro chain, phase 45 save reader/writer and portable saves, phase 46
@@ -209,7 +218,8 @@ and next checks. Additional open items:
 ## References
 
 - Phase docs: `docs/native/phase-49-sanitizers-and-fuzzers.md`,
-  `docs/native/phase-50-parity-harnesses.md`, `docs/divergences.md`,
+  `docs/native/phase-50-parity-harnesses.md`,
+  `docs/native/phase-51-platform-layer.md`, `docs/divergences.md`,
   `docs/native/phase-47-new-game-intro.md`,
   `docs/native/phase-48-viewer-modules.md`, `docs/native/phase-46-pause-menu.md`,
   `docs/native/phase-45-persistent-state.md`,

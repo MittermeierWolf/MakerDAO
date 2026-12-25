@@ -1,5 +1,6 @@
 // hud viewer module implementation.
 #include "viewer/hud.hpp"
+#include "dao/platform/platform.hpp"
 #include "viewer/common.hpp"
 
 namespace dao::viewer {
@@ -719,7 +720,7 @@ bool write_bmp(const dao::render::Surface& surface, const std::string& path) {
       target[x * 3 + 2] = source[x * 4 + 0];
     }
   }
-  std::FILE* file = std::fopen(path.c_str(), "wb");
+  std::FILE* file = dao::platform::open_file(path, "wb");
   if (file == nullptr) {
     return false;
   }

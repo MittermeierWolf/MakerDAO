@@ -26,6 +26,7 @@
 
 #include "dao/content/resource_manager.hpp"
 #include "dao/gff4/gff4.hpp"
+#include "dao/platform/platform.hpp"
 #include "dao/render/placement.hpp"
 #include "dao/render/render.hpp"
 #include "dao/world/model.hpp"
@@ -143,7 +144,7 @@ bool write_bmp(const dao::render::Surface& surface, const std::string& path) {
       target[x * 3 + 2] = source[x * 4 + 0];
     }
   }
-  std::FILE* file = std::fopen(path.c_str(), "wb");
+  std::FILE* file = dao::platform::open_file(path, "wb");
   if (file == nullptr) {
     return false;
   }

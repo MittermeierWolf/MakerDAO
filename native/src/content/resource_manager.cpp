@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "dao/content/container.hpp"
+#include "dao/platform/platform.hpp"
 #include "dao/content/resource_index.hpp"
 
 namespace dao::content {
@@ -22,29 +23,12 @@ namespace fs = std::filesystem;
   return value;
 }
 
-[[nodiscard]] fs::path expand_home(const fs::path& path) {
-  const auto text = path.string();
-  if (text.empty() || text.front() != '~') {
-    return path;
-  }
-  const char* home = std::getenv("HOME");
-  if (home == nullptr || *home == '\0') {
-    return path;
-  }
-  if (text.size() == 1) {
-    return fs::path(home);
-  }
-  if (text[1] == '/' || text[1] == '\\') {
-    return fs::path(home) / text.substr(2);
-  }
-  return path;
-}
-
 [[nodiscard]] fs::path resolve_root(const fs::path& root) {
   std::error_code error;
-  const auto absolute = fs::absolute(expand_home(root), error);
+  const auto expanded = dao::platform::expand_user_path(root);
+  const auto absolute = fs::absolute(expanded, error);
   if (error) {
-    return expand_home(root);
+    return expanded;
   }
   const auto canonical = fs::weakly_canonical(absolute, error);
   return error ? absolute : canonical;
