@@ -72,7 +72,10 @@ resource/area setup and `run_area_view` wiring.
   `end_dialogue_cut` and `maybe_start_dialogue_cut` lambda bodies moved into
   `dialogue_cut_end` / `dialogue_cut_maybe_start` over a `DialogueCutState`
   reference struct built once; the shell keeps forwarding lambdas.
-  `dao-area-view.cpp` is 6,085 lines.
+- Runtime `--save-out` writer (`viewer/save_snapshot.cpp`): the post-loop save
+  patch/write block moved into `write_runtime_save_out(RuntimeSaveOutInput&)`
+  (player pose, plot words, door state, runtime object moves; `.met`/portable
+  slot handling unchanged). `dao-area-view.cpp` is 5,987 lines.
 
 ## Validation
 
