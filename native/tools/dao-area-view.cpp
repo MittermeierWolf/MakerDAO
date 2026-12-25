@@ -4548,126 +4548,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // {camera_x, camera_y, camera_z, target_x, target_y, target_z, fov_degrees}
       // in area coordinates.
       const auto dialogue_camera_pose = [&]() -> std::array<double, 7> {
-        const double fallback_fov = 40.0;
-        std::array<double, 3> player_pos{player_x, player_y, player_z};
-        if (!dialogue.active()) {
-          return {player_pos[0] - std::sin(player_yaw) * 3.0, player_pos[1] - std::cos(player_yaw) * 3.0,
-                  player_pos[2] + 1.75, player_pos[0], player_pos[1], player_pos[2] + 1.5,
-                  fallback_fov};
-        }
-        const std::size_t node = dialogue.session->node();
-        std::array<double, 3> obj_pos = player_pos;
-        std::array<double, 3> dialog_forward{-std::sin(player_yaw), std::cos(player_yaw), 0.0};
-        std::string speaker = "player";
-        if (node < dialogue.file.lines.size()) {
-          speaker = lower_text(dialogue.file.lines[node].speaker);
-          if (speaker.empty() || speaker == "owner") {
-            speaker = lower_text(dialogue.owner_tag);
-          }
-        }
-        if (speaker != "player") {
-          for (const auto* object : creatures) {
-            if (lower_text(object->tag.value_or("")) != speaker) {
-              continue;
-            }
-            obj_pos = object->position;
-            const auto& q = object->orientation;
-            dialog_forward = {2.0 * (q[0] * q[1] - q[3] * q[2]),
-                       1.0 - 2.0 * (q[0] * q[0] + q[2] * q[2]),
-                       2.0 * (q[2] * q[1] + q[0] * q[3])};
-            const double length = std::sqrt(dialog_forward[0] * dialog_forward[0] + dialog_forward[1] * dialog_forward[1] +
-                                            dialog_forward[2] * dialog_forward[2]);
-            if (length > 1.0e-6) {
-              dialog_forward[0] /= length;
-              dialog_forward[1] /= length;
-              dialog_forward[2] /= length;
-            } else {
-              dialog_forward = {0.0, 1.0, 0.0};
-            }
-            break;
-          }
-        }
-        // Creature::EyesLocal: use the skeleton eye hook/model space eye when
-        // available, otherwise the engine default height (1.75).
-        std::array<double, 3> dialog_eye = {obj_pos[0], obj_pos[1], obj_pos[2] + 1.75};
-        for (auto& body : animated_actors) {
-          if (!body || lower_text(body->source_tag) != speaker) {
-            continue;
-          }
-          std::optional<std::array<float, 3>> eye_model;
-          if (body->has_eye_node) {
-            eye_model = {static_cast<float>(body->eye_local[0]),
-                         static_cast<float>(body->eye_local[1]),
-                         static_cast<float>(body->eye_local[2])};
-          } else if (body->skeleton != nullptr &&
-                     body->cut_node_worlds.size() == body->skeleton->nodes.size()) {
-            // Ambient bodies have no LookAt eye hook, but their posed skeleton
-            // still carries the head/eye nodes; use the same eye attachment
-            // nodes CCObject::GetModelEyePlacement resolves (hook order).
-            static constexpr const char* kEyeNodes[] = {"eyelookat", "eyelookatbase",
-                                                        "headbase", "head"};
-            for (const char* wanted : kEyeNodes) {
-              for (std::size_t node_index = 0; node_index < body->skeleton->nodes.size();
-                   ++node_index) {
-                if (lower_text(body->skeleton->nodes[node_index].name) != wanted) {
-                  continue;
-                }
-                const auto& node_pose = body->cut_node_worlds[node_index];
-                eye_model = {node_pose.m[12], node_pose.m[13], node_pose.m[14]};
-                break;
-              }
-              if (eye_model.has_value()) {
-                break;
-              }
-            }
-          }
-          if (eye_model.has_value()) {
-            const std::array<float, 3> eye_render = transform_point(body->home_world, *eye_model);
-            const std::array<double, 3> eye_area{eye_render[0], -eye_render[2], eye_render[1]};
-            if (eye_area[2] > obj_pos[2] + 0.5 && eye_area[2] < obj_pos[2] + 2.6) {
-              dialog_eye = eye_area;
-            }
-          }
-          break;
-        }
-        const std::array<double, 3> eye_vec{dialog_eye[0] - obj_pos[0],
-                                            dialog_eye[1] - obj_pos[1],
-                                            dialog_eye[2] - obj_pos[2]};
-        std::array<double, 3> offset{dialog_forward[0] * 0.9, dialog_forward[1] * 0.9, 0.0};
-        // GetCameraPartner returns the controlled hero/creature (the player body
-        // in walk mode). Stage the camera toward the partner from the speaker's
-        // eye; a zero vector falls back to the speaker facing vector.
-        double dx = player_x - obj_pos[0] - eye_vec[0];
-        double dy = player_y - obj_pos[1] - eye_vec[1];
-        double length = std::hypot(dx, dy);
-        if (length > 1.0e-6) {
-          offset = {dx / length * 0.9, dy / length * 0.9, 0.0};
-        }
-        constexpr double c15 = 0.9659258262890683;
-        constexpr double s15 = 0.2588190451025207;
-        const std::array<double, 3> planar{offset[0] * c15 - offset[1] * s15,
-                                           offset[0] * s15 + offset[1] * c15, offset[2]};
-        const std::array<double, 3> base{obj_pos[0] + eye_vec[0], obj_pos[1] + eye_vec[1],
-                                         obj_pos[2] + eye_vec[2]};
-        const std::array<double, 3> camera{base[0] + planar[0], base[1] + planar[1],
-                                           base[2] + planar[2]};
-        std::array<double, 3> look{eye_vec[0], eye_vec[1], eye_vec[2] - 0.06};
-        look[0] += planar[0] * 0.00060915947 + planar[1] * 0.034899496;
-        look[1] += planar[1] * 0.00060915947 - planar[0] * 0.034899496;
-        const std::array<double, 3> dialog_target{obj_pos[0] + look[0], obj_pos[1] + look[1],
-                                                  obj_pos[2] + look[2]};
-        if (std::getenv("DAO_DLG_CAM_DEBUG") != nullptr) {
-          std::fprintf(stderr,
-                       "dialog cam speaker='%s' obj=(%.2f,%.2f,%.2f) fwd=(%.2f,%.2f,%.2f) "
-                       "player=(%.2f,%.2f,%.2f) eye=(%.2f,%.2f,%.2f) cam=(%.2f,%.2f,%.2f) "
-                       "target=(%.2f,%.2f,%.2f)\n",
-                       speaker.c_str(), obj_pos[0], obj_pos[1], obj_pos[2], dialog_forward[0],
-                       dialog_forward[1], dialog_forward[2], player_x, player_y, player_z,
-                       dialog_eye[0], dialog_eye[1], dialog_eye[2], camera[0], camera[1],
-                       camera[2], dialog_target[0], dialog_target[1], dialog_target[2]);
-        }
-        return {camera[0], camera[1], camera[2], dialog_target[0], dialog_target[1],
-                dialog_target[2], fallback_fov};
+        DialogueCameraState camera_state;
+        camera_state.dialogue = &dialogue;
+        camera_state.creatures = &creatures;
+        camera_state.animated_actors = &animated_actors;
+        camera_state.player_x = player_x;
+        camera_state.player_y = player_y;
+        camera_state.player_z = player_z;
+        camera_state.player_yaw = player_yaw;
+        return compute_dialogue_camera_pose(camera_state);
       };
       // Starting a conversation needs the player's position, which the walk logic owns;
       // the lambda reads it at call time.
@@ -5079,12 +4968,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         item.tint[3] = 1.0F;
         backend.draw(item);
       };
-      const auto stop_ui_text_input = [&]() {
-        if (ui_text_input_started) {
-          SDL_StopTextInput();
-          ui_text_input_started = false;
-        }
-      };
       const auto build_save_game = [&]() -> std::optional<dao::content::SaveGame> {
         SaveSnapshotInput snapshot_input;
         snapshot_input.area_objects = &area.objects;
@@ -5108,169 +4991,34 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         snapshot_input.save_name = &game_menu.name_input;
         return build_save_snapshot(snapshot_input);
       };
-      const auto clear_pause_hover = [&]() {
-        game_menu.pause_hover = -1;
-        game_menu.pause_pressed = -1;
-        game_menu.pause_rollover.fill(0.0);
+      MenuSaveState menu_save_state{
+          .save_menu_state = save_menu_state,
+          .game_menu = game_menu,
+          .load_save_path = load_save_path,
+          .loaded_save = loaded_save,
+          .pending_save_slot = pending_save_slot,
+          .pending_save_new = pending_save_new,
+          .ui_dirty = ui_dirty,
+          .ui_text_input_started = ui_text_input_started,
+          .saving_remaining = saving_remaining,
+          .current_character_folder = current_character_folder,
+          .current_character_name = current_character_name,
+          .current_area_display_name = [&]() { return current_area_display_name(); },
+          .current_time_played = [&]() { return current_time_played(); },
+          .build_save_game = [&]() { return build_save_game(); },
       };
-      const auto open_save_screen = [&]() {
-        try {
-          const auto documents_root = dao::content::portable_documents_root();
-          const auto slots = dao::content::discover_save_slots(documents_root);
-          save_menu_state.populate_for_save(slots, current_character_folder,
-                                            current_character_name,
-                                            current_area_display_name(),
-                                            current_time_played());
-          clear_pause_hover();
-          game_menu.screen = dao::ui::GameMenuScreen::SaveSelect;
-          ui_dirty = true;
-          std::printf("menu: Save Game (%s, %s)\n", current_character_folder.c_str(),
-                      current_area_display_name().c_str());
-        } catch (const std::exception& error) {
-          std::printf("menu: cannot open save list: %s\n", error.what());
-        }
-        std::fflush(stdout);
-      };
-      const auto open_load_screen = [&]() {
-        try {
-          const auto documents_root = dao::content::portable_documents_root();
-          const auto slots = dao::content::discover_save_slots(documents_root);
-          // Saves belong to the character that created them: the in-game load
-          // list only offers this character's own slots.
-          std::vector<dao::content::SaveSlotInfo> own;
-          for (const auto& slot : slots) {
-            if (slot.character_folder == current_character_folder) {
-              own.push_back(slot);
-            }
-          }
-          save_menu_state.mode = dao::ui::SaveMenuMode::Load;
-          save_menu_state.populate(own);
-          clear_pause_hover();
-          game_menu.screen = dao::ui::GameMenuScreen::LoadSelect;
-          ui_dirty = true;
-          std::printf("menu: Load Game (%zu save(s))\n", own.size());
-        } catch (const std::exception& error) {
-          std::printf("menu: cannot open load list: %s\n", error.what());
-        }
-        std::fflush(stdout);
-      };
-      const auto open_name_prompt = [&](bool new_slot, const std::filesystem::path& target_path,
+      const auto clear_pause_hover = [&]() { menu_clear_pause_hover(menu_save_state); };
+      const auto open_save_screen = [&]() { menu_open_save_screen(menu_save_state); };
+      const auto open_load_screen = [&]() { menu_open_load_screen(menu_save_state); };
+      const auto open_name_prompt = [&](bool new_slot,
+                                        const std::filesystem::path& target_path,
                                         const std::string& default_name, bool overwrite) {
-        pending_save_new = new_slot;
-        pending_save_slot = target_path.string();
-        game_menu.name_input = default_name;
-        game_menu.overwrite_prompt = overwrite;
-        game_menu.modal_focus = 0;
-        game_menu.screen = dao::ui::GameMenuScreen::SaveName;
-        ui_dirty = true;
-        if (std::getenv("DAO_SIM_INPUT") == nullptr) {
-          SDL_StartTextInput();
-          ui_text_input_started = true;
-        }
-        std::printf("menu: name save prompt default='%s'\n", default_name.c_str());
-        std::fflush(stdout);
+        menu_open_name_prompt(menu_save_state, new_slot, target_path, default_name, overwrite);
       };
-      const auto next_manual_slot = [&]() -> std::string {
-        const auto documents_root = dao::content::portable_documents_root();
-        const auto saves_dir = documents_root / "Characters" / current_character_folder / "Saves";
-        int maximum = 0;
-        std::error_code error;
-        if (std::filesystem::is_directory(saves_dir, error)) {
-          for (const auto& entry : std::filesystem::directory_iterator(saves_dir, error)) {
-            if (!std::filesystem::is_regular_file(entry.path() / "savegame.das", error) ||
-                error) {
-              continue;
-            }
-            const std::string name = entry.path().filename().string();
-            const auto underscore = name.rfind('_');
-            if (underscore == std::string::npos) {
-              continue;
-            }
-            const std::string suffix = name.substr(underscore + 1);
-            if (!suffix.empty() &&
-                std::all_of(suffix.begin(), suffix.end(),
-                            [](unsigned char c) { return std::isdigit(c) != 0; })) {
-              maximum = std::max(maximum, std::stoi(suffix));
-            }
-          }
-        }
-        return "Slot_" + std::to_string(maximum + 1);
-      };
-      const auto perform_save = [&]() {
-        std::filesystem::path target_path;
-        if (pending_save_new || pending_save_slot.empty()) {
-          const auto documents_root = dao::content::portable_documents_root();
-          target_path = dao::content::portable_save_path(current_character_folder,
-                                                         next_manual_slot(), documents_root);
-        } else {
-          target_path = pending_save_slot;
-        }
-        std::error_code error;
-        std::filesystem::create_directories(target_path.parent_path(), error);
-        auto model = build_save_game();
-        if (!model) {
-          std::printf("menu: cannot build save model\n");
-          std::fflush(stdout);
-          return false;
-        }
-        const bool from_scratch = !loaded_save;
-        const dao::content::SaveMetadata metadata =
-            model->metadata.value_or(dao::content::SaveMetadata{});
-        try {
-          std::size_t written = 0;
-          bool xml_copied = false;
-          if (from_scratch) {
-            written = dao::content::write_new_save(target_path, {}, *model, metadata);
-          } else {
-            const std::filesystem::path base =
-                load_save_path.empty() ? target_path : std::filesystem::path(load_save_path);
-            written = dao::content::write_save(base, target_path, *model);
-            // Keep the sibling .met in sync with the typed save name and
-            // current area/time while preserving the base's other metadata.
-            const auto meta_bytes = dao::content::build_metadata_bytes(metadata);
-            std::ofstream meta_handle(target_path.string() + ".met",
-                                      std::ios::binary | std::ios::trunc);
-            if (meta_handle) {
-              meta_handle.write(reinterpret_cast<const char*>(meta_bytes.data()),
-                                static_cast<std::streamsize>(meta_bytes.size()));
-            }
-            xml_copied = dao::content::copy_character_xml_for(base, target_path);
-          }
-          if (from_scratch) {
-            // The session now has a base save for subsequent overwrites.
-            loaded_save = *model;
-            load_save_path = target_path.string();
-          }
-          std::printf("menu: saving '%s' -> %s (%zu bytes, %s save, character XML %s)\n",
-                      game_menu.name_input.c_str(), target_path.string().c_str(), written,
-                      from_scratch ? "new from-scratch" : "patched",
-                      xml_copied ? "copied" : "not present");
-          std::fflush(stdout);
-          return true;
-        } catch (const std::exception& error_save) {
-          std::printf("menu: save failed: %s\n", error_save.what());
-          std::fflush(stdout);
-          return false;
-        }
-      };
-      const auto begin_saving_overlay = [&]() {
-        stop_ui_text_input();
-        game_menu.screen = dao::ui::GameMenuScreen::Saving;
-        saving_remaining = 0.8;
-        ui_dirty = true;
-      };
-      const auto leave_name_prompt = [&]() {
-        stop_ui_text_input();
-        game_menu.screen = dao::ui::GameMenuScreen::SaveSelect;
-        ui_dirty = true;
-      };
-      const auto resume_from_menu = [&]() {
-        stop_ui_text_input();
-        game_menu.resume();
-        ui_dirty = true;
-        std::printf("menu: resumed\n");
-        std::fflush(stdout);
-      };
+      const auto perform_save = [&]() { return menu_perform_save(menu_save_state); };
+      const auto begin_saving_overlay = [&]() { menu_begin_saving_overlay(menu_save_state); };
+      const auto leave_name_prompt = [&]() { menu_leave_name_prompt(menu_save_state); };
+      const auto resume_from_menu = [&]() { menu_resume_from_menu(menu_save_state); };
       std::function<void(int)> activate_pause;
       std::function<void()> activate_save_row;
       std::function<void()> activate_exit_choice;
