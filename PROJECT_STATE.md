@@ -27,7 +27,9 @@ Completed phase narratives and the full historical state were moved to
   and `sanitizers` (Clang with `DAO_SANITIZERS=ON DAO_FUZZERS=ON`: build,
   ctest 52/52 including the 8 fuzz smoke cases). Dependencies: SDL2, FreeType,
   Vulkan/glslc, FFmpeg and `libclang-rt-dev`; GPU tests skip cleanly without a
-  device.
+  device. The repository is SHA-256 (`extensions.objectFormat=sha256`), so
+  `.github/workflows/ci.yml` uses `actions/checkout@v7` (v6.0.3+ is required
+  for 64-hex commits); details `docs/native/phase-57-ci-sha256-checkout.md`.
 - Sanitizers/fuzzers: `-DDAO_SANITIZERS=ON` enables ASan + UBSan (Jolt RTTI is
   enabled for UBSan `vptr`); `-DDAO_FUZZERS=ON` requires Clang and builds
   coverage-instrumented `dao_fuzz_core` plus `fuzz_container`, `fuzz_gff3`,
@@ -257,6 +259,7 @@ and next checks. Additional open items:
   `docs/native/phase-54-test-support.md`,
   `docs/native/phase-55-parallel-sweeps.md`,
   `docs/native/phase-56-cleanups.md`,
+  `docs/native/phase-57-ci-sha256-checkout.md`,
   `docs/reverse-engineering/phase-56-origin-tables.md`,
   `docs/milestones.md`, `docs/divergences.md`,
   `docs/native/phase-47-new-game-intro.md`,

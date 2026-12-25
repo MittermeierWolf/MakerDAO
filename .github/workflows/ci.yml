@@ -1,5 +1,8 @@
 name: CI
 
+# This repository uses SHA-256 object IDs. actions/checkout must be v6.0.3+
+# (v7) so its local git repo is initialised with the matching object format;
+# v4 runs plain `git init` (SHA-1) and cannot fetch 64-hex commit SHAs.
 on:
   push:
   pull_request:
@@ -19,7 +22,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.10
         uses: actions/setup-python@v5
@@ -68,7 +71,7 @@ jobs:
       CXX: clang++
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.10
         uses: actions/setup-python@v5
