@@ -17,3 +17,6 @@
 #include "viewer/dialogue.hpp"
 #include "viewer/hud.hpp"
 #include "viewer/input.hpp"
+#include "viewer/options.hpp"
+#include "viewer/ambient.hpp"
+#include "viewer/cut_binding.hpp"

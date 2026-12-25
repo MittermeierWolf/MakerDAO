@@ -86,389 +86,91 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     std::cerr << "dao-area-view: install root not found: " << root << '\n';
     co_return 2;
   }
-  std::string area_name;
-  // ``--load-save <savegame.das>`` seeds the run from a real DAO save: area,
-  // player position/orientation/placeholder template, plot words and door states.
-  std::string character_folder;
-  std::string load_save_path;
-  std::string save_out_path;
-  std::string save_slot;
-  // ``--waypoint <tag>`` places the player on that ARE waypoint; area transitions
-  // pass the destination waypoint from the script's DoAreaTransition call.
-  std::string spawn_waypoint;
-  // ``--use <tag>`` runs that placeable's USE event script and exits; if the script
-  // asks for a transition the host reloads the destination (headless verification).
-  std::string use_object_tag;
-  std::string output;
-  int limit = 40;
-  bool limit_given = false;
-  int width = 1024;
-  int height = 768;
-  float distance = 6.0F;
-  bool distance_given = false;
-  int supersample = 1;
-  std::string tag_filter;
-  std::vector<std::array<double, 2>> floor_probes;
-  int walk_test_steps = 0;
-  std::optional<std::array<double, 4>> path_query;
+  OptionParseResult parsed_options = parse_viewer_options(argc, argv);
+  if (!parsed_options.ok) {
+    std::cerr << parsed_options.error;
+    co_return parsed_options.status;
+  }
+  ViewerOptions& options = parsed_options.options;
+  auto& area_name = options.area_name;
+  auto& character_folder = options.character_folder;
+  auto& load_save_path = options.load_save_path;
+  auto& save_out_path = options.save_out_path;
+  auto& save_slot = options.save_slot;
+  auto& spawn_waypoint = options.spawn_waypoint;
+  auto& use_object_tag = options.use_object_tag;
+  auto& output = options.output;
+  auto& limit = options.limit;
+  auto& limit_given = options.limit_given;
+  auto& width = options.width;
+  auto& height = options.height;
+  auto& distance = options.distance;
+  auto& distance_given = options.distance_given;
+  auto& supersample = options.supersample;
+  auto& tag_filter = options.tag_filter;
+  auto& floor_probes = options.floor_probes;
+  auto& walk_test_steps = options.walk_test_steps;
+  auto& path_query = options.path_query;
+  auto& render_props = options.render_props;
+  auto& render_rooms = options.render_rooms;
+  auto& scene_flags_explicit = options.scene_flags_explicit;
+  auto& eye_view = options.eye_view;
+  auto& room_radius = options.room_radius;
+  auto& look_at = options.look_at;
+  auto& has_look_at = options.has_look_at;
+  auto& yaw_override = options.yaw_override;
+  auto& has_yaw = options.has_yaw;
+  auto& pitch_override = options.pitch_override;
+  auto& has_pitch = options.has_pitch;
+  auto& exclude_models = options.exclude_models;
+  auto& debug_ids = options.debug_ids;
+  auto& use_vulkan = options.use_vulkan;
+  auto& present_to_window = options.present_to_window;
+  auto& debug_options = options.debug_options;
+  auto& debug_noclip = options.debug_noclip;
+  auto& fly_camera = options.fly_camera;
+  auto& tile_shrink = options.tile_shrink;
+  auto& show_markers = options.show_markers;
+  auto& dump_every = options.dump_every;
+  auto& walk_camera = options.walk_camera;
+  auto& interactive = options.interactive;
+  auto& frames = options.frames;
+  auto& fps_arg = options.fps_arg;
+  auto& auto_forward = options.auto_forward;
+  auto& room_scale = options.room_scale;
+  auto& exclude_flags = options.exclude_flags;
+  auto& anim_name = options.anim_name;
+  auto& anim_time = options.anim_time;
+  auto& idle = options.idle;
+  auto& cut_name = options.cut_name;
+  auto& cut_time = options.cut_time;
+  auto& conversation_turn_offset = options.conversation_turn_offset;
+  auto& cut_requested = options.cut_requested;
+  auto& cut_once = options.cut_once;
+  auto& cut_hud_requested = options.cut_hud_requested;
+  auto& apply_cut_final_name = options.apply_cut_final_name;
+  auto& opening_talk_tags = options.opening_talk_tags;
+  auto& plot_overrides = options.plot_overrides;
+  auto& cut_frames = options.cut_frames;
+  auto& cut_fps = options.cut_fps;
+  auto& cut_subtitles = options.cut_subtitles;
+  auto& subtitles_level = options.subtitles_level;
+  auto& cut_roles = options.cut_roles;
+  auto& party_templates = options.party_templates;
+  auto& requested_owner = options.requested_owner;
+  auto& player_template = options.player_template;
+  auto& player_morph = options.player_morph;
+  auto& hero_gender = options.hero_gender;
+  auto& hero_race = options.hero_race;
+  auto& hero_class = options.hero_class;
+  auto& talk_requested = options.talk_requested;
+  auto& talk_advance = options.talk_advance;
+  auto& talk_start_node = options.talk_start_node;
+  auto& font_path = options.font_path;
+  auto& font_disabled = options.font_disabled;
+  auto& no_hud = options.no_hud;
   // Accumulated across the area's rooms and placements; a run normally visits one.
   CollisionSoup collision;
-  bool render_props = false;
-  bool render_rooms = false;
-  /// Whether the caller chose the scene layers explicitly; interactive play
-  /// defaults to rooms + props so the area is not just floating actors.
-  bool scene_flags_explicit = false;
-  bool eye_view = false;
-  float room_radius = 0.0F;
-  std::array<double, 3> look_at{0.0, 0.0, 0.0};
-  bool has_look_at = false;
-  double yaw_override = 0.6;
-  bool has_yaw = false;
-  double pitch_override = 0.35;
-  bool has_pitch = false;
-  std::vector<std::string> exclude_models;
-  bool debug_ids = false;
-  bool use_vulkan = false;
-  bool present_to_window = false;
-  // Debug-only controls. ``--debug`` unlocks the N noclip toggle; ``--debug-noclip``
-  // also starts in noclip. Normal play never exposes the toggle.
-  bool debug_options = false;
-  bool debug_noclip = false;
-  bool fly_camera = true;
-  double tile_shrink = 1.0;
-  bool show_markers = false;
-  int dump_every = 0;
-  bool walk_camera = false;
-  bool interactive = false;
-  int frames = 0;
-  int fps_arg = -1;
-  bool auto_forward = false;
-  double room_scale = 1.0;
-  std::vector<std::int64_t> exclude_flags;
-  std::string anim_name;
-  double anim_time = 0.0;
-  bool idle = false;
-  // ``--cut <name.cut> --cut-time T`` renders one cutscene frame: the authored
-  // camera, the cut actors that map to area creatures, and their active clips.
-  std::string cut_name;
-  double cut_time = 0.0;
-  // Conversation::cameraTurnOffset handed into the cut (degrees, scaled by
-  // (1 - t/3) on the active camera while t <= 3 and handed back with shake).
-  std::array<double, 3> conversation_turn_offset{0.0, 0.0, 0.0};
-  bool cut_requested = false;
-  bool cut_once = false;
-  bool cut_hud_requested = false;
-  std::string apply_cut_final_name;
-  std::vector<std::string> opening_talk_tags;
-  std::vector<std::pair<std::string, int>> plot_overrides;
-  int cut_frames = 1;
-  double cut_fps = 10.0;
-  bool cut_subtitles = false;
-  // ClientOptions.GameOptions.SubtitlesLevel (CClientOptions registers default 0):
-  // 0 = No Subtitles, 1 = Conversations Only, 2 = Conversations and Ambient Dialogues.
-  int subtitles_level = 0;
-  // ``--cut-role <tag|role>=<utc>`` spawns a cut role actor (e.g. PLAYER) from
-  // that creature template; repeatable.
-  std::vector<std::pair<std::string, std::string>> cut_roles;
-  // ``--part:`` active party in engine slot order (``CCParty::activePartyIds``):
-  // slot 0 is the leader/PLAYER template, slots 1.. are companions used for
-  // ``HENCH:<resname>`` (scans from slot 1 by creature tag) and
-  // ``HENCHMAN <n>`` (slot n).  ``--player`` overrides the slot-0 template.
-  std::vector<std::string> party_templates;
-  // ``--owner <tag|utc>`` resolves the conversation owner explicitly (tag of
-  // an area creature, else a .utc template); empty keeps the nearest-creature
-  // fallback when the conversation owner is not available.
-  std::string requested_owner;
-  // ``--player <utc>`` spawns the origin's creature as the visible walking body
-  // (``player_placeholder_human_m`` etc); empty keeps the old camera-only view.
-  std::string player_template;
-  // ``--player-morph <mop|mor>`` overrides the template's head recipe; the
-  // character-creator presets (``HM_CPS_P01.mop`` etc) carry their own hair,
-  // face textures and facial-hair weights.
-  std::string player_morph;
-  // Hero generation flags for dialogue line plot conditions
-  // (gen00pt_class_race_gend: GEN_GENDER_FEMALE=259, GEN_GENDER_MALE=260,
-  // GEN_RACE_DWARF=261, GEN_RACE_ELF=262, GEN_RACE_HUMAN=263,
-  // GEN_CLASS_MAGE=256, GEN_CLASS_ROGUE=257, GEN_CLASS_WARRIOR=258). Empty
-  // gender/race are inferred from the --player template name; class defaults
-  // to warrior. ``--hero-*`` overrides them for testing other characters.
-  std::string hero_gender;
-  std::string hero_race;
-  std::string hero_class = "warrior";
-  // ``--talk`` starts the conversation with the nearest creature that has one, and
-  // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
-  // verified in a still frame without a keyboard.
-  bool talk_requested = false;
-  int talk_advance = 0;
-  int talk_start_node = 0;
-  // Overlay typeface: empty means "find a system font"; ``--no-font`` keeps the bitmap font.
-  std::string font_path;
-  bool font_disabled = false;
-  bool no_hud = std::getenv("DAO_NO_HUD") != nullptr;
-  for (int index = 2; index < argc; ++index) {
-    const std::string_view argument = argv[index];
-    if (argument == "--area" && index + 1 < argc) {
-      area_name = argv[++index];
-    } else if (argument == "--load-save" && index + 1 < argc) {
-      load_save_path = argv[++index];
-    } else if (argument == "--character" && index + 1 < argc) {
-      character_folder = argv[++index];
-    } else if (argument == "--save-out" && index + 1 < argc) {
-      save_out_path = argv[++index];
-    } else if (argument == "--save-slot" && index + 1 < argc) {
-      save_slot = argv[++index];
-    } else if (argument == "--waypoint" && index + 1 < argc) {
-      spawn_waypoint = argv[++index];
-    } else if (argument == "--use" && index + 1 < argc) {
-      use_object_tag = argv[++index];
-    } else if (argument == "--props") {
-      render_props = true;
-      scene_flags_explicit = true;
-    } else if (argument == "--rooms") {
-      render_rooms = true;
-      scene_flags_explicit = true;
-    } else if (argument == "--creatures-only") {
-      // Opt out of the interactive default (rooms + props): draw only the
-      // placed actors, like the non-interactive --offscreen validation renders.
-      scene_flags_explicit = true;
-    } else if (argument == "--eye") {
-      eye_view = true;
-    } else if (argument == "--yaw" && index + 1 < argc) {
-      yaw_override = std::stod(argv[++index]);
-      has_yaw = true;
-    } else if (argument == "--pitch" && index + 1 < argc) {
-      pitch_override = std::stod(argv[++index]);
-      has_pitch = true;
-    } else if (argument == "--room-scale" && index + 1 < argc) {
-      room_scale = std::stod(argv[++index]);
-    } else if (argument == "--exclude-flag" && index + 1 < argc) {
-      exclude_flags.push_back(std::stoll(argv[++index]));
-    } else if (argument == "--interior") {
-      // Exterior dressing that the room layouts also place indoors. No field in
-      // the data says "interior": RML model rows only carry position, orientation,
-      // scale, model id, two file names, a bounds sphere and a flag (``3109``,
-      // values 0/2); ARL rooms only carry id, file and bounds; the ARE has no such
-      // key either. ``3109 == 2`` selects FX, snow and wall hangings, so it reads
-      // as an effect/shadow bit, not indoor/outdoor. Filtering by name is
-      // therefore a heuristic and is labelled as one.
-      for (const char* needle : {"snow", "icicle", "treeline", "fxe_", "snowpack"}) {
-        exclude_models.emplace_back(needle);
-      }
-    } else if (argument == "--backend" && index + 1 < argc) {
-      const std::string value = argv[++index];
-      use_vulkan = value == "vulkan";
-    } else if (argument == "--walk") {
-      walk_camera = true;
-      interactive = true;
-    } else if (argument == "--fly") {
-      fly_camera = true;
-      interactive = true;
-    } else if (argument == "--present") {
-      present_to_window = true;
-      use_vulkan = true;
-    } else if (argument == "--debug") {
-      debug_options = true;
-    } else if (argument == "--debug-noclip") {
-      debug_options = true;
-      debug_noclip = true;
-    } else if (argument == "--interactive") {
-      interactive = true;
-    } else if (argument == "--font" && index + 1 < argc) {
-      font_path = argv[++index];
-    } else if (argument == "--no-font") {
-      font_disabled = true;
-    } else if (argument == "--no-hud") {
-      no_hud = true;
-    } else if (argument == "--talk") {
-      talk_requested = true;
-    } else if (argument == "--talk-node" && index + 1 < argc) {
-      talk_start_node = std::stoi(argv[++index]);
-      talk_requested = true;
-    } else if (argument == "--talk-advance" && index + 1 < argc) {
-      talk_advance = std::stoi(argv[++index]);
-      talk_requested = true;
-    } else if (argument == "--markers") {
-      show_markers = true;
-    } else if (argument == "--tile-shrink" && index + 1 < argc) {
-      tile_shrink = std::stod(argv[++index]);
-    } else if (argument == "--dump-every" && index + 1 < argc) {
-      dump_every = std::stoi(argv[++index]);
-    } else if (argument == "--frames" && index + 1 < argc) {
-      frames = std::stoi(argv[++index]);
-    } else if (argument == "--fps" && index + 1 < argc) {
-      fps_arg = std::stoi(argv[++index]);  // 0 = unlimited, default 60 (0 when presenting)
-    } else if (argument == "--auto-forward") {
-      auto_forward = true;
-    } else if (argument == "--debug-ids") {
-      debug_ids = true;
-    } else if (argument == "--exclude" && index + 1 < argc) {
-      exclude_models.emplace_back(argv[++index]);
-    } else if (argument == "--at" && index + 3 < argc) {
-      look_at = {std::stod(argv[++index]), std::stod(argv[++index]), std::stod(argv[++index])};
-      has_look_at = true;
-    } else if (argument == "--room-radius" && index + 1 < argc) {
-      room_radius = std::stof(argv[++index]);
-    } else if (argument == "--path" && index + 4 < argc) {
-      path_query = {std::stod(argv[++index]), std::stod(argv[++index]), std::stod(argv[++index]),
-                    std::stod(argv[++index])};
-    } else if (argument == "--walk-test" && index + 1 < argc) {
-      walk_test_steps = std::stoi(argv[++index]);
-    } else if (argument == "--floor" && index + 2 < argc) {
-      floor_probes.push_back({std::stod(argv[++index]), std::stod(argv[++index])});
-    } else if (argument == "--tag" && index + 1 < argc) {
-      tag_filter = argv[++index];
-    } else if (argument == "--limit" && index + 1 < argc) {
-      limit = std::stoi(argv[++index]);
-      limit_given = true;
-    } else if (argument == "--offscreen" && index + 1 < argc) {
-      output = argv[++index];
-    } else if (argument == "--width" && index + 1 < argc) {
-      width = std::stoi(argv[++index]);
-    } else if (argument == "--height" && index + 1 < argc) {
-      height = std::stoi(argv[++index]);
-    } else if (argument == "--distance" && index + 1 < argc) {
-      distance = std::stof(argv[++index]);
-      distance_given = true;
-    } else if (argument == "--supersample" && index + 1 < argc) {
-      supersample = std::max(1, std::stoi(argv[++index]));
-    } else if (argument == "--idle") {
-      idle = true;
-    } else if (argument == "--player" && index + 1 < argc) {
-      player_template = argv[++index];
-    } else if (argument == "--player-morph" && index + 1 < argc) {
-      player_morph = argv[++index];
-    } else if (argument == "--hero-gender" && index + 1 < argc) {
-      const std::string value = lower_text(argv[++index]);
-      if (value == "m" || value == "male" || value == "1") {
-        hero_gender = "male";
-      } else if (value == "f" || value == "female" || value == "0") {
-        hero_gender = "female";
-      } else {
-        std::cerr << "dao-area-view: --hero-gender expects male|female\n";
-        co_return 2;
-      }
-    } else if (argument == "--hero-race" && index + 1 < argc) {
-      const std::string value = lower_text(argv[++index]);
-      if (value == "human" || value == "elf" || value == "dwarf") {
-        hero_race = value;
-      } else {
-        std::cerr << "dao-area-view: --hero-race expects human|elf|dwarf\n";
-        co_return 2;
-      }
-    } else if (argument == "--hero-class" && index + 1 < argc) {
-      const std::string value = lower_text(argv[++index]);
-      if (value == "warrior" || value == "rogue" || value == "mage") {
-        hero_class = value;
-      } else {
-        std::cerr << "dao-area-view: --hero-class expects warrior|rogue|mage\n";
-        co_return 2;
-      }
-    } else if (argument == "--anim" && index + 1 < argc) {
-      anim_name = argv[++index];
-    } else if (argument == "--time" && index + 1 < argc) {
-      anim_time = std::stod(argv[++index]);
-    } else if (argument == "--cut" && index + 1 < argc) {
-      cut_name = argv[++index];
-      cut_requested = true;
-    } else if (argument == "--cut") {
-      // handled above
-    } else if (argument == "--cut-once") {
-      cut_once = true;
-    } else if (argument == "--cut-hud") {
-      cut_hud_requested = true;
-    } else if (argument == "--apply-cut-final" && index + 1 < argc) {
-      apply_cut_final_name = argv[++index];
-    } else if (argument == "--opening-talk" && index + 1 < argc) {
-      opening_talk_tags.push_back(argv[++index]);
-    } else if (argument == "--opening-talk-next" && index + 1 < argc) {
-      opening_talk_tags.push_back(argv[++index]);
-    } else if (argument == "--plot" && index + 2 < argc) {
-      const std::string guid = argv[++index];
-      const int flag = std::atoi(argv[++index]);
-      plot_overrides.emplace_back(guid, flag);
-    } else if (argument == "--cut-time" && index + 1 < argc) {
-      cut_time = std::stod(argv[++index]);
-    } else if (argument == "--cut-frames" && index + 1 < argc) {
-      cut_frames = std::max(1, std::stoi(argv[++index]));
-    } else if (argument == "--cut-fps" && index + 1 < argc) {
-      cut_fps = std::max(0.001, std::stod(argv[++index]));
-    } else if (argument == "--cut-subtitles") {
-      cut_subtitles = true;
-    } else if (argument == "--subtitles" && index + 1 < argc) {
-      const std::string value = argv[++index];
-      if (value == "0" || value == "none" || value == "no" || value == "off") {
-        subtitles_level = 0;
-      } else if (value == "1" || value == "conversations" || value == "conversation" ||
-                 value == "dialog" || value == "on") {
-        subtitles_level = 1;
-      } else if (value == "2" || value == "all" || value == "ambient" || value == "full") {
-        subtitles_level = 2;
-      } else {
-        std::cerr << "dao-area-view: --subtitles expects 0|1|2 "
-                     "(none / conversations / conversations+ambient)\n";
-        co_return 2;
-      }
-    } else if (argument == "--conversation-turn-offset" && index + 1 < argc) {
-      const std::string text = argv[++index];
-      if (std::sscanf(text.c_str(), "%lf,%lf,%lf", &conversation_turn_offset[0],
-                      &conversation_turn_offset[1], &conversation_turn_offset[2]) != 3) {
-        std::cerr << "dao-area-view: --conversation-turn-offset expects x,y,z\n";
-        co_return 2;
-      }
-    } else if (argument == "--cut-role" && index + 1 < argc) {
-      const std::string spec = argv[++index];
-      const auto equals = spec.find('=');
-      if (equals == std::string::npos || equals == 0 || equals + 1 >= spec.size()) {
-        std::cerr << "dao-area-view: --cut-role expects <tag|role>=<utc>\n";
-        co_return 2;
-      }
-      cut_roles.emplace_back(spec.substr(0, equals), spec.substr(equals + 1));
-    } else if (argument == "--party") {
-      if (index + 1 >= argc || std::string_view(argv[index + 1]).starts_with("--")) {
-        std::cerr << "dao-area-view: --party expects a comma-separated active party in slot "
-                     "order, e.g. --party player_placeholder_human_m,gen00fl_alistair,"
-                     "gen00fl_dog (slot 0 is the leader; companions start at slot 1)\n";
-        co_return 2;
-      }
-      std::string spec = argv[++index];
-      std::size_t start = 0;
-      while (start <= spec.size()) {
-        const std::size_t comma = spec.find(',', start);
-        std::string entry = spec.substr(start, comma == std::string::npos
-                                                    ? std::string::npos
-                                                    : comma - start);
-        while (!entry.empty() && (entry.front() == ' ' || entry.front() == '\t')) {
-          entry.erase(entry.begin());
-        }
-        while (!entry.empty() && (entry.back() == ' ' || entry.back() == '\t')) {
-          entry.pop_back();
-        }
-        if (entry.size() > 4 && lower_text(entry.substr(entry.size() - 4)) == ".utc") {
-          entry.resize(entry.size() - 4);
-        }
-        if (!entry.empty()) {
-          party_templates.push_back(entry);
-        }
-        if (comma == std::string::npos) {
-          break;
-        }
-        start = comma + 1;
-      }
-    } else if (argument == "--owner" && index + 1 < argc) {
-      requested_owner = argv[++index];
-      while (!requested_owner.empty() &&
-             (requested_owner.back() == '\0' || requested_owner.back() == ' ')) {
-        requested_owner.pop_back();
-      }
-      if (requested_owner.size() > 4 &&
-          lower_text(requested_owner.substr(requested_owner.size() - 4)) == ".utc") {
-        requested_owner.resize(requested_owner.size() - 4);
-      }
-    } else {
-      std::cerr << "dao-area-view: unknown argument " << argument << '\n';
-      co_return 2;
-    }
-  }
   std::optional<dao::content::SaveGame> loaded_save;
   std::optional<double> loaded_yaw;
   bool cut_hud_visible = cut_hud_requested || std::getenv("DAO_CUT_HUD") != nullptr;
@@ -825,219 +527,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     const auto appearances = AppearanceTable::parse(appearance_bytes, "apr_base.gda");
     VariationTables tables(manager);
 
-    // Ambient idle patterns: the ARE object's own VarTable carries
-    // AMBIENT_ANIM_PATTERN (bhn100ar_castle_cousland: Duncan 19 arms_crossed,
-    // father 34 hands_behind_back, Howe 11 arms_crossed, guards 24/28/29, ...),
-    // overriding the shared .utc template which leaves it at 0. Pattern rows
-    // live in ambient_anim_patterns.gda and resolve through anim_base.gda and
-    // humanoid.anb below; 0 falls back to the base standing idle (mh_m.p.ani).
+    AmbientAnimations ambient_animations(manager);
     std::map<std::string, dao::world::Animation> idle_cache;
-    const auto idle_for = [&](std::string_view tag) -> std::pair<std::string, double> {
-      // Default standing behaviour when no AMBIENT_ANIM_PATTERN resolves:
-      // anim_base row 1 ("pause", mh_m.p.ani), the male/female standing idle
-      // loop. Do not substitute the cs_crowd clips here: their loops include a
-      // foot-shift/step motion that the shipped area data does not ask for.
-      std::uint64_t hash = 1469598103934665603ULL;
-      for (const char character : tag) {
-        hash ^= static_cast<std::uint8_t>(character);
-        hash *= 1099511628211ULL;
-      }
-      const double phase = static_cast<double>((hash >> 8) % 6000ULL) / 1000.0;
-      return {std::string("mh_m.p.ani"), phase};
-    };
-    if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
-      std::printf("viewer-trace: after ambient setup\n");
-      std::fflush(stdout);
-    }
-    // Real ambient animation patterns: AMBIENT_ANIM_PATTERN in a creature
-    // template's VarTable indexes ambient_anim_patterns.gda, whose anim ids
-    // index anim_base.gda (type 5 = loop, tree name, next id); humanoid.anb
-    // maps each tree name to its .ani clip. Patterns like `praying` (32) and
-    // `sit_on_ground` (23) resolve through enter/loop chains.
-    struct AmbientPatternRow {
-      int type = 0;
-      std::vector<double> values;
-    };
-    struct AmbientAnimRow {
-      int type = 0;
-      int next = 0;
-      std::string tree;
-    };
-    std::map<int, AmbientPatternRow> ambient_patterns;
-    std::map<int, AmbientAnimRow> ambient_anims;
-    std::map<std::string, std::string> humanoid_clips;
-    {
-      const auto value_double = [](const dao::gff4::Value4& v) -> double {
-        if (v.kind == dao::gff4::ValueKind::number) return v.number;
-        if (v.kind == dao::gff4::ValueKind::integer) return static_cast<double>(v.integer);
-        if (v.kind == dao::gff4::ValueKind::numbers && !v.numbers.empty()) {
-          return v.numbers.front();
-        }
-        return 0.0;
-      };
-      const auto trim_text = [](std::string text) {
-        const auto nul = text.find('\0');
-        if (nul != std::string::npos) text.resize(nul);
-        while (!text.empty() && (text.back() == '\0' || text.back() == ' ')) {
-          text.pop_back();
-        }
-        return text;
-      };
-      std::vector<std::byte> pattern_bytes;
-      if (la_read_payload_non_v22(manager, "ambient_anim_patterns.gda", pattern_bytes)) {
-        try {
-          const auto document =
-              dao::gff4::parse_gff4(pattern_bytes, "ambient_anim_patterns.gda", 1'000'000);
-          if (document.top_level) {
-            if (const auto* rows_field = document.top_level->get(10003);
-                rows_field != nullptr && rows_field->value.kind == dao::gff4::ValueKind::list) {
-              for (const auto& row_value : rows_field->value.list) {
-                if (row_value.kind != dao::gff4::ValueKind::struct_value || !row_value.structure) {
-                  continue;
-                }
-                const auto& row = *row_value.structure;
-                const auto* id_field = row.get(10005);
-                if (id_field == nullptr ||
-                    id_field->value.kind != dao::gff4::ValueKind::integer) {
-                  continue;
-                }
-                AmbientPatternRow entry;
-                if (const auto* type_field = row.get(10007);
-                    type_field != nullptr &&
-                    type_field->value.kind == dao::gff4::ValueKind::integer) {
-                  entry.type = static_cast<int>(type_field->value.integer);
-                }
-                const auto* count_field = row.get(10008);
-                const int count =
-                    count_field != nullptr &&
-                            count_field->value.kind == dao::gff4::ValueKind::integer
-                        ? static_cast<int>(count_field->value.integer)
-                        : 0;
-                for (int offset = 0; offset < 13; ++offset) {
-                  const auto* value_field = row.get(static_cast<std::uint32_t>(10009 + offset));
-                  if (value_field == nullptr) {
-                    break;
-                  }
-                  if (offset >= count) {
-                    break;
-                  }
-                  entry.values.push_back(value_double(value_field->value));
-                }
-                ambient_patterns.emplace(static_cast<int>(id_field->value.integer),
-                                         std::move(entry));
-              }
-            }
-          }
-        } catch (const std::exception&) {
-          ambient_patterns.clear();
-        }
-      }
-      std::vector<std::byte> anim_bytes;
-      if (la_read_payload_non_v22(manager, "anim_base.gda", anim_bytes)) {
-        try {
-          const auto document = dao::gff4::parse_gff4(anim_bytes, "anim_base.gda", 1'000'000);
-          if (document.top_level) {
-            if (const auto* rows_field = document.top_level->get(10003);
-                rows_field != nullptr && rows_field->value.kind == dao::gff4::ValueKind::list) {
-              for (const auto& row_value : rows_field->value.list) {
-                if (row_value.kind != dao::gff4::ValueKind::struct_value || !row_value.structure) {
-                  continue;
-                }
-                const auto& row = *row_value.structure;
-                const auto* id_field = row.get(10005);
-                if (id_field == nullptr ||
-                    id_field->value.kind != dao::gff4::ValueKind::integer) {
-                  continue;
-                }
-                AmbientAnimRow entry;
-                if (const auto* type_field = row.get(10008);
-                    type_field != nullptr &&
-                    type_field->value.kind == dao::gff4::ValueKind::integer) {
-                  entry.type = static_cast<int>(type_field->value.integer);
-                }
-                if (const auto* tree_field = row.get(10009);
-                    tree_field != nullptr &&
-                    tree_field->value.kind == dao::gff4::ValueKind::text) {
-                  entry.tree = trim_text(tree_field->value.text);
-                }
-                if (const auto* next_field = row.get(10012);
-                    next_field != nullptr &&
-                    next_field->value.kind == dao::gff4::ValueKind::integer) {
-                  entry.next = static_cast<int>(next_field->value.integer);
-                }
-                ambient_anims.emplace(static_cast<int>(id_field->value.integer), std::move(entry));
-              }
-            }
-          }
-        } catch (const std::exception&) {
-          ambient_anims.clear();
-        }
-      }
-      std::vector<std::byte> humanoid_bytes;
-      if (la_read_payload_non_v22(manager, "humanoid.anb", humanoid_bytes)) {
-        try {
-          const auto tree = dao::world::parse_cub(humanoid_bytes, "humanoid.anb");
-          for (const auto& node : tree.nodes) {
-            if (!node.name.empty() && !node.clip.empty()) {
-              humanoid_clips[lower_text(node.name)] = node.clip;
-            }
-          }
-        } catch (const std::exception&) {
-          humanoid_clips.clear();
-        }
-      }
-    }
-    const auto ambient_for = [&](std::string_view tag, int pattern) -> std::pair<std::string, double> {
-      const auto phase = idle_for(tag).second;
-      if (pattern > 0) {
-        const auto pattern_it = ambient_patterns.find(pattern);
-        if (pattern_it != ambient_patterns.end()) {
-          std::vector<int> ids;
-          for (const double raw : pattern_it->second.values) {
-            const int id = static_cast<int>(std::floor(raw + 0.0001));
-            if (id > 0) {
-              ids.push_back(id);
-            }
-          }
-          const auto clip_for = [&](int id) -> std::string {
-            const auto anim_it = ambient_anims.find(id);
-            if (anim_it == ambient_anims.end() || anim_it->second.tree.empty()) {
-              return {};
-            }
-            const auto clip_it = humanoid_clips.find(lower_text(anim_it->second.tree));
-            return clip_it != humanoid_clips.end() ? clip_it->second : std::string();
-          };
-          for (const int start : ids) {
-            int current = start;
-            for (int depth = 0; depth < 8; ++depth) {
-              const auto anim_it = ambient_anims.find(current);
-              if (anim_it == ambient_anims.end()) {
-                break;
-              }
-              if (anim_it->second.type == 5) {
-                const std::string clip = clip_for(current);
-                if (!clip.empty()) {
-                  return {clip, phase};
-                }
-                break;
-              }
-              if (anim_it->second.next <= 0 || anim_it->second.next == current) {
-                break;
-              }
-              current = anim_it->second.next;
-            }
-          }
-          for (const int id : ids) {
-            const std::string clip = clip_for(id);
-            if (!clip.empty()) {
-              return {clip, phase};
-            }
-          }
-        }
-      }
-      return idle_for(tag);
-    };
-
     // Cutscene playback state for ``--cut``: parsed stage, sampled actors and
     // the cub node -> clip mapping used to pose matching area creatures.
     std::optional<dao::world::PlaybackSample> cut_sample;
@@ -1058,27 +549,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // weaponparts.gda: row id -> skeletal attachment node code (Prop01 = right
     // hand, Prop02 = left hand; column 0x90028895 is read by
     // ActionLinkToActor and AnimBaseWield::AttachWeaponToNode).
-    const auto cut_node_name = [&](int node_id) -> std::string {
-      if (cut_weapon_part_names.empty()) {
-        const auto table = la_read_gda(manager, "weaponparts.gda");
-        if (table.has_value()) {
-          for (const auto& row : table->rows) {
-            const auto* id_field = row->get(10005);
-            const auto* name_field = la_gda_cell(*table, row, 0x90028895);
-            if (id_field == nullptr ||
-                id_field->value.kind != dao::gff4::ValueKind::integer ||
-                name_field == nullptr ||
-                name_field->value.kind != dao::gff4::ValueKind::text) {
-              continue;
-            }
-            cut_weapon_part_names.emplace(static_cast<int>(id_field->value.integer),
-                                         trim_nul(name_field->value.text));
-          }
-        }
-      }
-      const auto found = cut_weapon_part_names.find(node_id);
-      return found != cut_weapon_part_names.end() ? found->second : std::string();
-    };
+    const auto cut_node_name = [&](int node_id) -> std::string { return resolve_cut_node_name(manager, cut_weapon_part_names, node_id); };
     std::map<std::string, std::vector<std::size_t>> cut_actor_by_tag;
     // Cut actor -> area creature alias established while resolving mapping tags
     // (OWNER is the nearest area creature; plain tags alias their area object).
@@ -1094,21 +565,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     std::map<std::string, dao::world::FxAnimSet> cut_face_sets;
     TalkTexts cut_texts;
     bool cut_texts_loaded = false;
-    const auto cut_line_text = [&](int strref) -> std::string {
-      if (strref == 0) {
-        return {};
-      }
-      if (!cut_texts_loaded) {
-        cut_texts = load_talk_tables(root);
-        cut_texts_loaded = true;
-      }
-      const auto found = cut_texts.find(static_cast<std::uint32_t>(strref));
-      std::string text = found != cut_texts.end() ? found->second : std::string();
-      while (!text.empty() && (text.back() == '\0' || text.back() == '\n')) {
-        text.pop_back();
-      }
-      return text;
-    };
+    const auto cut_line_text = [&](int strref) -> std::string { return resolve_cut_line_text(root, cut_texts, cut_texts_loaded, strref); };
     // Party-leader gender drives the `_f` voice/facial suffix (only used when
     // the sound event exists; the English face sets are almost all `_m`).
     bool cut_player_female = false;
@@ -1141,29 +598,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       }
     }
     std::map<std::string, std::set<std::string>> cut_voice_bank_samples;
-    const auto voice_sample_in_bank = [&](const std::string& project,
-                                          const std::string& group) -> bool {
-      const std::string key = lower_text(project);
-      auto found = cut_voice_bank_samples.find(key);
-      if (found == cut_voice_bank_samples.end()) {
-        std::set<std::string> names;
-        const auto path = find_voice_bank_path(root, project);
-        if (!path.empty()) {
-          const auto bytes = read_file_bytes(path);
-          if (bytes.has_value()) {
-            try {
-              const auto bank = dao::audio::read_fsb(*bytes);
-              for (const auto& sample : bank.samples) {
-                names.insert(lower_text(sample.name));
-              }
-            } catch (const std::exception&) {
-            }
-          }
-        }
-        found = cut_voice_bank_samples.emplace(key, std::move(names)).first;
-      }
-      return found->second.count(lower_text(group) + ".wav") > 0;
-    };
+    const auto voice_sample_in_bank = [&](const std::string& project, const std::string& group) -> bool { return resolve_voice_sample_in_bank(root, cut_voice_bank_samples, project, group); };
     const auto find_cut_actor = [&](const std::string& object_tag)
         -> const dao::world::ActorSample* {
       if (!cut_sample.has_value()) {
@@ -1197,50 +632,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       }
       return take_next(cut_actor_by_suffix, cut_actor_suffix_cursor);
     };
-    const auto face_blueprint_for =
-        [&](const std::string& requested) -> const dao::world::FxActorBlueprint* {
-      std::string key = lower_text(requested);
-      if (key.size() < 4 || key.substr(key.size() - 4) != ".fxa") {
-        key += ".fxa";
-      }
-      const auto cached = cut_face_blueprints.find(key);
-      if (cached != cut_face_blueprints.end()) {
-        return &cached->second;
-      }
-      const auto resolution = manager.resolve(key);
-      if (resolution.missing()) {
-        return nullptr;
-      }
-      try {
-        auto blueprint = dao::world::read_fxa(manager.read_resolution(resolution));
-        const auto [inserted, _] =
-            cut_face_blueprints.emplace(key, std::move(blueprint));
-        return &inserted->second;
-      } catch (const std::exception&) {
-        return nullptr;
-      }
-    };
-    const auto face_set_for = [&](const std::string& requested) -> const dao::world::FxAnimSet* {
-      std::string key = lower_text(requested);
-      if (key.size() < 4 || key.substr(key.size() - 4) != ".fxe") {
-        key += ".fxe";
-      }
-      const auto cached = cut_face_sets.find(key);
-      if (cached != cut_face_sets.end()) {
-        return &cached->second;
-      }
-      const auto resolution = manager.resolve(key);
-      if (resolution.missing()) {
-        return nullptr;
-      }
-      try {
-        auto set = dao::world::read_fxe(manager.read_resolution(resolution));
-        const auto [inserted, _] = cut_face_sets.emplace(key, std::move(set));
-        return &inserted->second;
-      } catch (const std::exception&) {
-        return nullptr;
-      }
-    };
+    const auto face_blueprint_for = [&](const std::string& requested) -> const dao::world::FxActorBlueprint* { return resolve_face_blueprint(manager, cut_face_blueprints, requested); };
+    const auto face_set_for = [&](const std::string& requested) -> const dao::world::FxAnimSet* { return resolve_face_set(manager, cut_face_sets, requested); };
     // A SpeakLine/AnimateFace track's facial animation group and its negative
     // lead-in offset (``FxAnim.start_time`` -> startOffset in
     // FxActorInstance::Tick).  The voice starts when the curve clock reaches 0.
@@ -1687,45 +1080,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // (offhand/shield) of the primary weapon set (``SetNumber`` absent/0)
     // resolve through their item tag's ``*_variation.gda`` row to
     // ``w_<slot>_<code><suffix>_0.mmh`` and attach to Prop01/Prop02.
-    const auto cut_weapon_table = [](const std::string& item_tag) -> std::string {
-      std::vector<std::string> parts;
-      std::size_t begin = 0;
-      const std::string lowered = lower_text(item_tag);
-      while (begin <= lowered.size()) {
-        const std::size_t dot = lowered.find('_', begin);
-        if (dot == std::string::npos) {
-          parts.push_back(lowered.substr(begin));
-          break;
-        }
-        parts.push_back(lowered.substr(begin, dot - begin));
-        begin = dot + 1;
-      }
-      if (parts.size() < 5) {
-        return {};
-      }
-      const std::string& kind = parts[2];
-      const std::string& family = parts[4];
-      if (kind == "wep") {
-        if (family == "lsw") return "longsword_variation.gda";
-        if (family == "gsw") return "greatsword_variation.gda";
-        if (family == "lbw") return "longbow_variation.gda";
-        if (family == "sbw") return "shortbow_variation.gda";
-        if (family == "cbw") return "crossbow_variation.gda";
-        if (family == "mce" || family == "mac") return "mace_variation.gda";
-        if (family == "mal") return "maul_variation.gda";
-        if (family == "dgr") return "dagger_variation.gda";
-        if (family == "axe") return "waraxe_variation.gda";
-        if (family == "bax" || family == "gax") return "battleaxe_variation.gda";
-        if (family == "stf") return "staff_variation.gda";
-        if (family == "wnd") return "wand_variation.gda";
-      } else if (kind == "arm" && parts[3] == "shd") {
-        if (family == "lrg") return "lround_shield_variation.gda";
-        if (family == "kit") return "kite_shield_variation.gda";
-        if (family == "twr") return "tower_shield_variation.gda";
-        if (family == "sml") return "sround_shield_variation.gda";
-      }
-      return {};
-    };
     const auto spawn_cut_weapons = [&](int parent_slot, const std::string& utc_resref) {
       const auto utc_resolution = manager.resolve(utc_resref + ".utc");
       if (utc_resolution.missing() ||
@@ -2783,7 +2137,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         double active_time = anim_time;
         std::string active_clip = anim_name;
         if (idle && !animation && object->tag) {
-          const auto [clip, phase] = ambient_for(*object->tag, ambient_pattern_id);
+          const auto [clip, phase] = ambient_animations.ambient_for(*object->tag, ambient_pattern_id);
           auto cached = idle_cache.find(clip);
           if (cached == idle_cache.end()) {
             const auto resolution = manager.resolve(clip);
@@ -2930,7 +2284,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           // to the skeleton bind/T-pose while no ActionPlayAnimation clip was
           // active (phase 47 T-pose in bhn100cs_intro).
           const auto [ambient_clip_name, ambient_phase] =
-              ambient_for(object->tag.value_or(""), ambient_pattern_id);
+              ambient_animations.ambient_for(object->tag.value_or(""), ambient_pattern_id);
           auto ambient_cached = idle_cache.find(ambient_clip_name);
           if (ambient_cached == idle_cache.end()) {
             const auto resolution = manager.resolve(ambient_clip_name);
@@ -2981,7 +2335,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     << cut_actor->position[2] << '\n';
         } else {
           const auto [clip_name, phase] =
-              ambient_for(object->tag.value_or(""), ambient_pattern_id);
+              ambient_animations.ambient_for(object->tag.value_or(""), ambient_pattern_id);
           auto cached = idle_cache.find(clip_name);
           if (cached == idle_cache.end()) {
             const auto resolution = manager.resolve(clip_name);

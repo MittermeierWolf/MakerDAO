@@ -159,9 +159,12 @@ Latest work (phases 42.30–42.35, 44, 45, 46 and 47; details in the Work State 
   The tool keeps CLI/area loading and `run_area_view` orchestration; CMake compiles the
   modules as separate units in `dao-area-view-lib`.  `dao-area-view.cpp` dropped from
   17,610 to ~10,000 lines; details in `docs/native/phase-48-viewer-modules.md`.
-  Remaining shell internals (cut binder, interactive event loop) still share local
-  state and are the next split target.  Validation: clean build, ctest 44/44,
-  pytest 478 passed / 17 skipped, interactive smoke 0.
+  Follow-up moved CLI options (`viewer/options`), ambient/idle pattern resolution
+  (`viewer/ambient`) and cut lookup helpers (`viewer/cut_binding`) out as well;
+  `dao-area-view.cpp` is now 9,438 lines.  Remaining shell internals (cut binder
+  state machine, interactive event loop) still share the coroutine's local state
+  and need a state-owned `ViewerSession` rewrite.  Validation: clean build,
+  ctest 44/44, pytest 478 passed / 17 skipped, interactive smoke 0.
 
 - **In-game pause / save / load / exit menu (phase 46, updated):** `Esc` in the area
   viewer opens the `mainmenu.gfx` pause menu over the paused live frame. Pause

@@ -1,0 +1,372 @@
+// CLI option parser for the area viewer.
+#include "viewer/options.hpp"
+
+#include <iostream>
+#include <string_view>
+
+namespace dao::viewer {
+
+OptionParseResult parse_viewer_options(int argc, char** argv) {
+  OptionParseResult result;
+  auto& area_name = result.options.area_name;
+  auto& character_folder = result.options.character_folder;
+  auto& load_save_path = result.options.load_save_path;
+  auto& save_out_path = result.options.save_out_path;
+  auto& save_slot = result.options.save_slot;
+  auto& spawn_waypoint = result.options.spawn_waypoint;
+  auto& use_object_tag = result.options.use_object_tag;
+  auto& output = result.options.output;
+  auto& limit = result.options.limit;
+  auto& limit_given = result.options.limit_given;
+  auto& width = result.options.width;
+  auto& height = result.options.height;
+  auto& distance = result.options.distance;
+  auto& distance_given = result.options.distance_given;
+  auto& supersample = result.options.supersample;
+  auto& tag_filter = result.options.tag_filter;
+  auto& floor_probes = result.options.floor_probes;
+  auto& walk_test_steps = result.options.walk_test_steps;
+  auto& path_query = result.options.path_query;
+  auto& render_props = result.options.render_props;
+  auto& render_rooms = result.options.render_rooms;
+  auto& scene_flags_explicit = result.options.scene_flags_explicit;
+  auto& eye_view = result.options.eye_view;
+  auto& room_radius = result.options.room_radius;
+  auto& look_at = result.options.look_at;
+  auto& has_look_at = result.options.has_look_at;
+  auto& yaw_override = result.options.yaw_override;
+  auto& has_yaw = result.options.has_yaw;
+  auto& pitch_override = result.options.pitch_override;
+  auto& has_pitch = result.options.has_pitch;
+  auto& exclude_models = result.options.exclude_models;
+  auto& debug_ids = result.options.debug_ids;
+  auto& use_vulkan = result.options.use_vulkan;
+  auto& present_to_window = result.options.present_to_window;
+  auto& debug_options = result.options.debug_options;
+  auto& debug_noclip = result.options.debug_noclip;
+  auto& fly_camera = result.options.fly_camera;
+  auto& tile_shrink = result.options.tile_shrink;
+  auto& show_markers = result.options.show_markers;
+  auto& dump_every = result.options.dump_every;
+  auto& walk_camera = result.options.walk_camera;
+  auto& interactive = result.options.interactive;
+  auto& frames = result.options.frames;
+  auto& fps_arg = result.options.fps_arg;
+  auto& auto_forward = result.options.auto_forward;
+  auto& room_scale = result.options.room_scale;
+  auto& exclude_flags = result.options.exclude_flags;
+  auto& anim_name = result.options.anim_name;
+  auto& anim_time = result.options.anim_time;
+  auto& idle = result.options.idle;
+  auto& cut_name = result.options.cut_name;
+  auto& cut_time = result.options.cut_time;
+  auto& conversation_turn_offset = result.options.conversation_turn_offset;
+  auto& cut_requested = result.options.cut_requested;
+  auto& cut_once = result.options.cut_once;
+  auto& cut_hud_requested = result.options.cut_hud_requested;
+  auto& apply_cut_final_name = result.options.apply_cut_final_name;
+  auto& opening_talk_tags = result.options.opening_talk_tags;
+  auto& plot_overrides = result.options.plot_overrides;
+  auto& cut_frames = result.options.cut_frames;
+  auto& cut_fps = result.options.cut_fps;
+  auto& cut_subtitles = result.options.cut_subtitles;
+  auto& subtitles_level = result.options.subtitles_level;
+  auto& cut_roles = result.options.cut_roles;
+  auto& party_templates = result.options.party_templates;
+  auto& requested_owner = result.options.requested_owner;
+  auto& player_template = result.options.player_template;
+  auto& player_morph = result.options.player_morph;
+  auto& hero_gender = result.options.hero_gender;
+  auto& hero_race = result.options.hero_race;
+  auto& hero_class = result.options.hero_class;
+  auto& talk_requested = result.options.talk_requested;
+  auto& talk_advance = result.options.talk_advance;
+  auto& talk_start_node = result.options.talk_start_node;
+  auto& font_path = result.options.font_path;
+  auto& font_disabled = result.options.font_disabled;
+  auto& no_hud = result.options.no_hud;
+
+  for (int index = 2; index < argc; ++index) {
+    const std::string_view argument = argv[index];
+    if (argument == "--area" && index + 1 < argc) {
+      area_name = argv[++index];
+    } else if (argument == "--load-save" && index + 1 < argc) {
+      load_save_path = argv[++index];
+    } else if (argument == "--character" && index + 1 < argc) {
+      character_folder = argv[++index];
+    } else if (argument == "--save-out" && index + 1 < argc) {
+      save_out_path = argv[++index];
+    } else if (argument == "--save-slot" && index + 1 < argc) {
+      save_slot = argv[++index];
+    } else if (argument == "--waypoint" && index + 1 < argc) {
+      spawn_waypoint = argv[++index];
+    } else if (argument == "--use" && index + 1 < argc) {
+      use_object_tag = argv[++index];
+    } else if (argument == "--props") {
+      render_props = true;
+      scene_flags_explicit = true;
+    } else if (argument == "--rooms") {
+      render_rooms = true;
+      scene_flags_explicit = true;
+    } else if (argument == "--creatures-only") {
+      // Opt out of the interactive default (rooms + props): draw only the
+      // placed actors, like the non-interactive --offscreen validation renders.
+      scene_flags_explicit = true;
+    } else if (argument == "--eye") {
+      eye_view = true;
+    } else if (argument == "--yaw" && index + 1 < argc) {
+      yaw_override = std::stod(argv[++index]);
+      has_yaw = true;
+    } else if (argument == "--pitch" && index + 1 < argc) {
+      pitch_override = std::stod(argv[++index]);
+      has_pitch = true;
+    } else if (argument == "--room-scale" && index + 1 < argc) {
+      room_scale = std::stod(argv[++index]);
+    } else if (argument == "--exclude-flag" && index + 1 < argc) {
+      exclude_flags.push_back(std::stoll(argv[++index]));
+    } else if (argument == "--interior") {
+      // Exterior dressing that the room layouts also place indoors. No field in
+      // the data says "interior": RML model rows only carry position, orientation,
+      // scale, model id, two file names, a bounds sphere and a flag (``3109``,
+      // values 0/2); ARL rooms only carry id, file and bounds; the ARE has no such
+      // key either. ``3109 == 2`` selects FX, snow and wall hangings, so it reads
+      // as an effect/shadow bit, not indoor/outdoor. Filtering by name is
+      // therefore a heuristic and is labelled as one.
+      for (const char* needle : {"snow", "icicle", "treeline", "fxe_", "snowpack"}) {
+        exclude_models.emplace_back(needle);
+      }
+    } else if (argument == "--backend" && index + 1 < argc) {
+      const std::string value = argv[++index];
+      use_vulkan = value == "vulkan";
+    } else if (argument == "--walk") {
+      walk_camera = true;
+      interactive = true;
+    } else if (argument == "--fly") {
+      fly_camera = true;
+      interactive = true;
+    } else if (argument == "--present") {
+      present_to_window = true;
+      use_vulkan = true;
+    } else if (argument == "--debug") {
+      debug_options = true;
+    } else if (argument == "--debug-noclip") {
+      debug_options = true;
+      debug_noclip = true;
+    } else if (argument == "--interactive") {
+      interactive = true;
+    } else if (argument == "--font" && index + 1 < argc) {
+      font_path = argv[++index];
+    } else if (argument == "--no-font") {
+      font_disabled = true;
+    } else if (argument == "--no-hud") {
+      no_hud = true;
+    } else if (argument == "--talk") {
+      talk_requested = true;
+    } else if (argument == "--talk-node" && index + 1 < argc) {
+      talk_start_node = std::stoi(argv[++index]);
+      talk_requested = true;
+    } else if (argument == "--talk-advance" && index + 1 < argc) {
+      talk_advance = std::stoi(argv[++index]);
+      talk_requested = true;
+    } else if (argument == "--markers") {
+      show_markers = true;
+    } else if (argument == "--tile-shrink" && index + 1 < argc) {
+      tile_shrink = std::stod(argv[++index]);
+    } else if (argument == "--dump-every" && index + 1 < argc) {
+      dump_every = std::stoi(argv[++index]);
+    } else if (argument == "--frames" && index + 1 < argc) {
+      frames = std::stoi(argv[++index]);
+    } else if (argument == "--fps" && index + 1 < argc) {
+      fps_arg = std::stoi(argv[++index]);  // 0 = unlimited, default 60 (0 when presenting)
+    } else if (argument == "--auto-forward") {
+      auto_forward = true;
+    } else if (argument == "--debug-ids") {
+      debug_ids = true;
+    } else if (argument == "--exclude" && index + 1 < argc) {
+      exclude_models.emplace_back(argv[++index]);
+    } else if (argument == "--at" && index + 3 < argc) {
+      look_at = {std::stod(argv[++index]), std::stod(argv[++index]), std::stod(argv[++index])};
+      has_look_at = true;
+    } else if (argument == "--room-radius" && index + 1 < argc) {
+      room_radius = std::stof(argv[++index]);
+    } else if (argument == "--path" && index + 4 < argc) {
+      path_query = {std::stod(argv[++index]), std::stod(argv[++index]), std::stod(argv[++index]),
+                    std::stod(argv[++index])};
+    } else if (argument == "--walk-test" && index + 1 < argc) {
+      walk_test_steps = std::stoi(argv[++index]);
+    } else if (argument == "--floor" && index + 2 < argc) {
+      floor_probes.push_back({std::stod(argv[++index]), std::stod(argv[++index])});
+    } else if (argument == "--tag" && index + 1 < argc) {
+      tag_filter = argv[++index];
+    } else if (argument == "--limit" && index + 1 < argc) {
+      limit = std::stoi(argv[++index]);
+      limit_given = true;
+    } else if (argument == "--offscreen" && index + 1 < argc) {
+      output = argv[++index];
+    } else if (argument == "--width" && index + 1 < argc) {
+      width = std::stoi(argv[++index]);
+    } else if (argument == "--height" && index + 1 < argc) {
+      height = std::stoi(argv[++index]);
+    } else if (argument == "--distance" && index + 1 < argc) {
+      distance = std::stof(argv[++index]);
+      distance_given = true;
+    } else if (argument == "--supersample" && index + 1 < argc) {
+      supersample = std::max(1, std::stoi(argv[++index]));
+    } else if (argument == "--idle") {
+      idle = true;
+    } else if (argument == "--player" && index + 1 < argc) {
+      player_template = argv[++index];
+    } else if (argument == "--player-morph" && index + 1 < argc) {
+      player_morph = argv[++index];
+    } else if (argument == "--hero-gender" && index + 1 < argc) {
+      const std::string value = lower_text(argv[++index]);
+      if (value == "m" || value == "male" || value == "1") {
+        hero_gender = "male";
+      } else if (value == "f" || value == "female" || value == "0") {
+        hero_gender = "female";
+      } else {
+        std::cerr << "dao-area-view: --hero-gender expects male|female\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+    } else if (argument == "--hero-race" && index + 1 < argc) {
+      const std::string value = lower_text(argv[++index]);
+      if (value == "human" || value == "elf" || value == "dwarf") {
+        hero_race = value;
+      } else {
+        std::cerr << "dao-area-view: --hero-race expects human|elf|dwarf\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+    } else if (argument == "--hero-class" && index + 1 < argc) {
+      const std::string value = lower_text(argv[++index]);
+      if (value == "warrior" || value == "rogue" || value == "mage") {
+        hero_class = value;
+      } else {
+        std::cerr << "dao-area-view: --hero-class expects warrior|rogue|mage\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+    } else if (argument == "--anim" && index + 1 < argc) {
+      anim_name = argv[++index];
+    } else if (argument == "--time" && index + 1 < argc) {
+      anim_time = std::stod(argv[++index]);
+    } else if (argument == "--cut" && index + 1 < argc) {
+      cut_name = argv[++index];
+      cut_requested = true;
+    } else if (argument == "--cut") {
+      // handled above
+    } else if (argument == "--cut-once") {
+      cut_once = true;
+    } else if (argument == "--cut-hud") {
+      cut_hud_requested = true;
+    } else if (argument == "--apply-cut-final" && index + 1 < argc) {
+      apply_cut_final_name = argv[++index];
+    } else if (argument == "--opening-talk" && index + 1 < argc) {
+      opening_talk_tags.push_back(argv[++index]);
+    } else if (argument == "--opening-talk-next" && index + 1 < argc) {
+      opening_talk_tags.push_back(argv[++index]);
+    } else if (argument == "--plot" && index + 2 < argc) {
+      const std::string guid = argv[++index];
+      const int flag = std::atoi(argv[++index]);
+      plot_overrides.emplace_back(guid, flag);
+    } else if (argument == "--cut-time" && index + 1 < argc) {
+      cut_time = std::stod(argv[++index]);
+    } else if (argument == "--cut-frames" && index + 1 < argc) {
+      cut_frames = std::max(1, std::stoi(argv[++index]));
+    } else if (argument == "--cut-fps" && index + 1 < argc) {
+      cut_fps = std::max(0.001, std::stod(argv[++index]));
+    } else if (argument == "--cut-subtitles") {
+      cut_subtitles = true;
+    } else if (argument == "--subtitles" && index + 1 < argc) {
+      const std::string value = argv[++index];
+      if (value == "0" || value == "none" || value == "no" || value == "off") {
+        subtitles_level = 0;
+      } else if (value == "1" || value == "conversations" || value == "conversation" ||
+                 value == "dialog" || value == "on") {
+        subtitles_level = 1;
+      } else if (value == "2" || value == "all" || value == "ambient" || value == "full") {
+        subtitles_level = 2;
+      } else {
+        std::cerr << "dao-area-view: --subtitles expects 0|1|2 "
+                     "(none / conversations / conversations+ambient)\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+    } else if (argument == "--conversation-turn-offset" && index + 1 < argc) {
+      const std::string text = argv[++index];
+      if (std::sscanf(text.c_str(), "%lf,%lf,%lf", &conversation_turn_offset[0],
+                      &conversation_turn_offset[1], &conversation_turn_offset[2]) != 3) {
+        std::cerr << "dao-area-view: --conversation-turn-offset expects x,y,z\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+    } else if (argument == "--cut-role" && index + 1 < argc) {
+      const std::string spec = argv[++index];
+      const auto equals = spec.find('=');
+      if (equals == std::string::npos || equals == 0 || equals + 1 >= spec.size()) {
+        std::cerr << "dao-area-view: --cut-role expects <tag|role>=<utc>\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+      cut_roles.emplace_back(spec.substr(0, equals), spec.substr(equals + 1));
+    } else if (argument == "--party") {
+      if (index + 1 >= argc || std::string_view(argv[index + 1]).starts_with("--")) {
+        std::cerr << "dao-area-view: --party expects a comma-separated active party in slot "
+                     "order, e.g. --party player_placeholder_human_m,gen00fl_alistair,"
+                     "gen00fl_dog (slot 0 is the leader; companions start at slot 1)\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+      std::string spec = argv[++index];
+      std::size_t start = 0;
+      while (start <= spec.size()) {
+        const std::size_t comma = spec.find(',', start);
+        std::string entry = spec.substr(start, comma == std::string::npos
+                                                    ? std::string::npos
+                                                    : comma - start);
+        while (!entry.empty() && (entry.front() == ' ' || entry.front() == '\t')) {
+          entry.erase(entry.begin());
+        }
+        while (!entry.empty() && (entry.back() == ' ' || entry.back() == '\t')) {
+          entry.pop_back();
+        }
+        if (entry.size() > 4 && lower_text(entry.substr(entry.size() - 4)) == ".utc") {
+          entry.resize(entry.size() - 4);
+        }
+        if (!entry.empty()) {
+          party_templates.push_back(entry);
+        }
+        if (comma == std::string::npos) {
+          break;
+        }
+        start = comma + 1;
+      }
+    } else if (argument == "--owner" && index + 1 < argc) {
+      requested_owner = argv[++index];
+      while (!requested_owner.empty() &&
+             (requested_owner.back() == '\0' || requested_owner.back() == ' ')) {
+        requested_owner.pop_back();
+      }
+      if (requested_owner.size() > 4 &&
+          lower_text(requested_owner.substr(requested_owner.size() - 4)) == ".utc") {
+        requested_owner.resize(requested_owner.size() - 4);
+      }
+    } else {
+      result.ok = false;
+      result.status = 2;
+      result.error = "dao-area-view: unknown argument " + std::string(argument) + "\n";
+      return result;
+    }
+  }
+  return result;
+}
+
+}  // namespace dao::viewer
