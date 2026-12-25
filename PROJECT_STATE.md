@@ -122,7 +122,7 @@ Goal: keep `native/tools/dao-area-view.cpp` as CLI/area wiring and
 `run_area_view` orchestration; reusable viewer subsystems live in
 `native/src/viewer/` and compile into `dao-area-view-lib`.
 
-Current status: `dao-area-view.cpp` is 5,987 lines (down from 17,610).
+Current status: `dao-area-view.cpp` is 5,735 lines (down from 17,610).
 Moved modules: options/CLI, support/common, audio + Bink movies, LookAt solver,
 material/DDS, effects/sky, scene geometry/Accumulator, appearance/face shading,
 room layouts/lightmaps, camera, lighting, collision/walk body, triggers, actors/door
@@ -134,10 +134,12 @@ an `InteractiveContext` of reference fields bound inside `run_area_view`),
 still-frame presentation (`viewer/still_frame.hpp/.cpp`), cut role-setup
 (`viewer/cut_roles.hpp/.cpp`), area/placed-entity loading
 (`viewer/area_load.hpp/.cpp`), save snapshot construction and runtime
-`--save-out` writing (`viewer/save_snapshot.hpp/.cpp`), and the dialogue
-line-cut lifecycle (`viewer/dialogue_cut.hpp/.cpp`).
+`--save-out` writing (`viewer/save_snapshot.hpp/.cpp`), the dialogue line-cut
+lifecycle (`viewer/dialogue_cut.hpp/.cpp`), dialogue camera framing
+(`viewer/dialogue_camera.hpp/.cpp`), and pause-menu save/load wiring
+(`viewer/menu_save_ops.hpp/.cpp`).
 
-Remaining in `run_area_view`: CLI validation, dialogue/menu lambda wiring and
+Remaining in `run_area_view`: CLI validation, remaining dialogue/UI wiring and
 frame setup. Details:
 `docs/native/phase-48-viewer-modules.md`. Validation after the latest move:
 clean build, ctest 46/46, pytest 485/17, still/cut render and interactive smoke

@@ -75,7 +75,15 @@ resource/area setup and `run_area_view` wiring.
 - Runtime `--save-out` writer (`viewer/save_snapshot.cpp`): the post-loop save
   patch/write block moved into `write_runtime_save_out(RuntimeSaveOutInput&)`
   (player pose, plot words, door state, runtime object moves; `.met`/portable
-  slot handling unchanged). `dao-area-view.cpp` is 5,987 lines.
+  slot handling unchanged).
+- Dialogue camera framing (`viewer/dialogue_camera.hpp/.cpp`): the
+  `dialogue_camera_pose` lambda body moved into
+  `compute_dialogue_camera_pose(DialogueCameraState&)`.
+- Menu save/load/exit wiring (`viewer/menu_save_ops.hpp/.cpp`): the pause-menu
+  save/load screen opening, name prompt, manual slot selection, `perform_save`,
+  saving overlay, leave/resume helpers and clear-hover lambda bodies moved into
+  `menu_*` functions over a `MenuSaveState` reference struct; shell keeps
+  forwarding lambdas. `dao-area-view.cpp` is 5,735 lines.
 
 ## Validation
 
