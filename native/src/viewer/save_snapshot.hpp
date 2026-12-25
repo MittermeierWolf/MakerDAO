@@ -32,4 +32,22 @@ struct SaveSnapshotInput {
 /// Builds the save model from the live area/player/plot state.
 [[nodiscard]] std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& input);
 
+struct RuntimeSaveOutInput {
+  const std::optional<dao::content::SaveGame>* loaded_save = nullptr;
+  const std::vector<AreaObject>* area_objects = nullptr;
+  const std::vector<DoorBody>* doors = nullptr;
+  const std::shared_ptr<dao::content::PlotState>* plot_state = nullptr;
+  const std::string* save_out_path = nullptr;
+  const std::string* save_slot = nullptr;
+  const std::string* load_save_path = nullptr;
+  double player_x = 0.0;
+  double player_y = 0.0;
+  double player_z = 0.0;
+  double player_yaw = 0.0;
+};
+
+/// Patches the loaded base save with the current runtime state and writes it
+/// to `--save-out` or a portable `--save-slot` path.
+void write_runtime_save_out(RuntimeSaveOutInput& input);
+
 }  // namespace dao::viewer

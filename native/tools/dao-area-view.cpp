@@ -5858,117 +5858,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   frame, travelled, blocked, player_x, player_y, fly_eye[0], fly_eye[1],
                   fly_eye[2], noclip ? "noclip" : (fly_mode ? "fly" : "walk"));
       if (loaded_save && (!save_out_path.empty() || !save_slot.empty())) {
-        // First runtime save writer: patch the loaded base save with the
-        // current player pose, persisted plot words and door states.  `.met`
-        // is copied by write_save; unsupported string changes stay untouched.
-        auto saved_game = *loaded_save;
-        saved_game.player.position = {player_x, player_y, player_z};
-        saved_game.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5),
-                                     std::cos(player_yaw * 0.5)};
-        for (auto& entry : saved_game.plot_flags) {
-          const auto found = plot_state->words.find(lower_text(entry.guid));
-          if (found != plot_state->words.end()) {
-            entry.words = found->second;
-          }
-        }
-        if (!saved_game.areas.empty()) {
-          auto& placeables = saved_game.areas.front().placeables;
-          for (const auto& door : doors) {
-            if (door.object_index >= area.objects.size()) {
-              continue;
-            }
-            const auto& object = area.objects[door.object_index];
-            if (!object.template_resref) {
-              continue;
-            }
-            const std::string wanted = lower_text(*object.template_resref);
-            for (auto& saved : placeables) {
-              if (lower_text(saved.template_resref) != wanted) {
-                continue;
-              }
-              const double dx = saved.position[0] - object.position[0];
-              const double dy = saved.position[1] - object.position[1];
-              const double dz = saved.position[2] - object.position[2];
-              if (dx * dx + dy * dy + dz * dz > 0.02 * 0.02) {
-                continue;
-              }
-              const std::int32_t previous = saved.state;
-              saved.state = door.locked ? 1 : (door.open ? 2 : 0);
-              saved.usable = door.useable;
-              saved.active = true;
-              if (!door.useable && previous >= 3) {
-                saved.state = previous;
-              }
-              break;
-            }
-          }
-          // Persist runtime object moves (cutscene FinalPos/FinalOri, script
-          // moves) that changed area rows compared with the loaded save.
-          for (auto& saved : saved_game.areas.front().creatures) {
-            if (saved.tag.empty()) {
-              continue;
-            }
-            const std::string wanted_tag = lower_text(saved.tag);
-            for (const auto& object : area.objects) {
-              if (object.kind != "creature" || !object.tag.has_value() ||
-                  lower_text(*object.tag) != wanted_tag) {
-                continue;
-              }
-              saved.position = object.position;
-              saved.orientation = object.orientation;
-              break;
-            }
-          }
-          for (auto& saved : placeables) {
-            if (saved.tag.empty()) {
-              continue;
-            }
-            const std::string wanted_tag = lower_text(saved.tag);
-            for (const auto& object : area.objects) {
-              if (object.kind != "placeable" || !object.tag.has_value() ||
-                  lower_text(*object.tag) != wanted_tag) {
-                continue;
-              }
-              saved.position = object.position;
-              saved.orientation = object.orientation;
-              break;
-            }
-          }
-        }
-        try {
-          std::filesystem::path output_path = save_out_path;
-          bool portable_slot = false;
-          if (!save_slot.empty()) {
-            const auto slash = save_slot.find('/');
-            if (slash == std::string::npos || slash == 0 || slash + 1 >= save_slot.size()) {
-              std::cerr << "dao-area-view: --save-slot expects <character>/<slot>\n";
-            } else {
-              const auto documents_root = dao::content::portable_documents_root();
-              output_path = dao::content::portable_save_path(
-                  save_slot.substr(0, slash), save_slot.substr(slash + 1), documents_root);
-              std::error_code error;
-              std::filesystem::create_directories(output_path.parent_path(), error);
-              portable_slot = true;
-            }
-          }
-          if (!output_path.empty()) {
-            const auto written =
-                dao::content::write_save(load_save_path, output_path, saved_game);
-            if (portable_slot) {
-              const bool xml_copied =
-                  dao::content::copy_character_xml_for(load_save_path, output_path);
-              std::printf("save-out: wrote %zu bytes to %s (character XML %s)\n", written,
-                          output_path.string().c_str(), xml_copied ? "copied" : "not present");
-            } else {
-              std::printf("save-out: wrote %zu bytes to %s\n", written,
-                          output_path.string().c_str());
-            }
-          }
-        } catch (const std::exception& error) {
-          std::cerr << "dao-area-view: cannot write save " << save_out_path << ": "
-                    << error.what() << '\n';
-        }
-        std::fflush(stdout);
+        RuntimeSaveOutInput save_out_input;
+        save_out_input.loaded_save = &loaded_save;
+        save_out_input.area_objects = &area.objects;
+        save_out_input.doors = &doors;
+        save_out_input.plot_state = &plot_state;
+        save_out_input.save_out_path = &save_out_path;
+        save_out_input.save_slot = &save_slot;
+        save_out_input.load_save_path = &load_save_path;
+        save_out_input.player_x = player_x;
+        save_out_input.player_y = player_y;
+        save_out_input.player_z = player_z;
+        save_out_input.player_yaw = player_yaw;
+        write_runtime_save_out(save_out_input);
       }
       // The Vulkan surface/swapchain references the SDL window. Destroy the backend
       // before the window, or SDL teardown leaves Vulkan holding a dangling surface

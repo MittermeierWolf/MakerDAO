@@ -235,7 +235,128 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
   }
   save_game.metadata = metadata;
   return save_game;
-  return save_game;
+}
+
+void write_runtime_save_out(RuntimeSaveOutInput& input) {
+  const std::optional<dao::content::SaveGame>& loaded_save = *input.loaded_save;
+  const std::vector<AreaObject>& area_objects = *input.area_objects;
+  const std::vector<DoorBody>& doors = *input.doors;
+  const std::shared_ptr<dao::content::PlotState>& plot_state = *input.plot_state;
+  const std::string& save_out_path = *input.save_out_path;
+  const std::string& save_slot = *input.save_slot;
+  const std::string& load_save_path = *input.load_save_path;
+  const double player_x = input.player_x;
+  const double player_y = input.player_y;
+  const double player_z = input.player_z;
+  const double player_yaw = input.player_yaw;
+  // First runtime save writer: patch the loaded base save with the
+  // current player pose, persisted plot words and door states.  `.met`
+  // is copied by write_save; unsupported string changes stay untouched.
+  auto saved_game = *loaded_save;
+  saved_game.player.position = {player_x, player_y, player_z};
+  saved_game.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5),
+                                   std::cos(player_yaw * 0.5)};
+  for (auto& entry : saved_game.plot_flags) {
+    const auto found = plot_state->words.find(lower_text(entry.guid));
+    if (found != plot_state->words.end()) {
+      entry.words = found->second;
+    }
+  }
+  if (!saved_game.areas.empty()) {
+    auto& placeables = saved_game.areas.front().placeables;
+    for (const auto& door : doors) {
+      if (door.object_index >= area_objects.size()) {
+        continue;
+      }
+      const auto& object = area_objects[door.object_index];
+      if (!object.template_resref) {
+        continue;
+      }
+      const std::string wanted = lower_text(*object.template_resref);
+      for (auto& saved : placeables) {
+        if (lower_text(saved.template_resref) != wanted) {
+          continue;
+        }
+        const double dx = saved.position[0] - object.position[0];
+        const double dy = saved.position[1] - object.position[1];
+        const double dz = saved.position[2] - object.position[2];
+        if (dx * dx + dy * dy + dz * dz > 0.02 * 0.02) {
+          continue;
+        }
+        const std::int32_t previous = saved.state;
+        saved.state = door.locked ? 1 : (door.open ? 2 : 0);
+        saved.usable = door.useable;
+        saved.active = true;
+        if (!door.useable && previous >= 3) {
+          saved.state = previous;
+        }
+        break;
+      }
+    }
+    // Persist runtime object moves (cutscene FinalPos/FinalOri, script
+    // moves) that changed area rows compared with the loaded save.
+    for (auto& saved : saved_game.areas.front().creatures) {
+      if (saved.tag.empty()) {
+        continue;
+      }
+      const std::string wanted_tag = lower_text(saved.tag);
+      for (const auto& object : area_objects) {
+        if (object.kind != "creature" || !object.tag.has_value() ||
+            lower_text(*object.tag) != wanted_tag) {
+          continue;
+        }
+        saved.position = object.position;
+        saved.orientation = object.orientation;
+        break;
+      }
+    }
+    for (auto& saved : placeables) {
+      if (saved.tag.empty()) {
+        continue;
+      }
+      const std::string wanted_tag = lower_text(saved.tag);
+      for (const auto& object : area_objects) {
+        if (object.kind != "placeable" || !object.tag.has_value() ||
+            lower_text(*object.tag) != wanted_tag) {
+          continue;
+        }
+        saved.position = object.position;
+        saved.orientation = object.orientation;
+        break;
+      }
+    }
+  }
+  try {
+    std::filesystem::path output_path = save_out_path;
+    bool portable_slot = false;
+    if (!save_slot.empty()) {
+      const auto slash = save_slot.find('/');
+      if (slash == std::string::npos || slash == 0 || slash + 1 >= save_slot.size()) {
+        std::cerr << "dao-area-view: --save-slot expects <character>/<slot>\n";
+      } else {
+        const auto documents_root = dao::content::portable_documents_root();
+        output_path = dao::content::portable_save_path(save_slot.substr(0, slash),
+                                                       save_slot.substr(slash + 1), documents_root);
+        std::error_code error;
+        std::filesystem::create_directories(output_path.parent_path(), error);
+        portable_slot = true;
+      }
+    }
+    if (!output_path.empty()) {
+      const auto written = dao::content::write_save(load_save_path, output_path, saved_game);
+      if (portable_slot) {
+        const bool xml_copied = dao::content::copy_character_xml_for(load_save_path, output_path);
+        std::printf("save-out: wrote %zu bytes to %s (character XML %s)\n", written,
+                    output_path.string().c_str(), xml_copied ? "copied" : "not present");
+      } else {
+        std::printf("save-out: wrote %zu bytes to %s\n", written, output_path.string().c_str());
+      }
+    }
+  } catch (const std::exception& error) {
+    std::cerr << "dao-area-view: cannot write save " << save_out_path << ": " << error.what()
+              << '\n';
+  }
+  std::fflush(stdout);
 }
 
 }  // namespace dao::viewer
