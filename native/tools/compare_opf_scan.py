@@ -225,16 +225,20 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
 
     lines: list[str] = []
+    skipped = 0
     for path in sorted(root.rglob("*.opf")):
         if not path.is_file():
             continue
         try:
             lines.append(line_for(str(path.relative_to(root)), path))
-        except Exception:
-            continue
+        except (OSError, ValueError) as error:
+            skipped += 1
+            print(f"skipped {path}: {error}", file=sys.stderr)
 
     for line in sorted(lines):
         sys.stdout.write(line + "\n")
+    print(f"emitted\t{len(lines)}", file=sys.stderr)
+    print(f"skipped\t{skipped}", file=sys.stderr)
     return 0
 
 

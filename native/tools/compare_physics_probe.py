@@ -17,9 +17,13 @@ Usage (from the repository root):
 from __future__ import annotations
 
 import argparse
+import json
 import struct
+import subprocess
 import sys
 from pathlib import Path
+
+from parity_common import Totals
 
 from dao_port.area_collision import read_area_collision
 from dao_port.collision_scene import read_collision_scene
@@ -195,6 +199,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-static", action="store_true", help="skip the .opf")
     parser.add_argument("--no-models", action="store_true", help="skip the .phy models")
     parser.add_argument("--max-triangles", type=int, default=DEFAULT_MAX_TRIANGLES)
+    parser.add_argument(
+        "--tool", type=Path, default=Path("native/build/dao-physics-probe")
+    )
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
@@ -215,17 +222,59 @@ def main(argv: list[str] | None = None) -> int:
         static_scene = read_collision_scene(collision.static_path, args.max_triangles)
 
     value = digest(collision, static_scene, root)
-    columns = [
-        collision.environment,
-        "-" if collision.area is None else collision.area,
-        str(0 if static_scene is None else len(static_scene.meshes)),
-        str(0 if static_scene is None else len(static_scene.actors)),
-        str(len(collision.models)),
-        str(len(collision.missing)),
-        f"{value:016x}",
+    expected = {
+        "environment": collision.environment,
+        "area": collision.area,
+        "static_meshes": 0 if static_scene is None else len(static_scene.meshes),
+        "static_actors": 0 if static_scene is None else len(static_scene.actors),
+        "models": len(collision.models),
+        "missing": len(collision.missing),
+        "digest": f"{value:016x}",
+    }
+    command = [
+        str(args.tool),
+        str(root),
+        "--area",
+        args.area,
     ]
-    sys.stdout.write("\t".join(columns) + "\n")
-    return 0
+    if args.no_static:
+        command.append("--no-static")
+    if args.no_models:
+        command.append("--no-models")
+    command += ["--max-triangles", str(args.max_triangles)]
+    completed = subprocess.run(command, capture_output=True, text=True)
+    if completed.returncode != 0:
+        print(f"native error: {completed.stderr.strip()[:400]}", file=sys.stderr)
+        totals = Totals(oracle=1, native=0, native_errors=1)
+        print(totals.format("physics_probe"), file=sys.stderr)
+        return 1
+    try:
+        native = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        print(f"native error: invalid JSON: {error}", file=sys.stderr)
+        totals = Totals(oracle=1, native=0, native_errors=1)
+        print(totals.format("physics_probe"), file=sys.stderr)
+        return 1
+    static = native.get("static") or {}
+    models = native.get("models") or {}
+    actual = {
+        "environment": native.get("environment"),
+        "area": native.get("area"),
+        "static_meshes": int(static.get("meshes", 0)),
+        "static_actors": int(static.get("actors", 0)),
+        "models": int(models.get("instances", 0)) if isinstance(models, dict) else len(models),
+        "missing": len(native.get("missing", [])),
+        "digest": str(native.get("digest", "")).strip(),
+    }
+    mismatched = 0 if actual == expected else 1
+    if mismatched:
+        print(f"DIFF native={actual} python={expected}", file=sys.stderr)
+    totals = Totals(oracle=1, native=1, matched=1 - mismatched, mismatched=mismatched)
+    print(totals.format("physics_probe"), file=sys.stderr)
+    print(f"{expected['environment']}\t{expected['area'] or '-'}\t"
+          f"{expected['static_meshes']}\t{expected['static_actors']}\t"
+          f"{expected['models']}\t{expected['missing']}\t{expected['digest']}")
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":

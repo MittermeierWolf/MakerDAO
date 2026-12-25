@@ -115,6 +115,7 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
 
     lines: list[str] = []
+    skipped = 0
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
@@ -122,13 +123,16 @@ def main(argv: list[str] | None = None) -> int:
         if suffix in EXTENSIONS:
             try:
                 emit(lines, str(path.relative_to(root)), path.read_bytes())
-            except Exception:
-                continue
+            except (OSError, ValueError, zlib.error) as error:
+                skipped += 1
+                print(f"skipped {path}: {error}", file=sys.stderr)
         if suffix not in (".rim", ".erf"):
             continue
         try:
             table = inspect_table(path, root)
-        except Exception:
+        except (OSError, ValueError) as error:
+            skipped += 1
+            print(f"skipped container {path}: {error}", file=sys.stderr)
             continue
         if not table.supported:
             continue
@@ -143,11 +147,14 @@ def main(argv: list[str] | None = None) -> int:
                     if len(data) >= 2 and data[0] == 0x78 and data[1] in (0x01, 0x9C, 0xDA):
                         data = zlib.decompress(data)
                     emit(lines, f"{relative}:{entry.name}", data)
-                except Exception:
-                    continue
+                except (OSError, ValueError, zlib.error) as error:
+                    skipped += 1
+                    print(f"skipped {relative}:{entry.name}: {error}", file=sys.stderr)
 
     for line in sorted(lines):
         sys.stdout.write(line + "\n")
+    print(f"emitted\t{len(lines)}", file=sys.stderr)
+    print(f"skipped\t{skipped}", file=sys.stderr)
     return 0
 
 

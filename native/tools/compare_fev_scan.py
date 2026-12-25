@@ -53,7 +53,7 @@ def main() -> int:
     for name in names:
         try:
             fev = read_fev_bytes(index.read(name))
-        except Exception as error:  # noqa: BLE001 - report and keep scanning
+        except (OSError, ValueError) as error:
             failed += 1
             print(f"failed {name}: {error}", flush=True)
             continue

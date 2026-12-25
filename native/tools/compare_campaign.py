@@ -27,6 +27,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from parity_common import Totals
 from dao_port.module_config import read_campaign, summary, to_dict, validate_areas
 
 
@@ -104,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
 
     checks = 0
     failures = 0
+    native_errors = 0
     for campaign in campaigns:
         config = read_campaign(campaign)
         modes = ["campaign", "summary"]
@@ -131,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
                 actual = run_native(args.native, *arguments)
             except (RuntimeError, json.JSONDecodeError) as error:
                 failures += 1
+                native_errors += 1
                 results.append(f"{mode}=ERROR")
                 print(f"{campaign}\t{mode}\t{error}", file=sys.stderr)
                 continue
@@ -142,10 +145,18 @@ def main(argv: list[str] | None = None) -> int:
 
         print(f"{campaign}\t" + "\t".join(results))
 
+    totals = Totals(
+        oracle=checks,
+        native=checks - native_errors,
+        matched=checks - failures,
+        mismatched=failures - native_errors,
+        native_errors=native_errors,
+    )
     print(f"campaigns\t{len(campaigns)}", file=sys.stderr)
     print(f"checks\t{checks}", file=sys.stderr)
     print(f"failures\t{failures}", file=sys.stderr)
-    return 0 if failures == 0 else 1
+    print(totals.format("campaign"), file=sys.stderr)
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":

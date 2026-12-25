@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+import sys
 from pathlib import Path
+
+from parity_common import Totals
 
 from dao_port.cutscene import digest as cut_digest
 from dao_port.cutscene import read_cut_bytes
@@ -45,7 +48,8 @@ def main() -> int:
     checked = 0
     mismatches = 0
     skipped = 0
-    errors = 0
+    python_errors = 0
+    native_errors = 0
     for name in names:
         if args.limit and checked >= args.limit:
             break
@@ -58,8 +62,9 @@ def main() -> int:
             continue
         try:
             scene = read_cut_bytes(manager.read_resolution(resolution))
-        except Exception:  # noqa: BLE001
-            errors += 1
+        except (OSError, ValueError) as error:
+            python_errors += 1
+            print(f"python error {winner.name}: {error}", file=sys.stderr)
             continue
         times = sample_times(scene.duration)
         command = [
@@ -72,8 +77,9 @@ def main() -> int:
         ]
         result = subprocess.run(command, check=False, capture_output=True, text=True)
         if result.returncode != 0:
-            print(f"native error {winner.name}: {result.stderr.strip()[:200]}")
-            errors += 1
+            print(f"native error {winner.name}: {result.stderr.strip()[:200]}",
+                  file=sys.stderr)
+            native_errors += 1
             continue
         native: dict[str, str] = {}
         native_samples: dict[float, str] = {}
@@ -102,11 +108,20 @@ def main() -> int:
         if problems:
             mismatches += 1
             print(f"mismatch {winner.name}: {'; '.join(problems[:6])}")
+    totals = Totals(
+        oracle=checked + python_errors,
+        native=checked + native_errors,
+        matched=checked - mismatches,
+        mismatched=mismatches,
+        oracle_errors=python_errors,
+        native_errors=native_errors,
+    )
     print(f"checked\t{checked}")
     print(f"mismatches\t{mismatches}")
     print(f"skipped_v22\t{skipped}")
-    print(f"errors\t{errors}")
-    return 1 if (mismatches or errors) else 0
+    print(f"errors\t{python_errors + native_errors}", file=sys.stderr)
+    print(totals.format("cutplay"), file=sys.stderr)
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":

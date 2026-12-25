@@ -24,7 +24,7 @@ import struct
 import sys
 from pathlib import Path
 
-from dao_port.area_collision import read_area_collision
+from dao_port.area_collision import AreaCollisionError, read_area_collision
 from dao_port.resource_index import build_index
 
 FNV_OFFSET = 14695981039346656037
@@ -247,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
             instances += len(collision.models)
             triangles += collision.triangle_count
             lines.append(line_for(relative, collision, root))
-        except Exception as error:  # noqa: BLE001 - validation harness
+        except (AreaCollisionError, OSError, ValueError) as error:
             errors += 1
             print(f"{relative}: {error}", file=sys.stderr)
 

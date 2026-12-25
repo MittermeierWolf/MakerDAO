@@ -20,6 +20,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from parity_common import compare_keyed
 from dao_port.mesh import read_msh_bytes
 from dao_port.model import read_mmh_bytes, read_render_model, read_skeleton_bytes, read_skin_data
 from dao_port.resource_manager import ResourceManager
@@ -61,8 +62,9 @@ def python_digests(
             mesh = read_msh_bytes(msh_bytes)
             skin = read_skin_data(mesh)
             model = read_render_model(mmh_bytes, msh_bytes)
-        except Exception:  # noqa: BLE001 - report as a mismatch count
+        except (OSError, ValueError) as error:
             errors += 1
+            print(f"python error {winner.name}: {error}", file=sys.stderr)
             continue
         bind = deform(model, skin, hierarchy, skeleton)
         demo_worlds = node_world_poses(skeleton, demo_pose_local(skeleton))
@@ -107,29 +109,16 @@ def main(argv: list[str] | None = None) -> int:
     expected, skipped, static, unresolved, errors = python_digests(root, args.limit)
     actual = native_digests(root, args.native, args.limit)
 
-    checks = 0
-    failures = 0
-    for key, digest in expected.items():
-        checks += 1
-        if key not in actual:
-            failures += 1
-            print(f"MISSING\t{key[0]}\t{key[1]}", file=sys.stderr)
-            continue
-        if actual[key] != digest:
-            failures += 1
-            print(
-                f"DIFF\t{key[0]}\t{key[1]}\tpython={digest:016x}\tnative={actual[key]:016x}",
-                file=sys.stderr,
-            )
-
-    print(f"models\t{len(expected)}", file=sys.stderr)
-    print(f"checks\t{checks}", file=sys.stderr)
+    totals = compare_keyed("skinning", expected, actual, oracle_errors=errors)
+    print(f"models\t{totals.oracle}", file=sys.stderr)
+    print(f"checks\t{totals.oracle}", file=sys.stderr)
     print(f"skipped_v22\t{skipped}", file=sys.stderr)
     print(f"static_models\t{static}", file=sys.stderr)
     print(f"unresolved_mesh\t{unresolved}", file=sys.stderr)
     print(f"python_errors\t{errors}", file=sys.stderr)
-    print(f"failures\t{failures}", file=sys.stderr)
-    return 0 if failures == 0 and errors == 0 else 1
+    print(f"failures\t{totals.mismatched + totals.only_oracle + totals.only_native}",
+          file=sys.stderr)
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ import struct
 import sys
 from pathlib import Path
 
-from dao_port.area_scene import load_area_scene
+from dao_port.area_scene import AreaSceneError, load_area_scene
 from dao_port.resource_index import build_index
 
 FNV_OFFSET = 14695981039346656037
@@ -191,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_triangles=args.max_triangles,
             )
             print(line_for(root, scene, args.rooms))
-        except Exception as error:  # noqa: BLE001 - keep scanning other targets
+        except (AreaSceneError, OSError, ValueError) as error:
             errors += 1
             print(f"{target}: {error}", file=sys.stderr)
     return 0 if errors == 0 else 1

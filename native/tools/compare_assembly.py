@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+import sys
 from pathlib import Path
 
+from parity_common import compare_keyed
 from dao_port.cutscene_assembly import assemble, digest_samples
 from dao_port.resource_manager import ResourceManager
 
@@ -30,8 +32,9 @@ def python_digests(root: Path, limit: int | None) -> tuple[dict[tuple[str, str],
             continue
         try:
             plan = assemble(root, winner.name)
-        except Exception:  # noqa: BLE001 - counted as a python error
+        except (OSError, ValueError) as error:
             errors += 1
+            print(f"python error {winner.name}: {error}", file=sys.stderr)
             continue
         digests[(winner.container, winner.name)] = (plan.digest, digest_samples(plan, 0.5))
         if limit is not None and len(digests) >= limit:
@@ -66,20 +69,14 @@ def main() -> int:
     py, skipped, py_errors = python_digests(args.root, args.limit)
     native = native_digests(args.root, args.tool, args.limit)
 
-    shared = py.keys() & native.keys()
-    mismatches = [(key, py[key], native[key]) for key in sorted(shared) if py[key] != native[key]]
-    only_py = py.keys() - native.keys()
-    only_native = native.keys() - py.keys()
-
-    print(f"checks\t{len(shared)}")
-    print(f"mismatches\t{len(mismatches)}")
-    print(f"only_python\t{len(only_py)}")
-    print(f"only_native\t{len(only_native)}")
+    totals = compare_keyed("assembly", py, native, oracle_errors=py_errors)
+    print(f"checks\t{totals.oracle}")
+    print(f"mismatches\t{totals.mismatched}")
+    print(f"only_python\t{totals.only_oracle}")
+    print(f"only_native\t{totals.only_native}")
     print(f"skipped_v22\t{skipped}")
     print(f"python_errors\t{py_errors}")
-    for key, a, b in mismatches[:10]:
-        print(f"  mismatch {key[0]}::{key[1]}  py={a} native={b}")
-    return 1 if (mismatches or only_py or only_native) else 0
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":

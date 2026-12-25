@@ -21,6 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from parity_common import Totals
 from dao_port.area_templates import (
     PROTECTED_CONTAINER_VERSION,
     _scan,
@@ -68,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     # parser parity, not the engine's unknown container search order.
     logging.getLogger("dao_port.resource_manager").setLevel(logging.ERROR)
     manager = ResourceManager(root)
-    expected_rows, totals = _scan(manager)
+    expected_rows, totals_doc = _scan(manager)
     try:
         actual = _run(args.native, str(root)).stdout.splitlines()
     except RuntimeError as error:
@@ -127,13 +128,37 @@ def main(argv: list[str] | None = None) -> int:
                             file=sys.stderr,
                         )
 
-    print(f"resources\t{totals['resources']}", file=sys.stderr)
-    print(f"readable\t{totals['readable']}", file=sys.stderr)
-    print(f"protected_v22\t{totals['protected_v22']}", file=sys.stderr)
-    print(f"errors\t{totals['errors']}", file=sys.stderr)
+    expected_set = set(expected_rows)
+    actual_set = set(actual)
+    matched_rows = sum(
+        1 for left, right in zip(expected_rows, actual) if left == right
+    )
+    scan_totals = Totals(
+        oracle=len(expected_rows),
+        native=len(actual),
+        matched=matched_rows,
+        mismatched=max(len(expected_rows), len(actual)) - matched_rows,
+        only_oracle=len(expected_set - actual_set),
+        only_native=len(actual_set - expected_set),
+    )
+    totals = Totals(
+        oracle=scan_totals.oracle,
+        native=scan_totals.native,
+        matched=scan_totals.matched,
+        mismatched=max(scan_totals.mismatched, failures),
+        only_oracle=scan_totals.only_oracle,
+        only_native=scan_totals.only_native,
+        oracle_errors=0,
+        native_errors=0,
+    )
+    print(f"resources\t{totals_doc['resources']}", file=sys.stderr)
+    print(f"readable\t{totals_doc['readable']}", file=sys.stderr)
+    print(f"protected_v22\t{totals_doc['protected_v22']}", file=sys.stderr)
+    print(f"errors\t{totals_doc['errors']}", file=sys.stderr)
     print(f"checks\t{checks}", file=sys.stderr)
     print(f"failures\t{failures}", file=sys.stderr)
-    return 0 if failures == 0 else 1
+    print(totals.format("area_templates"), file=sys.stderr)
+    return 0 if failures == 0 and totals.ok() else 1
 
 
 if __name__ == "__main__":

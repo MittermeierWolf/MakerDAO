@@ -204,7 +204,23 @@ native/build/dao-area-view "<root>" --area den360ar_slaver_compound --interactiv
   --rooms --props --player player_placeholder_elf_m --waypoint den360wp_player --debug
 ```
 
-Validators (exit non-zero on any divergence):
+Validators (exit non-zero on any divergence, including oracle/native row-count
+mismatches): each self-comparing harness prints a `TOTAL` line with oracle and
+native counts plus matched/mismatched/only/error counts, and returns non-zero
+unless every field agrees. `docs/divergences.md` is the live ledger of known
+open mismatches.
+
+Run every manifest check through the single runner:
+
+```bash
+PYTHONPATH=src .venv/bin/python native/tools/parity.py --list
+PYTHONPATH=src .venv/bin/python native/tools/parity.py --root "<root>" --skip-slow
+PYTHONPATH=src .venv/bin/python native/tools/parity.py --root "<root>" --only gff3_hash
+```
+
+`native/parity_manifest.json` names each check's reader, sample, digest, count
+and ordering invariants. `--saves` supplies the savegame check and
+`--documents` the save-slot discovery check.
 
 ```bash
 PYTHONPATH=src python3 native/tools/compare_model.py     "<root>" --limit 200

@@ -22,6 +22,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from parity_common import Totals
 from dao_port.area_objects import to_dict as objects_to_dict
 from dao_port.area_scene import to_dict as scene_to_dict
 from dao_port.area_templates import resolve_area_object_templates
@@ -234,6 +235,7 @@ def main(argv: list[str] | None = None) -> int:
 
     checks = 0
     failures = 0
+    native_errors = 0
     for scenario in selected:
         options = {
             key: value
@@ -253,6 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         checks += 1
         if result.returncode != 0:
             failures += 1
+            native_errors += 1
             print(f"{scenario['name']}\tFAIL (exit {result.returncode})")
             print(result.stderr.strip()[:800], file=sys.stderr)
             continue
@@ -260,6 +263,7 @@ def main(argv: list[str] | None = None) -> int:
             actual = json.loads(result.stdout)
         except json.JSONDecodeError as error:
             failures += 1
+            native_errors += 1
             print(f"{scenario['name']}\tFAIL (invalid JSON: {error})")
             continue
         actual["runtime"].pop("timings", None)
@@ -291,10 +295,18 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"      native: {right.get(key)!r}"[:400], file=sys.stderr)
                         break
 
+    totals = Totals(
+        oracle=len(selected),
+        native=len(selected) - native_errors,
+        matched=len(selected) - failures,
+        mismatched=failures - native_errors,
+        native_errors=native_errors,
+    )
     print(f"scenarios\t{len(selected)}", file=sys.stderr)
     print(f"checks\t{checks}", file=sys.stderr)
     print(f"failures\t{failures}", file=sys.stderr)
-    return 0 if failures == 0 else 1
+    print(totals.format("runtime"), file=sys.stderr)
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":

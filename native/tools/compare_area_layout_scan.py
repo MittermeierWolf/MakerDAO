@@ -262,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
             if grid is not None and grid.cells is not None:
                 cells += grid.cells
             lines.append(line_for(relative, layout, grid))
-        except Exception as error:  # noqa: BLE001 - validation harness
+        except (AreaLayoutError, NavigationError, OSError) as error:
             errors += 1
             print(f"{relative}: {error}", file=sys.stderr)
 

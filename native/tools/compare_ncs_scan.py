@@ -21,6 +21,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
+from parity_common import Totals  # noqa: E402
 from dao_port.ncs import read_ncs_bytes, script_digest  # noqa: E402
 from dao_port.resource_container import list_entries, read_entry_payload  # noqa: E402
 
@@ -75,8 +76,16 @@ def main(argv: list[str] | None = None) -> int:
         if got != expected:
             mismatched += 1
             print(f"DIFF {entry.name}: native {got} python {expected}")
+    totals = Totals(
+        oracle=len(entries),
+        native=compared,
+        matched=compared - mismatched,
+        mismatched=mismatched,
+        native_errors=failed,
+    )
     print(f"scripts {compared + failed} compared {compared} failed {failed} mismatched {mismatched}")
-    return 0 if failed == 0 and mismatched == 0 else 1
+    print(totals.format("ncs_scan"), file=sys.stderr)
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":

@@ -11,8 +11,10 @@ from __future__ import annotations
 import argparse
 import logging
 import subprocess
+import sys
 from pathlib import Path
 
+from parity_common import Totals
 from dao_port.plot_table import PlotTable
 from dao_port.resource_manager import ResourceManager
 
@@ -63,7 +65,19 @@ def main() -> int:
     summary_ok = summary == expected
     if not summary_ok:
         print(f"summary_mismatch\tpython='{expected}' native='{summary}'")
-    return 0 if not only_python and not only_native and summary_ok else 1
+    matched = sum(1 for left, right in zip(python_lines, native_lines) if left == right)
+    totals = Totals(
+        oracle=len(python_lines),
+        native=len(native_lines),
+        matched=matched,
+        mismatched=max(len(python_lines), len(native_lines)) - matched,
+        only_oracle=len(only_python),
+        only_native=len(only_native),
+        native_errors=0 if summary_ok else 1,
+        oracle_errors=table.failed_resources,
+    )
+    print(totals.format("plot_table"), file=sys.stderr)
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":
