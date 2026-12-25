@@ -28,6 +28,9 @@ resource/area setup and `run_area_view` wiring.
 | `viewer/dialogue.cpp/.hpp` | Talk tables, dialogue session wrapper, line reporting, plot line actions |
 | `viewer/hud.cpp/.hpp` | HUD meshes, cut movie overlay, dialogue/subtitle/cut-debug/floating-name/fade overlays, BMP writer |
 | `viewer/input.cpp/.hpp` | `DAO_SIM_INPUT` replay parser, MainMenu hit testing and window→stage mapping |
+| `viewer/options.cpp/.hpp` | `ViewerOptions` struct and CLI parser (`parse_viewer_options`) |
+| `viewer/ambient.cpp/.hpp` | `AmbientAnimations`: ambient pattern/table loading, `idle_for`/`ambient_for` |
+| `viewer/cut_binding.cpp/.hpp` | Cut weapon-table/node naming, cut line text, voice-bank probes, face blueprint/set caches |
 
 ## Notes
 
@@ -37,9 +40,12 @@ resource/area setup and `run_area_view` wiring.
 - Header/source split uses the original inline structs; free functions live in the
   module `.cpp` files. Later passes can move large inline `ActorBody`/`DoorBody`
   methods out of `actors.hpp` if header compile time becomes an issue.
-- `dao-area-view.cpp` is still the orchestration shell for the option parser,
-  area/entity loading, cut binder and interactive event loop; cutting those into
-  state-owned modules is the next refactor step (they share a large local state).
+- Follow-up split: CLI options, ambient resolution and cut lookup helpers were
+  also moved to modules; `dao-area-view.cpp` is 9,438 lines and still owns area
+  loading, the cut-binding state machine and the interactive event loop, which
+  share the `run_area_view` coroutine's local state. Those require a
+  state-owned `ViewerSession` rewrite (local declarations/lambdas become member
+  fields/methods) rather than a mechanical move; that is the remaining step.
 
 ## Validation
 

@@ -400,6 +400,9 @@ if(SDL2_FOUND)
     src/viewer/dialogue.cpp
     src/viewer/hud.cpp
     src/viewer/input.cpp
+    src/viewer/options.cpp
+    src/viewer/ambient.cpp
+    src/viewer/cut_binding.cpp
   )
   target_include_directories(dao-area-view-lib PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(dao-area-view-lib PUBLIC dao_core SDL2::SDL2)

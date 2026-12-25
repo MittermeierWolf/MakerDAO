@@ -1,0 +1,138 @@
+#pragma once
+// CLI options for the area viewer.
+#include "viewer/support.hpp"
+#include "viewer/common.hpp"
+
+namespace dao::viewer {
+
+struct ViewerOptions {
+  std::string area_name;
+  // ``--load-save <savegame.das>`` seeds the run from a real DAO save: area,
+  // player position/orientation/placeholder template, plot words and door states.
+  std::string character_folder;
+  std::string load_save_path;
+  std::string save_out_path;
+  std::string save_slot;
+  // ``--waypoint <tag>`` places the player on that ARE waypoint; area transitions
+  // pass the destination waypoint from the script's DoAreaTransition call.
+  std::string spawn_waypoint;
+  // ``--use <tag>`` runs that placeable's USE event script and exits; if the script
+  // asks for a transition the host reloads the destination (headless verification).
+  std::string use_object_tag;
+  std::string output;
+  int limit = 40;
+  bool limit_given = false;
+  int width = 1024;
+  int height = 768;
+  float distance = 6.0F;
+  bool distance_given = false;
+  int supersample = 1;
+  std::string tag_filter;
+  std::vector<std::array<double, 2>> floor_probes;
+  int walk_test_steps = 0;
+  std::optional<std::array<double, 4>> path_query;
+  // Accumulated across the area's rooms and placements; a run normally visits one.
+  bool render_props = false;
+  bool render_rooms = false;
+  /// Whether the caller chose the scene layers explicitly; interactive play
+  /// defaults to rooms + props so the area is not just floating actors.
+  bool scene_flags_explicit = false;
+  bool eye_view = false;
+  float room_radius = 0.0F;
+  std::array<double, 3> look_at{0.0, 0.0, 0.0};
+  bool has_look_at = false;
+  double yaw_override = 0.6;
+  bool has_yaw = false;
+  double pitch_override = 0.35;
+  bool has_pitch = false;
+  std::vector<std::string> exclude_models;
+  bool debug_ids = false;
+  bool use_vulkan = false;
+  bool present_to_window = false;
+  // Debug-only controls. ``--debug`` unlocks the N noclip toggle; ``--debug-noclip``
+  // also starts in noclip. Normal play never exposes the toggle.
+  bool debug_options = false;
+  bool debug_noclip = false;
+  bool fly_camera = true;
+  double tile_shrink = 1.0;
+  bool show_markers = false;
+  int dump_every = 0;
+  bool walk_camera = false;
+  bool interactive = false;
+  int frames = 0;
+  int fps_arg = -1;
+  bool auto_forward = false;
+  double room_scale = 1.0;
+  std::vector<std::int64_t> exclude_flags;
+  std::string anim_name;
+  double anim_time = 0.0;
+  bool idle = false;
+  // ``--cut <name.cut> --cut-time T`` renders one cutscene frame: the authored
+  // camera, the cut actors that map to area creatures, and their active clips.
+  std::string cut_name;
+  double cut_time = 0.0;
+  // Conversation::cameraTurnOffset handed into the cut (degrees, scaled by
+  // (1 - t/3) on the active camera while t <= 3 and handed back with shake).
+  std::array<double, 3> conversation_turn_offset{0.0, 0.0, 0.0};
+  bool cut_requested = false;
+  bool cut_once = false;
+  bool cut_hud_requested = false;
+  std::string apply_cut_final_name;
+  std::vector<std::string> opening_talk_tags;
+  std::vector<std::pair<std::string, int>> plot_overrides;
+  int cut_frames = 1;
+  double cut_fps = 10.0;
+  bool cut_subtitles = false;
+  // ClientOptions.GameOptions.SubtitlesLevel (CClientOptions registers default 0):
+  // 0 = No Subtitles, 1 = Conversations Only, 2 = Conversations and Ambient Dialogues.
+  int subtitles_level = 0;
+  // ``--cut-role <tag|role>=<utc>`` spawns a cut role actor (e.g. PLAYER) from
+  // that creature template; repeatable.
+  std::vector<std::pair<std::string, std::string>> cut_roles;
+  // ``--part:`` active party in engine slot order (``CCParty::activePartyIds``):
+  // slot 0 is the leader/PLAYER template, slots 1.. are companions used for
+  // ``HENCH:<resname>`` (scans from slot 1 by creature tag) and
+  // ``HENCHMAN <n>`` (slot n).  ``--player`` overrides the slot-0 template.
+  std::vector<std::string> party_templates;
+  // ``--owner <tag|utc>`` resolves the conversation owner explicitly (tag of
+  // an area creature, else a .utc template); empty keeps the nearest-creature
+  // fallback when the conversation owner is not available.
+  std::string requested_owner;
+  // ``--player <utc>`` spawns the origin's creature as the visible walking body
+  // (``player_placeholder_human_m`` etc); empty keeps the old camera-only view.
+  std::string player_template;
+  // ``--player-morph <mop|mor>`` overrides the template's head recipe; the
+  // character-creator presets (``HM_CPS_P01.mop`` etc) carry their own hair,
+  // face textures and facial-hair weights.
+  std::string player_morph;
+  // Hero generation flags for dialogue line plot conditions
+  // (gen00pt_class_race_gend: GEN_GENDER_FEMALE=259, GEN_GENDER_MALE=260,
+  // GEN_RACE_DWARF=261, GEN_RACE_ELF=262, GEN_RACE_HUMAN=263,
+  // GEN_CLASS_MAGE=256, GEN_CLASS_ROGUE=257, GEN_CLASS_WARRIOR=258). Empty
+  // gender/race are inferred from the --player template name; class defaults
+  // to warrior. ``--hero-*`` overrides them for testing other characters.
+  std::string hero_gender;
+  std::string hero_race;
+  std::string hero_class = "warrior";
+  // ``--talk`` starts the conversation with the nearest creature that has one, and
+  // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
+  // verified in a still frame without a keyboard.
+  bool talk_requested = false;
+  int talk_advance = 0;
+  int talk_start_node = 0;
+  // Overlay typeface: empty means "find a system font"; ``--no-font`` keeps the bitmap font.
+  std::string font_path;
+  bool font_disabled = false;
+  bool no_hud = std::getenv("DAO_NO_HUD") != nullptr;
+};
+
+struct OptionParseResult {
+  bool ok = true;
+  int status = 0;
+  std::string error;
+  ViewerOptions options;
+};
+
+OptionParseResult parse_viewer_options(int argc, char** argv);
+
+}  // namespace dao::viewer
