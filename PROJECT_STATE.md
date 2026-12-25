@@ -21,6 +21,12 @@ Completed phase narratives and the full historical state were moved to
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 44/44 (~0.53 s).
 - Python oracle: `.venv/bin/pytest -q`: 478 passed, 17 skipped (~4.6 s).
+- CI: `.github/workflows/ci.yml` runs a Linux Release job on `ubuntu-latest` with
+  Python 3.10: builds all native targets with Ninja, runs ctest (44/44) and
+  `pytest` (474 passed / 21 skipped without the retail installation). Configured
+  dependencies: SDL2, FreeType, Vulkan/glslc and FFmpeg so the viewer, cut-movie
+  and Vulkan source paths compile on the runner; GPU tests skip cleanly without a
+  device.
 - VM parity: 253/253 scripts walk to declared length.
 - `compare_plot_table`: 1,193/1,193 plots, 0 only/mismatch (186 protected V2.2 skipped).
 - `compare_savegame`: 4 sampled real saves, 0 mismatches (1,129 / 1,131 / 11,011 / 12,810
