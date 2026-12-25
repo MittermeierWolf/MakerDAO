@@ -222,6 +222,18 @@ PYTHONPATH=src .venv/bin/python native/tools/parity.py --root "<root>" --only gf
 and ordering invariants. `--saves` supplies the savegame check and
 `--documents` the save-slot discovery check.
 
+
+Slow full-installation emitter sweeps accept `--workers N` (default
+`min(8, cpu)`; `1` runs the original sequential path) and produce the same
+sorted rows either way:
+
+```bash
+PYTHONPATH=src .venv/bin/python native/tools/compare_area_collision_scan.py \
+    "<root>" --workers 8 > /tmp/python.tsv
+```
+
+See `docs/native/phase-55-parallel-sweeps.md`.
+
 Formatter/linter configuration lives in `.clang-format`, `pyproject.toml`
 (`ruff` and incremental `mypy`) and `.pre-commit-config.yaml`:
 

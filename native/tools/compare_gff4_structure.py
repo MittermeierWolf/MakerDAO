@@ -18,9 +18,11 @@ Usage (from the repository root):
 from __future__ import annotations
 
 import argparse
+import os
 import struct
 import sys
 import zlib
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from dao_port.gff4 import read_gff4_structure_bytes
@@ -108,48 +110,97 @@ def emit(lines: list[str], label: str, data: bytes) -> None:
     )
 
 
+def _scan_task(task: tuple) -> tuple[list[str], int, list[str]]:
+    lines: list[str] = []
+    skipped = 0
+    messages: list[str] = []
+    kind = task[0]
+    if kind == "skip":
+        return lines, 1, [task[1]]
+    if kind == "file":
+        _, label, path_text = task
+        try:
+            emit(lines, label, Path(path_text).read_bytes())
+        except (OSError, ValueError, zlib.error) as error:
+            skipped += 1
+            messages.append(f"skipped {path_text}: {error}")
+        return lines, skipped, messages
+    _, container_text, relative, entries = task
+    with Path(container_text).open("rb") as stream:
+        for name, offset, stored_bytes in entries:
+            try:
+                stream.seek(offset)
+                data = stream.read(stored_bytes)
+                if len(data) >= 2 and data[0] == 0x78 and data[1] in (0x01, 0x9C, 0xDA):
+                    data = zlib.decompress(data)
+                emit(lines, f"{relative}:{name}", data)
+            except (OSError, ValueError, zlib.error) as error:
+                skipped += 1
+                messages.append(f"skipped {relative}:{name}: {error}")
+    return lines, skipped, messages
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("root", type=Path, help="installation root")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=min(8, os.cpu_count() or 1),
+        help="parallel worker processes for the full sweep (1 = sequential)",
+    )
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
-    lines: list[str] = []
-    skipped = 0
+    tasks: list[tuple] = []
+    files: list[Path] = []
+    containers: list[Path] = []
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
         suffix = path.suffix.lower()
-        if suffix in EXTENSIONS:
-            try:
-                emit(lines, str(path.relative_to(root)), path.read_bytes())
-            except (OSError, ValueError, zlib.error) as error:
-                skipped += 1
-                print(f"skipped {path}: {error}", file=sys.stderr)
-        if suffix not in (".rim", ".erf"):
-            continue
+        if suffix in (".rim", ".erf"):
+            containers.append(path)
+        elif suffix in EXTENSIONS:
+            files.append(path)
+    for path in files:
+        tasks.append(("file", str(path.relative_to(root)), str(path)))
+    for path in containers:
         try:
             table = inspect_table(path, root)
         except (OSError, ValueError) as error:
-            skipped += 1
-            print(f"skipped container {path}: {error}", file=sys.stderr)
+            tasks.append(("skip", f"skipped container {path}: {error}"))
             continue
         if not table.supported:
             continue
         relative = path.relative_to(root)
-        with path.open("rb") as stream:
-            for entry in table.entries:
-                if Path(entry.name).suffix.lower() not in EXTENSIONS:
-                    continue
-                try:
-                    stream.seek(entry.offset)
-                    data = stream.read(entry.stored_bytes)
-                    if len(data) >= 2 and data[0] == 0x78 and data[1] in (0x01, 0x9C, 0xDA):
-                        data = zlib.decompress(data)
-                    emit(lines, f"{relative}:{entry.name}", data)
-                except (OSError, ValueError, zlib.error) as error:
-                    skipped += 1
-                    print(f"skipped {relative}:{entry.name}: {error}", file=sys.stderr)
+        selected = [
+            (entry.name, entry.offset, entry.stored_bytes)
+            for entry in table.entries
+            if Path(entry.name).suffix.lower() in EXTENSIONS
+        ]
+        for index in range(0, len(selected), 64):
+            tasks.append(
+                ("container", str(path), str(relative), selected[index:index + 64])
+            )
+
+    lines: list[str] = []
+    skipped = 0
+
+    def consume(results) -> None:
+        nonlocal skipped
+        for result_lines, result_skipped, messages in results:
+            lines.extend(result_lines)
+            skipped += result_skipped
+            for message in messages:
+                print(message, file=sys.stderr)
+
+    if args.workers <= 1 or len(tasks) <= 1:
+        consume(map(_scan_task, tasks))
+    else:
+        worker_count = max(1, min(args.workers, len(tasks)))
+        with ProcessPoolExecutor(max_workers=worker_count) as pool:
+            consume(pool.map(_scan_task, tasks, chunksize=8))
 
     for line in sorted(lines):
         sys.stdout.write(line + "\n")

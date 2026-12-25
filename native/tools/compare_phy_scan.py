@@ -16,8 +16,10 @@ Usage (from the repository root):
 from __future__ import annotations
 
 import argparse
+import os
 import struct
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from dao_port.phy_scene import PhyScene, read_phy_bytes
@@ -143,13 +145,33 @@ def line_for(label: str, data: bytes) -> str | None:
     )
 
 
+def _scan_task(task: tuple) -> tuple[str | None, tuple[str, str] | None]:
+    if task[0] == "file":
+        _, label, path_text = task
+        try:
+            return line_for(label, Path(path_text).read_bytes()), None
+        except (OSError, ValueError) as exc:
+            return None, (path_text, f"{type(exc).__name__}: {exc}")
+    _, label, container_text, entry_name = task
+    try:
+        data = read_entry_payload(container_text, entry_name)
+        return line_for(label, data), None
+    except (OSError, ValueError) as exc:
+        return None, (label, f"{type(exc).__name__}: {exc}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("root", type=Path, help="installation root")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=min(8, os.cpu_count() or 1),
+        help="parallel worker processes for the full sweep (1 = sequential)",
+    )
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
-    lines: list[str] = []
     files: list[Path] = []
     containers: list[Path] = []
     for path in sorted(root.rglob("*")):
@@ -161,16 +183,9 @@ def main(argv: list[str] | None = None) -> int:
         elif suffix == ".phy":
             files.append(path)
 
-    skipped: list[tuple[str, str]] = []
+    tasks: list[tuple] = []
     for path in files:
-        try:
-            label = str(path.relative_to(root))
-            line = line_for(label, path.read_bytes())
-            if line is not None:
-                lines.append(line)
-        except (OSError, ValueError) as exc:
-            skipped.append((str(path), f"{type(exc).__name__}: {exc}"))
-
+        tasks.append(("file", str(path.relative_to(root)), str(path)))
     for path in containers:
         try:
             table = inspect_table(path, root)
@@ -187,23 +202,24 @@ def main(argv: list[str] | None = None) -> int:
             for entry in table.entries:
                 if not entry.name.lower().endswith(".phy"):
                     continue
-                try:
-                    # Only expected decode/IO failures are tolerated here: a broad
-                    # ``except`` used to swallow a real bug in the digest (an
-                    # AttributeError on every shape that carried a group), which
-                    # quietly dropped every Addins entry and looked like a reader
-                    # disagreement.
-                    # Use the shared payload reader: ERF V2.0/V2.1 entries can be
-                    # zlib-compressed too, and the local reader only inflated when
-                    # an unpacked size was declared (V2.2), so compressed payloads
-                    # silently fell out of the scan.
-                    data = read_entry_payload(str(path), entry.name)
-                    line = line_for(f"{relative}:{entry.name}", data)
-                except (OSError, ValueError) as exc:
-                    skipped.append((f"{relative}:{entry.name}", f"{type(exc).__name__}: {exc}"))
-                    continue
-                if line is not None:
-                    lines.append(line)
+                tasks.append(("entry", f"{relative}:{entry.name}", str(path), entry.name))
+
+    lines: list[str] = []
+    skipped: list[tuple[str, str]] = []
+
+    def consume(results) -> None:
+        for line, error in results:
+            if line is not None:
+                lines.append(line)
+            if error is not None:
+                skipped.append(error)
+
+    if args.workers <= 1 or len(tasks) <= 1:
+        consume(map(_scan_task, tasks))
+    else:
+        worker_count = max(1, min(args.workers, len(tasks)))
+        with ProcessPoolExecutor(max_workers=worker_count) as pool:
+            consume(pool.map(_scan_task, tasks, chunksize=16))
 
     if skipped:
         sys.stderr.write(f"skipped {len(skipped)} payloads (expected decode/IO errors)\n")

@@ -17,6 +17,7 @@ import argparse
 import json
 import logging
 import math
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -63,6 +64,12 @@ def main(argv: list[str] | None = None) -> int:
         "--native", type=Path, default=Path("native/build/dao-area-templates"), help="native tool"
     )
     parser.add_argument("--no-samples", action="store_true", help="compare scan lines only")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=min(8, os.cpu_count() or 1),
+        help="parallel worker processes for the template sweep (1 = sequential)",
+    )
     args = parser.parse_args(argv)
     root = args.root.expanduser().resolve()
 
@@ -70,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     # parser parity, not the engine's unknown container search order.
     logging.getLogger("dao_port.resource_manager").setLevel(logging.ERROR)
     manager = ResourceManager(root)
-    expected_rows, totals_doc = _scan(manager)
+    expected_rows, totals_doc = _scan(manager, workers=args.workers)
     try:
         actual = _run(args.native, str(root)).stdout.splitlines()
     except RuntimeError as error:
