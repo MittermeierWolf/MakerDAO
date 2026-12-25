@@ -158,8 +158,7 @@ struct PlayerBody {
     normal_matrix.m[12] = 0.0F;
     normal_matrix.m[13] = 0.0F;
     normal_matrix.m[14] = 0.0F;
-    std::size_t index = 0;
-    for (const auto& entry : geometry.batches) {
+    for (std::size_t index = 0; index < geometry.batches.size(); ++index) {
       auto item = items[index];
       item.mesh = &live[index];
       item.transform = combined;
@@ -171,7 +170,6 @@ struct PlayerBody {
         item.palette_size = palette.size();
       }
       backend.draw(item);
-      ++index;
     }
   }
 };

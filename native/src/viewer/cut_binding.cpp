@@ -944,7 +944,7 @@ void CutLookAtRuntime::simulate_lookat_to(double target_time) {
 
 void spawn_cut_weapons(const ResourceManager& manager, int parent_slot,
                        const std::string& utc_resref,
-                       std::map<int, std::string>& cut_weapon_part_names,
+                       [[maybe_unused]] std::map<int, std::string>& cut_weapon_part_names,
                        VariationTables& tables, MaterialCache& actor_materials,
                        std::vector<std::unique_ptr<ActorBody>>& animated_actors) {
 

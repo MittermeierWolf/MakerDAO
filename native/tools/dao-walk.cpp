@@ -89,7 +89,6 @@ int main(int argc, char** argv) {
 
   const double step_x = std::sin(yaw) * speed * dt;
   const double step_y = std::cos(yaw) * speed * dt;
-  double blocked = 0.0;
   double travelled = 0.0;
   std::size_t accepted = 0;
   std::size_t refused = 0;
@@ -131,7 +130,6 @@ int main(int argc, char** argv) {
         ++accepted;
       } else {
         ++refused;
-        blocked += 1.0;
       }
     }
   }

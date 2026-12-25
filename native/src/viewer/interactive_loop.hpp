@@ -834,8 +834,6 @@ void run_interactive_event_loop(Context& ctx) {
           if (line_actor != nullptr &&
               static_cast<std::size_t>(line_actor - ctx.cut_sample->actors.data()) <
                   ctx.cut_scene_data->actors.size()) {
-            const std::size_t line_actor_index =
-                static_cast<std::size_t>(line_actor - ctx.cut_sample->actors.data());
             const std::string line_text = ctx.cut_line_text(line_actor->speak_strref);
             if (line_actor->speak_strref != ctx.cut_play_last_line) {
               std::printf("cut line %s strref=%d \"%s\"\n", line_actor->tag.c_str(),

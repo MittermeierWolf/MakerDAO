@@ -308,7 +308,7 @@ void la_set_speed_multiplier(LookAtState& look_at, const LookAtResources& resour
 
 void la_update_part(LookAtPartState& part, const LookAtPartConfig& config, const LaQuat& target,
                     double dt, bool force) {
-  if (!config.has_clips || !part.min_speed && !part.max_speed) {
+  if (!config.has_clips || (!part.min_speed && !part.max_speed)) {
     part.rotation = {0.0, 0.0, 0.0, 1.0};
     return;
   }
