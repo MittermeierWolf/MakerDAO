@@ -21,12 +21,20 @@ Completed phase narratives and the full historical state were moved to
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 44/44 (~0.53 s).
 - Python oracle: `.venv/bin/pytest -q`: 478 passed, 17 skipped (~4.6 s).
-- CI: `.github/workflows/ci.yml` runs a Linux Release job on `ubuntu-latest` with
-  Python 3.10: builds all native targets with Ninja, runs ctest (44/44) and
-  `pytest` (474 passed / 21 skipped without the retail installation). Configured
-  dependencies: SDL2, FreeType, Vulkan/glslc and FFmpeg so the viewer, cut-movie
-  and Vulkan source paths compile on the runner; GPU tests skip cleanly without a
+- CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
+  `linux-release` (Python 3.10: Ninja Release build of all native targets,
+  ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
+  and `sanitizers` (Clang with `DAO_SANITIZERS=ON DAO_FUZZERS=ON`: build,
+  ctest 52/52 including the 8 fuzz smoke cases). Dependencies: SDL2, FreeType,
+  Vulkan/glslc, FFmpeg and `libclang-rt-dev`; GPU tests skip cleanly without a
   device.
+- Sanitizers/fuzzers: `-DDAO_SANITIZERS=ON` enables ASan + UBSan (Jolt RTTI is
+  enabled for UBSan `vptr`); `-DDAO_FUZZERS=ON` requires Clang and builds
+  coverage-instrumented `dao_fuzz_core` plus `fuzz_container`, `fuzz_gff3`,
+  `fuzz_gff4`, `fuzz_mesh`, `fuzz_phy`, `fuzz_opf`, `fuzz_dds`, `fuzz_ncs`.
+  Verified: GCC sanitizer ctest 44/44, Clang fuzz build ctest 52/52,
+  1,000-run smoke on every fuzzer with no sanitizer findings. Details:
+  `docs/native/phase-49-sanitizers-and-fuzzers.md`.
 - VM parity: 253/253 scripts walk to declared length.
 - `compare_plot_table`: 1,193/1,193 plots, 0 only/mismatch (186 protected V2.2 skipped).
 - `compare_savegame`: 4 sampled real saves, 0 mismatches (1,129 / 1,131 / 11,011 / 12,810
@@ -183,7 +191,8 @@ pause menu) and remain documented in the phase files.
 
 ## References
 
-- Phase docs: `docs/native/phase-47-new-game-intro.md`,
+- Phase docs: `docs/native/phase-49-sanitizers-and-fuzzers.md`,
+  `docs/native/phase-47-new-game-intro.md`,
   `docs/native/phase-48-viewer-modules.md`, `docs/native/phase-46-pause-menu.md`,
   `docs/native/phase-45-persistent-state.md`,
   `docs/native/phase-44-cutscene-playback.md`, `docs/native/phase-42-physics-and-state.md`;

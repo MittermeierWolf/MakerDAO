@@ -58,3 +58,50 @@ jobs:
 
       - name: Run Python oracle tests
         run: python -m pytest -q
+
+  sanitizers:
+    name: Sanitizers and fuzz smoke (Clang)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            clang \
+            libclang-rt-dev \
+            cmake \
+            ninja-build \
+            zlib1g-dev \
+            libsdl2-dev \
+            libfreetype-dev \
+            libvulkan-dev \
+            glslc \
+            libavcodec-dev \
+            libavformat-dev \
+            libavutil-dev \
+            libswresample-dev \
+            libswscale-dev
+
+      - name: Configure native build with ASan/UBSan and libFuzzer
+        run: |
+          cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DDAO_SANITIZERS=ON -DDAO_FUZZERS=ON
+
+      - name: Build with sanitizers and fuzz targets
+        run: cmake --build native/build --parallel
+
+      - name: Run native tests and fuzz smoke cases
+        run: ctest --test-dir native/build --output-on-failure
