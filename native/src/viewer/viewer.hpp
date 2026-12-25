@@ -20,3 +20,4 @@
 #include "viewer/options.hpp"
 #include "viewer/ambient.hpp"
 #include "viewer/cut_binding.hpp"
+#include "viewer/interactive_loop.hpp"
