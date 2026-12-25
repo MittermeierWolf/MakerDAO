@@ -1,0 +1,1603 @@
+#pragma once
+// Interactive event loop for the area viewer (extracted from dao-area-view.cpp).
+// The context is the shell's local state bound by reference from run_area_view.
+#include "viewer/support.hpp"
+#include "viewer/viewer.hpp"
+
+#include <type_traits>
+
+namespace dao::viewer {
+
+template <typename Context>
+void run_interactive_event_loop(Context& ctx) {
+      while (ctx.running && (ctx.frames <= 0 || ctx.frame < ctx.frames)) {
+        for (const auto& entry : ctx.simulated) {
+          if (entry.frame == ctx.frame) {
+            SDL_Event injected{};
+            const Uint32 sim_window_id =
+                ctx.window != nullptr ? SDL_GetWindowID(ctx.window) : 0;
+            if (std::getenv("DAO_SIM_DEBUG") != nullptr) {
+              std::printf("sim-inject frame=%d type=%u mouse=%d motion=%d at=(%d,%d)\n",
+                          ctx.frame, static_cast<unsigned>(entry.mouse || entry.motion),
+                          entry.mouse ? 1 : 0, entry.motion ? 1 : 0, entry.x, entry.y);
+            }
+            if (entry.motion) {
+              injected.type = SDL_MOUSEMOTION;
+              injected.motion.type = SDL_MOUSEMOTION;
+              injected.motion.windowID = sim_window_id;
+              injected.motion.which = 0;
+              injected.motion.x = entry.x;
+              injected.motion.y = entry.y;
+              injected.motion.timestamp = SDL_GetTicks();
+            } else if (entry.mouse) {
+              injected.type = entry.down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+              injected.button.type = injected.type;
+              injected.button.windowID = sim_window_id;
+              injected.button.which = 0;
+              injected.button.button = entry.button;
+              injected.button.clicks = 1;
+              injected.button.x = entry.x;
+              injected.button.y = entry.y;
+              injected.button.state = entry.down ? SDL_PRESSED : SDL_RELEASED;
+              injected.button.timestamp = SDL_GetTicks();
+            } else {
+              injected.type = entry.down ? SDL_KEYDOWN : SDL_KEYUP;
+              injected.key.type = injected.type;
+              injected.key.state = entry.down ? SDL_PRESSED : SDL_RELEASED;
+              injected.key.repeat = 0;
+              injected.key.timestamp = SDL_GetTicks();
+              injected.key.keysym.sym = entry.key;
+            }
+            SDL_PushEvent(&injected);
+          }
+        }
+        // Held state is recomputed every frame: event flags first, then the
+        // keyboard-state array. SDL on Wayland can fail to resolve letter keysyms
+        // (arrows still arrive), so polling scancodes keeps movement working.
+        ctx.forward = ctx.backward = ctx.strafe_left = ctx.strafe_right = false;
+        ctx.up = ctx.down = ctx.boost = ctx.turn_left = ctx.turn_right = ctx.tilt_up = ctx.tilt_down = false;
+        bool interact_requested = false;
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+          if (ctx.game_menu.active()) {
+            if (event.type == SDL_QUIT) {
+              ctx.running = false;
+            } else {
+              Uint32 event_time = 0;
+              switch (event.type) {
+                case SDL_KEYDOWN:
+                case SDL_KEYUP:
+                  event_time = event.key.timestamp;
+                  break;
+                case SDL_TEXTINPUT:
+                  event_time = event.text.timestamp;
+                  break;
+                case SDL_MOUSEMOTION:
+                  event_time = event.motion.timestamp;
+                  break;
+                case SDL_MOUSEBUTTONDOWN:
+                case SDL_MOUSEBUTTONUP:
+                  event_time = event.button.timestamp;
+                  break;
+                default:
+                  break;
+              }
+              if (event_time != 0 && event_time < ctx.menu_input_epoch) {
+                continue;
+              }
+              const auto screen_before_menu_event = ctx.game_menu.screen;
+            if (event.type == SDL_TEXTINPUT) {
+              if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
+                for (const char* cursor = event.text.text; *cursor != '\0'; ++cursor) {
+                  if (ctx.game_menu.name_input.size() < 20 && *cursor >= 32 && *cursor < 127) {
+                    ctx.game_menu.name_input.push_back(*cursor);
+                  }
+                }
+                ctx.ui_dirty = true;
+              }
+            } else if (event.type == SDL_KEYDOWN) {
+              const bool key_repeat = event.key.repeat;
+              const SDL_Keycode key = dao::input::effective_key(event.key);
+              if (ctx.menu_debug) {
+                std::printf("menu-debug: key sym=0x%x screen=%d repeat=%d\n",
+                            static_cast<unsigned>(key), static_cast<int>(ctx.game_menu.screen),
+                            key_repeat ? 1 : 0);
+                std::fflush(stdout);
+              }
+              const bool ctrl = (event.key.keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)) != 0;
+              const bool text_capture = ctx.ui_text_input_started;
+              if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Pause) {
+                // GeometricContainer BRD_IGNORE: navigation does not wrap.  On
+                // PC MainMenu never calls SetCurrentFocus, so with no current
+                // focus FindNextValidIndex(null, direction) returns the topmost
+                // visible item (Resume) for any arrow direction.
+                if (key == SDLK_UP || key == SDLK_w) {
+                  if (ctx.game_menu.pause_focus < 0) {
+                    ctx.game_menu.pause_focus = 0;
+                    ctx.ui_dirty = true;
+                  } else if (ctx.game_menu.pause_focus > 0) {
+                    --ctx.game_menu.pause_focus;
+                    ctx.ui_dirty = true;
+                  }
+                } else if (key == SDLK_DOWN || key == SDLK_s) {
+                  if (ctx.game_menu.pause_focus < 0) {
+                    ctx.game_menu.pause_focus = 0;
+                    ctx.ui_dirty = true;
+                  } else if (ctx.game_menu.pause_focus < 5) {
+                    ++ctx.game_menu.pause_focus;
+                    ctx.ui_dirty = true;
+                  }
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
+                            key == SDLK_SPACE) && !key_repeat && ctx.game_menu.pause_focus >= 0) {
+                  ctx.activate_pause(ctx.game_menu.pause_focus);
+                } else if (key == SDLK_ESCAPE && !key_repeat) {
+                  ctx.resume_from_menu();
+                }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
+                         ctx.game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
+                if (key == SDLK_UP || key == SDLK_w) {
+                  ctx.save_menu_state.move_selection(-1);
+                  ctx.ui_dirty = true;
+                } else if (key == SDLK_DOWN || key == SDLK_s) {
+                  ctx.save_menu_state.move_selection(1);
+                  ctx.ui_dirty = true;
+                } else if ((key == SDLK_TAB || key == SDLK_LEFT || key == SDLK_a ||
+                            key == SDLK_RIGHT || key == SDLK_d) && !key_repeat) {
+                  if (ctx.game_menu.screen == dao::ui::GameMenuScreen::LoadSelect &&
+                      ctx.save_menu_state.mode == dao::ui::SaveMenuMode::Load) {
+                    ctx.save_menu_state.next_character();
+                    ctx.ui_dirty = true;
+                  }
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
+                            key == SDLK_SPACE) && !key_repeat) {
+                  ctx.activate_save_row();
+                } else if (key == SDLK_ESCAPE && !key_repeat) {
+                  // Escape from the save/load screen closes the whole menu
+                  // stack back to gameplay; the next Escape opens the first
+                  // pause screen again.  (The Cancel button still goes back
+                  // to MainMenu like SaveLoad.as FinishScene.)
+                  ctx.clear_pause_hover();
+                  ctx.game_menu.pause_focus = -1;
+                  std::printf("menu: save/load screen cancelled\n");
+                  ctx.resume_from_menu();
+                } else if (key == SDLK_DELETE && !key_repeat) {
+                  std::printf("menu: Delete Save: not wired yet\n");
+                  std::fflush(stdout);
+                }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
+                if (key == SDLK_ESCAPE && !key_repeat) {
+                  ctx.leave_name_prompt();
+                  std::printf("menu: save name cancelled\n");
+                  std::fflush(stdout);
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
+                            key == SDLK_SPACE) && !key_repeat) {
+                  ctx.activate_name_choice();
+                } else if ((key == SDLK_TAB || key == SDLK_LEFT || key == SDLK_RIGHT) &&
+                           !key_repeat) {
+                  ctx.game_menu.modal_focus = (ctx.game_menu.modal_focus + 1) % 2;
+                  ctx.ui_dirty = true;
+                } else if (key == SDLK_BACKSPACE || key == SDLK_DELETE) {
+                  if (!ctx.game_menu.name_input.empty()) {
+                    ctx.game_menu.name_input.pop_back();
+                    ctx.ui_dirty = true;
+                  }
+                } else if (!text_capture && !ctrl && key >= 32 && key < 127) {
+                  if (ctx.game_menu.name_input.size() < 20) {
+                    ctx.game_menu.name_input.push_back(static_cast<char>(key));
+                    ctx.ui_dirty = true;
+                  }
+                }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::ExitConfirm) {
+                if (key == SDLK_ESCAPE && !key_repeat) {
+                  ctx.game_menu.screen = dao::ui::GameMenuScreen::Pause;
+                  ctx.ui_dirty = true;
+                  std::printf("menu: Exit Game cancelled\n");
+                  std::fflush(stdout);
+                } else if ((key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_TAB ||
+                            key == SDLK_UP || key == SDLK_DOWN ||
+                            key == SDLK_a || key == SDLK_d) && !key_repeat) {
+                  ctx.game_menu.modal_focus = (ctx.game_menu.modal_focus + 1) % 2;
+                  ctx.ui_dirty = true;
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
+                            key == SDLK_SPACE) && !key_repeat) {
+                  ctx.activate_exit_choice();
+                }
+              }
+            } else if (event.type == SDL_MOUSEMOTION) {
+              if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Pause) {
+                const int mouse_x = event.motion.x;
+                const int mouse_y = event.motion.y;
+                double sx = 0.0;
+                double sy = 0.0;
+                if (stage_from_window(mouse_x, mouse_y, ctx.width, ctx.height, ctx.window, sx, sy)) {
+                  const int picked = pause_button_at(sx, sy);
+                  if (ctx.game_menu.pause_hover != picked) {
+                    ctx.game_menu.pause_hover = picked;
+                    ctx.ui_dirty = true;
+                    if (ctx.menu_debug) {
+                      std::printf("menu-debug: hover event=(%d,%d) stage=(%.1f,%.1f) -> %d\n",
+                                  mouse_x, mouse_y, sx, sy, picked);
+                      std::fflush(stdout);
+                    }
+                  }
+                  // PushButton onRollOutHitArea cancels a held press when the
+                  // pointer leaves the hit area.
+                  if (ctx.game_menu.pause_pressed >= 0 && picked != ctx.game_menu.pause_pressed) {
+                    ctx.game_menu.pause_pressed = -1;
+                    ctx.ui_dirty = true;
+                  }
+                }
+              }
+            } else if (event.type == SDL_MOUSEBUTTONDOWN &&
+                       event.button.button == SDL_BUTTON_LEFT) {
+              if (SDL_GetRelativeMouseMode()) {
+                SDL_SetRelativeMouseMode(SDL_FALSE);
+              }
+              // Event coordinates are window-client relative; SDL_GetMouseState
+              // can lag or report out-of-window positions on some backends.
+              const int mouse_x = event.button.x;
+              const int mouse_y = event.button.y;
+              double sx = 0.0;
+              double sy = 0.0;
+              if (stage_from_window(mouse_x, mouse_y, ctx.width, ctx.height, ctx.window, sx, sy)) {
+                if (ctx.menu_debug) {
+                  std::printf("menu-debug: click event=(%d,%d) stage=(%.1f,%.1f) screen=%d\n",
+                              mouse_x, mouse_y, sx, sy,
+                              static_cast<int>(ctx.game_menu.screen));
+                  std::fflush(stdout);
+                }
+                if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Pause) {
+                  const int picked = pause_button_at(sx, sy);
+                  if (picked >= 0) {
+                    // SharedLibrary.PushButton shows Down_mc (gold outline)
+                    // while held and fires OnButtonAction on release, not on
+                    // press.  Activating on press made the outline invisible.
+                    ctx.game_menu.pause_pressed = picked;
+                    ctx.ui_dirty = true;
+                  }
+                } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
+                  const int button = ctx.game_menu_renderer.popup_button_at(
+                      ctx.game_menu, ctx.localize_menu, sx, sy);
+                  if (button >= 0) {
+                    ctx.game_menu.modal_focus = button;
+                    ctx.activate_name_choice();
+                  }
+                } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::ExitConfirm) {
+                  const int button = ctx.game_menu_renderer.popup_button_at(
+                      ctx.game_menu, ctx.localize_menu, sx, sy);
+                  if (button >= 0) {
+                    ctx.game_menu.modal_focus = button;
+                    ctx.activate_exit_choice();
+                  }
+                } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
+                           ctx.game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
+                  using namespace dao::ui::save_layout;
+                  const auto* group = ctx.save_menu_state.group();
+                  const std::size_t count = group != nullptr ? group->slots.size() : 0;
+                  const bool save_mode =
+                      ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveSelect;
+                  if (sx >= kListX && sx <= kListX + kListWidth && sy >= kListY &&
+                      sy <= kListY + kListHeight && count > 0) {
+                    std::size_t first_row = 0;
+                    if (ctx.save_menu_state.selected >=
+                        static_cast<std::size_t>(kVisibleRows)) {
+                      first_row = ctx.save_menu_state.selected - (kVisibleRows - 1);
+                    }
+                    const int row =
+                        static_cast<int>(std::floor((sy - kListY) / kRowStride));
+                    if (row >= 0 && row < kVisibleRows) {
+                      const std::size_t picked =
+                          first_row + static_cast<std::size_t>(row);
+                      if (picked < count) {
+                        const Uint32 now = SDL_GetTicks();
+                        const bool double_click =
+                            ctx.save_menu_state.selected == picked &&
+                            ctx.last_save_click_index == picked &&
+                            now - ctx.last_save_click_ticks <= 300;
+                        ctx.save_menu_state.selected = picked;
+                        ctx.ui_dirty = true;
+                        if (double_click || event.button.clicks >= 2) {
+                          ctx.last_save_click_ticks = 0;
+                          ctx.last_save_click_index = static_cast<std::size_t>(-1);
+                          ctx.activate_save_row();
+                        } else {
+                          ctx.last_save_click_ticks = now;
+                          ctx.last_save_click_index = picked;
+                        }
+                      }
+                    }
+                  } else if ((save_mode ? kPrimarySaveButton : kPrimaryLoadButton)
+                                 .contains(sx, sy)) {
+                    ctx.activate_save_row();
+                  } else if (!save_mode && kSwitchCharacterButton.contains(sx, sy)) {
+                    ctx.save_menu_state.next_character();
+                    ctx.ui_dirty = true;
+                  } else if (kCancelButton.contains(sx, sy)) {
+                    ctx.clear_pause_hover();
+                    ctx.game_menu.screen = dao::ui::GameMenuScreen::Pause;
+                    ctx.ui_dirty = true;
+                    std::printf("menu: save/load screen cancelled\n");
+                    std::fflush(stdout);
+                  } else if (kDeleteButton.contains(sx, sy)) {
+                    const auto* selected = ctx.save_menu_state.selected_slot();
+                    const bool enabled =
+                        !(save_mode && selected != nullptr && selected->is_new_save) &&
+                        !(!save_mode && count == 0);
+                    if (enabled) {
+                      std::printf("menu: Delete Save: not wired yet\n");
+                      std::fflush(stdout);
+                    }
+                  }
+                }
+              }
+            } else if (event.type == SDL_MOUSEBUTTONUP &&
+                       event.button.button == SDL_BUTTON_LEFT) {
+              if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Pause &&
+                  ctx.game_menu.pause_pressed >= 0) {
+                const int pressed = ctx.game_menu.pause_pressed;
+                ctx.game_menu.pause_pressed = -1;
+                ctx.ui_dirty = true;
+                double sx = 0.0;
+                double sy = 0.0;
+                if (stage_from_window(event.button.x, event.button.y, ctx.width, ctx.height, ctx.window, sx, sy) &&
+                    pause_button_at(sx, sy) == pressed) {
+                  ctx.activate_pause(pressed);
+                }
+              }
+            }
+            if (ctx.game_menu.screen != screen_before_menu_event || !ctx.game_menu.active()) {
+              ctx.reset_menu_input();
+            }
+            }
+            continue;
+          }
+          if (event.type == SDL_QUIT) {
+            ctx.running = false;
+          } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_RIGHT) {
+            if (!ctx.dialogue.active() && !ctx.dialogue_cut_active && !ctx.dialogue_camera_active) {
+              if (!ctx.fly_mode && ctx.hovered_creature != nullptr) {
+                // Explore mode: right mouse button on an NPC opens that NPC's
+                // conversation (instead of starting the camera drag), but only
+                // while the player is near. Original click-to-talk queues
+                // StartConversationStart (CSCommandHandler.cpp): with no
+                // .utc InteractRadius it walks to max(3.0, appearance radius
+                // 0.6 + kCreatureReachDistance 1.0) = 3.0 m before starting.
+                const auto& npc = ctx.hovered_creature->position;
+                const double dx = static_cast<double>(npc[0]) - ctx.player_x;
+                const double dy = static_cast<double>(npc[1]) - ctx.player_y;
+                const double npc_distance = std::sqrt(dx * dx + dy * dy);
+                constexpr double kTalkRange = 3.0;
+                if (npc_distance <= kTalkRange) {
+                  ctx.start_talk_with(*ctx.hovered_creature);
+                } else {
+                  std::printf("talk: %s is too far (%.2f m > %.1f m)\n",
+                              ctx.hovered_creature->tag.value_or("(untagged)").c_str(),
+                              npc_distance, kTalkRange);
+                  std::fflush(stdout);
+                }
+              } else {
+                ctx.mouse_look = true;
+                SDL_SetRelativeMouseMode(SDL_TRUE);
+              }
+            }
+          } else if (event.type == SDL_MOUSEBUTTONDOWN &&
+                     event.button.button == SDL_BUTTON_LEFT && !ctx.dialogue.active()) {
+            interact_requested = true;
+          } else if (event.type == SDL_MOUSEBUTTONUP &&
+                     event.button.button == SDL_BUTTON_RIGHT) {
+            ctx.mouse_look = false;
+            SDL_SetRelativeMouseMode(SDL_FALSE);
+          } else if (event.type == SDL_MOUSEWHEEL) {
+            // Wheel up zooms in, wheel down zooms out; shared by fly and walk.
+            if (!ctx.dialogue.active() && !ctx.dialogue_cut_active && !ctx.dialogue_camera_active) {
+              ctx.distance = std::clamp(ctx.distance - static_cast<float>(event.wheel.y) * 0.75F, 1.5F,
+                                    60.0F);
+            }
+          } else if (event.type == SDL_MOUSEMOTION && ctx.mouse_look) {
+            // Mouse right turns right; mouse up looks up (pitch decreases).
+            if (!ctx.dialogue.active() && !ctx.dialogue_cut_active && !ctx.dialogue_camera_active) {
+              ctx.cam_yaw += static_cast<double>(event.motion.xrel) * 0.0035;
+              ctx.cam_pitch += static_cast<double>(event.motion.yrel) * 0.0035;
+            }
+          } else if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
+            const bool down_state = event.type == SDL_KEYDOWN;
+            const bool conversation_locked =
+                ctx.dialogue.active() || ctx.dialogue_cut_active || ctx.dialogue_camera_active;
+            if (down_state && std::getenv("DAO_KEY_DEBUG") != nullptr) {
+              std::printf("key sym 0x%x scancode %d name '%s' -> effective '%s'\n",
+                          static_cast<unsigned>(event.key.keysym.sym),
+                          static_cast<int>(event.key.keysym.scancode),
+                          SDL_GetKeyName(event.key.keysym.sym),
+                          SDL_GetKeyName(dao::input::effective_key(event.key)));
+              std::fflush(stdout);
+            }
+            // Wayland can deliver keysym 0 for character keys; see dao/input/keyboard.hpp
+            // for why the scancode table is the reliable source.
+            const SDL_Keycode sym = dao::input::effective_key(event.key);
+            switch (sym) {
+              case SDLK_ESCAPE:
+                // ends the current cut immediately so testing does not wait
+                // for the full movie/cut duration (dao-game then starts the
+                // next pass or gameplay).
+                if (down_state && ctx.cut_once && ctx.cut_playback && !ctx.game_menu.active()) {
+                  ctx.running = false;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+                  if (ctx.cut_audio) {
+                    ctx.cut_audio->stop();
+                  }
+                  ctx.cut_movie_overlay.stop_audio(ctx.cut_audio.get());
+#endif
+                  std::printf("cut playback: skipped with Escape\n");
+                  std::fflush(stdout);
+                  break;
+                }
+                if (ctx.dialogue_cut_active && !ctx.dialogue_cut_ended) {
+                  // Escape on a running conversation line cut skips that cut
+                  // (like skipping a cutscene in the original) without closing
+                  // the conversation or dropping the pending opening chain.
+                  ctx.skip_dialogue_cut_to_end();
+                  std::printf("talk: line cut skipped with Escape\n");
+                  std::fflush(stdout);
+                  ctx.drain_automatic_lines();
+                  break;
+                }
+                // Esc closes a conversation first; in normal play it opens the
+                // pause menu (Resume/Save/Load/Options/Profile/Exit Game).
+                // Keep --opening-talk-next queued so skipping the opening
+                // conversation still reaches the follow-up cutscene (Duncan).
+                if (ctx.dialogue.active() || ctx.dialogue_cut_active || ctx.dialogue_camera_active) {
+                  ctx.close_conversation();
+                } else if (down_state) {
+                  ctx.mouse_look = false;
+                  SDL_SetRelativeMouseMode(SDL_FALSE);
+                  ctx.forward = ctx.backward = ctx.strafe_left = ctx.strafe_right = false;
+                  ctx.up = ctx.down = ctx.boost = ctx.turn_left = ctx.turn_right = ctx.tilt_up = ctx.tilt_down = false;
+                  ctx.game_menu.open_pause();
+                  ctx.reset_menu_input();
+                  ctx.ui_dirty = true;
+                  std::printf("menu: paused\n");
+                  std::fflush(stdout);
+                }
+                break;
+              case SDLK_t:
+              case SDLK_SPACE:
+                if (down_state) {
+                  if (ctx.dialogue.active()) {
+                    const std::size_t choice_count = ctx.dialogue.session->choices().size();
+                    const bool cut_running = ctx.dialogue_cut_active && !ctx.dialogue_cut_ended;
+                    if (cut_running) {
+                      // Space/T skips the running line cut; it does not leave
+                      // the conversation camera or pick a reply.
+                      ctx.skip_dialogue_cut_to_end();
+                      if (choice_count > 1) {
+                        std::printf("talk: choose a reply (1-%zu)\n", choice_count);
+                        std::fflush(stdout);
+                      } else {
+                        ctx.drain_automatic_lines();
+                      }
+                    } else if (choice_count > 1) {
+                      std::printf("talk: choose a reply (1-%zu)\n", choice_count);
+                      std::fflush(stdout);
+                    } else if (ctx.dialogue.session->advance()) {
+                      report_line(ctx.dialogue);
+                      ctx.start_current_line_presentation();
+                      ctx.drain_automatic_lines();
+                    } else {
+                      std::printf("talk: end of conversation\n");
+                      std::fflush(stdout);
+                      ctx.close_conversation();
+                    }
+                  } else if (sym == SDLK_t) {
+                    ctx.start_talk();
+                  } else if (ctx.noclip) {
+                    ctx.up = down_state;
+                  }
+                }
+                break;
+              case SDLK_1:
+              case SDLK_2:
+              case SDLK_3:
+              case SDLK_4:
+              case SDLK_5:
+              case SDLK_6:
+              case SDLK_7:
+              case SDLK_8:
+              case SDLK_9:
+                if (down_state && ctx.dialogue.active()) {
+                  const std::size_t choice = static_cast<std::size_t>(sym - SDLK_1);
+                  const std::size_t choice_count = ctx.dialogue.session->choices().size();
+                  if (choice_count <= 1) {
+                    break;
+                  }
+                  if (ctx.dialogue_cut_active && !ctx.dialogue_cut_ended) {
+                    std::printf("talk: wait for the line cut (SPACE/T skips it)\n");
+                    std::fflush(stdout);
+                    break;
+                  }
+                  if (choice >= choice_count) {
+                    std::printf("talk: no reply %zu\n", choice + 1);
+                    std::fflush(stdout);
+                    break;
+                  }
+                  const bool continued = ctx.dialogue.session->choose(choice);
+                  if (continued && ctx.dialogue.session->active()) {
+                    report_line(ctx.dialogue);
+                    ctx.start_current_line_presentation();
+                    ctx.drain_automatic_lines();
+                  } else {
+                    std::printf("talk: end of conversation\n");
+                    std::fflush(stdout);
+                    ctx.close_conversation();
+                  }
+                }
+                break;
+              case SDLK_h:
+                if (down_state && ctx.cut_scene_data.has_value()) {
+                  ctx.cut_hud_visible = !ctx.cut_hud_visible;
+                  std::printf("cut debug HUD: %s\n", ctx.cut_hud_visible ? "on" : "off");
+                  std::fflush(stdout);
+                }
+                break;
+              case SDLK_w: ctx.forward = conversation_locked ? false : down_state; break;
+              case SDLK_s: ctx.backward = conversation_locked ? false : down_state; break;
+              case SDLK_a: ctx.strafe_left = conversation_locked ? false : down_state; break;
+              case SDLK_d: ctx.strafe_right = conversation_locked ? false : down_state; break;
+              case SDLK_q: ctx.down = conversation_locked ? false : down_state; break;
+              case SDLK_e:
+                if (conversation_locked) {
+                  ctx.up = false;
+                } else if (ctx.fly_mode) {
+                  ctx.up = down_state;
+                } else if (down_state && !event.key.repeat) {
+                  interact_requested = true;
+                }
+                break;
+              // Tab is the fallback toggle: it is layout independent, so it works
+              // even when letter keysyms never reach SDL.
+              case SDLK_n:
+                if (ctx.debug_options && down_state && !event.key.repeat) {
+                  ctx.noclip = !ctx.noclip;
+                  if (ctx.noclip) {
+                    ctx.fly_mode = false;
+                    std::printf("debug noclip: on (WASD along view + Space/Q up/down, E uses, "
+                                "F returns to camera fly/walk)\n");
+                  } else {
+                    // Rebuild the physics capsule at the debug position so leaving
+                    // noclip does not snap the player back to the old spot.
+                    ctx.walk_body.reset();
+                    ctx.ensure_walk_body();
+                    std::printf("debug noclip: off\n");
+                  }
+                  std::fflush(stdout);
+                }
+                break;
+              case SDLK_f:
+              case SDLK_TAB:
+                if (down_state && !conversation_locked) {
+                  if (ctx.noclip) {
+                    ctx.noclip = false;
+                    ctx.walk_body.reset();
+                    ctx.ensure_walk_body();
+                    std::printf("debug noclip: off\n");
+                  }
+                  ctx.fly_mode = !ctx.fly_mode;
+                  if (ctx.fly_mode) {
+                    ctx.fly_eye = ctx.orbit_eye({ctx.player_x, ctx.player_z + 1.5, -ctx.player_y}, ctx.cam_yaw,
+                                        ctx.cam_pitch,
+                                        std::max(2.0, static_cast<double>(ctx.distance)));
+                  }
+                  std::printf("camera mode: %s\n", ctx.fly_mode ? "fly" : "walk");
+                  if (ctx.window != nullptr) {
+                    SDL_SetWindowTitle(ctx.window, ctx.fly_mode ? "Dragon Age area walk - fly (F/Tab)"
+                                                        : "Dragon Age area walk - walk (F/Tab)");
+                  }
+                }
+                break;
+              case SDLK_LSHIFT:
+              case SDLK_RSHIFT: ctx.boost = down_state; break;
+              // Keypad / (and the main / key) toggles between walking and jogging.
+              case SDLK_KP_DIVIDE:
+              case SDLK_SLASH:
+                if (down_state && !event.key.repeat && !conversation_locked) {
+                  ctx.jogging = !ctx.jogging;
+                  std::printf("gait: %s\n", ctx.jogging ? "jog" : "walk");
+                  std::fflush(stdout);
+                }
+                break;
+              // Yaw grows to the right (forward is (sin yaw, cos yaw)).
+              case SDLK_LEFT: ctx.turn_left = conversation_locked ? false : down_state; break;
+              case SDLK_RIGHT: ctx.turn_right = conversation_locked ? false : down_state; break;
+              // Pitch grows downwards (forward.y is -sin pitch).
+              case SDLK_UP: ctx.tilt_up = conversation_locked ? false : down_state; break;
+              case SDLK_DOWN: ctx.tilt_down = conversation_locked ? false : down_state; break;
+              default: break;
+            }
+          }
+        }
+
+        if (const Uint8* key_state = SDL_GetKeyboardState(nullptr)) {
+          const auto held = [key_state](SDL_Scancode code) {
+            return key_state[code] != 0;
+          };
+          ctx.forward = ctx.forward || held(SDL_SCANCODE_W);
+          ctx.backward = ctx.backward || held(SDL_SCANCODE_S);
+          ctx.strafe_left = ctx.strafe_left || held(SDL_SCANCODE_A);
+          ctx.strafe_right = ctx.strafe_right || held(SDL_SCANCODE_D);
+          if (ctx.fly_mode) {
+            ctx.up = ctx.up || held(SDL_SCANCODE_E);
+          }
+          if (ctx.fly_mode || ctx.noclip) {
+            ctx.down = ctx.down || held(SDL_SCANCODE_Q);
+          }
+          if (ctx.noclip) {
+            ctx.up = ctx.up || held(SDL_SCANCODE_SPACE);
+          }
+          ctx.boost = ctx.boost || held(SDL_SCANCODE_LSHIFT) || held(SDL_SCANCODE_RSHIFT);
+          ctx.turn_left = ctx.turn_left || held(SDL_SCANCODE_LEFT);
+          ctx.turn_right = ctx.turn_right || held(SDL_SCANCODE_RIGHT);
+          ctx.tilt_up = ctx.tilt_up || held(SDL_SCANCODE_UP);
+          ctx.tilt_down = ctx.tilt_down || held(SDL_SCANCODE_DOWN);
+          if (ctx.dialogue.active() || ctx.dialogue_cut_active || ctx.dialogue_camera_active) {
+            ctx.forward = ctx.backward = ctx.strafe_left = ctx.strafe_right = false;
+            ctx.up = ctx.down = ctx.boost = ctx.turn_left = ctx.turn_right = ctx.tilt_up = ctx.tilt_down = false;
+            ctx.mouse_look = false;
+          }
+        }
+        const auto now = std::chrono::steady_clock::now();
+        double dt = std::chrono::duration<double>(now - ctx.last).count();
+        ctx.last = now;
+        dt = std::clamp(dt, 0.001, 0.05);
+        const double real_dt = dt;
+        ctx.ui_time_seconds += real_dt;
+        ctx.game_menu.time_seconds = ctx.ui_time_seconds;
+        if (ctx.game_menu.active()) {
+          // Clear any relative camera-look mode left over from gameplay;
+          // the menus use the absolute cursor delivered in event coords.
+          if (SDL_GetRelativeMouseMode()) {
+            SDL_SetRelativeMouseMode(SDL_FALSE);
+          }
+          if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Saving) {
+            ctx.saving_remaining -= real_dt;
+            if (ctx.saving_remaining <= 0.0) {
+              ctx.game_menu.screen = dao::ui::GameMenuScreen::None;
+              ctx.reset_menu_input();
+              ctx.ui_dirty = true;
+              std::printf("menu: saving finished, resuming gameplay\n");
+              std::fflush(stdout);
+            }
+          }
+          // The game is paused behind every menu screen (including the
+          // Saving game... banner): no player/actor/camera simulation runs.
+          ctx.forward = ctx.backward = ctx.strafe_left = ctx.strafe_right = false;
+          ctx.up = ctx.down = ctx.boost = ctx.turn_left = ctx.turn_right = ctx.tilt_up = ctx.tilt_down = false;
+          ctx.mouse_look = false;
+          interact_requested = false;
+          dt = 0.0;
+        } else {
+          ctx.elapsed_play_seconds += real_dt;
+        }
+        // RollOver_mc is a 10-frame 60 fps tween (frames 0..9, ~0.15 s):
+        // mouse hover and FocusManager focus each drive the button's playhead
+        // forward while active and backward when left (RollOver.as
+        // PlayForward/PlayBackward; FocusItem NavigateOn/NavigateOff).
+        if (ctx.game_menu.active() && ctx.game_menu.screen == dao::ui::GameMenuScreen::Pause) {
+          const double toolbar_step = real_dt / (9.0 / 60.0);
+          for (std::size_t index = 0; index < ctx.game_menu.pause_rollover.size(); ++index) {
+            const bool active = static_cast<int>(index) == ctx.game_menu.pause_hover ||
+                                static_cast<int>(index) == ctx.game_menu.pause_focus;
+            const double target = active ? 1.0 : 0.0;
+            double& progress = ctx.game_menu.pause_rollover[index];
+            const double before = progress;
+            if (progress < target) {
+              progress = std::min(target, progress + toolbar_step);
+            } else if (progress > target) {
+              progress = std::max(target, progress - toolbar_step);
+            }
+            if (progress != before) {
+              ctx.ui_dirty = true;
+            }
+          }
+        }
+        if (ctx.game_menu.active() &&
+            (ctx.ui_dirty ||
+             (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveName &&
+              ctx.last_caret_phase != static_cast<int>(ctx.ui_time_seconds * 2.0)))) {
+          ctx.redraw_ui_overlay();
+        }
+        // Finished line cuts keep the clock running (CutscenePlayer holdAtEnd
+        // advances accumulator/clock beyond CutsceneRunTime), so pose_<N>
+        // looping clips and ambient NPC loops keep animating while replies are
+        // chosen. The single empty reply chains advance here too.
+        // A conversation chain queued by --opening-talk/--opening-talk-next
+        // advances when the previous conversation has fully closed; Human
+        // Noble uses this to follow Teyrn Bryce's opening conversation (which
+        // contains both bhn100cs_intro and 26080) with Duncan's introduction.
+        if (ctx.dialogue.active()) {
+          ctx.drain_automatic_lines();
+        } else if (!ctx.dialogue_cut_active && !ctx.dialogue_camera_active && !ctx.game_menu.active() &&
+                   !ctx.pending_opening_talks.empty()) {
+          ctx.start_next_opening_talk();
+        }
+        const bool has_cut_scene = ctx.cut_playback && ctx.cut_scene_data.has_value();
+        const bool has_dialogue_camera = ctx.dialogue_camera_active && ctx.dialogue.active();
+        if (has_cut_scene || has_dialogue_camera) {
+          if (ctx.dialogue.active() || ctx.dialogue_cut_active || ctx.dialogue_camera_active) {
+            ctx.dialogue_ui_time += dt;
+          }
+          const double draw_begin = ctx.now_ms();
+          std::array<double, 3> eye_render{};
+          std::array<double, 3> target_render{};
+          double fov_degrees = 45.0;
+          double previous_time = ctx.cut_play_time;
+          bool wrapped = false;
+          if (has_cut_scene) {
+            if (ctx.dialogue_cut_active) {
+              if (!ctx.dialogue_cut_ended) {
+                ctx.cut_play_time += dt;
+                if (ctx.dialogue_cut_duration > 0.0 && ctx.cut_play_time >= ctx.dialogue_cut_duration) {
+                  ctx.cut_play_time = ctx.dialogue_cut_duration;
+                  ctx.dialogue_cut_ended = true;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+                  if (ctx.cut_audio) {
+                    ctx.cut_audio->stop();
+                  }
+#endif
+                  ctx.finish_dialogue_line();
+                }
+              } else {
+                // CutscenePlayer holdAtEnd: the finished line cut keeps its
+                // accumulator advancing past CutsceneRunTime; pose_<N> loops
+                // (all flags 0 / looping in .dlb) and ambient NPC loops keep
+                // playing while replies are offered. The camera curves hold
+                // their final keys.
+                ctx.cut_play_time += dt;
+              }
+            } else {
+              ctx.cut_play_time += dt;
+              if (ctx.cut_scene_data->duration > 0.0 &&
+                  ctx.cut_play_time > ctx.cut_scene_data->duration) {
+                if (ctx.cut_once) {
+                  // New-game intro pass: finish this cut and return instead of
+                  // looping it; the host then starts the next pass.
+                  ctx.cut_play_time = ctx.cut_scene_data->duration;
+                  ctx.running = false;
+                } else {
+                  ctx.cut_play_time = 0.0;
+                  wrapped = true;
+                  ctx.reset_cut_lookat();
+                  ctx.cut_voice_triggered.clear();
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+                  if (ctx.cut_audio) {
+                    ctx.cut_audio->stop();
+                  }
+                  ctx.cut_movie_overlay.stop_audio(ctx.cut_audio.get());
+#endif
+                  ctx.cut_play_last_line = 0;
+                }
+              }
+            }
+            ctx.cut_time = ctx.cut_play_time;
+            ctx.cut_sample = dao::world::sample_playback(
+                *ctx.cut_scene_data, ctx.cut_play_time, ctx.cut_has_stage ? &*ctx.cut_stage_data : nullptr,
+                ctx.cut_stage_placement, ctx.cut_ground_height, ctx.cut_actor_height,
+                ctx.conversation_turn_offset);
+            ctx.simulate_lookat_to(ctx.cut_play_time);
+            ctx.refresh_cut_bodies_final(*ctx.cut_sample, ctx.cut_play_time);
+            const auto cut_to_render = [](const std::array<double, 3>& value) {
+              return std::array<double, 3>{value[0], value[2], -value[1]};
+            };
+            eye_render = cut_to_render(ctx.cut_sample->camera_position);
+            const auto cut_forward =
+                rotate_vector(ctx.cut_sample->camera_orientation, {0.0, 1.0, 0.0});
+            target_render = cut_to_render(
+                {ctx.cut_sample->camera_position[0] + cut_forward[0] * 10.0,
+                 ctx.cut_sample->camera_position[1] + cut_forward[1] * 10.0,
+                 ctx.cut_sample->camera_position[2] + cut_forward[2] * 10.0});
+            fov_degrees = ctx.cut_sample->camera_fov > 0.0 ? ctx.cut_sample->camera_fov : 45.0;
+          } else {
+            for (auto& actor : ctx.animated_actors) {
+              actor->advance_animation(dt);
+            }
+            if (ctx.player_body.active) {
+              const double half_yaw = 0.5 * ctx.player_yaw;
+              ctx.player_body.set_pose({ctx.player_x, ctx.player_y, ctx.player_z},
+                                   {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)});
+              ctx.player_body.advance_animation(dt, false, ctx.jogging);
+            }
+            const auto pose = ctx.dialogue_camera_pose();
+            eye_render = {pose[0], pose[2], -pose[1]};
+            target_render = {pose[3], pose[5], -pose[4]};
+            fov_degrees = pose[6];
+          }
+          const double cut_aspect = static_cast<double>(ctx.render_width) / ctx.render_height;
+          const double cut_fov = std::clamp(
+              (fov_degrees / cut_aspect) * 3.14159265358979323846 / 180.0, 0.05, 2.8);
+          const auto cut_view = make_look_at(eye_render, target_render, ctx.world_up);
+          const auto cut_projection = Mat4::multiply(
+              make_perspective(cut_fov, cut_aspect, ctx.near_plane, ctx.far_plane), cut_view);
+          ctx.draw_scene(cut_projection, eye_render, target_render);
+          bool cut_movie_drawn = false;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+          cut_movie_drawn = ctx.cut_movie_overlay.update(
+              ctx.root, *ctx.cut_scene_data, ctx.cut_play_time, ctx.backend, ctx.cut_audio.get(),
+              ctx.render_width, ctx.render_height);
+#endif
+
+          if (has_cut_scene) {
+          const dao::world::ActorSample* line_actor = nullptr;
+          for (const auto& candidate : ctx.cut_sample->actors) {
+            if (candidate.speak_strref != 0) {
+              line_actor = &candidate;
+              break;
+            }
+          }
+          if (line_actor != nullptr &&
+              static_cast<std::size_t>(line_actor - ctx.cut_sample->actors.data()) <
+                  ctx.cut_scene_data->actors.size()) {
+            const std::size_t line_actor_index =
+                static_cast<std::size_t>(line_actor - ctx.cut_sample->actors.data());
+            const std::string line_text = ctx.cut_line_text(line_actor->speak_strref);
+            if (line_actor->speak_strref != ctx.cut_play_last_line) {
+              std::printf("cut line %s strref=%d \"%s\"\n", line_actor->tag.c_str(),
+                          line_actor->speak_strref, line_text.c_str());
+              std::fflush(stdout);
+              ctx.cut_play_last_line = line_actor->speak_strref;
+            }
+            if (!ctx.dialogue.active() && ctx.cut_subtitles && !line_text.empty()) {
+              draw_cut_subtitle_overlay(ctx.backend, ctx.cut_play_subtitles, ctx.render_width, ctx.render_height,
+                                        line_text, ctx.supersample, ctx.overlay_face.get());
+            }
+          } else {
+            ctx.cut_play_last_line = 0;
+          }
+          // Engine RenderFrame::RenderMovieFrame draws only the movie while a
+          // Bink PlayMovie is playing; framebuffer effects (da_colorfade on
+          // bhn100cs_intro 0-5.2 s) are not applied over it.
+          if (!cut_movie_drawn) {
+            draw_cut_fade_overlay(ctx.backend, ctx.cut_play_fade, ctx.render_width, ctx.render_height,
+                                  ctx.cut_sample->fade_active, ctx.cut_sample->fade_colour);
+          }
+          if (ctx.dialogue.active() && !ctx.no_hud) {
+            const bool show_choices = !ctx.dialogue_cut_active || ctx.dialogue_cut_ended;
+            const bool line_visible =
+                !(ctx.subtitles_level <= 0 && ctx.dialogue_line_has_vo) ||
+                (ctx.dialogue_reveal_at >= 0.0 && ctx.dialogue_ui_time >= ctx.dialogue_reveal_at);
+            draw_dialogue_overlay(ctx.backend, ctx.dialogue_meshes, ctx.width, ctx.height, ctx.dialogue, 1,
+                                  ctx.overlay_face.get(), show_choices, line_visible);
+          }
+          if (ctx.cut_hud_visible && ctx.cut_scene_data.has_value() && ctx.cut_sample.has_value()) {
+            const double hud_duration =
+                ctx.dialogue_cut_active ? ctx.dialogue_cut_duration : ctx.cut_scene_data->duration;
+            draw_cut_debug_hud(ctx.backend, ctx.cut_play_hud, ctx.render_width, ctx.render_height,
+                               ctx.active_cut_name, *ctx.cut_scene_data, *ctx.cut_sample,
+                               ctx.cut_play_time, hud_duration, ctx.supersample, ctx.overlay_face.get());
+          }
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+          if (ctx.cut_audio) {
+            for (std::size_t actor_index = 0; actor_index < ctx.cut_scene_data->actors.size();
+                 ++actor_index) {
+              const auto& actor = ctx.cut_scene_data->actors[actor_index];
+              for (std::size_t track_index = 0; track_index < actor.tracks.size();
+                   ++track_index) {
+                const auto& track = actor.tracks[track_index];
+                if (track.type_id != 23 || track.no_vo_in_game != 0 || track.strref == 0) {
+                  continue;
+                }
+                const auto key = std::make_pair(actor_index, track_index);
+                if (ctx.cut_voice_triggered.count(key) != 0) {
+                  continue;
+                }
+                const auto [group, offset] = ctx.facial_group(track);
+                if (group.empty()) {
+                  continue;
+                }
+                const double trigger = track.start + offset;
+                const bool crossed = wrapped ? trigger <= ctx.cut_play_time
+                                             : (trigger > previous_time && trigger <= ctx.cut_play_time);
+                if (!crossed) {
+                  continue;
+                }
+                ctx.cut_voice_triggered.insert(key);
+                // The movie owns its audio while a PlayMovie track is active;
+                // the cut's Speak tracks still supply the subtitles but must
+                // not double-play the VO from the FSB bank.
+                if (active_cut_movie(*ctx.cut_scene_data, trigger, ctx.root).has_value()) {
+                  continue;
+                }
+                const std::string cache_key = track.vo_bank + "\n" + group;
+                auto cached = ctx.cut_voice_pcm.find(cache_key);
+                if (cached == ctx.cut_voice_pcm.end()) {
+                  cached = ctx.cut_voice_pcm
+                               .emplace(cache_key,
+                                        decode_voice_sample(ctx.root, track.vo_bank, group))
+                               .first;
+                }
+                if (!cached->second.empty()) {
+                  ctx.cut_audio->play(cached->second);
+                  int peak = 0;
+                  for (const auto sample : cached->second) {
+                    peak = std::max(peak, std::abs(static_cast<int>(sample)));
+                  }
+                  std::printf("cut voice %s/%s frames=%zu peak=%d\n", track.vo_bank.c_str(),
+                              group.c_str(), cached->second.size() / 2, peak);
+                  std::fflush(stdout);
+                }
+              }
+            }
+          }
+#endif
+          } else if (ctx.dialogue.active() && !ctx.no_hud) {
+            const bool line_visible =
+                !(ctx.subtitles_level <= 0 && ctx.dialogue_line_has_vo) ||
+                (ctx.dialogue_reveal_at >= 0.0 && ctx.dialogue_ui_time >= ctx.dialogue_reveal_at);
+            draw_dialogue_overlay(ctx.backend, ctx.dialogue_meshes, ctx.width, ctx.height, ctx.dialogue, 1,
+                                  ctx.overlay_face.get(), true, line_visible);
+          }
+          ctx.draw_ui_overlay();
+          if (ctx.presenting) {
+            const double resolve_begin = ctx.now_ms();
+            ctx.backend.resolve();
+            ctx.section_resolve += ctx.now_ms() - resolve_begin;
+            ++ctx.frame;
+            ctx.finish_frame();
+            continue;
+          }
+          ctx.section_draw += ctx.now_ms() - draw_begin;
+          const double resolve_begin = ctx.now_ms();
+          auto live = ctx.backend.resolve();
+          ctx.section_resolve += ctx.now_ms() - resolve_begin;
+          if (ctx.dump_every > 0 && ctx.frame % ctx.dump_every == 0) {
+            char name[512];
+            std::snprintf(name, sizeof(name), "native/build/scratch/seq_%04d.bmp", ctx.frame);
+            write_bmp(live, name);
+          }
+          SDL_UpdateTexture(ctx.texture, nullptr, live.rgba.data(), ctx.width * 4);
+          SDL_RenderClear(ctx.renderer);
+          SDL_RenderCopy(ctx.renderer, ctx.texture, nullptr, nullptr);
+          SDL_RenderPresent(ctx.renderer);
+          ++ctx.frame;
+          if (!ctx.output.empty() && ctx.frames > 0 && ctx.frame == ctx.frames) {
+            write_bmp(live, ctx.output);
+          }
+          ctx.finish_frame();
+          continue;
+        }
+        ctx.player_moving = false;
+        for (auto& actor : ctx.animated_actors) {
+          actor->advance_animation(dt);
+        }
+        for (auto& door : ctx.doors) {
+          door.advance(dt);
+        }
+
+        const double turn_rate = 1.9;  // radians per second
+        const double tilt_rate = 1.2;  // radians per second
+        ctx.cam_yaw += ((ctx.turn_right ? 1.0 : 0.0) - (ctx.turn_left ? 1.0 : 0.0)) * turn_rate * dt;
+        ctx.cam_pitch += ((ctx.tilt_down ? 1.0 : 0.0) - (ctx.tilt_up ? 1.0 : 0.0)) * tilt_rate * dt;
+        ctx.cam_pitch = std::clamp(ctx.cam_pitch, -1.35, 1.35);
+
+        const double move_forward = (ctx.forward ? 1.0 : 0.0) - (ctx.backward ? 1.0 : 0.0) +
+                                    (ctx.auto_forward ? 1.0 : 0.0);
+        const double move_side = (ctx.strafe_right ? 1.0 : 0.0) - (ctx.strafe_left ? 1.0 : 0.0);
+        const double lift = (ctx.up ? 1.0 : 0.0) - (ctx.down ? 1.0 : 0.0);
+
+        {
+          if (const char* mouse_override = std::getenv("DAO_MOUSE")) {
+            int mouse_x = 0;
+            int mouse_y = 0;
+            if (std::sscanf(mouse_override, "%d,%d", &mouse_x, &mouse_y) == 2) {
+              ctx.hover_mouse_x = mouse_x;
+              ctx.hover_mouse_y = mouse_y;
+              ctx.hover_mouse_valid = true;
+            }
+          } else {
+            int mouse_x = 0;
+            int mouse_y = 0;
+            SDL_GetMouseState(&mouse_x, &mouse_y);
+            int window_width = ctx.width;
+            int window_height = ctx.height;
+            if (ctx.window != nullptr) {
+              SDL_GetWindowSize(ctx.window, &window_width, &window_height);
+            }
+            ctx.hover_mouse_valid = window_width > 0 && window_height > 0 && mouse_x >= 0 &&
+                                mouse_y >= 0 && mouse_x < window_width &&
+                                mouse_y < window_height;
+            if (ctx.hover_mouse_valid) {
+              ctx.hover_mouse_x = mouse_x * ctx.render_width / window_width;
+              ctx.hover_mouse_y = mouse_y * ctx.render_height / window_height;
+            }
+          }
+        }
+
+        const double draw_begin = ctx.now_ms();
+        if (ctx.fly_mode) {
+          // Free camera: forward follows the look direction (Y-up render space),
+          // right is its cross with world up, Q/E slide along world up.
+          const double cp = std::cos(ctx.cam_pitch);
+          const std::array<double, 3> look{
+              cp * std::sin(ctx.cam_yaw), -std::sin(ctx.cam_pitch), -cp * std::cos(ctx.cam_yaw)};
+          // Right of the look direction in the Y-up render space: yaw 0 looks
+          // along -z, so right is +x.
+          const std::array<double, 3> right{std::cos(ctx.cam_yaw), 0.0, std::sin(ctx.cam_yaw)};
+          const double step = ctx.fly_speed * (ctx.boost ? 4.0 : 1.0) * dt;
+          for (int axis = 0; axis < 3; ++axis) {
+            ctx.fly_eye[axis] += look[axis] * move_forward * step + right[axis] * move_side * step;
+          }
+          ctx.fly_eye[1] += lift * step;
+          const std::array<double, 3> look_target{ctx.fly_eye[0] + look[0], ctx.fly_eye[1] + look[1],
+                                                  ctx.fly_eye[2] + look[2]};
+          ctx.player_body.advance_animation(dt, false, ctx.jogging);
+          ctx.hover_glow_tag.clear();
+          ctx.draw_scene(ctx.build_view(ctx.fly_eye, look_target), ctx.fly_eye, look_target);
+        } else {
+          if (interact_requested && !ctx.dialogue.active()) {
+            const auto distance_to_bounds = [](const std::array<float, 3>& minimum,
+                                               const std::array<float, 3>& maximum, double x,
+                                               double y) {
+              double dx = 0.0;
+              double dy = 0.0;
+              if (x < minimum[0]) {
+                dx = minimum[0] - x;
+              } else if (x > maximum[0]) {
+                dx = x - maximum[0];
+              }
+              if (y < minimum[1]) {
+                dy = minimum[1] - y;
+              } else if (y > maximum[1]) {
+                dy = y - maximum[1];
+              }
+              return std::sqrt(dx * dx + dy * dy);
+            };
+            int nearest_door = -1;
+            int nearest_prop = -1;
+            double nearest_distance = 3.5;
+            for (std::size_t index = 0; index < ctx.doors.size(); ++index) {
+              const auto& door = ctx.doors[index];
+              if (!door.useable) {
+                continue;
+              }
+              const double d = distance_to_bounds(door.bounds_min, door.bounds_max, ctx.player_x,
+                                                  ctx.player_y);
+              if (d < nearest_distance) {
+                nearest_distance = d;
+                nearest_door = static_cast<int>(index);
+                nearest_prop = -1;
+              }
+            }
+            for (std::size_t index = 0; index < ctx.interactable_props.size(); ++index) {
+              const auto& prop = ctx.interactable_props[index];
+              if (!prop.useable) {
+                continue;
+              }
+              const double d = distance_to_bounds(prop.bounds_min, prop.bounds_max, ctx.player_x,
+                                                  ctx.player_y);
+              if (d < nearest_distance) {
+                nearest_distance = d;
+                nearest_prop = static_cast<int>(index);
+                nearest_door = -1;
+              }
+            }
+            if (nearest_door >= 0) {
+              auto& door = ctx.doors[static_cast<std::size_t>(nearest_door)];
+              if (door.locked) {
+                if (door.key_required) {
+                  std::printf("door %s is locked (requires key)\n", door.tag.c_str());
+                } else {
+                  std::printf("door %s is locked (pick lock level %d)\n", door.tag.c_str(),
+                              door.pick_lock);
+                }
+              } else {
+                door.open = !door.open;
+                door.moving = true;
+                door.clip_time = 0.0;
+                if (ctx.walk_body && ctx.walk_body->world) {
+                  if (door.open) {
+                    for (const auto id : door.collision_bodies) {
+                      ctx.walk_body->world->remove_body(id);
+                    }
+                    door.collision_bodies.clear();
+                  } else {
+                    door.collision_bodies = dao::physics::add_placeable_collision_bodies(
+                        *ctx.walk_body->world, door.collision, false);
+                  }
+                }
+                std::printf("door %s %s\n", door.tag.c_str(),
+                            door.open ? "opened" : "closed");
+                std::fflush(stdout);
+                const auto requested = fire_placeable_use(
+                    ctx.manager, ctx.area, door.object_index, ctx.area.tag.value_or(ctx.area_name),
+                    ctx.player_template, ctx.plot_state);
+                for (const auto& request : requested) {
+                  if (!request.area.empty() && request.area != "world_map" && ctx.transition != nullptr) {
+                    ctx.transition->requested = true;
+                    ctx.transition->area = request.area;
+                    ctx.transition->waypoint = request.waypoint;
+                    ctx.running = false;
+                    std::printf("area transition requested: %s @ %s\n", request.area.c_str(),
+                                request.waypoint.c_str());
+                    break;
+                  }
+                }
+              }
+              std::fflush(stdout);
+            } else if (nearest_prop >= 0) {
+              const auto& prop = ctx.interactable_props[static_cast<std::size_t>(nearest_prop)];
+              if (prop.locked) {
+                std::printf("%s is locked\n", prop.tag.c_str());
+              } else {
+                std::printf("used %s\n", prop.tag.c_str());
+                std::fflush(stdout);
+                const auto requested = fire_placeable_use(
+                    ctx.manager, ctx.area, prop.object_index, ctx.area.tag.value_or(ctx.area_name),
+                    ctx.player_template, ctx.plot_state);
+                for (const auto& request : requested) {
+                  if (!request.area.empty() && request.area != "world_map" && ctx.transition != nullptr) {
+                    ctx.transition->requested = true;
+                    ctx.transition->area = request.area;
+                    ctx.transition->waypoint = request.waypoint;
+                    ctx.running = false;
+                    std::printf("area transition requested: %s @ %s\n", request.area.c_str(),
+                                request.waypoint.c_str());
+                    break;
+                  }
+                }
+              }
+              std::fflush(stdout);
+            } else {
+              std::printf("nothing to use\n");
+              std::fflush(stdout);
+            }
+          }
+          // Out-of-combat gait: default jog, Keypad / toggles a slower walk.
+          // Speeds come from apr_base.gda (Game_WalkSpeed / Game_RunSpeed).
+          const double move_speed = ctx.jogging ? ctx.player_body.jog_speed : ctx.player_body.walk_speed;
+          if (ctx.noclip) {
+            // Debug noclip only: the character flies along the camera look vector
+            // (including pitch), strafes, and climbs/descends with Space/Q, ignoring
+            // collision and nav. Use/talk/area triggers still work off player_x/y.
+            const double cp = std::cos(ctx.cam_pitch);
+            const double fx = cp * std::sin(ctx.cam_yaw);
+            const double fy = cp * std::cos(ctx.cam_yaw);
+            const double fz = -std::sin(ctx.cam_pitch);
+            const double rx = std::cos(ctx.cam_yaw);
+            const double ry = -std::sin(ctx.cam_yaw);
+            const double step = (ctx.boost ? 24.0 : 8.0) * dt;
+            const double mx = fx * move_forward + rx * move_side;
+            const double my = fy * move_forward + ry * move_side;
+            const double mz = fz * move_forward + lift;
+            if (mx != 0.0 || my != 0.0 || mz != 0.0) {
+              ctx.player_x += mx * step;
+              ctx.player_y += my * step;
+              ctx.player_z += mz * step;
+              if (std::hypot(mx, my) > 1e-6) {
+                ctx.player_yaw = std::atan2(-mx, my);
+              }
+              ctx.player_moving = true;
+              ctx.travelled += step * std::sqrt(mx * mx + my * my + mz * mz);
+            }
+          } else {
+            const double dx =
+                (std::sin(ctx.cam_yaw) * move_forward + std::cos(ctx.cam_yaw) * move_side) *
+                move_speed * dt;
+            const double dy =
+                (std::cos(ctx.cam_yaw) * move_forward - std::sin(ctx.cam_yaw) * move_side) *
+                move_speed * dt;
+            if (dx != 0.0 || dy != 0.0) {
+              ctx.ensure_walk_body();
+              const double step_length = std::hypot(dx, dy);
+              const std::array<double, 3> direction{dx / step_length, dy / step_length, 0.0};
+              // The nav grid is only a fallback for the null physics backend; with
+              // Jolt the capsule itself decides what can be walked, including
+              // sliding along walls instead of stopping at a nav-cell edge.
+              if (ctx.navigation && !ctx.walk_body->collisions &&
+                  !ctx.navigation->is_walkable(ctx.player_x + dx, ctx.player_y + dy)) {
+                if (ctx.blocked == 0.0) {
+                  std::printf(
+                      "walk blocked: (%.2f, %.2f) is not walkable here (no nav cell) - press F "
+                      "for the free camera\n",
+                      ctx.player_x + dx, ctx.player_y + dy);
+                }
+                ctx.blocked += 1.0;
+              } else {
+                const auto before = ctx.walk_body->position();
+                const auto after = ctx.walk_body->character->move(direction, move_speed, dt);
+                const double moved = std::hypot(after[0] - before[0], after[1] - before[1]);
+                // Face the direction the player asked for, not the tiny slide
+                // vector: walking into a wall or prop should not snap the character
+                // sideways (the original keeps the facing and slides along).
+                ctx.player_yaw = std::atan2(-dx, dy);
+                if (moved > 1e-4) {
+                  ctx.player_x = after[0];
+                  ctx.player_y = after[1];
+                  ctx.player_z = after[2];
+                  ctx.player_moving = true;
+                  ctx.travelled += moved;
+                } else {
+                  ctx.blocked += 1.0;
+                }
+              }
+            }
+          }
+          if (ctx.triggers_ready && !(ctx.transition != nullptr && ctx.transition->requested)) {
+            for (std::size_t index = 0; index < ctx.trigger_volumes.size(); ++index) {
+              const bool inside = dao::world::trigger_contains(
+                  ctx.trigger_volumes[index], ctx.player_x, ctx.player_y);
+              if (inside && !ctx.trigger_inside[index]) {
+                std::printf("trigger entered: %s at (%.2f, %.2f)\n",
+                            ctx.trigger_volumes[index].tag.c_str(), ctx.player_x, ctx.player_y);
+                std::fflush(stdout);
+                std::vector<dao::content::AreaTransitionRequest> requested;
+                const auto talk_plan = plan_trigger_talk(
+                    ctx.manager, ctx.area, ctx.trigger_volumes[index], ctx.plot_state);
+                if (talk_plan.talk_script) {
+                  const auto& tag = ctx.trigger_volumes[index].tag;
+                  if (!talk_plan.active) {
+                    std::printf("    trigger talk: %s inactive (%s)\n", tag.c_str(),
+                                talk_plan.reason.empty() ? "condition" : talk_plan.reason.c_str());
+                  } else if (!talk_plan.repeat && ctx.fired_talk_triggers.count(tag) != 0) {
+                    std::printf("    trigger talk: %s repeat disabled, already fired\n",
+                                tag.c_str());
+                  } else if (ctx.dialogue.active() || ctx.dialogue_cut_active || ctx.dialogue_camera_active) {
+                    std::printf("    trigger talk: %s skipped while a conversation is active\n",
+                                tag.c_str());
+                  } else {
+                    for (const auto& [plot_guid, plot_flag] : talk_plan.set_plots) {
+                      const bool applied = ctx.plot_state != nullptr &&
+                                           ctx.plot_state->set_flag(plot_guid, plot_flag, true);
+                      std::printf("    trigger talk: set plot %s[%d] = 1%s\n", plot_guid.c_str(),
+                                  plot_flag,
+                                  applied ? "" : " (undeclared/persisted flag not written)");
+                    }
+                    const AreaObject* speaker = nullptr;
+                    for (const auto* candidate : ctx.creatures) {
+                      if (candidate != nullptr && candidate->tag.has_value() &&
+                          lower_text(*candidate->tag) == lower_text(talk_plan.speaker)) {
+                        speaker = candidate;
+                        break;
+                      }
+                    }
+                    ctx.fired_talk_triggers.insert(tag);
+                    if (speaker != nullptr) {
+                      std::printf("    trigger talk: %s speaker=%s%s%s\n", tag.c_str(),
+                                  talk_plan.speaker.c_str(),
+                                  talk_plan.conversation_override.empty() ? "" : " conversation=",
+                                  talk_plan.conversation_override.c_str());
+                      ctx.start_talk_with(*speaker, talk_plan.conversation_override);
+                    } else {
+                      std::printf("    trigger talk: %s speaker '%s' not placed in area\n",
+                                  tag.c_str(), talk_plan.speaker.c_str());
+                    }
+                  }
+                } else {
+                  requested = fire_trigger_volume(
+                      ctx.manager, ctx.area, ctx.trigger_volumes[index], ctx.area.tag.value_or(ctx.area_name),
+                      ctx.player_template, ctx.plot_state);
+                }
+                for (const auto& request : requested) {
+                  if (!request.area.empty() && request.area != "world_map" && ctx.transition != nullptr) {
+                    ctx.transition->requested = true;
+                    ctx.transition->area = request.area;
+                    ctx.transition->waypoint = request.waypoint;
+                    ctx.running = false;
+                    std::printf("area transition requested: %s @ %s\n", request.area.c_str(),
+                                request.waypoint.c_str());
+                    break;
+                  }
+                }
+                std::fflush(stdout);
+              }
+              ctx.trigger_inside[index] = inside;
+            }
+          }
+          if (ctx.player_body.active) {
+            const double half_yaw = 0.5 * ctx.player_yaw;
+            ctx.player_body.set_pose({ctx.player_x, ctx.player_y, ctx.player_z},
+                                 {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)});
+          }
+          // Area (x, y, z) -> render (x, z, -y); look a little above the feet.
+          const std::array<double, 3> walk_target{ctx.player_x, ctx.player_z + 1.5, -ctx.player_y};
+          const double follow_distance = std::max(2.0, static_cast<double>(ctx.distance));
+          ctx.player_body.advance_animation(dt, ctx.player_moving, ctx.jogging);
+          // Walk-mode camera collision: keep the original third-person orbit,
+          // but do not let the eye pass into walls/floor/roof. Cast a ray from
+          // the player's head to the desired eye in the same Jolt world the
+          // capsule walks in and pull the camera in before any hit.
+          double effective_distance = follow_distance;
+          const std::array<double, 3> head_area{ctx.player_x, ctx.player_y, ctx.player_z + 1.5};
+          const auto desired_eye = ctx.orbit_eye(walk_target, ctx.cam_yaw, ctx.cam_pitch, follow_distance);
+          const std::array<double, 3> desired_eye_area{desired_eye[0], -desired_eye[2],
+                                                       desired_eye[1]};
+          {
+            std::array<double, 3> offset_area{desired_eye_area[0] - head_area[0],
+                                              desired_eye_area[1] - head_area[1],
+                                              desired_eye_area[2] - head_area[2]};
+            const double length = std::sqrt(offset_area[0] * offset_area[0] +
+                                            offset_area[1] * offset_area[1] +
+                                            offset_area[2] * offset_area[2]);
+            if (length > 1e-4) {
+              const std::array<double, 3> direction{offset_area[0] / length,
+                                                    offset_area[1] / length,
+                                                    offset_area[2] / length};
+              if (!ctx.noclip && ctx.walk_body && ctx.walk_body->world) {
+                dao::physics::RaycastHit hit;
+                if (ctx.walk_body->world->raycast(head_area, direction, length, hit)) {
+                  effective_distance = std::clamp(hit.distance - 0.25, 0.25, follow_distance);
+                }
+              }
+            }
+          }
+          // Keep the eye above the floor even if collision geometry is sparse:
+          // with a downward pitch the orbit lowers the eye, so cap the distance
+          // at the point where it would reach the player's foot height + margin.
+          const double min_eye_height = ctx.player_z + 0.35;
+          const double sin_pitch = std::sin(ctx.cam_pitch);
+          if (!ctx.noclip && sin_pitch < -1e-3 &&
+              walk_target[1] + effective_distance * sin_pitch < min_eye_height) {
+            const double max_distance =
+                (min_eye_height - walk_target[1]) / sin_pitch;
+            if (max_distance > 0.0) {
+              effective_distance = std::min(effective_distance, max_distance);
+            }
+          }
+          const auto walk_eye = ctx.orbit_eye(walk_target, ctx.cam_yaw, ctx.cam_pitch, effective_distance);
+          if (std::getenv("DAO_CAM_DEBUG") != nullptr) {
+            std::cerr << "camera walk eye " << walk_eye[0] << ' ' << walk_eye[1] << ' '
+                      << walk_eye[2] << " target " << walk_target[0] << ' ' << walk_target[1]
+                      << ' ' << walk_target[2] << " desired " << follow_distance << " actual "
+                      << effective_distance << std::endl;
+          }
+          const auto walk_projection =
+              ctx.build_projection(walk_target, ctx.cam_yaw, ctx.cam_pitch, effective_distance);
+          const AreaObject* new_hovered = nullptr;
+          if (ctx.hover_mouse_valid && !ctx.no_hud && !ctx.noclip && !ctx.mouse_look && !ctx.dialogue.active() &&
+              !ctx.dialogue_cut_active && !ctx.dialogue_camera_active) {
+            std::array<double, 3> forward{walk_target[0] - walk_eye[0],
+                                          walk_target[1] - walk_eye[1],
+                                          walk_target[2] - walk_eye[2]};
+            const double forward_len = std::sqrt(forward[0] * forward[0] +
+                                                  forward[1] * forward[1] +
+                                                  forward[2] * forward[2]);
+            if (forward_len > 1e-9) {
+              for (double& value : forward) {
+                value /= forward_len;
+              }
+              std::array<double, 3> right{
+                  forward[1] * ctx.world_up[2] - forward[2] * ctx.world_up[1],
+                  forward[2] * ctx.world_up[0] - forward[0] * ctx.world_up[2],
+                  forward[0] * ctx.world_up[1] - forward[1] * ctx.world_up[0]};
+              const double right_len = std::sqrt(right[0] * right[0] + right[1] * right[1] +
+                                                 right[2] * right[2]);
+              if (right_len > 1e-9) {
+                for (double& value : right) {
+                  value /= right_len;
+                }
+                const std::array<double, 3> up{right[1] * forward[2] - right[2] * forward[1],
+                                               right[2] * forward[0] - right[0] * forward[2],
+                                               right[0] * forward[1] - right[1] * forward[0]};
+                const double aspect = static_cast<double>(ctx.render_width) / ctx.render_height;
+                const double tan_half = std::tan(0.45);
+                const double ndc_x =
+                    static_cast<double>(ctx.hover_mouse_x) / ctx.render_width * 2.0 - 1.0;
+                const double ndc_y =
+                    1.0 - static_cast<double>(ctx.hover_mouse_y) / ctx.render_height * 2.0;
+                std::array<double, 3> direction{
+                    forward[0] + right[0] * ndc_x * aspect * tan_half + up[0] * ndc_y * tan_half,
+                    forward[1] + right[1] * ndc_x * aspect * tan_half + up[1] * ndc_y * tan_half,
+                    forward[2] + right[2] * ndc_x * aspect * tan_half + up[2] * ndc_y * tan_half};
+                const double direction_len =
+                    std::sqrt(direction[0] * direction[0] + direction[1] * direction[1] +
+                              direction[2] * direction[2]);
+                if (direction_len > 1e-9) {
+                  for (double& value : direction) {
+                    value /= direction_len;
+                  }
+                  // Render (x, y, z) = area (x, z, -y).
+                  const std::array<double, 3> origin{walk_eye[0], -walk_eye[2], walk_eye[1]};
+                  const std::array<double, 3> ray{direction[0], -direction[2], direction[1]};
+                  double best_t = std::numeric_limits<double>::max();
+                  for (const auto* creature : ctx.creatures) {
+                    const auto& pos = creature->position;
+                    const std::array<double, 3> minimum{pos[0] - 0.45, pos[1] - 0.45,
+                                                        pos[2] - 0.05};
+                    const std::array<double, 3> maximum{pos[0] + 0.45, pos[1] + 0.45,
+                                                        pos[2] + 1.85};
+                    double t_min = 0.0;
+                    double t_max = std::numeric_limits<double>::max();
+                    bool hit = true;
+                    for (int axis = 0; axis < 3; ++axis) {
+                      if (std::abs(ray[axis]) < 1e-9) {
+                        if (origin[axis] < minimum[axis] || origin[axis] > maximum[axis]) {
+                          hit = false;
+                        }
+                        continue;
+                      }
+                      double t1 = (minimum[axis] - origin[axis]) / ray[axis];
+                      double t2 = (maximum[axis] - origin[axis]) / ray[axis];
+                      if (t1 > t2) {
+                        std::swap(t1, t2);
+                      }
+                      t_min = std::max(t_min, t1);
+                      t_max = std::min(t_max, t2);
+                      if (t_min > t_max) {
+                        hit = false;
+                      }
+                    }
+                    if (!hit || t_max < 0.0 || t_max > 25.0 || t_min >= best_t) {
+                      continue;
+                    }
+                    const double distance_to_player =
+                        std::hypot(pos[0] - ctx.player_x, pos[1] - ctx.player_y);
+                    if (distance_to_player > 20.0) {
+                      continue;
+                    }
+                    best_t = t_min;
+                    new_hovered = creature;
+                  }
+                }
+              }
+            }
+          }
+          ctx.hovered_creature = new_hovered;
+          ctx.hover_glow_tag.clear();
+          if (!ctx.dialogue.active() && ctx.hovered_creature != nullptr &&
+              ctx.hovered_creature->tag.has_value()) {
+            ctx.hover_glow_tag = lower_text(*ctx.hovered_creature->tag);
+          }
+          if (std::getenv("DAO_HOVER_DEBUG") != nullptr &&
+              ctx.hovered_creature != ctx.last_debug_hovered) {
+            ctx.last_debug_hovered = ctx.hovered_creature;
+            std::fprintf(stderr, "hover: %s\n",
+                         ctx.hovered_creature != nullptr
+                             ? ctx.hovered_creature->tag.value_or("(untagged)").c_str()
+                             : "(none)");
+          }
+          ctx.draw_scene(walk_projection, walk_eye, walk_target);
+          if (ctx.hovered_creature != nullptr && ctx.hover_face != nullptr) {
+            const TalkTexts& texts = ctx.load_texts();
+            std::string display_name;
+            if (ctx.hovered_creature->template_resref.has_value()) {
+              display_name = resolve_template_display_name(
+                  ctx.manager, texts, *ctx.hovered_creature->template_resref, ctx.dialogue_name_cache);
+            }
+            if (display_name.empty()) {
+              display_name = ctx.hovered_creature->tag.value_or("");
+            }
+            if (!display_name.empty()) {
+              int rank = 0;
+              if (ctx.hovered_creature->template_resref.has_value()) {
+                rank = resolve_template_rank(ctx.manager, *ctx.hovered_creature->template_resref,
+                                             ctx.hover_rank_cache);
+              }
+              std::array<float, 3> name_rgb{1.0F, 1.0F, 1.0F};
+              if (ctx.creature_ranks.has_value()) {
+                for (const auto& row : ctx.creature_ranks->rows) {
+                  const auto id_hash = ctx.creature_ranks->columns.empty()
+                                           ? 0u
+                                           : ctx.creature_ranks->columns.front();
+                  const double row_id =
+                      la_gda_number(*ctx.creature_ranks, row, id_hash, -1.0);
+                  if (static_cast<int>(std::lround(row_id)) != rank) {
+                    continue;
+                  }
+                  const double colour_value =
+                      la_gda_number(*ctx.creature_ranks, row, 3521861138u, 16777215.0);
+                  const auto packed = static_cast<std::uint32_t>(std::lround(colour_value));
+                  name_rgb = {static_cast<float>((packed >> 16) & 0xFF) / 255.0F,
+                              static_cast<float>((packed >> 8) & 0xFF) / 255.0F,
+                              static_cast<float>(packed & 0xFF) / 255.0F};
+                  break;
+                }
+              }
+              const auto& pos = ctx.hovered_creature->position;
+              const double point_x = pos[0];
+              const double point_y = pos[2] + 1.75 + 0.1;
+              const double point_z = -pos[1];
+              const auto& m = walk_projection;
+              const float cx = m.m[0] * point_x + m.m[4] * point_y + m.m[8] * point_z + m.m[12];
+              const float cy = m.m[1] * point_x + m.m[5] * point_y + m.m[9] * point_z + m.m[13];
+              const float cw = m.m[3] * point_x + m.m[7] * point_y + m.m[11] * point_z + m.m[15];
+              if (cw > 1e-4F) {
+                const int sx =
+                    static_cast<int>(std::lround((cx / cw * 0.5F + 0.5F) * ctx.render_width));
+                const int sy =
+                    static_cast<int>(std::lround((0.5F - cy / cw * 0.5F) * ctx.render_height));
+                if (sx >= -ctx.render_width && sx <= ctx.render_width * 2 && sy >= -ctx.render_height &&
+                    sy <= ctx.render_height * 2) {
+                  const double scale =
+                      static_cast<double>(ctx.render_height) / 768.0;
+                  const int baseline =
+                      sy - static_cast<int>(std::lround(4.0 * scale));
+                  draw_floating_name_overlay(ctx.backend, ctx.hover_meshes, ctx.render_width, ctx.render_height,
+                                             sx, baseline, display_name, 1, ctx.hover_face.get(),
+                                             name_rgb);
+                }
+              }
+            }
+          }
+        }
+
+        {
+          // Nearest creature to the player, so the HUD answers "who is that?" without a
+          // name table: tags are always present even when ``FirstName`` is empty.
+          std::string target;
+          double best = 12.0;
+          for (const auto* creature : ctx.creatures) {
+            if (!creature->tag.has_value()) {
+              continue;
+            }
+            const double dx = creature->position[0] - ctx.player_x;
+            const double dy = creature->position[1] - ctx.player_y;
+            const double distance = std::sqrt(dx * dx + dy * dy);
+            if (distance < best) {
+              best = distance;
+              char line_buffer[128];
+              std::snprintf(line_buffer, sizeof(line_buffer), "NEAREST %.1f M", distance);
+              target = std::string("TARGET ") + *creature->tag + " " + line_buffer;
+            }
+          }
+          const double eye[3] = {ctx.fly_eye[0], ctx.fly_eye[1], ctx.fly_eye[2]};
+          const double player[2] = {ctx.player_x, ctx.player_y};
+          const bool hide_hud_for_menu =
+              ctx.game_menu.active() &&
+              ctx.game_menu.screen != dao::ui::GameMenuScreen::Saving;
+          if (!ctx.no_hud && !hide_hud_for_menu) {
+            const char* mode = ctx.noclip ? "NOCLIP" : (ctx.fly_mode ? "FLY" : "WALK");
+            draw_hud_overlay(ctx.backend, ctx.hud_meshes, ctx.width, ctx.height, ctx.area_name, mode, eye, player,
+                             ctx.travelled, ctx.blocked, ctx.frame, target, 1, ctx.hud_face.get());
+            if (ctx.dialogue.active()) {
+              const bool line_visible =
+                  !(ctx.subtitles_level <= 0 && ctx.dialogue_line_has_vo) ||
+                  (ctx.dialogue_reveal_at >= 0.0 && ctx.dialogue_ui_time >= ctx.dialogue_reveal_at);
+              draw_dialogue_overlay(ctx.backend, ctx.dialogue_meshes, ctx.width, ctx.height, ctx.dialogue, 1,
+                                    ctx.overlay_face.get(), true, line_visible);
+            }
+          }
+        }
+
+        ctx.draw_ui_overlay();
+        if (ctx.presenting) {
+          // The backend blits to the swapchain and presents inside resolve().
+          const double resolve_begin = ctx.now_ms();
+          ctx.backend.resolve();
+          ctx.section_resolve += ctx.now_ms() - resolve_begin;
+          ++ctx.frame;
+          if (!ctx.output.empty() && ctx.frames > 0 && ctx.frame == ctx.frames) {
+            // Presenting gives no pixels back; nothing to write.
+          }
+          ctx.finish_frame();
+          continue;
+        }
+        ctx.section_draw += ctx.now_ms() - draw_begin;
+        const double resolve_begin = ctx.now_ms();
+        auto live = ctx.backend.resolve();
+        ctx.section_resolve += ctx.now_ms() - resolve_begin;
+        if (ctx.dump_every > 0 && ctx.frame % ctx.dump_every == 0) {
+          char name[512];
+          std::snprintf(name, sizeof(name), "native/build/scratch/seq_%04d.bmp", ctx.frame);
+          write_bmp(live, name);
+        }
+        // ``ABGR8888`` is byte order R,G,B,A, which is exactly ``Surface::rgba``: the
+        // frame is uploaded as-is. The old path converted a full frame to BGRA on the CPU
+        // every frame — a million pixel swizzles for nothing, and the reason the software
+        // window ran hot.
+        SDL_UpdateTexture(ctx.texture, nullptr, live.rgba.data(), ctx.width * 4);
+        SDL_RenderClear(ctx.renderer);
+        SDL_RenderCopy(ctx.renderer, ctx.texture, nullptr, nullptr);
+        SDL_RenderPresent(ctx.renderer);
+        ++ctx.frame;
+        if (ctx.frame % 120 == 0) {
+          std::printf("t=%d mode %s camera (%.2f, %.2f, %.2f) yaw %.2f pitch %.2f\n", ctx.frame,
+                      ctx.noclip ? "noclip" : (ctx.fly_mode ? "fly" : "walk"), ctx.fly_eye[0], ctx.fly_eye[1],
+                      ctx.fly_eye[2], ctx.cam_yaw, ctx.cam_pitch);
+          std::fflush(stdout);
+        }
+        // ``--offscreen`` together with ``--interactive`` keeps the last frame,
+        // which is how the loop is verified without a display.
+        if (!ctx.output.empty() && ctx.frames > 0 && ctx.frame == ctx.frames) {
+          write_bmp(live, ctx.output);
+        }
+        ctx.finish_frame();
+      }
+}
+
+}  // namespace dao::viewer

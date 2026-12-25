@@ -28,6 +28,7 @@ resource/area setup and `run_area_view` wiring.
 | `viewer/dialogue.cpp/.hpp` | Talk tables, dialogue session wrapper, line reporting, plot line actions |
 | `viewer/hud.cpp/.hpp` | HUD meshes, cut movie overlay, dialogue/subtitle/cut-debug/floating-name/fade overlays, BMP writer |
 | `viewer/input.cpp/.hpp` | `DAO_SIM_INPUT` replay parser, MainMenu hit testing and window→stage mapping |
+| `viewer/interactive_loop.hpp` | Extracted `while (running && ...)` event loop as a header template over a reference-bound shell context |
 | `viewer/options.cpp/.hpp` | `ViewerOptions` struct and CLI parser (`parse_viewer_options`) |
 | `viewer/ambient.cpp/.hpp` | `AmbientAnimations`: ambient pattern/table loading, `idle_for`/`ambient_for` |
 | `viewer/cut_binding.cpp/.hpp` | Cut weapon-table/node naming, cut line text, voice-bank probes, face blueprint/set caches |
@@ -42,11 +43,15 @@ resource/area setup and `run_area_view` wiring.
   methods out of `actors.hpp` if header compile time becomes an issue.
 - Follow-up split: CLI options, ambient resolution and cut lookup helpers were
   moved to modules, followed by the cut face resolver, pose/layer binder,
-  LookAt simulation runtime and cut weapon spawner. `dao-area-view.cpp` is now
-  8,600 lines. Area loading/entity setup and the interactive event loop still
-  live in `run_area_view`; the event loop needs a state-owned `ViewerSession`
-  rewrite (local declarations/lambdas become member fields/methods) rather than
-  another mechanical move, and is the remaining step.
+  LookAt simulation runtime and cut weapon spawner. The interactive event loop
+  (`while (running && ...)`, 1,588 lines) now lives in
+  `viewer/interactive_loop.hpp` as a template over an `InteractiveContext` local
+  struct of reference fields bound to `run_area_view`'s state, removing it from
+  `dao-area-view.cpp` (now 7,511 lines). It still compiles at the call site
+  because the shell state uses coroutine-local types; the loop itself is a
+  viewer module. Remaining in `run_area_view`: CLI validation, area/entity
+  loading, cut role-setup state machine, dialogue/menu lambda wiring and frame
+  presentation.
 
 ## Validation
 
