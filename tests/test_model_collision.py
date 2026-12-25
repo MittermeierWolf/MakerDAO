@@ -7,9 +7,9 @@ import pytest
 from dao_port.model_collision import (
     ModelCollisionError,
     place_scene,
-    read_model_collision,
     pose_from,
     quaternion_matrix,
+    read_model_collision,
     room_model_pose,
     shape_pose,
     to_dict,

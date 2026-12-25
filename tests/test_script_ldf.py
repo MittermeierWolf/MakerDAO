@@ -88,9 +88,7 @@ def test_the_declared_table_still_leaves_twenty_ids_unnamed():
     times, which is why the gap is worth recording instead of hiding.
     """
     from dao_port.resource_container import list_entries, read_entry_payload
-    from dao_port.resource_manager import ResourceManager
 
-    manager = ResourceManager(str(INSTALL), use_cache=False)
     tables = []
     for name in ("data/scripts.erf", "patch/patch001.erf", "patch/patch002.erf",
                  "patch/patch003.erf"):

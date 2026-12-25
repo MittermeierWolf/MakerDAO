@@ -2,8 +2,8 @@ import struct
 
 import pytest
 
-from dao_port.mesh import Mesh, MeshChunk, VertexElement
 from dao_port.gff4 import FieldValue, Struct
+from dao_port.mesh import Mesh, MeshChunk, VertexElement
 from dao_port.model import (
     ModelError,
     ModelHierarchy,
@@ -121,7 +121,9 @@ def test_build_render_model_missing_material_is_empty() -> None:
 
 def _minimal_mmh(*, file_type: str = "MMH ", version: str = "V0.1") -> bytes:
     """A minimal MMH with name/mesh_name/bone_count and no node tree."""
-    tag = lambda s: s.encode("ascii")[:4].ljust(4, b" ")
+    def tag(s: str) -> bytes:
+        return s.encode("ascii")[:4].ljust(4, b" ")
+
     header_size = 0x1C
     field_size = 12
     fields_base = header_size + 16  # one template

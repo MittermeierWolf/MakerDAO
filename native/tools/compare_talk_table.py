@@ -22,6 +22,7 @@ import sys
 from pathlib import Path
 
 from parity_common import Totals
+
 from dao_port.talk_table import (
     MISSING_STRING_REF,
     TalkTable,

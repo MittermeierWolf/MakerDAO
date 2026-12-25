@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 from .area_objects import AreaObjects
 from .gff3 import GFF3Error, Struct3, read_gff3_bytes
 from .resource_container import ResourcePayloadError, inflate_entry_payload
-from .resource_manager import ResourceManager, ResourceManagerError, Resolution
+from .resource_manager import Resolution, ResourceManager, ResourceManagerError
 
 if TYPE_CHECKING:
     from .resource_index import ResourceCandidate

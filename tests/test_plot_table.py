@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import struct
 
-from dao_port.plot_table import PlotDefinition, PlotFlag, PlotState, PlotTable
 from dao_port.ncs import read_ncs_bytes
+from dao_port.plot_table import PlotDefinition, PlotFlag, PlotState, PlotTable
 from dao_port.script_vm import (
-    GameState,
     GET_PARTY_PLOT_FLAG,
     GET_PLOT_ENTRY_NAME,
     GET_PLOT_FLAG_NAME,
     GET_PLOT_GUID,
     GET_PLOT_RESREF,
     GET_PLOT_REWARD_ID,
-    Machine,
     SET_PARTY_PLOT_FLAG,
+    GameState,
+    Machine,
 )
 
 

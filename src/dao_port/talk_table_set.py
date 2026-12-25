@@ -170,7 +170,9 @@ def select_talk_table_paths(
             elif stem.endswith(f"_{selected_language}"):
                 base.add(path)
 
-    key = lambda path: path.as_posix().lower()
+    def key(path: Path) -> str:
+        return path.as_posix().lower()
+
     return TalkTablePaths(
         language=selected_language,
         base=tuple(sorted(base, key=key)),

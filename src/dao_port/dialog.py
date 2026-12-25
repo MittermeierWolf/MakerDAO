@@ -203,7 +203,6 @@ def _read_line(line: Struct, kind: str | None = None) -> DialogLine:
     condition_plot_flag = 0
     condition_plot_test = True
     condition_script = ""
-    condition_script_parameter = 0
 
     def read_action_slot(slot_field: object) -> tuple[str, int, bool, str, int]:
         if slot_field is None or not isinstance(slot_field.value, Struct):
@@ -223,14 +222,13 @@ def _read_line(line: Struct, kind: str | None = None) -> DialogLine:
             condition_plot_flag,
             condition_plot_test,
             condition_script,
-            condition_script_parameter,
+            _condition_script_parameter,
         ) = read_action_slot(line.get(_L_COND))
     else:
         condition_plot_guid = ""
         condition_plot_flag = 0
         condition_plot_test = True
         condition_script = ""
-        condition_script_parameter = 0
     (
         action_plot_guid,
         action_plot_flag,

@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 from parity_common import Totals
+
 from dao_port.area_objects import to_dict as objects_to_dict
 from dao_port.area_scene import to_dict as scene_to_dict
 from dao_port.area_templates import resolve_area_object_templates

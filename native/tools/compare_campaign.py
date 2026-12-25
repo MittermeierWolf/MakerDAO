@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 
 from parity_common import Totals
+
 from dao_port.module_config import read_campaign, summary, to_dict, validate_areas
 
 

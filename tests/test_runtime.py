@@ -3,12 +3,11 @@ from pathlib import Path
 import pytest
 
 from dao_port import runtime as runtime_module
-from dao_port.area_objects import AreaObject, AreaObjects
 from dao_port.area_layout import AreaLayout
+from dao_port.area_objects import AreaObject, AreaObjects
 from dao_port.area_scene import AreaScene
 from dao_port.resource_index import ResourceCandidate
 from dao_port.runtime import Runtime, RuntimeConfig, RuntimeSetupError
-from dao_port.room_layout import RoomLayout
 
 
 def _layout() -> AreaLayout:

@@ -22,8 +22,7 @@ import logging
 import sys
 from pathlib import Path
 
-from dao_port.resource_manager import ResourceManager
-from dao_port.resource_manager import ResourceManagerError
+from dao_port.resource_manager import ResourceManager, ResourceManagerError
 
 
 def optional_text(value: str | None) -> str:

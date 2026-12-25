@@ -22,8 +22,8 @@ import zlib
 from pathlib import Path
 
 from dao_port.area_objects import read_area_objects
-from dao_port.placement import placement_matrix
 from dao_port.gff3 import Struct3
+from dao_port.placement import placement_matrix
 from dao_port.resource_container import read_entry
 from dao_port.resource_inventory import inspect_table
 

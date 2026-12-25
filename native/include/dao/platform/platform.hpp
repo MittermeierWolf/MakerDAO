@@ -41,8 +41,7 @@ namespace dao::platform {
 
 /// Open a file by std::filesystem::path. On Windows this uses the wide path
 /// (_wfopen), so non-ASCII install/save directories work; on POSIX it is fopen.
-[[nodiscard]] std::FILE* open_file(const std::filesystem::path& path,
-                                   std::string_view mode);
+[[nodiscard]] std::FILE* open_file(const std::filesystem::path& path, std::string_view mode);
 
 /// Current process id (POSIX getpid, Windows GetCurrentProcessId).
 [[nodiscard]] std::int64_t process_id();
@@ -50,8 +49,7 @@ namespace dao::platform {
 /// Narrow (ASCII) environment variable helpers. `set`/`unset` wrap setenv on
 /// POSIX and _putenv_s on Windows.
 [[nodiscard]] std::optional<std::string> environment_variable(std::string_view name);
-[[nodiscard]] bool set_environment_variable(std::string_view name,
-                                            std::string_view value);
+[[nodiscard]] bool set_environment_variable(std::string_view name, std::string_view value);
 [[nodiscard]] bool unset_environment_variable(std::string_view name);
 
 /// Portable localtime: localtime_r on POSIX, localtime_s on Windows. Returns a

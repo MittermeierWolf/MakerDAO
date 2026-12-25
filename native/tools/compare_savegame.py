@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 from parity_common import Totals
+
 from dao_port.savegame import patch_save_bytes, read_save
 
 

@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from parity_common import compare_keyed
+
 from dao_port.dialog import digest as dlg_digest
 from dao_port.dialog import read_dlg_bytes
 from dao_port.resource_manager import ResourceManager

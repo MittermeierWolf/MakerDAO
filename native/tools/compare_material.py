@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 from parity_common import compare_keyed
+
 from dao_port.material import read_mao_bytes
 from dao_port.resource_manager import ResourceManager
 

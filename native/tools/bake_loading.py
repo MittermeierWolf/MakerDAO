@@ -30,11 +30,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from dao_port.gfx import write_png  # noqa: E402
+from render_gfx import ImageLoader  # noqa: E402
+
 from dao_port.gff4 import read_gff4_bytes  # noqa: E402
+from dao_port.gfx import write_png  # noqa: E402
 from dao_port.resource_manager import ResourceManager  # noqa: E402
 from dao_port.talk_table import read_talk_table  # noqa: E402
-from render_gfx import ImageLoader  # noqa: E402
 
 STAGE_WIDTH = 1280
 STAGE_HEIGHT = 768

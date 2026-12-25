@@ -15,7 +15,6 @@ from __future__ import annotations
 import re
 import struct
 import zlib
-
 from dataclasses import dataclass, field, replace
 
 CFX_MAGIC = b"CFX"
@@ -174,17 +173,17 @@ def _read_color_transform(body: bytes, pos: int) -> tuple[float, float, int]:
     has_add = reader.read(1)
     has_mult = reader.read(1)
     bits = reader.read(4)
-    mult_r = mult_g = mult_b = mult_a = 256
-    add_r = add_g = add_b = add_a = 0
+    mult_a = 256
+    add_a = 0
     if has_mult:
-        mult_r = reader.signed(bits)
-        mult_g = reader.signed(bits)
-        mult_b = reader.signed(bits)
+        _ = reader.signed(bits)
+        _ = reader.signed(bits)
+        _ = reader.signed(bits)
         mult_a = reader.signed(bits)
     if has_add:
-        add_r = reader.signed(bits)
-        add_g = reader.signed(bits)
-        add_b = reader.signed(bits)
+        _ = reader.signed(bits)
+        _ = reader.signed(bits)
+        _ = reader.signed(bits)
         add_a = reader.signed(bits)
     reader.align()
     return mult_a / 256.0, add_a / 255.0, reader.byte_pos()

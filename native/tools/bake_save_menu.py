@@ -32,9 +32,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from dao_port.gfx import read_png, write_png  # noqa: E402
-from dao_port.resource_manager import ResourceManager  # noqa: E402
 from render_gfx import ImageLoader  # noqa: E402
+
+from dao_port.gfx import read_png  # noqa: E402
+from dao_port.resource_manager import ResourceManager  # noqa: E402
 
 ASSETS = {
     "save_button": "SaveLoad_I4.dds",

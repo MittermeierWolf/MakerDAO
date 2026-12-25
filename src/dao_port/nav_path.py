@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import heapq
 from dataclasses import dataclass
+
 from .nav_grid import NavGrid, _fnv_u32
 
 STRAIGHT_COST = 1000

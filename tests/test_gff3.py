@@ -1,8 +1,6 @@
 import struct
 
 import pytest
-
-from dao_port.gff3 import GFF3Error, read_gff3_bytes
 from gff3_builder import (
     BYTE,
     FLOAT,
@@ -14,6 +12,8 @@ from gff3_builder import (
     STRUCT,
     build_gff3,
 )
+
+from dao_port.gff3 import GFF3Error, read_gff3_bytes
 
 
 def _payload() -> bytes:

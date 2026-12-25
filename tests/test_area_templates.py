@@ -1,7 +1,9 @@
 from pathlib import Path
 
 import pytest
+from gff3_builder import INT, LOCSTRING, RESREF, STRING, build_gff3
 
+from dao_port.area_objects import AreaObject, AreaObjects
 from dao_port.area_templates import (
     AreaTemplateError,
     read_area_template,
@@ -11,10 +13,8 @@ from dao_port.area_templates import (
     summary,
     template_digest,
 )
-from dao_port.area_objects import AreaObject, AreaObjects
 from dao_port.resource_index import ResourceCandidate
 from dao_port.resource_manager import ResourceManager
-from gff3_builder import INT, LOCSTRING, RESREF, STRING, build_gff3
 
 
 def _utc_payload() -> bytes:

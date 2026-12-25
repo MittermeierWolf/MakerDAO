@@ -2,6 +2,8 @@ from pathlib import Path
 
 from dao_port.gff4 import FieldValue, Struct
 from dao_port.module_config import (
+    VAR_TYPE_INT,
+    VAR_TYPE_STRING,
     CampaignConfig,
     CampaignVariable,
     RimNode,
@@ -10,8 +12,6 @@ from dao_port.module_config import (
     resolve_path_ci,
     summary,
     validate_areas,
-    VAR_TYPE_INT,
-    VAR_TYPE_STRING,
 )
 
 

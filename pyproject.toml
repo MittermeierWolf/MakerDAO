@@ -12,6 +12,7 @@ classifiers = ["License :: OSI Approved :: GNU General Public License v3 (GPLv3)
 
 [project.optional-dependencies]
 test = ["pytest>=8,<9"]
+dev = ["pytest>=8,<9", "ruff>=0.17", "mypy>=1.11", "pre-commit>=3.7"]
 
 [project.scripts]
 dao-content-catalog = "dao_port.content_catalog:main"
@@ -40,3 +41,47 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+extend-exclude = ["native/build", "native/third_party", ".venv", "saves"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.mypy]
+python_version = "3.10"
+mypy_path = "src"
+files = ["src"]
+ignore_missing_imports = true
+
+# Incremental typing baseline: these legacy modules predate mypy and are
+# temporarily not checked; remove modules from this list as they are cleaned.
+[[tool.mypy.overrides]]
+module = [
+  "dao_port.actor_binding",
+  "dao_port.actor_collision",
+  "dao_port.animation",
+  "dao_port.area_collision",
+  "dao_port.area_templates",
+  "dao_port.collision_scene",
+  "dao_port.cut_audit",
+  "dao_port.cutscene_playback",
+  "dao_port.dialog",
+  "dao_port.gff3",
+  "dao_port.gff4",
+  "dao_port.model_collision",
+  "dao_port.module_config",
+  "dao_port.phy_scene",
+  "dao_port.placeable_collision",
+  "dao_port.resource_index",
+  "dao_port.resource_inventory",
+  "dao_port.resource_manager",
+  "dao_port.runtime",
+  "dao_port.savegame",
+  "dao_port.script_vm",
+  "dao_port.talk_table",
+  "dao_port.trigger_state",
+]
+ignore_errors = true

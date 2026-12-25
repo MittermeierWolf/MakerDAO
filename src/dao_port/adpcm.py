@@ -196,8 +196,8 @@ def write_wav(path: str, pcm: array.array, channels: int, rate: int) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from .resource_manager import ResourceManager
     from .fsb import read_fsb_bytes
+    from .resource_manager import ResourceManager
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", help="installation root (opened read-only)")

@@ -24,6 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from parity_common import Totals  # noqa: E402
+
 from dao_port.ncs import read_ncs_bytes  # noqa: E402
 from dao_port.resource_container import list_entries, read_entry_payload  # noqa: E402
 from dao_port.script_vm import Machine, ScriptVmError, UnimplementedRoutine  # noqa: E402
@@ -51,7 +52,7 @@ def python_run(payload: bytes, name: str) -> dict[str, object]:
         halted = "unimplemented"
         routine = error.routine
         result = machine.result
-    except ScriptVmError as error:
+    except ScriptVmError:
         halted = f"error at {machine.result.stopped_at}"
         routine = None
         result = machine.result

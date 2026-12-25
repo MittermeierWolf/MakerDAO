@@ -11,8 +11,8 @@ from pathlib import Path
 
 from parity_common import Totals
 
-from dao_port.savegame import discover_save_slots, discovery_canonical_lines
 from dao_port.resource_manager import ResourceManager  # noqa: F401  (keeps import parity)
+from dao_port.savegame import discover_save_slots, discovery_canonical_lines
 
 
 def main() -> int:

@@ -12,7 +12,6 @@ import struct
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-
 KNOWN_SUFFIXES = {".erf", ".rim"}
 HEADER_SIZE = 32
 
