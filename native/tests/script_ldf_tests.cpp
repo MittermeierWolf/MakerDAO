@@ -7,6 +7,7 @@
 #include <string>
 
 #include "dao/content/script_ldf.hpp"
+#include "test_support.hpp"
 
 namespace {
 
@@ -14,13 +15,6 @@ using dao::content::ldf_digest;
 using dao::content::parse_script_ldf;
 using dao::content::ScriptLdfError;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 constexpr std::string_view kSample =
     "int Foo( int a, int b ) = 63;\n"
@@ -70,15 +64,10 @@ void test_merge_keeps_the_primary_definition() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("script_ldf", [] {
     test_declarations_parse_with_and_without_space_before_the_paren();
     test_later_declarations_win();
     test_empty_input_is_an_error();
     test_merge_keeps_the_primary_definition();
-    std::cout << "script-ldf: 4 checks passed\n";
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << "script-ldf: " << error.what() << "\n";
-    return 1;
-  }
+  });
 }

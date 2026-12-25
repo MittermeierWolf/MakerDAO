@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "dao/gff4/gff4.hpp"
+#include "test_support.hpp"
 
 using dao::gff4::GFF4Error;
 using dao::gff4::parse_gff4_structure;
@@ -19,13 +20,6 @@ namespace {
 
 using Bytes = std::vector<std::byte>;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void put_u32le(Bytes& data, std::size_t offset, std::uint32_t value) {
   for (std::size_t index = 0; index < 4; ++index) {
@@ -221,29 +215,12 @@ void test_field_array_beyond_file() {
 }  // namespace
 
 int main() {
-  const std::pair<std::string_view, void (*)()> tests[] = {
+  return dao::test::run("gff4", {
       {"header_and_templates", test_header_and_templates},
       {"flags_and_known_labels", test_flags_and_known_labels},
       {"v41_is_rejected", test_v41_is_rejected},
       {"missing_signature", test_missing_signature},
       {"no_templates_is_rejected", test_no_templates_is_rejected},
       {"field_array_beyond_file", test_field_array_beyond_file},
-  };
-
-  int failures = 0;
-  for (const auto& [name, function] : tests) {
-    try {
-      function();
-      std::cout << "ok   " << name << '\n';
-    } catch (const std::exception& error) {
-      ++failures;
-      std::cerr << "FAIL " << name << ": " << error.what() << '\n';
-    }
-  }
-  if (failures != 0) {
-    std::cerr << failures << " test(s) failed\n";
-    return 1;
-  }
-  std::cout << "all " << std::size(tests) << " tests passed\n";
-  return 0;
+  });
 }

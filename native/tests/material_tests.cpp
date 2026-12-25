@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "dao/world/material.hpp"
+#include "test_support.hpp"
 
 using dao::world::MaterialError;
 using dao::world::parse_mao;
@@ -15,13 +16,6 @@ namespace {
 
 using Bytes = std::vector<std::byte>;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 constexpr std::string_view kSample =
     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
@@ -86,26 +80,10 @@ void test_rejects_malformed_xml() {
 }  // namespace
 
 int main() {
-  const std::pair<std::string_view, void (*)()> tests[] = {
+  return dao::test::run("material", {
       {"reads_material_object", test_reads_material_object},
       {"digest_is_deterministic", test_digest_is_deterministic},
       {"rejects_non_material", test_rejects_non_material},
       {"rejects_malformed_xml", test_rejects_malformed_xml},
-  };
-  int failures = 0;
-  for (const auto& [name, function] : tests) {
-    try {
-      function();
-      std::cout << "ok   " << name << '\n';
-    } catch (const std::exception& error) {
-      ++failures;
-      std::cerr << "FAIL " << name << ": " << error.what() << '\n';
-    }
-  }
-  if (failures != 0) {
-    std::cerr << failures << " test(s) failed\n";
-    return 1;
-  }
-  std::cout << "all " << std::size(tests) << " tests passed\n";
-  return 0;
+  });
 }

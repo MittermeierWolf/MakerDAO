@@ -7,17 +7,9 @@
 #include <vector>
 
 #include "dao/audio/adpcm.hpp"
+#include "test_support.hpp"
 
 namespace {
-
-int failures = 0;
-
-void check(bool condition, const char* what) {
-  if (!condition) {
-    std::fprintf(stderr, "check failed: %s\n", what);
-    ++failures;
-  }
-}
 
 /// A mono block: 4-byte header (predictor, index, reserved) then nibble bytes.
 std::vector<std::byte> mono_block(std::int16_t predictor, std::uint8_t index,
@@ -38,11 +30,11 @@ void test_all_low_nibble_one_ascends() {
   // 7>>2 = 1, so samples are 1, 2, 3, ... and must be consecutive.
   const auto block = mono_block(0, 0, std::vector<std::uint8_t>(32, 0x11));
   const auto pcm = dao::audio::decode_ima_adpcm(block, 1);
-  check(pcm.size() == 64, "one block yields 64 mono samples");
+  CHECK_MSG(pcm.size() == 64, "one block yields 64 mono samples");
   for (std::size_t i = 0; i < pcm.size(); ++i) {
     if (pcm[i] != static_cast<std::int16_t>(i + 1)) {
       std::fprintf(stderr, "  sample %zu = %d, expected %zu\n", i, pcm[i], i + 1);
-      check(false, "nibble 1 ascends by one");
+      CHECK_MSG(false, "nibble 1 ascends by one");
       return;
     }
   }
@@ -52,7 +44,7 @@ void test_zero_nibbles_stay_flat() {
   const auto block = mono_block(0, 0, std::vector<std::uint8_t>(32, 0x00));
   const auto pcm = dao::audio::decode_ima_adpcm(block, 1);
   for (const auto value : pcm) {
-    check(value == 0, "zero nibbles keep the predictor at zero");
+    CHECK_MSG(value == 0, "zero nibbles keep the predictor at zero");
   }
 }
 
@@ -62,20 +54,20 @@ void test_high_nibble_subtracts() {
   data[6] = 0x91;
   const auto block = mono_block(0, 0, data);
   const auto pcm = dao::audio::decode_ima_adpcm(block, 1);
-  check(pcm.size() == 64, "block length");
+  CHECK_MSG(pcm.size() == 64, "block length");
   for (std::size_t i = 0; i < 12; ++i) {
-    check(pcm[i] == 0, "leading zeros");
+    CHECK_MSG(pcm[i] == 0, "leading zeros");
   }
-  check(pcm[12] == 1, "low nibble 1 raises the predictor");
+  CHECK_MSG(pcm[12] == 1, "low nibble 1 raises the predictor");
   // Nibble 9 subtracts step>>2 = 1 from 1, so it lands back on zero, not below it.
-  check(pcm[13] == 0, "high nibble 9 lowers the predictor back to zero");
+  CHECK_MSG(pcm[13] == 0, "high nibble 9 lowers the predictor back to zero");
 }
 
 void test_predictor_seed_is_used() {
   const auto block = mono_block(1000, 10, std::vector<std::uint8_t>(32, 0x00));
   const auto pcm = dao::audio::decode_ima_adpcm(block, 1);
   // A zero nibble still adds step>>3, so the value drifts up from the seed.
-  check(pcm[0] > 1000, "decoding starts from the block predictor");
+  CHECK_MSG(pcm[0] > 1000, "decoding starts from the block predictor");
 }
 
 void test_stereo_block_interleaves_groups() {
@@ -93,24 +85,20 @@ void test_stereo_block_interleaves_groups() {
     }
   }
   const auto pcm = dao::audio::decode_ima_adpcm(block, 2);
-  check(pcm.size() == 128, "stereo block yields 64 frames");
+  CHECK_MSG(pcm.size() == 128, "stereo block yields 64 frames");
   // The first 8 samples per group belong to the left channel, then 8 to the right.
-  check(pcm[0] > left_seed, "left channel ascends");
-  check(pcm[8] > right_seed && pcm[8] < 0, "right channel ascends from its seed");
+  CHECK_MSG(pcm[0] > left_seed, "left channel ascends");
+  CHECK_MSG(pcm[8] > right_seed && pcm[8] < 0, "right channel ascends from its seed");
 }
 
 }  // namespace
 
 int main() {
-  test_all_low_nibble_one_ascends();
-  test_zero_nibbles_stay_flat();
-  test_high_nibble_subtracts();
-  test_predictor_seed_is_used();
-  test_stereo_block_interleaves_groups();
-  if (failures != 0) {
-    std::fprintf(stderr, "adpcm tests failed: %d\n", failures);
-    return 1;
-  }
-  std::printf("adpcm tests passed\n");
-  return 0;
+  return dao::test::run("adpcm", [] {
+    test_all_low_nibble_one_ascends();
+    test_zero_nibbles_stay_flat();
+    test_high_nibble_subtracts();
+    test_predictor_seed_is_used();
+    test_stereo_block_interleaves_groups();
+  });
 }

@@ -9,17 +9,9 @@
 #include "dao/physics/world.hpp"
 #include "dao/physics/world_builder.hpp"
 #include "dao/world/model_collision.hpp"
+#include "test_support.hpp"
 
 namespace {
-
-int failures = 0;
-
-void check(bool condition, const char* message) {
-  if (!condition) {
-    ++failures;
-    std::cerr << "FAIL: " << message << '\n';
-  }
-}
 
 bool near(double left, double right, double tolerance) {
   return std::fabs(left - right) <= tolerance;
@@ -31,7 +23,7 @@ using dao::physics::World;
 
 void test_null_backend() {
   auto world = dao::physics::make_null_world();
-  check(world->backend_name() == "null", "null backend name");
+  CHECK_MSG(world->backend_name() == "null", "null backend name");
 
   BodyDesc box;
   box.shape = BodyShape::box;
@@ -40,23 +32,23 @@ void test_null_backend() {
   box.pose = dao::physics::kIdentityPose;
 
   const auto id = world->add_body(box);
-  check(id != World::kInvalid, "null add_body returns a valid id");
-  check(world->body_count() == 1, "null body count");
+  CHECK_MSG(id != World::kInvalid, "null add_body returns a valid id");
+  CHECK_MSG(world->body_count() == 1, "null body count");
   world->step(1.0 / 60.0);
-  check(!world->body_active(id), "null body is never active");
+  CHECK_MSG(!world->body_active(id), "null body is never active");
 
   const auto pose = world->body_pose(id);
-  check(near(pose[9], 0.0, 1e-9) && near(pose[10], 0.0, 1e-9) &&
+  CHECK_MSG(near(pose[9], 0.0, 1e-9) && near(pose[10], 0.0, 1e-9) &&
             near(pose[11], 0.0, 1e-9),
         "null body keeps its initial pose");
 
   world->remove_body(id);
-  check(world->body_count() == 0, "null remove_body");
+  CHECK_MSG(world->body_count() == 0, "null remove_body");
 }
 
 void test_jolt_box_floor() {
   auto world = dao::physics::make_jolt_world();
-  check(world->backend_name() == "jolt", "jolt backend name");
+  CHECK_MSG(world->backend_name() == "jolt", "jolt backend name");
 
   // Static floor: a box centred at the origin, top face at z = 1.
   BodyDesc floor;
@@ -65,8 +57,8 @@ void test_jolt_box_floor() {
   floor.half_extents = {10.0, 10.0, 1.0};
   floor.pose = dao::physics::kIdentityPose;
   const auto floor_id = world->add_body(floor);
-  check(floor_id != World::kInvalid, "jolt add static floor");
-  check(!world->body_active(floor_id), "static floor is not active");
+  CHECK_MSG(floor_id != World::kInvalid, "jolt add static floor");
+  CHECK_MSG(!world->body_active(floor_id), "static floor is not active");
 
   // Dynamic box dropped from z = 5.
   BodyDesc box;
@@ -76,15 +68,15 @@ void test_jolt_box_floor() {
   box.pose = dao::physics::kIdentityPose;
   box.pose[11] = 5.0;
   const auto box_id = world->add_body(box);
-  check(box_id != World::kInvalid, "jolt add dynamic box");
+  CHECK_MSG(box_id != World::kInvalid, "jolt add dynamic box");
 
   for (int i = 0; i < 600 && world->body_active(box_id); ++i) {
     world->step(1.0 / 60.0);
   }
   const auto pose = world->body_pose(box_id);
   // Floor top (1) + half-extent (0.5) = 1.5.
-  check(near(pose[11], 1.5, 0.05), "box rests on the box floor");
-  check(!world->body_active(box_id), "box went to sleep");
+  CHECK_MSG(near(pose[11], 1.5, 0.05), "box rests on the box floor");
+  CHECK_MSG(!world->body_active(box_id), "box went to sleep");
 }
 
 void test_jolt_mesh_floor() {
@@ -102,7 +94,7 @@ void test_jolt_mesh_floor() {
   };
   floor.triangles = {0, 1, 2, 0, 2, 3};
   const auto floor_id = world->add_body(floor);
-  check(floor_id != World::kInvalid, "jolt add static mesh floor");
+  CHECK_MSG(floor_id != World::kInvalid, "jolt add static mesh floor");
 
   BodyDesc box;
   box.shape = BodyShape::box;
@@ -116,7 +108,7 @@ void test_jolt_mesh_floor() {
     world->step(1.0 / 60.0);
   }
   const auto pose = world->body_pose(box_id);
-  check(near(pose[11], 1.5, 0.05), "box rests on the mesh floor");
+  CHECK_MSG(near(pose[11], 1.5, 0.05), "box rests on the mesh floor");
 }
 
 void test_world_builder() {
@@ -154,7 +146,7 @@ void test_world_builder() {
 
   auto world = make_jolt_world();
   add_collision_scene(*world, scene);
-  check(world->body_count() == 2, "builder adds one mesh and one box");
+  CHECK_MSG(world->body_count() == 2, "builder adds one mesh and one box");
 
   // A placed .phy model collision: one world-space mesh and one box primitive.
   dao::world::ModelCollision model;
@@ -170,7 +162,7 @@ void test_world_builder() {
   primitive.radius = 0.5;
   model.primitives.push_back(primitive);
   add_model_collision(*world, model);
-  check(world->body_count() == 4, "builder adds one model mesh and one sphere");
+  CHECK_MSG(world->body_count() == 4, "builder adds one model mesh and one sphere");
 
   // A dynamic box dropped at the origin must land on the mesh floor at 1.5.
   BodyDesc dropped;
@@ -183,7 +175,7 @@ void test_world_builder() {
   for (int i = 0; i < 600 && world->body_active(id); ++i) {
     world->step(1.0 / 60.0);
   }
-  check(near(world->body_pose(id)[11], 1.5, 0.05), "box lands on the builder floor");
+  CHECK_MSG(near(world->body_pose(id)[11], 1.5, 0.05), "box lands on the builder floor");
 }
 
 void test_character_null() {
@@ -191,18 +183,18 @@ void test_character_null() {
   dao::physics::CharacterDesc desc;
   desc.position = {1.0, 2.0, 3.0};
   auto character = world->add_character(desc);
-  check(character->backend_name() == "null", "null character backend");
-  check(character->on_ground(), "null character is grounded");
+  CHECK_MSG(character->backend_name() == "null", "null character backend");
+  CHECK_MSG(character->on_ground(), "null character is grounded");
   const auto p = character->move({1.0, 0.0, 0.0}, 2.0, 0.5);
-  check(near(p[0], 2.0, 1e-9) && near(p[1], 2.0, 1e-9) && near(p[2], 3.0, 1e-9),
+  CHECK_MSG(near(p[0], 2.0, 1e-9) && near(p[1], 2.0, 1e-9) && near(p[2], 3.0, 1e-9),
         "null character moves kinematically");
   character->set_position({5.0, 6.0, 7.0});
   const auto teleported = character->position();
-  check(near(teleported[0], 5.0, 1e-9) && near(teleported[1], 6.0, 1e-9) &&
+  CHECK_MSG(near(teleported[0], 5.0, 1e-9) && near(teleported[1], 6.0, 1e-9) &&
             near(teleported[2], 7.0, 1e-9),
         "null character teleports");
   const auto after = character->move({1.0, 0.0, 0.0}, 1.0, 0.5);
-  check(near(after[0], 5.5, 1e-9) && near(after[1], 6.0, 1e-9),
+  CHECK_MSG(near(after[0], 5.5, 1e-9) && near(after[1], 6.0, 1e-9),
         "null character continues from teleported position");
 }
 
@@ -228,18 +220,18 @@ void test_character_jolt() {
     for (int i = 0; i < 60; ++i) {
       character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
     }
-    check(character->on_ground(), "jolt character stands on the floor");
-    check(near(character->position()[2], 1.0, 0.1),
+    CHECK_MSG(character->on_ground(), "jolt character stands on the floor");
+    CHECK_MSG(near(character->position()[2], 1.0, 0.1),
           "character feet rest on the floor top");
     character->set_position({2.0, 0.0, 1.0});
     for (int i = 0; i < 30; ++i) {
       character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
     }
-    check(near(character->position()[0], 2.0, 0.1) &&
+    CHECK_MSG(near(character->position()[0], 2.0, 0.1) &&
               near(character->position()[2], 1.0, 0.1),
           "jolt character teleports and settles at the new position");
     const auto step = character->move({1.0, 0.0, 0.0}, 1.0, 0.1);
-    check(step[0] > 2.02, "jolt character moves from the teleported position");
+    CHECK_MSG(step[0] > 2.02, "jolt character moves from the teleported position");
   }
 
   // Walk into a wall and stop.
@@ -261,8 +253,8 @@ void test_character_jolt() {
       character->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
     }
     const double x = character->position()[0];
-    check(x < 4.5, "character does not pass through the wall");
-    check(x > 3.5, "character reached the wall");
+    CHECK_MSG(x < 4.5, "character does not pass through the wall");
+    CHECK_MSG(x > 3.5, "character reached the wall");
   }
 
   // Walk up a ramp.
@@ -285,7 +277,7 @@ void test_character_jolt() {
     for (int i = 0; i < 120; ++i) {
       character->move({1.0, 0.0, 0.0}, 1.0, 1.0 / 60.0);
     }
-    check(character->position()[2] > z_start + 0.3, "character climbs the ramp");
+    CHECK_MSG(character->position()[2] > z_start + 0.3, "character climbs the ramp");
   }
 
   // Walk off an edge and fall.
@@ -302,9 +294,9 @@ void test_character_jolt() {
       character->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
     }
     const auto p = character->position();
-    check(p[0] > 5.0, "character walked past the edge");
-    check(!character->on_ground(), "character is airborne after the edge");
-    check(p[2] < 1.0, "character fell below the floor top");
+    CHECK_MSG(p[0] > 5.0, "character walked past the edge");
+    CHECK_MSG(!character->on_ground(), "character is airborne after the edge");
+    CHECK_MSG(p[2] < 1.0, "character fell below the floor top");
   }
 }
 
@@ -346,7 +338,7 @@ void test_character_pushes_body() {
     world->step(1.0 / 60.0);
   }
   const double box_after = world->body_pose(box_id)[9];
-  check(box_after > box_before + 0.1, "character pushes the dynamic box forward");
+  CHECK_MSG(box_after > box_before + 0.1, "character pushes the dynamic box forward");
 }
 
 void test_compound_actor_body() {
@@ -385,11 +377,11 @@ void test_compound_actor_body() {
   actor.primitives.push_back(head);
 
   const auto id = add_actor_collision(*world, actor, 50.0, 0.1);
-  check(id != World::kInvalid, "compound actor body is created");
+  CHECK_MSG(id != World::kInvalid, "compound actor body is created");
   for (int i = 0; i < 60; ++i) {
     world->step(1.0 / 60.0);
   }
-  check(near(world->body_pose(id)[9], 3.0, 0.05), "compound actor rests on the floor");
+  CHECK_MSG(near(world->body_pose(id)[9], 3.0, 0.05), "compound actor rests on the floor");
 
   CharacterDesc desc;
   desc.position = {0.0, 0.0, 1.0};
@@ -401,7 +393,7 @@ void test_compound_actor_body() {
     character->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
     world->step(1.0 / 60.0);
   }
-  check(world->body_pose(id)[9] > 3.0 + 0.1, "character pushes the compound actor body");
+  CHECK_MSG(world->body_pose(id)[9] > 3.0 + 0.1, "character pushes the compound actor body");
 }
 
 void test_static_actor_body_blocks_character() {
@@ -427,7 +419,7 @@ void test_static_actor_body_blocks_character() {
   actor.primitives.push_back(body);
 
   const auto id = add_actor_collision(*world, actor, 1000.0, 0.5, 0.0, false);
-  check(id != World::kInvalid, "static actor collider is created");
+  CHECK_MSG(id != World::kInvalid, "static actor collider is created");
 
   CharacterDesc desc;
   desc.position = {0.0, 0.0, 1.0};
@@ -439,8 +431,8 @@ void test_static_actor_body_blocks_character() {
     character->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
     world->step(1.0 / 60.0);
   }
-  check(near(world->body_pose(id)[9], 3.0, 1.0e-6), "static actor stays put");
-  check(character->position()[0] < 3.0 - 0.3, "character is blocked by the static actor");
+  CHECK_MSG(near(world->body_pose(id)[9], 3.0, 1.0e-6), "static actor stays put");
+  CHECK_MSG(character->position()[0] < 3.0 - 0.3, "character is blocked by the static actor");
 }
 
 void test_placeable_bodies() {
@@ -478,7 +470,7 @@ void test_placeable_bodies() {
     for (int i = 0; i < 240; ++i) {
       walker->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
     }
-    check(walker->position()[0] < 1.3, "static placeable box blocks the character");
+    CHECK_MSG(walker->position()[0] < 1.3, "static placeable box blocks the character");
   }
 
   // Dynamic placement: a compound body that the character can push.
@@ -491,11 +483,11 @@ void test_placeable_bodies() {
     floor.pose = kIdentityPose;
     world->add_body(floor);
     const auto id = add_placeable_collision(*world, crate, true, 50.0, 0.05);
-    check(id != World::kInvalid, "dynamic placeable body is created");
+    CHECK_MSG(id != World::kInvalid, "dynamic placeable body is created");
     for (int i = 0; i < 60; ++i) {
       world->step(1.0 / 60.0);
     }
-    check(near(world->body_pose(id)[11], 1.5, 0.05), "dynamic placeable rests on the floor");
+    CHECK_MSG(near(world->body_pose(id)[11], 1.5, 0.05), "dynamic placeable rests on the floor");
     CharacterDesc desc;
     desc.position = {0.0, 0.0, 1.0};
     auto walker = world->add_character(desc);
@@ -506,7 +498,7 @@ void test_placeable_bodies() {
       walker->move({1.0, 0.0, 0.0}, 2.0, 1.0 / 60.0);
       world->step(1.0 / 60.0);
     }
-    check(world->body_pose(id)[9] > 2.05, "character pushes the dynamic placeable body");
+    CHECK_MSG(world->body_pose(id)[9] > 2.05, "character pushes the dynamic placeable body");
   }
 }
 
@@ -514,7 +506,7 @@ void test_raycast() {
   using namespace dao::physics;
   RaycastHit hit;
   auto null_world = make_null_world();
-  check(!null_world->raycast({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, 20.0, hit),
+  CHECK_MSG(!null_world->raycast({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, 20.0, hit),
         "null raycast reports no hit");
 
   auto world = make_jolt_world();
@@ -526,35 +518,30 @@ void test_raycast() {
   wall.pose[9] = 5.0;
   world->add_body(wall);
 
-  check(world->raycast({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, 20.0, hit),
+  CHECK_MSG(world->raycast({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, 20.0, hit),
         "jolt raycast hits the wall");
-  check(near(hit.distance, 4.5, 0.05), "jolt raycast distance reaches the wall face");
-  check(near(hit.point[0], 4.5, 0.05), "jolt raycast returns the hit point");
-  check(!world->raycast({0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 20.0, hit),
+  CHECK_MSG(near(hit.distance, 4.5, 0.05), "jolt raycast distance reaches the wall face");
+  CHECK_MSG(near(hit.point[0], 4.5, 0.05), "jolt raycast returns the hit point");
+  CHECK_MSG(!world->raycast({0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 20.0, hit),
         "jolt raycast misses when pointing away");
-  check(!world->raycast({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, 4.0, hit),
+  CHECK_MSG(!world->raycast({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, 4.0, hit),
         "jolt raycast respects max distance");
 }
 
 }  // namespace
 
 int main() {
-  test_null_backend();
-  test_jolt_box_floor();
-  test_jolt_mesh_floor();
-  test_world_builder();
-  test_character_null();
-  test_character_jolt();
-  test_character_pushes_body();
-  test_compound_actor_body();
-  test_static_actor_body_blocks_character();
-  test_placeable_bodies();
-  test_raycast();
-
-  if (failures != 0) {
-    std::cerr << failures << " failure(s)\n";
-    return 1;
-  }
-  std::cout << "physics-world tests passed\n";
-  return 0;
+  return dao::test::run("physics_world", [] {
+    test_null_backend();
+    test_jolt_box_floor();
+    test_jolt_mesh_floor();
+    test_world_builder();
+    test_character_null();
+    test_character_jolt();
+    test_character_pushes_body();
+    test_compound_actor_body();
+    test_static_actor_body_blocks_character();
+    test_placeable_bodies();
+    test_raycast();
+  });
 }

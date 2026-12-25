@@ -44,6 +44,11 @@ Completed phase narratives and the full historical state were moved to
   checked, 23 legacy module overrides), `.pre-commit-config.yaml`
   (clang-format v23.1.8, ruff v0.17.8, local mypy). Existing files were not
   mass-reformatted. Details: `docs/native/phase-53-formatters.md` / `docs/development.md`.
+- Shared native test harness: `native/tests/test_support.hpp` supplies
+  `CHECK`, `CHECK_MSG`, `CHECK_TEXT`, `CHECK_NEAR`, `CHECK_NEAR_MSG` and
+  `dao::test::run`; all 45 tests use it with standardized `FAIL <suite>: ...`
+  output, case lists, and clean skip handling. Build warning-free, ctest 45/45.
+  Details: `docs/native/phase-54-test-support.md`.
 - Parity harnesses: `native/tools/parity_common.py` defines the shared `TOTAL`
   oracle/native count contract (`oracle == native`, zero mismatched/only/errors);
   all 45 `compare_*.py` checks are listed in `native/parity_manifest.json` and
@@ -115,9 +120,10 @@ state machine, dialogue/menu lambda wiring and frame presentation. Details:
 clean build, ctest 44/44, pytest 478/17, interactive smoke exit 0 including
 simulated `F` walk/fly toggle.
 
-Guardrail work phases 49–53 (CI, sanitizers/fuzzers, parity totals + runner,
+Guardrail work phases 49–54 (CI, sanitizers/fuzzers, parity totals + runner,
 divergence ledger, platform layer, CMake tool/test helpers, formatter/linter
-configs) is complete and documented in the phase files below.
+configs, shared native test support) is complete and documented in the phase
+files below.
 
 Other active game tracks are complete for their recorded scope (phase 44/47
 cutscenes and intro chain, phase 45 save reader/writer and portable saves, phase 46
@@ -230,7 +236,8 @@ and next checks. Additional open items:
   `docs/native/phase-50-parity-harnesses.md`,
   `docs/native/phase-51-platform-layer.md`,
   `docs/native/phase-52-cmake-helpers.md`,
-  `docs/native/phase-53-formatters.md`, `docs/divergences.md`,
+  `docs/native/phase-53-formatters.md`,
+  `docs/native/phase-54-test-support.md`, `docs/divergences.md`,
   `docs/native/phase-47-new-game-intro.md`,
   `docs/native/phase-48-viewer-modules.md`, `docs/native/phase-46-pause-menu.md`,
   `docs/native/phase-45-persistent-state.md`,

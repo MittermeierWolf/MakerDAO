@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "dao/content/talk_table.hpp"
+#include "test_support.hpp"
 
 namespace {
 
@@ -21,13 +22,6 @@ using dao::content::TalkEntry;
 using dao::content::TalkTable;
 using dao::content::TalkTableError;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void set_u32le(Bytes& data, std::size_t offset, std::uint32_t value) {
   for (std::size_t index = 0; index < 4; ++index) {
@@ -200,16 +194,11 @@ void test_reads_from_disk() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("talk_table", [] {
     test_reads_entries_in_order();
     test_digest_matches_oracle();
     test_lookup_and_last_wins();
     test_rejects_other_types_and_versions();
     test_reads_from_disk();
-    std::cout << "talk table tests passed\n";
-    return 0;
-  } catch (const std::exception& exception) {
-    std::cerr << "talk table tests failed: " << exception.what() << '\n';
-    return 1;
-  }
+  });
 }

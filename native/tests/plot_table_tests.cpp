@@ -13,6 +13,7 @@
 #include "dao/content/ncs.hpp"
 #include "dao/content/plot_table.hpp"
 #include "dao/content/script_vm.hpp"
+#include "test_support.hpp"
 
 namespace {
 
@@ -25,13 +26,6 @@ using dao::content::PlotState;
 using dao::content::PlotTable;
 using dao::content::ValueKind;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 Bytes from_hex(std::string_view text) {
   auto digit = [](char c) -> int {
@@ -169,14 +163,9 @@ void test_vm_plot_metadata() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("plot_table", [] {
     test_plot_state_words_and_declarations();
     test_vm_party_plot_flag_routines();
     test_vm_plot_metadata();
-  } catch (const std::exception& error) {
-    std::cerr << "plot_table tests failed: " << error.what() << '\n';
-    return 1;
-  }
-  std::cout << "plot_table tests passed\n";
-  return 0;
+  });
 }

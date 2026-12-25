@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "dao/render/render.hpp"
+#include "test_support.hpp"
 
 using dao::render::Color;
 using dao::render::DrawItem;
@@ -17,13 +18,6 @@ using dao::render::Vertex;
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 [[nodiscard]] MeshData full_quad(float z) {
   MeshData mesh;
@@ -198,8 +192,7 @@ void test_determinism() {
 }  // namespace
 
 int main() {
-
-  try {
+  return dao::test::run("render", [] {
     test_clear_color();
     test_quad_fills_and_z_orders();
     test_texture_sampling();
@@ -207,10 +200,5 @@ int main() {
     test_hair_luminance_tint_not_overwritten();
     test_glow_tint_formula();
     test_determinism();
-    std::cout << "render tests passed\n";
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << "render tests failed: " << error.what() << '\n';
-    return 1;
-  }
+  });
 }

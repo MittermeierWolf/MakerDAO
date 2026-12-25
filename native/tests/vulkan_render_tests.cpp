@@ -9,6 +9,7 @@
 #include "dao/platform/platform.hpp"
 #include "dao/render/render.hpp"
 #include "dao/render/vulkan.hpp"
+#include "test_support.hpp"
 
 using dao::render::Backend;
 using dao::render::Color;
@@ -22,13 +23,6 @@ using dao::render::Vertex;
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 [[nodiscard]] MeshData quad() {
   MeshData mesh;
@@ -66,17 +60,14 @@ namespace {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("vulkan_render", [] {
     // The reference comparison is exact only with nearest sampling and no mips;
     // the default sampler is trilinear for on-screen quality.
-    if (!dao::platform::set_environment_variable("DAO_VK_NEAREST", "1")) {
-      std::cerr << "vulkan tests: cannot set DAO_VK_NEAREST\n";
-      return 1;
-    }
+    CHECK_MSG(dao::platform::set_environment_variable("DAO_VK_NEAREST", "1"),
+              "cannot set DAO_VK_NEAREST");
 
     if (!dao::render::vulkan_available() && dao::render::create_vulkan_backend() == nullptr) {
-      std::cout << "vulkan tests skipped (no device)\n";
-      return 0;
+      dao::test::skip("no device");
     }
     auto vulkan = dao::render::create_vulkan_backend();
     CHECK(vulkan != nullptr);
@@ -388,10 +379,5 @@ int main() {
     CHECK(std::abs(static_cast<int>(pixel[1]) - 8) <= 1);
     CHECK(std::abs(static_cast<int>(pixel[2]) - 9) <= 1);
 
-    std::cout << "vulkan tests passed\n";
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << "vulkan tests failed: " << error.what() << '\n';
-    return 1;
-  }
+  });
 }

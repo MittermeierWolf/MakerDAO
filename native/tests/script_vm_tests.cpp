@@ -12,6 +12,7 @@
 
 #include "dao/content/ncs.hpp"
 #include "dao/content/script_vm.hpp"
+#include "test_support.hpp"
 
 namespace {
 
@@ -29,13 +30,6 @@ using dao::content::Value;
 using dao::content::ValueKind;
 using dao::content::VariableValue;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 Bytes from_hex(std::string_view text) {
   auto value_of = [](char digit) -> int {
@@ -289,7 +283,7 @@ void test_placeable_action_reads_object_self_variables() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("script_vm", [] {
     test_local_read_uses_the_last_argument_as_the_name();
     test_writing_a_local_then_reading_it_back();
     test_adding_two_strings_concatenates();
@@ -302,10 +296,5 @@ int main() {
     test_unary_neg_pops_one_operand();
     test_do_area_transition_records_area_then_waypoint();
     test_placeable_action_reads_object_self_variables();
-    std::cout << "script-vm: 12 checks passed\n";
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << "script-vm: " << error.what() << "\n";
-    return 1;
-  }
+  });
 }

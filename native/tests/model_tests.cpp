@@ -11,6 +11,7 @@
 
 #include "dao/world/mesh.hpp"
 #include "dao/world/model.hpp"
+#include "test_support.hpp"
 
 using dao::world::Mesh;
 using dao::world::MeshChunk;
@@ -27,13 +28,6 @@ namespace {
 
 using Bytes = std::vector<std::byte>;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void set_u32(Bytes& data, std::size_t offset, std::uint32_t value) {
   for (std::size_t index = 0; index < 4; ++index) {
@@ -341,32 +335,16 @@ void test_parse_skeleton_empty_hierarchy() {
 }  // namespace
 
 int main() {
-  const std::pair<std::string_view, void (*)()> tests[] = {
+  return dao::test::run("model", {
       {"build_render_model_decodes_vertices", test_build_render_model_decodes_vertices},
       {"build_render_model_binds_material_case_insensitive",
-       test_build_render_model_binds_material_case_insensitive},
+      test_build_render_model_binds_material_case_insensitive},
       {"build_render_model_missing_material_is_empty",
-       test_build_render_model_missing_material_is_empty},
+      test_build_render_model_missing_material_is_empty},
       {"reads_minimal_mmh", test_reads_minimal_mmh},
       {"rejects_non_mmh", test_rejects_non_mmh},
       {"rejects_wrong_version", test_rejects_wrong_version},
       {"reads_skin_data", test_reads_skin_data},
       {"parse_skeleton_empty_hierarchy", test_parse_skeleton_empty_hierarchy},
-  };
-  int failures = 0;
-  for (const auto& [name, function] : tests) {
-    try {
-      function();
-      std::cout << "ok   " << name << '\n';
-    } catch (const std::exception& error) {
-      ++failures;
-      std::cerr << "FAIL " << name << ": " << error.what() << '\n';
-    }
-  }
-  if (failures != 0) {
-    std::cerr << failures << " test(s) failed\n";
-    return 1;
-  }
-  std::cout << "all " << std::size(tests) << " tests passed\n";
-  return 0;
+  });
 }

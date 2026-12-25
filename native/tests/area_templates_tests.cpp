@@ -13,6 +13,7 @@
 
 #include "dao/content/resource_manager.hpp"
 #include "dao/world/area_templates.hpp"
+#include "test_support.hpp"
 
 namespace {
 
@@ -23,13 +24,6 @@ using dao::world::AreaObject;
 using dao::world::AreaObjects;
 using dao::world::AreaTemplateError;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                  \
-    }                                                                                           \
-  } while (false)
 
 void put_u32(Bytes& data, std::size_t offset, std::uint32_t value) {
   for (std::size_t index = 0; index < 4; ++index) {
@@ -300,17 +294,12 @@ void test_resolves_template_references() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("area_templates", [] {
     test_extracts_template_fields();
     test_template_tree_digest_is_stable();
     test_rejects_mismatched_resource_type();
     test_rejects_non_template_gff3();
     test_binds_area_objects_and_deduplicates_resources();
     test_resolves_template_references();
-    std::cout << "area template tests passed\n";
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << "area template tests failed: " << error.what() << '\n';
-    return 1;
-  }
+  });
 }

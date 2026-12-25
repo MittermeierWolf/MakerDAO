@@ -5,6 +5,7 @@
 
 #include "dao/hash/fnv1a.hpp"
 #include "dao/world/dialog.hpp"
+#include "test_support.hpp"
 
 using dao::world::canonical_dialog;
 using dao::world::DialogFile;
@@ -13,13 +14,6 @@ using dao::world::digest_dialog;
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 [[nodiscard]] DialogLine line(std::string speaker = "OWNER", std::string listener = "PLAYER",
                               std::int64_t strref = 100, std::string text = "",
@@ -98,16 +92,11 @@ void test_fnv_reference() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("dialog", [] {
     test_canonical_format();
     test_digest_excludes_text();
     test_digest_tracks_structure();
     test_stage_token();
     test_fnv_reference();
-    std::cout << "dialog tests passed\n";
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << error.what() << '\n';
-    return 1;
-  }
+  });
 }

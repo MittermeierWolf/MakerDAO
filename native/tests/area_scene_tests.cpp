@@ -12,18 +12,12 @@
 
 #include "dao/content/resource_manager.hpp"
 #include "dao/world/area_scene.hpp"
+#include "test_support.hpp"
 
 namespace fs = std::filesystem;
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 dao::content::ResourceCandidate make_candidate(std::string name, std::string container,
                                                std::string layer, int precedence,
@@ -221,7 +215,7 @@ void test_area_scene_summary_helpers() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("area_scene", [] {
     test_resolve_environment();
     test_addin_of();
     test_resolution_precedence();
@@ -230,10 +224,5 @@ int main() {
     test_tie_and_missing();
     test_list_extension();
     test_area_scene_summary_helpers();
-    std::cout << "area scene tests passed\n";
-    return 0;
-  } catch (const std::exception& exception) {
-    std::cerr << "area scene tests failed: " << exception.what() << '\n';
-    return 1;
-  }
+  });
 }

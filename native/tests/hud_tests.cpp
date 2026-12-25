@@ -10,24 +10,9 @@
 
 #include "dao/render/render.hpp"
 #include "dao/ui/hud.hpp"
+#include "test_support.hpp"
 
 namespace {
-
-int failures = 0;
-
-void check(bool condition, const std::string& what) {
-  if (!condition) {
-    std::fprintf(stderr, "FAIL %s\n", what.c_str());
-    ++failures;
-  }
-}
-
-void check_near(float actual, float expected, float tolerance, const std::string& what) {
-  if (std::fabs(actual - expected) > tolerance) {
-    std::fprintf(stderr, "FAIL %s (got %.5f, wanted %.5f)\n", what.c_str(), actual, expected);
-    ++failures;
-  }
-}
 
 /// One quad per glyph, in clip space, at the pixel position the caller asked for.
 void test_text_geometry() {
@@ -36,20 +21,20 @@ void test_text_geometry() {
   dao::render::MeshData mesh;
   dao::ui::append_text(mesh, "AB", 8, 12, 2, width, height);
 
-  check(mesh.vertices.size() == 8, "two glyphs make eight vertices");
-  check(mesh.indices.size() == 12, "two glyphs make twelve indices");
+  CHECK_MSG(mesh.vertices.size() == 8, "two glyphs make eight vertices");
+  CHECK_MSG(mesh.indices.size() == 12, "two glyphs make twelve indices");
   if (mesh.vertices.size() < 8) {
     return;
   }
   // Pixel 8 of 200 is -0.92 in clip space; the top edge (y = 12) is 1 - 2*12/100.
-  check_near(mesh.vertices[0].px, 8.0F / width * 2.0F - 1.0F, 1.0e-5F, "left edge x");
-  check_near(mesh.vertices[0].py, 1.0F - 12.0F / height * 2.0F, 1.0e-5F, "top edge y");
+  CHECK_NEAR_MSG(mesh.vertices[0].px, 8.0F / width * 2.0F - 1.0F, 1.0e-5F, "left edge x");
+  CHECK_NEAR_MSG(mesh.vertices[0].py, 1.0F - 12.0F / height * 2.0F, 1.0e-5F, "top edge y");
   const float glyph_width = static_cast<float>(dao::ui::kGlyphWidth * 2);
-  check_near(mesh.vertices[1].px - mesh.vertices[0].px, glyph_width / width * 2.0F, 1.0e-5F,
+  CHECK_NEAR_MSG(mesh.vertices[1].px - mesh.vertices[0].px, glyph_width / width * 2.0F, 1.0e-5F,
              "glyph is five pixels wide at scale two");
   // The second glyph starts one advance later, so the two quads must not overlap.
-  check(mesh.vertices[4].px > mesh.vertices[1].px, "second glyph follows the first");
-  check(mesh.indices[0] == 0 && mesh.indices[5] == 3, "index pairs address one quad");
+  CHECK_MSG(mesh.vertices[4].px > mesh.vertices[1].px, "second glyph follows the first");
+  CHECK_MSG(mesh.indices[0] == 0 && mesh.indices[5] == 3, "index pairs address one quad");
 }
 
 /// Wrapping breaks on spaces, honours explicit newlines and never exceeds the width.
@@ -57,24 +42,24 @@ void test_wrapping() {
   dao::render::MeshData mesh;
   const int lines = dao::ui::append_text_wrapped(
       mesh, "We must get out! They are slaughtering everyone here.", 0, 0, 1, 16, 640, 360);
-  check(lines >= 3, "long sentence wraps to several lines");
+  CHECK_MSG(lines >= 3, "long sentence wraps to several lines");
   // 16 characters is the limit, so six vertices per glyph means at most 16 glyphs a line.
   const auto per_line = mesh.vertices.size() / static_cast<std::size_t>(lines) / 4;
-  check(per_line <= 16, "no line exceeds the character budget");
+  CHECK_MSG(per_line <= 16, "no line exceeds the character budget");
 
   dao::render::MeshData explicit_lines;
   const int forced = dao::ui::append_text_wrapped(explicit_lines, "one\ntwo", 0, 0, 1, 40, 640, 360);
-  check(forced == 2, "an explicit newline starts a new line");
+  CHECK_MSG(forced == 2, "an explicit newline starts a new line");
 
   dao::render::MeshData empty;
-  check(dao::ui::append_text_wrapped(empty, "", 0, 0, 1, 10, 64, 64) <= 1, "empty text is one line");
+  CHECK_MSG(dao::ui::append_text_wrapped(empty, "", 0, 0, 1, 10, 64, 64) <= 1, "empty text is one line");
 }
 
 /// A blank glyph must not throw and must not emit geometry.
 void test_unknown_character() {
   dao::render::MeshData mesh;
   dao::ui::append_text(mesh, "\x01", 0, 0, 1, 64, 64);
-  check(mesh.vertices.empty(), "characters outside the font emit nothing");
+  CHECK_MSG(mesh.vertices.empty(), "characters outside the font emit nothing");
 }
 
 /// Source-over: half-alpha white over red lands halfway, not on either colour.
@@ -114,10 +99,10 @@ void test_alpha_blend() {
   auto surface = backend->resolve();
 
   const auto* middle = surface.pixel(size / 2, size / 2);
-  check_near(static_cast<float>(middle[0]), 227.0F, 3.0F, "blended red channel");
-  check_near(static_cast<float>(middle[1]), 127.0F, 3.0F, "blended green channel");
+  CHECK_NEAR_MSG(static_cast<float>(middle[0]), 227.0F, 3.0F, "blended red channel");
+  CHECK_NEAR_MSG(static_cast<float>(middle[1]), 127.0F, 3.0F, "blended green channel");
   const auto* corner = surface.pixel(0, 0);
-  check(corner[0] == 200 && corner[1] == 0, "outside the quad keeps the clear colour");
+  CHECK_MSG(corner[0] == 200 && corner[1] == 0, "outside the quad keeps the clear colour");
 }
 
 /// The HUD must not be depth tested: an opaque wall already in the depth buffer cannot
@@ -170,21 +155,17 @@ void test_overlay_ignores_depth() {
 
   auto surface = backend->resolve();
   const auto* middle = surface.pixel(size / 2, size / 2);
-  check(middle[0] > 200, "overlay draws over a nearer opaque surface");
+  CHECK_MSG(middle[0] > 200, "overlay draws over a nearer opaque surface");
 }
 
 }  // namespace
 
 int main() {
-  test_text_geometry();
-  test_wrapping();
-  test_unknown_character();
-  test_alpha_blend();
-  test_overlay_ignores_depth();
-  if (failures == 0) {
-    std::printf("hud tests passed\n");
-    return 0;
-  }
-  std::fprintf(stderr, "%d hud test(s) failed\n", failures);
-  return 1;
+  return dao::test::run("hud", [] {
+    test_text_geometry();
+    test_wrapping();
+    test_unknown_character();
+    test_alpha_blend();
+    test_overlay_ignores_depth();
+  });
 }
