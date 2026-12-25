@@ -17,8 +17,11 @@ from __future__ import annotations
 
 import argparse
 import struct
+import subprocess
 import sys
 from pathlib import Path
+
+from parity_common import Totals
 
 from dao_port.actor_collision import read_actor_collisions
 from dao_port.appearance import AppearanceTable
@@ -77,6 +80,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("root", type=Path, help="installation root")
     parser.add_argument("--area", required=True, help="area resource name, e.g. urn200ar_ruined_temple")
     parser.add_argument("--tag", default="", help="substring filter, matching --tag")
+    parser.add_argument(
+        "--tool", type=Path, default=Path("native/build/dao-physics-actors")
+    )
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
@@ -92,11 +98,47 @@ def main(argv: list[str] | None = None) -> int:
     variations = VariationTables(manager)
     summary = read_actor_collisions(area, manager, appearances, variations)
     actors = [a for a in summary.actors if args.tag in a.tag]
-    print(
-        f"{len(actors)} actors\t{summary.shapes} shapes\t"
-        f"{summary.creatures} creatures\t{digest(actors):016x}"
-    )
-    return 0
+    expected = {
+        "creatures": summary.creatures,
+        "actors": len(actors),
+        "shapes": summary.shapes,
+        "digest": f"{digest(actors):016x}",
+    }
+    command = [
+        str(args.tool),
+        str(root),
+        "--area",
+        args.area,
+        "--tag",
+        args.tag,
+    ]
+    completed = subprocess.run(command, capture_output=True, text=True)
+    if completed.returncode != 0:
+        print(f"native error: {completed.stderr.strip()[:400]}", file=sys.stderr)
+        totals = Totals(oracle=1, native=0, native_errors=1)
+        print(totals.format("physics_actors"), file=sys.stderr)
+        return 1
+    columns = completed.stdout.strip().split("\t")
+    if len(columns) < 7:
+        print(f"native error: unexpected output: {completed.stdout.strip()[:200]}",
+              file=sys.stderr)
+        totals = Totals(oracle=1, native=0, native_errors=1)
+        print(totals.format("physics_actors"), file=sys.stderr)
+        return 1
+    actual = {
+        "creatures": int(columns[1]),
+        "actors": int(columns[2]),
+        "shapes": int(columns[3]),
+        "digest": columns[6].strip(),
+    }
+    mismatched = 0 if actual == expected else 1
+    if mismatched:
+        print(f"DIFF native={actual} python={expected}", file=sys.stderr)
+    totals = Totals(oracle=1, native=1, matched=1 - mismatched, mismatched=mismatched)
+    print(totals.format("physics_actors"), file=sys.stderr)
+    print(f"actors\t{expected['actors']}\tshapes\t{expected['shapes']}\t"
+          f"creatures\t{expected['creatures']}\tdigest\t{expected['digest']}")
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":

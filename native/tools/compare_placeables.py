@@ -14,7 +14,10 @@ import argparse
 import os
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
+
+from parity_common import Totals
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
@@ -89,11 +92,23 @@ def main(argv: list[str] | None = None) -> int:
 
     checked = 0
     mismatched = 0
+    oracle_rows = 0
+    native_rows = 0
+    matched_rows = 0
+    only_oracle_total = 0
+    only_native_total = 0
     for area in arguments.areas:
         expected = python_props(manager, table, area)
         actual = cpp_props(arguments.binary, arguments.root, area, arguments.limit)
-        only_python = [line for line in expected if line not in actual]
-        only_cpp = [line for line in actual if line not in expected]
+        expected_counter = Counter(expected)
+        actual_counter = Counter(actual)
+        only_python = list((expected_counter - actual_counter).elements())
+        only_cpp = list((actual_counter - expected_counter).elements())
+        oracle_rows += len(expected)
+        native_rows += len(actual)
+        matched_rows += sum((expected_counter & actual_counter).values())
+        only_oracle_total += len(only_python)
+        only_native_total += len(only_cpp)
         checked += len(expected)
         mismatched += len(only_python) + len(only_cpp)
         status = "ok" if not only_python and not only_cpp else "MISMATCH"
@@ -103,8 +118,17 @@ def main(argv: list[str] | None = None) -> int:
         for line in only_cpp[:4]:
             print(f"  only cpp:    {line}")
 
+    totals = Totals(
+        oracle=oracle_rows,
+        native=native_rows,
+        matched=matched_rows,
+        mismatched=mismatched,
+        only_oracle=only_oracle_total,
+        only_native=only_native_total,
+    )
     print(f"checked {checked}, mismatched {mismatched}")
-    return 0 if mismatched == 0 else 1
+    print(totals.format("placeables"), file=sys.stderr)
+    return 0 if mismatched == 0 and totals.ok() else 1
 
 
 if __name__ == "__main__":

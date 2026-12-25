@@ -213,7 +213,8 @@ def iter_areas(root: Path):
             continue
         try:
             table = inspect_table(path, root)
-        except Exception:
+        except (OSError, ValueError) as error:
+            print(f"skipped container {path}: {error}", file=sys.stderr)
             continue
         if not table.supported:
             continue
@@ -251,10 +252,9 @@ def main(argv: list[str] | None = None) -> int:
     for container, path, entry in iter_areas(root):
         try:
             area = read_area_objects(entry_payload(path, entry), path)
-        except Exception as error:  # noqa: BLE001 - keep scanning other areas
+        except (OSError, ValueError, zlib.error) as error:
             errors += 1
-            if args.verbose:
-                print(f"{container}:{entry.name}: {error}", file=sys.stderr)
+            print(f"{container}:{entry.name}: {error}", file=sys.stderr)
             continue
         objects += len(area.objects)
         variables += len(area.variables)

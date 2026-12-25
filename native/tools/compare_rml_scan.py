@@ -128,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
 
     lines: list[str] = []
+    skipped = 0
     containers = [
         path
         for path in sorted(root.rglob("*"))
@@ -137,7 +138,9 @@ def main(argv: list[str] | None = None) -> int:
     for path in containers:
         try:
             table = inspect_table(path, root)
-        except Exception:
+        except (OSError, ValueError) as error:
+            skipped += 1
+            print(f"skipped container {path}: {error}", file=sys.stderr)
             continue
         if not table.supported:
             continue
@@ -147,12 +150,16 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             try:
                 layout = read_room_layout(path, entry.name)
-            except Exception:
+            except (OSError, ValueError) as error:
+                skipped += 1
+                print(f"skipped {relative}:{entry.name}: {error}", file=sys.stderr)
                 continue
             lines.append(line_for(f"{relative}:{entry.name}", layout))
 
     for line in sorted(lines):
         sys.stdout.write(line + "\n")
+    print(f"emitted\t{len(lines)}", file=sys.stderr)
+    print(f"skipped\t{skipped}", file=sys.stderr)
     return 0
 
 

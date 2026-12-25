@@ -23,6 +23,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
+from parity_common import Totals  # noqa: E402
 from dao_port.ncs import read_ncs_bytes  # noqa: E402
 from dao_port.resource_container import list_entries, read_entry_payload  # noqa: E402
 from dao_port.script_vm import Machine, ScriptVmError, UnimplementedRoutine  # noqa: E402
@@ -115,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
 
     compared = 0
     mismatched = 0
+    native_failed = 0
     for entry in entries:
         payload = read_entry_payload(container, entry.name)
         path = SCRATCH / entry.name
@@ -122,6 +124,9 @@ def main(argv: list[str] | None = None) -> int:
         expected = python_run(payload, entry.name)
         got = native_run(tool, path)
         compared += 1
+        if got.get("instructions") is None:
+            native_failed += 1
+            continue
         # A stop on an unimplemented routine only agrees when the id agrees.
         if expected["halted"] == "unimplemented" or got["halted"] == "unimplemented":
             if expected["routine"] != got["routine"]:
@@ -135,8 +140,16 @@ def main(argv: list[str] | None = None) -> int:
                     got["writes"], got["dispatched"]):
             mismatched += 1
             print(f"DIFF {entry.name}: python {expected} native {got}")
+    totals = Totals(
+        oracle=len(entries),
+        native=compared - native_failed,
+        matched=compared - native_failed - mismatched,
+        mismatched=mismatched,
+        native_errors=native_failed,
+    )
     print(f"scripts {compared} mismatched {mismatched}")
-    return 0 if mismatched == 0 else 1
+    print(totals.format("script_run"), file=sys.stderr)
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":

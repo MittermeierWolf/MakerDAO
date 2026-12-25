@@ -6,7 +6,10 @@ from __future__ import annotations
 import argparse
 import logging
 import subprocess
+import sys
 from pathlib import Path
+
+from parity_common import Totals
 
 from dao_port.savegame import discover_save_slots, discovery_canonical_lines
 from dao_port.resource_manager import ResourceManager  # noqa: F401  (keeps import parity)
@@ -39,10 +42,19 @@ def main() -> int:
         print(f"  python only: {line[:240]}")
     for line in sorted(only_native)[:5]:
         print(f"  native only: {line[:240]}")
-    ok = (
-        python_lines == native_lines
-        and f"slots {len(slots)}" in result.stderr.splitlines()
+    summary_ok = f"slots {len(slots)}" in result.stderr.splitlines()
+    matched = sum(1 for left, right in zip(python_lines, native_lines) if left == right)
+    totals = Totals(
+        oracle=len(python_lines),
+        native=len(native_lines),
+        matched=matched,
+        mismatched=max(len(python_lines), len(native_lines)) - matched,
+        only_oracle=len(only_python),
+        only_native=len(only_native),
+        native_errors=0 if summary_ok else 1,
     )
+    print(totals.format("saves_discovery"), file=sys.stderr)
+    ok = python_lines == native_lines and summary_ok and totals.ok()
     return 0 if ok else 1
 
 

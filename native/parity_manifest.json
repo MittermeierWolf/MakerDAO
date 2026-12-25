@@ -1,0 +1,796 @@
+{
+  "schema": 1,
+  "description": "Per-reader parity checks: each row names the oracle, native tool, sample, digest and count invariants used by native/tools/parity.py.",
+  "checks": [
+    {
+      "name": "actors",
+      "reader": "cutscene actor binding (.cut -> .utc -> apr_base)",
+      "mode": "harness",
+      "oracle": "compare_actors.py",
+      "native": "dao-actors",
+      "command": [
+        "{root}",
+        "--limit",
+        "80",
+        "--binary",
+        "{native_dir}/dao-actors"
+      ],
+      "sample": "first 80 readable .cut resources under the installation",
+      "digest": "FNV-1a 64 of bound actors per cut",
+      "counts": "one row per cut: slots, bound, digest",
+      "order": "keyed by container + cut name (compared as sets)",
+      "timeout": 600
+    },
+    {
+      "name": "adpcm_scan",
+      "reader": "IMA ADPCM audio samples in loose .fsb banks",
+      "mode": "paired",
+      "oracle": "compare_adpcm_scan.py",
+      "native": "dao-adpcm-scan",
+      "args": [
+        "{root}",
+        "--limit",
+        "200"
+      ],
+      "sample": "first 200 IMA ADPCM samples",
+      "digest": "FNV-1a 64 over decoded PCM plus frame length check",
+      "counts": "samples, PCM frames, mismatched frame lengths",
+      "order": "loose-file order; exact stdout sequence",
+      "timeout": 300
+    },
+    {
+      "name": "animation",
+      "reader": "ANIM V0.1 animation clips (.ani)",
+      "mode": "harness",
+      "oracle": "compare_animation.py",
+      "native": "dao-anim",
+      "command": [
+        "{root}",
+        "--native",
+        "{native_dir}/dao-anim"
+      ],
+      "sample": "first 200 readable .ani winners (V2.2 skipped)",
+      "digest": "FNV-1a 64 over clip keyframes",
+      "counts": "one row per clip",
+      "order": "keyed by container + entry (compared as sets)",
+      "timeout": 300
+    },
+    {
+      "name": "area_collision_scan",
+      "reader": "area collision (.opf + model .phy + .rml)",
+      "mode": "paired",
+      "oracle": "compare_area_collision_scan.py",
+      "native": "dao-area-collision-scan",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all 216 readable .arl areas",
+      "digest": "FNV-1a 64 of each area collision soup",
+      "counts": "instances, triangles, mesh/primitives, digest per area",
+      "order": "sorted .arl path; exact stdout sequence",
+      "timeout": 900,
+      "slow": true
+    },
+    {
+      "name": "area_layout_scan",
+      "reader": "ARL V4.0 layout and NAVI grid",
+      "mode": "paired",
+      "oracle": "compare_area_layout_scan.py",
+      "native": "dao-area-layout-scan",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all readable .arl files",
+      "digest": "FNV-1a 64 of layout + navigation grid",
+      "counts": "rooms, cells, grid counts and digest per .arl",
+      "order": "sorted path; exact stdout sequence",
+      "timeout": 600
+    },
+    {
+      "name": "area_objects",
+      "reader": "ARL/ARE GFF3 area objects",
+      "mode": "paired",
+      "oracle": "compare_area_objects.py",
+      "native": "dao-area-objects",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all readable .are entries in ERF/RIM containers",
+      "digest": "FNV-1a 64 of metadata, objects, variables",
+      "counts": "object/variable counts and digest per .are",
+      "order": "sorted container:entry; exact stdout sequence",
+      "timeout": 600
+    },
+    {
+      "name": "area_scene",
+      "reader": "area scene composition (ARL/NAVI/RML/PHY/OPF)",
+      "mode": "paired",
+      "oracle": "compare_area_scene.py",
+      "native": "dao-area-scene",
+      "args": [
+        "{root}",
+        "--target",
+        "arena",
+        "--target",
+        "lak100d"
+      ],
+      "sample": "environments arena and lak100d",
+      "digest": "FNV-1a 64 of the scene summary fields",
+      "counts": "rooms, models, navigation/collision fields and digest",
+      "order": "target order; exact stdout sequence",
+      "timeout": 600
+    },
+    {
+      "name": "area_templates",
+      "reader": "GFF3 object templates (.utc/.utp/.utt/.utm)",
+      "mode": "harness",
+      "oracle": "compare_area_templates.py",
+      "native": "dao-area-templates",
+      "command": [
+        "{root}",
+        "--native",
+        "{native_dir}/dao-area-templates"
+      ],
+      "sample": "all readable templates (protected V2.2 skipped)",
+      "digest": "FNV-1a 64 full GFF3 tree per template",
+      "counts": "resources, readable/protected/error counts, row per readable template",
+      "order": "sorted row order; exact row sequence",
+      "timeout": 600,
+      "slow": true
+    },
+    {
+      "name": "assembly",
+      "reader": "cutscene assembly (.cut -> .cub -> .ani)",
+      "mode": "harness",
+      "oracle": "compare_assembly.py",
+      "native": "dao-assemble",
+      "command": [
+        "{root}",
+        "--limit",
+        "10",
+        "--tool",
+        "{native_dir}/dao-assemble"
+      ],
+      "sample": "first 10 readable .cut resources",
+      "digest": "FNV-1a 64 plan + samples at t=0.5 s",
+      "counts": "one row per cut",
+      "order": "keyed by container + entry (compared as sets)",
+      "timeout": 900
+    },
+    {
+      "name": "campaign",
+      "reader": "CIF V0.1 campaign configuration",
+      "mode": "harness",
+      "oracle": "compare_campaign.py",
+      "native": "dao-campaign",
+      "command": [
+        "{root}",
+        "--native",
+        "{native_dir}/dao-campaign"
+      ],
+      "sample": "all .cif files under the installation, three modes each",
+      "digest": "structural JSON comparison (NaN==NaN)",
+      "counts": "campaigns, checks, failures",
+      "order": "campaign path order; exact JSON structure",
+      "timeout": 600
+    },
+    {
+      "name": "content_catalog",
+      "reader": "Addins/Offers manifest catalog",
+      "mode": "paired",
+      "oracle": "compare_content_catalog.py",
+      "native": "dao-content-catalog",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all manifests in the installation",
+      "digest": "canonical row digest via field values",
+      "counts": "one row per AddIn/Offer item in dependency order",
+      "order": "dependency order; exact stdout sequence",
+      "timeout": 300
+    },
+    {
+      "name": "cub",
+      "reader": "ANBT V1.0 cutscene blend tree (.cub)",
+      "mode": "harness",
+      "oracle": "compare_cub.py",
+      "native": "dao-cub",
+      "command": [
+        "{root}",
+        "--limit",
+        "50",
+        "--tool",
+        "{native_dir}/dao-cub"
+      ],
+      "sample": "first 50 readable .cub resources",
+      "digest": "FNV-1a 64 of blend tree",
+      "counts": "one row per blend tree",
+      "order": "keyed by container + entry (compared as sets)",
+      "timeout": 300
+    },
+    {
+      "name": "cutplay",
+      "reader": "cutscene playback sampling (.cut/.stg)",
+      "mode": "harness",
+      "oracle": "compare_cutplay.py",
+      "native": "dao-cutplay",
+      "command": [
+        "{root}",
+        "--limit",
+        "10",
+        "--tool",
+        "{native_dir}/dao-cutplay"
+      ],
+      "sample": "first 10 readable .cut resources x 5 sample times",
+      "digest": "cut, stage and sampled playback digests",
+      "counts": "checked cuts, mismatches, skipped V2.2, errors",
+      "order": "cut name order; exact sample fields within each cut",
+      "timeout": 600
+    },
+    {
+      "name": "cutscene",
+      "reader": "CUT V1.0 cutscene structure",
+      "mode": "harness",
+      "oracle": "compare_cutscene.py",
+      "native": "dao-cut",
+      "command": [
+        "{root}",
+        "--limit",
+        "120",
+        "--tool",
+        "{native_dir}/dao-cut"
+      ],
+      "sample": "first 120 readable .cut resources",
+      "digest": "FNV-1a 64 of stage/actor/track tree",
+      "counts": "one row per cut",
+      "order": "keyed by container + entry (compared as sets)",
+      "timeout": 600
+    },
+    {
+      "name": "dds",
+      "reader": "DDS texture header + top mip",
+      "mode": "harness",
+      "oracle": "compare_dds.py",
+      "native": "dao-dds",
+      "command": [
+        "{root}",
+        "--limit",
+        "200",
+        "--native",
+        "{native_dir}/dao-dds"
+      ],
+      "sample": "first 200 readable .dds winners (V2.2 skipped)",
+      "digest": "FNV-1a 64 over decoded RGBA",
+      "counts": "one row per texture",
+      "order": "keyed by container + entry (compared as sets)",
+      "timeout": 300
+    },
+    {
+      "name": "dialog",
+      "reader": "DLG V4.0 dialogue graph",
+      "mode": "harness",
+      "oracle": "compare_dialog.py",
+      "native": "dao-dialog",
+      "command": [
+        "{root}",
+        "--limit",
+        "200",
+        "--tool",
+        "{native_dir}/dao-dialog"
+      ],
+      "sample": "first 200 readable .dlg resources",
+      "digest": "FNV-1a 64 of dialogue graph",
+      "counts": "one row per dialogue",
+      "order": "keyed by container + entry (compared as sets)",
+      "timeout": 300
+    },
+    {
+      "name": "facefx",
+      "reader": "FaceFX actor/animset/pose evaluation (.fxa/.fxe)",
+      "mode": "harness",
+      "oracle": "compare_facefx.py",
+      "native": "dao-facefx",
+      "command": [
+        "{root}",
+        "--limit",
+        "25",
+        "--tool",
+        "{native_dir}/dao-facefx"
+      ],
+      "sample": "25 .fxe pairs with every .fxa (first 25 usable _m.fxe)",
+      "digest": "fxa/fxe/animation table/pose digests at sampled times",
+      "counts": "pairs, checked pairs, mismatches, process errors",
+      "order": "pair order; exact parsed fields",
+      "timeout": 600
+    },
+    {
+      "name": "fev_scan",
+      "reader": "fev header/banks/categories",
+      "mode": "paired",
+      "oracle": "compare_fev_scan.py",
+      "native": "dao-fev-scan",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all loose .fev files",
+      "digest": "FNV-1a 64 canonical bytes",
+      "counts": "files, categories, failed, total digest",
+      "order": "loose-file order; exact stdout sequence with TOTAL line",
+      "timeout": 300
+    },
+    {
+      "name": "fsb_scan",
+      "reader": "FSB4 audio bank metadata",
+      "mode": "paired",
+      "oracle": "compare_fsb_scan.py",
+      "native": "dao-fsb-scan",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all loose .fsb files",
+      "digest": "bank digest over canonical sample metadata",
+      "counts": "banks, samples, failed, total digest",
+      "order": "loose-file order; exact stdout sequence with TOTAL line",
+      "timeout": 300
+    },
+    {
+      "name": "gff3_hash",
+      "reader": "GFF V3.2 area payload (.are)",
+      "mode": "paired",
+      "oracle": "compare_gff3_hash.py",
+      "native": "dao-area-scan",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all readable .are entries in ERF/RIM containers",
+      "digest": "FNV-1a 64 of GFF3 tree per payload",
+      "counts": "struct and object-list counts per .are",
+      "order": "sorted container path + entry name; exact stdout sequence",
+      "timeout": 600
+    },
+    {
+      "name": "gff4_structure",
+      "reader": "GFF V4.0 structure (header/templates/fields)",
+      "mode": "paired",
+      "oracle": "compare_gff4_structure.py",
+      "native": "dao-gff4-scan",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all .arl/.cif/.rml/.gff/.phy files and container entries",
+      "digest": "FNV-1a 64 of structure per file",
+      "counts": "struct/field counts per file",
+      "order": "sorted label; exact stdout sequence",
+      "timeout": 600,
+      "slow": true
+    },
+    {
+      "name": "gff4_values",
+      "reader": "GFF V4.0 value decoding",
+      "mode": "paired",
+      "oracle": "compare_gff4_values.py",
+      "native": "dao-gff4-values",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all GFF4 values with per-extension include/skip selection",
+      "digest": "FNV-1a 64 of decoded value tree",
+      "counts": "struct and field counts per file",
+      "order": "sorted label; exact stdout sequence",
+      "timeout": 900,
+      "slow": true
+    },
+    {
+      "name": "material",
+      "reader": "material XML (.mao)",
+      "mode": "harness",
+      "oracle": "compare_material.py",
+      "native": "dao-material",
+      "command": [
+        "{root}",
+        "--native",
+        "{native_dir}/dao-material"
+      ],
+      "sample": "first 300 readable .mao winners (V2.2 skipped)",
+      "digest": "FNV-1a 64 of canonical material",
+      "counts": "one row per material",
+      "order": "keyed by container + entry (compared as sets)",
+      "timeout": 300
+    },
+    {
+      "name": "mesh",
+      "reader": "MESH V0.1 mesh chunks",
+      "mode": "harness",
+      "oracle": "compare_meshes.py",
+      "native": "dao-mesh",
+      "command": [
+        "{root}",
+        "--limit",
+        "200",
+        "--native",
+        "{native_dir}/dao-mesh"
+      ],
+      "sample": "first 200 readable .msh winners (V2.2 skipped)",
+      "digest": "FNV-1a 64 of vertices/indices/declaration",
+      "counts": "chunk count and digest per mesh",
+      "order": "keyed by container + entry (compared as sets)",
+      "timeout": 300
+    },
+    {
+      "name": "model",
+      "reader": "MMH hierarchy + mesh render model",
+      "mode": "harness",
+      "oracle": "compare_model.py",
+      "native": "dao-model",
+      "command": [
+        "{root}",
+        "--limit",
+        "200",
+        "--native",
+        "{native_dir}/dao-model"
+      ],
+      "sample": "first 200 readable .mmh winners with resolved meshes",
+      "digest": "FNV-1a 64 of assembled geometry",
+      "counts": "one row per model",
+      "order": "keyed by container + entry (compared as sets)",
+      "timeout": 300
+    },
+    {
+      "name": "nav",
+      "reader": "NAVI navigation grid",
+      "mode": "harness",
+      "oracle": "compare_nav.py",
+      "native": "dao-nav-dump",
+      "command": [
+        "{root}",
+        "--binary",
+        "{native_dir}/dao-nav-dump"
+      ],
+      "sample": "packages/core/env/lak401d.arl",
+      "digest": "grid FNV-1a 64 digest",
+      "counts": "one row per ARL: dimensions, base/normal, walkable",
+      "order": "single ARL; exact parsed fields",
+      "timeout": 300
+    },
+    {
+      "name": "ncs_scan",
+      "reader": "NCS V1.0 script walker",
+      "mode": "harness",
+      "oracle": "compare_ncs_scan.py",
+      "native": "dao-ncs-scan",
+      "command": [
+        "{root}",
+        "--tool",
+        "{native_dir}/dao-ncs-scan"
+      ],
+      "sample": "all .ncs entries in packages/core/data/designerscripts.rim",
+      "digest": "FNV-1a 64 script digest",
+      "counts": "length, instructions, strings per script",
+      "order": "container entry order; exact JSON fields",
+      "timeout": 300
+    },
+    {
+      "name": "opf_scan",
+      "reader": "PhysX NxuStream2 collision scene (.opf)",
+      "mode": "paired",
+      "oracle": "compare_opf_scan.py",
+      "native": "dao-opf-scan",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all loose .opf files",
+      "digest": "FNV-1a 64 of physics scene, collision scene and triangle soup",
+      "counts": "meshes, actors, shapes, triangle counts per .opf",
+      "order": "sorted path; exact stdout sequence",
+      "timeout": 600
+    },
+    {
+      "name": "phy_scan",
+      "reader": "PHY V0.1 shapes + NXS/MESH blob",
+      "mode": "paired",
+      "oracle": "compare_phy_scan.py",
+      "native": "dao-phy-scan",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all readable .phy payloads (V2.2 skipped)",
+      "digest": "FNV-1a 64 geometry + semantic attributes digests",
+      "counts": "shape counts, vertices, triangles, digests per .phy",
+      "order": "sorted label; exact stdout sequence",
+      "timeout": 600,
+      "slow": true
+    },
+    {
+      "name": "physics_actors",
+      "reader": "actor collision from placed creatures (.phy)",
+      "mode": "harness",
+      "oracle": "compare_physics_actors.py",
+      "native": "dao-physics-actors",
+      "sample": "urn200ar_ruined_temple creatures",
+      "digest": "FNV-1a 64 actor collision digest",
+      "counts": "one comparison row: creatures, actors, shapes, digest",
+      "order": "single area; atomic field equality",
+      "timeout": 300,
+      "command": [
+        "{root}",
+        "--area",
+        "urn200ar_ruined_temple",
+        "--tool",
+        "{native_dir}/dao-physics-actors"
+      ]
+    },
+    {
+      "name": "physics_probe",
+      "reader": "area static/model collision probe (.opf/.phy/.rml)",
+      "mode": "harness",
+      "oracle": "compare_physics_probe.py",
+      "native": "dao-physics-probe",
+      "sample": "lak401d environment (full collision probe JSON fields)",
+      "digest": "FNV-1a 64 collision summary digest",
+      "counts": "one comparison row: environment/area, static meshes/actors, models, missing, digest",
+      "order": "single environment; atomic field equality",
+      "timeout": 300,
+      "command": [
+        "{root}",
+        "--area",
+        "lak401d",
+        "--tool",
+        "{native_dir}/dao-physics-probe"
+      ]
+    },
+    {
+      "name": "physics_props",
+      "reader": "placeable collision from placed props (.utp/.phy)",
+      "mode": "harness",
+      "oracle": "compare_physics_props.py",
+      "native": "dao-physics-props",
+      "sample": "urn200ar_ruined_temple placeables",
+      "digest": "FNV-1a 64 placeable collision digest",
+      "counts": "one comparison row: total/resolved placeables, shapes, digest",
+      "order": "single area; atomic field equality",
+      "timeout": 300,
+      "command": [
+        "{root}",
+        "--area",
+        "urn200ar_ruined_temple",
+        "--tool",
+        "{native_dir}/dao-physics-props"
+      ]
+    },
+    {
+      "name": "placeables",
+      "reader": "placed prop appearance resolution (.utp -> placeable_types)",
+      "mode": "harness",
+      "oracle": "compare_placeables.py",
+      "native": "dao-area-view",
+      "command": [
+        "{root}",
+        "--binary",
+        "{native_dir}/dao-area-view"
+      ],
+      "sample": "urn200ar_ruined_temple placeables",
+      "digest": "PROP line equality (tag/appearance/model)",
+      "counts": "PROP rows compared with multiplicity",
+      "order": "per area; exact row lists",
+      "timeout": 300
+    },
+    {
+      "name": "plot_table",
+      "reader": "PLTS plot table (.plo)",
+      "mode": "harness",
+      "oracle": "compare_plot_table.py",
+      "native": "dao-plot-table",
+      "command": [
+        "{root}",
+        "--tool",
+        "{native_dir}/dao-plot-table"
+      ],
+      "sample": "all readable .plo resources (V2.2 skipped)",
+      "digest": "canonical plot rows + summary counts",
+      "counts": "plots, resources, protected, failed counts",
+      "order": "row order; exact canonical list",
+      "timeout": 300
+    },
+    {
+      "name": "resource_index",
+      "reader": "resource index candidates",
+      "mode": "paired",
+      "oracle": "compare_resource_index.py",
+      "native": "dao-resource-index",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all files under the installation",
+      "digest": "none (candidate rows compared verbatim)",
+      "counts": "names, candidates, layers, priorities per row",
+      "order": "sorted name then candidate precedence; exact stdout sequence",
+      "timeout": 900,
+      "slow": true
+    },
+    {
+      "name": "resource_manager",
+      "reader": "resource manager resolution/policy",
+      "mode": "paired",
+      "oracle": "compare_resource_manager.py",
+      "native": "dao-resource-manager",
+      "args": [
+        "{root}",
+        "--resolve",
+        "01_fire.dds",
+        "--resolve",
+        "ace_arch01_0.phy",
+        "--read",
+        "--list-ext",
+        "dds",
+        "--language",
+        "en-us"
+      ],
+      "sample": "two named resources plus en-us .dds listing",
+      "digest": "payload length and resolution records",
+      "counts": "R/C/B/E/L/N rows per query",
+      "order": "query order; exact stdout sequence",
+      "timeout": 600
+    },
+    {
+      "name": "rml_scan",
+      "reader": "RML V4.0 room layout",
+      "mode": "paired",
+      "oracle": "compare_rml_scan.py",
+      "native": "dao-rml-scan",
+      "args": [
+        "{root}"
+      ],
+      "sample": "all .rml entries in ERF/RIM containers",
+      "digest": "FNV-1a 64 layout tree",
+      "counts": "model count, fog, position/orientation and digest per layout",
+      "order": "sorted label; exact stdout sequence",
+      "timeout": 600
+    },
+    {
+      "name": "runtime",
+      "reader": "runtime shell JSON scenarios",
+      "mode": "harness",
+      "oracle": "compare_runtime.py",
+      "native": "dao-runtime",
+      "command": [
+        "{root}",
+        "--native",
+        "{native_dir}/dao-runtime"
+      ],
+      "sample": "8 fixed scenarios (describe, navigation, campaign objects/templates/references/locstrings, collision, language/addin)",
+      "digest": "structural JSON comparison (timings dropped, NaN==NaN)",
+      "counts": "scenarios, checks, failures",
+      "order": "scenario order; exact JSON structure",
+      "timeout": 900
+    },
+    {
+      "name": "savegame",
+      "reader": "SAVE V1.1 .das + patch writer",
+      "mode": "harness",
+      "oracle": "compare_savegame.py",
+      "native": "dao-save",
+      "command": [
+        "{saves}",
+        "--tool",
+        "{native_dir}/dao-save"
+      ],
+      "sample": "one user-supplied .das save (--saves)",
+      "digest": "canonical line set + byte-identical patch output",
+      "counts": "canonical lines, mismatches, byte identity",
+      "order": "line set; exact canonical ordering",
+      "timeout": 300,
+      "requires": [
+        "saves"
+      ]
+    },
+    {
+      "name": "saves_discovery",
+      "reader": "save slot discovery (.met + character XML)",
+      "mode": "harness",
+      "oracle": "compare_saves_discovery.py",
+      "native": "dao-saves",
+      "command": [
+        "{documents}",
+        "--tool",
+        "{native_dir}/dao-saves"
+      ],
+      "sample": "supplied Documents root (--documents)",
+      "digest": "canonical discovery rows",
+      "counts": "slots and canonical rows",
+      "order": "slot order; exact list",
+      "timeout": 300,
+      "requires": [
+        "documents"
+      ]
+    },
+    {
+      "name": "script_ldf",
+      "reader": "script.ldf action declarations",
+      "mode": "harness",
+      "oracle": "compare_script_ldf.py",
+      "native": "dao-script-ldf",
+      "command": [
+        "{root}",
+        "--tool",
+        "{native_dir}/dao-script-ldf"
+      ],
+      "sample": "script.ldf and cscript.ldf from the index",
+      "digest": "FNV-1a 64 over parsed declarations",
+      "counts": "action count and digest per file",
+      "order": "file order; exact JSON fields",
+      "timeout": 300
+    },
+    {
+      "name": "script_run",
+      "reader": "NCS script VM execution",
+      "mode": "harness",
+      "oracle": "compare_script_run.py",
+      "native": "dao-script-run",
+      "command": [
+        "{root}",
+        "--tool",
+        "{native_dir}/dao-script-run"
+      ],
+      "sample": "all .ncs entries in packages/core/data/designerscripts.rim",
+      "digest": "behavioural digest: instructions, halt reason, decisions, writes, dispatches",
+      "counts": "scripts, mismatched, native failures",
+      "order": "container entry order; exact field tuples",
+      "timeout": 600
+    },
+    {
+      "name": "skeleton",
+      "reader": "MMH skeleton + MSH skin weights",
+      "mode": "harness",
+      "oracle": "compare_skeleton.py",
+      "native": "dao-skeleton",
+      "command": [
+        "{root}",
+        "--limit",
+        "200",
+        "--native",
+        "{native_dir}/dao-skeleton"
+      ],
+      "sample": "first 200 readable .mmh winners with resolved meshes",
+      "digest": "FNV-1a 64 skeleton + skin digests",
+      "counts": "one row per model",
+      "order": "keyed by container + entry (compared as sets)",
+      "timeout": 300
+    },
+    {
+      "name": "skinning",
+      "reader": "linear-blend skin deformation",
+      "mode": "harness",
+      "oracle": "compare_skinning.py",
+      "native": "dao-skin",
+      "command": [
+        "{root}",
+        "--limit",
+        "200",
+        "--native",
+        "{native_dir}/dao-skin"
+      ],
+      "sample": "first 200 readable skinned .mmh winners",
+      "digest": "FNV-1a 64 bind + demo pose deformed positions",
+      "counts": "one row per model",
+      "order": "keyed by container + entry (compared as sets)",
+      "timeout": 300
+    },
+    {
+      "name": "talk_table",
+      "reader": "TLK V0.2 talk table",
+      "mode": "harness",
+      "oracle": "compare_talk_table.py",
+      "native": "dao-talk-table",
+      "command": [
+        "{root}",
+        "--native",
+        "{native_dir}/dao-talk-table"
+      ],
+      "sample": "all .tlk files plus first/middle/last summary/id lookups",
+      "digest": "FNV-1a 64 over (id, UTF-8 text)",
+      "counts": "entries, unique ids, digest per file; lookup checks",
+      "order": "file path order; exact row sequence",
+      "timeout": 300
+    }
+  ]
+}

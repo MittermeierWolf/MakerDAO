@@ -21,6 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from parity_common import Totals
 from dao_port.talk_table import (
     MISSING_STRING_REF,
     TalkTable,
@@ -116,6 +117,9 @@ def main(argv: list[str] | None = None) -> int:
     checks = len(files)
     missing = sorted(set(expected) - set(actual))
     extra = sorted(set(actual) - set(expected))
+    only_oracle = len(missing)
+    only_native = len(extra)
+    line_mismatches = 0
     for label in missing:
         failures += 1
         print(f"{label}\tMISSING")
@@ -125,6 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     for label, line in expected.items():
         if label in actual and actual[label] != line:
             failures += 1
+            line_mismatches += 1
             print(f"{label}\tMISMATCH")
             print(f"  python: {line}", file=sys.stderr)
             print(f"  native: {actual[label]}", file=sys.stderr)
@@ -186,10 +191,20 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  python: {expected_lookup!r}", file=sys.stderr)
                     print(f"  native: {native_lookup!r}", file=sys.stderr)
 
+    other_failures = failures - only_oracle - only_native - line_mismatches
+    totals = Totals(
+        oracle=len(expected),
+        native=len(actual),
+        matched=len(expected.keys() & actual.keys()) - line_mismatches,
+        mismatched=line_mismatches + other_failures,
+        only_oracle=only_oracle,
+        only_native=only_native,
+    )
     print(f"files\t{len(files)}", file=sys.stderr)
     print(f"checks\t{checks}", file=sys.stderr)
     print(f"failures\t{failures}", file=sys.stderr)
-    return 0 if failures == 0 else 1
+    print(totals.format("talk_table"), file=sys.stderr)
+    return 0 if failures == 0 and totals.ok() else 1
 
 
 if __name__ == "__main__":

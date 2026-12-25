@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in args.resolve:
         try:
             emit_resolution(manager, name, args.read)
-        except Exception as error:  # noqa: BLE001 - keep scanning other names
+        except (ResourceManagerError, OSError) as error:
             print(f"{name}: {error}", file=sys.stderr)
             return 1
     return 0

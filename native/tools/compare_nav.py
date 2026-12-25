@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from parity_common import Totals
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from dao_port.gff4 import read_gff4_bytes  # noqa: E402
@@ -80,21 +82,25 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
 
     mismatched = 0
+    skipped = 0
+    compared = 0
     for relative in arguments.arls:
         try:
             expected = python_values(arguments.root, relative)
             actual = cpp_values(arguments.binary, arguments.root, relative)
-        except Exception as error:  # noqa: BLE001 - report and keep going
+        except (OSError, ValueError) as error:
             print(f"{relative}: ERROR {error}")
             mismatched += 1
             continue
         if expected is None and actual is None:
             print(f"{relative}: skipped (no navigation grid)")
+            skipped += 1
             continue
         if expected is None or actual is None:
             print(f"{relative}: MISMATCH python {expected} cpp {actual}")
             mismatched += 1
             continue
+        compared += 1
         differing = {key: (expected[key], actual[key])
                      for key in expected
                      if expected[key] != actual[key]}
@@ -105,8 +111,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {key}: python {mine} cpp {theirs}")
         mismatched += 1 if differing else 0
 
+    attempted = len(arguments.arls) - skipped
+    totals = Totals(
+        oracle=attempted,
+        native=attempted,
+        matched=compared - min(compared, mismatched),
+        mismatched=mismatched,
+    )
     print(f"checked {len(arguments.arls)}, mismatched {mismatched}")
-    return 0 if mismatched == 0 else 1
+    print(totals.format("nav"), file=sys.stderr)
+    return 0 if mismatched == 0 and totals.ok() else 1
 
 
 if __name__ == "__main__":

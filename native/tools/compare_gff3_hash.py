@@ -133,7 +133,8 @@ def iter_areas(root: Path):
             continue
         try:
             table = inspect_table(path, root)
-        except Exception:
+        except (OSError, ValueError) as error:
+            print(f"skipped container {path}: {error}", file=sys.stderr)
             continue
         if not table.supported:
             continue
@@ -148,14 +149,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
+    skipped = 0
+    emitted = 0
     for path, name in iter_areas(root):
         try:
             data = read_entry(path, name)
             if len(data) >= 2 and data[0] == 0x78 and data[1] in (0x01, 0x9C, 0xDA):
                 data = zlib.decompress(data)
             file = read_gff3_bytes(data)
-        except Exception:
+        except (OSError, ValueError, zlib.error) as error:
+            skipped += 1
+            print(f"skipped {path}:{name}: {error}", file=sys.stderr)
             continue
+        emitted += 1
         counts = []
         for kind in KINDS:
             value = file.root.get(kind)
@@ -170,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
             ]
         )
         sys.stdout.write(line + "\n")
+    print(f"emitted\t{emitted}", file=sys.stderr)
+    print(f"skipped\t{skipped}", file=sys.stderr)
     return 0
 
 

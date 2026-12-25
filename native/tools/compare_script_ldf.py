@@ -17,6 +17,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from parity_common import Totals
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
@@ -43,11 +45,14 @@ def main(argv: list[str] | None = None) -> int:
 
     compared = 0
     mismatched = 0
+    failed = 0
+    expected_files = 0
     for name in NAMES:
         resolution = manager.resolve(name)
         if resolution.winner is None:
             print(f"SKIP {name}: not present")
             continue
+        expected_files += 1
         payload = manager.read_resolution(resolution)
         path = SCRATCH / name
         path.write_bytes(payload)
@@ -55,8 +60,9 @@ def main(argv: list[str] | None = None) -> int:
         expected = {"actions": len(actions), "digest": f"{ldf_digest(actions):016x}"}
         completed = subprocess.run([str(tool), str(path)], capture_output=True, text=True)
         if completed.returncode != 0:
+            failed += 1
             print(f"FAIL {name}: {completed.stderr.strip()}")
-            return 1
+            continue
         native = json.loads(completed.stdout)
         got = {"actions": native["actions"], "digest": native["digest"]}
         compared += 1
@@ -65,8 +71,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"DIFF {name}: native {got} python {expected}")
         else:
             print(f"OK {name}: actions {got['actions']} digest {got['digest']}")
+    totals = Totals(
+        oracle=expected_files,
+        native=compared,
+        matched=compared - mismatched,
+        mismatched=mismatched,
+        native_errors=failed,
+    )
     print(f"files {compared} mismatched {mismatched}")
-    return 0 if mismatched == 0 else 1
+    print(totals.format("script_ldf"), file=sys.stderr)
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":

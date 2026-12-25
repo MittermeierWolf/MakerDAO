@@ -20,6 +20,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from parity_common import compare_keyed
 from dao_port.mesh import read_msh_bytes
 from dao_port.resource_manager import ResourceManager
 
@@ -41,8 +42,9 @@ def python_digests(
             continue
         try:
             mesh = read_msh_bytes(manager.read_resolution(resolution))
-        except Exception:  # noqa: BLE001 - report as a mismatch count
+        except (OSError, ValueError) as error:
             errors += 1
+            print(f"python error {winner.name}: {error}", file=sys.stderr)
             continue
         digests[(winner.container, winner.name)] = (mesh.name, mesh.digest)
         if limit is not None and len(digests) >= limit:
@@ -97,30 +99,14 @@ def main(argv: list[str] | None = None) -> int:
     expected, skipped, errors = python_digests(root, args.limit)
     actual, _ = native_digests(root, args.native, args.limit)
 
-    checks = 0
-    failures = 0
-    for key, (mesh_name, digest) in expected.items():
-        checks += 1
-        if key not in actual:
-            failures += 1
-            print(f"MISSING\t{key[0]}\t{key[1]}", file=sys.stderr)
-            continue
-        native_name, native_value = actual[key]
-        if native_name != mesh_name or native_value != digest:
-            failures += 1
-            print(
-                f"DIFF\t{key[0]}\t{key[1]}\t"
-                f"python={mesh_name}:{digest:016x}\t"
-                f"native={native_name}:{native_value:016x}",
-                file=sys.stderr,
-            )
-
-    print(f"meshes\t{len(expected)}", file=sys.stderr)
-    print(f"checks\t{checks}", file=sys.stderr)
+    totals = compare_keyed("mesh", expected, actual, oracle_errors=errors)
+    print(f"meshes\t{totals.oracle}", file=sys.stderr)
+    print(f"checks\t{totals.oracle}", file=sys.stderr)
     print(f"skipped_v22\t{skipped}", file=sys.stderr)
     print(f"python_errors\t{errors}", file=sys.stderr)
-    print(f"failures\t{failures}", file=sys.stderr)
-    return 0 if failures == 0 and errors == 0 else 1
+    print(f"failures\t{totals.mismatched + totals.only_oracle + totals.only_native}",
+          file=sys.stderr)
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":

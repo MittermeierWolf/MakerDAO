@@ -16,6 +16,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from parity_common import Totals
+
 
 def parse_output(text: str) -> dict[str, object]:
     parsed: dict[str, object] = {"anims": [], "poses": {}}
@@ -40,11 +42,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("root")
     parser.add_argument("--limit", type=int, default=25)
+    parser.add_argument("--tool", type=Path, default=Path("native/build/dao-facefx"))
     args = parser.parse_args(argv)
 
     root = Path(args.root)
     project = Path(__file__).resolve().parents[2]
-    native = project / "native/build/dao-facefx"
+    native = args.tool
     if not native.exists():
         raise SystemExit(f"missing native probe: {native}")
     python = sys.executable
@@ -86,6 +89,7 @@ def main(argv: list[str] | None = None) -> int:
 
     environment = {"PYTHONPATH": str(project / "src")}
     checked = 0
+    mismatched_pairs = 0
     mismatches: list[str] = []
     errors: list[str] = []
     times = ["0.0", "0.3", "1.0", "2.5"]
@@ -129,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         native_data = parse_output(native_proc.stdout)
         python_data = parse_output(python_proc.stdout)
         checked += 1
+        before = len(mismatches)
         if native_data.get("fxa") != python_data.get("fxa"):
             mismatches.append(f"{fxa}: fxa {native_data.get('fxa')} != {python_data.get('fxa')}")
         if native_data.get("fxe") != python_data.get("fxe"):
@@ -140,7 +145,16 @@ def main(argv: list[str] | None = None) -> int:
                 f"{fxa}/{fxe}: pose 0.0 {native_data['poses'].get(0.0)} != "
                 f"{python_data['poses'].get(0.0)}"
             )
+        if len(mismatches) != before:
+            mismatched_pairs += 1
 
+    totals = Totals(
+        oracle=len(pairs),
+        native=checked,
+        matched=checked - mismatched_pairs,
+        mismatched=mismatched_pairs,
+        native_errors=len(errors),
+    )
     print(
         f"checked={checked} pairs={len(pairs)} mismatches={len(mismatches)} "
         f"errors={len(errors)}"
@@ -149,7 +163,8 @@ def main(argv: list[str] | None = None) -> int:
         print("MISMATCH", line)
     for line in errors[:20]:
         print("ERROR", line)
-    return 1 if mismatches or errors else 0
+    print(totals.format("facefx"), file=sys.stderr)
+    return 0 if totals.ok() else 1
 
 
 if __name__ == "__main__":

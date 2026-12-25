@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
+from parity_common import Totals
 from dao_port.savegame import patch_save_bytes, read_save
 
 
@@ -22,22 +24,41 @@ def main() -> int:
     args = parser.parse_args()
     mismatches = 0
     checked = 0
+    oracle_lines_total = 0
+    native_lines_total = 0
+    matched_lines_total = 0
+    line_mismatches = 0
+    only_oracle_total = 0
+    only_native_total = 0
+    native_errors = 0
     for path in args.saves:
         checked += 1
         save = read_save(path)
         python_lines = save.canonical_lines()
+        oracle_lines_total += len(python_lines)
         result = subprocess.run(
             [str(args.tool), str(path)], check=False, capture_output=True, text=True
         )
         if result.returncode != 0:
             print(f"FAIL {path}: native error {result.stderr.strip()[:500]}")
             mismatches += 1
+            native_errors += 1
+            only_oracle_total += len(python_lines)
             continue
         native_lines = result.stdout.splitlines()
+        native_lines_total += len(native_lines)
         python_set = set(python_lines)
         native_set = set(native_lines)
         only_python = python_set - native_set
         only_native = native_set - python_set
+        only_oracle_total += len(only_python)
+        only_native_total += len(only_native)
+        matched_lines_total += sum(
+            1 for line in python_lines if line in native_set
+        )
+        line_mismatches += max(len(python_lines), len(native_lines)) - sum(
+            1 for left, right in zip(python_lines, native_lines) if left == right
+        )
         ok = (
             len(python_lines) == len(native_lines)
             and not only_python
@@ -80,9 +101,19 @@ def main() -> int:
             print(f"FAIL {path}: patch writer is not byte-identical to base")
         else:
             print(f"OK {path}: {len(python_lines)} canonical lines + byte-identical patch")
+    totals = Totals(
+        oracle=oracle_lines_total,
+        native=native_lines_total,
+        matched=matched_lines_total,
+        mismatched=max(line_mismatches, mismatches),
+        only_oracle=only_oracle_total,
+        only_native=only_native_total,
+        native_errors=native_errors,
+    )
     print(f"checked\t{checked}")
     print(f"mismatches\t{mismatches}")
-    return 0 if mismatches == 0 else 1
+    print(totals.format("savegame"), file=sys.stderr)
+    return 0 if mismatches == 0 and totals.ok() else 1
 
 
 if __name__ == "__main__":
