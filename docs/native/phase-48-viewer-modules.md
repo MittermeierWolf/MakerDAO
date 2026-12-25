@@ -98,8 +98,11 @@ resource/area setup and `run_area_view` wiring.
   `MenuActivationState` reference/callback struct.
 - Placed-creature appearance binding (`viewer/actor_binding.hpp/.cpp`): the
   per-creature template/appearance/morph/body-part/mesh loop moved into
-  `bind_placed_creatures(ActorBindingState&)`; `dao-area-view.cpp` is 4,757
-  lines.
+  `bind_placed_creatures(ActorBindingState&)`.
+- Placeable props, doors/interactables and markers (`viewer/prop_binding.hpp/.cpp`):
+  the `render_props` `.utp`/door/interactable-prop loop and `show_markers`
+  octahedron block moved into `bind_area_props(PropBindingState&)`;
+  `dao-area-view.cpp` is 4,356 lines.
 
 ## Validation
 
