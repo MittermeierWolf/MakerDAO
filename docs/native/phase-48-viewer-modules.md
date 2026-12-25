@@ -101,8 +101,12 @@ resource/area setup and `run_area_view` wiring.
   `bind_placed_creatures(ActorBindingState&)`.
 - Placeable props, doors/interactables and markers (`viewer/prop_binding.hpp/.cpp`):
   the `render_props` `.utp`/door/interactable-prop loop and `show_markers`
-  octahedron block moved into `bind_area_props(PropBindingState&)`;
-  `dao-area-view.cpp` is 4,356 lines.
+  octahedron block moved into `bind_area_props(PropBindingState&)`.
+- Room / lightmap / effect / sky assembly (`viewer/room_assembly.hpp/.cpp`):
+  the `render_rooms` block (RML rooms, OPF collision, baked lightmaps,
+  `fxe_*` effect instances/kinds/textures, ARL skydome mesh and `FxInstance`/
+  `FxKind` types) moved into `assemble_area_rooms(RoomAssemblyState&)`.
+  `dao-area-view.cpp` is 3,641 lines.
 
 ## Validation
 
