@@ -9,15 +9,13 @@ import pytest
 
 from dao_port.savegame import (
     CharacterXml,
-    ProfileAddin,
-    ProfileData,
-    SaveGame,
-    SaveGameError,
-    SaveMetadata,
     SavedArea,
     SavedPlaceable,
     SavedPlayer,
     SavedPlotFlag,
+    SaveGame,
+    SaveGameError,
+    SaveMetadata,
     build_metadata_bytes,
     build_save_bytes,
     copy_character_xml_for,

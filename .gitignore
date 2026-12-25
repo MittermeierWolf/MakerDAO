@@ -37,6 +37,11 @@ __pycache__/
 *.swp
 .DS_Store
 
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
 
 local-paths.md
 

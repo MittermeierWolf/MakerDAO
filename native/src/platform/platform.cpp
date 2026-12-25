@@ -126,8 +126,7 @@ std::filesystem::path sibling_executable(std::string_view argv0, std::string_vie
 
 std::optional<std::filesystem::path> home_directory() {
 #ifdef _WIN32
-  if (const auto profile = wide_environment(L"USERPROFILE"); profile &&
-                                                              !profile->empty()) {
+  if (const auto profile = wide_environment(L"USERPROFILE"); profile && !profile->empty()) {
     return std::filesystem::path(*profile);
   }
   const auto drive = wide_environment(L"HOMEDRIVE");

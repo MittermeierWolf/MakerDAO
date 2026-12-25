@@ -18,10 +18,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
 
-from .area_objects import AreaObjects, read_area_objects_from_rim, to_dict as objects_to_dict
-from .area_templates import AreaTemplateBindings, resolve_area_object_templates
+from .area_objects import AreaObjects, read_area_objects_from_rim
+from .area_objects import to_dict as objects_to_dict
 from .area_scene import AreaScene, load_area_scene, to_dict
-from .module_config import AreaPath, CampaignConfig, ModuleConfigError, locate_area_files, read_campaign
+from .area_templates import AreaTemplateBindings, resolve_area_object_templates
+from .module_config import (
+    AreaPath,
+    CampaignConfig,
+    ModuleConfigError,
+    locate_area_files,
+    read_campaign,
+)
 from .resource_index import ResourceCandidate
 from .resource_manager import ResourceManager
 from .talk_table_set import TalkTableSet, TalkTableSetError, load_runtime_talk_tables

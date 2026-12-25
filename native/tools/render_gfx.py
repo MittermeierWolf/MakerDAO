@@ -21,7 +21,6 @@ from dao_port.dds import decode_rgba8, read_dds_bytes
 from dao_port.gfx import GfxError, link_imports, parse_movie, render_frame, write_png
 from dao_port.resource_manager import ResourceManager
 
-
 CACHE_DIR = Path(__file__).resolve().parents[1] / "build" / "scratch" / "dds_cache"
 
 

@@ -14,18 +14,17 @@ The C++ runtime has the same reader in ``native/src/world/actor_collision.cpp``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from .appearance import AppearanceTable
 from .area_objects import AreaObjects
 from .body_parts import VariationTables, assemble_body
 from .collision_scene import Pose, compose
-from .gff3 import GFF3File, read_gff3_bytes
+from .gff3 import read_gff3_bytes
 from .model import read_skeleton_bytes
 from .model_collision import pose_from
+from .phy_scene import read_phy_bytes
 from .resource_manager import ResourceManager
 from .skinning import node_world_poses
-from .phy_scene import read_phy_bytes
 
 SHAPE_KINDS = ("capsule", "box", "sphere")
 

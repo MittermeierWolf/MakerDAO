@@ -1,0 +1,26 @@
+repos:
+  - repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v23.1.8
+    hooks:
+      - id: clang-format
+        args: ["-i"]
+        types_or: [c, c++]
+        exclude: ^native/third_party/
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+        args: ["--fix"]
+      - id: ruff-format
+        types_or: [python, pyi]
+
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy
+        entry: mypy
+        language: python
+        additional_dependencies: ["mypy>=1.11"]
+        pass_filenames: false
+        args: ["--config-file=pyproject.toml"]

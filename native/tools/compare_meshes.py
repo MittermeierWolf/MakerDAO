@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 from parity_common import compare_keyed
+
 from dao_port.mesh import read_msh_bytes
 from dao_port.resource_manager import ResourceManager
 

@@ -30,6 +30,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import menu_shell  # noqa: E402  (the renderer this bake wraps)
+
 from dao_port.gfx import Matrix, parse_movie  # noqa: E402
 from dao_port.resource_manager import ResourceManager  # noqa: E402
 

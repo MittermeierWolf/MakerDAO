@@ -14,9 +14,9 @@ from collections import Counter
 from pathlib import Path
 
 from dao_port.actor_binding import bind_actors
+from dao_port.appearance import AppearanceTable
 from dao_port.body_parts import VariationTables
 from dao_port.cut_area import build_area_tag_index, union_template_map
-from dao_port.appearance import AppearanceTable
 from dao_port.cutscene import read_cut_bytes
 from dao_port.resource_manager import ResourceManager
 

@@ -12,7 +12,6 @@ from dao_port.ncs import read_ncs_bytes
 from dao_port.script_vm import (
     GET_LOCAL_INT,
     GET_LOCAL_STRING,
-    GET_OBJECT_TYPE,
     GET_TAG,
     IS_OBJECT_VALID,
     Machine,
@@ -108,8 +107,8 @@ def test_the_temple_trigger_takes_its_enter_branch_then_needs_engine_state():
     """The first real decision: GetEventType(ev) == EVENT_TYPE_ENTER (8) is true."""
     from dao_port.resource_manager import ResourceManager
     from dao_port.script_ldf import parse_script_constants
-    from dao_port.trigger_state import trigger_report
     from dao_port.script_vm import GameEvent, ObjectRef
+    from dao_port.trigger_state import trigger_report
 
     manager = ResourceManager(str(INSTALL), use_cache=False)
     constants = parse_script_constants(
@@ -157,7 +156,6 @@ def test_object_type_and_tag_come_from_the_object_state():
 
 def test_object_queries_answer_from_object_state():
     state = ObjectState(tag="urn200tr_genitivi_intro", kind="trigger", active=True)
-    ref = ObjectRef(tag="urn200tr_genitivi_intro", kind="trigger")
     assert state.type_id == 128  # OBJECT_TYPE_TRIGGER from script.ldf
     assert ObjectState(kind="creature").type_id == 32
     assert ObjectState(kind="area").type_id == 8
@@ -222,7 +220,6 @@ def test_do_area_transition_records_area_then_waypoint():
 
 
 def test_get_placeable_action_uses_object_variables():
-    from dao_port.script_vm import GameEvent
 
     state = ObjectState(tag="door", kind="placeable", active=True,
                         variables={"PLC_AT_DEST_AREA_TAG": "dest_area",

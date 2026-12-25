@@ -11,7 +11,6 @@ from dao_port.ncs import NcsInstruction, NcsScript
 from dao_port.trigger_state import (
     GET_LOCAL_INT,
     GET_LOCAL_STRING,
-    ScriptVariable,
     local_accesses,
     read_var_table,
     trigger_report,

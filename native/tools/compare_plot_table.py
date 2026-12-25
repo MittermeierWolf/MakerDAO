@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from parity_common import Totals
+
 from dao_port.plot_table import PlotTable
 from dao_port.resource_manager import ResourceManager
 

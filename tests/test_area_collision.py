@@ -1,6 +1,7 @@
-import pytest
 from array import array
 from pathlib import Path
+
+import pytest
 
 from dao_port import area_collision
 from dao_port.area_collision import (

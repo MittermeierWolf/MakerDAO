@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dao_port.cub import CubNode
 from dao_port.cut_audit import (
     EMPTY_CUB,
     MISSING_CLIP,
@@ -11,7 +12,6 @@ from dao_port.cut_audit import (
     AreaTagSet,
     audit_scene,
 )
-from dao_port.cub import CubNode
 from dao_port.cutscene import CutActor, CutScene
 
 

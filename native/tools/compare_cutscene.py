@@ -18,8 +18,9 @@ import sys
 from pathlib import Path
 
 from parity_common import compare_keyed
-from dao_port.cutscene import read_cut_bytes
+
 from dao_port.cutscene import digest as cut_digest
+from dao_port.cutscene import read_cut_bytes
 from dao_port.resource_manager import ResourceManager
 
 

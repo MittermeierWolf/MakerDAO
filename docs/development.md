@@ -222,6 +222,21 @@ PYTHONPATH=src .venv/bin/python native/tools/parity.py --root "<root>" --only gf
 and ordering invariants. `--saves` supplies the savegame check and
 `--documents` the save-slot discovery check.
 
+Formatter/linter configuration lives in `.clang-format`, `pyproject.toml`
+(`ruff` and incremental `mypy`) and `.pre-commit-config.yaml`:
+
+```bash
+.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/ruff check .
+.venv/bin/ruff format path/to/file.py
+clang-format -i native/src/path/file.cpp
+.venv/bin/mypy --config-file pyproject.toml
+.venv/bin/pre-commit run --files <changed files>
+```
+
+Existing C++/Python files are not mass-reformatted; the hooks format touched
+files. See `docs/native/phase-53-formatters.md`.
+
 ```bash
 PYTHONPATH=src python3 native/tools/compare_model.py     "<root>" --limit 200
 PYTHONPATH=src python3 native/tools/compare_dds.py       "<root>" --limit 200

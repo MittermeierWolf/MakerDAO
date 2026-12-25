@@ -22,6 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from parity_common import Totals  # noqa: E402
+
 from dao_port.ncs import read_ncs_bytes, script_digest  # noqa: E402
 from dao_port.resource_container import list_entries, read_entry_payload  # noqa: E402
 

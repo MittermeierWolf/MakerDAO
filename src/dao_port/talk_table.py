@@ -148,10 +148,10 @@ def read_talk_table_gff4(data: bytes, path: Path | None = None) -> TalkTable:
     for field in document.top_level.fields:
         if getattr(field, "label", None) != 19001:
             continue
-        for struct in field.value or []:
+        for entry_struct in field.value or []:
             string_id: int | None = None
             text = ""
-            for inner in getattr(struct, "fields", ()):
+            for inner in getattr(entry_struct, "fields", ()):
                 label = getattr(inner, "label", None)
                 if label == 19002:
                     string_id = int(getattr(inner, "value", 0))

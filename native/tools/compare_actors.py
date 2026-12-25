@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from parity_common import compare_keyed
+
 from dao_port.actor_binding import bind_actors, binding_digest
 from dao_port.appearance import AppearanceTable
 from dao_port.body_parts import VariationTables

@@ -20,6 +20,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from render_gfx import ImageLoader  # noqa: E402
+
 from dao_port.gfx import (  # noqa: E402
     Matrix,
     _draw_display,
@@ -30,7 +32,6 @@ from dao_port.gfx import (  # noqa: E402
 )
 from dao_port.resource_manager import ResourceManager  # noqa: E402
 from dao_port.talk_table import read_talk_table  # noqa: E402
-from render_gfx import ImageLoader  # noqa: E402
 
 # strrefs from each movie's Localization class (__Packages/Localization.as)
 PROFILES = {

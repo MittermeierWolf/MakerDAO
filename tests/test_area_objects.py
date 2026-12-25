@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from gff3_builder import BYTE, FLOAT, INT, LIST, LOCSTRING, RESREF, STRING, build_gff3
 
 from dao_port.area_objects import (
     AreaObjectsError,
@@ -9,7 +10,6 @@ from dao_port.area_objects import (
     read_area_objects,
     to_dict,
 )
-from gff3_builder import BYTE, FLOAT, INT, LIST, LOCSTRING, RESREF, STRING, build_gff3
 
 
 def _object(type_id: int, template: str, tag: str, x: float, y: float, z: float, **extra: object) -> dict:

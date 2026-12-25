@@ -24,11 +24,9 @@ strips the ``default_`` prefix from bone names).
 from __future__ import annotations
 
 import argparse
-import hashlib
 import math
 import struct
 from dataclasses import dataclass
-from pathlib import Path
 
 
 class FaceFxError(ValueError):

@@ -11,7 +11,7 @@ import argparse
 import hashlib
 from pathlib import Path
 
-from dao_port.dialog import canonical, digest, read_dlg_bytes
+from dao_port.dialog import digest, read_dlg_bytes
 from dao_port.resource_manager import ResourceManager
 
 
