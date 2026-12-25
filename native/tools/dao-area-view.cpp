@@ -4577,6 +4577,9 @@ struct Accumulator {
     const dao::world::Animation* cut_clip_override = nullptr;
     double cut_clip_time = 0.0;
     bool cut_visible = true;
+    /// Dialogue line cuts reuse the ARE door body slot for the line cut's
+    /// placed door leaves; the static ARE door is hidden until the cut ends.
+    bool hidden = false;
 
     [[nodiscard]] bool active() const noexcept { return !leaves.empty(); }
 
@@ -4621,7 +4624,7 @@ struct Accumulator {
 
     void draw_impl(dao::render::Backend& backend, const Mat4& view_projection,
                    bool highlight) const {
-      if (!active() || (cut_animated && !cut_visible)) {
+      if (!active() || hidden || (cut_animated && !cut_visible)) {
         return;
       }
       const dao::world::Animation* active_clip = nullptr;
@@ -8070,41 +8073,25 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     const auto appearances = AppearanceTable::parse(appearance_bytes, "apr_base.gda");
     VariationTables tables(manager);
 
-    // Ambient idle patterns. The original's ``ambient_anim_patterns.gda`` has
-    // standing patterns (``arms_crossed`` -> ``mh.dg_armcr_lp``, hands behind
-    // back / relaxed crowd idles); the castle NPCs leave
-    // ``AMBIENT_ANIM_PATTERN`` at 0 so the engine picks a standing pattern per
-    // actor. Choose from the verified ``cs_crowd`` families by tag hash so a
-    // group is not frozen in one pose (idle01 is hands-behind-back, crbck is the
-    // crossed-arm loop, cridl the relaxed arms-at-sides loop).
-    struct AmbientClip {
-      const char* clip;
-      std::uint32_t weight;
-    };
-    const std::array<AmbientClip, 3> ambient_clips = {{
-        {"cs_crowd.idle01.ani", 30},
-        {"cs_crowd.crbck01.ani", 35},
-        {"cs_crowd.cridl01.ani", 35},
-    }};
+    // Ambient idle patterns: the ARE object's own VarTable carries
+    // AMBIENT_ANIM_PATTERN (bhn100ar_castle_cousland: Duncan 19 arms_crossed,
+    // father 34 hands_behind_back, Howe 11 arms_crossed, guards 24/28/29, ...),
+    // overriding the shared .utc template which leaves it at 0. Pattern rows
+    // live in ambient_anim_patterns.gda and resolve through anim_base.gda and
+    // humanoid.anb below; 0 falls back to the base standing idle (mh_m.p.ani).
     std::map<std::string, dao::world::Animation> idle_cache;
     const auto idle_for = [&](std::string_view tag) -> std::pair<std::string, double> {
+      // Default standing behaviour when no AMBIENT_ANIM_PATTERN resolves:
+      // anim_base row 1 ("pause", mh_m.p.ani), the male/female standing idle
+      // loop. Do not substitute the cs_crowd clips here: their loops include a
+      // foot-shift/step motion that the shipped area data does not ask for.
       std::uint64_t hash = 1469598103934665603ULL;
       for (const char character : tag) {
         hash ^= static_cast<std::uint8_t>(character);
         hash *= 1099511628211ULL;
       }
-      const std::uint32_t pick = static_cast<std::uint32_t>((hash >> 16) % 100ULL);
-      std::uint32_t accumulated = 0;
-      const char* clip = ambient_clips.front().clip;
-      for (const auto& candidate : ambient_clips) {
-        accumulated += candidate.weight;
-        if (pick < accumulated) {
-          clip = candidate.clip;
-          break;
-        }
-      }
       const double phase = static_cast<double>((hash >> 8) % 6000ULL) / 1000.0;
-      return {clip, phase};
+      return {std::string("mh_m.p.ani"), phase};
     };
     if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
       std::printf("viewer-trace: after ambient setup\n");
@@ -8311,6 +8298,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     std::map<int, std::string> cut_weapon_part_names;
     std::vector<DoorBody> cut_rigid_models;
     std::set<std::string> cut_bound_placeables;
+    // Dialogue line cuts add their own cut-animated door bodies and hide the
+    // matching ARE door bodies for the duration of the line cut.
+    std::size_t dialogue_rigid_model_base = 0;
+    std::vector<std::size_t> dialogue_hidden_door_indices;
+    bool dialogue_rigid_models_added = false;
     // weaponparts.gda: row id -> skeletal attachment node code (Prop01 = right
     // hand, Prop02 = left hand; column 0x90028895 is read by
     // ActionLinkToActor and AnimBaseWield::AttachWeaponToNode).
@@ -8636,7 +8628,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // ``--cut-role <tag>=<utc>`` (or ``--player <utc>`` for PLAYER) supplies a
     // template and a synthetic creature is spawned with the cut actor's tag.
     std::vector<AreaObject> cut_role_objects;
+    cut_role_objects.reserve(64);
     std::set<const AreaObject*> synthetic_cut_objects;
+    // Synthetic role creatures preloaded from --cut-role for dialogue line cuts
+    // (e.g. CamFollowSoldier/GatesSoldier in bhn100cs_intro). They stay hidden
+    // until a cut actor binds them by tag, then hide again when the cut ends.
+    std::set<std::string> preloaded_role_tags;
     // Walk mode keeps a hidden ActorBody for the cut-only ``PLAYER`` role so a
     // conversation's embedded cut scene can bind the player without rebuilding
     // the area. It is never drawn as an ambient NPC.
@@ -9580,6 +9577,46 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   << " template=" << template_resref << '\n';
       }
     }
+    if (!cut_requested) {
+      for (const auto& role : cut_roles) {
+        std::string role_tag = role.first;
+        std::string utc = role.second;
+        while (!role_tag.empty() && (role_tag.back() == ' ' || role_tag.back() == '\0')) {
+          role_tag.pop_back();
+        }
+        while (!utc.empty() && (utc.back() == ' ' || utc.back() == '\0')) {
+          utc.pop_back();
+        }
+        if (role_tag.empty() || utc.empty() || lower_text(role_tag) == "player") {
+          continue;
+        }
+        if (utc.size() > 4 && lower_text(utc.substr(utc.size() - 4)) == ".utc") {
+          utc.resize(utc.size() - 4);
+        }
+        bool already_placed = false;
+        for (const auto& object : area.objects) {
+          if (object.kind == "creature" &&
+              lower_text(object.tag.value_or("")) == lower_text(role_tag)) {
+            already_placed = true;
+            break;
+          }
+        }
+        if (already_placed) {
+          continue;
+        }
+        AreaObject synthetic;
+        synthetic.kind = "creature";
+        synthetic.template_resref = utc;
+        synthetic.tag = role_tag;
+        synthetic.position = {0.0, 0.0, 0.0};
+        synthetic.orientation = {0.0, 0.0, 0.0, 1.0};
+        cut_role_objects.push_back(std::move(synthetic));
+        synthetic_cut_objects.insert(&cut_role_objects.back());
+        preloaded_role_tags.insert(lower_text(role_tag));
+        creatures.push_back(&cut_role_objects.back());
+        std::cout << "cut role preload " << role_tag << " template=" << utc << '\n';
+      }
+    }
     std::string hair_tint;
     std::string skin_tint;
     std::string eye_tint;
@@ -9675,6 +9712,33 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             break;
           }
         }
+      }
+      // A placed creature's own VarTable overrides the template's ambient
+      // settings; bhn100ar_castle_cousland places each NPC with
+      // AMBIENT_ANIM_PATTERN (Duncan 19 arms_crossed, father 34 hands behind
+      // back, Howe 11 arms_crossed, guards 24/28/29, ...) while the shared
+      // .utc templates leave the pattern at 0.
+      for (const auto& variable : object->variables) {
+        std::string variable_name = variable.name;
+        const auto variable_nul = variable_name.find('\0');
+        if (variable_nul != std::string::npos) {
+          variable_name.resize(variable_nul);
+        }
+        if (variable_name != "AMBIENT_ANIM_PATTERN") {
+          continue;
+        }
+        if (const auto* number = std::get_if<std::int64_t>(&variable.value.storage)) {
+          ambient_pattern_id = static_cast<int>(*number);
+        } else if (const auto* real = std::get_if<double>(&variable.value.storage)) {
+          ambient_pattern_id = static_cast<int>(*real);
+        } else if (const auto* text = std::get_if<std::string>(&variable.value.storage)) {
+          try {
+            ambient_pattern_id = std::stoi(*text);
+          } catch (const std::exception&) {
+            ambient_pattern_id = 0;
+          }
+        }
+        break;
       }
       const auto type_id = appearance_type(*document.root);
       const auto* appearance = type_id ? appearances.lookup(*type_id) : nullptr;
@@ -10232,10 +10296,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     if (dialog_player_spawned) {
       creatures.erase(std::remove(creatures.begin(), creatures.end(), &dialog_player_object),
                       creatures.end());
-      for (auto& body : animated_actors) {
-        if (body->source_tag == "PLAYER") {
-          body->cut_actor_visible = false;
-        }
+    }
+    for (auto& body : animated_actors) {
+      if (body->source_tag == "PLAYER" ||
+          preloaded_role_tags.count(lower_text(body->source_tag)) != 0) {
+        body->cut_actor_visible = false;
       }
     }
 
@@ -13626,7 +13691,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           body->cut_actor_tag.clear();
           body->cut_layers.clear();
           body->use_cut_layers = false;
-          body->cut_actor_visible = body->source_tag != "PLAYER";
+          body->cut_actor_visible =
+              body->source_tag != "PLAYER" &&
+              preloaded_role_tags.count(lower_text(body->source_tag)) == 0;
           body->world = body->home_world;
           body->face_pose.clear();
           body->face_level = 0;
@@ -13636,6 +13703,18 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             body->set_animation_time(body->ambient_base_time);
             body->advance_animation(0.0);
           }
+        }
+        if (dialogue_rigid_models_added) {
+          for (const std::size_t door_index : dialogue_hidden_door_indices) {
+            if (door_index < doors.size()) {
+              doors[door_index].hidden = false;
+            }
+          }
+          if (cut_rigid_models.size() > dialogue_rigid_model_base) {
+            cut_rigid_models.resize(dialogue_rigid_model_base);
+          }
+          dialogue_hidden_door_indices.clear();
+          dialogue_rigid_models_added = false;
         }
         cut_scene_data.reset();
         cut_stage_data.reset();
@@ -13839,7 +13918,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           body->cut_actor_tag.clear();
           body->cut_layers.clear();
           body->use_cut_layers = false;
-          body->cut_actor_visible = body->source_tag != "PLAYER";
+          body->cut_actor_visible =
+              body->source_tag != "PLAYER" &&
+              preloaded_role_tags.count(lower_text(body->source_tag)) == 0;
           body->world = body->home_world;
           body->face_pose.clear();
           body->face_level = 0;
@@ -13850,6 +13931,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             bodies_by_tag.emplace(tag, body.get());
           }
         }
+        if (dialogue_rigid_models_added) {
+          for (const std::size_t door_index : dialogue_hidden_door_indices) {
+            if (door_index < doors.size()) {
+              doors[door_index].hidden = false;
+            }
+          }
+          if (cut_rigid_models.size() > dialogue_rigid_model_base) {
+            cut_rigid_models.resize(dialogue_rigid_model_base);
+          }
+          dialogue_hidden_door_indices.clear();
+          dialogue_rigid_models_added = false;
+        }
+        dialogue_rigid_model_base = cut_rigid_models.size();
+        dialogue_hidden_door_indices.clear();
         continue_cut_lookat_to_next_line();
         const std::string owner_tag = lower_text(dialogue.owner_tag);
         const auto find_body = [&](const std::string& tag) -> ActorBody* {
@@ -13898,6 +13993,137 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             }
           }
           ++bound;
+        }
+        // Dialogue line cuts also contain cut-only static model actors (e.g.
+        // bhn000ip_door_double / PLC_DbFerDrB_01_0 in bhn100cs_intro inside the
+        // Teyrn Bryce conversation). Build their cut-animated leaves like the
+        // standalone --cut path and hide the matching ARE door for this line.
+        for (std::size_t index = 0; index < loaded.actors.size(); ++index) {
+          const auto& actor = loaded.actors[index];
+          std::string model_template = trim_nul(actor.template_name);
+          while (!model_template.empty() &&
+                 (model_template.back() == ' ' || model_template.back() == '\0')) {
+            model_template.pop_back();
+          }
+          if (model_template.empty() || model_template == "tools_null") {
+            continue;
+          }
+          if (model_template.size() > 4 &&
+              lower_text(model_template.substr(model_template.size() - 4)) == ".utc") {
+            continue;
+          }
+          const auto hierarchy_resolution = manager.resolve(model_template + ".mmh");
+          if (hierarchy_resolution.missing()) {
+            continue;
+          }
+          try {
+            const auto hierarchy_bytes = manager.read_resolution(hierarchy_resolution);
+            auto hierarchy =
+                dao::world::parse_mmh(hierarchy_bytes, model_template + ".mmh");
+            if (hierarchy.bone_count != 0) {
+              continue;
+            }
+            const auto mesh_resolution = manager.resolve(hierarchy.mesh_name);
+            if (mesh_resolution.missing()) {
+              continue;
+            }
+            const auto mesh_bytes = manager.read_resolution(mesh_resolution);
+            auto mesh = dao::world::parse_msh(mesh_bytes, hierarchy.mesh_name);
+            auto model = dao::world::build_render_model(mesh, hierarchy);
+            apply_submesh_node_transforms(model, hierarchy);
+            bool rigid_animated = false;
+            for (const auto& cut_track : actor.tracks) {
+              if (cut_track.type_id != 4 || cut_track.clip.empty() || rigid_animated) {
+                continue;
+              }
+              const auto* anim = resolve_cut_clip_anim(cut_track.clip);
+              if (anim == nullptr) {
+                continue;
+              }
+              for (const auto& channel : anim->channels) {
+                if (!channel.rotation) {
+                  continue;
+                }
+                const std::string node =
+                    lower_text(dao::world::channel_node_name(channel.name));
+                for (const auto& submesh : hierarchy.submeshes) {
+                  if (lower_text(submesh.name) == node) {
+                    rigid_animated = true;
+                    break;
+                  }
+                }
+                if (rigid_animated) {
+                  break;
+                }
+              }
+            }
+            if (!rigid_animated) {
+              continue;
+            }
+            DoorBody cut_door;
+            std::string actor_tag = trim_nul(actor.tag);
+            while (!actor_tag.empty() &&
+                   (actor_tag.back() == ' ' || actor_tag.back() == '\0')) {
+              actor_tag.pop_back();
+            }
+            cut_door.tag = actor_tag;
+            cut_door.mesh_name = model_template;
+            cut_door.cut_animated = true;
+            cut_door.cut_actor_slot = static_cast<int>(index);
+            for (const auto& submesh : model.submeshes) {
+              DoorBody::Leaf leaf;
+              leaf.mesh.vertices.reserve(submesh.vertices.size());
+              for (const auto& vertex : submesh.vertices) {
+                dao::render::Vertex converted;
+                converted.px = vertex.px;
+                converted.py = vertex.py;
+                converted.pz = vertex.pz;
+                converted.nx = vertex.nx;
+                converted.ny = vertex.ny;
+                converted.nz = vertex.nz;
+                converted.u = vertex.u;
+                converted.v = vertex.v;
+                leaf.mesh.vertices.push_back(converted);
+              }
+              leaf.mesh.indices = submesh.indices;
+              static_cast<void>(load_diffuse(manager, submesh.material, leaf.texture,
+                                             leaf.alpha_test, leaf.tint_class,
+                                             leaf.tint_mask));
+              const std::string lowered_name = lower_text(submesh.name);
+              float hinge_x = 0.0F;
+              for (const auto& node : hierarchy.submeshes) {
+                if (lower_text(node.name) == lowered_name) {
+                  hinge_x = node.translation[0];
+                  break;
+                }
+              }
+              leaf.hinge_x = hinge_x;
+              leaf.channel = lowered_name;
+              cut_door.leaves.push_back(std::move(leaf));
+            }
+            if (cut_door.leaves.empty()) {
+              continue;
+            }
+            const std::string actor_tag_lower = lower_text(actor_tag);
+            std::size_t hidden_doors = 0;
+            for (std::size_t door_index = 0; door_index < doors.size(); ++door_index) {
+              auto& door = doors[door_index];
+              if (lower_text(door.tag) != actor_tag_lower) {
+                continue;
+              }
+              if (!door.hidden) {
+                door.hidden = true;
+                dialogue_hidden_door_indices.push_back(door_index);
+                ++hidden_doors;
+              }
+            }
+            std::cout << "dialog cut animated model " << actor_tag
+                      << " template=" << model_template << " leaves="
+                      << cut_door.leaves.size() << " hidden_doors=" << hidden_doors << '\n';
+            cut_rigid_models.push_back(std::move(cut_door));
+            dialogue_rigid_models_added = true;
+          } catch (const std::exception&) {
+          }
         }
         // Embedded line cuts carry CutsceneRunTime (usually the spoken-line
         // length, e.g. 2.78 s). Only fall back to the last finite track end when

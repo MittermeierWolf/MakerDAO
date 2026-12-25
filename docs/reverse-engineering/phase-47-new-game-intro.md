@@ -277,6 +277,62 @@ Verified with simulated input: after the line62 cut placed the player at
 `(-37.74,-12.40,0.02)`, pressing W produced `travelled 0.30 m final
 (-37.57,-12.15)` instead of snapping back to `(-39.43,-4.55)`.
 
+### Dialogue line cuts, ambient patterns from the ARE object, and skipped lines (follow-up 4)
+
+Moving `bhn100cs_intro.cut` into Teyrn Bryce's conversation exposed three
+things that had only worked in the standalone `--cut` pass, plus data the port
+had been ignoring:
+
+- **Per-placement ambient animation pattern.** Every creature row in
+  `bhn100ar_castle_cousland.are` has its own `VarTable` carrying
+  `AMBIENT_SYSTEM_STATE` and `AMBIENT_ANIM_PATTERN`; the shared `.utc`
+  templates all leave `AMBIENT_ANIM_PATTERN` at 0. Reading only the template
+  made every castle NPC fall into the port's old `cs_crowd` hash fallback:
+  Duncan used `cs_crowd.crbck01.ani` (verified in a still render to be arms
+  down, and its loop has the foot-shift the user reported as a small step
+  back), instead of the placement's pattern 19 `arms_crossed`.
+  Placement patterns in this area: Duncan 19, father 34 (`hands_behind_back`),
+  Howe 11 (`listener_passive_1`, arms crossed enter/loop), guards 24/28/29
+  (`guard_wander_*`, resolved to the `dghandsbehindback` loop), mother 85,
+  praying guards 32 (`praying`), servants/scribes/squires 10/13/14/15/52/61/67/99,
+  cat 2. Pattern rows resolve through `ambient_anim_patterns.gda` →
+  `anim_base.gda` → `humanoid.anb`: pattern 19 value `802.99` floors to 802
+  (`type 5 dg_armcr_lp` → `mh.dg_armcr_lp.ani`), which renders as arms folded
+  across the chest (verified on Duncan). Pattern 0 now falls back to
+  `anim_base` row 1 `pause` (`mh_m.p.ani`), the standing idle, not the
+  `cs_crowd` clips.
+- **Cut-only actors and static models inside dialogue line cuts.** The
+  standalone `--cut` loader spawned synthetic roles (`--cut-role`) and built
+  cut-animated rigid models; the dialogue line-cut loader only rebound
+  bodies that already existed in the area. In `bhn100cs_intro.cut` (line 61)
+  `CamFollowSoldier` and `GatesSoldier` have `CutsceneActorCreatureResRef =
+  bhn100cr_guard` and no ARE placement, so with the new path they were not
+  drawn and the guards clipped through a closed door. `dao-game` now passes
+  `--cut-role CamFollowSoldier=bhn100cr_guard --cut-role
+  GatesSoldier=bhn100cr_guard`; the viewer preloads synthetic hidden bodies
+  (bound by tag during the line cut, hidden again afterwards) and the
+  dialogue loader builds `bhn000ip_door_double` / template
+  `PLC_DbFerDrB_01_0` through the same `DoorBody` leaf path while hiding the
+  matching ARE door for the line (`dialog cut animated model ... leaves=2
+  hidden_doors=1`, `dialog cut: ... actors=17 bound=6` with all 57 area
+  creatures loaded).
+- **ConversationLineSkip (line field 12214).** `bhn100cr_father` line 62 is
+  OWNER 26080 with `26080.cut`, whose SpeakLine tracks already contain
+  father 26080 (0.00–5.70) and Howe 26081 (5.74–13.77). Line 63 is Howe
+  26081 again with an embedded cut, and its line field 12214 is 1 (`skip`).
+  DAODecomp `Conversation::PlayLine` still calls `RunLineAction` for a
+  skipped line but does not show it (or play its cut); `OfferReplies` then
+  auto-advances through the first empty reply (`Advance(firstEmpty)`).
+  `DialogSession::settle` now does the same: line 63's action runs, its
+  cut/text are skipped, and the conversation goes directly to line 64
+  (26082), removing the repeated Howe 26081 line.
+- **Line 78 shoulder pose.** `25781_m.cut` OWNER (Duncan) has pose −1 and a
+  body clip `mh.dg_f_5p_ng__1` (walk-in, weight curve 100 from 4.65 to 0 at
+  5.07, track end 5.157, cut end 5.25). Its pose −1 base layer is now the
+  placement's pattern 19 `mh.dg_armcr_lp` instead of `cs_crowd.crbck01`; the
+  t=5.0 render shows Duncan upright with arms crossed (no shoulder slump),
+  and line 79 switches to `pose_0` (`mh.po_pose_a.ani`).
+
 ## Follow-up: T-pose, dialogue plot actions, Duncan opening talk, Esc skip
 
 ### T-pose in the Human Noble real-time cut (`bhn100cs_intro.cut`)

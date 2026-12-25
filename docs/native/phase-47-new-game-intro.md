@@ -237,6 +237,40 @@ restricting to creature rows.)
   teleport checks); `pytest` 478 passed / 17 skipped.  `compare_cutplay` /
   `compare_cutscene` reader digests unchanged from follow-up 2.
 
+## Follow-up 4 (line-cut doors/soldiers, ambient patterns, skipped line 63)
+
+- **Ambient patterns read from the ARE placement:** `AreaObject::variables`
+  is now scanned for `AMBIENT_ANIM_PATTERN` after the `.utc` VarTable, so the
+  castle NPCs get their shipped patterns (Duncan 19 arms_crossed, father 34
+  hands behind back, Howe 11, guards 24/28/29, ...). The old `cs_crowd`
+  tag-hash fallback is gone; unresolved pattern 0 uses `mh_m.p.ani` (`pause`).
+  Verified: standalone `--cut bhn100cs_intro.cut --cut-time 44` shows
+  background Duncan at the distant fireplace with folded arms; line 78 at
+  t=5.0 with `--owner bhn100cr_duncan` shows Duncan upright, arms crossed.
+- **Dialogue line cut actors/doors:** `--cut-role` now preloads hidden
+  synthetic role bodies even without `--cut` (`cut role preload ...`), hidden
+  by `preloaded_role_tags` until a dialogue cut actor binds them and hidden
+  again at `end_dialogue_cut`. The dialogue loader builds rigid cut models
+  (`dialog cut animated model bhn000ip_door_double template=PLC_DbFerDrB_01_0
+  leaves=2 hidden_doors=1`), hides matching `DoorBody`s (`DoorBody::hidden`)
+  and clears them at cut end. `dao-game` passes
+  `--cut-role CamFollowSoldier=bhn100cr_guard --cut-role
+  GatesSoldier=bhn100cr_guard` for the Human Noble area. With all creatures
+  loaded, line 61 binds `actors=17 bound=6` (father, Howe, two guards and the
+  two soldiers).
+- **Skipped conversation lines:** `DialogSession::settle` implements
+  `ConversationLineSkip` (12214): run the played-node callback (line action),
+  then auto-take the first empty reply without showing text/cut. Verified in
+  the scripted father conversation: after line 62 cut (`26080.cut`), the next
+  cut is line 64 OWNER 26082; line 63's action `46E4... [0]=1` runs but its
+  embedded cut / repeated Howe 26081 never plays. `dialog_session_tests` has a
+  new skipped-line test.
+- **Validation (follow-up 4):** build clean; `ctest` 44/44; `pytest` 478
+  passed / 17 skipped; `compare_cutplay` checked 10 mismatches 0;
+  `compare_cutscene` mismatches 0. Scripted full opening chain still reaches
+  `talk: end of conversation` → `opening talk: auto-starting bhn100cr_duncan`
+  → line 78/79 cuts.
+
 ## Known limits / next
 
 - Plot flags now advance through dialogue line/end actions (including the
