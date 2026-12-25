@@ -17,9 +17,9 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-25 after phase 55)
+## Current numbers (verified 2026-12-25 after phase 56)
 
-- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 45/45 (~0.52 s, includes `platform`).
+- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 46/46 (~0.53 s, includes `platform` and the new `origins` test).
 - Python oracle: `.venv/bin/pytest -q`: 485 passed, 17 skipped (~4.6 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
@@ -55,6 +55,16 @@ Completed phase narratives and the full historical state were moved to
   passes with 216 / 19,451 / 29,767 / 29,767 / 6,473 / 309,667 matched rows.
   Sequential vs parallel output diffed identical on the full install where
   applicable. Details: `docs/native/phase-55-parallel-sweeps.md`.
+- Minor cleanups (phase 56): origin names/areas/placeholders/`.mop` are read
+  from `background_names.gda`, `background_defaults.gda`, `singleplayer.cif`
+  and `chargenmorphcfg.xml` (`dao::content::load_origin_choices`); Dalish Elf /
+  City Elf areas are corrected (`bed100ar_forest_clearing`,
+  `bec110ar_players_house`); the Portuguese doc path is fixed; the derived
+  reference BMP is removed and `render_scene.py` captures a local reference
+  via `--write-reference`; milestone tags are documented in
+  `docs/milestones.md`. Native ctest 46/46. Details:
+  `docs/native/phase-56-cleanups.md`, facts in
+  `docs/reverse-engineering/phase-56-origin-tables.md`.
 - Parity harnesses: `native/tools/parity_common.py` defines the shared `TOTAL`
   oracle/native count contract (`oracle == native`, zero mismatched/only/errors);
   all 45 `compare_*.py` checks are listed in `native/parity_manifest.json` and
@@ -126,9 +136,10 @@ state machine, dialogue/menu lambda wiring and frame presentation. Details:
 clean build, ctest 44/44, pytest 478/17, interactive smoke exit 0 including
 simulated `F` walk/fly toggle.
 
-Guardrail work phases 49–55 (CI, sanitizers/fuzzers, parity totals + runner,
+Guardrail work phases 49–56 (CI, sanitizers/fuzzers, parity totals + runner,
 divergence ledger, platform layer, CMake tool/test helpers, formatter/linter
-configs, shared native test support, parallel Python sweeps) is complete and
+configs, shared native test support, parallel Python sweeps, origin data from
+the shipped tables, reference-frame policy and milestone tags) is complete and
 documented in the phase files below.
 
 Other active game tracks are complete for their recorded scope (phase 44/47
@@ -147,9 +158,9 @@ pause menu) and remain documented in the phase files.
    `CUTSCENE_SET_PLOT*`) through the script VM so new-game/dialogue/cut events
    write flags the save writer persists; verify a real trigger/cut flag change
    survives save then reload.
-3. Correct the Dalish Elf and City Elf `kOrigins` areas to match their intro cut
-   resources (`bed100ar_forest_clearing`, `bec110ar_players_house`), wire their
-   intro cuts/opening talks, and combine new-game intro passes where possible to
+3. Dalish Elf and City Elf now open in their GDA-correct areas
+   (`bed100ar_forest_clearing`, `bec110ar_players_house`); wire their intro
+   cuts/opening talks and combine new-game intro passes where possible to
    avoid extra area loads.
 4. Close phase 46 follow-ups: creature health persistence, journal/codex side
    effects of `SetPlotFlag`, and launcher save-path options.
@@ -165,11 +176,11 @@ and next checks. Additional open items:
   are host-computed; only `zz_return_false` condition script is handled; seen/used
   lines, fast-path reply reorder and `SkipLine` waits are not modelled. Dialogue
   script actions, area scripts and cut trigger scripts are not fully executed.
-- Gameplay labels: Dalish Elf / City Elf origin areas are wrong for their cuts.
-  Non-cut `HasVO` from the VO bank is not read; participant ambient pattern
-  restore, facial/lipsync participant state and action-clip continuity across
-  lines remain open. Raw `<desc>` / `<DogName/?>` / `<act>` markup can still
-  appear in subtitles or choices.
+- Gameplay labels: Dalish Elf / City Elf intro cuts and opening talks are not
+  wired yet (their areas are now GDA-correct). Non-cut `HasVO` from the VO bank
+  is not read; participant ambient pattern restore, facial/lipsync participant
+  state and action-clip continuity across lines remain open. Raw `<desc>` /
+  `<DogName/?>` / `<act>` markup can still appear in subtitles or choices.
 - Dialogue UX: hover pick is an AABB ray rather than the engine cursor/physics pick;
   name height is fixed at 1.85 m; only digits select replies; floaty health bars/
   flags are not drawn; ambient playback is not played; no hostility selection for
@@ -244,7 +255,10 @@ and next checks. Additional open items:
   `docs/native/phase-52-cmake-helpers.md`,
   `docs/native/phase-53-formatters.md`,
   `docs/native/phase-54-test-support.md`,
-  `docs/native/phase-55-parallel-sweeps.md`, `docs/divergences.md`,
+  `docs/native/phase-55-parallel-sweeps.md`,
+  `docs/native/phase-56-cleanups.md`,
+  `docs/reverse-engineering/phase-56-origin-tables.md`,
+  `docs/milestones.md`, `docs/divergences.md`,
   `docs/native/phase-47-new-game-intro.md`,
   `docs/native/phase-48-viewer-modules.md`, `docs/native/phase-46-pause-menu.md`,
   `docs/native/phase-45-persistent-state.md`,
@@ -252,7 +266,8 @@ and next checks. Additional open items:
   matching `docs/reverse-engineering/phase-*.md`.
 - Historical full state: `docs/history/project-state-archive-2026-12-25.md`.
 - Key source: `native/tools/dao-area-view.cpp`, `native/src/viewer/`,
-  `native/tools/dao-game.cpp`, `native/src/content/container.cpp`,
-  `native/src/ui/`, `src/dao_port/`, `native/tools/compare_*.py`.
+  `native/tools/dao-game.cpp`, `native/src/content/origins.cpp`,
+  `native/src/content/container.cpp`, `native/src/ui/`, `src/dao_port/`,
+  `native/tools/compare_*.py`.
 - Portable saves: `saves/` (gitignored); `PROJECT_STATE.md` at repo root marks the
   portable root.

@@ -3,15 +3,17 @@
 
 Renders one model through ``dao-view --offscreen`` (software z-buffer, SDL
 surface in memory, no window/display) and compares the output image byte-for-
-byte against a saved reference render. Exits 0 only when the render succeeds,
-the image is non-empty and it matches the reference.
+byte against a locally captured reference render. Exits 0 only when the render
+succeeds, the image is non-empty and it matches the reference.
 
-This is the acceptance check for the "first rendered scene" milestone: the
-renderer is deterministic, so a fresh render of the same model must reproduce
-the committed reference.
+Reference frames are derived from the user's game installation and are never
+committed (see the repository principles in ``docs/development.md``). The
+default reference lives under ``native/build/scratch/``; capture it once with
+``--write-reference``, then run the verifier again without that flag.
 
 Usage (from the repository root):
 
+    PYTHONPATH=src .venv/bin/python native/tools/render_scene.py "<root>" --write-reference
     PYTHONPATH=src .venv/bin/python native/tools/render_scene.py "<root>"
     PYTHONPATH=src .venv/bin/python native/tools/render_scene.py "<root>" --model w_gax_ga01a_0
 """
@@ -25,7 +27,7 @@ import tempfile
 from pathlib import Path
 
 DEFAULT_MODEL = "plc_dwarfcrown"
-DEFAULT_REFERENCE = Path("native/tests/data/plc_dwarfcrown_256.bmp")
+DEFAULT_REFERENCE = Path("native/build/scratch/plc_dwarfcrown_256.bmp")
 DEFAULT_NATIVE = Path("native/build/dao-view")
 WIDTH = 256
 HEIGHT = 256
@@ -52,6 +54,7 @@ def render(root: Path, model: str, native: Path, width: int, height: int) -> Pat
         text=True,
     )
     if result.returncode != 0:
+        output.unlink(missing_ok=True)
         raise SystemExit(
             f"dao-view failed (exit {result.returncode}):\n"
             f"stdout: {result.stdout.strip()}\nstderr: {result.stderr.strip()}"
@@ -67,7 +70,12 @@ def main(argv: list[str] | None = None) -> int:
         "--reference",
         type=Path,
         default=DEFAULT_REFERENCE,
-        help="saved reference render",
+        help="local reference render (not committed)",
+    )
+    parser.add_argument(
+        "--write-reference",
+        action="store_true",
+        help="capture this render as the local reference instead of comparing",
     )
     parser.add_argument("--native", type=Path, default=DEFAULT_NATIVE, help="dao-view binary")
     parser.add_argument("--width", type=int, default=WIDTH)
@@ -76,9 +84,6 @@ def main(argv: list[str] | None = None) -> int:
 
     root = args.root.resolve()
     reference = args.reference
-    if not reference.is_file():
-        raise SystemExit(f"reference render not found: {reference}")
-    expected = reference.read_bytes()
 
     output = render(root, args.model, args.native, args.width, args.height)
     actual = output.read_bytes()
@@ -86,6 +91,23 @@ def main(argv: list[str] | None = None) -> int:
 
     if len(actual) == 0:
         raise SystemExit("render produced an empty image")
+
+    if args.write_reference:
+        reference.parent.mkdir(parents=True, exist_ok=True)
+        reference.write_bytes(actual)
+        print(
+            f"wrote\t{args.model}\t{args.width}x{args.height}\t{len(actual)} bytes\t"
+            f"reference={reference}"
+        )
+        return 0
+
+    if not reference.is_file():
+        raise SystemExit(
+            f"reference render not found: {reference}\n"
+            "Reference frames are local artifacts, not committed data; run with "
+            "--write-reference once to capture it from your installation."
+        )
+    expected = reference.read_bytes()
 
     if actual == expected:
         print(

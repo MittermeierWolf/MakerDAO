@@ -142,7 +142,7 @@ DAODecomp facts (`src/Conversation/Cutscene.cpp`, GFF4 labels at
 
 - `game_intro.cut` is followed by the origin cut for each start area whose
   `*cs_intro.cut` resource matches that area (`bhn100`, `bhm500`, `bdn120`,
-  `bdc200`); `bed100`/`bec110` differ from the current `kOrigins` Dalish/City
+  `bdc200`); `bed100`/`bec110` differ from the former shell table's Dalish/City
   Elf areas and were left untouched pending an origin-area correction.
 - The cut scene movie track is rendered full-screen as an opaque overlay
   while its PlayMovie interval is active and the movie file has not ended;

@@ -63,11 +63,14 @@ or opens an interactive window (arrow keys rotate the camera, ESC exits).
   material `Prop.mat`, diffuse `pn_crown_01d.dds` DXT5 512×512) rendered to a
   512×512 BMP with 85,364 model pixels; `w_gax_ga01a_0` (916 vertices)
   also renders.
-- Headless reference check: `native/tests/data/plc_dwarfcrown_256.bmp`
-  is the reference render (256×256, 21,340 model pixels); the
+- Headless reference check: the reference render (256×256, 21,340 model pixels)
+  is a local artifact generated from the user's installation, never committed
+  (see Repository principles in `docs/development.md`); default path
+  `native/build/scratch/plc_dwarfcrown_256.bmp`. The
   `native/tools/render_scene.py` script re-renders the same model offscreen (no
-  window/display) and compares byte by byte against the reference, exiting 0 only on
-  equality. Rendering is deterministic.
+  window/display) and compares byte by byte against that reference, exiting 0 only on
+  equality; `--write-reference` captures the local baseline once. Rendering is
+  deterministic.
 
 ## Files
 

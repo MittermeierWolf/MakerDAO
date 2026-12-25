@@ -357,7 +357,15 @@ void Node::collect(std::string_view wanted, std::vector<const Node*>& out) const
   }
 }
 
-Node parse(std::string_view text) { return Parser(text).document(); }
+Node parse(std::string_view text) {
+  // Shop-shipped XML resources (e.g. chargenmorphcfg.xml) carry a UTF-8 BOM.
+  if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
+      static_cast<unsigned char>(text[1]) == 0xBB &&
+      static_cast<unsigned char>(text[2]) == 0xBF) {
+    text.remove_prefix(3);
+  }
+  return Parser(text).document();
+}
 
 Node parse(std::span<const std::byte> data) {
   return parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
