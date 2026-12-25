@@ -306,6 +306,30 @@ restricting to creature rows.)
 - **Validation (follow-up 5):** build clean, `ctest` 44/44, `pytest` 478
   passed / 17 skipped.
 
+## Follow-up 6 (opening skip regression + load-time optimization)
+
+- **Skipping a line cut no longer breaks the opening chain:** Esc during a
+  running conversation line cut skips only that cut (`talk: line cut skipped
+  with Escape`) instead of closing the conversation and clearing the queued
+  Duncan talk; Space/T skips the cut for any choice count. Esc that does close
+  a conversation leaves `--opening-talk-next` queued. Verified with Esc on the
+  first frame: line 61 skipped, line 62 `26080.cut` played immediately, line 89
+  ended, Duncan auto-started line 78 `25781_m.cut`. Exact dao-game second-pass
+  args also reach Duncan without skipping.
+- **Container-table cache:** `read_entry_bytes`/`read_entry_payload` in
+  `container.cpp` cache the parsed container table (path + size + mtime,
+  mutex-protected, max 256) and read entry data from that table instead of
+  re-reading/re-decoding it twice per resource. Room `.phy` scenes are cached
+  per model and material batches load their MAO/DDS in parallel (up to 8
+  threads; serial when `DAO_AREA_DEBUG` for ordered logs). `bhn100ar` room load
+  3,269 → 683 ms, materials ~2.9 → ~0.6 s, interactive startup ~15.3 → ~2.5 s
+  (limit 4) / ~4.0 s (limit 40); `DAO_LOAD_TIMING=1` prints the breakdown.
+- **Movie-only intro skips area load:** `dao-game` runs the universal
+  `game_intro.cut` pass with `--creatures-only --limit 0`; viewer accepts an
+  empty scene for a requested cut. Loading screen for that pass 3,753 → 867 ms;
+  movie frame still renders (cut t=10 mean 8.97 / max 251).
+- **Validation:** ctest 44/44, pytest 478 passed / 17 skipped.
+
 ## Known limits / next
 
 - Plot flags now advance through dialogue line/end actions (including the

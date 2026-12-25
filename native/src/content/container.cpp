@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -318,38 +321,94 @@ const ContainerEntry* find_entry(const Container& container, std::string_view na
   return nullptr;
 }
 
-std::vector<std::byte> read_entry_bytes(const std::filesystem::path& path, std::string_view name,
-                                        std::uint64_t max_bytes) {
-  const auto container = read_container(path);
-  if (!container.supported) {
-    throw ContainerError("unsupported container table in " + path.string());
+namespace {
+
+struct CachedContainer {
+  std::uint64_t file_size = 0;
+  std::filesystem::file_time_type write_time{};
+  std::uint32_t max_entries = 0;
+  std::shared_ptr<const Container> container;
+};
+
+std::mutex container_cache_mutex;
+std::map<std::string, CachedContainer> container_cache;
+
+/// Parsed entry tables are immutable for a given file version; reading them
+/// repeatedly (one texture or mesh after another) otherwise re-reads and
+/// re-decodes the whole table on every resource lookup. Key the cache by path
+/// plus size/mtime so a rewritten file still invalidates it.
+std::shared_ptr<const Container> cached_container(const std::filesystem::path& path,
+                                                  const ContainerOptions& options) {
+  std::error_code error;
+  const auto size = std::filesystem::file_size(path, error);
+  const bool have_size = !error;
+  const auto write_time =
+      have_size ? std::filesystem::last_write_time(path, error)
+                : std::filesystem::file_time_type{};
+  const bool have_time = !error;
+  const std::string key = path.string() + "|" + std::to_string(options.max_entries);
+  if (have_size && have_time) {
+    std::lock_guard<std::mutex> lock(container_cache_mutex);
+    const auto found = container_cache.find(key);
+    if (found != container_cache.end() && found->second.file_size == size &&
+        found->second.write_time == write_time &&
+        found->second.max_entries == options.max_entries && found->second.container) {
+      return found->second.container;
+    }
   }
-  const auto* entry = find_entry(container, name);
-  if (entry == nullptr) {
-    throw ContainerError("entry not found: " + std::string(name) + " in " + path.string());
+  auto parsed = std::make_shared<Container>(read_container(path, options));
+  if (have_size && have_time) {
+    std::lock_guard<std::mutex> lock(container_cache_mutex);
+    if (container_cache.size() >= 256) {
+      container_cache.erase(container_cache.begin());
+    }
+    container_cache[key] = CachedContainer{size, write_time, options.max_entries,
+                                            std::move(parsed)};
+    return container_cache[key].container;
   }
-  if (entry->stored_bytes > max_bytes) {
-    throw ContainerError("entry " + entry->name + " has " + std::to_string(entry->stored_bytes) +
+  return parsed;
+}
+
+std::vector<std::byte> read_stored_entry_bytes(const std::filesystem::path& path,
+                                               const Container& container,
+                                               const ContainerEntry& entry,
+                                               std::uint64_t max_bytes) {
+  if (entry.stored_bytes > max_bytes) {
+    throw ContainerError("entry " + entry.name + " has " + std::to_string(entry.stored_bytes) +
                          " byte(s), above the " + std::to_string(max_bytes) + "-byte limit");
   }
-  if (static_cast<std::uint64_t>(entry->offset) + entry->stored_bytes > container.file_size) {
-    throw ContainerError("entry " + entry->name + " is outside " + path.string());
+  if (static_cast<std::uint64_t>(entry.offset) + entry.stored_bytes > container.file_size) {
+    throw ContainerError("entry " + entry.name + " is outside " + path.string());
   }
-
   std::ifstream stream(path, std::ios::binary);
   if (!stream) {
     throw ContainerError("cannot open " + path.string());
   }
-  stream.seekg(static_cast<std::streamoff>(entry->offset), std::ios::beg);
-  std::vector<std::byte> payload(entry->stored_bytes);
+  stream.seekg(static_cast<std::streamoff>(entry.offset), std::ios::beg);
+  std::vector<std::byte> payload(entry.stored_bytes);
   if (!payload.empty()) {
     stream.read(reinterpret_cast<char*>(payload.data()),
                 static_cast<std::streamsize>(payload.size()));
     if (!stream) {
-      throw ContainerError("short read for entry " + entry->name + " in " + path.string());
+      throw ContainerError("short read for entry " + entry.name + " in " + path.string());
     }
   }
   return payload;
+}
+
+}  // namespace
+
+std::vector<std::byte> read_entry_bytes(const std::filesystem::path& path, std::string_view name,
+                                        std::uint64_t max_bytes) {
+  const auto container = cached_container(path, ContainerOptions{});
+  if (!container->supported) {
+    throw ContainerError("unsupported container table in " + path.string());
+  }
+  const auto* entry = find_entry(*container, name);
+  if (entry == nullptr) {
+    throw ContainerError("entry not found: " + std::string(name) + " in " + path.string());
+  }
+  return read_stored_entry_bytes(path, *container, *entry, max_bytes);
 }
 
 std::vector<std::byte> inflate_zlib(std::span<const std::byte> compressed,
@@ -400,15 +459,15 @@ std::vector<std::byte> inflate_zlib(std::span<const std::byte> compressed,
 
 std::vector<std::byte> read_entry_payload(const std::filesystem::path& path,
                                           std::string_view name, std::uint64_t max_bytes) {
-  const auto container = read_container(path);
-  if (!container.supported) {
+  const auto container = cached_container(path, ContainerOptions{});
+  if (!container->supported) {
     throw ContainerError("unsupported container table in " + path.string());
   }
-  const auto* entry = find_entry(container, name);
+  const auto* entry = find_entry(*container, name);
   if (entry == nullptr) {
     throw ContainerError("entry not found: " + std::string(name) + " in " + path.string());
   }
-  auto stored = read_entry_bytes(path, name, max_bytes);
+  auto stored = read_stored_entry_bytes(path, *container, *entry, max_bytes);
   const bool has_unpacked = entry->unpacked_bytes.has_value();
   const bool is_zlib = stored.size() >= 2 &&
                        std::to_integer<unsigned char>(stored[0]) == 0x78 &&

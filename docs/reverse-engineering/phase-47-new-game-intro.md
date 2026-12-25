@@ -392,6 +392,49 @@ had been ignoring:
   ARE does place `gen00fl_dog` with mapping tag `gen00fl_dog`.
   `dao-trigger-run` also accepts `--plot GUID FLAG`.
 
+### Opening chain skip handling and loading-time optimizations (follow-up 6)
+
+- **Skipping line cuts no longer splits the Human Noble opening:** while a
+  dialogue line cut is running, Esc used to fall through to
+  `close_conversation()` and clear `pending_opening_talks`. That closed the
+  father conversation on line 61 (`bhn100cs_intro.cut`) or line 62
+  (`26080.cut`), so the player-appearance cut (26080) appeared only after
+  manually talking to the father and the queued Duncan cut (line 78,
+  `25781_m.cut`) never started. Esc on a running line cut now calls
+  `skip_dialogue_cut_to_end()` and lets the automatic line chain continue
+  (`talk: line cut skipped with Escape`); Space/T does the same for any
+  choice count (previously only when `choices > 1`). Esc that closes a
+  conversation no longer clears `pending_opening_talks`, so
+  `--opening-talk-next` (Duncan) still starts. Verified with Esc at the
+  first frame: line 61 skipped, line 62 `26080.cut` played immediately,
+  line 89 ended, `opening talk:
+  auto-starting bhn100cr_duncan`, line 78 `25781_m.cut`.
+- **Container entry-table cache:** `read_entry_bytes` / `read_entry_payload`
+  used `read_container(path)` to locate the entry and then `read_entry_bytes`
+  called `read_container` again, re-reading and re-decoding the entire entry
+  table for every MAO, DDS, mesh or animation lookup. `container.cpp` now
+  caches parsed entry tables by path + file size + mtime (mutex-guarded, up to
+  256 entries) and reads the stored entry bytes directly from that table.
+  Public `read_container` is unchanged; file rewrites invalidate the key.
+  `dao-area-view` room-collision `.phy` scenes are cached by model stem
+  (`PhySceneCache`) rather than re-parsed for each of 2,640 placements; the
+  150 material batches load their MAO/DDS in parallel (up to 8 threads, serial
+  under `DAO_AREA_DEBUG` to keep debug output ordered).
+  Measurements on `bhn100ar_castle_cousland`: room load 3,269 ms → 683 ms
+  (`layout 7`, `phy 18`), material phase ~2.9 s → ~0.6 s, interactive startup
+  (limit 4) ~15.3 s → ~2.5 s, (limit 40) ~4.0 s. `DAO_LOAD_TIMING=1` prints
+  the room breakdown.
+- **Movie-only new-game intro pass skips the area load:** `game_intro.cut` is
+  a movie/camera-only cut (no mapped area actors). `dao-game` now invokes that
+  standalone pass with `--creatures-only --limit 0`; `dao-area-view` allows an
+  empty scene when a cut was requested. Loading-screen time for that pass
+  dropped from 3,753 ms to 867 ms. Verified a movie frame still renders
+  (`--cut game_intro.cut --cut-time 10 --creatures-only --limit 0 --offscreen`:
+  mean 8.97, max 251 on 320x180).
+- **Validation (follow-up 6):** build clean, `ctest` 44/44, `pytest` 478
+  passed / 17 skipped; exact second-pass args with opening-talk chain reach
+  Duncan normally and with Esc line-cut skipping.
+
 ## Follow-up: T-pose, dialogue plot actions, Duncan opening talk, Esc skip
 
 ### T-pose in the Human Noble real-time cut (`bhn100cs_intro.cut`)

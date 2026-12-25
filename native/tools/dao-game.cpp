@@ -1275,6 +1275,14 @@ int main(int argc, char** argv) {
           arguments.push_back(next_area);
           arguments.push_back("--cut");
           arguments.push_back(cut_name);
+          if (cut_name == "game_intro.cut") {
+            // The universal intro is a movie/camera-only cut with no mapped
+            // area actors: do not spend the loading-screen time on the whole
+            // area's creatures, props and rooms behind it.
+            arguments.push_back("--creatures-only");
+            arguments.push_back("--limit");
+            arguments.push_back("0");
+          }
           arguments.push_back("--interactive");
           arguments.push_back("--cut-once");
         } else if (!next_save.empty()) {
