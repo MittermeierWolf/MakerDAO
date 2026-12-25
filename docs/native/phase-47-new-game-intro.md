@@ -190,6 +190,53 @@ restricting to creature rows.)
   vision; a dummy-SDL `--opening-talk bhn100cr_duncan --talk-node 78 --limit 4`
   run logs the three `dialog cut-final` placements.
 
+## Follow-up 3 (Human Noble opening conversation order and player teleport)
+
+- **Origin opening is the father conversation:** `dao-game` no longer launches
+  `bhn100cs_intro.cut` as a separate `--cut` pass for Human Noble.  The
+  gameplay viewer receives `--opening-talk bhn100cr_father
+  --opening-talk-next bhn100cr_duncan` (new `--opening-talk-next` flag; viewer
+  keeps a pending-talk queue and starts the next tag after the current
+  conversation closes; Esc clears the queue).  The area's AREALOAD_SPECIAL
+  script opens Teyrn Bryce's root61, whose line61 cut is `bhn100cs_intro`
+  and whose auto reply180 leads to line62 cut `26080` (where the synthetic
+  PLAYER actor appears); embedded cuts and replies continue in the same
+  conversation, then Duncan's root78 (`25781_m.cut`) auto-starts.  No loading
+  screen exists between the two halves of the Human Noble cutscene; other
+  origins keep their standalone origin cut pass.
+- **`dao-game.cpp` origins table:** Human Noble now carries
+  `intro_cut_in_opening_conversation=true`, `opening_talk=bhn100cr_father`,
+  `opening_talk_next=bhn100cr_duncan`; its `--apply-cut-final` is skipped
+  before gameplay because line61 cut cleanup applies FinalPos when the
+  conversation advances to line62.
+- **Dialogue viewer:** `--opening-talk`/`--opening-talk-next` share a FIFO;
+  `start_next_opening_talk()` runs at startup and when a conversation closes
+  naturally.  `end_dialogue_cut` already applied every bound creature's
+  FinalPos/FinalOri and now also teleports the walking capsule via
+  `Character::set_position` and settles it, fixing the player snapping back
+  to the pre-cut position on first movement.
+- **Physics interface:** `dao::physics::Character::set_position` added (Null
+  kinematic assignment; Jolt `CharacterVirtual::SetPosition` + zero velocity).
+  `physics_world_tests` checks null and Jolt teleport + subsequent movement.
+- **Verified logs:** dummy-SDL 160x90 `--limit 4 --player
+  player_placeholder_human_m --opening-talk bhn100cr_father
+  --opening-talk-next bhn100cr_duncan --fps 1000` with scripted Space/reply
+  input shows:
+  `dialog cut: bhn100cr_father line 61 (bhn100cs_intro.cut) stage= ...`,
+  `dialog cut-final: bhn100cr_father -> ... (-41.27,-5.62,0.40)` /
+  Howe `(-37.72,-4.18,-0.02)`,
+  `dialog cut: bhn100cr_father line 62 (26080.cut) stage=bhn100st_intro2.stg`,
+  `dialog cut-final: PLAYER -> PLAYER pos=(-37.74,-12.40,0.02)`,
+  `dialog cut-final: player capsule at (-37.74,-12.40,0.02)`, later
+  `talk: end of conversation`, `opening talk: auto-starting bhn100cr_duncan`,
+  `dialog cut: bhn100cr_duncan line 78 (25781_m.cut) stage=bhn100st_intro.stg`,
+  final placements for PLAYER/father/Howe/Duncan and line79 continuation.
+  Movement test after line62 final: `travelled 0.30 m final
+  (-37.57,-12.15)` (new position, no snap-back).
+- **Validation (follow-up 3):** build clean; `ctest` 44/44 (added physics
+  teleport checks); `pytest` 478 passed / 17 skipped.  `compare_cutplay` /
+  `compare_cutscene` reader digests unchanged from follow-up 2.
+
 ## Known limits / next
 
 - Plot flags now advance through dialogue line/end actions (including the

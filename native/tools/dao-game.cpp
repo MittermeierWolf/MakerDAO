@@ -75,23 +75,35 @@ struct Origin {
   /// game_intro.cut; extracted from the cut resources by area/resref).
   const char* intro_cut;
   /// Creature tag whose conversation is automatically opened when gameplay
-  /// starts after that origin's intro cut (from the origin's dialogue graph:
-  /// Human Noble Duncan's first root carries `25781_m.cut`, the cutscene where
-  /// Duncan speaks to the player, Teyrn Bryce and Arl Howe).
+  /// starts after that origin's intro cut. The Human Noble opening is the
+  /// Teyrn Bryce conversation (area AREALOAD_SPECIAL calls UT_Talk on
+  /// bhn100cr_father): its line 61 cut is bhn100cs_intro and its line 62 cut is
+  /// 26080, so both halves of the origin cinematic play back-to-back inside
+  /// one conversation in the loaded area, with the player character appearing
+  /// in the second half.
   const char* opening_talk;
+  /// Optional follow-up conversation auto-started after the opening talk ends
+  /// (Human Noble: Duncan's first-meeting root whose line 78 carries
+  /// 25781_m.cut).
+  const char* opening_talk_next;
+  /// True when `intro_cut` is already played by a line of the opening
+  /// conversation (do not run it as a separate --cut pass before gameplay).
+  bool intro_cut_in_opening_conversation;
 };
 
 constexpr Origin kOrigins[] = {
     {"Human Noble", "bhn100ar_castle_cousland", "player_placeholder_human_m", "HM_CPS_P01.mop",
-     "bhn100cs_intro.cut", "bhn100cr_duncan"},
-    {"Dalish Elf", "bed200ar_dalish_camp", "player_placeholder_elf_m", "EM_CPS_P01.mop", "", ""},
-    {"City Elf", "den300ar_elven_alienage", "player_placeholder_elf_m", "EM_CPS_P01.mop", "", ""},
+     "bhn100cs_intro.cut", "bhn100cr_father", "bhn100cr_duncan", true},
+    {"Dalish Elf", "bed200ar_dalish_camp", "player_placeholder_elf_m", "EM_CPS_P01.mop", "", "",
+     "", false},
+    {"City Elf", "den300ar_elven_alienage", "player_placeholder_elf_m", "EM_CPS_P01.mop", "", "",
+     "", false},
     {"Mage", "bhm500ar_tower_harrowing", "player_placeholder_human_m", "HM_CPS_P01.mop",
-     "bhmcs_intro.cut", ""},
+     "bhmcs_intro.cut", "", "", false},
     {"Dwarf Noble", "bdn120ar_royal_palace", "player_placeholder_dwarf_m", "DM_CPS_P01.mop",
-     "bdncs_intro.cut", ""},
+     "bdncs_intro.cut", "", "", false},
     {"Dwarf Commoner", "bdc200ar_slums", "player_placeholder_dwarf_m", "DM_CPS_P01.mop",
-     "bdccs_intro.cut", ""},
+     "bdccs_intro.cut", "", "", false},
 };
 constexpr int kOriginCount = static_cast<int>(sizeof(kOrigins) / sizeof(kOrigins[0]));
 
@@ -111,6 +123,25 @@ constexpr int kOriginCount = static_cast<int>(sizeof(kOrigins) / sizeof(kOrigins
     }
   }
   return {};
+}
+
+[[nodiscard]] std::string origin_opening_talk_next_for_area(const std::string& area) {
+  for (const auto& origin : kOrigins) {
+    if (area == origin.area && origin.opening_talk_next != nullptr &&
+        *origin.opening_talk_next != '\0') {
+      return origin.opening_talk_next;
+    }
+  }
+  return {};
+}
+
+[[nodiscard]] bool origin_intro_cut_in_opening_conversation_for_area(const std::string& area) {
+  for (const auto& origin : kOrigins) {
+    if (area == origin.area) {
+      return origin.intro_cut_in_opening_conversation;
+    }
+  }
+  return false;
 }
 
 enum class Screen { Menu, Origins, SaveSelect };
@@ -1268,7 +1299,8 @@ int main(int argc, char** argv) {
             arguments.push_back("--character");
             arguments.push_back(next_character);
           }
-          if (apply_intro_final && !origin_intro_cut.empty()) {
+          if (apply_intro_final && !origin_intro_cut.empty() &&
+              !origin_intro_cut_in_opening_conversation_for_area(next_area)) {
             // The origin intro cutscene moved its bound courtyard actors:
             // apply FinalPos/FinalOri to the ARE rows before gameplay.
             arguments.push_back("--apply-cut-final");
@@ -1276,12 +1308,17 @@ int main(int argc, char** argv) {
           }
           const std::string opening_talk = origin_opening_talk_for_area(next_area);
           if (apply_intro_final && !opening_talk.empty()) {
-            // The origin's opening cutscene chain continues straight into the
-            // conversation whose first line carries a cut (Duncan at the
-            // Human Noble courtyard), exactly as the data-driven dialogue
-            // root selection does when the player talks to him.
+            // Human Noble: the area's AREALOAD_SPECIAL opens Teyrn Bryce's
+            // conversation; its line 61 cut is bhn100cs_intro and line 62 cut
+            // is 26080, so both halves play in one loaded area before Duncan.
             arguments.push_back("--opening-talk");
             arguments.push_back(opening_talk);
+            const std::string opening_talk_next =
+                origin_opening_talk_next_for_area(next_area);
+            if (!opening_talk_next.empty()) {
+              arguments.push_back("--opening-talk-next");
+              arguments.push_back(opening_talk_next);
+            }
           }
           arguments.push_back("--rooms");
           arguments.push_back("--props");
@@ -1313,7 +1350,8 @@ int main(int argc, char** argv) {
         intro_played = true;
         apply_intro_final = true;
         std::vector<std::string> intro_cuts{"game_intro.cut"};
-        if (!origin_intro_cut.empty()) {
+        if (!origin_intro_cut.empty() &&
+            !origin_intro_cut_in_opening_conversation_for_area(next_area)) {
           intro_cuts.push_back(origin_intro_cut);
         }
         for (const auto& cut_name : intro_cuts) {

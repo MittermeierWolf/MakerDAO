@@ -56,6 +56,7 @@ class NullCharacter final : public Character {
     return position_;
   }
   std::array<double, 3> position() const override { return position_; }
+  void set_position(const std::array<double, 3>& position) override { position_ = position; }
   bool on_ground() const override { return true; }
   std::string_view backend_name() const override { return "null"; }
 
@@ -270,6 +271,11 @@ class JoltCharacter final : public Character {
     const JPH::RVec3 position = character_->GetPosition();
     return {static_cast<double>(position.GetX()), static_cast<double>(position.GetY()),
             static_cast<double>(position.GetZ())};
+  }
+
+  void set_position(const std::array<double, 3>& position) override {
+    character_->SetPosition(JPH::RVec3(to_vec3(position)));
+    character_->SetLinearVelocity(JPH::Vec3::sZero());
   }
 
   bool on_ground() const override {
