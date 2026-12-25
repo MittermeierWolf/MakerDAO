@@ -83,7 +83,12 @@ resource/area setup and `run_area_view` wiring.
   save/load screen opening, name prompt, manual slot selection, `perform_save`,
   saving overlay, leave/resume helpers and clear-hover lambda bodies moved into
   `menu_*` functions over a `MenuSaveState` reference struct; shell keeps
-  forwarding lambdas. `dao-area-view.cpp` is 5,735 lines.
+  forwarding lambdas.
+- Dialogue session wiring (`viewer/dialogue_session_ops.hpp/.cpp`): talk-table
+  loading, reply/line-finish/auto-line draining, conversation start/close and
+  opening-talk queue lambda bodies moved into `session_*` functions over a
+  `DialogueSessionState` reference struct; shell keeps forwarding lambdas.
+  `dao-area-view.cpp` is 5,497 lines.
 
 ## Validation
 

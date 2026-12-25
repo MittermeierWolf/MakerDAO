@@ -4303,31 +4303,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       std::map<std::string, std::string> dialogue_name_cache;
       TalkTexts talk_texts;
       bool talk_texts_loaded = false;
-      const auto load_texts = [&]() -> const TalkTexts& {
-        if (!talk_texts_loaded) {
-          std::printf("talk: loading talk tables\n");
-          std::fflush(stdout);
-          talk_texts = load_talk_tables(root);
-          talk_texts_loaded = true;
-          std::printf("talk: %zu strings\n", talk_texts.size());
-          std::fflush(stdout);
-        }
-        return talk_texts;
-      };
-      // A conversation line can carry its own cut scene: an embedded ``CUT ``
-      // struct in the .dlg line (the common case) or a ``CUTR`` resref naming
-      // <resref>.cut. The game plays it with the authored stage camera and
-      // actor animation, then returns to the dialogue line. Reuse the cut
-      // playback state/lambdas so walk dialogue gets the same camera, poses,
-      // FaceFX and voice as ``--cut``.
-      // Conversation.as subtitle state: SubtitlesLevel 0 hides a voiced NPC line
-      // (MainTextContainer hidden, m_bDoCallback=true); when the line finishes and
-      // replies exist, OnNPCLineFinished schedules UpdateMainTextImpl after 5000 ms.
       bool dialogue_line_has_vo = false;
       bool dialogue_line_finished = false;
       bool dialogue_callback_pending = false;
       double dialogue_reveal_at = -1.0;
       double dialogue_ui_time = 0.0;
+      std::vector<std::string> pending_opening_talks = opening_talk_tags;
       DialogueCutState dialogue_cut_state{
           .dialogue_cut_active = dialogue_cut_active,
           .dialogue_cut_ended = dialogue_cut_ended,
@@ -4385,168 +4366,62 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           .face_blueprint_for = face_blueprint_for,
           .resolve_cut_clip_anim = resolve_cut_clip_anim,
       };
-      const auto end_dialogue_cut = [&]() { dialogue_cut_end(dialogue_cut_state); };
-      const auto maybe_start_dialogue_cut = [&]() {
-        dialogue_cut_maybe_start(dialogue_cut_state);
-      };
-      const auto dialogue_has_replies = [&]() -> bool {
-        if (!dialogue.active()) {
-          return false;
-        }
-        const std::size_t choice_count = dialogue.session->choices().size();
-        if (choice_count == 0) {
-          return false;
-        }
-        if (choice_count == 1) {
-          const auto texts = dialogue.session->choice_texts();
-          return !texts.empty() && !texts[0].empty() && texts[0] != "(continue)";
-        }
-        return true;
-      };
-      const auto finish_dialogue_line = [&]() {
-        if (!dialogue.active() || dialogue_line_finished) {
-          return;
-        }
-        dialogue_line_finished = true;
-        if (dialogue_callback_pending && dialogue_has_replies()) {
-          dialogue_reveal_at = dialogue_ui_time + 5.0;
-          if (std::getenv("DAO_DLG_SUB_DEBUG") != nullptr) {
-            std::printf("dialog subtitle: line finished with replies; reveal scheduled +5.0s\n");
-            std::fflush(stdout);
-          }
-        } else {
-          dialogue_callback_pending = false;
-        }
-      };
-      // GameModeDialog keeps the conversation camera live until the conversation
-      // itself ends. A finished line cut is held on its last frame (CutscenePlayer
-      // holdAtEnd=true) while replies are offered; the chosen reply is not shown as
-      // a line (Conversation::Advance runs it and plays its child line); only a
-      // reply with no children / Esc returns to free walking.
-      const auto skip_dialogue_cut_to_end = [&]() {
-        if (!dialogue_cut_active || !cut_scene_data.has_value() || dialogue_cut_ended) {
-          return;
-        }
-        cut_play_time = dialogue_cut_duration;
-        cut_time = cut_play_time;
-        dialogue_cut_ended = true;
+      DialogueSessionState dialogue_session_state{
+          .root = root,
+          .talk_texts = talk_texts,
+          .talk_texts_loaded = talk_texts_loaded,
+          .dialogue = dialogue,
+          .dialogue_name_cache = dialogue_name_cache,
+          .dialogue_cut_active = dialogue_cut_active,
+          .dialogue_cut_ended = dialogue_cut_ended,
+          .dialogue_camera_active = dialogue_camera_active,
+          .cut_scene_data = cut_scene_data,
+          .cut_time = cut_time,
+          .cut_play_time = cut_play_time,
+          .dialogue_cut_duration = dialogue_cut_duration,
+          .dialogue_line_finished = dialogue_line_finished,
+          .dialogue_line_has_vo = dialogue_line_has_vo,
+          .dialogue_callback_pending = dialogue_callback_pending,
+          .dialogue_reveal_at = dialogue_reveal_at,
+          .dialogue_ui_time = dialogue_ui_time,
+          .cut_pose_states = cut_pose_states,
+          .cut_line_pose_states = cut_line_pose_states,
+          .plot_state = plot_state,
+          .plot_flag_lookup = plot_flag_lookup,
+          .talk_start_node = talk_start_node,
+          .manager = manager,
+          .player_template = player_template,
+          .creatures = creatures,
+          .player_x = player_x,
+          .player_y = player_y,
+          .pending_opening_talks = pending_opening_talks,
+          .suppress_player_body = suppress_player_body,
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
-        if (cut_audio) {
-          cut_audio->stop();
-        }
+          .cut_audio = cut_audio,
 #endif
-        finish_dialogue_line();
+          .subtitles_level = subtitles_level,
+          .end_dialogue_cut = [&dialogue_cut_state]() { dialogue_cut_end(dialogue_cut_state); },
+          .maybe_start_dialogue_cut = [&dialogue_cut_state]() {
+            dialogue_cut_maybe_start(dialogue_cut_state);
+          },
+          .reset_cut_lookat = [&cut_lookat]() { cut_lookat.reset_cut_lookat(); },
       };
-      const auto start_current_line_presentation = [&]() {
-        if (dialogue_cut_active) {
-          end_dialogue_cut();
-        }
-        dialogue_camera_active = false;
-        if (!dialogue.active()) {
-          return false;
-        }
-        dialogue_line_has_vo = false;
-        dialogue_line_finished = false;
-        dialogue_callback_pending = false;
-        dialogue_reveal_at = -1.0;
-        cut_line_pose_states.clear();
-        maybe_start_dialogue_cut();
-        if (!dialogue_cut_active) {
-          // No attached cut: GameModeDialog::PlaceDialogueCamera frames the
-          // speaking participant and the controlled player until the conversation
-          // ends, so walking never resumes between dialogue lines.
-          dialogue_camera_active = true;
-          suppress_player_body = false;
-          std::printf("dialog camera: %s node %u (no line cut)\n", dialogue.title.c_str(),
-                      dialogue.session->node());
-          std::fflush(stdout);
-        }
-        if (subtitles_level <= 0 && dialogue_line_has_vo) {
-          dialogue_callback_pending = true;
-          if (std::getenv("DAO_DLG_SUB_DEBUG") != nullptr) {
-            std::printf("dialog subtitle: SubtitlesLevel 0 + HasVO -> line hidden while speaking\n");
-            std::fflush(stdout);
-          }
-        }
-        if (!dialogue_cut_active) {
-          finish_dialogue_line();
-        }
-        return true;
+      const auto load_texts = [&]() -> const TalkTexts& {
+        return session_load_texts(dialogue_session_state);
+      };
+      const auto finish_dialogue_line = [&]() { session_finish_line(dialogue_session_state); };
+      const auto skip_dialogue_cut_to_end = [&]() {
+        session_skip_dialogue_cut(dialogue_session_state);
+      };
+      const auto start_current_line_presentation = [&]() -> bool {
+        return session_start_line_presentation(dialogue_session_state);
       };
       const auto close_conversation = [&]() {
-        if (dialogue_cut_active) {
-          end_dialogue_cut();
-        }
-        if (dialogue.open && dialogue.plot_state != nullptr) {
-          apply_dialog_plot_action(dialogue, dialogue.file.end_plot_guid,
-                                   dialogue.file.end_plot_flag,
-                                   dialogue.file.end_plot_test,
-                                   dialogue.file.end_script, "end action");
-        }
-        dialogue_camera_active = false;
-        dialogue_cut_ended = false;
-        suppress_player_body = false;
-        dialogue_line_has_vo = false;
-        dialogue_line_finished = false;
-        dialogue_callback_pending = false;
-        dialogue_reveal_at = -1.0;
-        dialogue.session.reset();
-        dialogue.open = false;
-        dialogue.last_action_node = -1;
-        cut_pose_states.clear();
-        cut_line_pose_states.clear();
-        reset_cut_lookat();
-      };
-      // GameModeDialog::Update auto-continues when the finished line offers
-      // exactly one empty reply (``offeredReplies.size() == 1 &&
-      // !continueWaitsForClick && (reply == -1 || text empty) -> TakeReply(0)``),
-      // and a line with no children auto-finishes through TakeReply(-1). A line
-      // whose field 12216 (ConversationLineNoVOIngame) is set waits for the
-      // Continue click instead.
-      const auto current_line_auto_continues = [&]() -> bool {
-        if (!dialogue.active()) {
-          return false;
-        }
-        if (dialogue_cut_active && !dialogue_cut_ended) {
-          return false;
-        }
-        const std::uint32_t node = dialogue.session->node();
-        const bool no_vo_wait =
-            node < dialogue.file.lines.size() && dialogue.file.lines[node].no_vo_in_game &&
-            !dialogue_cut_active;
-        if (no_vo_wait) {
-          return false;
-        }
-        const auto& choices = dialogue.session->choices();
-        if (choices.size() > 1) {
-          return false;
-        }
-        if (choices.size() == 1) {
-          const auto texts = dialogue.session->choice_texts();
-          if (!texts.empty() && !texts[0].empty() && texts[0] != "(continue)") {
-            return false;
-          }
-        }
-        return true;
+        session_close_conversation(dialogue_session_state);
       };
       const auto drain_automatic_lines = [&]() {
-        for (int guard = 0; guard < 64 && dialogue.active() && current_line_auto_continues();
-             ++guard) {
-          const bool continued = dialogue.session->advance();
-          if (!continued || !dialogue.session->active()) {
-            close_conversation();
-            return;
-          }
-          report_line(dialogue);
-          start_current_line_presentation();
-        }
+        session_drain_automatic_lines(dialogue_session_state);
       };
-      // GameModeDialog::PlaceDialogueCamera, reproduced from DAODecomp. It places
-      // the camera 0.9 units from the speaker toward the controlled player (or
-      // along the speaker facing vector when they coincide), rotated 15 degrees,
-      // at the speaker's eye height, looking at the eyes. Returns
-      // {camera_x, camera_y, camera_z, target_x, target_y, target_z, fov_degrees}
-      // in area coordinates.
       const auto dialogue_camera_pose = [&]() -> std::array<double, 7> {
         DialogueCameraState camera_state;
         camera_state.dialogue = &dialogue;
@@ -4558,126 +4433,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         camera_state.player_yaw = player_yaw;
         return compute_dialogue_camera_pose(camera_state);
       };
-      // Starting a conversation needs the player's position, which the walk logic owns;
-      // the lambda reads it at call time.
-      const auto start_talk_after_begin = [&]() {
-        cut_pose_states.clear();
-        cut_line_pose_states.clear();
-        dialogue.plot_state = plot_state.get();
-        const TalkTexts& texts = load_texts();
-        int requested_start_node = talk_start_node;
-        if (requested_start_node == 0) {
-          if (const char* start_node_env = std::getenv("DAO_TALK_NODE");
-              start_node_env != nullptr) {
-            requested_start_node = std::atoi(start_node_env);
-          }
-        }
-        if (requested_start_node > 0 && dialogue.session != nullptr &&
-            static_cast<std::size_t>(requested_start_node) < dialogue.file.lines.size()) {
-          dialogue.session = std::make_unique<dao::content::DialogSession>(
-              dialogue.file, texts, static_cast<std::uint32_t>(requested_start_node),
-              dialogue.owner_tag, plot_flag_lookup,
-              [&dialogue](std::uint32_t played_node) {
-                apply_dialog_line_node(dialogue, played_node);
-              });
-        }
-        // CCObject::nameAttribute comes from the placed creature's template LocName
-        // (string ref into the merged talk table). Resolve it for the owner and for
-        // every explicit speaker tag a line names, so stdout shows display names
-        // (e.g. "Arl Howe") rather than internal tags/resrefs.
-        dialogue.speaker_names.clear();
-        if (!dialogue.owner_tag.empty() && !dialogue.owner_name.empty()) {
-          dialogue.speaker_names[lower_text(dialogue.owner_tag)] = dialogue.owner_name;
-        }
-        if (!player_template.empty()) {
-          const std::string player_name =
-              resolve_template_display_name(manager, texts, player_template,
-                                            dialogue_name_cache);
-          if (!player_name.empty()) {
-            dialogue.speaker_names["player"] = player_name;
-          }
-        }
-        for (const auto& line : dialogue.file.lines) {
-          const std::string raw = clean_display_text(line.speaker);
-          const std::string key = lower_text(raw);
-          if (key.empty() || key == "owner" || key == "player" ||
-              dialogue.speaker_names.count(key) != 0) {
-            continue;
-          }
-          std::string template_resref = raw;
-          bool found_object = false;
-          for (const auto* object : creatures) {
-            if (lower_text(object->tag.value_or("")) != key) {
-              continue;
-            }
-            found_object = true;
-            if (object->template_resref.has_value()) {
-              template_resref = *object->template_resref;
-            }
-            break;
-          }
-          const std::string name = resolve_template_display_name(
-              manager, texts, template_resref, dialogue_name_cache);
-          if (!name.empty()) {
-            dialogue.speaker_names[key] = name;
-          } else if (!found_object) {
-            // GameModeDialog ShowLine: a speaker object that does not exist is labelled
-            // "Missing - <tag>" rather than silently borrowing another name.
-            dialogue.speaker_names[key] = "Missing - " + raw;
-          }
-        }
-        std::printf("talk: %s (%zu nodes)\n", dialogue.title.c_str(),
-                    dialogue.file.lines.size());
-        std::fflush(stdout);
-        report_line(dialogue);
-        start_current_line_presentation();
-        drain_automatic_lines();
-      };
-      // Right mouse button on a hovered creature (the original explore-mode
-      // interaction) opens that exact creature's conversation, not just the nearest one.
       const auto start_talk_with = [&](const AreaObject& object,
-                                       const std::string& conversation_override = {}) {
-        std::string reason;
-        if (!begin_dialogue(manager, load_texts(), object, dialogue, reason,
-                            plot_flag_lookup, conversation_override)) {
-          std::printf("talk: %s (%s)\n", object.tag.value_or("?").c_str(),
-                      reason.empty() ? "no conversation" : reason.c_str());
-          std::fflush(stdout);
-          return false;
-        }
-        start_talk_after_begin();
-        return true;
+                                       const std::string& conversation_override = {}) -> bool {
+        return session_start_talk_with(dialogue_session_state, object, conversation_override);
       };
-      const auto start_talk = [&]() {
-        const AreaObject* chosen = nullptr;
-        if (begin_nearest_dialogue(manager, load_texts(), creatures, player_x, player_y,
-                                   dialogue, &chosen, plot_flag_lookup)) {
-          start_talk_after_begin();
-        }
-      };
-      std::vector<std::string> pending_opening_talks = opening_talk_tags;
+      const auto start_talk = [&]() { session_start_talk(dialogue_session_state); };
       const auto start_next_opening_talk = [&]() -> bool {
-        while (!pending_opening_talks.empty()) {
-          const std::string tag = pending_opening_talks.front();
-          pending_opening_talks.erase(pending_opening_talks.begin());
-          const AreaObject* opening_object = nullptr;
-          for (const auto* candidate : creatures) {
-            if (candidate != nullptr && candidate->tag.has_value() &&
-                lower_text(*candidate->tag) == lower_text(tag)) {
-              opening_object = candidate;
-              break;
-            }
-          }
-          if (opening_object != nullptr) {
-            std::printf("opening talk: auto-starting %s\n", tag.c_str());
-            std::fflush(stdout);
-            start_talk_with(*opening_object);
-            return true;
-          }
-          std::printf("opening talk: no creature tagged %s\n", tag.c_str());
-          std::fflush(stdout);
-        }
-        return false;
+        return session_start_next_opening_talk(dialogue_session_state);
       };
       start_next_opening_talk();
       auto last = std::chrono::steady_clock::now();

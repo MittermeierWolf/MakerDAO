@@ -356,6 +356,7 @@ if(SDL2_FOUND)
     src/viewer/cut_roles.cpp
     src/viewer/dialogue_cut.cpp
     src/viewer/dialogue_camera.cpp
+    src/viewer/dialogue_session_ops.cpp
     src/viewer/menu_save_ops.cpp
     src/viewer/save_snapshot.cpp
     src/viewer/still_frame.cpp
