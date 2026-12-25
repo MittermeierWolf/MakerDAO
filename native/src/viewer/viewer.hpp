@@ -21,6 +21,7 @@
 #include "viewer/options.hpp"
 #include "viewer/ambient.hpp"
 #include "viewer/area_load.hpp"
+#include "viewer/prop_binding.hpp"
 #include "viewer/cut_binding.hpp"
 #include "viewer/cut_roles.hpp"
 #include "viewer/dialogue_cut.hpp"
