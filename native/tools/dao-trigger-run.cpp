@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "dao/content/ncs.hpp"
+#include "dao/content/plot_table.hpp"
 #include "dao/content/resource_manager.hpp"
 #include "dao/content/script_vm.hpp"
 #include "dao/world/area_objects.hpp"
@@ -65,6 +66,8 @@ int main(int argc, char** argv) {
     std::int32_t event_type = 8;  // EVENT_TYPE_ENTER, from script.ldf
     dao::content::GameState state;
     state.module = area;
+    std::string plot_guid;
+    std::int32_t plot_flag = -1;
 
     for (int index = 4; index < argc; ++index) {
       const std::string option = argv[index];
@@ -80,12 +83,21 @@ int main(int argc, char** argv) {
         state.hero_tag = next();
       } else if (option == "--module") {
         state.module = next();
+      } else if (option == "--plot") {
+        plot_guid = next();
+        plot_flag = std::stoi(next());
       } else {
         throw std::runtime_error("unknown option " + option);
       }
     }
 
     dao::content::ResourceManager manager(root);
+    if (!plot_guid.empty()) {
+      auto plots = std::make_shared<dao::content::PlotTable>(
+          dao::content::PlotTable::load(manager));
+      state.plots = std::make_shared<dao::content::PlotState>(plots);
+      state.plots->set_flag(plot_guid, plot_flag, true);
+    }
     const auto resolution = manager.resolve(area + ".are");
     if (resolution.missing() || !resolution.winner.has_value()) {
       std::cerr << "error: area " << area << " not found\n";

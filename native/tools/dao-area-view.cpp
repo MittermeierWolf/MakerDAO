@@ -3498,6 +3498,128 @@ struct WalkBody {
   return body;
 }
 
+/// Direct evaluation of the shipped ``gen00tr_talk`` talk-trigger template. The
+/// compiled script reads its local variables (TRIG_TALK_*), checks the plot
+/// flag pair, and asks EngineServices to talk; the runtime reads the same
+/// variables and hands the request to the viewer's conversation host. Non-talk
+/// scripts still go through the VM.
+struct TriggerTalkPlan {
+  bool talk_script = false;
+  bool active = false;
+  std::string reason;
+  std::string speaker;
+  std::string conversation_override;
+  bool repeat = true;
+  std::vector<std::pair<std::string, int>> set_plots;
+};
+
+std::string talk_variable(const dao::world::TriggerState& state, const char* name) {
+  const auto found = state.variables.find(name);
+  if (found == state.variables.end()) {
+    return {};
+  }
+  std::string text = found->second.as_text();
+  std::string clean;
+  clean.reserve(text.size());
+  for (const char character : text) {
+    if (character != '\0') {
+      clean.push_back(character);
+    }
+  }
+  while (!clean.empty() &&
+         (clean.back() == ' ' || clean.back() == '\t' || clean.back() == '\r' ||
+          clean.back() == '\n')) {
+    clean.pop_back();
+  }
+  return clean;
+}
+
+int talk_variable_int(const dao::world::TriggerState& state, const char* name,
+                      int fallback) {
+  const std::string text = talk_variable(state, name);
+  if (text.empty()) {
+    return fallback;
+  }
+  try {
+    return std::stoi(text);
+  } catch (const std::exception&) {
+    return fallback;
+  }
+}
+
+bool talk_variable_none(const std::string& text) {
+  return text.empty() || lower_text(text) == "none";
+}
+
+TriggerTalkPlan plan_trigger_talk(const dao::content::ResourceManager& manager,
+                                  const dao::world::AreaObjects& area,
+                                  const dao::world::TriggerVolume& volume,
+                                  const std::shared_ptr<dao::content::PlotState>& plots) {
+  TriggerTalkPlan plan;
+  const auto& object = area.objects[volume.object_index];
+  try {
+    const auto template_resolution = manager.resolve(volume.template_resref + ".utt");
+    if (template_resolution.missing()) {
+      return plan;
+    }
+    const auto state =
+        dao::world::build_trigger_state(object, manager.read_resolution(template_resolution));
+    if (lower_text(state.event_script) != "gen00tr_talk") {
+      return plan;
+    }
+    plan.talk_script = true;
+    const auto flag_check = [&](const char* plot_name, const char* flag_name,
+                                bool want_set, std::string& failure) -> bool {
+      const std::string plot_guid = talk_variable(state, plot_name);
+      const int flag = talk_variable_int(state, flag_name, -1);
+      if (talk_variable_none(plot_guid) || flag < 0) {
+        return true;
+      }
+      const bool set = plots != nullptr && plots->get_flag(plot_guid, flag);
+      if (set != want_set) {
+        failure = std::string(plot_name) + " " + plot_guid + "[" +
+                  std::to_string(flag) + "] " + (set ? "active" : "inactive");
+        return false;
+      }
+      return true;
+    };
+    std::string failure;
+    if (!flag_check("TRIG_TALK_ACTIVE_FOR_PLOT", "TRIG_TALK_ACTIVE_FOR_FLAG", true, failure) ||
+        !flag_check("TRIG_TALK_INACTIVE_FOR_PLOT", "TRIG_TALK_INACTIVE_FOR_FLAG", false,
+                    failure) ||
+        !flag_check("TRIG_TALK_INACTIVE_FOR_PLOT2", "TRIG_TALK_INACTIVE_FOR_FLAG2", false,
+                    failure)) {
+      plan.reason = failure;
+      return plan;
+    }
+    plan.speaker = talk_variable(state, "TRIG_TALK_SPEAKER");
+    if (talk_variable_none(plan.speaker)) {
+      plan.reason = "no speaker";
+      return plan;
+    }
+    const std::string override_dialog = talk_variable(state, "TRIG_TALK_DIALOG_OVERRIDE");
+    if (!talk_variable_none(override_dialog)) {
+      plan.conversation_override = override_dialog;
+    }
+    plan.repeat = talk_variable_int(state, "TRIG_TALK_REPEAT", 1) != 0;
+    for (const auto& [plot_name, flag_name] :
+         {std::pair{"TRIG_TALK_SET_PLOT", "TRIG_TALK_SET_FLAG"},
+          std::pair{"TRIG_TALK_SET_PLOT2", "TRIG_TALK_SET_FLAG2"}}) {
+      const std::string plot_guid = talk_variable(state, plot_name);
+      const int flag = talk_variable_int(state, flag_name, -1);
+      if (!talk_variable_none(plot_guid) && flag >= 0) {
+        plan.set_plots.emplace_back(plot_guid, flag);
+      }
+    }
+    plan.active = true;
+    return plan;
+  } catch (const std::exception& error) {
+    plan.talk_script = true;
+    plan.reason = error.what();
+    return plan;
+  }
+}
+
 /// The host's reaction to the player entering a trigger volume: join the ARE
 /// row to its ``.utt`` template, run its ``EventScript`` with the VM's
 /// ``EVENT_TYPE_ENTER`` (8) event and report what the script did. Returns the
@@ -6627,7 +6749,8 @@ void apply_dialog_line_node(Dialogue& dialogue, std::uint32_t node) {
 /// simply has nothing to say.
 bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& texts,
                     const AreaObject& object, Dialogue& dialogue, std::string& reason,
-                    const dao::content::PlotFlagQuery& plot_flags = {}) {
+                    const dao::content::PlotFlagQuery& plot_flags = {},
+                    const std::string& conversation_override = {}) {
   if (!object.template_resref.has_value()) {
     reason = "creature has no template";
     return false;
@@ -6643,11 +6766,15 @@ bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& tex
   // point at a ``.dlg``, so accept either and let the field name say which it was.
   const auto& resref = area_template.dialog_resref.has_value() ? area_template.dialog_resref
                                                               : area_template.conversation;
-  if (!resref.has_value() || resref->empty()) {
+  std::string conversation;
+  if (!conversation_override.empty()) {
+    conversation = conversation_override;
+  } else if (!resref.has_value() || resref->empty()) {
     reason = "creature has no dialog resref";
     return false;
+  } else {
+    conversation = *resref;
   }
-  const std::string& conversation = *resref;
   const auto dialog_payload = manager.read(conversation + ".dlg");
   dialogue.file = dao::content::read_dlg_bytes(dialog_payload, conversation);
   const std::string owner = object.tag.value_or(std::string{"OWNER"});
@@ -7422,6 +7549,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   bool cut_hud_requested = false;
   std::string apply_cut_final_name;
   std::vector<std::string> opening_talk_tags;
+  std::vector<std::pair<std::string, int>> plot_overrides;
   int cut_frames = 1;
   double cut_fps = 10.0;
   bool cut_subtitles = false;
@@ -7643,6 +7771,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       opening_talk_tags.push_back(argv[++index]);
     } else if (argument == "--opening-talk-next" && index + 1 < argc) {
       opening_talk_tags.push_back(argv[++index]);
+    } else if (argument == "--plot" && index + 2 < argc) {
+      const std::string guid = argv[++index];
+      const int flag = std::atoi(argv[++index]);
+      plot_overrides.emplace_back(guid, flag);
     } else if (argument == "--cut-time" && index + 1 < argc) {
       cut_time = std::stod(argv[++index]);
     } else if (argument == "--cut-frames" && index + 1 < argc) {
@@ -7849,6 +7981,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       plot_state->words[lower_text(saved_plot.guid)] = saved_plot.words;
     }
   }
+  for (const auto& [guid, flag] : plot_overrides) {
+    const bool applied = plot_state->set_flag(guid, flag, true);
+    std::printf("plot override: %s[%d] = 1%s\n", guid.c_str(), flag,
+                applied ? "" : " (undeclared/persisted flag not written)");
+  }
   const dao::content::PlotFlagQuery plot_flag_lookup =
       [plot_state](const std::string& guid, int flag) {
         return plot_state->get_flag(guid, flag);
@@ -7993,8 +8130,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       try {
         const auto bytes = manager.read_resolution(resolution);
         const auto scene = dao::world::parse_cut(bytes, entry);
+        std::string final_area = scene.area.empty() ? area_name : scene.area;
+        if (final_area.size() < 4 || final_area.substr(final_area.size() - 4) != ".are") {
+          final_area += ".are";
+        }
         const auto placement =
-            dao::world::stage_world_placement(manager, scene.area, scene.stage);
+            dao::world::stage_world_placement(manager, final_area, scene.stage);
         std::size_t applied = 0;
         for (const auto& actor : scene.actors) {
           const std::string target_tag =
@@ -8591,8 +8732,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       if (cut_has_stage) {
         cut_stage_data = std::move(stage);
       }
+      std::string cut_area = scene.area.empty() ? area_name : scene.area;
+      if (cut_area.size() < 4 || cut_area.substr(cut_area.size() - 4) != ".are") {
+        cut_area += ".are";
+      }
       cut_stage_placement =
-          dao::world::stage_world_placement(manager, scene.area, scene.stage);
+          dao::world::stage_world_placement(manager, cut_area, scene.stage);
       cut_sample = dao::world::sample_playback(
           scene, cut_time, cut_has_stage ? &*cut_stage_data : nullptr, cut_stage_placement,
           {}, {}, conversation_turn_offset);
@@ -14564,10 +14709,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       };
       // Right mouse button on a hovered creature (the original explore-mode
       // interaction) opens that exact creature's conversation, not just the nearest one.
-      const auto start_talk_with = [&](const AreaObject& object) {
+      const auto start_talk_with = [&](const AreaObject& object,
+                                       const std::string& conversation_override = {}) {
         std::string reason;
         if (!begin_dialogue(manager, load_texts(), object, dialogue, reason,
-                            plot_flag_lookup)) {
+                            plot_flag_lookup, conversation_override)) {
           std::printf("talk: %s (%s)\n", object.tag.value_or("?").c_str(),
                       reason.empty() ? "no conversation" : reason.c_str());
           std::fflush(stdout);
@@ -14655,6 +14801,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // foot so the free camera never pays for the physics world.
       std::vector<dao::world::TriggerVolume> trigger_volumes;
       std::vector<bool> trigger_inside;
+      std::set<std::string> fired_talk_triggers;
       bool triggers_ready = false;
       std::set<std::size_t> door_object_indices;
       for (const auto& door : doors) {
@@ -16265,9 +16412,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const auto cut_projection = Mat4::multiply(
               make_perspective(cut_fov, cut_aspect, near_plane, far_plane), cut_view);
           draw_scene(cut_projection, eye_render, target_render);
+          bool cut_movie_drawn = false;
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
-          cut_movie_overlay.update(root, *cut_scene_data, cut_play_time, backend,
-                                   cut_audio.get(), render_width, render_height);
+          cut_movie_drawn = cut_movie_overlay.update(
+              root, *cut_scene_data, cut_play_time, backend, cut_audio.get(),
+              render_width, render_height);
 #endif
 
           if (has_cut_scene) {
@@ -16297,8 +16446,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           } else {
             cut_play_last_line = 0;
           }
-          draw_cut_fade_overlay(backend, cut_play_fade, render_width, render_height,
-                                cut_sample->fade_active, cut_sample->fade_colour);
+          // Engine RenderFrame::RenderMovieFrame draws only the movie while a
+          // Bink PlayMovie is playing; framebuffer effects (da_colorfade on
+          // bhn100cs_intro 0-5.2 s) are not applied over it.
+          if (!cut_movie_drawn) {
+            draw_cut_fade_overlay(backend, cut_play_fade, render_width, render_height,
+                                  cut_sample->fade_active, cut_sample->fade_colour);
+          }
           if (dialogue.active() && !no_hud) {
             const bool show_choices = !dialogue_cut_active || dialogue_cut_ended;
             const bool line_visible =
@@ -16668,9 +16822,53 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 std::printf("trigger entered: %s at (%.2f, %.2f)\n",
                             trigger_volumes[index].tag.c_str(), player_x, player_y);
                 std::fflush(stdout);
-                const auto requested = fire_trigger_volume(
-                    manager, area, trigger_volumes[index], area.tag.value_or(area_name),
-                    player_template, plot_state);
+                std::vector<dao::content::AreaTransitionRequest> requested;
+                const auto talk_plan = plan_trigger_talk(
+                    manager, area, trigger_volumes[index], plot_state);
+                if (talk_plan.talk_script) {
+                  const auto& tag = trigger_volumes[index].tag;
+                  if (!talk_plan.active) {
+                    std::printf("    trigger talk: %s inactive (%s)\n", tag.c_str(),
+                                talk_plan.reason.empty() ? "condition" : talk_plan.reason.c_str());
+                  } else if (!talk_plan.repeat && fired_talk_triggers.count(tag) != 0) {
+                    std::printf("    trigger talk: %s repeat disabled, already fired\n",
+                                tag.c_str());
+                  } else if (dialogue.active() || dialogue_cut_active || dialogue_camera_active) {
+                    std::printf("    trigger talk: %s skipped while a conversation is active\n",
+                                tag.c_str());
+                  } else {
+                    for (const auto& [plot_guid, plot_flag] : talk_plan.set_plots) {
+                      const bool applied = plot_state != nullptr &&
+                                           plot_state->set_flag(plot_guid, plot_flag, true);
+                      std::printf("    trigger talk: set plot %s[%d] = 1%s\n", plot_guid.c_str(),
+                                  plot_flag,
+                                  applied ? "" : " (undeclared/persisted flag not written)");
+                    }
+                    const AreaObject* speaker = nullptr;
+                    for (const auto* candidate : creatures) {
+                      if (candidate != nullptr && candidate->tag.has_value() &&
+                          lower_text(*candidate->tag) == lower_text(talk_plan.speaker)) {
+                        speaker = candidate;
+                        break;
+                      }
+                    }
+                    fired_talk_triggers.insert(tag);
+                    if (speaker != nullptr) {
+                      std::printf("    trigger talk: %s speaker=%s%s%s\n", tag.c_str(),
+                                  talk_plan.speaker.c_str(),
+                                  talk_plan.conversation_override.empty() ? "" : " conversation=",
+                                  talk_plan.conversation_override.c_str());
+                      start_talk_with(*speaker, talk_plan.conversation_override);
+                    } else {
+                      std::printf("    trigger talk: %s speaker '%s' not placed in area\n",
+                                  tag.c_str(), talk_plan.speaker.c_str());
+                    }
+                  }
+                } else {
+                  requested = fire_trigger_volume(
+                      manager, area, trigger_volumes[index], area.tag.value_or(area_name),
+                      player_template, plot_state);
+                }
                 for (const auto& request : requested) {
                   if (!request.area.empty() && request.area != "world_map" && transition != nullptr) {
                     transition->requested = true;

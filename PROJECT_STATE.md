@@ -121,6 +121,21 @@ Latest work (phases 42.30–42.35, 44, 45, 46 and 47; details in the Work State 
   44/44 (added dialog-session skipped-line test), pytest 478/17,
   compare_cutplay 10/0, compare_cutscene 0 mismatches.  Details in phase-47
   docs "Follow-up 4" sections.
+  **Follow-up 5 (same phase):** the black opening of `bhn100cs_intro.cut` was
+  the cut's `da_colorfade` drawn over the Bink movie; the movie-only engine
+  render path now skips the fade while a movie frame is drawn (interactive
+  line 61 frame brightness rises 2.4 → 35.7 → 60.5 by t=1.0 s).  Standalone
+  `--cut` and `--apply-cut-final` resolve a cut stage against the current area
+  when the cut's area field is empty, so `25353_m.cut` (`bhn100st_cook`) no
+  longer renders at the origin.  The interactive host now runs
+  `gen00tr_talk` triggers from merged ARE+.utt variables (plot active/inactive
+  gating, speaker, override, repeat-once, plot sets), opening the speaker's
+  conversation; `--plot <guid> <flag>` and `dao-trigger-run --plot` set plot
+  flags for testing.  Verified with `bhn100pt_cook` flag 6 at
+  `bhn100tr_cook_after_dog`: the larder trigger starts cook line 52 and
+  `25353_m.cut`, whose GAD walk-in walks the player/dog into the kitchen;
+  `dog00cr_main` line 200 `25693_m.cut` is the related world-space walk-in.
+  Validation: ctest 44/44, pytest 478/17.
 
 - **In-game pause / save / load / exit menu (phase 46, updated):** `Esc` in the area
   viewer opens the `mainmenu.gfx` pause menu over the paused live frame. Pause
