@@ -172,13 +172,14 @@ void append_opf_soup(CollisionSoup& soup, const ResourceManager& manager,
           if (vertices.empty() || triangles.empty()) {
             continue;
           }
-          dao::physics::BodyDesc desc;
-          desc.shape = dao::physics::BodyShape::mesh;
-          desc.dynamic = false;
-          desc.pose = dao::physics::kIdentityPose;
-          desc.vertices = dao::physics::transform_points(vertices, instance.collision.pose);
-          desc.triangles = std::move(triangles);
-          world->add_body(desc);
+          dao::physics::BodyDesc mesh_desc;
+          mesh_desc.shape = dao::physics::BodyShape::mesh;
+          mesh_desc.dynamic = false;
+          mesh_desc.pose = dao::physics::kIdentityPose;
+          mesh_desc.vertices =
+              dao::physics::transform_points(vertices, instance.collision.pose);
+          mesh_desc.triangles = std::move(triangles);
+          world->add_body(mesh_desc);
           ++fallback_instances;
         }
         if (std::getenv("DAO_COLLISION_DEBUG") != nullptr && fallback_instances > 0) {

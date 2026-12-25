@@ -129,7 +129,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& present_to_window = options.present_to_window;
   auto& debug_options = options.debug_options;
   auto& debug_noclip = options.debug_noclip;
-  auto& fly_camera = options.fly_camera;
   auto& tile_shrink = options.tile_shrink;
   auto& show_markers = options.show_markers;
   auto& dump_every = options.dump_every;
@@ -550,7 +549,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // weaponparts.gda: row id -> skeletal attachment node code (Prop01 = right
     // hand, Prop02 = left hand; column 0x90028895 is read by
     // ActionLinkToActor and AnimBaseWield::AttachWeaponToNode).
-    const auto cut_node_name = [&](int node_id) -> std::string { return resolve_cut_node_name(manager, cut_weapon_part_names, node_id); };
     std::map<std::string, std::vector<std::size_t>> cut_actor_by_tag;
     // Cut actor -> area creature alias established while resolving mapping tags
     // (OWNER is the nearest area creature; plain tags alias their area object).
@@ -600,7 +598,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     }
     std::map<std::string, std::set<std::string>> cut_voice_bank_samples;
     CutFaceResolver cut_faces(manager, root, cut_face_blueprints, cut_face_sets, cut_voice_bank_samples, cut_player_female);
-    const auto voice_sample_in_bank = [&](const std::string& project, const std::string& group) -> bool { return cut_faces.voice_sample_in_bank(project, group); };
     const auto find_cut_actor = [&](const std::string& object_tag)
         -> const dao::world::ActorSample* {
       if (!cut_sample.has_value()) {
@@ -635,7 +632,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       return take_next(cut_actor_by_suffix, cut_actor_suffix_cursor);
     };
     const auto face_blueprint_for = [&](const std::string& requested) -> const dao::world::FxActorBlueprint* { return cut_faces.face_blueprint_for(requested); };
-    const auto face_set_for = [&](const std::string& requested) -> const dao::world::FxAnimSet* { return cut_faces.face_set_for(requested); };
     // A SpeakLine/AnimateFace track's facial animation group and its negative
     // lead-in offset (``FxAnim.start_time`` -> startOffset in
     // FxActorInstance::Tick).  The voice starts when the curve clock reaches 0.
@@ -2231,15 +2227,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             dao::render::placement_matrix(object.position, object.orientation);
         bool is_door = false;
         std::string door_animation;
-        if (const auto animation = placeables.animations.find(
+        if (const auto animation_it = placeables.animations.find(
                 static_cast<std::uint32_t>(*appearance_id));
-            animation != placeables.animations.end()) {
-          std::string lowered = animation->second;
+            animation_it != placeables.animations.end()) {
+          std::string lowered = animation_it->second;
           std::transform(lowered.begin(), lowered.end(), lowered.begin(),
                          [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
           if (lowered.find("door") != std::string::npos) {
             is_door = true;
-            door_animation = animation->second;
+            door_animation = animation_it->second;
           }
         }
         if (is_door) {
@@ -2311,9 +2307,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const float center_y = 0.5F * (door_bounds.minimum[1] + door_bounds.maximum[1]);
           const float center_z = 0.5F * (door_bounds.minimum[2] + door_bounds.maximum[2]);
           door.render_center = {center_x, center_z, -center_y};
-          if (const auto collision = collision_by_object.find(current_object_index);
-              collision != collision_by_object.end()) {
-            door.collision = collision->second;
+          if (const auto collision_it = collision_by_object.find(current_object_index);
+              collision_it != collision_by_object.end()) {
+            door.collision = collision_it->second;
             const double dx = shifted_placement.m[12] - placement.m[12];
             const double dy = shifted_placement.m[13] - placement.m[13];
             const double dz = shifted_placement.m[14] - placement.m[14];
@@ -2832,10 +2828,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                       }
                       std::vector<CharacterPointLight> lights;
                       std::vector<CharacterPointLight> level_lights;
-                      dao::gff4::Value4 root;
-                      root.kind = dao::gff4::ValueKind::struct_value;
-                      root.structure = light_document.top_level;
-                      collect_character_point_lights(root, {0.0F, 0.0F, 0.0F}, lights, target,
+                      dao::gff4::Value4 light_root;
+                      light_root.kind = dao::gff4::ValueKind::struct_value;
+                      light_root.structure = light_document.top_level;
+                      collect_character_point_lights(light_root, {0.0F, 0.0F, 0.0F}, lights, target,
                                                      &level_lights);
                       if (!lights.empty() || !level_lights.empty() || target->has_ambient) {
                         const Mat4 light_world = Mat4::multiply(
@@ -3127,8 +3123,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                      room_scale * tile_shrink_for(model.file, tile_shrink),
                                      stacked_offset(model)));
               std::map<std::string, std::string> suffix_map;
-              for (const auto& entry : hierarchy.submeshes) {
-                suffix_map[entry.name] = entry.suffix;
+              for (const auto& submesh_entry : hierarchy.submeshes) {
+                suffix_map[submesh_entry.name] = submesh_entry.suffix;
               }
               room_suffixes.emplace(mesh_name, suffix_map);
               accumulator.begin_actor();
@@ -3399,9 +3395,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (!dao::world::trigger_contains(volume, route[step][0], route[step][1])) {
             continue;
           }
-          const double distance = std::hypot(route[step][0] - volume.position[0],
+          const double trigger_distance = std::hypot(route[step][0] - volume.position[0],
                                              route[step][1] - volume.position[1]);
-          crossings.push_back({step, distance, volume.tag, volume.template_resref,
+          crossings.push_back({step, trigger_distance, volume.tag, volume.template_resref,
                                volume.position, volume_index});
           break;
         }
@@ -3585,14 +3581,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
         }
         const double nav_distance = static_cast<double>(nav_moved) * kStep;
-        const double distance = static_cast<double>(moved) * kStep;
-        best = std::max(best, distance);
+        const double moved_distance = static_cast<double>(moved) * kStep;
+        best = std::max(best, moved_distance);
         if (moved > 0) {
           ++reachable;
         }
         std::printf(
             "heading %2d %6.2f deg collision %5.2f m (%s) nav %5.2f m end %.3f %.3f floor %.3f\n",
-            heading, angle * 180.0 / 3.14159265358979323846, distance, reason, nav_distance, px,
+            heading, angle * 180.0 / 3.14159265358979323846, moved_distance, reason, nav_distance, px,
             py, pz);
       }
       std::printf("walk-test reachable %d/%d headings, best %.2f m\n", reachable, kHeadings,
@@ -3604,10 +3600,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 << " static scenes " << collision.static_scenes << " triangles "
                 << collision.triangles.size() / 3 << std::endl;
       for (const auto& probe : floor_probes) {
-        const auto height = collision.height_at(probe[0], probe[1]);
-        if (height) {
+        const auto floor_height = collision.height_at(probe[0], probe[1]);
+        if (floor_height) {
           std::printf("floor %.3f %.3f %.3f\n", probe[0], probe[1],
-                      static_cast<double>(*height));
+                      static_cast<double>(*floor_height));
         } else {
           std::printf("floor %.3f %.3f none\n", probe[0], probe[1]);
         }
@@ -3788,8 +3784,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // Frame the target actor, not the whole map: pull back by its own height
       // so the camera never ends up inside its geometry.
       const auto& box = accumulator.actor_bounds[nearest];
-      const float height = std::max(0.5F, box[4] - box[1]);
-      distance = std::max(3.0F, 2.4F * height);
+      const float actor_height = std::max(0.5F, box[4] - box[1]);
+      distance = std::max(3.0F, 2.4F * actor_height);
       // A prop standing next to the target (door, cabinet, brazier) can swallow
       // the camera at that distance, so also clear the objects that surround
       // it: the radius of their bounding boxes around the target centre.
@@ -3868,8 +3864,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       center_x = 0.5F * (box[0] + box[3]);
       center_y = 0.5F * (box[1] + box[4]);
       center_z = 0.5F * (box[2] + box[5]);
-      const float height = std::max(0.5F, box[4] - box[1]);
-      center_z += 0.45F * height;
+      const float actor_height = std::max(0.5F, box[4] - box[1]);
+      center_z += 0.45F * actor_height;
       distance = 0.6F;
       const auto& target_actor =
           *creatures[std::min<std::size_t>(nearest, creatures.size() - 1)];
@@ -3922,10 +3918,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     const auto cut_actor_height = [&](const dao::world::CutActor& actor) -> double { return cut_lookat.cut_actor_height(actor); };
     const auto reset_cut_lookat = [&]() { cut_lookat.reset_cut_lookat(); };
     const auto continue_cut_lookat_to_next_line = [&]() { cut_lookat.continue_cut_lookat_to_next_line(); };
-    const auto setup_cut_bodies_base = [&](const dao::world::PlaybackSample& smp, double sample_time, bool include_face) { cut_lookat.setup_cut_bodies_base(smp, sample_time, include_face); };
-    const auto apply_cut_bodies_with_lookat = [&]() { cut_lookat.apply_cut_bodies_with_lookat(); };
-    const auto sync_cut_ambient_time = [&](double time) { cut_lookat.sync_cut_ambient_time(time); };
-    const auto drive_cut_lookat_at = [&](const dao::world::PlaybackSample& smp, const dao::world::CutScene& scene, double time) { cut_lookat.drive_cut_lookat_at(smp, scene, time); };
     const auto refresh_cut_bodies_final = [&](const dao::world::PlaybackSample& smp, double sample_time) { cut_lookat.refresh_cut_bodies_final(smp, sample_time); };
     const auto simulate_lookat_to = [&](double target_time) { cut_lookat.simulate_lookat_to(target_time); };
     if (cut_requested && cut_sample.has_value() && cut_scene_data.has_value()) {
@@ -4381,9 +4373,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           if (!visible(minimum, maximum)) {
             return false;
           }
-          const float area = std::max(1.0F, max_x - min_x) * std::max(1.0F, max_y - min_y);
-          if (area < best_area) {
-            best_area = area;
+          const float pick_area = std::max(1.0F, max_x - min_x) * std::max(1.0F, max_y - min_y);
+          if (pick_area < best_area) {
+            best_area = pick_area;
             return true;
           }
           return false;
@@ -4460,7 +4452,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const double fx_time =
           std::chrono::duration<double>(std::chrono::steady_clock::now() - fire_clock_start)
               .count();
-      const std::array<float, 3> world_up{0.0F, 1.0F, 0.0F};
+      const std::array<float, 3> fx_world_up{0.0F, 1.0F, 0.0F};
       std::array<float, 3> camera_forward{0.0F, 0.0F, -1.0F};
       {
         const std::array<float, 3> direction{
@@ -4470,9 +4462,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         camera_forward = fx_normalise(direction);
       }
       std::array<float, 3> camera_right{
-          camera_forward[1] * world_up[2] - camera_forward[2] * world_up[1],
-          camera_forward[2] * world_up[0] - camera_forward[0] * world_up[2],
-          camera_forward[0] * world_up[1] - camera_forward[1] * world_up[0]};
+          camera_forward[1] * fx_world_up[2] - camera_forward[2] * fx_world_up[1],
+          camera_forward[2] * fx_world_up[0] - camera_forward[0] * fx_world_up[2],
+          camera_forward[0] * fx_world_up[1] - camera_forward[1] * fx_world_up[0]};
       camera_right = fx_normalise(camera_right);
       if (std::abs(camera_right[0]) + std::abs(camera_right[1]) +
               std::abs(camera_right[2]) <
@@ -4533,7 +4525,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                            fx.local_offset[2] + spawn[2]};
           const auto position = fx_transform_point(fx.world, local);
           std::array<float, 3> right = camera_right;
-          std::array<float, 3> up = world_up;
+          std::array<float, 3> up = fx_world_up;
           if (fx.oriented) {
             const auto rotated_right = fx_rotate(fx.local_rotation, {1.0F, 0.0F, 0.0F});
             const auto rotated_up = fx_rotate(fx.local_rotation, {0.0F, 0.0F, 1.0F});
@@ -4543,20 +4535,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           // Curve 6041 is the Y/height scale and 6042 is the X/width scale:
           // sun-beam cards are tall (6x) and narrow (1x) and the emitter
           // rotation tilts them into diagonal shafts.
-          const float width = fx.base_width * scale_x * fx.scale;
-          const float height =
+          const float card_width = fx.base_width * scale_x * fx.scale;
+          const float card_height =
               fx.base_height * scale_y * fx.scale * (fog_cards ? 0.38F : 1.0F);
           // Centred cards shift down by half their height; bottom-anchored
           // lamps/fog keep the quad base on the emitter.
           const float anchor_shift =
-              (fx.bottom_anchor || fog_cards) ? 0.0F : -0.5F * height;
+              (fx.bottom_anchor || fog_cards) ? 0.0F : -0.5F * card_height;
           Mat4 billboard;
-          billboard.m[0] = right[0] * width;
-          billboard.m[1] = right[1] * width;
-          billboard.m[2] = right[2] * width;
-          billboard.m[4] = up[0] * height;
-          billboard.m[5] = up[1] * height;
-          billboard.m[6] = up[2] * height;
+          billboard.m[0] = right[0] * card_width;
+          billboard.m[1] = right[1] * card_width;
+          billboard.m[2] = right[2] * card_width;
+          billboard.m[4] = up[0] * card_height;
+          billboard.m[5] = up[1] * card_height;
+          billboard.m[6] = up[2] * card_height;
           billboard.m[8] = camera_forward[0] * fx.scale;
           billboard.m[9] = camera_forward[1] * fx.scale;
           billboard.m[10] = camera_forward[2] * fx.scale;
@@ -4702,9 +4694,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   }
                 }
               }
-              auto* target = reduced.rgba.data() + (static_cast<std::size_t>(y) * width + x) * 4;
+              auto* pixel_target = reduced.rgba.data() + (static_cast<std::size_t>(y) * width + x) * 4;
               for (int channel = 0; channel < 4; ++channel) {
-                target[channel] =
+                pixel_target[channel] =
                     static_cast<std::uint8_t>(sums[channel] / (supersample * supersample));
               }
             }
@@ -5288,7 +5280,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           const auto it = bodies_by_tag.find(lower_text(tag));
           return it == bodies_by_tag.end() ? nullptr : it->second;
         };
-        std::size_t bound = 0;
         for (std::size_t index = 0; index < loaded.actors.size(); ++index) {
           const auto& actor = loaded.actors[index];
           const std::string tag = lower_text(actor.tag);
@@ -5329,7 +5320,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               bind_face_rig(*body, *blueprint);
             }
           }
-          ++bound;
         }
         // Dialogue line cuts also contain cut-only static model actors (e.g.
         // bhn000ip_door_double / PLC_DbFerDrB_01_0 in bhn100cs_intro inside the
@@ -5381,10 +5371,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 if (!channel.rotation) {
                   continue;
                 }
-                const std::string node =
+                const std::string channel_node =
                     lower_text(dao::world::channel_node_name(channel.name));
                 for (const auto& submesh : hierarchy.submeshes) {
-                  if (lower_text(submesh.name) == node) {
+                  if (lower_text(submesh.name) == channel_node) {
                     rigid_animated = true;
                     break;
                   }
@@ -5428,9 +5418,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                              leaf.tint_mask));
               const std::string lowered_name = lower_text(submesh.name);
               float hinge_x = 0.0F;
-              for (const auto& node : hierarchy.submeshes) {
-                if (lower_text(node.name) == lowered_name) {
-                  hinge_x = node.translation[0];
+              for (const auto& submesh_node : hierarchy.submeshes) {
+                if (lower_text(submesh_node.name) == lowered_name) {
+                  hinge_x = submesh_node.translation[0];
                   break;
                 }
               }
@@ -5550,11 +5540,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         if (!dialogue.active()) {
           return false;
         }
-        const std::size_t count = dialogue.session->choices().size();
-        if (count == 0) {
+        const std::size_t choice_count = dialogue.session->choices().size();
+        if (choice_count == 0) {
           return false;
         }
-        if (count == 1) {
+        if (choice_count == 1) {
           const auto texts = dialogue.session->choice_texts();
           return !texts.empty() && !texts[0].empty() && texts[0] != "(continue)";
         }
@@ -5714,7 +5704,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         const std::size_t node = dialogue.session->node();
         std::array<double, 3> obj_pos = player_pos;
-        std::array<double, 3> forward{-std::sin(player_yaw), std::cos(player_yaw), 0.0};
+        std::array<double, 3> dialog_forward{-std::sin(player_yaw), std::cos(player_yaw), 0.0};
         std::string speaker = "player";
         if (node < dialogue.file.lines.size()) {
           speaker = lower_text(dialogue.file.lines[node].speaker);
@@ -5729,24 +5719,24 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             }
             obj_pos = object->position;
             const auto& q = object->orientation;
-            forward = {2.0 * (q[0] * q[1] - q[3] * q[2]),
+            dialog_forward = {2.0 * (q[0] * q[1] - q[3] * q[2]),
                        1.0 - 2.0 * (q[0] * q[0] + q[2] * q[2]),
                        2.0 * (q[2] * q[1] + q[0] * q[3])};
-            const double length = std::sqrt(forward[0] * forward[0] + forward[1] * forward[1] +
-                                            forward[2] * forward[2]);
+            const double length = std::sqrt(dialog_forward[0] * dialog_forward[0] + dialog_forward[1] * dialog_forward[1] +
+                                            dialog_forward[2] * dialog_forward[2]);
             if (length > 1.0e-6) {
-              forward[0] /= length;
-              forward[1] /= length;
-              forward[2] /= length;
+              dialog_forward[0] /= length;
+              dialog_forward[1] /= length;
+              dialog_forward[2] /= length;
             } else {
-              forward = {0.0, 1.0, 0.0};
+              dialog_forward = {0.0, 1.0, 0.0};
             }
             break;
           }
         }
         // Creature::EyesLocal: use the skeleton eye hook/model space eye when
         // available, otherwise the engine default height (1.75).
-        std::array<double, 3> eye = {obj_pos[0], obj_pos[1], obj_pos[2] + 1.75};
+        std::array<double, 3> dialog_eye = {obj_pos[0], obj_pos[1], obj_pos[2] + 1.75};
         for (auto& body : animated_actors) {
           if (!body || lower_text(body->source_tag) != speaker) {
             continue;
@@ -5782,14 +5772,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             const std::array<float, 3> eye_render = transform_point(body->home_world, *eye_model);
             const std::array<double, 3> eye_area{eye_render[0], -eye_render[2], eye_render[1]};
             if (eye_area[2] > obj_pos[2] + 0.5 && eye_area[2] < obj_pos[2] + 2.6) {
-              eye = eye_area;
+              dialog_eye = eye_area;
             }
           }
           break;
         }
-        const std::array<double, 3> eye_vec{eye[0] - obj_pos[0], eye[1] - obj_pos[1],
-                                            eye[2] - obj_pos[2]};
-        std::array<double, 3> offset{forward[0] * 0.9, forward[1] * 0.9, 0.0};
+        const std::array<double, 3> eye_vec{dialog_eye[0] - obj_pos[0],
+                                            dialog_eye[1] - obj_pos[1],
+                                            dialog_eye[2] - obj_pos[2]};
+        std::array<double, 3> offset{dialog_forward[0] * 0.9, dialog_forward[1] * 0.9, 0.0};
         // GetCameraPartner returns the controlled hero/creature (the player body
         // in walk mode). Stage the camera toward the partner from the speaker's
         // eye; a zero vector falls back to the speaker facing vector.
@@ -5810,19 +5801,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         std::array<double, 3> look{eye_vec[0], eye_vec[1], eye_vec[2] - 0.06};
         look[0] += planar[0] * 0.00060915947 + planar[1] * 0.034899496;
         look[1] += planar[1] * 0.00060915947 - planar[0] * 0.034899496;
-        const std::array<double, 3> target{obj_pos[0] + look[0], obj_pos[1] + look[1],
-                                           obj_pos[2] + look[2]};
+        const std::array<double, 3> dialog_target{obj_pos[0] + look[0], obj_pos[1] + look[1],
+                                                  obj_pos[2] + look[2]};
         if (std::getenv("DAO_DLG_CAM_DEBUG") != nullptr) {
           std::fprintf(stderr,
                        "dialog cam speaker='%s' obj=(%.2f,%.2f,%.2f) fwd=(%.2f,%.2f,%.2f) "
                        "player=(%.2f,%.2f,%.2f) eye=(%.2f,%.2f,%.2f) cam=(%.2f,%.2f,%.2f) "
                        "target=(%.2f,%.2f,%.2f)\n",
-                       speaker.c_str(), obj_pos[0], obj_pos[1], obj_pos[2], forward[0],
-                       forward[1], forward[2], player_x, player_y, player_z, eye[0], eye[1],
-                       eye[2], camera[0], camera[1], camera[2], target[0], target[1], target[2]);
+                       speaker.c_str(), obj_pos[0], obj_pos[1], obj_pos[2], dialog_forward[0],
+                       dialog_forward[1], dialog_forward[2], player_x, player_y, player_z,
+                       dialog_eye[0], dialog_eye[1], dialog_eye[2], camera[0], camera[1],
+                       camera[2], dialog_target[0], dialog_target[1], dialog_target[2]);
         }
-        return {camera[0], camera[1], camera[2], target[0], target[1], target[2],
-                fallback_fov};
+        return {camera[0], camera[1], camera[2], dialog_target[0], dialog_target[1],
+                dialog_target[2], fallback_fov};
       };
       // Starting a conversation needs the player's position, which the walk logic owns;
       // the lambda reads it at call time.
@@ -6241,7 +6233,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
       };
       const auto build_save_game = [&]() -> std::optional<dao::content::SaveGame> {
-        dao::content::SaveGame output;
+        dao::content::SaveGame save_game;
         const std::string template_lower = lower_text(player_template);
         std::string gender = hero_gender;
         if (gender.empty()) {
@@ -6262,28 +6254,28 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         const std::int32_t class_id =
             hero_class == "mage" ? 3 : (hero_class == "rogue" ? 2 : 1);
         if (loaded_save) {
-          output = *loaded_save;
+          save_game = *loaded_save;
         } else {
           // Brand-new session: there is no base save to patch, so build the
           // complete model from the live area, player and plot state.
-          output.version_build = 13263;
-          output.version_internal = 1;
-          output.cheat_used = false;
-          output.campaign_resource = "single player";
-          output.party_leader_id = 130;
-          output.selected_character_id = 130;
-          output.money = 0;
-          output.player.template_resref = "default_player";
-          output.player.object_id = 130;
-          output.player.name = current_character_name;
-          output.player.name_strref = 0;
-          output.player.active = true;
-          output.player.appearance_type = 0;
-          output.player.appearance_gender = gender_id;
-          output.player.sound_set =
+          save_game.version_build = 13263;
+          save_game.version_internal = 1;
+          save_game.cheat_used = false;
+          save_game.campaign_resource = "single player";
+          save_game.party_leader_id = 130;
+          save_game.selected_character_id = 130;
+          save_game.money = 0;
+          save_game.player.template_resref = "default_player";
+          save_game.player.object_id = 130;
+          save_game.player.name = current_character_name;
+          save_game.player.name_strref = 0;
+          save_game.player.active = true;
+          save_game.player.appearance_type = 0;
+          save_game.player.appearance_gender = gender_id;
+          save_game.player.sound_set =
               std::string("ss_pc_") + (female ? "f" : "m") + race + "_wise";
-          output.player.map_zoom = 1.0;
-          output.player.map_legend = 0;
+          save_game.player.map_zoom = 1.0;
+          save_game.player.map_legend = 0;
           dao::content::SavedArea saved_area;
           saved_area.resref = area_name;
           saved_area.object_id = 7;
@@ -6334,7 +6326,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               saved_area.waypoints.push_back(std::move(saved));
             }
           }
-          output.areas.push_back(std::move(saved_area));
+          save_game.areas.push_back(std::move(saved_area));
           for (const auto& [key, definition] : plot_table->entries) {
             dao::content::SavedPlotFlag saved;
             saved.guid = !definition.guid.empty() ? definition.guid : key;
@@ -6344,29 +6336,29 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             } else {
               saved.words = definition.flags_words;
             }
-            output.plot_flags.push_back(std::move(saved));
+            save_game.plot_flags.push_back(std::move(saved));
           }
         }
-        output.player.position = {player_x, player_y, player_z};
-        output.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5),
+        save_game.player.position = {player_x, player_y, player_z};
+        save_game.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5),
                                      std::cos(player_yaw * 0.5)};
-        output.player.active = true;
-        output.player.time_played = static_cast<std::int32_t>(current_time_played());
-        if (output.player.name.empty()) {
-          output.player.name = current_character_name;
+        save_game.player.active = true;
+        save_game.player.time_played = static_cast<std::int32_t>(current_time_played());
+        if (save_game.player.name.empty()) {
+          save_game.player.name = current_character_name;
         }
-        if (output.player.sound_set.empty()) {
-          output.player.sound_set =
+        if (save_game.player.sound_set.empty()) {
+          save_game.player.sound_set =
               std::string("ss_pc_") + (female ? "f" : "m") + race + "_wise";
         }
-        for (auto& entry : output.plot_flags) {
+        for (auto& entry : save_game.plot_flags) {
           const auto found = plot_state->words.find(lower_text(entry.guid));
           if (found != plot_state->words.end()) {
             entry.words = found->second;
           }
         }
-        if (!output.areas.empty()) {
-          auto& placeables = output.areas.front().placeables;
+        if (!save_game.areas.empty()) {
+          auto& placeables = save_game.areas.front().placeables;
           for (const auto& door : doors) {
             if (door.object_index >= area.objects.size()) {
               continue;
@@ -6398,7 +6390,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
           // Persist runtime object moves (cutscene FinalPos/FinalOri, script
           // moves) that changed area rows compared with the loaded save.
-          for (auto& saved : output.areas.front().creatures) {
+          for (auto& saved : save_game.areas.front().creatures) {
             if (saved.tag.empty()) {
               continue;
             }
@@ -6457,8 +6449,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         if (metadata.module_override_list.empty()) {
           metadata.module_override_list = "SP;";
         }
-        output.metadata = metadata;
-        return output;
+        save_game.metadata = metadata;
+        return save_game;
       };
       const auto clear_pause_hover = [&]() {
         game_menu.pause_hover = -1;
@@ -6467,8 +6459,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       };
       const auto open_save_screen = [&]() {
         try {
-          const auto root = dao::content::portable_documents_root();
-          const auto slots = dao::content::discover_save_slots(root);
+          const auto documents_root = dao::content::portable_documents_root();
+          const auto slots = dao::content::discover_save_slots(documents_root);
           save_menu_state.populate_for_save(slots, current_character_folder,
                                             current_character_name,
                                             current_area_display_name(),
@@ -6485,8 +6477,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       };
       const auto open_load_screen = [&]() {
         try {
-          const auto root = dao::content::portable_documents_root();
-          const auto slots = dao::content::discover_save_slots(root);
+          const auto documents_root = dao::content::portable_documents_root();
+          const auto slots = dao::content::discover_save_slots(documents_root);
           // Saves belong to the character that created them: the in-game load
           // list only offers this character's own slots.
           std::vector<dao::content::SaveSlotInfo> own;
@@ -6506,10 +6498,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         std::fflush(stdout);
       };
-      const auto open_name_prompt = [&](bool new_slot, const std::filesystem::path& target,
+      const auto open_name_prompt = [&](bool new_slot, const std::filesystem::path& target_path,
                                         const std::string& default_name, bool overwrite) {
         pending_save_new = new_slot;
-        pending_save_slot = target.string();
+        pending_save_slot = target_path.string();
         game_menu.name_input = default_name;
         game_menu.overwrite_prompt = overwrite;
         game_menu.modal_focus = 0;
@@ -6523,8 +6515,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         std::fflush(stdout);
       };
       const auto next_manual_slot = [&]() -> std::string {
-        const auto root = dao::content::portable_documents_root();
-        const auto saves_dir = root / "Characters" / current_character_folder / "Saves";
+        const auto documents_root = dao::content::portable_documents_root();
+        const auto saves_dir = documents_root / "Characters" / current_character_folder / "Saves";
         int maximum = 0;
         std::error_code error;
         if (std::filesystem::is_directory(saves_dir, error)) {
@@ -6549,16 +6541,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         return "Slot_" + std::to_string(maximum + 1);
       };
       const auto perform_save = [&]() {
-        std::filesystem::path target;
+        std::filesystem::path target_path;
         if (pending_save_new || pending_save_slot.empty()) {
-          const auto root = dao::content::portable_documents_root();
-          target = dao::content::portable_save_path(current_character_folder,
-                                                    next_manual_slot(), root);
+          const auto documents_root = dao::content::portable_documents_root();
+          target_path = dao::content::portable_save_path(current_character_folder,
+                                                         next_manual_slot(), documents_root);
         } else {
-          target = pending_save_slot;
+          target_path = pending_save_slot;
         }
         std::error_code error;
-        std::filesystem::create_directories(target.parent_path(), error);
+        std::filesystem::create_directories(target_path.parent_path(), error);
         auto model = build_save_game();
         if (!model) {
           std::printf("menu: cannot build save model\n");
@@ -6572,29 +6564,29 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           std::size_t written = 0;
           bool xml_copied = false;
           if (from_scratch) {
-            written = dao::content::write_new_save(target, {}, *model, metadata);
+            written = dao::content::write_new_save(target_path, {}, *model, metadata);
           } else {
             const std::filesystem::path base =
-                load_save_path.empty() ? target : std::filesystem::path(load_save_path);
-            written = dao::content::write_save(base, target, *model);
+                load_save_path.empty() ? target_path : std::filesystem::path(load_save_path);
+            written = dao::content::write_save(base, target_path, *model);
             // Keep the sibling .met in sync with the typed save name and
             // current area/time while preserving the base's other metadata.
             const auto meta_bytes = dao::content::build_metadata_bytes(metadata);
-            std::ofstream meta_handle(target.string() + ".met",
+            std::ofstream meta_handle(target_path.string() + ".met",
                                       std::ios::binary | std::ios::trunc);
             if (meta_handle) {
               meta_handle.write(reinterpret_cast<const char*>(meta_bytes.data()),
                                 static_cast<std::streamsize>(meta_bytes.size()));
             }
-            xml_copied = dao::content::copy_character_xml_for(base, target);
+            xml_copied = dao::content::copy_character_xml_for(base, target_path);
           }
           if (from_scratch) {
             // The session now has a base save for subsequent overwrites.
             loaded_save = *model;
-            load_save_path = target.string();
+            load_save_path = target_path.string();
           }
           std::printf("menu: saving '%s' -> %s (%zu bytes, %s save, character XML %s)\n",
-                      game_menu.name_input.c_str(), target.string().c_str(), written,
+                      game_menu.name_input.c_str(), target_path.string().c_str(), written,
                       from_scratch ? "new from-scratch" : "patched",
                       xml_copied ? "copied" : "not present");
           std::fflush(stdout);
@@ -7213,18 +7205,18 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         // First runtime save writer: patch the loaded base save with the
         // current player pose, persisted plot words and door states.  `.met`
         // is copied by write_save; unsupported string changes stay untouched.
-        auto output = *loaded_save;
-        output.player.position = {player_x, player_y, player_z};
-        output.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5),
+        auto saved_game = *loaded_save;
+        saved_game.player.position = {player_x, player_y, player_z};
+        saved_game.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5),
                                      std::cos(player_yaw * 0.5)};
-        for (auto& entry : output.plot_flags) {
+        for (auto& entry : saved_game.plot_flags) {
           const auto found = plot_state->words.find(lower_text(entry.guid));
           if (found != plot_state->words.end()) {
             entry.words = found->second;
           }
         }
-        if (!output.areas.empty()) {
-          auto& placeables = output.areas.front().placeables;
+        if (!saved_game.areas.empty()) {
+          auto& placeables = saved_game.areas.front().placeables;
           for (const auto& door : doors) {
             if (door.object_index >= area.objects.size()) {
               continue;
@@ -7256,7 +7248,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
           // Persist runtime object moves (cutscene FinalPos/FinalOri, script
           // moves) that changed area rows compared with the loaded save.
-          for (auto& saved : output.areas.front().creatures) {
+          for (auto& saved : saved_game.areas.front().creatures) {
             if (saved.tag.empty()) {
               continue;
             }
@@ -7295,9 +7287,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             if (slash == std::string::npos || slash == 0 || slash + 1 >= save_slot.size()) {
               std::cerr << "dao-area-view: --save-slot expects <character>/<slot>\n";
             } else {
-              const auto root = dao::content::portable_documents_root();
+              const auto documents_root = dao::content::portable_documents_root();
               output_path = dao::content::portable_save_path(
-                  save_slot.substr(0, slash), save_slot.substr(slash + 1), root);
+                  save_slot.substr(0, slash), save_slot.substr(slash + 1), documents_root);
               std::error_code error;
               std::filesystem::create_directories(output_path.parent_path(), error);
               portable_slot = true;
@@ -7305,7 +7297,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
           if (!output_path.empty()) {
             const auto written =
-                dao::content::write_save(load_save_path, output_path, output);
+                dao::content::write_save(load_save_path, output_path, saved_game);
             if (portable_slot) {
               const bool xml_copied =
                   dao::content::copy_character_xml_for(load_save_path, output_path);
@@ -7426,9 +7418,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
               }
             }
           }
-          auto* target = reduced.rgba.data() + (static_cast<std::size_t>(y) * width + x) * 4;
+          auto* pixel_target = reduced.rgba.data() + (static_cast<std::size_t>(y) * width + x) * 4;
           for (int channel = 0; channel < 4; ++channel) {
-            target[channel] =
+            pixel_target[channel] =
                 static_cast<std::uint8_t>(sums[channel] / (supersample * supersample));
           }
         }
