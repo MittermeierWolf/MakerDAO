@@ -161,10 +161,12 @@ Latest work (phases 42.30–42.35, 44, 45, 46 and 47; details in the Work State 
   17,610 to ~10,000 lines; details in `docs/native/phase-48-viewer-modules.md`.
   Follow-up moved CLI options (`viewer/options`), ambient/idle pattern resolution
   (`viewer/ambient`) and cut lookup helpers (`viewer/cut_binding`) out as well;
-  `dao-area-view.cpp` is now 9,438 lines.  Remaining shell internals (cut binder
-  state machine, interactive event loop) still share the coroutine's local state
-  and need a state-owned `ViewerSession` rewrite.  Validation: clean build,
-  ctest 44/44, pytest 478 passed / 17 skipped, interactive smoke 0.
+  `dao-area-view.cpp` was 9,438 lines, then the cut face resolver, pose/layer
+  binder, LookAt simulation runtime and cut weapon spawner moved into
+  `viewer/cut_binding`, bringing it to 8,600 lines.  Area/entity setup and the
+  interactive event loop still share the coroutine's local state and need a
+  state-owned `ViewerSession` rewrite.  Validation: clean build, ctest 44/44,
+  pytest 478 passed / 17 skipped, interactive smoke 0.
 
 - **In-game pause / save / load / exit menu (phase 46, updated):** `Esc` in the area
   viewer opens the `mainmenu.gfx` pause menu over the paused live frame. Pause
