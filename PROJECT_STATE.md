@@ -122,7 +122,7 @@ Goal: keep `native/tools/dao-area-view.cpp` as CLI/area wiring and
 `run_area_view` orchestration; reusable viewer subsystems live in
 `native/src/viewer/` and compile into `dao-area-view-lib`.
 
-Current status: `dao-area-view.cpp` is 6,846 lines (down from 17,610).
+Current status: `dao-area-view.cpp` is 6,649 lines (down from 17,610).
 Moved modules: options/CLI, support/common, audio + Bink movies, LookAt solver,
 material/DDS, effects/sky, scene geometry/Accumulator, appearance/face shading,
 room layouts/lightmaps, camera, lighting, collision/walk body, triggers, actors/door
@@ -132,8 +132,9 @@ patterns, cut lookup/face/pose/LookAt runtime/weapon spawning (including
 the 1,588-line interactive event loop (`viewer/interactive_loop.hpp` template over
 an `InteractiveContext` of reference fields bound inside `run_area_view`),
 still-frame presentation (`viewer/still_frame.hpp/.cpp`), cut role-setup
-(`viewer/cut_roles.hpp/.cpp`), and area/placed-entity loading
-(`viewer/area_load.hpp/.cpp`).
+(`viewer/cut_roles.hpp/.cpp`), area/placed-entity loading
+(`viewer/area_load.hpp/.cpp`), and menu save-snapshot construction
+(`viewer/save_snapshot.hpp/.cpp`).
 
 Remaining in `run_area_view`: CLI validation, dialogue/menu lambda wiring and
 frame setup. Details:

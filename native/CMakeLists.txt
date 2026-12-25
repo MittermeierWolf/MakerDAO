@@ -354,6 +354,7 @@ if(SDL2_FOUND)
     src/viewer/area_load.cpp
     src/viewer/cut_binding.cpp
     src/viewer/cut_roles.cpp
+    src/viewer/save_snapshot.cpp
     src/viewer/still_frame.cpp
   )
   target_include_directories(dao-area-view-lib PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

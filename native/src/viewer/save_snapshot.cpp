@@ -1,0 +1,241 @@
+#include "viewer/save_snapshot.hpp"
+
+namespace dao::viewer {
+
+std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& input) {
+  const std::vector<AreaObject>& area_objects = *input.area_objects;
+  const std::string& area_name = *input.area_name;
+  const std::optional<dao::content::SaveGame>& loaded_save = *input.loaded_save;
+  const std::string& player_template = *input.player_template;
+  const std::string& hero_gender = *input.hero_gender;
+  const std::string& hero_race = *input.hero_race;
+  const std::string& hero_class = *input.hero_class;
+  const std::shared_ptr<dao::content::PlotTable>& plot_table = *input.plot_table;
+  const std::shared_ptr<dao::content::PlotState>& plot_state = *input.plot_state;
+  const std::vector<DoorBody>& doors = *input.doors;
+  const std::string& current_character_name = *input.character_name;
+  const std::string& current_area_display_name = *input.area_display_name;
+  const std::string& save_name = *input.save_name;
+  const double player_x = input.player_x;
+  const double player_y = input.player_y;
+  const double player_z = input.player_z;
+  const double player_yaw = input.player_yaw;
+  const std::int32_t current_time_played = input.time_played;
+  dao::content::SaveGame save_game;
+  const std::string template_lower = lower_text(player_template);
+  std::string gender = hero_gender;
+  if (gender.empty()) {
+    gender = (template_lower.find("_f") != std::string::npos ||
+              template_lower.find("female") != std::string::npos)
+                 ? "female"
+                 : "male";
+  }
+  std::string race = hero_race;
+  if (race.empty()) {
+    race = template_lower.find("dwarf") != std::string::npos
+               ? "dwarf"
+               : (template_lower.find("elf") != std::string::npos ? "elf" : "human");
+  }
+  const bool female = gender == "female";
+  const std::int32_t race_id = race == "dwarf" ? 1 : (race == "elf" ? 2 : 3);
+  const std::int32_t gender_id = female ? 2 : 1;
+  const std::int32_t class_id = hero_class == "mage" ? 3 : (hero_class == "rogue" ? 2 : 1);
+  if (loaded_save) {
+    save_game = *loaded_save;
+  } else {
+    // Brand-new session: there is no base save to patch, so build the
+    // complete model from the live area, player and plot state.
+    save_game.version_build = 13263;
+    save_game.version_internal = 1;
+    save_game.cheat_used = false;
+    save_game.campaign_resource = "single player";
+    save_game.party_leader_id = 130;
+    save_game.selected_character_id = 130;
+    save_game.money = 0;
+    save_game.player.template_resref = "default_player";
+    save_game.player.object_id = 130;
+    save_game.player.name = current_character_name;
+    save_game.player.name_strref = 0;
+    save_game.player.active = true;
+    save_game.player.appearance_type = 0;
+    save_game.player.appearance_gender = gender_id;
+    save_game.player.sound_set = std::string("ss_pc_") + (female ? "f" : "m") + race + "_wise";
+    save_game.player.map_zoom = 1.0;
+    save_game.player.map_legend = 0;
+    dao::content::SavedArea saved_area;
+    saved_area.resref = area_name;
+    saved_area.object_id = 7;
+    saved_area.min_creature_importance = 1;
+    for (std::size_t index = 0; index < area_objects.size(); ++index) {
+      const auto& object = area_objects[index];
+      if (!object.template_resref.has_value()) {
+        continue;
+      }
+      const std::int32_t object_id = static_cast<std::int32_t>(1000 + index);
+      if (object.kind == "creature") {
+        dao::content::SavedCreature saved;
+        saved.template_resref = *object.template_resref;
+        saved.position = object.position;
+        saved.orientation = object.orientation;
+        saved.object_id = object_id;
+        saved.active = object.active.value_or(true);
+        saved.tag = object.tag.value_or("");
+        saved.plot = false;
+        saved.health = 0;
+        saved.max_health = 0;
+        saved.rank = 0;
+        saved.group_id = static_cast<std::int32_t>(object.group.value_or(0));
+        saved.team_id = 0;
+        saved_area.creatures.push_back(std::move(saved));
+      } else if (object.kind == "placeable") {
+        dao::content::SavedPlaceable saved;
+        saved.template_resref = *object.template_resref;
+        saved.position = object.position;
+        saved.orientation = object.orientation;
+        saved.object_id = object_id;
+        saved.state = static_cast<std::int32_t>(object.initial_state.value_or(0));
+        saved.usable = true;
+        saved.active = object.active.value_or(true);
+        saved.tag = object.tag.value_or("");
+        saved.plot = false;
+        saved_area.placeables.push_back(std::move(saved));
+      } else if (object.kind == "waypoint") {
+        dao::content::SavedWaypoint saved;
+        saved.tag = object.tag.value_or("");
+        saved.position = object.position;
+        saved.orientation = object.orientation;
+        saved.object_id = object_id;
+        saved.active = true;
+        saved.map_note = false;
+        saved.map_note_enabled = false;
+        saved.map_note_type = 0;
+        saved_area.waypoints.push_back(std::move(saved));
+      }
+    }
+    save_game.areas.push_back(std::move(saved_area));
+    for (const auto& [key, definition] : plot_table->entries) {
+      dao::content::SavedPlotFlag saved;
+      saved.guid = !definition.guid.empty() ? definition.guid : key;
+      const auto found = plot_state->words.find(key);
+      if (found != plot_state->words.end()) {
+        saved.words = found->second;
+      } else {
+        saved.words = definition.flags_words;
+      }
+      save_game.plot_flags.push_back(std::move(saved));
+    }
+  }
+  save_game.player.position = {player_x, player_y, player_z};
+  save_game.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5), std::cos(player_yaw * 0.5)};
+  save_game.player.active = true;
+  save_game.player.time_played = static_cast<std::int32_t>(current_time_played);
+  if (save_game.player.name.empty()) {
+    save_game.player.name = current_character_name;
+  }
+  if (save_game.player.sound_set.empty()) {
+    save_game.player.sound_set = std::string("ss_pc_") + (female ? "f" : "m") + race + "_wise";
+  }
+  for (auto& entry : save_game.plot_flags) {
+    const auto found = plot_state->words.find(lower_text(entry.guid));
+    if (found != plot_state->words.end()) {
+      entry.words = found->second;
+    }
+  }
+  if (!save_game.areas.empty()) {
+    auto& placeables = save_game.areas.front().placeables;
+    for (const auto& door : doors) {
+      if (door.object_index >= area_objects.size()) {
+        continue;
+      }
+      const auto& object = area_objects[door.object_index];
+      if (!object.template_resref) {
+        continue;
+      }
+      const std::string wanted = lower_text(*object.template_resref);
+      for (auto& saved : placeables) {
+        if (lower_text(saved.template_resref) != wanted) {
+          continue;
+        }
+        const double dx = saved.position[0] - object.position[0];
+        const double dy = saved.position[1] - object.position[1];
+        const double dz = saved.position[2] - object.position[2];
+        if (dx * dx + dy * dy + dz * dz > 0.02 * 0.02) {
+          continue;
+        }
+        const std::int32_t previous = saved.state;
+        saved.state = door.locked ? 1 : (door.open ? 2 : 0);
+        saved.usable = door.useable;
+        saved.active = true;
+        if (!door.useable && previous >= 3) {
+          saved.state = previous;
+        }
+        break;
+      }
+    }
+    // Persist runtime object moves (cutscene FinalPos/FinalOri, script
+    // moves) that changed area rows compared with the loaded save.
+    for (auto& saved : save_game.areas.front().creatures) {
+      if (saved.tag.empty()) {
+        continue;
+      }
+      const std::string wanted_tag = lower_text(saved.tag);
+      for (const auto& object : area_objects) {
+        if (object.kind != "creature" || !object.tag.has_value() ||
+            lower_text(*object.tag) != wanted_tag) {
+          continue;
+        }
+        saved.position = object.position;
+        saved.orientation = object.orientation;
+        break;
+      }
+    }
+    for (auto& saved : placeables) {
+      if (saved.tag.empty()) {
+        continue;
+      }
+      const std::string wanted_tag = lower_text(saved.tag);
+      for (const auto& object : area_objects) {
+        if (object.kind != "placeable" || !object.tag.has_value() ||
+            lower_text(*object.tag) != wanted_tag) {
+          continue;
+        }
+        saved.position = object.position;
+        saved.orientation = object.orientation;
+        break;
+      }
+    }
+  }
+  // Metadata (.met): preserve existing story/module text when overwriting
+  // a discovered save; a brand-new session derives its identity from the
+  // origin/hero inputs and the current area.
+  dao::content::SaveMetadata metadata;
+  if (loaded_save && loaded_save->metadata) {
+    metadata = *loaded_save->metadata;
+  } else {
+    metadata.level = 1;
+    metadata.class_id = class_id;
+    metadata.gender = gender_id;
+    metadata.race = race_id;
+    metadata.background = 5;
+    metadata.name = current_character_name;
+    metadata.module_list = "single player;";
+    metadata.module_override_list = "SP;";
+  }
+  metadata.area_name = current_area_display_name;
+  metadata.time_played = current_time_played;
+  if (metadata.name.empty()) {
+    metadata.name = current_character_name;
+  }
+  metadata.save_name = save_name;
+  if (metadata.module_list.empty()) {
+    metadata.module_list = "single player;";
+  }
+  if (metadata.module_override_list.empty()) {
+    metadata.module_override_list = "SP;";
+  }
+  save_game.metadata = metadata;
+  return save_game;
+  return save_game;
+}
+
+}  // namespace dao::viewer
