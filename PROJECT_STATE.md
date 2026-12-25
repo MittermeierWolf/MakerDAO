@@ -122,7 +122,7 @@ Goal: keep `native/tools/dao-area-view.cpp` as CLI/area wiring and
 `run_area_view` orchestration; reusable viewer subsystems live in
 `native/src/viewer/` and compile into `dao-area-view-lib`.
 
-Current status: `dao-area-view.cpp` is 3,641 lines (down from 17,610).
+Current status: `dao-area-view.cpp` is 3,339 lines (down from 17,610).
 Moved modules: options/CLI, support/common, audio + Bink movies, LookAt solver,
 material/DDS, effects/sky, scene geometry/Accumulator, appearance/face shading,
 room layouts/lightmaps, camera, lighting, collision/walk body, triggers, actors/door
@@ -141,8 +141,9 @@ lifecycle (`viewer/dialogue_cut.hpp/.cpp`), dialogue camera framing
 dialogue session wiring (`viewer/dialogue_session_ops.hpp/.cpp`), and UI
 overlay/input wiring (`viewer/ui_wiring.hpp/.cpp`), placed-creature
 appearance binding (`viewer/actor_binding.hpp/.cpp`), prop/placeable
-binding (`viewer/prop_binding.hpp/.cpp`), and room/effect/sky assembly
-(`viewer/room_assembly.hpp/.cpp`).
+binding (`viewer/prop_binding.hpp/.cpp`), room/effect/sky assembly
+(`viewer/room_assembly.hpp/.cpp`), and diagnostic queries
+(`viewer/area_queries.hpp/.cpp`).
 
 Remaining in `run_area_view`: CLI validation, camera setup, `draw_scene` and
 remaining UI/frame wiring. Details:

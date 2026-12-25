@@ -106,7 +106,10 @@ resource/area setup and `run_area_view` wiring.
   the `render_rooms` block (RML rooms, OPF collision, baked lightmaps,
   `fxe_*` effect instances/kinds/textures, ARL skydome mesh and `FxInstance`/
   `FxKind` types) moved into `assemble_area_rooms(RoomAssemblyState&)`.
-  `dao-area-view.cpp` is 3,641 lines.
+- Diagnostic queries (`viewer/area_queries.hpp/.cpp`): `--path`
+  query/walk/trigger report, `--walk-test` fan-out and `--floor` probes moved
+  into `run_area_queries(AreaQueriesState&)` returning `{handled, code}`;
+  shell returns the original exit codes. `dao-area-view.cpp` is 3,339 lines.
 
 ## Validation
 

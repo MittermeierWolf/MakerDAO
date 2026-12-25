@@ -21,6 +21,7 @@
 #include "viewer/options.hpp"
 #include "viewer/ambient.hpp"
 #include "viewer/area_load.hpp"
+#include "viewer/area_queries.hpp"
 #include "viewer/prop_binding.hpp"
 #include "viewer/room_assembly.hpp"
 #include "viewer/cut_binding.hpp"
