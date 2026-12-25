@@ -220,7 +220,14 @@ def test_animation_clip_time_and_weight() -> None:
     assert clips[0].clip == "mh.po_pose_a__1"
     assert abs(clips[0].clip_time - 0.75) < 1e-6
     assert abs(clips[0].weight - 0.5) < 1e-6
-    assert sample(_scene((actor,)), 3.5).actors[0].clips == ()
+    # A finished clip record persists (CutscenePlayer keeps the played clip
+    # in the actor tree) until a later non-additive animation action removes it;
+    # the clamped sample sits just before Stop and the weight is sampled there.
+    held = sample(_scene((actor,)), 3.5).actors[0].clips
+    assert len(held) == 1
+    assert held[0].clip == "mh.po_pose_a__1"
+    assert abs(held[0].clip_time - 1.2495) < 1e-6
+    assert abs(held[0].weight - 1.0) < 1e-6
 
 
 def test_jump_to_place_overrides_origin() -> None:

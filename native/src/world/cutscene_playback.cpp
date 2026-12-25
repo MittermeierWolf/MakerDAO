@@ -749,40 +749,92 @@ std::pair<Vec3, Vec4> apply_gad(const CutActor& actor, double t, Vec3 pos, Vec4 
   return {pos, ori};
 }
 
+bool clip_is_additive_name(const std::string& clip) {
+  const std::string lowered = lower_ascii(clip);
+  return lowered.find(".f_") != std::string::npos ||
+         lowered.rfind("mh_o.", 0) == 0;
+}
+
+std::vector<const CutTrack*> animation_tracks(const CutActor& actor) {
+  std::vector<const CutTrack*> tracks;
+  for (const auto& track : actor.tracks) {
+    if (track.type_id == kActionAnimation && !track.clip.empty()) {
+      tracks.push_back(&track);
+    }
+  }
+  return tracks;
+}
+
+bool clip_record_removed(const CutTrack& track, double t,
+                         const std::vector<const CutTrack*>& tracks) {
+  for (const CutTrack* other : tracks) {
+    if (other == &track) {
+      continue;
+    }
+    if (clip_is_additive_name(other->clip)) {
+      continue;
+    }
+    if (other->start <= t + kTimeEpsilon && other->end > track.end) {
+      return true;
+    }
+  }
+  return false;
+}
+
 std::vector<ClipSample> actor_clips(const CutActor& actor, double t) {
   std::vector<ClipSample> clips;
+  const std::vector<const CutTrack*> tracks = animation_tracks(actor);
   for (std::size_t track_index = 0; track_index < actor.tracks.size(); ++track_index) {
     const auto& track = actor.tracks[track_index];
     if (track.type_id != kActionAnimation || track.clip.empty()) {
       continue;
     }
-    // Engine ActionPlayAnimation::Update seeds the clip into the actor's
-    // animation tree at tLocal 0; a zero-duration (Start == Stop) animation
-    // action is such a persistent base clip until a later non-additive action
-    // removes it.  Keep it active from Start (without claming its clock) so
-    // cut actors show their authored base clip instead of bind/T-pose.
+    // ActionPlayAnimation::Update runs while start <= t <= stop, but its clip
+    // record remains in the actor's animation tree afterwards:
+    // - zero-duration (Start == Stop) base tracks are seeded at tLocal = 0 and
+    //   hold frame 0 (offset) until a later non-additive action removes them;
+    // - finite tracks hold the last clamped sample (Stop - 0.001) until a later
+    //   non-additive action removes them (RemoveAnimationsNotCovering).
     const bool zero_duration = track.end == track.start;
-    if (zero_duration) {
-      if (t + kTimeEpsilon < track.start) {
-        continue;
-      }
-    } else if (!active_at(track, t)) {
+    if (t + kTimeEpsilon < track.start) {
       continue;
     }
-    double local = t - track.start;
-    if (!zero_duration) {
+    double local = 0.0;
+    double weight_time = track.start;
+    if (zero_duration) {
+      if (t > track.start + kTimeEpsilon &&
+          clip_record_removed(track, t, tracks)) {
+        continue;
+      }
+      local = 0.0;
+      weight_time = track.start;
+    } else if (track.start <= t + kTimeEpsilon && track.end >= t - kTimeEpsilon) {
+      local = t - track.start;
       const double duration = track.end - track.start;
       const double last = duration - 0.001;
       if (last < local) {
         local = last;
       }
-    }
-    if (local < 0.0) {
-      local = 0.0;
+      if (local < 0.0) {
+        local = 0.0;
+      }
+      weight_time = t;
+    } else {
+      if (clip_record_removed(track, t, tracks)) {
+        continue;
+      }
+      local = track.end - track.start - 0.001;
+      if (local < 0.0) {
+        local = 0.0;
+      }
+      weight_time = track.end;
     }
     const double clip_time = track.speed * local + track.offset;
-    double weight = curve_or(track, 0, t, 100.0) / 100.0;
+    double weight = curve_or(track, 0, weight_time, 100.0) / 100.0;
     weight = std::max(0.0, std::min(1.0, weight));
+    if (weight <= 0.0) {
+      continue;
+    }
     clips.push_back(ClipSample{static_cast<int>(track_index), track.clip, clip_time, weight});
   }
   return clips;

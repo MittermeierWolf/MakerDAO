@@ -141,7 +141,11 @@ void test_playback_sampling() {
   CHECK(clips[0].clip == "mh.po_pose_a__1");
   CHECK_NEAR(clips[0].clip_time, 0.75, 1e-6);
   CHECK_NEAR(clips[0].weight, 0.5, 1e-6);
-  CHECK(sample_playback(scene, 3.5).actors[2].clips.empty());
+  const auto held = sample_playback(scene, 3.5).actors[2].clips;
+  CHECK(held.size() == 1);
+  CHECK(held[0].clip == "mh.po_pose_a__1");
+  CHECK_NEAR(held[0].clip_time, 1.2495, 1e-6);
+  CHECK_NEAR(held[0].weight, 1.0, 1e-6);
   CHECK(sample_playback(scene, 2.0).digest == sample.digest);
   CHECK(sample_playback(scene, 1.0).digest != sample.digest);
 }
