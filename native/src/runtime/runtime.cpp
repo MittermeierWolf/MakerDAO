@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "dao/json/writer.hpp"
+#include "dao/platform/platform.hpp"
 
 namespace dao::runtime {
 namespace {
@@ -36,24 +37,6 @@ namespace fs = std::filesystem;
   std::ostringstream text;
   text << std::hex << std::setw(16) << std::setfill('0') << value;
   return text.str();
-}
-
-[[nodiscard]] fs::path expand_user(const fs::path& path) {
-  const auto text = path.string();
-  if (text.empty() || text.front() != '~') {
-    return path;
-  }
-  if (text.size() > 1 && text[1] != '/' && text[1] != '\\') {
-    return path;
-  }
-  const char* home = std::getenv("HOME");
-  if (home == nullptr) {
-    return path;
-  }
-  if (text.size() == 1) {
-    return fs::path(home);
-  }
-  return fs::path(home) / text.substr(2);
 }
 
 void log_info(std::string_view message) {
@@ -296,7 +279,7 @@ void write_gff3_value(json::Writer& writer, const gff3::Value& value) {
 }  // namespace
 
 Runtime::Runtime(RuntimeConfig config) : config_(std::move(config)) {
-  const auto expanded = expand_user(config_.root);
+  const auto expanded = dao::platform::expand_user_path(config_.root);
   std::error_code error;
   if (!fs::is_directory(expanded, error)) {
     throw RuntimeSetupError("installation root not found: " + expanded.string());

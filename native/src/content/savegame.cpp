@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "dao/gff4/gff4.hpp"
+#include "dao/platform/platform.hpp"
 #include "dao/xml/xml.hpp"
 
 namespace dao::content {
@@ -1770,8 +1771,8 @@ std::filesystem::path portable_documents_root() {
     return std::filesystem::path(override_path);
   }
   std::error_code error;
-  std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", error);
-  if (error) {
+  std::filesystem::path self = dao::platform::executable_path();
+  if (self.empty()) {
     self = std::filesystem::current_path(error);
   }
   if (!self.empty()) {

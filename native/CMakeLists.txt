@@ -69,6 +69,7 @@ add_library(dao_core STATIC
   src/content/savegame.cpp
   src/content/talk_table.cpp
   src/content/talk_table_set.cpp
+  src/platform/platform.cpp
   src/gff3/gff3.cpp
   src/gff4/gff4.cpp
   src/audio/adpcm.cpp
@@ -502,6 +503,11 @@ if(DAO_BUILD_TESTS)
   target_include_directories(dao-font-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   add_test(NAME font COMMAND dao-font-tests)
   dao_enable_warnings(dao-font-tests)
+
+  add_executable(dao-platform-tests tests/platform_tests.cpp)
+  target_link_libraries(dao-platform-tests PRIVATE dao_core)
+  dao_enable_warnings(dao-platform-tests)
+  add_test(NAME platform COMMAND dao-platform-tests)
 
   if(TARGET dao-input-tests)
     add_test(NAME input COMMAND dao-input-tests)

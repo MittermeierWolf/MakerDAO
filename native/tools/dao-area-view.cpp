@@ -8,6 +8,8 @@
 
 #include "viewer/viewer.hpp"
 
+#include "dao/platform/platform.hpp"
+
 using namespace dao::viewer;
 
 namespace dao::runtime {
@@ -18,9 +20,8 @@ std::filesystem::path menu_art_directory() {
                                                                *configured != '\0') {
     return std::filesystem::path(configured);
   }
-  std::error_code error;
-  const auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
-  if (!error) {
+  const auto exe = dao::platform::executable_path();
+  if (!exe.empty()) {
     const auto candidate = exe.parent_path() / "menu";
     if (std::filesystem::is_regular_file(candidate / "pause_chrome.rgba")) {
       return candidate;
@@ -33,7 +34,7 @@ std::filesystem::path menu_art_directory() {
       return candidate;
     }
   }
-  return exe.parent_path() / "menu";
+  return exe.empty() ? std::filesystem::path("menu") : exe.parent_path() / "menu";
 }
 
 std::string character_folder_from_save_path(const std::filesystem::path& path) {

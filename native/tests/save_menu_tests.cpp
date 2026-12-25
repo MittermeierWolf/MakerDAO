@@ -3,9 +3,9 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <unistd.h>
 
 #include "dao/content/savegame.hpp"
+#include "dao/platform/platform.hpp"
 #include "dao/ui/save_menu.hpp"
 
 namespace {
@@ -52,7 +52,7 @@ dao::content::SaveSlotInfo make_slot(const std::filesystem::path& root,
 
 int main() {
   const auto root =
-      std::filesystem::temp_directory_path() / ("dao_save_menu_tests_" + std::to_string(getpid()));
+      std::filesystem::temp_directory_path() / ("dao_save_menu_tests_" + std::to_string(dao::platform::process_id()));
   std::filesystem::remove_all(root);
   auto auto_slot = make_slot(root, "Aedan", "AutoSave_1", "Castle Cousland", "Aedan", "");
   auto quick_slot = make_slot(root, "Aedan", "QuickSave_1", "Castle Cousland", "Aedan", "");

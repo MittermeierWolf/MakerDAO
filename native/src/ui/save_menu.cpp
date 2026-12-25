@@ -14,6 +14,7 @@
 #include <string>
 #include <utility>
 
+#include "dao/platform/platform.hpp"
 #include "dao/render/dds.hpp"
 #include "dao/ui/font_face.hpp"
 #include "dao/ui/save_menu_layout.hpp"
@@ -75,8 +76,7 @@ std::string format_file_mtime(const std::filesystem::path& path) {
       file_time - std::filesystem::file_time_type::clock::now() +
       std::chrono::system_clock::now());
   const std::time_t time = std::chrono::system_clock::to_time_t(adjusted);
-  std::tm local{};
-  localtime_r(&time, &local);
+  const std::tm local = dao::platform::local_time(time);
   // DateTimeLocalization en-us 0xa2 row 1: "[12h]:[mm] [AM/PM], [d]/[M]/[yyyy]".
   // Hour/day/month are not zero-padded (12h = %d, mm = %02d).
   const int hour12 = local.tm_hour % 12 == 0 ? 12 : local.tm_hour % 12;
