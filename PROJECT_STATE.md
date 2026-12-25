@@ -151,6 +151,18 @@ Latest work (phases 42.30–42.35, 44, 45, 46 and 47; details in the Work State 
   ~2.9→~0.6 s, interactive startup ~15.3→~2.5 s (limit 4), intro-pass loading
   3,753→867 ms.  Validation: ctest 44/44, pytest 478/17.
 
+- **Area viewer module split (phase 48):** reusable viewer subsystems moved out of
+  `native/tools/dao-area-view.cpp` into `native/src/viewer/` (audio/movie, LookAt,
+  material/DDS, effects, scene geometry + Accumulator, appearance/face shading, room
+  layouts, camera, character lighting, collision + walk body, triggers/doors,
+  actors/door bodies, player body, dialogue/talk tables, HUD/cut overlays, input replay).
+  The tool keeps CLI/area loading and `run_area_view` orchestration; CMake compiles the
+  modules as separate units in `dao-area-view-lib`.  `dao-area-view.cpp` dropped from
+  17,610 to ~10,000 lines; details in `docs/native/phase-48-viewer-modules.md`.
+  Remaining shell internals (cut binder, interactive event loop) still share local
+  state and are the next split target.  Validation: clean build, ctest 44/44,
+  pytest 478 passed / 17 skipped, interactive smoke 0.
+
 - **In-game pause / save / load / exit menu (phase 46, updated):** `Esc` in the area
   viewer opens the `mainmenu.gfx` pause menu over the paused live frame. Pause
   hit-testing uses the authored 294x57 plaques and Scaleform topmost-depth

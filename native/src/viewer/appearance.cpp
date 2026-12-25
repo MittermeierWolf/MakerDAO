@@ -1,0 +1,716 @@
+// appearance viewer module implementation.
+#include "viewer/appearance.hpp"
+#include "viewer/common.hpp"
+
+namespace dao::viewer {
+[[nodiscard]] std::int64_t gff3_integer(const dao::gff3::Struct3& root, std::string_view label,
+                                        std::int64_t fallback) {
+  const auto* field = root.find(label);
+  if (field == nullptr) {
+    return fallback;
+  }
+  if (const auto* value = std::get_if<std::int64_t>(&field->value.storage)) {
+    return *value;
+  }
+  return fallback;
+}
+
+[[nodiscard]] std::optional<std::uint32_t> appearance_type(const dao::gff3::Struct3& root) {
+  const auto* data = root.find("Appearance Data");
+  if (data == nullptr) {
+    return std::nullopt;
+  }
+  const auto* structure = std::get_if<dao::gff3::StructPtr>(&data->value.storage);
+  if (structure == nullptr || !*structure) {
+    return std::nullopt;
+  }
+  const auto* entry = (*structure)->find("Appearance_Type");
+  if (entry == nullptr) {
+    return std::nullopt;
+  }
+  const auto* number = std::get_if<std::int64_t>(&entry->value.storage);
+  if (number == nullptr) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint32_t>(*number);
+}
+
+[[nodiscard]] std::string trim_nul(std::string text) {
+  const auto end = text.find('\0');
+  if (end != std::string::npos) {
+    text.resize(end);
+  }
+  return text;
+}
+
+[[nodiscard]] HeadMorph read_head_morph(const ResourceManager& manager, std::string_view name) {
+  HeadMorph morph;
+  const std::string entry =
+      std::string(name).find('.') == std::string::npos ? std::string(name) + ".mor"
+                                                       : std::string(name);
+  const auto resolution = manager.resolve(entry);
+  if (resolution.missing() || (resolution.winner->version &&
+                               *resolution.winner->version == "V2.2")) {
+    return morph;
+  }
+  const auto bytes =
+      dao::content::read_entry_payload(manager.root() / resolution.winner->container,
+                                       resolution.winner->name);
+  const auto document = dao::gff4::parse_gff4(bytes, resolution.winner->name);
+  if (!document.top_level) {
+    return morph;
+  }
+  if (const auto* meshes = document.top_level->get(23000); meshes != nullptr) {
+    for (const auto& value : meshes->value.list) {
+      const auto text = trim_nul(value.text);
+      if (!text.empty()) {
+        morph.meshes.push_back(text);
+      }
+    }
+  }
+  if (const auto* textures = document.top_level->get(23001); textures != nullptr) {
+    for (const auto& value : textures->value.list) {
+      const auto text = trim_nul(value.text);
+      if (text.rfind("t3_har_", 0) == 0 && morph.hair_tint.empty()) {
+        morph.hair_tint = text;
+      } else if (text.rfind("t1_skn_", 0) == 0 && morph.skin_tint.empty()) {
+        morph.skin_tint = text;
+      } else if (text.rfind("t3_eye_", 0) == 0 && morph.eye_tint.empty()) {
+        morph.eye_tint = text;
+      }
+    }
+  }
+  // Character-creator presets (``.mop``) store the FaceM1 material overrides in
+  // flattened GFF4 lists (0x59e6 scalars, 0x59e7 vector4s, 0x59ee textures)
+  // instead of the ``.mor`` per-node structs below. Defaults follow
+  // ``face.mat.xml`` (tints 2..9 white, opacities 0 for 0/1).
+  bool is_preset_morph = false;
+  if (document.top_level->get(0x59e6) != nullptr ||
+      document.top_level->get(0x59e7) != nullptr ||
+      document.top_level->get(0x59ee) != nullptr) {
+    is_preset_morph = true;
+    for (std::size_t index = 0; index < morph.tint_mask_colours.size(); ++index) {
+      for (std::size_t component = 0; component < 4; ++component) {
+        morph.tint_mask_colours[index][component] = index >= 2 ? 1.0F : 0.0F;
+      }
+    }
+  }
+  if (is_preset_morph) {
+    std::array<float, 24> age_weights{};
+    bool saw_age_weights = false;
+    auto apply_float = [](const dao::gff4::FieldValue4& field) -> float {
+      if (field.value.kind == dao::gff4::ValueKind::number) {
+        return static_cast<float>(field.value.number);
+      }
+      if (field.value.kind == dao::gff4::ValueKind::integer) {
+        return static_cast<float>(field.value.integer);
+      }
+      if (!field.value.numbers.empty()) {
+        return static_cast<float>(field.value.numbers[0]);
+      }
+      return 0.0F;
+    };
+    auto apply_int = [](const dao::gff4::FieldValue4& field) -> int {
+      if (field.value.kind == dao::gff4::ValueKind::integer) {
+        return static_cast<int>(field.value.integer);
+      }
+      if (field.value.kind == dao::gff4::ValueKind::number) {
+        return static_cast<int>(field.value.number);
+      }
+      if (!field.value.numbers.empty()) {
+        return static_cast<int>(field.value.numbers[0]);
+      }
+      return 0;
+    };
+    auto read_text_field = [](const dao::gff4::FieldValue4* field) -> std::string {
+      if (field != nullptr && field->value.kind == dao::gff4::ValueKind::text) {
+        return trim_nul(field->value.text);
+      }
+      return {};
+    };
+    if (const auto* scalars = document.top_level->get(0x59e6);
+        scalars != nullptr && scalars->value.kind == dao::gff4::ValueKind::list) {
+      for (const auto& item : scalars->value.list) {
+        if (item.kind != dao::gff4::ValueKind::struct_value || !item.structure) {
+          continue;
+        }
+        const auto node = read_text_field(item.structure->get(0x59e1));
+        if (node != "FaceM1") {
+          continue;
+        }
+        const auto param = read_text_field(item.structure->get(0x59e2));
+        const auto* index_field = item.structure->get(0x59e3);
+        const auto* value_field = item.structure->get(0x59e4);
+        if (index_field == nullptr || value_field == nullptr) {
+          continue;
+        }
+        const int index = apply_int(*index_field);
+        const float value = apply_float(*value_field);
+        if (param == "g_vFacialHairWeights" && index >= 0 && index < 8) {
+          morph.facial_hair_weights[static_cast<std::size_t>(index / 4)]
+                                    [static_cast<std::size_t>(index % 4)] = value;
+          morph.has_facial_hair = true;
+        } else if (param == "g_vFacialHairColour" && index >= 0 && index < 4) {
+          morph.facial_hair_colour[static_cast<std::size_t>(index)] = value;
+          morph.has_facial_hair = true;
+        } else if (param == "mml_fAgeBlendWeight" && index >= 0 && index < 24) {
+          age_weights[static_cast<std::size_t>(index)] = value;
+          saw_age_weights = true;
+        } else if (param == "mml_vTintMaskColours" && index >= 0 && index < 40) {
+          morph.tint_mask_colours[static_cast<std::size_t>(index / 4)]
+                                 [static_cast<std::size_t>(index % 4)] = value;
+          morph.has_tint_mask_colours = true;
+        }
+      }
+    }
+    if (const auto* vectors = document.top_level->get(0x59e7);
+        vectors != nullptr && vectors->value.kind == dao::gff4::ValueKind::list) {
+      for (const auto& item : vectors->value.list) {
+        if (item.kind != dao::gff4::ValueKind::struct_value || !item.structure) {
+          continue;
+        }
+        const auto node = read_text_field(item.structure->get(0x59e1));
+        if (node != "FaceM1") {
+          continue;
+        }
+        const auto param = read_text_field(item.structure->get(0x59e2));
+        const auto* index_field = item.structure->get(0x59e3);
+        const auto* value_field = item.structure->get(0x59e5);
+        if (index_field == nullptr || value_field == nullptr ||
+            value_field->value.numbers.size() < 4) {
+          continue;
+        }
+        const int index = apply_int(*index_field);
+        std::array<float, 4> vector{};
+        for (std::size_t component = 0; component < 4; ++component) {
+          vector[component] = static_cast<float>(value_field->value.numbers[component]);
+        }
+        if (param == "g_vFacialHairColour" && index == 0) {
+          morph.facial_hair_colour = vector;
+          morph.has_facial_hair = true;
+        } else if (param == "mml_vTintMaskColours" && index >= 0 && index < 10) {
+          morph.tint_mask_colours[static_cast<std::size_t>(index)] = vector;
+          morph.has_tint_mask_colours = true;
+        } else if (param == "mml_fAgeBlendWeight" && index >= 0 && index < 6) {
+          for (std::size_t component = 0; component < 4; ++component) {
+            age_weights[static_cast<std::size_t>(index) * 4 + component] = vector[component];
+          }
+          saw_age_weights = true;
+        }
+      }
+    }
+    if (const auto* textures = document.top_level->get(0x59ee);
+        textures != nullptr && textures->value.kind == dao::gff4::ValueKind::list) {
+      for (const auto& item : textures->value.list) {
+        if (item.kind != dao::gff4::ValueKind::struct_value || !item.structure) {
+          continue;
+        }
+        const auto node = read_text_field(item.structure->get(0x59eb));
+        if (node != "FaceM1") {
+          continue;
+        }
+        const auto param = read_text_field(item.structure->get(0x59ec));
+        const auto value = read_text_field(item.structure->get(0x59ed));
+        if (param == "mml_tDiffuse") {
+          morph.face_diffuse = value;
+        } else if (param == "mml_tNormalMap") {
+          morph.face_normal = value;
+        } else if (param == "mml_tAgeDiffuseMap") {
+          morph.face_age_diffuse = value;
+        } else if (param == "mml_tAgeNormalMap") {
+          morph.face_age_normal = value;
+        } else if (param == "mml_tBrowStubble") {
+          morph.face_brow_stubble = value;
+        }
+      }
+    }
+    if (saw_age_weights) {
+      float total = 0.0F;
+      for (const float weight : age_weights) {
+        total += std::clamp(weight, 0.0F, 1.0F);
+      }
+      morph.face_age_weight = std::clamp(total, 0.0F, 1.0F);
+    }
+  }
+  // 23002 lists per-material morph nodes; FaceM1 carries texture parameter
+  // overrides (0x59dc: name/value pairs) and vector parameters (0x59dd).
+  if (const auto* nodes = document.top_level->get(23002); nodes != nullptr) {
+    for (const auto& node_value : nodes->value.list) {
+      if (node_value.kind != dao::gff4::ValueKind::struct_value ||
+          !node_value.structure) {
+        continue;
+      }
+      const auto& node = *node_value.structure;
+      const auto* name_field = node.get(2);
+      if (name_field == nullptr ||
+          name_field->value.kind != dao::gff4::ValueKind::text ||
+          trim_nul(name_field->value.text) != "FaceM1") {
+        continue;
+      }
+      if (const auto* texture_params = node.get(0x59dc);
+          texture_params != nullptr &&
+          texture_params->value.kind == dao::gff4::ValueKind::list) {
+        for (const auto& item : texture_params->value.list) {
+          if (item.kind != dao::gff4::ValueKind::struct_value || !item.structure) {
+            continue;
+          }
+          const auto* key_field = item.structure->get(2);
+          const auto* value_field = item.structure->get(0x59db);
+          if (key_field == nullptr || value_field == nullptr ||
+              key_field->value.kind != dao::gff4::ValueKind::text ||
+              value_field->value.kind != dao::gff4::ValueKind::text) {
+            continue;
+          }
+          const auto key = trim_nul(key_field->value.text);
+          const auto value = trim_nul(value_field->value.text);
+          if (key == "mml_tDiffuse") {
+            morph.face_diffuse = value;
+          } else if (key == "mml_tNormalMap") {
+            morph.face_normal = value;
+          } else if (key == "mml_tAgeDiffuseMap") {
+            morph.face_age_diffuse = value;
+          } else if (key == "mml_tAgeNormalMap") {
+            morph.face_age_normal = value;
+          } else if (key == "mml_tBrowStubble") {
+            morph.face_brow_stubble = value;
+          }
+        }
+      }
+      if (const auto* vector_params = node.get(0x59dd);
+          vector_params != nullptr &&
+          vector_params->value.kind == dao::gff4::ValueKind::list) {
+        for (const auto& item : vector_params->value.list) {
+          if (item.kind != dao::gff4::ValueKind::struct_value || !item.structure) {
+            continue;
+          }
+          const auto* key_field = item.structure->get(2);
+          if (key_field == nullptr ||
+              key_field->value.kind != dao::gff4::ValueKind::text) {
+            continue;
+          }
+          const auto key = trim_nul(key_field->value.text);
+          const auto* values = item.structure->get(0x11);
+          if (key == "g_vFacialHairColour" || key == "g_vFacialHairWeights") {
+            if (values == nullptr) {
+              continue;
+            }
+            std::vector<std::array<float, 4>> vectors;
+            if (values->value.kind == dao::gff4::ValueKind::list) {
+              for (const auto& vec : values->value.list) {
+                if (vec.numbers.size() < 4) {
+                  continue;
+                }
+                std::array<float, 4> parsed{};
+                for (int component = 0; component < 4; ++component) {
+                  parsed[static_cast<std::size_t>(component)] =
+                      static_cast<float>(vec.numbers[static_cast<std::size_t>(component)]);
+                }
+                vectors.push_back(parsed);
+              }
+            } else if (values->value.numbers.size() >= 4) {
+              std::array<float, 4> parsed{};
+              for (int component = 0; component < 4; ++component) {
+                parsed[static_cast<std::size_t>(component)] =
+                    static_cast<float>(values->value.numbers[static_cast<std::size_t>(component)]);
+              }
+              vectors.push_back(parsed);
+            }
+            if (key == "g_vFacialHairColour" && !vectors.empty()) {
+              morph.facial_hair_colour = vectors[0];
+              morph.has_facial_hair = true;
+            } else if (key == "g_vFacialHairWeights" && !vectors.empty()) {
+              for (std::size_t index = 0; index < 2 && index < vectors.size(); ++index) {
+                morph.facial_hair_weights[index] = vectors[index];
+              }
+              morph.has_facial_hair = true;
+            }
+            continue;
+          }
+          if (key == "mml_vTintMaskColours") {
+            if (values == nullptr) {
+              continue;
+            }
+            std::size_t slot = 0;
+            if (values->value.kind == dao::gff4::ValueKind::list) {
+              for (const auto& vec : values->value.list) {
+                if (slot >= morph.tint_mask_colours.size() || vec.numbers.size() < 4) {
+                  break;
+                }
+                for (int component = 0; component < 4; ++component) {
+                  morph.tint_mask_colours[slot][static_cast<std::size_t>(component)] =
+                      static_cast<float>(vec.numbers[static_cast<std::size_t>(component)]);
+                }
+                ++slot;
+              }
+            } else if (values->value.numbers.size() >= 40) {
+              for (std::size_t index = 0; index < 10; ++index) {
+                for (std::size_t component = 0; component < 4; ++component) {
+                  morph.tint_mask_colours[index][component] = static_cast<float>(
+                      values->value.numbers[index * 4 + component]);
+                }
+              }
+              slot = 10;
+            }
+            if (slot == morph.tint_mask_colours.size()) {
+              morph.has_tint_mask_colours = true;
+            }
+            continue;
+          }
+          if (key != "mml_fAgeBlendWeight") {
+            continue;
+          }
+          if (values == nullptr) {
+            continue;
+          }
+          if (values->value.kind == dao::gff4::ValueKind::list) {
+            for (const auto& vec : values->value.list) {
+              for (const auto number : vec.numbers) {
+                morph.face_age_weight +=
+                    std::clamp(static_cast<float>(number), 0.0F, 1.0F);
+              }
+            }
+          } else {
+            for (const auto number : values->value.numbers) {
+              morph.face_age_weight +=
+                  std::clamp(static_cast<float>(number), 0.0F, 1.0F);
+            }
+          }
+          morph.face_age_weight = std::clamp(morph.face_age_weight, 0.0F, 1.0F);
+        }
+      }
+    }
+  }
+  if (std::getenv("DAO_MORPH_DEBUG") != nullptr &&
+      (!morph.face_diffuse.empty() || !morph.face_age_diffuse.empty() ||
+       morph.face_age_weight > 0.0F)) {
+    std::fprintf(stderr, "morph %s face=%s age=%s weight=%g\n", entry.c_str(),
+                 morph.face_diffuse.c_str(), morph.face_age_diffuse.c_str(),
+                 morph.face_age_weight);
+  }
+  if (std::getenv("DAO_MORPH_DEBUG") != nullptr && morph.has_facial_hair) {
+    std::fprintf(stderr,
+                 "morph %s hair colour=(%g,%g,%g) brow=(%g,%g,%g,%g) beard=(%g,%g,%g,%g)\n",
+                 entry.c_str(), morph.facial_hair_colour[0], morph.facial_hair_colour[1],
+                 morph.facial_hair_colour[2], morph.facial_hair_weights[0][0],
+                 morph.facial_hair_weights[0][1], morph.facial_hair_weights[0][2],
+                 morph.facial_hair_weights[0][3], morph.facial_hair_weights[1][0],
+                 morph.facial_hair_weights[1][1], morph.facial_hair_weights[1][2],
+                 morph.facial_hair_weights[1][3]);
+  }
+  return morph;
+}
+
+/// Tint palette in a ``.tnt``; hair/eyes use ``14000``, skin carries its tone in
+/// ``14006``.
+[[nodiscard]] bool read_tint(const ResourceManager& manager, std::string_view id,
+                             std::uint32_t field_label, float out[4]) {
+  const auto resolution = manager.resolve(std::string(id) + ".tnt");
+  if (resolution.missing() || (resolution.winner->version &&
+                               *resolution.winner->version == "V2.2")) {
+    return false;
+  }
+  const auto bytes =
+      dao::content::read_entry_payload(manager.root() / resolution.winner->container,
+                                       resolution.winner->name);
+  const auto document = dao::gff4::parse_gff4(bytes, resolution.winner->name);
+  if (!document.top_level) {
+    return false;
+  }
+  const auto* field = document.top_level->get(field_label);
+  if (field == nullptr || field->value.numbers.size() < 4) {
+    return false;
+  }
+  for (int index = 0; index < 4; ++index) {
+    out[index] = static_cast<float>(field->value.numbers[static_cast<std::size_t>(index)]);
+  }
+  return true;
+}
+
+/// Mesh prefix (race letter + gender letter) used by the modular body parts,
+/// e.g. ``em`` for an elf man and ``df`` for a dwarf woman.
+[[nodiscard]] std::string body_mesh_prefix(const dao::world::Appearance& appearance,
+                                           std::string_view gender) {
+  std::string name = appearance.name;
+  std::transform(name.begin(), name.end(), name.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  char race = 'h';
+  if (name.rfind("elf", 0) == 0) {
+    race = 'e';
+  } else if (name.rfind("dwarf", 0) == 0) {
+    race = 'd';
+  } else if (name.rfind("qunari", 0) == 0) {
+    race = 'q';
+  }
+  const char sex = gender.empty() ? 'm' : static_cast<char>(std::tolower(gender.back()));
+  return std::string{race, sex};
+}
+
+/// Head recipe for templates that leave ``HeadMorph`` empty (the player
+/// placeholders and any un-morphed humanoid). Without a hair mesh the generic
+/// face part has no scalp and the back/top of the skull is missing, so pick the
+/// game's default preset for the race/gender: ``hm_gen_player.mor`` for the
+/// human man, otherwise the ``<race><gender>`` character preset (``.mop``), and
+/// finally the bald armory default (which still supplies the scalp cap).
+[[nodiscard]] HeadMorph default_head_morph(const ResourceManager& manager,
+                                           const dao::world::Appearance& appearance,
+                                           std::string_view gender) {
+  const std::string prefix = body_mesh_prefix(appearance, gender);
+  if (prefix.size() != 2) {
+    return HeadMorph{};
+  }
+  std::vector<std::string> candidates;
+  if (prefix == "hm") {
+    candidates.push_back("hm_gen_player.mor");
+  }
+  candidates.push_back(prefix + "_" + prefix + "1.mop");
+  candidates.push_back(prefix + "_zz_armorydefault.mor");
+  for (const auto& candidate : candidates) {
+    if (manager.resolve(candidate).missing()) {
+      continue;
+    }
+    HeadMorph morph;
+    try {
+      morph = read_head_morph(manager, candidate);
+    } catch (const std::exception&) {
+      continue;
+    }
+    if (!morph.meshes.empty()) {
+      return morph;
+    }
+  }
+  return HeadMorph{};
+}
+
+[[nodiscard]] FaceShadeInputs face_shade_from_morph(const HeadMorph& morph) {
+  FaceShadeInputs inputs;
+  inputs.diffuse = morph.face_diffuse;
+  inputs.age_diffuse = morph.face_age_diffuse;
+  inputs.normal = morph.face_normal;
+  inputs.age_normal = morph.face_age_normal;
+  inputs.brow_stubble = morph.face_brow_stubble;
+  inputs.age_weight = morph.face_age_weight;
+  inputs.tint_mask_colours = morph.tint_mask_colours;
+  inputs.has_tint_mask_colours = morph.has_tint_mask_colours;
+  inputs.hair_weights = morph.facial_hair_weights;
+  inputs.hair_colour = morph.facial_hair_colour;
+  inputs.has_facial_hair = morph.has_facial_hair;
+  return inputs;
+}
+
+[[nodiscard]] std::string normalized_dds_name(std::string raw) {
+  std::transform(raw.begin(), raw.end(), raw.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (raw.size() < 4 || raw.compare(raw.size() - 4, 4, ".dds") != 0) {
+    raw += ".dds";
+  }
+  return raw;
+}
+
+[[nodiscard]] bool is_face_material_name(int tint_class, std::string_view name) {
+  if (tint_class != 2) {
+    return false;
+  }
+  std::string lowered(name);
+  std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return lowered.find("_hed") != std::string::npos;
+}
+
+[[nodiscard]] bool face_hair_active(const FaceShadeInputs& inputs) {
+  if (!inputs.has_facial_hair) {
+    return false;
+  }
+  for (const auto& weights : inputs.hair_weights) {
+    for (const float value : weights) {
+      if (std::fabs(value) > 0.001F) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/// Bake the ``Face.mat`` morph layers (age diffuse blend, tint-mask palette with
+/// RGB lip/eye/blush and alpha skin weights, eyebrow/beard mask) into `output`.
+[[nodiscard]] bool bake_morph_face_texture(const ResourceManager& manager,
+                                           const dao::render::Texture& source,
+                                           const dao::render::Texture* tint_mask,
+                                           const FaceShadeInputs& shade,
+                                           dao::render::Texture& output,
+                                           bool& palette_baked) {
+  output = dao::render::Texture{};
+  bool loaded = false;
+  if (!shade.diffuse.empty()) {
+    loaded = load_dds_resource(manager, normalized_dds_name(shade.diffuse), output);
+  } else if (source.width > 0 && source.height > 0) {
+    output = source;
+    loaded = true;
+  }
+  if (!loaded) {
+    return false;
+  }
+  if (!shade.age_diffuse.empty() && shade.age_weight > 0.0F) {
+    dao::render::Texture age_texture;
+    if (load_dds_resource(manager, normalized_dds_name(shade.age_diffuse), age_texture) &&
+        age_texture.width == output.width && age_texture.height == output.height) {
+      const float weight = std::clamp(shade.age_weight, 0.0F, 1.0F);
+      const float inverse = 1.0F - weight;
+      for (std::size_t pixel = 0;
+           pixel + 3 < output.rgba.size() && pixel + 3 < age_texture.rgba.size(); pixel += 4) {
+        for (int channel = 0; channel < 3; ++channel) {
+          const float blended =
+              static_cast<float>(output.rgba[pixel + channel]) * inverse +
+              static_cast<float>(age_texture.rgba[pixel + channel]) * weight;
+          output.rgba[pixel + channel] =
+              static_cast<std::uint8_t>(std::clamp(blended + 0.5F, 0.0F, 255.0F));
+        }
+      }
+    }
+  }
+  palette_baked = shade.has_tint_mask_colours && tint_mask != nullptr &&
+                  tint_mask->width > 0 && output.width > 0 && output.height > 0;
+  if (palette_baked) {
+    const auto& mask_texture = *tint_mask;
+    const auto& diffuse_opacity = shade.tint_mask_colours[0];
+    for (std::int32_t y = 0; y < output.height; ++y) {
+      const int my = std::clamp(static_cast<int>((y * mask_texture.height) / output.height),
+                                0, mask_texture.height - 1);
+      for (std::int32_t x = 0; x < output.width; ++x) {
+        const int mx = std::clamp(static_cast<int>((x * mask_texture.width) / output.width),
+                                  0, mask_texture.width - 1);
+        const auto* mask =
+            mask_texture.rgba.data() +
+            (static_cast<std::size_t>(my) * mask_texture.width + mx) * 4;
+        const std::size_t pixel = (static_cast<std::size_t>(y) * output.width + x) * 4;
+        float result[3] = {static_cast<float>(output.rgba[pixel + 0]),
+                           static_cast<float>(output.rgba[pixel + 1]),
+                           static_cast<float>(output.rgba[pixel + 2])};
+        for (int channel = 0; channel < 4; ++channel) {
+          const float weight =
+              static_cast<float>(mask[channel]) / 255.0F *
+              std::clamp(diffuse_opacity[static_cast<std::size_t>(channel)], 0.0F, 1.0F);
+          if (weight <= 0.0F) {
+            continue;
+          }
+          const auto& tint = shade.tint_mask_colours[2 + 2 * channel];
+          for (int component = 0; component < 3; ++component) {
+            result[component] *=
+                1.0F + (tint[static_cast<std::size_t>(component)] - 1.0F) * weight;
+          }
+        }
+        for (int component = 0; component < 3; ++component) {
+          output.rgba[pixel + component] = static_cast<std::uint8_t>(
+              std::clamp(result[component] + 0.5F, 0.0F, 255.0F));
+        }
+      }
+    }
+  }
+  if (face_hair_active(shade) && output.width > 0 && output.height > 0) {
+    dao::render::Texture stubble;
+    const std::string stubble_name =
+        normalized_dds_name(shade.brow_stubble.empty() ? "uh_hed_stb_0t.dds"
+                                                       : shade.brow_stubble);
+    if (load_dds_resource(manager, stubble_name, stubble) && stubble.width > 0 &&
+        stubble.height > 0) {
+      const float hair_r = std::clamp(shade.hair_colour[0], 0.0F, 1.0F) * 255.0F;
+      const float hair_g = std::clamp(shade.hair_colour[1], 0.0F, 1.0F) * 255.0F;
+      const float hair_b = std::clamp(shade.hair_colour[2], 0.0F, 1.0F) * 255.0F;
+      for (std::int32_t y = 0; y < output.height; ++y) {
+        const int sy = std::clamp(static_cast<int>((y * stubble.height) / output.height), 0,
+                                  stubble.height - 1);
+        for (std::int32_t x = 0; x < output.width; ++x) {
+          const int sx = std::clamp(static_cast<int>((x * stubble.width) / output.width), 0,
+                                    stubble.width - 1);
+          const auto* texel = stubble.rgba.data() +
+                              (static_cast<std::size_t>(sy) * stubble.width + sx) * 4;
+          float brow_mask = 0.0F;
+          float beard_mask = 0.0F;
+          for (int channel = 0; channel < 4; ++channel) {
+            const float mask = static_cast<float>(texel[channel]) / 255.0F;
+            if (sy <= 120) {
+              brow_mask += mask *
+                           std::clamp(shade.hair_weights[0][static_cast<std::size_t>(channel)],
+                                      0.0F, 1.0F);
+            } else {
+              beard_mask += mask *
+                            std::clamp(shade.hair_weights[1][static_cast<std::size_t>(channel)],
+                                       0.0F, 1.0F);
+            }
+          }
+          const float mask = std::clamp(brow_mask + beard_mask, 0.0F, 1.0F);
+          if (mask <= 0.0F) {
+            continue;
+          }
+          const std::size_t pixel = (static_cast<std::size_t>(y) * output.width + x) * 4;
+          const float inverse = 1.0F - mask;
+          const float hair[3] = {hair_r, hair_g, hair_b};
+          for (int component = 0; component < 3; ++component) {
+            const float blended =
+                static_cast<float>(output.rgba[pixel + component]) * inverse +
+                hair[component] * mask;
+            output.rgba[pixel + component] = static_cast<std::uint8_t>(
+                std::clamp(blended + 0.5F, 0.0F, 255.0F));
+          }
+        }
+      }
+    }
+  }
+  return true;
+}
+
+/// Load and blend the face's base/age normal map and perturb `batch` vertex
+/// normals (walk-mode player and live actors both need the same shading).
+void apply_morph_face_normal_map(const ResourceManager& manager,
+                                 const std::string& material_name,
+                                 const FaceShadeInputs& shade, Batch& batch) {
+  if (batch.vertices.empty()) {
+    return;
+  }
+  std::string normal_name = shade.normal;
+  if (normal_name.empty()) {
+    normal_name = material_texture_name(manager, material_name, "mml_tNormalMap");
+  }
+  dao::render::Texture normal_map;
+  if (normal_name.empty() ||
+      !load_dds_resource(manager, normalized_dds_name(normal_name), normal_map)) {
+    return;
+  }
+  unpack_dxt5nm_normal(normal_map);
+  if (!shade.age_normal.empty() && shade.age_weight > 0.0F) {
+    dao::render::Texture age_normal;
+    if (load_dds_resource(manager, normalized_dds_name(shade.age_normal), age_normal) &&
+        age_normal.width == normal_map.width && age_normal.height == normal_map.height) {
+      unpack_dxt5nm_normal(age_normal);
+      const float weight = std::clamp(shade.age_weight, 0.0F, 1.0F);
+      const float inverse = 1.0F - weight;
+      for (std::size_t pixel = 0;
+           pixel + 3 < normal_map.rgba.size() && pixel + 3 < age_normal.rgba.size();
+           pixel += 4) {
+        float vector[3]{};
+        for (int channel = 0; channel < 3; ++channel) {
+          const float base_value =
+              static_cast<float>(normal_map.rgba[pixel + channel]) / 127.5F - 1.0F;
+          const float age_value =
+              static_cast<float>(age_normal.rgba[pixel + channel]) / 127.5F - 1.0F;
+          vector[channel] = base_value * inverse + age_value * weight;
+        }
+        const float length =
+            std::sqrt(vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]);
+        if (length < 1e-5F) {
+          vector[2] = 1.0F;
+        } else {
+          for (int channel = 0; channel < 3; ++channel) {
+            vector[channel] /= length;
+          }
+        }
+        for (int channel = 0; channel < 3; ++channel) {
+          normal_map.rgba[pixel + channel] = static_cast<std::uint8_t>(std::clamp(
+              (vector[channel] * 0.5F + 0.5F) * 255.0F + 0.5F, 0.0F, 255.0F));
+        }
+      }
+    }
+  }
+  apply_vertex_normal_map(batch, normal_map);
+}
+
+}  // namespace dao::viewer
