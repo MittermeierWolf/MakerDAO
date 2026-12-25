@@ -218,4 +218,109 @@ void menu_resume_from_menu(MenuSaveState& state) {
   std::fflush(stdout);
 }
 
+void menu_activate_pause(MenuActivationState& state, int index) {
+  auto& game_menu = state.game_menu;
+  auto& ui_dirty = state.ui_dirty;
+  auto resume_from_menu = [&state]() { state.resume_from_menu(); };
+  auto open_save_screen = [&state]() { state.open_save_screen(); };
+  auto open_load_screen = [&state]() { state.open_load_screen(); };
+  auto clear_pause_hover = [&state]() { state.clear_pause_hover(); };
+  game_menu.pause_pressed = -1;
+  switch (index) {
+    case 0:
+      resume_from_menu();
+      break;
+    case 1:
+      open_save_screen();
+      break;
+    case 2:
+      open_load_screen();
+      break;
+    case 3:
+      std::printf("menu: Options: not wired yet\n");
+      std::fflush(stdout);
+      break;
+    case 4:
+      std::printf("menu: Player Profile: not wired yet\n");
+      std::fflush(stdout);
+      break;
+    case 5:
+      clear_pause_hover();
+      game_menu.screen = dao::ui::GameMenuScreen::ExitConfirm;
+      game_menu.modal_focus = 0;
+      ui_dirty = true;
+      std::printf("menu: Exit Game confirmation\n");
+      std::fflush(stdout);
+      break;
+    default:
+      break;
+  }
+}
+
+void menu_activate_save_row(MenuActivationState& state) {
+  auto& game_menu = state.game_menu;
+  auto& save_menu_state = state.save_menu_state;
+  dao::runtime::AreaTransitionOutcome* transition = state.transition;
+  auto& running = state.running;
+  auto open_name_prompt = [&state](bool new_slot, const std::filesystem::path& target_path,
+                                   const std::string& default_name, bool overwrite) {
+    state.open_name_prompt(new_slot, target_path, default_name, overwrite);
+  };
+  auto current_area_display_name = [&state]() { return state.current_area_display_name(); };
+  const auto* selected = save_menu_state.selected_slot();
+  if (selected == nullptr) {
+    return;
+  }
+  if (game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
+    std::printf("menu: load selected %s\n", selected->save_path.string().c_str());
+    if (transition != nullptr && !selected->save_path.empty()) {
+      transition->load_save = selected->save_path.string();
+    }
+    running = false;
+    std::fflush(stdout);
+    return;
+  }
+  if (selected->is_new_save) {
+    open_name_prompt(true, {}, current_area_display_name(), false);
+  } else {
+    open_name_prompt(false, selected->save_path, selected->label, true);
+  }
+}
+
+void menu_activate_exit_choice(MenuActivationState& state) {
+  auto& game_menu = state.game_menu;
+  dao::runtime::AreaTransitionOutcome* transition = state.transition;
+  auto& running = state.running;
+  auto& ui_dirty = state.ui_dirty;
+  if (game_menu.modal_focus == 0) {
+    std::printf("menu: Exit Game -> return to main menu\n");
+    if (transition != nullptr) {
+      transition->return_to_menu = true;
+    }
+    running = false;
+    std::fflush(stdout);
+  } else {
+    game_menu.screen = dao::ui::GameMenuScreen::Pause;
+    ui_dirty = true;
+    std::printf("menu: Exit Game cancelled\n");
+    std::fflush(stdout);
+  }
+}
+
+void menu_activate_name_choice(MenuActivationState& state) {
+  auto& game_menu = state.game_menu;
+  auto perform_save = [&state]() { return state.perform_save(); };
+  auto begin_saving_overlay = [&state]() { state.begin_saving_overlay(); };
+  auto leave_name_prompt = [&state]() { state.leave_name_prompt(); };
+  if (game_menu.modal_focus == 0) {
+    if (perform_save()) {
+      begin_saving_overlay();
+    }
+  } else {
+    leave_name_prompt();
+    std::printf("menu: save name cancelled\n");
+    std::fflush(stdout);
+  }
+}
+
 }  // namespace dao::viewer

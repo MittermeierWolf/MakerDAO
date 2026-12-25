@@ -4718,84 +4718,29 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       std::function<void()> activate_save_row;
       std::function<void()> activate_exit_choice;
       std::function<void()> activate_name_choice;
-      activate_pause = [&](int index) {
-        game_menu.pause_pressed = -1;
-        switch (index) {
-          case 0:
-            resume_from_menu();
-            break;
-          case 1:
-            open_save_screen();
-            break;
-          case 2:
-            open_load_screen();
-            break;
-          case 3:
-            std::printf("menu: Options: not wired yet\n");
-            std::fflush(stdout);
-            break;
-          case 4:
-            std::printf("menu: Player Profile: not wired yet\n");
-            std::fflush(stdout);
-            break;
-          case 5:
-            clear_pause_hover();
-            game_menu.screen = dao::ui::GameMenuScreen::ExitConfirm;
-            game_menu.modal_focus = 0;
-            ui_dirty = true;
-            std::printf("menu: Exit Game confirmation\n");
-            std::fflush(stdout);
-            break;
-          default:
-            break;
-        }
+      MenuActivationState menu_activation_state{
+          .game_menu = game_menu,
+          .save_menu_state = save_menu_state,
+          .transition = transition,
+          .running = running,
+          .ui_dirty = ui_dirty,
+          .resume_from_menu = [&]() { resume_from_menu(); },
+          .open_save_screen = [&]() { open_save_screen(); },
+          .open_load_screen = [&]() { open_load_screen(); },
+          .clear_pause_hover = [&]() { clear_pause_hover(); },
+          .open_name_prompt = [&](bool new_slot, const std::filesystem::path& target_path,
+                                  const std::string& default_name, bool overwrite) {
+            open_name_prompt(new_slot, target_path, default_name, overwrite);
+          },
+          .current_area_display_name = [&]() -> std::string { return current_area_display_name(); },
+          .perform_save = [&]() { return perform_save(); },
+          .begin_saving_overlay = [&]() { begin_saving_overlay(); },
+          .leave_name_prompt = [&]() { leave_name_prompt(); },
       };
-      activate_save_row = [&]() {
-        const auto* selected = save_menu_state.selected_slot();
-        if (selected == nullptr) {
-          return;
-        }
-        if (game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
-          std::printf("menu: load selected %s\n", selected->save_path.string().c_str());
-          if (transition != nullptr && !selected->save_path.empty()) {
-            transition->load_save = selected->save_path.string();
-          }
-          running = false;
-          std::fflush(stdout);
-          return;
-        }
-        if (selected->is_new_save) {
-          open_name_prompt(true, {}, current_area_display_name(), false);
-        } else {
-          open_name_prompt(false, selected->save_path, selected->label, true);
-        }
-      };
-      activate_exit_choice = [&]() {
-        if (game_menu.modal_focus == 0) {
-          std::printf("menu: Exit Game -> return to main menu\n");
-          if (transition != nullptr) {
-            transition->return_to_menu = true;
-          }
-          running = false;
-          std::fflush(stdout);
-        } else {
-          game_menu.screen = dao::ui::GameMenuScreen::Pause;
-          ui_dirty = true;
-          std::printf("menu: Exit Game cancelled\n");
-          std::fflush(stdout);
-        }
-      };
-      activate_name_choice = [&]() {
-        if (game_menu.modal_focus == 0) {
-          if (perform_save()) {
-            begin_saving_overlay();
-          }
-        } else {
-          leave_name_prompt();
-          std::printf("menu: save name cancelled\n");
-          std::fflush(stdout);
-        }
-      };
+      activate_pause = [&](int index) { menu_activate_pause(menu_activation_state, index); };
+      activate_save_row = [&]() { menu_activate_save_row(menu_activation_state); };
+      activate_exit_choice = [&]() { menu_activate_exit_choice(menu_activation_state); };
+      activate_name_choice = [&]() { menu_activate_name_choice(menu_activation_state); };
     // Context for the extracted interactive event loop: references to the
     // orchestration state owned by run_area_view.
     using CtxType0 = std::remove_reference_t<decltype(transition)>;
