@@ -3774,10 +3774,12 @@ struct Pose {
   return result;
 }
 
+using PhySceneCache = std::map<std::string, std::optional<dao::physics::PhyScene>>;
+
 /// Add one placed model's static collision meshes to the soup.
 void append_phy_soup(CollisionSoup& soup, const ResourceManager& manager,
                      const std::string& model_file, const Pose& world,
-                     int room_id = -1) {
+                     int room_id = -1, PhySceneCache* cache = nullptr) {
   std::string stem = model_file;
   const auto slash = stem.find_last_of("/\\");
   if (slash != std::string::npos) {
@@ -3791,20 +3793,47 @@ void append_phy_soup(CollisionSoup& soup, const ResourceManager& manager,
     return;
   }
   const std::string phy_name = stem + ".phy";
-  const auto resolution = manager.resolve(phy_name);
-  if (std::getenv("DAO_COLLISION_DEBUG") != nullptr) {
-    std::cerr << "collision: " << phy_name
-              << (resolution.missing() ? " missing" : " found") << std::endl;
+  const dao::physics::PhyScene* parsed = nullptr;
+  std::optional<dao::physics::PhyScene> uncached;
+  if (cache != nullptr) {
+    auto found = cache->find(stem);
+    if (found == cache->end()) {
+      const auto resolution = manager.resolve(phy_name);
+      if (std::getenv("DAO_COLLISION_DEBUG") != nullptr) {
+        std::cerr << "collision: " << phy_name
+                  << (resolution.missing() ? " missing" : " found") << std::endl;
+      }
+      std::optional<dao::physics::PhyScene> loaded;
+      if (!resolution.missing()) {
+        try {
+          loaded = dao::physics::parse_phy(manager.read_resolution(resolution), phy_name);
+        } catch (const std::exception&) {
+          loaded.reset();
+        }
+      }
+      found = cache->emplace(stem, std::move(loaded)).first;
+    }
+    if (found->second.has_value()) {
+      parsed = &*found->second;
+    }
+  } else {
+    const auto resolution = manager.resolve(phy_name);
+    if (std::getenv("DAO_COLLISION_DEBUG") != nullptr) {
+      std::cerr << "collision: " << phy_name
+                << (resolution.missing() ? " missing" : " found") << std::endl;
+    }
+    if (!resolution.missing()) {
+      try {
+        uncached = dao::physics::parse_phy(manager.read_resolution(resolution), phy_name);
+        parsed = &*uncached;
+      } catch (const std::exception&) {
+      }
+    }
   }
-  if (resolution.missing()) {
+  if (parsed == nullptr) {
     return;
   }
-  dao::physics::PhyScene scene;
-  try {
-    scene = dao::physics::parse_phy(manager.read_resolution(resolution), phy_name);
-  } catch (const std::exception&) {
-    return;
-  }
+  const auto& scene = *parsed;
   bool contributed = false;
   for (const auto& shape : scene.shapes) {
     if ((shape.collision_mask & 0x24U) == 0 ||
@@ -10482,7 +10511,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 << navigation->walkable_count() << std::endl;
     }
 
-    if (accumulator.vertices.empty() && animated_actors.empty()) {
+    if (accumulator.vertices.empty() && animated_actors.empty() && !cut_requested) {
       std::cerr << "dao-area-view: nothing to render\n";
       co_return 1;
     }
@@ -11064,6 +11093,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // orientation, so distinct placements are never dropped.
       std::set<std::string> placed_once;
       std::map<std::string, int> room_id_by_file;
+      PhySceneCache phy_scene_cache;
+      const auto room_load_started = std::chrono::steady_clock::now();
+      double room_layout_ms = 0.0;
+      double room_phy_ms = 0.0;
       if (!area_env.empty()) {
         if (const auto area_path = find_area_layout(manager.root(), area_env)) {
           try {
@@ -11125,11 +11158,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         for (const auto& [container, entries] : room_layouts_of(manager, env)) {
           for (const auto& entry : entries) {
             dao::world::RoomLayout layout;
+            const auto layout_started = std::chrono::steady_clock::now();
             try {
               layout = dao::world::read_room_layout(manager.root() / container, entry);
             } catch (const std::exception&) {
               continue;
             }
+            room_layout_ms += std::chrono::duration<double, std::milli>(
+                                  std::chrono::steady_clock::now() - layout_started)
+                                  .count();
             const std::string source_name = container;
             const int layout_room_id = room_id_for_layout(entry, source_name);
             ++rooms;
@@ -11173,8 +11210,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     &model.orientation;
                 const auto model_pose =
                     pose_from(model_position, model_orientation, model.scale.value_or(1.0));
+                const auto phy_started = std::chrono::steady_clock::now();
                 append_phy_soup(collision, manager, model.file,
-                                compose_pose(room_pose, model_pose), layout_room_id);
+                                compose_pose(room_pose, model_pose), layout_room_id,
+                                &phy_scene_cache);
+                room_phy_ms += std::chrono::duration<double, std::milli>(
+                                   std::chrono::steady_clock::now() - phy_started)
+                                   .count();
               }
               if (room_anchor.has_value()) {
                 const auto& anchor = *room_anchor;
@@ -11557,6 +11599,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             }
           }
         }
+      }
+      if (std::getenv("DAO_LOAD_TIMING") != nullptr) {
+        const double total_ms = std::chrono::duration<double, std::milli>(
+                                    std::chrono::steady_clock::now() - room_load_started)
+                                    .count();
+        std::fprintf(stderr, "load timing: rooms %.0f ms (layout %.0f, phy %.0f, other %.0f)\n",
+                     total_ms, room_layout_ms, room_phy_ms,
+                     total_ms - room_layout_ms - room_phy_ms);
       }
       std::cout << "rooms " << rooms << " models " << room_models << " culled " << culled
                 << " missing " << room_missing
@@ -12055,11 +12105,22 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     const bool eye_ok = read_tint(manager, eye_tint, 14000, eye_colour);
     std::size_t tinted = 0;
     std::size_t textured = 0;
+    std::vector<std::pair<const std::string*, Batch*>> material_entries;
+    material_entries.reserve(accumulator.batches.size());
     for (auto& [name, batch] : accumulator.batches) {
+      material_entries.emplace_back(&name, &batch);
+    }
+    meshes.resize(material_entries.size());
+    std::vector<char> texture_ok(material_entries.size(), 0);
+    std::vector<char> tint_applied(material_entries.size(), 0);
+    const bool load_debug = std::getenv("DAO_AREA_DEBUG") != nullptr;
+    const auto load_material_entry = [&](std::size_t index) {
+      const std::string& name = *material_entries[index].first;
+      Batch& batch = *material_entries[index].second;
       dao::render::MeshData mesh;
       mesh.vertices = std::move(batch.vertices);
       mesh.indices = std::move(batch.indices);
-      if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+      if (load_debug) {
         std::size_t bad_values = 0;
         float low[3] = {1e30F, 1e30F, 1e30F};
         float high[3] = {-1e30F, -1e30F, -1e30F};
@@ -12086,10 +12147,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     << ' ' << (high[2] - low[2]) << std::endl;
         }
       }
-      meshes.push_back(std::move(mesh));
+      meshes[index] = std::move(mesh);
       if (load_diffuse(manager, name, batch.texture, batch.alpha_test, batch.tint_class,
                        batch.tint_mask)) {
-        ++textured;
+        texture_ok[index] = 1;
       }
       const float* source = nullptr;
       if (batch.tint_class == 1 && hair_ok) {
@@ -12111,14 +12172,45 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       } else if (batch.tint_class == 3 && eye_ok) {
         source = eye_colour;
       }
-      if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
+      if (load_debug) {
         std::cerr << "  batch " << name << (batch.alpha_test ? " ALPHA" : "") << " tex " << batch.texture.width << 'x'
                   << batch.texture.height << " tint_class " << batch.tint_class << '\n';
       }
       if (source != nullptr) {
         std::copy(source, source + 4, batch.tint);
-        ++tinted;
+        tint_applied[index] = 1;
       }
+    };
+    unsigned material_threads = 1;
+    if (!load_debug && material_entries.size() > 3) {
+      material_threads = std::thread::hardware_concurrency();
+      if (material_threads == 0) {
+        material_threads = 4;
+      }
+      material_threads = std::clamp(material_threads, 1U, 8U);
+    }
+    if (material_threads <= 1) {
+      for (std::size_t index = 0; index < material_entries.size(); ++index) {
+        load_material_entry(index);
+      }
+    } else {
+      std::vector<std::thread> workers;
+      workers.reserve(material_threads);
+      for (unsigned worker = 0; worker < material_threads; ++worker) {
+        workers.emplace_back([&, worker]() {
+          for (std::size_t index = worker; index < material_entries.size();
+               index += material_threads) {
+            load_material_entry(index);
+          }
+        });
+      }
+      for (auto& worker : workers) {
+        worker.join();
+      }
+    }
+    for (std::size_t index = 0; index < material_entries.size(); ++index) {
+      textured += texture_ok[index] != 0 ? 1 : 0;
+      tinted += tint_applied[index] != 0 ? 1 : 0;
     }
 
     // Areas scatter actors over hundreds of units; frame the actor nearest the
@@ -16043,10 +16135,21 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   std::fflush(stdout);
                   break;
                 }
+                if (dialogue_cut_active && !dialogue_cut_ended) {
+                  // Escape on a running conversation line cut skips that cut
+                  // (like skipping a cutscene in the original) without closing
+                  // the conversation or dropping the pending opening chain.
+                  skip_dialogue_cut_to_end();
+                  std::printf("talk: line cut skipped with Escape\n");
+                  std::fflush(stdout);
+                  drain_automatic_lines();
+                  break;
+                }
                 // Esc closes a conversation first; in normal play it opens the
                 // pause menu (Resume/Save/Load/Options/Profile/Exit Game).
+                // Keep --opening-talk-next queued so skipping the opening
+                // conversation still reaches the follow-up cutscene (Duncan).
                 if (dialogue.active() || dialogue_cut_active || dialogue_camera_active) {
-                  pending_opening_talks.clear();
                   close_conversation();
                 } else if (down_state) {
                   mouse_look = false;
@@ -16066,12 +16169,17 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   if (dialogue.active()) {
                     const std::size_t choice_count = dialogue.session->choices().size();
                     const bool cut_running = dialogue_cut_active && !dialogue_cut_ended;
-                    if (choice_count > 1) {
-                      // Space/Skip ends the line cut and offers its replies; it
-                      // does not leave the conversation camera or pick a reply.
-                      if (cut_running) {
-                        skip_dialogue_cut_to_end();
+                    if (cut_running) {
+                      // Space/T skips the running line cut; it does not leave
+                      // the conversation camera or pick a reply.
+                      skip_dialogue_cut_to_end();
+                      if (choice_count > 1) {
+                        std::printf("talk: choose a reply (1-%zu)\n", choice_count);
+                        std::fflush(stdout);
+                      } else {
+                        drain_automatic_lines();
                       }
+                    } else if (choice_count > 1) {
                       std::printf("talk: choose a reply (1-%zu)\n", choice_count);
                       std::fflush(stdout);
                     } else if (dialogue.session->advance()) {

@@ -136,6 +136,20 @@ Latest work (phases 42.30–42.35, 44, 45, 46 and 47; details in the Work State 
   `25353_m.cut`, whose GAD walk-in walks the player/dog into the kitchen;
   `dog00cr_main` line 200 `25693_m.cut` is the related world-space walk-in.
   Validation: ctest 44/44, pytest 478/17.
+  **Follow-up 6 (same phase):** skipping a running dialogue line cut with Esc
+  used to close the conversation and clear the queued opening talk, dropping
+  the player-appearance cut (26080) and Duncan cut (25781_m); Esc/Space now
+  skip only the running cut while the chain continues, and Esc closing a
+  conversation keeps the queued Duncan talk.  Verified line 61 skip → line 62
+  immediately → line 89 end → `opening talk: auto-starting bhn100cr_duncan` →
+  line 78 cut.  Loading time: parsed container entry tables are cached by
+  path+size+mtime in `container.cpp` (avoiding double full-table reads per
+  resource), room `.phy` collision scenes are cached per model, material
+  MAO/DDS batches load on up to 8 threads, and the movie-only `game_intro.cut`
+  pass runs with `--creatures-only --limit 0` (skipping full area loading).
+  Measured `bhn100ar_castle_cousland`: room load 3,269→683 ms, materials
+  ~2.9→~0.6 s, interactive startup ~15.3→~2.5 s (limit 4), intro-pass loading
+  3,753→867 ms.  Validation: ctest 44/44, pytest 478/17.
 
 - **In-game pause / save / load / exit menu (phase 46, updated):** `Esc` in the area
   viewer opens the `mainmenu.gfx` pause menu over the paused live frame. Pause
