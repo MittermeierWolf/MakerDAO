@@ -52,6 +52,10 @@ resource/area setup and `run_area_view` wiring.
   viewer module. Remaining in `run_area_view`: CLI validation, area/entity
   loading, cut role-setup state machine, dialogue/menu lambda wiring and frame
   presentation.
+- Still-frame presentation (`viewer/still_frame.hpp/.cpp`): the non-interactive
+  HUD/talk/cut overlay drawing, `backend.resolve()`, supersample box filter, cut
+  colour fade and BMP write moved into `present_still_frame(StillFrameRequest&)`
+  (viewer module). `dao-area-view.cpp` is 7,429 lines.
 
 ## Validation
 
