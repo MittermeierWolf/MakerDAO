@@ -7335,110 +7335,35 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     }
 
 
-    // The mesh must outlive ``resolve()``: the backend rasterises queued draws there and
-    // only holds a pointer to the vertices. A scope-local mesh here corrupted the frame.
-    HudMeshes still_hud;
-    HudMeshes still_dialogue;
-#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
-    CutMovieOverlay still_movie_overlay;
-    if (cut_requested && cut_scene_data.has_value()) {
-      still_movie_overlay.update(root, *cut_scene_data, cut_time, backend, nullptr,
-                                 render_width, render_height);
-    }
-#endif
-    if (!no_hud) {
-      draw_hud_overlay(backend, still_hud, width * supersample, height * supersample, area_name,
-                       "STILL", nullptr, nullptr, 0.0, 0.0, 0, {}, supersample, hud_face.get());
-    }
-    if (talk_requested && !no_hud) {
-      const TalkTexts texts = load_talk_tables(root);
-      Dialogue dialogue;
-      // Render space is (x, z, -y) of area space, so the camera maps back to (x, -z).
-      if (begin_nearest_dialogue(manager, texts, creatures, eye[0], -eye[2], dialogue,
-                                 nullptr, plot_flag_lookup)) {
-        std::printf("talk: %s (%zu nodes)\n", dialogue.title.c_str(),
-                    dialogue.file.lines.size());
-        report_line(dialogue);
-        for (int step = 0; step < talk_advance; ++step) {
-          if (!dialogue.session->advance()) {
-            // A pending choice is a real branch; the headless run takes the first reply so
-            // the whole path can still be exercised.
-            if (dialogue.session->choices().size() > 1) {
-              std::printf("talk: auto-picking reply 1 of %zu\n",
-                          dialogue.session->choices().size());
-              dialogue.session->choose(0);
-            }
-          }
-          report_line(dialogue);
-        }
-        draw_dialogue_overlay(backend, still_dialogue, width * supersample,
-                              height * supersample, dialogue, supersample, overlay_face.get());
-      }
-    }
-    HudMeshes cut_subtitle_meshes;
-    HudMeshes cut_hud_meshes;
-    if (cut_requested && cut_sample.has_value()) {
-      const dao::world::ActorSample* line_actor = nullptr;
-      for (const auto& candidate : cut_sample->actors) {
-        if (candidate.speak_strref != 0) {
-          line_actor = &candidate;
-          break;
-        }
-      }
-      if (line_actor != nullptr) {
-        const std::string line_text = cut_line_text(line_actor->speak_strref);
-        std::cout << "cut line " << line_actor->tag << " strref=" << line_actor->speak_strref
-                  << " \"" << line_text << "\"\n";
-        if (cut_subtitles && !line_text.empty()) {
-          draw_cut_subtitle_overlay(backend, cut_subtitle_meshes, render_width, render_height,
-                                    line_text, supersample, overlay_face.get());
-        }
-      }
-      if (cut_hud_visible && cut_scene_data.has_value()) {
-        draw_cut_debug_hud(backend, cut_hud_meshes, render_width, render_height,
-                           active_cut_name, *cut_scene_data, *cut_sample, cut_time,
-                           cut_scene_data->duration, supersample, overlay_face.get());
-      }
-    }
-    auto surface = backend.resolve();
-    if (supersample > 1) {
-      dao::render::Surface reduced;
-      reduced.width = width;
-      reduced.height = height;
-      reduced.rgba.assign(static_cast<std::size_t>(width) * height * 4, 0);
-      for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-          int sums[4] = {0, 0, 0, 0};
-          for (int sy = 0; sy < supersample; ++sy) {
-            for (int sx = 0; sx < supersample; ++sx) {
-              const auto* pixel =
-                  surface.pixel(x * supersample + sx, y * supersample + sy);
-              for (int channel = 0; channel < 4; ++channel) {
-                sums[channel] += pixel[channel];
-              }
-            }
-          }
-          auto* pixel_target = reduced.rgba.data() + (static_cast<std::size_t>(y) * width + x) * 4;
-          for (int channel = 0; channel < 4; ++channel) {
-            pixel_target[channel] =
-                static_cast<std::uint8_t>(sums[channel] / (supersample * supersample));
-          }
-        }
-      }
-      surface = std::move(reduced);
-    }
-    if (cut_sample.has_value()) {
-      apply_cut_color_fade(surface, cut_sample->fade_active, cut_sample->fade_colour);
-    }
-    if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
-      std::cerr << "raster triangles " << software_backend.stats().triangles << " fragments "
-                << software_backend.stats().fragments << " drawn " << software_backend.stats().depth_passed
-                << std::endl;
-    }
-    if (write_bmp(surface, output)) {
-      std::cout << "wrote \"" << output << "\" (" << width << 'x' << height << ")\n";
-    } else {
-      std::cerr << "dao-area-view: failed to write " << output << '\n';
+    StillFrameRequest still_request;
+    still_request.backend = &backend;
+    still_request.software_backend = &software_backend;
+    still_request.root = &root;
+    still_request.manager = &manager;
+    still_request.creatures = &creatures;
+    still_request.plot_flag_lookup = plot_flag_lookup;
+    still_request.eye = &eye;
+    still_request.area_name = &area_name;
+    still_request.output = &output;
+    still_request.hud_face = hud_face.get();
+    still_request.overlay_face = overlay_face.get();
+    still_request.cut_sample = &cut_sample;
+    still_request.cut_scene_data = &cut_scene_data;
+    still_request.active_cut_name = &active_cut_name;
+    still_request.cut_line_text = cut_line_text;
+    still_request.width = width;
+    still_request.height = height;
+    still_request.supersample = supersample;
+    still_request.render_width = render_width;
+    still_request.render_height = render_height;
+    still_request.talk_advance = talk_advance;
+    still_request.cut_time = cut_time;
+    still_request.no_hud = no_hud;
+    still_request.talk_requested = talk_requested;
+    still_request.cut_requested = cut_requested;
+    still_request.cut_subtitles = cut_subtitles;
+    still_request.cut_hud_visible = cut_hud_visible;
+    if (!present_still_frame(still_request)) {
       co_return 1;
     }
   } catch (const std::exception& error) {

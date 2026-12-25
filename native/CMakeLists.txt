@@ -352,6 +352,7 @@ if(SDL2_FOUND)
     src/viewer/options.cpp
     src/viewer/ambient.cpp
     src/viewer/cut_binding.cpp
+    src/viewer/still_frame.cpp
   )
   target_include_directories(dao-area-view-lib PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(dao-area-view-lib PUBLIC dao_core SDL2::SDL2)
