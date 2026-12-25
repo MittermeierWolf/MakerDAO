@@ -9,16 +9,10 @@
 #include <vector>
 
 #include "dao/content/savegame.hpp"
+#include "test_support.hpp"
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 dao::content::SaveGame manual_save() {
   dao::content::SaveGame save;
@@ -161,14 +155,9 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("savegame", [] {
     test_canonical_lines();
     test_plot_words_and_missing_area();
     test_fresh_save_writer_roundtrip_and_cross_language_digest();
-  } catch (const std::exception& error) {
-    std::cerr << "savegame tests failed: " << error.what() << '\n';
-    return 1;
-  }
-  std::cout << "savegame tests passed\n";
-  return 0;
+  });
 }

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "dao/gff4/gff4.hpp"
+#include "test_support.hpp"
 
 using dao::gff4::FieldValue4;
 using dao::gff4::GFF4Error;
@@ -25,13 +26,6 @@ namespace {
 
 using Bytes = std::vector<std::byte>;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void set_u8(Bytes& data, std::size_t offset, std::uint8_t value) {
   data[offset] = static_cast<std::byte>(value);
@@ -574,7 +568,7 @@ void test_struct_reference_list() {
 }  // namespace
 
 int main() {
-  const std::pair<std::string_view, void (*)()> tests[] = {
+  return dao::test::run("gff4_values", {
       {"scalar_values", test_scalar_values},
       {"struct_reference_and_list", test_struct_reference_and_list},
       {"struct_reference_list", test_struct_reference_list},
@@ -584,22 +578,5 @@ int main() {
       {"string_replacement", test_string_replacement},
       {"null_reference", test_null_reference},
       {"v41_rejected", test_v41_rejected},
-  };
-
-  int failures = 0;
-  for (const auto& [name, function] : tests) {
-    try {
-      function();
-      std::cout << "ok   " << name << '\n';
-    } catch (const std::exception& error) {
-      ++failures;
-      std::cerr << "FAIL " << name << ": " << error.what() << '\n';
-    }
-  }
-  if (failures != 0) {
-    std::cerr << failures << " test(s) failed\n";
-    return 1;
-  }
-  std::cout << "all " << std::size(tests) << " tests passed\n";
-  return 0;
+  });
 }

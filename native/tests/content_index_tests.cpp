@@ -14,6 +14,7 @@
 
 #include "dao/content/catalog.hpp"
 #include "dao/content/resource_index.hpp"
+#include "test_support.hpp"
 
 namespace fs = std::filesystem;
 
@@ -21,13 +22,6 @@ namespace {
 
 using Bytes = std::vector<std::byte>;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void put_u16(Bytes& data, std::size_t offset, std::uint16_t value) {
   data[offset] = static_cast<std::byte>(value & 0xFF);
@@ -266,14 +260,9 @@ void test_index() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("content_index", [] {
     test_catalog();
     test_language_and_layer();
     test_index();
-    std::cout << "content index tests passed\n";
-    return 0;
-  } catch (const std::exception& exception) {
-    std::cerr << "content index tests failed: " << exception.what() << '\n';
-    return 1;
-  }
+  });
 }

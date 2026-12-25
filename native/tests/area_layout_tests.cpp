@@ -11,18 +11,12 @@
 
 #include "dao/world/area_layout.hpp"
 #include "dao/world/navigation.hpp"
+#include "test_support.hpp"
 
 namespace {
 
 using Bytes = std::vector<std::byte>;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void check_close(double actual, double expected, double tolerance = 1e-9) {
   if (std::abs(actual - expected) > tolerance) {
@@ -454,15 +448,10 @@ void test_typed_array_numbers() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("area_layout", [] {
     test_area_layout_metadata();
     test_navigation_grid();
     test_rejects_other_file_type();
     test_typed_array_numbers();
-    std::cout << "area layout tests passed\n";
-    return 0;
-  } catch (const std::exception& exception) {
-    std::cerr << "area layout tests failed: " << exception.what() << '\n';
-    return 1;
-  }
+  });
 }

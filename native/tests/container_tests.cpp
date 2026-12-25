@@ -16,6 +16,7 @@
 #include <zlib.h>
 
 #include "dao/content/container.hpp"
+#include "test_support.hpp"
 
 namespace fs = std::filesystem;
 using dao::content::ContainerError;
@@ -34,13 +35,6 @@ struct EntrySpec {
   std::optional<std::uint32_t> unpacked;
 };
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void put_u16(Bytes& data, std::size_t offset, std::uint16_t value) {
   data[offset] = static_cast<std::byte>(value & 0xFF);
@@ -274,7 +268,7 @@ void test_inflate_zlib_round_trip() {
 }  // namespace
 
 int main() {
-  const std::pair<std::string_view, void (*)()> tests[] = {
+  return dao::test::run("container", {
       {"v20_utf16_signature", test_v20_utf16_signature},
       {"v21_ascii_signature_and_unpacked_size", test_v21_ascii_signature_and_unpacked_size},
       {"v22_header_fields", test_v22_header_fields},
@@ -285,22 +279,5 @@ int main() {
       {"names_are_trimmed", test_names_are_trimmed},
       {"read_container_from_disk", test_read_container_from_disk},
       {"inflate_zlib_round_trip", test_inflate_zlib_round_trip},
-  };
-
-  int failures = 0;
-  for (const auto& [name, function] : tests) {
-    try {
-      function();
-      std::cout << "ok   " << name << '\n';
-    } catch (const std::exception& error) {
-      ++failures;
-      std::cerr << "FAIL " << name << ": " << error.what() << '\n';
-    }
-  }
-  if (failures != 0) {
-    std::cerr << failures << " test(s) failed\n";
-    return 1;
-  }
-  std::cout << "all " << std::size(tests) << " tests passed\n";
-  return 0;
+  });
 }

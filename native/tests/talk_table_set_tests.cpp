@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "dao/content/talk_table_set.hpp"
+#include "test_support.hpp"
 
 namespace {
 
@@ -21,13 +22,6 @@ using dao::content::TalkEntry;
 using dao::content::TalkTable;
 using dao::content::TalkTableSet;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                  \
-    }                                                                                           \
-  } while (false)
 
 fs::path make_root(std::string_view name) {
   const auto root = fs::temp_directory_path() / std::string(name);
@@ -131,13 +125,8 @@ void test_selects_module_packages_enabled_addins_and_explicit_offers() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("talk_table_set", [] {
     test_merges_identical_values_and_keeps_f_variant_separate();
     test_selects_module_packages_enabled_addins_and_explicit_offers();
-    std::cout << "talk table set tests passed\n";
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << "talk table set tests failed: " << error.what() << '\n';
-    return 1;
-  }
+  });
 }

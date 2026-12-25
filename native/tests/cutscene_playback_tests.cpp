@@ -7,20 +7,13 @@
 
 #include "dao/world/curve.hpp"
 #include "dao/world/cutscene_playback.hpp"
+#include "test_support.hpp"
 
 using namespace dao::world;
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
-#define CHECK_NEAR(a, b, tolerance) CHECK(std::fabs((a) - (b)) < (tolerance))
 
 CurveKey constant_curve(double value) {
   CurveKey curve;
@@ -543,7 +536,7 @@ void test_camera_look_at_amendments() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("cutscene_playback", [] {
     test_curve_semantics();
     test_orientation_follows_curve();
     test_playback_sampling();
@@ -554,10 +547,5 @@ int main() {
     test_jump_to_camera_henchman_rig();
     test_snap_to_walkmesh_and_jump_order();
     test_camera_look_at_amendments();
-  } catch (const std::exception& error) {
-    std::cerr << error.what() << '\n';
-    return 1;
-  }
-  std::cout << "cutscene playback tests passed\n";
-  return 0;
+  });
 }

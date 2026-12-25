@@ -5,20 +5,13 @@
 #include <string>
 
 #include "dao/world/facefx.hpp"
+#include "test_support.hpp"
 
 using namespace dao::world;
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
-#define CHECK_NEAR(a, b, tolerance) CHECK(std::fabs((a) - (b)) < (tolerance))
 
 FxAnimCurve curve(const std::string& name, std::uint32_t mode) {
   FxAnimCurve curve;
@@ -121,14 +114,9 @@ void test_canonical_digest() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("facefx", [] {
     test_curve_and_graph();
     test_pose_conversion();
     test_canonical_digest();
-    std::cout << "facefx tests passed\n";
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << "facefx test failure: " << error.what() << '\n';
-    return 1;
-  }
+  });
 }

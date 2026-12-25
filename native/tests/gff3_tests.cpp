@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "dao/gff3/gff3.hpp"
+#include "test_support.hpp"
 
 using dao::gff3::Field3;
 using dao::gff3::FieldType;
@@ -23,13 +24,6 @@ namespace {
 
 using Bytes = std::vector<std::byte>;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void put_u32(Bytes& data, std::size_t offset, std::uint32_t value) {
   for (std::size_t index = 0; index < 4; ++index) {
@@ -281,34 +275,17 @@ void test_truncated_string() {
 }  // namespace
 
 int main() {
-  const std::pair<std::string_view, void (*)()> tests[] = {
+  return dao::test::run("gff3", {
       {"simple_fields", test_simple_fields},
       {"locstring", test_locstring},
       {"list_and_nested_struct", test_list_and_nested_struct},
       {"single_field_struct_uses_direct_field_table_index",
-       test_single_field_struct_uses_direct_field_table_index},
+      test_single_field_struct_uses_direct_field_table_index},
       {"single_field_struct_rejects_out_of_range_field_index",
-       test_single_field_struct_rejects_out_of_range_field_index},
+      test_single_field_struct_rejects_out_of_range_field_index},
       {"duplicate_label_keeps_last_value", test_duplicate_label_keeps_last_value},
       {"unsupported_version", test_unsupported_version},
       {"struct_count_mismatch", test_struct_count_mismatch},
       {"truncated_string", test_truncated_string},
-  };
-
-  int failures = 0;
-  for (const auto& [name, function] : tests) {
-    try {
-      function();
-      std::cout << "ok   " << name << '\n';
-    } catch (const std::exception& error) {
-      ++failures;
-      std::cerr << "FAIL " << name << ": " << error.what() << '\n';
-    }
-  }
-  if (failures != 0) {
-    std::cerr << failures << " test(s) failed\n";
-    return 1;
-  }
-  std::cout << "all " << std::size(tests) << " tests passed\n";
-  return 0;
+  });
 }

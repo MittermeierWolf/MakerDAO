@@ -13,16 +13,10 @@
 #include "dao/world/area_collision.hpp"
 #include "dao/world/model_collision.hpp"
 #include "dao/world/room_layout.hpp"
+#include "test_support.hpp"
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void check_close(double actual, double expected, double tolerance = 1e-6) {
   if (std::abs(actual - expected) > tolerance) {
@@ -255,7 +249,7 @@ void test_merge_empty() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("collision", [] {
     test_room_model_pose_translation();
     test_room_model_pose_rotation_and_scale();
     test_place_scene();
@@ -265,10 +259,5 @@ int main() {
     test_missing_environment();
     test_missing_phy();
     test_merge_empty();
-    std::cout << "collision tests passed\n";
-    return 0;
-  } catch (const std::exception& exception) {
-    std::cerr << "collision tests failed: " << exception.what() << '\n';
-    return 1;
-  }
+  });
 }

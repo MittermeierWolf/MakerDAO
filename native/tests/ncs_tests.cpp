@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "dao/content/ncs.hpp"
+#include "test_support.hpp"
 
 namespace {
 
@@ -17,13 +18,6 @@ using dao::content::NcsError;
 using dao::content::read_ncs_bytes;
 using dao::content::script_digest;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 Bytes from_hex(std::string_view text) {
   Bytes bytes;
@@ -107,15 +101,10 @@ void test_unknown_opcode_is_rejected() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("ncs", [] {
     test_synthetic_script_walks_and_hashes();
     test_bad_signature_is_rejected();
     test_declared_length_beyond_the_payload_is_rejected();
     test_unknown_opcode_is_rejected();
-    std::cout << "ncs: 4 checks passed\n";
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << "ncs: " << error.what() << "\n";
-    return 1;
-  }
+  });
 }

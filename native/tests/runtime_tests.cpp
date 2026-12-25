@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "dao/runtime/runtime.hpp"
+#include "test_support.hpp"
 
 namespace {
 
@@ -27,13 +28,6 @@ using dao::world::AreaVariable;
 using dao::world::NavigationGrid;
 using dao::world::RoomLayout;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 fs::path make_root(std::string_view name) {
   const auto root = fs::temp_directory_path() / std::string(name);
@@ -248,7 +242,7 @@ void test_runtime_template_resolution_uses_shared_index() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("runtime", [] {
     test_missing_root_is_rejected();
     test_campaign_path_and_describe();
     test_requires_campaign();
@@ -257,10 +251,5 @@ int main() {
     test_area_entry_appends_objects();
     test_area_entry_appends_template_bindings();
     test_runtime_template_resolution_uses_shared_index();
-    std::cout << "runtime tests passed\n";
-    return 0;
-  } catch (const std::exception& exception) {
-    std::cerr << "runtime tests failed: " << exception.what() << '\n';
-    return 1;
-  }
+  });
 }

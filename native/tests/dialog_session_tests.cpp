@@ -10,26 +10,9 @@
 #include <vector>
 
 #include "dao/content/dialog_session.hpp"
+#include "test_support.hpp"
 
 namespace {
-
-int failures = 0;
-
-void check(bool condition, const std::string& what) {
-  if (!condition) {
-    std::fprintf(stderr, "FAIL %s\n", what.c_str());
-    ++failures;
-  }
-}
-
-void check_text(const std::string& actual, const std::string& expected,
-                const std::string& what) {
-  if (actual != expected) {
-    std::fprintf(stderr, "FAIL %s (got \"%s\", wanted \"%s\")\n", what.c_str(), actual.c_str(),
-                 expected.c_str());
-    ++failures;
-  }
-}
 
 dao::content::DialogLine line(std::string speaker, std::string text,
                               std::vector<std::uint32_t> links) {
@@ -60,14 +43,14 @@ void test_walks_past_silent_nodes() {
   const auto dialog = sample();
   const std::map<std::uint32_t, std::string> texts;
   dao::content::DialogSession session(dialog, texts, 0, "guard");
-  check(session.active(), "session starts");
-  check_text(session.speaker(), "guard", "OWNER is replaced by the creature's tag");
-  check_text(session.text(), "You there!", "first line");
+  CHECK_MSG(session.active(), "session starts");
+  CHECK_TEXT(session.speaker(), "guard", "OWNER is replaced by the creature's tag");
+  CHECK_TEXT(session.text(), "You there!", "first line");
 
   // Node 1 has no text and one link, so it is stepped over rather than shown.
-  check(session.advance(), "advance follows the cue");
-  check_text(session.text(), "Speak quickly.", "silent node skipped");
-  check(session.choices().size() == 2, "the node offers two replies");
+  CHECK_MSG(session.advance(), "advance follows the cue");
+  CHECK_TEXT(session.text(), "Speak quickly.", "silent node skipped");
+  CHECK_MSG(session.choices().size() == 2, "the node offers two replies");
 }
 
 void test_choice_is_required() {
@@ -75,8 +58,8 @@ void test_choice_is_required() {
   const std::map<std::uint32_t, std::string> texts;
   dao::content::DialogSession session(dialog, texts, 0, "guard");
   session.advance();
-  check(!session.advance(), "advance refuses while a choice is pending");
-  check_text(session.text(), "Speak quickly.", "the line stays on screen");
+  CHECK_MSG(!session.advance(), "advance refuses while a choice is pending");
+  CHECK_TEXT(session.text(), "Speak quickly.", "the line stays on screen");
 }
 
 void test_choose_takes_a_reply() {
@@ -85,14 +68,14 @@ void test_choose_takes_a_reply() {
   dao::content::DialogSession session(dialog, texts, 0, "guard");
   session.advance();
   const auto choices = session.choice_texts();
-  check(choices.size() == 2, "two reply texts");
-  check_text(choices[0], "I need to see the lord.", "first reply text");
+  CHECK_MSG(choices.size() == 2, "two reply texts");
+  CHECK_TEXT(choices[0], "I need to see the lord.", "first reply text");
 
-  check(session.choose(0), "choosing continues the conversation");
-  check_text(session.speaker(), "guard", "the child line is the owner's");
-  check_text(session.text(), "This way.", "the chosen reply leads straight to its child line");
-  check(!session.advance(), "a node with no links ends the conversation");
-  check(!session.active(), "session is finished");
+  CHECK_MSG(session.choose(0), "choosing continues the conversation");
+  CHECK_TEXT(session.speaker(), "guard", "the child line is the owner's");
+  CHECK_TEXT(session.text(), "This way.", "the chosen reply leads straight to its child line");
+  CHECK_MSG(!session.advance(), "a node with no links ends the conversation");
+  CHECK_MSG(!session.active(), "session is finished");
 }
 
 void test_end_reply_finishes() {
@@ -100,8 +83,8 @@ void test_end_reply_finishes() {
   const std::map<std::uint32_t, std::string> texts;
   dao::content::DialogSession session(dialog, texts, 0, "guard");
   session.advance();
-  check(!session.choose(1), "a reply without children ends the conversation");
-  check(!session.active(), "session is finished after the exit reply");
+  CHECK_MSG(!session.choose(1), "a reply without children ends the conversation");
+  CHECK_MSG(!session.active(), "session is finished after the exit reply");
 }
 
 void test_skipped_line_runs_action_and_auto_advances() {
@@ -119,11 +102,11 @@ void test_skipped_line_runs_action_and_auto_advances() {
   dao::content::DialogSession session(
       dialog, texts, 0, "guard", {},
       [&played](std::uint32_t node) { played.push_back(node); });
-  check(session.active(), "session starts before the skipped node");
-  check_text(session.text(), "Before", "first line is shown");
-  check(session.advance(), "advance skips the ConversationLineSkip node");
-  check_text(session.text(), "After", "the skipped line is never displayed");
-  check(played.size() >= 2 && played[1] == 1,
+  CHECK_MSG(session.active(), "session starts before the skipped node");
+  CHECK_TEXT(session.text(), "Before", "first line is shown");
+  CHECK_MSG(session.advance(), "advance skips the ConversationLineSkip node");
+  CHECK_TEXT(session.text(), "After", "the skipped line is never displayed");
+  CHECK_MSG(played.size() >= 2 && played[1] == 1,
         "skipped line action still ran through the played-node callback");
 }
 
@@ -134,14 +117,14 @@ void test_talk_table_overrides_inline_text() {
   std::map<std::uint32_t, std::string> texts;
   texts[42] = "from the talk table";
   dao::content::DialogSession session(dialog, texts, 0, {});
-  check_text(session.text(), "from the talk table", "module talk table wins");
+  CHECK_TEXT(session.text(), "from the talk table", "module talk table wins");
 }
 
 void test_empty_conversation_is_inactive() {
   dao::content::DialogFile dialog;
   const std::map<std::uint32_t, std::string> texts;
   dao::content::DialogSession session(dialog, texts, 0, {});
-  check(!session.active(), "an empty conversation never becomes active");
+  CHECK_MSG(!session.active(), "an empty conversation never becomes active");
 }
 
 /// Two gender replies (GEN_GENDER_FEMALE / GEN_GENDER_MALE plot flags) to the
@@ -167,11 +150,11 @@ void test_gender_plot_condition_filters_replies() {
   const std::map<std::uint32_t, std::string> texts;
   const auto male = [](const std::string&, int flag) { return flag == 260; };
   dao::content::DialogSession session(dialog, texts, 0, "howe", male);
-  check(session.choices().size() == 1, "only the male reply is offered");
-  check_text(session.choice_texts().front(), "Your daughter is interested in me?",
+  CHECK_MSG(session.choices().size() == 1, "only the male reply is offered");
+  CHECK_TEXT(session.choice_texts().front(), "Your daughter is interested in me?",
              "male hero sees the daughter option");
-  check(session.choose(0), "the surviving reply continues");
-  check_text(session.text(), "The topic has come up.", "child line after choosing");
+  CHECK_MSG(session.choose(0), "the surviving reply continues");
+  CHECK_TEXT(session.text(), "The topic has come up.", "child line after choosing");
 }
 
 void test_reply_node_routes_to_conditional_entry() {
@@ -187,15 +170,15 @@ void test_reply_node_routes_to_conditional_entry() {
   const std::map<std::uint32_t, std::string> texts;
   const auto male = [](const std::string&, int flag) { return flag == 260; };
   dao::content::DialogSession m(dialog, texts, 0, "father", male);
-  check(m.choices().size() == 1, "the empty reply is the only offered reply");
-  check(m.advance(), "taking the empty reply selects a child entry");
-  check(m.speaker() == "father", "the selected entry is the owner's line");
-  check_text(m.text(), "Your son is a candidate.", "male hero selects the son entry");
-  check(m.choices().empty(), "the selected entry is not a choice list");
+  CHECK_MSG(m.choices().size() == 1, "the empty reply is the only offered reply");
+  CHECK_MSG(m.advance(), "taking the empty reply selects a child entry");
+  CHECK_MSG(m.speaker() == "father", "the selected entry is the owner's line");
+  CHECK_TEXT(m.text(), "Your son is a candidate.", "male hero selects the son entry");
+  CHECK_MSG(m.choices().empty(), "the selected entry is not a choice list");
 
   dao::content::DialogSession f(dialog, texts, 0, "father", {});
-  check(f.advance(), "female hero advances through the same empty reply");
-  check_text(f.text(), "Your daughter is a candidate.",
+  CHECK_MSG(f.advance(), "female hero advances through the same empty reply");
+  CHECK_TEXT(f.text(), "Your daughter is a candidate.",
              "unconditional daughter entry is the fallback");
 }
 
@@ -204,13 +187,13 @@ void test_condition_plot_test_false_and_scripts() {
   line_a.condition_plot_guid = "G";
   line_a.condition_plot_flag = 7;
   line_a.condition_plot_test = false;
-  check(dao::content::dialog_line_available(line_a, {}), "unset flag satisfies expected=false");
-  check(!dao::content::dialog_line_available(
+  CHECK_MSG(dao::content::dialog_line_available(line_a, {}), "unset flag satisfies expected=false");
+  CHECK_MSG(!dao::content::dialog_line_available(
             line_a, [](const std::string&, int) { return true; }),
         "set flag fails expected=false");
   line_a.condition_plot_test = true;
   line_a.condition_script = "zz_return_false";
-  check(!dao::content::dialog_line_available(
+  CHECK_MSG(!dao::content::dialog_line_available(
             line_a, [](const std::string&, int) { return true; }),
         "zz_return_false condition script hides its line");
 }
@@ -222,32 +205,28 @@ void test_line_played_callback_covers_replies() {
   dao::content::DialogSession session(
       dialog, texts, 0, "guard", {},
       [&played](std::uint32_t node) { played.push_back(node); });
-  check(!played.empty() && played.front() == 0, "entry line action runs when played");
+  CHECK_MSG(!played.empty() && played.front() == 0, "entry line action runs when played");
   session.advance();
-  check(session.choose(0), "choose takes reply node 3");
-  check(std::find(played.begin(), played.end(), 3) != played.end(),
+  CHECK_MSG(session.choose(0), "choose takes reply node 3");
+  CHECK_MSG(std::find(played.begin(), played.end(), 3) != played.end(),
         "chosen RPLY action runs (Conversation::TakeReply)");
-  check(played.back() == 5, "the child entry line action runs after the reply");
+  CHECK_MSG(played.back() == 5, "the child entry line action runs after the reply");
 }
 
 }  // namespace
 
 int main() {
-  test_walks_past_silent_nodes();
-  test_choice_is_required();
-  test_choose_takes_a_reply();
-  test_end_reply_finishes();
-  test_skipped_line_runs_action_and_auto_advances();
-  test_talk_table_overrides_inline_text();
-  test_empty_conversation_is_inactive();
-  test_gender_plot_condition_filters_replies();
-  test_reply_node_routes_to_conditional_entry();
-  test_condition_plot_test_false_and_scripts();
-  test_line_played_callback_covers_replies();
-  if (failures == 0) {
-    std::printf("dialog session tests passed\n");
-    return 0;
-  }
-  std::fprintf(stderr, "%d dialog session test(s) failed\n", failures);
-  return 1;
+  return dao::test::run("dialog_session", [] {
+    test_walks_past_silent_nodes();
+    test_choice_is_required();
+    test_choose_takes_a_reply();
+    test_end_reply_finishes();
+    test_skipped_line_runs_action_and_auto_advances();
+    test_talk_table_overrides_inline_text();
+    test_empty_conversation_is_inactive();
+    test_gender_plot_condition_filters_replies();
+    test_reply_node_routes_to_conditional_entry();
+    test_condition_plot_test_false_and_scripts();
+    test_line_played_callback_covers_replies();
+  });
 }

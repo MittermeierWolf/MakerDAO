@@ -15,18 +15,12 @@
 #include "dao/physics/phy_scene.hpp"
 #include "dao/physics/pose.hpp"
 #include "dao/xml/xml.hpp"
+#include "test_support.hpp"
 
 namespace {
 
 using Bytes = std::vector<std::byte>;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void check_close(double actual, double expected, double tolerance = 1e-9) {
   if (std::abs(actual - expected) > tolerance) {
@@ -480,16 +474,11 @@ void test_opf() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("physics", [] {
     test_pose();
     test_mesh_blob();
     test_xml();
     test_phy();
     test_opf();
-    std::cout << "physics tests passed\n";
-    return 0;
-  } catch (const std::exception& exception) {
-    std::cerr << "physics tests failed: " << exception.what() << '\n';
-    return 1;
-  }
+  });
 }

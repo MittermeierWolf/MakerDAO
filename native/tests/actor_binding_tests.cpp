@@ -7,6 +7,7 @@
 #include "dao/content/resource_manager.hpp"
 #include "dao/world/actor_binding.hpp"
 #include "dao/world/appearance.hpp"
+#include "test_support.hpp"
 
 using dao::content::variant_candidates;
 using dao::world::Appearance;
@@ -16,13 +17,6 @@ using dao::world::looks_like_object_tag;
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void test_role_slots() {
   const auto player = classify_actor("PLAYER");
@@ -82,9 +76,9 @@ void test_variant_order() {
 
 void test_appearance_table() {
   AppearanceTable table(std::vector<Appearance>{
-      Appearance{63, "Cat", "C_CATa"},
-      Appearance{35, "Dog, Party Member", "C_DOGa"},
-      Appearance{1, "Blank Model", ""},
+      Appearance{63, "Cat", "C_CATa", ""},
+      Appearance{35, "Dog, Party Member", "C_DOGa", ""},
+      Appearance{1, "Blank Model", "", ""},
   });
   CHECK(table.size() == 3);
   const auto* dog = table.lookup(35);
@@ -97,16 +91,11 @@ void test_appearance_table() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("actor_binding", [] {
     test_role_slots();
     test_prefixed_and_bare_tags();
     test_object_tag_shape();
     test_variant_order();
     test_appearance_table();
-    std::cout << "actor binding tests passed\n";
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << "actor binding tests failed: " << error.what() << '\n';
-    return 1;
-  }
+  });
 }

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "dao/render/dds.hpp"
+#include "test_support.hpp"
 
 using dao::render::DDSError;
 using dao::render::parse_dds;
@@ -16,13 +17,6 @@ namespace {
 
 using Bytes = std::vector<std::byte>;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void set_u32(Bytes& data, std::size_t offset, std::uint32_t value) {
   for (std::size_t index = 0; index < 4; ++index) {
@@ -149,7 +143,7 @@ void test_digest_is_deterministic() {
 }  // namespace
 
 int main() {
-  const std::pair<std::string_view, void (*)()> tests[] = {
+  return dao::test::run("dds", {
       {"decodes_dxt1_opaque", test_decodes_dxt1_opaque},
       {"decodes_dxt1_transparent", test_decodes_dxt1_transparent},
       {"decodes_dxt5_alpha", test_decodes_dxt5_alpha},
@@ -158,21 +152,5 @@ int main() {
       {"rejects_non_dds", test_rejects_non_dds},
       {"rejects_truncated", test_rejects_truncated},
       {"digest_is_deterministic", test_digest_is_deterministic},
-  };
-  int failures = 0;
-  for (const auto& [name, function] : tests) {
-    try {
-      function();
-      std::cout << "ok   " << name << '\n';
-    } catch (const std::exception& error) {
-      ++failures;
-      std::cerr << "FAIL " << name << ": " << error.what() << '\n';
-    }
-  }
-  if (failures != 0) {
-    std::cerr << failures << " test(s) failed\n";
-    return 1;
-  }
-  std::cout << "all " << std::size(tests) << " tests passed\n";
-  return 0;
+  });
 }

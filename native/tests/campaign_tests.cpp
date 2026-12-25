@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "dao/content/campaign.hpp"
+#include "test_support.hpp"
 
 namespace {
 
@@ -23,13 +24,6 @@ using dao::content::RimNode;
 using dao::gff4::Value4;
 using dao::gff4::ValueKind;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 RimNode node(std::string tag, std::string area, std::optional<std::string> environment = {},
              std::optional<std::string> rim = {}, std::vector<RimNode> children = {}) {
@@ -282,7 +276,7 @@ void test_validate_areas() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("campaign", [] {
     test_summary_counts();
     test_area_walk_and_map();
     test_variable_map_last_wins();
@@ -293,10 +287,5 @@ int main() {
     test_resolve_path_ci();
     test_locate_area_files();
     test_validate_areas();
-    std::cout << "campaign tests passed\n";
-    return 0;
-  } catch (const std::exception& exception) {
-    std::cerr << "campaign tests failed: " << exception.what() << '\n';
-    return 1;
-  }
+  });
 }

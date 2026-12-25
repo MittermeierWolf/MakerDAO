@@ -11,6 +11,7 @@
 #include "dao/physics/pose.hpp"
 #include "dao/world/model.hpp"
 #include "dao/world/skinning.hpp"
+#include "test_support.hpp"
 
 using dao::physics::Pose;
 using dao::world::ModelHierarchy;
@@ -26,15 +27,7 @@ using dao::world::SkinVertex;
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
-#define CHECK_NEAR(a, b) CHECK(std::abs((a) - (b)) < 1e-4)
 
 [[nodiscard]] SkeletonNode node(std::string name, std::int32_t bone, std::int32_t parent,
                                 float tx, float ty, float tz) {
@@ -104,7 +97,7 @@ void test_inverse_pose() {
   const Pose identity = dao::physics::kIdentityPose;
   const Pose inverse = dao::world::inverse_pose(identity);
   for (std::size_t index = 0; index < inverse.size(); ++index) {
-    CHECK_NEAR(inverse[index], identity[index]);
+    CHECK_NEAR(inverse[index], identity[index], 1e-4);
   }
 
   Pose translated = identity;
@@ -112,17 +105,17 @@ void test_inverse_pose() {
   translated[10] = 2.0;
   translated[11] = 3.0;
   const Pose back = dao::world::inverse_pose(translated);
-  CHECK_NEAR(back[9], -1.0);
-  CHECK_NEAR(back[10], -2.0);
-  CHECK_NEAR(back[11], -3.0);
+  CHECK_NEAR(back[9], -1.0, 1e-4);
+  CHECK_NEAR(back[10], -2.0, 1e-4);
+  CHECK_NEAR(back[11], -3.0, 1e-4);
 }
 
 void test_node_world_poses() {
   const auto skeleton = synthetic_skeleton();
   const auto worlds = dao::world::node_world_poses(skeleton);
   CHECK(worlds.size() == 2);
-  CHECK_NEAR(worlds[0][9], 0.0);
-  CHECK_NEAR(worlds[1][9], 1.0);  // child inherits root's translation then adds its own
+  CHECK_NEAR(worlds[0][9], 0.0, 1e-4);
+  CHECK_NEAR(worlds[1][9], 1.0, 1e-4);  // child inherits root's translation then adds its own
 }
 
 void test_bind_pose_is_identity() {
@@ -131,9 +124,9 @@ void test_bind_pose_is_identity() {
       dao::world::deform(scene.model, scene.skin, scene.hierarchy, scene.skeleton);
   CHECK(deformed.size() == 1);
   CHECK(deformed[0].size() == 6);
-  CHECK_NEAR(deformed[0][0], 2.0F);
-  CHECK_NEAR(deformed[0][1], 0.0F);
-  CHECK_NEAR(deformed[0][3], 0.5F);
+  CHECK_NEAR(deformed[0][0], 2.0F, 1e-4);
+  CHECK_NEAR(deformed[0][1], 0.0F, 1e-4);
+  CHECK_NEAR(deformed[0][3], 0.5F, 1e-4);
 }
 
 void test_posed_rotation() {
@@ -152,11 +145,11 @@ void test_posed_rotation() {
   const auto deformed = dao::world::deform(scene.model, scene.skin, scene.hierarchy, scene.skeleton,
                                            worlds);
   // (2, 0, 0) pinned to the child -> rotates to (0, 2, 0).
-  CHECK_NEAR(deformed[0][0], 0.0F);
-  CHECK_NEAR(deformed[0][1], 2.0F);
+  CHECK_NEAR(deformed[0][0], 0.0F, 1e-4);
+  CHECK_NEAR(deformed[0][1], 2.0F, 1e-4);
   // (0.5, 0, 0) pinned to the root -> rotates to (0, 0.5, 0).
-  CHECK_NEAR(deformed[0][3], 0.0F);
-  CHECK_NEAR(deformed[0][4], 0.5F);
+  CHECK_NEAR(deformed[0][3], 0.0F, 1e-4);
+  CHECK_NEAR(deformed[0][4], 0.5F, 1e-4);
 }
 
 void test_nodeless_bone_inherits_parent() {
@@ -167,23 +160,18 @@ void test_nodeless_bone_inherits_parent() {
   const auto worlds = dao::world::node_world_poses(skeleton);
   const auto bones = dao::world::bone_world_poses(skeleton, worlds);
   CHECK(bones.size() == 3);
-  CHECK_NEAR(bones[2][9], bones[1][9]);
-  CHECK_NEAR(bones[2][9], 1.0);
+  CHECK_NEAR(bones[2][9], bones[1][9], 1e-4);
+  CHECK_NEAR(bones[2][9], 1.0, 1e-4);
 }
 
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("skinning", [] {
     test_inverse_pose();
     test_node_world_poses();
     test_bind_pose_is_identity();
     test_posed_rotation();
     test_nodeless_bone_inherits_parent();
-    std::cout << "skinning tests passed\n";
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << "skinning tests failed: " << error.what() << '\n';
-    return 1;
-  }
+  });
 }

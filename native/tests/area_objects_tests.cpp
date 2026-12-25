@@ -11,16 +11,10 @@
 
 #include "dao/gff3/gff3.hpp"
 #include "dao/world/area_objects.hpp"
+#include "test_support.hpp"
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 using dao::gff3::Field3;
 using dao::gff3::FieldType;
@@ -262,7 +256,7 @@ void test_missing_file_is_rejected() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("area_objects", [] {
     test_metadata();
     test_counts_and_order();
     test_object_fields();
@@ -272,10 +266,5 @@ int main() {
     test_non_are_is_rejected();
     test_object_list_type_is_checked();
     test_missing_file_is_rejected();
-    std::cout << "area object tests passed\n";
-    return 0;
-  } catch (const std::exception& exception) {
-    std::cerr << "area object tests failed: " << exception.what() << '\n';
-    return 1;
-  }
+  });
 }

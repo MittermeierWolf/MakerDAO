@@ -6,6 +6,7 @@
 
 #include "dao/world/appearance.hpp"
 #include "dao/world/body_parts.hpp"
+#include "test_support.hpp"
 
 using dao::world::Appearance;
 using dao::world::decapitation_head;
@@ -14,13 +15,6 @@ using dao::world::Variation;
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void test_mesh_names() {
   Variation robe;
@@ -63,14 +57,9 @@ void test_decapitation_head() {
 }  // namespace
 
 int main() {
-  try {
+  return dao::test::run("body_parts", [] {
     test_mesh_names();
     test_table_candidates();
     test_decapitation_head();
-    std::cout << "body part tests passed\n";
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << "body part tests failed: " << error.what() << '\n';
-    return 1;
-  }
+  });
 }

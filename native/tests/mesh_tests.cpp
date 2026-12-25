@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "dao/world/mesh.hpp"
+#include "test_support.hpp"
 
 using dao::world::Mesh;
 using dao::world::MeshError;
@@ -18,13 +19,6 @@ namespace {
 
 using Bytes = std::vector<std::byte>;
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 void set_u8(Bytes& data, std::size_t offset, std::uint8_t value) {
   data[offset] = static_cast<std::byte>(value);
@@ -316,7 +310,7 @@ void test_rejects_non_mesh_payload() {
   set_ascii(payload, 12, "CIF ");
   bool threw = false;
   try {
-    parse_msh(payload);
+    static_cast<void>(parse_msh(payload));
   } catch (const MeshError&) {
     threw = true;
   }
@@ -339,7 +333,7 @@ void test_rejects_truncated_vertex_buffer() {
   set_u32(payload, data_offset + 0x68, 9999);
   bool threw = false;
   try {
-    parse_msh(payload);
+    static_cast<void>(parse_msh(payload));
   } catch (const MeshError&) {
     threw = true;
   }
@@ -349,26 +343,9 @@ void test_rejects_truncated_vertex_buffer() {
 }  // namespace
 
 int main() {
-  const std::pair<std::string_view, void (*)()> tests[] = {
+  return dao::test::run("mesh", {
       {"reads_single_chunk_mesh", test_reads_single_chunk_mesh},
       {"rejects_non_mesh_payload", test_rejects_non_mesh_payload},
       {"rejects_truncated_vertex_buffer", test_rejects_truncated_vertex_buffer},
-  };
-
-  int failures = 0;
-  for (const auto& [name, function] : tests) {
-    try {
-      function();
-      std::cout << "ok   " << name << '\n';
-    } catch (const std::exception& error) {
-      ++failures;
-      std::cerr << "FAIL " << name << ": " << error.what() << '\n';
-    }
-  }
-  if (failures != 0) {
-    std::cerr << failures << " test(s) failed\n";
-    return 1;
-  }
-  std::cout << "all " << std::size(tests) << " tests passed\n";
-  return 0;
+  });
 }

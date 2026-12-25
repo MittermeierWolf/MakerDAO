@@ -5,16 +5,10 @@
 #include <vector>
 
 #include "dao/world/trigger_volume.hpp"
+#include "test_support.hpp"
 
 namespace {
 
-#define CHECK(condition)                                                                        \
-  do {                                                                                          \
-    if (!(condition)) {                                                                         \
-      throw std::runtime_error(std::string(__FILE__) + ":" + std::to_string(__LINE__) +         \
-                               ": check failed: " #condition);                                   \
-    }                                                                                           \
-  } while (false)
 
 using dao::world::AreaObject;
 using dao::world::AreaObjects;
@@ -76,8 +70,9 @@ void test_rotates_point_into_trigger_local_frame() {
 }  // namespace
 
 int main() {
-  test_skips_tagless_and_templateless_rows();
-  test_contains_points_in_trigger_xy();
-  test_rotates_point_into_trigger_local_frame();
-  return 0;
+  return dao::test::run("trigger_volume", [] {
+    test_skips_tagless_and_templateless_rows();
+    test_contains_points_in_trigger_xy();
+    test_rotates_point_into_trigger_local_frame();
+  });
 }
