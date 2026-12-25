@@ -259,6 +259,7 @@ PYTHONPATH=src python3 native/tools/compare_cutscene.py  "<root>" --limit 200
 PYTHONPATH=src python3 native/tools/compare_cub.py       "<root>" --limit 200
 PYTHONPATH=src python3 native/tools/compare_assembly.py  "<root>" --limit 10
 PYTHONPATH=src python3 native/tools/compare_dialog.py    "<root>"
+PYTHONPATH=src python3 native/tools/render_scene.py      "<root>" --write-reference  # first run captures the local baseline
 PYTHONPATH=src python3 native/tools/render_scene.py      "<root>"
 PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # .dlg oracle
 PYTHONPATH=src python3 native/tools/scan_gfx.py          "<root>"   # .gfx inventory (Scaleform)
@@ -273,7 +274,7 @@ game or installers:
 
 ```bash
 PYTHONPATH=src python3 -m dao_port.content_catalog \
-  "/caminho/para/Dragon Age Ultimate Edition" --pretty
+  "/path/to/Dragon Age Ultimate Edition" --pretty
 ```
 
 Use `--enabled-only` to contain only items with `Enabled=1`. Without this option,
@@ -287,6 +288,13 @@ Offers, with 19 items explicitly marked as enabled.
 
 - Do not store the original executable, proprietary DLLs, assets, saves, or
   memory dumps.
+- Do not commit reference frames, extracted textures/models or other
+  binary-derived fixtures. A verification reference render is a local artifact:
+  capture it from your own installation under `native/build/scratch/` (or pass
+  `--reference <path>`) and leave it untracked.
+- Documentation screenshots under `docs/images/` are allowed as explanatory
+  renders produced by the native renderer; they are not assets, not a data
+  source for the port, and should be regenerated when the renderer changes.
 - Use the user's local installation as the data source.
 - Record observations with hash, address, and analysis evidence.
 - Clearly distinguish observed facts, inferences, and points still

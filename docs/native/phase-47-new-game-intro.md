@@ -87,8 +87,10 @@ restricting to creature rows.)
 - `Origin` gained `intro_cut` with the extracted origin intro resref:
   Human Noble `bhn100cs_intro.cut`, Mage `bhmcs_intro.cut`, Dwarf Noble
   `bdncs_intro.cut`, Dwarf Commoner `bdccs_intro.cut`; Dalish/City Elf are
-  empty until `kOrigins` areas are corrected (their cut areas are
-  `bed100ar_forest_clearing` / `bec110ar_players_house`).
+  empty at this phase (their cut areas are `bed100ar_forest_clearing` /
+  `bec110ar_players_house`). Phase 56 later moved the origin areas into
+  `background_defaults.gda` and corrected those two areas; their intro cuts
+  are still to be wired.
 - On a New Game launch, `run_viewer` first plays `game_intro.cut` (through
   `dao-area-view --cut game_intro.cut --interactive --cut-once`), then the
   origin intro cut if present, then starts the normal gameplay viewer with
@@ -336,8 +338,10 @@ restricting to creature rows.)
   Duncan conversation's `BHN_TALKED_TO_DUNCAN`); script actions in dialogue
   slots and area/cut trigger scripts (`bhn100ar_castle_cousland.ncs`,
   `gen00cs_cutscene_end`) are still not executed by the VM.
-- Dalish Elf / City Elf `kOrigins` areas do not match their `*cs_intro.cut`
-  areas yet (phase 47 leaves their intro cut empty).
+- Dalish Elf / City Elf origin areas were unmatched by their `*cs_intro.cut`
+  at this phase; phase 56 corrected both areas from `background_defaults.gda`
+  (`bed100ar_forest_clearing`, `bec110ar_players_house`), with their intro
+  cuts still left to wire.
 - Each new-game intro pass currently loads the area once per viewer pass
   (loading screen shown again between the two cuts and before gameplay);
   combining the passes would remove the repeated load.

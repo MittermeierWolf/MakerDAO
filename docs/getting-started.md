@@ -81,12 +81,16 @@ menu focus, `Enter` activates, `Esc` exits. New Game offers the six origins:
 
 ```
 1 Human Noble      bhn100ar_castle_cousland
-2 Dalish Elf       bed200ar_dalish_camp
-3 City Elf         den300ar_elven_alienage
-4 Mage             bhm500ar_tower_harrowing
+2 Dalish Elf       bed100ar_forest_clearing
+3 City Elf         bec110ar_players_house
+4 Magi             bhm500ar_tower_harrowing
 5 Dwarf Noble      bdn120ar_royal_palace
 6 Dwarf Commoner   bdc200ar_slums
 ```
+
+The labels and areas come from the shipped `background_names.gda` /
+`background_defaults.gda` tables (matching `singleplayer.cif`), not from a
+hand-maintained list in the shell.
 
 Useful flags: `--area <name>` skips the origin list, `--dry-run` prints the
 equivalent standalone viewer command, `--fullscreen` and `--width/--height`

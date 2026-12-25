@@ -99,6 +99,7 @@ endfunction()
 add_library(dao_core STATIC
   src/content/campaign.cpp
   src/content/catalog.cpp
+  src/content/origins.cpp
   src/content/container.cpp
   src/content/resource_index.cpp
   src/content/resource_manager.cpp
@@ -400,6 +401,7 @@ if(DAO_BUILD_TESTS)
   dao_add_test(area-templates)
   dao_add_test(trigger-volume)
   dao_add_test(campaign)
+  dao_add_test(origins)
   dao_add_test(runtime TEST_NAME runtime-shell)
   dao_add_test(script-vm)
   dao_add_test(plot-table)

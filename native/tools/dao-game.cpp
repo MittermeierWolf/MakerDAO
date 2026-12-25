@@ -15,6 +15,7 @@
 #include "dao/render/render.hpp"
 #include "dao/render/vulkan.hpp"
 #include "dao/runtime/area_view.hpp"
+#include "dao/content/origins.hpp"
 #include "dao/content/savegame.hpp"
 #include "dao/content/talk_table.hpp"
 #include "dao/platform/platform.hpp"
@@ -59,22 +60,23 @@ struct Menu {
   std::vector<std::uint8_t> pixels_enabled;  // Load Game ungreyed variant
 };
 
-// The six origins, in the order the menu offers them, each with the area where its
-// story opens. All six areas were opened with dao-area-view before being listed here —
-// a picker that launches a missing area would just be a nicer way to fail.
+// The six origins, in the order the menu offers them. Their display names,
+// starting areas, placeholder templates and default head presets are loaded
+// from the shipped tables (background_names.gda, background_defaults.gda,
+// singleplayer.cif and chargenmorphcfg.xml) by dao::content::load_origin_choices;
+// only the origin identity and the story wiring that has no data table live
+// here.
 struct Origin {
-  const char* name;
-  const char* area;
+  std::string name;
+  std::string area;
   /// ``player_placeholder_<race>_<gender>`` creature template spawned as the
   /// player's visible walking body in that origin's opening area.
-  const char* player;
-  /// Character-creator head preset for that origin's default player
-  /// (``chargenmorphcfg.xml``; the first human/elf/dwarf male preset is the
-  /// game's default face/hair/facial-hair recipe).
-  const char* player_morph;
+  std::string player;
+  /// Character-creator head preset for that origin's default player.
+  std::string player_morph;
   /// Origin intro cut (area-scoped cinematic played after the universal
   /// game_intro.cut; extracted from the cut resources by area/resref).
-  const char* intro_cut;
+  std::string intro_cut;
   /// Creature tag whose conversation is automatically opened when gameplay
   /// starts after that origin's intro cut. The Human Noble opening is the
   /// Teyrn Bryce conversation (area AREALOAD_SPECIAL calls UT_Talk on
@@ -82,63 +84,71 @@ struct Origin {
   /// 26080, so both halves of the origin cinematic play back-to-back inside
   /// one conversation in the loaded area, with the player character appearing
   /// in the second half.
-  const char* opening_talk;
+  std::string opening_talk;
   /// Optional follow-up conversation auto-started after the opening talk ends
   /// (Human Noble: Duncan's first-meeting root whose line 78 carries
   /// 25781_m.cut).
-  const char* opening_talk_next;
+  std::string opening_talk_next;
   /// True when `intro_cut` is already played by a line of the opening
   /// conversation (do not run it as a separate --cut pass before gameplay).
+  bool intro_cut_in_opening_conversation = false;
+};
+
+// ``race`` (1 dwarf, 2 elf, 3 human) and ``background`` (1 Dalish, 2
+// Commoner, 3 City, 4 Magi, 5 Noble) select the row in background_defaults.gda.
+struct OriginSeed {
+  int race;
+  int background;
+  const char* fallback_name;
+  const char* intro_cut;
+  const char* opening_talk;
+  const char* opening_talk_next;
   bool intro_cut_in_opening_conversation;
 };
 
-constexpr Origin kOrigins[] = {
-    {"Human Noble", "bhn100ar_castle_cousland", "player_placeholder_human_m", "HM_CPS_P01.mop",
-     "bhn100cs_intro.cut", "bhn100cr_father", "bhn100cr_duncan", true},
-    {"Dalish Elf", "bed200ar_dalish_camp", "player_placeholder_elf_m", "EM_CPS_P01.mop", "", "",
-     "", false},
-    {"City Elf", "den300ar_elven_alienage", "player_placeholder_elf_m", "EM_CPS_P01.mop", "", "",
-     "", false},
-    {"Mage", "bhm500ar_tower_harrowing", "player_placeholder_human_m", "HM_CPS_P01.mop",
-     "bhmcs_intro.cut", "", "", false},
-    {"Dwarf Noble", "bdn120ar_royal_palace", "player_placeholder_dwarf_m", "DM_CPS_P01.mop",
-     "bdncs_intro.cut", "", "", false},
-    {"Dwarf Commoner", "bdc200ar_slums", "player_placeholder_dwarf_m", "DM_CPS_P01.mop",
-     "bdccs_intro.cut", "", "", false},
+constexpr OriginSeed kOriginSeeds[] = {
+    {3, 5, "Human Noble", "bhn100cs_intro.cut", "bhn100cr_father", "bhn100cr_duncan",
+     true},
+    {2, 1, "Dalish Elf", "", "", "", false},
+    {2, 3, "City Elf", "", "", "", false},
+    {3, 4, "Mage", "bhmcs_intro.cut", "", "", false},
+    {1, 5, "Dwarf Noble", "bdncs_intro.cut", "", "", false},
+    {1, 2, "Dwarf Commoner", "bdccs_intro.cut", "", "", false},
 };
-constexpr int kOriginCount = static_cast<int>(sizeof(kOrigins) / sizeof(kOrigins[0]));
-
-[[nodiscard]] std::string origin_intro_cut_for_area(const std::string& area) {
-  for (const auto& origin : kOrigins) {
-    if (area == origin.area && origin.intro_cut != nullptr && *origin.intro_cut != '\0') {
+[[nodiscard]] std::string origin_intro_cut_for_area(std::span<const Origin> origins,
+                                                    std::string_view area) {
+  for (const auto& origin : origins) {
+    if (std::string_view(origin.area) == area && !origin.intro_cut.empty()) {
       return origin.intro_cut;
     }
   }
   return {};
 }
 
-[[nodiscard]] std::string origin_opening_talk_for_area(const std::string& area) {
-  for (const auto& origin : kOrigins) {
-    if (area == origin.area && origin.opening_talk != nullptr && *origin.opening_talk != '\0') {
+[[nodiscard]] std::string origin_opening_talk_for_area(std::span<const Origin> origins,
+                                                       std::string_view area) {
+  for (const auto& origin : origins) {
+    if (std::string_view(origin.area) == area && !origin.opening_talk.empty()) {
       return origin.opening_talk;
     }
   }
   return {};
 }
 
-[[nodiscard]] std::string origin_opening_talk_next_for_area(const std::string& area) {
-  for (const auto& origin : kOrigins) {
-    if (area == origin.area && origin.opening_talk_next != nullptr &&
-        *origin.opening_talk_next != '\0') {
+[[nodiscard]] std::string origin_opening_talk_next_for_area(
+    std::span<const Origin> origins, std::string_view area) {
+  for (const auto& origin : origins) {
+    if (std::string_view(origin.area) == area && !origin.opening_talk_next.empty()) {
       return origin.opening_talk_next;
     }
   }
   return {};
 }
 
-[[nodiscard]] bool origin_intro_cut_in_opening_conversation_for_area(const std::string& area) {
-  for (const auto& origin : kOrigins) {
-    if (area == origin.area) {
+[[nodiscard]] bool origin_intro_cut_in_opening_conversation_for_area(
+    std::span<const Origin> origins, std::string_view area) {
+  for (const auto& origin : origins) {
+    if (std::string_view(origin.area) == area) {
       return origin.intro_cut_in_opening_conversation;
     }
   }
@@ -322,7 +332,8 @@ void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, 
 // is already a CPU image, and doing it here means ``--shot`` records exactly what the
 // window shows even on the dummy video driver.
 void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t focus,
-             Screen screen, int origin, bool load_enabled = false) {
+             Screen screen, int origin, std::span<const Origin> origins,
+             bool load_enabled = false) {
   canvas = load_enabled && !menu.pixels_enabled.empty() ? menu.pixels_enabled : menu.pixels;
   const std::uint8_t white[4] = {235, 235, 235, 255};
   const std::uint8_t gold[4] = {214, 190, 120, 255};
@@ -335,10 +346,11 @@ void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t fo
     dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left,
                                y, "CHOOSE YOUR ORIGIN", 3, gold);
     y += 60;
-    for (int index = 0; index < kOriginCount; ++index) {
+    for (int index = 0; index < static_cast<int>(origins.size()); ++index) {
       char line[96];
-      std::snprintf(line, sizeof(line), "%d  %-16s %s", index + 1, kOrigins[index].name,
-                    kOrigins[index].area);
+      const auto& entry = origins[static_cast<std::size_t>(index)];
+      std::snprintf(line, sizeof(line), "%d  %-16s %s", index + 1, entry.name.c_str(),
+                    entry.area.c_str());
       dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left,
                                  y, line, 2, index == origin ? gold : dim);
       y += 34;
@@ -1043,9 +1055,9 @@ int main(int argc, char** argv) {
   }
   const std::filesystem::path root = argv[1];
   std::filesystem::path menu_prefix;
-  std::string area = kOrigins[0].area;
-  std::string player = kOrigins[0].player;
-  std::string player_morph = kOrigins[0].player_morph;
+  std::string area;
+  std::string player;
+  std::string player_morph;
   bool area_override = false;
   std::string shot;
   std::filesystem::path loading_prefix;
@@ -1126,6 +1138,54 @@ int main(int argc, char** argv) {
                  "Edition'`, then `dao-game \"$ROOT\" ...`)\n");
     return 2;
   }
+  MenuStrings menu_strings;
+  menu_strings.load(root);
+  std::vector<Origin> origins;
+  try {
+    const dao::content::ResourceManager manager(root);
+    std::vector<dao::content::OriginLoadRequest> requests;
+    requests.reserve(sizeof(kOriginSeeds) / sizeof(kOriginSeeds[0]));
+    for (const auto& seed : kOriginSeeds) {
+      requests.push_back({seed.race, seed.background, seed.fallback_name});
+    }
+    const auto choices = dao::content::load_origin_choices(
+        root, manager, requests,
+        [&menu_strings](std::uint32_t strref, std::string_view fallback) {
+          return menu_strings.lookup(strref, fallback);
+        });
+    origins.reserve(choices.size());
+    for (std::size_t index = 0; index < choices.size(); ++index) {
+      const auto& choice = choices[index];
+      const auto& seed = kOriginSeeds[index];
+      Origin origin;
+      origin.name = choice.name;
+      origin.area = choice.area;
+      origin.player = choice.player;
+      origin.player_morph = choice.player_morph;
+      origin.intro_cut = seed.intro_cut;
+      origin.opening_talk = seed.opening_talk;
+      origin.opening_talk_next = seed.opening_talk_next;
+      origin.intro_cut_in_opening_conversation = seed.intro_cut_in_opening_conversation;
+      std::printf("dao-game: origin %s -> area %s (template %s, morph %s)\n",
+                  origin.name.c_str(), origin.area.c_str(), origin.player.c_str(),
+                  origin.player_morph.c_str());
+      origins.push_back(std::move(origin));
+    }
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "dao-game: cannot load origins from game data: %s\n", error.what());
+    return 1;
+  }
+  std::fflush(stdout);
+  if (origins.empty()) {
+    std::fprintf(stderr, "dao-game: origin table is empty\n");
+    return 1;
+  }
+  if (!area_override) {
+    area = origins[0].area;
+  }
+  player = origins[0].player;
+  player_morph = origins[0].player_morph;
+  const int origin_count = static_cast<int>(origins.size());
   if (viewer.empty()) {
     const std::string_view argv0 = argv[0] != nullptr ? std::string_view(argv[0])
                                                       : std::string_view();
@@ -1296,13 +1356,14 @@ int main(int argc, char** argv) {
             arguments.push_back(next_character);
           }
           if (apply_intro_final && !origin_intro_cut.empty() &&
-              !origin_intro_cut_in_opening_conversation_for_area(next_area)) {
+              !origin_intro_cut_in_opening_conversation_for_area(origins, next_area)) {
             // The origin intro cutscene moved its bound courtyard actors:
             // apply FinalPos/FinalOri to the ARE rows before gameplay.
             arguments.push_back("--apply-cut-final");
             arguments.push_back(origin_intro_cut);
           }
-          const std::string opening_talk = origin_opening_talk_for_area(next_area);
+          const std::string opening_talk =
+              origin_opening_talk_for_area(origins, next_area);
           if (apply_intro_final && !opening_talk.empty()) {
             // Human Noble: the area's AREALOAD_SPECIAL opens Teyrn Bryce's
             // conversation; its line 61 cut is bhn100cs_intro and line 62 cut
@@ -1310,7 +1371,7 @@ int main(int argc, char** argv) {
             arguments.push_back("--opening-talk");
             arguments.push_back(opening_talk);
             const std::string opening_talk_next =
-                origin_opening_talk_next_for_area(next_area);
+                origin_opening_talk_next_for_area(origins, next_area);
             if (!opening_talk_next.empty()) {
               arguments.push_back("--opening-talk-next");
               arguments.push_back(opening_talk_next);
@@ -1358,7 +1419,7 @@ int main(int argc, char** argv) {
         apply_intro_final = true;
         std::vector<std::string> intro_cuts{"game_intro.cut"};
         if (!origin_intro_cut.empty() &&
-            !origin_intro_cut_in_opening_conversation_for_area(next_area)) {
+            !origin_intro_cut_in_opening_conversation_for_area(origins, next_area)) {
           intro_cuts.push_back(origin_intro_cut);
         }
         for (const auto& cut_name : intro_cuts) {
@@ -1572,8 +1633,6 @@ int main(int argc, char** argv) {
                    documents_dir.string().c_str(), error.what());
     }
   }
-  MenuStrings menu_strings;
-  menu_strings.load(root);
   auto save_menu = std::make_unique<dao::ui::SaveMenuRenderer>(menu_prefix.parent_path());
   std::vector<std::uint8_t> save_canvas(1920 * 1080 * 4, 0);
   SDL_Texture* save_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
@@ -1602,7 +1661,7 @@ int main(int argc, char** argv) {
     render_save_screen();
   } else {
     SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
-    compose(canvas, menu, focus, screen, origin, menu_load_enabled);
+    compose(canvas, menu, focus, screen, origin, origins, menu_load_enabled);
     SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
   }
   bool dirty = false;
@@ -1769,43 +1828,42 @@ int main(int argc, char** argv) {
           continue;
         }
         if (screen == Screen::Origins) {
-          if (key >= SDLK_1 && key < SDLK_1 + kOriginCount) {
+          if (key >= SDLK_1 && key < SDLK_1 + origin_count) {
             origin = static_cast<int>(key - SDLK_1);
             dirty = true;
           } else if (key == SDLK_UP || key == SDLK_w) {
-            origin = (origin + kOriginCount - 1) % kOriginCount;
+            origin = (origin + origin_count - 1) % origin_count;
             dirty = true;
           } else if (key == SDLK_DOWN || key == SDLK_s) {
-            origin = (origin + 1) % kOriginCount;
+            origin = (origin + 1) % origin_count;
             dirty = true;
           } else if (key == SDLK_ESCAPE) {
             screen = Screen::Menu;
             dirty = true;
           } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
-            area = kOrigins[origin].area;
-            player = kOrigins[origin].player;
-            player_morph = kOrigins[origin].player_morph;
-            std::printf("dao-game: %s -> area %s\n", kOrigins[origin].name, area.c_str());
+            area = origins[origin].area;
+            player = origins[origin].player;
+            player_morph = origins[origin].player_morph;
+            std::printf("dao-game: %s -> area %s\n", origins[origin].name.c_str(),
+                        area.c_str());
             std::fflush(stdout);
             launch_area = area;
             launch_player = player;
             launch_morph = player_morph;
             launch_character = allocate_character_folder();
-            launch_intro_cut = kOrigins[origin].intro_cut != nullptr
-                                   ? kOrigins[origin].intro_cut
-                                   : std::string();
+            launch_intro_cut = origins[origin].intro_cut;
             launch_requested = true;
             running = false;
           }
           if (dirty) {
             std::string title = "Dragon Age: Origins — ";
-            title += kOrigins[origin].name;
+            title += origins[origin].name;
             title += " (";
-            title += kOrigins[origin].area;
+            title += origins[origin].area;
             title += ") — Enter starts, Esc goes back";
             SDL_SetWindowTitle(window, title.c_str());
-            std::printf("dao-game: origin %d of %d: %s (%s)\n", origin + 1, kOriginCount,
-                        kOrigins[origin].name, kOrigins[origin].area);
+            std::printf("dao-game: origin %d of %d: %s (%s)\n", origin + 1, origin_count,
+                        origins[origin].name.c_str(), origins[origin].area.c_str());
             std::fflush(stdout);
           }
           continue;
@@ -1837,7 +1895,7 @@ int main(int argc, char** argv) {
                 launch_player = player;
                 launch_morph = player_morph;
                 launch_character = allocate_character_folder();
-                launch_intro_cut = origin_intro_cut_for_area(launch_area);
+                launch_intro_cut = origin_intro_cut_for_area(origins, launch_area);
                 launch_requested = true;
                 running = false;
                 break;
@@ -1847,7 +1905,7 @@ int main(int argc, char** argv) {
               origin = 0;
               dirty = true;
               std::printf("dao-game: choose an origin (1-%d), Enter starts, Esc goes back\n",
-                          kOriginCount);
+                          origin_count);
               std::fflush(stdout);
             } else if (row.clip == "QuitButton") {
               running = false;
@@ -1893,7 +1951,7 @@ int main(int argc, char** argv) {
         if (renderer != nullptr) {
           SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
         }
-        compose(canvas, menu, focus, screen, origin, menu_load_enabled);
+        compose(canvas, menu, focus, screen, origin, origins, menu_load_enabled);
         if (use_vulkan_menu && menu_overlay.ready()) {
           menu_overlay.set_aspect_override(static_cast<float>(menu.stage_width) /
                                            menu.stage_height);
