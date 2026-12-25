@@ -353,6 +353,7 @@ if(SDL2_FOUND)
     src/viewer/options.cpp
     src/viewer/ambient.cpp
     src/viewer/area_load.cpp
+    src/viewer/area_queries.cpp
     src/viewer/prop_binding.cpp
     src/viewer/room_assembly.cpp
     src/viewer/cut_binding.cpp
