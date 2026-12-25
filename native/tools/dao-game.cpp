@@ -1319,6 +1319,17 @@ int main(int argc, char** argv) {
               arguments.push_back("--opening-talk-next");
               arguments.push_back(opening_talk_next);
             }
+            if (next_area == "bhn100ar_castle_cousland") {
+              // bhn100cs_intro.cut (line 61 of the opening conversation) has
+              // two cut-only soldier actors, CamFollowSoldier and GatesSoldier,
+              // whose CutsceneActorCreatureResRef is bhn100cr_guard. Preload
+              // their synthetic bodies so the line cut binds and animates them
+              // (hidden until the cut actor binds them).
+              arguments.push_back("--cut-role");
+              arguments.push_back("CamFollowSoldier=bhn100cr_guard");
+              arguments.push_back("--cut-role");
+              arguments.push_back("GatesSoldier=bhn100cr_guard");
+            }
           }
           arguments.push_back("--rooms");
           arguments.push_back("--props");

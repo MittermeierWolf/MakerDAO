@@ -104,6 +104,51 @@ void DialogSession::settle() {
     // played; reply actions run in advance/choose below (TakeReply).
     notify_line_played(node_);
 
+    // ConversationLineSkip (12214): a skipped line's action still runs, but
+    // the line is never shown and its cut is not played. OfferReplies
+    // auto-advances through the first empty reply (Advance(firstEmpty)), which
+    // is how the bhn100cr_father line 63 duplicate of Howe's 26081 inside
+    // 26080.cut stays silent.
+    if (line.skip) {
+      std::uint32_t first_empty = kNoChild;
+      bool has_visible_reply = false;
+      for (const std::uint32_t link : line.links) {
+        if (link >= dialog_.lines.size() || dialog_.lines[link].kind != "RPLY") {
+          continue;
+        }
+        if (!dialog_line_available(dialog_.lines[link], plot_flags_)) {
+          continue;
+        }
+        if (resolve_text(dialog_.lines[link], texts_).empty()) {
+          if (first_empty == kNoChild) {
+            first_empty = link;
+          }
+        } else {
+          has_visible_reply = true;
+        }
+      }
+      if (!has_visible_reply && first_empty != kNoChild) {
+        notify_line_played(first_empty);
+        node_ = first_empty;
+        continue;
+      }
+      if (!has_visible_reply) {
+        std::uint32_t next = kNoChild;
+        for (const std::uint32_t link : line.links) {
+          if (link < dialog_.lines.size() && dialog_.lines[link].kind != "RPLY" &&
+              dialog_line_available(dialog_.lines[link], plot_flags_)) {
+            next = link;
+            break;
+          }
+        }
+        if (next != kNoChild) {
+          node_ = next;
+          continue;
+        }
+        break;
+      }
+    }
+
     // Conversation::OfferReplies on a spoken entry line (NTRY): available
     // reply children with non-empty text are offered; an empty reply is kept
     // as firstEmpty and only offered when no non-empty reply exists.

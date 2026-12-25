@@ -103,6 +103,24 @@ Latest work (phases 42.30–42.35, 44, 45, 46 and 47; details in the Work State 
   and W movement from the new position (`travelled 0.30 m final
   (-37.57,-12.15)`).  Validation: ctest 44/44 (added physics teleport tests),
   pytest 478/17.  Details in phase-47 docs "Follow-up 3" sections.
+  **Follow-up 4 (same phase):** Castle ambient patterns are read from each
+  ARE creature placement's own VarTable (`AMBIENT_ANIM_PATTERN`): Duncan 19
+  arms_crossed, father 34 hands-behind-back, Howe 11, guards 24/28/29, etc.;
+  the old `cs_crowd` hash fallback is replaced by `mh_m.p.ani` for missing
+  pattern 0, fixing Duncan's background arms-crossed pose in the first cut
+  and the repeated small step-back idle.  Dialogue line cuts now reuse the
+  standalone cut pipeline: `--cut-role` preloads hidden `CamFollowSoldier` /
+  `GatesSoldier` (`bhn100cr_guard`) bodies and the line-cut loader builds
+  cut-animated door leaves (`bhn000ip_door_double` / `PLC_DbFerDrB_01_0`),
+  hiding the ARE door during the cut, so the Human Noble line 61 cut has its
+  soldiers and opening doors again (`actors=17 bound=6` with all creatures).
+  `DialogSession` implements `ConversationLineSkip` (12214): line 63 runs its
+  action but is not displayed, auto-taking its empty reply, so Howe's 26081
+  is not spoken twice.  Line 78's stop now resolves to Duncan's arms-crossed
+  ambient base instead of the arms-down `crbck01` pose.  Validation: ctest
+  44/44 (added dialog-session skipped-line test), pytest 478/17,
+  compare_cutplay 10/0, compare_cutscene 0 mismatches.  Details in phase-47
+  docs "Follow-up 4" sections.
 
 - **In-game pause / save / load / exit menu (phase 46, updated):** `Esc` in the area
   viewer opens the `mainmenu.gfx` pause menu over the paused live frame. Pause

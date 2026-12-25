@@ -104,6 +104,29 @@ void test_end_reply_finishes() {
   check(!session.active(), "session is finished after the exit reply");
 }
 
+void test_skipped_line_runs_action_and_auto_advances() {
+  dao::content::DialogFile dialog;
+  dialog.roots = {0};
+  dialog.lines.push_back(line("OWNER", "Before", {1}));                 // 0
+  dao::content::DialogLine skipped = line("OWNER", "Duplicate", {2});   // 1
+  skipped.skip = true;
+  skipped.cut_resref = "duplicate_cut";
+  dialog.lines.push_back(skipped);
+  dialog.lines.push_back(line("PLAYER", "", {3}));                      // 2 empty reply
+  dialog.lines.push_back(line("OWNER", "After", {}));                   // 3
+  const std::map<std::uint32_t, std::string> texts;
+  std::vector<std::uint32_t> played;
+  dao::content::DialogSession session(
+      dialog, texts, 0, "guard", {},
+      [&played](std::uint32_t node) { played.push_back(node); });
+  check(session.active(), "session starts before the skipped node");
+  check_text(session.text(), "Before", "first line is shown");
+  check(session.advance(), "advance skips the ConversationLineSkip node");
+  check_text(session.text(), "After", "the skipped line is never displayed");
+  check(played.size() >= 2 && played[1] == 1,
+        "skipped line action still ran through the played-node callback");
+}
+
 void test_talk_table_overrides_inline_text() {
   auto dialog = sample();
   dialog.lines[0].strref = 42;
@@ -214,6 +237,7 @@ int main() {
   test_choice_is_required();
   test_choose_takes_a_reply();
   test_end_reply_finishes();
+  test_skipped_line_runs_action_and_auto_advances();
   test_talk_table_overrides_inline_text();
   test_empty_conversation_is_inactive();
   test_gender_plot_condition_filters_replies();
