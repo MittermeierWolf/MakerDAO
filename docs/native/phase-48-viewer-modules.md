@@ -91,7 +91,12 @@ resource/area setup and `run_area_view` wiring.
 - UI overlay / menu input wiring (`viewer/ui_wiring.hpp/.cpp`): the menu input
   reset, area display name, time played, menu string localization, overlay
   redraw and overlay draw lambda bodies moved into `ui_*` functions over a
-  `UiWiringState` reference struct. `dao-area-view.cpp` is 5,430 lines.
+  `UiWiringState` reference struct.
+- Menu activation wiring (`viewer/menu_save_ops.cpp`): the pause-menu
+  `activate_pause` / `activate_save_row` / `activate_exit_choice` /
+  `activate_name_choice` lambda bodies moved into `menu_activate_*` over a
+  `MenuActivationState` reference/callback struct. `dao-area-view.cpp` is
+  5,375 lines.
 
 ## Validation
 

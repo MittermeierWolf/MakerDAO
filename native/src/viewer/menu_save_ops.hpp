@@ -38,4 +38,28 @@ void menu_begin_saving_overlay(MenuSaveState& state);
 void menu_leave_name_prompt(MenuSaveState& state);
 void menu_resume_from_menu(MenuSaveState& state);
 
+/// Shell state captured by the menu activation lambdas.
+struct MenuActivationState {
+  dao::ui::GameMenuState& game_menu;
+  dao::ui::SaveMenuState& save_menu_state;
+  dao::runtime::AreaTransitionOutcome* transition = nullptr;
+  bool& running;
+  bool& ui_dirty;
+  std::function<void()> resume_from_menu;
+  std::function<void()> open_save_screen;
+  std::function<void()> open_load_screen;
+  std::function<void()> clear_pause_hover;
+  std::function<void(bool, const std::filesystem::path&, const std::string&, bool)>
+      open_name_prompt;
+  std::function<std::string()> current_area_display_name;
+  std::function<bool()> perform_save;
+  std::function<void()> begin_saving_overlay;
+  std::function<void()> leave_name_prompt;
+};
+
+void menu_activate_pause(MenuActivationState& state, int index);
+void menu_activate_save_row(MenuActivationState& state);
+void menu_activate_exit_choice(MenuActivationState& state);
+void menu_activate_name_choice(MenuActivationState& state);
+
 }  // namespace dao::viewer
