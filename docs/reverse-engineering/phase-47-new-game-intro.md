@@ -333,6 +333,65 @@ had been ignoring:
   t=5.0 render shows Duncan upright with arms crossed (no shoulder slump),
   and line 79 switches to `pose_0` (`mh.po_pose_a.ani`).
 
+### Cut movie vs framebuffer fade, staged cut placement, walk-in talk triggers (follow-up 5)
+
+- **`bhn100cs_intro.cut` starts black:** the cut's MASTER actor carries a
+  `da_colorfade` track (type 19) active from 0 s: keys black alpha 1 (0.0–3.2 s)
+  and black alpha 1 → alpha 0 with `TimeToFade = 2.0` (3.2–5.2 s). The Bink
+  movie `hn_intro_pt01` (27.666 s) starts at cut time 0 and its own first
+  frame is already near black, brightening over the first second. DAODecomp
+  `IGraphicsInternal.cpp::RenderFrame` when `MoviePlayer->IsPlaying()` renders
+  **only the movie** (`DrawMovieFrame`), skipping scene draw and framebuffer
+  effects. The viewer drew the movie first and then `draw_cut_fade_overlay`,
+  so the cut's black fade covered the movie until 5.2 s. The fade is now drawn
+  only when no movie frame was drawn (`cut_movie_drawn` false). Measured on
+  the interactive line 61 start: 160×90 frame means 2.4 (t≈0), 35.7 (t≈0.5),
+  60.5 (t≈1.0), 60.2 (t≈1.5) instead of remaining ~2 while alpha=1.
+- **Staged cut placement when the cut has no area:** `25353_m.cut` (cook
+  scene) has `AreaResRef` empty and `StageResRef = bhn100st_cook.stg`. The
+  standalone `--cut` path called `stage_world_placement(manager, scene.area,
+  scene.stage)` with an empty area and got the identity placement; the
+  dialogue path already used `loaded.area.empty() ? area_name : loaded.area`
+  and `line.stage_name`. Standalone `--cut` and `--apply-cut-final` now fall
+  back to the current `.are` the same way (adding `.are` when missing).
+- **Mabari/rat cut starts with the player walking in:** cook dialogue
+  `bhn100cr_cook.dlg` line 52 (strref 25353, *"There he is, as brazen as you
+  please, licking his chops after helping himself to the roast, no doubt!"*)
+  plays `25353_m.cut` (5.5 s, stage `bhn100st_cook`, 8 actors). Its `PLAYER`
+  track `mh.dg_f_5p_ng__1` (start −3.15, end 2.62, `play_gad=255`) uses GAD
+  root motion to walk from `(-0.71, 0.93)` at t=0 to final `(0.67, -0.04)` by
+  ~2.62 s; `gen00fl_dog` (`c_dog.wkf__1`) walks from `(-0.68, 1.93)` to
+  `(1.01, 1.02)`. The similar `dog00cr_main.dlg` line 200 / `25693_m.cut`
+  (20 s, `CutsceneStage` empty, world coordinates) walks `PLAYER` (final
+  `(-66.79, 38.77)` + GAD offset) and `bhn100cr_gilmore` into the pantry by
+  ~2 s; its line stage `zz2p_100_dog` is ignored because the cut has no stage
+  resref (already the dialogue rule). In the first cut the player and dog are
+  the GAD walk-ins; the cook scene is entered by walking into the ARE talk
+  trigger `bhn100tr_cook_after_dog` at `(-66.51, 36.24)`.
+- **`gen00tr_talk` talk triggers in the interactive host:** the trigger's
+  `.utt` (`bhn100tr_cook_after_dog.utt`) names `EventScript gen00tr_talk` and
+  carries `TRIG_TALK_SPEAKER=bhn100cr_cook`,
+  `TRIG_TALK_ACTIVE_FOR_PLOT=A56E106980F44CBDA8E24F9696EDB6B8`
+  (`bhn100pt_cook`), `TRIG_TALK_ACTIVE_FOR_FLAG=6` (`BHN_COOK_RATS_KILLED`),
+  `REPEAT=0`, `DIALOG_OVERRIDE=NONE`. When the walking capsule enters a
+  `gen00tr_talk` trigger, the viewer now evaluates the merged ARE+.utt
+  variables directly: active/inactive plot-flag pairs via `PlotState`, speaker
+  tag, dialog override, repeat-once tracking and `SET_PLOT`/`SET_FLAG` pairs;
+  it then opens the speaker's conversation with the same `FirstAvailableStart`
+  plot-conditioned root selection as right-click talk. Non-talk scripts still
+  run through the script VM (`fire_trigger_volume`). `--plot <guid> <flag>`
+  sets a persisted plot flag before interactive play (e.g. flag 6 to activate
+  the cook-after-rats trigger). Verified: spawning at the trigger with
+  `--plot A56E... 6` produced `trigger talk: bhn100tr_cook_after_dog
+  speaker=bhn100cr_cook`, opened root 52 (*Cook: There he is...*),
+  `dialog cut: bhn100cr_cook line 52 (25353_m.cut)
+  stage=bhn100st_cook.stg ... actors=8 bound=3 duration=5.50s`, and
+  `cut line OWNER strref=25353`. The stage render shows the kitchen interior
+  with the player and cook bodies; that run loaded only 10 area creatures
+  (`bound=3`: cook + two servants), so the dog body was not bound there. The
+  ARE does place `gen00fl_dog` with mapping tag `gen00fl_dog`.
+  `dao-trigger-run` also accepts `--plot GUID FLAG`.
+
 ## Follow-up: T-pose, dialogue plot actions, Duncan opening talk, Esc skip
 
 ### T-pose in the Human Noble real-time cut (`bhn100cs_intro.cut`)

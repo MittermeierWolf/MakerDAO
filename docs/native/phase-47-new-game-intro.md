@@ -271,6 +271,41 @@ restricting to creature rows.)
   `talk: end of conversation` → `opening talk: auto-starting bhn100cr_duncan`
   → line 78/79 cuts.
 
+## Follow-up 5 (intro black frames; staged walk-in cut + talk triggers)
+
+- **Black start of `bhn100cs_intro.cut` fixed:** the cut's `da_colorfade`
+  track (black alpha 1 0–3.2 s, fade out 3.2–5.2 s) is a framebuffer effect;
+  DAODecomp `RenderFrame` renders only the Bink movie while one is playing.
+  The viewer had been drawing that fade over the movie. `draw_cut_fade_overlay`
+  is now skipped whenever a movie frame was drawn. Verified on the interactive
+  line 61: 160×90 frame means 2.4 → 35.7 → 60.5 at t≈0/0.5/1.0 s.
+- **Staged cut placement fallback:** standalone `--cut` and `--apply-cut-final`
+  now resolve `stage_world_placement` against the current area when the cut's
+  `area` field is empty (and append `.are` if needed), matching the dialogue
+  path. This fixes `25353_m.cut` (cook scene, `stage=bhn100st_cook.stg`,
+  cut area empty) rendering at the origin in standalone/`dao-game` cut runs.
+- **Mabari/rat walk-in cut + talk triggers:** `bhn100tr_cook_after_dog` is a
+  `gen00tr_talk` trigger (speaker `bhn100cr_cook`, active plot `bhn100pt_cook`
+  flag 6 `BHN_COOK_RATS_KILLED`, repeat 0) at the larder door. The interactive
+  host now evaluates `gen00tr_talk` variables directly on trigger enter (plot
+  active/inactive gating, speaker, dialog override, repeat-once, plot sets)
+  and opens the speaker conversation with plot-conditional root selection;
+  other EventScripts still use the VM. `--plot <guid> <flag>` sets a flag for
+  testing (`dao-trigger-run` grows the same option). With flag 6 set, spawning
+  at the trigger starts `bhn100cr_cook` root 52 (strref 25353, "There he is,
+  as brazen as you please...") whose cut `25353_m.cut` begins with the GAD
+  walk-in (`mh.dg_f_5p_ng__1` −3.15..2.62, player −0.71,0.93 → 0.67,−0.04;
+  dog `c_dog.wkf__1` −0.68,1.93 → 1.01,1.02). Verified log: `trigger talk:
+  bhn100tr_cook_after_dog speaker=bhn100cr_cook`, `dialog cut: bhn100cr_cook
+  line 52 (25353_m.cut) stage=bhn100st_cook.stg ... bound=3 duration=5.50s`,
+  `cut line OWNER strref=25353`; sequenced frames show the kitchen stage with
+  player/cook bodies (that run's `--limit 10` bound 3: cook + two servants; the
+  dog `gen00fl_dog` is placed in the area and binds when loaded). The related
+  `dog00cr_main` line 200 `25693_m.cut` (20 s) uses world coordinates and the
+  same GAD walk-in for player/Gilmore.
+- **Validation (follow-up 5):** build clean, `ctest` 44/44, `pytest` 478
+  passed / 17 skipped.
+
 ## Known limits / next
 
 - Plot flags now advance through dialogue line/end actions (including the
