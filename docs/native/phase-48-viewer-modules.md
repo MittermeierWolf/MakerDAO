@@ -63,7 +63,11 @@ resource/area setup and `run_area_view` wiring.
   read, saved-creature state restore, standalone cut final-placement application
   and `--use` placeable dispatch moved into
   `prepare_area_objects(AreaLoadInput&) -> AreaLoadOutput` (Continue/Done/Failed
-  with the shell's exit code). `dao-area-view.cpp` is 6,846 lines.
+  with the shell's exit code).
+- Save snapshot construction (`viewer/save_snapshot.hpp/.cpp`): the menu-save
+  lambda body (`build_save_game`) moved into
+  `build_save_snapshot(SaveSnapshotInput&)`; the shell keeps a thin lambda that
+  fills the input from local state. `dao-area-view.cpp` is 6,649 lines.
 
 ## Validation
 
