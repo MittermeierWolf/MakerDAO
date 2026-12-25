@@ -122,7 +122,7 @@ Goal: keep `native/tools/dao-area-view.cpp` as CLI/area wiring and
 `run_area_view` orchestration; reusable viewer subsystems live in
 `native/src/viewer/` and compile into `dao-area-view-lib`.
 
-Current status: `dao-area-view.cpp` is 7,429 lines (down from 17,610).
+Current status: `dao-area-view.cpp` is 6,993 lines (down from 17,610).
 Moved modules: options/CLI, support/common, audio + Bink movies, LookAt solver,
 material/DDS, effects/sky, scene geometry/Accumulator, appearance/face shading,
 room layouts/lightmaps, camera, lighting, collision/walk body, triggers, actors/door
@@ -130,14 +130,15 @@ bodies, player body, dialogue/talk tables, HUD/cut overlays, input replay, ambie
 patterns, cut lookup/face/pose/LookAt runtime/weapon spawning (including
 `CutFaceResolver`, `CutPoseBinder`, `CutLookAtRuntime`, `spawn_cut_weapons`),
 the 1,588-line interactive event loop (`viewer/interactive_loop.hpp` template over
-an `InteractiveContext` of reference fields bound inside `run_area_view`), and
-still-frame presentation (`viewer/still_frame.hpp/.cpp`).
+an `InteractiveContext` of reference fields bound inside `run_area_view`),
+still-frame presentation (`viewer/still_frame.hpp/.cpp`), and cut role-setup
+(`viewer/cut_roles.hpp/.cpp`).
 
-Remaining in `run_area_view`: CLI validation, area/entity loading, cut role-setup
-state machine, dialogue/menu lambda wiring and (still-path) frame setup. Details:
+Remaining in `run_area_view`: CLI validation, area/entity loading, dialogue/menu
+lambda wiring and frame setup. Details:
 `docs/native/phase-48-viewer-modules.md`. Validation after the latest move:
-clean build, ctest 46/46, pytest 485/17, still render and interactive smoke exit 0
-(including simulated `F` walk/fly toggle).
+clean build, ctest 46/46, pytest 485/17, still/cut render and interactive smoke
+exit 0 (including simulated `F` walk/fly toggle).
 
 Guardrail work phases 49–56 (CI, sanitizers/fuzzers, parity totals + runner,
 divergence ledger, platform layer, CMake tool/test helpers, formatter/linter

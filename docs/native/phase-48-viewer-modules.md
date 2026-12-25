@@ -55,7 +55,11 @@ resource/area setup and `run_area_view` wiring.
 - Still-frame presentation (`viewer/still_frame.hpp/.cpp`): the non-interactive
   HUD/talk/cut overlay drawing, `backend.resolve()`, supersample box filter, cut
   colour fade and BMP write moved into `present_still_frame(StillFrameRequest&)`
-  (viewer module). `dao-area-view.cpp` is 7,429 lines.
+  (viewer module).
+- Cut role-setup state machine (`viewer/cut_roles.hpp/.cpp`): the cut actor
+  role/mapping-tag/OWNER/party resolution, synthetic role creature spawning and
+  cut animated model creation moved into `setup_cut_roles(CutRoleSetupState&)`.
+  `dao-area-view.cpp` is 6,993 lines.
 
 ## Validation
 
