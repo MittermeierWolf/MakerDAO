@@ -7,6 +7,20 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(DAO_BUILD_TESTS "Build the native test executables" ON)
+option(DAO_SANITIZERS "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(DAO_FUZZERS "Build libFuzzer entry points (requires Clang; enables ASan/UBSan)" OFF)
+
+if(DAO_FUZZERS AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  message(FATAL_ERROR "DAO_FUZZERS=ON requires Clang/Clang++ (libFuzzer)")
+endif()
+if(DAO_SANITIZERS OR DAO_FUZZERS)
+  if(MSVC)
+    message(FATAL_ERROR "DAO_SANITIZERS/DAO_FUZZERS require GCC or Clang")
+  endif()
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+  message(STATUS "dao: AddressSanitizer + UndefinedBehaviorSanitizer enabled")
+endif()
 
 find_package(ZLIB REQUIRED)
 
@@ -25,6 +39,11 @@ set(JPH_USE_WGPU OFF CACHE BOOL "" FORCE)
 set(JPH_USE_CPU_COMPUTE OFF CACHE BOOL "" FORCE)
 set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
 set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+# UBSan's vptr check needs C++ typeinfo for polymorphic Jolt classes; Jolt disables
+# RTTI by default, which otherwise leaves undefined typeinfo symbols at link time.
+if(DAO_SANITIZERS OR DAO_FUZZERS)
+  set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)
+endif()
 add_subdirectory(third_party/JoltPhysics/Build)
 
 function(dao_enable_warnings target)
@@ -167,6 +186,42 @@ target_include_directories(dao_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(dao_core PUBLIC ZLIB::ZLIB)
 target_link_libraries(dao_core PRIVATE Jolt)
 dao_enable_warnings(dao_core)
+
+if(DAO_FUZZERS)
+  # Keep the fuzz build independent of Jolt/SDL: only the byte readers and
+  # their direct dependencies are compiled into this coverage-instrumented
+  # library.
+  add_library(dao_fuzz_core STATIC
+    src/content/container.cpp
+    src/content/ncs.cpp
+    src/gff3/gff3.cpp
+    src/gff4/gff4.cpp
+    src/world/mesh.cpp
+    src/physics/phy_scene.cpp
+    src/physics/opf_scene.cpp
+    src/physics/pose.cpp
+    src/render/dds.cpp
+    src/xml/xml.cpp
+  )
+  target_include_directories(dao_fuzz_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(dao_fuzz_core PRIVATE ZLIB::ZLIB)
+  target_compile_options(dao_fuzz_core PRIVATE -fsanitize=fuzzer-no-link)
+  dao_enable_warnings(dao_fuzz_core)
+
+  function(dao_add_fuzzer target source)
+    add_executable(${target} ${source})
+    target_link_libraries(${target} PRIVATE dao_fuzz_core)
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
+    target_link_options(${target} PRIVATE -fsanitize=fuzzer)
+    dao_enable_warnings(${target})
+  endfunction()
+
+  foreach(fuzz_name container gff3 gff4 mesh phy opf dds ncs)
+    dao_add_fuzzer(fuzz_${fuzz_name} fuzz/fuzz_${fuzz_name}.cpp)
+  endforeach()
+  message(STATUS "dao: libFuzzer targets enabled (fuzz_container, fuzz_gff3, fuzz_gff4, fuzz_mesh, fuzz_phy, fuzz_opf, fuzz_dds, fuzz_ncs)")
+endif()
 
 add_executable(dao-container-scan tools/dao-container-scan.cpp)
 target_link_libraries(dao-container-scan PRIVATE dao_core)
@@ -649,9 +704,20 @@ if(DAO_BUILD_TESTS)
   target_link_libraries(dao-vulkan-tests PRIVATE dao_core)
   dao_enable_warnings(dao-vulkan-tests)
   add_test(NAME vulkan_render COMMAND dao-vulkan-tests)
+  if(DAO_SANITIZERS OR DAO_FUZZERS)
+    # The Vulkan loader/ICD and DBus libraries leak process-lifetime allocations;
+    # keep LeakSanitizer active for every other test.
+    set_tests_properties(vulkan_render PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+  endif()
 
   add_executable(dao-body-tests tests/body_parts_tests.cpp)
   target_link_libraries(dao-body-tests PRIVATE dao_core)
   dao_enable_warnings(dao-body-tests)
   add_test(NAME body_parts COMMAND dao-body-tests)
+
+  if(DAO_FUZZERS)
+    foreach(fuzz_name container gff3 gff4 mesh phy opf dds ncs)
+      add_test(NAME fuzz_${fuzz_name} COMMAND fuzz_${fuzz_name} -runs=100)
+    endforeach()
+  endif()
 endif()
