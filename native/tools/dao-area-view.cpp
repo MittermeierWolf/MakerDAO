@@ -4595,17 +4595,34 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       std::size_t last_save_click_index = static_cast<std::size_t>(-1);
       const bool menu_debug = std::getenv("DAO_MENU_DEBUG") != nullptr;
       Uint32 menu_input_epoch = 0;
-      const auto reset_menu_input = [&]() {
-        // Drop any input buffered before a menu transition (keeps held/repeated
-        // keys and old clicks from replaying into the new screen), and remember
-        // the current pointer so hover only reacts after real movement.
-        SDL_FlushEvents(SDL_KEYDOWN, SDL_MOUSEBUTTONUP);
-        menu_input_epoch = SDL_GetTicks();
-        last_menu_mouse_x = -100000;
-        last_menu_mouse_y = -100000;
-        last_save_click_ticks = 0;
-        last_save_click_index = static_cast<std::size_t>(-1);
+      UiWiringState ui_wiring_state{
+          .menu_input_epoch = menu_input_epoch,
+          .last_menu_mouse_x = last_menu_mouse_x,
+          .last_menu_mouse_y = last_menu_mouse_y,
+          .last_save_click_ticks = last_save_click_ticks,
+          .last_save_click_index = last_save_click_index,
+          .loaded_save = loaded_save,
+          .area_name = area_name,
+          .manager = manager,
+          .elapsed_play_seconds = elapsed_play_seconds,
+          .game_menu = game_menu,
+          .ui_time_seconds = ui_time_seconds,
+          .game_menu_renderer = game_menu_renderer,
+          .save_menu_state = save_menu_state,
+          .save_menu_renderer = save_menu_renderer,
+          .ui_texture = ui_texture,
+          .ui_texture_ready = ui_texture_ready,
+          .ui_dirty = ui_dirty,
+          .last_caret_phase = last_caret_phase,
+          .menu_debug = menu_debug,
+          .window = window,
+          .width = width,
+          .height = height,
+          .ui_mesh = ui_mesh,
+          .backend = backend,
+          .load_texts = [&]() -> const TalkTexts& { return load_texts(); },
       };
+      const auto reset_menu_input = [&]() { ui_reset_menu_input(ui_wiring_state); };
       std::string pending_save_slot;
       bool pending_save_new = false;
       bool ui_text_input_started = false;
@@ -4624,59 +4641,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         return current_character_folder;
       }();
       const auto current_area_display_name = [&]() -> std::string {
-        if (loaded_save && loaded_save->metadata &&
-            !loaded_save->metadata->area_name.empty()) {
-          return loaded_save->metadata->area_name;
-        }
-        // A New Game has no loaded save metadata; the save-name default is
-        // ExternalCommands.GetValue("Area.Name"), i.e. the ARE root Name
-        // locstring resolved from the merged talk table (CCArea.cpp:2843).
-        if (!area_name.empty()) {
-          try {
-            const auto resolution = manager.resolve(area_name + ".are");
-            if (!resolution.missing() && resolution.winner.has_value()) {
-              const auto payload = manager.read_resolution(resolution);
-              const auto document = dao::gff3::parse_gff3(
-                  std::as_bytes(std::span(payload)), resolution.winner->name);
-              if (document.root != nullptr) {
-                if (const auto* field = document.root->find("Name");
-                    field != nullptr &&
-                    std::holds_alternative<dao::gff3::LocString>(field->value.storage)) {
-                  const auto name = resolve_locstring_display(
-                      std::get<dao::gff3::LocString>(field->value.storage), load_texts());
-                  if (!name.empty()) {
-                    return name;
-                  }
-                }
-              }
-            }
-          } catch (const std::exception&) {
-            // Missing/unreadable area template: keep the raw area resource.
-          }
-        }
-        return area_name;
+        return ui_current_area_display_name(ui_wiring_state);
       };
       const auto current_time_played = [&]() -> std::uint32_t {
-        const auto base = loaded_save && loaded_save->metadata
-                              ? static_cast<double>(loaded_save->metadata->time_played)
-                              : 0.0;
-        return static_cast<std::uint32_t>(std::max(0.0, base + elapsed_play_seconds));
+        return ui_current_time_played(ui_wiring_state);
       };
       const auto localize_menu = [&](std::uint32_t strref,
                                      std::string_view fallback) -> std::string {
-        const TalkTexts& texts = load_texts();
-        const auto found = texts.find(strref);
-        if (found != texts.end()) {
-          std::string cleaned = found->second;
-          while (!cleaned.empty() &&
-                 (cleaned.back() == '\0' || cleaned.back() == '\r' || cleaned.back() == '\n')) {
-            cleaned.pop_back();
-          }
-          if (!cleaned.empty()) {
-            return cleaned;
-          }
-        }
-        return std::string(fallback);
+        return ui_localize_menu(ui_wiring_state, strref, fallback);
       };
       // Warm the talk-table lookup, FreeType glyph atlases and baked chrome
       // before gameplay starts so the first Esc press doesn't hitch while the
@@ -4689,47 +4661,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                   save_menu_renderer, localize_menu);
         std::fill(ui_canvas.begin(), ui_canvas.end(), std::uint8_t{0});
       }
-      const auto redraw_ui_overlay = [&]() {
-        const auto redraw_started = std::chrono::steady_clock::now();
-        game_menu.time_seconds = ui_time_seconds;
-        game_menu_renderer.render(ui_texture.rgba, width, height, game_menu, save_menu_state,
-                                  save_menu_renderer, localize_menu);
-        ++ui_texture.revision;
-        ui_texture_ready = true;
-        ui_dirty = false;
-        last_caret_phase = static_cast<int>(ui_time_seconds * 2.0);
-        if (menu_debug) {
-          int window_width = width;
-          int window_height = height;
-          if (window != nullptr) {
-            SDL_GetWindowSize(window, &window_width, &window_height);
-          }
-          const double redraw_ms =
-              std::chrono::duration<double, std::milli>(
-                  std::chrono::steady_clock::now() - redraw_started)
-                  .count();
-          std::printf("menu-debug: redraw screen=%d focus=%d window=%dx%d render=%dx%d %.1f ms\n",
-                      static_cast<int>(game_menu.screen), game_menu.pause_focus,
-                      window_width, window_height, width, height, redraw_ms);
-          std::fflush(stdout);
-        }
-      };
-      const auto draw_ui_overlay = [&]() {
-        if (!game_menu.active() || !ui_texture_ready) {
-          return;
-        }
-        dao::render::DrawItem item;
-        item.mesh = &ui_mesh;
-        item.texture = &ui_texture;
-        item.lit = false;
-        item.blend = dao::render::Blend::Alpha;
-        item.depth_test = false;
-        item.tint[0] = 1.0F;
-        item.tint[1] = 1.0F;
-        item.tint[2] = 1.0F;
-        item.tint[3] = 1.0F;
-        backend.draw(item);
-      };
+      const auto redraw_ui_overlay = [&]() { ui_redraw_overlay(ui_wiring_state); };
+      const auto draw_ui_overlay = [&]() { ui_draw_overlay(ui_wiring_state); };
       const auto build_save_game = [&]() -> std::optional<dao::content::SaveGame> {
         SaveSnapshotInput snapshot_input;
         snapshot_input.area_objects = &area.objects;
