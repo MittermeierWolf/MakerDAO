@@ -59,7 +59,11 @@ resource/area setup and `run_area_view` wiring.
 - Cut role-setup state machine (`viewer/cut_roles.hpp/.cpp`): the cut actor
   role/mapping-tag/OWNER/party resolution, synthetic role creature spawning and
   cut animated model creation moved into `setup_cut_roles(CutRoleSetupState&)`.
-  `dao-area-view.cpp` is 6,993 lines.
+- Area / placed-entity loading (`viewer/area_load.hpp/.cpp`): ARE resolution and
+  read, saved-creature state restore, standalone cut final-placement application
+  and `--use` placeable dispatch moved into
+  `prepare_area_objects(AreaLoadInput&) -> AreaLoadOutput` (Continue/Done/Failed
+  with the shell's exit code). `dao-area-view.cpp` is 6,846 lines.
 
 ## Validation
 

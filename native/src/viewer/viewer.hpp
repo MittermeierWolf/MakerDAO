@@ -19,6 +19,7 @@
 #include "viewer/input.hpp"
 #include "viewer/options.hpp"
 #include "viewer/ambient.hpp"
+#include "viewer/area_load.hpp"
 #include "viewer/cut_binding.hpp"
 #include "viewer/cut_roles.hpp"
 #include "viewer/still_frame.hpp"

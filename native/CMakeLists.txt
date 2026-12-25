@@ -351,6 +351,7 @@ if(SDL2_FOUND)
     src/viewer/input.cpp
     src/viewer/options.cpp
     src/viewer/ambient.cpp
+    src/viewer/area_load.cpp
     src/viewer/cut_binding.cpp
     src/viewer/cut_roles.cpp
     src/viewer/still_frame.cpp
