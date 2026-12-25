@@ -381,7 +381,27 @@ if(PkgConfig_FOUND)
   endif()
 endif()
 if(SDL2_FOUND)
-  add_library(dao-area-view-lib STATIC tools/dao-area-view.cpp)
+  add_library(dao-area-view-lib STATIC
+    tools/dao-area-view.cpp
+    src/viewer/common.cpp
+    src/viewer/audio.cpp
+    src/viewer/look_at.cpp
+    src/viewer/material.cpp
+    src/viewer/effects.cpp
+    src/viewer/scene.cpp
+    src/viewer/appearance.cpp
+    src/viewer/room.cpp
+    src/viewer/lighting.cpp
+    src/viewer/collision.cpp
+    src/viewer/triggers.cpp
+    src/viewer/camera.cpp
+    src/viewer/actors.cpp
+    src/viewer/player.cpp
+    src/viewer/dialogue.cpp
+    src/viewer/hud.cpp
+    src/viewer/input.cpp
+  )
+  target_include_directories(dao-area-view-lib PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(dao-area-view-lib PUBLIC dao_core SDL2::SDL2)
   target_compile_definitions(dao-area-view-lib PRIVATE DAO_HAVE_SDL=1 DAO_AREA_VIEW_NO_MAIN=1)
   if(DAO_FFMPEG_FOUND)

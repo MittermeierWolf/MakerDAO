@@ -1,0 +1,112 @@
+#pragma once
+// appearance viewer module.
+#include "viewer/support.hpp"
+#include "viewer/common.hpp"
+#include "viewer/scene.hpp"
+#include "viewer/material.hpp"
+
+namespace dao::viewer {
+struct Batch;
+
+
+[[nodiscard]] std::int64_t gff3_integer(const dao::gff3::Struct3& root, std::string_view label,
+                                        std::int64_t fallback);
+
+
+[[nodiscard]] std::optional<std::uint32_t> appearance_type(const dao::gff3::Struct3& root);
+
+/// Head recipe (``.mor``) of one actor: meshes, the tint ids of its skin, eyes
+/// and hair, and the FaceM1 material overrides (diffuse / age maps + weights).
+struct HeadMorph {
+  std::vector<std::string> meshes;
+  std::string skin_tint;
+  std::string eye_tint;
+  std::string hair_tint;
+  std::string face_diffuse;
+  std::string face_normal;
+  std::string face_age_diffuse;
+  std::string face_age_normal;
+  std::string face_brow_stubble;
+  float face_age_weight = 0.0F;
+  /// ``g_vFacialHairWeights``: [0] eyebrow blend weights across the four
+  /// RGBA mask channels of ``mml_tBrowStubble``; [1] beard/stubble weights.
+  std::array<std::array<float, 4>, 2> facial_hair_weights{};
+  std::array<float, 4> facial_hair_colour{};
+  bool has_facial_hair = false;
+  /// ``mml_vTintMaskColours``: [0]/[1] diffuse/specular opacities (RGBA
+  /// channels), [2]/[3] lip diffuse/specular, [4]/[5] eye shadow,
+  /// [6]/[7] blush, [8]/[9] skin.
+  std::array<std::array<float, 4>, 10> tint_mask_colours{};
+  bool has_tint_mask_colours = false;
+};
+
+
+[[nodiscard]] std::string trim_nul(std::string text);
+
+
+[[nodiscard]] HeadMorph read_head_morph(const ResourceManager& manager, std::string_view name);
+
+/// Tint palette in a ``.tnt``; hair/eyes use ``14000``, skin carries its tone in
+/// ``14006``.
+[[nodiscard]] bool read_tint(const ResourceManager& manager, std::string_view id,
+                             std::uint32_t field_label, float out[4]);
+
+/// Mesh prefix (race letter + gender letter) used by the modular body parts,
+/// e.g. ``em`` for an elf man and ``df`` for a dwarf woman.
+[[nodiscard]] std::string body_mesh_prefix(const dao::world::Appearance& appearance,
+                                           std::string_view gender);
+
+/// Head recipe for templates that leave ``HeadMorph`` empty (the player
+/// placeholders and any un-morphed humanoid). Without a hair mesh the generic
+/// face part has no scalp and the back/top of the skull is missing, so pick the
+/// game's default preset for the race/gender: ``hm_gen_player.mor`` for the
+/// human man, otherwise the ``<race><gender>`` character preset (``.mop``), and
+/// finally the bald armory default (which still supplies the scalp cap).
+[[nodiscard]] HeadMorph default_head_morph(const ResourceManager& manager,
+                                           const dao::world::Appearance& appearance,
+                                           std::string_view gender);
+
+/// Face material controls extracted from a ``.mor`` (aging/palette/brows/normal
+/// maps). Shared by cut/area ``ActorBody`` actors and the walk-mode player body.
+struct FaceShadeInputs {
+  std::string diffuse;
+  std::string age_diffuse;
+  std::string normal;
+  std::string age_normal;
+  std::string brow_stubble;
+  float age_weight = 0.0F;
+  std::array<std::array<float, 4>, 10> tint_mask_colours{};
+  bool has_tint_mask_colours = false;
+  std::array<std::array<float, 4>, 2> hair_weights{};
+  std::array<float, 4> hair_colour{};
+  bool has_facial_hair = false;
+};
+
+
+[[nodiscard]] FaceShadeInputs face_shade_from_morph(const HeadMorph& morph);
+
+
+[[nodiscard]] std::string normalized_dds_name(std::string raw);
+
+
+[[nodiscard]] bool is_face_material_name(int tint_class, std::string_view name);
+
+
+[[nodiscard]] bool face_hair_active(const FaceShadeInputs& inputs);
+
+/// Bake the ``Face.mat`` morph layers (age diffuse blend, tint-mask palette with
+/// RGB lip/eye/blush and alpha skin weights, eyebrow/beard mask) into `output`.
+[[nodiscard]] bool bake_morph_face_texture(const ResourceManager& manager,
+                                           const dao::render::Texture& source,
+                                           const dao::render::Texture* tint_mask,
+                                           const FaceShadeInputs& shade,
+                                           dao::render::Texture& output,
+                                           bool& palette_baked);
+
+/// Load and blend the face's base/age normal map and perturb `batch` vertex
+/// normals (walk-mode player and live actors both need the same shading).
+void apply_morph_face_normal_map(const ResourceManager& manager,
+                                 const std::string& material_name,
+                                 const FaceShadeInputs& shade, Batch& batch);
+
+}  // namespace dao::viewer
