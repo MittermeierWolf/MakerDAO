@@ -17,7 +17,7 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-25 after phase 51)
+## Current numbers (verified 2026-12-25 after phase 55)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 45/45 (~0.52 s, includes `platform`).
 - Python oracle: `.venv/bin/pytest -q`: 485 passed, 17 skipped (~4.6 s).
@@ -49,6 +49,12 @@ Completed phase narratives and the full historical state were moved to
   `dao::test::run`; all 45 tests use it with standardized `FAIL <suite>: ...`
   output, case lists, and clean skip handling. Build warning-free, ctest 45/45.
   Details: `docs/native/phase-54-test-support.md`.
+- Parallel Python sweeps: all 6 `slow` parity sweeps (`area_collision_scan`,
+  `phy_scan`, `gff4_structure`, `gff4_values`, `area_templates`,
+  `resource_index`) accept `--workers` (default `min(8, cpu)`); full parity
+  passes with 216 / 19,451 / 29,767 / 29,767 / 6,473 / 309,667 matched rows.
+  Sequential vs parallel output diffed identical on the full install where
+  applicable. Details: `docs/native/phase-55-parallel-sweeps.md`.
 - Parity harnesses: `native/tools/parity_common.py` defines the shared `TOTAL`
   oracle/native count contract (`oracle == native`, zero mismatched/only/errors);
   all 45 `compare_*.py` checks are listed in `native/parity_manifest.json` and
@@ -120,10 +126,10 @@ state machine, dialogue/menu lambda wiring and frame presentation. Details:
 clean build, ctest 44/44, pytest 478/17, interactive smoke exit 0 including
 simulated `F` walk/fly toggle.
 
-Guardrail work phases 49–54 (CI, sanitizers/fuzzers, parity totals + runner,
+Guardrail work phases 49–55 (CI, sanitizers/fuzzers, parity totals + runner,
 divergence ledger, platform layer, CMake tool/test helpers, formatter/linter
-configs, shared native test support) is complete and documented in the phase
-files below.
+configs, shared native test support, parallel Python sweeps) is complete and
+documented in the phase files below.
 
 Other active game tracks are complete for their recorded scope (phase 44/47
 cutscenes and intro chain, phase 45 save reader/writer and portable saves, phase 46
@@ -237,7 +243,8 @@ and next checks. Additional open items:
   `docs/native/phase-51-platform-layer.md`,
   `docs/native/phase-52-cmake-helpers.md`,
   `docs/native/phase-53-formatters.md`,
-  `docs/native/phase-54-test-support.md`, `docs/divergences.md`,
+  `docs/native/phase-54-test-support.md`,
+  `docs/native/phase-55-parallel-sweeps.md`, `docs/divergences.md`,
   `docs/native/phase-47-new-game-intro.md`,
   `docs/native/phase-48-viewer-modules.md`, `docs/native/phase-46-pause-menu.md`,
   `docs/native/phase-45-persistent-state.md`,

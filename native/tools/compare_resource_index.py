@@ -16,6 +16,7 @@ Usage (from the repository root):
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -59,10 +60,16 @@ def line_for(name: str, candidate) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("root", type=Path, help="installation root")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=min(8, os.cpu_count() or 1),
+        help="parallel worker processes for the container sweep (1 = sequential)",
+    )
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
-    index = build_index(root)
+    index = build_index(root, workers=args.workers)
     for name in sorted(index):
         for candidate in index[name]:
             sys.stdout.write(line_for(name, candidate) + "\n")

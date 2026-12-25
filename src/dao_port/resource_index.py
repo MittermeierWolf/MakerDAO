@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -167,32 +169,40 @@ def layer_for(path: Path) -> tuple[str, int]:
     return "other", 0
 
 
-def build_index(root: str | Path, max_entries: int = 100_000) -> dict[str, list[ResourceCandidate]]:
-    root_path = Path(root).expanduser().resolve()
-    index: dict[str, list[ResourceCandidate]] = defaultdict(list)
-    catalog = load_catalog(root_path)
-    addin_metadata = {
+def _addin_metadata(catalog) -> dict:
+    return {
         Path(item.manifest).parent.name.lower(): item
         for item in catalog.items
         if item.kind == "addin"
     }
-    for header in inventory(root_path):
-        if not header.recognized:
+
+
+def _candidates_for_header(
+    root_path: Path,
+    header,
+    addin_metadata: dict,
+    max_entries: int,
+) -> list[ResourceCandidate]:
+    if not header.recognized:
+        return []
+    container = root_path / header.path
+    table = inspect_table(container, root_path, max_entries)
+    if not table.supported:
+        return []
+    relative = container.relative_to(root_path)
+    layer, precedence = layer_for(relative)
+    content = None
+    if layer == "addins":
+        parts = relative.parts
+        if len(parts) > 1:
+            content = addin_metadata.get(parts[1].lower())
+    language = detect_language(relative)
+    candidates: list[ResourceCandidate] = []
+    for entry in table.entries:
+        if not entry.name:
             continue
-        container = root_path / header.path
-        table = inspect_table(container, root_path, max_entries)
-        if not table.supported:
-            continue
-        layer, precedence = layer_for(container.relative_to(root_path))
-        content = None
-        if layer == "addins":
-            parts = container.relative_to(root_path).parts
-            if len(parts) > 1:
-                content = addin_metadata.get(parts[1].lower())
-        for entry in table.entries:
-            if not entry.name:
-                continue
-            candidate = ResourceCandidate(
+        candidates.append(
+            ResourceCandidate(
                 name=entry.name,
                 container=header.path,
                 version=header.version,
@@ -204,11 +214,66 @@ def build_index(root: str | Path, max_entries: int = 100_000) -> dict[str, list[
                 content_uid=content.uid if content else None,
                 manifest_priority=content.priority if content else None,
                 content_enabled=content.enabled if content else None,
-                language=detect_language(container.relative_to(root_path)),
+                language=language,
                 content_module=content.uid if content else None,
                 extends_module=content.extended_module_uid if content else None,
             )
-            index[entry.name].append(candidate)
+        )
+    return candidates
+
+
+_INDEX_ROOT: Path | None = None
+_INDEX_ADDIN_METADATA: dict = {}
+_INDEX_MAX_ENTRIES = 100_000
+
+
+def _init_index_worker(root_text: str, max_entries: int) -> None:
+    global _INDEX_ROOT, _INDEX_ADDIN_METADATA, _INDEX_MAX_ENTRIES
+    _INDEX_ROOT = Path(root_text)
+    _INDEX_ADDIN_METADATA = _addin_metadata(load_catalog(_INDEX_ROOT))
+    _INDEX_MAX_ENTRIES = max_entries
+
+
+def _worker_index_headers(headers: list) -> list[ResourceCandidate]:
+    assert _INDEX_ROOT is not None
+    candidates: list[ResourceCandidate] = []
+    for header in headers:
+        candidates.extend(
+            _candidates_for_header(
+                _INDEX_ROOT, header, _INDEX_ADDIN_METADATA, _INDEX_MAX_ENTRIES
+            )
+        )
+    return candidates
+
+
+def build_index(
+    root: str | Path,
+    max_entries: int = 100_000,
+    workers: int = 1,
+) -> dict[str, list[ResourceCandidate]]:
+    root_path = Path(root).expanduser().resolve()
+    index: dict[str, list[ResourceCandidate]] = defaultdict(list)
+    addin_metadata = _addin_metadata(load_catalog(root_path))
+    headers = inventory(root_path)
+
+    if workers <= 1 or len(headers) <= 1:
+        for header in headers:
+            for candidate in _candidates_for_header(
+                root_path, header, addin_metadata, max_entries
+            ):
+                index[candidate.name].append(candidate)
+    else:
+        chunks = [headers[pos:pos + 32] for pos in range(0, len(headers), 32)]
+        worker_count = max(1, min(workers, len(chunks)))
+        with ProcessPoolExecutor(
+            max_workers=worker_count,
+            initializer=_init_index_worker,
+            initargs=(str(root_path), max_entries),
+        ) as pool:
+            for candidates in pool.map(_worker_index_headers, chunks):
+                for candidate in candidates:
+                    index[candidate.name].append(candidate)
+
     for candidates in index.values():
         candidates.sort(key=candidate_order)
     return dict(index)
@@ -231,8 +296,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--summary", action="store_true", help="show counts instead of all candidates")
     parser.add_argument("--pretty", action="store_true")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=min(8, os.cpu_count() or 1),
+        help="parallel worker processes for the container sweep (1 = sequential)",
+    )
     args = parser.parse_args(argv)
-    index = build_index(args.root)
+    index = build_index(args.root, workers=args.workers)
     language = args.language.lower() if args.language else None
     if args.name:
         candidates = resolve_candidates(

@@ -20,12 +20,14 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import struct
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from dao_port.area_collision import AreaCollisionError, read_area_collision
-from dao_port.resource_index import build_index
+from dao_port.index_cache import load_index
 
 FNV_OFFSET = 14695981039346656037
 FNV_PRIME = 1099511628211
@@ -201,6 +203,60 @@ def line_for(relative: str, collision, root: Path) -> str:
     return "\t".join(columns)
 
 
+_WORKER_ROOT: Path | None = None
+_WORKER_INDEX = None
+_WORKER_INCLUDE_STATIC = True
+_WORKER_INCLUDE_MODELS = True
+
+
+def _init_worker(root_text: str, include_static: bool, include_models: bool) -> None:
+    global _WORKER_ROOT, _WORKER_INDEX, _WORKER_INCLUDE_STATIC, _WORKER_INCLUDE_MODELS
+    logging.getLogger("dao_port").setLevel(logging.ERROR)
+    _WORKER_ROOT = Path(root_text)
+    index, _source = load_index(_WORKER_ROOT, use_cache=True)
+    _WORKER_INDEX = index
+    _WORKER_INCLUDE_STATIC = include_static
+    _WORKER_INCLUDE_MODELS = include_models
+
+
+def _scan_one(
+    path: Path,
+    root: Path,
+    index,
+    include_static: bool,
+    include_models: bool,
+) -> tuple[str, str | None, str | None, int, int]:
+    relative = path.relative_to(root).as_posix()
+    try:
+        collision = read_area_collision(
+            path,
+            root=root,
+            index=index,
+            include_static=include_static,
+            include_models=include_models,
+        )
+        return (
+            relative,
+            line_for(relative, collision, root),
+            None,
+            len(collision.models),
+            collision.triangle_count,
+        )
+    except (AreaCollisionError, OSError, ValueError) as error:
+        return relative, None, str(error), 0, 0
+
+
+def _worker_scan_area(path_text: str):
+    assert _WORKER_ROOT is not None
+    return _scan_one(
+        Path(path_text),
+        _WORKER_ROOT,
+        _WORKER_INDEX,
+        _WORKER_INCLUDE_STATIC,
+        _WORKER_INCLUDE_MODELS,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("root", type=Path, help="installation root")
@@ -213,6 +269,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--no-static", action="store_true", help="skip the .opf")
     parser.add_argument("--no-models", action="store_true", help="skip the .phy models")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=min(8, os.cpu_count() or 1),
+        help="parallel worker processes for the full sweep (1 = sequential)",
+    )
     args = parser.parse_args(argv)
     logging.getLogger("dao_port").setLevel(logging.ERROR)
 
@@ -228,28 +290,41 @@ def main(argv: list[str] | None = None) -> int:
             for path in root.rglob("*")
             if path.is_file() and path.suffix.lower() == ".arl"
         )
-    index = build_index(root)
+    index, _source = load_index(root, use_cache=True)
 
     lines: list[str] = []
     errors = 0
     instances = 0
     triangles = 0
-    for path in paths:
-        relative = path.relative_to(root).as_posix()
-        try:
-            collision = read_area_collision(
-                path,
-                root=root,
-                index=index,
-                include_static=not args.no_static,
-                include_models=not args.no_models,
-            )
-            instances += len(collision.models)
-            triangles += collision.triangle_count
-            lines.append(line_for(relative, collision, root))
-        except (AreaCollisionError, OSError, ValueError) as error:
-            errors += 1
-            print(f"{relative}: {error}", file=sys.stderr)
+    include_static = not args.no_static
+    include_models = not args.no_models
+
+    def consume(results) -> None:
+        nonlocal errors, instances, triangles
+        for relative, line, error, instance_count, triangle_count in results:
+            if error is not None:
+                errors += 1
+                print(f"{relative}: {error}", file=sys.stderr)
+                continue
+            assert line is not None
+            instances += instance_count
+            triangles += triangle_count
+            lines.append(line)
+
+    if args.workers <= 1 or len(paths) <= 1:
+        consume(
+            _scan_one(path, root, index, include_static, include_models)
+            for path in paths
+        )
+    else:
+        del index  # workers load the warmed on-disk index themselves
+        worker_count = max(1, min(args.workers, len(paths)))
+        with ProcessPoolExecutor(
+            max_workers=worker_count,
+            initializer=_init_worker,
+            initargs=(str(root), include_static, include_models),
+        ) as pool:
+            consume(pool.map(_worker_scan_area, (str(path) for path in paths)))
 
     for line in sorted(lines):
         sys.stdout.write(line + "\n")

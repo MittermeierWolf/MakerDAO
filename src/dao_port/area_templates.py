@@ -16,8 +16,10 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import struct
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -584,39 +586,105 @@ def summary(template: AreaTemplate) -> dict[str, object]:
     }
 
 
-def _scan(manager: ResourceManager) -> tuple[list[str], dict[str, int]]:
+_SCAN_MANAGER: ResourceManager | None = None
+
+
+def _empty_scan_totals() -> dict[str, int]:
+    return {"resources": 0, "readable": 0, "protected_v22": 0, "errors": 0}
+
+
+def _scan_names(
+    manager: ResourceManager, names: list[str]
+) -> tuple[list[str], dict[str, int]]:
     rows: list[str] = []
-    totals = {"resources": 0, "readable": 0, "protected_v22": 0, "errors": 0}
-    for extension in TEMPLATE_EXTENSIONS:
-        for name in manager.list_extension(extension):
-            totals["resources"] += 1
-            resolution = manager.resolve(name)
-            candidate = resolution.winner
-            if candidate is None:
-                totals["errors"] += 1
-                logger.warning("template %s has no winning candidate", name)
-                continue
-            if candidate.version == PROTECTED_CONTAINER_VERSION:
-                totals["protected_v22"] += 1
-                continue
-            try:
-                template = read_area_template_resolution(manager, resolution)
-            except (AreaTemplateError, OSError) as error:
-                totals["errors"] += 1
-                logger.warning("cannot read template %s from %s: %s", name, candidate.container, error)
-                continue
-            totals["readable"] += 1
-            rows.append(
-                "\t".join(
-                    (
-                        candidate.container,
-                        candidate.name,
-                        template.file_type,
-                        str(template.struct_count),
-                        f"{template_digest(template):016x}",
-                    )
+    totals = _empty_scan_totals()
+    for name in names:
+        totals["resources"] += 1
+        resolution = manager.resolve(name)
+        candidate = resolution.winner
+        if candidate is None:
+            totals["errors"] += 1
+            logger.warning("template %s has no winning candidate", name)
+            continue
+        if candidate.version == PROTECTED_CONTAINER_VERSION:
+            totals["protected_v22"] += 1
+            continue
+        try:
+            template = read_area_template_resolution(manager, resolution)
+        except (AreaTemplateError, OSError) as error:
+            totals["errors"] += 1
+            logger.warning("cannot read template %s from %s: %s", name, candidate.container, error)
+            continue
+        totals["readable"] += 1
+        rows.append(
+            "\t".join(
+                (
+                    candidate.container,
+                    candidate.name,
+                    template.file_type,
+                    str(template.struct_count),
+                    f"{template_digest(template):016x}",
                 )
             )
+        )
+    return rows, totals
+
+
+def _init_scan_worker(
+    root_text: str,
+    language: str | None,
+    include_disabled: bool,
+    active_addins: tuple[str, ...] | None,
+) -> None:
+    global _SCAN_MANAGER
+    logging.getLogger("dao_port.resource_manager").setLevel(logging.ERROR)
+    _SCAN_MANAGER = ResourceManager(
+        Path(root_text),
+        language=language,
+        include_disabled=include_disabled,
+        active_addins=active_addins,
+        use_cache=True,
+    )
+
+
+def _worker_scan_templates(names: list[str]) -> tuple[list[str], dict[str, int]]:
+    assert _SCAN_MANAGER is not None
+    return _scan_names(_SCAN_MANAGER, names)
+
+
+def _scan(
+    manager: ResourceManager, workers: int = 1
+) -> tuple[list[str], dict[str, int]]:
+    names = [
+        name
+        for extension in TEMPLATE_EXTENSIONS
+        for name in manager.list_extension(extension)
+    ]
+    totals = _empty_scan_totals()
+    rows: list[str] = []
+    if workers <= 1 or len(names) <= 1:
+        rows, totals = _scan_names(manager, names)
+    else:
+        chunks = [names[index:index + 32] for index in range(0, len(names), 32)]
+        active_addins = (
+            None
+            if manager.active_addins is None
+            else tuple(sorted(manager.active_addins))
+        )
+        with ProcessPoolExecutor(
+            max_workers=max(1, min(workers, len(chunks))),
+            initializer=_init_scan_worker,
+            initargs=(
+                str(manager.root),
+                manager.language,
+                manager.include_disabled,
+                active_addins,
+            ),
+        ) as pool:
+            for part_rows, part_totals in pool.map(_worker_scan_templates, chunks):
+                rows.extend(part_rows)
+                for key in totals:
+                    totals[key] += part_totals[key]
     rows.sort()
     return rows, totals
 
@@ -630,6 +698,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--include-disabled", action="store_true")
     parser.add_argument("--pretty", action="store_true")
     parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=min(8, os.cpu_count() or 1),
+        help="parallel worker processes for the template scan (1 = sequential)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.WARNING,
@@ -650,7 +724,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(summary(template), indent=2 if args.pretty else None, ensure_ascii=False))
             return 0
 
-        rows, totals = _scan(manager)
+        rows, totals = _scan(manager, workers=args.workers)
         for row in rows:
             print(row)
         print(
