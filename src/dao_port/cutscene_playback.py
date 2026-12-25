@@ -836,36 +836,95 @@ def _apply_shake(
     return pos, ori
 
 
+def _clip_is_additive_name(clip: str) -> bool:
+    """Cheap .ani-additive classifier for the shipped cut clips.
+
+    Face (``cs_male.f_*`` / ``mh.f_*``) and eye/look (``mh_o.*``) clips are
+    flagged additive in their .ani header; ActionPlayAnimation treats
+    override/additive actions specially (they never prune older clip records).
+    Cut playback sampling is resource-free, so classify by the naming family;
+    the viewer still uses the real .ani header flag when layering.
+    """
+    lowered = clip.lower()
+    return ".f_" in lowered or lowered.startswith("mh_o.")
+
+
+def _animation_tracks(actor: CutActor) -> list[CutTrack]:
+    return [
+        track
+        for track in actor.tracks
+        if track.type_id == ACTION_ANIMATION and track.clip
+    ]
+
+
+def _clip_record_removed(track: CutTrack, t: float,
+                         animation_tracks: list[CutTrack]) -> bool:
+    """ActionPlayAnimation::RemoveAnimationsNotCovering for a finished record.
+
+    A non-additive animation action that is active later calls
+    ``RemoveAnimationsNotCovering(start + tLocal)`` every frame and drops clip
+    records that do not cover the current cut time.  A zero/finite track record
+    therefore persists after its Stop only until a later non-additive action
+    starts running (for the Human Noble intro this holds the fader base at
+    frame 0 until 45.067 s and keeps the opened door open from 29.267 s to
+    32.267 s before ``prp_door_dbl.opentoclose`` runs).
+    """
+    for other in animation_tracks:
+        if other is track:
+            continue
+        if _clip_is_additive_name(other.clip):
+            continue
+        if other.start <= t + _TIME_EPSILON and other.end > track.end:
+            return True
+    return False
+
+
 def _actor_clips(actor: CutActor, t: float) -> tuple[ClipSample, ...]:
     clips: list[ClipSample] = []
+    animation_tracks = _animation_tracks(actor)
     for track_index, track in enumerate(actor.tracks):
         if track.type_id != ACTION_ANIMATION or not track.clip:
             continue
-        # Engine Action::Advance calls Update only while start <= t <= stop, but
-        # ActionPlayAnimation::Update adds the clip into the actor's clipRecords
-        # and the animation tree keeps advancing/looping it until a later
-        # non-additive animation action's RemoveAnimationsNotCovering removes it.
-        # Zero-duration (Start == Stop) base animation tracks in the shipped cuts
-        # are such seeded clips (e.g. cs_bryce.hn_intro__2 at 0..0); treat them as
-        # persistent from Start so the actor has its authored base clip instead
-        # of falling back to bind pose / T-pose.
+        # ActionPlayAnimation::Update only runs while start <= t <= stop, but
+        # its clip record stays in the actor's animation tree afterwards:
+        # - a zero-duration (Start == Stop) base track is seeded at tLocal=0
+        #   and holds the clip at offset (frame 0) until a later non-additive
+        #   action removes it;
+        # - a finite track holds its last clamped sample (Stop - 0.001) until a
+        #   later non-additive action removes it.
+        # This is the engine behaviour extracted from Cutscene.cpp
+        # Actor::Advance (start<=t<=stop) and ActionPlayAnimation::Update.
         zero_duration = track.end == track.start
-        if zero_duration:
-            if t + _TIME_EPSILON < track.start:
-                continue
-        elif not active_at(track, t):
+        if t + _TIME_EPSILON < track.start:
             continue
-        local = t - track.start
-        if not zero_duration:
+        if zero_duration:
+            if t > track.start + _TIME_EPSILON and _clip_record_removed(
+                track, t, animation_tracks
+            ):
+                continue
+            local = 0.0
+            weight_time = track.start
+        elif track.start <= t + _TIME_EPSILON and track.end >= t - _TIME_EPSILON:
+            local = t - track.start
             duration = track.end - track.start
             last = duration - 0.001
             if last < local:
                 local = last
-        if local < 0.0:
-            local = 0.0
+            if local < 0.0:
+                local = 0.0
+            weight_time = t
+        else:
+            if _clip_record_removed(track, t, animation_tracks):
+                continue
+            local = track.end - track.start - 0.001
+            if local < 0.0:
+                local = 0.0
+            weight_time = track.end
         clip_time = track.speed * local + track.offset
-        weight = _curve_or(track, 0, t, 100.0) / 100.0
+        weight = _curve_or(track, 0, weight_time, 100.0) / 100.0
         weight = max(0.0, min(1.0, weight))
+        if weight <= 0.0:
+            continue
         clips.append(
             ClipSample(
                 track_index=track_index,

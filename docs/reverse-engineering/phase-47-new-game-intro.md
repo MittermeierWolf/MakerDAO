@@ -154,6 +154,61 @@ DAODecomp facts (`src/Conversation/Cutscene.cpp`, GFF4 labels at
   matching creature rows before the gameplay viewer spawns bodies; the save
   writers sync changed ARE creature rows back into loaded saves.
 
+### Cut clip records, doors, Bryce pose continuity (follow-up 2)
+
+Cutscene playback follows `EC::Cutscene::Actor::Advance`/`ActionPlayAnimation`
+and `RemoveAnimationsNotCovering`: a clip record stays in the actor tree after
+its Stop (zero-duration base clips hold frame 0 from Start; finite clips hold
+the clamped sample at Stop - 0.001) until a later **non-additive** animation
+action with `start <= t` and `end > track.end` removes it.  Additive face/look
+clips (`.f_*` names or `mh_o.` prefix) never remove records; weight is sampled
+at the record's own time and clips with weight <= 0 are dropped
+(`src/dao_port/cutscene_playback.py`, `native/src/world/cutscene_playback.cpp`).
+
+- **Double doors (`bhn100cs_intro.cut`):** actor `bhn000ip_door_double`
+  (template `PLC_DbFerDrB_01_0`) is a rigid model with 2 sub-meshes, no
+  skeleton.  Cub nodes: `prp_door_dbl.opentoclose__2` (0.53 s base, zero
+  duration), `proxy_hn_.ddoor__1` (2.0 s, 27.2667–29.2667), then
+  `prp_door_dbl.opentoclose__3` (0.53 s, 32.2667–32.8).  The `.ani` rotation
+  channel node names match the hierarchy sub-mesh names (`prp_lrgferdbledr...`),
+  not skeleton bones.  `dao-area-view` now detects such skeleton-less cut
+  actors whose clip channels target sub-meshes, builds a `DoorBody` leaf
+  renderer at the cut actor's transform, samples the current clip/time from
+  the playback sample, and skips the matching ARE placeable so the static
+  closed door is not drawn over it.  Offscreen top-down frames at t=27.8 show
+  the two leaves partly swung open; HUD at t=30 shows
+  `proxy_hn_.ddoor` @2.00 and the actor at (-14.56,-4.01,0.41).
+- **Bryce base pose:** removal of the zero-duration base now happens only
+  when a later non-additive clip covers it (at t=45.067 for
+  `cs_bryce.hn_intro__2`), so the opening frames use the authored hands-behind-
+  back base (`clip=cs_bryce.hn_intro__2@0.00` at t=30 in the HUD) instead of
+  ambient idle then a snap.
+- **Line-cut FinalPos/FinalOri (`25781_m.cut`):** DAODecomp
+  `CutscenePlayer::~CutscenePlayer` (via `CutscenePlayer::Bind`) applies
+  `FinalPos`/`FinalOri` through the cut stage placement to bound objects whose
+  stage is anchored (`putBack=false` for conversation line cuts).  The viewer
+  now applies these in `end_dialogue_cut()` when a line cut is destroyed:
+  transforms `FinalPos` by the line stage orientation and offsets by stage
+  position, computes orientation as stage orientation * `FinalOri`, writes the
+  matching ARE creature rows and body `home_world`, and updates player
+  pose/yaw when a `PLAYER` actor was bound.  Verified with the Duncan opening
+  talk and 4-creature limit: `dialog cut-final: bhn100cr_father` ->
+  (-38.20,-9.01,0.02), `bhn100cr_arl_howe` -> (-37.22,-9.13,0.02), `OWNER` ->
+  `bhn100cr_duncan` (-37.91,-8.57,0.02), applied 3 placements (the fourth
+  bound guard is present in the full 40-creature pass).  This is the same
+  cleanup that runs for every later dialogue line cut, not only the first
+  hall cut.
+
+### Cut debug HUD
+
+`dao-area-view --cut-hud` (or `DAO_CUT_HUD=1`, or `H` during playback) draws a
+top-left panel through the existing overlay text path: cut filename, current
+time / duration, active camera slot/tag and FOV, then one row per cut actor
+with slot, tag, pose (`ambient` or pose clip), dominant clip@time/weight,
+visibility, area-space position, `map=<mapping_tag>` when different and
+`speak=<strref>` when a line is active.  It is drawn in still, sequence and
+interactive paths (dialogue line cuts show the line cut name/duration).
+
 ## Follow-up: T-pose, dialogue plot actions, Duncan opening talk, Esc skip
 
 ### T-pose in the Human Noble real-time cut (`bhn100cs_intro.cut`)

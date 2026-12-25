@@ -74,6 +74,19 @@ Latest work (phases 42.30–42.35, 44, 45, 46 and 47; details in the Work State 
   `dao-game`.  Validation: ctest 44/44, pytest 478/17, compare_dialog 50/0,
   compare_cutscene 80/0, compare_cutplay 40/0.  Details in phase-47 docs
   "Follow-up" sections.
+  **Follow-up 2 (same phase):** cut clip records now persist until a later
+  non-additive animation track removes them, fixing the double doors
+  (`bhn000ip_door_double` becomes an animated two-leaf rigid body; offscreen
+  t=27.8 partly open) and Bryce's idle→hands-behind-back snap; `end_dialogue_cut`
+  now applies every bound creature's stage-transformed `FinalPos`/`FinalOri`
+  when a line cut is destroyed (Duncan `25781_m.cut` moves father/Howe/Duncan
+  to (-38.20,-9.01,0.02)/(-37.22,-9.13,0.02)/(-37.91,-8.57,0.02) and persists
+  the ARE rows); cut debug HUD added via `--cut-hud`, `DAO_CUT_HUD=1`, or
+  `H` during playback (time, camera tag/slot/FOV, every actor's pose/clip/
+  weight/visibility/position/map/speak).  Validation: ctest 44/44, pytest
+  478/17, compare_cutscene 80/0, compare_cutplay 40/0; dummy-SDL Duncan
+  opening-talk logs three `dialog cut-final` placements.  Details in
+  phase-47 documentation "Follow-up 2" sections.
 
 - **In-game pause / save / load / exit menu (phase 46, updated):** `Esc` in the area
   viewer opens the `mainmenu.gfx` pause menu over the paused live frame. Pause

@@ -4567,6 +4567,16 @@ struct Accumulator {
     std::array<float, 3> render_center{};
     dao::world::PlaceableCollision collision;
     std::vector<dao::physics::World::BodyId> collision_bodies;
+    // A static cut actor whose rigid sub-meshes are animated by cut .ani
+    // channels (e.g. the Human Noble intro double doors): rendered through
+    // this door leaf path with the sampled cut clip instead of the ARE door
+    // clip set, and the matching ARE placeable is skipped so it does not draw
+    // a duplicate static closed door.
+    bool cut_animated = false;
+    int cut_actor_slot = -1;
+    const dao::world::Animation* cut_clip_override = nullptr;
+    double cut_clip_time = 0.0;
+    bool cut_visible = true;
 
     [[nodiscard]] bool active() const noexcept { return !leaves.empty(); }
 
@@ -4611,12 +4621,15 @@ struct Accumulator {
 
     void draw_impl(dao::render::Backend& backend, const Mat4& view_projection,
                    bool highlight) const {
-      if (!active()) {
+      if (!active() || (cut_animated && !cut_visible)) {
         return;
       }
       const dao::world::Animation* active_clip = nullptr;
       double sample_time = 0.0;
-      if (moving) {
+      if (cut_animated) {
+        active_clip = cut_clip_override;
+        sample_time = cut_clip_time;
+      } else if (moving) {
         active_clip = open ? (clips.open ? &*clips.open : nullptr)
                            : (clips.close ? &*clips.close : nullptr);
         sample_time = clip_time;
@@ -7006,6 +7019,128 @@ void draw_cut_subtitle_overlay(dao::render::Backend& backend, HudMeshes& meshes,
                       false, false);
 }
 
+/// Debug cut HUD (--cut-hud / DAO_CUT_HUD / H): cut clock, active camera, and
+/// every sampled actor with its current pose, dominant animation clip/time,
+/// visibility and world position.  Used to point at exact moments and NPCs.
+void draw_cut_debug_hud(dao::render::Backend& backend, HudMeshes& meshes, int width,
+                        int height, std::string_view cut_name, const dao::world::CutScene& scene,
+                        const dao::world::PlaybackSample& sample, double time, double duration,
+                        int pixel_scale = 1, const dao::ui::FontFace* face = nullptr) {
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+  meshes.gold.vertices.clear();
+  meshes.gold.indices.clear();
+  meshes.white.vertices.clear();
+  meshes.white.indices.clear();
+  meshes.panel.vertices.clear();
+  meshes.panel.indices.clear();
+  meshes.backdrop.vertices.clear();
+  meshes.backdrop.indices.clear();
+  meshes.shadow.vertices.clear();
+  meshes.shadow.indices.clear();
+
+  char buffer[512];
+  std::vector<std::string> lines;
+  int camera_slot = -1;
+  std::string camera_name = "?";
+  for (std::size_t index = 0; index < sample.actors.size(); ++index) {
+    if (sample.actors[index].index == sample.camera_index) {
+      camera_slot = static_cast<int>(index);
+      if (index < scene.actors.size()) {
+        camera_name = scene.actors[index].tag;
+      }
+      break;
+    }
+  }
+  std::snprintf(buffer, sizeof(buffer),
+                "cut %.*s  t=%.3f / %.3fs  cam=%s[%d] fov=%.1f  [H hides]",
+                static_cast<int>(cut_name.size()), cut_name.data(), time, duration,
+                camera_name.c_str(), camera_slot, sample.camera_fov);
+  lines.emplace_back(buffer);
+  for (std::size_t index = 0;
+       index < sample.actors.size() && index < scene.actors.size(); ++index) {
+    const auto& actor_sample = sample.actors[index];
+    const auto& scene_actor = scene.actors[index];
+    std::string clip_name = "-";
+    double clip_time = 0.0;
+    double clip_weight = 0.0;
+    for (const auto& clip : actor_sample.clips) {
+      if (clip.weight >= clip_weight && clip.weight > 0.0) {
+        clip_name = clip.clip;
+        clip_time = clip.clip_time;
+        clip_weight = clip.weight;
+      }
+    }
+    const std::string pose =
+        actor_sample.pose_clip.empty() ? "ambient" : actor_sample.pose_clip;
+    const std::string map_tag = scene_actor.mapping_tag.empty()
+                                    ? std::string()
+                                    : scene_actor.mapping_tag;
+    std::snprintf(buffer, sizeof(buffer),
+                  "[%02zu] %-24s p=%s clip=%s@%.2f(w=%.2f) vis=%d pos=(%.2f,%.2f,%.2f)",
+                  index, actor_sample.tag.c_str(), pose.c_str(), clip_name.c_str(), clip_time,
+                  clip_weight, actor_sample.visible ? 1 : 0, actor_sample.position[0],
+                  actor_sample.position[1], actor_sample.position[2]);
+    std::string line(buffer);
+    if (!map_tag.empty() && map_tag != actor_sample.tag) {
+      line += " map=" + map_tag;
+    }
+    if (actor_sample.speak_strref != 0) {
+      line += " speak=" + std::to_string(actor_sample.speak_strref);
+    }
+    lines.push_back(std::move(line));
+  }
+  const bool use_face = face != nullptr && face->valid();
+  const int line_step = use_face ? (face->line_height() + 2)
+                                 : ((dao::ui::kGlyphHeight + 2) *
+                                    dao::ui::hud_scale(height, pixel_scale));
+  const int margin = use_face ? 8 : (8 * dao::ui::hud_scale(height, pixel_scale));
+  const int max_lines = std::max(1, (height - margin) / std::max(1, line_step));
+  if (lines.size() > static_cast<std::size_t>(max_lines)) {
+    lines.resize(static_cast<std::size_t>(max_lines));
+  }
+  int widest = 0;
+  if (use_face) {
+    for (const auto& line : lines) {
+      widest = std::max(widest, face->text_width(line));
+    }
+  } else {
+    const int unit = dao::ui::hud_scale(height, pixel_scale);
+    for (const auto& line : lines) {
+      widest = std::max(widest, static_cast<int>(line.size()) * dao::ui::kGlyphAdvance * unit);
+    }
+  }
+  const int panel_width = std::min(width, widest + margin * 2);
+  const int panel_height =
+      std::min(height, static_cast<int>(lines.size()) * line_step + margin);
+  dao::ui::append_solid_rect(meshes.panel, 0, 0, panel_width, panel_height, width, height);
+  if (use_face) {
+    int baseline = margin + face->ascent();
+    for (const auto& line : lines) {
+      dao::ui::append_face_text(meshes.shadow, *face, line, margin + 1, baseline + 1, width,
+                                height);
+      dao::ui::append_face_text(meshes.gold, *face, line, margin, baseline, width, height);
+      baseline += line_step;
+    }
+  } else {
+    const int unit = dao::ui::hud_scale(height, pixel_scale);
+    int y = margin;
+    for (const auto& line : lines) {
+      // append_text renders relative to width/height and returns the line count.
+      std::string capped = line;
+      const int max_chars = std::max(1, (width - margin * 2) /
+                                           (dao::ui::kGlyphAdvance * std::max(1, unit)));
+      if (static_cast<int>(capped.size()) > max_chars) {
+        capped.resize(static_cast<std::size_t>(max_chars));
+      }
+      dao::ui::append_text(meshes.gold, capped, margin, y, unit, width, height);
+      y += line_step;
+    }
+  }
+  draw_overlay_layers(backend, meshes, face, 0.85F, 0.95F, 1.0F, true, false);
+}
+
 /// Walk-mode hover nameplate: FloatyStats / name_m (Dragon Text 14 px, shadow
 /// style s{0,1}{1,1}{1,0}, centred above the target's GetHeight()+0.1 point).
 void draw_floating_name_overlay(dao::render::Backend& backend, HudMeshes& meshes, int width,
@@ -7281,6 +7416,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   std::array<double, 3> conversation_turn_offset{0.0, 0.0, 0.0};
   bool cut_requested = false;
   bool cut_once = false;
+  bool cut_hud_requested = false;
   std::string apply_cut_final_name;
   std::string opening_talk_tag;
   int cut_frames = 1;
@@ -7496,6 +7632,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // handled above
     } else if (argument == "--cut-once") {
       cut_once = true;
+    } else if (argument == "--cut-hud") {
+      cut_hud_requested = true;
     } else if (argument == "--apply-cut-final" && index + 1 < argc) {
       apply_cut_final_name = argv[++index];
     } else if (argument == "--opening-talk" && index + 1 < argc) {
@@ -7585,6 +7723,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   }
   std::optional<dao::content::SaveGame> loaded_save;
   std::optional<double> loaded_yaw;
+  bool cut_hud_visible = cut_hud_requested || std::getenv("DAO_CUT_HUD") != nullptr;
   if (!load_save_path.empty()) {
     try {
       loaded_save = dao::content::read_save(load_save_path);
@@ -8162,11 +8301,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // the cub node -> clip mapping used to pose matching area creatures.
     std::optional<dao::world::PlaybackSample> cut_sample;
     std::optional<dao::world::CutScene> cut_scene_data;
+    std::string active_cut_name;
     std::optional<dao::world::Stage> cut_stage_data;
     dao::world::StagePlacement cut_stage_placement;
     bool cut_has_stage = false;
     std::map<std::string, dao::world::CubNode> cut_cub_nodes;
     std::map<int, std::string> cut_weapon_part_names;
+    std::vector<DoorBody> cut_rigid_models;
+    std::set<std::string> cut_bound_placeables;
     // weaponparts.gda: row id -> skeletal attachment node code (Prop01 = right
     // hand, Prop02 = left hand; column 0x90028895 is read by
     // ActionLinkToActor and AnimBaseWield::AttachWeaponToNode).
@@ -8448,6 +8590,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       }
       const auto cut_bytes = manager.read_resolution(cut_resolution);
       cut_scene_data = dao::world::parse_cut(cut_bytes, cut_resolution.winner->name);
+      active_cut_name = cut_entry;
       const auto& scene = *cut_scene_data;
       dao::world::Stage stage;
       cut_has_stage = dao::world::load_stage(manager, scene.stage, stage);
@@ -9263,6 +9406,96 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   auto mesh = dao::world::parse_msh(mesh_bytes, hierarchy.mesh_name);
                   auto model = dao::world::build_render_model(mesh, hierarchy);
                   apply_submesh_node_transforms(model, hierarchy);
+                  bool rigid_animated = false;
+                  if (hierarchy.bone_count == 0 && cut_scene_data.has_value() &&
+                      slot < cut_scene_data->actors.size()) {
+                    const auto& cut_actor_scene = cut_scene_data->actors[slot];
+                    for (const auto& cut_track : cut_actor_scene.tracks) {
+                      if (cut_track.type_id != 4 || cut_track.clip.empty() ||
+                          rigid_animated) {
+                        continue;
+                      }
+                      const auto* anim = resolve_cut_clip_anim(cut_track.clip);
+                      if (anim == nullptr) {
+                        continue;
+                      }
+                      for (const auto& channel : anim->channels) {
+                        if (!channel.rotation) {
+                          continue;
+                        }
+                        const std::string node =
+                            lower_text(dao::world::channel_node_name(channel.name));
+                        for (const auto& submesh : hierarchy.submeshes) {
+                          if (lower_text(submesh.name) == node) {
+                            rigid_animated = true;
+                            break;
+                          }
+                        }
+                        if (rigid_animated) {
+                          break;
+                        }
+                      }
+                    }
+                  }
+                  if (rigid_animated) {
+                    DoorBody cutdoor;
+                    cutdoor.tag = actor_tag_trim;
+                    cutdoor.mesh_name = explicit_template;
+                    cutdoor.cut_animated = true;
+                    cutdoor.cut_actor_slot = static_cast<int>(slot);
+                    bool has_area_placeable = false;
+                    for (const auto& area_object : area.objects) {
+                      if (area_object.kind == "placeable" &&
+                          lower_text(area_object.tag.value_or("")) ==
+                              lower_text(actor_tag_trim)) {
+                        has_area_placeable = true;
+                        break;
+                      }
+                    }
+                    if (has_area_placeable) {
+                      cut_bound_placeables.insert(lower_text(actor_tag_trim));
+                    }
+                    for (const auto& submesh : model.submeshes) {
+                      DoorBody::Leaf leaf;
+                      leaf.mesh.vertices.reserve(submesh.vertices.size());
+                      for (const auto& vertex : submesh.vertices) {
+                        dao::render::Vertex converted;
+                        converted.px = vertex.px;
+                        converted.py = vertex.py;
+                        converted.pz = vertex.pz;
+                        converted.nx = vertex.nx;
+                        converted.ny = vertex.ny;
+                        converted.nz = vertex.nz;
+                        converted.u = vertex.u;
+                        converted.v = vertex.v;
+                        leaf.mesh.vertices.push_back(converted);
+                      }
+                      leaf.mesh.indices = submesh.indices;
+                      static_cast<void>(load_diffuse(manager, submesh.material, leaf.texture,
+                                                     leaf.alpha_test, leaf.tint_class,
+                                                     leaf.tint_mask));
+                      const std::string lowered_name = lower_text(submesh.name);
+                      float hinge_x = 0.0F;
+                      for (const auto& node : hierarchy.submeshes) {
+                        if (lower_text(node.name) == lowered_name) {
+                          hinge_x = node.translation[0];
+                          break;
+                        }
+                      }
+                      leaf.hinge_x = hinge_x;
+                      leaf.channel = lowered_name;
+                      cutdoor.leaves.push_back(std::move(leaf));
+                    }
+                    if (!cutdoor.leaves.empty()) {
+                      std::cout << "cut animated model " << actor_tag_trim
+                                << " template=" << explicit_template << " leaves="
+                                << cutdoor.leaves.size() << " area_placeable="
+                                << (has_area_placeable ? 1 : 0) << '\n';
+                      cut_rigid_models.push_back(std::move(cutdoor));
+                      model_spawned = true;
+                    }
+                  }
+                  if (!model_spawned) {
                   auto body = std::make_unique<ActorBody>();
                   const auto skin = dao::world::read_skin_data(mesh);
                   body->geometry.begin_actor();
@@ -9285,6 +9518,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     std::cout << "cut model " << actor_tag_trim << " template="
                               << explicit_template << '\n';
                     model_spawned = true;
+                  }
                   }
                 }
               } catch (const std::exception&) {
@@ -10229,6 +10463,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
         }
         if (is_door) {
+          if (cut_bound_placeables.count(lower_text(object.tag.value_or("")))) {
+            // The cut actor drives this placeable's model as an animated
+            // rigid body (its own .ani channels); do not draw the ARE door's
+            // static closed duplicate over it.
+            continue;
+          }
           // Door models are pivoted on their left edge in the original engine;
           // applying each sub-mesh's `trsl` node put a double door at 0..4 m
           // already, so this is now only a sub-centimetre snap.
@@ -11896,6 +12136,45 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         return;
       }
       const auto& scene = *cut_scene_data;
+      for (auto& cutdoor : cut_rigid_models) {
+        if (!cutdoor.cut_animated || cutdoor.cut_actor_slot < 0 ||
+            static_cast<std::size_t>(cutdoor.cut_actor_slot) >= smp.actors.size()) {
+          continue;
+        }
+        const auto& actor_sample = smp.actors[static_cast<std::size_t>(cutdoor.cut_actor_slot)];
+        cutdoor.base = Mat4::multiply(
+            y_up_to_z_up(),
+            dao::render::placement_matrix(actor_sample.position, actor_sample.orientation));
+        cutdoor.cut_visible = actor_sample.visible;
+        cutdoor.cut_clip_override = nullptr;
+        cutdoor.cut_clip_time = 0.0;
+        for (const auto& clip : actor_sample.clips) {
+          if (clip.weight <= 0.0) {
+            continue;
+          }
+          const dao::world::Animation* anim = resolve_cut_clip_anim(clip.clip);
+          if (anim == nullptr) {
+            continue;
+          }
+          double layer_time = clip.clip_time;
+          const auto node_it = cut_cub_nodes.find(lower_text(clip.clip));
+          const bool looping =
+              node_it != cut_cub_nodes.end() &&
+              (node_it->second.playback_flags & 1) == 0;
+          if (anim->length > 0.0) {
+            if (looping) {
+              layer_time -= std::floor(layer_time / anim->length) * anim->length;
+            } else if (layer_time > anim->length) {
+              layer_time = anim->length;
+            }
+          }
+          if (layer_time < 0.0) {
+            layer_time = 0.0;
+          }
+          cutdoor.cut_clip_override = anim;
+          cutdoor.cut_clip_time = layer_time;
+        }
+      }
       for (auto& body : animated_actors) {
         if (!body || body->cut_actor_tag.empty() || body->cut_actor_index < 0 ||
             static_cast<std::size_t>(body->cut_actor_index) >= smp.actors.size()) {
@@ -12543,6 +12822,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       for (const auto& door : doors) {
         door.draw(backend, view_projection);
       }
+      for (const auto& cutdoor : cut_rigid_models) {
+        cutdoor.draw(backend, view_projection);
+      }
       if (!suppress_player_body) {
         player_body.draw(backend, view_projection);
       }
@@ -12937,6 +13219,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // the bound cut actors, follow the active camera and write numbered BMPs
       // next to ``--offscreen`` (stem_0000.bmp, stem_0001.bmp, ...).
       HudMeshes cut_subtitle_meshes;
+      HudMeshes cut_hud_meshes;
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
       CutMovieOverlay cut_movie_overlay;
 #endif
@@ -12990,6 +13273,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             }
           } else {
             last_cut_line_strref = 0;
+          }
+          if (cut_hud_visible && cut_scene_data.has_value()) {
+            draw_cut_debug_hud(backend, cut_hud_meshes, render_width, render_height,
+                               active_cut_name, *cut_scene_data, *cut_sample, frame_time,
+                               cut_scene_data->duration, supersample, overlay_face.get());
           }
         }
         auto surface = backend.resolve();
@@ -13188,6 +13476,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       HudMeshes hud_meshes;
       HudMeshes cut_play_subtitles;
       HudMeshes cut_play_fade;
+      HudMeshes cut_play_hud;
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
       CutMovieOverlay cut_movie_overlay;
 #endif
@@ -13240,6 +13529,79 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           cut_audio->stop();
         }
 #endif
+        // CutscenePlayer::~CutscenePlayer applies FinalPos/FinalOri (transformed
+        // by the line stage placement) to every bound non-placeable creature
+        // when the line cut is destroyed.  The Human Noble Duncan line cut
+        // (25781_m.cut on stage bhn100st_intro) moves father/Howe/guards/Duncan
+        // to the hall positions; apply them to ARE rows and live bodies now so
+        // later lines, walking and saves see the updated world state.
+        if (cut_scene_data.has_value()) {
+          const auto& ending_scene = *cut_scene_data;
+          const auto ending_placement = cut_stage_placement;
+          std::size_t final_applied = 0;
+          for (auto& body : animated_actors) {
+            if (!body || body->cut_actor_index < 0 || body->cut_static_model ||
+                body->cut_weapon_model) {
+              continue;
+            }
+            if (static_cast<std::size_t>(body->cut_actor_index) >=
+                ending_scene.actors.size()) {
+              continue;
+            }
+            const auto& actor = ending_scene.actors[static_cast<std::size_t>(
+                body->cut_actor_index)];
+            const std::string wanted_tag = lower_text(body->source_tag);
+            if (wanted_tag.empty()) {
+              continue;
+            }
+            if (wanted_tag == "player") {
+              const auto rotated =
+                  rotate_vector(ending_placement.orientation, actor.final_pos);
+              player_x = ending_placement.position[0] + rotated[0];
+              player_y = ending_placement.position[1] + rotated[1];
+              player_z = ending_placement.position[2] + rotated[2];
+              const auto orientation =
+                  quat_mul_xyzw(ending_placement.orientation, actor.final_ori);
+              player_yaw = std::atan2(
+                  2.0 * (orientation[3] * orientation[2] + orientation[0] * orientation[1]),
+                  1.0 - 2.0 * (orientation[2] * orientation[2] +
+                               orientation[1] * orientation[1]));
+              body->home_world = Mat4::multiply(
+                  y_up_to_z_up(),
+                  dao::render::placement_matrix({player_x, player_y, player_z},
+                                                orientation));
+              ++final_applied;
+              std::printf("dialog cut-final: %s -> PLAYER pos=(%.2f, %.2f, %.2f)\n",
+                          actor.tag.c_str(), player_x, player_y, player_z);
+              continue;
+            }
+            for (auto& object : area.objects) {
+              if (object.kind != "creature" || !object.tag.has_value() ||
+                  lower_text(*object.tag) != wanted_tag) {
+                continue;
+              }
+              const auto rotated =
+                  rotate_vector(ending_placement.orientation, actor.final_pos);
+              object.position = {ending_placement.position[0] + rotated[0],
+                                 ending_placement.position[1] + rotated[1],
+                                 ending_placement.position[2] + rotated[2]};
+              object.orientation =
+                  quat_mul_xyzw(ending_placement.orientation, actor.final_ori);
+              body->home_world = Mat4::multiply(
+                  y_up_to_z_up(),
+                  dao::render::placement_matrix(object.position, object.orientation));
+              ++final_applied;
+              std::printf("dialog cut-final: %s -> %s pos=(%.2f, %.2f, %.2f)\n",
+                          actor.tag.c_str(), wanted_tag.c_str(), object.position[0],
+                          object.position[1], object.position[2]);
+              break;
+            }
+          }
+          if (final_applied > 0) {
+            std::printf("dialog cut-final: applied %zu placements\n", final_applied);
+            std::fflush(stdout);
+          }
+        }
         for (auto& body : animated_actors) {
           if (!body) {
             continue;
@@ -13329,6 +13691,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           return;
         }
         cut_scene_data = std::move(*scene);
+        active_cut_name = cut_label;
         const auto& loaded = *cut_scene_data;
         const std::string area_for_stage = loaded.area.empty() ? area_name : loaded.area;
         // GameModeDialog calls CutscenePlayer::SetStageByTag(GetLineStageName(line)),
@@ -15269,7 +15632,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
             const SDL_Keycode sym = dao::input::effective_key(event.key);
             switch (sym) {
               case SDLK_ESCAPE:
-                // The initial new-game cutscene passes are skip-able: Esc
                 // ends the current cut immediately so testing does not wait
                 // for the full movie/cut duration (dao-game then starts the
                 // next pass or gameplay).
@@ -15366,6 +15728,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     std::fflush(stdout);
                     close_conversation();
                   }
+                }
+                break;
+              case SDLK_h:
+                if (down_state && cut_scene_data.has_value()) {
+                  cut_hud_visible = !cut_hud_visible;
+                  std::printf("cut debug HUD: %s\n", cut_hud_visible ? "on" : "off");
+                  std::fflush(stdout);
                 }
                 break;
               case SDLK_w: forward = conversation_locked ? false : down_state; break;
@@ -15680,6 +16049,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 (dialogue_reveal_at >= 0.0 && dialogue_ui_time >= dialogue_reveal_at);
             draw_dialogue_overlay(backend, dialogue_meshes, width, height, dialogue, 1,
                                   overlay_face.get(), show_choices, line_visible);
+          }
+          if (cut_hud_visible && cut_scene_data.has_value() && cut_sample.has_value()) {
+            const double hud_duration =
+                dialogue_cut_active ? dialogue_cut_duration : cut_scene_data->duration;
+            draw_cut_debug_hud(backend, cut_play_hud, render_width, render_height,
+                               active_cut_name, *cut_scene_data, *cut_sample,
+                               cut_play_time, hud_duration, supersample, overlay_face.get());
           }
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
           if (cut_audio) {
@@ -16543,6 +16919,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       }
     }
     HudMeshes cut_subtitle_meshes;
+    HudMeshes cut_hud_meshes;
     if (cut_requested && cut_sample.has_value()) {
       const dao::world::ActorSample* line_actor = nullptr;
       for (const auto& candidate : cut_sample->actors) {
@@ -16559,6 +16936,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           draw_cut_subtitle_overlay(backend, cut_subtitle_meshes, render_width, render_height,
                                     line_text, supersample, overlay_face.get());
         }
+      }
+      if (cut_hud_visible && cut_scene_data.has_value()) {
+        draw_cut_debug_hud(backend, cut_hud_meshes, render_width, render_height,
+                           active_cut_name, *cut_scene_data, *cut_sample, cut_time,
+                           cut_scene_data->duration, supersample, overlay_face.get());
       }
     }
     auto surface = backend.resolve();

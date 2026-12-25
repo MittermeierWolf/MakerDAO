@@ -154,6 +154,42 @@ restricting to creature rows.)
   mismatches; `compare_cutscene --limit 80` 80/0; `compare_cutplay --limit
   40` 40/0.
 
+## Follow-up 2 (door animation, pose continuity, line-cut placement, cut HUD)
+
+- **Cut clip records (Python + C++):** `_actor_clips` / `actor_clips` keep
+  finished clip records until a later non-additive animation track covers
+  them; zero-duration base clips hold at Start, finite clips hold at
+  `Stop - 0.001`, additive `.f_*`/`mh_o.*` clips never remove records, and
+  non-positive weights are skipped.  This fixed father's base pose snap and
+  the double-door open hold.  Both canonical digests changed identically
+  (`compare_cutplay --limit 40`: 40 checked / 0 mismatches; `compare_cutscene
+  --limit 80`: 0 mismatches).
+- **Animated rigid cut models (doors):** `dao-area-view` detects a
+  skeleton-less cut actor whose cut `.ani` rotation channels name its
+  sub-meshes, builds a `DoorBody` leaf renderer bound to the cut actor slot,
+  samples the clip/time each frame in `setup_cut_bodies_base`, skips the ARE
+  placeable with the same tag, and draws the animated leaves in `draw_scene`.
+  `bhn000ip_door_double` logs `cut animated model ... leaves=2
+  area_placeable=1`; offscreen t=27.8 shows both leaves partly open at the
+  doorway top-down, HUD t=30 shows `proxy_hn_.ddoor` @2.00.
+- **Dialogue line-cut final placement:** `end_dialogue_cut()` applies each
+  bound creature's stage-transformed `FinalPos`/`FinalOri` to `area.objects`
+  and body `home_world` before clearing the cut (PLAYER updates
+  player_x/y/z/yaw).  Verified on the Duncan opening talk (`25781_m.cut`,
+  stage `bhn100st_intro.stg`): logs `dialog cut-final` for father, Arl Howe,
+  OWNER/Duncan with positions (-38.20,-9.01,0.02), (-37.22,-9.13,0.02),
+  (-37.91,-8.57,0.02); save writers persist the changed rows as before.
+- **Cut debug HUD:** `--cut-hud` / `DAO_CUT_HUD` / `H` toggles a gold text
+  overlay showing cut time/duration, camera tag+slot/FOV, and each actor's
+  slot/tag/pose/clip time+weight/visibility/position/map/speak strref, drawn
+  after fade/subtitles in still, sequence and interactive paths.
+- **Validation (follow-up 2):** `cmake --build native/build -j 8` clean;
+  `ctest --test-dir native/build` 44/44; `.venv/bin/pytest -q` 478 passed / 17
+  skipped; `compare_cutplay --limit 40` 40/0; `compare_cutscene --limit 80`
+  80/0.  Offscreen HUD render at t=30 and door render at t=27.8 verified with
+  vision; a dummy-SDL `--opening-talk bhn100cr_duncan --talk-node 78 --limit 4`
+  run logs the three `dialog cut-final` placements.
+
 ## Known limits / next
 
 - Plot flags now advance through dialogue line/end actions (including the
