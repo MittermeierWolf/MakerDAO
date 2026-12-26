@@ -35,6 +35,12 @@ def optional_boolean(value: bool | None) -> str:
     return "1" if value else "0"
 
 
+def escaped_text(value: str | None) -> str:
+    if value is None:
+        return "<null>"
+    return value.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("root", type=Path, help="installation root")
@@ -59,6 +65,12 @@ def main(argv: list[str] | None = None) -> int:
             optional_text(item.title),
             "|".join(item.dependencies),
             manifest,
+            escaped_text(item.description),
+            escaped_text(item.publisher),
+            escaped_text(item.release_date),
+            escaped_text(item.file_size),
+            escaped_text(item.version),
+            escaped_text(item.game_version),
         ]
         sys.stdout.write("\t".join(columns) + "\n")
     return 0

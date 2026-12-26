@@ -115,9 +115,12 @@ start` runs it with the pause/save/loading bakes; outputs are not committed.
 
 ## Known gaps / next
 
-- PRC/Downloadable Content tab (chest icon) currently shows the chrome and
-  the localized placeholder message only; the PRC offer/list UI and
-  purchase flow remain unimplemented.
+- PRC/Downloadable Content tab (chest icon) originally showed the chrome and
+  placeholder only; **phase 75** fills it from the shipped Offers manifests as
+  an installed-content list with descriptions/metadata and a dynamic
+  scrollbar (`docs/native/phase-75-journal-content-tab.md`). Store prices,
+  redemption/download/refresh flows and OfferDetails field chrome remain
+  unimplemented.
 - Scroll ornaments were baked static poses (no moving thumb); **resolved in
   phase 74**: full-height scrollbar tracks/arrows/thumb are rendered from the
   journal.gfx Scrollbar/Slider sprites and the thumb follows list/description

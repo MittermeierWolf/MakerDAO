@@ -22,7 +22,6 @@ namespace {
 
 using Bytes = std::vector<std::byte>;
 
-
 void put_u16(Bytes& data, std::size_t offset, std::uint16_t value) {
   data[offset] = static_cast<std::byte>(value & 0xFF);
   data[offset + 1] = static_cast<std::byte>((value >> 8) & 0xFF);
@@ -96,6 +95,12 @@ void test_catalog() {
              Priority="100" Enabled="1" State="2" BioWare="1"
              RequiresAuthorization="1" Format="1">
     <Title DefaultText="Example content" />
+    <Description DefaultText="Fallback description"><en-us><![CDATA[English description]]></en-us></Description>
+    <Publisher DefaultText="Electronic Arts" />
+    <ReleaseDate>03/11/2009</ReleaseDate>
+    <Size>330</Size>
+    <Version>1.0</Version>
+    <GameVersion>1.03</GameVersion>
   </AddInItem>
 </AddInsList></Manifest>)");
   write_text(root.path / "Offers" / "dlc" / "manifest.xml",
@@ -118,6 +123,18 @@ void test_catalog() {
   CHECK(*catalog.items[0].bioware);
   CHECK(catalog.items[0].title.has_value());
   CHECK(*catalog.items[0].title == "Example content");
+  CHECK(catalog.items[0].description.has_value());
+  CHECK(*catalog.items[0].description == "English description");
+  CHECK(catalog.items[0].publisher.has_value());
+  CHECK(*catalog.items[0].publisher == "Electronic Arts");
+  CHECK(catalog.items[0].release_date.has_value());
+  CHECK(*catalog.items[0].release_date == "03/11/2009");
+  CHECK(catalog.items[0].file_size.has_value());
+  CHECK(*catalog.items[0].file_size == "330");
+  CHECK(catalog.items[0].version.has_value());
+  CHECK(*catalog.items[0].version == "1.0");
+  CHECK(catalog.items[0].game_version.has_value());
+  CHECK(*catalog.items[0].game_version == "1.03");
   CHECK(catalog.items[0].dependencies.size() == 1);
   CHECK(catalog.items[0].dependencies[0] == "Single Player");
   CHECK(catalog.items[1].kind == "offer");
@@ -158,10 +175,9 @@ void test_language_and_layer() {
          std::pair<std::string, int>("packages_patch", 150)));
   CHECK((dao::content::layer_for("Addins/example/data/a.erf") ==
          std::pair<std::string, int>("addins", 300)));
-  CHECK((dao::content::layer_for("override/a.rim") ==
-         std::pair<std::string, int>("override", 400)));
-  CHECK((dao::content::layer_for("loose/a.rim") ==
-         std::pair<std::string, int>("other", 0)));
+  CHECK(
+      (dao::content::layer_for("override/a.rim") == std::pair<std::string, int>("override", 400)));
+  CHECK((dao::content::layer_for("loose/a.rim") == std::pair<std::string, int>("other", 0)));
 }
 
 void test_index() {
@@ -176,10 +192,8 @@ void test_index() {
   <AddInItem UID="DAO_OFF" Name="DAO_OFF" Priority="500" Enabled="0" />
 </AddInsList></Manifest>)");
 
-  write_bytes(root.path / "Addins" / "example" / "data" / "one.erf",
-              build_erf({"shared.gda"}));
-  write_bytes(root.path / "Addins" / "disabled" / "data" / "two.erf",
-              build_erf({"shared.gda"}));
+  write_bytes(root.path / "Addins" / "example" / "data" / "one.erf", build_erf({"shared.gda"}));
+  write_bytes(root.path / "Addins" / "disabled" / "data" / "two.erf", build_erf({"shared.gda"}));
   write_bytes(root.path / "packages" / "core" / "data" / "three.erf",
               build_erf({"shared.gda", "other.gda"}));
   write_bytes(root.path / "packages" / "core" / "audio" / "vo" / "de-de" / "voice.erf",

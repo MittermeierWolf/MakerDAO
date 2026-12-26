@@ -285,6 +285,49 @@ void test_ops_actions_update_runtime_and_view(Fixture& fixture) {
   CHECK(fixture.plot.journal.codex[0].unread == false);
 }
 
+void test_content_tab_builds_offer_details() {
+  auto make_offer = [](std::string uid, std::string title, std::string description,
+                       std::int64_t priority, std::string release_date, std::string file_size,
+                       std::string game_version) {
+    dao::content::ContentItem item;
+    item.kind = "offer";
+    item.manifest = "/Offers/" + uid + "/manifest.xml";
+    item.uid = std::move(uid);
+    item.name = item.uid;
+    item.priority = priority;
+    item.title = std::move(title);
+    item.description = std::move(description);
+    item.publisher = "Electronic Arts";
+    item.release_date = std::move(release_date);
+    item.file_size = std::move(file_size);
+    item.game_version = std::move(game_version);
+    return item;
+  };
+  dao::content::ContentCatalog catalog;
+  catalog.items.push_back(
+      make_offer("DLC_A", "Alpha", "Alpha description", 200, "01/02/2010", "330", "1.03"));
+  catalog.items.push_back(
+      make_offer("DLC_B", "Beta", "Beta description", 100, "03/11/2009", "515", "1.0"));
+  JournalMenuState state;
+  dao::viewer::JournalMenuModelInput input;
+  input.content_catalog = &catalog;
+  build_journal_menu_state(state, input);
+  const auto& rows = state.lists[static_cast<std::size_t>(JournalTab::Content)];
+  CHECK(rows.size() == 3);
+  CHECK(rows[0].kind == JournalListRow::Kind::QuestGroup);
+  CHECK(rows[0].label == "Installed Content");
+  CHECK(rows[0].expanded);
+  CHECK(rows[1].label == "Beta");
+  CHECK(rows[1].title == "Beta");
+  CHECK(rows[1].description.find("Beta description") != std::string::npos);
+  CHECK(rows[1].description.find("Status: Installed.") != std::string::npos);
+  CHECK(rows[1].description.find("Release date: 03/11/2009") != std::string::npos);
+  CHECK(rows[1].description.find("File size: 515 MB") != std::string::npos);
+  CHECK(rows[1].description.find("Required game version: 1.0") != std::string::npos);
+  CHECK(rows[2].label == "Alpha");
+  CHECK(state.selected[static_cast<std::size_t>(JournalTab::Content)] == 1);
+}
+
 void test_seed_area_starter_journal() {
   auto table = std::make_shared<PlotTable>();
   table->plot_types[6] = PlotTypeDefinition{6, "Codex - Culture", true, false};
@@ -385,6 +428,7 @@ int main() {
     test_builder_populates_tabs_and_selection(fixture);
     test_state_navigation_and_group_toggle();
     test_ops_actions_update_runtime_and_view(fixture);
+    test_content_tab_builds_offer_details();
     test_seed_area_starter_journal();
     test_renderer_geometry_without_art();
   });

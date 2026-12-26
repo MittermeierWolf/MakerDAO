@@ -388,6 +388,100 @@ void build_codex_tab(dao::ui::JournalMenuState& state, const dao::content::PlotS
   }
 }
 
+void build_content_tab(dao::ui::JournalMenuState& state,
+                       const dao::content::ContentCatalog& catalog, const TalkTexts* texts) {
+  auto& rows = state.lists[static_cast<std::size_t>(dao::ui::JournalTab::Content)];
+  rows.clear();
+  struct OfferRow {
+    const dao::content::ContentItem* item = nullptr;
+    std::string title;
+  };
+  std::vector<OfferRow> offers;
+  for (const auto& item : catalog.items) {
+    if (item.kind != "offer") {
+      continue;
+    }
+    OfferRow offer;
+    offer.item = &item;
+    offer.title = item.title.value_or(item.effective_id());
+    if (offer.title.empty()) {
+      offer.title = item.manifest;
+    }
+    offers.push_back(std::move(offer));
+  }
+  if (offers.empty()) {
+    return;
+  }
+  // The content manager presents offers in ascending priority order (the
+  // shipped manifests use priorities 1, 99/100, 199, 503, 512/513; missing
+  // priorities go last), then title.
+  std::sort(offers.begin(), offers.end(), [](const OfferRow& left, const OfferRow& right) {
+    const bool left_missing = !left.item->priority.has_value();
+    const bool right_missing = !right.item->priority.has_value();
+    if (left_missing != right_missing) {
+      return !left_missing;
+    }
+    const auto left_priority = left.item->priority.value_or(0);
+    const auto right_priority = right.item->priority.value_or(0);
+    if (left_priority != right_priority) {
+      return left_priority < right_priority;
+    }
+    return lower_ascii(left.title) < lower_ascii(right.title);
+  });
+
+  dao::ui::JournalListRow header;
+  header.kind = dao::ui::JournalListRow::Kind::QuestGroup;
+  header.key = "content";
+  header.label = resolve_text(texts, 378296, "Installed Content");
+  header.expanded = true;
+  rows.push_back(std::move(header));
+
+  for (const auto& offer : offers) {
+    std::string description = offer.item->description.value_or("");
+    std::string details;
+    const auto add_detail = [&details](const std::string& label, const std::string& value) {
+      if (value.empty()) {
+        return;
+      }
+      if (!details.empty()) {
+        details.push_back('\n');
+      }
+      details += label;
+      if (!details.empty() && details.back() != ' ') {
+        details.push_back(' ');
+      }
+      details += value;
+    };
+    add_detail(resolve_text(texts, 378294, "Status:"), resolve_text(texts, 395939, "Installed."));
+    add_detail(resolve_text(texts, 378262, "Release date:"), offer.item->release_date.value_or(""));
+    std::string size = offer.item->file_size.value_or("");
+    if (!size.empty() && size != "PLACEHOLDER" &&
+        std::all_of(size.begin(), size.end(),
+                    [](unsigned char character) { return std::isdigit(character) != 0; })) {
+      size += " MB";
+    } else if (size == "PLACEHOLDER") {
+      size.clear();
+    }
+    add_detail(resolve_text(texts, 398703, "File size:"), size);
+    add_detail(resolve_text(texts, 405887, "Required game version:"),
+               offer.item->game_version.value_or(""));
+    if (!details.empty()) {
+      if (!description.empty()) {
+        description += "\n\n";
+      }
+      description += details;
+    }
+    dao::ui::JournalListRow row;
+    row.kind = dao::ui::JournalListRow::Kind::QuestEntry;
+    row.key = "content";
+    row.resref = offer.item->effective_id();
+    row.label = offer.title;
+    row.title = offer.title;
+    row.description = std::move(description);
+    rows.push_back(std::move(row));
+  }
+}
+
 void build_conversations(dao::ui::JournalMenuState& state,
                          const dao::content::JournalState& journal, const TalkTexts* texts,
                          const std::string& player_name) {
@@ -457,6 +551,9 @@ void build_journal_menu_state(dao::ui::JournalMenuState& state,
     build_conversations(state, input.plot_state->journal, input.texts, input.player_name);
   }
   state.lists[static_cast<std::size_t>(dao::ui::JournalTab::Content)].clear();
+  if (input.content_catalog != nullptr) {
+    build_content_tab(state, *input.content_catalog, input.texts);
+  }
   state.tab = dao::ui::JournalTab::CurrentQuests;
   for (std::size_t tab = 0; tab < dao::ui::kJournalTabCount; ++tab) {
     state.select_default(static_cast<dao::ui::JournalTab>(tab));
@@ -469,6 +566,7 @@ void journal_open(JournalMenuOpsState& ops) {
   input.plot_state = &ops.plot_state;
   input.plot_table = &ops.plot_table;
   input.loaded_save = &ops.loaded_save;
+  input.content_catalog = ops.content_catalog;
   input.player_name = ops.player_name;
   const TalkTexts* texts = nullptr;
   if (ops.load_texts) {

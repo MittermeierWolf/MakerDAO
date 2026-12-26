@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 
+#include "dao/content/catalog.hpp"
 #include "dao/content/plot_table.hpp"
 #include "dao/content/savegame.hpp"
 #include "dao/ui/journal_menu.hpp"
@@ -16,6 +17,7 @@ struct JournalMenuModelInput {
   const dao::content::PlotTable* plot_table = nullptr;
   const std::optional<dao::content::SaveGame>* loaded_save = nullptr;
   const TalkTexts* texts = nullptr;
+  const dao::content::ContentCatalog* content_catalog = nullptr;
   std::string player_name;
 };
 
@@ -31,6 +33,7 @@ struct JournalMenuOpsState {
   const std::optional<dao::content::SaveGame>& loaded_save;
   std::function<const TalkTexts&()> load_texts;
   std::string player_name;
+  const dao::content::ContentCatalog* content_catalog = nullptr;
 };
 
 /// Build the journal state from the current runtime model (called when J opens

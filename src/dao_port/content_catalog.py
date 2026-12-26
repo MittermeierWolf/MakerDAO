@@ -32,6 +32,12 @@ class ContentItem:
     format: int | None
     bioware: bool | None
     title: str | None
+    description: str | None = None
+    publisher: str | None = None
+    release_date: str | None = None
+    file_size: str | None = None
+    version: str | None = None
+    game_version: str | None = None
     dependencies: tuple[str, ...] = field(default_factory=tuple)
 
     @property
@@ -163,6 +169,32 @@ def _title(element: ET.Element) -> str | None:
     return None
 
 
+def _localized_field(element: ET.Element, name: str) -> str | None:
+    """Read a manifest field, preferring the ``en-us`` child text, then DefaultText."""
+    target = name.lower()
+    for child in element:
+        if _local_name(child.tag).lower() != target:
+            continue
+        for nested in child.iter():
+            if nested is child or _local_name(nested.tag).lower() != "en-us":
+                continue
+            value = (nested.text or "").strip()
+            if value:
+                return value
+        default = child.attrib.get("DefaultText")
+        if default and default.strip():
+            return default.strip()
+        value = (child.text or "").strip()
+        if value:
+            return value
+        for nested in child.iter():
+            if nested is not child:
+                found = (nested.text or "").strip()
+                if found:
+                    return found
+    return None
+
+
 def _iter_manifest_items(path: Path, diagnostics: list[CatalogDiagnostic]) -> Iterator[ContentItem]:
     try:
         root = ET.parse(path).getroot()
@@ -200,6 +232,12 @@ def _iter_manifest_items(path: Path, diagnostics: list[CatalogDiagnostic]) -> It
             format=_int_attr(attrs.get("Format"), path, "Format", diagnostics),
             bioware=_bool_attr(attrs.get("BioWare"), path, "BioWare", diagnostics),
             title=_title(element),
+            description=_localized_field(element, "Description"),
+            publisher=_localized_field(element, "Publisher"),
+            release_date=_localized_field(element, "ReleaseDate"),
+            file_size=_localized_field(element, "Size"),
+            version=_localized_field(element, "Version"),
+            game_version=_localized_field(element, "GameVersion"),
             dependencies=dependencies,
         )
 

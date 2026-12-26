@@ -23,6 +23,12 @@ struct ContentItem {
   std::optional<std::int64_t> format;
   std::optional<bool> bioware;
   std::optional<std::string> title;
+  std::optional<std::string> description;
+  std::optional<std::string> publisher;
+  std::optional<std::string> release_date;
+  std::optional<std::string> file_size;
+  std::optional<std::string> version;
+  std::optional<std::string> game_version;
   std::vector<std::string> dependencies;
 
   /// ``uid`` when present, otherwise ``name``, otherwise ``manifest``.

@@ -28,6 +28,27 @@ namespace {
   return *value ? "1" : "0";
 }
 
+[[nodiscard]] std::string escaped_text(const std::optional<std::string>& value) {
+  if (!value) {
+    return "<null>";
+  }
+  std::string escaped;
+  for (const char character : *value) {
+    if (character == '\\') {
+      escaped += "\\\\";
+    } else if (character == '\r') {
+      escaped += "\\r";
+    } else if (character == '\n') {
+      escaped += "\\n";
+    } else if (character == '\t') {
+      escaped += "\\t";
+    } else {
+      escaped.push_back(character);
+    }
+  }
+  return escaped;
+}
+
 [[nodiscard]] std::string join(const std::vector<std::string>& values) {
   std::string joined;
   for (const auto& value : values) {
@@ -86,13 +107,17 @@ int main(int argc, char** argv) {
       }
       std::ostringstream line;
       line << item->kind << '\t' << item->uid << '\t' << item->name << '\t'
-           << optional_text(item->extended_module_uid) << '\t'
-           << optional_integer(item->priority) << '\t' << optional_boolean(item->enabled) << '\t'
-           << optional_integer(item->state) << '\t'
-           << optional_boolean(item->requires_authorization) << '\t'
-           << optional_integer(item->presentation) << '\t' << optional_integer(item->format)
-           << '\t' << optional_boolean(item->bioware) << '\t' << optional_text(item->title)
-           << '\t' << join(item->dependencies) << '\t' << manifest.generic_string();
+           << optional_text(item->extended_module_uid) << '\t' << optional_integer(item->priority)
+           << '\t' << optional_boolean(item->enabled) << '\t' << optional_integer(item->state)
+           << '\t' << optional_boolean(item->requires_authorization) << '\t'
+           << optional_integer(item->presentation) << '\t' << optional_integer(item->format) << '\t'
+           << optional_boolean(item->bioware) << '\t' << optional_text(item->title) << '\t'
+           << join(item->dependencies) << '\t' << manifest.generic_string();
+      line << static_cast<char>(9) << escaped_text(item->description) << static_cast<char>(9)
+           << escaped_text(item->publisher) << static_cast<char>(9)
+           << escaped_text(item->release_date) << static_cast<char>(9)
+           << escaped_text(item->file_size) << static_cast<char>(9) << escaped_text(item->version)
+           << static_cast<char>(9) << escaped_text(item->game_version);
       std::cout << line.str() << '\n';
     }
 
