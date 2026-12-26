@@ -39,9 +39,9 @@ plot flags written by them go through `PlotState` and reach the save writer.
   `ClearAmbientDialogs`, `SetCreatureProperty`, `BeginConversation`,
   `UT_GetNearestObjectByTag`, `GetNearestObjectsByTag`, command/timer/accepted
   stubs, `SetEventInteger`, `RandomFloat`).  `BeginConversation` records
-  `ExecutionResult::conversations`; `GetNearestObjectsByTag` returns the first
-  match and opcode `0x32` (`readarray`) answers index 0 from that slot because
-  the runtime does not model script arrays yet.
+  `ExecutionResult::conversations`; `GetNearestObjectsByTag` returns an array
+  and opcode `0x32` (`readarray`) indexes it (phase 61, see
+  `docs/native/phase-61-script-arrays.md`).
 - New `dao::world::run_named_script`, `run_area_event_script`,
   `run_cut_end_script` (`native/include/dao/world/script_runner.hpp`,
   `native/src/world/script_runner.cpp`) join a script resource, area variables,
@@ -85,8 +85,10 @@ plot flags written by them go through `PlotState` and reach the save writer.
 
 ## Remaining limits (closed in phase 59 unless noted)
 
-- Arrays are still approximated (`GetNearestObjectsByTag` returns first match;
-  `readarray` handles index 0 only; `GetTeam` returns 0).
+- Arrays from `GetNearestObjectsByTag` / `GetPartyList` and `readarray`
+  indexing are modelled in phase 61 (`docs/native/phase-61-script-arrays.md`);
+  the registry still has at most one object per tag, nearest lists are not
+  distance-sorted, and `GetTeam` still returns 0.
 - Trigger/placeable scripts, cut callers and `sp_module_start.ncs` now share the
   viewer's module-object locals and run through the VM (phase 59); area-script
   `LoadCutscene` requests during gameplay are printed but not launched, and

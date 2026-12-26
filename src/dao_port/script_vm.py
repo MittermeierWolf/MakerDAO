@@ -32,6 +32,8 @@ TYPE_FLOAT = 0x04
 TYPE_STRING = 0x05
 TYPE_OBJECT = 0x06
 TYPE_RESOURCE = 0x60
+# Internal runtime value kind for script arrays (NCS has no literal array type).
+TYPE_ARRAY = 0x40
 
 OP_RSADD = 0x02
 OP_CONST = 0x04
@@ -345,7 +347,7 @@ class GameEvent:
 @dataclass(frozen=True)
 class Value:
     kind: int
-    data: int | float | str | ObjectRef | GameEvent
+    data: int | float | str | ObjectRef | GameEvent | tuple["Value", ...]
 
     @property
     def truthy(self) -> bool:
@@ -408,6 +410,10 @@ def _int(value: int) -> Value:
 
 def _text(text: str) -> Value:
     return Value(TYPE_STRING, text)
+
+
+def _array(items: list[Value] | tuple[Value, ...]) -> Value:
+    return Value(TYPE_ARRAY, tuple(items))
 
 
 class Machine:
@@ -817,8 +823,11 @@ class Machine:
             if routine == GET_PLOT_FLAG_NAME:
                 return _text(declared.name if declared is not None else "")
             return _int(declared.reward_id if declared is not None else 0)
+        if routine == GET_ARRAY_SIZE:
+            value = arguments[0] if arguments else _int(0)
+            return _int(len(value.data) if value.kind == TYPE_ARRAY else 0)
         if routine in (GET_M2DA_ROWS,
-                       GET_M2DA_ROW_ID_FROM_ROW_INDEX, GET_M2DA_INT, GET_ARRAY_SIZE,
+                       GET_M2DA_ROW_ID_FROM_ROW_INDEX, GET_M2DA_INT,
                        GET_GAME_MODE, IS_DEAD, IS_OBJECT_HOSTILE, IS_CONTROLLED,
                        GET_APPEARANCE_TYPE, GET_STEALTH_ENABLED, GET_DEBUG_HELPERS_ENABLED):
             if routine == IS_CONTROLLED:
@@ -858,16 +867,21 @@ class Machine:
                 return Value(TYPE_OBJECT, ObjectRef())
             return Value(TYPE_OBJECT, ObjectRef(tag=state.tag, kind=state.kind))
         if routine == GET_NEAREST_OBJECTS_BY_TAG:
-            # Array results are not modelled; the shipped dialogue cleanup scripts only
-            # read index 0 of this match list, so return the first object with that tag.
             tag = next((str(a.data) for a in arguments
                         if a.kind in (TYPE_STRING, TYPE_RESOURCE) and a.data), "")
-            state = self.objects.get(tag)
-            if state is None:
-                return Value(TYPE_OBJECT, ObjectRef())
-            return Value(TYPE_OBJECT, ObjectRef(tag=state.tag, kind=state.kind))
+            items: list[Value] = []
+            state = self.objects.get(tag) if tag else None
+            if state is not None:
+                items.append(Value(TYPE_OBJECT, ObjectRef(tag=state.tag, kind=state.kind)))
+            return _array(items)
         if routine == GET_PARTY_LIST:
-            return _int(0)
+            items = []
+            if self.state.hero_tag:
+                items.append(Value(TYPE_OBJECT, ObjectRef(tag=self.state.hero_tag, kind="creature")))
+            for follower in sorted(self.state.followers):
+                if follower and follower != self.state.hero_tag:
+                    items.append(Value(TYPE_OBJECT, ObjectRef(tag=follower, kind="creature")))
+            return _array(items)
         if routine == BEGIN_CONVERSATION:
             def _tag(value: Value) -> str:
                 return value.data.tag if value.kind == TYPE_OBJECT and isinstance(value.data, ObjectRef) else ""
@@ -1097,9 +1111,6 @@ class Machine:
                     current = cell.data if isinstance(cell.data, (int, float)) else 0
                     self.stack[index] = _int(int(current) + (-1 if opcode == 0x28 else 1))
             elif opcode == 0x32:  # readarray: type, array stack offset, element size
-                # Arrays are not modelled. The shipped scripts that use this opcode read
-                # index 0 of the GetNearestObjectsByTag match list, which the runtime
-                # represents as the first matching object reference already on the slot.
                 offset_bytes = struct.unpack_from(">i", data, start + 2)[0]
                 # The operand is relative to SP *with the index still on the stack*;
                 # indexing at 2599 in the shared UT_Talk helper stores the array in
@@ -1108,8 +1119,17 @@ class Machine:
                 index_value = self._pop()
                 index = int(index_value.data) if isinstance(index_value.data, (int, float)) else 0
                 slot = base_sp + offset_bytes // 4
-                if index == 0 and 0 <= slot < self.sp:
-                    self._push(self.stack[slot])
+                if 0 <= slot < self.sp:
+                    stored = self.stack[slot]
+                    if stored.kind == TYPE_ARRAY:
+                        if 0 <= index < len(stored.data):
+                            self._push(stored.data[index])
+                        else:
+                            self._push(_int(0))
+                    elif index == 0:
+                        self._push(stored)
+                    else:
+                        self._push(_int(0))
                 else:
                     self._push(_int(0))
             elif opcode in (0x26, 0x27):  # cdwnbp / cptopbp

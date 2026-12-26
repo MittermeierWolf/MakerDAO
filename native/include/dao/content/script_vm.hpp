@@ -62,7 +62,7 @@ struct GameEvent {
   std::vector<ObjectRef> objects;
 };
 
-enum class ValueKind : std::uint8_t { integer, floating, text, object, event };
+enum class ValueKind : std::uint8_t { integer, floating, text, object, event, array };
 
 struct Value {
   ValueKind kind = ValueKind::integer;
@@ -71,6 +71,7 @@ struct Value {
   std::string text;
   ObjectRef object;
   GameEvent event;
+  std::shared_ptr<std::vector<Value>> array;
 
   [[nodiscard]] bool truthy() const;
   [[nodiscard]] bool same_as(const Value& other) const;
@@ -80,6 +81,7 @@ struct Value {
 [[nodiscard]] Value make_text(std::string value);
 [[nodiscard]] Value make_object(ObjectRef value);
 [[nodiscard]] Value make_event(GameEvent value);
+[[nodiscard]] Value make_array(std::vector<Value> items);
 
 /// What the runtime knows about one game object.
 struct ObjectState {

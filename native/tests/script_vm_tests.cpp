@@ -312,6 +312,46 @@ void test_string_left_and_load_cutscene_requests() {
   CHECK(cut_result.cut_requests.front().cutscene == "intro.cut");
 }
 
+// GetArraySize(GetNearestObjectsByTag("father")) == 1; readarray reads index 0 of the array.
+constexpr std::string_view kReadArrayScript =
+    "4e43532056312e30420000003c020604050006666174686572050001b3010101fffffff800041b00fffffffc"
+    "0403000000003201fffffff800042000";
+
+// GetArraySize(GetPartyList()) for hero PLAYER and follower "follower" == 2.
+constexpr std::string_view kPartyListSizeScript =
+    "4e43532056312e304200000019050001f800050002c4012000";
+
+void test_arrays_read_indices_and_party_list() {
+  const auto read_bytes = from_hex(kReadArrayScript);
+  const auto read_script = dao::content::read_ncs_bytes(read_bytes, "readarray.ncs");
+  Machine read_machine(read_script, {});
+  GameState read_state;
+  read_state.module = "area";
+  read_state.hero_tag = "PLAYER";
+  read_machine.set_state(read_state);
+  ObjectState father;
+  father.tag = "father";
+  father.kind = "creature";
+  read_machine.set_objects({{father.tag, father}});
+  const auto read_result = read_machine.run(read_bytes);
+  CHECK(read_result.halted == "retn");
+  CHECK(read_machine.top().kind == ValueKind::object);
+  CHECK(read_machine.top().object.tag == "father");
+
+  const auto party_bytes = from_hex(kPartyListSizeScript);
+  const auto party_script = dao::content::read_ncs_bytes(party_bytes, "party_list.ncs");
+  Machine party_machine(party_script, {});
+  GameState party_state;
+  party_state.module = "area";
+  party_state.hero_tag = "PLAYER";
+  party_state.followers.insert("follower");
+  party_machine.set_state(party_state);
+  const auto party_result = party_machine.run(party_bytes);
+  CHECK(party_result.halted == "retn");
+  CHECK(party_machine.top().kind == ValueKind::integer);
+  CHECK(party_machine.top().integer == 2);
+}
+
 void test_unary_neg_pops_one_operand() {
   // const int 5; neg; retn
   const auto bytes = from_hex("4e43532056312e30420000001704030000000519002000");
@@ -371,6 +411,7 @@ int main() {
     test_send_game_event_records_the_call();
     test_module_locals_and_conversation_requests();
     test_string_left_and_load_cutscene_requests();
+    test_arrays_read_indices_and_party_list();
     test_unary_neg_pops_one_operand();
     test_do_area_transition_records_area_then_waypoint();
     test_placeable_action_reads_object_self_variables();
