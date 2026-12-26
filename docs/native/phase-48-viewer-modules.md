@@ -143,7 +143,11 @@ resource/area setup and `run_area_view` wiring.
 - Interactive context field list (`viewer/interactive_context.hpp`): X-macro
   consolidating the 164 reference-bound fields of the shell-built
   `InteractiveContext` (type aliases, struct fields and aggregate initialiser
-  now share one list). `dao-area-view.cpp` is 1,721 lines.
+  now share one list).
+- Render backend setup (`viewer/backend_setup.hpp/.cpp`): SDL Vulkan
+  window/surface target creation and Vulkan-vs-software backend selection
+  moved into `setup_render_backend(BackendSetupState&)`.
+  `dao-area-view.cpp` is 1,688 lines.
 
 ## Validation
 

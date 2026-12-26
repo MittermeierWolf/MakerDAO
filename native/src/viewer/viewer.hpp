@@ -33,6 +33,7 @@
 #include "viewer/startup.hpp"
 #include "viewer/area_setup.hpp"
 #include "viewer/interactive_context.hpp"
+#include "viewer/backend_setup.hpp"
 #include "viewer/cut_binding.hpp"
 #include "viewer/cut_roles.hpp"
 #include "viewer/dialogue_cut.hpp"
