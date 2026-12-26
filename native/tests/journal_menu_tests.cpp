@@ -400,6 +400,43 @@ void test_seed_area_starter_journal() {
   CHECK(plot.journal.codex.size() == 3);
 }
 
+void test_journal_token_substitution() {
+  dao::content::ContentItem item;
+  item.kind = "addin";
+  item.manifest = "/Addins/token/manifest.xml";
+  item.uid = "TOKEN";
+  item.name = item.uid;
+  item.priority = 1;
+  item.title = "Meet <FirstName/>";
+  item.description = "Talk to <FirstName/> and <DogName/> about <CurrentCharacterName/>.";
+  dao::content::ContentCatalog catalog;
+  catalog.items.push_back(std::move(item));
+
+  JournalMenuState state;
+  dao::viewer::JournalMenuModelInput input;
+  input.content_catalog = &catalog;
+  input.player_name = "Hero";
+  build_journal_menu_state(state, input);
+  const auto& rows = state.lists[static_cast<std::size_t>(JournalTab::Content)];
+  CHECK(rows.size() == 2);
+  CHECK(rows[1].label == "Meet Hero");
+  CHECK(rows[1].title == "Meet Hero");
+  CHECK(rows[1].description == "Talk to Hero and Dog about Hero.");
+
+  JournalMenuState cyrillic;
+  input.player_name = "\xd0\x98\xd0\xb2\xd0\xb0\xd0\xbd";
+  build_journal_menu_state(cyrillic, input);
+  const auto& cyrillic_rows = cyrillic.lists[static_cast<std::size_t>(JournalTab::Content)];
+  CHECK(cyrillic_rows[1].label == "Meet Player");
+  CHECK(cyrillic_rows[1].description == "Talk to Player and Dog about Player.");
+
+  JournalMenuState empty_name;
+  input.player_name.clear();
+  build_journal_menu_state(empty_name, input);
+  const auto& empty_rows = empty_name.lists[static_cast<std::size_t>(JournalTab::Content)];
+  CHECK(empty_rows[1].label == "Meet Player");
+}
+
 void test_rich_text_parsing_and_wrapping() {
   const auto parsed = dao::ui::parse_rich_text(
       "<summary>List summary</summary>Body <emp>bold</emp> and <desc>stage</desc> "
@@ -491,6 +528,7 @@ int main() {
     test_ops_actions_update_runtime_and_view(fixture);
     test_content_tab_builds_active_content_rows();
     test_seed_area_starter_journal();
+    test_journal_token_substitution();
     test_rich_text_parsing_and_wrapping();
     test_renderer_geometry_without_art();
   });

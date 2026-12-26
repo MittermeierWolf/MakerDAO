@@ -32,6 +32,40 @@ std::string clean_text(std::string value) {
   return value;
 }
 
+std::string display_player_name(std::string_view player_name) {
+  std::string display(player_name);
+  bool ascii = !display.empty();
+  for (const unsigned char character : display) {
+    if (character < 32 || character >= 127) {
+      ascii = false;
+      break;
+    }
+  }
+  if (!ascii) {
+    return "Player";
+  }
+  return display;
+}
+
+void replace_all_tokens(std::string& text, std::string_view token, std::string_view replacement) {
+  if (text.empty() || token.empty()) {
+    return;
+  }
+  std::size_t position = 0;
+  while ((position = text.find(token, position)) != std::string::npos) {
+    text.replace(position, token.size(), replacement);
+    position += replacement.size();
+  }
+}
+
+std::string resolve_journal_tokens(std::string text, std::string_view player_name) {
+  const std::string player = display_player_name(player_name);
+  replace_all_tokens(text, "<FirstName/>", player);
+  replace_all_tokens(text, "<CurrentCharacterName/>", player);
+  replace_all_tokens(text, "<DogName/>", "Dog");
+  return text;
+}
+
 std::string resolve_text(const TalkTexts* texts, std::uint32_t strref, std::string_view fallback) {
   if (texts != nullptr && strref != 0 && strref != dao::content::kMissingStringRef) {
     const auto found = texts->find(strref);
@@ -455,17 +489,7 @@ void build_conversations(dao::ui::JournalMenuState& state,
   rows.clear();
   // FontFace rasterises ASCII 32..126; avoid turning a non-Latin character
   // name into a row of question marks in the transcript.
-  std::string display_player = player_name;
-  bool ascii = !display_player.empty();
-  for (const unsigned char character : display_player) {
-    if (character < 32 || character >= 127) {
-      ascii = false;
-      break;
-    }
-  }
-  if (!ascii) {
-    display_player = "Player";
-  }
+  const std::string display_player = display_player_name(player_name);
   for (const auto& conversation : journal.conversations) {
     std::string transcript;
     std::string label;
@@ -519,6 +543,17 @@ void build_journal_menu_state(dao::ui::JournalMenuState& state,
   state.lists[static_cast<std::size_t>(dao::ui::JournalTab::Content)].clear();
   if (input.content_catalog != nullptr) {
     build_content_tab(state, *input.content_catalog, input.texts);
+  }
+  // Talk-table name tokens (<FirstName/>, <CurrentCharacterName/>, <DogName/>)
+  // are substituted in every journal list label/title/description. The dog's
+  // in-game name is always "Dog" in Origins; non-ASCII hero names fall back to
+  // "Player" while the FontFace atlas only covers ASCII.
+  for (std::size_t tab = 0; tab < dao::ui::kJournalTabCount; ++tab) {
+    for (auto& row : state.lists[tab]) {
+      row.label = resolve_journal_tokens(std::move(row.label), input.player_name);
+      row.title = resolve_journal_tokens(std::move(row.title), input.player_name);
+      row.description = resolve_journal_tokens(std::move(row.description), input.player_name);
+    }
   }
   state.tab = dao::ui::JournalTab::CurrentQuests;
   for (std::size_t tab = 0; tab < dao::ui::kJournalTabCount; ++tab) {
