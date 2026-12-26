@@ -16,7 +16,9 @@
 - C++ template ordering follows the Python depth-first schema order; the fresh
   save digest was updated on both sides (then 1,840 bytes, FNV
   `0x31415C78F8636AF1`; phase 69 extended plot manager with field 16521 to
-  1,856 bytes, FNV `0xD91FC22F8AF870B9`).
+  1,856 bytes, FNV `0xD91FC22F8AF870B9`; phase 71 added destination,
+  conversation and plot-group templates, now 2,104 bytes, FNV
+  `0xE2280D5346D06E91`).
 - Tests added in Python and C++ round-trip a creature with health 77 /
   max 120 through `build_save_bytes` → `parse_save_bytes` → canonical
   `CREATURE` line and confirm the patched payload is byte-identical.

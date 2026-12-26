@@ -84,6 +84,20 @@ JOURNAL_QUEST_COMPLETED = 16523
 JOURNAL_QUEST_GROUP = 16524
 JOURNAL_QUEST_UPDATED = 16540
 JOURNAL_OFFER_ID = 16541
+JOURNAL_DESTINATION_LIST = 16513
+JOURNAL_DESTINATION_TAG = 16514
+JOURNAL_DESTINATION_PLOTS = 16515
+JOURNAL_CONVERSATION_LIST = 16516
+JOURNAL_CONVERSATION_LINES = 16517
+CONVERSATION_LINE_FIRST = 16518
+CONVERSATION_LINE_SECOND = 16519
+CONVERSATION_LINE_FLAG = 16520
+JOURNAL_ORPHAN_LIST = 16522
+JOURNAL_GROUP_LIST = 16525
+JOURNAL_GROUP_NAME = 16526
+JOURNAL_GROUP_FLAG1 = 16527
+JOURNAL_GROUP_FLAG2 = 16528
+JOURNAL_GROUP_TYPE = 16529
 
 # Campaign / version.
 CAMPAIGN_RESOURCE = 16014
@@ -401,6 +415,32 @@ class SavedJournalEntry:
 
 
 @dataclass(frozen=True)
+class SavedJournalDestination:
+    tag: str
+    plots: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SavedConversationLine:
+    first: int
+    second: int
+    flag: int
+
+
+@dataclass(frozen=True)
+class SavedConversation:
+    lines: tuple[SavedConversationLine, ...]
+
+
+@dataclass(frozen=True)
+class SavedPlotGroup:
+    name: str
+    flag1: int
+    flag2: int
+    group_type: int
+
+
+@dataclass(frozen=True)
 class SaveGame:
     version_build: int
     version_internal: int
@@ -420,6 +460,10 @@ class SaveGame:
     journal_story_plot: str = ""
     journal_story_text: str = ""
     journal_story_text_strref: int = 0
+    journal_destinations: tuple[SavedJournalDestination, ...] = ()
+    journal_conversations: tuple[SavedConversation, ...] = ()
+    journal_orphans: tuple[SavedJournalEntry, ...] = ()
+    plot_groups: tuple[SavedPlotGroup, ...] = ()
 
     @property
     def area(self) -> SavedArea:
@@ -544,6 +588,53 @@ class SaveGame:
                     ]
                 )
             )
+        for destination in self.journal_destinations:
+            lines.append(
+                "\t".join(["DEST", destination.tag, ",".join(destination.plots)])
+            )
+        for index, conversation in enumerate(self.journal_conversations):
+            for line in conversation.lines:
+                lines.append(
+                    "\t".join(
+                        [
+                            "CONV",
+                            str(index),
+                            str(line.first),
+                            str(line.second),
+                            str(line.flag),
+                        ]
+                    )
+                )
+        for entry in self.journal_orphans:
+            lines.append(
+                "\t".join(
+                    [
+                        "ORPHAN",
+                        entry.resref,
+                        str(entry.title_strref),
+                        entry.title,
+                        str(entry.text_strref),
+                        entry.text,
+                        entry.parent_plot,
+                        entry.area_tag,
+                        entry.offer_id,
+                        entry.group_name,
+                        "1" if entry.updated else "0",
+                    ]
+                )
+            )
+        for group in self.plot_groups:
+            lines.append(
+                "\t".join(
+                    [
+                        "GROUP",
+                        group.name,
+                        str(group.flag1),
+                        str(group.flag2),
+                        str(group.group_type),
+                    ]
+                )
+            )
         for area in self.areas:
             lines.append(
                 "\t".join(
@@ -641,6 +732,13 @@ def _parse_player(root: gff4.Struct) -> SavedPlayer:
         map_legend=_int(player_section, PLAYER_MAP_LEGEND),
         time_played=_int(player_section, PLAYER_TIME_PLAYED),
     )
+
+
+def _string_list(struct: gff4.Struct | None, label: int) -> tuple[str, ...]:
+    value = _field(struct, label)
+    if value is None or not isinstance(value.value, list):
+        return ()
+    return tuple(_clean(item) for item in value.value if isinstance(item, str))
 
 
 def _parse_creature_health(struct: gff4.Struct) -> tuple[int, int]:
@@ -799,6 +897,36 @@ def parse_save_bytes(
     journal_completed = parse_journal(_struct_elements(_field(journal, JOURNAL_COMPLETE_LIST)))
     story_plot = _text(journal, JOURNAL_STORY_PLOT)
     story_strref, story_text = _tlk(journal, JOURNAL_STORY_TEXT)
+    journal_orphans = parse_journal(_struct_elements(_field(journal, JOURNAL_ORPHAN_LIST)))
+    journal_destinations = tuple(
+        SavedJournalDestination(
+            tag=_text(entry, JOURNAL_DESTINATION_TAG),
+            plots=_string_list(entry, JOURNAL_DESTINATION_PLOTS),
+        )
+        for entry in _struct_elements(_field(journal, JOURNAL_DESTINATION_LIST))
+    )
+    journal_conversations = tuple(
+        SavedConversation(
+            lines=tuple(
+                SavedConversationLine(
+                    first=_int(line, CONVERSATION_LINE_FIRST),
+                    second=_int(line, CONVERSATION_LINE_SECOND),
+                    flag=_int(line, CONVERSATION_LINE_FLAG),
+                )
+                for line in _struct_elements(_field(entry, JOURNAL_CONVERSATION_LINES))
+            )
+        )
+        for entry in _struct_elements(_field(journal, JOURNAL_CONVERSATION_LIST))
+    )
+    plot_groups = tuple(
+        SavedPlotGroup(
+            name=_text(group, JOURNAL_GROUP_NAME),
+            flag1=_int(group, JOURNAL_GROUP_FLAG1),
+            flag2=_int(group, JOURNAL_GROUP_FLAG2),
+            group_type=_int(group, JOURNAL_GROUP_TYPE),
+        )
+        for group in _struct_elements(_field(journal, JOURNAL_GROUP_LIST))
+    )
     areas_structs = _struct_elements(_field(root, AREA_LIST))
     areas = tuple(_parse_area(entry) for entry in areas_structs)
     return SaveGame(
@@ -820,6 +948,10 @@ def parse_save_bytes(
         journal_story_plot=story_plot,
         journal_story_text=story_text,
         journal_story_text_strref=story_strref,
+        journal_destinations=journal_destinations,
+        journal_conversations=journal_conversations,
+        journal_orphans=journal_orphans,
+        plot_groups=plot_groups,
     )
 
 
@@ -1144,12 +1276,39 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(JOURNAL_QUEST_UPDATED, 0)
         .add(JOURNAL_OFFER_ID, 14)
     )
+    destination = (
+        _GffTemplate()
+        .add(JOURNAL_DESTINATION_TAG, 14)
+        .add(JOURNAL_DESTINATION_PLOTS, 14, gff4.FLAG_LIST)
+    )
+    conversation_line = (
+        _GffTemplate()
+        .add(CONVERSATION_LINE_FIRST, 4)
+        .add(CONVERSATION_LINE_SECOND, 4)
+        .add(CONVERSATION_LINE_FLAG, 0)
+    )
+    conversation = _GffTemplate().add(
+        JOURNAL_CONVERSATION_LINES,
+        conversation_line,
+        gff4.FLAG_LIST | gff4.FLAG_STRUCT,
+    )
+    plot_group = (
+        _GffTemplate()
+        .add(JOURNAL_GROUP_NAME, 14)
+        .add(JOURNAL_GROUP_FLAG1, 0)
+        .add(JOURNAL_GROUP_FLAG2, 0)
+        .add(JOURNAL_GROUP_TYPE, 2)
+    )
     journal = (
         _GffTemplate()
         .add(JOURNAL_ACTIVE_LIST, journal_entry, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
         .add(JOURNAL_COMPLETE_LIST, journal_entry, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
         .add(JOURNAL_STORY_PLOT, 14)
         .add(JOURNAL_STORY_TEXT, 17)
+        .add(JOURNAL_DESTINATION_LIST, destination, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
+        .add(JOURNAL_CONVERSATION_LIST, conversation, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
+        .add(JOURNAL_ORPHAN_LIST, journal_entry, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
+        .add(JOURNAL_GROUP_LIST, plot_group, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
     )
     campaign = (
         _GffTemplate()
@@ -1276,6 +1435,10 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         "campaign": campaign,
         "journal_entry": journal_entry,
         "journal": journal,
+        "destination": destination,
+        "conversation_line": conversation_line,
+        "conversation": conversation,
+        "plot_group": plot_group,
         "creature_stat": creature_stat,
         "creature_stats": creature_stats,
         "appearance": appearance,
@@ -1444,6 +1607,35 @@ def build_save_bytes(save: SaveGame) -> bytes:
             )
         return out
 
+    destination_values = [
+        {
+            JOURNAL_DESTINATION_TAG: item.tag,
+            JOURNAL_DESTINATION_PLOTS: list(item.plots),
+        }
+        for item in save.journal_destinations
+    ]
+    conversation_values = [
+        {
+            JOURNAL_CONVERSATION_LINES: [
+                {
+                    CONVERSATION_LINE_FIRST: line.first,
+                    CONVERSATION_LINE_SECOND: line.second,
+                    CONVERSATION_LINE_FLAG: line.flag,
+                }
+                for line in item.lines
+            ]
+        }
+        for item in save.journal_conversations
+    ]
+    group_values = [
+        {
+            JOURNAL_GROUP_NAME: item.name,
+            JOURNAL_GROUP_FLAG1: item.flag1,
+            JOURNAL_GROUP_FLAG2: item.flag2,
+            JOURNAL_GROUP_TYPE: item.group_type,
+        }
+        for item in save.plot_groups
+    ]
     values = {
         16000: {
             CAMPAIGN_RESOURCE: save.campaign_resource,
@@ -1452,6 +1644,10 @@ def build_save_bytes(save: SaveGame) -> bytes:
                 JOURNAL_COMPLETE_LIST: _journal_values(save.journal_completed),
                 JOURNAL_STORY_PLOT: save.journal_story_plot,
                 JOURNAL_STORY_TEXT: (save.journal_story_text_strref, save.journal_story_text),
+                JOURNAL_DESTINATION_LIST: destination_values,
+                JOURNAL_CONVERSATION_LIST: conversation_values,
+                JOURNAL_ORPHAN_LIST: _journal_values(save.journal_orphans),
+                JOURNAL_GROUP_LIST: group_values,
             },
         },
         AREA_LIST: areas,
@@ -1583,6 +1779,10 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
         save.journal_story_text,
         save.journal_story_text_strref,
         save.unread_codex,
+        save.journal_destinations,
+        save.journal_conversations,
+        save.journal_orphans,
+        save.plot_groups,
     ) != (
         base_save.journal_active,
         base_save.journal_completed,
@@ -1590,6 +1790,10 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
         base_save.journal_story_text,
         base_save.journal_story_text_strref,
         base_save.unread_codex,
+        base_save.journal_destinations,
+        base_save.journal_conversations,
+        base_save.journal_orphans,
+        base_save.plot_groups,
     )
     data_offset = document.header.data_offset
 
@@ -1711,6 +1915,79 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
             struct.pack_into("<I", block, 4 + index * 4, append_string(value) & 0xFFFFFFFF)
         struct.pack_into("<I", buffer, offset, append_blob(bytes(block)) & 0xFFFFFFFF)
 
+    def put_u32_block(block: bytearray, offset: int, value: int) -> None:
+        struct.pack_into("<I", block, offset, value & 0xFFFFFFFF)
+
+    def encode_structured_fields(
+        template,
+        values: dict[int, object],
+        block: bytearray,
+        base: int,
+    ) -> None:
+        for field_decl in template.fields:
+            at = base + field_decl.offset
+            label = field_decl.label
+            if field_decl.is_list and field_decl.is_struct:
+                entries = list(values.get(label) or [])
+                if not entries:
+                    put_u32_block(block, at, 0xFFFFFFFF)
+                    continue
+                child_template = document.templates[field_decl.type]
+                nested = bytearray(4 + len(entries) * child_template.size)
+                put_u32_block(nested, 0, len(entries))
+                for index, entry in enumerate(entries):
+                    encode_structured_fields(
+                        child_template,
+                        entry,
+                         nested,
+                        4 + index * child_template.size,
+                    )
+                put_u32_block(block, at, append_blob(bytes(nested)))
+            elif field_decl.type == 14:
+                if field_decl.is_list:
+                    entries = list(values.get(label) or [])
+                    if not entries:
+                        put_u32_block(block, at, 0xFFFFFFFF)
+                    else:
+                        nested = bytearray(4 + len(entries) * 4)
+                        put_u32_block(nested, 0, len(entries))
+                        for index, entry in enumerate(entries):
+                            put_u32_block(
+                                nested, 4 + index * 4, append_string(str(entry or ""))
+                            )
+                        put_u32_block(block, at, append_blob(bytes(nested)))
+                else:
+                    put_u32_block(
+                        block, at, append_string(str(values.get(label, "") or ""))
+                    )
+            elif field_decl.type == 17:
+                raw = values.get(label)
+                strref, text = raw if isinstance(raw, tuple) else (0, str(raw or ""))
+                put_u32_block(block, at, int(strref or 0))
+                put_u32_block(block, at + 4, append_string(str(text or "")))
+            else:
+                raw_value = encode_scalar(field_decl, values.get(label, 0))
+                block[at : at + len(raw_value)] = raw_value
+
+    def write_structured_list(
+        target: gff4.Struct, label: int, items: list[dict[int, object]]
+    ) -> None:
+        located = field_offset(target, label)
+        if located is None:
+            return
+        offset, declaration = located
+        if not items:
+            struct.pack_into("<I", buffer, offset, 0xFFFFFFFF)
+            return
+        child_template = document.templates[declaration.type]
+        block = bytearray(4 + len(items) * child_template.size)
+        put_u32_block(block, 0, len(items))
+        for index, item in enumerate(items):
+            encode_structured_fields(
+                child_template, item, block, 4 + index * child_template.size
+            )
+        struct.pack_into("<I", buffer, offset, append_blob(bytes(block)))
+
     root = document.top_level
     player_section = _as_struct(root.get(PLAYER_CHAR))
     player_struct = _as_struct(player_section.get(PLAYER_CHAR_CHAR)) if player_section else None
@@ -1791,6 +2068,49 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
         plot_manager = _as_struct(party.get(PARTY_PLOT_MANAGER)) if party is not None else None
         if plot_manager is not None:
             write_string_list(plot_manager, JOURNAL_UNREAD_CODEX_LIST, save.unread_codex)
+        if journal is not None:
+            write_structured_list(
+                journal,
+                JOURNAL_DESTINATION_LIST,
+                [
+                    {
+                        JOURNAL_DESTINATION_TAG: destination.tag,
+                        JOURNAL_DESTINATION_PLOTS: list(destination.plots),
+                    }
+                    for destination in save.journal_destinations
+                ],
+            )
+            write_structured_list(
+                journal,
+                JOURNAL_CONVERSATION_LIST,
+                [
+                    {
+                        JOURNAL_CONVERSATION_LINES: [
+                            {
+                                CONVERSATION_LINE_FIRST: line.first,
+                                CONVERSATION_LINE_SECOND: line.second,
+                                CONVERSATION_LINE_FLAG: line.flag,
+                            }
+                            for line in conversation.lines
+                        ]
+                    }
+                    for conversation in save.journal_conversations
+                ],
+            )
+            write_journal_list(journal, JOURNAL_ORPHAN_LIST, save.journal_orphans)
+            write_structured_list(
+                journal,
+                JOURNAL_GROUP_LIST,
+                [
+                    {
+                        JOURNAL_GROUP_NAME: group.name,
+                        JOURNAL_GROUP_FLAG1: group.flag1,
+                        JOURNAL_GROUP_FLAG2: group.flag2,
+                        JOURNAL_GROUP_TYPE: group.group_type,
+                    }
+                    for group in save.plot_groups
+                ],
+            )
     return bytes(buffer)
 
 

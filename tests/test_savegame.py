@@ -10,11 +10,15 @@ import pytest
 from dao_port.savegame import (
     CharacterXml,
     SavedArea,
+    SavedConversation,
+    SavedConversationLine,
     SavedCreature,
+    SavedJournalDestination,
     SavedJournalEntry,
     SavedPlaceable,
     SavedPlayer,
     SavedPlotFlag,
+    SavedPlotGroup,
     SaveGame,
     SaveGameError,
     SaveMetadata,
@@ -145,6 +149,39 @@ def test_journal_entries_round_trip_from_scratch():
     assert "STORY\tstory_plot\t9001\tChapter One" in lines
 
 
+def test_from_scratch_journal_related_lists_round_trip():
+    manual = _manual_save()
+    destination = SavedJournalDestination(tag="dest_tag", plots=("GUID1", "GUID2"))
+    conversation = SavedConversation(
+        lines=(SavedConversationLine(101, 202, 0), SavedConversationLine(303, 404, 1))
+    )
+    orphan = SavedJournalEntry(
+        resref="orphan_one", title="Orphan", title_strref=7001, text="Lost",
+        text_strref=9001, parent_plot="parent", area_tag="area", offer_id="offer",
+        completed=False, group_name="group", updated=True,
+    )
+    group = SavedPlotGroup(name="plot_group", flag1=1, flag2=0, group_type=5)
+    save = replace(
+        manual,
+        journal_destinations=(destination,),
+        journal_conversations=(conversation,),
+        journal_orphans=(orphan,),
+        plot_groups=(group,),
+    )
+    payload = build_save_bytes(save)
+    parsed = parse_save_bytes(payload)
+    assert parsed.journal_destinations == (destination,)
+    assert parsed.journal_conversations == (conversation,)
+    assert parsed.journal_orphans == (orphan,)
+    assert parsed.plot_groups == (group,)
+    lines = parsed.canonical_lines()
+    assert "DEST\tdest_tag\tGUID1,GUID2" in lines
+    assert "CONV\t0\t101\t202\t0" in lines
+    assert "CONV\t0\t303\t404\t1" in lines
+    assert "ORPHAN\torphan_one\t7001\tOrphan\t9001\tLost\tparent\tarea\toffer\tgroup\t1" in lines
+    assert "GROUP\tplot_group\t1\t0\t5" in lines
+
+
 def test_patch_resizes_journal_and_unread_codex_on_fresh_save():
     manual = _manual_save()
     first = SavedJournalEntry(
@@ -162,6 +199,16 @@ def test_patch_resizes_journal_and_unread_codex_on_fresh_save():
         text_strref=9003, parent_plot="group", area_tag="", offer_id="",
         completed=True, group_name="group", updated=False,
     )
+    destination = SavedJournalDestination(tag="dest_tag", plots=("GUID1", "GUID2"))
+    conversation = SavedConversation(
+        lines=(SavedConversationLine(101, 202, 0), SavedConversationLine(303, 404, 1))
+    )
+    orphan = SavedJournalEntry(
+        resref="orphan_one", title="Orphan", title_strref=7001, text="Lost",
+        text_strref=9001, parent_plot="parent", area_tag="area", offer_id="offer",
+        completed=False, group_name="group", updated=True,
+    )
+    group = SavedPlotGroup(name="plot_group", flag1=1, flag2=0, group_type=5)
     initial = replace(manual, journal_active=(first,), unread_codex=())
     base = build_save_bytes(initial)
     assert patch_save_bytes(base, initial) == base
@@ -173,6 +220,10 @@ def test_patch_resizes_journal_and_unread_codex_on_fresh_save():
         journal_story_text="Chapter One",
         journal_story_text_strref=9001,
         unread_codex=("codex_a", "codex_b"),
+        journal_destinations=(destination,),
+        journal_conversations=(conversation,),
+        journal_orphans=(orphan,),
+        plot_groups=(group,),
     )
     patched = patch_save_bytes(base, target)
     reparsed = parse_save_bytes(patched)
@@ -181,6 +232,10 @@ def test_patch_resizes_journal_and_unread_codex_on_fresh_save():
     assert (reparsed.journal_story_plot, reparsed.journal_story_text,
             reparsed.journal_story_text_strref) == ("story_plot", "Chapter One", 9001)
     assert reparsed.unread_codex == ("codex_a", "codex_b")
+    assert reparsed.journal_destinations == (destination,)
+    assert reparsed.journal_conversations == (conversation,)
+    assert reparsed.journal_orphans == (orphan,)
+    assert reparsed.plot_groups == (group,)
     assert patch_save_bytes(patched, reparsed) == patched
 
 
@@ -351,6 +406,16 @@ def test_real_save_patch_resizes_journal_and_unread_codex():
         text_strref=9001, parent_plot="grp", area_tag="area", offer_id="off",
         completed=False, group_name="grp", updated=True,
     )
+    destination = SavedJournalDestination(tag="tag_new", plots=("GUID1", "GUID2"))
+    conversation = SavedConversation(
+        lines=(SavedConversationLine(101, 202, 0), SavedConversationLine(303, 404, 1))
+    )
+    orphan = SavedJournalEntry(
+        resref="orphan_new", title="Orphan", title_strref=7001, text="Lost",
+        text_strref=9001, parent_plot="parent", area_tag="area", offer_id="offer",
+        completed=False, group_name="group", updated=True,
+    )
+    group = SavedPlotGroup(name="new_group", flag1=1, flag2=0, group_type=5)
     changed = replace(
         save,
         journal_active=save.journal_active + (added,),
@@ -358,6 +423,10 @@ def test_real_save_patch_resizes_journal_and_unread_codex():
         journal_story_text="Story Text",
         journal_story_text_strref=9002,
         unread_codex=("cod_cha_duncan", "codex_new"),
+        journal_destinations=save.journal_destinations + (destination,),
+        journal_conversations=save.journal_conversations + (conversation,),
+        journal_orphans=save.journal_orphans + (orphan,),
+        plot_groups=save.plot_groups + (group,),
     )
     patched = patch_save_bytes(data, changed)
     reparsed = parse_save_bytes(patched)
@@ -366,6 +435,10 @@ def test_real_save_patch_resizes_journal_and_unread_codex():
     assert (reparsed.journal_story_plot, reparsed.journal_story_text,
             reparsed.journal_story_text_strref) == ("story_new", "Story Text", 9002)
     assert reparsed.unread_codex == ("cod_cha_duncan", "codex_new")
+    assert reparsed.journal_destinations == save.journal_destinations + (destination,)
+    assert reparsed.journal_conversations == save.journal_conversations + (conversation,)
+    assert reparsed.journal_orphans == save.journal_orphans + (orphan,)
+    assert reparsed.plot_groups == save.plot_groups + (group,)
     assert patch_save_bytes(patched, reparsed) == patched
 
 
@@ -467,9 +540,9 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
     )
     payload = build_save_bytes(save)
     meta_bytes = build_metadata_bytes(metadata)
-    assert len(payload) == 1856
+    assert len(payload) == 2104
     assert hashlib.sha256(payload).hexdigest() == (
-        "7324cecfda65a579f72be5fe5282058e07aeeb80e9009660110fa68acb16f132"
+        "4abaae60a3c35dbcc3bb291376bc675c1e9894799b00b51107409dd53a4618c9"
     )
     assert len(meta_bytes) == 346
     assert hashlib.sha256(meta_bytes).hexdigest() == (
@@ -489,5 +562,5 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
             value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
         return value
 
-    assert fnv64(payload) == 0xD91FC22F8AF870B9
+    assert fnv64(payload) == 0xE2280D5346D06E91
     assert fnv64(meta_bytes) == 0xC1EECDD1BACF2F5B

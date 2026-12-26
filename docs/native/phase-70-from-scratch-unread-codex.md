@@ -18,9 +18,8 @@
 
 - Journal destination lists (16513 PDST, nested string list), conversation
   records (16516 CONV/CLIN), orphan list (16522 QEST) and plot groups
-  (16525 GROU) remain unmodelled (they are preserved untouched when patching,
-  but not represented in the save model or canonical output).
-- The journal UI remains open.
+  (16525 GROU) are now modelled and serialized (phase 71).
+- Only the journal UI remains open.
 - Validated: build clean, `ctest` 47/47, `.venv/bin/pytest -q` 500 passed / 17
   skipped, `compare_savegame.py` 4/4 real saves 0 mismatches with byte-identical
   patches.

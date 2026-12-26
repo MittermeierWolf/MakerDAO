@@ -128,8 +128,8 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
     }
     return value;
   };
-  CHECK(payload.size() == 1856);
-  CHECK(fnv64(payload) == 0xD91FC22F8AF870B9ULL);
+  CHECK(payload.size() == 2104);
+  CHECK(fnv64(payload) == 0xE2280D5346D06E91ULL);
   CHECK(meta_bytes.size() == 346);
   CHECK(fnv64(meta_bytes) == 0xC1EECDD1BACF2F5BULL);
   const auto parsed = dao::content::parse_save_bytes(payload, metadata);
@@ -141,6 +141,83 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
   const auto parsed_meta = dao::content::SaveMetadata::parse_bytes(meta_bytes, "memory");
   CHECK(parsed_meta.save_name == "Name" && parsed_meta.level == 2 && parsed_meta.background == 5 &&
         parsed_meta.description == "Story");
+}
+
+void test_from_scratch_journal_related_lists_round_trip() {
+  auto save = manual_save();
+  dao::content::SavedJournalDestination destination;
+  destination.tag = "dest_tag";
+  destination.plots = {"GUID1", "GUID2"};
+  dao::content::SavedConversationLine first_line;
+  first_line.first = 101;
+  first_line.second = 202;
+  first_line.flag = 0;
+  dao::content::SavedConversationLine second_line;
+  second_line.first = 303;
+  second_line.second = 404;
+  second_line.flag = 1;
+  dao::content::SavedConversation conversation;
+  conversation.lines = {first_line, second_line};
+  dao::content::SavedJournalEntry orphan;
+  orphan.resref = "orphan_one";
+  orphan.title = "Orphan";
+  orphan.title_strref = 7001;
+  orphan.text = "Lost";
+  orphan.text_strref = 9001;
+  orphan.parent_plot = "parent";
+  orphan.area_tag = "area";
+  orphan.offer_id = "offer";
+  orphan.group_name = "group";
+  orphan.updated = true;
+  dao::content::SavedPlotGroup group;
+  group.name = "plot_group";
+  group.flag1 = 1;
+  group.flag2 = 0;
+  group.group_type = 5;
+  save.journal_destinations = {destination};
+  save.journal_conversations = {conversation};
+  save.journal_orphans = {orphan};
+  save.plot_groups = {group};
+  const auto payload = dao::content::build_save_bytes(save);
+  const auto fnv64 = [](const std::vector<std::byte>& data) {
+    std::uint64_t hash = 0xCBF29CE484222325ULL;
+    for (const std::byte byte : data) {
+      hash ^= std::to_integer<std::uint8_t>(byte);
+      hash *= 0x100000001B3ULL;
+    }
+    return hash;
+  };
+  CHECK(payload.size() == 2462);
+  CHECK(fnv64(payload) == 0x4C832700BB1E3068ULL);
+  const auto parsed = dao::content::parse_save_bytes(payload);
+  CHECK(parsed.journal_destinations ==
+        std::vector<dao::content::SavedJournalDestination>{destination});
+  CHECK(parsed.journal_conversations == std::vector<dao::content::SavedConversation>{conversation});
+  CHECK(parsed.journal_orphans == std::vector<dao::content::SavedJournalEntry>{orphan});
+  CHECK(parsed.plot_groups == std::vector<dao::content::SavedPlotGroup>{group});
+  const auto lines = parsed.canonical_lines();
+  bool saw_dest = false;
+  bool saw_conv = false;
+  bool saw_orphan = false;
+  bool saw_group = false;
+  for (const auto& line : lines) {
+    if (line == "DEST\tdest_tag\tGUID1,GUID2") {
+      saw_dest = true;
+    }
+    if (line == "CONV\t0\t101\t202\t0") {
+      saw_conv = true;
+    }
+    if (line == "ORPHAN\torphan_one\t7001\tOrphan\t9001\tLost\tparent\tarea\toffer\tgroup\t1") {
+      saw_orphan = true;
+    }
+    if (line == "GROUP\tplot_group\t1\t0\t5") {
+      saw_group = true;
+    }
+  }
+  CHECK(saw_dest);
+  CHECK(saw_conv);
+  CHECK(saw_orphan);
+  CHECK(saw_group);
 }
 
 void test_patch_resizes_journal_and_unread_codex_on_fresh_save() {
@@ -178,6 +255,35 @@ void test_patch_resizes_journal_and_unread_codex_on_fresh_save() {
   completed.parent_plot = "group";
   completed.completed = true;
   completed.group_name = "group";
+  dao::content::SavedJournalDestination destination;
+  destination.tag = "dest_tag";
+  destination.plots = {"GUID1", "GUID2"};
+  dao::content::SavedConversationLine first_line;
+  first_line.first = 101;
+  first_line.second = 202;
+  first_line.flag = 0;
+  dao::content::SavedConversationLine second_line;
+  second_line.first = 303;
+  second_line.second = 404;
+  second_line.flag = 1;
+  dao::content::SavedConversation conversation;
+  conversation.lines = {first_line, second_line};
+  dao::content::SavedJournalEntry orphan;
+  orphan.resref = "orphan_one";
+  orphan.title = "Orphan";
+  orphan.title_strref = 7001;
+  orphan.text = "Lost";
+  orphan.text_strref = 9001;
+  orphan.parent_plot = "parent";
+  orphan.area_tag = "area";
+  orphan.offer_id = "offer";
+  orphan.group_name = "group";
+  orphan.updated = true;
+  dao::content::SavedPlotGroup group;
+  group.name = "plot_group";
+  group.flag1 = 1;
+  group.flag2 = 0;
+  group.group_type = 5;
   auto target = initial;
   target.journal_active = {first, second};
   target.journal_completed = {completed};
@@ -185,6 +291,10 @@ void test_patch_resizes_journal_and_unread_codex_on_fresh_save() {
   target.journal_story_text = "Chapter One";
   target.journal_story_text_strref = 9001;
   target.unread_codex = {"codex_a", "codex_b"};
+  target.journal_destinations = {destination};
+  target.journal_conversations = {conversation};
+  target.journal_orphans = {orphan};
+  target.plot_groups = {group};
   const auto patched = dao::content::patch_save_bytes(base, target);
   const auto fnv64 = [](const std::vector<std::byte>& data) {
     std::uint64_t hash = 0xCBF29CE484222325ULL;
@@ -194,8 +304,8 @@ void test_patch_resizes_journal_and_unread_codex_on_fresh_save() {
     }
     return hash;
   };
-  CHECK(patched.size() == 2578);
-  CHECK(fnv64(patched) == 0x54E12DC38A8C2E0AULL);
+  CHECK(patched.size() == 3126);
+  CHECK(fnv64(patched) == 0xE9EE09F870D64222ULL);
   const auto reparsed = dao::content::parse_save_bytes(patched);
   CHECK(reparsed.journal_active.size() == 2);
   CHECK(reparsed.journal_active[0] == first);
@@ -207,6 +317,12 @@ void test_patch_resizes_journal_and_unread_codex_on_fresh_save() {
   CHECK(reparsed.journal_story_text_strref == 9001);
   const std::vector<std::string> expected_codex = {"codex_a", "codex_b"};
   CHECK(reparsed.unread_codex == expected_codex);
+  CHECK(reparsed.journal_destinations ==
+        std::vector<dao::content::SavedJournalDestination>{destination});
+  CHECK(reparsed.journal_conversations ==
+        std::vector<dao::content::SavedConversation>{conversation});
+  CHECK(reparsed.journal_orphans == std::vector<dao::content::SavedJournalEntry>{orphan});
+  CHECK(reparsed.plot_groups == std::vector<dao::content::SavedPlotGroup>{group});
   CHECK(dao::content::patch_save_bytes(patched, reparsed) == patched);
 }
 
@@ -304,6 +420,7 @@ void test_journal_entries_round_trip_from_scratch() {
 int main() {
   return dao::test::run("savegame", [] {
     test_canonical_lines();
+    test_from_scratch_journal_related_lists_round_trip();
     test_patch_resizes_journal_and_unread_codex_on_fresh_save();
     test_from_scratch_creature_health_uses_crs1_stats();
     test_journal_entries_round_trip_from_scratch();
