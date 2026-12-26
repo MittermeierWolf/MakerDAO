@@ -223,4 +223,5 @@
 - Wire Delete Save/Options/Profile/character-select; pause during cutscenes.
 - Save-name overwrite prompt and creature health / journal / codex persistence
   for New Game saves (the minimal writer only carries the fields documented
-  above).
+  above). New-game session state carry and launcher documents-root forwarding
+  were completed in phase 60 (`docs/native/phase-60-session-state-and-save-root.md`).

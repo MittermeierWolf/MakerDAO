@@ -1241,7 +1241,8 @@ int main(int argc, char** argv) {
   };
   const auto launch_command = [&](const std::string& target, const std::string& player_template,
                                   const std::string& morph, const std::string& save_path,
-                                  const std::string& character) {
+                                  const std::string& character,
+                                  const std::string& session_state) {
     std::vector<std::string> parts = {viewer.string(), root.string()};
     if (!save_path.empty()) {
       parts.push_back("--load-save");
@@ -1251,6 +1252,14 @@ int main(int argc, char** argv) {
       parts.push_back(target);
       parts.push_back("--player");
       parts.push_back(player_template);
+    }
+    if (!documents_dir.empty()) {
+      parts.push_back("--documents");
+      parts.push_back(documents_dir.string());
+    }
+    if (!session_state.empty()) {
+      parts.push_back("--session-state");
+      parts.push_back(session_state);
     }
     if (!character.empty()) {
       parts.push_back("--character");
@@ -1285,9 +1294,17 @@ int main(int argc, char** argv) {
                               const std::string& player_template, const std::string& morph,
                               const std::string& save_path, const std::string& character,
                               bool new_game, const std::string& origin_intro_cut) -> bool {
+    std::string session_state_path;
+    if (new_game && save_path.empty() && !character.empty()) {
+      const auto documents = documents_dir.empty() ? dao::content::portable_documents_root()
+                                                   : std::filesystem::path(documents_dir);
+      session_state_path =
+          (documents / "Characters" / character / "new_game_state.dat").string();
+    }
     if (dry_run) {
       const std::string line =
-          launch_command(target, player_template, morph, save_path, character);
+          launch_command(target, player_template, morph, save_path, character,
+                         session_state_path);
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
       return false;
@@ -1395,6 +1412,14 @@ int main(int argc, char** argv) {
           // fly camera; F still toggles free-fly inside the viewer.
           arguments.push_back("--walk");
         }
+        if (!documents_dir.empty()) {
+          arguments.push_back("--documents");
+          arguments.push_back(documents_dir.string());
+        }
+        if (!session_state_path.empty() && next_save.empty()) {
+          arguments.push_back("--session-state");
+          arguments.push_back(session_state_path);
+        }
         arguments.push_back("--width");
         arguments.push_back(std::to_string(width));
         arguments.push_back("--height");
@@ -1474,6 +1499,7 @@ int main(int argc, char** argv) {
         std::printf("dao-game: loading save %s\n", transition.load_save.c_str());
         std::fflush(stdout);
         next_save = transition.load_save;
+        session_state_path.clear();
         next_area.clear();
         if (const auto folder = character_folder_from_path(next_save); !folder.empty()) {
           next_character = folder;

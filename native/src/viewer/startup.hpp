@@ -35,6 +35,7 @@ struct PlotSetupState {
   const std::string& hero_class;
   const std::optional<dao::content::SaveGame>& loaded_save;
   const std::vector<std::pair<std::string, int>>& plot_overrides;
+  const std::map<std::string, std::array<std::uint32_t, 4>>* session_plots = nullptr;
 };
 
 struct PlotSetupResult {

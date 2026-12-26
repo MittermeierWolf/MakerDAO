@@ -13,6 +13,12 @@ struct ViewerOptions {
   std::string load_save_path;
   std::string save_out_path;
   std::string save_slot;
+  // ``--session-state <file>`` carries new-game plot words and module locals
+  // between the separate intro-cut and gameplay viewer passes.
+  std::string session_state_path;
+  // ``--documents <dir>`` overrides the portable Documents root used for
+  // in-game save slots; dao-game forwards its --documents/DAO_DOCUMENTS choice.
+  std::string documents_root;
   // ``--waypoint <tag>`` places the player on that ARE waypoint; area transitions
   // pass the destination waypoint from the script's DoAreaTransition call.
   std::string spawn_waypoint;

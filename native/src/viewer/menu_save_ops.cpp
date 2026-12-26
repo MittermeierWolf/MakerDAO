@@ -3,6 +3,12 @@
 namespace dao::viewer {
 
 namespace {
+
+std::filesystem::path viewer_documents_root(const std::string& override_root) {
+  return override_root.empty() ? dao::content::portable_documents_root()
+                               : std::filesystem::path(override_root);
+}
+
 void menu_stop_ui_text_input(MenuSaveState& state) {
   if (state.ui_text_input_started) {
     SDL_StopTextInput();
@@ -28,7 +34,7 @@ void menu_open_save_screen(MenuSaveState& state) {
   const auto& current_character_folder = state.current_character_folder;
   const auto& current_character_name = state.current_character_name;
   try {
-    const auto documents_root = dao::content::portable_documents_root();
+    const auto documents_root = viewer_documents_root(state.documents_root);
     const auto slots = dao::content::discover_save_slots(documents_root);
     save_menu_state.populate_for_save(slots, current_character_folder, current_character_name,
                                       current_area_display_name(), current_time_played());
@@ -50,7 +56,7 @@ void menu_open_load_screen(MenuSaveState& state) {
   auto& ui_dirty = state.ui_dirty;
   const auto& current_character_folder = state.current_character_folder;
   try {
-    const auto documents_root = dao::content::portable_documents_root();
+    const auto documents_root = viewer_documents_root(state.documents_root);
     const auto slots = dao::content::discover_save_slots(documents_root);
     // Saves belong to the character that created them: the in-game load
     // list only offers this character's own slots.
@@ -95,9 +101,10 @@ void menu_open_name_prompt(MenuSaveState& state, bool new_slot,
   std::fflush(stdout);
 }
 
-std::string menu_next_manual_slot(const std::string& current_character_folder) {
-  const auto documents_root = dao::content::portable_documents_root();
-  const auto saves_dir = documents_root / "Characters" / current_character_folder / "Saves";
+std::string menu_next_manual_slot(const std::string& current_character_folder,
+                                  const std::string& documents_root) {
+  const auto documents = viewer_documents_root(documents_root);
+  const auto saves_dir = documents / "Characters" / current_character_folder / "Saves";
   int maximum = 0;
   std::error_code error;
   if (std::filesystem::is_directory(saves_dir, error)) {
@@ -123,7 +130,7 @@ std::string menu_next_manual_slot(const std::string& current_character_folder) {
 bool menu_perform_save(MenuSaveState& state) {
   auto build_save_game = [&state]() { return state.build_save_game(); };
   auto next_manual_slot = [&state]() {
-    return menu_next_manual_slot(state.current_character_folder);
+    return menu_next_manual_slot(state.current_character_folder, state.documents_root);
   };
   auto& game_menu = state.game_menu;
   auto& load_save_path = state.load_save_path;
@@ -133,7 +140,7 @@ bool menu_perform_save(MenuSaveState& state) {
   const auto& current_character_folder = state.current_character_folder;
   std::filesystem::path target_path;
   if (pending_save_new || pending_save_slot.empty()) {
-    const auto documents_root = dao::content::portable_documents_root();
+    const auto documents_root = viewer_documents_root(state.documents_root);
     target_path = dao::content::portable_save_path(current_character_folder, next_manual_slot(),
                                                    documents_root);
   } else {

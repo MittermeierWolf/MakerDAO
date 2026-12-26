@@ -334,7 +334,10 @@ void write_runtime_save_out(RuntimeSaveOutInput& input) {
       if (slash == std::string::npos || slash == 0 || slash + 1 >= save_slot.size()) {
         std::cerr << "dao-area-view: --save-slot expects <character>/<slot>\n";
       } else {
-        const auto documents_root = dao::content::portable_documents_root();
+        const auto documents_root =
+            input.documents_root != nullptr && !input.documents_root->empty()
+                ? std::filesystem::path(*input.documents_root)
+                : dao::content::portable_documents_root();
         output_path = dao::content::portable_save_path(save_slot.substr(0, slash),
                                                        save_slot.substr(slash + 1), documents_root);
         std::error_code error;

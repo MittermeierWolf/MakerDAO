@@ -45,3 +45,4 @@
 #include "viewer/still_frame.hpp"
 #include "viewer/ui_wiring.hpp"
 #include "viewer/interactive_loop.hpp"
+#include "viewer/session_state.hpp"

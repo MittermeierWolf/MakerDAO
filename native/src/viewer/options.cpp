@@ -13,6 +13,8 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
   auto& load_save_path = result.options.load_save_path;
   auto& save_out_path = result.options.save_out_path;
   auto& save_slot = result.options.save_slot;
+  auto& session_state_path = result.options.session_state_path;
+  auto& documents_root = result.options.documents_root;
   auto& spawn_waypoint = result.options.spawn_waypoint;
   auto& use_object_tag = result.options.use_object_tag;
   auto& output = result.options.output;
@@ -99,6 +101,10 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       save_out_path = argv[++index];
     } else if (argument == "--save-slot" && index + 1 < argc) {
       save_slot = argv[++index];
+    } else if (argument == "--session-state" && index + 1 < argc) {
+      session_state_path = argv[++index];
+    } else if (argument == "--documents" && index + 1 < argc) {
+      documents_root = argv[++index];
     } else if (argument == "--waypoint" && index + 1 < argc) {
       spawn_waypoint = argv[++index];
     } else if (argument == "--use" && index + 1 < argc) {
@@ -339,9 +345,8 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       std::size_t start = 0;
       while (start <= spec.size()) {
         const std::size_t comma = spec.find(',', start);
-        std::string entry = spec.substr(start, comma == std::string::npos
-                                                    ? std::string::npos
-                                                    : comma - start);
+        std::string entry =
+            spec.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
         while (!entry.empty() && (entry.front() == ' ' || entry.front() == '\t')) {
           entry.erase(entry.begin());
         }

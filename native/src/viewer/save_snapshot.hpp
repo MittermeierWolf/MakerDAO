@@ -27,6 +27,7 @@ struct SaveSnapshotInput {
   const std::string* character_name = nullptr;
   const std::string* area_display_name = nullptr;
   const std::string* save_name = nullptr;
+  const std::string* documents_root = nullptr;
 };
 
 /// Builds the save model from the live area/player/plot state.
@@ -40,6 +41,7 @@ struct RuntimeSaveOutInput {
   const std::string* save_out_path = nullptr;
   const std::string* save_slot = nullptr;
   const std::string* load_save_path = nullptr;
+  const std::string* documents_root = nullptr;
   double player_x = 0.0;
   double player_y = 0.0;
   double player_z = 0.0;
