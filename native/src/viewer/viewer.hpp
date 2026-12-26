@@ -28,6 +28,7 @@
 #include "viewer/material_loading.hpp"
 #include "viewer/camera_framing.hpp"
 #include "viewer/player_setup.hpp"
+#include "viewer/camera_projection.hpp"
 #include "viewer/cut_binding.hpp"
 #include "viewer/cut_roles.hpp"
 #include "viewer/dialogue_cut.hpp"
