@@ -36,10 +36,10 @@ DAODecomp `Journal::WriteToSave` / `Journal::ReadFromSave` and the real
 
 - `patch_save_bytes` now resizes active/completed journal lists, story text
   and unread codex by appending GFF4 blocks (phase 69); unchanged models stay
-  byte-identical. From-scratch unread codex values are still not emitted, and
+  byte-identical. From-scratch unread codex values serialize since phase 70;
   destination/conversation/orphan/group lists are not modelled.
 - Journal destination lists (16513), conversation records (16516), orphan list
-  (16522), plot groups (16525), area display/Journal UI and from-scratch unread
-  codex serialization remain open.
+  (16522), plot groups (16525), area display/Journal UI remain open; from-scratch
+  unread codex serialization is done (phase 70).
 - Validated: build clean, `ctest` 47/47, `.venv/bin/pytest -q` 496 passed / 17
   skipped, `compare_savegame.py` 4/4 saves 0 mismatches, script parity 253/253.

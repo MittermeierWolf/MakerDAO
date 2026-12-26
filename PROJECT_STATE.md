@@ -17,7 +17,7 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-26 after phase 69)
+## Current numbers (verified 2026-12-26 after phase 70)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 47/47 (~0.62 s, includes the new `session-state` test).
 - Python oracle: `.venv/bin/pytest -q`: 500 passed, 17 skipped (~6.5 s).
@@ -175,9 +175,10 @@ pause menu) and remain documented in the phase files.
 ## Next Move
 
 1. Close the remaining phase 46 follow-ups: journal UI and the unmodelled
-   journal destination/conversation/orphan/group lists (runtime side effects
+   destination/conversation/orphan/group journal lists (runtime side effects
    phase 65; from-scratch serialization phase 66; patch-save string/list
-   resizing phase 69; CRS1 health stats phase 67/68).
+   resizing phase 69; from-scratch unread codex emission phase 70; CRS1 health
+   stats phase 67/68).
 2. Combine new-game intro passes where possible to avoid loading the area once per
    cut/gameplay pass, and launch area-script `LoadCutscene` requests in gameplay
    instead of only logging them.
@@ -310,7 +311,8 @@ and next checks. Additional open items:
   `docs/native/phase-66-journal-save-persistence.md`,
   `docs/native/phase-67-creature-health-stats.md`,
   `docs/native/phase-68-from-scratch-health-stats.md`,
-  `docs/native/phase-69-patch-save-journal-resizing.md`;
+  `docs/native/phase-69-patch-save-journal-resizing.md`,
+  `docs/native/phase-70-from-scratch-unread-codex.md`;
   matching `docs/reverse-engineering/phase-*.md`.
 - Historical full state: `docs/history/project-state-archive-2026-12-25.md`.
 - Key source: `native/tools/dao-area-view.cpp`, `native/src/viewer/`,

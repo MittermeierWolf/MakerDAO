@@ -133,6 +133,7 @@ def test_journal_entries_round_trip_from_scratch():
     assert parsed.journal_story_plot == "story_plot"
     assert parsed.journal_story_text == "Chapter One"
     assert parsed.journal_story_text_strref == 9001
+    assert parsed.unread_codex == save.unread_codex
     lines = parsed.canonical_lines()
     assert (
         "JOURNAL\t0\tquest_one\t7001\tTest Quest\t9002\tFind the thing\t\tarea1\toffer1\t\t1"
