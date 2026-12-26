@@ -39,8 +39,10 @@
 
 ## Remaining journal follow-ups
 
-- Rich-text emphasis/coloured updated bullets, FontFace glyph range beyond
-  ASCII (Cyrillic names), and double-click activation/filter-sorting.
+- Coloured updated/completed bullets, automatic underlined proper-name links,
+  FontFace glyph range beyond ASCII (Cyrillic names), `<FirstName/>` token
+  substitution and double-click activation/filter-sorting remain open (rich
+  markup emphasis itself landed in phase 77).
 - Content tab is done as the retail Active Content list + OfferDetails
   thumbnail/details layout in phase 76 (`phase-76-journal-content-layout.md`);
   store purchase/download/refresh and Add Points/Buy Content flow remain out

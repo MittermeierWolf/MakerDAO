@@ -98,5 +98,6 @@ and hashes in `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`.
   only as resRefs; `cp3_credits`/`cp7_credits` stay unread-unlocked only when a
   loaded save lists them). Stone Prisoner's `Premium Content`/`Sulcher's
   Pass` active quest is not started until DLC offer scripts are supported.
-- Right-pane long descriptions clip at the current stage height; no rich
-  bullets/watermark parity beyond the baked base yet.
+- Right-pane long descriptions scroll within their pane; rich markup/styles
+  are rendered since phase 77 (watermark parity beyond the baked base remains
+  open).
