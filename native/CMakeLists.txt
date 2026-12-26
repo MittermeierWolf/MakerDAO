@@ -359,6 +359,7 @@ if(SDL2_FOUND)
     src/viewer/scene_draw.cpp
     src/viewer/material_loading.cpp
     src/viewer/camera_framing.cpp
+    src/viewer/player_setup.cpp
     src/viewer/cut_binding.cpp
     src/viewer/cut_roles.cpp
     src/viewer/dialogue_cut.cpp
