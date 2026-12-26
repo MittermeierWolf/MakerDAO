@@ -13,10 +13,10 @@ using dao::content::variant_candidates;
 using dao::world::Appearance;
 using dao::world::AppearanceTable;
 using dao::world::classify_actor;
+using dao::world::creature_slot_within_limit;
 using dao::world::looks_like_object_tag;
 
 namespace {
-
 
 void test_role_slots() {
   const auto player = classify_actor("PLAYER");
@@ -42,6 +42,15 @@ void test_prefixed_and_bare_tags() {
 
   const auto trimmed = classify_actor("  HENCH: gen00fl_dog ");
   CHECK(trimmed.second && *trimmed.second == "gen00fl_dog");
+}
+
+void test_cut_roles_bypass_creature_limit() {
+  CHECK(creature_slot_within_limit(false, 0, 4));
+  CHECK(creature_slot_within_limit(false, 3, 4));
+  CHECK(!creature_slot_within_limit(false, 4, 4));
+  CHECK(creature_slot_within_limit(true, 4, 4));
+  CHECK(creature_slot_within_limit(true, 100, 4));
+  CHECK(creature_slot_within_limit(true, 0, 0));
 }
 
 void test_object_tag_shape() {
@@ -94,6 +103,7 @@ int main() {
   return dao::test::run("actor_binding", [] {
     test_role_slots();
     test_prefixed_and_bare_tags();
+    test_cut_roles_bypass_creature_limit();
     test_object_tag_shape();
     test_variant_order();
     test_appearance_table();

@@ -24,8 +24,19 @@ void setup_cut_roles(CutRoleSetupState& state) {
   std::map<std::string, std::size_t>& cut_object_alias = state.cut_object_alias;
   std::vector<DoorBody>& cut_rigid_models = state.cut_rigid_models;
   std::set<std::string>& cut_bound_placeables = state.cut_bound_placeables;
+  if (!cut_role_objects.empty()) {
+    // Stable addresses: synthetic_cut_objects and creatures hold pointers into
+    // this vector through binding.
+    const std::size_t extra = cut_sample.has_value() ? cut_sample->actors.size() : 0;
+    const std::size_t wanted = cut_role_objects.size() + extra + cut_roles.size();
+    if (cut_role_objects.capacity() < wanted) {
+      cut_role_objects.reserve(wanted);
+    }
+  } else {
+    const std::size_t extra = cut_sample.has_value() ? cut_sample->actors.size() : 0;
+    cut_role_objects.reserve(extra + cut_roles.size());
+  }
   if (cut_sample.has_value()) {
-    cut_role_objects.reserve(cut_sample->actors.size());
     for (std::size_t slot = 0; slot < cut_sample->actors.size(); ++slot) {
       const auto& actor = cut_sample->actors[slot];
       const std::string actor_tag_trim = trim_nul(actor.tag);

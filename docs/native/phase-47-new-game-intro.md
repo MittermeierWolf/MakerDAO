@@ -273,6 +273,28 @@ restricting to creature rows.)
   `talk: end of conversation` → `opening talk: auto-starting bhn100cr_duncan`
   → line 78/79 cuts.
 
+## Follow-up 7 (guard regression with `--limit`)
+
+- **Symptom:** `guards_missing.jpg` in `native/build/scratch/` (line 61
+  `bhn100cs_intro.cut` at t=29.09) showed the HUD slots `CamFollowSoldier`
+  and `GatesSoldier` (`vis=1`), but the two guards entering the doorway were
+  absent from the rendered frame.
+- **Cause:** the preloaded `--cut-role` synthetic bodies are appended to the
+  area's `creatures` list after its 59 placed creatures. `bind_placed_creatures`
+  stopped with `break` when `placed >= limit` (viewer default limit 40), so it
+  never reached those synthetic roles; `--limit 4` reproduced the same thing
+  (`creatures 59, tried 4, bound 4`). `synthetic_cut_objects` already marks
+  them; the limit now applies only to ambient area rows (`creature_slot_within_limit`
+  in `dao/world/actor_binding.hpp`), and `cut_role_objects` guarantees stable
+  addresses before binding.
+- **Verified:** `--limit 4 --cut-role CamFollowSoldier=bhn100cr_guard --cut-role
+  GatesSoldier=bhn100cr_guard` now logs `tried 6, bound 6`, `npc animation 6`,
+  and line 61 reports `actors=17 bound=6`. A standalone render at
+  `--cut bhn100cs_intro.cut --cut-time 29.09 --rooms --props` shows the two
+  soldiers (brown/rust figures) in the doorway shadow.
+- **Guard:** `actor_binding_tests` checks that synthetic cut roles bypass the
+  creature limit (`test_cut_roles_bypass_creature_limit`).
+
 ## Follow-up 5 (intro black frames; staged walk-in cut + talk triggers)
 
 - **Black start of `bhn100cs_intro.cut` fixed:** the cut's `da_colorfade`
