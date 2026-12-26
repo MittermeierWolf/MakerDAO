@@ -36,9 +36,9 @@ of unread codex names).
 
 - Journal destination lists (16513), conversation records (16516), orphan list
   (16522), plot groups (16525) and journal UI remain unmodelled/open.
-- From-scratch save emission still leaves plot-manager unread codex empty
-  (the field exists in the template, but the writer does not populate a scalar
-  string list yet); patched fresh/real saves do resize it.
+- From-scratch save emission now serializes unread codex string lists too
+  (phase 70); destination/conversation/orphan/group lists and the journal UI
+  remain open.
 - Validated: build clean, `ctest` 47/47, `.venv/bin/pytest -q` 500 passed / 17
   skipped, `compare_savegame.py` 4/4 real saves 0 mismatches with byte-identical
   patches.

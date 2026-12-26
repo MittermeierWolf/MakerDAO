@@ -1067,6 +1067,19 @@ def _encode_gff4(
                     write_struct(child.index, absolute, values.get(label) or {})
                 continue
             if code == 14:
+                if flags & gff4.FLAG_LIST:
+                    entries = list(values.get(label) or [])
+                    if not entries:
+                        ensure(absolute + 4)
+                        struct.pack_into("<I", data, absolute, 0xFFFFFFFF)
+                        continue
+                    block = alloc(4 + 4 * len(entries))
+                    ensure(absolute + 4)
+                    struct.pack_into("<I", data, absolute, block)
+                    struct.pack_into("<I", data, block, len(entries))
+                    for index, entry in enumerate(entries):
+                        struct.pack_into("<I", data, block + 4 + index * 4, add_string(str(entry or "")))
+                    continue
                 pointer = add_string(str(values.get(label, "") or ""))
                 ensure(absolute + 4)
                 struct.pack_into("<I", data, absolute, pointer)
@@ -1466,7 +1479,10 @@ def build_save_bytes(save: SaveGame) -> bytes:
             PARTY_LEADER: save.party_leader_id,
             PARTY_SELECTED_CHARACTER: save.selected_character_id,
             PARTY_MONEY: save.money,
-            PARTY_PLOT_MANAGER: {PLOT_LIST: plot_values},
+            PARTY_PLOT_MANAGER: {
+                PLOT_LIST: plot_values,
+                JOURNAL_UNREAD_CODEX_LIST: list(save.unread_codex),
+            },
         },
         SAVE_VERSION: {
             SAVE_CHEAT_USED: 1 if save.cheat_used else 0,

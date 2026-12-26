@@ -235,7 +235,6 @@ void test_from_scratch_creature_health_uses_crs1_stats() {
 
 void test_journal_entries_round_trip_from_scratch() {
   auto save = manual_save();
-  save.unread_codex.clear();
   dao::content::SavedJournalEntry active;
   active.resref = "quest_one";
   active.title = "Test Quest";
@@ -277,6 +276,7 @@ void test_journal_entries_round_trip_from_scratch() {
   CHECK(parsed.journal_story_plot == "story_plot");
   CHECK(parsed.journal_story_text == "Chapter One");
   CHECK(parsed.journal_story_text_strref == 9001);
+  CHECK(parsed.unread_codex == save.unread_codex);
   const auto lines = parsed.canonical_lines();
   bool saw_active = false;
   bool saw_completed = false;

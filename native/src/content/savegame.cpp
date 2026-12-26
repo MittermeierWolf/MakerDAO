@@ -1056,6 +1056,21 @@ std::vector<std::byte> encode_gff4(std::vector<GffTemplateDef> templates,
             continue;
           }
           if (field.code == 14) {
+            if ((field.flags & gff4::kFlagList) != 0) {
+              const auto& items = value != nullptr ? value->items : std::vector<GffValue>{};
+              if (items.empty()) {
+                put_u32(absolute, 0xFFFFFFFF);
+                continue;
+              }
+              const std::uint32_t block = alloc(4 + 4 * items.size());
+              put_u32(absolute, block);
+              put_u32(block, static_cast<std::uint32_t>(items.size()));
+              for (std::size_t index = 0; index < items.size(); ++index) {
+                put_u32(block + 4 + static_cast<std::uint32_t>(index * 4),
+                        add_string(items[index].text));
+              }
+              continue;
+            }
             const std::string text = value != nullptr ? value->text : std::string();
             put_u32(absolute, add_string(text));
             continue;
@@ -1413,6 +1428,11 @@ GffValue build_save_root_values(const SaveGame& save) {
       plots.items.push_back(std::move(entry));
     }
     gv_set(manager, kPlotList, std::move(plots));
+    GffValue unread = gv_list();
+    for (const auto& codex : save.unread_codex) {
+      unread.items.push_back(gv_text(codex));
+    }
+    gv_set(manager, kJournalUnreadCodexList, std::move(unread));
     gv_set(party, kPartyPlotManager, std::move(manager));
     gv_set(root, kPartyList, std::move(party));
   }
