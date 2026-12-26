@@ -28,9 +28,7 @@
 
 ## Limits kept explicit
 
-- The object registry still holds one `ObjectState` per tag, so
-  `GetNearestObjectsByTag` yields at most one element and does not sort by
-  distance (object positions are not part of the VM state).
-- `GetTeam` and team membership remain stub answers (0); arbitrary array
-  producers and nested array operations are not exercised by shipped scripts
-  yet.
+- The object registry now retains repeated tags and `GetNearestObjectsByTag`
+  sorts candidates by distance (phase 62,
+  `docs/native/phase-62-script-nearest-and-team-arrays.md`); `GetTeam` returns an
+  empty object array because team membership is not modelled yet.

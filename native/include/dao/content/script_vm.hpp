@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -88,6 +89,8 @@ struct ObjectState {
   std::string tag;
   std::string kind = "invalid";
   bool active = true;
+  std::array<double, 3> position{0.0, 0.0, 0.0};
+  std::int32_t group_id = -1;
   std::map<std::string, std::string> variables;
 
   [[nodiscard]] std::uint32_t type_id() const;
@@ -191,6 +194,9 @@ class Machine {
 
   void set_event(GameEvent event);
   void set_objects(std::map<std::string, ObjectState> objects);
+  /// All placed objects in area order, including repeated tags.  Populates the
+  /// tag map with the first occurrence and keeps positions for nearest searches.
+  void set_object_list(std::vector<ObjectState> objects);
   void set_state(GameState state);
   /// Set the object whose script is running (OBJECT_SELF, encoded as const object 0).
   void set_self(ObjectRef self);
@@ -224,6 +230,7 @@ class Machine {
   std::map<std::string, VariableValue> variables_;
   std::optional<GameEvent> event_;
   std::map<std::string, ObjectState> objects_;
+  std::vector<ObjectState> object_list_;
   GameState state_;
   ObjectRef self_ref_;
   std::uint64_t random_state_ = 1;

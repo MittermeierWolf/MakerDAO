@@ -223,6 +223,8 @@ constexpr std::uint8_t kOpNot = 0x22;
 constexpr std::uint8_t kOpJnz = 0x25;
 constexpr std::uint8_t kOpEq = 0x0B;
 constexpr std::uint8_t kOpNeq = 0x0C;
+constexpr std::uint8_t kOpDecsp = 0x23;
+constexpr std::uint8_t kOpIncsp = 0x24;
 constexpr std::uint8_t kOpCpdownbp = 0x26;
 constexpr std::uint8_t kOpCptopbp = 0x27;
 constexpr std::uint8_t kOpDecbp = 0x28;
@@ -467,6 +469,22 @@ void Machine::set_event(GameEvent event) { event_ = std::move(event); }
 
 void Machine::set_objects(std::map<std::string, ObjectState> objects) {
   objects_ = std::move(objects);
+  object_list_.clear();
+  object_list_.reserve(objects_.size());
+  for (const auto& [tag, object] : objects_) {
+    (void)tag;
+    object_list_.push_back(object);
+  }
+}
+
+void Machine::set_object_list(std::vector<ObjectState> objects) {
+  object_list_ = std::move(objects);
+  objects_.clear();
+  for (const auto& object : object_list_) {
+    if (!object.tag.empty()) {
+      objects_.try_emplace(object.tag, object);
+    }
+  }
 }
 
 void Machine::set_state(GameState state) { state_ = std::move(state); }
@@ -1325,17 +1343,78 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     return make_object(ObjectRef{entry->second.tag, entry->second.kind});
   }
   if (routine == kGetNearestObjectsByTag) {
+    // GetNearestObjectsByTag(oSource, sTag, nTypeMask, nCount, nGroup, nLiving,
+    // nIncludeSource): arguments are in pop order, so index 0 is the source.
     std::string tag;
-    for (const auto& item : arguments) {
-      if (item.kind == ValueKind::text && !item.text.empty()) {
-        tag = item.text;
-        break;
+    if (arguments.size() > 1 && arguments[1].kind == ValueKind::text) {
+      tag = arguments[1].text;
+    } else {
+      for (const auto& item : arguments) {
+        if (item.kind == ValueKind::text && !item.text.empty()) {
+          tag = item.text;
+          break;
+        }
       }
     }
-    const auto entry = objects_.find(tag);
+    const bool full_call = arguments.size() >= 7;
+    const std::int32_t type_mask = full_call && arguments[2].kind == ValueKind::integer
+                                       ? static_cast<std::int32_t>(arguments[2].integer)
+                                       : -1;
+    std::int32_t count = full_call && arguments[3].kind == ValueKind::integer
+                             ? static_cast<std::int32_t>(arguments[3].integer)
+                             : 0;
+    if (count <= 0) {
+      count = 1;
+    }
+    const bool include_source =
+        full_call && arguments[6].kind == ValueKind::integer && arguments[6].integer != 0;
+    const std::string source_tag = full_call && arguments[0].kind == ValueKind::object
+                                       ? arguments[0].object.tag
+                                       : std::string();
+    std::array<double, 3> origin{0.0, 0.0, 0.0};
+    if (!source_tag.empty()) {
+      const auto source = objects_.find(source_tag);
+      if (source != objects_.end()) {
+        origin = source->second.position;
+      }
+    }
+    const std::string wanted = lower_ascii(tag);
+    struct Candidate {
+      const ObjectState* object = nullptr;
+      double distance = 0.0;
+      std::size_t order = 0;
+    };
+    std::vector<Candidate> candidates;
+    std::size_t order = 0;
+    for (const auto& object : object_list_) {
+      ++order;
+      if (object.tag.empty() || lower_ascii(object.tag) != wanted) {
+        continue;
+      }
+      if (full_call && type_mask != -1 &&
+          (static_cast<std::uint32_t>(type_mask) & object.type_id()) == 0) {
+        continue;
+      }
+      if (full_call && !include_source && !source_tag.empty() && object.tag == source_tag) {
+        continue;
+      }
+      const double dx = object.position[0] - origin[0];
+      const double dy = object.position[1] - origin[1];
+      const double dz = object.position[2] - origin[2];
+      candidates.push_back(Candidate{&object, dx * dx + dy * dy + dz * dz, order});
+    }
+    std::stable_sort(candidates.begin(), candidates.end(),
+                     [](const Candidate& left, const Candidate& right) {
+                       if (left.distance != right.distance) {
+                         return left.distance < right.distance;
+                       }
+                       return left.order < right.order;
+                     });
     std::vector<Value> items;
-    if (entry != objects_.end()) {
-      items.push_back(make_object(ObjectRef{entry->second.tag, entry->second.kind}));
+    const auto limit = static_cast<std::size_t>(count);
+    for (std::size_t index = 0; index < candidates.size() && index < limit; ++index) {
+      items.push_back(
+          make_object(ObjectRef{candidates[index].object->tag, candidates[index].object->kind}));
     }
     return make_array(std::move(items));
   }
@@ -1395,8 +1474,13 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     const Value value = argument(0);
     return make_text(value.kind == ValueKind::text ? value.text : std::string());
   }
-  if (routine == kEffect || routine == kGetLowResTimer || routine == kGetTeam ||
-      routine == kClearAmbientDialogs || routine == kHasDeathEffect) {
+  if (routine == kGetTeam) {
+    // Team arrays depend on runtime team membership, which the area VM does not
+    // carry yet; the engine returns an (empty) object array, not an integer.
+    return make_array({});
+  }
+  if (routine == kEffect || routine == kGetLowResTimer || routine == kClearAmbientDialogs ||
+      routine == kHasDeathEffect) {
     return make_int(0);
   }
   if (routine == kGetCommandType || routine == kGetCombatState || routine == kGetCommandQueueSize ||
@@ -1657,6 +1741,16 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
                                                                              : cell.integer)
                 : 0;
         cell = make_int(current + (opcode == kOpDecbp ? -1 : 1));
+      }
+    } else if (opcode == kOpDecsp || opcode == kOpIncsp) {
+      // decsp/incsp: adjust one integer cell SP-relative (loop counters). Operand:
+      // type byte + int32 offset.
+      const auto offset_bytes = read_i32(data, start + 2);
+      const std::int64_t index = sp_ + offset_bytes / 4;
+      if (index >= 0 && index < static_cast<std::int64_t>(stack_.size())) {
+        Value& cell = stack_[static_cast<std::size_t>(index)];
+        const std::int64_t current = as_int(cell);
+        cell = make_int(current + (opcode == kOpDecsp ? -1 : 1));
       }
     } else if (opcode == kOpCpdownbp || opcode == kOpCptopbp) {
       const auto offset_bytes = read_i32(data, start + 2);

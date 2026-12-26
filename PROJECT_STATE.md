@@ -17,10 +17,10 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-26 after phase 61)
+## Current numbers (verified 2026-12-26 after phase 62)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 47/47 (~0.62 s, includes the new `session-state` test).
-- Python oracle: `.venv/bin/pytest -q`: 492 passed, 17 skipped (~4.6 s).
+- Python oracle: `.venv/bin/pytest -q`: 493 passed, 17 skipped (~4.6 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -180,9 +180,9 @@ pause menu) and remain documented in the phase files.
 2. Combine new-game intro passes where possible to avoid loading the area once per
    cut/gameplay pass, and launch area-script `LoadCutscene` requests in gameplay
    instead of only logging them.
-3. Script VM remaining subset: model multiple objects per tag / team membership
-   and distance-sorted nearest lists, and handle more of the dialogue/ambient
-   routine set.
+3. Script VM remaining subset: model team membership for `GetTeam`, living /
+   perceived nearest filters, and handle more of the dialogue/ambient routine
+   set.
 
 ## Open divergences and known gaps
 
@@ -192,9 +192,10 @@ and next checks. Additional open items:
 
 - Script VM: only the implemented routine subset runs; many engine functions
   raise `UnimplementedRoutine`. Script arrays now support indexed reads for
-  tagged-object and party lists (phase 61), but the VM still holds at most one
-  object per tag, returns 0 for `GetTeam`, and does not distance-sort nearest
-  lists; only the chargen plot GUID is set above flag bits, flags above 127
+  tagged-object and party lists (phase 61) and nearest-object arrays sort by
+  distance across repeated tags (phase 62), but team membership is not modelled
+  (`GetTeam` returns an empty array), living/perceived filters are ignored,
+  `writearray` is still unimplemented; only the chargen plot GUID is set above flag bits, flags above 127
   are host-computed; only `zz_return_false` condition script is handled;
   seen/used lines, fast-path reply reorder and `SkipLine` waits are not
   modelled. Dialogue script actions, area load events, cut end scripts,
@@ -294,7 +295,8 @@ and next checks. Additional open items:
   `docs/native/phase-44-cutscene-playback.md`,
   `docs/native/phase-42-physics-and-state.md`,
   `docs/native/phase-60-session-state-and-save-root.md`,
-  `docs/native/phase-61-script-arrays.md`;
+  `docs/native/phase-61-script-arrays.md`,
+  `docs/native/phase-62-script-nearest-and-team-arrays.md`;
   matching `docs/reverse-engineering/phase-*.md`.
 - Historical full state: `docs/history/project-state-archive-2026-12-25.md`.
 - Key source: `native/tools/dao-area-view.cpp`, `native/src/viewer/`,

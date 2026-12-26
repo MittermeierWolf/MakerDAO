@@ -316,6 +316,8 @@ class ObjectState:
     tag: str = ""
     kind: str = "invalid"
     active: bool | None = None
+    position: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    group_id: int = -1
     variables: dict[str, object] = field(default_factory=dict)
 
     @property
@@ -424,12 +426,21 @@ class Machine:
                  event: GameEvent | None = None,
                  objects: dict[str, ObjectState] | None = None,
                  state: GameState | None = None,
-                 self_object: ObjectRef | None = None) -> None:
+                 self_object: ObjectRef | None = None,
+                 object_list: list[ObjectState] | None = None) -> None:
         self.script = script
         self.data = b""  # filled by run() from the caller's payload
         self.variables = dict(variables)
         self.event = event
         self.objects = dict(objects or {})
+        if object_list is not None:
+            self.object_list = list(object_list)
+            if not self.objects:
+                for item in self.object_list:
+                    if item.tag and item.tag not in self.objects:
+                        self.objects[item.tag] = item
+        else:
+            self.object_list = list(self.objects.values())
         self.state = state or GameState()
         self.max_instructions = max_instructions
         # ``const object 0`` in a script means OBJECT_SELF (the object whose script is
@@ -867,12 +878,54 @@ class Machine:
                 return Value(TYPE_OBJECT, ObjectRef())
             return Value(TYPE_OBJECT, ObjectRef(tag=state.tag, kind=state.kind))
         if routine == GET_NEAREST_OBJECTS_BY_TAG:
-            tag = next((str(a.data) for a in arguments
-                        if a.kind in (TYPE_STRING, TYPE_RESOURCE) and a.data), "")
-            items: list[Value] = []
-            state = self.objects.get(tag) if tag else None
-            if state is not None:
-                items.append(Value(TYPE_OBJECT, ObjectRef(tag=state.tag, kind=state.kind)))
+            # GetNearestObjectsByTag(oSource, sTag, nTypeMask, nCount, nGroup,
+            # nLiving, nIncludeSource): arguments are in pop order, so index 0 is
+            # the source object.
+            if len(arguments) > 1 and arguments[1].kind in (TYPE_STRING, TYPE_RESOURCE):
+                tag = str(arguments[1].data)
+            else:
+                tag = next((str(a.data) for a in arguments
+                            if a.kind in (TYPE_STRING, TYPE_RESOURCE) and a.data), "")
+            full_call = len(arguments) >= 7
+            def _int_arg(index: int, default: int) -> int:
+                if full_call and index < len(arguments) and isinstance(
+                        arguments[index].data, (int, float)):
+                    return int(arguments[index].data)
+                return default
+            type_mask = _int_arg(2, -1)
+            count = _int_arg(3, 0)
+            if count <= 0:
+                count = 1
+            include_source = full_call and isinstance(arguments[6].data, (int, float)) and \
+                int(arguments[6].data) != 0
+            source_tag = ""
+            if full_call and arguments[0].kind == TYPE_OBJECT and isinstance(
+                    arguments[0].data, ObjectRef):
+                source_tag = arguments[0].data.tag
+            origin = (0.0, 0.0, 0.0)
+            if source_tag:
+                source = self.objects.get(source_tag)
+                if source is not None:
+                    origin = tuple(source.position[:3]) if len(source.position) >= 3 else origin
+            wanted = tag.lower()
+            object_states = self.object_list or list(self.objects.values())
+            candidates: list[tuple[float, int, ObjectState]] = []
+            for order, object_state in enumerate(object_states, start=1):
+                if not object_state.tag or object_state.tag.lower() != wanted:
+                    continue
+                if full_call and type_mask != -1 and (type_mask & object_state.type_id) == 0:
+                    continue
+                if (full_call and not include_source and source_tag
+                        and object_state.tag == source_tag):
+                    continue
+                pos = object_state.position
+                dx = (pos[0] if len(pos) > 0 else 0.0) - origin[0]
+                dy = (pos[1] if len(pos) > 1 else 0.0) - origin[1]
+                dz = (pos[2] if len(pos) > 2 else 0.0) - origin[2]
+                candidates.append((dx * dx + dy * dy + dz * dz, order, object_state))
+            candidates.sort(key=lambda entry: (entry[0], entry[1]))
+            items = [Value(TYPE_OBJECT, ObjectRef(tag=entry[2].tag, kind=entry[2].kind))
+                     for entry in candidates[:count]]
             return _array(items)
         if routine == GET_PARTY_LIST:
             items = []
@@ -910,7 +963,9 @@ class Machine:
             return _int(abs(int(value.data)) if isinstance(value.data, (int, float)) else 0)
         if routine in (SET_EFFECT_INTEGER, SET_EFFECT_CREATOR):
             return arguments[0] if arguments else _int(0)
-        if routine in (GET_TEAM, CLEAR_AMBIENT_DIALOGS, SET_CREATURE_PROPERTY):
+        if routine == GET_TEAM:
+            return _array([])
+        if routine in (CLEAR_AMBIENT_DIALOGS, SET_CREATURE_PROPERTY):
             return _int(0)
         if routine == GET_LOW_RES_TIMER:
             return _int(0)
@@ -1110,6 +1165,14 @@ class Machine:
                     cell = self.stack[index]
                     current = cell.data if isinstance(cell.data, (int, float)) else 0
                     self.stack[index] = _int(int(current) + (-1 if opcode == 0x28 else 1))
+            elif opcode in (0x23, 0x24):  # decsp / incsp
+                # Loop counters stored in SP-relative stack cells.
+                offset_bytes = struct.unpack_from(">i", data, start + 2)[0]
+                index = self.sp + offset_bytes // 4
+                if 0 <= index < len(self.stack):
+                    cell = self.stack[index]
+                    current = cell.data if isinstance(cell.data, (int, float)) else 0
+                    self.stack[index] = _int(int(current) + (-1 if opcode == 0x23 else 1))
             elif opcode == 0x32:  # readarray: type, array stack offset, element size
                 offset_bytes = struct.unpack_from(">i", data, start + 2)[0]
                 # The operand is relative to SP *with the index still on the stack*;
