@@ -24,6 +24,9 @@ struct RunPrepareResult {
 
 RunPrepareResult prepare_viewer_run(RunPrepareState& state);
 
+[[nodiscard]] std::filesystem::path menu_art_directory();
+[[nodiscard]] std::string character_folder_from_save_path(const std::filesystem::path& path);
+
 struct PlotSetupState {
   const ResourceManager& manager;
   const std::string& player_template;

@@ -147,11 +147,21 @@ resource/area setup and `run_area_view` wiring.
 - Render backend setup (`viewer/backend_setup.hpp/.cpp`): SDL Vulkan
   window/surface target creation and Vulkan-vs-software backend selection
   moved into `setup_render_backend(BackendSetupState&)`.
-  `dao-area-view.cpp` is 1,688 lines.
+- Interactive boot (`viewer/interactive_boot.hpp/.cpp`): cut playback audio
+  start + initial voice-trigger scan (`start_cut_voice_session`), door-collider
+  attachment and lazy walk-body build (`attach_door_colliders`,
+  `ensure_area_walk_body`). Menu art directory / character-folder helpers moved
+  to `viewer/startup.cpp`. `dao-area-view.cpp` is 1,614 lines.
+
+**The viewer split is complete.** `dao-area-view.cpp` is now 1,614 lines (from
+17,611): every reusable renderer/viewer subsystem lives in a `viewer/` module;
+what remains in the tool is CLI parsing/validation, resource/area bootstrap
+calls and `run_area_view` wiring (state structs, forwarding lambdas, context
+field list and final frame presentation).
 
 ## Validation
 
 - `cmake --build native/build` clean.
-- `ctest --test-dir native/build` 44/44; `.venv/bin/pytest -q` 478 passed / 17 skipped.
+- `ctest --test-dir native/build` 46/46; `.venv/bin/pytest -q` 485 passed / 17 skipped.
 - Interactive smoke on `bhn100ar_castle_cousland` with `--limit 4 --frames 3`
   exits 0, loads 150 material batches, 4 live NPC bodies and the player body.
