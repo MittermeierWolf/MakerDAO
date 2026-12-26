@@ -376,8 +376,9 @@ if(SDL2_FOUND)
     src/viewer/save_snapshot.cpp
     src/viewer/still_frame.cpp
     src/viewer/ui_wiring.cpp
+    src/viewer/session_state.cpp
   )
-  target_include_directories(dao-area-view-lib PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_include_directories(dao-area-view-lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(dao-area-view-lib PUBLIC dao_core SDL2::SDL2)
   target_compile_definitions(dao-area-view-lib PRIVATE DAO_HAVE_SDL=1 DAO_AREA_VIEW_NO_MAIN=1)
   if(DAO_FFMPEG_FOUND)
@@ -391,6 +392,7 @@ if(SDL2_FOUND)
   dao_add_tool(dao-view LIBS SDL2::SDL2)
   dao_add_tool(dao-game LIBS dao-area-view-lib SDL2::SDL2)
   dao_add_test(input tests/input_tests.cpp NO_CORE LIBS SDL2::SDL2 NO_TEST)
+  dao_add_test(session-state SOURCE tests/session_state_tests.cpp NO_CORE LIBS dao-area-view-lib)
 endif()
 
 dao_add_tool(dao-room-view)

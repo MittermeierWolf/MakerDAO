@@ -151,6 +151,7 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
   const auto& hero_class = state.hero_class;
   const auto& loaded_save = state.loaded_save;
   const auto& plot_overrides = state.plot_overrides;
+  const auto* session_plots = state.session_plots;
   // Real plot table (all .plo resources) with persisted flag words. The
   // character-creation plot (gen00pt_class_race_gend, GUID
   // 64F06DB1ED4B49F18DF326A0B1C2D06C) declares flags 256..263 above the 128
@@ -184,6 +185,11 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
   if (loaded_save) {
     for (const auto& saved_plot : loaded_save->plot_flags) {
       plot_state->words[lower_text(saved_plot.guid)] = saved_plot.words;
+    }
+  }
+  if (session_plots != nullptr) {
+    for (const auto& [guid, words] : *session_plots) {
+      plot_state->words[guid] = words;
     }
   }
   for (const auto& [guid, flag] : plot_overrides) {

@@ -64,6 +64,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& load_save_path = options.load_save_path;
   auto& save_out_path = options.save_out_path;
   auto& save_slot = options.save_slot;
+  auto& session_state_path = options.session_state_path;
+  auto& documents_root = options.documents_root;
   auto& spawn_waypoint = options.spawn_waypoint;
   auto& use_object_tag = options.use_object_tag;
   auto& output = options.output;
@@ -137,6 +139,17 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // Module-object locals (trigger/placeable/dialogue/cut caller parameters) live for
   // the whole viewer run; --script-var seeds them for headless verification.
   std::map<std::string, dao::content::VariableValue> module_variables;
+  std::map<std::string, std::array<std::uint32_t, 4>> session_plots;
+  if (!session_state_path.empty()) {
+    SessionState session = read_session_state(session_state_path);
+    if (session.found) {
+      std::printf("session state: loaded %zu plot entries, %zu locals from %s\n",
+                  session.plot_words.size(), session.module_variables.size(),
+                  session_state_path.c_str());
+      session_plots = std::move(session.plot_words);
+      module_variables = std::move(session.module_variables);
+    }
+  }
   for (const auto& [name, value] : options.script_variables) {
     module_variables[name] = dao::content::VariableValue::from_text(value);
   }
@@ -161,7 +174,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                   .hero_race = hero_race,
                                   .hero_class = hero_class,
                                   .loaded_save = loaded_save,
-                                  .plot_overrides = plot_overrides};
+                                  .plot_overrides = plot_overrides,
+                                  .session_plots = session_plots.empty() ? nullptr : &session_plots};
   PlotSetupResult plot_setup = setup_plot_state(plot_setup_state);
   auto plot_table = plot_setup.plot_table;
   auto plot_state = plot_setup.plot_state;
@@ -1529,6 +1543,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         snapshot_input.character_name = &current_character_name;
         snapshot_input.area_display_name = &area_display;
         snapshot_input.save_name = &game_menu.name_input;
+        snapshot_input.documents_root = &documents_root;
         return build_save_snapshot(snapshot_input);
       };
       MenuSaveState menu_save_state{
@@ -1543,6 +1558,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           .saving_remaining = saving_remaining,
           .current_character_folder = current_character_folder,
           .current_character_name = current_character_name,
+          .documents_root = documents_root,
           .current_area_display_name = [&]() { return current_area_display_name(); },
           .current_time_played = [&]() { return current_time_played(); },
           .build_save_game = [&]() { return build_save_game(); },
@@ -1607,6 +1623,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                   " camera (%.2f, %.2f, %.2f) mode %s\n",
                   frame, travelled, blocked, player_x, player_y, fly_eye[0], fly_eye[1],
                   fly_eye[2], noclip ? "noclip" : (fly_mode ? "fly" : "walk"));
+      if (!session_state_path.empty()) {
+        if (write_session_state(session_state_path, *plot_state, module_variables)) {
+          std::printf("session state: wrote %s\n", session_state_path.c_str());
+        }
+      }
       if (loaded_save && (!save_out_path.empty() || !save_slot.empty())) {
         RuntimeSaveOutInput save_out_input;
         save_out_input.loaded_save = &loaded_save;
@@ -1616,6 +1637,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         save_out_input.save_out_path = &save_out_path;
         save_out_input.save_slot = &save_slot;
         save_out_input.load_save_path = &load_save_path;
+        save_out_input.documents_root = &documents_root;
         save_out_input.player_x = player_x;
         save_out_input.player_y = player_y;
         save_out_input.player_z = player_z;
