@@ -51,6 +51,17 @@ constexpr int kCodexCellHeight = 57;
 constexpr int kCodexColumns = 6;
 constexpr int kCodexIndentX = 31;
 constexpr int kConversationRowHeight = 32;
+// journal.gfx places the shared Scrollbar component at (469,176) on the list
+// page and (893,144) on the reading page; its AS stretches the slider to 486 px
+// (the list mask height). The arrows keep their natural offsets while the
+// shaft and diamond thumb follow the scroll position.
+constexpr double kListScrollbarX = 469.0;
+constexpr double kListScrollbarY = 176.0;
+constexpr double kDescriptionScrollbarX = 893.0;
+constexpr double kDescriptionScrollbarY = 144.0;
+constexpr double kScrollbarHeight = 486.0;
+constexpr double kScrollbarSliderTop = 29.0;    // Slider_mc y inside Scrollbar
+constexpr double kScrollbarBottomInset = 64.0;  // down arrow + slider clearance
 
 struct StageRect {
   double x = 0.0;
@@ -576,6 +587,10 @@ void JournalMenuArt::load(const std::filesystem::path& directory) {
   codex_entry_disabled = load_image_file(directory / "journal_codex_entry_disabled");
   codex_entry_selected = load_image_file(directory / "journal_codex_entry_selected");
   active_ornament = load_image_file(directory / "journal_active_ornament");
+  scroll_arrow_up = load_image_file(directory / "journal_scroll_arrow_up");
+  scroll_arrow_down = load_image_file(directory / "journal_scroll_arrow_down");
+  scroll_shaft = load_image_file(directory / "journal_scroll_shaft");
+  scroll_thumb = load_image_file(directory / "journal_scroll_thumb");
   for (std::size_t tab = 0; tab < kJournalTabCount; ++tab) {
     const std::string prefix = "journal_nav_" + std::to_string(tab);
     nav_normal[tab] = load_image_file(directory / (prefix + "_normal"));
@@ -598,9 +613,9 @@ void JournalMenuState::clear() {
 }
 
 void JournalMenuState::reset_navigation() {
-  for (std::size_t tab = 0; tab < kJournalTabCount; ++tab) {
-    selected[tab] = kNoJournalRow;
-    list_scroll[tab] = 0;
+  for (std::size_t index = 0; index < kJournalTabCount; ++index) {
+    selected[index] = kNoJournalRow;
+    list_scroll[index] = 0;
   }
   description_scroll = 0;
   hover_tab = -1;
@@ -959,8 +974,10 @@ void JournalMenuRenderer::render(
   const StageRect desc_clip =
       clip_rect(StageRect{kDescriptionX, kDescriptionY, kDescriptionW, kDescriptionH});
   const auto& rows = state.rows();
-  const auto layout = layout_rows(state, state.tab);
+  double list_total_height = 0.0;
+  const auto layout = layout_rows(state, state.tab, &list_total_height);
   const int scroll = state.list_scroll[static_cast<std::size_t>(state.tab)];
+  const int list_max_scroll = std::max(0, static_cast<int>(std::ceil(list_total_height - kListH)));
   const std::size_t selected = state.selected[static_cast<std::size_t>(state.tab)];
 
   for (const auto& laid : layout) {
@@ -970,7 +987,8 @@ void JournalMenuRenderer::render(
     const auto& row = rows[laid.index];
     const double row_y = kListY - static_cast<double>(scroll) + laid.y;
     const bool is_selected = laid.index == selected;
-    const bool is_hovered = laid.index == state.hover_row;
+    const bool is_hovered =
+        state.hover_row >= 0 && laid.index == static_cast<std::size_t>(state.hover_row);
     if (laid.kind == JournalListRow::Kind::QuestGroup ||
         laid.kind == JournalListRow::Kind::CodexGroup) {
       const auto& header = (is_hovered || is_selected) ? art.group_hover : art.group_normal;
@@ -1085,12 +1103,15 @@ void JournalMenuRenderer::render(
                 py(kTitleY) + ps(impl_->title18->ascent()), kInk, 1.0, &right_clip);
     }
   }
+  int description_max_scroll = 0;
   if (selected_row != nullptr && impl_->body14) {
     const std::string description = row_description(*selected_row);
     if (!description.empty()) {
       const auto lines = wrap_text(*impl_->body14, description, ps(kDescriptionW));
       const int line_height =
           std::max(ps(12.0), ps(static_cast<double>(impl_->body14->line_height())));
+      const int visible_lines = std::max(1, ps(kDescriptionH) / std::max(1, line_height));
+      description_max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
       const int first_line = std::max(0, state.description_scroll);
       for (std::size_t index = static_cast<std::size_t>(first_line); index < lines.size();
            ++index) {
@@ -1105,10 +1126,51 @@ void JournalMenuRenderer::render(
     }
   }
 
+  // Full-height Scrollbar components with a thumb driven by the list and
+  // description scroll positions (the movie stretches Scrollbar at runtime).
+  const auto draw_scrollbar = [&](double bar_x, double bar_y, double bar_height, double fraction) {
+    const double slider_height = std::max(34.0, bar_height - kScrollbarBottomInset);
+    if (art.scroll_shaft.valid()) {
+      blit(canvas, width, height, px(bar_x + 12.0), py(bar_y + kScrollbarSliderTop),
+           ps(art.scroll_shaft.width), ps(slider_height), art.scroll_shaft, 1.0, nullptr);
+    }
+    if (art.scroll_thumb.valid()) {
+      const double travel = std::max(0.0, slider_height - 30.0);
+      const double thumb_y =
+          bar_y + kScrollbarSliderTop - 1.0 + std::clamp(fraction, 0.0, 1.0) * travel;
+      blit(canvas, width, height, px(bar_x + 3.0), py(thumb_y), ps(art.scroll_thumb.width),
+           ps(art.scroll_thumb.height), art.scroll_thumb, 1.0, nullptr);
+    }
+    if (art.scroll_arrow_up.valid()) {
+      blit(canvas, width, height, px(bar_x + 6.0), py(bar_y), ps(art.scroll_arrow_up.width),
+           ps(art.scroll_arrow_up.height), art.scroll_arrow_up, 1.0, nullptr);
+    }
+    if (art.scroll_arrow_down.valid()) {
+      blit(canvas, width, height, px(bar_x + 10.0), py(bar_y + bar_height - 29.0),
+           ps(art.scroll_arrow_down.width), ps(art.scroll_arrow_down.height), art.scroll_arrow_down,
+           1.0, nullptr);
+    }
+  };
+  const double list_fraction =
+      list_max_scroll > 0
+          ? std::clamp(static_cast<double>(scroll) / static_cast<double>(list_max_scroll), 0.0, 1.0)
+          : 0.0;
+  draw_scrollbar(kListScrollbarX, kListScrollbarY, kScrollbarHeight, list_fraction);
+  const double description_fraction =
+      description_max_scroll > 0 ? std::clamp(static_cast<double>(state.description_scroll) /
+                                                  static_cast<double>(description_max_scroll),
+                                              0.0, 1.0)
+                                 : 0.0;
+  draw_scrollbar(kDescriptionScrollbarX, kDescriptionScrollbarY, kScrollbarHeight,
+                 description_fraction);
+
   // Bottom action buttons.
+  const bool can_make_active = selected_row != nullptr &&
+                               selected_row->kind == JournalListRow::Kind::QuestEntry &&
+                               !selected_row->active;
   if (state.tab == JournalTab::CurrentQuests) {
-    const bool hover_left = state.hover_button == 0;
-    const bool hover_right = state.hover_button == 1;
+    const bool hover_left = state.hover_button == 0 && state.has_updated_quests();
+    const bool hover_right = state.hover_button == 1 && can_make_active;
     const auto& left = hover_left ? art.button_left_hover : art.button_left_normal;
     const auto& right = hover_right ? art.button_right_hover : art.button_right_normal;
     if (left.valid()) {
@@ -1117,7 +1179,7 @@ void JournalMenuRenderer::render(
     }
     if (right.valid()) {
       blit(canvas, width, height, px(279.0), py(640.0), ps(right.width), ps(right.height), right,
-           1.0, nullptr);
+           can_make_active ? 1.0 : 0.72, nullptr);
     }
     if (impl_->title14) {
       const std::string mark_label = localize_text(kStrrefMarkAllRead, "Mark All as Read");
@@ -1130,10 +1192,8 @@ void JournalMenuRenderer::render(
           static_cast<std::uint8_t>(state.has_updated_quests() ? 255 : 165)};
       draw_text(canvas, width, height, *impl_->title14, mark_label,
                 px(99.0 + 90.0) - mark_width / 2, baseline, mark_colour, 1.0, nullptr);
-      const bool can_activate =
-          selected_row != nullptr && selected_row->kind == JournalListRow::Kind::QuestEntry;
-      const std::uint8_t active_colour[4] = {kGold[0], kGold[1], kGold[2],
-                                             static_cast<std::uint8_t>(can_activate ? 255 : 165)};
+      const std::uint8_t active_colour[4] = {
+          kGold[0], kGold[1], kGold[2], static_cast<std::uint8_t>(can_make_active ? 255 : 165)};
       draw_text(canvas, width, height, *impl_->title14, active_label,
                 px(279.0 + 90.0) - active_width / 2, baseline, active_colour, 1.0, nullptr);
     }

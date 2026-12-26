@@ -16,6 +16,10 @@ Scaleform movie (root frames 28/51/74/97 and the exported item templates):
   journal_row_{hover,selected}      366x24 row highlight strips
   journal_codex_entry_{normal,disabled,selected} 40x53 codex page icons
   journal_active_ornament           395x58 active-quest side ornaments
+  journal_scroll_{arrow_up,arrow_down,shaft,thumb} moving scrollbar pieces
+                                    rendered from journal.gfx Scrollbar/Slider
+                                    (the static base no longer bakes the
+                                    default 98 px scrollbar cluster)
   journal_nav_{0..4}_{normal,hover,selected} 100x100 nav icon tabs, anchored
                                     at (20,20) in the local canvas
   journal_base.png                   preview on a dark backdrop
@@ -223,12 +227,13 @@ def bake_base(movie, loader, out_dir: Path) -> None:
             mult_alpha=alpha,
         )
 
+    # The Scrollbar component is stretched to the full list/description
+    # height by the movie's AS at runtime; bake its pieces separately so the
+    # renderer can move the diamond thumb and size the shaft to the viewport.
     display = {
-        18: placed(299, 547.0 + 346.0, 144.0),  # right detail scroll ornament
         71: placed(456, 545.0, 654.0),  # bottom divider
         73: placed(456, 545.0, 130.0),  # top divider
         91: placed(557, 43.0, 42.0),  # leather frame
-        94: placed(299, 93.0 + 376.0, 176.0),  # left list scroll ornament
         120: placed(651, 65.0, 44.0),  # header ribbon + footer crest
         202: placed(654, 436.0, 55.0),  # right header medallion
         204: placed(657, 64.0, 52.0),  # left header medallion
@@ -399,6 +404,20 @@ def main(argv: list[str] | None = None) -> int:
         58,
         "journal.gfx ActiveStar_mc",
     )
+
+    for name, sprite, width, height in (
+        ("journal_scroll_arrow_up", 267, 30, 30),
+        ("journal_scroll_arrow_down", 298, 30, 30),
+        ("journal_scroll_thumb", 285, 30, 30),
+        ("journal_scroll_shaft", 273, 20, 40),
+    ):
+        save(
+            name,
+            render_sprite(movie, loader, sprite, width, height),
+            width,
+            height,
+            f"journal.gfx scrollbar sprite {sprite}",
+        )
 
     for tab, (sprite, rollover, down, _x, _y) in enumerate(NAV):
         save(

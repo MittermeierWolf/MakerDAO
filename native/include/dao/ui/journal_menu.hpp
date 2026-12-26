@@ -128,6 +128,10 @@ struct JournalMenuArt {
   JournalMenuImage codex_entry_disabled;
   JournalMenuImage codex_entry_selected;
   JournalMenuImage active_ornament;
+  JournalMenuImage scroll_arrow_up;
+  JournalMenuImage scroll_arrow_down;
+  JournalMenuImage scroll_shaft;
+  JournalMenuImage scroll_thumb;
   std::array<JournalMenuImage, kJournalTabCount> nav_normal;
   std::array<JournalMenuImage, kJournalTabCount> nav_hover;
   std::array<JournalMenuImage, kJournalTabCount> nav_selected;

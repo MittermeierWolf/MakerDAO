@@ -54,24 +54,6 @@ bool hex_decode(std::string_view encoded, std::string& decoded) {
   return true;
 }
 
-bool parse_u32(std::string_view token, std::uint32_t& value) {
-  if (token.empty()) {
-    return false;
-  }
-  std::uint64_t parsed = 0;
-  for (const unsigned char c : token) {
-    if (!std::isdigit(c)) {
-      return false;
-    }
-    parsed = parsed * 10 + static_cast<std::uint64_t>(c - '0');
-    if (parsed > 0xFFFFFFFFULL) {
-      return false;
-    }
-  }
-  value = static_cast<std::uint32_t>(parsed);
-  return true;
-}
-
 }  // namespace
 
 SessionState read_session_state(const std::filesystem::path& path) {
@@ -148,9 +130,9 @@ SessionState read_session_state(const std::filesystem::path& path) {
       state.conversations.emplace_back();
     } else if (kind == "L") {
       std::int32_t speaker = 0;
-      std::int32_t line = 0;
+      std::int32_t line_strref = 0;
       std::int32_t flag = 0;
-      if (!(fields >> speaker) || !(fields >> line) || !(fields >> flag)) {
+      if (!(fields >> speaker) || !(fields >> line_strref) || !(fields >> flag)) {
         std::cerr << "session state: " << path.string() << ": malformed conversation line\n";
         return SessionState{};
       }
@@ -160,7 +142,7 @@ SessionState read_session_state(const std::filesystem::path& path) {
         return SessionState{};
       }
       state.conversations.back().lines.push_back(dao::content::JournalConversationLine{
-          static_cast<std::uint32_t>(speaker), static_cast<std::uint32_t>(line), flag != 0});
+          static_cast<std::uint32_t>(speaker), static_cast<std::uint32_t>(line_strref), flag != 0});
     } else if (kind == "A" || kind == "Q" || kind == "R") {
       std::string encoded_name;
       if (!(fields >> encoded_name)) {

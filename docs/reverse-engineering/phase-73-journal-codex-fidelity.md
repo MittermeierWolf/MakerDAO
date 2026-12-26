@@ -111,3 +111,23 @@ the aged-page composite seen in the original journal screenshot.
   `empressletter`, `kcc_credits` (verified category totals/indices against the
   original numbers above). They unlock only if a loaded save has unread codex
   names for them; titles/text remain placeholders until DLC payload support.
+
+## Journal Scrollbar component (phase 74)
+
+`journal.gfx` (hash above) exports the shared Scaleform scrollbar assets:
+`Scrollbar` 299 contains `UpArrow_mc` 267 at local (6,0), `Slider_mc` 286 at
+(12,29), `DownArrow_mc` 298 at (10,69); `Slider` 286 contains `Track_mc`
+`scoll_shaft` 273 at (0,0) and `Thumb_mc` `scrollThumb_m` 285 at (-9,-1).
+The natural rendered component is 26x98 px; the movie places it on
+`ScrollingQuestList` at stage (469,176) and on `TextDescription` at
+(893,144). The list mask (`QuestListMask` 440, shape 300) is 486 px tall
+(y 176..662) and the runtime AS stretches the Slider to that height. The
+retail Codex screenshot shows the resulting full-height thin gold shaft,
+up/down arrow caps and diamond thumb near the top; scrolling to the bottom
+moves the thumb to the lower end. The port now renders these four pieces
+independently and drives the thumb from list/description scroll; the base
+chrome no longer has the baked 98 px placeholder cluster.
+
+`journal.gfx` Scrollbar assets are not encrypted and are covered by the
+project's existing no-commit-art rule (only `.rgba`/`.size` outputs under
+`native/build/menu`).
