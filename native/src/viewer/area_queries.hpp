@@ -25,6 +25,7 @@ struct AreaQueriesState {
   const bool& has_look_at;
   const std::array<double, 3>& look_at;
   const std::vector<const AreaObject*>& creatures;
+  std::map<std::string, dao::content::VariableValue>* module_variables = nullptr;
 };
 
 struct AreaQueriesResult {

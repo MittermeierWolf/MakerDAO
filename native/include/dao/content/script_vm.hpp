@@ -162,6 +162,14 @@ struct ConversationRequest {
   std::string dialog;
 };
 
+/// ``LoadCutscene(rCutscene, oPlayer, bPlayImmediately, ...)`` request. The host
+/// starts the cut pass; arrays are not modelled yet.
+struct CutRequest {
+  std::string cutscene;
+  std::string player;
+  std::int32_t immediate = 0;
+};
+
 struct ExecutionResult {
   std::size_t instructions = 0;
   std::vector<Decision> decisions;
@@ -169,6 +177,7 @@ struct ExecutionResult {
   std::vector<DispatchedEvent> dispatched;
   std::vector<AreaTransitionRequest> transitions;
   std::vector<ConversationRequest> conversations;
+  std::vector<CutRequest> cut_requests;
   std::string halted = "end";
   std::size_t stopped_at = 0;
 };

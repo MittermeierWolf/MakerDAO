@@ -83,12 +83,11 @@ plot flags written by them go through `PlotState` and reach the save writer.
   `--load-save ... --save-out ...` kept `(8,0,0,0)`.
 - Repro commands and scratch outputs stay under `native/build/scratch/`.
 
-## Remaining limits
+## Remaining limits (closed in phase 59 unless noted)
 
-- Script arrays are still approximated (`GetNearestObjectsByTag`/`GetTeam`
-  return the first match / 0; `readarray` handles index 0 only).
-- Trigger/placeable scripts still run with a fresh `GameState` and do not yet
-  receive module-object locals; only area load, dialogue action and cut end
-  scripts share the viewer's module-local table.
-- `sp_module_start.ncs` itself is not executed yet; cut caller locals must come
-  from `--script-var` or from a script that sets the module locals.
+- Arrays are still approximated (`GetNearestObjectsByTag` returns first match;
+  `readarray` handles index 0 only; `GetTeam` returns 0).
+- Trigger/placeable scripts, cut callers and `sp_module_start.ncs` now share the
+  viewer's module-object locals and run through the VM (phase 59); area-script
+  `LoadCutscene` requests during gameplay are printed but not launched, and
+  no base-save new-game pass yet carries cut plot flags between viewer processes.

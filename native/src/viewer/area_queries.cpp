@@ -225,7 +225,8 @@ AreaQueriesResult run_area_queries(AreaQueriesState& state) {
       }
 
       fire_trigger_volume(manager, area, trigger_volumes[crossing.volume_index],
-                          area.tag.value_or(area_name), player_template, plot_state);
+                          area.tag.value_or(area_name), player_template, plot_state,
+                          state.module_variables);
     }
     return {true, 0};
   }

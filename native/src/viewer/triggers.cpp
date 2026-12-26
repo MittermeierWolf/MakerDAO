@@ -118,7 +118,8 @@ std::vector<dao::content::AreaTransitionRequest> fire_trigger_volume(
     const ResourceManager& manager, const dao::world::AreaObjects& area,
     const dao::world::TriggerVolume& volume, std::string_view area_name,
     const std::string& hero_tag,
-    const std::shared_ptr<dao::content::PlotState>& plots) {
+    const std::shared_ptr<dao::content::PlotState>& plots,
+    std::map<std::string, dao::content::VariableValue>* module_variables) {
   const auto& object = area.objects[volume.object_index];
   try {
     const auto template_resolution = manager.resolve(volume.template_resref + ".utt");
@@ -136,7 +137,13 @@ std::vector<dao::content::AreaTransitionRequest> fire_trigger_volume(
     game_state.module = std::string(area_name);
     game_state.hero_tag = hero_tag;
     game_state.plots = plots;
+    if (module_variables != nullptr) {
+      game_state.module_variables = *module_variables;
+    }
     const auto run = dao::world::run_trigger_event(state, object, manager, game_state, 8);
+    if (module_variables != nullptr) {
+      *module_variables = game_state.module_variables;
+    }
     std::printf(
         "    event trigger_enter script %s instructions %zu halted %s decisions %zu writes %zu "
         "transitions %zu\n",
@@ -161,7 +168,8 @@ std::vector<dao::content::AreaTransitionRequest> fire_trigger_volume(
 std::vector<dao::content::AreaTransitionRequest> fire_placeable_use(
     const ResourceManager& manager, const dao::world::AreaObjects& area,
     std::size_t object_index, std::string_view area_name, const std::string& hero_tag,
-    const std::shared_ptr<dao::content::PlotState>& plots) {
+    const std::shared_ptr<dao::content::PlotState>& plots,
+    std::map<std::string, dao::content::VariableValue>* module_variables) {
   if (object_index >= area.objects.size()) {
     return {};
   }
@@ -185,7 +193,13 @@ std::vector<dao::content::AreaTransitionRequest> fire_placeable_use(
     game_state.module = std::string(area_name);
     game_state.hero_tag = hero_tag;
     game_state.plots = plots;
+    if (module_variables != nullptr) {
+      game_state.module_variables = *module_variables;
+    }
     const auto run = dao::world::run_placeable_use_script(state, object, manager, game_state, 14);
+    if (module_variables != nullptr) {
+      *module_variables = game_state.module_variables;
+    }
     std::printf(
         "    event placeable_use script %s instructions %zu halted %s decisions %zu writes %zu "
         "transitions %zu\n",

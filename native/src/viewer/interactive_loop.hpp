@@ -1106,7 +1106,7 @@ void run_interactive_event_loop(Context& ctx) {
                 std::fflush(stdout);
                 const auto requested = fire_placeable_use(
                     ctx.manager, ctx.area, door.object_index, ctx.area.tag.value_or(ctx.area_name),
-                    ctx.player_template, ctx.plot_state);
+                    ctx.player_template, ctx.plot_state, &ctx.module_variables);
                 for (const auto& request : requested) {
                   if (!request.area.empty() && request.area != "world_map" && ctx.transition != nullptr) {
                     ctx.transition->requested = true;
@@ -1129,7 +1129,7 @@ void run_interactive_event_loop(Context& ctx) {
                 std::fflush(stdout);
                 const auto requested = fire_placeable_use(
                     ctx.manager, ctx.area, prop.object_index, ctx.area.tag.value_or(ctx.area_name),
-                    ctx.player_template, ctx.plot_state);
+                    ctx.player_template, ctx.plot_state, &ctx.module_variables);
                 for (const auto& request : requested) {
                   if (!request.area.empty() && request.area != "world_map" && ctx.transition != nullptr) {
                     ctx.transition->requested = true;
@@ -1270,8 +1270,9 @@ void run_interactive_event_loop(Context& ctx) {
                   }
                 } else {
                   requested = fire_trigger_volume(
-                      ctx.manager, ctx.area, ctx.trigger_volumes[index], ctx.area.tag.value_or(ctx.area_name),
-                      ctx.player_template, ctx.plot_state);
+                      ctx.manager, ctx.area, ctx.trigger_volumes[index],
+                      ctx.area.tag.value_or(ctx.area_name), ctx.player_template, ctx.plot_state,
+                      &ctx.module_variables);
                 }
                 for (const auto& request : requested) {
                   if (!request.area.empty() && request.area != "world_map" && ctx.transition != nullptr) {

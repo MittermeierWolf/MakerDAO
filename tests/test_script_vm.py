@@ -133,6 +133,33 @@ def test_ut_get_nearest_object_by_tag_answers_from_the_object_map():
     assert machine.stack[machine.sp - 1].data.tag == "father"
 
 
+def test_set_local_writes_persist_into_the_module_table():
+    # SetLocalString(GetModule(), "PLOT", "VALUE"): arguments push value, name, object.
+    body = (_const_string("VALUE") + _const_string("PLOT") + _action(224) + _action(70, 3))
+    state = GameState(module="area", module_variables={})
+    machine, result = _run_with_state(body, state)
+    assert result.halted == "retn"
+    assert result.writes == [("SetLocalString", "PLOT")]
+    assert state.module_variables["PLOT"] == "VALUE"
+
+
+def test_string_left_and_load_cutscene_request():
+    left_body = (_const_int(2) + _const_string("abcd") + _action(100, 2))
+    machine, result = _run_with_state(left_body, GameState(module="area"))
+    assert result.halted == "retn"
+    assert machine.stack[machine.sp - 1].data == "ab"
+
+    right_body = (_const_int(2) + _const_string("abcd") + _action(99, 2))
+    machine, result = _run_with_state(right_body, GameState(module="area"))
+    assert result.halted == "retn"
+    assert machine.stack[machine.sp - 1].data == "cd"
+
+    cut_body = (_const_string("intro.cut") + _action(647, 1))
+    machine, result = _run_with_state(cut_body, GameState(module="area"))
+    assert result.halted == "retn"
+    assert result.cut_requests == [("intro.cut", "", 0)]
+
+
 def test_get_event_type_refuses_without_a_numeric_type():
     body = (_const_string("ignored")
             + bytes([0x05, 0x00]) + struct.pack(">H", 111) + bytes([0x01]))

@@ -240,6 +240,10 @@ constexpr std::string_view kModuleLocalRead =
 constexpr std::string_view kNearestObjectByTag =
     "4e43532056312e30420000002904030000000004050006666174686572050000df0005000168032000";
 
+// const string "VALUE"; const string "PLOT"; GetModule; SetLocalString argc 3; retn
+constexpr std::string_view kModuleLocalWrite =
+    "4e43532056312e30420000002a0405000556414c554504050004504c4f54050000e00005000046032000";
+
 void test_module_locals_and_conversation_requests() {
   const auto bytes = from_hex(kModuleLocalRead);
   const auto script = dao::content::read_ncs_bytes(bytes, "module_local.ncs");
@@ -252,6 +256,17 @@ void test_module_locals_and_conversation_requests() {
   CHECK(result.halted == "retn");
   CHECK(machine.top().kind == ValueKind::text);
   CHECK(machine.top().text == "GUID");
+
+  const auto write_bytes = from_hex(kModuleLocalWrite);
+  const auto write_script = dao::content::read_ncs_bytes(write_bytes, "module_write.ncs");
+  Machine write_machine(write_script, {});
+  GameState write_state;
+  write_state.module = "area";
+  write_machine.set_state(write_state);
+  const auto write_result = write_machine.run(write_bytes);
+  CHECK(write_result.halted == "retn");
+  CHECK(write_result.writes.size() == 1);
+  CHECK(write_machine.state().module_variables.at("PLOT").as_text() == "VALUE");
 
   const auto nearest_bytes = from_hex(kNearestObjectByTag);
   const auto nearest_script = dao::content::read_ncs_bytes(nearest_bytes, "nearest.ncs");
@@ -267,6 +282,34 @@ void test_module_locals_and_conversation_requests() {
   CHECK(nearest_result.halted == "retn");
   CHECK(nearest_machine.top().kind == ValueKind::object);
   CHECK(nearest_machine.top().object.tag == "father");
+}
+
+// const int 2; const string "abcd"; StringLeft argc 2; retn
+constexpr std::string_view kStringLeftScript =
+    "4e43532056312e304200000022040300000002040500046162636405000064022000";
+
+// const string "intro.cut"; LoadCutscene argc 1; retn
+constexpr std::string_view kLoadCutsceneScript =
+    "4e43532056312e30420000002104050009696e74726f2e63757405000287012000";
+
+void test_string_left_and_load_cutscene_requests() {
+  const auto left_bytes = from_hex(kStringLeftScript);
+  const auto left_script = dao::content::read_ncs_bytes(left_bytes, "string_left.ncs");
+  Machine left_machine(left_script, {});
+  left_machine.set_state(GameState{});
+  const auto left_result = left_machine.run(left_bytes);
+  CHECK(left_result.halted == "retn");
+  CHECK(left_machine.top().kind == ValueKind::text);
+  CHECK(left_machine.top().text == "ab");
+
+  const auto cut_bytes = from_hex(kLoadCutsceneScript);
+  const auto cut_script = dao::content::read_ncs_bytes(cut_bytes, "load_cut.ncs");
+  Machine cut_machine(cut_script, {});
+  cut_machine.set_state(GameState{});
+  const auto cut_result = cut_machine.run(cut_bytes);
+  CHECK(cut_result.halted == "retn");
+  CHECK(cut_result.cut_requests.size() == 1);
+  CHECK(cut_result.cut_requests.front().cutscene == "intro.cut");
 }
 
 void test_unary_neg_pops_one_operand() {
@@ -327,6 +370,7 @@ int main() {
     test_get_object_by_tag_answers_from_the_registry();
     test_send_game_event_records_the_call();
     test_module_locals_and_conversation_requests();
+    test_string_left_and_load_cutscene_requests();
     test_unary_neg_pops_one_operand();
     test_do_area_transition_records_area_then_waypoint();
     test_placeable_action_reads_object_self_variables();

@@ -168,4 +168,5 @@
   X(161, activate_save_row) \
   X(162, activate_exit_choice) \
   X(163, activate_name_choice) \
-  X(164, finish_standalone_cut)
+  X(164, finish_standalone_cut) \
+  X(165, module_variables)

@@ -17,10 +17,10 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-25 after phase 58)
+## Current numbers (verified 2026-12-25 after phase 59)
 
-- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 46/46 (~0.53 s, includes `platform` and the new `origins` test).
-- Python oracle: `.venv/bin/pytest -q`: 488 passed, 17 skipped (~4.9 s).
+- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 46/46 (~0.61 s, includes `platform` and the new `origins` test).
+- Python oracle: `.venv/bin/pytest -q`: 490 passed, 17 skipped (~4.5 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -174,14 +174,13 @@ pause menu) and remain documented in the phase files.
 
 ## Next Move
 
-1. Wire trigger/placeable scripts to the shared module-local table and execute
-   the remaining caller-progression scripts (`sp_module_start.ncs` module
-   start / cut caller parameters) instead of seeding cut locals by
-   `--script-var`; then add Dalish Elf / City Elf intro cuts and opening talks
-   (`bed100ar_forest_clearing`, `bec110ar_players_house`) and combine new-game
-   intro passes where possible to avoid extra area loads.
-2. Close phase 46 follow-ups: creature health persistence, journal/codex side
-   effects of `SetPlotFlag`, and launcher save-path options.
+1. Close phase 46 follow-ups: creature health persistence, journal/codex side
+   effects of `SetPlotFlag`/`SetStoryPlot`, launcher save-path options, and a
+   new-game session-state carry between viewer passes (so flags written by the
+   intro-cut pass and module locals survive into gameplay without a base save).
+2. Combine new-game intro passes where possible to avoid loading the area once per
+   cut/gameplay pass, and launch area-script `LoadCutscene` requests in gameplay
+   instead of only logging them.
 3. Script VM remaining subset: model arrays/teams properly where shipped
    scripts rely on them, and handle more of the dialogue/ambient routine set.
 
@@ -196,14 +195,16 @@ and next checks. Additional open items:
   index 0); only the chargen plot GUID is set above flag bits, flags above 127
   are host-computed; only `zz_return_false` condition script is handled;
   seen/used lines, fast-path reply reorder and `SkipLine` waits are not
-  modelled. Dialogue script actions, area load events and cut end scripts now
-  execute (phase 58); trigger/placeable scripts still lack module locals and
-  `sp_module_start.ncs` is not executed.
-- Gameplay labels: Dalish Elf / City Elf intro cuts and opening talks are not
-  wired yet (their areas are now GDA-correct). Non-cut `HasVO` from the VO bank
-  is not read; participant ambient pattern restore, facial/lipsync participant
-  state and action-clip continuity across lines remain open. Raw `<desc>` /
-  `<DogName/?>` / `<act>` markup can still appear in subtitles or choices.
+  modelled. Dialogue script actions, area load events, cut end scripts,
+  trigger/placeable scripts, `sp_module_start.ncs` and Dalish/City origin
+  wiring now execute (phases 58–59); area-script `LoadCutscene` requests during
+  gameplay are logged only, and cut plot flags are not yet carried between
+  separate new-game viewer passes without a base save.
+- Gameplay labels: Dalish/City intro cuts and opening talks are wired (phase
+  59); non-cut `HasVO` from the VO bank is not read; participant ambient pattern
+  restore, facial/lipsync participant state and action-clip continuity across
+  lines remain open. Raw `<desc>` / `<DogName/?>` / `<act>` markup can still
+  appear in subtitles or choices.
 - Dialogue UX: hover pick is an AABB ray rather than the engine cursor/physics pick;
   name height is fixed at 1.85 m; only digits select replies; floaty health bars/
   flags are not drawn; ambient playback is not played; no hostility selection for

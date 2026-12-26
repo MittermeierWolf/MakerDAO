@@ -170,6 +170,22 @@ ABS_INT = 26
 SET_EFFECT_INTEGER = 684
 SET_EFFECT_CREATOR = 613
 GET_TEAM = 808
+LOAD_CUTSCENE = 647
+PRELOAD_CHARGEN = 390
+READ_INI_ENTRY = 809
+STRING_LEFT = 100
+STRING_RIGHT = 99
+SET_STORY_PLOT = 750
+SET_WORLD_MAP_PRIMARY = 755
+GET_ITEM_IN_EQUIP_SLOT = 401
+GET_ITEM_POSSESSED_BY = 675
+EQUIP_ITEM = 392
+GET_EFFECT_INTEGER = 683
+SET_PLACEABLE_HEALTH = 234
+GET_MAX_HEALTH = 235
+PRINT_RESOURCE = 733
+IS_PERCEIVING_HOSTILES = 164
+DESTROY_OBJECT = 214
 CLEAR_AMBIENT_DIALOGS = 626
 SET_CREATURE_PROPERTY = 740
 
@@ -183,7 +199,8 @@ VOID_ROUTINES = frozenset({
     APPLY_EFFECT_VISUAL_EFFECT, DISPLAY_STATUS_MESSAGE, DISPLAY_FLOATY_MESSAGE,
     DISPLAY_PORTRAIT_MESSAGE, SET_LOCAL_FLOAT, DO_AUTOSAVE, CLEAR_ALL_COMMANDS,
     REVEAL_CURRENT_MAP, SET_OBJECT_INTERACTIVE, WARNING, SET_COMMAND_FLOAT,
-    ADD_COMMAND, SET_AI_LEVEL, SET_CREATURE_PROPERTY,
+    ADD_COMMAND, SET_AI_LEVEL, SET_CREATURE_PROPERTY, PRELOAD_CHARGEN, LOAD_CUTSCENE,
+    SET_STORY_PLOT, SET_WORLD_MAP_PRIMARY, SET_PLACEABLE_HEALTH, PRINT_RESOURCE, DESTROY_OBJECT,
 })
 
 ROUTINE_NAMES = {
@@ -379,6 +396,8 @@ class ExecutionResult:
     transitions: list[tuple[str, str]] = field(default_factory=list)
     # ``BeginConversation(oInitiator, oTarget, rDialogFile)`` requests: host opens it.
     conversations: list[tuple[str, str, str]] = field(default_factory=list)
+    # ``LoadCutscene(rCutscene, oPlayer, bPlayImmediately, ...)`` requests.
+    cut_requests: list[tuple[str, str, int]] = field(default_factory=list)
     halted: str = "end"
     stopped_at: int = 0
 
@@ -888,6 +907,41 @@ class Machine:
         if routine == FABS:
             value = arguments[0] if arguments else Value(TYPE_FLOAT, 0.0)
             return Value(TYPE_FLOAT, abs(float(value.data)) if isinstance(value.data, (int, float)) else 0.0)
+        if routine in (SET_STORY_PLOT, SET_WORLD_MAP_PRIMARY, SET_PLACEABLE_HEALTH,
+                       PRINT_RESOURCE):
+            return _int(0)
+        if routine == DESTROY_OBJECT:
+            return _int(0)
+        if routine in (GET_ITEM_IN_EQUIP_SLOT, GET_ITEM_POSSESSED_BY):
+            return Value(TYPE_OBJECT, ObjectRef())
+        if routine in (EQUIP_ITEM, GET_EFFECT_INTEGER, GET_MAX_HEALTH, IS_PERCEIVING_HOSTILES):
+            return _int(0)
+        if routine in (STRING_LEFT, STRING_RIGHT):
+            text = str(arguments[0].data) if arguments else ""
+            count = int(arguments[1].data) if len(arguments) > 1 and isinstance(arguments[1].data, (int, float)) else 0
+            if count <= 0:
+                return _text("")
+            return _text(text[:count] if routine == STRING_LEFT else text[-count:])
+        if routine == READ_INI_ENTRY:
+            # The user settings ini is outside the read-only install; absent keys read
+            # empty like IniFile::ReadIniString failing.
+            return _text("")
+        if routine == PRELOAD_CHARGEN:
+            return _int(0)
+        if routine == LOAD_CUTSCENE:
+            cut = ""
+            player = ""
+            immediate = 0
+            for arg in arguments:
+                if not cut and isinstance(arg.data, str) and arg.data and arg.kind in (TYPE_STRING, TYPE_RESOURCE):
+                    cut = arg.data
+            if len(arguments) > 1 and arguments[1].kind == TYPE_OBJECT and isinstance(arguments[1].data, ObjectRef):
+                player = arguments[1].data.tag
+            if len(arguments) > 2 and isinstance(arguments[2].data, (int, float)):
+                immediate = int(arguments[2].data)
+            if cut:
+                self.result.cut_requests.append((cut, player, immediate))
+            return _int(0)
         if routine == HAS_DEATH_EFFECT:
             return _int(0)
         if routine == RESOURCE_TO_STRING:
@@ -1047,9 +1101,13 @@ class Machine:
                 # index 0 of the GetNearestObjectsByTag match list, which the runtime
                 # represents as the first matching object reference already on the slot.
                 offset_bytes = struct.unpack_from(">i", data, start + 2)[0]
+                # The operand is relative to SP *with the index still on the stack*;
+                # indexing at 2599 in the shared UT_Talk helper stores the array in
+                # the slot just below the index.
+                base_sp = self.sp
                 index_value = self._pop()
                 index = int(index_value.data) if isinstance(index_value.data, (int, float)) else 0
-                slot = self.sp + offset_bytes // 4
+                slot = base_sp + offset_bytes // 4
                 if index == 0 and 0 <= slot < self.sp:
                     self._push(self.stack[slot])
                 else:

@@ -21,6 +21,7 @@ struct AreaLoadInput {
   const std::string* area_entry = nullptr;
   const dao::content::Resolution* area_resolution = nullptr;
   dao::runtime::AreaTransitionOutcome* transition = nullptr;
+  std::map<std::string, dao::content::VariableValue>* module_variables = nullptr;
 };
 
 struct AreaLoadOutput {

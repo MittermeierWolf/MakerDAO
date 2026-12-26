@@ -47,4 +47,12 @@ ScriptRunReport run_cut_end_script(const content::ResourceManager& manager,
                                    const std::shared_ptr<content::PlotState>& plots,
                                    std::map<std::string, content::VariableValue>& module_variables);
 
+/// Run ``sp_module_start.ncs`` for EVENT_TYPE_MODULE_START (19). The script sets
+/// the module locals (CUTSCENE_SET_PLOT*, PARTY_PICKER...) and records a
+/// ``LoadCutscene`` request for the universal intro cut.
+ScriptRunReport run_module_start_script(
+    const content::ResourceManager& manager, std::string_view area_name, std::string_view hero_tag,
+    const std::shared_ptr<content::PlotState>& plots,
+    std::map<std::string, content::VariableValue>& module_variables);
+
 }  // namespace dao::world

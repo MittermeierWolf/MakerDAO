@@ -136,6 +136,22 @@ constexpr std::uint16_t kClearAmbientDialogs = 626;
 constexpr std::uint16_t kSetCreatureProperty = 740;
 constexpr std::uint16_t kGetFollowerState = 399;
 constexpr std::uint16_t kSetEventInteger = 114;
+constexpr std::uint16_t kStringLeft = 100;
+constexpr std::uint16_t kStringRight = 99;
+constexpr std::uint16_t kLoadCutscene = 647;
+constexpr std::uint16_t kPreloadCharGen = 390;
+constexpr std::uint16_t kReadIniEntry = 809;
+constexpr std::uint16_t kSetStoryPlot = 750;
+constexpr std::uint16_t kSetWorldMapPrimary = 755;
+constexpr std::uint16_t kGetItemInEquipSlot = 401;
+constexpr std::uint16_t kGetItemPossessedBy = 675;
+constexpr std::uint16_t kEquipItem = 392;
+constexpr std::uint16_t kGetEffectInteger = 683;
+constexpr std::uint16_t kSetPlaceableHealth = 234;
+constexpr std::uint16_t kGetMaxHealth = 235;
+constexpr std::uint16_t kPrintResource = 733;
+constexpr std::uint16_t kIsPerceivingHostiles = 164;
+constexpr std::uint16_t kDestroyObject = 214;
 
 /// Declared-``void`` commands leave no value on the stack; pushing one shifted every
 /// later SP-relative local access (found on the real area-transition placeable script).
@@ -167,6 +183,13 @@ constexpr std::uint16_t kSetEventInteger = 114;
     case kAddCommand:
     case kSetAiLevel:
     case kSetCreatureProperty:
+    case kLoadCutscene:
+    case kPreloadCharGen:
+    case kSetStoryPlot:
+    case kSetWorldMapPrimary:
+    case kSetPlaceableHealth:
+    case kPrintResource:
+    case kDestroyObject:
       return true;
     default:
       return false;
@@ -1224,6 +1247,51 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   if (routine == kSetEventInteger) {
     return !arguments.empty() ? arguments[0] : make_event(GameEvent{});
   }
+  if (routine == kReadIniEntry) {
+    // DragonAge.ini is a user-settings file outside the read-only install; keys read
+    // empty when the file is absent, which is the fresh-install default.
+    return make_text("");
+  }
+  if (routine == kStringLeft || routine == kStringRight) {
+    const Value source = argument(0);
+    const std::string text = source.kind == ValueKind::text ? source.text : std::string();
+    const auto count = static_cast<std::int64_t>(as_int(argument(1)));
+    if (count <= 0) {
+      return make_text("");
+    }
+    const auto n = static_cast<std::size_t>(count);
+    return make_text(routine == kStringLeft ? text.substr(0, n)
+                                            : text.substr(text.size() > n ? text.size() - n : 0));
+  }
+  if (routine == kLoadCutscene) {
+    CutRequest request;
+    for (const auto& item : arguments) {
+      if (request.cutscene.empty() && item.kind == ValueKind::text && !item.text.empty()) {
+        request.cutscene = item.text;
+      }
+    }
+    if (arguments.size() > 1 && arguments[1].kind == ValueKind::object) {
+      request.player = arguments[1].object.tag;
+    }
+    if (arguments.size() > 2) {
+      request.immediate = static_cast<std::int32_t>(as_int(arguments[2]));
+    }
+    if (!request.cutscene.empty()) {
+      result_.cut_requests.push_back(std::move(request));
+    }
+    return make_int(0);
+  }
+  if (routine == kPreloadCharGen || routine == kSetStoryPlot || routine == kSetWorldMapPrimary ||
+      routine == kSetPlaceableHealth || routine == kPrintResource || routine == kDestroyObject) {
+    return make_int(0);
+  }
+  if (routine == kGetItemInEquipSlot || routine == kGetItemPossessedBy) {
+    return make_object(ObjectRef{});
+  }
+  if (routine == kEquipItem || routine == kGetEffectInteger || routine == kGetMaxHealth ||
+      routine == kIsPerceivingHostiles) {
+    return make_int(0);
+  }
   if (routine == kUtGetNearestObjectByTag) {
     const Value tag_value = argument(1);
     const std::string tag = tag_value.kind == ValueKind::text ? tag_value.text : std::string();
@@ -1408,12 +1476,14 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
       // array's stack slot; all other indices read as 0.
     } else if (opcode == kOpReadarray) {
       const auto offset_bytes = read_i32(data, start + 2);
+      // The operand is relative to SP with the index still on the stack.
+      const std::int64_t base_sp = sp_;
       const Value index_value = pop();
       const auto index =
           (index_value.kind == ValueKind::integer || index_value.kind == ValueKind::floating)
               ? as_int(index_value)
               : 0;
-      const std::int64_t slot = sp_ + offset_bytes / 4;
+      const std::int64_t slot = base_sp + offset_bytes / 4;
       if (index == 0 && slot >= 0 && slot < sp_) {
         push(stack_[static_cast<std::size_t>(slot)]);
       } else {
