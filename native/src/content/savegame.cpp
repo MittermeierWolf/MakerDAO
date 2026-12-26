@@ -1226,7 +1226,8 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kPartyMoney, 5),
       raw_child(kPartyPlotManager, 14, gff4::kFlagStruct),
   };
-  templates[14].raw = {raw_child(kPlotList, 15, gff4::kFlagList | gff4::kFlagStruct)};
+  templates[14].raw = {raw_child(kPlotList, 15, gff4::kFlagList | gff4::kFlagStruct),
+                       raw_scalar(kJournalUnreadCodexList, 14, gff4::kFlagList)};
   templates[15].raw = {
       raw_scalar(kPlotGuid, 14),  raw_scalar(kPlotFlags1, 4), raw_scalar(kPlotFlags2, 4),
       raw_scalar(kPlotFlags3, 4), raw_scalar(kPlotFlags4, 4),
@@ -1573,6 +1574,127 @@ struct PatchContext {
       }
     }
   }
+  static void put_u32_blob(std::vector<std::byte>& blob, std::size_t offset, std::uint32_t value) {
+    for (std::size_t index = 0; index < 4; ++index) {
+      blob[offset + index] = std::byte{static_cast<unsigned char>((value >> (8 * index)) & 0xFFU)};
+    }
+  }
+
+  std::uint32_t append_blob(const std::vector<std::byte>& blob) {
+    const std::size_t start = buffer.size();
+    buffer.insert(buffer.end(), blob.begin(), blob.end());
+    return static_cast<std::uint32_t>(start - document.header.data_offset);
+  }
+
+  std::uint32_t append_string(const std::string& value) {
+    if (value.empty()) {
+      return 0xFFFFFFFFU;
+    }
+    const auto units = utf8_to_utf16_units(value);
+    std::vector<std::byte> blob(4 + units.size() * 2, std::byte{0});
+    put_u32_blob(blob, 0, static_cast<std::uint32_t>(units.size()));
+    for (std::size_t index = 0; index < units.size(); ++index) {
+      blob[4 + index * 2] = std::byte{static_cast<unsigned char>(units[index] & 0xFFU)};
+      blob[4 + index * 2 + 1] = std::byte{static_cast<unsigned char>((units[index] >> 8) & 0xFFU)};
+    }
+    return append_blob(blob);
+  }
+
+  void put_pointer_at(const gff4::Struct4& target, std::uint32_t label, std::uint32_t value,
+                      std::size_t extra = 0) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr) {
+      return;
+    }
+    const std::size_t offset = static_cast<std::size_t>(target.position) + decl->offset + extra;
+    if (offset + 4 > buffer.size()) {
+      return;
+    }
+    std::vector<std::byte> raw(4, std::byte{0});
+    put_u32_blob(raw, 0, value);
+    for (std::size_t index = 0; index < 4; ++index) {
+      buffer[offset + index] = raw[index];
+    }
+  }
+
+  void write_string_field(const gff4::Struct4& target, std::uint32_t label,
+                          const std::string& value) {
+    put_pointer_at(target, label, append_string(value));
+  }
+
+  void write_tlk_field(const gff4::Struct4& target, std::uint32_t label, std::uint32_t strref,
+                       const std::string& text) {
+    put_pointer_at(target, label, strref);
+    put_pointer_at(target, label, append_string(text), 4);
+  }
+
+  void write_string_list(const gff4::Struct4& target, std::uint32_t label,
+                         const std::vector<std::string>& values) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr) {
+      return;
+    }
+    std::uint32_t pointer = 0xFFFFFFFFU;
+    if (!values.empty()) {
+      std::vector<std::byte> block(4 + values.size() * 4, std::byte{0});
+      put_u32_blob(block, 0, static_cast<std::uint32_t>(values.size()));
+      for (std::size_t index = 0; index < values.size(); ++index) {
+        put_u32_blob(block, 4 + index * 4, append_string(values[index]));
+      }
+      pointer = append_blob(block);
+    }
+    put_pointer_at(target, label, pointer);
+  }
+
+  void write_journal_list(const gff4::Struct4& target, std::uint32_t label,
+                          const std::vector<SavedJournalEntry>& entries) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr) {
+      return;
+    }
+    std::uint32_t pointer = 0xFFFFFFFFU;
+    if (!entries.empty()) {
+      const auto& entry_template = document.template_by_index(decl->type);
+      std::vector<std::byte> block(4 + entries.size() * entry_template.size, std::byte{0});
+      put_u32_blob(block, 0, static_cast<std::uint32_t>(entries.size()));
+      for (std::size_t index = 0; index < entries.size(); ++index) {
+        const auto& entry = entries[index];
+        const std::size_t base = 4 + index * entry_template.size;
+        for (const auto& field_decl : entry_template.fields) {
+          const std::size_t at = base + field_decl.offset;
+          if (field_decl.type == 14) {
+            std::string value;
+            if (field_decl.label == kJournalParentPlot) {
+              value = entry.parent_plot;
+            } else if (field_decl.label == kJournalResRef) {
+              value = entry.resref;
+            } else if (field_decl.label == kJournalAreaTag) {
+              value = entry.area_tag;
+            } else if (field_decl.label == kJournalQuestGroup) {
+              value = entry.group_name;
+            } else if (field_decl.label == kJournalOfferId) {
+              value = entry.offer_id;
+            }
+            put_u32_blob(block, at, append_string(value));
+          } else if (field_decl.type == 17) {
+            const std::uint32_t strref =
+                field_decl.label == kJournalTitle ? entry.title_strref : entry.text_strref;
+            const std::string& value = field_decl.label == kJournalTitle ? entry.title : entry.text;
+            put_u32_blob(block, at, strref);
+            put_u32_blob(block, at + 4, append_string(value));
+          } else if (field_decl.type == 0 && field_decl.label == kJournalQuestCompleted &&
+                     at < block.size()) {
+            block[at] = std::byte{static_cast<unsigned char>(entry.completed ? 1 : 0)};
+          } else if (field_decl.type == 0 && field_decl.label == kJournalQuestUpdated &&
+                     at < block.size()) {
+            block[at] = std::byte{static_cast<unsigned char>(entry.updated ? 1 : 0)};
+          }
+        }
+      }
+      pointer = append_blob(block);
+    }
+    put_pointer_at(target, label, pointer);
+  }
 };
 
 }  // namespace
@@ -1704,6 +1826,31 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
       context.put_int(raw, kObjectRank, saved.rank);
       context.put_int(raw, kCreatureGroup, saved.group_id);
       context.put_int(raw, kCreatureTeam, saved.team_id);
+    }
+  }
+  const auto base_save = parse_save_bytes(base, save.metadata);
+  const bool journal_changed =
+      save.journal_active != base_save.journal_active ||
+      save.journal_completed != base_save.journal_completed ||
+      save.journal_story_plot != base_save.journal_story_plot ||
+      save.journal_story_text != base_save.journal_story_text ||
+      save.journal_story_text_strref != base_save.journal_story_text_strref ||
+      save.unread_codex != base_save.unread_codex;
+  if (journal_changed) {
+    if (const auto* campaign = field_struct(&root, kCampaign); campaign != nullptr) {
+      if (const auto* journal = field_struct(campaign, kCampaignJournal); journal != nullptr) {
+        context.write_journal_list(*journal, kJournalActiveList, save.journal_active);
+        context.write_journal_list(*journal, kJournalCompleteList, save.journal_completed);
+        context.write_string_field(*journal, kJournalStoryPlot, save.journal_story_plot);
+        context.write_tlk_field(*journal, kJournalStoryText, save.journal_story_text_strref,
+                                save.journal_story_text);
+      }
+    }
+    if (party != nullptr) {
+      if (const auto* plot_manager = field_struct(party, kPartyPlotManager);
+          plot_manager != nullptr) {
+        context.write_string_list(*plot_manager, kJournalUnreadCodexList, save.unread_codex);
+      }
     }
   }
   return buffer;

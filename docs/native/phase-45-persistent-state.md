@@ -188,7 +188,8 @@ explicit.
 - Runtime journal/codex/destination side effects of `SetPlotFlag`/
   `SetStoryPlot` are modelled in memory (phase 65); active/completed journal
   entries and story text serialize/restore in from-scratch saves (phase 66),
-  while patch-save resizing and the journal UI remain open.
+  and patch saves resize journal/unread lists/strings in place by appending
+  blocks (phase 69); the journal UI and destination/group lists remain open.
 - Real-save CRS1 stats health read/write works (phase 67); from-scratch saves
   emit a minimal CRS1 health entry (phase 68).
 - Save/load of the running area is still to do.

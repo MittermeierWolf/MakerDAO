@@ -124,6 +124,8 @@ struct SavedJournalEntry {
   bool completed = false;
   std::string group_name;
   bool updated = false;
+
+  bool operator==(const SavedJournalEntry&) const = default;
 };
 
 struct SaveGame {
@@ -160,8 +162,10 @@ struct SaveGame {
 
 /// Patch gameplay values from ``save`` into an existing GFF4 save byte buffer.
 /// Keeps the base save's templates/layout and all untouched fields; a model
-/// read unchanged from the same base round-trips byte-for-byte.  String
-/// changes (name/tag) and new plot entries are not supported yet.
+/// read unchanged from the same base round-trips byte-for-byte.  Changing
+/// strings and resizing journal/unread lists appends new blocks at the end of
+/// the data section (phase 69); plot entries and other resizing fields are not
+/// supported yet.
 [[nodiscard]] std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base,
                                                       const SaveGame& save);
 

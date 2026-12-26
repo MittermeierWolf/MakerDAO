@@ -128,8 +128,8 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
     }
     return value;
   };
-  CHECK(payload.size() == 1840);
-  CHECK(fnv64(payload) == 0x31415C78F8636AF1ULL);
+  CHECK(payload.size() == 1856);
+  CHECK(fnv64(payload) == 0xD91FC22F8AF870B9ULL);
   CHECK(meta_bytes.size() == 346);
   CHECK(fnv64(meta_bytes) == 0xC1EECDD1BACF2F5BULL);
   const auto parsed = dao::content::parse_save_bytes(payload, metadata);
@@ -141,6 +141,73 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
   const auto parsed_meta = dao::content::SaveMetadata::parse_bytes(meta_bytes, "memory");
   CHECK(parsed_meta.save_name == "Name" && parsed_meta.level == 2 && parsed_meta.background == 5 &&
         parsed_meta.description == "Story");
+}
+
+void test_patch_resizes_journal_and_unread_codex_on_fresh_save() {
+  auto initial = manual_save();
+  initial.unread_codex.clear();
+  dao::content::SavedJournalEntry first;
+  first.resref = "quest_one";
+  first.title = "Test Quest";
+  first.title_strref = 7001;
+  first.text = "Find the thing";
+  first.text_strref = 9002;
+  first.area_tag = "area1";
+  first.offer_id = "offer1";
+  first.updated = true;
+  initial.journal_active = {first};
+  const auto base = dao::content::build_save_bytes(initial);
+  CHECK(dao::content::patch_save_bytes(base, initial) == base);
+
+  dao::content::SavedJournalEntry second;
+  second.resref = "quest_two";
+  second.title = "Second Quest";
+  second.title_strref = 7003;
+  second.text = "More work";
+  second.text_strref = 9004;
+  second.parent_plot = "group";
+  second.area_tag = "area2";
+  second.offer_id = "offer2";
+  second.group_name = "group";
+  dao::content::SavedJournalEntry completed;
+  completed.resref = "quest_zero";
+  completed.title = "Old Quest";
+  completed.title_strref = 7002;
+  completed.text = "Done";
+  completed.text_strref = 9003;
+  completed.parent_plot = "group";
+  completed.completed = true;
+  completed.group_name = "group";
+  auto target = initial;
+  target.journal_active = {first, second};
+  target.journal_completed = {completed};
+  target.journal_story_plot = "story_plot";
+  target.journal_story_text = "Chapter One";
+  target.journal_story_text_strref = 9001;
+  target.unread_codex = {"codex_a", "codex_b"};
+  const auto patched = dao::content::patch_save_bytes(base, target);
+  const auto fnv64 = [](const std::vector<std::byte>& data) {
+    std::uint64_t hash = 0xCBF29CE484222325ULL;
+    for (const std::byte byte : data) {
+      hash ^= std::to_integer<std::uint8_t>(byte);
+      hash *= 0x100000001B3ULL;
+    }
+    return hash;
+  };
+  CHECK(patched.size() == 2578);
+  CHECK(fnv64(patched) == 0x54E12DC38A8C2E0AULL);
+  const auto reparsed = dao::content::parse_save_bytes(patched);
+  CHECK(reparsed.journal_active.size() == 2);
+  CHECK(reparsed.journal_active[0] == first);
+  CHECK(reparsed.journal_active[1] == second);
+  CHECK(reparsed.journal_completed.size() == 1);
+  CHECK(reparsed.journal_completed[0] == completed);
+  CHECK(reparsed.journal_story_plot == "story_plot");
+  CHECK(reparsed.journal_story_text == "Chapter One");
+  CHECK(reparsed.journal_story_text_strref == 9001);
+  const std::vector<std::string> expected_codex = {"codex_a", "codex_b"};
+  CHECK(reparsed.unread_codex == expected_codex);
+  CHECK(dao::content::patch_save_bytes(patched, reparsed) == patched);
 }
 
 void test_from_scratch_creature_health_uses_crs1_stats() {
@@ -237,6 +304,7 @@ void test_journal_entries_round_trip_from_scratch() {
 int main() {
   return dao::test::run("savegame", [] {
     test_canonical_lines();
+    test_patch_resizes_journal_and_unread_codex_on_fresh_save();
     test_from_scratch_creature_health_uses_crs1_stats();
     test_journal_entries_round_trip_from_scratch();
     test_plot_words_and_missing_area();

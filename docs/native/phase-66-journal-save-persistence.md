@@ -34,10 +34,10 @@ DAODecomp `Journal::WriteToSave` / `Journal::ReadFromSave` and the real
 
 ## Limits kept explicit
 
-- `patch_save_bytes` only patches existing structures and cannot resize journal
-  lists or add strings, so runtime journal changes made after loading an
-  existing retail save are not written back yet; only from-scratch saves carry
-  the live journal state.
+- `patch_save_bytes` now resizes active/completed journal lists, story text
+  and unread codex by appending GFF4 blocks (phase 69); unchanged models stay
+  byte-identical. From-scratch unread codex values are still not emitted, and
+  destination/conversation/orphan/group lists are not modelled.
 - Journal destination lists (16513), conversation records (16516), orphan list
   (16522), plot groups (16525), area display/Journal UI and from-scratch unread
   codex serialization remain open.
