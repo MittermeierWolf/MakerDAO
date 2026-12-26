@@ -124,6 +124,33 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
       }
       save_game.plot_flags.push_back(std::move(saved));
     }
+    auto convert_journal = [](const std::vector<dao::content::JournalEntry>& entries,
+                              bool completed) {
+      std::vector<dao::content::SavedJournalEntry> result;
+      result.reserve(entries.size());
+      for (const auto& entry : entries) {
+        dao::content::SavedJournalEntry item;
+        item.resref = entry.resref;
+        item.title = entry.title;
+        item.title_strref = entry.title_strref;
+        item.text = entry.text;
+        item.text_strref = entry.text_strref;
+        item.parent_plot = entry.parent_plot;
+        item.area_tag = entry.area_tag;
+        item.offer_id = entry.offer_id;
+        item.completed = completed || entry.completed;
+        item.group_name = entry.group_name;
+        item.updated = entry.updated;
+        result.push_back(std::move(item));
+      }
+      return result;
+    };
+    save_game.journal_active = convert_journal(plot_state->journal.active, false);
+    save_game.journal_completed = convert_journal(plot_state->journal.completed, true);
+    save_game.journal_story_plot = plot_state->journal.story_plot;
+    save_game.journal_story_text = plot_state->journal.story_text;
+    save_game.journal_story_text_strref = plot_state->journal.story_text_strref;
+    save_game.unread_codex = plot_state->journal.unread_codex();
   }
   save_game.player.position = {player_x, player_y, player_z};
   save_game.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5), std::cos(player_yaw * 0.5)};

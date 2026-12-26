@@ -13,7 +13,6 @@
 
 namespace {
 
-
 dao::content::SaveGame manual_save() {
   dao::content::SaveGame save;
   save.version_build = 13263;
@@ -37,15 +36,8 @@ dao::content::SaveGame manual_save() {
   dao::content::SavedArea area;
   area.resref = "test_area";
   area.object_id = 5;
-  area.placeables.push_back({"test_door",
-                             {4.0, 5.0, 6.0},
-                             {0.0, 0.0, 0.0, 1.0},
-                             10,
-                             2,
-                             true,
-                             true,
-                             "",
-                             false});
+  area.placeables.push_back(
+      {"test_door", {4.0, 5.0, 6.0}, {0.0, 0.0, 0.0, 1.0}, 10, 2, true, true, "", false});
   area.area_map = {1, 0, 1};
   area.rooms_viewed = {3};
   save.areas.push_back(area);
@@ -136,8 +128,8 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
     }
     return value;
   };
-  CHECK(payload.size() == 1516);
-  CHECK(fnv64(payload) == 0x53229D0EDBF119C3ULL);
+  CHECK(payload.size() == 1736);
+  CHECK(fnv64(payload) == 0x92D3487D4ADA5C6DULL);
   CHECK(meta_bytes.size() == 346);
   CHECK(fnv64(meta_bytes) == 0xC1EECDD1BACF2F5BULL);
   const auto parsed = dao::content::parse_save_bytes(payload, metadata);
@@ -146,10 +138,75 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
   CHECK(parsed.player.name == "Tester" && parsed.player.object_id == 42);
   CHECK(parsed.area().resref == "test_area" && parsed.area().placeables.size() == 1);
   CHECK(parsed.plot_flags.size() == 2 && parsed.plot_flags[0].guid == "AAAA");
-  const auto parsed_meta =
-      dao::content::SaveMetadata::parse_bytes(meta_bytes, "memory");
-  CHECK(parsed_meta.save_name == "Name" && parsed_meta.level == 2 &&
-        parsed_meta.background == 5 && parsed_meta.description == "Story");
+  const auto parsed_meta = dao::content::SaveMetadata::parse_bytes(meta_bytes, "memory");
+  CHECK(parsed_meta.save_name == "Name" && parsed_meta.level == 2 && parsed_meta.background == 5 &&
+        parsed_meta.description == "Story");
+}
+
+void test_journal_entries_round_trip_from_scratch() {
+  auto save = manual_save();
+  save.unread_codex.clear();
+  dao::content::SavedJournalEntry active;
+  active.resref = "quest_one";
+  active.title = "Test Quest";
+  active.title_strref = 7001;
+  active.text = "Find the thing";
+  active.text_strref = 9002;
+  active.area_tag = "area1";
+  active.offer_id = "offer1";
+  active.updated = true;
+  dao::content::SavedJournalEntry completed;
+  completed.resref = "quest_zero";
+  completed.title = "Old Quest";
+  completed.title_strref = 7002;
+  completed.text = "Done";
+  completed.text_strref = 9003;
+  completed.parent_plot = "group";
+  completed.completed = true;
+  completed.group_name = "group";
+  save.journal_active = {active};
+  save.journal_completed = {completed};
+  save.journal_story_plot = "story_plot";
+  save.journal_story_text = "Chapter One";
+  save.journal_story_text_strref = 9001;
+  const auto payload = dao::content::build_save_bytes(save);
+  const auto parsed = dao::content::parse_save_bytes(payload);
+  CHECK(parsed.journal_active.size() == 1);
+  CHECK(parsed.journal_active.front().resref == "quest_one");
+  CHECK(parsed.journal_active.front().title == "Test Quest");
+  CHECK(parsed.journal_active.front().title_strref == 7001);
+  CHECK(parsed.journal_active.front().text == "Find the thing");
+  CHECK(parsed.journal_active.front().text_strref == 9002);
+  CHECK(parsed.journal_active.front().area_tag == "area1");
+  CHECK(parsed.journal_active.front().offer_id == "offer1");
+  CHECK(parsed.journal_active.front().updated);
+  CHECK(parsed.journal_completed.size() == 1);
+  CHECK(parsed.journal_completed.front().resref == "quest_zero");
+  CHECK(parsed.journal_completed.front().completed);
+  CHECK(parsed.journal_completed.front().group_name == "group");
+  CHECK(parsed.journal_story_plot == "story_plot");
+  CHECK(parsed.journal_story_text == "Chapter One");
+  CHECK(parsed.journal_story_text_strref == 9001);
+  const auto lines = parsed.canonical_lines();
+  bool saw_active = false;
+  bool saw_completed = false;
+  bool saw_story = false;
+  for (const auto& line : lines) {
+    if (line ==
+        "JOURNAL\t0\tquest_one\t7001\tTest Quest\t9002\tFind the thing\t\tarea1\t"
+        "offer1\t\t1") {
+      saw_active = true;
+    }
+    if (line == "JOURNAL\t1\tquest_zero\t7002\tOld Quest\t9003\tDone\tgroup\t\t\tgroup\t0") {
+      saw_completed = true;
+    }
+    if (line == "STORY\tstory_plot\t9001\tChapter One") {
+      saw_story = true;
+    }
+  }
+  CHECK(saw_active);
+  CHECK(saw_completed);
+  CHECK(saw_story);
 }
 
 }  // namespace
@@ -157,6 +214,7 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
 int main() {
   return dao::test::run("savegame", [] {
     test_canonical_lines();
+    test_journal_entries_round_trip_from_scratch();
     test_plot_words_and_missing_area();
     test_fresh_save_writer_roundtrip_and_cross_language_digest();
   });

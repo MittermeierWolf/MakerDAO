@@ -10,6 +10,7 @@ import pytest
 from dao_port.savegame import (
     CharacterXml,
     SavedArea,
+    SavedJournalEntry,
     SavedPlaceable,
     SavedPlayer,
     SavedPlotFlag,
@@ -103,6 +104,43 @@ def test_canonical_lines_define_settled_order_and_fields():
         "PLACEABLE\ttest_door\t4.000000,5.000000,6.000000\t"
         "0.000000,0.000000,0.000000,1.000000\t10\t2\t1\t1\t\t0"
     )
+
+
+def test_journal_entries_round_trip_from_scratch():
+    active = SavedJournalEntry(
+        resref="quest_one", title="Test Quest", title_strref=7001, text="Find the thing",
+        text_strref=9002, parent_plot="", area_tag="area1", offer_id="offer1",
+        completed=False, group_name="", updated=True,
+    )
+    completed = SavedJournalEntry(
+        resref="quest_zero", title="Old Quest", title_strref=7002, text="Done",
+        text_strref=9003, parent_plot="group", area_tag="", offer_id="",
+        completed=True, group_name="group", updated=False,
+    )
+    save = replace(
+        _manual_save(),
+        journal_active=(active,),
+        journal_completed=(completed,),
+        journal_story_plot="story_plot",
+        journal_story_text="Chapter One",
+        journal_story_text_strref=9001,
+    )
+    payload = build_save_bytes(save)
+    parsed = parse_save_bytes(payload)
+    assert parsed.journal_active == (active,)
+    assert parsed.journal_completed == (completed,)
+    assert parsed.journal_story_plot == "story_plot"
+    assert parsed.journal_story_text == "Chapter One"
+    assert parsed.journal_story_text_strref == 9001
+    lines = parsed.canonical_lines()
+    assert (
+        "JOURNAL\t0\tquest_one\t7001\tTest Quest\t9002\tFind the thing\t\tarea1\toffer1\t\t1"
+        in lines
+    )
+    assert (
+        "JOURNAL\t1\tquest_zero\t7002\tOld Quest\t9003\tDone\tgroup\t\t\tgroup\t0" in lines
+    )
+    assert "STORY\tstory_plot\t9001\tChapter One" in lines
 
 
 def test_rejects_non_save_payload():
@@ -315,9 +353,9 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
     )
     payload = build_save_bytes(save)
     meta_bytes = build_metadata_bytes(metadata)
-    assert len(payload) == 1516
+    assert len(payload) == 1736
     assert hashlib.sha256(payload).hexdigest() == (
-        "d4e8f4694c28a31d12b8cc604733678005639de0c3dd2d17edf87dafa640fcfc"
+        "c678f92e4375d028a2ec69f4be6077d2ff0c991c23b9ddb7270f64e6960bc7dc"
     )
     assert len(meta_bytes) == 346
     assert hashlib.sha256(meta_bytes).hexdigest() == (
@@ -337,5 +375,5 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
             value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
         return value
 
-    assert fnv64(payload) == 0x53229D0EDBF119C3
+    assert fnv64(payload) == 0x92D3487D4ADA5C6D
     assert fnv64(meta_bytes) == 0xC1EECDD1BACF2F5B

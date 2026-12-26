@@ -70,6 +70,20 @@ PLOT_FLAGS_2 = 16404
 PLOT_FLAGS_3 = 16405
 PLOT_FLAGS_4 = 16406
 JOURNAL_UNREAD_CODEX_LIST = 16521
+CAMPAIGN_JOURNAL = 16504
+JOURNAL_ACTIVE_LIST = 16505
+JOURNAL_COMPLETE_LIST = 16506
+JOURNAL_TITLE = 16507
+JOURNAL_TEXT = 16508
+JOURNAL_PARENT_PLOT = 16509
+JOURNAL_RESREF = 16510
+JOURNAL_STORY_PLOT = 16510
+JOURNAL_STORY_TEXT = 16511
+JOURNAL_AREA_TAG = 16512
+JOURNAL_QUEST_COMPLETED = 16523
+JOURNAL_QUEST_GROUP = 16524
+JOURNAL_QUEST_UPDATED = 16540
+JOURNAL_OFFER_ID = 16541
 
 # Campaign / version.
 CAMPAIGN_RESOURCE = 16014
@@ -348,6 +362,21 @@ class SavedArea:
 
 
 @dataclass(frozen=True)
+class SavedJournalEntry:
+    resref: str
+    title: str
+    title_strref: int
+    text: str
+    text_strref: int
+    parent_plot: str
+    area_tag: str
+    offer_id: str
+    completed: bool
+    group_name: str
+    updated: bool
+
+
+@dataclass(frozen=True)
 class SaveGame:
     version_build: int
     version_internal: int
@@ -362,6 +391,11 @@ class SaveGame:
     unread_codex: tuple[str, ...]
     metadata: SaveMetadata | None = None
     extra_area_count: int = 0
+    journal_active: tuple[SavedJournalEntry, ...] = ()
+    journal_completed: tuple[SavedJournalEntry, ...] = ()
+    journal_story_plot: str = ""
+    journal_story_text: str = ""
+    journal_story_text_strref: int = 0
 
     @property
     def area(self) -> SavedArea:
@@ -455,6 +489,37 @@ class SaveGame:
             )
         for codex in sorted(self.unread_codex):
             lines.append(f"CODEX\t{codex}")
+        for completed, entries in ((0, self.journal_active), (1, self.journal_completed)):
+            for entry in entries:
+                lines.append(
+                    "\t".join(
+                        [
+                            "JOURNAL",
+                            str(completed),
+                            entry.resref,
+                            str(entry.title_strref),
+                            entry.title,
+                            str(entry.text_strref),
+                            entry.text,
+                            entry.parent_plot,
+                            entry.area_tag,
+                            entry.offer_id,
+                            entry.group_name,
+                            "1" if entry.updated else "0",
+                        ]
+                    )
+                )
+        if self.journal_story_plot or self.journal_story_text:
+            lines.append(
+                "\t".join(
+                    [
+                        "STORY",
+                        self.journal_story_plot,
+                        str(self.journal_story_text_strref),
+                        self.journal_story_text,
+                    ]
+                )
+            )
         for area in self.areas:
             lines.append(
                 "\t".join(
@@ -657,6 +722,32 @@ def parse_save_bytes(
     unread: list[str] = []
     if unread_field is not None and isinstance(unread_field.value, list):
         unread = [_clean(entry) for entry in unread_field.value if isinstance(entry, str)]
+    journal = _as_struct(_field(campaign, CAMPAIGN_JOURNAL))
+    def parse_journal(entries: list[gff4.Struct]) -> tuple[SavedJournalEntry, ...]:
+        out: list[SavedJournalEntry] = []
+        for entry in entries:
+            title_strref, title = _tlk(entry, JOURNAL_TITLE)
+            text_strref, text = _tlk(entry, JOURNAL_TEXT)
+            out.append(
+                SavedJournalEntry(
+                    resref=_text(entry, JOURNAL_RESREF),
+                    title=title,
+                    title_strref=title_strref,
+                    text=text,
+                    text_strref=text_strref,
+                    parent_plot=_text(entry, JOURNAL_PARENT_PLOT),
+                    area_tag=_text(entry, JOURNAL_AREA_TAG),
+                    offer_id=_text(entry, JOURNAL_OFFER_ID),
+                    completed=_int(entry, JOURNAL_QUEST_COMPLETED) != 0,
+                    group_name=_text(entry, JOURNAL_QUEST_GROUP),
+                    updated=_int(entry, JOURNAL_QUEST_UPDATED) != 0,
+                )
+            )
+        return tuple(out)
+    journal_active = parse_journal(_struct_elements(_field(journal, JOURNAL_ACTIVE_LIST)))
+    journal_completed = parse_journal(_struct_elements(_field(journal, JOURNAL_COMPLETE_LIST)))
+    story_plot = _text(journal, JOURNAL_STORY_PLOT)
+    story_strref, story_text = _tlk(journal, JOURNAL_STORY_TEXT)
     areas_structs = _struct_elements(_field(root, AREA_LIST))
     areas = tuple(_parse_area(entry) for entry in areas_structs)
     return SaveGame(
@@ -673,6 +764,11 @@ def parse_save_bytes(
         unread_codex=tuple(unread),
         metadata=metadata,
         extra_area_count=max(0, len(areas) - 1),
+        journal_active=journal_active,
+        journal_completed=journal_completed,
+        journal_story_plot=story_plot,
+        journal_story_text=story_text,
+        journal_story_text_strref=story_strref,
     )
 
 
@@ -972,7 +1068,30 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
     version = _GffTemplate().add(SAVE_CHEAT_USED, 0).add(SAVE_BUILD_NUMBER, 5).add(
         SAVE_VERSION_INTERNAL, 5
     )
-    campaign = _GffTemplate().add(CAMPAIGN_RESOURCE, 14)
+    journal_entry = (
+        _GffTemplate()
+        .add(JOURNAL_TITLE, 17)
+        .add(JOURNAL_TEXT, 17)
+        .add(JOURNAL_PARENT_PLOT, 14)
+        .add(JOURNAL_RESREF, 14)
+        .add(JOURNAL_AREA_TAG, 14)
+        .add(JOURNAL_QUEST_COMPLETED, 0)
+        .add(JOURNAL_QUEST_GROUP, 14)
+        .add(JOURNAL_QUEST_UPDATED, 0)
+        .add(JOURNAL_OFFER_ID, 14)
+    )
+    journal = (
+        _GffTemplate()
+        .add(JOURNAL_ACTIVE_LIST, journal_entry, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
+        .add(JOURNAL_COMPLETE_LIST, journal_entry, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
+        .add(JOURNAL_STORY_PLOT, 14)
+        .add(JOURNAL_STORY_TEXT, 17)
+    )
+    campaign = (
+        _GffTemplate()
+        .add(CAMPAIGN_RESOURCE, 14)
+        .add(CAMPAIGN_JOURNAL, journal, gff4.FLAG_STRUCT)
+    )
 
     appearance = (
         _GffTemplate()
@@ -1078,6 +1197,8 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
     schemas = {
         "version": version,
         "campaign": campaign,
+        "journal_entry": journal_entry,
+        "journal": journal,
         "appearance": appearance,
         "player": player,
         "player_section": player_section,
@@ -1212,8 +1333,34 @@ def build_save_bytes(save: SaveGame) -> bytes:
         }
         for item in plots
     ]
+    def _journal_values(entries: tuple[SavedJournalEntry, ...]) -> list[dict[int, object]]:
+        out: list[dict[int, object]] = []
+        for entry in entries:
+            out.append(
+                {
+                    JOURNAL_TITLE: (entry.title_strref, entry.title),
+                    JOURNAL_TEXT: (entry.text_strref, entry.text),
+                    JOURNAL_PARENT_PLOT: entry.parent_plot,
+                    JOURNAL_RESREF: entry.resref,
+                    JOURNAL_AREA_TAG: entry.area_tag,
+                    JOURNAL_QUEST_COMPLETED: 1 if entry.completed else 0,
+                    JOURNAL_QUEST_GROUP: entry.group_name,
+                    JOURNAL_QUEST_UPDATED: 1 if entry.updated else 0,
+                    JOURNAL_OFFER_ID: entry.offer_id,
+                }
+            )
+        return out
+
     values = {
-        16000: {CAMPAIGN_RESOURCE: save.campaign_resource},
+        16000: {
+            CAMPAIGN_RESOURCE: save.campaign_resource,
+            CAMPAIGN_JOURNAL: {
+                JOURNAL_ACTIVE_LIST: _journal_values(save.journal_active),
+                JOURNAL_COMPLETE_LIST: _journal_values(save.journal_completed),
+                JOURNAL_STORY_PLOT: save.journal_story_plot,
+                JOURNAL_STORY_TEXT: (save.journal_story_text_strref, save.journal_story_text),
+            },
+        },
         AREA_LIST: areas,
         PLAYER_CHAR: {
             PLAYER_CHAR_CHAR: {
