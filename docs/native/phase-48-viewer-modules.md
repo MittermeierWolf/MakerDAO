@@ -109,7 +109,11 @@ resource/area setup and `run_area_view` wiring.
 - Diagnostic queries (`viewer/area_queries.hpp/.cpp`): `--path`
   query/walk/trigger report, `--walk-test` fan-out and `--floor` probes moved
   into `run_area_queries(AreaQueriesState&)` returning `{handled, code}`;
-  shell returns the original exit codes. `dao-area-view.cpp` is 3,339 lines.
+  shell returns the original exit codes.
+- Scene draw pass (`viewer/scene_draw.hpp/.cpp`): the ~430-line `draw_scene`
+  lambda body (sky, batches, actors, doors, player body, hover/interactable
+  glow, effect sprites) moved into `draw_area_scene(SceneDrawState&, ...)`.
+  `dao-area-view.cpp` is 2,937 lines.
 
 ## Validation
 
