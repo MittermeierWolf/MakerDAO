@@ -1322,7 +1322,15 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     }
     return make_int(0);
   }
-  if (routine == kPreloadCharGen || routine == kSetStoryPlot || routine == kSetWorldMapPrimary ||
+  if (routine == kSetStoryPlot) {
+    const Value plot = argument(0);
+    const std::string guid = plot.kind == ValueKind::text ? plot.text : std::string();
+    if (!guid.empty() && state_.plots) {
+      (void)state_.plots->set_story_plot(guid);
+    }
+    return make_int(0);
+  }
+  if (routine == kPreloadCharGen || routine == kSetWorldMapPrimary ||
       routine == kSetPlaceableHealth || routine == kPrintResource || routine == kDestroyObject) {
     return make_int(0);
   }

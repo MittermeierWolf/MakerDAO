@@ -5,7 +5,14 @@ from __future__ import annotations
 import struct
 
 from dao_port.ncs import read_ncs_bytes
-from dao_port.plot_table import PlotDefinition, PlotFlag, PlotState, PlotTable
+from dao_port.plot_table import (
+    PlotAssist,
+    PlotDefinition,
+    PlotFlag,
+    PlotState,
+    PlotTable,
+    PlotType,
+)
 from dao_port.script_vm import (
     GET_PARTY_PLOT_FLAG,
     GET_PLOT_ENTRY_NAME,
@@ -14,6 +21,7 @@ from dao_port.script_vm import (
     GET_PLOT_RESREF,
     GET_PLOT_REWARD_ID,
     SET_PARTY_PLOT_FLAG,
+    SET_STORY_PLOT,
     GameState,
     Machine,
 )
@@ -111,6 +119,64 @@ def test_vm_party_plot_flag_reads_and_writes_state():
             + _action(GET_PARTY_PLOT_FLAG, 3))
     machine, result = _run(body, state)
     assert machine.stack[machine.sp - 1].data == 1
+
+
+def test_journal_and_codex_side_effects_of_plot_flags():
+    table = PlotTable()
+    table.plot_types.rows[3] = PlotType(3, "Codex - Creatures", True, False)
+    table.plot_types.rows[13] = PlotType(13, "Tutorial - Controls", True, True)
+
+    def add_plot(guid: str, resref: str, entry_type: int, name: str,
+                 flags: tuple[PlotFlag, ...]) -> None:
+        table.entries[guid.lower()] = PlotDefinition(
+            guid=guid, resref=resref, name_strref=7000, name_text=name, script="",
+            priority=1, entry_type=entry_type, allow_pausing=False,
+            flags_words=(0, 0, 0, 0), flags=flags,
+        )
+        table.by_resref[resref.lower()] = guid.lower()
+
+    add_plot("STORYGUID", "story_plot", 2, "Story",
+             (PlotFlag(0, "SHOW_STORY", 0, 9001, "Chapter One", False, False, "", ""),))
+    add_plot("QUESTGUID", "quest_one", 1, "Test Quest", (
+        PlotFlag(0, "START_QUEST", 0, 9002, "Find the thing", False, False, "area1", "offer1",
+                 (PlotAssist("marker", True),)),
+        PlotFlag(1, "END_QUEST", 0, 9003, "Done", True, False, "", ""),
+    ))
+    add_plot("CODEXGUID", "codex_wolf", 3, "Wolf",
+             (PlotFlag(0, "SHOW_CODEX", 0, 9004, "Wolf codex", False, False, "", ""),))
+    add_plot("TUTORIALGUID", "tut_controls", 13, "Controls",
+             (PlotFlag(0, "SHOW_TUTORIAL", 0, 9005, "Press W", False, False, "", ""),))
+
+    state = PlotState(table)
+    game = GameState(plots=state)
+    machine, result = _run(_const_string("STORYGUID") + _action(SET_STORY_PLOT, 1), game)
+    assert result.halted == "retn"
+    assert state.journal.story_plot == "story_plot"
+
+    assert state.set_flag("STORYGUID", 0, True)
+    assert state.journal.story_text == "Chapter One"
+    assert state.journal.story_text_strref == 9001
+
+    assert state.set_flag("QUESTGUID", 0, True)
+    assert len(state.journal.active) == 1
+    entry = state.journal.active[0]
+    assert (entry.resref, entry.title, entry.text, entry.parent_plot, entry.area_tag,
+            entry.offer_id) == ("quest_one", "Test Quest", "Find the thing", "", "area1",
+                                "offer1")
+    assert state.journal.destinations["marker"] == {"questguid"}
+    assert state.set_flag("QUESTGUID", 1, True)
+    assert state.journal.active == []
+    assert len(state.journal.completed) == 1
+    assert state.journal.completed[0].text == "Done"
+    assert state.journal.completed[0].completed is True
+
+    assert state.set_flag("CODEXGUID", 0, True)
+    assert state.set_flag("TUTORIALGUID", 0, True)
+    assert [(item.resref, item.text, item.unread) for item in state.journal.codex] == [
+        ("codex_wolf", "Wolf codex", True),
+        ("tut_controls", "Press W", False),
+    ]
+    assert state.journal.unread_codex() == ["codex_wolf"]
 
 
 def test_vm_plot_metadata_queries():

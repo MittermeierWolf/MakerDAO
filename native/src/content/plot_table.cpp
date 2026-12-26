@@ -38,6 +38,12 @@ constexpr std::uint32_t kPlotFlagOfferId = 13024;
 constexpr std::uint32_t kPlotParentGuid = 13025;
 constexpr std::uint32_t kPlotTemplateResRef = 3;
 constexpr std::uint32_t kPlotFlagsList = 13000;
+constexpr std::uint32_t kPlotTypeRowList = 10003;
+constexpr std::uint32_t kPlotTypeId = 10005;
+constexpr std::uint32_t kPlotTypeName = 10006;
+constexpr std::uint32_t kPlotTypeCodex = 10008;
+constexpr std::uint32_t kPlotTypeTutorial = 10009;
+constexpr std::size_t kMaxGdaElements = 1'000'000;
 
 std::string lower_ascii(std::string text) {
   for (char& character : text) {
@@ -55,9 +61,8 @@ std::string clean(std::string text) {
       result.push_back(character);
     }
   }
-  while (!result.empty() &&
-         (result.back() == ' ' || result.back() == '\t' || result.back() == '\r' ||
-          result.back() == '\n')) {
+  while (!result.empty() && (result.back() == ' ' || result.back() == '\t' ||
+                             result.back() == '\r' || result.back() == '\n')) {
     result.pop_back();
   }
   return result;
@@ -155,8 +160,7 @@ const PlotFlagDefinition* PlotDefinition::flag(std::int32_t flag_id) const {
   return nullptr;
 }
 
-std::vector<PlotDefinition> parse_plot_bytes(std::span<const std::byte> data,
-                                             std::string source) {
+std::vector<PlotDefinition> parse_plot_bytes(std::span<const std::byte> data, std::string source) {
   const auto document = gff4::parse_gff4(data, source, 1'000'000);
   if (!document.top_level) {
     throw gff4::GFF4Error(source + ": plot resource has no top-level struct");
@@ -199,6 +203,25 @@ std::vector<PlotDefinition> parse_plot_bytes(std::span<const std::byte> data,
 
 PlotTable PlotTable::load(const ResourceManager& manager) {
   PlotTable table;
+  if (const auto type_resolution = manager.resolve("plottypes.gda"); !type_resolution.missing()) {
+    try {
+      const auto document = gff4::parse_gff4(
+          manager.read_resolution(type_resolution),
+          type_resolution.winner ? type_resolution.winner->name : "plottypes.gda", kMaxGdaElements);
+      if (document.top_level) {
+        for (const auto* row : struct_elements(field(document.top_level.get(), kPlotTypeRowList))) {
+          PlotTypeDefinition type;
+          type.type_id = static_cast<std::int32_t>(integer(field(row, kPlotTypeId)));
+          type.name = text(field(row, kPlotTypeName));
+          type.is_codex = integer(field(row, kPlotTypeCodex)) != 0;
+          type.is_tutorial = integer(field(row, kPlotTypeTutorial)) != 0;
+          table.plot_types[type.type_id] = std::move(type);
+        }
+      }
+    } catch (const std::exception&) {
+      table.plot_types.clear();
+    }
+  }
   for (const auto& name : manager.list_extension("plo")) {
     const auto resolution = manager.resolve(name);
     if (resolution.missing()) {
@@ -276,21 +299,18 @@ std::vector<std::string> PlotTable::canonical_lines() const {
         assists += flag.assists[a].tag + ":" + (flag.assists[a].advances_plot ? "1" : "0");
       }
       flag_text += std::to_string(flag.flag_id) + "|" + flag.name + "|" +
-                   std::to_string(flag.reward_id) + "|" +
-                   std::to_string(flag.journal_strref) + "|" +
-                   (flag.ends_plot ? "1" : "0") + "|" + (flag.multi_reward ? "1" : "0") +
+                   std::to_string(flag.reward_id) + "|" + std::to_string(flag.journal_strref) +
+                   "|" + (flag.ends_plot ? "1" : "0") + "|" + (flag.multi_reward ? "1" : "0") +
                    "|" + flag.area_location_tag + "|" + flag.offer_id + "|" + assists;
     }
-    lines.push_back(entry.guid + "\t" + entry.resref + "\t" +
-                    std::to_string(entry.name_strref) + "\t" + entry.script + "\t" +
-                    std::to_string(entry.priority) + "\t" + std::to_string(entry.entry_type) +
-                    "\t" + (entry.allow_pausing ? "1" : "0") + "\t" +
-                    std::to_string(entry.flags_words[0]) + "," +
+    lines.push_back(entry.guid + "\t" + entry.resref + "\t" + std::to_string(entry.name_strref) +
+                    "\t" + entry.script + "\t" + std::to_string(entry.priority) + "\t" +
+                    std::to_string(entry.entry_type) + "\t" + (entry.allow_pausing ? "1" : "0") +
+                    "\t" + std::to_string(entry.flags_words[0]) + "," +
                     std::to_string(entry.flags_words[1]) + "," +
                     std::to_string(entry.flags_words[2]) + "," +
-                    std::to_string(entry.flags_words[3]) + "\t" + entry.journal_image +
-                    "\t" + entry.parent_plot + "\t" + entry.parent_plot_guid + "\t" +
-                    flag_text);
+                    std::to_string(entry.flags_words[3]) + "\t" + entry.journal_image + "\t" +
+                    entry.parent_plot + "\t" + entry.parent_plot_guid + "\t" + flag_text);
   }
   return lines;
 }
@@ -346,7 +366,8 @@ bool PlotState::set_flag(std::string_view guid, std::int32_t flag, bool value) {
   if (entry == table_->entries.end()) {
     return false;
   }
-  if (entry->second.flag(flag) == nullptr) {
+  const auto* declared = entry->second.flag(flag);
+  if (declared == nullptr) {
     return false;
   }
   if (flag > 127) {
@@ -356,8 +377,134 @@ bool PlotState::set_flag(std::string_view guid, std::int32_t flag, bool value) {
   }
   auto [word, inserted] = words.emplace(key, std::array<std::uint32_t, 4>{0, 0, 0, 0});
   (void)inserted;
+  const bool old = stored_bit(word->second, flag);
   set_stored_bit(word->second, flag, value);
+  journal.apply_flag(entry->second, *declared, old, value, table_->plot_types);
   return true;
+}
+
+bool PlotState::set_story_plot(std::string_view guid) {
+  const auto* definition = table_->find_guid(guid);
+  if (definition == nullptr) {
+    return false;
+  }
+  journal.set_story_plot(definition->resref);
+  return true;
+}
+
+void JournalState::set_story_plot(std::string resref) { story_plot = std::move(resref); }
+
+void JournalState::apply_flag(const PlotDefinition& definition, const PlotFlagDefinition& flag,
+                              bool old, bool value,
+                              const std::map<std::int32_t, PlotTypeDefinition>& plot_types) {
+  auto find_entry = [](std::vector<JournalEntry>& entries,
+                       const std::string& resref) -> JournalEntry* {
+    const auto wanted = lower_ascii(resref);
+    for (auto& entry : entries) {
+      if (lower_ascii(entry.resref) == wanted) {
+        return &entry;
+      }
+    }
+    return nullptr;
+  };
+  if (!value) {
+    return;
+  }
+  for (const auto& assist : flag.assists) {
+    auto& guids = destinations[lower_ascii(assist.tag)];
+    if (assist.advances_plot) {
+      guids.insert(lower_ascii(definition.guid));
+    } else {
+      guids.erase(lower_ascii(definition.guid));
+    }
+  }
+  if (definition.entry_type == 2 && lower_ascii(definition.resref) == lower_ascii(story_plot)) {
+    story_text = flag.journal_text;
+    story_text_strref = flag.journal_strref;
+  }
+  if (value == old) {
+    return;
+  }
+  if (definition.entry_type == 1) {
+    const std::string title =
+        definition.name_text.empty() ? definition.resref : definition.name_text;
+    if (flag.ends_plot) {
+      JournalEntry entry;
+      if (auto* active_entry = find_entry(active, definition.resref); active_entry != nullptr) {
+        entry = *active_entry;
+        active.erase(active.begin() + (active_entry - active.data()));
+      } else {
+        entry.resref = definition.resref;
+      }
+      entry.title = title;
+      entry.title_strref = definition.name_strref;
+      entry.text = flag.journal_text;
+      entry.text_strref = flag.journal_strref;
+      entry.parent_plot = definition.parent_plot;
+      entry.area_tag = flag.area_location_tag;
+      entry.offer_id = flag.offer_id;
+      entry.completed = true;
+      if (auto* existing = find_entry(completed, definition.resref); existing != nullptr) {
+        *existing = entry;
+      } else {
+        completed.push_back(std::move(entry));
+      }
+      return;
+    }
+    if (flag.journal_text.empty()) {
+      return;
+    }
+    JournalEntry* entry = find_entry(active, definition.resref);
+    if (entry == nullptr) {
+      active.push_back(JournalEntry{});
+      entry = &active.back();
+      entry->resref = definition.resref;
+    }
+    entry->title = title;
+    entry->title_strref = definition.name_strref;
+    entry->text = flag.journal_text;
+    entry->text_strref = flag.journal_strref;
+    entry->parent_plot = definition.parent_plot;
+    entry->area_tag = flag.area_location_tag;
+    entry->offer_id = flag.offer_id;
+    entry->group_name = definition.parent_plot;
+    entry->completed = false;
+    entry->updated = true;
+    return;
+  }
+  const auto type = plot_types.find(definition.entry_type);
+  const bool is_codex = type != plot_types.end() && type->second.is_codex;
+  const bool is_tutorial = type != plot_types.end() && type->second.is_tutorial;
+  if (is_codex && !flag.journal_text.empty()) {
+    CodexEntry* entry = nullptr;
+    for (auto& item : codex) {
+      if (lower_ascii(item.resref) == lower_ascii(definition.resref)) {
+        entry = &item;
+        break;
+      }
+    }
+    if (entry == nullptr) {
+      codex.push_back(CodexEntry{});
+      entry = &codex.back();
+      entry->resref = definition.resref;
+    }
+    entry->entry_type = definition.entry_type;
+    entry->flag = flag.flag_id;
+    entry->text = flag.journal_text;
+    entry->text_strref = flag.journal_strref;
+    entry->updated = true;
+    entry->unread = !is_tutorial;
+  }
+}
+
+std::vector<std::string> JournalState::unread_codex() const {
+  std::set<std::string> names;
+  for (const auto& entry : codex) {
+    if (entry.unread) {
+      names.insert(entry.resref);
+    }
+  }
+  return {names.begin(), names.end()};
 }
 
 void PlotState::set_computed(std::string_view guid, std::int32_t flag, bool value) {

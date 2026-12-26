@@ -20,12 +20,13 @@ namespace {
 using Bytes = std::vector<std::byte>;
 using dao::content::GameState;
 using dao::content::Machine;
+using dao::content::PlotAssist;
 using dao::content::PlotDefinition;
 using dao::content::PlotFlagDefinition;
 using dao::content::PlotState;
 using dao::content::PlotTable;
+using dao::content::PlotTypeDefinition;
 using dao::content::ValueKind;
-
 
 Bytes from_hex(std::string_view text) {
   auto digit = [](char c) -> int {
@@ -135,6 +136,106 @@ void test_plot_state_words_and_declarations() {
   CHECK(state->words["testguid0001"] == (std::array<std::uint32_t, 4>{1, 0, 0, 0}));
 }
 
+// SetStoryPlot("STORYGUID")
+constexpr std::string_view kSetStoryPlot =
+    "4e43532056312e3042000000210405000953544f525947554944050002ee012000";
+
+std::shared_ptr<const PlotTable> make_journal_table() {
+  auto table = std::make_shared<PlotTable>();
+  table->plot_types[3] = PlotTypeDefinition{3, "Codex - Creatures", true, false};
+  table->plot_types[13] = PlotTypeDefinition{13, "Tutorial - Controls", true, true};
+  auto add_plot = [&table](const std::string& guid, const std::string& resref,
+                           std::int32_t entry_type, const std::string& name,
+                           std::vector<PlotFlagDefinition> flags) {
+    PlotDefinition plot;
+    plot.guid = guid;
+    plot.resref = resref;
+    plot.name_strref = 7000;
+    plot.name_text = name;
+    plot.priority = 1;
+    plot.entry_type = entry_type;
+    plot.flags = std::move(flags);
+    table->entries[guid] = plot;
+    table->by_resref[resref] = guid;
+  };
+  PlotFlagDefinition story;
+  story.flag_id = 0;
+  story.name = "SHOW_STORY";
+  story.journal_strref = 9001;
+  story.journal_text = "Chapter One";
+  add_plot("storyguid", "story_plot", 2, "Story", {story});
+  PlotFlagDefinition start;
+  start.flag_id = 0;
+  start.name = "START_QUEST";
+  start.journal_strref = 9002;
+  start.journal_text = "Find the thing";
+  start.area_location_tag = "area1";
+  start.offer_id = "offer1";
+  start.assists = {PlotAssist{"marker", true}};
+  PlotFlagDefinition end;
+  end.flag_id = 1;
+  end.name = "END_QUEST";
+  end.journal_strref = 9003;
+  end.journal_text = "Done";
+  end.ends_plot = true;
+  add_plot("questguid", "quest_one", 1, "Test Quest", {start, end});
+  PlotFlagDefinition codex;
+  codex.flag_id = 0;
+  codex.name = "SHOW_CODEX";
+  codex.journal_strref = 9004;
+  codex.journal_text = "Wolf codex";
+  add_plot("codexguid", "codex_wolf", 3, "Wolf", {codex});
+  PlotFlagDefinition tutorial;
+  tutorial.flag_id = 0;
+  tutorial.name = "SHOW_TUTORIAL";
+  tutorial.journal_strref = 9005;
+  tutorial.journal_text = "Press W";
+  add_plot("tutorialguid", "tut_controls", 13, "Controls", {tutorial});
+  return table;
+}
+
+void test_journal_and_codex_side_effects_of_plot_flags() {
+  auto state = std::make_shared<PlotState>(make_journal_table());
+  GameState game;
+  game.plots = state;
+  const Bytes story_bytes = from_hex(kSetStoryPlot);
+  const auto story_script = dao::content::read_ncs_bytes(story_bytes, "story.ncs");
+  Machine story_machine(story_script, {});
+  story_machine.set_state(game);
+  const auto story_result = story_machine.run(story_bytes);
+  CHECK(story_result.halted == "retn");
+  CHECK(state->journal.story_plot == "story_plot");
+
+  CHECK(state->set_flag("STORYGUID", 0, true));
+  CHECK(state->journal.story_text == "Chapter One");
+  CHECK(state->journal.story_text_strref == 9001);
+
+  CHECK(state->set_flag("QUESTGUID", 0, true));
+  CHECK(state->journal.active.size() == 1);
+  const auto& entry = state->journal.active.front();
+  CHECK(entry.resref == "quest_one");
+  CHECK(entry.title == "Test Quest");
+  CHECK(entry.text == "Find the thing");
+  CHECK(entry.area_tag == "area1");
+  CHECK(entry.offer_id == "offer1");
+  CHECK(state->journal.destinations.at("marker").count("questguid") == 1);
+  CHECK(state->set_flag("QUESTGUID", 1, true));
+  CHECK(state->journal.active.empty());
+  CHECK(state->journal.completed.size() == 1);
+  CHECK(state->journal.completed.front().text == "Done");
+  CHECK(state->journal.completed.front().completed);
+
+  CHECK(state->set_flag("CODEXGUID", 0, true));
+  CHECK(state->set_flag("TUTORIALGUID", 0, true));
+  CHECK(state->journal.codex.size() == 2);
+  CHECK(state->journal.codex[0].resref == "codex_wolf");
+  CHECK(state->journal.codex[0].text == "Wolf codex");
+  CHECK(state->journal.codex[0].unread);
+  CHECK(state->journal.codex[1].resref == "tut_controls");
+  CHECK(!state->journal.codex[1].unread);
+  CHECK(state->journal.unread_codex() == std::vector<std::string>{"codex_wolf"});
+}
+
 void test_vm_party_plot_flag_routines() {
   GameState game;
   game.plots = std::make_shared<PlotState>(make_table());
@@ -165,6 +266,7 @@ void test_vm_plot_metadata() {
 int main() {
   return dao::test::run("plot_table", [] {
     test_plot_state_words_and_declarations();
+    test_journal_and_codex_side_effects_of_plot_flags();
     test_vm_party_plot_flag_routines();
     test_vm_plot_metadata();
   });

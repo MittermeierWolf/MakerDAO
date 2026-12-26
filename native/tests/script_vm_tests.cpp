@@ -420,10 +420,16 @@ constexpr std::string_view kUtNearestDistanceScript =
     "4e43532056312e304200000028040300000000040500054755415244050000df0005000168032000";
 
 void test_writearray_and_ut_nearest_distance() {
-  const auto source = ObjectState{"area", "area"};
-  ObjectState near{"Guard", "creature"};
+  ObjectState source;
+  source.tag = "area";
+  source.kind = "area";
+  ObjectState near;
+  near.tag = "Guard";
+  near.kind = "creature";
   near.position = {1.0, 0.0, 0.0};
-  ObjectState far{"guard", "creature"};
+  ObjectState far;
+  far.tag = "guard";
+  far.kind = "creature";
   far.position = {5.0, 0.0, 0.0};
 
   const auto bytes = from_hex(kWritearrayScript);

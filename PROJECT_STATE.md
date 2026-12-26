@@ -17,10 +17,10 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-26 after phase 64)
+## Current numbers (verified 2026-12-26 after phase 65)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 47/47 (~0.62 s, includes the new `session-state` test).
-- Python oracle: `.venv/bin/pytest -q`: 494 passed, 17 skipped (~4.6 s).
+- Python oracle: `.venv/bin/pytest -q`: 495 passed, 17 skipped (~4.6 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -175,8 +175,8 @@ pause menu) and remain documented in the phase files.
 ## Next Move
 
 1. Close the remaining phase 46 follow-ups: creature health persistence in
-   saved area creature rows and journal/codex side effects of
-   `SetPlotFlag`/`SetStoryPlot`.
+   saved area creature rows, and save/UI persistence for the journal/codex
+   state now modelled at runtime in phase 65.
 2. Combine new-game intro passes where possible to avoid loading the area once per
    cut/gameplay pass, and launch area-script `LoadCutscene` requests in gameplay
    instead of only logging them.
@@ -221,7 +221,9 @@ and next checks. Additional open items:
 - Saves/UI: creature health is not persisted in sampled CRP1/save rows (no
   health fields in the tested retail templates; the from-scratch template
   carries the labels but renders 0 until the creature template stat source is
-  wired); journal/codex side effects, Delete Save/Options/Profile/character-
+  wired); runtime journal/codex/destination side effects of
+  `SetPlotFlag`/`SetStoryPlot` are modelled (phase 65) but not saved or shown in
+  a journal UI; Delete Save/Options/Profile/character-
   select, pause during cutscenes remain open. Startup `--documents`/launcher
   save-root forwarding and new-game session carry are done (phase 60).
   `saveload.gfx` is not rasterizable; `menu_shell.py --mode pause` is flat gray.
@@ -298,7 +300,8 @@ and next checks. Additional open items:
   `docs/native/phase-61-script-arrays.md`,
   `docs/native/phase-62-script-nearest-and-team-arrays.md`,
   `docs/native/phase-63-writearray-and-ut-nearest.md`,
-  `docs/native/phase-64-save-load-skips-area-events.md`;
+  `docs/native/phase-64-save-load-skips-area-events.md`,
+  `docs/native/phase-65-journal-and-codex-side-effects.md`;
   matching `docs/reverse-engineering/phase-*.md`.
 - Historical full state: `docs/history/project-state-archive-2026-12-25.md`.
 - Key source: `native/tools/dao-area-view.cpp`, `native/src/viewer/`,

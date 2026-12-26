@@ -1001,8 +1001,14 @@ class Machine:
         if routine == FABS:
             value = arguments[0] if arguments else Value(TYPE_FLOAT, 0.0)
             return Value(TYPE_FLOAT, abs(float(value.data)) if isinstance(value.data, (int, float)) else 0.0)
-        if routine in (SET_STORY_PLOT, SET_WORLD_MAP_PRIMARY, SET_PLACEABLE_HEALTH,
-                       PRINT_RESOURCE):
+        if routine == SET_STORY_PLOT:
+            guid = arguments[0].data if arguments and isinstance(arguments[0].data, str) else ""
+            if guid and self.state.plots is not None:
+                set_story_plot = getattr(self.state.plots, "set_story_plot", None)
+                if set_story_plot is not None:
+                    set_story_plot(guid)
+            return _int(0)
+        if routine in (SET_WORLD_MAP_PRIMARY, SET_PLACEABLE_HEALTH, PRINT_RESOURCE):
             return _int(0)
         if routine == DESTROY_OBJECT:
             return _int(0)
