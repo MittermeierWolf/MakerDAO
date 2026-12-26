@@ -10,6 +10,7 @@ import pytest
 from dao_port.savegame import (
     CharacterXml,
     SavedArea,
+    SavedCreature,
     SavedJournalEntry,
     SavedPlaceable,
     SavedPlayer,
@@ -141,6 +142,25 @@ def test_journal_entries_round_trip_from_scratch():
         "JOURNAL\t1\tquest_zero\t7002\tOld Quest\t9003\tDone\tgroup\t\t\tgroup\t0" in lines
     )
     assert "STORY\tstory_plot\t9001\tChapter One" in lines
+
+
+def test_from_scratch_creature_health_uses_crs1_stats():
+    manual = _manual_save()
+    creature = SavedCreature(
+        template_resref="test_creature", position=(7.0, 8.0, 9.0),
+        orientation=(0.0, 0.0, 0.0, 1.0), object_id=11, active=True, tag="test_creature",
+        plot=False, health=77, max_health=120, rank=1, group_id=3, team_id=-1,
+    )
+    save = replace(manual, areas=(replace(manual.area, creatures=(creature,)),))
+    payload = build_save_bytes(save)
+    parsed = parse_save_bytes(payload)
+    assert len(parsed.area.creatures) == 1
+    assert (parsed.area.creatures[0].health, parsed.area.creatures[0].max_health) == (77, 120)
+    assert patch_save_bytes(payload, parsed) == payload
+    assert any(
+        line.startswith("CREATURE\ttest_creature\t") and "\t77\t120\t" in line
+        for line in parsed.canonical_lines()
+    )
 
 
 def test_rejects_non_save_payload():
@@ -378,9 +398,9 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
     )
     payload = build_save_bytes(save)
     meta_bytes = build_metadata_bytes(metadata)
-    assert len(payload) == 1736
+    assert len(payload) == 1840
     assert hashlib.sha256(payload).hexdigest() == (
-        "c678f92e4375d028a2ec69f4be6077d2ff0c991c23b9ddb7270f64e6960bc7dc"
+        "56e6f159c141889fab64ec013e0cae5ac4890084f6dfd2825aedcc93e3f4b7cf"
     )
     assert len(meta_bytes) == 346
     assert hashlib.sha256(meta_bytes).hexdigest() == (
@@ -400,5 +420,5 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
             value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
         return value
 
-    assert fnv64(payload) == 0x92D3487D4ADA5C6D
+    assert fnv64(payload) == 0x31415C78F8636AF1
     assert fnv64(meta_bytes) == 0xC1EECDD1BACF2F5B

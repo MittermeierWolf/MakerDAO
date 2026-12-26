@@ -190,6 +190,5 @@ explicit.
   entries and story text serialize/restore in from-scratch saves (phase 66),
   while patch-save resizing and the journal UI remain open.
 - Real-save CRS1 stats health read/write works (phase 67); from-scratch saves
-  still use the custom 16251/16252 health labels instead of a full CRS1 stats
-  list.
+  emit a minimal CRS1 health entry (phase 68).
 - Save/load of the running area is still to do.

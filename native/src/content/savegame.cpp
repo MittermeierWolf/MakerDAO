@@ -101,6 +101,8 @@ constexpr std::uint32_t kCreatureStatPropertyList = 16350;
 constexpr std::uint32_t kCreatureStatPropertyBase = 16300;
 constexpr std::uint32_t kCreatureStatPropertyModifier = 16301;
 constexpr std::uint32_t kCreatureStatPropertyCurrent = 16302;
+constexpr std::uint32_t kCreatureStatPropertyRegen = 16303;
+constexpr std::uint32_t kCreatureStatPropertyComregen = 16304;
 constexpr std::uint32_t kCreatureStatPropertyIndex = 16353;
 constexpr std::int32_t kCreatureHealthPropertyIndex = 7;
 constexpr std::int32_t kCreatureConstitutionPropertyIndex = 6;
@@ -1123,13 +1125,13 @@ GffTemplateDef template_version() {
 
 std::vector<GffTemplateDef> save_templates() {
   // Template order follows the Python oracle's depth-first schema compile.
-  std::vector<GffTemplateDef> templates(15);
+  std::vector<GffTemplateDef> templates(17);
   templates[0].raw = {
       raw_child(kCampaign, 1, gff4::kFlagStruct),
       raw_child(kAreaList, 4, gff4::kFlagList | gff4::kFlagStruct),
-      raw_child(kPlayerChar, 8, gff4::kFlagStruct),
-      raw_child(kPartyList, 11, gff4::kFlagStruct),
-      raw_child(kSaveVersion, 14, gff4::kFlagStruct),
+      raw_child(kPlayerChar, 10, gff4::kFlagStruct),
+      raw_child(kPartyList, 13, gff4::kFlagStruct),
+      raw_child(kSaveVersion, 16, gff4::kFlagStruct),
   };
   templates[1].raw = {raw_scalar(kCampaignResource, 14),
                       raw_child(kCampaignJournal, 2, gff4::kFlagStruct)};
@@ -1151,7 +1153,7 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kAreaObjectId, 4),
       raw_child(kAreaPlaceables, 5, gff4::kFlagList | gff4::kFlagStruct),
       raw_child(kAreaCreatures, 6, gff4::kFlagList | gff4::kFlagStruct),
-      raw_child(kAreaWaypoints, 7, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kAreaWaypoints, 9, gff4::kFlagList | gff4::kFlagStruct),
       raw_scalar(kAreaMinCreatureImportance, 5),
   };
   templates[5].raw = {
@@ -1173,13 +1175,20 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kObjectActive, 0),
       raw_scalar(kObjectTag, 14),
       raw_scalar(kObjectPlot, 0),
-      raw_scalar(kCreatureHealth, 5),
-      raw_scalar(kCreatureMaxHealth, 5),
+      raw_child(kCreatureStats, 7, gff4::kFlagStruct),
       raw_scalar(kObjectRank, 4),
       raw_scalar(kCreatureGroup, 4),
       raw_scalar(kCreatureTeam, 5),
   };
   templates[7].raw = {
+      raw_child(kCreatureStatPropertyList, 8, gff4::kFlagList | gff4::kFlagStruct),
+  };
+  templates[8].raw = {
+      raw_scalar(kCreatureStatPropertyIndex, 2),    raw_scalar(kCreatureStatPropertyBase, 8),
+      raw_scalar(kCreatureStatPropertyModifier, 8), raw_scalar(kCreatureStatPropertyCurrent, 8),
+      raw_scalar(kCreatureStatPropertyRegen, 5),    raw_scalar(kCreatureStatPropertyComregen, 5),
+  };
+  templates[9].raw = {
       raw_scalar(kObjectPosition, 10),
       raw_scalar(kObjectOrientation, 13),
       raw_scalar(kObjectId, 5),
@@ -1189,40 +1198,40 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kWaypointMapNoteEnabled, 0),
       raw_scalar(kWaypointMapNoteType, 4),
   };
-  templates[8].raw = {
-      raw_child(kPlayerCharChar, 9, gff4::kFlagStruct),
+  templates[10].raw = {
+      raw_child(kPlayerCharChar, 11, gff4::kFlagStruct),
       raw_scalar(kPlayerMapZoom, 8),
       raw_scalar(kPlayerMapLegend, 0),
       raw_scalar(kPlayerTimePlayed, 5),
   };
-  templates[9].raw = {
+  templates[11].raw = {
       raw_scalar(kObjectTemplateResRef, 14),
       raw_scalar(kObjectPosition, 10),
       raw_scalar(kObjectOrientation, 13),
       raw_scalar(kObjectId, 5),
       raw_scalar(kObjectName, 17),
       raw_scalar(kObjectActive, 0),
-      raw_child(kPlayerAppearance, 10, gff4::kFlagStruct),
+      raw_child(kPlayerAppearance, 12, gff4::kFlagStruct),
       raw_scalar(kPlayerSoundSet, 14),
       raw_scalar(kObjectPlot, 0),
   };
-  templates[10].raw = {
+  templates[12].raw = {
       raw_scalar(kAppearanceType, 5),
       raw_scalar(kAppearanceGender, 0),
       raw_scalar(kAppearanceMorphName, 14),
   };
-  templates[11].raw = {
+  templates[13].raw = {
       raw_scalar(kPartyLeader, 4),
       raw_scalar(kPartySelectedCharacter, 4),
       raw_scalar(kPartyMoney, 5),
-      raw_child(kPartyPlotManager, 12, gff4::kFlagStruct),
+      raw_child(kPartyPlotManager, 14, gff4::kFlagStruct),
   };
-  templates[12].raw = {raw_child(kPlotList, 13, gff4::kFlagList | gff4::kFlagStruct)};
-  templates[13].raw = {
+  templates[14].raw = {raw_child(kPlotList, 15, gff4::kFlagList | gff4::kFlagStruct)};
+  templates[15].raw = {
       raw_scalar(kPlotGuid, 14),  raw_scalar(kPlotFlags1, 4), raw_scalar(kPlotFlags2, 4),
       raw_scalar(kPlotFlags3, 4), raw_scalar(kPlotFlags4, 4),
   };
-  templates[14] = template_version();
+  templates[16] = template_version();
   return templates;
 }
 GffValue build_save_root_values(const SaveGame& save) {
@@ -1297,8 +1306,22 @@ GffValue build_save_root_values(const SaveGame& save) {
         gv_set(entry, kObjectActive, gv_scalar(item.active ? 1 : 0));
         gv_set(entry, kObjectTag, gv_text(item.tag));
         gv_set(entry, kObjectPlot, gv_scalar(item.plot ? 1 : 0));
-        gv_set(entry, kCreatureHealth, gv_scalar(item.health));
-        gv_set(entry, kCreatureMaxHealth, gv_scalar(item.max_health));
+        GffValue stats = gv_struct();
+        GffValue properties = gv_list();
+        if (item.health != 0 || item.max_health != 0) {
+          GffValue property = gv_struct();
+          gv_set(property, kCreatureStatPropertyIndex, gv_scalar(kCreatureHealthPropertyIndex));
+          gv_set(property, kCreatureStatPropertyBase,
+                 gv_float(static_cast<double>(item.max_health)));
+          gv_set(property, kCreatureStatPropertyModifier, gv_float(0.0));
+          gv_set(property, kCreatureStatPropertyCurrent,
+                 gv_float(static_cast<double>(item.health)));
+          gv_set(property, kCreatureStatPropertyRegen, gv_scalar(0));
+          gv_set(property, kCreatureStatPropertyComregen, gv_scalar(0));
+          properties.items.push_back(std::move(property));
+        }
+        gv_set(stats, kCreatureStatPropertyList, std::move(properties));
+        gv_set(entry, kCreatureStats, std::move(stats));
         gv_set(entry, kObjectRank, gv_scalar(item.rank));
         gv_set(entry, kCreatureGroup, gv_scalar(item.group_id));
         gv_set(entry, kCreatureTeam, gv_scalar(item.team_id));

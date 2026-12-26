@@ -1201,6 +1201,18 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(OBJECT_TAG, 14)
         .add(OBJECT_PLOT, 0)
     )
+    creature_stat = (
+        _GffTemplate()
+        .add(CREATURE_STAT_PROPERTY_INDEX, 2)
+        .add(CREATURE_STAT_PROPERTY_BASE, 8)
+        .add(CREATURE_STAT_PROPERTY_MODIFIER, 8)
+        .add(CREATURE_STAT_PROPERTY_CURRENT, 8)
+        .add(CREATURE_STAT_PROPERTY_REGEN, 5)
+        .add(CREATURE_STAT_PROPERTY_COMREGEN, 5)
+    )
+    creature_stats = _GffTemplate().add(
+        CREATURE_STAT_PROPERTY_LIST, creature_stat, gff4.FLAG_LIST | gff4.FLAG_STRUCT
+    )
     creature = (
         _GffTemplate()
         .add(OBJECT_TEMPLATE_RESREF, 14)
@@ -1210,8 +1222,7 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(OBJECT_ACTIVE, 0)
         .add(OBJECT_TAG, 14)
         .add(OBJECT_PLOT, 0)
-        .add(CREATURE_HEALTH, 5)
-        .add(CREATURE_MAX_HEALTH, 5)
+        .add(CREATURE_STATS, creature_stats, gff4.FLAG_STRUCT)
         .add(OBJECT_RANK, 4)
         .add(CREATURE_GROUP, 4)
         .add(CREATURE_TEAM, 5)
@@ -1250,6 +1261,8 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         "campaign": campaign,
         "journal_entry": journal_entry,
         "journal": journal,
+        "creature_stat": creature_stat,
+        "creature_stats": creature_stats,
         "appearance": appearance,
         "player": player,
         "player_section": player_section,
@@ -1341,8 +1354,22 @@ def build_save_bytes(save: SaveGame) -> bytes:
                     OBJECT_ACTIVE: 1 if item.active else 0,
                     OBJECT_TAG: item.tag,
                     OBJECT_PLOT: 1 if item.plot else 0,
-                    CREATURE_HEALTH: item.health,
-                    CREATURE_MAX_HEALTH: item.max_health,
+                    CREATURE_STATS: {
+                        CREATURE_STAT_PROPERTY_LIST: (
+                            [
+                                {
+                                    CREATURE_STAT_PROPERTY_INDEX: CREATURE_HEALTH_PROPERTY_INDEX,
+                                    CREATURE_STAT_PROPERTY_BASE: float(item.max_health),
+                                    CREATURE_STAT_PROPERTY_MODIFIER: 0.0,
+                                    CREATURE_STAT_PROPERTY_CURRENT: float(item.health),
+                                    CREATURE_STAT_PROPERTY_REGEN: 0,
+                                    CREATURE_STAT_PROPERTY_COMREGEN: 0,
+                                }
+                            ]
+                            if item.health or item.max_health
+                            else []
+                        )
+                    },
                     OBJECT_RANK: item.rank,
                     CREATURE_GROUP: item.group_id,
                     CREATURE_TEAM: item.team_id,

@@ -128,8 +128,8 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
     }
     return value;
   };
-  CHECK(payload.size() == 1736);
-  CHECK(fnv64(payload) == 0x92D3487D4ADA5C6DULL);
+  CHECK(payload.size() == 1840);
+  CHECK(fnv64(payload) == 0x31415C78F8636AF1ULL);
   CHECK(meta_bytes.size() == 346);
   CHECK(fnv64(meta_bytes) == 0xC1EECDD1BACF2F5BULL);
   const auto parsed = dao::content::parse_save_bytes(payload, metadata);
@@ -141,6 +141,29 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
   const auto parsed_meta = dao::content::SaveMetadata::parse_bytes(meta_bytes, "memory");
   CHECK(parsed_meta.save_name == "Name" && parsed_meta.level == 2 && parsed_meta.background == 5 &&
         parsed_meta.description == "Story");
+}
+
+void test_from_scratch_creature_health_uses_crs1_stats() {
+  auto save = manual_save();
+  dao::content::SavedCreature creature;
+  creature.template_resref = "test_creature";
+  creature.position = {7.0, 8.0, 9.0};
+  creature.orientation = {0.0, 0.0, 0.0, 1.0};
+  creature.object_id = 11;
+  creature.active = true;
+  creature.tag = "test_creature";
+  creature.health = 77;
+  creature.max_health = 120;
+  creature.rank = 1;
+  creature.group_id = 3;
+  creature.team_id = -1;
+  save.areas.front().creatures = {creature};
+  const auto payload = dao::content::build_save_bytes(save);
+  const auto parsed = dao::content::parse_save_bytes(payload);
+  CHECK(parsed.area().creatures.size() == 1);
+  CHECK(parsed.area().creatures.front().health == 77);
+  CHECK(parsed.area().creatures.front().max_health == 120);
+  CHECK(dao::content::patch_save_bytes(payload, parsed) == payload);
 }
 
 void test_journal_entries_round_trip_from_scratch() {
@@ -214,6 +237,7 @@ void test_journal_entries_round_trip_from_scratch() {
 int main() {
   return dao::test::run("savegame", [] {
     test_canonical_lines();
+    test_from_scratch_creature_health_uses_crs1_stats();
     test_journal_entries_round_trip_from_scratch();
     test_plot_words_and_missing_area();
     test_fresh_save_writer_roundtrip_and_cross_language_digest();
