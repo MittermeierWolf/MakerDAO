@@ -357,6 +357,7 @@ if(SDL2_FOUND)
     src/viewer/prop_binding.cpp
     src/viewer/room_assembly.cpp
     src/viewer/scene_draw.cpp
+    src/viewer/material_loading.cpp
     src/viewer/cut_binding.cpp
     src/viewer/cut_roles.cpp
     src/viewer/dialogue_cut.cpp
