@@ -41,15 +41,16 @@ from dao_port.gfx import (  # noqa: E402
     Matrix,
     Placement,
     _draw_display,
+    _draw_image,
     link_imports,
     parse_movie,
     write_png,
 )
 from dao_port.resource_manager import ResourceManager  # noqa: E402
 
-# journal.gfx uses bright parchment textures (journalR/journalL); the generic
-# "white matte" cloud heuristic would multiply them against transparent black
-# and drop the right-hand page and the list background.
+# The journal page crops are white-matted watermark art; bake_base composites
+# them over the aged parchment ground itself with an explicit multiply blend,
+# so the clipped shape renderer must keep straight alpha for every texture.
 gfx._is_matte_texture = lambda name, rgba: False
 
 NAV = [
@@ -116,16 +117,102 @@ def render_sprite(
     return straight_rgba(canvas)
 
 
+def load_atlas_crop(loader: ImageLoader, name: str) -> tuple[bytes, int, int]:
+    crop = loader(name)
+    if crop is None:
+        raise SystemExit(f"missing atlas image {name}")
+    return crop
+
+
+def draw_texture(
+    canvas: bytearray,
+    width: int,
+    height: int,
+    loader: ImageLoader,
+    name: str,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    opacity: float = 1.0,
+    blend: str = "",
+) -> None:
+    """Draw one atlas crop stretched into a destination rectangle."""
+    rgba, iw, ih = load_atlas_crop(loader, name)
+    _draw_image(
+        canvas,
+        width,
+        height,
+        Matrix(tx=x, ty=y),
+        rgba,
+        iw,
+        ih,
+        int(round(w)),
+        int(round(h)),
+        opacity,
+        blend,
+    )
+
+
 def bake_base(movie, loader, out_dir: Path) -> None:
     width, height = movie.stage_width, movie.stage_height
     canvas = bytearray(width * height * 4)
     # The leather frame leaves the middle of the left panel transparent.  The
-    # movie authoring background is 204 grey and the list rows use dark brown
-    # text, so give the panel's interior the same light parchment backing.
-    for y in range(207, 618):
-        for x in range(107, 455):
-            index = (y * width + x) * 4
-            canvas[index : index + 4] = bytes((204, 204, 204, 255))
+    # movie's journalR/journalL crops are white-matted watermark art (quill,
+    # inkwell, scrolls) meant to be multiplied over the aged parchment ground
+    # from shared atlas textures (paperspice/paperfold), exactly as the retail
+    # UI's page background composes them.  The left panel backing and the right
+    # reading page are filled with that parchment before the GFX watermarks and
+    # blood-splatter overlays are blended on top.
+    left_page = (100.0, 207.0, 357.0, 411.0)
+    right_page = (521.0, 78.0, 413.0, 576.0)
+    for rect in (left_page, right_page):
+        x, y, w, h = rect
+        draw_texture(canvas, width, height, loader, "dxt1_paperspice.png.dds", x, y, w, h)
+        draw_texture(
+            canvas, width, height, loader, "dxt1_paperfold.png.dds", x, y, w, h, 0.38, "multiply"
+        )
+    lx, ly, lw, lh = left_page
+    rx, ry, rw, rh = right_page
+    # GFX journalR / journalL watermark art (quill, inkwell, stacked pages,
+    # crest; two bound scrolls on the list page), multiplied onto the paper.
+    draw_texture(
+        canvas, width, height, loader, "dxt1_bgart_journalr_75%.dds",
+        rx, ry, rw, rh, 1.0, "multiply"
+    )
+    draw_texture(
+        canvas, width, height, loader, "dxt1_bgart_journall_75%.dds",
+        100.0, 235.0, 357.0, 331.0, 1.0, "multiply"
+    )
+    # White-matted blood washes on the aged pages (multiplied so the paper
+    # grain stays visible through the translucent washes).  The original pages
+    # carry a broad reddish wash near the bottom, a strong splatter near the
+    # lower-right corner of the reading page, dark marks near the top-left
+    # gutter, and vertical blood smears along the list page's left edge.
+    draw_texture(
+        canvas, width, height, loader, "dxt1_bllood1_75%.dds",
+        rx - rw * 0.02, ry + rh * 0.64, rw * 1.04, rh * 0.36, 0.66, "multiply"
+    )
+    draw_texture(
+        canvas, width, height, loader, "dxt1_bllood2_75%.dds",
+        rx, ry, rw * 0.52, rh * 0.14, 0.42, "multiply"
+    )
+    draw_texture(
+        canvas, width, height, loader, "dxt1_charrecblood04_crp.dds",
+        rx - rw * 0.02, ry + rh * 0.72, rw * 0.52, rh * 0.25, 0.62, "multiply"
+    )
+    draw_texture(
+        canvas, width, height, loader, "dxt1_charrecblood02.dds",
+        rx + rw * 0.82, ry + rh * 0.86, rw * 0.14, rh * 0.11, 0.75, "multiply"
+    )
+    draw_texture(
+        canvas, width, height, loader, "dxt1_Spells_blood3_crp.dds",
+        lx - lw * 0.01, ly + lh * 0.20, lw * 0.17, lh * 0.55, 0.45, "multiply"
+    )
+    draw_texture(
+        canvas, width, height, loader, "dxt1_charrecblood03.dds",
+        lx + lw * 0.66, ly + lh * 0.82, lw * 0.34, lh * 0.15, 0.58, "multiply"
+    )
 
     def placed(character: int, x: float, y: float, alpha: float = 1.0) -> Placement:
         return Placement(
@@ -137,11 +224,9 @@ def bake_base(movie, loader, out_dir: Path) -> None:
         )
 
     display = {
-        17: placed(551, 521.0, 78.0),  # right parchment page (bgArt_journalR)
         18: placed(299, 547.0 + 346.0, 144.0),  # right detail scroll ornament
         71: placed(456, 545.0, 654.0),  # bottom divider
         73: placed(456, 545.0, 130.0),  # top divider
-        89: placed(560, 100.0, 235.0, 0.80078125),  # list parchment / scroll art
         91: placed(557, 43.0, 42.0),  # leather frame
         94: placed(299, 93.0 + 376.0, 176.0),  # left list scroll ornament
         120: placed(651, 65.0, 44.0),  # header ribbon + footer crest

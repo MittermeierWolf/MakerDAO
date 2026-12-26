@@ -169,7 +169,6 @@ void run_interactive_event_loop(Context& ctx) {
                     ctx.journal_state.set_tab(static_cast<dao::ui::JournalTab>(
                         (tab + static_cast<int>(dao::ui::kJournalTabCount) - 1) %
                         static_cast<int>(dao::ui::kJournalTabCount)));
-                    ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
                     dao::viewer::journal_mark_selected_codex_read(ctx.journal_ops);
                     ctx.ui_dirty = true;
                   }
@@ -178,7 +177,6 @@ void run_interactive_event_loop(Context& ctx) {
                     const int tab = static_cast<int>(ctx.journal_state.tab);
                     ctx.journal_state.set_tab(static_cast<dao::ui::JournalTab>(
                         (tab + 1) % static_cast<int>(dao::ui::kJournalTabCount)));
-                    ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
                     dao::viewer::journal_mark_selected_codex_read(ctx.journal_ops);
                     ctx.ui_dirty = true;
                   }
@@ -378,7 +376,6 @@ void run_interactive_event_loop(Context& ctx) {
                   } else if (const int tab = ctx.journal_menu_renderer.tab_at(sx, sy);
                              tab >= 0) {
                     ctx.journal_state.set_tab(static_cast<dao::ui::JournalTab>(tab));
-                    ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
                     dao::viewer::journal_mark_selected_codex_read(ctx.journal_ops);
                     ctx.ui_dirty = true;
                   } else if (const int button =
@@ -625,7 +622,6 @@ void run_interactive_event_loop(Context& ctx) {
                   ctx.forward = ctx.backward = ctx.strafe_left = ctx.strafe_right = false;
                   ctx.up = ctx.down = ctx.boost = ctx.turn_left = ctx.turn_right = ctx.tilt_up = ctx.tilt_down = false;
                   dao::viewer::journal_open(ctx.journal_ops);
-                  ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
                   ctx.game_menu.open_journal();
                   ctx.reset_menu_input();
                   ctx.ui_dirty = true;

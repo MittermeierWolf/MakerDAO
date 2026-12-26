@@ -17,10 +17,10 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-26 after phase 72)
+## Current numbers (verified 2026-12-26 after phase 73)
 
-- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 48/48 (~0.8 s, includes the new `journal-menu` test).
-- Python oracle: `.venv/bin/pytest -q`: 502 passed, 17 skipped (~6.9 s).
+- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 48/48 (~0.7 s, includes the `journal-menu` test).
+- Python oracle: `.venv/bin/pytest -q`: 504 passed, 17 skipped (~6.2 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -172,11 +172,22 @@ Other active game tracks are complete for their recorded scope (phase 44/47
 cutscenes and intro chain, phase 45 save reader/writer and portable saves, phase 46
 pause menu) and remain documented in the phase files.
 
+- Journal UI: phase 72 built the screen; phase 73 added aged parchment/blood
+  pages, live plot-script hooks + dialogue conversation recording, new-game
+  Father's Task/conversation history (session state v2), localized codex
+  category labels/counters, resRef sorting with one global index, DLC codex
+  roster placeholders, collapsible category banners and starting Controls
+  tutorials (Highever 126, Duncan 169, Howe 176, Controls 284/290/297 match
+  the original). Details: `docs/native/phase-73-journal-fidelity.md` and
+  `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`.
+
 ## Next Move
 
-1. Journal UI follow-ups (phase 72 landed the core screen): PRC/Downloadable
-   Content tab content, moving scrollbar thumb, rich-text bullets and
-   disabled Make Active state, and a wider FontFace glyph range for names.
+1. Journal UI follow-ups: PRC/Downloadable Content tab content, moving
+   scrollbar thumb, rich-text bullets and disabled Make Active state, wider
+   FontFace glyph range for names, and DLC offer startup (Protected V2.2
+   codex placeholders stay opaque; Stone Prisoner `Premium Content`/Sulcher's
+   Pass active quest not started yet).
 2. Combine new-game intro passes where possible to avoid loading the area once per
    cut/gameplay pass, and launch area-script `LoadCutscene` requests in gameplay
    instead of only logging them.

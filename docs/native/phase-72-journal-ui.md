@@ -28,7 +28,8 @@ tie; the newest patch wins) and has a 1024x768 stage:
   page icons (`journal_IE8` available, `journal_IE8` dim disabled,
   `Highlight_mc` 246/245 frame 29 full-opacity selected glow), codex index
   number `$BodyFont` 18, conversation row `bu_centry_m` (32 px, label
-  `$TitleFont` 14 ink).
+  `$TitleFont` 14 ink). (Follow-up phase 73 measured the retail grid as 6
+  columns of 48x57 cells; see `phase-73-journal-fidelity.md`.)
 - Buttons: Current Quests `BU_Leather2L`/`BU_Leather2R` at (99,640) and
   (279,640); Codex `BU_leather1` wide at (99,631); labels `$TitleFont` 14
   gold #ceb874. Strings: Journal 373297, Current Quests 336164, Completed
@@ -43,7 +44,9 @@ chrome from the movie timeline + the item/button/nav states into straight
 RGBA `.rgba`/`.size` pairs (`journal_base`, close/button states, group
 plaques, row strips, codex tiles, ActiveStar ornament, 5x3 nav icons) and a
 `journal_base.png` preview. Bright parchment textures need the matte-cloud
-heuristic disabled (same flag the save menu bake uses). `bake_menu.py --mode
+heuristic disabled (same flag the save menu bake uses); phase 73 replaced the
+flat grey backing with an aged-parchment composite from the shared atlas
+(`phase-73-journal-fidelity.md`). `bake_menu.py --mode
 start` runs it with the pause/save/loading bakes; outputs are not committed.
 
 ## Native implementation
@@ -66,10 +69,12 @@ start` runs it with the pause/save/loading bakes; outputs are not committed.
   the loaded save's conversation records and the talk table:
   - quest entries keep their group (`group_name`, or `parent_plot`, else
     "Other", never an unresolved internal resref);
-  - codex groups are the `PlotType` codex categories; every codex plot
-    definition is a tile with `found / total` progress, discovered flags
-    resolved from plot words + runtime/unread codex, titles/text from the
-    talk table, alphabetical index numbering;
+  - codex groups are the `PlotType` codex categories with localized TLK
+    names; every codex plot definition is a tile with `found/total` progress,
+    discovered flags resolved from plot words + runtime/unread codex, titles/
+    descriptions from the talk table, and one global 1-based index sorted by
+    resRef across categories (phase 73; phase 72 used title sorting and
+    per-group numbering);
   - conversation rows are labeled by the first speaker and the right pane
     shows the full `Speaker: line` transcript (player replies use the
     character name, falling back to "Player" when non-ASCII because the

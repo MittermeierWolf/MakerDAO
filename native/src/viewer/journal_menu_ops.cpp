@@ -1,6 +1,7 @@
 #include "viewer/journal_menu_ops.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdio>
 #include <map>
@@ -58,6 +59,59 @@ std::string plot_title(const dao::content::PlotTable& table, const TalkTexts* te
   }
   const std::string cleaned = clean_text(std::string(fallback));
   return cleaned.empty() ? std::string(resref) : cleaned;
+}
+
+/// The journal's visible category names come from the localized talk-table
+/// strings 296632..296641 / 399130 ("Creatures", "Magic and Religion",
+/// "Culture and History", "Controls", ...), not from plottypes.gda's internal
+/// "Codex - ..." row labels.
+std::uint32_t codex_group_name_strref(std::int32_t type_id) {
+  switch (type_id) {
+    case 3:
+      return 296632;
+    case 4:
+      return 296633;
+    case 5:
+      return 296634;
+    case 6:
+      return 296635;
+    case 7:
+      return 296636;
+    case 8:
+      return 296637;
+    case 9:
+      return 296638;
+    case 10:
+      return 296639;
+    case 11:
+      return 296640;
+    case 13:
+      return 296641;
+    case 16:
+      return 399130;
+    default:
+      return 0;
+  }
+}
+
+std::string codex_group_label(std::int32_t type_id, const std::string& fallback,
+                              const TalkTexts* texts) {
+  const std::uint32_t strref = codex_group_name_strref(type_id);
+  if (strref != 0) {
+    const std::string resolved = resolve_text(texts, strref, "");
+    if (!resolved.empty()) {
+      return resolved;
+    }
+  }
+  std::string cleaned = clean_text(fallback);
+  for (const char* prefix : {"Codex - ", "Tutorial - "}) {
+    const std::string_view view(prefix);
+    if (cleaned.starts_with(view)) {
+      cleaned.erase(0, view.size());
+      break;
+    }
+  }
+  return cleaned;
 }
 
 void build_quest_tab(dao::ui::JournalMenuState& state, dao::ui::JournalTab tab,
@@ -162,35 +216,103 @@ void build_codex_tab(dao::ui::JournalMenuState& state, const dao::content::PlotS
       unread = runtime->unread;
       data.description = resolve_text(texts, runtime->text_strref, runtime->text);
     }
-    if (data.description.empty()) {
-      for (auto it = definition.flags.rbegin(); it != definition.flags.rend(); ++it) {
-        if (!plot.get_flag(definition.guid, it->flag_id)) {
-          continue;
-        }
-        if (!discovered) {
-          discovered = true;
-        }
-        if (it->journal_strref != 0 || !it->journal_text.empty()) {
-          data.description = resolve_text(texts, it->journal_strref, it->journal_text);
-          break;
+    std::string combined;
+    for (const auto& flag : definition.flags) {
+      if (!plot.get_flag(definition.guid, flag.flag_id)) {
+        continue;
+      }
+      discovered = true;
+      if (flag.journal_strref != 0 || !flag.journal_text.empty()) {
+        const std::string text = resolve_text(texts, flag.journal_strref, flag.journal_text);
+        if (!text.empty()) {
+          if (!combined.empty()) {
+            combined.push_back('\n');
+          }
+          combined += text;
         }
       }
     }
-    if (!discovered) {
-      for (const auto& flag : definition.flags) {
-        if (plot.get_flag(definition.guid, flag.flag_id)) {
-          discovered = true;
-          break;
-        }
-      }
+    // CodexEntry::SetDescription stores one description per flag index; the
+    // UI concatenates the discovered slots in flag order (e.g. Highever's
+    // article slot 0 plus the attribution slot 3).
+    if (!combined.empty()) {
+      data.description = std::move(combined);
     }
     data.discovered = discovered;
     data.locked = !discovered;
     data.updated = updated || unread;
     data.unread = unread;
     const std::int32_t type_id = definition.entry_type;
-    type_titles[type_id] = type_it->second.name;
+    type_titles[type_id] = codex_group_label(type_id, type_it->second.name, texts);
     by_type[type_id].push_back(std::move(data));
+  }
+
+  // Protected V2.2 DLC addin plots stay opaque (never decrypted), but their
+  // codex roster slots are public metadata from the resource names and the
+  // shipped DLC talk tables.  The original Origins campaign counts them in the
+  // category totals and global index numbers (e.g. The History of Soldier's
+  // Peak chapters in Culture & History, Shale in Characters, the four
+  // Warden's Keep / Stone Prisoner / Return to Ostagar / Feastday entries).
+  // Insert locked placeholders when this is the real campaign table so totals
+  // and the numbers shown on unlocked tiles match the original game.
+  if (table.find_resref("cod_hst_highever") != nullptr) {
+    struct DlcCodexPlaceholder {
+      std::int32_t type_id;
+      const char* resref;
+    };
+    // Resource names extracted from the shipped DLC designerplots entries
+    // (Offers/dao_prc_ocp_2, Offers/dao_prc_onrx_1, Offers/dao_prc_cp_1, ...).
+    // The payloads are V2.2-protected and stay opaque, so these carry resRef
+    // placeholders for the index and category counters; the original game
+    // counts them in its global numbering (verified against the user's
+    // original new-game numbers: Highever 126, Duncan 169, Howe 176,
+    // Controls 284/290/297, Notes credits 250/251).
+    static constexpr std::array<DlcCodexPlaceholder, 18> kDlcCodex = {{
+        {6, "cod_gwb_history"},
+        {6, "cod_gwb_history2"},
+        {6, "cod_gwb_history3"},
+        {6, "cod_gwb_history4"},
+        {7, "cod_cha_shale"},
+        {8, "cod_bks_festivalshale"},
+        {8, "cod_bks_wilhelm_journal"},
+        {8, "cod_bks_wilhelmletter"},
+        {8, "cod_gwb_sophia_journal"},
+        {9, "celeneletter"},
+        {9, "cod_gwb_arland_reign"},
+        {9, "cod_gwb_avernus_journal"},
+        {9, "cod_gwb_soldier_letter"},
+        {9, "cp3_credits"},
+        {9, "cp7_credits"},
+        {9, "eamonletter"},
+        {9, "empressletter"},
+        {9, "kcc_credits"},
+    }};
+    for (const auto& placeholder : kDlcCodex) {
+      const std::string key = lower_ascii(placeholder.resref);
+      if (mapped_resrefs.contains(key)) {
+        continue;
+      }
+      const auto type_it = table.plot_types.find(placeholder.type_id);
+      if (type_it == table.plot_types.end() || !type_it->second.is_codex) {
+        continue;
+      }
+      mapped_resrefs.insert(key);
+      EntryData data;
+      data.resref = placeholder.resref;
+      data.title = placeholder.resref;
+      data.discovered = false;
+      data.locked = true;
+      if (const auto* runtime = runtime_entry_for(placeholder.resref); runtime != nullptr) {
+        data.discovered = true;
+        data.locked = false;
+        data.updated = runtime->updated || runtime->unread;
+        data.unread = runtime->unread;
+        data.description = resolve_text(texts, runtime->text_strref, runtime->text);
+      }
+      type_titles[placeholder.type_id] =
+          codex_group_label(placeholder.type_id, type_it->second.name, texts);
+      by_type[placeholder.type_id].push_back(std::move(data));
+    }
   }
 
   // Runtime codex entries whose plot definition is not present in the table
@@ -216,11 +338,16 @@ void build_codex_tab(dao::ui::JournalMenuState& state, const dao::content::PlotS
     type_titles[0x7fffffff] = "Codex";
   }
 
+  // Journal::SortCodexEntries walks the enabled codex groups in plottypes.gda
+  // order, sorts each group by resRef (CodexEntryNameLess) and assigns one
+  // global 1-based index across every group (never a per-group number).
+  int global_index = 1;
   for (auto& [type_id, entries] : by_type) {
+    if (entries.empty()) {
+      continue;
+    }
     std::sort(entries.begin(), entries.end(), [](const EntryData& left, const EntryData& right) {
-      const std::string a = lower_ascii(left.title);
-      const std::string b = lower_ascii(right.title);
-      return std::tie(a, left.resref) < std::tie(b, right.resref);
+      return std::tie(left.resref, left.title) < std::tie(right.resref, right.title);
     });
     const std::string key =
         type_id == 0x7fffffff ? std::string("__other") : std::to_string(type_id);
@@ -238,10 +365,12 @@ void build_codex_tab(dao::ui::JournalMenuState& state, const dao::content::PlotS
     if (header.label.empty()) {
       header.label = "Codex";
     }
-    header.progress = std::to_string(found) + " / " + std::to_string(total);
-    header.expanded = true;
+    header.progress = std::to_string(found) + "/" + std::to_string(total);
+    // Journal codex categories with no known entries start minimized (the
+    // original new-game Codex shows unpopulated categories collapsed and the
+    // ones containing unlocked entries expanded); clicking a banner toggles it.
+    header.expanded = found > 0;
     rows.push_back(std::move(header));
-    int index = 1;
     for (auto& entry : entries) {
       dao::ui::JournalListRow row;
       row.kind = dao::ui::JournalListRow::Kind::CodexEntry;
@@ -250,7 +379,7 @@ void build_codex_tab(dao::ui::JournalMenuState& state, const dao::content::PlotS
       row.label = entry.title;
       row.title = entry.title;
       row.description = entry.description;
-      row.index_label = std::to_string(index++);
+      row.index_label = std::to_string(global_index++);
       row.locked = entry.locked;
       row.unread = entry.unread;
       row.updated = entry.updated;
@@ -260,13 +389,10 @@ void build_codex_tab(dao::ui::JournalMenuState& state, const dao::content::PlotS
 }
 
 void build_conversations(dao::ui::JournalMenuState& state,
-                         const std::optional<dao::content::SaveGame>& loaded_save,
-                         const TalkTexts* texts, const std::string& player_name) {
+                         const dao::content::JournalState& journal, const TalkTexts* texts,
+                         const std::string& player_name) {
   auto& rows = state.lists[static_cast<std::size_t>(dao::ui::JournalTab::ConversationHistory)];
   rows.clear();
-  if (!loaded_save.has_value()) {
-    return;
-  }
   // FontFace rasterises ASCII 32..126; avoid turning a non-Latin character
   // name into a row of question marks in the transcript.
   std::string display_player = player_name;
@@ -280,19 +406,18 @@ void build_conversations(dao::ui::JournalMenuState& state,
   if (!ascii) {
     display_player = "Player";
   }
-  for (const auto& conversation : loaded_save->journal_conversations) {
+  for (const auto& conversation : journal.conversations) {
     std::string transcript;
     std::string label;
     for (const auto& line : conversation.lines) {
-      const bool is_player = line.flag != 0;
+      const bool is_player = line.is_player;
       std::string speaker;
       if (is_player) {
         speaker = display_player.empty() ? std::string("Player") : display_player;
       } else {
-        speaker = resolve_text(texts, static_cast<std::uint32_t>(line.first), "");
+        speaker = resolve_text(texts, line.speaker, "");
       }
-      const std::string line_text =
-          resolve_text(texts, static_cast<std::uint32_t>(line.second), "");
+      const std::string line_text = resolve_text(texts, line.line, "");
       if (label.empty()) {
         label = speaker;
       }
@@ -329,9 +454,7 @@ void build_journal_menu_state(dao::ui::JournalMenuState& state,
                     input.plot_state->journal.completed, *input.plot_table, *input.plot_state,
                     input.texts);
     build_codex_tab(state, *input.plot_state, *input.plot_table, input.texts);
-  }
-  if (input.loaded_save != nullptr) {
-    build_conversations(state, *input.loaded_save, input.texts, input.player_name);
+    build_conversations(state, input.plot_state->journal, input.texts, input.player_name);
   }
   state.lists[static_cast<std::size_t>(dao::ui::JournalTab::Content)].clear();
   state.tab = dao::ui::JournalTab::CurrentQuests;
@@ -352,6 +475,7 @@ void journal_open(JournalMenuOpsState& ops) {
     texts = &ops.load_texts();
   }
   input.texts = texts;
+  ops.state.reset_navigation();
   build_journal_menu_state(ops.state, input);
   std::printf("menu: opened journal\n");
   std::fflush(stdout);

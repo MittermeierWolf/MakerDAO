@@ -2,10 +2,14 @@
 // Startup bootstrap for the area viewer (extracted from run_area_view):
 // save-load / option post-processing / CLI validation, plot table & flag state
 // and LookAt resources + HUD/dialogue typefaces.
+#include <map>
+#include <set>
+
 #include "viewer/support.hpp"
 #include "viewer/common.hpp"
 #include "viewer/options.hpp"
 #include "viewer/hud.hpp"
+#include "viewer/session_state.hpp"
 
 namespace dao::viewer {
 
@@ -35,7 +39,9 @@ struct PlotSetupState {
   const std::string& hero_class;
   const std::optional<dao::content::SaveGame>& loaded_save;
   const std::vector<std::pair<std::string, int>>& plot_overrides;
-  const std::map<std::string, std::array<std::uint32_t, 4>>* session_plots = nullptr;
+  const SessionState* session_state = nullptr;
+  const std::string* module_name = nullptr;
+  std::map<std::string, dao::content::VariableValue>* module_variables = nullptr;
 };
 
 struct PlotSetupResult {

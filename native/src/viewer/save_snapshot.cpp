@@ -215,8 +215,18 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
     }
     save_game.journal_destinations = std::move(merged);
   }
+  save_game.journal_conversations.clear();
+  for (const auto& conversation : plot_state->journal.conversations) {
+    dao::content::SavedConversation saved;
+    saved.lines.reserve(conversation.lines.size());
+    for (const auto& line : conversation.lines) {
+      saved.lines.push_back(dao::content::SavedConversationLine{
+          static_cast<std::int32_t>(line.speaker), static_cast<std::int32_t>(line.line),
+          line.is_player ? 1 : 0});
+    }
+    save_game.journal_conversations.push_back(std::move(saved));
+  }
   if (!loaded_save) {
-    save_game.journal_conversations.clear();
     save_game.journal_orphans.clear();
     save_game.plot_groups.clear();
   }

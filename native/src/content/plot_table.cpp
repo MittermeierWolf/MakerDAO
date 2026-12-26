@@ -201,7 +201,8 @@ std::vector<PlotDefinition> parse_plot_bytes(std::span<const std::byte> data, st
   return plots;
 }
 
-PlotTable PlotTable::load(const ResourceManager& manager) {
+PlotTable PlotTable::load(const ResourceManager& manager,
+                          const std::set<std::string>* excluded_addins) {
   PlotTable table;
   if (const auto type_resolution = manager.resolve("plottypes.gda"); !type_resolution.missing()) {
     try {
@@ -227,6 +228,13 @@ PlotTable PlotTable::load(const ResourceManager& manager) {
     if (resolution.missing()) {
       ++table.skipped_resources;
       continue;
+    }
+    if (excluded_addins != nullptr && resolution.winner.has_value()) {
+      const auto addin = addin_of(resolution.winner->container);
+      if (addin.has_value() && excluded_addins->count(*addin) != 0) {
+        ++table.skipped_resources;
+        continue;
+      }
     }
     std::vector<std::byte> payload;
     try {
@@ -360,7 +368,7 @@ bool PlotState::get_flag(std::string_view guid, std::int32_t flag) const {
   return stored_bit(found->second, flag);
 }
 
-bool PlotState::set_flag(std::string_view guid, std::int32_t flag, bool value) {
+bool PlotState::set_flag(std::string_view guid, std::int32_t flag, bool value, bool call_script) {
   const std::string key = lower_ascii(std::string(guid));
   const auto entry = table_->entries.find(key);
   if (entry == table_->entries.end()) {
@@ -378,6 +386,12 @@ bool PlotState::set_flag(std::string_view guid, std::int32_t flag, bool value) {
   auto [word, inserted] = words.emplace(key, std::array<std::uint32_t, 4>{0, 0, 0, 0});
   (void)inserted;
   const bool old = stored_bit(word->second, flag);
+  // PlotManager::SetPlotFlag calls the plot's script before storing the word;
+  // live dialogue/area/module scripts pass call_script=true, save/session replay
+  // rebuilds the stored words without re-entering every plot script.
+  if (call_script && plot_script_hook && !entry->second.script.empty()) {
+    plot_script_hook(entry->second, flag, value, old);
+  }
   set_stored_bit(word->second, flag, value);
   journal.apply_flag(entry->second, *declared, old, value, table_->plot_types);
   return true;
@@ -419,9 +433,43 @@ void JournalState::mark_codex_read(std::string_view resref) {
   }
 }
 
+void JournalState::begin_conversation_record() {
+  // Journal::BeginConversationRecord inserts at the front and keeps 25 records.
+  conversations.insert(conversations.begin(), JournalConversation{});
+  constexpr std::size_t kMaxConversationRecords = 25;
+  while (conversations.size() > kMaxConversationRecords) {
+    conversations.pop_back();
+  }
+}
+
+void JournalState::add_conversation_line(std::uint32_t speaker_name_strref,
+                                         std::uint32_t line_strref) {
+  if (conversations.empty()) {
+    return;
+  }
+  conversations.front().lines.push_back(
+      JournalConversationLine{speaker_name_strref, line_strref, false});
+}
+
+void JournalState::add_player_conversation_line(std::uint32_t line_strref) {
+  if (conversations.empty()) {
+    return;
+  }
+  conversations.front().lines.push_back(JournalConversationLine{0, line_strref, true});
+}
+
 void JournalState::apply_flag(const PlotDefinition& definition, const PlotFlagDefinition& flag,
                               bool old, bool value,
                               const std::map<std::int32_t, PlotTypeDefinition>& plot_types) {
+  const auto has_text = [&flag, this] {
+    if (!flag.journal_text.empty()) {
+      return true;
+    }
+    if (flag.journal_strref == 0) {
+      return false;
+    }
+    return !flag_text_lookup || flag_text_lookup(flag.journal_strref);
+  };
   auto find_entry = [](std::vector<JournalEntry>& entries,
                        const std::string& resref) -> JournalEntry* {
     const auto wanted = lower_ascii(resref);
@@ -476,7 +524,7 @@ void JournalState::apply_flag(const PlotDefinition& definition, const PlotFlagDe
       }
       return;
     }
-    if (flag.journal_text.empty()) {
+    if (!has_text()) {
       return;
     }
     JournalEntry* entry = find_entry(active, definition.resref);
@@ -500,7 +548,7 @@ void JournalState::apply_flag(const PlotDefinition& definition, const PlotFlagDe
   const auto type = plot_types.find(definition.entry_type);
   const bool is_codex = type != plot_types.end() && type->second.is_codex;
   const bool is_tutorial = type != plot_types.end() && type->second.is_tutorial;
-  if (is_codex && !flag.journal_text.empty()) {
+  if (is_codex && has_text()) {
     CodexEntry* entry = nullptr;
     for (auto& item : codex) {
       if (lower_ascii(item.resref) == lower_ascii(definition.resref)) {

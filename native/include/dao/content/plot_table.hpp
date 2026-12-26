@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -74,7 +75,12 @@ struct PlotDefinition {
 /// Mirrors the Python oracle's ``plot_table.PlotTable``.
 class PlotTable {
  public:
-  [[nodiscard]] static PlotTable load(const ResourceManager& manager);
+  /// Load every readable ``.plo``.  ``excluded_addins`` lets the runtime scope
+  /// the table to the Dragon Age: Origins campaign (standalone campaign addins
+  /// like Awakening ship their own plot tables and must not inflate the codex);
+  /// the Python oracle and canonical comparator leave it null for the full set.
+  [[nodiscard]] static PlotTable load(const ResourceManager& manager,
+                                      const std::set<std::string>* excluded_addins = nullptr);
 
   std::map<std::string, PlotDefinition> entries;
   std::map<std::string, std::string> by_resref;
@@ -115,13 +121,33 @@ struct CodexEntry {
   bool unread = false;
 };
 
+/// One spoken line of the engine conversation history (save fields 16516
+/// ``CONV``/``CLIN``).  ``is_player`` replies carry speaker 0.
+struct JournalConversationLine {
+  std::uint32_t speaker = 0;
+  std::uint32_t line = 0;
+  bool is_player = false;
+};
+
+/// One conversation transcript; the engine keeps the newest 25 records and
+/// inserts each new one at the front (Journal::BeginConversationRecord).
+struct JournalConversation {
+  std::vector<JournalConversationLine> lines;
+};
+
 /// Journal/codex side effects of PlotManager::SetPlotFlag / SetStoryPlot.
 struct JournalState {
   std::vector<JournalEntry> active;
   std::vector<JournalEntry> completed;
   std::vector<CodexEntry> codex;
+  std::vector<JournalConversation> conversations;
   std::map<std::string, std::set<std::string>> destinations;
   std::set<std::string> plot_groups;
+  /// Host lookup for a flag's talk-table text reference: a plot flag has
+  /// journal text only when the referenced string resolves non-empty
+  /// (PlotManager::SetPlotFlag gates journal/codex updates on text.HasText()).
+  /// Null falls back to treating a non-zero strref as present (oracle tests).
+  std::function<bool(std::uint32_t)> flag_text_lookup;
   std::string story_plot;
   std::string story_text;
   std::uint32_t story_text_strref = 0;
@@ -131,6 +157,9 @@ struct JournalState {
   void mark_all_quests_read();
   void mark_all_codex_read();
   void mark_codex_read(std::string_view resref);
+  void begin_conversation_record();
+  void add_conversation_line(std::uint32_t speaker_name_strref, std::uint32_t line_strref);
+  void add_player_conversation_line(std::uint32_t line_strref);
   void set_story_plot(std::string resref);
   void apply_flag(const PlotDefinition& definition, const PlotFlagDefinition& flag, bool old,
                   bool value, const std::map<std::int32_t, PlotTypeDefinition>& plot_types);
@@ -143,12 +172,19 @@ struct JournalState {
 /// supplies a computed value (never stored in save words).
 class PlotState {
  public:
+  using PlotScriptHook =
+      std::function<void(const PlotDefinition&, std::int32_t flag, bool value, bool old_value)>;
+
   explicit PlotState(std::shared_ptr<const PlotTable> table);
 
   [[nodiscard]] const PlotTable& table() const { return *table_; }
   [[nodiscard]] bool get_flag(std::string_view guid, std::int32_t flag) const;
   /// Set one declared persisted flag; returns false when unknown/not declared.
-  [[nodiscard]] bool set_flag(std::string_view guid, std::int32_t flag, bool value);
+  /// ``call_script`` mirrors PlotManager::SetPlotFlag's callScript parameter:
+  /// live scripts/dialogue run the plot's ``.ncs``; save/session restoration
+  /// rebuilds state from stored words without replaying plot scripts.
+  [[nodiscard]] bool set_flag(std::string_view guid, std::int32_t flag, bool value,
+                              bool call_script = true);
   /// ``SetStoryPlot`` records the plot resref whose story flag text is shown.
   [[nodiscard]] bool set_story_plot(std::string_view guid);
   void set_computed(std::string_view guid, std::int32_t flag, bool value);
@@ -159,6 +195,7 @@ class PlotState {
   std::map<std::string, std::array<std::uint32_t, 4>> words;
   std::map<std::string, std::set<std::int32_t>> computed;
   JournalState journal;
+  PlotScriptHook plot_script_hook;
 
  private:
   std::shared_ptr<const PlotTable> table_;

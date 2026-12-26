@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace dao::viewer {
 
@@ -18,6 +19,12 @@ struct SessionState {
   bool found = false;
   std::map<std::string, std::array<std::uint32_t, 4>> plot_words;
   std::map<std::string, dao::content::VariableValue> module_variables;
+  /// Journal state that cannot be re-derived from the persisted plot words:
+  /// conversation transcripts and read/unread marks.
+  std::vector<dao::content::JournalConversation> conversations;
+  std::vector<std::string> read_codex;
+  std::vector<std::string> read_quests;
+  std::string active_plot;
 };
 
 /// Reads a session-state file. A missing file yields an empty state; a corrupt

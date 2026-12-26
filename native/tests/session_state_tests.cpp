@@ -53,6 +53,34 @@ void test_session_state_round_trip() {
   CHECK(!loaded.module_variables.at("COUNT").is_text);
   CHECK(loaded.module_variables.at("COUNT").integer == -7);
 
+  // Journal read state, active plot, and conversation history persist too.
+  plots.journal.active_plot = "bhn100pt_father";
+  dao::content::JournalEntry read_quest;
+  read_quest.resref = "bhn100pt_father";
+  read_quest.updated = false;
+  plots.journal.active.push_back(read_quest);
+  dao::content::CodexEntry read_codex;
+  read_codex.resref = "cod_cha_duncan";
+  read_codex.unread = false;
+  read_codex.updated = false;
+  plots.journal.codex.push_back(read_codex);
+  dao::content::JournalConversation conversation;
+  conversation.lines.push_back(dao::content::JournalConversationLine{34243, 26080, false});
+  conversation.lines.push_back(dao::content::JournalConversationLine{0, 26176, true});
+  plots.journal.conversations.push_back(conversation);
+  CHECK(write_session_state(path, plots, locals));
+  const auto restored = read_session_state(path);
+  CHECK(restored.found);
+  CHECK(restored.active_plot == "bhn100pt_father");
+  CHECK(restored.read_quests == std::vector<std::string>{"bhn100pt_father"});
+  CHECK(restored.read_codex == std::vector<std::string>{"cod_cha_duncan"});
+  CHECK(restored.conversations.size() == 1);
+  CHECK(restored.conversations[0].lines.size() == 2);
+  CHECK(restored.conversations[0].lines[0].speaker == 34243);
+  CHECK(restored.conversations[0].lines[0].line == 26080);
+  CHECK(!restored.conversations[0].lines[0].is_player);
+  CHECK(restored.conversations[0].lines[1].is_player);
+
   std::filesystem::remove(path);
   const auto missing = read_session_state(path);
   CHECK(!missing.found);

@@ -200,6 +200,43 @@ def test_vm_plot_metadata_queries():
     assert call(_const_string("missing") + _action(GET_PLOT_ENTRY_NAME, 1)) == 0
 
 
+def test_journal_text_lookup_and_conversation_records():
+    table = PlotTable()
+    table.plot_types.rows[1] = PlotType(1, "Quests", False, False)
+    table.entries["questlookup"] = PlotDefinition(
+        guid="QUESTLOOKUP", resref="lookup_quest", name_strref=0,
+        name_text="Lookup Quest", script="", priority=1, entry_type=1,
+        allow_pausing=False, flags_words=(0, 0, 0, 0),
+        flags=(
+            PlotFlag(0, "START", 0, 7001, "", False, False, "", ""),
+            PlotFlag(1, "UPDATE", 0, 7002, "", False, False, "", ""),
+        ),
+    )
+    table.by_resref["lookup_quest"] = "questlookup"
+    state = PlotState(table)
+    # A strref that resolves empty is not journal text; flags only count when
+    # the talk-table lookup reports non-empty text.
+    state.journal.flag_text_lookup = lambda strref: False
+    assert state.set_flag("QUESTLOOKUP", 0, True)
+    assert state.journal.active == []
+    state.journal.flag_text_lookup = lambda strref: strref == 7002
+    assert state.set_flag("QUESTLOOKUP", 1, True)
+    assert len(state.journal.active) == 1
+    assert state.journal.active[0].text == ""
+    assert state.journal.active[0].text_strref == 7002
+
+    # Journal::BeginConversationRecord keeps 25 newest-first transcripts.
+    for _ in range(27):
+        state.journal.begin_conversation_record()
+    assert len(state.journal.conversations) == 25
+    state.journal.add_conversation_line(300, 301)
+    state.journal.add_player_conversation_line(302)
+    assert len(state.journal.conversations[0].lines) == 2
+    first, second = state.journal.conversations[0].lines
+    assert (first.speaker, first.line, first.is_player) == (300, 301, False)
+    assert (second.speaker, second.line, second.is_player) == (0, 302, True)
+
+
 def test_journal_active_quest_and_read_actions():
     journal = JournalState(
         active=[

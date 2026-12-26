@@ -13,8 +13,8 @@ namespace dao::viewer {
     return c == ' ' || c == '\t' || c == '\r' || c == '\n';
   });
   const auto last = std::find_if_not(text.rbegin(), text.rend(), [](unsigned char c) {
-    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
-  }).base();
+                      return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+                    }).base();
   if (first >= last) {
     return {};
   }
@@ -50,9 +50,10 @@ namespace dao::viewer {
 
 /// Resolves a creature template's ``LocName`` display name. Cached per template because a
 /// conversation can name several speakers and the template payload is parsed once.
-[[nodiscard]] std::string resolve_template_display_name(
-    dao::content::ResourceManager& manager, const TalkTexts& texts,
-    const std::string& template_name, std::map<std::string, std::string>& cache) {
+[[nodiscard]] std::string resolve_template_display_name(dao::content::ResourceManager& manager,
+                                                        const TalkTexts& texts,
+                                                        const std::string& template_name,
+                                                        std::map<std::string, std::string>& cache) {
   std::string base = template_name;
   if (base.size() > 4 && base.substr(base.size() - 4) == ".utc") {
     base.resize(base.size() - 4);
@@ -71,8 +72,7 @@ namespace dao::viewer {
     if (!resolution.missing() && resolution.winner.has_value()) {
       const std::string resource = resolution.winner->name;
       const auto payload = manager.read_resolution(resolution);
-      const auto area_template = dao::world::read_area_template_bytes(
-          payload, resource, resource);
+      const auto area_template = dao::world::read_area_template_bytes(payload, resource, resource);
       name = resolve_locstring_display(area_template.loc_name, texts);
     }
   } catch (const std::exception&) {
@@ -81,6 +81,30 @@ namespace dao::viewer {
   }
   cache.emplace(key, name);
   return name;
+}
+
+std::uint32_t resolve_template_name_strref(dao::content::ResourceManager& manager,
+                                           const std::string& template_name) {
+  std::string base = template_name;
+  if (base.size() > 4 && base.substr(base.size() - 4) == ".utc") {
+    base.resize(base.size() - 4);
+  }
+  if (base.empty()) {
+    return 0;
+  }
+  try {
+    const auto resolution = manager.resolve(base + ".utc");
+    if (!resolution.missing() && resolution.winner.has_value()) {
+      const std::string resource = resolution.winner->name;
+      const auto payload = manager.read_resolution(resolution);
+      const auto area_template = dao::world::read_area_template_bytes(payload, resource, resource);
+      if (area_template.loc_name.has_value()) {
+        return area_template.loc_name->string_ref;
+      }
+    }
+  } catch (const std::exception&) {
+  }
+  return 0;
 }
 
 /// Resolves a creature template's ``Rank`` row (creatureranks.gda). Cached by template.
@@ -104,8 +128,7 @@ namespace dao::viewer {
     if (!resolution.missing() && resolution.winner.has_value()) {
       const std::string resource = resolution.winner->name;
       const auto payload = manager.read_resolution(resolution);
-      const auto area_template =
-          dao::world::read_area_template_bytes(payload, resource, resource);
+      const auto area_template = dao::world::read_area_template_bytes(payload, resource, resource);
       rank = area_template.rank.value_or(0);
     }
   } catch (const std::exception&) {
@@ -149,23 +172,49 @@ void merge_talk_table(const std::filesystem::path& path, TalkTexts& texts) {
       }
     }
   }
+  // DLC offer packages carry the localized names/descriptions for their
+  // journal entries (e.g. Sulcher's Pass / "Premium Content" offers) and the
+  // readable Warden's Keep codex titles.  Merge English tables in sorted order.
+  const auto offers = root / "Offers";
+  if (std::filesystem::exists(offers)) {
+    std::vector<std::filesystem::path> offer_tables;
+    for (const auto& offer : std::filesystem::directory_iterator(offers)) {
+      for (const char* part : {"core", "module"}) {
+        const auto tables = offer.path() / part / "data" / "talktables";
+        if (!std::filesystem::exists(tables)) {
+          continue;
+        }
+        for (const auto& entry : std::filesystem::directory_iterator(tables)) {
+          if (!entry.is_regular_file() || entry.path().extension() != ".tlk") {
+            continue;
+          }
+          const std::string filename = entry.path().filename().string();
+          if (filename.find("_en-us.tlk") == std::string::npos) {
+            continue;
+          }
+          offer_tables.push_back(entry.path());
+        }
+      }
+    }
+    std::sort(offer_tables.begin(), offer_tables.end());
+    for (const auto& path : offer_tables) {
+      merge_talk_table(path, texts);
+    }
+  }
   return texts;
 }
 
 /// Conversation::RunAction: apply a line/conversation-end plot action to the
 /// party PlotManager state. Script actions are logged when unimplemented.
-void apply_dialog_plot_action(Dialogue& dialogue, const std::string& plot_guid,
-                              int plot_flag, bool plot_test,
-                              const std::string& script, const char* phase) {
+void apply_dialog_plot_action(Dialogue& dialogue, const std::string& plot_guid, int plot_flag,
+                              bool plot_test, const std::string& script, const char* phase) {
   if (dialogue.plot_state == nullptr) {
     return;
   }
   if (!plot_guid.empty() && plot_flag >= 0) {
-    const bool applied =
-        dialogue.plot_state->set_flag(plot_guid, plot_flag, plot_test);
-    std::printf("dialogue %s: plot %s[%d] = %d%s\n", phase, plot_guid.c_str(),
-                plot_flag, plot_test ? 1 : 0,
-                applied ? "" : " (undeclared/persisted flag not written)");
+    const bool applied = dialogue.plot_state->set_flag(plot_guid, plot_flag, plot_test);
+    std::printf("dialogue %s: plot %s[%d] = %d%s\n", phase, plot_guid.c_str(), plot_flag,
+                plot_test ? 1 : 0, applied ? "" : " (undeclared/persisted flag not written)");
     std::fflush(stdout);
   }
   if (!script.empty()) {
@@ -207,6 +256,33 @@ void apply_dialog_line_node(Dialogue& dialogue, std::uint32_t node) {
   }
   dialogue.last_action_node = static_cast<std::int32_t>(node);
   const auto& line = dialogue.file.lines[node];
+  // Record the played transcript exactly like GameModeDialog: spoken entry
+  // lines store their template LocName string id + line strref; chosen player
+  // replies store speaker 0 + text strref + reply flag. Skipped lines and
+  // silent routing nodes do not appear in the journal conversation history.
+  if (!line.skip && line.strref != 0) {
+    if (line.kind == "RPLY") {
+      dialogue.plot_state->journal.add_player_conversation_line(line.strref);
+    } else {
+      std::uint32_t speaker_ref = 0;
+      const std::string role = clean_display_text(line.speaker);
+      if (lower_text(role) == "player") {
+        speaker_ref = 0;
+      } else if (lower_text(role) == "owner") {
+        if (!dialogue.owner_tag.empty()) {
+          const auto found = dialogue.speaker_name_strrefs.find(lower_text(dialogue.owner_tag));
+          speaker_ref = found != dialogue.speaker_name_strrefs.end() ? found->second
+                                                                     : dialogue.owner_name_strref;
+        }
+      } else {
+        const auto found = dialogue.speaker_name_strrefs.find(lower_text(role));
+        if (found != dialogue.speaker_name_strrefs.end()) {
+          speaker_ref = found->second;
+        }
+      }
+      dialogue.plot_state->journal.add_conversation_line(speaker_ref, line.strref);
+    }
+  }
   apply_dialog_plot_action(dialogue, line.action_plot_guid, line.action_plot_flag,
                            line.action_plot_test, line.action_script, "line action");
 }
@@ -241,15 +317,22 @@ bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& tex
   }
   dialogue.plot_state = nullptr;
   dialogue.last_action_node = -1;
+  dialogue.owner_name.clear();
+  dialogue.owner_name_strref = 0;
+  dialogue.speaker_names.clear();
+  dialogue.speaker_name_strrefs.clear();
   const std::string template_name = *object.template_resref + ".utc";
   const auto payload = manager.read(template_name);
   const auto area_template =
       dao::world::read_area_template_bytes(payload, template_name, template_name);
   dialogue.owner_name = resolve_locstring_display(area_template.loc_name, texts);
+  if (area_template.loc_name.has_value()) {
+    dialogue.owner_name_strref = area_template.loc_name->string_ref;
+  }
   // Creatures carry ``DialogResRef``; ``Conversation`` is the placeable (UTP) field. Both
   // point at a ``.dlg``, so accept either and let the field name say which it was.
   const auto& resref = area_template.dialog_resref.has_value() ? area_template.dialog_resref
-                                                              : area_template.conversation;
+                                                               : area_template.conversation;
   std::string conversation;
   if (!conversation_override.empty()) {
     conversation = conversation_override;
@@ -282,9 +365,7 @@ bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& tex
   }
   dialogue.session = std::make_unique<dao::content::DialogSession>(
       dialogue.file, texts, start, owner, plot_flags,
-      [&dialogue](std::uint32_t played_node) {
-        apply_dialog_line_node(dialogue, played_node);
-      });
+      [&dialogue](std::uint32_t played_node) { apply_dialog_line_node(dialogue, played_node); });
   dialogue.title = conversation;
   dialogue.open = dialogue.session->active();
   if (!dialogue.open) {
@@ -313,8 +394,7 @@ bool begin_nearest_dialogue(dao::content::ResourceManager& manager, const TalkTe
   std::string last_reason;
   for (std::size_t index = 0; index < ordered.size(); ++index) {
     if (ordered[index].second->template_resref.has_value() &&
-        begin_dialogue(manager, texts, *ordered[index].second, dialogue, last_reason,
-                       plot_flags)) {
+        begin_dialogue(manager, texts, *ordered[index].second, dialogue, last_reason, plot_flags)) {
       if (chosen != nullptr) {
         *chosen = ordered[index].second;
       }
@@ -337,8 +417,7 @@ void report_line(Dialogue& dialogue) {
   apply_dialog_line_node(dialogue, session->node());
   const std::string speaker = dialogue_speaker_name(dialogue);
   if (!session->text().empty()) {
-    std::printf("dao: %s: %s\n", speaker.empty() ? "?" : speaker.c_str(),
-                session->text().c_str());
+    std::printf("dao: %s: %s\n", speaker.empty() ? "?" : speaker.c_str(), session->text().c_str());
   }
   if (session->choices().size() > 1) {
     const auto texts = session->choice_texts();

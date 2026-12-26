@@ -248,6 +248,8 @@ void session_start_talk_after_begin(DialogueSessionState& state) {
   dialogue.plot_state = plot_state.get();
   dialogue.script_plots = plot_state;
   const TalkTexts& texts = load_texts();
+  // Journal::BeginConversationRecord on every GameModeDialog conversation start.
+  plot_state->journal.begin_conversation_record();
   int requested_start_node = talk_start_node;
   if (requested_start_node == 0) {
     if (const char* start_node_env = std::getenv("DAO_TALK_NODE"); start_node_env != nullptr) {
@@ -266,8 +268,14 @@ void session_start_talk_after_begin(DialogueSessionState& state) {
   // every explicit speaker tag a line names, so stdout shows display names
   // (e.g. "Arl Howe") rather than internal tags/resrefs.
   dialogue.speaker_names.clear();
-  if (!dialogue.owner_tag.empty() && !dialogue.owner_name.empty()) {
-    dialogue.speaker_names[lower_text(dialogue.owner_tag)] = dialogue.owner_name;
+  dialogue.speaker_name_strrefs.clear();
+  if (!dialogue.owner_tag.empty()) {
+    if (!dialogue.owner_name.empty()) {
+      dialogue.speaker_names[lower_text(dialogue.owner_tag)] = dialogue.owner_name;
+    }
+    if (dialogue.owner_name_strref != 0) {
+      dialogue.speaker_name_strrefs[lower_text(dialogue.owner_tag)] = dialogue.owner_name_strref;
+    }
   }
   if (!player_template.empty()) {
     const std::string player_name =
@@ -303,6 +311,10 @@ void session_start_talk_after_begin(DialogueSessionState& state) {
       // GameModeDialog ShowLine: a speaker object that does not exist is labelled
       // "Missing - <tag>" rather than silently borrowing another name.
       dialogue.speaker_names[key] = "Missing - " + raw;
+    }
+    const std::uint32_t name_ref = resolve_template_name_strref(manager, template_resref);
+    if (name_ref != 0) {
+      dialogue.speaker_name_strrefs[key] = name_ref;
     }
   }
   std::printf("talk: %s (%zu nodes)\n", dialogue.title.c_str(), dialogue.file.lines.size());

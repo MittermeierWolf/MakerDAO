@@ -277,6 +277,34 @@ def test_string_left_and_load_cutscene_request():
     assert result.cut_requests == [("intro.cut", "", 0)]
 
 
+def test_event_integer_and_string_payload_maps():
+    from dao_port.script_vm import (
+        GET_CURRENT_EVENT,
+        GET_EVENT_INTEGER,
+        GET_EVENT_STRING,
+        GameEvent,
+    )
+
+    event = GameEvent(kind="plot_flag", type_id=27,
+                      integers=((2, 77),), strings=((0, "plot-guid"),))
+
+    body = (_const_int(2) + _action(GET_CURRENT_EVENT, 0)
+            + _action(GET_EVENT_INTEGER, 2))
+    data = _wrap(body + bytes([0x20, 0x00]))
+    machine = Machine(read_ncs_bytes(data, "event_int.ncs"), {}, event=event)
+    result = machine.run(data)
+    assert result.halted == "retn"
+    assert machine.stack[machine.sp - 1].data == 77
+
+    body = (_const_int(0) + _action(GET_CURRENT_EVENT, 0)
+            + _action(GET_EVENT_STRING, 2))
+    data = _wrap(body + bytes([0x20, 0x00]))
+    machine = Machine(read_ncs_bytes(data, "event_str.ncs"), {}, event=event)
+    result = machine.run(data)
+    assert result.halted == "retn"
+    assert machine.stack[machine.sp - 1].data == "plot-guid"
+
+
 def test_get_event_type_refuses_without_a_numeric_type():
     body = (_const_string("ignored")
             + bytes([0x05, 0x00]) + struct.pack(">H", 111) + bytes([0x01]))
