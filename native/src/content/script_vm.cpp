@@ -309,6 +309,8 @@ bool Value::truthy() const {
     case ValueKind::event:
       // Python's ``bool(data)`` on a dataclass instance is always true; mirror it.
       return true;
+    case ValueKind::array:
+      return array != nullptr && !array->empty();
   }
   return false;
 }
@@ -329,6 +331,19 @@ bool Value::same_as(const Value& other) const {
     case ValueKind::event:
       return event.kind == other.event.kind && event.creator == other.event.creator &&
              event.type_id == other.event.type_id;
+    case ValueKind::array: {
+      const std::size_t size = array != nullptr ? array->size() : 0;
+      const std::size_t other_size = other.array != nullptr ? other.array->size() : 0;
+      if (size != other_size) {
+        return false;
+      }
+      for (std::size_t index = 0; index < size; ++index) {
+        if (!(*array)[index].same_as((*other.array)[index])) {
+          return false;
+        }
+      }
+      return true;
+    }
   }
   return false;
 }
@@ -358,6 +373,13 @@ Value make_event(GameEvent value) {
   Value result;
   result.kind = ValueKind::event;
   result.event = std::move(value);
+  return result;
+}
+
+Value make_array(std::vector<Value> items) {
+  Value result;
+  result.kind = ValueKind::array;
+  result.array = std::make_shared<std::vector<Value>>(std::move(items));
   return result;
 }
 
@@ -1311,10 +1333,23 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       }
     }
     const auto entry = objects_.find(tag);
-    if (entry == objects_.end()) {
-      return make_object(ObjectRef{});
+    std::vector<Value> items;
+    if (entry != objects_.end()) {
+      items.push_back(make_object(ObjectRef{entry->second.tag, entry->second.kind}));
     }
-    return make_object(ObjectRef{entry->second.tag, entry->second.kind});
+    return make_array(std::move(items));
+  }
+  if (routine == kGetPartyList) {
+    std::vector<Value> items;
+    if (!state_.hero_tag.empty()) {
+      items.push_back(make_object(ObjectRef{state_.hero_tag, "creature"}));
+    }
+    for (const auto& follower : state_.followers) {
+      if (!follower.empty() && follower != state_.hero_tag) {
+        items.push_back(make_object(ObjectRef{follower, "creature"}));
+      }
+    }
+    return make_array(std::move(items));
   }
   if (routine == kBeginConversation) {
     auto tag_of = [&arguments](std::size_t index) -> std::string {
@@ -1364,20 +1399,24 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       routine == kClearAmbientDialogs || routine == kHasDeathEffect) {
     return make_int(0);
   }
-  if (routine == kGetPartyList || routine == kGetCommandType || routine == kGetCombatState ||
-      routine == kGetCommandQueueSize || routine == kGetCommandByIndex ||
-      routine == kGetCurrentCommand || routine == kGetLocation || routine == kCommandWait ||
-      routine == kCommandMoveToLocation || routine == kDoAutoSave || routine == kClearAllCommands ||
-      routine == kRevealCurrentMap || routine == kSetObjectInteractive || routine == kWarning ||
-      routine == kSetCommandFloat || routine == kAddCommand || routine == kSetAiLevel ||
-      routine == kSetCreatureProperty) {
+  if (routine == kGetCommandType || routine == kGetCombatState || routine == kGetCommandQueueSize ||
+      routine == kGetCommandByIndex || routine == kGetCurrentCommand || routine == kGetLocation ||
+      routine == kCommandWait || routine == kCommandMoveToLocation || routine == kDoAutoSave ||
+      routine == kClearAllCommands || routine == kRevealCurrentMap ||
+      routine == kSetObjectInteractive || routine == kWarning || routine == kSetCommandFloat ||
+      routine == kAddCommand || routine == kSetAiLevel || routine == kSetCreatureProperty) {
     return make_int(0);
   }
+  if (routine == kGetArraySize) {
+    const Value value = argument(0);
+    const std::size_t size =
+        value.kind == ValueKind::array && value.array != nullptr ? value.array->size() : 0;
+    return make_int(static_cast<std::int64_t>(size));
+  }
   if (routine == kGetM2daRows || routine == kGetM2daRowIdFromRowIndex || routine == kGetM2daInt ||
-      routine == kGetArraySize || routine == kGetGameMode || routine == kIsDead ||
-      routine == kIsObjectHostile || routine == kGetAppearanceType ||
-      routine == kGetStealthEnabled || routine == kGetDebugHelpersEnabled ||
-      routine == kIsControlled) {
+      routine == kGetGameMode || routine == kIsDead || routine == kIsObjectHostile ||
+      routine == kGetAppearanceType || routine == kGetStealthEnabled ||
+      routine == kGetDebugHelpersEnabled || routine == kIsControlled) {
     if (routine == kIsControlled) {
       const ObjectState* state = object_state(argument(0));
       const std::string tag =
@@ -1484,8 +1523,19 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
               ? as_int(index_value)
               : 0;
       const std::int64_t slot = base_sp + offset_bytes / 4;
-      if (index == 0 && slot >= 0 && slot < sp_) {
-        push(stack_[static_cast<std::size_t>(slot)]);
+      if (slot >= 0 && slot < sp_) {
+        const Value& stored = stack_[static_cast<std::size_t>(slot)];
+        if (stored.kind == ValueKind::array && stored.array != nullptr) {
+          if (index >= 0 && static_cast<std::size_t>(index) < stored.array->size()) {
+            push((*stored.array)[static_cast<std::size_t>(index)]);
+          } else {
+            push(make_int(0));
+          }
+        } else if (index == 0) {
+          push(stored);
+        } else {
+          push(make_int(0));
+        }
       } else {
         push(make_int(0));
       }

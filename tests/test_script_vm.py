@@ -14,6 +14,8 @@ from dao_port.script_vm import (
     GET_LOCAL_STRING,
     GET_TAG,
     IS_OBJECT_VALID,
+    TYPE_ARRAY,
+    TYPE_OBJECT,
     GameState,
     Machine,
     ObjectRef,
@@ -131,6 +133,57 @@ def test_ut_get_nearest_object_by_tag_answers_from_the_object_map():
     assert result.halted == "retn"
     assert isinstance(machine.stack[machine.sp - 1].data, ObjectRef)
     assert machine.stack[machine.sp - 1].data.tag == "father"
+
+
+def test_get_nearest_objects_by_tag_returns_readable_array():
+    body = _const_string("father") + _action(435, 1)
+    state = GameState(module="area", hero_tag="PLAYER")
+
+    def run(script_body: bytes):
+        data = _wrap(script_body + bytes([0x20, 0x00]))
+        script = read_ncs_bytes(data, "synthetic.ncs")
+        machine = Machine(script, {})
+        machine.state = state
+        machine.objects["father"] = ObjectState(tag="father", kind="creature")
+        return machine, machine.run(data)
+
+    machine, result = run(body)
+    assert result.halted == "retn"
+    top = machine.stack[machine.sp - 1]
+    assert top.kind == TYPE_ARRAY
+    assert len(top.data) == 1
+    assert top.data[0].data.tag == "father"
+
+    size_machine, _ = run(body + _action(708, 1))
+    assert size_machine.stack[size_machine.sp - 1].data == 1
+
+
+def test_readarray_indexes_a_stored_array_and_party_list_is_an_array():
+    cpdownsp = bytes([0x01, 0x01]) + struct.pack(">i", -8) + struct.pack(">h", 4)
+    movsp = bytes([0x1B, 0x00]) + struct.pack(">i", -4)
+    readarray = bytes([0x32, 0x01]) + struct.pack(">i", -8) + struct.pack(">h", 4)
+    body = (bytes([0x02, 0x06]) + _const_string("father") + _action(435, 1) + cpdownsp
+            + movsp + _const_int(0) + readarray)
+    state = GameState(module="area", hero_tag="PLAYER", followers={"follower"})
+    data = _wrap(body + bytes([0x20, 0x00]))
+    script = read_ncs_bytes(data, "synthetic.ncs")
+    machine = Machine(script, {})
+    machine.state = state
+    machine.objects["father"] = ObjectState(tag="father", kind="creature")
+    result = machine.run(data)
+    assert result.halted == "retn"
+    assert machine.stack[machine.sp - 1].kind == TYPE_OBJECT
+    assert machine.stack[machine.sp - 1].data.tag == "father"
+
+    # Index 1 is out of range for the one-element match list and reads as int 0.
+    oob_body = (bytes([0x02, 0x06]) + _const_string("father") + _action(435, 1)
+                + cpdownsp + movsp + _const_int(1) + readarray)
+    machine2, _ = _run_with_state(oob_body, state)
+    assert machine2.stack[machine2.sp - 1].kind == 3
+    assert machine2.stack[machine2.sp - 1].data == 0
+
+    party_machine, _ = _run_with_state(_action(504, 0) + _action(708, 1), state)
+    assert party_machine.stack[party_machine.sp - 1].data == 2
 
 
 def test_set_local_writes_persist_into_the_module_table():
