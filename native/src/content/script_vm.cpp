@@ -213,6 +213,7 @@ constexpr std::uint8_t kOpCptopsp = 0x03;
 constexpr std::uint8_t kOpConst = 0x04;
 constexpr std::uint8_t kOpAction = 0x05;
 constexpr std::uint8_t kOpReadarray = 0x32;
+constexpr std::uint8_t kOpWritearray = 0x30;
 constexpr std::uint8_t kOpMovsp = 0x1B;
 constexpr std::uint8_t kOpJmp = 0x1D;
 constexpr std::uint8_t kOpJsr = 0x1E;
@@ -1333,14 +1334,42 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     return make_int(0);
   }
   if (routine == kUtGetNearestObjectByTag) {
-    const Value tag_value = argument(1);
+    const Value tag_value = arguments.size() > 1 ? arguments[1] : Value{};
     const std::string tag = tag_value.kind == ValueKind::text ? tag_value.text : std::string();
     const int include_self = arguments.size() > 2 ? static_cast<int>(as_int(arguments[2])) : 0;
-    const auto entry = objects_.find(tag);
-    if (entry == objects_.end() || (include_self == 0 && tag == self_ref_.tag)) {
+    const std::string source_tag = !arguments.empty() && arguments[0].kind == ValueKind::object
+                                       ? arguments[0].object.tag
+                                       : std::string();
+    std::array<double, 3> origin{0.0, 0.0, 0.0};
+    if (!source_tag.empty()) {
+      const auto source = objects_.find(source_tag);
+      if (source != objects_.end()) {
+        origin = source->second.position;
+      }
+    }
+    const std::string wanted = lower_ascii(tag);
+    const ObjectState* best = nullptr;
+    double best_distance = 0.0;
+    for (const auto& object : object_list_) {
+      if (object.tag.empty() || lower_ascii(object.tag) != wanted) {
+        continue;
+      }
+      if (include_self == 0 && !source_tag.empty() && object.tag == source_tag) {
+        continue;
+      }
+      const double dx = object.position[0] - origin[0];
+      const double dy = object.position[1] - origin[1];
+      const double dz = object.position[2] - origin[2];
+      const double distance = dx * dx + dy * dy + dz * dz;
+      if (best == nullptr || distance < best_distance) {
+        best = &object;
+        best_distance = distance;
+      }
+    }
+    if (best == nullptr) {
       return make_object(ObjectRef{});
     }
-    return make_object(ObjectRef{entry->second.tag, entry->second.kind});
+    return make_object(ObjectRef{best->tag, best->kind});
   }
   if (routine == kGetNearestObjectsByTag) {
     // GetNearestObjectsByTag(oSource, sTag, nTypeMask, nCount, nGroup, nLiving,
@@ -1622,6 +1651,27 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
         }
       } else {
         push(make_int(0));
+      }
+    } else if (opcode == kOpWritearray) {
+      const auto offset_bytes = read_i32(data, start + 2);
+      const auto element_bytes = read_i16(data, start + 6);
+      if (element_bytes != 4) {
+        // Only 4-byte script values exist in this VM; other widths are unsupported.
+      }
+      const std::int64_t base_sp = sp_;
+      const Value stored_value = pop();
+      const Value index_value = pop();
+      const auto index =
+          (index_value.kind == ValueKind::integer || index_value.kind == ValueKind::floating)
+              ? as_int(index_value)
+              : -1;
+      const std::int64_t slot = base_sp + offset_bytes / 4;
+      if (slot >= 0 && slot < sp_) {
+        Value& array_value = stack_[static_cast<std::size_t>(slot)];
+        if (array_value.kind == ValueKind::array && array_value.array != nullptr && index >= 0 &&
+            static_cast<std::size_t>(index) < array_value.array->size()) {
+          (*array_value.array)[static_cast<std::size_t>(index)] = stored_value;
+        }
       }
     } else if (opcode == kOpRsadd) {
       const auto kind = std::to_integer<std::uint8_t>(data[start + 1]);
