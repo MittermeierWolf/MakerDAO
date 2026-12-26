@@ -21,15 +21,20 @@ using TalkTexts = std::map<std::uint32_t, std::string>;
 
 /// Resolves a creature template's ``LocName`` display name. Cached per template because a
 /// conversation can name several speakers and the template payload is parsed once.
-[[nodiscard]] std::string resolve_template_display_name(
-    dao::content::ResourceManager& manager, const TalkTexts& texts,
-    const std::string& template_name, std::map<std::string, std::string>& cache);
+[[nodiscard]] std::string resolve_template_display_name(dao::content::ResourceManager& manager,
+                                                        const TalkTexts& texts,
+                                                        const std::string& template_name,
+                                                        std::map<std::string, std::string>& cache);
+
+/// The template ``LocName`` talk-table string id (0 for inline-only names); the
+/// conversation history stores this speaker name reference, not the display text.
+[[nodiscard]] std::uint32_t resolve_template_name_strref(dao::content::ResourceManager& manager,
+                                                         const std::string& template_name);
 
 /// Resolves a creature template's ``Rank`` row (creatureranks.gda). Cached by template.
 [[nodiscard]] int resolve_template_rank(dao::content::ResourceManager& manager,
                                         const std::string& template_name,
                                         std::map<std::string, int>& cache);
-
 
 void merge_talk_table(const std::filesystem::path& path, TalkTexts& texts);
 
@@ -46,7 +51,9 @@ struct Dialogue {
   /// into the merged talk table, or inline locstring text). Keyed by lower-case speaker
   /// tag; ``owner`` is stored under the owner tag and ``player`` under "player".
   std::string owner_name;
+  std::uint32_t owner_name_strref = 0;
   std::map<std::string, std::string> speaker_names;
+  std::map<std::string, std::uint32_t> speaker_name_strrefs;
   dao::content::DialogFile file;  ///< kept alive: the session points into it
   std::unique_ptr<dao::content::DialogSession> session;
   dao::content::PlotState* plot_state = nullptr;
@@ -65,9 +72,8 @@ struct Dialogue {
 
 /// Conversation::RunAction: apply a line/conversation-end plot action to the
 /// party PlotManager state. Script actions are logged when unimplemented.
-void apply_dialog_plot_action(Dialogue& dialogue, const std::string& plot_guid,
-                              int plot_flag, bool plot_test,
-                              const std::string& script, const char* phase);
+void apply_dialog_plot_action(Dialogue& dialogue, const std::string& plot_guid, int plot_flag,
+                              bool plot_test, const std::string& script, const char* phase);
 
 void apply_dialog_line_node(Dialogue& dialogue, std::uint32_t node);
 

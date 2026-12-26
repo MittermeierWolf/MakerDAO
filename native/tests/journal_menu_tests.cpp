@@ -96,6 +96,9 @@ void populate(Fixture& fixture) {
   done.completed = true;
   fixture.plot.journal.completed = {done};
   CHECK(fixture.plot.set_flag("CODEXGUID1", 0, true));
+  fixture.plot.journal.begin_conversation_record();
+  fixture.plot.journal.add_conversation_line(300, 301);
+  fixture.plot.journal.add_player_conversation_line(302);
 
   SaveGame save;
   dao::content::SavedConversation conversation;
@@ -132,17 +135,17 @@ void test_builder_populates_tabs_and_selection(const Fixture& fixture) {
   const auto& codex = state.lists[static_cast<std::size_t>(JournalTab::Codex)];
   CHECK(codex.size() == 3);
   CHECK(codex[0].kind == JournalListRow::Kind::CodexGroup);
-  CHECK(codex[0].progress == "1 / 2");
-  // Codex entries are sorted by title (CodexGroup.Index), so Bear is 1 and
-  // the discovered Wolf is 2.
+  CHECK(codex[0].progress == "1/2");
+  // Codex entries are sorted by resRef (Journal::SortCodexEntries), so codex_a
+  // (the discovered Wolf) is 1 and codex_b (locked Bear) is 2.
   CHECK(codex[1].kind == JournalListRow::Kind::CodexEntry);
-  CHECK(codex[1].label == "Bear");
-  CHECK(codex[1].locked);
+  CHECK(codex[1].label == "Wolf");
+  CHECK(!codex[1].locked);
+  CHECK(codex[1].description == "Wolf text");
+  CHECK(codex[1].unread);
   CHECK(codex[1].index_label == "1");
-  CHECK(codex[2].label == "Wolf");
-  CHECK(codex[2].description == "Wolf text");
-  CHECK(codex[2].unread);
-  CHECK(!codex[2].locked);
+  CHECK(codex[2].label == "Bear");
+  CHECK(codex[2].locked);
   CHECK(codex[2].index_label == "2");
 
   const auto& conversations =

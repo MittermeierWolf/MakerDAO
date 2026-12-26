@@ -47,8 +47,8 @@ constexpr double kSubtitleW = 319.4;
 constexpr int kGroupHeaderHeight = 40;
 constexpr int kQuestRowHeight = 37;
 constexpr int kCodexCellWidth = 48;
-constexpr int kCodexCellHeight = 59;
-constexpr int kCodexColumns = 7;
+constexpr int kCodexCellHeight = 57;
+constexpr int kCodexColumns = 6;
 constexpr int kCodexIndentX = 31;
 constexpr int kConversationRowHeight = 32;
 
@@ -348,6 +348,16 @@ std::string strip_markup(std::string_view source) {
   for (std::size_t index = 0; index < source.size(); ++index) {
     const char character = source[index];
     if (character == '<') {
+      // Codex strings carry a <summary>...</summary> block for list summaries;
+      // the reading pane shows only the article body (the retail Codex right
+      // pane starts at "Castle Highever has stood..." for Highever).
+      if (source.substr(index, 9) == "<summary>") {
+        const std::size_t close = source.find("</summary>", index + 9);
+        if (close != std::string_view::npos) {
+          index = close + 9;
+          continue;
+        }
+      }
       in_tag = true;
       if (index + 1 < source.size() &&
           (source[index + 1] == 'b' || source[index + 1] == 'i' || source[index + 1] == 'p' ||
@@ -463,26 +473,40 @@ std::vector<RowLayout> layout_rows(const JournalMenuState& state, JournalTab tab
   std::size_t index = 0;
   while (index < rows.size()) {
     const auto& row = rows[index];
-    if (row.kind == JournalListRow::Kind::CodexGroup) {
+    if (row.is_group()) {
       layout.push_back(
           RowLayout{index, row.kind, kRowX, y, kRowWidth, static_cast<double>(kGroupHeaderHeight)});
       double body_y = y + kGroupHeaderHeight;
+      const JournalListRow::Kind child_kind = row.kind == JournalListRow::Kind::CodexGroup
+                                                  ? JournalListRow::Kind::CodexEntry
+                                                  : JournalListRow::Kind::QuestEntry;
       std::size_t end = index + 1;
-      while (end < rows.size() && rows[end].kind == JournalListRow::Kind::CodexEntry &&
-             rows[end].key == row.key) {
+      while (end < rows.size() && rows[end].kind == child_kind && rows[end].key == row.key) {
         ++end;
       }
-      const std::size_t count = end - (index + 1);
-      for (std::size_t entry = 0; entry < count; ++entry) {
-        const std::size_t column = entry % kCodexColumns;
-        const std::size_t grid_row = entry / kCodexColumns;
-        layout.push_back(
-            RowLayout{index + 1 + entry, JournalListRow::Kind::CodexEntry,
-                      kRowX + kCodexIndentX + static_cast<double>(column) * kCodexCellWidth,
-                      body_y + static_cast<double>(grid_row) * kCodexCellHeight, 40.0, 53.0});
+      const bool expanded = row.expanded;
+      if (expanded && row.kind == JournalListRow::Kind::CodexGroup) {
+        const std::size_t count = end - (index + 1);
+        for (std::size_t entry = 0; entry < count; ++entry) {
+          const std::size_t column = entry % kCodexColumns;
+          const std::size_t grid_row = entry / kCodexColumns;
+          layout.push_back(
+              RowLayout{index + 1 + entry, JournalListRow::Kind::CodexEntry,
+                        kRowX + kCodexIndentX + static_cast<double>(column) * kCodexCellWidth,
+                        body_y + static_cast<double>(grid_row) * kCodexCellHeight, 40.0, 53.0});
+        }
+        const std::size_t grid_rows = count == 0 ? 0 : (count + kCodexColumns - 1) / kCodexColumns;
+        y = body_y + static_cast<double>(grid_rows) * kCodexCellHeight;
+      } else if (expanded && row.kind == JournalListRow::Kind::QuestGroup) {
+        for (std::size_t entry = index + 1; entry < end; ++entry) {
+          layout.push_back(RowLayout{entry, JournalListRow::Kind::QuestEntry, kRowX, body_y,
+                                     kRowWidth, static_cast<double>(kQuestRowHeight)});
+          body_y += kQuestRowHeight;
+        }
+        y = body_y;
+      } else {
+        y = body_y;
       }
-      const std::size_t grid_rows = count == 0 ? 0 : (count + kCodexColumns - 1) / kCodexColumns;
-      y = body_y + static_cast<double>(grid_rows) * kCodexCellHeight;
       index = end;
       continue;
     }
@@ -518,9 +542,8 @@ std::vector<RowLayout> layout_rows(const JournalMenuState& state, JournalTab tab
 }
 
 std::string row_title(const JournalListRow& row) {
-  if (row.kind == JournalListRow::Kind::QuestGroup ||
-      row.kind == JournalListRow::Kind::CodexGroup) {
-    return row.label;
+  if (row.is_group() || row.kind == JournalListRow::Kind::ConversationEntry) {
+    return {};
   }
   return row.title.empty() ? row.label : row.title;
 }
@@ -587,6 +610,9 @@ void JournalMenuState::reset_navigation() {
 }
 
 void JournalMenuState::set_tab(JournalTab value) {
+  if (value != tab) {
+    list_scroll[static_cast<std::size_t>(value)] = 0;
+  }
   tab = value;
   hover_row = -1;
   hover_button = -1;
@@ -1022,12 +1048,11 @@ void JournalMenuRenderer::render(
           }
         }
       }
-      if (!row.index_label.empty() && impl_->body18) {
+      if (!row.locked && !row.index_label.empty() && impl_->body18) {
         const int width_px = impl_->body18->text_width(row.index_label);
         const int baseline = py(row_y + 14.0) + ps(impl_->body18->ascent());
         draw_text(canvas, width, height, *impl_->body18, row.index_label,
-                  px(laid.x + 21.0) - width_px / 2, baseline, kInk, row.locked ? 0.45 : 1.0,
-                  &list_clip);
+                  px(laid.x + 21.0) - width_px / 2, baseline, kInk, 1.0, &list_clip);
       }
       continue;
     }

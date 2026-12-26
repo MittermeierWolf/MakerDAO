@@ -17,7 +17,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import gff4
 from .gff4 import GFF4Error
@@ -291,14 +291,30 @@ class CodexEntry:
 
 
 @dataclass
+class JournalConversationLine:
+    """One spoken line of the conversation-history record (save 16516 CLIN)."""
+
+    speaker: int = 0
+    line: int = 0
+    is_player: bool = False
+
+
+@dataclass
+class JournalConversation:
+    lines: list[JournalConversationLine] = field(default_factory=list)
+
+
+@dataclass
 class JournalState:
     """Journal/codex side effects of PlotManager::SetPlotFlag / SetStoryPlot."""
 
     active: list[JournalEntry] = field(default_factory=list)
     completed: list[JournalEntry] = field(default_factory=list)
     codex: list[CodexEntry] = field(default_factory=list)
+    conversations: list[JournalConversation] = field(default_factory=list)
     destinations: dict[str, set[str]] = field(default_factory=dict)
     plot_groups: set[str] = field(default_factory=set)
+    flag_text_lookup: Callable[[int], bool] | None = None
     story_plot: str = ""
     story_text: str = ""
     story_text_strref: int = 0
@@ -323,6 +339,23 @@ class JournalState:
                 entry.updated = False
                 entry.unread = False
 
+    def begin_conversation_record(self) -> None:
+        """Journal::BeginConversationRecord: newest first, keep at most 25."""
+        self.conversations.insert(0, JournalConversation())
+        del self.conversations[25:]
+
+    def add_conversation_line(self, speaker_name_strref: int, line_strref: int) -> None:
+        if self.conversations:
+            self.conversations[0].lines.append(
+                JournalConversationLine(speaker_name_strref, line_strref, False)
+            )
+
+    def add_player_conversation_line(self, line_strref: int) -> None:
+        if self.conversations:
+            self.conversations[0].lines.append(
+                JournalConversationLine(0, line_strref, True)
+            )
+
     def _find_entry(self, entries: list[JournalEntry], resref: str) -> JournalEntry | None:
         wanted = resref.lower()
         for entry in entries:
@@ -335,6 +368,13 @@ class JournalState:
 
     def apply_flag(self, definition: PlotDefinition, flag: PlotFlag, old: bool, value: bool,
                    plot_types: PlotTypeTable) -> None:
+        if self.flag_text_lookup is None:
+            has_text = flag.journal_strref != 0 or bool(flag.journal_text)
+        else:
+            has_text = bool(flag.journal_text) or (
+                flag.journal_strref != 0
+                and self.flag_text_lookup(flag.journal_strref)
+            )
         if not value:
             return
         for assist in flag.assists:
@@ -371,7 +411,7 @@ class JournalState:
                 else:
                     existing.__dict__.update(entry.__dict__)
                 return
-            if text:
+            if has_text:
                 entry = self._find_entry(self.active, definition.resref)
                 if entry is None:
                     entry = JournalEntry(resref=definition.resref)
@@ -386,7 +426,7 @@ class JournalState:
                 entry.group_name = definition.parent_plot
                 entry.completed = False
                 entry.updated = True
-        elif plot_types.codex(definition.entry_type) and flag.journal_text:
+        elif plot_types.codex(definition.entry_type) and has_text:
             wanted = definition.resref.lower()
             entry = next((item for item in self.codex if item.resref.lower() == wanted), None)
             if entry is None:

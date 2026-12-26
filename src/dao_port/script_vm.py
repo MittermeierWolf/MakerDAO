@@ -190,6 +190,7 @@ IS_PERCEIVING_HOSTILES = 164
 DESTROY_OBJECT = 214
 CLEAR_AMBIENT_DIALOGS = 626
 SET_CREATURE_PROPERTY = 740
+SET_TRAINING_MODE = 842
 
 #: Engine functions declared ``void``: per the engine's command handlers they leave no
 #: value on the stack. Pushing one for them shifted every later SP-relative local access.
@@ -203,6 +204,7 @@ VOID_ROUTINES = frozenset({
     REVEAL_CURRENT_MAP, SET_OBJECT_INTERACTIVE, WARNING, SET_COMMAND_FLOAT,
     ADD_COMMAND, SET_AI_LEVEL, SET_CREATURE_PROPERTY, PRELOAD_CHARGEN, LOAD_CUTSCENE,
     SET_STORY_PLOT, SET_WORLD_MAP_PRIMARY, SET_PLACEABLE_HEALTH, PRINT_RESOURCE, DESTROY_OBJECT,
+    SET_TRAINING_MODE,
 })
 
 ROUTINE_NAMES = {
@@ -344,6 +346,9 @@ class GameEvent:
     #: creator; the runtime only fills what it actually knows and answers
     #: ``GetEventObject`` with OBJECT_INVALID for the rest rather than inventing one.
     objects: tuple[ObjectRef, ...] = ()
+    #: Engine event payload maps (CScriptEvent::SetInteger / SetString slots).
+    integers: tuple[tuple[int, int], ...] = ()
+    strings: tuple[tuple[int, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -685,10 +690,14 @@ class Machine:
             except ValueError:
                 return _int(0)
         if routine == GET_EVENT_INTEGER:
-            # int GetEventInteger(event evEvent, int nIndex) — this runtime's events
-            # carry no integers besides their type, and which index the engine assigns
-            # to that is not measured, so the answer is 0 rather than a guess.
-            return _int(0)
+            # int GetEventInteger(event evEvent, int nIndex) — reads the event's
+            # integer slot; unset slots answer 0.
+            event_value = arguments[0] if arguments and arguments[0].kind == TYPE_EVENT else None
+            event = event_value.data if event_value is not None else (
+                self.event if self.event is not None else GameEvent())
+            index = int(arguments[1].data) if len(arguments) > 1 else 0
+            values = dict(event.integers) if isinstance(event, GameEvent) else {}
+            return _int(values.get(index, 0))
         if routine == GET_STRING_LENGTH:
             # The engine counts **bytes** in its UTF-8 buffer, not code points: text
             # from the talk table carries accents, and counting characters made this
@@ -699,9 +708,14 @@ class Machine:
             text = str(arguments[0].data) if arguments else ""
             return _int(1 if not text else 0)
         if routine == GET_EVENT_STRING:
-            # string GetEventString(event evEvent, int nIndex) — this runtime's events
-            # carry no strings, so the answer is empty rather than invented.
-            return _text("")
+            # string GetEventString(event evEvent, int nIndex) — reads the event's
+            # string slot; unset slots answer "".
+            event_value = arguments[0] if arguments and arguments[0].kind == TYPE_EVENT else None
+            event = event_value.data if event_value is not None else (
+                self.event if self.event is not None else GameEvent())
+            index = int(arguments[1].data) if len(arguments) > 1 else 0
+            values = dict(event.strings) if isinstance(event, GameEvent) else {}
+            return _text(values.get(index, ""))
         if routine == SET_MUSIC_INTENSITY:
             # void SetMusicIntensity(int nIntensity): recorded for the audio layer, not
             # simulated here.
@@ -1008,7 +1022,8 @@ class Machine:
                 if set_story_plot is not None:
                     set_story_plot(guid)
             return _int(0)
-        if routine in (SET_WORLD_MAP_PRIMARY, SET_PLACEABLE_HEALTH, PRINT_RESOURCE):
+        if routine in (SET_WORLD_MAP_PRIMARY, SET_PLACEABLE_HEALTH, PRINT_RESOURCE,
+                       SET_TRAINING_MODE):
             return _int(0)
         if routine == DESTROY_OBJECT:
             return _int(0)

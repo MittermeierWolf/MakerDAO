@@ -141,15 +141,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // Module-object locals (trigger/placeable/dialogue/cut caller parameters) live for
   // the whole viewer run; --script-var seeds them for headless verification.
   std::map<std::string, dao::content::VariableValue> module_variables;
-  std::map<std::string, std::array<std::uint32_t, 4>> session_plots;
+  SessionState loaded_session;
   if (!session_state_path.empty()) {
-    SessionState session = read_session_state(session_state_path);
-    if (session.found) {
+    loaded_session = read_session_state(session_state_path);
+    if (loaded_session.found) {
       std::printf("session state: loaded %zu plot entries, %zu locals from %s\n",
-                  session.plot_words.size(), session.module_variables.size(),
+                  loaded_session.plot_words.size(), loaded_session.module_variables.size(),
                   session_state_path.c_str());
-      session_plots = std::move(session.plot_words);
-      module_variables = std::move(session.module_variables);
+      module_variables = loaded_session.module_variables;
     }
   }
   for (const auto& [name, value] : options.script_variables) {
@@ -177,7 +176,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                   .hero_class = hero_class,
                                   .loaded_save = loaded_save,
                                   .plot_overrides = plot_overrides,
-                                  .session_plots = session_plots.empty() ? nullptr : &session_plots};
+                                  .session_state = loaded_session.found ? &loaded_session : nullptr,
+                                  .module_name = &area_name,
+                                  .module_variables = &module_variables};
   PlotSetupResult plot_setup = setup_plot_state(plot_setup_state);
   auto plot_table = plot_setup.plot_table;
   auto plot_state = plot_setup.plot_state;

@@ -11,7 +11,7 @@ namespace dao::viewer {
 
 namespace {
 
-constexpr const char* kHeader = "DAO_NEW_GAME_STATE 1";
+constexpr const char* kHeader = "DAO_NEW_GAME_STATE 2";
 
 std::string hex_encode(std::string_view text) {
   if (text.empty()) {
@@ -144,6 +144,41 @@ SessionState read_session_state(const std::filesystem::path& path) {
         }
         state.module_variables[name] = dao::content::VariableValue::from_text(value);
       }
+    } else if (kind == "C") {
+      state.conversations.emplace_back();
+    } else if (kind == "L") {
+      std::int32_t speaker = 0;
+      std::int32_t line = 0;
+      std::int32_t flag = 0;
+      if (!(fields >> speaker) || !(fields >> line) || !(fields >> flag)) {
+        std::cerr << "session state: " << path.string() << ": malformed conversation line\n";
+        return SessionState{};
+      }
+      if (state.conversations.empty()) {
+        std::cerr << "session state: " << path.string()
+                  << ": conversation line before conversation record\n";
+        return SessionState{};
+      }
+      state.conversations.back().lines.push_back(dao::content::JournalConversationLine{
+          static_cast<std::uint32_t>(speaker), static_cast<std::uint32_t>(line), flag != 0});
+    } else if (kind == "A" || kind == "Q" || kind == "R") {
+      std::string encoded_name;
+      if (!(fields >> encoded_name)) {
+        std::cerr << "session state: " << path.string() << ": malformed journal line\n";
+        return SessionState{};
+      }
+      std::string name;
+      if (!hex_decode(encoded_name, name)) {
+        std::cerr << "session state: " << path.string() << ": bad journal name\n";
+        return SessionState{};
+      }
+      if (kind == "A") {
+        state.active_plot = name;
+      } else if (kind == "Q") {
+        state.read_quests.push_back(name);
+      } else {
+        state.read_codex.push_back(name);
+      }
     } else {
       std::cerr << "session state: " << path.string() << ": unknown record '" << kind << "'\n";
       return SessionState{};
@@ -200,6 +235,37 @@ bool write_session_state(
       output << ' ' << value.integer;
     }
     output << '\n';
+  }
+  if (!plots.journal.active_plot.empty()) {
+    output << "A " << hex_encode(plots.journal.active_plot) << '\n';
+  }
+  std::vector<std::string> read_quests;
+  for (const auto& entry : plots.journal.active) {
+    if (!entry.updated) {
+      read_quests.push_back(entry.resref);
+    }
+  }
+  std::sort(read_quests.begin(), read_quests.end());
+  read_quests.erase(std::unique(read_quests.begin(), read_quests.end()), read_quests.end());
+  for (const auto& name : read_quests) {
+    output << "Q " << hex_encode(name) << '\n';
+  }
+  std::vector<std::string> read_codex;
+  for (const auto& entry : plots.journal.codex) {
+    if (!entry.updated && !entry.unread) {
+      read_codex.push_back(entry.resref);
+    }
+  }
+  std::sort(read_codex.begin(), read_codex.end());
+  read_codex.erase(std::unique(read_codex.begin(), read_codex.end()), read_codex.end());
+  for (const auto& name : read_codex) {
+    output << "R " << hex_encode(name) << '\n';
+  }
+  for (const auto& conversation : plots.journal.conversations) {
+    output << "C\n";
+    for (const auto& line : conversation.lines) {
+      output << "L " << line.speaker << ' ' << line.line << ' ' << (line.is_player ? 1 : 0) << '\n';
+    }
   }
   output.close();
   if (!output) {

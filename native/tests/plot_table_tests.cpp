@@ -287,6 +287,53 @@ void test_vm_plot_metadata() {
   CHECK(run_int(kPlotRewardId, game) == 17);
 }
 
+void test_journal_text_lookup_and_conversation_records() {
+  auto table = std::make_shared<PlotTable>();
+  table->plot_types[1] = PlotTypeDefinition{1, "Quests", false, false};
+  PlotDefinition quest;
+  quest.guid = "QUESTLOOKUP";
+  quest.resref = "lookup_quest";
+  quest.entry_type = 1;
+  quest.name_text = "Lookup Quest";
+  PlotFlagDefinition flag0;
+  flag0.flag_id = 0;
+  flag0.name = "START";
+  flag0.journal_strref = 7001;
+  PlotFlagDefinition flag1;
+  flag1.flag_id = 1;
+  flag1.name = "UPDATE";
+  flag1.journal_strref = 7002;
+  quest.flags = {flag0, flag1};
+  table->entries["questlookup"] = quest;
+  table->by_resref[quest.resref] = "questlookup";
+  PlotState state(table);
+  // A strref that resolves empty in the talk table is not journal text
+  // (PlotManager::SetPlotFlag gates entries on text.HasText()).
+  state.journal.flag_text_lookup = [](std::uint32_t) { return false; };
+  CHECK(state.set_flag("QUESTLOOKUP", 0, true));
+  CHECK(state.journal.active.empty());
+  state.journal.flag_text_lookup = [](std::uint32_t strref) { return strref == 7002; };
+  CHECK(state.set_flag("QUESTLOOKUP", 1, true));
+  CHECK(state.journal.active.size() == 1);
+  CHECK(state.journal.active.front().text.empty());
+  CHECK(state.journal.active.front().text_strref == 7002);
+
+  // Conversation recording keeps at most 25 records, newest first.
+  for (int index = 0; index < 27; ++index) {
+    state.journal.begin_conversation_record();
+  }
+  CHECK(state.journal.conversations.size() == 25);
+  state.journal.add_conversation_line(300, 301);
+  state.journal.add_player_conversation_line(302);
+  CHECK(state.journal.conversations.size() == 25);
+  CHECK(state.journal.conversations.front().lines.size() == 2);
+  CHECK(state.journal.conversations.front().lines[0].speaker == 300);
+  CHECK(state.journal.conversations.front().lines[0].line == 301);
+  CHECK(!state.journal.conversations.front().lines[0].is_player);
+  CHECK(state.journal.conversations.front().lines[1].is_player);
+  CHECK(state.journal.conversations.front().lines[1].speaker == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -294,6 +341,7 @@ int main() {
     test_plot_state_words_and_declarations();
     test_journal_and_codex_side_effects_of_plot_flags();
     test_journal_active_quest_and_read_actions();
+    test_journal_text_lookup_and_conversation_records();
     test_vm_party_plot_flag_routines();
     test_vm_plot_metadata();
   });

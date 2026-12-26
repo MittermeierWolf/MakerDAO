@@ -1,6 +1,11 @@
 #include "viewer/startup.hpp"
 
+#include <cstdio>
+
 #include "dao/platform/platform.hpp"
+#include "dao/world/script_runner.hpp"
+#include "viewer/dialogue.hpp"
+#include "viewer/session_state.hpp"
 
 namespace dao::viewer {
 
@@ -151,16 +156,69 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
   const auto& hero_class = state.hero_class;
   const auto& loaded_save = state.loaded_save;
   const auto& plot_overrides = state.plot_overrides;
-  const auto* session_plots = state.session_plots;
-  // Real plot table (all .plo resources) with persisted flag words. The
-  // character-creation plot (gen00pt_class_race_gend, GUID
-  // 64F06DB1ED4B49F18DF326A0B1C2D06C) declares flags 256..263 above the 128
-  // stored bits; the engine answers those by running its plot script. This
-  // runtime does not run plot scripts yet, so the host supplies the computed
-  // creation flags from the same hero gender/race/class inputs as before.
-  auto plot_table =
-      std::make_shared<dao::content::PlotTable>(dao::content::PlotTable::load(manager));
+  const auto* session = state.session_state;
+  // Real plot table scoped to the Origins campaign (standalone addins such as
+  // Awakening ship their own designerplots; loading them here inflated every
+  // codex category in the journal). Protected V2.2 payloads still stay opaque.
+  static const std::set<std::string> kStandaloneCampaignAddins = {
+      "dao_prc_ep_1", "dao_prc_drk", "dao_prc_gib", "dao_prc_lel", "dao_prc_str"};
+  auto plot_table = std::make_shared<dao::content::PlotTable>(
+      dao::content::PlotTable::load(manager, &kStandaloneCampaignAddins));
   auto plot_state = std::make_shared<dao::content::PlotState>(plot_table);
+  // PlotManager::Load adds every group-type plot to the journal at startup and
+  // then the empty group (used for root/standalone quests).
+  plot_state->journal.plot_groups.clear();
+  for (const auto& [guid, definition] : plot_table->entries) {
+    (void)guid;
+    if (definition.entry_type == 14) {
+      plot_state->journal.plot_groups.insert(lower_text(definition.resref));
+    }
+  }
+  plot_state->journal.plot_groups.insert("");
+  // The talk tables define which plot-flag strrefs carry actual journal text;
+  // many declared flags point at empty table slots and must not create quests.
+  auto journal_texts = std::make_shared<std::optional<TalkTexts>>();
+  plot_state->journal.flag_text_lookup = [journal_texts, &manager](std::uint32_t strref) {
+    if (!journal_texts->has_value()) {
+      *journal_texts = load_talk_tables(manager.root());
+    }
+    const auto found = (*journal_texts)->find(strref);
+    return found != (*journal_texts)->end() && !clean_display_text(found->second).empty();
+  };
+  if (state.module_variables != nullptr) {
+    const std::string module_name =
+        state.module_name != nullptr ? *state.module_name : std::string();
+    auto* variables = state.module_variables;
+    const auto* manager_ptr = &manager;
+    std::weak_ptr<dao::content::PlotState> weak_state = plot_state;
+    plot_state->plot_script_hook = [weak_state, manager_ptr, module_name, variables](
+                                       const dao::content::PlotDefinition& definition,
+                                       std::int32_t flag, bool value, bool old_value) {
+      const auto state_ptr = weak_state.lock();
+      if (!state_ptr) {
+        return;
+      }
+      thread_local int depth = 0;
+      if (depth >= 32) {
+        std::printf("plot script: %s recursion limit at flag %d\n", definition.resref.c_str(),
+                    flag);
+        return;
+      }
+      ++depth;
+      const auto report = dao::world::run_plot_flag_script(
+          *manager_ptr, definition.script, module_name, "PLAYER", state_ptr, *variables, definition,
+          flag, value, old_value);
+      --depth;
+      if (report.error.empty()) {
+        std::printf("plot script: %s[%d]=%d instructions %zu halted %s writes %zu\n",
+                    definition.resref.c_str(), flag, value ? 1 : 0, report.result.instructions,
+                    report.result.halted.c_str(), report.result.writes.size());
+      } else {
+        std::printf("plot script: %s[%d] error %s\n", definition.resref.c_str(), flag,
+                    report.error.c_str());
+      }
+    };
+  }
   {
     const std::string template_lower = lower_text(player_template);
     std::string gender = hero_gender;
@@ -227,11 +285,53 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
     for (const auto& group : loaded_save->plot_groups) {
       plot_state->journal.plot_groups.insert(lower_text(group.name));
     }
-  }
-  if (session_plots != nullptr) {
-    for (const auto& [guid, words] : *session_plots) {
-      plot_state->words[guid] = words;
+    for (const auto& saved_conversation : loaded_save->journal_conversations) {
+      dao::content::JournalConversation conversation;
+      for (const auto& saved_line : saved_conversation.lines) {
+        conversation.lines.push_back(dao::content::JournalConversationLine{
+            static_cast<std::uint32_t>(saved_line.first),
+            static_cast<std::uint32_t>(saved_line.second), saved_line.flag != 0});
+      }
+      plot_state->journal.conversations.push_back(std::move(conversation));
     }
+  }
+  if (session != nullptr && session->found) {
+    // Replaying the persisted words through set_flag rebuilds active/completed
+    // quests, codex entries and plot destinations from the plot definitions,
+    // without re-running plot scripts (call_script = false).
+    for (const auto& [guid, words] : session->plot_words) {
+      for (std::int32_t flag = 0; flag < 128; ++flag) {
+        if (!dao::content::PlotState::stored_bit(words, flag)) {
+          continue;
+        }
+        (void)plot_state->set_flag(guid, flag, true, /*call_script=*/false);
+      }
+    }
+    plot_state->journal.active_plot = session->active_plot;
+    for (const auto& resref : session->read_quests) {
+      const std::string wanted = lower_text(resref);
+      for (auto& entry : plot_state->journal.active) {
+        if (lower_text(entry.resref) == wanted) {
+          entry.updated = false;
+        }
+      }
+    }
+    for (const auto& resref : session->read_codex) {
+      plot_state->journal.mark_codex_read(resref);
+    }
+    plot_state->journal.conversations = session->conversations;
+  }
+  // The starting tutorial codex entries in Controls (Exploration 284, Journal
+  // 290, Plot Helpers 297 in the original new game's numbering) are granted by
+  // the tutorial UI at the beginning of the campaign rather than by a saved
+  // plot word (the real new-game AutoSave leaves their flag words zero while
+  // the Codex already lists them). Seed their flag 0 so they are discovered.
+  for (const char* name : {"tut_explore", "tut_journal", "tut_plot_map"}) {
+    const auto* definition = plot_table->find_resref(name);
+    if (definition == nullptr || plot_state->get_flag(definition->guid, 0)) {
+      continue;
+    }
+    (void)plot_state->set_flag(definition->guid, 0, true, /*call_script=*/false);
   }
   for (const auto& [guid, flag] : plot_overrides) {
     const bool applied = plot_state->set_flag(guid, flag, true);

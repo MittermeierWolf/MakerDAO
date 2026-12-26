@@ -57,4 +57,15 @@ ScriptRunReport run_module_start_script(
     const std::shared_ptr<content::PlotState>& plots,
     std::map<std::string, content::VariableValue>& module_variables);
 
+/// Run a plot definition's script for EVENT_TYPE_PLOT_FLAG_SET (27), carrying
+/// the engine's event payload: string 0 = plot GUID, string 1 = template resref;
+/// integer 1 = flag, 2 = new value, 3 = old value, 4 = flag > 127,
+/// 5 = entry type (PlotManager::RunPlotScript).
+ScriptRunReport run_plot_flag_script(
+    const content::ResourceManager& manager, std::string_view script_name,
+    std::string_view area_name, std::string_view hero_tag,
+    const std::shared_ptr<content::PlotState>& plots,
+    std::map<std::string, content::VariableValue>& module_variables,
+    const content::PlotDefinition& definition, std::int32_t flag, bool value, bool old_value);
+
 }  // namespace dao::world

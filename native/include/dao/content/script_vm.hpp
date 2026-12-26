@@ -61,6 +61,9 @@ struct GameEvent {
   /// creator; the runtime fills only what it knows and answers ``GetEventObject`` with
   /// an invalid reference for the rest rather than inventing one.
   std::vector<ObjectRef> objects;
+  /// Engine event payload maps (CScriptEvent::SetInteger / SetString slots).
+  std::map<std::int32_t, std::int32_t> integers;
+  std::map<std::int32_t, std::string> strings;
 };
 
 enum class ValueKind : std::uint8_t { integer, floating, text, object, event, array };

@@ -72,6 +72,14 @@ constexpr std::string_view kCpdownspOutside = "4e43532056312e3042000000170103000
 constexpr std::string_view kEventGuard =
     "4e43532056312e3042000000210503006c000503006f010403000000080b032000";
 
+// const int 2; GetCurrentEvent; action GetEventInteger argc 2; retn
+constexpr std::string_view kEventIntegerRead =
+    "4e43532056312e30420000001f0403000000020500006c0005000071022000";
+
+// const int 0; GetCurrentEvent; action GetEventString argc 2; retn
+constexpr std::string_view kEventStringRead =
+    "4e43532056312e30420000001f0403000000000500006c0005000077022000";
+
 void test_local_read_uses_the_last_argument_as_the_name() {
   const auto bytes = from_hex(kLocalRead);
   const auto script = dao::content::read_ncs_bytes(bytes, "local_read.ncs");
@@ -140,6 +148,32 @@ void test_the_event_type_guard_records_its_decision() {
   CHECK(result.decisions[0].right.integer == 8);
   CHECK(result.decisions[0].taken);
   CHECK(machine.top().integer == 1);
+}
+
+void test_event_integer_and_string_payload_maps() {
+  GameEvent event;
+  event.kind = "plot_flag";
+  event.type_id = 27;
+  event.integers[2] = 77;
+  event.strings[0] = "plot-guid";
+
+  const auto int_bytes = from_hex(kEventIntegerRead);
+  const auto int_script = dao::content::read_ncs_bytes(int_bytes, "event_int.ncs");
+  Machine int_machine(int_script, {});
+  int_machine.set_event(event);
+  const auto int_result = int_machine.run(int_bytes);
+  CHECK(int_result.halted == "retn");
+  CHECK(int_machine.top().kind == ValueKind::integer);
+  CHECK(int_machine.top().integer == 77);
+
+  const auto str_bytes = from_hex(kEventStringRead);
+  const auto str_script = dao::content::read_ncs_bytes(str_bytes, "event_str.ncs");
+  Machine str_machine(str_script, {});
+  str_machine.set_event(event);
+  const auto str_result = str_machine.run(str_bytes);
+  CHECK(str_result.halted == "retn");
+  CHECK(str_machine.top().kind == ValueKind::text);
+  CHECK(str_machine.top().text == "plot-guid");
 }
 
 void test_game_state_answers_object_and_party_questions() {
@@ -508,6 +542,7 @@ int main() {
     test_adding_two_strings_concatenates();
     test_writing_outside_the_live_stack_is_an_error();
     test_the_event_type_guard_records_its_decision();
+    test_event_integer_and_string_payload_maps();
     test_game_state_answers_object_and_party_questions();
     test_substring_and_findsubstring_are_exact();
     test_get_object_by_tag_answers_from_the_registry();

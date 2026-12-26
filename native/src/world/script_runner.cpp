@@ -148,4 +148,34 @@ ScriptRunReport run_module_start_script(
   return report;
 }
 
+ScriptRunReport run_plot_flag_script(
+    const content::ResourceManager& manager, std::string_view script_name,
+    std::string_view area_name, std::string_view hero_tag,
+    const std::shared_ptr<content::PlotState>& plots,
+    std::map<std::string, content::VariableValue>& module_variables,
+    const content::PlotDefinition& definition, std::int32_t flag, bool value, bool old_value) {
+  content::GameState state;
+  state.module = std::string(area_name);
+  state.hero_tag = std::string(hero_tag);
+  state.plots = plots;
+  state.module_variables = module_variables;
+  content::GameEvent event;
+  event.kind = "plot_flag";
+  event.type_id = 27;  // EVENT_TYPE_PLOT_FLAG_SET
+  const content::ObjectRef creator{std::string(hero_tag), "creature"};
+  event.creator = creator;
+  event.objects = {creator};
+  event.strings[0] = definition.guid;
+  event.strings[1] = definition.resref;
+  event.integers[1] = flag;
+  event.integers[2] = value ? 1 : 0;
+  event.integers[3] = old_value ? 1 : 0;
+  event.integers[4] = flag > 127 ? 1 : 0;
+  event.integers[5] = definition.entry_type;
+  ScriptRunReport report =
+      run_named_script(manager, script_name, state, {}, creator, {}, std::move(event));
+  module_variables = state.module_variables;
+  return report;
+}
+
 }  // namespace dao::world

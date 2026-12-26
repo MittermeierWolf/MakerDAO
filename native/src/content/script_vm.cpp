@@ -152,6 +152,7 @@ constexpr std::uint16_t kGetMaxHealth = 235;
 constexpr std::uint16_t kPrintResource = 733;
 constexpr std::uint16_t kIsPerceivingHostiles = 164;
 constexpr std::uint16_t kDestroyObject = 214;
+constexpr std::uint16_t kSetTrainingMode = 842;
 
 /// Declared-``void`` commands leave no value on the stack; pushing one shifted every
 /// later SP-relative local access (found on the real area-transition placeable script).
@@ -190,6 +191,7 @@ constexpr std::uint16_t kDestroyObject = 214;
     case kSetPlaceableHealth:
     case kPrintResource:
     case kDestroyObject:
+    case kSetTrainingMode:
       return true;
     default:
       return false;
@@ -1087,8 +1089,20 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     }
   }
   if (routine == kGetEventInteger) {
-    // This runtime's events carry no integers besides their type, and the index the
-    // engine assigns to it is not measured: answer 0 rather than guess.
+    const GameEvent* event = nullptr;
+    if (!arguments.empty() && arguments[0].kind == ValueKind::event) {
+      event = &arguments[0].event;
+    } else if (event_) {
+      event = &*event_;
+    }
+    const std::int32_t index =
+        arguments.size() > 1 ? static_cast<std::int32_t>(as_int(arguments[1])) : 0;
+    if (event != nullptr) {
+      const auto found = event->integers.find(index);
+      if (found != event->integers.end()) {
+        return make_int(found->second);
+      }
+    }
     return make_int(0);
   }
   if (routine == kGetStringLength) {
@@ -1104,7 +1118,20 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     return make_int(text.empty() ? 1 : 0);
   }
   if (routine == kGetEventString) {
-    // This runtime's events carry no strings; empty is the honest answer.
+    const GameEvent* event = nullptr;
+    if (!arguments.empty() && arguments[0].kind == ValueKind::event) {
+      event = &arguments[0].event;
+    } else if (event_) {
+      event = &*event_;
+    }
+    const std::int32_t index =
+        arguments.size() > 1 ? static_cast<std::int32_t>(as_int(arguments[1])) : 0;
+    if (event != nullptr) {
+      const auto found = event->strings.find(index);
+      if (found != event->strings.end()) {
+        return make_text(found->second);
+      }
+    }
     return make_text("");
   }
   if (routine == kSetMusicIntensity) {
@@ -1580,7 +1607,7 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       routine == kSetWorldMapLocationStatus || routine == kSignalEvent ||
       routine == kSetObjectActive || routine == kApplyEffectVisualEffect ||
       routine == kDisplayStatusMessage || routine == kDisplayFloatyMessage ||
-      routine == kDisplayPortraitMessage) {
+      routine == kDisplayPortraitMessage || routine == kSetTrainingMode) {
     // Acknowledged, not simulated: these have no runtime counterpart yet, and their
     // declared-void result is never pushed.
     return make_int(0);
