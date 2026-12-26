@@ -129,7 +129,13 @@ resource/area setup and `run_area_view` wiring.
   view-projection and the orbit/free-camera matrix builders moved into
   `setup_camera_projection(CameraProjectionState&)` plus
   `camera_orbit_eye`/`camera_build_projection`/`camera_build_view`.
-  `dao-area-view.cpp` is 2,574 lines.
+- Cut frames (`viewer/cut_frames.hpp/.cpp`): the `--cut-frames` loop moved
+  into `run_cut_frames(CutFramesState&)` (sampling, actor posing, cut camera,
+  subtitles/HUD/fades and numbered BMP output).
+- Startup bootstrap (`viewer/startup.hpp/.cpp`): save-load / option
+  post-processing / CLI validation (`prepare_viewer_run`), plot table and flag
+  state (`setup_plot_state`) and LookAt resources + HUD/dialogue typefaces
+  (`load_viewer_resources`). `dao-area-view.cpp` is 2,346 lines.
 
 ## Validation
 

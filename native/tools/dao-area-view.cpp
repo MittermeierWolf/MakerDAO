@@ -114,7 +114,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& path_query = options.path_query;
   auto& render_props = options.render_props;
   auto& render_rooms = options.render_rooms;
-  auto& scene_flags_explicit = options.scene_flags_explicit;
   auto& eye_view = options.eye_view;
   auto& room_radius = options.room_radius;
   auto& look_at = options.look_at;
@@ -174,184 +173,36 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   std::optional<dao::content::SaveGame> loaded_save;
   std::optional<double> loaded_yaw;
   bool cut_hud_visible = cut_hud_requested || std::getenv("DAO_CUT_HUD") != nullptr;
-  if (!load_save_path.empty()) {
-    try {
-      loaded_save = dao::content::read_save(load_save_path);
-    } catch (const std::exception& error) {
-      std::cerr << "dao-area-view: cannot read save " << load_save_path << ": " << error.what()
-                << '\n';
-      co_return 1;
-    }
-    const auto& save = *loaded_save;
-    const auto& save_area = save.area();
-    if (area_name.empty()) {
-      area_name = save_area.resref;
-    }
-    if (!has_look_at) {
-      look_at = save.player.position;
-      has_look_at = true;
-    }
-    const double qx = save.player.orientation[0];
-    const double qy = save.player.orientation[1];
-    const double qz = save.player.orientation[2];
-    const double qw = save.player.orientation[3];
-    loaded_yaw = std::atan2(2.0 * (qw * qz + qx * qy),
-                            1.0 - 2.0 * (qy * qy + qz * qz));
-    if (player_template.empty()) {
-      const std::string sound = lower_text(save.player.sound_set);
-      std::string race;
-      if (sound.find("dwarf") != std::string::npos) {
-        race = "dwarf";
-      } else if (sound.find("elf") != std::string::npos) {
-        race = "elf";
-      } else {
-        race = "human";
-      }
-      const bool female =
-          sound.find("female") != std::string::npos ||
-          (sound.size() > 6 && sound.compare(0, 6, "ss_pc_") == 0 && sound[6] == 'f');
-      const std::string candidate =
-          "player_placeholder_" + race + (female ? "_f" : "_m");
-      player_template = candidate;
-    }
-    std::printf("save: build=%d area=%s player='%s' pos=(%.4f, %.4f, %.4f) plots=%zu "
-                "placeables=%zu creatures=%zu\n",
-                save.version_build, save_area.resref.c_str(), save.player.name.c_str(),
-                save.player.position[0], save.player.position[1], save.player.position[2],
-                save.plot_flags.size(), save_area.placeables.size(), save_area.creatures.size());
-    std::fflush(stdout);
-  }
-  // A floor query needs the placed models, which are only walked when room
-  // geometry is enabled.
-  if (!floor_probes.empty() || walk_test_steps > 0 || path_query) {
-    render_rooms = true;
-  }
-  if (cut_subtitles && subtitles_level == 0) {
-    subtitles_level = 1;
-  }
-  cut_subtitles = subtitles_level >= 1;
-  if (cut_requested) {
-    // A cutscene frame is the scene itself: rooms and props on unless the
-    // caller chose layers explicitly; no HUD in a still cutscene render.
-    if (!scene_flags_explicit) {
-      render_rooms = true;
-      render_props = true;
-    }
-    if (!no_hud) {
-      no_hud = true;
-    }
-  }
-  // Interactive play is the game: show the room geometry and props unless the
-  // caller picked the layers explicitly (or asked for actors only).
-  if (interactive && !scene_flags_explicit) {
-    render_rooms = true;
-    render_props = true;
-  }
-  if (area_name.empty() ||
-      (output.empty() && !interactive && floor_probes.empty() && walk_test_steps <= 0 &&
-       !path_query && use_object_tag.empty())) {
-    std::cerr << "dao-area-view: --area and (--offscreen, --interactive, --use or --floor) "
-                 "are required\n";
-    co_return 2;
+  RunPrepareState run_prepare_state{.options = options,
+                                    .loaded_save = loaded_save,
+                                    .loaded_yaw = loaded_yaw};
+  RunPrepareResult run_prepare = prepare_viewer_run(run_prepare_state);
+  if (!run_prepare.ok) {
+    co_return run_prepare.exit_code;
   }
 
   try {
     ResourceManager manager(root);
-  // Real plot table (all .plo resources) with persisted flag words. The
-  // character-creation plot (gen00pt_class_race_gend, GUID
-  // 64F06DB1ED4B49F18DF326A0B1C2D06C) declares flags 256..263 above the 128
-  // stored bits; the engine answers those by running its plot script. This
-  // runtime does not run plot scripts yet, so the host supplies the computed
-  // creation flags from the same hero gender/race/class inputs as before.
-  auto plot_table = std::make_shared<dao::content::PlotTable>(
-      dao::content::PlotTable::load(manager));
-  auto plot_state = std::make_shared<dao::content::PlotState>(plot_table);
-  {
-    const std::string template_lower = lower_text(player_template);
-    std::string gender = hero_gender;
-    if (gender.empty()) {
-      gender = (template_lower.find("_f") != std::string::npos ||
-                template_lower.find("female") != std::string::npos)
-                   ? "female"
-                   : "male";
-    }
-    std::string race = hero_race;
-    if (race.empty()) {
-      race = template_lower.find("dwarf") != std::string::npos
-                 ? "dwarf"
-                 : (template_lower.find("elf") != std::string::npos ? "elf" : "human");
-    }
-    const std::string gen_guid = "64f06db1ed4b49f18df326a0b1c2d06c";
-    plot_state->set_computed(gen_guid, gender == "female" ? 259 : 260, true);
-    plot_state->set_computed(gen_guid, race == "dwarf" ? 261 : (race == "elf" ? 262 : 263),
-                             true);
-    plot_state->set_computed(gen_guid,
-                             hero_class == "mage" ? 256 : (hero_class == "rogue" ? 257 : 258),
-                             true);
-  }
-  if (loaded_save) {
-    for (const auto& saved_plot : loaded_save->plot_flags) {
-      plot_state->words[lower_text(saved_plot.guid)] = saved_plot.words;
-    }
-  }
-  for (const auto& [guid, flag] : plot_overrides) {
-    const bool applied = plot_state->set_flag(guid, flag, true);
-    std::printf("plot override: %s[%d] = 1%s\n", guid.c_str(), flag,
-                applied ? "" : " (undeclared/persisted flag not written)");
-  }
-  const dao::content::PlotFlagQuery plot_flag_lookup =
-      [plot_state](const std::string& guid, int flag) {
-        return plot_state->get_flag(guid, flag);
-      };
-    std::optional<LookAtResources> look_at_resources;
-    try {
-      look_at_resources = load_look_at_resources(manager);
-    } catch (const std::exception& error) {
-      std::cerr << "lookat: failed to load look_at.gda/anim_base.gda: " << error.what() << '\n';
-    }
-    if (std::getenv("DAO_CUT_DEBUG") != nullptr) {
-      std::cerr << "lookat resources " << (look_at_resources ? "loaded" : "unavailable");
-      if (look_at_resources) {
-        for (int part = 0; part < 3; ++part) {
-          const auto& config = look_at_resources->parts[part];
-          std::cerr << " part" << part << " clips=" << (config.has_clips ? 1 : 0)
-                    << " sweep=" << config.sweep_length << " maxyaw=" << config.max_allowed_yaw
-                    << " maxpitch=" << config.max_allowed_pitch;
-        }
-      }
-      std::cerr << '\n';
-    }
-
-    // Overlay text: a real typeface sized to the frame, or the 5x7 bitmap font as fallback.
-    // ~19 px at 1080p reads cleanly without swallowing the scene.
-    std::unique_ptr<dao::ui::FontFace> hud_face;
-    std::unique_ptr<dao::ui::FontFace> overlay_face;
-    std::unique_ptr<dao::ui::FontFace> hover_face;
-    if (!font_disabled) {
-      const int font_pixels = std::clamp(height / 56, 11, 30);
-      hud_face = font_path.empty() ? dao::ui::FontFace::load_default(font_pixels)
-                                   : dao::ui::FontFace::load(font_path, font_pixels);
-      if (hud_face != nullptr) {
-        std::printf("text: %d px face (%s)\n", font_pixels,
-                    font_path.empty() ? "system font" : font_path.c_str());
-      } else {
-        std::printf("text: no typeface available, using the 5x7 bitmap font\n");
-      }
-      // conversation.gfx / cutscene.gfx use Dragon Text 16 px on the 1024x768 stage;
-      // floatylayer.gfx name_m uses 14 px. Scale the authored pixel sizes to the
-      // requested frame height so the proportions stay the movie's.
-      const int dialogue_px =
-          std::max(8, static_cast<int>(std::lround(16.0 * static_cast<double>(height) / 768.0)));
-      const int floaty_px =
-          std::max(8, static_cast<int>(std::lround(14.0 * static_cast<double>(height) / 768.0)));
-      overlay_face =
-          load_ui_face(manager, font_path, "nogard_text.ttf", dialogue_px);
-      hover_face = load_ui_face(manager, font_path, "nogard_text.ttf", floaty_px);
-      if (overlay_face != nullptr) {
-        std::printf("text: dialogue %d px face (Dragon Text), floaty %d px\n", dialogue_px,
-                    floaty_px);
-      }
-    }
+  PlotSetupState plot_setup_state{.manager = manager,
+                                  .player_template = player_template,
+                                  .hero_gender = hero_gender,
+                                  .hero_race = hero_race,
+                                  .hero_class = hero_class,
+                                  .loaded_save = loaded_save,
+                                  .plot_overrides = plot_overrides};
+  PlotSetupResult plot_setup = setup_plot_state(plot_setup_state);
+  auto plot_table = plot_setup.plot_table;
+  auto plot_state = plot_setup.plot_state;
+  const dao::content::PlotFlagQuery plot_flag_lookup = plot_setup.plot_flag_lookup;
+    ResourcesSetupState resources_setup_state{.manager = manager,
+                                               .font_path = font_path,
+                                               .font_disabled = font_disabled,
+                                               .height = height};
+    ViewerResources viewer_resources = load_viewer_resources(resources_setup_state);
+    auto& look_at_resources = viewer_resources.look_at_resources;
+    auto& hud_face = viewer_resources.hud_face;
+    auto& overlay_face = viewer_resources.overlay_face;
+    auto& hover_face = viewer_resources.hover_face;
     const std::string area_entry =
         area_name.find('.') == std::string::npos ? area_name + ".are" : area_name;
     const auto area_resolution = manager.resolve(area_entry);
@@ -1227,119 +1078,40 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       draw_area_scene(scene_draw_state, view_projection, eye_render, target_render);
     };
     if (cut_requested && cut_frames > 1 && cut_scene_data.has_value()) {
-      // Sequential cutscene frames: re-sample the cut at each time, move/pose
-      // the bound cut actors, follow the active camera and write numbered BMPs
-      // next to ``--offscreen`` (stem_0000.bmp, stem_0001.bmp, ...).
-      HudMeshes cut_subtitle_meshes;
-      HudMeshes cut_hud_meshes;
-#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
-      CutMovieOverlay cut_movie_overlay;
-#endif
-      int last_cut_line_strref = 0;
-      reset_cut_lookat();
-      for (int frame = 0; frame < cut_frames; ++frame) {
-        const double frame_time = cut_time + static_cast<double>(frame) / cut_fps;
-        cut_sample = dao::world::sample_playback(
-            *cut_scene_data, frame_time, cut_has_stage ? &*cut_stage_data : nullptr,
-            cut_stage_placement, cut_ground_height, cut_actor_height,
-            conversation_turn_offset);
-        simulate_lookat_to(frame_time);
-        refresh_cut_bodies_final(*cut_sample, frame_time);
-        const auto to_render = [](const std::array<double, 3>& value) {
-          return std::array<double, 3>{value[0], value[2], -value[1]};
-        };
-        const auto frame_eye = to_render(cut_sample->camera_position);
-        const auto forward = rotate_vector(cut_sample->camera_orientation, {0.0, 1.0, 0.0});
-        const auto frame_target = to_render({cut_sample->camera_position[0] + forward[0] * 10.0,
-                                             cut_sample->camera_position[1] + forward[1] * 10.0,
-                                             cut_sample->camera_position[2] + forward[2] * 10.0});
-        const double fov_degrees = cut_sample->camera_fov > 0.0 ? cut_sample->camera_fov : 45.0;
-        const double frame_fov = std::clamp(
-            (fov_degrees / aspect_ratio) * 3.14159265358979323846 / 180.0, 0.05, 2.8);
-        const auto frame_view = make_look_at(frame_eye, frame_target, world_up);
-        const auto frame_projection = Mat4::multiply(
-            make_perspective(frame_fov, aspect_ratio, near_plane, far_plane), frame_view);
-        draw_scene(frame_projection, frame_eye, frame_target);
-#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
-        cut_movie_overlay.update(root, *cut_scene_data, frame_time, backend, nullptr,
-                                 render_width, render_height);
-#endif
-        if (cut_sample.has_value()) {
-          const dao::world::ActorSample* line_actor = nullptr;
-          for (const auto& candidate : cut_sample->actors) {
-            if (candidate.speak_strref != 0) {
-              line_actor = &candidate;
-              break;
-            }
-          }
-          if (line_actor != nullptr) {
-            const std::string line_text = cut_line_text(line_actor->speak_strref);
-            if (line_actor->speak_strref != last_cut_line_strref) {
-              std::cout << "cut line " << line_actor->tag << " strref=" << line_actor->speak_strref
-                        << " \"" << line_text << "\"\n";
-              last_cut_line_strref = line_actor->speak_strref;
-            }
-            if (cut_subtitles && !line_text.empty()) {
-              draw_cut_subtitle_overlay(backend, cut_subtitle_meshes, render_width, render_height,
-                                        line_text, supersample, overlay_face.get());
-            }
-          } else {
-            last_cut_line_strref = 0;
-          }
-          if (cut_hud_visible && cut_scene_data.has_value()) {
-            draw_cut_debug_hud(backend, cut_hud_meshes, render_width, render_height,
-                               active_cut_name, *cut_scene_data, *cut_sample, frame_time,
-                               cut_scene_data->duration, supersample, overlay_face.get());
-          }
-        }
-        auto surface = backend.resolve();
-        if (supersample > 1) {
-          dao::render::Surface reduced;
-          reduced.width = width;
-          reduced.height = height;
-          reduced.rgba.assign(static_cast<std::size_t>(width) * height * 4, 0);
-          for (int y = 0; y < height; ++y) {
-            for (int x = 0; x < width; ++x) {
-              int sums[4] = {0, 0, 0, 0};
-              for (int sy = 0; sy < supersample; ++sy) {
-                for (int sx = 0; sx < supersample; ++sx) {
-                  const auto* pixel =
-                      surface.pixel(x * supersample + sx, y * supersample + sy);
-                  for (int channel = 0; channel < 4; ++channel) {
-                    sums[channel] += pixel[channel];
-                  }
-                }
-              }
-              auto* pixel_target = reduced.rgba.data() + (static_cast<std::size_t>(y) * width + x) * 4;
-              for (int channel = 0; channel < 4; ++channel) {
-                pixel_target[channel] =
-                    static_cast<std::uint8_t>(sums[channel] / (supersample * supersample));
-              }
-            }
-          }
-          surface = std::move(reduced);
-        }
-        if (cut_sample.has_value()) {
-          apply_cut_color_fade(surface, cut_sample->fade_active, cut_sample->fade_colour);
-        }
-        std::string numbered = output;
-        const auto dot = numbered.rfind('.');
-        const auto slash = numbered.find_last_of("/\\");
-        const bool has_extension = dot != std::string::npos && (slash == std::string::npos || dot > slash);
-        char suffix[32];
-        std::snprintf(suffix, sizeof(suffix), "_%04d", frame);
-        if (has_extension) {
-          numbered.insert(dot, suffix);
-        } else {
-          numbered += suffix;
-          numbered += ".bmp";
-        }
-        if (!write_bmp(surface, numbered)) {
-          std::cerr << "dao-area-view: failed to write " << numbered << '\n';
-          co_return 1;
-        }
-        std::cout << "wrote \"" << numbered << "\" (" << width << 'x' << height << ") t="
-                  << frame_time << '\n';
+      CutFramesState cut_frames_state{.cut_scene_data = cut_scene_data,
+                                      .cut_sample = cut_sample,
+                                      .cut_stage_data = cut_stage_data,
+                                      .cut_stage_placement = cut_stage_placement,
+                                      .cut_has_stage = cut_has_stage,
+                                      .cut_time = cut_time,
+                                      .cut_fps = cut_fps,
+                                      .cut_frames = cut_frames,
+                                      .aspect_ratio = aspect_ratio,
+                                      .near_plane = near_plane,
+                                      .far_plane = far_plane,
+                                      .conversation_turn_offset = conversation_turn_offset,
+                                      .world_up = world_up,
+                                      .cut_ground_height = cut_ground_height,
+                                      .cut_actor_height = cut_actor_height,
+                                      .reset_cut_lookat = reset_cut_lookat,
+                                      .simulate_lookat_to = simulate_lookat_to,
+                                      .refresh_cut_bodies_final = refresh_cut_bodies_final,
+                                      .draw_scene = draw_scene,
+                                      .cut_line_text = cut_line_text,
+                                      .backend = backend,
+                                      .root = root,
+                                      .output = output,
+                                      .active_cut_name = active_cut_name,
+                                      .overlay_face = overlay_face.get(),
+                                      .render_width = render_width,
+                                      .render_height = render_height,
+                                      .width = width,
+                                      .height = height,
+                                      .supersample = supersample,
+                                      .cut_subtitles = cut_subtitles,
+                                      .cut_hud_visible = cut_hud_visible};
+      if (!run_cut_frames(cut_frames_state)) {
+        co_return 1;
       }
       co_return 0;
     }

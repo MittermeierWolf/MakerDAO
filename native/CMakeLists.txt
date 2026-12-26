@@ -361,6 +361,8 @@ if(SDL2_FOUND)
     src/viewer/camera_framing.cpp
     src/viewer/player_setup.cpp
     src/viewer/camera_projection.cpp
+    src/viewer/cut_frames.cpp
+    src/viewer/startup.cpp
     src/viewer/cut_binding.cpp
     src/viewer/cut_roles.cpp
     src/viewer/dialogue_cut.cpp

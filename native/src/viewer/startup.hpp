@@ -1,0 +1,61 @@
+#pragma once
+// Startup bootstrap for the area viewer (extracted from run_area_view):
+// save-load / option post-processing / CLI validation, plot table & flag state
+// and LookAt resources + HUD/dialogue typefaces.
+#include "viewer/support.hpp"
+#include "viewer/common.hpp"
+#include "viewer/options.hpp"
+#include "viewer/hud.hpp"
+
+namespace dao::viewer {
+
+struct ViewerOptions;
+
+struct RunPrepareState {
+  ViewerOptions& options;
+  std::optional<dao::content::SaveGame>& loaded_save;
+  std::optional<double>& loaded_yaw;
+};
+
+struct RunPrepareResult {
+  bool ok = true;
+  int exit_code = 0;
+};
+
+RunPrepareResult prepare_viewer_run(RunPrepareState& state);
+
+struct PlotSetupState {
+  const ResourceManager& manager;
+  const std::string& player_template;
+  const std::string& hero_gender;
+  const std::string& hero_race;
+  const std::string& hero_class;
+  const std::optional<dao::content::SaveGame>& loaded_save;
+  const std::vector<std::pair<std::string, int>>& plot_overrides;
+};
+
+struct PlotSetupResult {
+  std::shared_ptr<dao::content::PlotTable> plot_table;
+  std::shared_ptr<dao::content::PlotState> plot_state;
+  dao::content::PlotFlagQuery plot_flag_lookup;
+};
+
+PlotSetupResult setup_plot_state(PlotSetupState& state);
+
+struct ViewerResources {
+  std::optional<LookAtResources> look_at_resources;
+  std::unique_ptr<dao::ui::FontFace> hud_face;
+  std::unique_ptr<dao::ui::FontFace> overlay_face;
+  std::unique_ptr<dao::ui::FontFace> hover_face;
+};
+
+struct ResourcesSetupState {
+  const ResourceManager& manager;
+  const std::string& font_path;
+  bool font_disabled = false;
+  int height = 0;
+};
+
+ViewerResources load_viewer_resources(ResourcesSetupState& state);
+
+}  // namespace dao::viewer

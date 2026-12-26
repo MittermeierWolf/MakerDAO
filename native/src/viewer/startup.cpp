@@ -1,0 +1,222 @@
+#include "viewer/startup.hpp"
+
+namespace dao::viewer {
+
+RunPrepareResult prepare_viewer_run(RunPrepareState& state) {
+  auto& options = state.options;
+  auto& loaded_save = state.loaded_save;
+  auto& loaded_yaw = state.loaded_yaw;
+  auto& area_name = options.area_name;
+  auto& load_save_path = options.load_save_path;
+  auto& has_look_at = options.has_look_at;
+  auto& look_at = options.look_at;
+  auto& player_template = options.player_template;
+  auto& render_rooms = options.render_rooms;
+  auto& floor_probes = options.floor_probes;
+  auto& walk_test_steps = options.walk_test_steps;
+  auto& path_query = options.path_query;
+  auto& cut_subtitles = options.cut_subtitles;
+  auto& subtitles_level = options.subtitles_level;
+  auto& cut_requested = options.cut_requested;
+  auto& scene_flags_explicit = options.scene_flags_explicit;
+  auto& render_props = options.render_props;
+  auto& no_hud = options.no_hud;
+  auto& interactive = options.interactive;
+  auto& output = options.output;
+  auto& use_object_tag = options.use_object_tag;
+  if (!load_save_path.empty()) {
+    try {
+      loaded_save = dao::content::read_save(load_save_path);
+    } catch (const std::exception& error) {
+      std::cerr << "dao-area-view: cannot read save " << load_save_path << ": " << error.what()
+                << '\n';
+      return {false, 1};
+    }
+    const auto& save = *loaded_save;
+    const auto& save_area = save.area();
+    if (area_name.empty()) {
+      area_name = save_area.resref;
+    }
+    if (!has_look_at) {
+      look_at = save.player.position;
+      has_look_at = true;
+    }
+    const double qx = save.player.orientation[0];
+    const double qy = save.player.orientation[1];
+    const double qz = save.player.orientation[2];
+    const double qw = save.player.orientation[3];
+    loaded_yaw = std::atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz));
+    if (player_template.empty()) {
+      const std::string sound = lower_text(save.player.sound_set);
+      std::string race;
+      if (sound.find("dwarf") != std::string::npos) {
+        race = "dwarf";
+      } else if (sound.find("elf") != std::string::npos) {
+        race = "elf";
+      } else {
+        race = "human";
+      }
+      const bool female =
+          sound.find("female") != std::string::npos ||
+          (sound.size() > 6 && sound.compare(0, 6, "ss_pc_") == 0 && sound[6] == 'f');
+      const std::string candidate = "player_placeholder_" + race + (female ? "_f" : "_m");
+      player_template = candidate;
+    }
+    std::printf(
+        "save: build=%d area=%s player='%s' pos=(%.4f, %.4f, %.4f) plots=%zu "
+        "placeables=%zu creatures=%zu\n",
+        save.version_build, save_area.resref.c_str(), save.player.name.c_str(),
+        save.player.position[0], save.player.position[1], save.player.position[2],
+        save.plot_flags.size(), save_area.placeables.size(), save_area.creatures.size());
+    std::fflush(stdout);
+  }
+  // A floor query needs the placed models, which are only walked when room
+  // geometry is enabled.
+  if (!floor_probes.empty() || walk_test_steps > 0 || path_query) {
+    render_rooms = true;
+  }
+  if (cut_subtitles && subtitles_level == 0) {
+    subtitles_level = 1;
+  }
+  cut_subtitles = subtitles_level >= 1;
+  if (cut_requested) {
+    // A cutscene frame is the scene itself: rooms and props on unless the
+    // caller chose layers explicitly; no HUD in a still cutscene render.
+    if (!scene_flags_explicit) {
+      render_rooms = true;
+      render_props = true;
+    }
+    if (!no_hud) {
+      no_hud = true;
+    }
+  }
+  // Interactive play is the game: show the room geometry and props unless the
+  // caller picked the layers explicitly (or asked for actors only).
+  if (interactive && !scene_flags_explicit) {
+    render_rooms = true;
+    render_props = true;
+  }
+  if (area_name.empty() || (output.empty() && !interactive && floor_probes.empty() &&
+                            walk_test_steps <= 0 && !path_query && use_object_tag.empty())) {
+    std::cerr << "dao-area-view: --area and (--offscreen, --interactive, --use or --floor) "
+                 "are required\n";
+    return {false, 2};
+  }
+  return {true, 0};
+}
+
+PlotSetupResult setup_plot_state(PlotSetupState& state) {
+  const auto& manager = state.manager;
+  const auto& player_template = state.player_template;
+  const auto& hero_gender = state.hero_gender;
+  const auto& hero_race = state.hero_race;
+  const auto& hero_class = state.hero_class;
+  const auto& loaded_save = state.loaded_save;
+  const auto& plot_overrides = state.plot_overrides;
+  // Real plot table (all .plo resources) with persisted flag words. The
+  // character-creation plot (gen00pt_class_race_gend, GUID
+  // 64F06DB1ED4B49F18DF326A0B1C2D06C) declares flags 256..263 above the 128
+  // stored bits; the engine answers those by running its plot script. This
+  // runtime does not run plot scripts yet, so the host supplies the computed
+  // creation flags from the same hero gender/race/class inputs as before.
+  auto plot_table =
+      std::make_shared<dao::content::PlotTable>(dao::content::PlotTable::load(manager));
+  auto plot_state = std::make_shared<dao::content::PlotState>(plot_table);
+  {
+    const std::string template_lower = lower_text(player_template);
+    std::string gender = hero_gender;
+    if (gender.empty()) {
+      gender = (template_lower.find("_f") != std::string::npos ||
+                template_lower.find("female") != std::string::npos)
+                   ? "female"
+                   : "male";
+    }
+    std::string race = hero_race;
+    if (race.empty()) {
+      race = template_lower.find("dwarf") != std::string::npos
+                 ? "dwarf"
+                 : (template_lower.find("elf") != std::string::npos ? "elf" : "human");
+    }
+    const std::string gen_guid = "64f06db1ed4b49f18df326a0b1c2d06c";
+    plot_state->set_computed(gen_guid, gender == "female" ? 259 : 260, true);
+    plot_state->set_computed(gen_guid, race == "dwarf" ? 261 : (race == "elf" ? 262 : 263), true);
+    plot_state->set_computed(
+        gen_guid, hero_class == "mage" ? 256 : (hero_class == "rogue" ? 257 : 258), true);
+  }
+  if (loaded_save) {
+    for (const auto& saved_plot : loaded_save->plot_flags) {
+      plot_state->words[lower_text(saved_plot.guid)] = saved_plot.words;
+    }
+  }
+  for (const auto& [guid, flag] : plot_overrides) {
+    const bool applied = plot_state->set_flag(guid, flag, true);
+    std::printf("plot override: %s[%d] = 1%s\n", guid.c_str(), flag,
+                applied ? "" : " (undeclared/persisted flag not written)");
+  }
+  const dao::content::PlotFlagQuery plot_flag_lookup =
+      [plot_state](const std::string& guid, int flag) { return plot_state->get_flag(guid, flag); };
+  PlotSetupResult result;
+  result.plot_table = plot_table;
+  result.plot_state = plot_state;
+  result.plot_flag_lookup = plot_flag_lookup;
+  return result;
+}
+
+ViewerResources load_viewer_resources(ResourcesSetupState& state) {
+  const auto& manager = state.manager;
+  const auto& font_path = state.font_path;
+  const bool font_disabled = state.font_disabled;
+  const int height = state.height;
+  ViewerResources result;
+  auto& look_at_resources = result.look_at_resources;
+  auto& hud_face = result.hud_face;
+  auto& overlay_face = result.overlay_face;
+  auto& hover_face = result.hover_face;
+  try {
+    look_at_resources = load_look_at_resources(manager);
+  } catch (const std::exception& error) {
+    std::cerr << "lookat: failed to load look_at.gda/anim_base.gda: " << error.what() << '\n';
+  }
+  if (std::getenv("DAO_CUT_DEBUG") != nullptr) {
+    std::cerr << "lookat resources " << (look_at_resources ? "loaded" : "unavailable");
+    if (look_at_resources) {
+      for (int part = 0; part < 3; ++part) {
+        const auto& config = look_at_resources->parts[part];
+        std::cerr << " part" << part << " clips=" << (config.has_clips ? 1 : 0)
+                  << " sweep=" << config.sweep_length << " maxyaw=" << config.max_allowed_yaw
+                  << " maxpitch=" << config.max_allowed_pitch;
+      }
+    }
+    std::cerr << '\n';
+  }
+
+  // Overlay text: a real typeface sized to the frame, or the 5x7 bitmap font as fallback.
+  // ~19 px at 1080p reads cleanly without swallowing the scene.
+  if (!font_disabled) {
+    const int font_pixels = std::clamp(height / 56, 11, 30);
+    hud_face = font_path.empty() ? dao::ui::FontFace::load_default(font_pixels)
+                                 : dao::ui::FontFace::load(font_path, font_pixels);
+    if (hud_face != nullptr) {
+      std::printf("text: %d px face (%s)\n", font_pixels,
+                  font_path.empty() ? "system font" : font_path.c_str());
+    } else {
+      std::printf("text: no typeface available, using the 5x7 bitmap font\n");
+    }
+    // conversation.gfx / cutscene.gfx use Dragon Text 16 px on the 1024x768 stage;
+    // floatylayer.gfx name_m uses 14 px. Scale the authored pixel sizes to the
+    // requested frame height so the proportions stay the movie's.
+    const int dialogue_px =
+        std::max(8, static_cast<int>(std::lround(16.0 * static_cast<double>(height) / 768.0)));
+    const int floaty_px =
+        std::max(8, static_cast<int>(std::lround(14.0 * static_cast<double>(height) / 768.0)));
+    overlay_face = load_ui_face(manager, font_path, "nogard_text.ttf", dialogue_px);
+    hover_face = load_ui_face(manager, font_path, "nogard_text.ttf", floaty_px);
+    if (overlay_face != nullptr) {
+      std::printf("text: dialogue %d px face (Dragon Text), floaty %d px\n", dialogue_px,
+                  floaty_px);
+    }
+  }
+  return result;
+}
+
+}  // namespace dao::viewer
