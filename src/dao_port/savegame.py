@@ -104,8 +104,22 @@ AREA_MIN_CREATURE_IMPORTANCE = 16020
 PLACEABLE_STATE = 16100
 PLACEABLE_USABLE = 16102
 
+# Real saves keep creature stats in 16209 (generic struct) whose 16350
+# property list holds DPLT entries keyed by 16353 property index; health is
+# property 7 with 16300 base, 16301 modifier and 16302 current.  16251/16252
+# remain the from-scratch template labels.
+CREATURE_STATS = 16209
+CREATURE_STAT_PROPERTY_LIST = 16350
+CREATURE_STAT_PROPERTY_INDEX = 16353
+CREATURE_STAT_PROPERTY_BASE = 16300
+CREATURE_STAT_PROPERTY_MODIFIER = 16301
+CREATURE_STAT_PROPERTY_CURRENT = 16302
+CREATURE_STAT_PROPERTY_REGEN = 16303
+CREATURE_STAT_PROPERTY_COMREGEN = 16304
 CREATURE_HEALTH = 16251
 CREATURE_MAX_HEALTH = 16252
+CREATURE_HEALTH_PROPERTY_INDEX = 7
+CREATURE_CONSTITUTION_PROPERTY_INDEX = 6
 CREATURE_GROUP = 16451
 CREATURE_TEAM = 16453
 
@@ -216,6 +230,16 @@ def _tlk(struct: gff4.Struct | None, label: int) -> tuple[int, str]:
     if isinstance(raw, dict):
         return int(raw.get("strref", 0) or 0), _clean(str(raw.get("text", "") or ""))
     return 0, ""
+
+
+def _float_scalar(struct: gff4.Struct | None, label: int, default: float = 0.0) -> float:
+    value = _field(struct, label)
+    if value is None:
+        return default
+    raw = value.value
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return float(raw)
+    return default
 
 
 def _floats(struct: gff4.Struct | None, label: int, default: tuple[float, ...]) -> tuple[float, ...]:
@@ -619,6 +643,32 @@ def _parse_player(root: gff4.Struct) -> SavedPlayer:
     )
 
 
+def _parse_creature_health(struct: gff4.Struct) -> tuple[int, int]:
+    stats = _as_struct(_field(struct, CREATURE_STATS))
+    if stats is not None:
+        properties: dict[int, tuple[float, float, float | None]] = {}
+        for item in _struct_elements(_field(stats, CREATURE_STAT_PROPERTY_LIST)):
+            index = _int(item, CREATURE_STAT_PROPERTY_INDEX, -1)
+            base = _float_scalar(item, CREATURE_STAT_PROPERTY_BASE)
+            modifier = _float_scalar(item, CREATURE_STAT_PROPERTY_MODIFIER)
+            current_field = _field(item, CREATURE_STAT_PROPERTY_CURRENT)
+            current = (
+                _float_scalar(item, CREATURE_STAT_PROPERTY_CURRENT)
+                if current_field is not None
+                else None
+            )
+            properties[index] = (base, modifier, current)
+        if CREATURE_HEALTH_PROPERTY_INDEX in properties:
+            base, modifier, current = properties[CREATURE_HEALTH_PROPERTY_INDEX]
+            constitution_base, constitution_modifier, _ = properties.get(
+                CREATURE_CONSTITUTION_PROPERTY_INDEX, (0.0, 0.0, None)
+            )
+            derived = max(constitution_base + constitution_modifier - 10.0, 0.0) * 5.0
+            max_health = base + modifier + derived
+            return int(max_health if current is None else current), int(max_health)
+    return _int(struct, CREATURE_HEALTH), _int(struct, CREATURE_MAX_HEALTH)
+
+
 def _parse_area(struct: gff4.Struct) -> SavedArea:
     placeables = []
     for entry in _struct_elements(_field(struct, AREA_PLACEABLES)):
@@ -637,6 +687,7 @@ def _parse_area(struct: gff4.Struct) -> SavedArea:
         )
     creatures = []
     for entry in _struct_elements(_field(struct, AREA_CREATURES)):
+        health, max_health = _parse_creature_health(entry)
         creatures.append(
             SavedCreature(
                 template_resref=_text(entry, OBJECT_TEMPLATE_RESREF),
@@ -646,8 +697,8 @@ def _parse_area(struct: gff4.Struct) -> SavedArea:
                 active=_int(entry, OBJECT_ACTIVE) != 0,
                 tag=_text(entry, OBJECT_TAG),
                 plot=_int(entry, OBJECT_PLOT) != 0,
-                health=_int(entry, CREATURE_HEALTH),
-                max_health=_int(entry, CREATURE_MAX_HEALTH),
+                health=health,
+                max_health=max_health,
                 rank=_int(entry, OBJECT_RANK),
                 group_id=_int(entry, CREATURE_GROUP),
                 team_id=_int(entry, CREATURE_TEAM),
@@ -1436,6 +1487,34 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
         elif code == 8:
             struct.pack_into("<f", buffer, offset, float(value))
 
+    def put_float(target: gff4.Struct, label: int, value: float) -> None:
+        template = document.templates[target.template_index]
+        declaration = next((f for f in template.fields if f.label == label), None)
+        if declaration is None or declaration.type != 8:
+            return
+        struct.pack_into("<f", buffer, target.position + declaration.offset, float(value))
+
+    def patch_creature_health(raw: gff4.Struct, saved: SavedCreature) -> None:
+        stats = _as_struct(raw.get(CREATURE_STATS))
+        if stats is None:
+            return
+        for item in _struct_elements(stats.get(CREATURE_STAT_PROPERTY_LIST)):
+            if _int(item, CREATURE_STAT_PROPERTY_INDEX, -1) != CREATURE_HEALTH_PROPERTY_INDEX:
+                continue
+            base = _float_scalar(item, CREATURE_STAT_PROPERTY_BASE)
+            modifier = _float_scalar(item, CREATURE_STAT_PROPERTY_MODIFIER)
+            parsed_health, parsed_max = _parse_creature_health(raw)
+            if saved.health != parsed_health:
+                put_float(item, CREATURE_STAT_PROPERTY_CURRENT, float(saved.health))
+            if saved.max_health != parsed_max:
+                derived = parsed_max - base - modifier
+                put_float(
+                    item,
+                    CREATURE_STAT_PROPERTY_BASE,
+                    float(saved.max_health - modifier - derived),
+                )
+            return
+
     def put_floats(target: gff4.Struct, label: int, values: tuple[float, ...]) -> None:
         template = document.templates[target.template_index]
         declaration = next((f for f in template.fields if f.label == label), None)
@@ -1511,8 +1590,7 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
             put_floats(raw, OBJECT_ORIENTATION, tuple(saved.orientation))
             put_int(raw, OBJECT_ACTIVE, 1 if saved.active else 0)
             put_int(raw, OBJECT_PLOT, 1 if saved.plot else 0)
-            put_int(raw, CREATURE_HEALTH, saved.health)
-            put_int(raw, CREATURE_MAX_HEALTH, saved.max_health)
+            patch_creature_health(raw, saved)
             put_int(raw, OBJECT_RANK, saved.rank)
             put_int(raw, CREATURE_GROUP, saved.group_id)
             put_int(raw, CREATURE_TEAM, saved.team_id)
