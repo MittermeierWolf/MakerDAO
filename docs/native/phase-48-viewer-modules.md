@@ -124,7 +124,12 @@ resource/area setup and `run_area_view` wiring.
   (`--waypoint`, `--at`, first creature, area centre), player body assembly and
   idle/walk/jog clip loading moved into
   `setup_player_body(PlayerSetupState&) -> PlayerSetupResult`.
-  `dao-area-view.cpp` is 2,656 lines.
+- Camera projection (`viewer/camera_projection.hpp/.cpp`): orbit-eye math,
+  cutscene camera override/sample update, scene-radius depth range, combined
+  view-projection and the orbit/free-camera matrix builders moved into
+  `setup_camera_projection(CameraProjectionState&)` plus
+  `camera_orbit_eye`/`camera_build_projection`/`camera_build_view`.
+  `dao-area-view.cpp` is 2,574 lines.
 
 ## Validation
 
