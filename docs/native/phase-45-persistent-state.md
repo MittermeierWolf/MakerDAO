@@ -189,7 +189,8 @@ explicit.
   `SetStoryPlot` are modelled in memory (phase 65); active/completed journal
   entries and story text serialize/restore in from-scratch saves (phase 66),
   and patch saves resize journal/unread lists/strings in place by appending
-  blocks (phase 69); the journal UI and destination/group lists remain open.
+  blocks (phase 69); destination/conversation/orphan/group lists are also
+  modelled, emitted and resized (phase 71); only the journal UI remains open.
 - Real-save CRS1 stats health read/write works (phase 67); from-scratch saves
   emit a minimal CRS1 health entry (phase 68).
 - Save/load of the running area is still to do.

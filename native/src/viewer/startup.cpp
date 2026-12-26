@@ -217,6 +217,15 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
       entry.unread = true;
       plot_state->journal.codex.push_back(std::move(entry));
     }
+    for (const auto& destination : loaded_save->journal_destinations) {
+      auto& plots = plot_state->journal.destinations[lower_text(destination.tag)];
+      for (const auto& plot : destination.plots) {
+        plots.insert(lower_text(plot));
+      }
+    }
+    for (const auto& group : loaded_save->plot_groups) {
+      plot_state->journal.plot_groups.insert(lower_text(group.name));
+    }
   }
   if (session_plots != nullptr) {
     for (const auto& [guid, words] : *session_plots) {

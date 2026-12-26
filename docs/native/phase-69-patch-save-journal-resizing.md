@@ -35,10 +35,11 @@ of unread codex names).
 ## Limits kept explicit
 
 - Journal destination lists (16513), conversation records (16516), orphan list
-  (16522), plot groups (16525) and journal UI remain unmodelled/open.
+  (16522), plot groups (16525) are now parsed, emitted, patched and canonical
+  (phase 71); only the journal UI remains open.
 - From-scratch save emission now serializes unread codex string lists too
-  (phase 70); destination/conversation/orphan/group lists and the journal UI
-  remain open.
+  (phase 70), and destination/conversation/orphan/group lists are emitted
+  since phase 71; only the journal UI remains open.
 - Validated: build clean, `ctest` 47/47, `.venv/bin/pytest -q` 500 passed / 17
   skipped, `compare_savegame.py` 4/4 real saves 0 mismatches with byte-identical
   patches.

@@ -128,6 +128,36 @@ struct SavedJournalEntry {
   bool operator==(const SavedJournalEntry&) const = default;
 };
 
+struct SavedJournalDestination {
+  std::string tag;
+  std::vector<std::string> plots;
+
+  bool operator==(const SavedJournalDestination&) const = default;
+};
+
+struct SavedConversationLine {
+  std::int32_t first = 0;
+  std::int32_t second = 0;
+  std::int32_t flag = 0;
+
+  bool operator==(const SavedConversationLine&) const = default;
+};
+
+struct SavedConversation {
+  std::vector<SavedConversationLine> lines;
+
+  bool operator==(const SavedConversation&) const = default;
+};
+
+struct SavedPlotGroup {
+  std::string name;
+  std::int32_t flag1 = 0;
+  std::int32_t flag2 = 0;
+  std::int32_t group_type = 0;
+
+  bool operator==(const SavedPlotGroup&) const = default;
+};
+
 struct SaveGame {
   std::int32_t version_build = 0;
   std::int32_t version_internal = 0;
@@ -147,6 +177,10 @@ struct SaveGame {
   std::string journal_story_plot;
   std::string journal_story_text;
   std::uint32_t journal_story_text_strref = 0;
+  std::vector<SavedJournalDestination> journal_destinations;
+  std::vector<SavedConversation> journal_conversations;
+  std::vector<SavedJournalEntry> journal_orphans;
+  std::vector<SavedPlotGroup> plot_groups;
 
   [[nodiscard]] const SavedArea& area() const;
   [[nodiscard]] std::array<std::uint32_t, 4> plot_words(std::string_view guid) const;

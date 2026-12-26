@@ -79,6 +79,20 @@ constexpr std::uint32_t kJournalQuestCompleted = 16523;
 constexpr std::uint32_t kJournalQuestGroup = 16524;
 constexpr std::uint32_t kJournalQuestUpdated = 16540;
 constexpr std::uint32_t kJournalOfferId = 16541;
+constexpr std::uint32_t kJournalDestinationList = 16513;
+constexpr std::uint32_t kJournalDestinationTag = 16514;
+constexpr std::uint32_t kJournalDestinationPlots = 16515;
+constexpr std::uint32_t kJournalConversationList = 16516;
+constexpr std::uint32_t kJournalConversationLines = 16517;
+constexpr std::uint32_t kConversationLineFirst = 16518;
+constexpr std::uint32_t kConversationLineSecond = 16519;
+constexpr std::uint32_t kConversationLineFlag = 16520;
+constexpr std::uint32_t kJournalOrphanList = 16522;
+constexpr std::uint32_t kJournalGroupList = 16525;
+constexpr std::uint32_t kJournalGroupName = 16526;
+constexpr std::uint32_t kJournalGroupFlag1 = 16527;
+constexpr std::uint32_t kJournalGroupFlag2 = 16528;
+constexpr std::uint32_t kJournalGroupType = 16529;
 
 constexpr std::uint32_t kCampaignResource = 16014;
 
@@ -624,6 +638,32 @@ SaveGame parse_save_bytes(std::span<const std::byte> data, std::optional<SaveMet
   const auto [story_ref, story_text] = tlk(field(journal, kJournalStoryText));
   save.journal_story_text = story_text;
   save.journal_story_text_strref = story_ref;
+  save.journal_orphans = parse_journal_entries(kJournalOrphanList);
+  for (const auto* entry : struct_elements(field(journal, kJournalDestinationList))) {
+    SavedJournalDestination destination;
+    destination.tag = text(entry, kJournalDestinationTag);
+    destination.plots = string_list(entry, kJournalDestinationPlots);
+    save.journal_destinations.push_back(std::move(destination));
+  }
+  for (const auto* entry : struct_elements(field(journal, kJournalConversationList))) {
+    SavedConversation conversation;
+    for (const auto* line : struct_elements(field(entry, kJournalConversationLines))) {
+      SavedConversationLine item;
+      item.first = static_cast<std::int32_t>(integer(line, kConversationLineFirst));
+      item.second = static_cast<std::int32_t>(integer(line, kConversationLineSecond));
+      item.flag = static_cast<std::int32_t>(integer(line, kConversationLineFlag));
+      conversation.lines.push_back(item);
+    }
+    save.journal_conversations.push_back(std::move(conversation));
+  }
+  for (const auto* group : struct_elements(field(journal, kJournalGroupList))) {
+    SavedPlotGroup item;
+    item.name = text(group, kJournalGroupName);
+    item.flag1 = static_cast<std::int32_t>(integer(group, kJournalGroupFlag1));
+    item.flag2 = static_cast<std::int32_t>(integer(group, kJournalGroupFlag2));
+    item.group_type = static_cast<std::int32_t>(integer(group, kJournalGroupType));
+    save.plot_groups.push_back(std::move(item));
+  }
   for (const auto* entry : struct_elements(field(&root, kAreaList))) {
     save.areas.push_back(parse_area(*entry));
   }
@@ -1140,13 +1180,13 @@ GffTemplateDef template_version() {
 
 std::vector<GffTemplateDef> save_templates() {
   // Template order follows the Python oracle's depth-first schema compile.
-  std::vector<GffTemplateDef> templates(17);
+  std::vector<GffTemplateDef> templates(21);
   templates[0].raw = {
       raw_child(kCampaign, 1, gff4::kFlagStruct),
-      raw_child(kAreaList, 4, gff4::kFlagList | gff4::kFlagStruct),
-      raw_child(kPlayerChar, 10, gff4::kFlagStruct),
-      raw_child(kPartyList, 13, gff4::kFlagStruct),
-      raw_child(kSaveVersion, 16, gff4::kFlagStruct),
+      raw_child(kAreaList, 8, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kPlayerChar, 14, gff4::kFlagStruct),
+      raw_child(kPartyList, 17, gff4::kFlagStruct),
+      raw_child(kSaveVersion, 20, gff4::kFlagStruct),
   };
   templates[1].raw = {raw_scalar(kCampaignResource, 14),
                       raw_child(kCampaignJournal, 2, gff4::kFlagStruct)};
@@ -1155,6 +1195,10 @@ std::vector<GffTemplateDef> save_templates() {
       raw_child(kJournalCompleteList, 3, gff4::kFlagList | gff4::kFlagStruct),
       raw_scalar(kJournalStoryPlot, 14),
       raw_scalar(kJournalStoryText, 17),
+      raw_child(kJournalDestinationList, 4, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kJournalConversationList, 5, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kJournalOrphanList, 3, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kJournalGroupList, 7, gff4::kFlagList | gff4::kFlagStruct),
   };
   templates[3].raw = {
       raw_scalar(kJournalTitle, 17),      raw_scalar(kJournalText, 17),
@@ -1164,14 +1208,32 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kJournalOfferId, 14),
   };
   templates[4].raw = {
-      raw_scalar(kAreaTemplateResRef, 14),
-      raw_scalar(kAreaObjectId, 4),
-      raw_child(kAreaPlaceables, 5, gff4::kFlagList | gff4::kFlagStruct),
-      raw_child(kAreaCreatures, 6, gff4::kFlagList | gff4::kFlagStruct),
-      raw_child(kAreaWaypoints, 9, gff4::kFlagList | gff4::kFlagStruct),
-      raw_scalar(kAreaMinCreatureImportance, 5),
+      raw_scalar(kJournalDestinationTag, 14),
+      raw_scalar(kJournalDestinationPlots, 14, gff4::kFlagList),
   };
   templates[5].raw = {
+      raw_child(kJournalConversationLines, 6, gff4::kFlagList | gff4::kFlagStruct),
+  };
+  templates[6].raw = {
+      raw_scalar(kConversationLineFirst, 4),
+      raw_scalar(kConversationLineSecond, 4),
+      raw_scalar(kConversationLineFlag, 0),
+  };
+  templates[7].raw = {
+      raw_scalar(kJournalGroupName, 14),
+      raw_scalar(kJournalGroupFlag1, 0),
+      raw_scalar(kJournalGroupFlag2, 0),
+      raw_scalar(kJournalGroupType, 2),
+  };
+  templates[8].raw = {
+      raw_scalar(kAreaTemplateResRef, 14),
+      raw_scalar(kAreaObjectId, 4),
+      raw_child(kAreaPlaceables, 9, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kAreaCreatures, 10, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kAreaWaypoints, 13, gff4::kFlagList | gff4::kFlagStruct),
+      raw_scalar(kAreaMinCreatureImportance, 5),
+  };
+  templates[9].raw = {
       raw_scalar(kObjectTemplateResRef, 14),
       raw_scalar(kObjectPosition, 10),
       raw_scalar(kObjectOrientation, 13),
@@ -1182,7 +1244,7 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kObjectTag, 14),
       raw_scalar(kObjectPlot, 0),
   };
-  templates[6].raw = {
+  templates[10].raw = {
       raw_scalar(kObjectTemplateResRef, 14),
       raw_scalar(kObjectPosition, 10),
       raw_scalar(kObjectOrientation, 13),
@@ -1190,20 +1252,20 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kObjectActive, 0),
       raw_scalar(kObjectTag, 14),
       raw_scalar(kObjectPlot, 0),
-      raw_child(kCreatureStats, 7, gff4::kFlagStruct),
+      raw_child(kCreatureStats, 11, gff4::kFlagStruct),
       raw_scalar(kObjectRank, 4),
       raw_scalar(kCreatureGroup, 4),
       raw_scalar(kCreatureTeam, 5),
   };
-  templates[7].raw = {
-      raw_child(kCreatureStatPropertyList, 8, gff4::kFlagList | gff4::kFlagStruct),
+  templates[11].raw = {
+      raw_child(kCreatureStatPropertyList, 12, gff4::kFlagList | gff4::kFlagStruct),
   };
-  templates[8].raw = {
+  templates[12].raw = {
       raw_scalar(kCreatureStatPropertyIndex, 2),    raw_scalar(kCreatureStatPropertyBase, 8),
       raw_scalar(kCreatureStatPropertyModifier, 8), raw_scalar(kCreatureStatPropertyCurrent, 8),
       raw_scalar(kCreatureStatPropertyRegen, 5),    raw_scalar(kCreatureStatPropertyComregen, 5),
   };
-  templates[9].raw = {
+  templates[13].raw = {
       raw_scalar(kObjectPosition, 10),
       raw_scalar(kObjectOrientation, 13),
       raw_scalar(kObjectId, 5),
@@ -1213,41 +1275,41 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kWaypointMapNoteEnabled, 0),
       raw_scalar(kWaypointMapNoteType, 4),
   };
-  templates[10].raw = {
-      raw_child(kPlayerCharChar, 11, gff4::kFlagStruct),
+  templates[14].raw = {
+      raw_child(kPlayerCharChar, 15, gff4::kFlagStruct),
       raw_scalar(kPlayerMapZoom, 8),
       raw_scalar(kPlayerMapLegend, 0),
       raw_scalar(kPlayerTimePlayed, 5),
   };
-  templates[11].raw = {
+  templates[15].raw = {
       raw_scalar(kObjectTemplateResRef, 14),
       raw_scalar(kObjectPosition, 10),
       raw_scalar(kObjectOrientation, 13),
       raw_scalar(kObjectId, 5),
       raw_scalar(kObjectName, 17),
       raw_scalar(kObjectActive, 0),
-      raw_child(kPlayerAppearance, 12, gff4::kFlagStruct),
+      raw_child(kPlayerAppearance, 16, gff4::kFlagStruct),
       raw_scalar(kPlayerSoundSet, 14),
       raw_scalar(kObjectPlot, 0),
   };
-  templates[12].raw = {
+  templates[16].raw = {
       raw_scalar(kAppearanceType, 5),
       raw_scalar(kAppearanceGender, 0),
       raw_scalar(kAppearanceMorphName, 14),
   };
-  templates[13].raw = {
+  templates[17].raw = {
       raw_scalar(kPartyLeader, 4),
       raw_scalar(kPartySelectedCharacter, 4),
       raw_scalar(kPartyMoney, 5),
-      raw_child(kPartyPlotManager, 14, gff4::kFlagStruct),
+      raw_child(kPartyPlotManager, 18, gff4::kFlagStruct),
   };
-  templates[14].raw = {raw_child(kPlotList, 15, gff4::kFlagList | gff4::kFlagStruct),
+  templates[18].raw = {raw_child(kPlotList, 19, gff4::kFlagList | gff4::kFlagStruct),
                        raw_scalar(kJournalUnreadCodexList, 14, gff4::kFlagList)};
-  templates[15].raw = {
+  templates[19].raw = {
       raw_scalar(kPlotGuid, 14),  raw_scalar(kPlotFlags1, 4), raw_scalar(kPlotFlags2, 4),
       raw_scalar(kPlotFlags3, 4), raw_scalar(kPlotFlags4, 4),
   };
-  templates[16] = template_version();
+  templates[20] = template_version();
   return templates;
 }
 GffValue build_save_root_values(const SaveGame& save) {
@@ -1282,6 +1344,48 @@ GffValue build_save_root_values(const SaveGame& save) {
     gv_set(journal, kJournalStoryPlot, gv_text(save.journal_story_plot));
     gv_set(journal, kJournalStoryText,
            gv_tlk(save.journal_story_text_strref, save.journal_story_text));
+    GffValue destinations = gv_list();
+    for (const auto& destination : save.journal_destinations) {
+      GffValue entry = gv_struct();
+      gv_set(entry, kJournalDestinationTag, gv_text(destination.tag));
+      GffValue plots = gv_list();
+      for (const auto& plot : destination.plots) {
+        plots.items.push_back(gv_text(plot));
+      }
+      gv_set(entry, kJournalDestinationPlots, std::move(plots));
+      destinations.items.push_back(std::move(entry));
+    }
+    gv_set(journal, kJournalDestinationList, std::move(destinations));
+    GffValue conversations = gv_list();
+    for (const auto& conversation : save.journal_conversations) {
+      GffValue entry = gv_struct();
+      GffValue lines = gv_list();
+      for (const auto& line : conversation.lines) {
+        GffValue line_entry = gv_struct();
+        gv_set(line_entry, kConversationLineFirst, gv_scalar(line.first));
+        gv_set(line_entry, kConversationLineSecond, gv_scalar(line.second));
+        gv_set(line_entry, kConversationLineFlag, gv_scalar(line.flag));
+        lines.items.push_back(std::move(line_entry));
+      }
+      gv_set(entry, kJournalConversationLines, std::move(lines));
+      conversations.items.push_back(std::move(entry));
+    }
+    gv_set(journal, kJournalConversationList, std::move(conversations));
+    GffValue orphans = gv_list();
+    for (const auto& entry : save.journal_orphans) {
+      append_journal(orphans, entry);
+    }
+    gv_set(journal, kJournalOrphanList, std::move(orphans));
+    GffValue groups = gv_list();
+    for (const auto& group : save.plot_groups) {
+      GffValue entry = gv_struct();
+      gv_set(entry, kJournalGroupName, gv_text(group.name));
+      gv_set(entry, kJournalGroupFlag1, gv_scalar(group.flag1));
+      gv_set(entry, kJournalGroupFlag2, gv_scalar(group.flag2));
+      gv_set(entry, kJournalGroupType, gv_scalar(group.group_type));
+      groups.items.push_back(std::move(entry));
+    }
+    gv_set(journal, kJournalGroupList, std::move(groups));
     gv_set(campaign, kCampaignJournal, std::move(journal));
     gv_set(root, kCampaign, std::move(campaign));
   }
@@ -1715,6 +1819,141 @@ struct PatchContext {
     }
     put_pointer_at(target, label, pointer);
   }
+
+  static void put_scalar_blob(std::vector<std::byte>& blob, std::size_t offset, std::uint16_t type,
+                              std::int64_t value) {
+    if (type == 0) {
+      blob[offset] = std::byte{static_cast<unsigned char>(value & 0xFF)};
+    } else if (type == 2) {
+      blob[offset] = std::byte{static_cast<unsigned char>(value & 0xFF)};
+      blob[offset + 1] = std::byte{static_cast<unsigned char>((value >> 8) & 0xFF)};
+    } else if (type == 4 || type == 5) {
+      put_u32_blob(blob, offset, static_cast<std::uint32_t>(value & 0xFFFFFFFF));
+    }
+  }
+
+  std::uint32_t append_string_list(const std::vector<std::string>& values) {
+    if (values.empty()) {
+      return 0xFFFFFFFFU;
+    }
+    std::vector<std::byte> block(4 + values.size() * 4, std::byte{0});
+    put_u32_blob(block, 0, static_cast<std::uint32_t>(values.size()));
+    for (std::size_t index = 0; index < values.size(); ++index) {
+      put_u32_blob(block, 4 + index * 4, append_string(values[index]));
+    }
+    return append_blob(block);
+  }
+
+  void write_destination_list(const gff4::Struct4& target, std::uint32_t label,
+                              const std::vector<SavedJournalDestination>& entries) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr) {
+      return;
+    }
+    std::uint32_t pointer = 0xFFFFFFFFU;
+    if (!entries.empty()) {
+      const auto& entry_template = document.template_by_index(decl->type);
+      std::vector<std::byte> block(4 + entries.size() * entry_template.size, std::byte{0});
+      put_u32_blob(block, 0, static_cast<std::uint32_t>(entries.size()));
+      for (std::size_t index = 0; index < entries.size(); ++index) {
+        const auto& destination = entries[index];
+        const std::size_t base = 4 + index * entry_template.size;
+        for (const auto& field_decl : entry_template.fields) {
+          const std::size_t at = base + field_decl.offset;
+          if (field_decl.label == kJournalDestinationTag && field_decl.type == 14) {
+            put_u32_blob(block, at, append_string(destination.tag));
+          } else if (field_decl.label == kJournalDestinationPlots && field_decl.type == 14 &&
+                     field_decl.is_list()) {
+            put_u32_blob(block, at, append_string_list(destination.plots));
+          }
+        }
+      }
+      pointer = append_blob(block);
+    }
+    put_pointer_at(target, label, pointer);
+  }
+
+  void write_conversation_list(const gff4::Struct4& target, std::uint32_t label,
+                               const std::vector<SavedConversation>& entries) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr) {
+      return;
+    }
+    std::uint32_t pointer = 0xFFFFFFFFU;
+    if (!entries.empty()) {
+      const auto& conversation_template = document.template_by_index(decl->type);
+      std::vector<std::byte> block(4 + entries.size() * conversation_template.size, std::byte{0});
+      put_u32_blob(block, 0, static_cast<std::uint32_t>(entries.size()));
+      for (std::size_t index = 0; index < entries.size(); ++index) {
+        const auto& conversation = entries[index];
+        const std::size_t base = 4 + index * conversation_template.size;
+        for (const auto& field_decl : conversation_template.fields) {
+          const std::size_t at = base + field_decl.offset;
+          if (field_decl.label == kJournalConversationLines && field_decl.is_list() &&
+              field_decl.is_struct()) {
+            if (conversation.lines.empty()) {
+              put_u32_blob(block, at, 0xFFFFFFFFU);
+              continue;
+            }
+            const auto& line_template = document.template_by_index(field_decl.type);
+            std::vector<std::byte> lines_block(4 + conversation.lines.size() * line_template.size,
+                                               std::byte{0});
+            put_u32_blob(lines_block, 0, static_cast<std::uint32_t>(conversation.lines.size()));
+            for (std::size_t line_index = 0; line_index < conversation.lines.size(); ++line_index) {
+              const auto& line = conversation.lines[line_index];
+              const std::size_t line_base = 4 + line_index * line_template.size;
+              for (const auto& line_decl : line_template.fields) {
+                std::int64_t value = 0;
+                if (line_decl.label == kConversationLineFirst) {
+                  value = line.first;
+                } else if (line_decl.label == kConversationLineSecond) {
+                  value = line.second;
+                } else if (line_decl.label == kConversationLineFlag) {
+                  value = line.flag;
+                }
+                put_scalar_blob(lines_block, line_base + line_decl.offset, line_decl.type, value);
+              }
+            }
+            put_u32_blob(block, at, append_blob(lines_block));
+          }
+        }
+      }
+      pointer = append_blob(block);
+    }
+    put_pointer_at(target, label, pointer);
+  }
+
+  void write_group_list(const gff4::Struct4& target, std::uint32_t label,
+                        const std::vector<SavedPlotGroup>& entries) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr) {
+      return;
+    }
+    std::uint32_t pointer = 0xFFFFFFFFU;
+    if (!entries.empty()) {
+      const auto& group_template = document.template_by_index(decl->type);
+      std::vector<std::byte> block(4 + entries.size() * group_template.size, std::byte{0});
+      put_u32_blob(block, 0, static_cast<std::uint32_t>(entries.size()));
+      for (std::size_t index = 0; index < entries.size(); ++index) {
+        const auto& group = entries[index];
+        const std::size_t base = 4 + index * group_template.size;
+        for (const auto& field_decl : group_template.fields) {
+          const std::size_t at = base + field_decl.offset;
+          if (field_decl.label == kJournalGroupName && field_decl.type == 14) {
+            put_u32_blob(block, at, append_string(group.name));
+          } else if (field_decl.label == kJournalGroupFlag1) {
+            put_scalar_blob(block, at, field_decl.type, group.flag1);
+          } else if (field_decl.label == kJournalGroupFlag2) {
+            put_scalar_blob(block, at, field_decl.type, group.flag2);
+          } else if (field_decl.label == kJournalGroupType) {
+            put_scalar_blob(block, at, field_decl.type, group.group_type);
+          }
+        }
+      }
+      pointer = append_blob(block);
+    }
+    put_pointer_at(target, label, pointer);
+  }
 };
 
 }  // namespace
@@ -1855,7 +2094,11 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
       save.journal_story_plot != base_save.journal_story_plot ||
       save.journal_story_text != base_save.journal_story_text ||
       save.journal_story_text_strref != base_save.journal_story_text_strref ||
-      save.unread_codex != base_save.unread_codex;
+      save.unread_codex != base_save.unread_codex ||
+      save.journal_destinations != base_save.journal_destinations ||
+      save.journal_conversations != base_save.journal_conversations ||
+      save.journal_orphans != base_save.journal_orphans ||
+      save.plot_groups != base_save.plot_groups;
   if (journal_changed) {
     if (const auto* campaign = field_struct(&root, kCampaign); campaign != nullptr) {
       if (const auto* journal = field_struct(campaign, kCampaignJournal); journal != nullptr) {
@@ -1870,6 +2113,16 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
       if (const auto* plot_manager = field_struct(party, kPartyPlotManager);
           plot_manager != nullptr) {
         context.write_string_list(*plot_manager, kJournalUnreadCodexList, save.unread_codex);
+      }
+    }
+    if (const auto* campaign = field_struct(&root, kCampaign); campaign != nullptr) {
+      if (const auto* journal = field_struct(campaign, kCampaignJournal); journal != nullptr) {
+        context.write_destination_list(*journal, kJournalDestinationList,
+                                       save.journal_destinations);
+        context.write_conversation_list(*journal, kJournalConversationList,
+                                        save.journal_conversations);
+        context.write_journal_list(*journal, kJournalOrphanList, save.journal_orphans);
+        context.write_group_list(*journal, kJournalGroupList, save.plot_groups);
       }
     }
   }
@@ -1983,6 +2236,32 @@ std::vector<std::string> SaveGame::canonical_lines() const {
   if (!journal_story_plot.empty() || !journal_story_text.empty()) {
     lines.push_back(join_fields({"STORY", journal_story_plot,
                                  std::to_string(journal_story_text_strref), journal_story_text}));
+  }
+  for (const auto& destination : journal_destinations) {
+    std::string plots;
+    for (std::size_t index = 0; index < destination.plots.size(); ++index) {
+      if (index != 0) {
+        plots.push_back(',');
+      }
+      plots += destination.plots[index];
+    }
+    lines.push_back(join_fields({"DEST", destination.tag, plots}));
+  }
+  for (std::size_t index = 0; index < journal_conversations.size(); ++index) {
+    for (const auto& line : journal_conversations[index].lines) {
+      lines.push_back(join_fields({"CONV", std::to_string(index), std::to_string(line.first),
+                                   std::to_string(line.second), std::to_string(line.flag)}));
+    }
+  }
+  for (const auto& entry : journal_orphans) {
+    lines.push_back(
+        join_fields({"ORPHAN", entry.resref, std::to_string(entry.title_strref), entry.title,
+                     std::to_string(entry.text_strref), entry.text, entry.parent_plot,
+                     entry.area_tag, entry.offer_id, entry.group_name, entry.updated ? "1" : "0"}));
+  }
+  for (const auto& group : plot_groups) {
+    lines.push_back(join_fields({"GROUP", group.name, std::to_string(group.flag1),
+                                 std::to_string(group.flag2), std::to_string(group.group_type)}));
   }
   for (const auto& area : areas) {
     lines.push_back(

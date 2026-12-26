@@ -124,33 +124,99 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
       }
       save_game.plot_flags.push_back(std::move(saved));
     }
-    auto convert_journal = [](const std::vector<dao::content::JournalEntry>& entries,
-                              bool completed) {
-      std::vector<dao::content::SavedJournalEntry> result;
-      result.reserve(entries.size());
-      for (const auto& entry : entries) {
-        dao::content::SavedJournalEntry item;
-        item.resref = entry.resref;
-        item.title = entry.title;
-        item.title_strref = entry.title_strref;
-        item.text = entry.text;
-        item.text_strref = entry.text_strref;
-        item.parent_plot = entry.parent_plot;
-        item.area_tag = entry.area_tag;
-        item.offer_id = entry.offer_id;
-        item.completed = completed || entry.completed;
-        item.group_name = entry.group_name;
-        item.updated = entry.updated;
-        result.push_back(std::move(item));
+  }
+  auto convert_journal = [](const std::vector<dao::content::JournalEntry>& entries,
+                            bool completed) {
+    std::vector<dao::content::SavedJournalEntry> result;
+    result.reserve(entries.size());
+    for (const auto& entry : entries) {
+      dao::content::SavedJournalEntry item;
+      item.resref = entry.resref;
+      item.title = entry.title;
+      item.title_strref = entry.title_strref;
+      item.text = entry.text;
+      item.text_strref = entry.text_strref;
+      item.parent_plot = entry.parent_plot;
+      item.area_tag = entry.area_tag;
+      item.offer_id = entry.offer_id;
+      item.completed = completed || entry.completed;
+      item.group_name = entry.group_name;
+      item.updated = entry.updated;
+      result.push_back(std::move(item));
+    }
+    return result;
+  };
+  save_game.journal_active = convert_journal(plot_state->journal.active, false);
+  save_game.journal_completed = convert_journal(plot_state->journal.completed, true);
+  save_game.journal_story_plot = plot_state->journal.story_plot;
+  save_game.journal_story_text = plot_state->journal.story_text;
+  save_game.journal_story_text_strref = plot_state->journal.story_text_strref;
+  {
+    const auto runtime_unread = plot_state->journal.unread_codex();
+    std::map<std::string, std::string> runtime_by_lower;
+    for (const auto& name : runtime_unread) {
+      runtime_by_lower[lower_text(name)] = name;
+    }
+    std::vector<std::string> merged;
+    if (loaded_save) {
+      for (const auto& name : loaded_save->unread_codex) {
+        const auto found = runtime_by_lower.find(lower_text(name));
+        if (found != runtime_by_lower.end()) {
+          merged.push_back(name);
+          runtime_by_lower.erase(found);
+        }
       }
-      return result;
-    };
-    save_game.journal_active = convert_journal(plot_state->journal.active, false);
-    save_game.journal_completed = convert_journal(plot_state->journal.completed, true);
-    save_game.journal_story_plot = plot_state->journal.story_plot;
-    save_game.journal_story_text = plot_state->journal.story_text;
-    save_game.journal_story_text_strref = plot_state->journal.story_text_strref;
-    save_game.unread_codex = plot_state->journal.unread_codex();
+    }
+    std::vector<std::string> remaining;
+    for (const auto& [key, name] : runtime_by_lower) {
+      remaining.push_back(name);
+    }
+    std::sort(remaining.begin(), remaining.end());
+    merged.insert(merged.end(), remaining.begin(), remaining.end());
+    save_game.unread_codex = std::move(merged);
+  }
+  {
+    std::vector<dao::content::SavedJournalDestination> merged;
+    std::set<std::string> remaining_tags;
+    for (const auto& [tag, plots] : plot_state->journal.destinations) {
+      if (!plots.empty()) {
+        remaining_tags.insert(tag);
+      }
+    }
+    if (loaded_save) {
+      for (const auto& saved : loaded_save->journal_destinations) {
+        const std::string key = lower_text(saved.tag);
+        const auto runtime = plot_state->journal.destinations.find(key);
+        if (runtime == plot_state->journal.destinations.end()) {
+          continue;
+        }
+        const auto& runtime_plots = runtime->second;
+        dao::content::SavedJournalDestination entry;
+        entry.tag = saved.tag;
+        std::set<std::string> remaining_plots = runtime_plots;
+        for (const auto& plot : saved.plots) {
+          if (remaining_plots.erase(lower_text(plot)) != 0) {
+            entry.plots.push_back(plot);
+          }
+        }
+        entry.plots.insert(entry.plots.end(), remaining_plots.begin(), remaining_plots.end());
+        merged.push_back(std::move(entry));
+        remaining_tags.erase(key);
+      }
+    }
+    for (const auto& tag : remaining_tags) {
+      dao::content::SavedJournalDestination entry;
+      entry.tag = tag;
+      const auto& plots = plot_state->journal.destinations.at(tag);
+      entry.plots.assign(plots.begin(), plots.end());
+      merged.push_back(std::move(entry));
+    }
+    save_game.journal_destinations = std::move(merged);
+  }
+  if (!loaded_save) {
+    save_game.journal_conversations.clear();
+    save_game.journal_orphans.clear();
+    save_game.plot_groups.clear();
   }
   save_game.player.position = {player_x, player_y, player_z};
   save_game.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5), std::cos(player_yaw * 0.5)};
