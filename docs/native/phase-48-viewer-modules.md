@@ -116,8 +116,11 @@ resource/area setup and `run_area_view` wiring.
 - Material batch loading (`viewer/material_loading.hpp/.cpp`): accumulator
   batch → render mesh transfer, diffuse loading, hair/skin/eye tint handling
   and the parallel material loader moved into
-  `load_area_materials(MaterialLoadingState&)`. `dao-area-view.cpp` is 2,832
-  lines.
+  `load_area_materials(MaterialLoadingState&)`.
+- Camera framing (`viewer/camera_framing.hpp/.cpp`): the framed-creature /
+  explicit-viewpoint / auto-distance / yaw/pitch / world-up selection block
+  moved into `frame_area_camera(CameraFramingState&) -> CameraFramingResult`.
+  `dao-area-view.cpp` is 2,717 lines.
 
 ## Validation
 
