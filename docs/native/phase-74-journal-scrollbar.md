@@ -41,5 +41,7 @@
 
 - Rich-text emphasis/coloured updated bullets, FontFace glyph range beyond
   ASCII (Cyrillic names), and double-click activation/filter-sorting.
-- Content tab is done as an installed-content list/details view in phase 75;
-  store purchase/download/refresh flows remain out of current scope.
+- Content tab is done as the retail Active Content list + OfferDetails
+  thumbnail/details layout in phase 76 (`phase-76-journal-content-layout.md`);
+  store purchase/download/refresh and Add Points/Buy Content flow remain out
+  of current scope.

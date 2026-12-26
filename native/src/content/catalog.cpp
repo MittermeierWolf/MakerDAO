@@ -282,6 +282,7 @@ void process_item(const xml::Node& element, std::string_view local, const fs::pa
   item.file_size = child_localized_text(element, "size");
   item.version = child_localized_text(element, "version");
   item.game_version = child_localized_text(element, "gameversion");
+  item.image = child_localized_text(element, "image");
   if (extended_text && !extended_text->empty()) {
     item.dependencies.push_back(*extended_text);
   }

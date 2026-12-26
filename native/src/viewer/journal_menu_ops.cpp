@@ -392,92 +392,58 @@ void build_content_tab(dao::ui::JournalMenuState& state,
                        const dao::content::ContentCatalog& catalog, const TalkTexts* texts) {
   auto& rows = state.lists[static_cast<std::size_t>(dao::ui::JournalTab::Content)];
   rows.clear();
-  struct OfferRow {
-    const dao::content::ContentItem* item = nullptr;
-    std::string title;
-  };
-  std::vector<OfferRow> offers;
+  std::vector<const dao::content::ContentItem*> content;
   for (const auto& item : catalog.items) {
-    if (item.kind != "offer") {
-      continue;
+    if (item.kind == "addin") {
+      content.push_back(&item);
     }
-    OfferRow offer;
-    offer.item = &item;
-    offer.title = item.title.value_or(item.effective_id());
-    if (offer.title.empty()) {
-      offer.title = item.manifest;
-    }
-    offers.push_back(std::move(offer));
   }
-  if (offers.empty()) {
+  if (content.empty()) {
     return;
   }
-  // The content manager presents offers in ascending priority order (the
-  // shipped manifests use priorities 1, 99/100, 199, 503, 512/513; missing
-  // priorities go last), then title.
-  std::sort(offers.begin(), offers.end(), [](const OfferRow& left, const OfferRow& right) {
-    const bool left_missing = !left.item->priority.has_value();
-    const bool right_missing = !right.item->priority.has_value();
-    if (left_missing != right_missing) {
-      return !left_missing;
-    }
-    const auto left_priority = left.item->priority.value_or(0);
-    const auto right_priority = right.item->priority.value_or(0);
-    if (left_priority != right_priority) {
-      return left_priority < right_priority;
-    }
-    return lower_ascii(left.title) < lower_ascii(right.title);
-  });
+  // The journal Content tab lists active AddIn items (not OfferItems) in
+  // ascending priority order, then UID. With the shipped manifests this is
+  // the exact retail order seen in the reference screenshot: Warden's Keep,
+  // Blood Dragon Armor, The Stone Prisoner, Golem's Might (for Origins),
+  // Witch Hunt, Dragon Age: Awakening, Return to Ostagar, Feastday Gifts,
+  // ... and Leliana's Song at the bottom of the installed set.
+  std::sort(content.begin(), content.end(),
+            [](const dao::content::ContentItem* left, const dao::content::ContentItem* right) {
+              const bool left_missing = !left->priority.has_value();
+              const bool right_missing = !right->priority.has_value();
+              if (left_missing != right_missing) {
+                return !left_missing;
+              }
+              const auto left_priority = left->priority.value_or(0);
+              const auto right_priority = right->priority.value_or(0);
+              if (left_priority != right_priority) {
+                return left_priority < right_priority;
+              }
+              return lower_ascii(left->effective_id()) < lower_ascii(right->effective_id());
+            });
 
   dao::ui::JournalListRow header;
-  header.kind = dao::ui::JournalListRow::Kind::QuestGroup;
+  header.kind = dao::ui::JournalListRow::Kind::ContentGroup;
   header.key = "content";
-  header.label = resolve_text(texts, 378296, "Installed Content");
+  header.label = resolve_text(texts, 386267, "Active Content");
   header.expanded = true;
   rows.push_back(std::move(header));
 
-  for (const auto& offer : offers) {
-    std::string description = offer.item->description.value_or("");
-    std::string details;
-    const auto add_detail = [&details](const std::string& label, const std::string& value) {
-      if (value.empty()) {
-        return;
-      }
-      if (!details.empty()) {
-        details.push_back('\n');
-      }
-      details += label;
-      if (!details.empty() && details.back() != ' ') {
-        details.push_back(' ');
-      }
-      details += value;
-    };
-    add_detail(resolve_text(texts, 378294, "Status:"), resolve_text(texts, 395939, "Installed."));
-    add_detail(resolve_text(texts, 378262, "Release date:"), offer.item->release_date.value_or(""));
-    std::string size = offer.item->file_size.value_or("");
-    if (!size.empty() && size != "PLACEHOLDER" &&
-        std::all_of(size.begin(), size.end(),
-                    [](unsigned char character) { return std::isdigit(character) != 0; })) {
-      size += " MB";
-    } else if (size == "PLACEHOLDER") {
-      size.clear();
-    }
-    add_detail(resolve_text(texts, 398703, "File size:"), size);
-    add_detail(resolve_text(texts, 405887, "Required game version:"),
-               offer.item->game_version.value_or(""));
-    if (!details.empty()) {
-      if (!description.empty()) {
-        description += "\n\n";
-      }
-      description += details;
+  for (const auto* item : content) {
+    std::string title = item->title.value_or(item->effective_id());
+    if (title.empty()) {
+      title = item->manifest;
     }
     dao::ui::JournalListRow row;
-    row.kind = dao::ui::JournalListRow::Kind::QuestEntry;
+    row.kind = dao::ui::JournalListRow::Kind::ContentEntry;
     row.key = "content";
-    row.resref = offer.item->effective_id();
-    row.label = offer.title;
-    row.title = offer.title;
-    row.description = std::move(description);
+    row.resref = item->effective_id();
+    row.label = title;
+    row.title = std::move(title);
+    row.description = item->description.value_or("");
+    row.image = item->image.value_or("");
+    row.publisher = item->publisher.value_or("");
+    row.release_date = item->release_date.value_or("");
     rows.push_back(std::move(row));
   }
 }

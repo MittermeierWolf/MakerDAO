@@ -38,6 +38,7 @@ class ContentItem:
     file_size: str | None = None
     version: str | None = None
     game_version: str | None = None
+    image: str | None = None
     dependencies: tuple[str, ...] = field(default_factory=tuple)
 
     @property
@@ -238,6 +239,7 @@ def _iter_manifest_items(path: Path, diagnostics: list[CatalogDiagnostic]) -> It
             file_size=_localized_field(element, "Size"),
             version=_localized_field(element, "Version"),
             game_version=_localized_field(element, "GameVersion"),
+            image=_localized_field(element, "Image"),
             dependencies=dependencies,
         )
 

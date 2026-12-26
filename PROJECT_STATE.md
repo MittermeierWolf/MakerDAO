@@ -17,7 +17,7 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-26 after phase 75)
+## Current numbers (verified 2026-12-26 after phase 76)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 48/48 (~0.7 s, includes the `journal-menu` test).
 - Python oracle: `.venv/bin/pytest -q`: 504 passed, 17 skipped (~6.3 s).
@@ -180,25 +180,32 @@ pause menu) and remain documented in the phase files.
   tutorials (Highever 126, Duncan 169, Howe 176, Controls 284/290/297 match
   the original). Phase 74 added full-height moving scrollbars from the
   journal.gfx Scrollbar/Slider sprites and disabled Make Active styling.
-  Phase 75 added the Downloadable Content tab: installed-offer list and
-  details from the localized Offers manifests ("Installed Content",
-  Warden's Keep / Stone Prisoner / ... selected offers with description,
-  Status/Release date/File size/Required game version, dynamic scrollbars);
-  catalog `ContentItem` carries the offer metadata with Python/native parity.
+  Phase 75 added the Downloadable Content tab data model/metadata from the
+  localized content manifests; phase 76 reformatted it to match the retail
+  `downloadble.jpeg` screen: Active Content list sourced from the 19
+  AddInItems in ascending priority/UID order with compact 18 px rows and a
+  dark olive/white selection band, and the OfferDetails reading pane with a
+  132x132 per-DLC DDS thumbnail, title, red Enabled status, Created by /
+  Release date dividers, Information body with hanging-indent `*` bullets, and
+  right scrollbar. Catalog `ContentItem` carries image/publisher/date fields
+  with Python/native parity.
   Details: `docs/native/phase-73-journal-fidelity.md`,
   `docs/native/phase-74-journal-scrollbar.md`,
-  `docs/native/phase-75-journal-content-tab.md` and
+  `docs/native/phase-75-journal-content-tab.md`,
+  `docs/native/phase-76-journal-content-layout.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`,
-  `docs/reverse-engineering/phase-75-content-offers.md`.
+  `docs/reverse-engineering/phase-75-content-offers.md`,
+  `docs/reverse-engineering/phase-76-prc-layout.md`.
 
 ## Next Move
 
-1. Journal UI remaining follow-ups: rich-text `<emp>` emphasis / bullet
-   formatting in descriptions, wider FontFace glyph range for non-ASCII names,
-   and DLC offer startup (Protected V2.2 codex placeholders stay opaque;
-   Stone Prisoner `Premium Content`/Sulcher's Pass active quest not started
-   yet; Content tab is read-only installed-content list/details without
-   store/redemption/download flow).
+1. Journal UI remaining follow-ups: underlined description links / rich-text
+   `<emp>` emphasis, wider FontFace glyph range for non-ASCII names, and DLC
+   offer startup (Protected V2.2 codex placeholders stay opaque; Stone
+   Prisoner `Premium Content`/Sulcher's Pass active quest not started yet;
+   Content tab is read-only installed-content list/details without
+   store/redemption/download flow or Add Points/Buy Content buttons, which
+   depended on retired BioWare servers).
 2. Combine new-game intro passes where possible to avoid loading the area once per
    cut/gameplay pass, and launch area-script `LoadCutscene` requests in gameplay
    instead of only logging them.
@@ -252,9 +259,10 @@ and next checks. Additional open items:
   parsed, emitted and resized too (phase 71), and the in-game journal UI
   (quest log, codex index, conversation history, Mark All as Read / Make
   Active, active plot persistence through field 16510) is implemented and
-  verified headlessly (phase 72). Journal follow-ups open: PRC/content tab,
-  moving scrollbar thumb, rich-text bullets, disabled Make Active state and
-  non-ASCII glyphs. Delete Save/Options/Profile/character-select, pause during
+  verified headlessly (phase 72). Journal follow-ups open: rich-text
+  emphasis/underlined links, non-ASCII glyphs, and DLC offer startup.
+  Content tab is formatted per retail in phase 76 (Addin Active Content list
+  with thumbnails/OfferDetails layout). Delete Save/Options/Profile/character-select, pause during
   cutscenes remain open. Startup `--documents`/launcher save-root forwarding
   and new-game session carry are done (phase 60). `saveload.gfx` is not
   rasterizable; `menu_shell.py --mode pause` is flat gray.

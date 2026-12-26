@@ -207,7 +207,10 @@ void test_state_navigation_and_group_toggle() {
                      false,
                      false,
                      false,
-                     false},
+                     false,
+                     {},
+                     {},
+                     {}},
       JournalListRow{JournalListRow::Kind::CodexEntry,
                      "c",
                      "a",
@@ -221,7 +224,10 @@ void test_state_navigation_and_group_toggle() {
                      false,
                      false,
                      true,
-                     false},
+                     false,
+                     {},
+                     {},
+                     {}},
       JournalListRow{JournalListRow::Kind::CodexEntry,
                      "c",
                      "b",
@@ -235,7 +241,10 @@ void test_state_navigation_and_group_toggle() {
                      false,
                      false,
                      false,
-                     false}};
+                     false,
+                     {},
+                     {},
+                     {}}};
   state.selected[static_cast<std::size_t>(JournalTab::Codex)] = dao::ui::kNoJournalRow;
   state.move_selection(1);
   CHECK(state.selected_row()->label == "Group");
@@ -285,13 +294,12 @@ void test_ops_actions_update_runtime_and_view(Fixture& fixture) {
   CHECK(fixture.plot.journal.codex[0].unread == false);
 }
 
-void test_content_tab_builds_offer_details() {
-  auto make_offer = [](std::string uid, std::string title, std::string description,
-                       std::int64_t priority, std::string release_date, std::string file_size,
-                       std::string game_version) {
+void test_content_tab_builds_active_content_rows() {
+  auto make_item = [](std::string kind, std::string uid, std::string title, std::string description,
+                      std::int64_t priority, std::string release_date, std::string image) {
     dao::content::ContentItem item;
-    item.kind = "offer";
-    item.manifest = "/Offers/" + uid + "/manifest.xml";
+    item.kind = std::move(kind);
+    item.manifest = "/" + item.kind + "s/" + uid + "/manifest.xml";
     item.uid = std::move(uid);
     item.name = item.uid;
     item.priority = priority;
@@ -299,32 +307,36 @@ void test_content_tab_builds_offer_details() {
     item.description = std::move(description);
     item.publisher = "Electronic Arts";
     item.release_date = std::move(release_date);
-    item.file_size = std::move(file_size);
-    item.game_version = std::move(game_version);
+    item.file_size = "330";
+    item.game_version = "1.03";
+    item.image = std::move(image);
     return item;
   };
   dao::content::ContentCatalog catalog;
   catalog.items.push_back(
-      make_offer("DLC_A", "Alpha", "Alpha description", 200, "01/02/2010", "330", "1.03"));
+      make_item("addin", "DLC_A", "Alpha", "Alpha description", 200, "01/02/2010", "alpha_image"));
   catalog.items.push_back(
-      make_offer("DLC_B", "Beta", "Beta description", 100, "03/11/2009", "515", "1.0"));
+      make_item("addin", "DLC_B", "Beta", "Beta description", 100, "03/11/2009", "beta_image"));
+  catalog.items.push_back(
+      make_item("offer", "OFFER_A", "Offer Title", "Offer description", 1, "1/1/2010", "img"));
   JournalMenuState state;
   dao::viewer::JournalMenuModelInput input;
   input.content_catalog = &catalog;
   build_journal_menu_state(state, input);
   const auto& rows = state.lists[static_cast<std::size_t>(JournalTab::Content)];
   CHECK(rows.size() == 3);
-  CHECK(rows[0].kind == JournalListRow::Kind::QuestGroup);
-  CHECK(rows[0].label == "Installed Content");
+  CHECK(rows[0].kind == JournalListRow::Kind::ContentGroup);
+  CHECK(rows[0].label == "Active Content");
   CHECK(rows[0].expanded);
+  CHECK(rows[1].kind == JournalListRow::Kind::ContentEntry);
   CHECK(rows[1].label == "Beta");
   CHECK(rows[1].title == "Beta");
-  CHECK(rows[1].description.find("Beta description") != std::string::npos);
-  CHECK(rows[1].description.find("Status: Installed.") != std::string::npos);
-  CHECK(rows[1].description.find("Release date: 03/11/2009") != std::string::npos);
-  CHECK(rows[1].description.find("File size: 515 MB") != std::string::npos);
-  CHECK(rows[1].description.find("Required game version: 1.0") != std::string::npos);
+  CHECK(rows[1].description == "Beta description");
+  CHECK(rows[1].publisher == "Electronic Arts");
+  CHECK(rows[1].release_date == "03/11/2009");
+  CHECK(rows[1].image == "beta_image");
   CHECK(rows[2].label == "Alpha");
+  CHECK(rows[2].image == "alpha_image");
   CHECK(state.selected[static_cast<std::size_t>(JournalTab::Content)] == 1);
 }
 
@@ -428,7 +440,7 @@ int main() {
     test_builder_populates_tabs_and_selection(fixture);
     test_state_navigation_and_group_toggle();
     test_ops_actions_update_runtime_and_view(fixture);
-    test_content_tab_builds_offer_details();
+    test_content_tab_builds_active_content_rows();
     test_seed_area_starter_journal();
     test_renderer_geometry_without_art();
   });

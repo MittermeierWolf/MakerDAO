@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "dao/content/resource_manager.hpp"
+#include "dao/render/dds.hpp"
 #include "dao/ui/font_face.hpp"
 
 namespace dao::ui {
@@ -23,6 +24,7 @@ constexpr std::uint8_t kInk[4] = {57, 38, 18, 255};      // #392612 text on parc
 constexpr std::uint8_t kGold[4] = {206, 184, 116, 255};  // #ceb874 header + buttons
 constexpr std::uint8_t kGoldDim[4] = {132, 120, 92, 255};
 constexpr std::uint8_t kWhite[4] = {255, 255, 255, 255};
+constexpr std::uint8_t kEnabledRed[4] = {156, 30, 24, 255};  // "Enabled" status
 
 constexpr double kRowX = 94.0;
 constexpr double kRowWidth = 369.0;
@@ -51,6 +53,27 @@ constexpr int kCodexCellHeight = 57;
 constexpr int kCodexColumns = 6;
 constexpr int kCodexIndentX = 31;
 constexpr int kConversationRowHeight = 32;
+constexpr double kContentRowHeight = 18.0;
+// Downloadable Content (PRC) reading pane from journal.gfx OfferDetails:
+// thumbnail at stage (547,110) 132x132, title to its right, status/created/
+// release rows below, Information body from y350, scrollbar at x888.
+constexpr double kContentThumbX = 547.0;
+constexpr double kContentThumbY = 110.0;
+constexpr double kContentThumbSize = 132.0;
+constexpr double kContentTitleX = 680.0;
+constexpr double kContentTitleY = 111.0;
+constexpr double kContentTitleW = 204.0;
+constexpr double kContentRightX = 889.0;
+constexpr double kContentStatusY = 212.0;
+constexpr double kContentCreatedY = 268.0;
+constexpr double kContentReleaseY = 295.0;
+constexpr double kContentInfoHeadingY = 326.0;
+constexpr double kContentDescriptionX = 547.0;
+constexpr double kContentDescriptionY = 350.0;
+constexpr double kContentDescriptionW = 342.0;
+constexpr double kContentDescriptionH = 272.0;
+constexpr double kContentScrollbarX = 888.0;
+constexpr double kContentScrollbarY = 108.0;
 // journal.gfx places the shared Scrollbar component at (469,176) on the list
 // page and (893,144) on the reading page; its AS stretches the slider to 486 px
 // (the list mask height). The arrows keep their natural offsets while the
@@ -139,6 +162,35 @@ JournalMenuImage load_image_file(const std::filesystem::path& path) {
   image.width = width;
   image.height = height;
   image.rgba = std::move(bytes);
+  return image;
+}
+
+JournalMenuImage load_content_image(const dao::content::ResourceManager* manager,
+                                    const std::string& resource_name) {
+  JournalMenuImage image;
+  if (manager == nullptr || resource_name.empty()) {
+    return image;
+  }
+  std::string name = resource_name;
+  if (name.size() < 4 || lower_ascii(name.substr(name.size() - 4)) != ".dds") {
+    name += ".dds";
+  }
+  try {
+    const auto resolution = manager->resolve(name);
+    if (resolution.missing() || !resolution.winner.has_value()) {
+      return image;
+    }
+    const auto bytes = manager->read_resolution(resolution);
+    if (bytes.empty()) {
+      return image;
+    }
+    const auto dds = dao::render::parse_dds(bytes, resource_name);
+    image.width = static_cast<int>(dds.header.width);
+    image.height = static_cast<int>(dds.header.height);
+    image.rgba = dao::render::decode_rgba8(dds);
+  } catch (const std::exception&) {
+    return JournalMenuImage{};
+  }
   return image;
 }
 
@@ -476,6 +528,82 @@ std::vector<std::string> wrap_text(const FontFace& face, std::string_view text, 
   return lines;
 }
 
+struct ContentTextLine {
+  std::string text;
+  std::string marker;
+  double indent = 0.0;
+};
+
+std::vector<ContentTextLine> wrap_content_lines(const FontFace& face, std::string_view text,
+                                                int max_width) {
+  std::vector<ContentTextLine> result;
+  const std::string clean = strip_markup(text);
+  std::string_view view(clean);
+  std::size_t start = 0;
+  while (start <= view.size()) {
+    const std::size_t newline = view.find('\n', start);
+    std::string_view paragraph = newline == std::string_view::npos
+                                     ? view.substr(start)
+                                     : view.substr(start, newline - start);
+    while (!paragraph.empty() && paragraph.front() == ' ') {
+      paragraph.remove_prefix(1);
+    }
+    const bool is_bullet = !paragraph.empty() && paragraph.front() == '*';
+    if (is_bullet) {
+      std::string_view rest = paragraph.substr(1);
+      while (!rest.empty() && rest.front() == ' ') {
+        rest.remove_prefix(1);
+      }
+      const auto wrapped = wrap_text(face, rest, std::max(40, max_width - 12));
+      for (std::size_t index = 0; index < wrapped.size(); ++index) {
+        ContentTextLine line;
+        line.text = wrapped[index];
+        line.marker = index == 0 ? "*" : "";
+        line.indent = 12.0;
+        result.push_back(std::move(line));
+      }
+    } else {
+      const auto wrapped = wrap_text(face, paragraph, max_width);
+      for (const auto& wrapped_line : wrapped) {
+        ContentTextLine line;
+        line.text = wrapped_line;
+        result.push_back(std::move(line));
+      }
+    }
+    if (newline == std::string_view::npos) {
+      break;
+    }
+    start = newline + 1;
+  }
+  return result;
+}
+
+std::string format_release_date(std::string value) {
+  std::string result;
+  std::size_t start = 0;
+  while (start <= value.size()) {
+    const std::size_t slash = value.find('/', start);
+    std::string part =
+        value.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
+    if (part.size() > 1) {
+      std::size_t first = 0;
+      while (first + 1 < part.size() && part[first] == '0') {
+        ++first;
+      }
+      part.erase(0, first);
+    }
+    if (!result.empty()) {
+      result.push_back('/');
+    }
+    result += part;
+    if (slash == std::string::npos) {
+      break;
+    }
+    start = slash + 1;
+  }
+  return result;
+}
+
 std::vector<RowLayout> layout_rows(const JournalMenuState& state, JournalTab tab,
                                    double* total_height = nullptr) {
   std::vector<RowLayout> layout;
@@ -488,9 +616,11 @@ std::vector<RowLayout> layout_rows(const JournalMenuState& state, JournalTab tab
       layout.push_back(
           RowLayout{index, row.kind, kRowX, y, kRowWidth, static_cast<double>(kGroupHeaderHeight)});
       double body_y = y + kGroupHeaderHeight;
-      const JournalListRow::Kind child_kind = row.kind == JournalListRow::Kind::CodexGroup
-                                                  ? JournalListRow::Kind::CodexEntry
-                                                  : JournalListRow::Kind::QuestEntry;
+      const JournalListRow::Kind child_kind =
+          row.kind == JournalListRow::Kind::CodexGroup
+              ? JournalListRow::Kind::CodexEntry
+              : (row.kind == JournalListRow::Kind::ContentGroup ? JournalListRow::Kind::ContentEntry
+                                                                : JournalListRow::Kind::QuestEntry);
       std::size_t end = index + 1;
       while (end < rows.size() && rows[end].kind == child_kind && rows[end].key == row.key) {
         ++end;
@@ -515,6 +645,13 @@ std::vector<RowLayout> layout_rows(const JournalMenuState& state, JournalTab tab
           body_y += kQuestRowHeight;
         }
         y = body_y;
+      } else if (expanded && row.kind == JournalListRow::Kind::ContentGroup) {
+        for (std::size_t entry = index + 1; entry < end; ++entry) {
+          layout.push_back(RowLayout{entry, JournalListRow::Kind::ContentEntry, kRowX, body_y,
+                                     kRowWidth, kContentRowHeight});
+          body_y += kContentRowHeight;
+        }
+        y = body_y;
       } else {
         y = body_y;
       }
@@ -531,6 +668,12 @@ std::vector<RowLayout> layout_rows(const JournalMenuState& state, JournalTab tab
       layout.push_back(
           RowLayout{index, row.kind, kRowX, y, kRowWidth, static_cast<double>(kQuestRowHeight)});
       y += kQuestRowHeight;
+      ++index;
+      continue;
+    }
+    if (row.kind == JournalListRow::Kind::ContentEntry) {
+      layout.push_back(RowLayout{index, row.kind, kRowX, y, kRowWidth, kContentRowHeight});
+      y += kContentRowHeight;
       ++index;
       continue;
     }
@@ -867,12 +1010,15 @@ struct JournalMenuRenderer::Impl {
   std::unique_ptr<FontFace> title14;
   std::unique_ptr<FontFace> body18;
   std::unique_ptr<FontFace> body14;
+  const dao::content::ResourceManager* manager = nullptr;
+  std::map<std::string, JournalMenuImage> content_images;
   bool art_ready = false;
 };
 
 JournalMenuRenderer::JournalMenuRenderer(const std::filesystem::path& art_directory,
                                          const dao::content::ResourceManager* manager)
     : impl_(std::make_unique<Impl>()) {
+  impl_->manager = manager;
   impl_->art.load(art_directory);
   impl_->art_ready = impl_->art.base.valid();
   impl_->title24 = load_ui_font(manager, "nogard.ttf", 24, true);
@@ -990,7 +1136,8 @@ void JournalMenuRenderer::render(
     const bool is_hovered =
         state.hover_row >= 0 && laid.index == static_cast<std::size_t>(state.hover_row);
     if (laid.kind == JournalListRow::Kind::QuestGroup ||
-        laid.kind == JournalListRow::Kind::CodexGroup) {
+        laid.kind == JournalListRow::Kind::CodexGroup ||
+        laid.kind == JournalListRow::Kind::ContentGroup) {
       const auto& header = (is_hovered || is_selected) ? art.group_hover : art.group_normal;
       if (header.valid()) {
         blit(canvas, width, height, px(laid.x), py(row_y), ps(header.width), ps(header.height),
@@ -1047,6 +1194,30 @@ void JournalMenuRenderer::render(
       continue;
     }
 
+    if (row.kind == JournalListRow::Kind::ContentEntry) {
+      if (is_selected || is_hovered) {
+        // The PRC list uses a dark olive selection band with white text
+        // (unlike the light parchment highlight on quest/codex rows).
+        const std::uint8_t band[4] = {54, 48, 24,
+                                      static_cast<std::uint8_t>(is_selected ? 235 : 100)};
+        const int band_top = py(row_y - 1.0);
+        const int band_bottom = py(row_y + laid.h + 1.0);
+        for (int y = band_top; y < band_bottom; ++y) {
+          for (int x = px(laid.x + 1.0); x < px(laid.x + laid.w - 1.0); ++x) {
+            blend_pixel(canvas, width, height, x, y, band, 1.0, &list_clip);
+          }
+        }
+      }
+      if (impl_->title14) {
+        const int width_px = impl_->title14->text_width(row.label);
+        const int baseline = py(row_y + 1.0) + ps(impl_->title14->ascent());
+        draw_text(canvas, width, height, *impl_->title14, row.label,
+                  px(laid.x + laid.w / 2.0) - width_px / 2, baseline, is_selected ? kWhite : kInk,
+                  1.0, &list_clip);
+      }
+      continue;
+    }
+
     if (row.kind == JournalListRow::Kind::CodexEntry) {
       const JournalMenuImage* icon = &art.codex_entry_normal;
       if (row.locked) {
@@ -1095,33 +1266,162 @@ void JournalMenuRenderer::render(
   const bool has_selected = selected != kNoJournalRow && selected < rows.size();
   const JournalListRow* selected_row = has_selected ? &rows[selected] : nullptr;
 
-  // Right pane title (absent on Conversation History, per journal.gfx).
-  if (state.tab != JournalTab::ConversationHistory && selected_row != nullptr && impl_->title18) {
-    const std::string title = row_title(*selected_row);
-    if (!title.empty()) {
-      draw_text(canvas, width, height, *impl_->title18, title, px(kTitleX),
-                py(kTitleY) + ps(impl_->title18->ascent()), kInk, 1.0, &right_clip);
-    }
-  }
   int description_max_scroll = 0;
-  if (selected_row != nullptr && impl_->body14) {
-    const std::string description = row_description(*selected_row);
-    if (!description.empty()) {
-      const auto lines = wrap_text(*impl_->body14, description, ps(kDescriptionW));
-      const int line_height =
-          std::max(ps(12.0), ps(static_cast<double>(impl_->body14->line_height())));
-      const int visible_lines = std::max(1, ps(kDescriptionH) / std::max(1, line_height));
-      description_max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
-      const int first_line = std::max(0, state.description_scroll);
-      for (std::size_t index = static_cast<std::size_t>(first_line); index < lines.size();
-           ++index) {
-        const int line_row = static_cast<int>(index) - first_line;
-        const int top = py(kDescriptionY) + line_row * line_height;
-        if (top >= py(kDescriptionY) + ps(kDescriptionH)) {
-          break;
+  double desc_scrollbar_x = kDescriptionScrollbarX;
+  double desc_scrollbar_y = kDescriptionScrollbarY;
+  if (state.tab == JournalTab::Content && selected_row != nullptr && impl_->body14) {
+    const JournalListRow& row = *selected_row;
+    desc_scrollbar_x = kContentScrollbarX;
+    desc_scrollbar_y = kContentScrollbarY;
+    const StageRect content_desc_clip = clip_rect(StageRect{
+        kContentDescriptionX, kContentDescriptionY, kContentDescriptionW, kContentDescriptionH});
+    const auto draw_line = [&](double x1, double x2, double y, double alpha) {
+      const int line_y = py(y);
+      for (int x = px(x1); x < px(x2); ++x) {
+        blend_pixel(canvas, width, height, x, line_y, kInk, alpha, &right_clip);
+      }
+    };
+
+    // Square offer thumbnail at the top-left of the reading pane. The DDS
+    // name comes from the AddIn manifest's <Image> field and is resolved
+    // through the game's resource index (loose Addins/Offers or packages).
+    if (!row.image.empty()) {
+      auto found = impl_->content_images.find(row.image);
+      if (found == impl_->content_images.end()) {
+        found =
+            impl_->content_images.emplace(row.image, load_content_image(impl_->manager, row.image))
+                .first;
+      }
+      if (found->second.valid()) {
+        blit(canvas, width, height, px(kContentThumbX), py(kContentThumbY), ps(kContentThumbSize),
+             ps(kContentThumbSize), found->second, 1.0, &right_clip);
+      } else {
+        const std::uint8_t placeholder[4] = {44, 30, 18, 90};
+        for (int y = py(kContentThumbY); y < py(kContentThumbY + kContentThumbSize); ++y) {
+          for (int x = px(kContentThumbX); x < px(kContentThumbX + kContentThumbSize); ++x) {
+            blend_pixel(canvas, width, height, x, y, placeholder, 1.0, &right_clip);
+          }
         }
-        draw_text(canvas, width, height, *impl_->body14, lines[index], px(kDescriptionX),
-                  top + ps(impl_->body14->ascent()), kInk, 1.0, &desc_clip);
+      }
+    }
+    const double thumb_x0 = kContentThumbX;
+    const double thumb_y0 = kContentThumbY;
+    const double thumb_x1 = kContentThumbX + kContentThumbSize;
+    const double thumb_y1 = kContentThumbY + kContentThumbSize;
+    for (int x = px(thumb_x0); x <= px(thumb_x1); ++x) {
+      blend_pixel(canvas, width, height, x, py(thumb_y0), kInk, 0.85, &right_clip);
+      blend_pixel(canvas, width, height, x, py(thumb_y1), kInk, 0.85, &right_clip);
+    }
+    for (int y = py(thumb_y0); y <= py(thumb_y1); ++y) {
+      blend_pixel(canvas, width, height, px(thumb_x0), y, kInk, 0.85, &right_clip);
+      blend_pixel(canvas, width, height, px(thumb_x1), y, kInk, 0.85, &right_clip);
+    }
+
+    const std::string title = row_title(row);
+    if (!title.empty()) {
+      const FontFace* title_face = impl_->title18 ? impl_->title18.get() : impl_->title14.get();
+      if (impl_->title14 && title_face == impl_->title18.get() &&
+          title_face->text_width(title) > ps(kContentTitleW)) {
+        title_face = impl_->title14.get();
+      }
+      if (title_face != nullptr) {
+        const auto lines = wrap_text(*title_face, title, ps(kContentTitleW));
+        const int line_height =
+            std::max(ps(12.0), ps(static_cast<double>(title_face->line_height())));
+        int line_top = py(kContentTitleY);
+        for (std::size_t index = 0; index < lines.size() && index < 3; ++index) {
+          if (line_top + line_height > py(kContentStatusY) - ps(4.0)) {
+            break;
+          }
+          draw_text(canvas, width, height, *title_face, lines[index], px(kContentTitleX),
+                    line_top + ps(title_face->ascent()), kInk, 1.0, &right_clip);
+          line_top += line_height;
+        }
+      }
+    }
+
+    const auto draw_content_row = [&](double label_x, double top_y, const std::string& label,
+                                      const std::string& value, bool enabled_red) {
+      const int baseline = py(top_y) + ps(impl_->body14->ascent());
+      if (!label.empty()) {
+        draw_text(canvas, width, height, *impl_->body14, label, px(label_x), baseline, kInk, 1.0,
+                  &right_clip);
+      }
+      if (!value.empty()) {
+        const int value_width = impl_->body14->text_width(value);
+        draw_text(canvas, width, height, *impl_->body14, value, px(kContentRightX) - value_width,
+                  baseline, enabled_red ? kEnabledRed : kInk, 1.0, &right_clip);
+      }
+    };
+    draw_content_row(kContentTitleX, kContentStatusY, localize_text(378294, "Status:"),
+                     localize_text(381983, "Enabled"), true);
+    draw_line(kContentTitleX, kContentRightX, kContentStatusY + 19.0, 0.42);
+    if (!row.publisher.empty()) {
+      draw_content_row(kContentDescriptionX, kContentCreatedY, localize_text(378261, "Created by:"),
+                       row.publisher, false);
+      draw_line(kContentDescriptionX, kContentRightX, kContentCreatedY + 19.0, 0.42);
+    }
+    if (!row.release_date.empty()) {
+      draw_content_row(kContentDescriptionX, kContentReleaseY,
+                       localize_text(378262, "Release date:"),
+                       format_release_date(row.release_date), false);
+      draw_line(kContentDescriptionX, kContentRightX, kContentReleaseY + 19.0, 0.42);
+    }
+    draw_text(canvas, width, height, *impl_->body14, localize_text(378263, "Information:"),
+              px(kContentDescriptionX), py(kContentInfoHeadingY) + ps(impl_->body14->ascent()),
+              kInk, 1.0, &right_clip);
+
+    const auto lines =
+        wrap_content_lines(*impl_->body14, row.description, ps(kContentDescriptionW));
+    const int line_height =
+        std::max(ps(12.0), ps(static_cast<double>(impl_->body14->line_height())));
+    const int visible_lines = std::max(1, ps(kContentDescriptionH) / std::max(1, line_height));
+    description_max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
+    const int first_line = std::max(0, state.description_scroll);
+    for (std::size_t index = static_cast<std::size_t>(first_line); index < lines.size(); ++index) {
+      const int line_row = static_cast<int>(index) - first_line;
+      const int top = py(kContentDescriptionY) + line_row * line_height;
+      if (top >= py(kContentDescriptionY) + ps(kContentDescriptionH)) {
+        break;
+      }
+      const auto& line = lines[index];
+      const int baseline = top + ps(impl_->body14->ascent());
+      if (!line.marker.empty()) {
+        draw_text(canvas, width, height, *impl_->body14, line.marker, px(kContentDescriptionX),
+                  baseline, kInk, 1.0, &content_desc_clip);
+      }
+      const int text_x = px(kContentDescriptionX + line.indent);
+      draw_text(canvas, width, height, *impl_->body14, line.text, text_x, baseline, kInk, 1.0,
+                &content_desc_clip);
+    }
+  } else {
+    // Right pane title (absent on Conversation History, per journal.gfx).
+    if (state.tab != JournalTab::ConversationHistory && selected_row != nullptr && impl_->title18) {
+      const std::string title = row_title(*selected_row);
+      if (!title.empty()) {
+        draw_text(canvas, width, height, *impl_->title18, title, px(kTitleX),
+                  py(kTitleY) + ps(impl_->title18->ascent()), kInk, 1.0, &right_clip);
+      }
+    }
+    if (selected_row != nullptr && impl_->body14) {
+      const std::string description = row_description(*selected_row);
+      if (!description.empty()) {
+        const auto lines = wrap_text(*impl_->body14, description, ps(kDescriptionW));
+        const int line_height =
+            std::max(ps(12.0), ps(static_cast<double>(impl_->body14->line_height())));
+        const int visible_lines = std::max(1, ps(kDescriptionH) / std::max(1, line_height));
+        description_max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
+        const int first_line = std::max(0, state.description_scroll);
+        for (std::size_t index = static_cast<std::size_t>(first_line); index < lines.size();
+             ++index) {
+          const int line_row = static_cast<int>(index) - first_line;
+          const int top = py(kDescriptionY) + line_row * line_height;
+          if (top >= py(kDescriptionY) + ps(kDescriptionH)) {
+            break;
+          }
+          draw_text(canvas, width, height, *impl_->body14, lines[index], px(kDescriptionX),
+                    top + ps(impl_->body14->ascent()), kInk, 1.0, &desc_clip);
+        }
       }
     }
   }
@@ -1161,8 +1461,7 @@ void JournalMenuRenderer::render(
                                                   static_cast<double>(description_max_scroll),
                                               0.0, 1.0)
                                  : 0.0;
-  draw_scrollbar(kDescriptionScrollbarX, kDescriptionScrollbarY, kScrollbarHeight,
-                 description_fraction);
+  draw_scrollbar(desc_scrollbar_x, desc_scrollbar_y, kScrollbarHeight, description_fraction);
 
   // Bottom action buttons.
   const bool can_make_active = selected_row != nullptr &&
@@ -1276,7 +1575,7 @@ int JournalMenuRenderer::row_at(const JournalMenuState& state, double sx, double
 }
 
 bool JournalMenuRenderer::description_at(double sx, double sy) const {
-  return StageRect{kDescriptionX, kDescriptionY, kDescriptionW, kDescriptionH}.contains(sx, sy);
+  return StageRect{521.0, 78.0, 412.0, 575.0}.contains(sx, sy);
 }
 
 void JournalMenuRenderer::ensure_selection_visible(JournalMenuState& state) const {
@@ -1318,19 +1617,24 @@ void JournalMenuRenderer::scroll_description(JournalMenuState& state, int delta_
     state.description_scroll = 0;
     return;
   }
-  const std::string description = row_description(*selected);
+  const std::string description = selected->description;
   int max_scroll = 0;
   if (!description.empty() && impl_ != nullptr && impl_->body14) {
-    const double scale =
-        std::min(1920.0, 1080.0) /
-        std::max(1.0, static_cast<double>(std::max(impl_->body14->pixel_height(), 1)));
-    (void)scale;
-    const auto lines =
-        wrap_text(*impl_->body14, description, static_cast<int>(std::lround(kDescriptionW)));
-    const int line_height = std::max(12, impl_->body14->line_height());
-    const int visible_lines =
-        std::max(1, static_cast<int>(std::lround(kDescriptionH)) / std::max(1, line_height));
-    max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
+    if (state.tab == JournalTab::Content && selected->kind == JournalListRow::Kind::ContentEntry) {
+      const auto lines =
+          wrap_content_lines(*impl_->body14, description, static_cast<int>(kContentDescriptionW));
+      const int line_height = std::max(12, impl_->body14->line_height());
+      const int visible_lines =
+          std::max(1, static_cast<int>(kContentDescriptionH) / std::max(1, line_height));
+      max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
+    } else {
+      const auto lines =
+          wrap_text(*impl_->body14, description, static_cast<int>(std::lround(kDescriptionW)));
+      const int line_height = std::max(12, impl_->body14->line_height());
+      const int visible_lines =
+          std::max(1, static_cast<int>(std::lround(kDescriptionH)) / std::max(1, line_height));
+      max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
+    }
   }
   state.description_scroll = std::clamp(state.description_scroll + delta_lines, 0, max_scroll);
 }

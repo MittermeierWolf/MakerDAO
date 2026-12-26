@@ -117,7 +117,8 @@ int main(int argc, char** argv) {
            << escaped_text(item->publisher) << static_cast<char>(9)
            << escaped_text(item->release_date) << static_cast<char>(9)
            << escaped_text(item->file_size) << static_cast<char>(9) << escaped_text(item->version)
-           << static_cast<char>(9) << escaped_text(item->game_version);
+           << static_cast<char>(9) << escaped_text(item->game_version) << static_cast<char>(9)
+           << escaped_text(item->image);
       std::cout << line.str() << '\n';
     }
 
