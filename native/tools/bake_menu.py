@@ -181,6 +181,9 @@ def main(argv: list[str] | None = None) -> int:
         import bake_pause_menu  # noqa: PLC0415 - in-game pause chrome
 
         bake_pause_menu.main([args.root, str(prefix.parent)])
+        import bake_journal_menu  # noqa: PLC0415 - in-game journal art
+
+        bake_journal_menu.main([args.root, str(prefix.parent)])
     return 0
 
 

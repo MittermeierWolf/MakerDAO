@@ -45,10 +45,11 @@ From the retail `AutoSave_1` / `QuickSave_1` / `Hero` saves under campaign JRNL
 
 ## What remains on this part of the project
 
-- Only the journal UI remains from the phase 46 journal/codex follow-up list;
-  the save model, from-scratch emission, retail parsing and patch resizing are
-  complete for active/completed/orphan entries, story text, destinations,
-  conversations, plot groups and unread codex.
+- The journal UI was subsequently implemented in
+  `docs/native/phase-72-journal-ui.md`; the save model, from-scratch emission,
+  retail parsing and patch resizing here are complete for
+  active/completed/orphan entries, story text, destinations, conversations,
+  plot groups and unread codex.
 - Plot groups' runtime production by `SetPlotFlag` (beyond destination assist
   links) and conversation/orphan record generation are not exercised by the
   current script samples; when produced they now have model and save support.

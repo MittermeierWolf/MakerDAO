@@ -125,7 +125,12 @@ struct JournalState {
   std::string story_plot;
   std::string story_text;
   std::uint32_t story_text_strref = 0;
+  std::string active_plot;
 
+  void set_active_plot(std::string resref);
+  void mark_all_quests_read();
+  void mark_all_codex_read();
+  void mark_codex_read(std::string_view resref);
   void set_story_plot(std::string resref);
   void apply_flag(const PlotDefinition& definition, const PlotFlagDefinition& flag, bool old,
                   bool value, const std::map<std::int32_t, PlotTypeDefinition>& plot_types);

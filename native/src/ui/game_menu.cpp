@@ -508,6 +508,7 @@ bool GameMenuRenderer::ready() const {
 void GameMenuRenderer::render(
     std::vector<std::uint8_t>& canvas, int width, int height, const GameMenuState& state,
     const SaveMenuState& save_state, const SaveMenuRenderer& save_renderer,
+    const JournalMenuState& journal_state, const JournalMenuRenderer& journal_renderer,
     const std::function<std::string(std::uint32_t, std::string_view)>& localize) const {
   if (impl_ == nullptr || state.screen == GameMenuScreen::None ||
       canvas.size() < static_cast<std::size_t>(width) * height * 4) {
@@ -702,6 +703,10 @@ void GameMenuRenderer::render(
   if (state.screen == GameMenuScreen::SaveSelect ||
       state.screen == GameMenuScreen::LoadSelect) {
     save_renderer.render(canvas, width, height, save_state, localize, nullptr, 0, 0, true);
+    return;
+  }
+  if (state.screen == GameMenuScreen::Journal) {
+    journal_renderer.render(canvas, width, height, journal_state, localize);
     return;
   }
   if (state.screen == GameMenuScreen::Saving) {

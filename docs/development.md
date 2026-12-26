@@ -265,8 +265,19 @@ PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # .dlg oracl
 PYTHONPATH=src python3 native/tools/scan_gfx.py          "<root>"   # .gfx inventory (Scaleform)
 PYTHONPATH=src python3 native/tools/render_gfx.py        "<root>" mainmenu.gfx menu.png   # first frame
 PYTHONPATH=src python3 native/tools/menu_shell.py        "<root>" start.png  # assembled start screen
+PYTHONPATH=src python3 native/tools/bake_menu.py        "<root>" native/build/menu/title  # title/pause/save/loading/journal art
+PYTHONPATH=src python3 native/tools/bake_journal_menu.py "<root>" native/build/menu  # journal.gfx UI art only
 PYTHONPATH=src python3 native/tools/check_gfx_shapes.py  "<root>"   # shape harness
 ```
+
+In-game UI (`dao-game`/`dao-area-view --interactive`): Esc opens the pause
+menu; J opens the journal (Esc/J closes it). Journal keys: Left/Right/A/D/Tab
+switch tabs, Up/Down/W/S move rows, Enter toggles a group or makes the selected
+current quest active, PageUp/PageDown scroll the list; mouse hover/click covers
+tabs, rows, close, Make Active / Mark All as Read and the wheel scrolls the
+list or the description under the cursor. `bake_menu.py --mode start` bakes the
+journal assets alongside pause/save/loading (`native/tools/bake_journal_menu.py`
+also runs standalone); details in `docs/native/phase-72-journal-ui.md`.
 
 The first executable prototype is the content catalog in
 `src/dao_port/content_catalog.py`. It reads local manifests without running the

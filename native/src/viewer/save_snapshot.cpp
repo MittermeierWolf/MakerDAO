@@ -148,7 +148,9 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
   };
   save_game.journal_active = convert_journal(plot_state->journal.active, false);
   save_game.journal_completed = convert_journal(plot_state->journal.completed, true);
-  save_game.journal_story_plot = plot_state->journal.story_plot;
+  save_game.journal_story_plot = plot_state->journal.active_plot.empty()
+                                     ? plot_state->journal.story_plot
+                                     : plot_state->journal.active_plot;
   save_game.journal_story_text = plot_state->journal.story_text;
   save_game.journal_story_text_strref = plot_state->journal.story_text_strref;
   {
