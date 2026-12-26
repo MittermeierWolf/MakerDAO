@@ -1249,91 +1249,30 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // back from the renderer's Y-up space.
     PlayerBody player_body;
     bool suppress_player_body = false;
-    std::array<double, 3> player_start{0.0, 0.0, 0.0};
-    double spawn_yaw = loaded_yaw.value_or(0.0);
-    if (!spawn_waypoint.empty()) {
-      const auto same_tag = [&](const std::optional<std::string>& tag) {
-        if (!tag.has_value()) {
-          return false;
-        }
-        auto a = *tag;
-        auto b = spawn_waypoint;
-        std::transform(a.begin(), a.end(), a.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        std::transform(b.begin(), b.end(), b.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return a == b;
-      };
-      const dao::world::AreaObject* waypoint = nullptr;
-      for (const auto& object : area.objects) {
-        if (object.kind == "waypoint" && same_tag(object.tag)) {
-          waypoint = &object;
-          break;
-        }
-      }
-      if (waypoint == nullptr) {
-        std::cerr << "dao-area-view: waypoint '" << spawn_waypoint << "' not found in area "
-                  << area_name << '\n';
-        co_return 1;
-      }
-      player_start = waypoint->position;
-      // Waypoint orientation is a Z-up quaternion (x, y, z, w); its yaw is the
-      // heading around Z, matching the player body's yaw convention.
-      spawn_yaw = 2.0 * std::atan2(waypoint->orientation[2], waypoint->orientation[3]);
-      std::cout << "spawn waypoint " << spawn_waypoint << " at " << player_start[0] << " "
-                << player_start[1] << " " << player_start[2] << " yaw " << spawn_yaw << '\n';
-    } else if (has_look_at) {
-      player_start = look_at;
-    } else if (!creatures.empty()) {
-      player_start = creatures.front()->position;
-    } else {
-      player_start = {static_cast<double>(center_x), -static_cast<double>(center_z),
-                      static_cast<double>(center_y)};
+    PlayerSetupState player_setup_state{.player_body = player_body,
+                                        .manager = manager,
+                                        .area = area,
+                                        .spawn_waypoint = spawn_waypoint,
+                                        .area_name = area_name,
+                                        .has_look_at = has_look_at,
+                                        .look_at = look_at,
+                                        .creatures = creatures,
+                                        .center_x = center_x,
+                                        .center_y = center_y,
+                                        .center_z = center_z,
+                                        .interactive = interactive,
+                                        .player_template = player_template,
+                                        .cut_requested = cut_requested,
+                                        .appearances = appearances,
+                                        .tables = tables,
+                                        .player_morph = player_morph,
+                                        .loaded_yaw = loaded_yaw};
+    PlayerSetupResult player_setup = setup_player_body(player_setup_state);
+    if (!player_setup.ok) {
+      co_return 1;
     }
-    if (interactive && player_template.empty()) {
-      std::cout << "note: --player not given, so no player body is drawn and the camera starts "
-                   "at the area's first placed creature; pass --player <utc> and/or "
-                   "--waypoint <tag>\n";
-    }
-    if (!player_template.empty() && !cut_requested) {
-      std::string player_error;
-      if (!build_player_body(player_body, manager, appearances, tables, player_template,
-                             player_error, player_morph)) {
-        std::cerr << "dao-area-view: " << player_error << '\n';
-        co_return 1;
-      }
-      // Humanoid animation clips: idle while standing, walk while moving.
-      const auto load_clip = [&](const char* name) -> std::optional<dao::world::Animation> {
-        const auto clip_resolution = manager.resolve(name);
-        if (clip_resolution.missing()) {
-          return std::nullopt;
-        }
-        try {
-          return dao::world::parse_ani(
-              dao::content::read_entry_payload(manager.root() / clip_resolution.winner->container,
-                                               clip_resolution.winner->name),
-              name);
-        } catch (const std::exception&) {
-          return std::nullopt;
-        }
-      };
-      player_body.idle_clip = load_clip("mh_m.p.ani");
-      player_body.walk_clip = load_clip("mov.walkf.ani");
-      player_body.jog_clip = load_clip("mov.runf.ani");
-      player_body.advance_animation(0.0, false, true);
-      player_body.set_pose(player_start, {0.0, 0.0, 0.0, 1.0});
-      std::cout << "player " << player_template << " meshes "
-                << player_body.geometry.batches.size() << " vertices "
-                << player_body.geometry.vertices.size() << " bones "
-                << player_body.skeleton.nodes.size() << " idle "
-                << (player_body.idle_clip.has_value() ? "yes" : "no") << " walk "
-                << (player_body.walk_clip.has_value() ? "yes" : "no") << " jog "
-                << (player_body.jog_clip.has_value() ? "yes" : "no") << " speed "
-                << player_body.walk_speed << '/' << player_body.jog_speed << " rate "
-                << player_body.walk_animation_rate << '/' << player_body.jog_animation_rate
-                << " at (" << player_start[0] << ", " << player_start[1] << ", "
-                << player_start[2] << ")\n";
-    }
+    std::array<double, 3> player_start = player_setup.player_start;
+    double spawn_yaw = player_setup.spawn_yaw;
 
     int hover_mouse_x = 0;
     int hover_mouse_y = 0;

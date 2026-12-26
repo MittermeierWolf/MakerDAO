@@ -120,7 +120,11 @@ resource/area setup and `run_area_view` wiring.
 - Camera framing (`viewer/camera_framing.hpp/.cpp`): the framed-creature /
   explicit-viewpoint / auto-distance / yaw/pitch / world-up selection block
   moved into `frame_area_camera(CameraFramingState&) -> CameraFramingResult`.
-  `dao-area-view.cpp` is 2,717 lines.
+- Player setup (`viewer/player_setup.hpp/.cpp`): spawn point selection
+  (`--waypoint`, `--at`, first creature, area centre), player body assembly and
+  idle/walk/jog clip loading moved into
+  `setup_player_body(PlayerSetupState&) -> PlayerSetupResult`.
+  `dao-area-view.cpp` is 2,656 lines.
 
 ## Validation
 
