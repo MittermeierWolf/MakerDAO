@@ -271,35 +271,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     const auto cut_line_text = [&](int strref) -> std::string { return resolve_cut_line_text(root, cut_texts, cut_texts_loaded, strref); };
     // Party-leader gender drives the `_f` voice/facial suffix (only used when
     // the sound event exists; the English face sets are almost all `_m`).
-    bool cut_player_female = false;
-    {
-      std::string player_entry;
-      for (const auto& role : cut_roles) {
-        if (lower_text(role.first) == "player") {
-          player_entry = role.second;
-        }
-      }
-      if (player_entry.empty()) {
-        player_entry = player_template;
-      }
-      if (!player_entry.empty()) {
-        std::string entry = player_entry;
-        if (entry.size() < 4 || entry.substr(entry.size() - 4) != ".utc") {
-          entry += ".utc";
-        }
-        const auto resolution = manager.resolve(entry);
-        if (!resolution.missing()) {
-          try {
-            const auto document = dao::gff3::parse_gff3(manager.read_resolution(resolution),
-                                                       resolution.winner->name);
-            if (document.root) {
-              cut_player_female = dao::world::gender_code(*document.root) == "hf";
-            }
-          } catch (const std::exception&) {
-          }
-        }
-      }
-    }
+    bool cut_player_female = resolve_cut_player_female(manager, cut_roles, player_template);
     std::map<std::string, std::set<std::string>> cut_voice_bank_samples;
     CutFaceResolver cut_faces(manager, root, cut_face_blueprints, cut_face_sets, cut_voice_bank_samples, cut_player_female);
     const auto find_cut_actor = [&](const std::string& object_tag)
@@ -346,67 +318,27 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     // is the engine play level (bones with level >= playLevel only).
     const auto update_cut_face_pose = [&](ActorBody& body, const dao::world::CutActor& actor, double time) { cut_faces.update_cut_face_pose(body, actor, time); };
     if (cut_requested) {
-      if (!limit_given) {
-        limit = 1000000;
+      CutPlaybackState cut_playback_state{.manager = manager,
+                                           .limit = limit,
+                                           .limit_given = limit_given,
+                                           .cut_name = cut_name,
+                                           .area_name = area_name,
+                                           .cut_time = cut_time,
+                                           .conversation_turn_offset = conversation_turn_offset,
+                                           .cut_scene_data = cut_scene_data,
+                                           .active_cut_name = active_cut_name,
+                                           .cut_has_stage = cut_has_stage,
+                                           .cut_stage_data = cut_stage_data,
+                                           .cut_stage_placement = cut_stage_placement,
+                                           .cut_sample = cut_sample,
+                                           .cut_actor_heights = cut_actor_heights,
+                                           .cut_cub_nodes = cut_cub_nodes,
+                                           .cut_actor_by_tag = cut_actor_by_tag,
+                                           .cut_actor_by_suffix = cut_actor_by_suffix};
+      CutPlaybackResult cut_playback = load_cut_playback(cut_playback_state);
+      if (!cut_playback.ok) {
+        co_return cut_playback.exit_code;
       }
-      std::string cut_entry = cut_name;
-      if (cut_entry.size() < 4 || cut_entry.substr(cut_entry.size() - 4) != ".cut") {
-        cut_entry += ".cut";
-      }
-      const auto cut_resolution = manager.resolve(cut_entry);
-      if (cut_resolution.missing()) {
-        std::cerr << "dao-area-view: cutscene not found: " << cut_entry << '\n';
-        co_return 1;
-      }
-      if (cut_resolution.winner->version && *cut_resolution.winner->version == "V2.2") {
-        std::cerr << "dao-area-view: cutscene is in protected V2.2 content\n";
-        co_return 1;
-      }
-      const auto cut_bytes = manager.read_resolution(cut_resolution);
-      cut_scene_data = dao::world::parse_cut(cut_bytes, cut_resolution.winner->name);
-      active_cut_name = cut_entry;
-      const auto& scene = *cut_scene_data;
-      dao::world::Stage stage;
-      cut_has_stage = dao::world::load_stage(manager, scene.stage, stage);
-      if (cut_has_stage) {
-        cut_stage_data = std::move(stage);
-      }
-      std::string cut_area = scene.area.empty() ? area_name : scene.area;
-      if (cut_area.size() < 4 || cut_area.substr(cut_area.size() - 4) != ".are") {
-        cut_area += ".are";
-      }
-      cut_stage_placement =
-          dao::world::stage_world_placement(manager, cut_area, scene.stage);
-      cut_sample = dao::world::sample_playback(
-          scene, cut_time, cut_has_stage ? &*cut_stage_data : nullptr, cut_stage_placement,
-          {}, {}, conversation_turn_offset);
-      cut_actor_heights.assign(cut_sample->actors.size(), 1.75);
-      if (!scene.cub.empty()) {
-        std::string cub_entry = scene.cub;
-        if (cub_entry.size() < 4 || cub_entry.substr(cub_entry.size() - 4) != ".cub") {
-          cub_entry += ".cub";
-        }
-        const auto cub_resolution = manager.resolve(cub_entry);
-        if (!cub_resolution.missing()) {
-          const auto tree = dao::world::parse_cub(manager.read_resolution(cub_resolution),
-                                                 cub_resolution.winner->name);
-          for (const auto& node : tree.nodes) {
-            cut_cub_nodes.emplace(lower_text(node.name), node);
-          }
-        }
-      }
-      for (std::size_t index = 0; index < cut_sample->actors.size(); ++index) {
-        const auto& actor = cut_sample->actors[index];
-        cut_actor_by_tag[lower_text(actor.tag)].push_back(index);
-        const auto colon = actor.tag.find(':');
-        if (colon != std::string::npos) {
-          cut_actor_by_suffix[lower_text(actor.tag.substr(colon + 1))].push_back(index);
-        }
-      }
-      std::cout << "cutscene " << cut_entry << " t=" << cut_time << " area=" << scene.area
-                << " stage=" << scene.stage << " camera=" << cut_sample->camera_index
-                << " fov=" << cut_sample->camera_fov << " actors=" << cut_sample->actors.size()
-                << '\n';
     }
     // Roles named by the cut (PLAYER, HENCHMAN n, ...) have no area creature;
     // ``--cut-role <tag>=<utc>`` (or ``--player <utc>`` for PLAYER) supplies a
@@ -474,37 +406,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       std::printf("viewer-trace: before layout\n");
       std::fflush(stdout);
     }
-    // The ARE names its environment (``Layout``); it drives both the room
-    // geometry and the navigation grid lookup.
-    std::string area_env;
-    try {
-      const auto document = dao::gff3::parse_gff3(
-          manager.read_resolution(area_resolution), area_resolution.winner->name);
-      if (document.root) {
-        if (const auto* layout = document.root->find("Layout")) {
-          if (const auto* text = std::get_if<std::string>(&layout->value.storage)) {
-            area_env = *text;
-            while (!area_env.empty() && (area_env.back() == '\0' || area_env.back() == ' ')) {
-              area_env.pop_back();
-            }
-          }
-        }
-      }
-    } catch (const std::exception&) {
-      area_env.clear();
-    }
-    std::optional<dao::world::NavGrid> navigation;
-    if (const auto layout_path = find_area_layout(manager.root(), area_env)) {
-      try {
-        std::ifstream input(*layout_path, std::ios::binary);
-        std::vector<char> bytes((std::istreambuf_iterator<char>(input)),
-                                std::istreambuf_iterator<char>());
-        navigation = dao::world::NavGrid::parse_from_arl(
-            std::as_bytes(std::span(bytes.data(), bytes.size())), *layout_path);
-      } catch (const std::exception&) {
-        navigation.reset();
-      }
-    }
+    AreaEnvironmentResult area_environment = load_area_environment(manager, area_resolution);
+    std::string area_env = std::move(area_environment.area_env);
+    std::optional<dao::world::NavGrid> navigation = std::move(area_environment.navigation);
 
     std::map<std::string, dao::world::Skeleton> skeletons;
     std::vector<std::unique_ptr<ActorBody>> animated_actors;
@@ -523,53 +427,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         creatures.push_back(&object);
       }
     }
-    std::vector<std::pair<std::string, std::string>> active_party;
-    std::map<std::string, std::string> template_tag_cache;
-    {
-      const auto template_tag = [&](const std::string& utc) -> std::string {
-        const auto cached = template_tag_cache.find(utc);
-        if (cached != template_tag_cache.end()) {
-          return cached->second;
-        }
-        std::string tag;
-        const auto res = manager.resolve(utc + ".utc");
-        if (!res.missing() &&
-            !(res.winner->version && *res.winner->version == "V2.2")) {
-          try {
-            const auto doc = dao::gff3::parse_gff3(manager.read_resolution(res),
-                                                   res.winner->name);
-            if (doc.root != nullptr) {
-              const auto* tag_field = doc.root->find("Tag");
-              if (tag_field != nullptr) {
-                if (const auto* text = std::get_if<std::string>(&tag_field->value.storage)) {
-                  tag = *text;
-                  const auto nul = tag.find('\0');
-                  if (nul != std::string::npos) {
-                    tag.resize(nul);
-                  }
-                }
-              }
-            }
-          } catch (const std::exception&) {
-            tag.clear();
-          }
-        }
-        template_tag_cache.emplace(utc, lower_text(tag));
-        return template_tag_cache[utc];
-      };
-      for (const auto& utc : party_templates) {
-        const std::string tag = template_tag(utc);
-        active_party.emplace_back(tag.empty() ? lower_text(utc) : tag, utc);
-      }
-      if (cut_requested && !active_party.empty()) {
-        std::cout << "cut party " << active_party.size() << " member(s):";
-        for (std::size_t i = 0; i < active_party.size(); ++i) {
-          std::cout << " [" << i << "] " << active_party[i].first << '='
-                    << active_party[i].second;
-        }
-        std::cout << '\n';
-      }
-    }
+    auto active_party = build_active_party(manager, party_templates, cut_requested);
     {
       CutRoleSetupState cut_role_state{manager,
                                        area.objects,

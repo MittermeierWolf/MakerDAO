@@ -135,7 +135,11 @@ resource/area setup and `run_area_view` wiring.
 - Startup bootstrap (`viewer/startup.hpp/.cpp`): save-load / option
   post-processing / CLI validation (`prepare_viewer_run`), plot table and flag
   state (`setup_plot_state`) and LookAt resources + HUD/dialogue typefaces
-  (`load_viewer_resources`). `dao-area-view.cpp` is 2,346 lines.
+  (`load_viewer_resources`). 
+- Area / cut bootstrap (`viewer/area_setup.hpp/.cpp`): cutscene playback
+  loading (`load_cut_playback`), cut player gender lookup, ARE environment +
+  navigation loading (`load_area_environment`) and active-party tag resolution
+  (`build_active_party`). `dao-area-view.cpp` is 2,204 lines.
 
 ## Validation
 
