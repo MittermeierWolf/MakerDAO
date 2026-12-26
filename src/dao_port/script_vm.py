@@ -31,6 +31,7 @@ TYPE_EVENT = 0x10
 TYPE_FLOAT = 0x04
 TYPE_STRING = 0x05
 TYPE_OBJECT = 0x06
+TYPE_RESOURCE = 0x60
 
 OP_RSADD = 0x02
 OP_CONST = 0x04
@@ -82,8 +83,10 @@ GET_LOCAL_RESOURCE = 736
 
 GET_LOCAL_INT = 63
 GET_LOCAL_STRING = 69
+GET_LOCAL_FLOAT = 66
 SET_LOCAL_INT = 64
 SET_LOCAL_STRING = 70
+SET_LOCAL_FLOAT = 67
 
 #: ``object GetMainControlled()``: the hero in a single-character runtime.
 GET_MAIN_CONTROLLED = 168
@@ -119,6 +122,7 @@ GET_GAME_MODE = 529
 GET_CREATURE_PROPERTY = 738
 EVENT = 106
 SET_EVENT_STRING = 120
+SET_EVENT_INTEGER = 114
 SIGNAL_EVENT = 105
 RANDOM = 25
 GET_ARRAY_SIZE = 708
@@ -134,6 +138,41 @@ GET_APPEARANCE_TYPE = 150
 GET_STEALTH_ENABLED = 759
 GET_DEBUG_HELPERS_ENABLED = 331
 
+#: Engine utility / progression routines used by dialogue actions, cut end
+#: scripts and area/trigger scripts.
+UT_GET_NEAREST_OBJECT_BY_TAG = 360
+GET_NEAREST_OBJECTS_BY_TAG = 435  # array form; the runtime returns the first match
+GET_PARTY_LIST = 504
+DO_AUTOSAVE = 513
+CLEAR_ALL_COMMANDS = 538
+GET_COMMAND_TYPE = 541
+GET_CURRENT_COMMAND = 539
+GET_LOCATION = 457
+COMMAND_WAIT = 578
+COMMAND_MOVE_TO_LOCATION = 559
+REVEAL_CURRENT_MAP = 332
+BEGIN_CONVERSATION = 440
+SET_OBJECT_INTERACTIVE = 676
+WARNING = 674
+RANDOM_FLOAT = 767
+GET_COMBAT_STATE = 526
+GET_COMMAND_QUEUE_SIZE = 724
+GET_COMMAND_BY_INDEX = 536
+SET_COMMAND_FLOAT = 547
+ADD_COMMAND = 533
+SET_AI_LEVEL = 222
+HAS_DEATH_EFFECT = 326
+RESOURCE_TO_STRING = 732
+FABS = 27
+EFFECT = 19
+GET_LOW_RES_TIMER = 176
+ABS_INT = 26
+SET_EFFECT_INTEGER = 684
+SET_EFFECT_CREATOR = 613
+GET_TEAM = 808
+CLEAR_AMBIENT_DIALOGS = 626
+SET_CREATURE_PROPERTY = 740
+
 #: Engine functions declared ``void``: per the engine's command handlers they leave no
 #: value on the stack. Pushing one for them shifted every later SP-relative local access.
 VOID_ROUTINES = frozenset({
@@ -142,7 +181,9 @@ VOID_ROUTINES = frozenset({
     SET_MUSIC_INTENSITY, SET_LOAD_HINT, SET_WORLD_MAP_LOCATION_STATUS,
     SET_PLACEABLE_ACTION_RESULT, LOG_TRACE, SIGNAL_EVENT, SET_OBJECT_ACTIVE,
     APPLY_EFFECT_VISUAL_EFFECT, DISPLAY_STATUS_MESSAGE, DISPLAY_FLOATY_MESSAGE,
-    DISPLAY_PORTRAIT_MESSAGE,
+    DISPLAY_PORTRAIT_MESSAGE, SET_LOCAL_FLOAT, DO_AUTOSAVE, CLEAR_ALL_COMMANDS,
+    REVEAL_CURRENT_MAP, SET_OBJECT_INTERACTIVE, WARNING, SET_COMMAND_FLOAT,
+    ADD_COMMAND, SET_AI_LEVEL, SET_CREATURE_PROPERTY,
 })
 
 ROUTINE_NAMES = {
@@ -174,6 +215,8 @@ ROUTINE_NAMES = {
     GET_EVENT_TYPE: "GetEventType",
     GET_LOCAL_INT: "GetLocalInt",
     SET_LOCAL_INT: "SetLocalInt",
+    SET_LOCAL_FLOAT: "SetLocalFloat",
+    GET_LOCAL_FLOAT: "GetLocalFloat",
     GET_LOCAL_STRING: "GetLocalString",
     SET_LOCAL_STRING: "SetLocalString",
 }
@@ -231,6 +274,9 @@ class GameState:
     #: Real plot table and persisted flag words (phase 45). None keeps a fresh
     #: runtime tableless: every plot flag reads unset and writes are refused.
     plots: object | None = None
+    #: The module object's local variable table. Engine scripts pass plot/voice
+    #: parameters to cut end scripts through GetModule() locals (CUTSCENE_SET_PLOT*).
+    module_variables: dict[str, object] = field(default_factory=dict)
 
     def modal_active(self, tag: str, ability: int) -> bool:
         return ability in self.modal_abilities.get(tag, set())
@@ -331,6 +377,8 @@ class ExecutionResult:
     # ``DoAreaTransition(sArea, sWaypointTag)`` requests, in the order the script made
     # them; the host decides whether the area can be loaded.
     transitions: list[tuple[str, str]] = field(default_factory=list)
+    # ``BeginConversation(oInitiator, oTarget, rDialogFile)`` requests: host opens it.
+    conversations: list[tuple[str, str, str]] = field(default_factory=list)
     halted: str = "end"
     stopped_at: int = 0
 
@@ -382,23 +430,44 @@ class Machine:
         # default is the empty string, exactly like ``GetLocalString``.
         if routine in (GET_LOCAL_STRING, GET_LOCAL_RESOURCE):
             return _text("")
+        if routine == GET_LOCAL_FLOAT:
+            return Value(TYPE_FLOAT, 0.0)
         return _int(0)
 
-    def _read_local(self, routine: int, name: str) -> Value:
-        if name not in self.variables:
+    def _local_store(self, target: Value | None) -> dict[str, object]:
+        """Variable table the target object names: self, module or a known object."""
+        if target is not None and target.kind == TYPE_OBJECT and isinstance(target.data, ObjectRef):
+            ref = target.data
+            if ref.kind == "module" and ref.tag and ref.tag == self.state.module:
+                return self.state.module_variables
+            if ref.tag and (not self.self_ref.tag or ref.tag != self.self_ref.tag):
+                state = self.objects.get(ref.tag)
+                if state is not None:
+                    return state.variables
+        return self.variables
+
+    def _read_local(self, routine: int, name: str,
+                    target: Value | None = None) -> Value:
+        variables = self._local_store(target)
+        if name not in variables:
             return self._default_for(routine)
-        stored = self.variables[name]
-        if routine in (GET_LOCAL_STRING, GET_LOCAL_RESOURCE):
-            if hasattr(stored, "value"):
-                stored = stored.value
-            return _text(str(stored))
+        stored = variables[name]
         if hasattr(stored, "value"):
             stored = stored.value
+        if routine in (GET_LOCAL_STRING, GET_LOCAL_RESOURCE):
+            return _text(str(stored))
+        if routine == GET_LOCAL_FLOAT:
+            try:
+                return Value(TYPE_FLOAT, float(stored))
+            except (TypeError, ValueError):
+                return Value(TYPE_FLOAT, 0.0)
         if isinstance(stored, str):
             try:
                 return _int(int(stored))
             except ValueError:
                 return _int(0)
+        if isinstance(stored, bool):
+            return _int(1 if stored else 0)
         return _int(int(stored))
 
     def _push(self, value: Value) -> None:
@@ -449,13 +518,14 @@ class Machine:
 
     def _call(self, routine: int, argc: int) -> Value:
         arguments = [self._pop() for _ in range(argc)] if argc else []
-        if routine in (GET_LOCAL_INT, GET_LOCAL_STRING, GET_LOCAL_RESOURCE):
+        if routine in (GET_LOCAL_INT, GET_LOCAL_STRING, GET_LOCAL_RESOURCE, GET_LOCAL_FLOAT):
             # ``arguments`` is in stack-pop order, which is *parameter* order: the
             # first parameter is popped first. Measured on gen00tr_talk:
             # ``GetLocalInt`` at 320 pushes the name, then the object, and the object
             # is popped first — so the name is the LAST argument, not the first.
             name = str(arguments[-1].data) if arguments else ""
-            return self._read_local(routine, name)
+            target = arguments[0] if len(arguments) > 1 else None
+            return self._read_local(routine, name, target)
         if routine in (GET_OBJECT_ACTIVE, IS_OBJECT_VALID, GET_OBJECT_TYPE, GET_TAG):
             target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
             state = self._object_state(target)
@@ -628,12 +698,21 @@ class Machine:
                     f"GetEventType at offset {self.pc}: the event carries no numeric type"
                 )
             return _int(event.type_id)
-        if routine in (SET_LOCAL_INT, SET_LOCAL_STRING):
+        if routine in (SET_LOCAL_INT, SET_LOCAL_STRING, SET_LOCAL_FLOAT):
             # ``SetLocalInt(oObject, sVarName, nValue)``: the name sits just before the
             # value. Measured on gen00tr_talk at 8605 (argc 3) and ai_enable at 53.
             name = str(arguments[-2].data) if len(arguments) >= 2 else ""
             value = arguments[-1] if arguments else _int(0)
-            self.variables[name] = value.data
+            target = arguments[0] if len(arguments) > 2 else None
+            variables = self._local_store(target)
+            if routine == SET_LOCAL_FLOAT:
+                number = float(value.data) if isinstance(value.data, (int, float)) else 0.0
+                variables[name] = format(number, "g")
+            elif routine == SET_LOCAL_STRING:
+                data = value.data
+                variables[name] = data.tag if isinstance(data, ObjectRef) else str(data)
+            else:
+                variables[name] = value.data
             self.result.writes.append((ROUTINE_NAMES[routine], name))
             return _int(1)
         if routine == GET_MAIN_CONTROLLED:
@@ -748,6 +827,74 @@ class Machine:
             return Value(TYPE_EVENT, GameEvent(kind="script", type_id=event_type))
         if routine == SET_EVENT_STRING:
             return arguments[0] if arguments else Value(TYPE_EVENT, GameEvent())
+        if routine == SET_EVENT_INTEGER:
+            # The runtime event carries only kind/type/creator; return it unchanged.
+            return arguments[0] if arguments else Value(TYPE_EVENT, GameEvent())
+        if routine == UT_GET_NEAREST_OBJECT_BY_TAG:
+            tag = str(arguments[1].data) if len(arguments) > 1 else ""
+            include_self = int(arguments[2].data or 0) if len(arguments) > 2 and isinstance(
+                arguments[2].data, (int, float)) else 0
+            state = self.objects.get(tag)
+            if state is None or (not include_self and tag == self.self_ref.tag):
+                return Value(TYPE_OBJECT, ObjectRef())
+            return Value(TYPE_OBJECT, ObjectRef(tag=state.tag, kind=state.kind))
+        if routine == GET_NEAREST_OBJECTS_BY_TAG:
+            # Array results are not modelled; the shipped dialogue cleanup scripts only
+            # read index 0 of this match list, so return the first object with that tag.
+            tag = next((str(a.data) for a in arguments
+                        if a.kind in (TYPE_STRING, TYPE_RESOURCE) and a.data), "")
+            state = self.objects.get(tag)
+            if state is None:
+                return Value(TYPE_OBJECT, ObjectRef())
+            return Value(TYPE_OBJECT, ObjectRef(tag=state.tag, kind=state.kind))
+        if routine == GET_PARTY_LIST:
+            return _int(0)
+        if routine == BEGIN_CONVERSATION:
+            def _tag(value: Value) -> str:
+                return value.data.tag if value.kind == TYPE_OBJECT and isinstance(value.data, ObjectRef) else ""
+            initiator = _tag(arguments[0]) if arguments else ""
+            target = _tag(arguments[1]) if len(arguments) > 1 else ""
+            dialog = str(arguments[2].data) if len(arguments) > 2 and isinstance(arguments[2].data, str) else ""
+            self.result.conversations.append((initiator, target, dialog))
+            return _int(1)
+        if routine == RANDOM_FLOAT:
+            self.random_state = (self.random_state * 1103515245 + 12345) & 0x7FFFFFFF
+            return Value(TYPE_FLOAT, self.random_state / 2147483647.0)
+        if routine in (GET_COMMAND_TYPE, GET_COMBAT_STATE, GET_COMMAND_QUEUE_SIZE,
+                       GET_COMMAND_BY_INDEX):
+            return _int(0)
+        if routine in (GET_CURRENT_COMMAND, GET_LOCATION, COMMAND_WAIT,
+                       COMMAND_MOVE_TO_LOCATION):
+            return _int(0)
+        if routine in (DO_AUTOSAVE, CLEAR_ALL_COMMANDS, REVEAL_CURRENT_MAP,
+                       SET_OBJECT_INTERACTIVE, WARNING, SET_COMMAND_FLOAT, ADD_COMMAND,
+                       SET_AI_LEVEL):
+            return _int(0)
+        if routine == EFFECT:
+            return _int(0)
+        if routine == ABS_INT:
+            value = arguments[0] if arguments else _int(0)
+            return _int(abs(int(value.data)) if isinstance(value.data, (int, float)) else 0)
+        if routine in (SET_EFFECT_INTEGER, SET_EFFECT_CREATOR):
+            return arguments[0] if arguments else _int(0)
+        if routine in (GET_TEAM, CLEAR_AMBIENT_DIALOGS, SET_CREATURE_PROPERTY):
+            return _int(0)
+        if routine == GET_LOW_RES_TIMER:
+            return _int(0)
+        if routine == 399:  # GetFollowerState
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            tag = target.data.tag if target.kind == TYPE_OBJECT and isinstance(target.data, ObjectRef) else ""
+            return _int(1 if tag and tag in self.state.followers else 0)
+        if routine == FABS:
+            value = arguments[0] if arguments else Value(TYPE_FLOAT, 0.0)
+            return Value(TYPE_FLOAT, abs(float(value.data)) if isinstance(value.data, (int, float)) else 0.0)
+        if routine == HAS_DEATH_EFFECT:
+            return _int(0)
+        if routine == RESOURCE_TO_STRING:
+            value = arguments[0] if arguments else _text("")
+            if isinstance(value.data, str):
+                return _text(value.data)
+            return _text("")
         if routine in (LOG_TRACE, SET_LOAD_HINT, SET_PLACEABLE_ACTION_RESULT,
                        SET_WORLD_MAP_LOCATION_STATUS, SIGNAL_EVENT, SET_OBJECT_ACTIVE,
                        APPLY_EFFECT_VISUAL_EFFECT, DISPLAY_STATUS_MESSAGE,
@@ -895,7 +1042,19 @@ class Machine:
                     cell = self.stack[index]
                     current = cell.data if isinstance(cell.data, (int, float)) else 0
                     self.stack[index] = _int(int(current) + (-1 if opcode == 0x28 else 1))
-            elif opcode in (0x26, 0x27):  # cpdownbp / cptopbp
+            elif opcode == 0x32:  # readarray: type, array stack offset, element size
+                # Arrays are not modelled. The shipped scripts that use this opcode read
+                # index 0 of the GetNearestObjectsByTag match list, which the runtime
+                # represents as the first matching object reference already on the slot.
+                offset_bytes = struct.unpack_from(">i", data, start + 2)[0]
+                index_value = self._pop()
+                index = int(index_value.data) if isinstance(index_value.data, (int, float)) else 0
+                slot = self.sp + offset_bytes // 4
+                if index == 0 and 0 <= slot < self.sp:
+                    self._push(self.stack[slot])
+                else:
+                    self._push(_int(0))
+            elif opcode in (0x26, 0x27):  # cdwnbp / cptopbp
                 offset_bytes = struct.unpack_from(">i", data, start + 2)[0]
                 size_bytes = struct.unpack_from(">h", data, start + 6)[0]
                 words = size_bytes // 4

@@ -67,6 +67,7 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
   auto& apply_cut_final_name = result.options.apply_cut_final_name;
   auto& opening_talk_tags = result.options.opening_talk_tags;
   auto& plot_overrides = result.options.plot_overrides;
+  auto& script_variables = result.options.script_variables;
   auto& cut_frames = result.options.cut_frames;
   auto& cut_fps = result.options.cut_fps;
   auto& cut_subtitles = result.options.cut_subtitles;
@@ -273,6 +274,15 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       const std::string guid = argv[++index];
       const int flag = std::atoi(argv[++index]);
       plot_overrides.emplace_back(guid, flag);
+    } else if (argument == "--script-var" && index + 1 < argc) {
+      const std::string pair = argv[++index];
+      const auto equals = pair.find('=');
+      if (equals == std::string::npos) {
+        result.ok = false;
+        result.error = "--script-var expects NAME=VALUE";
+        return result;
+      }
+      script_variables.emplace_back(pair.substr(0, equals), pair.substr(equals + 1));
     } else if (argument == "--cut-time" && index + 1 < argc) {
       cut_time = std::stod(argv[++index]);
     } else if (argument == "--cut-frames" && index + 1 < argc) {

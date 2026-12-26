@@ -2,6 +2,8 @@
 #include "viewer/dialogue.hpp"
 #include "viewer/common.hpp"
 
+#include "dao/world/script_runner.hpp"
+
 namespace dao::viewer {
 /// Table strings are NUL-terminated in place (and occasionally space padded); strip at
 /// the UI boundary so names and lines do not carry padding.
@@ -167,8 +169,33 @@ void apply_dialog_plot_action(Dialogue& dialogue, const std::string& plot_guid,
     std::fflush(stdout);
   }
   if (!script.empty()) {
-    std::printf("dialogue %s: script action '%s' is not executed yet\n", phase,
-                script.c_str());
+    if (dialogue.script_manager == nullptr) {
+      std::printf("dialogue %s: script action '%s' is not executed yet\n", phase, script.c_str());
+      std::fflush(stdout);
+      return;
+    }
+    dao::content::GameState state;
+    state.module = dialogue.script_module;
+    state.hero_tag = dialogue.script_hero_tag;
+    state.plots = dialogue.script_plots;
+    if (dialogue.module_variables != nullptr) {
+      state.module_variables = *dialogue.module_variables;
+    }
+    dao::world::ScriptRunReport report =
+        dao::world::run_named_script(*dialogue.script_manager, script, state);
+    if (dialogue.module_variables != nullptr) {
+      *dialogue.module_variables = state.module_variables;
+    }
+    std::printf("dialogue %s: script action '%s' instructions %zu halted %s writes %zu\n", phase,
+                script.c_str(), report.result.instructions, report.result.halted.c_str(),
+                report.result.writes.size());
+    if (!report.error.empty()) {
+      std::printf("dialogue %s: script error %s\n", phase, report.error.c_str());
+    }
+    for (const auto& write : report.result.writes) {
+      std::printf("dialogue %s: script write %s %s\n", phase, write.first.c_str(),
+                  write.second.c_str());
+    }
     std::fflush(stdout);
   }
 }

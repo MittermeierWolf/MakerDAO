@@ -30,7 +30,6 @@ using dao::content::Value;
 using dao::content::ValueKind;
 using dao::content::VariableValue;
 
-
 Bytes from_hex(std::string_view text) {
   auto value_of = [](char digit) -> int {
     if (digit >= '0' && digit <= '9') {
@@ -47,7 +46,8 @@ Bytes from_hex(std::string_view text) {
   Bytes bytes;
   bytes.reserve(text.size() / 2);
   for (std::size_t index = 0; index + 1 < text.size(); index += 2) {
-    bytes.push_back(static_cast<std::byte>((value_of(text[index]) << 4) | value_of(text[index + 1])));
+    bytes.push_back(
+        static_cast<std::byte>((value_of(text[index]) << 4) | value_of(text[index + 1])));
   }
   return bytes;
 }
@@ -63,12 +63,10 @@ constexpr std::string_view kLocalWriteRead =
     "000258590406000000000503003f022000";
 
 // const string "a"; const string "b"; add (string); retn
-constexpr std::string_view kStringConcat =
-    "4e43532056312e30420000001b0405000161040500016214052000";
+constexpr std::string_view kStringConcat = "4e43532056312e30420000001b0405000161040500016214052000";
 
 // cpdownsp with a destination that is not a live slot; retn
-constexpr std::string_view kCpdownspOutside =
-    "4e43532056312e30420000001701030000000000042000";
+constexpr std::string_view kCpdownspOutside = "4e43532056312e30420000001701030000000000042000";
 
 // GetCurrentEvent; GetEventType argc 1; const int 8; eq; retn
 constexpr std::string_view kEventGuard =
@@ -185,8 +183,7 @@ constexpr std::string_view kGameEvent =
 
 void test_substring_and_findsubstring_are_exact() {
   const auto substring_bytes = from_hex(kSubString);
-  const auto substring_script =
-      dao::content::read_ncs_bytes(substring_bytes, "substring.ncs");
+  const auto substring_script = dao::content::read_ncs_bytes(substring_bytes, "substring.ncs");
   Machine substring_machine(substring_script, {});
   const auto substring_result = substring_machine.run(substring_bytes);
   CHECK(substring_result.halted == "retn");
@@ -235,6 +232,43 @@ void test_send_game_event_records_the_call() {
   CHECK(event.object_tag.empty());
 }
 
+// const string "PLOT"; GetModule; GetLocalString argc 2; retn
+constexpr std::string_view kModuleLocalRead =
+    "4e43532056312e30420000002104050004504c4f54050000e00005000045022000";
+
+// const int 0; const string "father"; GetArea; UT_GetNearestObjectByTag argc 3; retn
+constexpr std::string_view kNearestObjectByTag =
+    "4e43532056312e30420000002904030000000004050006666174686572050000df0005000168032000";
+
+void test_module_locals_and_conversation_requests() {
+  const auto bytes = from_hex(kModuleLocalRead);
+  const auto script = dao::content::read_ncs_bytes(bytes, "module_local.ncs");
+  Machine machine(script, {});
+  GameState state;
+  state.module = "area";
+  state.module_variables["PLOT"] = VariableValue::from_text("GUID");
+  machine.set_state(state);
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(machine.top().kind == ValueKind::text);
+  CHECK(machine.top().text == "GUID");
+
+  const auto nearest_bytes = from_hex(kNearestObjectByTag);
+  const auto nearest_script = dao::content::read_ncs_bytes(nearest_bytes, "nearest.ncs");
+  Machine nearest_machine(nearest_script, {});
+  GameState nearest_state;
+  nearest_state.module = "area";
+  nearest_machine.set_state(nearest_state);
+  ObjectState father;
+  father.tag = "father";
+  father.kind = "creature";
+  nearest_machine.set_objects({{father.tag, father}});
+  const auto nearest_result = nearest_machine.run(nearest_bytes);
+  CHECK(nearest_result.halted == "retn");
+  CHECK(nearest_machine.top().kind == ValueKind::object);
+  CHECK(nearest_machine.top().object.tag == "father");
+}
+
 void test_unary_neg_pops_one_operand() {
   // const int 5; neg; retn
   const auto bytes = from_hex("4e43532056312e30420000001704030000000519002000");
@@ -249,8 +283,7 @@ void test_unary_neg_pops_one_operand() {
 
 void test_do_area_transition_records_area_then_waypoint() {
   // const string "wp"; const string "ar"; action DoAreaTransition argc 2; retn
-  const auto bytes =
-      from_hex("4e43532056312e304200000020040500027770040500026172050302e9022000");
+  const auto bytes = from_hex("4e43532056312e304200000020040500027770040500026172050302e9022000");
   const auto script = dao::content::read_ncs_bytes(bytes, "transition.ncs");
   Machine machine(script, {});
   const auto result = machine.run(bytes);
@@ -293,6 +326,7 @@ int main() {
     test_substring_and_findsubstring_are_exact();
     test_get_object_by_tag_answers_from_the_registry();
     test_send_game_event_records_the_call();
+    test_module_locals_and_conversation_requests();
     test_unary_neg_pops_one_operand();
     test_do_area_transition_records_area_then_waypoint();
     test_placeable_action_reads_object_self_variables();

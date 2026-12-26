@@ -138,6 +138,7 @@ add_library(dao_core STATIC
   src/world/actor_binding.cpp
   src/world/area_templates.cpp
   src/world/trigger_state.cpp
+  src/world/script_runner.cpp
   src/world/trigger_volume.cpp
   src/world/area_scene.cpp
   src/world/material.cpp

@@ -80,6 +80,9 @@ struct ViewerOptions {
   std::string apply_cut_final_name;
   std::vector<std::string> opening_talk_tags;
   std::vector<std::pair<std::string, int>> plot_overrides;
+  // ``--script-var NAME=VALUE`` seeds module-object locals read by cut end / area
+  // scripts (cut callers pass plot/voice parameters through GetModule() locals).
+  std::vector<std::pair<std::string, std::string>> script_variables;
   int cut_frames = 1;
   double cut_fps = 10.0;
   bool cut_subtitles = false;

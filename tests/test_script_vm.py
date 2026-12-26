@@ -14,6 +14,7 @@ from dao_port.script_vm import (
     GET_LOCAL_STRING,
     GET_TAG,
     IS_OBJECT_VALID,
+    GameState,
     Machine,
     ObjectRef,
     ObjectState,
@@ -77,13 +78,59 @@ def test_get_local_string_answers_empty_when_absent():
 
 
 def test_an_unimplemented_engine_function_names_itself():
-    # 399 is GetFollowerState: it needs follower state semantics the runtime does not
-    # model, so it stays out.
-    body = bytes([0x05, 0x00]) + struct.pack(">H", 399) + bytes([0x00])
+    # 2457 is not an implemented engine routine; the VM must name the routine instead of
+    # inventing an answer.
+    body = bytes([0x05, 0x00]) + struct.pack(">H", 2457) + bytes([0x00])
     with pytest.raises(UnimplementedRoutine) as error:
         _run(body)
-    assert error.value.routine == 399
-    assert "399" in str(error.value)
+    assert error.value.routine == 2457
+    assert "2457" in str(error.value)
+
+
+def _action(routine: int, argc: int = 0) -> bytes:
+    return bytes([0x05, 0x00]) + struct.pack(">H", routine) + bytes([argc])
+
+
+def _run_with_state(body: bytes, state: GameState, variables: dict[str, object] | None = None):
+    data = _wrap(body + bytes([0x20, 0x00]))
+    script = read_ncs_bytes(data, "synthetic.ncs")
+    machine = Machine(script, variables or {})
+    machine.state = state
+    return machine, machine.run(data)
+
+
+def test_module_object_locals_are_read_from_the_module_table():
+    # GetLocalString(GetModule(), "PLOT") reads CUTSCENE_SET_PLOT-style module locals.
+    body = _const_string("PLOT") + _action(224) + _action(69, 2)
+    state = GameState(module="area", module_variables={"PLOT": "GUID"})
+    machine, result = _run_with_state(body, state)
+    assert result.halted == "retn"
+    assert result.writes == []
+    assert machine.stack[machine.sp - 1].data == "GUID"
+
+
+def test_begin_conversation_records_the_request():
+    body = (_const_string("") + _action(224) + _action(502) + _action(440, 3))
+    state = GameState(module="area", hero_tag="PLAYER")
+    machine, result = _run_with_state(body, state)
+    assert result.halted == "retn"
+    assert result.conversations == [("PLAYER", "area", "")]
+    assert machine.stack[machine.sp - 1].data == 1
+
+
+def test_ut_get_nearest_object_by_tag_answers_from_the_object_map():
+    body = _const_int(0) + _const_string("father") + _action(223) + _action(360, 3)
+    state = GameState(module="area", hero_tag="PLAYER")
+    data = _wrap(body + bytes([0x20, 0x00]))
+    script = read_ncs_bytes(data, "synthetic.ncs")
+    machine = Machine(script, {})
+    machine.state = state
+    father = ObjectState(tag="father", kind="creature")
+    machine.objects["father"] = father
+    result = machine.run(data)
+    assert result.halted == "retn"
+    assert isinstance(machine.stack[machine.sp - 1].data, ObjectRef)
+    assert machine.stack[machine.sp - 1].data.tag == "father"
 
 
 def test_get_event_type_refuses_without_a_numeric_type():

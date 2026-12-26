@@ -1,0 +1,125 @@
+#include "dao/world/script_runner.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+
+#include "dao/content/ncs.hpp"
+#include "dao/content/script_vm.hpp"
+#include "dao/world/area_objects.hpp"
+
+namespace dao::world {
+namespace {
+
+[[nodiscard]] content::VariableValue area_variable_value(const AreaVariable& variable) {
+  if (const auto* number = std::get_if<std::int64_t>(&variable.value.storage); number != nullptr) {
+    return content::VariableValue::from_int(*number);
+  }
+  if (const auto* text = std::get_if<std::string>(&variable.value.storage); text != nullptr) {
+    return content::VariableValue::from_text(*text);
+  }
+  return content::VariableValue::from_int(0);
+}
+
+}  // namespace
+
+ScriptRunReport run_named_script(const content::ResourceManager& manager,
+                                 std::string_view script_name, content::GameState& state,
+                                 std::map<std::string, content::VariableValue> variables,
+                                 content::ObjectRef self,
+                                 std::map<std::string, content::ObjectState> objects,
+                                 std::optional<content::GameEvent> event) {
+  ScriptRunReport report;
+  try {
+    const auto bytes = manager.read(std::string(script_name) + ".ncs");
+    const auto script = content::read_ncs_bytes(bytes, std::string(script_name) + ".ncs");
+    content::Machine machine(script, std::move(variables));
+    machine.set_state(state);
+    if (!self.tag.empty() || !self.kind.empty()) {
+      machine.set_self(self);
+    }
+    if (!objects.empty()) {
+      machine.set_objects(std::move(objects));
+    }
+    if (event.has_value()) {
+      machine.set_event(*event);
+    }
+    try {
+      report.result = machine.run(bytes);
+    } catch (const content::UnimplementedRoutine& error) {
+      report.result = machine.result();
+      report.result.halted = "unimplemented";
+      report.error = error.what();
+      report.routine = error.routine();
+    } catch (const content::ScriptVmError& error) {
+      report.result = machine.result();
+      report.result.halted = "error";
+      report.error = error.what();
+    }
+    state.module_variables = machine.state().module_variables;
+  } catch (const std::exception& error) {
+    report.result.halted = "error";
+    report.error = error.what();
+  }
+  return report;
+}
+
+ScriptRunReport run_area_event_script(
+    const content::ResourceManager& manager, const AreaObjects& area, std::string_view area_name,
+    std::string_view hero_tag, const std::shared_ptr<content::PlotState>& plots,
+    std::map<std::string, content::VariableValue>& module_variables, std::int32_t event_type) {
+  content::GameState state;
+  state.module = std::string(area_name);
+  state.hero_tag = std::string(hero_tag);
+  state.plots = plots;
+  state.module_variables = module_variables;
+
+  std::map<std::string, content::VariableValue> variables;
+  for (const auto& variable : area.variables) {
+    variables[variable.name] = area_variable_value(variable);
+  }
+  std::map<std::string, content::ObjectState> objects;
+  for (const auto& object : area.objects) {
+    if (!object.tag.has_value() || object.tag->empty()) {
+      continue;
+    }
+    content::ObjectState object_state;
+    object_state.tag = *object.tag;
+    object_state.kind = object.kind;
+    object_state.active = object.active.value_or(true);
+    objects[*object.tag] = std::move(object_state);
+  }
+  content::GameEvent event;
+  event.kind = "area_load";
+  event.type_id = event_type;
+  if (!hero_tag.empty()) {
+    event.creator = content::ObjectRef{std::string(hero_tag), "creature"};
+  }
+  ScriptRunReport report = run_named_script(manager, area_name, state, std::move(variables),
+                                            content::ObjectRef{std::string(area_name), "area"},
+                                            std::move(objects), std::move(event));
+  module_variables = state.module_variables;
+  return report;
+}
+
+ScriptRunReport run_cut_end_script(
+    const content::ResourceManager& manager, std::string_view script_name,
+    std::string_view area_name, std::string_view hero_tag,
+    const std::shared_ptr<content::PlotState>& plots,
+    std::map<std::string, content::VariableValue>& module_variables) {
+  content::GameState state;
+  state.module = std::string(area_name);
+  state.hero_tag = std::string(hero_tag);
+  state.plots = plots;
+  state.module_variables = module_variables;
+  ScriptRunReport report = run_named_script(manager, script_name, state);
+  module_variables = state.module_variables;
+  return report;
+}
+
+}  // namespace dao::world

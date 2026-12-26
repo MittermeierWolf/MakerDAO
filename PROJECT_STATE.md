@@ -17,10 +17,10 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-25 after phase 56)
+## Current numbers (verified 2026-12-25 after phase 58)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 46/46 (~0.53 s, includes `platform` and the new `origins` test).
-- Python oracle: `.venv/bin/pytest -q`: 485 passed, 17 skipped (~4.6 s).
+- Python oracle: `.venv/bin/pytest -q`: 488 passed, 17 skipped (~4.9 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -174,22 +174,16 @@ pause menu) and remain documented in the phase files.
 
 ## Next Move
 
-1. Finish the viewer split: move the remaining cut role-setup state machine,
-   area/entity loading, dialogue/menu lambda wiring and frame presentation out of
-   `run_area_view` into viewer modules without changing behaviour; keep ctest,
-   pytest and an interactive smoke run green after each slice.
-2. Script-action and area/trigger progression: dialogue line actions already write
-   plot flags; execute dialogue script actions and cut/area trigger scripts
-   (`bhn100ar_castle_cousland.ncs`, `gen00cs_cutscene_end` caller locals
-   `CUTSCENE_SET_PLOT*`) through the script VM so new-game/dialogue/cut events
-   write flags the save writer persists; verify a real trigger/cut flag change
-   survives save then reload.
-3. Dalish Elf and City Elf now open in their GDA-correct areas
-   (`bed100ar_forest_clearing`, `bec110ar_players_house`); wire their intro
-   cuts/opening talks and combine new-game intro passes where possible to
-   avoid extra area loads.
-4. Close phase 46 follow-ups: creature health persistence, journal/codex side
+1. Wire trigger/placeable scripts to the shared module-local table and execute
+   the remaining caller-progression scripts (`sp_module_start.ncs` module
+   start / cut caller parameters) instead of seeding cut locals by
+   `--script-var`; then add Dalish Elf / City Elf intro cuts and opening talks
+   (`bed100ar_forest_clearing`, `bec110ar_players_house`) and combine new-game
+   intro passes where possible to avoid extra area loads.
+2. Close phase 46 follow-ups: creature health persistence, journal/codex side
    effects of `SetPlotFlag`, and launcher save-path options.
+3. Script VM remaining subset: model arrays/teams properly where shipped
+   scripts rely on them, and handle more of the dialogue/ambient routine set.
 
 ## Open divergences and known gaps
 
@@ -198,10 +192,13 @@ the Python oracle's missing `.mor` reader, FEV event decoding) with evidence
 and next checks. Additional open items:
 
 - Script VM: only the implemented routine subset runs; many engine functions
-  raise `UnimplementedRoutine`. Only the chargen plot GUID is set; flags above 127
-  are host-computed; only `zz_return_false` condition script is handled; seen/used
-  lines, fast-path reply reorder and `SkipLine` waits are not modelled. Dialogue
-  script actions, area scripts and cut trigger scripts are not fully executed.
+  raise `UnimplementedRoutine`. Script arrays are approximated (first match /
+  index 0); only the chargen plot GUID is set above flag bits, flags above 127
+  are host-computed; only `zz_return_false` condition script is handled;
+  seen/used lines, fast-path reply reorder and `SkipLine` waits are not
+  modelled. Dialogue script actions, area load events and cut end scripts now
+  execute (phase 58); trigger/placeable scripts still lack module locals and
+  `sp_module_start.ncs` is not executed.
 - Gameplay labels: Dalish Elf / City Elf intro cuts and opening talks are not
   wired yet (their areas are now GDA-correct). Non-cut `HasVO` from the VO bank
   is not read; participant ambient pattern restore, facial/lipsync participant
