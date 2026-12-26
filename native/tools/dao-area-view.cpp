@@ -9,6 +9,7 @@
 #include "viewer/viewer.hpp"
 
 #include "dao/platform/platform.hpp"
+#include "dao/world/script_runner.hpp"
 
 using namespace dao::viewer;
 
@@ -1050,6 +1051,45 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       double dialogue_reveal_at = -1.0;
       double dialogue_ui_time = 0.0;
       std::vector<std::string> pending_opening_talks = opening_talk_tags;
+      // Module-object locals (cut caller parameters) persist across script
+      // calls in this run; --script-var seeds them for headless verification.
+      std::map<std::string, dao::content::VariableValue> module_variables;
+      for (const auto& [name, value] : options.script_variables) {
+        module_variables[name] = dao::content::VariableValue::from_text(value);
+      }
+      dialogue.script_manager = &manager;
+      dialogue.script_module = area_name;
+      dialogue.script_hero_tag = "PLAYER";
+      dialogue.module_variables = &module_variables;
+      if (!cut_requested && !manager.resolve(area_name + ".ncs").missing()) {
+        // Engine order: SPECIAL (40), PRELOADEXIT (38), POSTLOADEXIT (39). The
+        // shipped Human Noble area script logs, marks AREA_DO_ONCE_A, and opens
+        // Teyrn Bryce's conversation from PRELOADEXIT via BeginConversation.
+        for (const std::int32_t event_type : {40, 38, 39}) {
+          dao::world::ScriptRunReport area_script = dao::world::run_area_event_script(
+              manager, area, area_name, "PLAYER", plot_state, module_variables, event_type);
+          std::printf("script: area %s event %d instructions %zu halted %s writes %zu "
+                      "conversations %zu\n",
+                      area_name.c_str(), event_type, area_script.result.instructions,
+                      area_script.result.halted.c_str(), area_script.result.writes.size(),
+                      area_script.result.conversations.size());
+          if (!area_script.error.empty()) {
+            std::printf("script: area event %d error %s\n", event_type,
+                        area_script.error.c_str());
+          }
+          for (const auto& conversation : area_script.result.conversations) {
+            std::printf("script: BeginConversation %s -> %s dialogs='%s'\n",
+                        conversation.initiator.c_str(), conversation.target.c_str(),
+                        conversation.dialog.c_str());
+            if (!conversation.target.empty() &&
+                std::find(pending_opening_talks.begin(), pending_opening_talks.end(),
+                          conversation.target) == pending_opening_talks.end()) {
+              pending_opening_talks.push_back(conversation.target);
+            }
+          }
+          std::fflush(stdout);
+        }
+      }
       DialogueCutState dialogue_cut_state{
           .dialogue_cut_active = dialogue_cut_active,
           .dialogue_cut_ended = dialogue_cut_ended,
@@ -1181,6 +1221,30 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const auto start_talk = [&]() { session_start_talk(dialogue_session_state); };
       const auto start_next_opening_talk = [&]() -> bool {
         return session_start_next_opening_talk(dialogue_session_state);
+      };
+      bool cut_end_script_ran = false;
+      const auto finish_standalone_cut = [&]() {
+        if (cut_end_script_ran) {
+          return;
+        }
+        cut_end_script_ran = true;
+        if (!cut_requested || !cut_scene_data.has_value() ||
+            cut_scene_data->end_script.empty()) {
+          return;
+        }
+        dao::world::ScriptRunReport cut_script = dao::world::run_cut_end_script(
+            manager, cut_scene_data->end_script, area_name, "PLAYER", plot_state,
+            module_variables);
+        std::printf("cut end: script %s instructions %zu halted %s writes %zu\n",
+                    cut_scene_data->end_script.c_str(), cut_script.result.instructions,
+                    cut_script.result.halted.c_str(), cut_script.result.writes.size());
+        if (!cut_script.error.empty()) {
+          std::printf("cut end: script error %s\n", cut_script.error.c_str());
+        }
+        for (const auto& write : cut_script.result.writes) {
+          std::printf("cut end: script write %s %s\n", write.first.c_str(), write.second.c_str());
+        }
+        std::fflush(stdout);
       };
       start_next_opening_talk();
       auto last = std::chrono::steady_clock::now();

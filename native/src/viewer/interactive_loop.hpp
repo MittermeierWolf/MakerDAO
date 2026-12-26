@@ -420,6 +420,7 @@ void run_interactive_event_loop(Context& ctx) {
                 // for the full movie/cut duration (dao-game then starts the
                 // next pass or gameplay).
                 if (down_state && ctx.cut_once && ctx.cut_playback && !ctx.game_menu.active()) {
+                  ctx.finish_standalone_cut();
                   ctx.running = false;
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
                   if (ctx.cut_audio) {
@@ -760,6 +761,7 @@ void run_interactive_event_loop(Context& ctx) {
                   // New-game intro pass: finish this cut and return instead of
                   // looping it; the host then starts the next pass.
                   ctx.cut_play_time = ctx.cut_scene_data->duration;
+                  ctx.finish_standalone_cut();
                   ctx.running = false;
                 } else {
                   ctx.cut_play_time = 0.0;

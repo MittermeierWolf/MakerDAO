@@ -50,6 +50,13 @@ struct Dialogue {
   dao::content::DialogFile file;  ///< kept alive: the session points into it
   std::unique_ptr<dao::content::DialogSession> session;
   dao::content::PlotState* plot_state = nullptr;
+  // Script-action context (line/end action scripts). ``module_variables`` is
+  // the viewer's module-object local table so cutend caller locals survive.
+  dao::content::ResourceManager* script_manager = nullptr;
+  std::string script_module;
+  std::string script_hero_tag = "PLAYER";
+  std::shared_ptr<dao::content::PlotState> script_plots;
+  std::map<std::string, dao::content::VariableValue>* module_variables = nullptr;
   std::int32_t last_action_node = -1;
   bool open = false;
 
@@ -61,7 +68,6 @@ struct Dialogue {
 void apply_dialog_plot_action(Dialogue& dialogue, const std::string& plot_guid,
                               int plot_flag, bool plot_test,
                               const std::string& script, const char* phase);
-
 
 void apply_dialog_line_node(Dialogue& dialogue, std::uint32_t node);
 

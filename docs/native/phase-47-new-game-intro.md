@@ -335,9 +335,9 @@ restricting to creature rows.)
 ## Known limits / next
 
 - Plot flags now advance through dialogue line/end actions (including the
-  Duncan conversation's `BHN_TALKED_TO_DUNCAN`); script actions in dialogue
-  slots and area/cut trigger scripts (`bhn100ar_castle_cousland.ncs`,
-  `gen00cs_cutscene_end`) are still not executed by the VM.
+  Duncan conversation's `BHN_TALKED_TO_DUNCAN`); dialogue script actions, area
+  load events (`bhn100ar_castle_cousland.ncs`) and cut end scripts
+  (`gen00cs_cutscene_end`) execute through the VM (phase 58).
 - Dalish Elf / City Elf origin areas were unmatched by their `*cs_intro.cut`
   at this phase; phase 56 corrected both areas from `background_defaults.gda`
   (`bed100ar_forest_clearing`, `bec110ar_players_house`), with their intro

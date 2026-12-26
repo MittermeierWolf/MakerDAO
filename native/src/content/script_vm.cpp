@@ -49,6 +49,8 @@ constexpr std::uint16_t kGetObjectType = 207;
 constexpr std::uint16_t kGetTag = 209;
 constexpr std::uint16_t kGetLocalResource = 736;
 constexpr std::uint16_t kGetLocalInt = 63;
+constexpr std::uint16_t kGetLocalFloat = 66;
+constexpr std::uint16_t kSetLocalFloat = 67;
 /// ``object GetParty(object oCreature)``: the party member that creature belongs to.
 constexpr std::uint16_t kGetParty = 83;
 /// ``void HandleEvent(event evEvent, resource rScriptName)``.
@@ -100,6 +102,40 @@ constexpr std::uint16_t kIsControlled = 714;
 constexpr std::uint16_t kGetAppearanceType = 150;
 constexpr std::uint16_t kGetStealthEnabled = 759;
 constexpr std::uint16_t kGetDebugHelpersEnabled = 331;
+constexpr std::uint16_t kUtGetNearestObjectByTag = 360;
+constexpr std::uint16_t kGetNearestObjectsByTag = 435;
+constexpr std::uint16_t kGetPartyList = 504;
+constexpr std::uint16_t kDoAutoSave = 513;
+constexpr std::uint16_t kClearAllCommands = 538;
+constexpr std::uint16_t kGetCommandType = 541;
+constexpr std::uint16_t kGetCurrentCommand = 539;
+constexpr std::uint16_t kGetLocation = 457;
+constexpr std::uint16_t kCommandWait = 578;
+constexpr std::uint16_t kCommandMoveToLocation = 559;
+constexpr std::uint16_t kRevealCurrentMap = 332;
+constexpr std::uint16_t kBeginConversation = 440;
+constexpr std::uint16_t kSetObjectInteractive = 676;
+constexpr std::uint16_t kWarning = 674;
+constexpr std::uint16_t kRandomFloat = 767;
+constexpr std::uint16_t kGetCombatState = 526;
+constexpr std::uint16_t kGetCommandQueueSize = 724;
+constexpr std::uint16_t kGetCommandByIndex = 536;
+constexpr std::uint16_t kSetCommandFloat = 547;
+constexpr std::uint16_t kAddCommand = 533;
+constexpr std::uint16_t kSetAiLevel = 222;
+constexpr std::uint16_t kHasDeathEffect = 326;
+constexpr std::uint16_t kResourceToString = 732;
+constexpr std::uint16_t kFabs = 27;
+constexpr std::uint16_t kEffect = 19;
+constexpr std::uint16_t kGetLowResTimer = 176;
+constexpr std::uint16_t kAbs = 26;
+constexpr std::uint16_t kSetEffectInteger = 684;
+constexpr std::uint16_t kSetEffectCreator = 613;
+constexpr std::uint16_t kGetTeam = 808;
+constexpr std::uint16_t kClearAmbientDialogs = 626;
+constexpr std::uint16_t kSetCreatureProperty = 740;
+constexpr std::uint16_t kGetFollowerState = 399;
+constexpr std::uint16_t kSetEventInteger = 114;
 
 /// Declared-``void`` commands leave no value on the stack; pushing one shifted every
 /// later SP-relative local access (found on the real area-transition placeable script).
@@ -107,6 +143,7 @@ constexpr std::uint16_t kGetDebugHelpersEnabled = 331;
   switch (routine) {
     case kSetLocalInt:
     case kSetLocalString:
+    case kSetLocalFloat:
     case kHandleEvent:
     case kSetPartyPlotFlag:
     case kSendGameEventRunDatabase:
@@ -121,6 +158,15 @@ constexpr std::uint16_t kGetDebugHelpersEnabled = 331;
     case kDisplayStatusMessage:
     case kDisplayFloatyMessage:
     case kDisplayPortraitMessage:
+    case kDoAutoSave:
+    case kClearAllCommands:
+    case kRevealCurrentMap:
+    case kSetObjectInteractive:
+    case kWarning:
+    case kSetCommandFloat:
+    case kAddCommand:
+    case kSetAiLevel:
+    case kSetCreatureProperty:
       return true;
     default:
       return false;
@@ -143,6 +189,7 @@ constexpr std::uint8_t kOpRsadd = 0x02;
 constexpr std::uint8_t kOpCptopsp = 0x03;
 constexpr std::uint8_t kOpConst = 0x04;
 constexpr std::uint8_t kOpAction = 0x05;
+constexpr std::uint8_t kOpReadarray = 0x32;
 constexpr std::uint8_t kOpMovsp = 0x1B;
 constexpr std::uint8_t kOpJmp = 0x1D;
 constexpr std::uint8_t kOpJsr = 0x1E;
@@ -361,15 +408,11 @@ std::int64_t VariableValue::as_int() const {
   }
 }
 
-std::string VariableValue::as_text() const {
-  return is_text ? text : std::to_string(integer);
-}
+std::string VariableValue::as_text() const { return is_text ? text : std::to_string(integer); }
 
 Machine::Machine(const NcsScript& script, std::map<std::string, VariableValue> variables,
                  std::size_t max_instructions)
-    : script_(script),
-      variables_(std::move(variables)),
-      max_instructions_(max_instructions) {
+    : script_(script), variables_(std::move(variables)), max_instructions_(max_instructions) {
   for (const auto& instruction : script_.instructions) {
     instructions_[instruction.offset] = &instruction;
   }
@@ -385,9 +428,7 @@ void Machine::set_state(GameState state) { state_ = std::move(state); }
 
 void Machine::set_self(ObjectRef self) { self_ref_ = std::move(self); }
 
-std::size_t Machine::stack_depth() const {
-  return sp_ > 0 ? static_cast<std::size_t>(sp_) : 0;
-}
+std::size_t Machine::stack_depth() const { return sp_ > 0 ? static_cast<std::size_t>(sp_) : 0; }
 
 Value Machine::top() const {
   if (sp_ <= 0 || stack_.empty()) {
@@ -417,10 +458,71 @@ Value Machine::default_for(std::uint16_t routine) const {
   if (routine == kGetLocalString || routine == kGetLocalResource) {
     return make_text("");
   }
+  if (routine == kGetLocalFloat) {
+    Value value;
+    value.kind = ValueKind::floating;
+    value.floating = 0.0;
+    return value;
+  }
   return make_int(0);
 }
 
-Value Machine::read_local(std::uint16_t routine, const std::string& name) const {
+Value Machine::read_local(std::uint16_t routine, const std::string& name,
+                          const Value* target) const {
+  auto numeric_int = [](const VariableValue& variable) { return make_int(variable.as_int()); };
+  if (target != nullptr && target->kind == ValueKind::object) {
+    const ObjectRef& ref = target->object;
+    if (ref.kind == "module" && !ref.tag.empty() && ref.tag == state_.module) {
+      const auto entry = state_.module_variables.find(name);
+      if (entry == state_.module_variables.end()) {
+        return default_for(routine);
+      }
+      if (routine == kGetLocalString || routine == kGetLocalResource) {
+        return make_text(entry->second.as_text());
+      }
+      if (routine == kGetLocalFloat) {
+        Value value;
+        value.kind = ValueKind::floating;
+        try {
+          value.floating = std::stod(entry->second.as_text());
+        } catch (const std::exception&) {
+          value.floating = 0.0;
+        }
+        return value;
+      }
+      return make_int(entry->second.as_int());
+    }
+    if (!ref.tag.empty() && ref.tag != self_ref_.tag) {
+      const auto object = objects_.find(ref.tag);
+      if (object == objects_.end()) {
+        return default_for(routine);
+      }
+      const auto entry = object->second.variables.find(name);
+      if (entry == object->second.variables.end()) {
+        return default_for(routine);
+      }
+      if (routine == kGetLocalString || routine == kGetLocalResource) {
+        return make_text(entry->second);
+      }
+      if (routine == kGetLocalFloat) {
+        Value value;
+        value.kind = ValueKind::floating;
+        try {
+          value.floating = std::stod(entry->second);
+        } catch (const std::exception&) {
+          value.floating = 0.0;
+        }
+        return value;
+      }
+      try {
+        std::size_t consumed = 0;
+        const auto parsed = std::stoll(entry->second, &consumed);
+        return make_int(consumed == 0 ? 0 : parsed);
+      } catch (const std::exception&) {
+        return make_int(0);
+      }
+    }
+  }
   const auto entry = variables_.find(name);
   if (entry == variables_.end()) {
     return default_for(routine);
@@ -428,7 +530,17 @@ Value Machine::read_local(std::uint16_t routine, const std::string& name) const 
   if (routine == kGetLocalString || routine == kGetLocalResource) {
     return make_text(entry->second.as_text());
   }
-  return make_int(entry->second.as_int());
+  if (routine == kGetLocalFloat) {
+    Value value;
+    value.kind = ValueKind::floating;
+    try {
+      value.floating = std::stod(entry->second.as_text());
+    } catch (const std::exception&) {
+      value.floating = 0.0;
+    }
+    return value;
+  }
+  return numeric_int(entry->second);
 }
 
 const ObjectState* Machine::object_state(const Value& value) const {
@@ -515,12 +627,24 @@ void Machine::arithmetic(std::uint8_t opcode) {
     const double b = as_double(right);
     double value = 0.0;
     switch (opcode) {
-      case 0x14: value = a + b; break;
-      case 0x15: value = a - b; break;
-      case 0x16: value = a * b; break;
-      case 0x17: value = b != 0.0 ? a / b : 0.0; break;
-      case 0x18: value = b != 0.0 ? std::fmod(a, b) : 0.0; break;
-      default: value = -a; break;
+      case 0x14:
+        value = a + b;
+        break;
+      case 0x15:
+        value = a - b;
+        break;
+      case 0x16:
+        value = a * b;
+        break;
+      case 0x17:
+        value = b != 0.0 ? a / b : 0.0;
+        break;
+      case 0x18:
+        value = b != 0.0 ? std::fmod(a, b) : 0.0;
+        break;
+      default:
+        value = -a;
+        break;
     }
     Value result;
     result.kind = ValueKind::floating;
@@ -532,14 +656,26 @@ void Machine::arithmetic(std::uint8_t opcode) {
   const std::int64_t b = as_int(right);
   std::int64_t value = 0;
   switch (opcode) {
-    case 0x14: value = a + b; break;
-    case 0x15: value = a - b; break;
-    case 0x16: value = a * b; break;
+    case 0x14:
+      value = a + b;
+      break;
+    case 0x15:
+      value = a - b;
+      break;
+    case 0x16:
+      value = a * b;
+      break;
     // Python's ``a / b`` on ints truncates toward negative infinity; use integer
     // division and keep the sign behaviour explicit.
-    case 0x17: value = b != 0 ? a / b : 0; break;
-    case 0x18: value = b != 0 ? a % b : 0; break;
-    default: value = -a; break;
+    case 0x17:
+      value = b != 0 ? a / b : 0;
+      break;
+    case 0x18:
+      value = b != 0 ? a % b : 0;
+      break;
+    default:
+      value = -a;
+      break;
   }
   push(make_int(value));
 }
@@ -554,19 +690,43 @@ void Machine::compare(std::uint8_t opcode, std::size_t offset) {
     const double a = as_double(left);
     const double b = as_double(right);
     switch (opcode) {
-      case 0x0D: op = ">="; result = a >= b; break;
-      case 0x0E: op = ">"; result = a > b; break;
-      case 0x0F: op = "<"; result = a < b; break;
-      default: op = "<="; result = a <= b; break;
+      case 0x0D:
+        op = ">=";
+        result = a >= b;
+        break;
+      case 0x0E:
+        op = ">";
+        result = a > b;
+        break;
+      case 0x0F:
+        op = "<";
+        result = a < b;
+        break;
+      default:
+        op = "<=";
+        result = a <= b;
+        break;
     }
   } else {
     const std::int64_t a = as_int(left);
     const std::int64_t b = as_int(right);
     switch (opcode) {
-      case 0x0D: op = ">="; result = a >= b; break;
-      case 0x0E: op = ">"; result = a > b; break;
-      case 0x0F: op = "<"; result = a < b; break;
-      default: op = "<="; result = a <= b; break;
+      case 0x0D:
+        op = ">=";
+        result = a >= b;
+        break;
+      case 0x0E:
+        op = ">";
+        result = a > b;
+        break;
+      case 0x0F:
+        op = "<";
+        result = a < b;
+        break;
+      default:
+        op = "<=";
+        result = a <= b;
+        break;
     }
   }
   Decision decision;
@@ -586,11 +746,21 @@ void Machine::logical(std::uint8_t opcode) {
   const auto b = as_int(right);
   std::int64_t value = 0;
   switch (opcode) {
-    case 0x06: value = (as_bool(left) && as_bool(right)) ? 1 : 0; break;
-    case 0x07: value = (as_bool(left) || as_bool(right)) ? 1 : 0; break;
-    case 0x08: value = a | b; break;
-    case 0x09: value = a ^ b; break;
-    default: value = a & b; break;
+    case 0x06:
+      value = (as_bool(left) && as_bool(right)) ? 1 : 0;
+      break;
+    case 0x07:
+      value = (as_bool(left) || as_bool(right)) ? 1 : 0;
+      break;
+    case 0x08:
+      value = a | b;
+      break;
+    case 0x09:
+      value = a ^ b;
+      break;
+    default:
+      value = a & b;
+      break;
   }
   push(make_int(value));
 }
@@ -605,7 +775,8 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     return index < arguments.size() ? arguments[index] : make_int(0);
   };
 
-  if (routine == kGetLocalInt || routine == kGetLocalString || routine == kGetLocalResource) {
+  if (routine == kGetLocalInt || routine == kGetLocalString || routine == kGetLocalResource ||
+      routine == kGetLocalFloat) {
     // ``arguments`` is in parameter order: the first parameter is popped first.
     // ``GetLocalInt(oObject, sVarName)`` therefore carries the name LAST — measured on
     // gen00tr_talk at 320, where the name is pushed before the object.
@@ -613,9 +784,10 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       return default_for(routine);
     }
     const Value& last = arguments.back();
-    return read_local(routine, last.kind == ValueKind::text ? last.text : std::string());
+    const Value* target = arguments.size() > 1 ? &arguments[0] : nullptr;
+    return read_local(routine, last.kind == ValueKind::text ? last.text : std::string(), target);
   }
-  if (routine == kSetLocalInt || routine == kSetLocalString) {
+  if (routine == kSetLocalInt || routine == kSetLocalString || routine == kSetLocalFloat) {
     // ``SetLocalInt(oObject, sVarName, nValue)``: the name sits just before the value.
     if (arguments.size() < 2) {
       return make_int(0);
@@ -623,36 +795,57 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     const Value& name_value = arguments[arguments.size() - 2];
     const auto name = name_value.kind == ValueKind::text ? name_value.text : std::string();
     const Value value = arguments.back();
-    // ``SetLocalString`` stores the textual form of whatever arrived: the oracle keeps
-    // the raw value and stringifies on read, so an integer written this way must read
-    // back as "1", not as an empty string.
-    if (routine == kSetLocalString) {
-      std::string text;
-      switch (value.kind) {
-        case ValueKind::text:
-          text = value.text;
-          break;
-        case ValueKind::integer:
-          text = std::to_string(value.integer);
-          break;
-        case ValueKind::floating: {
-          std::ostringstream formatted;
-          formatted << value.floating;
-          text = formatted.str();
-          break;
+    const Value* raw_target = arguments.size() > 2 ? &arguments[0] : nullptr;
+    std::map<std::string, std::string>* object_variables = nullptr;
+    std::map<std::string, VariableValue>* variable_table = &variables_;
+    if (raw_target != nullptr && raw_target->kind == ValueKind::object) {
+      const ObjectRef& ref = raw_target->object;
+      if (ref.kind == "module" && !ref.tag.empty() && ref.tag == state_.module) {
+        variable_table = &state_.module_variables;
+      } else if (!ref.tag.empty() && ref.tag != self_ref_.tag) {
+        const auto object = objects_.find(ref.tag);
+        if (object != objects_.end()) {
+          object_variables = &object->second.variables;
+          variable_table = nullptr;
         }
-        case ValueKind::object:
-          text = value.object.tag;
-          break;
-        case ValueKind::event:
-          text = value.event.kind;
-          break;
       }
-      variables_[name] = VariableValue::from_text(std::move(text));
-    } else {
-      variables_[name] = VariableValue::from_int(as_int(value));
     }
-    result_.writes.emplace_back(routine == kSetLocalString ? "SetLocalString" : "SetLocalInt",
+    std::string text;
+    switch (value.kind) {
+      case ValueKind::text:
+        text = value.text;
+        break;
+      case ValueKind::integer:
+        text = std::to_string(value.integer);
+        break;
+      case ValueKind::floating: {
+        char buffer[64];
+        std::snprintf(buffer, sizeof(buffer), "%g", value.floating);
+        text = buffer;
+        break;
+      }
+      case ValueKind::object:
+        text = value.object.tag;
+        break;
+      case ValueKind::event:
+        text = value.event.kind;
+        break;
+    }
+    if (object_variables != nullptr) {
+      (*object_variables)[name] =
+          routine == kSetLocalString
+              ? text
+              : (routine == kSetLocalFloat ? text : std::to_string(as_int(value)));
+    } else if (routine == kSetLocalString) {
+      (*variable_table)[name] = VariableValue::from_text(std::move(text));
+    } else if (routine == kSetLocalFloat) {
+      (*variable_table)[name] = VariableValue::from_text(std::move(text));
+    } else {
+      (*variable_table)[name] = VariableValue::from_int(as_int(value));
+    }
+    result_.writes.emplace_back(routine == kSetLocalString
+                                    ? "SetLocalString"
+                                    : (routine == kSetLocalFloat ? "SetLocalFloat" : "SetLocalInt"),
                                 name);
     return make_int(1);
   }
@@ -662,9 +855,8 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     const ObjectState* state = object_state(target);
     const bool known = state != nullptr || target.kind == ValueKind::object;
     if (routine == kIsObjectValid) {
-      return make_int(known && target.kind == ValueKind::object && !target.object.tag.empty()
-                          ? 1
-                          : 0);
+      return make_int(known && target.kind == ValueKind::object && !target.object.tag.empty() ? 1
+                                                                                              : 0);
     }
     if (routine == kGetObjectType) {
       if (state != nullptr) {
@@ -692,10 +884,10 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   }
   if (routine == kIsFollower) {
     const ObjectState* state = object_state(argument(0));
-    std::string tag = state != nullptr ? state->tag
-                                       : (argument(0).kind == ValueKind::object
-                                              ? argument(0).object.tag
-                                              : std::string());
+    std::string tag =
+        state != nullptr
+            ? state->tag
+            : (argument(0).kind == ValueKind::object ? argument(0).object.tag : std::string());
     return make_int(state_.followers.count(tag) != 0 ? 1 : 0);
   }
   if (routine == kGetHero || routine == kGetPartyLeader) {
@@ -726,18 +918,18 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   }
   if (routine == kIsModalAbilityActive) {
     const ObjectState* state = object_state(argument(0));
-    std::string tag = state != nullptr ? state->tag
-                                       : (argument(0).kind == ValueKind::object
-                                              ? argument(0).object.tag
-                                              : std::string());
+    std::string tag =
+        state != nullptr
+            ? state->tag
+            : (argument(0).kind == ValueKind::object ? argument(0).object.tag : std::string());
     const auto ability = static_cast<std::int32_t>(as_int(argument(1)));
     return make_int(state_.modal_active(tag, ability) ? 1 : 0);
   }
   if (routine == kSubString) {
     // string SubString(string sString, int nStart, int nCount)
-    const std::string text =
-        !arguments.empty() && arguments[0].kind == ValueKind::text ? arguments[0].text
-                                                                  : std::string();
+    const std::string text = !arguments.empty() && arguments[0].kind == ValueKind::text
+                                 ? arguments[0].text
+                                 : std::string();
     const auto start = arguments.size() > 1 ? as_int(arguments[1]) : 0;
     const auto count = arguments.size() > 2 ? as_int(arguments[2]) : 0;
     const auto begin = start > 0 ? static_cast<std::size_t>(start) : 0;
@@ -748,21 +940,20 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   }
   if (routine == kFindSubString) {
     // int FindSubString(string sString, string sSubString, int nStart = 0)
-    const std::string haystack =
-        !arguments.empty() && arguments[0].kind == ValueKind::text ? arguments[0].text
-                                                                  : std::string();
+    const std::string haystack = !arguments.empty() && arguments[0].kind == ValueKind::text
+                                     ? arguments[0].text
+                                     : std::string();
     const std::string needle = arguments.size() > 1 && arguments[1].kind == ValueKind::text
                                    ? arguments[1].text
                                    : std::string();
     const auto start = arguments.size() > 2 ? as_int(arguments[2]) : 0;
     const auto position = haystack.find(needle, start > 0 ? static_cast<std::size_t>(start) : 0);
-    return make_int(position == std::string::npos ? -1
-                                                  : static_cast<std::int64_t>(position));
+    return make_int(position == std::string::npos ? -1 : static_cast<std::int64_t>(position));
   }
   if (routine == kGetObjectByTag) {
-    const std::string tag =
-        !arguments.empty() && arguments[0].kind == ValueKind::text ? arguments[0].text
-                                                                  : std::string();
+    const std::string tag = !arguments.empty() && arguments[0].kind == ValueKind::text
+                                ? arguments[0].text
+                                : std::string();
     const auto entry = objects_.find(tag);
     if (entry == objects_.end()) {
       return make_object(ObjectRef{});
@@ -820,9 +1011,9 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   }
   if (routine == kStringToInt) {
     // int StringToInt(string sNumber): leading integer, 0 when it is not a number.
-    const std::string text =
-        !arguments.empty() && arguments[0].kind == ValueKind::text ? arguments[0].text
-                                                                  : std::string();
+    const std::string text = !arguments.empty() && arguments[0].kind == ValueKind::text
+                                 ? arguments[0].text
+                                 : std::string();
     try {
       std::size_t consumed = 0;
       const auto value = std::stoll(text, &consumed);
@@ -837,15 +1028,15 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     return make_int(0);
   }
   if (routine == kGetStringLength) {
-    const std::string text =
-        !arguments.empty() && arguments[0].kind == ValueKind::text ? arguments[0].text
-                                                                  : std::string();
+    const std::string text = !arguments.empty() && arguments[0].kind == ValueKind::text
+                                 ? arguments[0].text
+                                 : std::string();
     return make_int(static_cast<std::int64_t>(text.size()));
   }
   if (routine == kIsStringEmpty) {
-    const std::string text =
-        !arguments.empty() && arguments[0].kind == ValueKind::text ? arguments[0].text
-                                                                  : std::string();
+    const std::string text = !arguments.empty() && arguments[0].kind == ValueKind::text
+                                 ? arguments[0].text
+                                 : std::string();
     return make_int(text.empty() ? 1 : 0);
   }
   if (routine == kGetEventString) {
@@ -992,9 +1183,7 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   if (routine == kGetPartyPlotFlag) {
     const Value plot = argument(1);
     const std::string guid = plot.kind == ValueKind::text ? plot.text : std::string();
-    return make_int(state_.plot_flag(guid, static_cast<std::int32_t>(as_int(argument(2))))
-                        ? 1
-                        : 0);
+    return make_int(state_.plot_flag(guid, static_cast<std::int32_t>(as_int(argument(2)))) ? 1 : 0);
   }
   if (routine == kSetPartyPlotFlag) {
     const Value plot = argument(1);
@@ -1005,9 +1194,8 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     }
     return make_int(0);
   }
-  if (routine == kGetPlotEntryName || routine == kGetPlotResRef ||
-      routine == kGetPlotFlagName || routine == kGetPlotRewardId ||
-      routine == kGetPlotGuid) {
+  if (routine == kGetPlotEntryName || routine == kGetPlotResRef || routine == kGetPlotFlagName ||
+      routine == kGetPlotRewardId || routine == kGetPlotGuid) {
     const Value key = argument(0);
     const std::string text_key = key.kind == ValueKind::text ? key.text : std::string();
     const PlotDefinition* entry = nullptr;
@@ -1033,8 +1221,91 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     }
     return make_int(declared != nullptr ? declared->reward_id : 0);
   }
-  if (routine == kGetM2daRows ||
-      routine == kGetM2daRowIdFromRowIndex || routine == kGetM2daInt ||
+  if (routine == kSetEventInteger) {
+    return !arguments.empty() ? arguments[0] : make_event(GameEvent{});
+  }
+  if (routine == kUtGetNearestObjectByTag) {
+    const Value tag_value = argument(1);
+    const std::string tag = tag_value.kind == ValueKind::text ? tag_value.text : std::string();
+    const int include_self = arguments.size() > 2 ? static_cast<int>(as_int(arguments[2])) : 0;
+    const auto entry = objects_.find(tag);
+    if (entry == objects_.end() || (include_self == 0 && tag == self_ref_.tag)) {
+      return make_object(ObjectRef{});
+    }
+    return make_object(ObjectRef{entry->second.tag, entry->second.kind});
+  }
+  if (routine == kGetNearestObjectsByTag) {
+    std::string tag;
+    for (const auto& item : arguments) {
+      if (item.kind == ValueKind::text && !item.text.empty()) {
+        tag = item.text;
+        break;
+      }
+    }
+    const auto entry = objects_.find(tag);
+    if (entry == objects_.end()) {
+      return make_object(ObjectRef{});
+    }
+    return make_object(ObjectRef{entry->second.tag, entry->second.kind});
+  }
+  if (routine == kBeginConversation) {
+    auto tag_of = [&arguments](std::size_t index) -> std::string {
+      if (index >= arguments.size() || arguments[index].kind != ValueKind::object) {
+        return {};
+      }
+      return arguments[index].object.tag;
+    };
+    ConversationRequest request;
+    request.initiator = tag_of(0);
+    request.target = tag_of(1);
+    if (arguments.size() > 2 && arguments[2].kind == ValueKind::text) {
+      request.dialog = arguments[2].text;
+    }
+    result_.conversations.push_back(std::move(request));
+    return make_int(1);
+  }
+  if (routine == kRandomFloat) {
+    random_state_ = (random_state_ * 1103515245ULL + 12345ULL) & 0x7FFFFFFFULL;
+    Value value;
+    value.kind = ValueKind::floating;
+    value.floating = static_cast<double>(random_state_) / 2147483647.0;
+    return value;
+  }
+  if (routine == kGetFollowerState) {
+    const Value target = argument(0);
+    const std::string tag = target.kind == ValueKind::object ? target.object.tag : std::string();
+    return make_int(!tag.empty() && state_.followers.count(tag) != 0 ? 1 : 0);
+  }
+  if (routine == kFabs) {
+    Value value;
+    value.kind = ValueKind::floating;
+    value.floating = std::fabs(as_double(argument(0)));
+    return value;
+  }
+  if (routine == kAbs) {
+    return make_int(std::llabs(as_int(argument(0))));
+  }
+  if (routine == kSetEffectInteger || routine == kSetEffectCreator) {
+    return !arguments.empty() ? arguments[0] : make_int(0);
+  }
+  if (routine == kResourceToString) {
+    const Value value = argument(0);
+    return make_text(value.kind == ValueKind::text ? value.text : std::string());
+  }
+  if (routine == kEffect || routine == kGetLowResTimer || routine == kGetTeam ||
+      routine == kClearAmbientDialogs || routine == kHasDeathEffect) {
+    return make_int(0);
+  }
+  if (routine == kGetPartyList || routine == kGetCommandType || routine == kGetCombatState ||
+      routine == kGetCommandQueueSize || routine == kGetCommandByIndex ||
+      routine == kGetCurrentCommand || routine == kGetLocation || routine == kCommandWait ||
+      routine == kCommandMoveToLocation || routine == kDoAutoSave || routine == kClearAllCommands ||
+      routine == kRevealCurrentMap || routine == kSetObjectInteractive || routine == kWarning ||
+      routine == kSetCommandFloat || routine == kAddCommand || routine == kSetAiLevel ||
+      routine == kSetCreatureProperty) {
+    return make_int(0);
+  }
+  if (routine == kGetM2daRows || routine == kGetM2daRowIdFromRowIndex || routine == kGetM2daInt ||
       routine == kGetArraySize || routine == kGetGameMode || routine == kIsDead ||
       routine == kIsObjectHostile || routine == kGetAppearanceType ||
       routine == kGetStealthEnabled || routine == kGetDebugHelpersEnabled ||
@@ -1063,9 +1334,9 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     // own generator is not reproduced.
     const auto limit = static_cast<std::int64_t>(as_int(argument(0)));
     random_state_ = (random_state_ * 1103515245ULL + 12345ULL) & 0x7FFFFFFFULL;
-    return make_int(limit > 0 ? static_cast<std::int64_t>(random_state_ %
-                                                           static_cast<std::uint64_t>(limit))
-                              : 0);
+    return make_int(
+        limit > 0 ? static_cast<std::int64_t>(random_state_ % static_cast<std::uint64_t>(limit))
+                  : 0);
   }
   if (routine == kEvent) {
     GameEvent event;
@@ -1131,6 +1402,22 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
                               std::to_string(base + index) + " is outside the stack");
         }
         push(stack_[static_cast<std::size_t>(base + index)]);
+      }
+      // Arrays are not modelled. Shipped scripts that read index 0 of the
+      // GetNearestObjectsByTag match list are answered from the first matching object on the
+      // array's stack slot; all other indices read as 0.
+    } else if (opcode == kOpReadarray) {
+      const auto offset_bytes = read_i32(data, start + 2);
+      const Value index_value = pop();
+      const auto index =
+          (index_value.kind == ValueKind::integer || index_value.kind == ValueKind::floating)
+              ? as_int(index_value)
+              : 0;
+      const std::int64_t slot = sp_ + offset_bytes / 4;
+      if (index == 0 && slot >= 0 && slot < sp_) {
+        push(stack_[static_cast<std::size_t>(slot)]);
+      } else {
+        push(make_int(0));
       }
     } else if (opcode == kOpRsadd) {
       const auto kind = std::to_integer<std::uint8_t>(data[start + 1]);
@@ -1220,9 +1507,8 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
       } else if (opcode == 0x12) {
         value = as_int(left) >> shift;
       } else {
-        value = static_cast<std::int64_t>((static_cast<std::uint64_t>(as_int(left)) &
-                                          0xFFFFFFFFULL) >>
-                                          shift);
+        value = static_cast<std::int64_t>(
+            (static_cast<std::uint64_t>(as_int(left)) & 0xFFFFFFFFULL) >> shift);
       }
       push(make_int(value));
     } else if (opcode == kOpComp) {
@@ -1236,9 +1522,8 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
     } else if (opcode == kOpRestorebp) {
       const Value value = pop();
       bp_ = (value.kind == ValueKind::integer || value.kind == ValueKind::floating)
-                ? static_cast<std::int64_t>(value.kind == ValueKind::floating
-                                                ? value.floating
-                                                : value.integer)
+                ? static_cast<std::int64_t>(value.kind == ValueKind::floating ? value.floating
+                                                                              : value.integer)
                 : 0;
     } else if (opcode == kOpDecbp || opcode == kOpIncbp) {
       // These adjust an integer cell BP-relative, not the BP register itself.
@@ -1248,9 +1533,8 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
         auto& cell = stack_[static_cast<std::size_t>(index)];
         const std::int64_t current =
             (cell.kind == ValueKind::integer || cell.kind == ValueKind::floating)
-                ? static_cast<std::int64_t>(cell.kind == ValueKind::floating
-                                                ? cell.floating
-                                                : cell.integer)
+                ? static_cast<std::int64_t>(cell.kind == ValueKind::floating ? cell.floating
+                                                                             : cell.integer)
                 : 0;
         cell = make_int(current + (opcode == kOpDecbp ? -1 : 1));
       }
@@ -1270,8 +1554,7 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
       } else {
         const std::int64_t source = sp_ - words;
         for (std::int64_t index = 0; index < words; ++index) {
-          if (source + index < 0 ||
-              source + index >= static_cast<std::int64_t>(stack_.size())) {
+          if (source + index < 0 || source + index >= static_cast<std::int64_t>(stack_.size())) {
             throw ScriptVmError("cpdownbp at " + std::to_string(start) + ": source slot " +
                                 std::to_string(source + index) + " is outside the stack");
           }

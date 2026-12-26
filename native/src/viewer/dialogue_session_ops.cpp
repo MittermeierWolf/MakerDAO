@@ -246,6 +246,7 @@ void session_start_talk_after_begin(DialogueSessionState& state) {
   cut_pose_states.clear();
   cut_line_pose_states.clear();
   dialogue.plot_state = plot_state.get();
+  dialogue.script_plots = plot_state;
   const TalkTexts& texts = load_texts();
   int requested_start_node = talk_start_node;
   if (requested_start_node == 0) {

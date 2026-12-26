@@ -91,6 +91,23 @@ struct ObjectState {
   [[nodiscard]] std::uint32_t type_id() const;
 };
 
+/// A local variable's stored value: the game's VarTable holds ints and strings.
+struct VariableValue {
+  bool is_text = false;
+  std::int64_t integer = 0;
+  std::string text;
+
+  static VariableValue from_int(std::int64_t value);
+  static VariableValue from_text(std::string value);
+
+  /// ``GetLocalInt`` semantics: text that does not parse as a number reads as 0.
+  [[nodiscard]] std::int64_t as_int() const;
+  /// The textual form. An int-stored variable reads back as its decimal digits, which
+  /// is what the oracle's ``str(stored)`` produces — returning empty here made
+  /// ``GetLocalString`` disagree with the oracle on every integer variable.
+  [[nodiscard]] std::string as_text() const;
+};
+
 /// The parts of the game the runtime has to own to answer engine calls.
 struct GameState {
   std::string hero_tag;
@@ -100,6 +117,8 @@ struct GameState {
   /// Real plot table and persisted flag words (phase 45). Null keeps a fresh
   /// runtime tableless: every plot flag reads unset and writes are refused.
   std::shared_ptr<PlotState> plots;
+  /// Module-object locals; cut end scripts read CUTSCENE_SET_PLOT* from here.
+  std::map<std::string, VariableValue> module_variables;
 
   [[nodiscard]] bool modal_active(const std::string& tag, std::int32_t ability) const;
   [[nodiscard]] bool plot_flag(const std::string& guid, std::int32_t flag) const;
@@ -135,31 +154,23 @@ struct AreaTransitionRequest {
   std::string waypoint;
 };
 
+/// ``BeginConversation(oInitiator, oTarget, rDialogFile)`` request. The host
+/// starts the conversation; the VM records it for area load scripts.
+struct ConversationRequest {
+  std::string initiator;
+  std::string target;
+  std::string dialog;
+};
+
 struct ExecutionResult {
   std::size_t instructions = 0;
   std::vector<Decision> decisions;
   std::vector<std::pair<std::string, std::string>> writes;
   std::vector<DispatchedEvent> dispatched;
   std::vector<AreaTransitionRequest> transitions;
+  std::vector<ConversationRequest> conversations;
   std::string halted = "end";
   std::size_t stopped_at = 0;
-};
-
-/// A local variable's stored value: the game's VarTable holds ints and strings.
-struct VariableValue {
-  bool is_text = false;
-  std::int64_t integer = 0;
-  std::string text;
-
-  static VariableValue from_int(std::int64_t value);
-  static VariableValue from_text(std::string value);
-
-  /// ``GetLocalInt`` semantics: text that does not parse as a number reads as 0.
-  [[nodiscard]] std::int64_t as_int() const;
-  /// The textual form. An int-stored variable reads back as its decimal digits, which
-  /// is what the oracle's ``str(stored)`` produces — returning empty here made
-  /// ``GetLocalString`` disagree with the oracle on every integer variable.
-  [[nodiscard]] std::string as_text() const;
 };
 
 class Machine {
@@ -187,7 +198,8 @@ class Machine {
 
  private:
   [[nodiscard]] Value default_for(std::uint16_t routine) const;
-  [[nodiscard]] Value read_local(std::uint16_t routine, const std::string& name) const;
+  [[nodiscard]] Value read_local(std::uint16_t routine, const std::string& name,
+                                 const Value* target = nullptr) const;
   [[nodiscard]] const ObjectState* object_state(const Value& value) const;
   void push(Value value);
   [[nodiscard]] Value pop();

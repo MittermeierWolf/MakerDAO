@@ -460,6 +460,26 @@ cut actor's mapped creature ambient idle as `body.clip` when its cut pose is
 40, 50 s and `cut actor bhn100cr_father clips=2/5` (normal arm poses in
 rendered frames).
 
+### Script events and cut/area plot flags (phase 58)
+
+- The VM now models module-object locals (`GetModule()` + `GetLocal*`/
+  `SetLocal*`, including float locals) and records `BeginConversation` requests.
+- `bhn100ar_castle_cousland.ncs`, run for engine order SPECIAL(40) /
+  PRELOADEXIT(38) / POSTLOADEXIT(39), logs, sets AREA_DO_ONCE_A/ambient locals
+  and on event 38 resolves `bhn100cr_father` via `UT_GetNearestObjectByTag` and
+  requests `BeginConversation(PLAYER, bhn100cr_father, "")`.
+- Dialogue line/end script actions run through the same VM and share the
+  viewer's module locals.  `gen00cs_cutscene_end` runs when a `--cut-once`
+  cut leaves, reads `CUTSCENE_SET_PLOT`/`CUTSCENE_SET_PLOT_FLAG`/
+  `CUTSCENE_TALK_SPEAKER` from module locals, and `SetPartyPlotFlag` writes
+  through `PlotState` into the save writer.
+- Verified flag/save round trip: with module locals `CUTSCENE_SET_PLOT =
+  4B60DEDA4A6F44049ECE62C49C4D1482`, `CUTSCENE_SET_PLOT_FLAG = 3`, the
+  `game_intro.cut` end script wrote plot words `(0,0,0,0) -> (8,0,0,0)` in
+  `cut_save.das`; saving again from that loaded save kept `(8,0,0,0)`.
+  Details and limits (`--script-var`, array approximation) are in
+  `docs/native/phase-58-script-events.md`.
+
 ### Dialogue line/end plot actions (world state after Duncan)
 
 GFF4 dialog facts (`include/Gff4/FieldIds.h`, DAODecomp

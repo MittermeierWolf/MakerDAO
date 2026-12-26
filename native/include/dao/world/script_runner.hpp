@@ -1,0 +1,50 @@
+#pragma once
+// Reusable script execution for area load events, cut end scripts and dialogue
+// action scripts. The VM owns the bytecode semantics; this joins a script
+// resource, a GameState (module locals + plot state) and the current area's
+// objects/variables, then reports what the script asked the host to do.
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "dao/content/resource_manager.hpp"
+#include "dao/content/script_vm.hpp"
+#include "dao/world/area_objects.hpp"
+
+namespace dao::world {
+
+struct ScriptRunReport {
+  content::ExecutionResult result;
+  std::string error;
+  std::optional<std::uint16_t> routine;
+};
+
+/// Run any compiled script resource through the VM. ``state`` is updated with
+/// module locals the script wrote (cut caller locals survive across scripts).
+ScriptRunReport run_named_script(const content::ResourceManager& manager,
+                                 std::string_view script_name, content::GameState& state,
+                                 std::map<std::string, content::VariableValue> variables = {},
+                                 content::ObjectRef self = {},
+                                 std::map<std::string, content::ObjectState> objects = {},
+                                 std::optional<content::GameEvent> event = std::nullopt);
+
+/// Run the area's own ``<area>.ncs`` script for one area-load event. The ARE
+/// VarTable seeds the script variables, every placed object is known by tag,
+/// and OBJECT_SELF is the area object.
+ScriptRunReport run_area_event_script(
+    const content::ResourceManager& manager, const AreaObjects& area, std::string_view area_name,
+    std::string_view hero_tag, const std::shared_ptr<content::PlotState>& plots,
+    std::map<std::string, content::VariableValue>& module_variables, std::int32_t event_type);
+
+/// Run a cut's ``EndScript`` the way GameModeCutscene::Leave does: no event,
+/// OBJECT_SELF invalid, module locals supplied by the host caller.
+ScriptRunReport run_cut_end_script(const content::ResourceManager& manager,
+                                   std::string_view script_name, std::string_view area_name,
+                                   std::string_view hero_tag,
+                                   const std::shared_ptr<content::PlotState>& plots,
+                                   std::map<std::string, content::VariableValue>& module_variables);
+
+}  // namespace dao::world
