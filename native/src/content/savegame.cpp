@@ -64,6 +64,20 @@ constexpr std::uint32_t kPlotFlags2 = 16404;
 constexpr std::uint32_t kPlotFlags3 = 16405;
 constexpr std::uint32_t kPlotFlags4 = 16406;
 constexpr std::uint32_t kJournalUnreadCodexList = 16521;
+constexpr std::uint32_t kCampaignJournal = 16504;
+constexpr std::uint32_t kJournalActiveList = 16505;
+constexpr std::uint32_t kJournalCompleteList = 16506;
+constexpr std::uint32_t kJournalTitle = 16507;
+constexpr std::uint32_t kJournalText = 16508;
+constexpr std::uint32_t kJournalParentPlot = 16509;
+constexpr std::uint32_t kJournalResRef = 16510;
+constexpr std::uint32_t kJournalStoryPlot = 16510;
+constexpr std::uint32_t kJournalStoryText = 16511;
+constexpr std::uint32_t kJournalAreaTag = 16512;
+constexpr std::uint32_t kJournalQuestCompleted = 16523;
+constexpr std::uint32_t kJournalQuestGroup = 16524;
+constexpr std::uint32_t kJournalQuestUpdated = 16540;
+constexpr std::uint32_t kJournalOfferId = 16541;
 
 constexpr std::uint32_t kCampaignResource = 16014;
 
@@ -430,8 +444,7 @@ SavedArea parse_area(const gff4::Struct4& root) {
   if (triggers != nullptr) {
     if (triggers->value.kind == gff4::ValueKind::list) {
       area.trigger_count = triggers->value.list.size();
-    } else if (triggers->value.kind == gff4::ValueKind::struct_value &&
-               triggers->value.structure) {
+    } else if (triggers->value.kind == gff4::ValueKind::struct_value && triggers->value.structure) {
       area.trigger_count = triggers->value.structure->template_index == -1
                                ? triggers->value.structure->fields.size()
                                : 1;
@@ -496,8 +509,7 @@ SaveGame parse_save_bytes(std::span<const std::byte> data, std::optional<SaveMet
   save.cheat_used = integer(version, kSaveCheatUsed) != 0;
   save.campaign_resource = text(campaign, kCampaignResource);
   save.party_leader_id = static_cast<std::int32_t>(integer(party, kPartyLeader));
-  save.selected_character_id =
-      static_cast<std::int32_t>(integer(party, kPartySelectedCharacter));
+  save.selected_character_id = static_cast<std::int32_t>(integer(party, kPartySelectedCharacter));
   save.money = static_cast<std::int32_t>(integer(party, kPartyMoney));
   for (const auto* entry : struct_elements(field(plot_manager, kPlotList))) {
     SavedPlotFlag plot;
@@ -511,6 +523,34 @@ SaveGame parse_save_bytes(std::span<const std::byte> data, std::optional<SaveMet
     save.plot_flags.push_back(std::move(plot));
   }
   save.unread_codex = string_list(plot_manager, kJournalUnreadCodexList);
+  const auto* journal = field_struct(campaign, kCampaignJournal);
+  auto parse_journal_entries = [journal](std::uint32_t label) {
+    std::vector<SavedJournalEntry> result;
+    for (const auto* entry : struct_elements(field(journal, label))) {
+      SavedJournalEntry item;
+      const auto [title_ref, title_value] = tlk(field(entry, kJournalTitle));
+      const auto [text_ref, text_value] = tlk(field(entry, kJournalText));
+      item.resref = text(entry, kJournalResRef);
+      item.title = title_value;
+      item.title_strref = title_ref;
+      item.text = text_value;
+      item.text_strref = text_ref;
+      item.parent_plot = text(entry, kJournalParentPlot);
+      item.area_tag = text(entry, kJournalAreaTag);
+      item.offer_id = text(entry, kJournalOfferId);
+      item.completed = integer(entry, kJournalQuestCompleted) != 0;
+      item.group_name = text(entry, kJournalQuestGroup);
+      item.updated = integer(entry, kJournalQuestUpdated) != 0;
+      result.push_back(std::move(item));
+    }
+    return result;
+  };
+  save.journal_active = parse_journal_entries(kJournalActiveList);
+  save.journal_completed = parse_journal_entries(kJournalCompleteList);
+  save.journal_story_plot = text(journal, kJournalStoryPlot);
+  const auto [story_ref, story_text] = tlk(field(journal, kJournalStoryText));
+  save.journal_story_text = story_text;
+  save.journal_story_text_strref = story_ref;
   for (const auto* entry : struct_elements(field(&root, kAreaList))) {
     save.areas.push_back(parse_area(*entry));
   }
@@ -533,8 +573,8 @@ SaveGame read_save(const std::filesystem::path& save_path,
     }
   }
   if (meta_path.has_value()) {
-    metadata = SaveMetadata::parse_bytes(read_file(*meta_path, "save metadata"),
-                                         meta_path->string());
+    metadata =
+        SaveMetadata::parse_bytes(read_file(*meta_path, "save metadata"), meta_path->string());
   }
   return parse_save_bytes(data, std::move(metadata), save_path.string());
 }
@@ -707,9 +747,7 @@ void compile_gff4_schema(std::vector<GffTemplateDef>& templates) {
     for (const auto& field : templates[static_cast<std::size_t>(index)].raw) {
       std::uint32_t field_size = 0;
       if (field.child >= 0) {
-        field_size = (field.flags & gff4::kFlagList) != 0
-                         ? 4U
-                         : compute_size(field.child);
+        field_size = (field.flags & gff4::kFlagList) != 0 ? 4U : compute_size(field.child);
       } else if (field.type == 14) {
         field_size = 4;
       } else if (field.type == 17) {
@@ -783,8 +821,8 @@ std::vector<std::uint16_t> utf8_to_utf16_units(std::string_view text) {
         code_point = 0xFFFD;
       }
     } else if ((first & 0xF0) == 0xE0 && index + 2 < text.size()) {
-      code_point = ((first & 0x0F) << 12) | ((take(index + 1) & 0x3F) << 6) |
-                   (take(index + 2) & 0x3F);
+      code_point =
+          ((first & 0x0F) << 12) | ((take(index + 1) & 0x3F) << 6) | (take(index + 2) & 0x3F);
       length = 3;
       if (code_point < 0x800) {
         code_point = 0xFFFD;
@@ -809,8 +847,7 @@ std::vector<std::uint16_t> utf8_to_utf16_units(std::string_view text) {
   return units;
 }
 
-void write_le(std::vector<std::byte>& target, std::size_t at, const void* data,
-              std::size_t size) {
+void write_le(std::vector<std::byte>& target, std::size_t at, const void* data, std::size_t size) {
   if (at + size > target.size()) {
     target.resize(at + size, std::byte{0});
   }
@@ -839,17 +876,15 @@ std::vector<std::byte> encode_gff4(std::vector<GffTemplateDef> templates,
     output.insert(output.end(), begin, begin + size);
   };
   const auto append_u32 = [&](std::uint32_t value) {
-    const std::byte bytes[4] = {static_cast<std::byte>(value & 0xFF),
-                                static_cast<std::byte>((value >> 8) & 0xFF),
-                                static_cast<std::byte>((value >> 16) & 0xFF),
-                                static_cast<std::byte>((value >> 24) & 0xFF)};
+    const std::byte bytes[4] = {
+        static_cast<std::byte>(value & 0xFF), static_cast<std::byte>((value >> 8) & 0xFF),
+        static_cast<std::byte>((value >> 16) & 0xFF), static_cast<std::byte>((value >> 24) & 0xFF)};
     append_bytes(bytes, 4);
   };
   const auto append_u32_be = [&](std::uint32_t value) {
-    const std::byte bytes[4] = {static_cast<std::byte>((value >> 24) & 0xFF),
-                                static_cast<std::byte>((value >> 16) & 0xFF),
-                                static_cast<std::byte>((value >> 8) & 0xFF),
-                                static_cast<std::byte>(value & 0xFF)};
+    const std::byte bytes[4] = {
+        static_cast<std::byte>((value >> 24) & 0xFF), static_cast<std::byte>((value >> 16) & 0xFF),
+        static_cast<std::byte>((value >> 8) & 0xFF), static_cast<std::byte>(value & 0xFF)};
     append_bytes(bytes, 4);
   };
   append_bytes("GFF ", 4);
@@ -898,10 +933,9 @@ std::vector<std::byte> encode_gff4(std::vector<GffTemplateDef> templates,
     return static_cast<std::uint32_t>(start);
   };
   const auto put_u32 = [&](std::size_t at, std::uint32_t value) {
-    const std::byte bytes[4] = {static_cast<std::byte>(value & 0xFF),
-                                static_cast<std::byte>((value >> 8) & 0xFF),
-                                static_cast<std::byte>((value >> 16) & 0xFF),
-                                static_cast<std::byte>((value >> 24) & 0xFF)};
+    const std::byte bytes[4] = {
+        static_cast<std::byte>(value & 0xFF), static_cast<std::byte>((value >> 8) & 0xFF),
+        static_cast<std::byte>((value >> 16) & 0xFF), static_cast<std::byte>((value >> 24) & 0xFF)};
     write_le(data, at, bytes, 4);
   };
   const auto add_string = [&](const std::string& text) -> std::uint32_t {
@@ -990,10 +1024,8 @@ std::vector<std::byte> encode_gff4(std::vector<GffTemplateDef> templates,
             case 13: {
               const int count = field.code == 10 ? 3 : 4;
               for (int index = 0; index < count; ++index) {
-                const float converted =
-                    static_cast<float>(value != nullptr
-                                           ? value->components[static_cast<std::size_t>(index)]
-                                           : 0.0);
+                const float converted = static_cast<float>(
+                    value != nullptr ? value->components[static_cast<std::size_t>(index)] : 0.0);
                 write_le(data, absolute + static_cast<std::size_t>(index) * 4, &converted,
                          sizeof(converted));
               }
@@ -1019,24 +1051,39 @@ GffTemplateDef template_version() {
 }
 
 std::vector<GffTemplateDef> save_templates() {
-  std::vector<GffTemplateDef> templates(13);
+  // Template order follows the Python oracle's depth-first schema compile.
+  std::vector<GffTemplateDef> templates(15);
   templates[0].raw = {
       raw_child(kCampaign, 1, gff4::kFlagStruct),
-      raw_child(kAreaList, 2, gff4::kFlagList | gff4::kFlagStruct),
-      raw_child(kPlayerChar, 6, gff4::kFlagStruct),
-      raw_child(kPartyList, 9, gff4::kFlagStruct),
-      raw_child(kSaveVersion, 12, gff4::kFlagStruct),
+      raw_child(kAreaList, 4, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kPlayerChar, 8, gff4::kFlagStruct),
+      raw_child(kPartyList, 11, gff4::kFlagStruct),
+      raw_child(kSaveVersion, 14, gff4::kFlagStruct),
   };
-  templates[1].raw = {raw_scalar(kCampaignResource, 14)};
+  templates[1].raw = {raw_scalar(kCampaignResource, 14),
+                      raw_child(kCampaignJournal, 2, gff4::kFlagStruct)};
   templates[2].raw = {
-      raw_scalar(kAreaTemplateResRef, 14),
-      raw_scalar(kAreaObjectId, 4),
-      raw_child(kAreaPlaceables, 3, gff4::kFlagList | gff4::kFlagStruct),
-      raw_child(kAreaCreatures, 4, gff4::kFlagList | gff4::kFlagStruct),
-      raw_child(kAreaWaypoints, 5, gff4::kFlagList | gff4::kFlagStruct),
-      raw_scalar(kAreaMinCreatureImportance, 5),
+      raw_child(kJournalActiveList, 3, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kJournalCompleteList, 3, gff4::kFlagList | gff4::kFlagStruct),
+      raw_scalar(kJournalStoryPlot, 14),
+      raw_scalar(kJournalStoryText, 17),
   };
   templates[3].raw = {
+      raw_scalar(kJournalTitle, 17),      raw_scalar(kJournalText, 17),
+      raw_scalar(kJournalParentPlot, 14), raw_scalar(kJournalResRef, 14),
+      raw_scalar(kJournalAreaTag, 14),    raw_scalar(kJournalQuestCompleted, 0),
+      raw_scalar(kJournalQuestGroup, 14), raw_scalar(kJournalQuestUpdated, 0),
+      raw_scalar(kJournalOfferId, 14),
+  };
+  templates[4].raw = {
+      raw_scalar(kAreaTemplateResRef, 14),
+      raw_scalar(kAreaObjectId, 4),
+      raw_child(kAreaPlaceables, 5, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kAreaCreatures, 6, gff4::kFlagList | gff4::kFlagStruct),
+      raw_child(kAreaWaypoints, 7, gff4::kFlagList | gff4::kFlagStruct),
+      raw_scalar(kAreaMinCreatureImportance, 5),
+  };
+  templates[5].raw = {
       raw_scalar(kObjectTemplateResRef, 14),
       raw_scalar(kObjectPosition, 10),
       raw_scalar(kObjectOrientation, 13),
@@ -1047,7 +1094,7 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kObjectTag, 14),
       raw_scalar(kObjectPlot, 0),
   };
-  templates[4].raw = {
+  templates[6].raw = {
       raw_scalar(kObjectTemplateResRef, 14),
       raw_scalar(kObjectPosition, 10),
       raw_scalar(kObjectOrientation, 13),
@@ -1061,7 +1108,7 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kCreatureGroup, 4),
       raw_scalar(kCreatureTeam, 5),
   };
-  templates[5].raw = {
+  templates[7].raw = {
       raw_scalar(kObjectPosition, 10),
       raw_scalar(kObjectOrientation, 13),
       raw_scalar(kObjectId, 5),
@@ -1071,51 +1118,75 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kWaypointMapNoteEnabled, 0),
       raw_scalar(kWaypointMapNoteType, 4),
   };
-  templates[6].raw = {
-      raw_child(kPlayerCharChar, 7, gff4::kFlagStruct),
+  templates[8].raw = {
+      raw_child(kPlayerCharChar, 9, gff4::kFlagStruct),
       raw_scalar(kPlayerMapZoom, 8),
       raw_scalar(kPlayerMapLegend, 0),
       raw_scalar(kPlayerTimePlayed, 5),
   };
-  templates[7].raw = {
+  templates[9].raw = {
       raw_scalar(kObjectTemplateResRef, 14),
       raw_scalar(kObjectPosition, 10),
       raw_scalar(kObjectOrientation, 13),
       raw_scalar(kObjectId, 5),
       raw_scalar(kObjectName, 17),
       raw_scalar(kObjectActive, 0),
-      raw_child(kPlayerAppearance, 8, gff4::kFlagStruct),
+      raw_child(kPlayerAppearance, 10, gff4::kFlagStruct),
       raw_scalar(kPlayerSoundSet, 14),
       raw_scalar(kObjectPlot, 0),
   };
-  templates[8].raw = {
+  templates[10].raw = {
       raw_scalar(kAppearanceType, 5),
       raw_scalar(kAppearanceGender, 0),
       raw_scalar(kAppearanceMorphName, 14),
   };
-  templates[9].raw = {
+  templates[11].raw = {
       raw_scalar(kPartyLeader, 4),
       raw_scalar(kPartySelectedCharacter, 4),
       raw_scalar(kPartyMoney, 5),
-      raw_child(kPartyPlotManager, 10, gff4::kFlagStruct),
+      raw_child(kPartyPlotManager, 12, gff4::kFlagStruct),
   };
-  templates[10].raw = {raw_child(kPlotList, 11, gff4::kFlagList | gff4::kFlagStruct)};
-  templates[11].raw = {
-      raw_scalar(kPlotGuid, 14),
-      raw_scalar(kPlotFlags1, 4),
-      raw_scalar(kPlotFlags2, 4),
-      raw_scalar(kPlotFlags3, 4),
-      raw_scalar(kPlotFlags4, 4),
+  templates[12].raw = {raw_child(kPlotList, 13, gff4::kFlagList | gff4::kFlagStruct)};
+  templates[13].raw = {
+      raw_scalar(kPlotGuid, 14),  raw_scalar(kPlotFlags1, 4), raw_scalar(kPlotFlags2, 4),
+      raw_scalar(kPlotFlags3, 4), raw_scalar(kPlotFlags4, 4),
   };
-  templates[12] = template_version();
+  templates[14] = template_version();
   return templates;
 }
-
 GffValue build_save_root_values(const SaveGame& save) {
   GffValue root = gv_struct();
   {
     GffValue campaign = gv_struct();
     gv_set(campaign, kCampaignResource, gv_text(save.campaign_resource));
+    GffValue journal = gv_struct();
+    auto append_journal = [](GffValue& list, const SavedJournalEntry& entry) {
+      GffValue item = gv_struct();
+      gv_set(item, kJournalTitle, gv_tlk(entry.title_strref, entry.title));
+      gv_set(item, kJournalText, gv_tlk(entry.text_strref, entry.text));
+      gv_set(item, kJournalParentPlot, gv_text(entry.parent_plot));
+      gv_set(item, kJournalResRef, gv_text(entry.resref));
+      gv_set(item, kJournalAreaTag, gv_text(entry.area_tag));
+      gv_set(item, kJournalQuestCompleted, gv_scalar(entry.completed ? 1 : 0));
+      gv_set(item, kJournalQuestGroup, gv_text(entry.group_name));
+      gv_set(item, kJournalQuestUpdated, gv_scalar(entry.updated ? 1 : 0));
+      gv_set(item, kJournalOfferId, gv_text(entry.offer_id));
+      list.items.push_back(std::move(item));
+    };
+    GffValue active = gv_list();
+    for (const auto& entry : save.journal_active) {
+      append_journal(active, entry);
+    }
+    GffValue completed = gv_list();
+    for (const auto& entry : save.journal_completed) {
+      append_journal(completed, entry);
+    }
+    gv_set(journal, kJournalActiveList, std::move(active));
+    gv_set(journal, kJournalCompleteList, std::move(completed));
+    gv_set(journal, kJournalStoryPlot, gv_text(save.journal_story_plot));
+    gv_set(journal, kJournalStoryText,
+           gv_tlk(save.journal_story_text_strref, save.journal_story_text));
+    gv_set(campaign, kCampaignJournal, std::move(journal));
     gv_set(root, kCampaign, std::move(campaign));
   }
   {
@@ -1180,8 +1251,7 @@ GffValue build_save_root_values(const SaveGame& save) {
         waypoints.items.push_back(std::move(entry));
       }
       gv_set(saved_area, kAreaWaypoints, std::move(waypoints));
-      gv_set(saved_area, kAreaMinCreatureImportance,
-             gv_scalar(area.min_creature_importance));
+      gv_set(saved_area, kAreaMinCreatureImportance, gv_scalar(area.min_creature_importance));
       areas.items.push_back(std::move(saved_area));
     }
     gv_set(root, kAreaList, std::move(areas));
@@ -1191,8 +1261,7 @@ GffValue build_save_root_values(const SaveGame& save) {
     GffValue player = gv_struct();
     gv_set(player, kObjectTemplateResRef, gv_text(save.player.template_resref));
     gv_set(player, kObjectPosition,
-           gv_vector({save.player.position[0], save.player.position[1],
-                      save.player.position[2]}));
+           gv_vector({save.player.position[0], save.player.position[1], save.player.position[2]}));
     gv_set(player, kObjectOrientation,
            gv_vector({save.player.orientation[0], save.player.orientation[1],
                       save.player.orientation[2], save.player.orientation[3]}));
@@ -1230,15 +1299,15 @@ GffValue build_save_root_values(const SaveGame& save) {
       }
       return value;
     };
-    std::sort(ordered.begin(), ordered.end(), [&](const SavedPlotFlag* left,
-                                                 const SavedPlotFlag* right) {
-      const std::string left_key = lower(left->guid);
-      const std::string right_key = lower(right->guid);
-      if (left_key != right_key) {
-        return left_key < right_key;
-      }
-      return left < right;
-    });
+    std::sort(ordered.begin(), ordered.end(),
+              [&](const SavedPlotFlag* left, const SavedPlotFlag* right) {
+                const std::string left_key = lower(left->guid);
+                const std::string right_key = lower(right->guid);
+                if (left_key != right_key) {
+                  return left_key < right_key;
+                }
+                return left < right;
+              });
     for (const SavedPlotFlag* item : ordered) {
       GffValue entry = gv_struct();
       gv_set(entry, kPlotGuid, gv_text(item->guid));
@@ -1268,11 +1337,11 @@ std::vector<std::byte> build_metadata_bytes(const SaveMetadata& metadata) {
   std::vector<GffTemplateDef> templates(1);
   templates[0].raw = {
       raw_scalar(kMetaDescription, 14), raw_scalar(kMetaAreaName, 14),
-      raw_scalar(kMetaTimePlayed, 5),    raw_scalar(kMetaLevel, 5),
-      raw_scalar(kMetaClass, 5),         raw_scalar(kMetaGender, 5),
-      raw_scalar(kMetaRace, 5),          raw_scalar(kMetaBackground, 5),
-      raw_scalar(kMetaName, 14),         raw_scalar(kMetaSaveName, 14),
-      raw_scalar(kMetaModuleList, 14),   raw_scalar(kMetaModuleOverrideList, 14),
+      raw_scalar(kMetaTimePlayed, 5),   raw_scalar(kMetaLevel, 5),
+      raw_scalar(kMetaClass, 5),        raw_scalar(kMetaGender, 5),
+      raw_scalar(kMetaRace, 5),         raw_scalar(kMetaBackground, 5),
+      raw_scalar(kMetaName, 14),        raw_scalar(kMetaSaveName, 14),
+      raw_scalar(kMetaModuleList, 14),  raw_scalar(kMetaModuleOverrideList, 14),
   };
   GffValue root = gv_struct();
   gv_set(root, kMetaDescription, gv_text(metadata.description));
@@ -1349,12 +1418,11 @@ struct PatchContext {
       return;
     }
     const std::size_t offset = static_cast<std::size_t>(target.position) + decl->offset;
-    const std::size_t size = decl->type == 0 || decl->type == 1   ? 1
-                             : decl->type == 2 || decl->type == 3 ? 2
-                             : decl->type == 4 || decl->type == 5 || decl->type == 8
-                                 ? 4
-                             : decl->type == 6 || decl->type == 7 ? 8
-                                                                 : 0;
+    const std::size_t size = decl->type == 0 || decl->type == 1                      ? 1
+                             : decl->type == 2 || decl->type == 3                    ? 2
+                             : decl->type == 4 || decl->type == 5 || decl->type == 8 ? 4
+                             : decl->type == 6 || decl->type == 7                    ? 8
+                                                                                     : 0;
     if (size == 0 || offset + size > buffer.size()) {
       return;
     }
@@ -1369,8 +1437,7 @@ struct PatchContext {
       raw = static_cast<std::uint64_t>(value);
     }
     for (std::size_t index = 0; index < size; ++index) {
-      buffer[offset + index] =
-          static_cast<std::byte>((raw >> (8 * index)) & 0xFFU);
+      buffer[offset + index] = static_cast<std::byte>((raw >> (8 * index)) & 0xFFU);
     }
   }
 
@@ -1392,8 +1459,7 @@ struct PatchContext {
         break;
       }
       for (std::size_t byte = 0; byte < 4; ++byte) {
-        buffer[offset + index * 4 + byte] =
-            static_cast<std::byte>((raw >> (8 * byte)) & 0xFFU);
+        buffer[offset + index * 4 + byte] = static_cast<std::byte>((raw >> (8 * byte)) & 0xFFU);
       }
     }
   }
@@ -1414,8 +1480,7 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
   const auto* player_struct = field_struct(player_section, kPlayerCharChar);
   if (player_struct != nullptr) {
     context.put_floats(*player_struct, kObjectPosition,
-                       {save.player.position[0], save.player.position[1],
-                        save.player.position[2]},
+                       {save.player.position[0], save.player.position[1], save.player.position[2]},
                        3);
     context.put_floats(*player_struct, kObjectOrientation,
                        {save.player.orientation[0], save.player.orientation[1],
@@ -1455,13 +1520,11 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
 
   std::vector<const gff4::Struct4*> raw_areas;
   if (const auto* area_field = field(&root, kAreaList); area_field != nullptr) {
-    if (area_field->value.kind == gff4::ValueKind::struct_value &&
-        area_field->value.structure) {
+    if (area_field->value.kind == gff4::ValueKind::struct_value && area_field->value.structure) {
       const auto& outer = area_field->value.structure;
       if (outer->template_index == -1) {
         for (const auto& entry : outer->fields) {
-          if (entry.value.kind == gff4::ValueKind::struct_value &&
-              entry.value.structure) {
+          if (entry.value.kind == gff4::ValueKind::struct_value && entry.value.structure) {
             raw_areas.push_back(entry.value.structure.get());
           }
         }
@@ -1474,8 +1537,8 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
       }
     }
   }
-  for (std::size_t area_index = 0;
-       area_index < raw_areas.size() && area_index < save.areas.size(); ++area_index) {
+  for (std::size_t area_index = 0; area_index < raw_areas.size() && area_index < save.areas.size();
+       ++area_index) {
     const auto& raw_area = *raw_areas[area_index];
     const auto& saved_area = save.areas[area_index];
     const auto raw_placeables = struct_elements(field(&raw_area, kAreaPlaceables));
@@ -1489,17 +1552,15 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
       context.put_int(raw, kObjectPlot, saved.plot ? 1 : 0);
     }
     const auto raw_creatures = struct_elements(field(&raw_area, kAreaCreatures));
-    for (std::size_t index = 0;
-         index < raw_creatures.size() && index < saved_area.creatures.size(); ++index) {
+    for (std::size_t index = 0; index < raw_creatures.size() && index < saved_area.creatures.size();
+         ++index) {
       const auto& raw = *raw_creatures[index];
       const auto& saved = saved_area.creatures[index];
-      context.put_floats(
-          raw, kObjectPosition,
-          {saved.position[0], saved.position[1], saved.position[2]}, 3);
+      context.put_floats(raw, kObjectPosition,
+                         {saved.position[0], saved.position[1], saved.position[2]}, 3);
       context.put_floats(
           raw, kObjectOrientation,
-          {saved.orientation[0], saved.orientation[1], saved.orientation[2],
-           saved.orientation[3]},
+          {saved.orientation[0], saved.orientation[1], saved.orientation[2], saved.orientation[3]},
           4);
       context.put_int(raw, kObjectActive, saved.active ? 1 : 0);
       context.put_int(raw, kObjectPlot, saved.plot ? 1 : 0);
@@ -1564,30 +1625,27 @@ std::array<std::uint32_t, 4> SaveGame::plot_words(std::string_view guid) const {
 
 std::vector<std::string> SaveGame::canonical_lines() const {
   std::vector<std::string> lines;
-  lines.push_back(join_fields(
-      {"VERSION", std::to_string(version_build), std::to_string(version_internal),
-       cheat_used ? "1" : "0"}));
+  lines.push_back(join_fields({"VERSION", std::to_string(version_build),
+                               std::to_string(version_internal), cheat_used ? "1" : "0"}));
   lines.push_back(join_fields({"CAMPAIGN", campaign_resource}));
-  lines.push_back(join_fields({"PARTY", std::to_string(party_leader_id),
-                               std::to_string(selected_character_id), std::to_string(money),
-                               std::to_string(plot_flags.size()),
-                               std::to_string(unread_codex.size()),
-                               std::to_string(extra_area_count)}));
-  lines.push_back(join_fields(
-      {"PLAYER", player.template_resref, format_floats3(player.position),
-       format_floats4(player.orientation), std::to_string(player.object_id), player.name,
-       std::to_string(player.name_strref), player.active ? "1" : "0",
-       std::to_string(player.appearance_type), std::to_string(player.appearance_gender),
-       player.appearance_morph_name, player.sound_set, format_double(player.map_zoom),
-       std::to_string(player.map_legend), std::to_string(player.time_played)}));
+  lines.push_back(
+      join_fields({"PARTY", std::to_string(party_leader_id), std::to_string(selected_character_id),
+                   std::to_string(money), std::to_string(plot_flags.size()),
+                   std::to_string(unread_codex.size()), std::to_string(extra_area_count)}));
+  lines.push_back(
+      join_fields({"PLAYER", player.template_resref, format_floats3(player.position),
+                   format_floats4(player.orientation), std::to_string(player.object_id),
+                   player.name, std::to_string(player.name_strref), player.active ? "1" : "0",
+                   std::to_string(player.appearance_type), std::to_string(player.appearance_gender),
+                   player.appearance_morph_name, player.sound_set, format_double(player.map_zoom),
+                   std::to_string(player.map_legend), std::to_string(player.time_played)}));
   if (metadata.has_value()) {
     const auto& meta = *metadata;
     lines.push_back(join_fields(
         {"META", meta.description, meta.area_name, std::to_string(meta.time_played),
-         std::to_string(meta.level), std::to_string(meta.class_id),
-         std::to_string(meta.gender), std::to_string(meta.race),
-         std::to_string(meta.background), meta.name, meta.save_name, meta.module_list,
-         meta.module_override_list}));
+         std::to_string(meta.level), std::to_string(meta.class_id), std::to_string(meta.gender),
+         std::to_string(meta.race), std::to_string(meta.background), meta.name, meta.save_name,
+         meta.module_list, meta.module_override_list}));
   }
   std::vector<const SavedPlotFlag*> sorted_plots;
   sorted_plots.reserve(plot_flags.size());
@@ -1600,8 +1658,7 @@ std::vector<std::string> SaveGame::canonical_lines() const {
             });
   for (const auto* entry : sorted_plots) {
     lines.push_back(join_fields({"PLOT", entry->guid, std::to_string(entry->words[0]),
-                                 std::to_string(entry->words[1]),
-                                 std::to_string(entry->words[2]),
+                                 std::to_string(entry->words[1]), std::to_string(entry->words[2]),
                                  std::to_string(entry->words[3])}));
   }
   std::vector<std::string> sorted_codex = unread_codex;
@@ -1609,28 +1666,44 @@ std::vector<std::string> SaveGame::canonical_lines() const {
   for (const auto& entry : sorted_codex) {
     lines.push_back(join_fields({"CODEX", entry}));
   }
-  for (const auto& area : areas) {
+  auto append_journal = [&lines](bool completed, const SavedJournalEntry& entry) {
     lines.push_back(join_fields(
-        {"AREA", area.resref, std::to_string(area.object_id),
-         std::to_string(area.placeables.size()), std::to_string(area.creatures.size()),
-         std::to_string(area.waypoints.size()), std::to_string(area.trigger_count),
-         std::to_string(area.sound_count), std::to_string(area.min_creature_importance),
-         join_ints(area.area_map), join_ints(area.rooms_viewed)}));
+        {"JOURNAL", completed ? "1" : "0", entry.resref, std::to_string(entry.title_strref),
+         entry.title, std::to_string(entry.text_strref), entry.text, entry.parent_plot,
+         entry.area_tag, entry.offer_id, entry.group_name, entry.updated ? "1" : "0"}));
+  };
+  for (const auto& entry : journal_active) {
+    append_journal(false, entry);
+  }
+  for (const auto& entry : journal_completed) {
+    append_journal(true, entry);
+  }
+  if (!journal_story_plot.empty() || !journal_story_text.empty()) {
+    lines.push_back(join_fields({"STORY", journal_story_plot,
+                                 std::to_string(journal_story_text_strref), journal_story_text}));
+  }
+  for (const auto& area : areas) {
+    lines.push_back(
+        join_fields({"AREA", area.resref, std::to_string(area.object_id),
+                     std::to_string(area.placeables.size()), std::to_string(area.creatures.size()),
+                     std::to_string(area.waypoints.size()), std::to_string(area.trigger_count),
+                     std::to_string(area.sound_count), std::to_string(area.min_creature_importance),
+                     join_ints(area.area_map), join_ints(area.rooms_viewed)}));
     for (const auto& placeable : area.placeables) {
-      lines.push_back(join_fields(
-          {"PLACEABLE", placeable.template_resref, format_floats3(placeable.position),
-           format_floats4(placeable.orientation), std::to_string(placeable.object_id),
-           std::to_string(placeable.state), placeable.usable ? "1" : "0",
-           placeable.active ? "1" : "0", placeable.tag, placeable.plot ? "1" : "0"}));
+      lines.push_back(
+          join_fields({"PLACEABLE", placeable.template_resref, format_floats3(placeable.position),
+                       format_floats4(placeable.orientation), std::to_string(placeable.object_id),
+                       std::to_string(placeable.state), placeable.usable ? "1" : "0",
+                       placeable.active ? "1" : "0", placeable.tag, placeable.plot ? "1" : "0"}));
     }
     for (const auto& creature : area.creatures) {
-      lines.push_back(join_fields(
-          {"CREATURE", creature.template_resref, format_floats3(creature.position),
-           format_floats4(creature.orientation), std::to_string(creature.object_id),
-           creature.active ? "1" : "0", creature.tag, creature.plot ? "1" : "0",
-           std::to_string(creature.health), std::to_string(creature.max_health),
-           std::to_string(creature.rank), std::to_string(creature.group_id),
-           std::to_string(creature.team_id)}));
+      lines.push_back(
+          join_fields({"CREATURE", creature.template_resref, format_floats3(creature.position),
+                       format_floats4(creature.orientation), std::to_string(creature.object_id),
+                       creature.active ? "1" : "0", creature.tag, creature.plot ? "1" : "0",
+                       std::to_string(creature.health), std::to_string(creature.max_health),
+                       std::to_string(creature.rank), std::to_string(creature.group_id),
+                       std::to_string(creature.team_id)}));
     }
     for (const auto& waypoint : area.waypoints) {
       lines.push_back(join_fields(
@@ -1744,17 +1817,15 @@ std::vector<SaveSlotInfo> discover_save_slots(const std::filesystem::path& docum
       slot.character_folder = folder;
       slot.save_folder = save_dir.filename().string();
       slot.save_path = save_path;
-      slot.has_character_xml =
-          character.has_value() && !xml_path.empty() &&
-          std::filesystem::is_regular_file(xml_path, error);
+      slot.has_character_xml = character.has_value() && !xml_path.empty() &&
+                               std::filesystem::is_regular_file(xml_path, error);
       slot.character = character;
       const auto meta_path = std::filesystem::path(save_path.string() + ".met");
       if (std::filesystem::is_regular_file(meta_path, error)) {
         slot.metadata_path = meta_path.string();
         try {
           slot.metadata =
-              SaveMetadata::parse_bytes(read_file(meta_path, "save metadata"),
-                                       meta_path.string());
+              SaveMetadata::parse_bytes(read_file(meta_path, "save metadata"), meta_path.string());
         } catch (const std::exception&) {
           slot.metadata.reset();
         }
@@ -1880,33 +1951,31 @@ std::vector<std::string> discovery_canonical_lines(const std::vector<SaveSlotInf
         }
       }
     }
-    lines.push_back(join_fields(
-        {"CHARACTER", folder, has_xml ? "1" : "0",
-         has_xml && xml != nullptr ? xml->name : fallback_name,
-         std::to_string(has_xml && xml != nullptr ? xml->race : 0),
-         std::to_string(has_xml && xml != nullptr ? xml->class_id : 0),
-         std::to_string(has_xml && xml != nullptr ? xml->gender : 0),
-         std::to_string(has_xml && xml != nullptr ? xml->origin : 0),
-         has_xml && xml != nullptr ? xml->area : std::string(),
-         has_xml && xml != nullptr ? xml->sound_set : std::string(),
-         std::to_string(has_xml && xml != nullptr ? xml->level : 0),
-         std::to_string(has_xml && xml != nullptr ? xml->xp : 0),
-         std::to_string(has_xml && xml != nullptr ? xml->xp_needed : 0),
-         has_xml && xml != nullptr ? xml->platform : std::string()}));
+    lines.push_back(join_fields({"CHARACTER", folder, has_xml ? "1" : "0",
+                                 has_xml && xml != nullptr ? xml->name : fallback_name,
+                                 std::to_string(has_xml && xml != nullptr ? xml->race : 0),
+                                 std::to_string(has_xml && xml != nullptr ? xml->class_id : 0),
+                                 std::to_string(has_xml && xml != nullptr ? xml->gender : 0),
+                                 std::to_string(has_xml && xml != nullptr ? xml->origin : 0),
+                                 has_xml && xml != nullptr ? xml->area : std::string(),
+                                 has_xml && xml != nullptr ? xml->sound_set : std::string(),
+                                 std::to_string(has_xml && xml != nullptr ? xml->level : 0),
+                                 std::to_string(has_xml && xml != nullptr ? xml->xp : 0),
+                                 std::to_string(has_xml && xml != nullptr ? xml->xp_needed : 0),
+                                 has_xml && xml != nullptr ? xml->platform : std::string()}));
     for (const auto* slot : entries) {
       const auto* metadata = slot->metadata ? &*slot->metadata : nullptr;
-      lines.push_back(join_fields(
-          {"SLOT", folder, slot->save_folder, has_xml ? "1" : "0",
-           slot->metadata_path.has_value() ? "1" : "0",
-           metadata != nullptr ? metadata->area_name : std::string(),
-           metadata != nullptr ? metadata->name : std::string(),
-           std::to_string(metadata != nullptr ? metadata->time_played : 0),
-           std::to_string(metadata != nullptr ? metadata->level : 0),
-           std::to_string(metadata != nullptr ? metadata->class_id : 0),
-           std::to_string(metadata != nullptr ? metadata->gender : 0),
-           std::to_string(metadata != nullptr ? metadata->race : 0),
-           std::to_string(metadata != nullptr ? metadata->background : 0),
-           metadata != nullptr ? metadata->save_name : std::string()}));
+      lines.push_back(join_fields({"SLOT", folder, slot->save_folder, has_xml ? "1" : "0",
+                                   slot->metadata_path.has_value() ? "1" : "0",
+                                   metadata != nullptr ? metadata->area_name : std::string(),
+                                   metadata != nullptr ? metadata->name : std::string(),
+                                   std::to_string(metadata != nullptr ? metadata->time_played : 0),
+                                   std::to_string(metadata != nullptr ? metadata->level : 0),
+                                   std::to_string(metadata != nullptr ? metadata->class_id : 0),
+                                   std::to_string(metadata != nullptr ? metadata->gender : 0),
+                                   std::to_string(metadata != nullptr ? metadata->race : 0),
+                                   std::to_string(metadata != nullptr ? metadata->background : 0),
+                                   metadata != nullptr ? metadata->save_name : std::string()}));
     }
   }
   return lines;
@@ -1939,8 +2008,7 @@ ProfileData read_profile(const std::filesystem::path& path) {
   if (offers != nullptr) {
     if (offers->value.kind == gff4::ValueKind::list) {
       profile.offer_count = offers->value.list.size();
-    } else if (offers->value.kind == gff4::ValueKind::struct_value &&
-               offers->value.structure) {
+    } else if (offers->value.kind == gff4::ValueKind::struct_value && offers->value.structure) {
       profile.offer_count = offers->value.structure->template_index == -1
                                 ? offers->value.structure->fields.size()
                                 : 1;

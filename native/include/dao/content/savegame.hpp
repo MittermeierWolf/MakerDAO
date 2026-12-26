@@ -112,6 +112,20 @@ struct SavedArea {
   std::int32_t min_creature_importance = 0;
 };
 
+struct SavedJournalEntry {
+  std::string resref;
+  std::string title;
+  std::uint32_t title_strref = 0;
+  std::string text;
+  std::uint32_t text_strref = 0;
+  std::string parent_plot;
+  std::string area_tag;
+  std::string offer_id;
+  bool completed = false;
+  std::string group_name;
+  bool updated = false;
+};
+
 struct SaveGame {
   std::int32_t version_build = 0;
   std::int32_t version_internal = 0;
@@ -126,6 +140,11 @@ struct SaveGame {
   std::vector<std::string> unread_codex;
   std::optional<SaveMetadata> metadata;
   std::size_t extra_area_count = 0;
+  std::vector<SavedJournalEntry> journal_active;
+  std::vector<SavedJournalEntry> journal_completed;
+  std::string journal_story_plot;
+  std::string journal_story_text;
+  std::uint32_t journal_story_text_strref = 0;
 
   [[nodiscard]] const SavedArea& area() const;
   [[nodiscard]] std::array<std::uint32_t, 4> plot_words(std::string_view guid) const;
@@ -135,9 +154,9 @@ struct SaveGame {
 [[nodiscard]] SaveGame parse_save_bytes(std::span<const std::byte> data,
                                         std::optional<SaveMetadata> metadata = std::nullopt,
                                         std::string source = {});
-[[nodiscard]] SaveGame read_save(const std::filesystem::path& save_path,
-                                 const std::optional<std::filesystem::path>& metadata_path =
-                                     std::nullopt);
+[[nodiscard]] SaveGame read_save(
+    const std::filesystem::path& save_path,
+    const std::optional<std::filesystem::path>& metadata_path = std::nullopt);
 
 /// Patch gameplay values from ``save`` into an existing GFF4 save byte buffer.
 /// Keeps the base save's templates/layout and all untouched fields; a model
@@ -213,8 +232,7 @@ struct SaveSlotInfo {
   std::optional<SaveMetadata> metadata;
 };
 
-[[nodiscard]] std::vector<SaveSlotInfo> discover_save_slots(
-    const std::filesystem::path& documents);
+[[nodiscard]] std::vector<SaveSlotInfo> discover_save_slots(const std::filesystem::path& documents);
 [[nodiscard]] std::vector<std::string> discovery_canonical_lines(
     const std::vector<SaveSlotInfo>& slots);
 

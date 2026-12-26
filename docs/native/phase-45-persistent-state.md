@@ -186,6 +186,7 @@ explicit.
 
 - Plot scripts for flags >127 are not evaluated; only host-computed values.
 - Runtime journal/codex/destination side effects of `SetPlotFlag`/
-  `SetStoryPlot` are modelled in memory (phase 65); save serialization and the
-  journal UI remain open.
+  `SetStoryPlot` are modelled in memory (phase 65); active/completed journal
+  entries and story text serialize/restore in from-scratch saves (phase 66),
+  while patch-save resizing and the journal UI remain open.
 - Save/load of the running area is still to do.

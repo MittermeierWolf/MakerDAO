@@ -186,6 +186,37 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
     for (const auto& saved_plot : loaded_save->plot_flags) {
       plot_state->words[lower_text(saved_plot.guid)] = saved_plot.words;
     }
+    auto restore_journal = [&plot_state](
+                               const std::vector<dao::content::SavedJournalEntry>& entries,
+                               std::vector<dao::content::JournalEntry>& target, bool completed) {
+      for (const auto& saved : entries) {
+        dao::content::JournalEntry entry;
+        entry.resref = saved.resref;
+        entry.title = saved.title;
+        entry.title_strref = saved.title_strref;
+        entry.text = saved.text;
+        entry.text_strref = saved.text_strref;
+        entry.parent_plot = saved.parent_plot;
+        entry.area_tag = saved.area_tag;
+        entry.offer_id = saved.offer_id;
+        entry.group_name = saved.group_name;
+        entry.completed = completed || saved.completed;
+        entry.updated = saved.updated;
+        target.push_back(std::move(entry));
+      }
+    };
+    restore_journal(loaded_save->journal_active, plot_state->journal.active, false);
+    restore_journal(loaded_save->journal_completed, plot_state->journal.completed, true);
+    plot_state->journal.story_plot = loaded_save->journal_story_plot;
+    plot_state->journal.story_text = loaded_save->journal_story_text;
+    plot_state->journal.story_text_strref = loaded_save->journal_story_text_strref;
+    for (const auto& codex_name : loaded_save->unread_codex) {
+      dao::content::CodexEntry entry;
+      entry.resref = codex_name;
+      entry.updated = true;
+      entry.unread = true;
+      plot_state->journal.codex.push_back(std::move(entry));
+    }
   }
   if (session_plots != nullptr) {
     for (const auto& [guid, words] : *session_plots) {
