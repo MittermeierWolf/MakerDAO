@@ -44,13 +44,14 @@ constexpr int kRowHeight = static_cast<int>(save_layout::kRowHeight);
 constexpr int kVisibleRows = save_layout::kVisibleRows;
 
 std::string clean_text(std::string value) {
-  while (!value.empty() && (value.back() == '\0' || value.back() == '\r' || value.back() == '\n' ||
-                            value.back() == ' ')) {
+  while (!value.empty() && (value.back() == '\0' || value.back() == '\r' ||
+                            value.back() == '\n' || value.back() == ' ')) {
     value.pop_back();
   }
   std::size_t start = 0;
-  while (start < value.size() && (value[start] == '\0' || value[start] == '\r' ||
-                                  value[start] == '\n' || value[start] == ' ')) {
+  while (start < value.size() &&
+         (value[start] == '\0' || value[start] == '\r' || value[start] == '\n' ||
+          value[start] == ' ')) {
     ++start;
   }
   return value.substr(start);
@@ -72,7 +73,8 @@ std::string format_file_mtime(const std::filesystem::path& path) {
     return {};
   }
   const auto adjusted = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-      file_time - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+      file_time - std::filesystem::file_time_type::clock::now() +
+      std::chrono::system_clock::now());
   const std::time_t time = std::chrono::system_clock::to_time_t(adjusted);
   const std::tm local = dao::platform::local_time(time);
   // DateTimeLocalization en-us 0xa2 row 1: "[12h]:[mm] [AM/PM], [d]/[M]/[yyyy]".
@@ -80,18 +82,17 @@ std::string format_file_mtime(const std::filesystem::path& path) {
   const int hour12 = local.tm_hour % 12 == 0 ? 12 : local.tm_hour % 12;
   const char* meridiem = local.tm_hour < 12 ? "AM" : "PM";
   char buffer[64];
-  std::snprintf(buffer, sizeof(buffer), "%d:%02d %s, %d/%d/%d", hour12, local.tm_min, meridiem,
-                local.tm_mday, local.tm_mon + 1, local.tm_year + 1900);
+  std::snprintf(buffer, sizeof(buffer), "%d:%02d %s, %d/%d/%d", hour12, local.tm_min,
+                meridiem, local.tm_mday, local.tm_mon + 1, local.tm_year + 1900);
   return buffer;
 }
 
-std::string slot_display_label(const dao::content::SaveSlotInfo& slot, const std::string& area) {
+std::string slot_display_label(const dao::content::SaveSlotInfo& slot,
+                               const std::string& area) {
   const std::string& folder = slot.save_folder;
   const auto underscore = folder.find('_');
-  const std::string prefix =
-      underscore == std::string::npos ? folder : folder.substr(0, underscore);
-  std::string number =
-      underscore == std::string::npos ? std::string() : folder.substr(underscore + 1);
+  const std::string prefix = underscore == std::string::npos ? folder : folder.substr(0, underscore);
+  std::string number = underscore == std::string::npos ? std::string() : folder.substr(underscore + 1);
   if (!number.empty() && !std::all_of(number.begin(), number.end(),
                                       [](unsigned char c) { return std::isdigit(c) != 0; })) {
     number.clear();
@@ -145,7 +146,8 @@ SaveMenuImage read_image(const std::filesystem::path& directory, const std::stri
 std::unique_ptr<FontFace> load_serif_face(int pixel_height) {
   for (const char* candidate :
        {"/usr/share/fonts/noto/NotoSerif-Regular.ttf",
-        "/usr/share/fonts/noto/NotoSerif-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+        "/usr/share/fonts/noto/NotoSerif-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSerif.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
         "/usr/share/fonts/liberation/LiberationSerif-Regular.ttf"}) {
     if (std::filesystem::exists(candidate)) {
@@ -195,24 +197,24 @@ void blend_pixel(std::vector<std::uint8_t>& canvas, int width, int height, int x
   }
   if (dest_alpha >= 1.0) {
     for (int channel = 0; channel < 3; ++channel) {
-      pixel[channel] = static_cast<std::uint8_t>(pixel[channel] * (1.0 - source_alpha) +
-                                                 colour[channel] * source_alpha + 0.5);
+      pixel[channel] = static_cast<std::uint8_t>(
+          pixel[channel] * (1.0 - source_alpha) + colour[channel] * source_alpha + 0.5);
     }
     pixel[3] = 255;
     return;
   }
   const double out_alpha = source_alpha + dest_alpha * (1.0 - source_alpha);
   for (int channel = 0; channel < 3; ++channel) {
-    const double value =
-        (colour[channel] * source_alpha + pixel[channel] * dest_alpha * (1.0 - source_alpha)) /
-        out_alpha;
+    const double value = (colour[channel] * source_alpha +
+                          pixel[channel] * dest_alpha * (1.0 - source_alpha)) /
+                         out_alpha;
     pixel[channel] = static_cast<std::uint8_t>(std::clamp(value, 0.0, 255.0) + 0.5);
   }
   pixel[3] = static_cast<std::uint8_t>(std::clamp(out_alpha * 255.0, 0.0, 255.0) + 0.5);
 }
 
-void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y, int w, int h,
-               const std::uint8_t colour[4]) {
+void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y, int w,
+               int h, const std::uint8_t colour[4]) {
   for (int row = std::max(0, y); row < std::min(height, y + h); ++row) {
     for (int column = std::max(0, x); column < std::min(width, x + w); ++column) {
       blend_pixel(canvas, width, height, column, row, colour, 1.0);
@@ -259,7 +261,8 @@ void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int ds
       }
       const int x_start = std::max(0, -dst_x);
       const int x_end = std::min(source_w, width - dst_x);
-      const std::uint8_t* source_row = source + static_cast<std::size_t>(y) * source_w * 4;
+      const std::uint8_t* source_row =
+          source + static_cast<std::size_t>(y) * source_w * 4;
       std::uint8_t* target_row =
           canvas.data() + (static_cast<std::size_t>(target_y) * width + dst_x) * 4;
       for (int x = x_start; x < x_end; ++x) {
@@ -341,8 +344,9 @@ void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int ds
         continue;
       }
       for (int channel = 0; channel < 3; ++channel) {
-        const double value =
-            (channels[channel] * alpha + pixel[channel] * dest_alpha * (1.0 - alpha)) / out_alpha;
+        const double value = (channels[channel] * alpha +
+                              pixel[channel] * dest_alpha * (1.0 - alpha)) /
+                             out_alpha;
         pixel[channel] = static_cast<std::uint8_t>(std::clamp(value, 0.0, 255.0) + 0.5);
       }
       pixel[3] = static_cast<std::uint8_t>(std::clamp(out_alpha * 255.0, 0.0, 255.0) + 0.5);
@@ -388,9 +392,9 @@ std::vector<std::string> wrap_text(const FontFace& face, std::string_view text, 
   std::size_t line_start = 0;
   while (line_start <= text.size()) {
     const std::size_t newline = text.find('\n', line_start);
-    const std::string_view paragraph = newline == std::string_view::npos
-                                           ? text.substr(line_start)
-                                           : text.substr(line_start, newline - line_start);
+    const std::string_view paragraph =
+        newline == std::string_view::npos ? text.substr(line_start)
+                                          : text.substr(line_start, newline - line_start);
     std::string line;
     std::size_t position = 0;
     while (position < paragraph.size()) {
@@ -425,8 +429,8 @@ std::vector<std::string> wrap_text(const FontFace& face, std::string_view text, 
   return lines;
 }
 
-std::optional<std::vector<std::uint8_t>> read_screenshot(const std::filesystem::path& path,
-                                                         int& width, int& height) {
+std::optional<std::vector<std::uint8_t>> read_screenshot(
+    const std::filesystem::path& path, int& width, int& height) {
   if (path.empty()) {
     return std::nullopt;
   }
@@ -435,7 +439,8 @@ std::optional<std::vector<std::uint8_t>> read_screenshot(const std::filesystem::
     auto rgba = dao::render::decode_rgba8(dds);
     width = static_cast<int>(dds.header.width);
     height = static_cast<int>(dds.header.height);
-    if (width <= 0 || height <= 0 || rgba.size() < static_cast<std::size_t>(width) * height * 4) {
+    if (width <= 0 || height <= 0 ||
+        rgba.size() < static_cast<std::size_t>(width) * height * 4) {
       return std::nullopt;
     }
     return rgba;
@@ -526,7 +531,8 @@ void SaveMenuState::populate(const std::vector<dao::content::SaveSlotInfo>& slot
               [](const SaveMenuSlot& left, const SaveMenuSlot& right) {
                 std::error_code left_error;
                 std::error_code right_error;
-                const auto left_time = std::filesystem::last_write_time(left.save_path, left_error);
+                const auto left_time =
+                    std::filesystem::last_write_time(left.save_path, left_error);
                 const auto right_time =
                     std::filesystem::last_write_time(right.save_path, right_error);
                 if (left_error || right_error) {
@@ -544,7 +550,8 @@ void SaveMenuState::populate(const std::vector<dao::content::SaveSlotInfo>& slot
 void SaveMenuState::populate_for_save(const std::vector<dao::content::SaveSlotInfo>& slots,
                                       const std::string& character_folder,
                                       const std::string& character_name,
-                                      const std::string& area_name, std::uint32_t time_played) {
+                                      const std::string& area_name,
+                                      std::uint32_t time_played) {
   mode = SaveMenuMode::Save;
   groups.clear();
   character_index = 0;
@@ -571,8 +578,10 @@ void SaveMenuState::populate_for_save(const std::vector<dao::content::SaveSlotIn
     entry.label = slot_display_label(slot, area);
     entry.area = area;
     entry.story = slot.metadata ? clean_text(slot.metadata->description) : std::string();
-    entry.time_played = static_cast<std::uint32_t>(slot.metadata ? slot.metadata->time_played : 0);
-    entry.character_name = slot.metadata ? clean_text(slot.metadata->name) : group.character_name;
+    entry.time_played =
+        static_cast<std::uint32_t>(slot.metadata ? slot.metadata->time_played : 0);
+    entry.character_name =
+        slot.metadata ? clean_text(slot.metadata->name) : group.character_name;
     entry.last_played = format_file_mtime(slot.save_path);
     entry.save_path = slot.save_path;
     const auto screenshot = slot.save_path.parent_path() / "screen.dds";
@@ -581,20 +590,22 @@ void SaveMenuState::populate_for_save(const std::vector<dao::content::SaveSlotIn
     }
     existing.push_back(std::move(entry));
   }
-  std::sort(
-      existing.begin(), existing.end(), [](const SaveMenuSlot& left, const SaveMenuSlot& right) {
-        std::error_code left_error;
-        std::error_code right_error;
-        const auto left_time = std::filesystem::last_write_time(left.save_path, left_error);
-        const auto right_time = std::filesystem::last_write_time(right.save_path, right_error);
-        if (left_error || right_error) {
-          return left.save_path < right.save_path;
-        }
-        if (left_time != right_time) {
-          return left_time > right_time;
-        }
-        return left.save_path < right.save_path;
-      });
+  std::sort(existing.begin(), existing.end(),
+            [](const SaveMenuSlot& left, const SaveMenuSlot& right) {
+              std::error_code left_error;
+              std::error_code right_error;
+              const auto left_time =
+                  std::filesystem::last_write_time(left.save_path, left_error);
+              const auto right_time =
+                  std::filesystem::last_write_time(right.save_path, right_error);
+              if (left_error || right_error) {
+                return left.save_path < right.save_path;
+              }
+              if (left_time != right_time) {
+                return left_time > right_time;
+              }
+              return left.save_path < right.save_path;
+            });
   for (auto& entry : existing) {
     group.slots.push_back(std::move(entry));
   }
@@ -662,13 +673,15 @@ SaveMenuRenderer::~SaveMenuRenderer() = default;
 SaveMenuRenderer::SaveMenuRenderer(SaveMenuRenderer&&) noexcept = default;
 SaveMenuRenderer& SaveMenuRenderer::operator=(SaveMenuRenderer&&) noexcept = default;
 
-bool SaveMenuRenderer::ready() const { return impl_ != nullptr && impl_->art_ready; }
+bool SaveMenuRenderer::ready() const {
+  return impl_ != nullptr && impl_->art_ready;
+}
 
 void SaveMenuRenderer::render(
     std::vector<std::uint8_t>& canvas, int width, int height, const SaveMenuState& state,
     const std::function<std::string(std::uint32_t, std::string_view)>& localize,
-    const std::vector<std::uint8_t>* backdrop, int backdrop_width, int backdrop_height,
-    bool overlay) const {
+    const std::vector<std::uint8_t>* backdrop, int backdrop_width,
+    int backdrop_height, bool overlay) const {
   if (impl_ == nullptr || canvas.size() < static_cast<std::size_t>(width) * height * 4) {
     return;
   }
@@ -702,7 +715,8 @@ void SaveMenuRenderer::render(
     // retail Load Game shot is almost black around the interface.
     for (std::size_t i = 0; i + 3 < canvas.size(); i += 4) {
       for (int channel = 0; channel < 3; ++channel) {
-        canvas[i + channel] = static_cast<std::uint8_t>(canvas[i + channel] * 0.30);
+        canvas[i + channel] =
+            static_cast<std::uint8_t>(canvas[i + channel] * 0.30);
       }
       canvas[i + 3] = 255;
     }
@@ -757,17 +771,20 @@ void SaveMenuRenderer::render(
         // Down_mc frame 1 shows char24 (SaveLoad_I16, 500x28, alpha 0.801)
         // at bu_savefile_m local (0,1).
         blit_image(canvas, width, height, px(kListX), py(row_y + 1), ps(kListWidth),
-                   ps(save_layout::kRowHighlightHeight), impl_->art.highlight.rgba.data(),
-                   impl_->art.highlight.width, impl_->art.highlight.height);
+                   ps(save_layout::kRowHighlightHeight), impl_->art.highlight.rgba.data(), impl_->art.highlight.width,
+                   impl_->art.highlight.height);
       }
       if (impl_->button_face) {
-        const std::string label = slot.is_new_save ? text(336242, "New Save") : slot.label;
+        const std::string label =
+            slot.is_new_save ? text(336242, "New Save") : slot.label;
         const int text_width = impl_->button_face->text_width(label);
         // module_bu_txt TextField 25: bounds (-2,-2,498,23.6), align right;
         // placed at item-local (1.9, 2) -> right edge x=500, top y=2.
         const int x = px(kListX + kListWidth) - text_width;
-        const int baseline = py(row_y + save_layout::kRowTextTop) + impl_->button_face->ascent();
-        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x, baseline, kGold);
+        const int baseline =
+            py(row_y + save_layout::kRowTextTop) + impl_->button_face->ascent();
+        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x, baseline,
+                           kGold);
       }
     }
     if (slots->empty() && impl_->button_face) {
@@ -799,12 +816,14 @@ void SaveMenuRenderer::render(
                impl_->art.default_screenshot.rgba.data(), impl_->art.default_screenshot.width,
                impl_->art.default_screenshot.height);
   }
-  draw_line(canvas, width, height, shot_x - 1, shot_y - 1, shot_x + shot_w, shot_y - 1, kBorder);
-  draw_line(canvas, width, height, shot_x - 1, shot_y + shot_h, shot_x + shot_w, shot_y + shot_h,
+  draw_line(canvas, width, height, shot_x - 1, shot_y - 1, shot_x + shot_w, shot_y - 1,
             kBorder);
-  draw_line(canvas, width, height, shot_x - 1, shot_y - 1, shot_x - 1, shot_y + shot_h, kBorder);
-  draw_line(canvas, width, height, shot_x + shot_w, shot_y - 1, shot_x + shot_w, shot_y + shot_h,
+  draw_line(canvas, width, height, shot_x - 1, shot_y + shot_h, shot_x + shot_w,
+            shot_y + shot_h, kBorder);
+  draw_line(canvas, width, height, shot_x - 1, shot_y - 1, shot_x - 1, shot_y + shot_h,
             kBorder);
+  draw_line(canvas, width, height, shot_x + shot_w, shot_y - 1, shot_x + shot_w,
+            shot_y + shot_h, kBorder);
 
   // Header/PlayerName/divider rules and metadata table.
   if (impl_->body_face) {
@@ -832,7 +851,8 @@ void SaveMenuRenderer::render(
                        py(label_y[0]) + impl_->body_face->ascent(), kGold);
     draw_text_shadowed(canvas, width, height, *impl_->body_face, time_label, px(527),
                        py(label_y[1]) + impl_->body_face->ascent(), kGold);
-    const bool show_last = !save_mode || (selected != nullptr && !selected->last_played.empty());
+    const bool show_last =
+        !save_mode || (selected != nullptr && !selected->last_played.empty());
     if (show_last) {
       draw_text_shadowed(canvas, width, height, *impl_->body_face, last_label, px(527),
                          py(label_y[2]) + impl_->body_face->ascent(), kGold);
@@ -846,8 +866,8 @@ void SaveMenuRenderer::render(
         }
         const int width_px = impl_->body_face->text_width(values[index]);
         draw_text_shadowed(canvas, width, height, *impl_->body_face, values[index],
-                           px(939) - width_px, py(label_y[index]) + impl_->body_face->ascent(),
-                           kGold);
+                           px(939) - width_px,
+                           py(label_y[index]) + impl_->body_face->ascent(), kGold);
       }
       if (!save_mode && !selected->story.empty()) {
         // StoryText_mc at DetailsData (9,296.75)+(0,83.25) -> (526,455);
@@ -871,19 +891,20 @@ void SaveMenuRenderer::render(
   // Title: LoadHeader_mc (617,25) / field char197 at (2,2) bounds (-2..320.4),
   // align right -> right edge 939.4, top 25.
   if (impl_->title_face) {
-    const std::string title = save_mode ? text(336194, "Save Game") : text(169422, "Load Game");
+    const std::string title =
+        save_mode ? text(336194, "Save Game") : text(169422, "Load Game");
     const int width_px = impl_->title_face->text_width(title);
     draw_text_shadowed(canvas, width, height, *impl_->title_face, title, px(939) - width_px,
                        py(25) + impl_->title_face->ascent(), kGold);
   }
 
   // ButtonGroup geometry from the movie's button rollover shapes.
-  const auto draw_button = [&](double x, double y, double w, double h, const SaveMenuImage& image,
-                               const std::string& label, const std::uint8_t* colour,
-                               bool dimmed = false) {
+  const auto draw_button = [&](double x, double y, double w, double h,
+                               const SaveMenuImage& image, const std::string& label,
+                               const std::uint8_t* colour, bool dimmed = false) {
     if (image.valid()) {
-      blit_image(canvas, width, height, px(x), py(y), ps(w), ps(h), image.rgba.data(), image.width,
-                 image.height);
+      blit_image(canvas, width, height, px(x), py(y), ps(w), ps(h), image.rgba.data(),
+                 image.width, image.height);
     } else {
       fill_rect(canvas, width, height, px(x), py(y), ps(w), ps(h), kButtonFill);
       draw_line(canvas, width, height, px(x), py(y), px(x + w), py(y), kGoldSoft);
@@ -895,16 +916,16 @@ void SaveMenuRenderer::render(
     if (impl_->button_face) {
       const int text_width = impl_->button_face->text_width(label);
       const int x_text = px(x + w / 2.0) - text_width / 2;
-      const int baseline =
-          py(y) + (ps(h) - impl_->button_face->line_height()) / 2 + impl_->button_face->ascent();
+      const int baseline = py(y) + (ps(h) - impl_->button_face->line_height()) / 2 +
+                           impl_->button_face->ascent();
       draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text, baseline,
                          colour);
     }
   };
   if (!save_mode) {
     // SelectHeroButton_mc (92,619) 400x51.
-    draw_button(92, 619, 400, 51, impl_->art.button, text(336195, "Switch Character") + " ...",
-                kGold);
+    draw_button(92, 619, 400, 51, impl_->art.button,
+                text(336195, "Switch Character") + " ...", kGold);
   }
   // SaveButton_mc clip origin (601,622)/LoadButton (600,622), rollover art
   // shape 221 placed at (-67,-3) -> Save (534,619), Load (533,619).

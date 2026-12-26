@@ -58,8 +58,8 @@ inline int glyph_count() { return static_cast<int>(sizeof(kGlyphs) / sizeof(kGly
 /// ``x``/``y`` are pixels from the top-left of a ``viewport_width`` x ``viewport_height``
 /// frame; the math mirrors the projection the backends use (NDC +y is up), so the same
 /// mesh lands in the same place on the software and Vulkan paths.
-inline void append_text(render::MeshData& mesh, std::string_view text, int x, int y, int scale,
-                        int viewport_width, int viewport_height) {
+inline void append_text(render::MeshData& mesh, std::string_view text, int x, int y,
+                        int scale, int viewport_width, int viewport_height) {
   if (viewport_width <= 0 || viewport_height <= 0 || scale <= 0) {
     return;
   }
@@ -126,6 +126,7 @@ inline void append_text(render::MeshData& mesh, std::string_view text, int x, in
   }
 }
 
+
 /// Text scale for a viewport: one HUD pixel per 480 lines, so 1080p gets 2x and 720p 1x.
 /// Fixed-size text at 1080p is unreadable, which is how the first HUD ended up.
 [[nodiscard]] inline int hud_scale(int viewport_height, int pixel_scale = 1) {
@@ -157,8 +158,10 @@ inline void append_solid_rect(render::MeshData& mesh, int x, int y, int width, i
   const auto to_clip_y = [viewport_height](float pixel) {
     return 1.0F - pixel / static_cast<float>(viewport_height) * 2.0F;
   };
-  const float xs[2] = {to_clip_x(static_cast<float>(x)), to_clip_x(static_cast<float>(x + width))};
-  const float ys[2] = {to_clip_y(static_cast<float>(y)), to_clip_y(static_cast<float>(y + height))};
+  const float xs[2] = {to_clip_x(static_cast<float>(x)),
+                       to_clip_x(static_cast<float>(x + width))};
+  const float ys[2] = {to_clip_y(static_cast<float>(y)),
+                       to_clip_y(static_cast<float>(y + height))};
   const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
   for (int row = 0; row < 2; ++row) {
     for (int column = 0; column < 2; ++column) {
@@ -185,7 +188,7 @@ inline int append_text_wrapped(render::MeshData& mesh, std::string_view text, in
     return 0;
   }
   int lines = 0;
-  int cursor = 0;  // characters already placed on the current line
+  int cursor = 0;   // characters already placed on the current line
   std::size_t index = 0;
   while (index <= text.size()) {
     // Take the next chunk: up to a newline, then split it on spaces.
@@ -225,6 +228,7 @@ inline int append_text_wrapped(render::MeshData& mesh, std::string_view text, in
   }
   return lines;
 }
+
 
 /// Draws text with a real typeface: glyph quads at the pen position, ink offset by the
 /// glyph bearings, baseline at ``baseline_y``. Returns the pen advance in pixels.
@@ -290,8 +294,8 @@ inline int append_face_text(render::MeshData& mesh, const FontFace& face, std::s
 
 /// Word wrap for a real face: measured in pixels, so proportional widths behave.
 inline int append_face_text_wrapped(render::MeshData& mesh, const FontFace& face,
-                                    std::string_view text, int x, int baseline_y, int max_pixels,
-                                    int viewport_width, int viewport_height) {
+                                    std::string_view text, int x, int baseline_y,
+                                    int max_pixels, int viewport_width, int viewport_height) {
   if (max_pixels <= 0) {
     return 0;
   }
