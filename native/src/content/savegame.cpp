@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -95,6 +96,14 @@ constexpr std::uint32_t kAreaMinCreatureImportance = 16020;
 constexpr std::uint32_t kPlaceableState = 16100;
 constexpr std::uint32_t kPlaceableUsable = 16102;
 
+constexpr std::uint32_t kCreatureStats = 16209;
+constexpr std::uint32_t kCreatureStatPropertyList = 16350;
+constexpr std::uint32_t kCreatureStatPropertyBase = 16300;
+constexpr std::uint32_t kCreatureStatPropertyModifier = 16301;
+constexpr std::uint32_t kCreatureStatPropertyCurrent = 16302;
+constexpr std::uint32_t kCreatureStatPropertyIndex = 16353;
+constexpr std::int32_t kCreatureHealthPropertyIndex = 7;
+constexpr std::int32_t kCreatureConstitutionPropertyIndex = 6;
 constexpr std::uint32_t kCreatureHealth = 16251;
 constexpr std::uint32_t kCreatureMaxHealth = 16252;
 constexpr std::uint32_t kCreatureGroup = 16451;
@@ -395,6 +404,67 @@ SavedPlayer parse_player(const gff4::Struct4& root) {
   return player;
 }
 
+double real_number(const gff4::Struct4* structure, std::uint32_t label, double fallback = 0.0) {
+  const auto* value = field(structure, label);
+  if (value == nullptr) {
+    return fallback;
+  }
+  if (value->value.kind == gff4::ValueKind::number) {
+    return value->value.number;
+  }
+  if (value->value.kind == gff4::ValueKind::integer) {
+    return static_cast<double>(value->value.integer);
+  }
+  return fallback;
+}
+
+std::pair<std::int32_t, std::int32_t> creature_health_from_stats(const gff4::Struct4* stats) {
+  if (stats == nullptr) {
+    return {0, 0};
+  }
+  std::map<std::int32_t, std::tuple<double, double, bool, double>> properties;
+  for (const auto* item : struct_elements(field(stats, kCreatureStatPropertyList))) {
+    const std::int32_t index =
+        static_cast<std::int32_t>(integer(item, kCreatureStatPropertyIndex, -1));
+    if (index < 0) {
+      continue;
+    }
+    const double base = real_number(item, kCreatureStatPropertyBase);
+    const double modifier = real_number(item, kCreatureStatPropertyModifier);
+    const bool has_current = field(item, kCreatureStatPropertyCurrent) != nullptr;
+    const double current =
+        has_current ? real_number(item, kCreatureStatPropertyCurrent) : base + modifier;
+    properties[index] = {base, modifier, has_current, current};
+  }
+  const auto health = properties.find(kCreatureHealthPropertyIndex);
+  if (health == properties.end()) {
+    return {0, 0};
+  }
+  const auto [base, modifier, has_current, current] = health->second;
+  double constitution = 0.0;
+  if (const auto attr = properties.find(kCreatureConstitutionPropertyIndex);
+      attr != properties.end()) {
+    constitution = std::get<0>(attr->second) + std::get<1>(attr->second);
+  }
+  const double derived = std::max(constitution - 10.0, 0.0) * 5.0;
+  const double max_health = base + modifier + derived;
+  return {static_cast<std::int32_t>(has_current ? current : max_health),
+          static_cast<std::int32_t>(max_health)};
+}
+
+std::pair<std::int32_t, std::int32_t> parse_creature_health(const gff4::Struct4* entry) {
+  const auto* stats_field = field(entry, kCreatureStats);
+  if (stats_field != nullptr && stats_field->value.kind == gff4::ValueKind::struct_value &&
+      stats_field->value.structure) {
+    const auto values = creature_health_from_stats(stats_field->value.structure.get());
+    if (values.second != 0 || values.first != 0) {
+      return values;
+    }
+  }
+  return {static_cast<std::int32_t>(integer(entry, kCreatureHealth)),
+          static_cast<std::int32_t>(integer(entry, kCreatureMaxHealth))};
+}
+
 SavedArea parse_area(const gff4::Struct4& root) {
   SavedArea area;
   area.resref = text(&root, kAreaTemplateResRef);
@@ -421,8 +491,9 @@ SavedArea parse_area(const gff4::Struct4& root) {
     creature.active = integer(entry, kObjectActive) != 0;
     creature.tag = text(entry, 16222);
     creature.plot = integer(entry, kObjectPlot) != 0;
-    creature.health = static_cast<std::int32_t>(integer(entry, kCreatureHealth));
-    creature.max_health = static_cast<std::int32_t>(integer(entry, kCreatureMaxHealth));
+    const auto [health, max_health] = parse_creature_health(entry);
+    creature.health = health;
+    creature.max_health = max_health;
     creature.rank = static_cast<std::int32_t>(integer(entry, kObjectRank));
     creature.group_id = static_cast<std::int32_t>(integer(entry, kCreatureGroup));
     creature.team_id = static_cast<std::int32_t>(integer(entry, kCreatureTeam));
@@ -1441,6 +1512,22 @@ struct PatchContext {
     }
   }
 
+  void put_float(const gff4::Struct4& target, std::uint32_t label, double value) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr || decl->type != 8) {
+      return;
+    }
+    const std::size_t offset = static_cast<std::size_t>(target.position) + decl->offset;
+    if (offset + 4 > buffer.size()) {
+      return;
+    }
+    const float as_float = static_cast<float>(value);
+    const std::uint32_t raw = std::bit_cast<std::uint32_t>(as_float);
+    for (std::size_t byte = 0; byte < 4; ++byte) {
+      buffer[offset + byte] = static_cast<std::byte>((raw >> (8 * byte)) & 0xFFU);
+    }
+  }
+
   void put_floats(const gff4::Struct4& target, std::uint32_t label,
                   const std::vector<double>& values, std::size_t max_count) {
     const auto* decl = declaration(target, label);
@@ -1551,6 +1638,32 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
       context.put_int(raw, kObjectActive, saved.active ? 1 : 0);
       context.put_int(raw, kObjectPlot, saved.plot ? 1 : 0);
     }
+    auto patch_creature_health = [&context](const gff4::Struct4& raw, const SavedCreature& saved) {
+      const auto* stats_field = field(&raw, kCreatureStats);
+      if (stats_field == nullptr || stats_field->value.kind != gff4::ValueKind::struct_value ||
+          !stats_field->value.structure) {
+        return;
+      }
+      const auto* stats = stats_field->value.structure.get();
+      const auto items = struct_elements(field(stats, kCreatureStatPropertyList));
+      for (const auto* item : items) {
+        if (integer(item, kCreatureStatPropertyIndex, -1) != kCreatureHealthPropertyIndex) {
+          continue;
+        }
+        const auto [parsed_health, parsed_max] = creature_health_from_stats(stats);
+        const double stat_base = real_number(item, kCreatureStatPropertyBase);
+        const double stat_modifier = real_number(item, kCreatureStatPropertyModifier);
+        if (saved.health != parsed_health) {
+          context.put_float(*item, kCreatureStatPropertyCurrent, static_cast<double>(saved.health));
+        }
+        if (saved.max_health != parsed_max) {
+          const double derived = static_cast<double>(parsed_max) - stat_base - stat_modifier;
+          context.put_float(*item, kCreatureStatPropertyBase,
+                            static_cast<double>(saved.max_health) - stat_modifier - derived);
+        }
+        return;
+      }
+    };
     const auto raw_creatures = struct_elements(field(&raw_area, kAreaCreatures));
     for (std::size_t index = 0; index < raw_creatures.size() && index < saved_area.creatures.size();
          ++index) {
@@ -1564,8 +1677,7 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
           4);
       context.put_int(raw, kObjectActive, saved.active ? 1 : 0);
       context.put_int(raw, kObjectPlot, saved.plot ? 1 : 0);
-      context.put_int(raw, kCreatureHealth, saved.health);
-      context.put_int(raw, kCreatureMaxHealth, saved.max_health);
+      patch_creature_health(raw, saved);
       context.put_int(raw, kObjectRank, saved.rank);
       context.put_int(raw, kCreatureGroup, saved.group_id);
       context.put_int(raw, kCreatureTeam, saved.team_id);

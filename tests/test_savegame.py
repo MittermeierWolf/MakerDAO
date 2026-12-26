@@ -256,6 +256,31 @@ def test_character_xml_parse_and_optional_fields():
 
 
 @pytest.mark.skipif(not REAL_SAVES.exists(), reason="local DAO saves not mounted")
+def test_real_save_creature_health_comes_from_stats_and_patches_current():
+    base = REAL_SAVES / "Characters/Aedan/Saves/AutoSave_1/savegame.das"
+    data = base.read_bytes()
+    save = read_save(base)
+    by_resref = {creature.template_resref: creature for creature in save.areas[0].creatures}
+    mother = by_resref["bhn100cr_mother"]
+    assert (mother.health, mother.max_health) == (120, 120)
+    dog = by_resref["gen00fl_dog"]
+    assert (dog.health, dog.max_health) == (150, 150)
+    assert patch_save_bytes(data, save) == data
+
+    creatures = list(save.areas[0].creatures)
+    index = creatures.index(mother)
+    creatures[index] = replace(mother, health=77)
+    patched = replace(save, areas=(replace(save.areas[0], creatures=tuple(creatures)),))
+    patched_bytes = patch_save_bytes(data, patched)
+    reparsed = parse_save_bytes(patched_bytes)
+    changed = {
+        creature.template_resref: creature for creature in reparsed.areas[0].creatures
+    }["bhn100cr_mother"]
+    assert (changed.health, changed.max_health) == (77, 120)
+    assert patch_save_bytes(patched_bytes, reparsed) == patched_bytes
+
+
+@pytest.mark.skipif(not REAL_SAVES.exists(), reason="local DAO saves not mounted")
 def test_discovery_of_real_characters_and_slots():
     slots = discover_save_slots(REAL_SAVES)
     assert len(slots) == 23

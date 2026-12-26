@@ -17,10 +17,10 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-26 after phase 66)
+## Current numbers (verified 2026-12-26 after phase 67)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 47/47 (~0.62 s, includes the new `session-state` test).
-- Python oracle: `.venv/bin/pytest -q`: 496 passed, 17 skipped (~4.7 s).
+- Python oracle: `.venv/bin/pytest -q`: 497 passed, 17 skipped (~5.1 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -174,10 +174,10 @@ pause menu) and remain documented in the phase files.
 
 ## Next Move
 
-1. Close the remaining phase 46 follow-ups: creature health persistence in
-   saved area creature rows, and patch-save resizing / journal UI for the
-   journal/codex state (runtime side effects phase 65; from-scratch save
-   serialization and restore phase 66).
+1. Close the remaining phase 46 follow-ups: patch-save resizing / journal UI
+   for the journal/codex state (runtime side effects phase 65; from-scratch
+   save serialization and restore phase 66) and retail CRS1 health stats
+   emission from from-scratch saves (real-save health read/write phase 67).
 2. Combine new-game intro passes where possible to avoid loading the area once per
    cut/gameplay pass, and launch area-script `LoadCutscene` requests in gameplay
    instead of only logging them.
@@ -219,13 +219,12 @@ and next checks. Additional open items:
   nodes and 384 authored empty cubs are handled/skipped by design.
 - Face rendering: specular palette pairs, facial hair/stubble, age normal maps and
   BSSRDF remain open (phase 44 face work).
-- Saves/UI: creature health is not persisted in sampled CRP1/save rows (no
-  health fields in the tested retail templates; the from-scratch template
-  carries the labels but renders 0 until the creature template stat source is
-  wired); runtime journal/codex/destination side effects of
-  `SetPlotFlag`/`SetStoryPlot` are modelled (phase 65), from-scratch saves
-  serialize/restore active and completed journal entries (phase 66), but
-  patch-save resizing and a journal UI remain open; Delete Save/Options/Profile/character-
+- Saves/UI: sampled real saves carry health only on the 3 creatures with a
+  CRS1 stats struct (16209), parsed and patchable now (phase 67); from-scratch
+  saves still use custom 16251/16252 labels; runtime journal/codex/destination
+  side effects of `SetPlotFlag`/`SetStoryPlot` are modelled (phase 65),
+  from-scratch saves serialize/restore active and completed journal entries
+  (phase 66), but patch-save journal resizing and a journal UI remain open; Delete Save/Options/Profile/character-
   select, pause during cutscenes remain open. Startup `--documents`/launcher
   save-root forwarding and new-game session carry are done (phase 60).
   `saveload.gfx` is not rasterizable; `menu_shell.py --mode pause` is flat gray.
@@ -304,7 +303,8 @@ and next checks. Additional open items:
   `docs/native/phase-63-writearray-and-ut-nearest.md`,
   `docs/native/phase-64-save-load-skips-area-events.md`,
   `docs/native/phase-65-journal-and-codex-side-effects.md`,
-  `docs/native/phase-66-journal-save-persistence.md`;
+  `docs/native/phase-66-journal-save-persistence.md`,
+  `docs/native/phase-67-creature-health-stats.md`;
   matching `docs/reverse-engineering/phase-*.md`.
 - Historical full state: `docs/history/project-state-archive-2026-12-25.md`.
 - Key source: `native/tools/dao-area-view.cpp`, `native/src/viewer/`,
