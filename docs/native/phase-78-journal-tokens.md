@@ -10,11 +10,11 @@
     save/character metadata or new-game session state);
   - `<CurrentCharacterName/>` -> the same current character name;
   - `<DogName/>` -> `Dog` (the mabari's fixed in-game name in Origins).
-- Empty or non-ASCII hero names fall back to `Player`, matching the existing
-  conversation-history display fallback while FontFace only rasterises ASCII
-  glyphs. `build_conversations` shares the same helper.
+- Empty hero names fall back to `Player`. (Phase 79 widened FontFace to UTF-8
+  and Latin/Greek/Cyrillic glyphs, so non-ASCII hero names now render directly
+  instead of falling back to `Player`.)
 - Hermetic `journal-menu` test covers token replacement in label/title/
-  description, the non-ASCII fallback and the empty-name fallback.
+  description and the empty-name fallback.
 
 ## Validation
 
@@ -31,5 +31,5 @@
   investigated against the retail `downloadble.jpeg`: the zoomed reference
   shows plain text (no underlines on Duncan/Dog), so no implementation is
   needed.
-- Coloured updated/completed bullets, wider FontFace glyph range beyond ASCII,
-  and DLC offer startup / Stone Prisoner active quest remain open.
+- Coloured updated/completed bullets and DLC offer startup / Stone Prisoner
+  active quest remain open (UTF-8 FontFace glyphs landed in phase 79).

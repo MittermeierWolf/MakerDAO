@@ -56,7 +56,7 @@ struct Menu {
   int stage_width = 1024;
   int stage_height = 768;
   std::vector<Row> rows;
-  std::vector<std::uint8_t> pixels;  // RGBA8, stage sized
+  std::vector<std::uint8_t> pixels;          // RGBA8, stage sized
   std::vector<std::uint8_t> pixels_enabled;  // Load Game ungreyed variant
 };
 
@@ -107,8 +107,7 @@ struct OriginSeed {
 };
 
 constexpr OriginSeed kOriginSeeds[] = {
-    {3, 5, "Human Noble", "bhn100cs_intro.cut", "bhn100cr_father", "bhn100cr_duncan",
-     true},
+    {3, 5, "Human Noble", "bhn100cs_intro.cut", "bhn100cr_father", "bhn100cr_duncan", true},
     {2, 1, "Dalish Elf", "bed100cs_intro.cut", "bed100cr_tamlen", "", true},
     {2, 3, "City Elf", "beccs_intro.cut", "bec110cr_shianni", "", false},
     {3, 4, "Mage", "bhmcs_intro.cut", "", "", false},
@@ -135,8 +134,8 @@ constexpr OriginSeed kOriginSeeds[] = {
   return {};
 }
 
-[[nodiscard]] std::string origin_opening_talk_next_for_area(
-    std::span<const Origin> origins, std::string_view area) {
+[[nodiscard]] std::string origin_opening_talk_next_for_area(std::span<const Origin> origins,
+                                                            std::string_view area) {
   for (const auto& origin : origins) {
     if (std::string_view(origin.area) == area && !origin.opening_talk_next.empty()) {
       return origin.opening_talk_next;
@@ -166,8 +165,7 @@ struct MenuStrings {
   void load(const std::filesystem::path& root) {
     const std::filesystem::path candidates[] = {
         root / "packages" / "core" / "data" / "talktables" / "core_en-us.tlk",
-        root / "modules" / "single player" / "data" / "talktables" /
-            "singleplayer_en-us.tlk",
+        root / "modules" / "single player" / "data" / "talktables" / "singleplayer_en-us.tlk",
         root / "packages" / "core_ep1" / "data" / "talktables" / "core_ep1_en-us.tlk",
     };
     for (const auto& candidate : candidates) {
@@ -186,8 +184,8 @@ struct MenuStrings {
     for (const auto& table : tables) {
       if (const auto text = table.lookup(strref)) {
         std::string cleaned = *text;
-        while (!cleaned.empty() && (cleaned.back() == '\0' || cleaned.back() == '\r' ||
-                                    cleaned.back() == '\n')) {
+        while (!cleaned.empty() &&
+               (cleaned.back() == '\0' || cleaned.back() == '\r' || cleaned.back() == '\n')) {
           cleaned.pop_back();
         }
         if (!cleaned.empty()) {
@@ -245,14 +243,12 @@ bool read_pixels(const std::filesystem::path& path, Menu& menu) {
     std::fprintf(stderr, "dao-game: cannot read %s\n", path.string().c_str());
     return false;
   }
-  std::streamsize expected =
-      static_cast<std::streamsize>(menu.stage_width) * menu.stage_height * 4;
+  std::streamsize expected = static_cast<std::streamsize>(menu.stage_width) * menu.stage_height * 4;
   menu.pixels.resize(static_cast<std::size_t>(expected));
   handle.read(reinterpret_cast<char*>(menu.pixels.data()), expected);
   if (handle.gcount() != expected) {
-    std::fprintf(stderr, "dao-game: %s is %lld bytes, expected %lld\n",
-                 path.string().c_str(), static_cast<long long>(handle.gcount()),
-                 static_cast<long long>(expected));
+    std::fprintf(stderr, "dao-game: %s is %lld bytes, expected %lld\n", path.string().c_str(),
+                 static_cast<long long>(handle.gcount()), static_cast<long long>(expected));
     return false;
   }
   return true;
@@ -264,11 +260,9 @@ void read_optional_pixels(const std::filesystem::path& path, Menu& menu,
   if (!handle) {
     return;
   }
-  const std::size_t expected =
-      static_cast<std::size_t>(menu.stage_width) * menu.stage_height * 4;
+  const std::size_t expected = static_cast<std::size_t>(menu.stage_width) * menu.stage_height * 4;
   std::vector<std::uint8_t> bytes(expected);
-  handle.read(reinterpret_cast<char*>(bytes.data()),
-              static_cast<std::streamsize>(expected));
+  handle.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(expected));
   if (handle.gcount() == static_cast<std::streamsize>(expected)) {
     destination = std::move(bytes);
   }
@@ -310,8 +304,8 @@ bool write_bmp(const std::uint8_t* rgba, int width, int height, const std::strin
   return true;
 }
 
-void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y, int w,
-               int h, const std::uint8_t colour[4]) {
+void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y, int w, int h,
+               const std::uint8_t colour[4]) {
   for (int row = y; row < y + h; ++row) {
     if (row < 0 || row >= height) {
       continue;
@@ -331,9 +325,8 @@ void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, 
 // The focus marks are composited on the CPU rather than with SDL draw calls: the frame
 // is already a CPU image, and doing it here means ``--shot`` records exactly what the
 // window shows even on the dummy video driver.
-void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t focus,
-             Screen screen, int origin, std::span<const Origin> origins,
-             bool load_enabled = false) {
+void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t focus, Screen screen,
+             int origin, std::span<const Origin> origins, bool load_enabled = false) {
   canvas = load_enabled && !menu.pixels_enabled.empty() ? menu.pixels_enabled : menu.pixels;
   const std::uint8_t white[4] = {235, 235, 235, 255};
   const std::uint8_t gold[4] = {214, 190, 120, 255};
@@ -343,21 +336,20 @@ void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t fo
     // the game's title screen, dimmed by the panel.
     const int left = 90;
     int y = 150;
-    dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left,
-                               y, "CHOOSE YOUR ORIGIN", 3, gold);
+    dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left, y,
+                               "CHOOSE YOUR ORIGIN", 3, gold);
     y += 60;
     for (int index = 0; index < static_cast<int>(origins.size()); ++index) {
       char line[96];
       const auto& entry = origins[static_cast<std::size_t>(index)];
       std::snprintf(line, sizeof(line), "%d  %-16s %s", index + 1, entry.name.c_str(),
                     entry.area.c_str());
-      dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left,
-                                 y, line, 2, index == origin ? gold : dim);
+      dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left, y, line,
+                                 2, index == origin ? gold : dim);
       y += 34;
     }
-    dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left,
-                               y + 20, "1-6 OR UP-DOWN SELECT   ENTER START   ESC BACK", 1,
-                               white);
+    dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left, y + 20,
+                               "1-6 OR UP-DOWN SELECT   ENTER START   ESC BACK", 1, white);
     return;
   }
   if (focus >= menu.rows.size()) {
@@ -448,8 +440,7 @@ std::vector<std::string> read_loading_hints(const std::filesystem::path& prefix)
   return hints;
 }
 
-std::string choose_loading_hint(const std::vector<std::string>& hints,
-                                const std::string& area) {
+std::string choose_loading_hint(const std::vector<std::string>& hints, const std::string& area) {
   if (hints.empty()) {
     return {};
   }
@@ -478,24 +469,23 @@ void make_fallback_loading(LoadingScreen& loading) {
       const double distance = std::sqrt(dx * dx + dy * dy);
       const double glow = std::max(0.0, 1.0 - distance);
       const double lit = glow * glow;
-      const std::uint32_t noise =
-          (static_cast<std::uint32_t>(x) * 374761393U + static_cast<std::uint32_t>(y) * 668265263U) >>
-          24;
+      const std::uint32_t noise = (static_cast<std::uint32_t>(x) * 374761393U +
+                                   static_cast<std::uint32_t>(y) * 668265263U) >>
+                                  24;
       const std::size_t index = (static_cast<std::size_t>(y) * loading.width + x) * 4;
-      loading.pixels[index] = static_cast<std::uint8_t>(
-          std::clamp(12 + lit * 184 + noise / 8, 0.0, 255.0));
-      loading.pixels[index + 1] = static_cast<std::uint8_t>(
-          std::clamp(9 + lit * 146 + noise / 10, 0.0, 255.0));
-      loading.pixels[index + 2] = static_cast<std::uint8_t>(
-          std::clamp(7 + lit * 82 + noise / 12, 0.0, 255.0));
+      loading.pixels[index] =
+          static_cast<std::uint8_t>(std::clamp(12 + lit * 184 + noise / 8, 0.0, 255.0));
+      loading.pixels[index + 1] =
+          static_cast<std::uint8_t>(std::clamp(9 + lit * 146 + noise / 10, 0.0, 255.0));
+      loading.pixels[index + 2] =
+          static_cast<std::uint8_t>(std::clamp(7 + lit * 82 + noise / 12, 0.0, 255.0));
       loading.pixels[index + 3] = 255;
     }
   }
 }
 
 void blend_loading_pixel(std::vector<std::uint8_t>& pixels, int width, int height, int x, int y,
-                         std::uint8_t red, std::uint8_t green, std::uint8_t blue,
-                         double alpha) {
+                         std::uint8_t red, std::uint8_t green, std::uint8_t blue, double alpha) {
   if (alpha <= 0.0 || x < 0 || y < 0 || x >= width || y >= height) {
     return;
   }
@@ -513,8 +503,9 @@ void draw_loading_text(std::vector<std::uint8_t>& pixels, int width, int height,
                        int baseline, const std::uint8_t colour[3]) {
   const auto& atlas = face.atlas();
   int pen = pen_x;
-  for (const char raw : text) {
-    const auto& metric = face.glyph(raw);
+  std::size_t cursor = 0;
+  while (cursor < text.size()) {
+    const auto& metric = face.glyph(dao::ui::next_utf8_codepoint(text, cursor));
     for (int row = 0; row < metric.height; ++row) {
       for (int column = 0; column < metric.width; ++column) {
         const std::size_t atlas_index =
@@ -535,8 +526,8 @@ void draw_loading_text(std::vector<std::uint8_t>& pixels, int width, int height,
   }
 }
 
-std::vector<std::string> wrap_loading_text(const dao::ui::FontFace& face,
-                                           std::string_view text, int max_width) {
+std::vector<std::string> wrap_loading_text(const dao::ui::FontFace& face, std::string_view text,
+                                           int max_width) {
   std::vector<std::string> lines;
   std::string line;
   std::size_t position = 0;
@@ -569,8 +560,7 @@ std::vector<std::string> wrap_loading_text(const dao::ui::FontFace& face,
 
 std::unique_ptr<dao::ui::FontFace> load_loading_face(int pixel_height) {
   for (const char* candidate :
-       {"/usr/share/fonts/noto/NotoSerif-Regular.ttf",
-        "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+       {"/usr/share/fonts/noto/NotoSerif-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSerif.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
         "/usr/share/fonts/liberation/LiberationSerif-Regular.ttf"}) {
     if (std::filesystem::exists(candidate)) {
@@ -607,9 +597,7 @@ void draw_loading_hint(LoadingScreen& loading) {
     while (position < loading.hint.size()) {
       const std::size_t length =
           std::min(static_cast<std::size_t>(max_chars), loading.hint.size() - position);
-      const int x = (loading.width -
-                     static_cast<int>(length) * dao::ui::kGlyphAdvance * scale) /
-                    2;
+      const int x = (loading.width - static_cast<int>(length) * dao::ui::kGlyphAdvance * scale) / 2;
       dao::ui::draw_text_blended(loading.pixels.data(), loading.width, loading.height, x, y,
                                  std::string_view(loading.hint).substr(position, length), scale,
                                  colour);
@@ -623,8 +611,8 @@ void draw_rotated_emblem(std::vector<std::uint8_t>& pixels, int width, int heigh
                          const LoadingScreen& loading, double angle) {
   const int source_width = loading.emblem_width;
   const int source_height = loading.emblem_height;
-  if (loading.emblem.size() != static_cast<std::size_t>(source_width) *
-                                    static_cast<std::size_t>(source_height) * 4) {
+  if (loading.emblem.size() !=
+      static_cast<std::size_t>(source_width) * static_cast<std::size_t>(source_height) * 4) {
     return;
   }
   const double centre_x = loading.emblem_x + source_width * 0.5;
@@ -638,14 +626,12 @@ void draw_rotated_emblem(std::vector<std::uint8_t>& pixels, int width, int heigh
   const int right = std::min(width - 1, static_cast<int>(std::ceil(centre_x + radius)));
   const int top = std::max(0, static_cast<int>(std::floor(centre_y - radius)));
   const int bottom = std::min(height - 1, static_cast<int>(std::ceil(centre_y + radius)));
-  const auto sample = [&](int x, int y, double& red, double& green, double& blue,
-                          double& alpha) {
+  const auto sample = [&](int x, int y, double& red, double& green, double& blue, double& alpha) {
     if (x < 0 || y < 0 || x >= source_width || y >= source_height) {
       red = green = blue = alpha = 0.0;
       return;
     }
-    const std::size_t index =
-        (static_cast<std::size_t>(y) * source_width + x) * 4;
+    const std::size_t index = (static_cast<std::size_t>(y) * source_width + x) * 4;
     alpha = loading.emblem[index + 3] / 255.0;
     red = loading.emblem[index] * alpha;
     green = loading.emblem[index + 1] * alpha;
@@ -704,8 +690,8 @@ void draw_loading_status(std::vector<std::uint8_t>& pixels, int width, int heigh
   const int scale = std::max(1, height / 480);
   std::uint8_t colour[4] = {status_colour[0], status_colour[1], status_colour[2], 255};
   const int x = (width - static_cast<int>(status.size()) * dao::ui::kGlyphAdvance * scale) / 2;
-  dao::ui::draw_text_blended(pixels.data(), width, height, x, height - height / 9, status,
-                             scale, colour);
+  dao::ui::draw_text_blended(pixels.data(), width, height, x, height - height / 9, status, scale,
+                             colour);
 }
 
 std::vector<std::uint8_t> compose_loading_frame(const LoadingScreen& loading, double seconds,
@@ -720,8 +706,7 @@ std::vector<std::uint8_t> compose_loading_frame(const LoadingScreen& loading, do
   return pixels;
 }
 
-LoadingScreen build_loading_screen(const std::filesystem::path& prefix,
-                                   const std::string& area) {
+LoadingScreen build_loading_screen(const std::filesystem::path& prefix, const std::string& area) {
   LoadingScreen loading;
   if (!read_loading_image(prefix, loading)) {
     std::fprintf(stderr,
@@ -794,8 +779,7 @@ class VulkanOverlay {
   [[nodiscard]] bool ready() const { return backend_ != nullptr; }
 
   void set_image(const std::vector<std::uint8_t>& pixels, int width, int height) {
-    if (width <= 0 || height <= 0 ||
-        pixels.size() < static_cast<std::size_t>(width) * height * 4) {
+    if (width <= 0 || height <= 0 || pixels.size() < static_cast<std::size_t>(width) * height * 4) {
       return;
     }
     texture_.width = width;
@@ -805,8 +789,7 @@ class VulkanOverlay {
   }
 
   void set_image(std::vector<std::uint8_t>&& pixels, int width, int height) {
-    if (width <= 0 || height <= 0 ||
-        pixels.size() < static_cast<std::size_t>(width) * height * 4) {
+    if (width <= 0 || height <= 0 || pixels.size() < static_cast<std::size_t>(width) * height * 4) {
       return;
     }
     texture_.width = width;
@@ -887,10 +870,8 @@ class VulkanOverlay {
  private:
   void rebuild_mesh(float scale_x, float scale_y) {
     mesh_ = {};
-    const float positions[4][2] = {{-scale_x, scale_y},
-                                   {scale_x, scale_y},
-                                   {-scale_x, -scale_y},
-                                   {scale_x, -scale_y}};
+    const float positions[4][2] = {
+        {-scale_x, scale_y}, {scale_x, scale_y}, {-scale_x, -scale_y}, {scale_x, -scale_y}};
     const float uvs[4][2] = {{0.0F, 0.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}, {1.0F, 1.0F}};
     for (int index = 0; index < 4; ++index) {
       dao::render::Vertex vertex;
@@ -916,8 +897,8 @@ class VulkanOverlay {
   bool logged_present_ = false;
 };
 
-int run_area_with_loading(SDL_Window* window, bool prefer_vulkan,
-                          const LoadingScreen& loading, std::vector<std::string> arguments,
+int run_area_with_loading(SDL_Window* window, bool prefer_vulkan, const LoadingScreen& loading,
+                          std::vector<std::string> arguments,
                           dao::runtime::AreaTransitionOutcome* transition) {
   std::vector<char*> argv;
   argv.reserve(arguments.size());
@@ -984,11 +965,10 @@ int run_area_with_loading(SDL_Window* window, bool prefer_vulkan,
     output_width = loading.width;
     output_height = loading.height;
   }
-  SDL_Texture* texture =
-      renderer != nullptr
-          ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
-                              SDL_TEXTUREACCESS_STREAMING, loading.width, loading.height)
-          : nullptr;
+  SDL_Texture* texture = renderer != nullptr ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                                                 SDL_TEXTUREACCESS_STREAMING,
+                                                                 loading.width, loading.height)
+                                             : nullptr;
   bool quit_requested = false;
   int loading_frames = 0;
   const auto started = std::chrono::steady_clock::now();
@@ -1149,8 +1129,7 @@ int main(int argc, char** argv) {
       requests.push_back({seed.race, seed.background, seed.fallback_name});
     }
     const auto choices = dao::content::load_origin_choices(
-        root, manager, requests,
-        [&menu_strings](std::uint32_t strref, std::string_view fallback) {
+        root, manager, requests, [&menu_strings](std::uint32_t strref, std::string_view fallback) {
           return menu_strings.lookup(strref, fallback);
         });
     origins.reserve(choices.size());
@@ -1166,9 +1145,8 @@ int main(int argc, char** argv) {
       origin.opening_talk = seed.opening_talk;
       origin.opening_talk_next = seed.opening_talk_next;
       origin.intro_cut_in_opening_conversation = seed.intro_cut_in_opening_conversation;
-      std::printf("dao-game: origin %s -> area %s (template %s, morph %s)\n",
-                  origin.name.c_str(), origin.area.c_str(), origin.player.c_str(),
-                  origin.player_morph.c_str());
+      std::printf("dao-game: origin %s -> area %s (template %s, morph %s)\n", origin.name.c_str(),
+                  origin.area.c_str(), origin.player.c_str(), origin.player_morph.c_str());
       origins.push_back(std::move(origin));
     }
   } catch (const std::exception& error) {
@@ -1187,8 +1165,8 @@ int main(int argc, char** argv) {
   player_morph = origins[0].player_morph;
   const int origin_count = static_cast<int>(origins.size());
   if (viewer.empty()) {
-    const std::string_view argv0 = argv[0] != nullptr ? std::string_view(argv[0])
-                                                      : std::string_view();
+    const std::string_view argv0 =
+        argv[0] != nullptr ? std::string_view(argv[0]) : std::string_view();
     viewer = dao::platform::sibling_executable(argv0, "dao-area-view");
   }
   std::printf("dao-game: viewer %s (in-process)\n", viewer.string().c_str());
@@ -1202,8 +1180,8 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "dao-game: cannot write %s\n", loading_shot.c_str());
       return 1;
     }
-    std::printf("dao-game: wrote loading screen %s (%dx%d)\n", loading_shot.c_str(),
-                loading.width, loading.height);
+    std::printf("dao-game: wrote loading screen %s (%dx%d)\n", loading_shot.c_str(), loading.width,
+                loading.height);
     return 0;
   }
 
@@ -1241,8 +1219,7 @@ int main(int argc, char** argv) {
   };
   const auto launch_command = [&](const std::string& target, const std::string& player_template,
                                   const std::string& morph, const std::string& save_path,
-                                  const std::string& character,
-                                  const std::string& session_state) {
+                                  const std::string& character, const std::string& session_state) {
     std::vector<std::string> parts = {viewer.string(), root.string()};
     if (!save_path.empty()) {
       parts.push_back("--load-save");
@@ -1289,8 +1266,7 @@ int main(int argc, char** argv) {
   // Runs the viewer in-process and, when the GPU window cannot be created (driver,
   // compositor, no Vulkan), retries once on the software renderer instead of leaving the
   // player with nothing. ``dry_run`` only prints the equivalent standalone command.
-  const auto run_viewer = [&](SDL_Window*& target_window,
-                              const std::string& target,
+  const auto run_viewer = [&](SDL_Window*& target_window, const std::string& target,
                               const std::string& player_template, const std::string& morph,
                               const std::string& save_path, const std::string& character,
                               bool new_game, const std::string& origin_intro_cut) -> bool {
@@ -1298,13 +1274,11 @@ int main(int argc, char** argv) {
     if (new_game && save_path.empty() && !character.empty()) {
       const auto documents = documents_dir.empty() ? dao::content::portable_documents_root()
                                                    : std::filesystem::path(documents_dir);
-      session_state_path =
-          (documents / "Characters" / character / "new_game_state.dat").string();
+      session_state_path = (documents / "Characters" / character / "new_game_state.dat").string();
     }
     if (dry_run) {
       const std::string line =
-          launch_command(target, player_template, morph, save_path, character,
-                         session_state_path);
+          launch_command(target, player_template, morph, save_path, character, session_state_path);
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
       return false;
@@ -1379,8 +1353,7 @@ int main(int argc, char** argv) {
             arguments.push_back("--apply-cut-final");
             arguments.push_back(origin_intro_cut);
           }
-          const std::string opening_talk =
-              origin_opening_talk_for_area(origins, next_area);
+          const std::string opening_talk = origin_opening_talk_for_area(origins, next_area);
           if (apply_intro_final && !opening_talk.empty()) {
             // Human Noble: the area's AREALOAD_SPECIAL opens Teyrn Bryce's
             // conversation; its line 61 cut is bhn100cs_intro and line 62 cut
@@ -1430,8 +1403,8 @@ int main(int argc, char** argv) {
           arguments.push_back("--present");
         }
         try {
-          status = run_area_with_loading(target_window, use_gpu, loading,
-                                         std::move(arguments), &transition);
+          status = run_area_with_loading(target_window, use_gpu, loading, std::move(arguments),
+                                         &transition);
         } catch (const std::exception& error) {
           std::fprintf(stderr, "dao-game: area view failed: %s\n", error.what());
           status = 1;
@@ -1461,8 +1434,7 @@ int main(int argc, char** argv) {
             invoke(false, status, transition, cut_name);
           }
           if (status != 0) {
-            std::printf("dao-game: intro cut %s failed with status %d\n", cut_name.c_str(),
-                        status);
+            std::printf("dao-game: intro cut %s failed with status %d\n", cut_name.c_str(), status);
             std::fflush(stdout);
             break;
           }
@@ -1547,8 +1519,8 @@ int main(int argc, char** argv) {
   // an OpenGL/EGL context after a Vulkan viewer ran, which crashes MangoHud's
   // OpenGL hook (eglGetProcAddress SIGSEGV) when loading a save in-game.
   SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
-  Uint32 window_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE |
-                        (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+  Uint32 window_flags =
+      SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
   // The dummy video driver used by the headless menu tests has no Vulkan
   // surface; leave the flag off so SDL does not reject the test window.
   const bool headless_driver = std::strcmp(SDL_GetCurrentVideoDriver(), "dummy") == 0;
@@ -1587,9 +1559,9 @@ int main(int argc, char** argv) {
     SDL_StopTextInput();
   }
 
-  SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
-                                           SDL_TEXTUREACCESS_STATIC, menu.stage_width,
-                                           menu.stage_height);
+  SDL_Texture* texture =
+      SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC,
+                        menu.stage_width, menu.stage_height);
   if (texture == nullptr) {
     std::fprintf(stderr, "dao-game: texture: %s\n", SDL_GetError());
     SDL_DestroyRenderer(renderer);
@@ -1661,8 +1633,8 @@ int main(int argc, char** argv) {
   }
   auto save_menu = std::make_unique<dao::ui::SaveMenuRenderer>(menu_prefix.parent_path());
   std::vector<std::uint8_t> save_canvas(1920 * 1080 * 4, 0);
-  SDL_Texture* save_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
-                                                SDL_TEXTUREACCESS_STATIC, 1920, 1080);
+  SDL_Texture* save_texture =
+      SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, 1920, 1080);
   if (save_texture == nullptr) {
     std::fprintf(stderr, "dao-game: save menu texture: %s\n", SDL_GetError());
     SDL_DestroyTexture(texture);
@@ -1672,11 +1644,10 @@ int main(int argc, char** argv) {
     return 1;
   }
   const auto render_save_screen = [&]() {
-    save_menu->render(
-        save_canvas, 1920, 1080, save_state,
-        [&](std::uint32_t strref, std::string_view fallback) {
-          return menu_strings.lookup(strref, fallback);
-        });
+    save_menu->render(save_canvas, 1920, 1080, save_state,
+                      [&](std::uint32_t strref, std::string_view fallback) {
+                        return menu_strings.lookup(strref, fallback);
+                      });
     if (renderer != nullptr) {
       SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), 1920 * 4);
       SDL_RenderSetLogicalSize(renderer, 1920, 1080);
@@ -1793,9 +1764,8 @@ int main(int argc, char** argv) {
           launch_requested = false;
           break;
         }
-        texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
-                                    SDL_TEXTUREACCESS_STATIC, menu.stage_width,
-                                    menu.stage_height);
+        texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC,
+                                    menu.stage_width, menu.stage_height);
         save_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
                                          SDL_TEXTUREACCESS_STATIC, 1920, 1080);
         if (texture == nullptr || save_texture == nullptr) {
@@ -1819,203 +1789,202 @@ int main(int argc, char** argv) {
     }
     first_menu_iteration = false;
     while (running) {
-    SDL_Event event;
-    while (SDL_PollEvent(&event) != 0) {
-      if (event.type == SDL_QUIT) {
-        running = false;
-      } else if (event.type == SDL_KEYDOWN) {
-        // Wayland can deliver keysym 0 for character keys; see dao/input/keyboard.hpp.
-        const SDL_Keycode key = dao::input::effective_key(event.key);
-        if (screen == Screen::SaveSelect) {
-          if (key == SDLK_UP || key == SDLK_w) {
-            save_state.move_selection(-1);
-            dirty = true;
-          } else if (key == SDLK_DOWN || key == SDLK_s) {
-            save_state.move_selection(1);
-            dirty = true;
-          } else if (key == SDLK_LEFT || key == SDLK_a || key == SDLK_TAB ||
-                     key == SDLK_RIGHT || key == SDLK_d) {
-            save_state.next_character();
-            dirty = true;
-          } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
-            if (activate_save(save_state.selected_slot())) {
-              running = false;
-            }
-          } else if (key == SDLK_ESCAPE) {
-            screen = Screen::Menu;
-            dirty = true;
-            std::printf("dao-game: Load Game cancelled\n");
-            std::fflush(stdout);
-          } else if (key == SDLK_DELETE || key == SDLK_BACKSPACE) {
-            status = "Delete Save: not wired yet";
-            std::printf("dao-game: %s\n", status.c_str());
-            std::fflush(stdout);
-          }
-          continue;
-        }
-        if (screen == Screen::Origins) {
-          if (key >= SDLK_1 && key < SDLK_1 + origin_count) {
-            origin = static_cast<int>(key - SDLK_1);
-            dirty = true;
-          } else if (key == SDLK_UP || key == SDLK_w) {
-            origin = (origin + origin_count - 1) % origin_count;
-            dirty = true;
-          } else if (key == SDLK_DOWN || key == SDLK_s) {
-            origin = (origin + 1) % origin_count;
-            dirty = true;
-          } else if (key == SDLK_ESCAPE) {
-            screen = Screen::Menu;
-            dirty = true;
-          } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
-            area = origins[origin].area;
-            player = origins[origin].player;
-            player_morph = origins[origin].player_morph;
-            std::printf("dao-game: %s -> area %s\n", origins[origin].name.c_str(),
-                        area.c_str());
-            std::fflush(stdout);
-            launch_area = area;
-            launch_player = player;
-            launch_morph = player_morph;
-            launch_character = allocate_character_folder();
-            launch_intro_cut = origins[origin].intro_cut;
-            launch_requested = true;
-            running = false;
-          }
-          if (dirty) {
-            std::string title = "Dragon Age: Origins — ";
-            title += origins[origin].name;
-            title += " (";
-            title += origins[origin].area;
-            title += ") — Enter starts, Esc goes back";
-            SDL_SetWindowTitle(window, title.c_str());
-            std::printf("dao-game: origin %d of %d: %s (%s)\n", origin + 1, origin_count,
-                        origins[origin].name.c_str(), origins[origin].area.c_str());
-            std::fflush(stdout);
-          }
-          continue;
-        }
-        switch (key) {
-          case SDLK_ESCAPE:
-            running = false;
-            break;
-          case SDLK_UP:
-          case SDLK_w:
-            focus = focus == 0 ? menu.rows.size() - 1 : focus - 1;
-            dirty = true;
-            break;
-          case SDLK_DOWN:
-          case SDLK_s:
-            focus = (focus + 1) % menu.rows.size();
-            dirty = true;
-            break;
-          case SDLK_RETURN:
-          case SDLK_KP_ENTER:
-          case SDLK_SPACE: {
-            const Row& row = menu.rows[focus];
-            if (row.clip == "NewGameButton") {
-              if (area_override) {
-                // An explicit --area skips the picker: the caller already chose.
-                std::printf("dao-game: New Game -> area %s\n", area.c_str());
-                std::fflush(stdout);
-                launch_area = area;
-                launch_player = player;
-                launch_morph = player_morph;
-                launch_character = allocate_character_folder();
-                launch_intro_cut = origin_intro_cut_for_area(origins, launch_area);
-                launch_requested = true;
-                running = false;
-                break;
-              }
-              // New Game is the origin choice, not a jump into a fixed area.
-              screen = Screen::Origins;
-              origin = 0;
+      SDL_Event event;
+      while (SDL_PollEvent(&event) != 0) {
+        if (event.type == SDL_QUIT) {
+          running = false;
+        } else if (event.type == SDL_KEYDOWN) {
+          // Wayland can deliver keysym 0 for character keys; see dao/input/keyboard.hpp.
+          const SDL_Keycode key = dao::input::effective_key(event.key);
+          if (screen == Screen::SaveSelect) {
+            if (key == SDLK_UP || key == SDLK_w) {
+              save_state.move_selection(-1);
               dirty = true;
-              std::printf("dao-game: choose an origin (1-%d), Enter starts, Esc goes back\n",
-                          origin_count);
-              std::fflush(stdout);
-            } else if (row.clip == "QuitButton") {
-              running = false;
-            } else if (row.clip == "LoadGameButton") {
-              if (!save_state.groups.empty() && save_state.group() != nullptr &&
-                  !save_state.group()->slots.empty()) {
-                screen = Screen::SaveSelect;
-                dirty = true;
-                status = "Load Game: select a save";
-                std::printf("dao-game: %s\n", status.c_str());
-                std::fflush(stdout);
-              } else {
-                status = "Load Game: no save yet";
-                std::printf("dao-game: %s\n", status.c_str());
-                std::fflush(stdout);
+            } else if (key == SDLK_DOWN || key == SDLK_s) {
+              save_state.move_selection(1);
+              dirty = true;
+            } else if (key == SDLK_LEFT || key == SDLK_a || key == SDLK_TAB || key == SDLK_RIGHT ||
+                       key == SDLK_d) {
+              save_state.next_character();
+              dirty = true;
+            } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
+              if (activate_save(save_state.selected_slot())) {
+                running = false;
               }
-            } else {
-              status = row.text + ": not wired yet";
+            } else if (key == SDLK_ESCAPE) {
+              screen = Screen::Menu;
+              dirty = true;
+              std::printf("dao-game: Load Game cancelled\n");
+              std::fflush(stdout);
+            } else if (key == SDLK_DELETE || key == SDLK_BACKSPACE) {
+              status = "Delete Save: not wired yet";
               std::printf("dao-game: %s\n", status.c_str());
               std::fflush(stdout);
             }
-            break;
+            continue;
           }
-          default:
-            break;
+          if (screen == Screen::Origins) {
+            if (key >= SDLK_1 && key < SDLK_1 + origin_count) {
+              origin = static_cast<int>(key - SDLK_1);
+              dirty = true;
+            } else if (key == SDLK_UP || key == SDLK_w) {
+              origin = (origin + origin_count - 1) % origin_count;
+              dirty = true;
+            } else if (key == SDLK_DOWN || key == SDLK_s) {
+              origin = (origin + 1) % origin_count;
+              dirty = true;
+            } else if (key == SDLK_ESCAPE) {
+              screen = Screen::Menu;
+              dirty = true;
+            } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
+              area = origins[origin].area;
+              player = origins[origin].player;
+              player_morph = origins[origin].player_morph;
+              std::printf("dao-game: %s -> area %s\n", origins[origin].name.c_str(), area.c_str());
+              std::fflush(stdout);
+              launch_area = area;
+              launch_player = player;
+              launch_morph = player_morph;
+              launch_character = allocate_character_folder();
+              launch_intro_cut = origins[origin].intro_cut;
+              launch_requested = true;
+              running = false;
+            }
+            if (dirty) {
+              std::string title = "Dragon Age: Origins — ";
+              title += origins[origin].name;
+              title += " (";
+              title += origins[origin].area;
+              title += ") — Enter starts, Esc goes back";
+              SDL_SetWindowTitle(window, title.c_str());
+              std::printf("dao-game: origin %d of %d: %s (%s)\n", origin + 1, origin_count,
+                          origins[origin].name.c_str(), origins[origin].area.c_str());
+              std::fflush(stdout);
+            }
+            continue;
+          }
+          switch (key) {
+            case SDLK_ESCAPE:
+              running = false;
+              break;
+            case SDLK_UP:
+            case SDLK_w:
+              focus = focus == 0 ? menu.rows.size() - 1 : focus - 1;
+              dirty = true;
+              break;
+            case SDLK_DOWN:
+            case SDLK_s:
+              focus = (focus + 1) % menu.rows.size();
+              dirty = true;
+              break;
+            case SDLK_RETURN:
+            case SDLK_KP_ENTER:
+            case SDLK_SPACE: {
+              const Row& row = menu.rows[focus];
+              if (row.clip == "NewGameButton") {
+                if (area_override) {
+                  // An explicit --area skips the picker: the caller already chose.
+                  std::printf("dao-game: New Game -> area %s\n", area.c_str());
+                  std::fflush(stdout);
+                  launch_area = area;
+                  launch_player = player;
+                  launch_morph = player_morph;
+                  launch_character = allocate_character_folder();
+                  launch_intro_cut = origin_intro_cut_for_area(origins, launch_area);
+                  launch_requested = true;
+                  running = false;
+                  break;
+                }
+                // New Game is the origin choice, not a jump into a fixed area.
+                screen = Screen::Origins;
+                origin = 0;
+                dirty = true;
+                std::printf("dao-game: choose an origin (1-%d), Enter starts, Esc goes back\n",
+                            origin_count);
+                std::fflush(stdout);
+              } else if (row.clip == "QuitButton") {
+                running = false;
+              } else if (row.clip == "LoadGameButton") {
+                if (!save_state.groups.empty() && save_state.group() != nullptr &&
+                    !save_state.group()->slots.empty()) {
+                  screen = Screen::SaveSelect;
+                  dirty = true;
+                  status = "Load Game: select a save";
+                  std::printf("dao-game: %s\n", status.c_str());
+                  std::fflush(stdout);
+                } else {
+                  status = "Load Game: no save yet";
+                  std::printf("dao-game: %s\n", status.c_str());
+                  std::fflush(stdout);
+                }
+              } else {
+                status = row.text + ": not wired yet";
+                std::printf("dao-game: %s\n", status.c_str());
+                std::fflush(stdout);
+              }
+              break;
+            }
+            default:
+              break;
+          }
         }
       }
-    }
-    if (dirty) {
-      if (screen == Screen::SaveSelect) {
-        render_save_screen();
-        if (use_vulkan_menu && menu_overlay.ready()) {
-          menu_overlay.set_aspect_override(1920.0F / 1080.0F);
-          menu_overlay.set_image(save_canvas, 1920, 1080);
-        } else if (renderer != nullptr) {
-          SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), 1920 * 4);
-          SDL_RenderSetLogicalSize(renderer, 1920, 1080);
+      if (dirty) {
+        if (screen == Screen::SaveSelect) {
+          render_save_screen();
+          if (use_vulkan_menu && menu_overlay.ready()) {
+            menu_overlay.set_aspect_override(1920.0F / 1080.0F);
+            menu_overlay.set_image(save_canvas, 1920, 1080);
+          } else if (renderer != nullptr) {
+            SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), 1920 * 4);
+            SDL_RenderSetLogicalSize(renderer, 1920, 1080);
+          }
+          if (const auto* selected = save_state.selected_slot(); selected != nullptr) {
+            std::printf("dao-game: selected save -> %s\n", selected->label.c_str());
+          }
+        } else {
+          if (renderer != nullptr) {
+            SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
+          }
+          compose(canvas, menu, focus, screen, origin, origins, menu_load_enabled);
+          if (use_vulkan_menu && menu_overlay.ready()) {
+            menu_overlay.set_aspect_override(static_cast<float>(menu.stage_width) /
+                                             menu.stage_height);
+            menu_overlay.set_image(canvas, menu.stage_width, menu.stage_height);
+          } else if (renderer != nullptr) {
+            SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
+          }
+          std::printf("dao-game: focus -> %s\n", menu.rows[focus].text.c_str());
         }
-        if (const auto* selected = save_state.selected_slot(); selected != nullptr) {
-          std::printf("dao-game: selected save -> %s\n", selected->label.c_str());
-        }
-      } else {
-        if (renderer != nullptr) {
-          SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
-        }
-        compose(canvas, menu, focus, screen, origin, origins, menu_load_enabled);
-        if (use_vulkan_menu && menu_overlay.ready()) {
-          menu_overlay.set_aspect_override(static_cast<float>(menu.stage_width) /
-                                           menu.stage_height);
-          menu_overlay.set_image(canvas, menu.stage_width, menu.stage_height);
-        } else if (renderer != nullptr) {
-          SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
-        }
-        std::printf("dao-game: focus -> %s\n", menu.rows[focus].text.c_str());
+        std::fflush(stdout);
+        dirty = false;
       }
-      std::fflush(stdout);
-      dirty = false;
-    }
 
-    if (use_vulkan_menu && menu_overlay.ready()) {
-      const bool save_screen = screen == Screen::SaveSelect;
-      menu_overlay.present(window, save_screen ? 1920 : menu.stage_width,
-                           save_screen ? 1080 : menu.stage_height, true);
-    } else if (renderer != nullptr) {
-      // The renderer already works in the menu's own coordinate space (logical size above),
-      // so a full-rect blit is a full-frame blit. Scaling here as well applied the factor
-      // twice: the menu zoomed with the window and the labels fell outside the frame.
-      SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-      SDL_RenderClear(renderer);
-      if (screen == Screen::SaveSelect) {
-        SDL_Rect destination{0, 0, 1920, 1080};
-        SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
-      } else {
-        SDL_Rect destination{0, 0, menu.stage_width, menu.stage_height};
-        SDL_RenderCopy(renderer, texture, nullptr, &destination);
+      if (use_vulkan_menu && menu_overlay.ready()) {
+        const bool save_screen = screen == Screen::SaveSelect;
+        menu_overlay.present(window, save_screen ? 1920 : menu.stage_width,
+                             save_screen ? 1080 : menu.stage_height, true);
+      } else if (renderer != nullptr) {
+        // The renderer already works in the menu's own coordinate space (logical size above),
+        // so a full-rect blit is a full-frame blit. Scaling here as well applied the factor
+        // twice: the menu zoomed with the window and the labels fell outside the frame.
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        if (screen == Screen::SaveSelect) {
+          SDL_Rect destination{0, 0, 1920, 1080};
+          SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
+        } else {
+          SDL_Rect destination{0, 0, menu.stage_width, menu.stage_height};
+          SDL_RenderCopy(renderer, texture, nullptr, &destination);
+        }
+        SDL_RenderPresent(renderer);
       }
-      SDL_RenderPresent(renderer);
-    }
-    ++frame_count;
+      ++frame_count;
 
-    if (frames > 0 && frame_count >= frames) {
-      running = false;
-    }
-    SDL_Delay(16);
+      if (frames > 0 && frame_count >= frames) {
+        running = false;
+      }
+      SDL_Delay(16);
     }
     if (!launch_requested) {
       break;
@@ -2038,8 +2007,8 @@ int main(int argc, char** argv) {
       renderer = nullptr;
     }
     const bool returned_to_menu =
-        run_viewer(window, launch_area, launch_player, launch_morph, launch_save,
-                   launch_character, launch_save.empty(), launch_intro_cut);
+        run_viewer(window, launch_area, launch_player, launch_morph, launch_save, launch_character,
+                   launch_save.empty(), launch_intro_cut);
     if (!returned_to_menu) {
       break;
     }
@@ -2048,8 +2017,8 @@ int main(int argc, char** argv) {
   if (!shot.empty()) {
     const bool save_screen = screen == Screen::SaveSelect;
     if (write_bmp(save_screen ? save_canvas.data() : canvas.data(),
-                  save_screen ? 1920 : menu.stage_width,
-                  save_screen ? 1080 : menu.stage_height, shot)) {
+                  save_screen ? 1920 : menu.stage_width, save_screen ? 1080 : menu.stage_height,
+                  shot)) {
       std::printf("dao-game: wrote %s (screen %s)\n", shot.c_str(),
                   save_screen ? "save-select" : menu.rows[focus].text.c_str());
     }

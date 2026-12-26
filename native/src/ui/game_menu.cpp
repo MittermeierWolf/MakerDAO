@@ -29,20 +29,17 @@ constexpr int kPauseButtonY = 216;
 constexpr int kPauseButtonW = 294;
 constexpr int kPauseButtonH = 57;
 constexpr int kPauseOffsets[6] = {0, 50, 100, 150, 200, 300};
-constexpr std::uint32_t kPauseStrrefs[6] = {336209, 336194, 169422,
-                                            169423, 378170, 336210};
-constexpr const char* kPauseFallbacks[6] = {"Resume Game", "Save Game", "Load Game",
+constexpr std::uint32_t kPauseStrrefs[6] = {336209, 336194, 169422, 169423, 378170, 336210};
+constexpr const char* kPauseFallbacks[6] = {"Resume Game", "Save Game",      "Load Game",
                                             "Options",     "Player Profile", "Exit Game"};
 // mainmenu.gfx RollOver_mc (char31) is a 10-frame 60 fps animation between
 // two copies of shape29/MainMenu_I1C (char30): depth 1 alpha fades
 // 0.80078125 -> 1.0 and depth 3 fades 0.0 -> 1.0.  Frames extracted after
 // fixing PlaceObject2 move/color-transform merging in dao_port/gfx.py.
-constexpr double kPauseRollAlpha1[10] = {
-    0.80078125, 0.82421875, 0.84375,  0.8671875, 0.890625,
-    0.91015625, 0.93359375, 0.95703125, 0.9765625, 1.0};
-constexpr double kPauseRollAlpha2[10] = {
-    0.0, 0.109375, 0.22265625, 0.33203125, 0.4453125,
-    0.5546875, 0.66796875, 0.77734375, 0.890625, 1.0};
+constexpr double kPauseRollAlpha1[10] = {0.80078125, 0.82421875, 0.84375,    0.8671875, 0.890625,
+                                         0.91015625, 0.93359375, 0.95703125, 0.9765625, 1.0};
+constexpr double kPauseRollAlpha2[10] = {0.0,       0.109375,   0.22265625, 0.33203125, 0.4453125,
+                                         0.5546875, 0.66796875, 0.77734375, 0.890625,   1.0};
 
 // popuplayer.gfx DiagPop_2_m (PopupLayer.as/LayOutProperly):
 //   dialog box OriginStageWidth/2, width 518 (Background_mc -259..259)
@@ -92,8 +89,7 @@ PopupMetrics make_popup_metrics(int line_count, double line_height, bool with_in
   const double input_y = foot_y + kPopupDividerHeight;
   metrics.divider_y = foot_y;
   metrics.input_y = input_y;
-  metrics.button_y =
-      with_input ? input_y + kPopupInputHeight : input_y;
+  metrics.button_y = with_input ? input_y + kPopupInputHeight : input_y;
   metrics.height = metrics.button_y + kPopupButtonH - kPopupTextY + 120.0;
   metrics.top = (kStageHeight - metrics.height) / 2.0;
   metrics.text_top = metrics.top + kPopupTextY;
@@ -107,8 +103,8 @@ constexpr int kBannerW = 560;
 constexpr int kBannerH = 46;
 
 std::string clean_text(std::string value) {
-  while (!value.empty() && (value.back() == '\0' || value.back() == '\r' ||
-                            value.back() == '\n' || value.back() == ' ')) {
+  while (!value.empty() && (value.back() == '\0' || value.back() == '\r' || value.back() == '\n' ||
+                            value.back() == ' ')) {
     value.pop_back();
   }
   return value;
@@ -116,8 +112,7 @@ std::string clean_text(std::string value) {
 
 std::unique_ptr<FontFace> load_serif_face(int pixel_height) {
   for (const char* candidate :
-       {"/usr/share/fonts/noto/NotoSerif-Regular.ttf",
-        "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+       {"/usr/share/fonts/noto/NotoSerif-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSerif.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
         "/usr/share/fonts/liberation/LiberationSerif-Regular.ttf"}) {
     if (std::filesystem::exists(candidate)) {
@@ -154,8 +149,8 @@ GameMenuImage read_image(const std::filesystem::path& directory, const std::stri
   return image;
 }
 
-void fill_black_scrim(std::vector<std::uint8_t>& canvas, int width, int height,
-                      std::uint8_t alpha, bool erase_first) {
+void fill_black_scrim(std::vector<std::uint8_t>& canvas, int width, int height, std::uint8_t alpha,
+                      bool erase_first) {
   const std::size_t count = static_cast<std::size_t>(width) * height;
   if (count * 4 > canvas.size()) {
     return;
@@ -180,8 +175,7 @@ void fill_black_scrim(std::vector<std::uint8_t>& canvas, int width, int height,
     canvas[index] = static_cast<std::uint8_t>(canvas[index] * factor + 0.5);
     canvas[index + 1] = static_cast<std::uint8_t>(canvas[index + 1] * factor + 0.5);
     canvas[index + 2] = static_cast<std::uint8_t>(canvas[index + 2] * factor + 0.5);
-    canvas[index + 3] =
-        static_cast<std::uint8_t>(std::clamp(out_alpha * 255.0, 0.0, 255.0) + 0.5);
+    canvas[index + 3] = static_cast<std::uint8_t>(std::clamp(out_alpha * 255.0, 0.0, 255.0) + 0.5);
   }
 }
 
@@ -214,24 +208,24 @@ void blend_pixel(std::vector<std::uint8_t>& canvas, int width, int height, int x
   }
   if (dest_alpha >= 1.0) {
     for (int channel = 0; channel < 3; ++channel) {
-      pixel[channel] = static_cast<std::uint8_t>(
-          pixel[channel] * (1.0 - source_alpha) + colour[channel] * source_alpha + 0.5);
+      pixel[channel] = static_cast<std::uint8_t>(pixel[channel] * (1.0 - source_alpha) +
+                                                 colour[channel] * source_alpha + 0.5);
     }
     pixel[3] = 255;
     return;
   }
   const double out_alpha = source_alpha + dest_alpha * (1.0 - source_alpha);
   for (int channel = 0; channel < 3; ++channel) {
-    const double value = (colour[channel] * source_alpha +
-                          pixel[channel] * dest_alpha * (1.0 - source_alpha)) /
-                         out_alpha;
+    const double value =
+        (colour[channel] * source_alpha + pixel[channel] * dest_alpha * (1.0 - source_alpha)) /
+        out_alpha;
     pixel[channel] = static_cast<std::uint8_t>(std::clamp(value, 0.0, 255.0) + 0.5);
   }
   pixel[3] = static_cast<std::uint8_t>(std::clamp(out_alpha * 255.0, 0.0, 255.0) + 0.5);
 }
 
-void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y, int w,
-               int h, const std::uint8_t colour[4], double alpha = 1.0) {
+void fill_rect(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y, int w, int h,
+               const std::uint8_t colour[4], double alpha = 1.0) {
   for (int row = std::max(0, y); row < std::min(height, y + h); ++row) {
     for (int column = std::max(0, x); column < std::min(width, x + w); ++column) {
       blend_pixel(canvas, width, height, column, row, colour, alpha);
@@ -265,8 +259,8 @@ void draw_line(std::vector<std::uint8_t>& canvas, int width, int height, int x0,
   }
 }
 
-void draw_rect_border(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y,
-                      int w, int h, const std::uint8_t colour[4], int thickness = 1) {
+void draw_rect_border(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y, int w,
+                      int h, const std::uint8_t colour[4], int thickness = 1) {
   for (int offset = 0; offset < thickness; ++offset) {
     draw_line(canvas, width, height, x + offset, y + offset, x + w - 1 - offset, y + offset,
               colour);
@@ -298,8 +292,7 @@ void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int ds
       }
       const int x_start = std::max(0, -dst_x);
       const int x_end = std::min(source_w, width - dst_x);
-      const std::uint8_t* source_row =
-          source + static_cast<std::size_t>(y) * source_w * 4;
+      const std::uint8_t* source_row = source + static_cast<std::size_t>(y) * source_w * 4;
       std::uint8_t* target_row =
           canvas.data() + (static_cast<std::size_t>(target_y) * width + dst_x) * 4;
       for (int x = x_start; x < x_end; ++x) {
@@ -382,8 +375,7 @@ void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int ds
       }
       for (int channel = 0; channel < 3; ++channel) {
         const double value =
-            (channels[channel] * alpha + pixel[channel] * dest_alpha * (1.0 - alpha)) /
-            out_alpha;
+            (channels[channel] * alpha + pixel[channel] * dest_alpha * (1.0 - alpha)) / out_alpha;
         pixel[channel] = static_cast<std::uint8_t>(std::clamp(value, 0.0, 255.0) + 0.5);
       }
       pixel[3] = static_cast<std::uint8_t>(std::clamp(out_alpha * 255.0, 0.0, 255.0) + 0.5);
@@ -395,8 +387,9 @@ void draw_text(std::vector<std::uint8_t>& canvas, int width, int height, const F
                std::string_view text, int pen_x, int baseline, const std::uint8_t colour[4]) {
   const auto& atlas = face.atlas();
   int pen = pen_x;
-  for (const char raw : text) {
-    const auto& metric = face.glyph(raw);
+  std::size_t cursor = 0;
+  while (cursor < text.size()) {
+    const auto& metric = face.glyph(next_utf8_codepoint(text, cursor));
     for (int row = 0; row < metric.height; ++row) {
       for (int column = 0; column < metric.width; ++column) {
         const std::size_t atlas_index =
@@ -428,9 +421,9 @@ std::vector<std::string> wrap_text(const FontFace& face, std::string_view text, 
   std::size_t line_start = 0;
   while (line_start <= text.size()) {
     const std::size_t newline = text.find('\n', line_start);
-    const std::string_view paragraph =
-        newline == std::string_view::npos ? text.substr(line_start)
-                                          : text.substr(line_start, newline - line_start);
+    const std::string_view paragraph = newline == std::string_view::npos
+                                           ? text.substr(line_start)
+                                           : text.substr(line_start, newline - line_start);
     std::string line;
     std::size_t position = 0;
     while (position < paragraph.size()) {
@@ -501,9 +494,7 @@ GameMenuRenderer::~GameMenuRenderer() = default;
 GameMenuRenderer::GameMenuRenderer(GameMenuRenderer&&) noexcept = default;
 GameMenuRenderer& GameMenuRenderer::operator=(GameMenuRenderer&&) noexcept = default;
 
-bool GameMenuRenderer::ready() const {
-  return impl_ != nullptr && impl_->ready;
-}
+bool GameMenuRenderer::ready() const { return impl_ != nullptr && impl_->ready; }
 
 void GameMenuRenderer::render(
     std::vector<std::uint8_t>& canvas, int width, int height, const GameMenuState& state,
@@ -540,8 +531,7 @@ void GameMenuRenderer::render(
         const int y = kPauseButtonY + kPauseOffsets[index];
         const double progress =
             std::clamp(state.pause_rollover[static_cast<std::size_t>(index)], 0.0, 1.0);
-        const int roll_frame =
-            std::clamp(static_cast<int>(std::lround(progress * 9.0)), 0, 9);
+        const int roll_frame = std::clamp(static_cast<int>(std::lround(progress * 9.0)), 0, 9);
         if (impl_->art.pause_button_normal.valid()) {
           const auto& art = impl_->art.pause_button_normal;
           blit_image(canvas, width, height, px(kPauseButtonX), py(y), ps(kPauseButtonW),
@@ -571,8 +561,8 @@ void GameMenuRenderer::render(
                              impl_->button_face->ascent();
         // ButtonText_MC is not part of RollOver_mc's alpha tween; its color
         // stays the $TitleFont gold (#ceb874) in every button state.
-        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text,
-                           baseline, kGold);
+        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text, baseline,
+                           kGold);
       }
       // Login prompt bottom-left from mainmenu.gfx LoginWidgetContainer.
       const std::string login = text(325624, "Log In");
@@ -587,9 +577,8 @@ void GameMenuRenderer::render(
   };
 
   const auto draw_popup = [&](const std::string& message, bool with_input,
-                              const std::string& left_label,
-                              const std::string& right_label, int focus,
-                              const std::string& input_text) {
+                              const std::string& left_label, const std::string& right_label,
+                              int focus, const std::string& input_text) {
     std::vector<std::string> lines;
     if (impl_->button_face) {
       lines = wrap_text(*impl_->button_face, message, ps(kPopupTextWidth));
@@ -598,8 +587,8 @@ void GameMenuRenderer::render(
       lines.push_back(message);
     }
     const double line_height = popup_line_height(impl_->button_face.get());
-    const PopupMetrics metrics = make_popup_metrics(
-        static_cast<int>(lines.size()), line_height, with_input, input_text);
+    const PopupMetrics metrics =
+        make_popup_metrics(static_cast<int>(lines.size()), line_height, with_input, input_text);
     if (impl_->art.popup_background.valid()) {
       blit_image(canvas, width, height, px(kPopupX), py(metrics.top), ps(kPopupWidth),
                  ps(metrics.height), impl_->art.popup_background.rgba.data(),
@@ -642,16 +631,15 @@ void GameMenuRenderer::render(
       const std::uint8_t input_fill[4] = {0, 0, 0, 220};
       fill_rect(canvas, width, height, px(input_x), py(input_y), ps(kPopupInputWidth),
                 ps(kPopupInputHeight), input_fill);
-      draw_rect_border(canvas, width, height, px(input_x), py(input_y),
-                       ps(kPopupInputWidth), ps(kPopupInputHeight), kGoldSoft, 1);
+      draw_rect_border(canvas, width, height, px(input_x), py(input_y), ps(kPopupInputWidth),
+                       ps(kPopupInputHeight), kGoldSoft, 1);
       if (impl_->button_face) {
         const int text_width = impl_->button_face->text_width(input_text);
         const int text_x = px(kPopupCenterX) - text_width / 2;
         const int baseline = py(input_y) +
                              (ps(kPopupInputHeight) - impl_->button_face->line_height()) / 2 +
                              impl_->button_face->ascent();
-        draw_text(canvas, width, height, *impl_->button_face, input_text, text_x, baseline,
-                  kGold);
+        draw_text(canvas, width, height, *impl_->button_face, input_text, text_x, baseline, kGold);
         if (std::fmod(state.time_seconds, 1.0) < 0.55) {
           const int caret_x = text_x + text_width + ps(2);
           if (caret_x <= px(input_x + kPopupInputWidth - 6)) {
@@ -672,8 +660,8 @@ void GameMenuRenderer::render(
                    impl_->art.popup_button.width, impl_->art.popup_button.height);
       } else {
         const std::uint8_t button_fill[4] = {28, 19, 10, 235};
-        fill_rect(canvas, width, height, px(bx), py(button_y), ps(kPopupButtonW),
-                  ps(kPopupButtonH), button_fill);
+        fill_rect(canvas, width, height, px(bx), py(button_y), ps(kPopupButtonW), ps(kPopupButtonH),
+                  button_fill);
         draw_rect_border(canvas, width, height, px(bx), py(button_y), ps(kPopupButtonW),
                          ps(kPopupButtonH), kGoldSoft, 1);
       }
@@ -681,14 +669,13 @@ void GameMenuRenderer::render(
         const int label_width = impl_->button_face->text_width(label);
         // Button1 TextField bounds right edge -> stage x=506.3 (right aligned);
         // Button2 mirrored TextField bounds left edge -> stage x=516.05.
-        const int x_text =
-            left_button ? px(506.3) - label_width : px(516.05);
+        const int x_text = left_button ? px(506.3) - label_width : px(516.05);
         const int baseline = py(button_y + 12.5) + impl_->button_face->ascent();
-        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text,
-                           baseline, focused ? kGoldBright : kGold);
+        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text, baseline,
+                           focused ? kGoldBright : kGold);
         if (focused) {
-          draw_line(canvas, width, height, x_text, baseline + ps(4),
-                    x_text + label_width, baseline + ps(4), kGoldBright);
+          draw_line(canvas, width, height, x_text, baseline + ps(4), x_text + label_width,
+                    baseline + ps(4), kGoldBright);
         }
       }
     };
@@ -700,8 +687,7 @@ void GameMenuRenderer::render(
     draw_pause();
     return;
   }
-  if (state.screen == GameMenuScreen::SaveSelect ||
-      state.screen == GameMenuScreen::LoadSelect) {
+  if (state.screen == GameMenuScreen::SaveSelect || state.screen == GameMenuScreen::LoadSelect) {
     save_renderer.render(canvas, width, height, save_state, localize, nullptr, 0, 0, true);
     return;
   }
@@ -715,22 +701,20 @@ void GameMenuRenderer::render(
     fill_rect(canvas, width, height, px(kBannerX), py(kBannerY), ps(kBannerW), ps(kBannerH),
               kShadow, 0.55);
     const std::uint8_t fill[4] = {12, 8, 4, 225};
-    fill_rect(canvas, width, height, px(kBannerX), py(kBannerY), ps(kBannerW), ps(kBannerH),
-              fill);
+    fill_rect(canvas, width, height, px(kBannerX), py(kBannerY), ps(kBannerW), ps(kBannerH), fill);
     draw_line(canvas, width, height, px(kBannerX), py(kBannerY), px(kBannerX + kBannerW),
               py(kBannerY), kGoldSoft);
-    draw_line(canvas, width, height, px(kBannerX), py(kBannerY + kBannerH),
-              px(kBannerX + kBannerW), py(kBannerY + kBannerH), kGoldSoft);
-    draw_line(canvas, width, height, px(kBannerX - 36), py(kBannerY + kBannerH / 2),
-              px(kBannerX), py(kBannerY + kBannerH / 2), kGoldSoft);
+    draw_line(canvas, width, height, px(kBannerX), py(kBannerY + kBannerH), px(kBannerX + kBannerW),
+              py(kBannerY + kBannerH), kGoldSoft);
+    draw_line(canvas, width, height, px(kBannerX - 36), py(kBannerY + kBannerH / 2), px(kBannerX),
+              py(kBannerY + kBannerH / 2), kGoldSoft);
     draw_line(canvas, width, height, px(kBannerX + kBannerW), py(kBannerY + kBannerH / 2),
               px(kBannerX + kBannerW + 36), py(kBannerY + kBannerH / 2), kGoldSoft);
     if (impl_->button_face) {
       const std::string label = text(336213, "Saving game...");
       const int label_width = impl_->button_face->text_width(label);
       const int x_text = px(kBannerX + kBannerW / 2.0) - label_width / 2;
-      const int baseline = py(kBannerY) +
-                           (ps(kBannerH) - impl_->button_face->line_height()) / 2 +
+      const int baseline = py(kBannerY) + (ps(kBannerH) - impl_->button_face->line_height()) / 2 +
                            impl_->button_face->ascent();
       draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text, baseline,
                          kGoldBright);
@@ -742,29 +726,27 @@ void GameMenuRenderer::render(
     // PopupLayer root Background_mc is a full-screen black scrim at alpha 0.5.
     fill_black_scrim(canvas, width, height, 128, false);
     const std::string prompt =
-        state.overwrite_prompt
-            ? text(336206, "Are you sure you want to overwrite this saved game?")
-            : text(363233, "Please name this saved game.");
-    draw_popup(prompt, true, text(363239, "Save"), text(325484, "Cancel"),
-               state.modal_focus, state.name_input);
+        state.overwrite_prompt ? text(336206, "Are you sure you want to overwrite this saved game?")
+                               : text(363233, "Please name this saved game.");
+    draw_popup(prompt, true, text(363239, "Save"), text(325484, "Cancel"), state.modal_focus,
+               state.name_input);
     return;
   }
   if (state.screen == GameMenuScreen::ExitConfirm) {
     draw_pause();
     fill_black_scrim(canvas, width, height, 128, false);
     const std::string message = text(
-        325620,
-        "Are you sure you want to quit the game in progress and return to the main menu?");
-    draw_popup(message, false, text(363223, "Exit"), text(325484, "Cancel"),
-               state.modal_focus, std::string());
+        325620, "Are you sure you want to quit the game in progress and return to the main menu?");
+    draw_popup(message, false, text(363223, "Exit"), text(325484, "Cancel"), state.modal_focus,
+               std::string());
     return;
   }
 }
 
 int GameMenuRenderer::popup_button_at(
     const GameMenuState& state,
-    const std::function<std::string(std::uint32_t, std::string_view)>& localize,
-    double sx, double sy) const {
+    const std::function<std::string(std::uint32_t, std::string_view)>& localize, double sx,
+    double sy) const {
   if (impl_ == nullptr || impl_->button_face == nullptr) {
     return -1;
   }
@@ -780,8 +762,7 @@ int GameMenuRenderer::popup_button_at(
     with_input = true;
   } else if (state.screen == GameMenuScreen::ExitConfirm) {
     message = text(
-        325620,
-        "Are you sure you want to quit the game in progress and return to the main menu?");
+        325620, "Are you sure you want to quit the game in progress and return to the main menu?");
   } else {
     return -1;
   }
@@ -789,9 +770,9 @@ int GameMenuRenderer::popup_button_at(
   if (lines.empty()) {
     lines.push_back(message);
   }
-  const PopupMetrics metrics = make_popup_metrics(
-      static_cast<int>(lines.size()), popup_line_height(impl_->button_face.get()),
-      with_input, state.name_input);
+  const PopupMetrics metrics =
+      make_popup_metrics(static_cast<int>(lines.size()),
+                         popup_line_height(impl_->button_face.get()), with_input, state.name_input);
   const double button_y = metrics.top + metrics.button_y;
   const double left_x = kPopupCenterX + kPopupButtonGroupX + kPopupButtonX1;
   const double right_x = kPopupCenterX + kPopupButtonGroupX + kPopupButtonX2;

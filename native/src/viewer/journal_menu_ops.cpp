@@ -33,18 +33,7 @@ std::string clean_text(std::string value) {
 }
 
 std::string display_player_name(std::string_view player_name) {
-  std::string display(player_name);
-  bool ascii = !display.empty();
-  for (const unsigned char character : display) {
-    if (character < 32 || character >= 127) {
-      ascii = false;
-      break;
-    }
-  }
-  if (!ascii) {
-    return "Player";
-  }
-  return display;
+  return player_name.empty() ? std::string("Player") : std::string(player_name);
 }
 
 void replace_all_tokens(std::string& text, std::string_view token, std::string_view replacement) {
@@ -487,8 +476,8 @@ void build_conversations(dao::ui::JournalMenuState& state,
                          const std::string& player_name) {
   auto& rows = state.lists[static_cast<std::size_t>(dao::ui::JournalTab::ConversationHistory)];
   rows.clear();
-  // FontFace rasterises ASCII 32..126; avoid turning a non-Latin character
-  // name into a row of question marks in the transcript.
+  // FontFace decodes UTF-8 and rasterises Latin-1/Extended, Greek, Cyrillic
+  // and common punctuation so non-ASCII hero names render in the transcript.
   const std::string display_player = display_player_name(player_name);
   for (const auto& conversation : journal.conversations) {
     std::string transcript;
@@ -546,8 +535,8 @@ void build_journal_menu_state(dao::ui::JournalMenuState& state,
   }
   // Talk-table name tokens (<FirstName/>, <CurrentCharacterName/>, <DogName/>)
   // are substituted in every journal list label/title/description. The dog's
-  // in-game name is always "Dog" in Origins; non-ASCII hero names fall back to
-  // "Player" while the FontFace atlas only covers ASCII.
+  // in-game name is always "Dog" in Origins; an empty hero name falls back to
+  // "Player", while non-ASCII names are rendered through the UTF-8 glyph atlas.
   for (std::size_t tab = 0; tab < dao::ui::kJournalTabCount; ++tab) {
     for (auto& row : state.lists[tab]) {
       row.label = resolve_journal_tokens(std::move(row.label), input.player_name);

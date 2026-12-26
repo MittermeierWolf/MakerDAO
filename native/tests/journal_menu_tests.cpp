@@ -427,8 +427,10 @@ void test_journal_token_substitution() {
   input.player_name = "\xd0\x98\xd0\xb2\xd0\xb0\xd0\xbd";
   build_journal_menu_state(cyrillic, input);
   const auto& cyrillic_rows = cyrillic.lists[static_cast<std::size_t>(JournalTab::Content)];
-  CHECK(cyrillic_rows[1].label == "Meet Player");
-  CHECK(cyrillic_rows[1].description == "Talk to Player and Dog about Player.");
+  CHECK(cyrillic_rows[1].label == "Meet \xd0\x98\xd0\xb2\xd0\xb0\xd0\xbd");
+  CHECK(cyrillic_rows[1].description ==
+        "Talk to \xd0\x98\xd0\xb2\xd0\xb0\xd0\xbd and Dog about "
+        "\xd0\x98\xd0\xb2\xd0\xb0\xd0\xbd.");
 
   JournalMenuState empty_name;
   input.player_name.clear();
@@ -485,6 +487,27 @@ void test_rich_text_parsing_and_wrapping() {
   }
 }
 
+void test_font_face_unicode_range() {
+  std::size_t index = 0;
+  CHECK(dao::ui::next_utf8_codepoint("\xd0\x98", index) == 0x0418);
+  CHECK(index == 2);
+  index = 0;
+  const std::string malformed = "\xff";
+  CHECK(dao::ui::next_utf8_codepoint(malformed, index) == 0xFFFD);
+  const auto face = dao::ui::FontFace::load_default(14);
+  CHECK(face != nullptr);
+  if (face) {
+    CHECK(face->text_width("A") == face->advance('A'));
+    const auto& cyrillic_i = face->glyph(0x0418);
+    CHECK(cyrillic_i.width > 0);
+    CHECK(cyrillic_i.advance > 0);
+    CHECK(face->text_width("\xd0\x98\xd0\xb2\xd0\xb0\xd0\xbd") > 0);
+    // The face has no CJK coverage; those codepoints use the '?' fallback
+    // instead of indexing outside the atlas table.
+    CHECK(face->glyph(0x4E2D).advance == face->advance('?'));
+  }
+}
+
 void test_renderer_geometry_without_art() {
   dao::ui::JournalMenuRenderer renderer("/nonexistent-journal-art", nullptr);
   CHECK(!renderer.ready());
@@ -530,6 +553,7 @@ int main() {
     test_seed_area_starter_journal();
     test_journal_token_substitution();
     test_rich_text_parsing_and_wrapping();
+    test_font_face_unicode_range();
     test_renderer_geometry_without_art();
   });
 }

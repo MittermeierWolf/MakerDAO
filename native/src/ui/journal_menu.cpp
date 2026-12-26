@@ -383,8 +383,9 @@ void draw_text(std::vector<std::uint8_t>& canvas, int width, int height, const F
   }
   const auto& atlas = face.atlas();
   int pen = pen_x;
-  for (const char raw : text) {
-    const auto& metric = face.glyph(raw);
+  std::size_t index = 0;
+  while (index < text.size()) {
+    const auto& metric = face.glyph(next_utf8_codepoint(text, index));
     for (int row = 0; row < metric.height; ++row) {
       for (int column = 0; column < metric.width; ++column) {
         const std::size_t atlas_index =
@@ -414,8 +415,9 @@ void draw_text_span(std::vector<std::uint8_t>& canvas, int width, int height, co
   const auto& atlas = face.atlas();
   int pen = pen_x;
   const int bold_offset = span.style.bold ? std::max(1, face.pixel_height() / 14) : 0;
-  for (const char raw : span.text) {
-    const auto& metric = face.glyph(raw);
+  std::size_t index = 0;
+  while (index < span.text.size()) {
+    const auto& metric = face.glyph(next_utf8_codepoint(span.text, index));
     for (int row = 0; row < metric.height; ++row) {
       const int glyph_y = baseline - metric.bearing_y + row;
       const int italic_shift = span.style.italic ? std::max(0, baseline - glyph_y) / 6 : 0;

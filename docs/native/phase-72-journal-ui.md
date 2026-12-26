@@ -77,8 +77,8 @@ start` runs it with the pause/save/loading bakes; outputs are not committed.
     per-group numbering);
   - conversation rows are labeled by the first speaker and the right pane
     shows the full `Speaker: line` transcript (player replies use the
-    character name, falling back to "Player" when non-ASCII because the
-    ASCII atlas cannot render Cyrillic yet).
+    character name; non-ASCII names render through the UTF-8 FontFace glyph
+    atlas since phase 79, with an empty name falling back to "Player").
 - Actions mutate both the runtime model and the UI state: Make Active writes
   `JournalState::active_plot`, Mark All Quests/Codex Read clears
   updated/unread, selecting an unlocked codex tile marks that entry read
@@ -135,8 +135,10 @@ start` runs it with the pause/save/loading bakes; outputs are not committed.
   name tokens resolve in **phase 78** (`docs/native/phase-78-journal-tokens.md`);
   coloured updated/completed bullets remain open. (The retail DLC reference
   shows plain text, not underlined proper names.)
-- Player names outside ASCII (for example Cyrillic) display as "Player" in
-  conversation history until FontFace rasterises a wider glyph range.
+- Player names outside ASCII (for example Cyrillic) render directly since
+  **phase 79** (`docs/native/phase-79-font-unicode.md`) via UTF-8 decoding and
+  wider FontFace glyph ranges; only an empty name falls back to "Player".
+  CJK codepoints are outside the selected ranges/game fonts and show `?`.
 - Make Active dims/disables when the selected quest is already active
   (**resolved in phase 74**, also suppresses hover); double-click activation
   and journal filtering/sorting beyond the shipped group order are not
