@@ -26,6 +26,7 @@
 #include "viewer/room_assembly.hpp"
 #include "viewer/scene_draw.hpp"
 #include "viewer/material_loading.hpp"
+#include "viewer/camera_framing.hpp"
 #include "viewer/cut_binding.hpp"
 #include "viewer/cut_roles.hpp"
 #include "viewer/dialogue_cut.hpp"

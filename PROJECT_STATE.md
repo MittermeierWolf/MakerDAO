@@ -122,7 +122,7 @@ Goal: keep `native/tools/dao-area-view.cpp` as CLI/area wiring and
 `run_area_view` orchestration; reusable viewer subsystems live in
 `native/src/viewer/` and compile into `dao-area-view-lib`.
 
-Current status: `dao-area-view.cpp` is 2,832 lines (down from 17,610).
+Current status: `dao-area-view.cpp` is 2,717 lines (down from 17,610).
 Moved modules: options/CLI, support/common, audio + Bink movies, LookAt solver,
 material/DDS, effects/sky, scene geometry/Accumulator, appearance/face shading,
 room layouts/lightmaps, camera, lighting, collision/walk body, triggers, actors/door
@@ -144,10 +144,11 @@ appearance binding (`viewer/actor_binding.hpp/.cpp`), prop/placeable
 binding (`viewer/prop_binding.hpp/.cpp`), room/effect/sky assembly
 (`viewer/room_assembly.hpp/.cpp`), diagnostic queries
 (`viewer/area_queries.hpp/.cpp`), the scene draw pass
-(`viewer/scene_draw.hpp/.cpp`), and material batch loading
-(`viewer/material_loading.hpp/.cpp`).
+(`viewer/scene_draw.hpp/.cpp`), material batch loading
+(`viewer/material_loading.hpp/.cpp`), and camera framing
+(`viewer/camera_framing.hpp/.cpp`).
 
-Remaining in `run_area_view`: CLI validation, camera/render setup and
+Remaining in `run_area_view`: CLI validation, render/projection setup and
 remaining UI/frame wiring. Details:
 `docs/native/phase-48-viewer-modules.md`. Validation after the latest move:
 clean build, ctest 46/46, pytest 485/17, still/cut render and interactive smoke
