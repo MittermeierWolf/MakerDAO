@@ -12,6 +12,11 @@
 #include "test_support.hpp"
 #include "viewer/journal_menu_ops.hpp"
 
+namespace dao::viewer {
+void seed_area_starter_journal(const dao::content::PlotTable& plot_table,
+                               dao::content::PlotState& plot_state, const std::string& area_name);
+}
+
 namespace {
 
 using dao::content::CodexEntry;
@@ -280,6 +285,65 @@ void test_ops_actions_update_runtime_and_view(Fixture& fixture) {
   CHECK(fixture.plot.journal.codex[0].unread == false);
 }
 
+void test_seed_area_starter_journal() {
+  auto table = std::make_shared<PlotTable>();
+  table->plot_types[6] = PlotTypeDefinition{6, "Codex - Culture", true, false};
+  table->plot_types[7] = PlotTypeDefinition{7, "Codex - Characters", true, false};
+  auto add = [&table](std::string guid, std::string resref, std::int32_t type,
+                      std::uint32_t name_strref, std::string parent,
+                      std::vector<PlotFlagDefinition> flags) {
+    PlotDefinition plot;
+    plot.guid = std::move(guid);
+    plot.resref = std::move(resref);
+    plot.entry_type = type;
+    plot.name_strref = name_strref;
+    plot.parent_plot = std::move(parent);
+    plot.flags = std::move(flags);
+    table->by_resref[plot.resref] = plot.guid;
+    table->entries[plot.guid] = std::move(plot);
+  };
+  auto codex_flag = [](std::int32_t id, std::uint32_t strref) {
+    PlotFlagDefinition flag;
+    flag.flag_id = id;
+    flag.journal_strref = strref;
+    flag.journal_text = "codex text";
+    return flag;
+  };
+  PlotFlagDefinition father_flag;
+  father_flag.flag_id = 0;
+  father_flag.journal_strref = 301;
+  father_flag.journal_text = "Find Fergus";
+  add("fatherguid", "bhn100pt_father", 1, 300, "bhn_plot_group", {father_flag});
+  add("higheverguid", "cod_hst_highever", 6, 400, "", {codex_flag(0, 401), codex_flag(3, 403)});
+  add("howeguid", "cod_cha_howe", 7, 410, "", {codex_flag(0, 411), codex_flag(2, 412)});
+  add("duncanguid", "cod_cha_duncan", 7, 420, "", {codex_flag(0, 421)});
+
+  PlotState plot{std::shared_ptr<const PlotTable>(table)};
+  dao::viewer::seed_area_starter_journal(*table, plot, "other_area");
+  CHECK(plot.journal.active.empty());
+  CHECK(!plot.get_flag("fatherguid", 0));
+  CHECK(!plot.get_flag("duncanguid", 0));
+
+  dao::viewer::seed_area_starter_journal(*table, plot, "bhn100ar_castle_cousland");
+  CHECK(plot.journal.active.size() == 1);
+  CHECK(plot.journal.active[0].resref == "bhn100pt_father");
+  CHECK(plot.journal.active[0].title_strref == 300);
+  CHECK(plot.journal.active[0].text_strref == 301);
+  CHECK(plot.journal.active[0].group_name == "bhn_plot_group");
+  CHECK(!plot.get_flag("fatherguid", 0));
+  CHECK(plot.get_flag("higheverguid", 0));
+  CHECK(plot.get_flag("higheverguid", 3));
+  CHECK(plot.get_flag("howeguid", 0));
+  CHECK(plot.get_flag("howeguid", 2));
+  CHECK(plot.get_flag("duncanguid", 0));
+  CHECK(plot.journal.codex.size() == 3);
+
+  // Repeating at the area entry must not duplicate the starter quest.
+  dao::viewer::seed_area_starter_journal(*table, plot, "BHN100AR_CASTLE_COUSLAND");
+  CHECK(plot.journal.active.size() == 1);
+  CHECK(plot.journal.codex.size() == 3);
+}
+
 void test_renderer_geometry_without_art() {
   dao::ui::JournalMenuRenderer renderer("/nonexistent-journal-art", nullptr);
   CHECK(!renderer.ready());
@@ -321,6 +385,7 @@ int main() {
     test_builder_populates_tabs_and_selection(fixture);
     test_state_navigation_and_group_toggle();
     test_ops_actions_update_runtime_and_view(fixture);
+    test_seed_area_starter_journal();
     test_renderer_geometry_without_art();
   });
 }

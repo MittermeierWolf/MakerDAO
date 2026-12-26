@@ -41,6 +41,7 @@ struct PlotSetupState {
   const std::vector<std::pair<std::string, int>>& plot_overrides;
   const SessionState* session_state = nullptr;
   const std::string* module_name = nullptr;
+  const std::string* area_name = nullptr;
   std::map<std::string, dao::content::VariableValue>* module_variables = nullptr;
 };
 
@@ -51,6 +52,13 @@ struct PlotSetupResult {
 };
 
 PlotSetupResult setup_plot_state(PlotSetupState& state);
+
+/// Grants the journal unlocks that the original already has when Castle
+/// Cousland starts (Human Noble): Father's Task active (written directly,
+/// without pre-setting its plot flag so the opening dialogue branches
+/// normally) and the Highever / Arl Rendon Howe / Duncan codex flags.
+void seed_area_starter_journal(const dao::content::PlotTable& plot_table,
+                               dao::content::PlotState& plot_state, const std::string& area_name);
 
 struct ViewerResources {
   std::optional<LookAtResources> look_at_resources;

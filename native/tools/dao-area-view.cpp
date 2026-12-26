@@ -178,6 +178,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                   .plot_overrides = plot_overrides,
                                   .session_state = loaded_session.found ? &loaded_session : nullptr,
                                   .module_name = &area_name,
+                                  .area_name = &area_name,
                                   .module_variables = &module_variables};
   PlotSetupResult plot_setup = setup_plot_state(plot_setup_state);
   auto plot_table = plot_setup.plot_table;
