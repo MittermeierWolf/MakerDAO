@@ -122,7 +122,7 @@ Goal: keep `native/tools/dao-area-view.cpp` as CLI/area wiring and
 `run_area_view` orchestration; reusable viewer subsystems live in
 `native/src/viewer/` and compile into `dao-area-view-lib`.
 
-Current status: `dao-area-view.cpp` is 1,688 lines (down from 17,610).
+Current status: viewer split complete — `dao-area-view.cpp` is 1,614 lines (down from 17,610).
 Moved modules: options/CLI, support/common, audio + Bink movies, LookAt solver,
 material/DDS, effects/sky, scene geometry/Accumulator, appearance/face shading,
 room layouts/lightmaps, camera, lighting, collision/walk body, triggers, actors/door
@@ -150,14 +150,17 @@ binding (`viewer/prop_binding.hpp/.cpp`), room/effect/sky assembly
 (`viewer/player_setup.hpp/.cpp`), and camera projection
 (`viewer/camera_projection.hpp/.cpp`), cut frames
 (`viewer/cut_frames.hpp/.cpp`), startup bootstrap
-(`viewer/startup.hpp/.cpp`), and area/cut bootstrap
-(`viewer/area_setup.hpp/.cpp`).
+(`viewer/startup.hpp/.cpp`), area/cut bootstrap
+(`viewer/area_setup.hpp/.cpp`), interactive context field list
+(`viewer/interactive_context.hpp`), backend setup
+(`viewer/backend_setup.hpp/.cpp`), and interactive boot
+(`viewer/interactive_boot.hpp/.cpp`).
 
-Remaining in `run_area_view`: render backend setup, interactive state/context
-wiring and final frame presentation. Details:
+The viewer split is complete: only CLI bootstrap, state wiring and final frame
+presentation remain in `run_area_view`. Details:
 `docs/native/phase-48-viewer-modules.md`. Validation after the latest move:
-clean build, ctest 46/46, pytest 485/17, still/cut render and interactive smoke
-exit 0 (including simulated `F` walk/fly toggle).
+clean build, ctest 46/46, pytest 485/17, still/cut render and interactive smokes
+(walk/fly toggle) exit 0.
 
 Guardrail work phases 49–56 (CI, sanitizers/fuzzers, parity totals + runner,
 divergence ledger, platform layer, CMake tool/test helpers, formatter/linter

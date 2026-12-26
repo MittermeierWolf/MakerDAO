@@ -15,41 +15,6 @@ using namespace dao::viewer;
 namespace dao::runtime {
 namespace {
 
-std::filesystem::path menu_art_directory() {
-  if (const char* configured = std::getenv("DAO_MENU_DIR"); configured != nullptr &&
-                                                               *configured != '\0') {
-    return std::filesystem::path(configured);
-  }
-  const auto exe = dao::platform::executable_path();
-  if (!exe.empty()) {
-    const auto candidate = exe.parent_path() / "menu";
-    if (std::filesystem::is_regular_file(candidate / "pause_chrome.rgba")) {
-      return candidate;
-    }
-  }
-  const auto cwd = std::filesystem::current_path();
-  for (const auto& candidate :
-       {cwd / "native" / "build" / "menu", cwd / "menu", cwd / "build" / "menu"}) {
-    if (std::filesystem::is_regular_file(candidate / "pause_chrome.rgba")) {
-      return candidate;
-    }
-  }
-  return exe.empty() ? std::filesystem::path("menu") : exe.parent_path() / "menu";
-}
-
-std::string character_folder_from_save_path(const std::filesystem::path& path) {
-  const auto parts = path.lexically_normal();
-  bool next = false;
-  for (const auto& part : parts) {
-    if (next) {
-      return part.string();
-    }
-    if (part == "Characters") {
-      next = true;
-    }
-  }
-  return "Hero";
-}
 
 struct LoadingHandoffAwaiter {
   LoadingHandoff* handoff;
@@ -1050,35 +1015,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
       std::unique_ptr<VoiceAudioOutput> cut_audio;
       std::map<std::string, std::vector<std::int16_t>> cut_voice_pcm;
-      if (cut_playback) {
-        cut_audio = std::make_unique<VoiceAudioOutput>();
-        if (!cut_audio->open()) {
-          std::printf("cut audio: no audio device, continuing silent\n");
-          std::fflush(stdout);
-          cut_audio.reset();
-        } else {
-          std::printf("cut audio: SDL output 48000 Hz stereo, voice decode libavcodec\n");
-          std::fflush(stdout);
-        }
-      }
-      if (cut_playback) {
-        for (std::size_t actor_index = 0; actor_index < cut_scene_data->actors.size(); ++actor_index) {
-          const auto& actor = cut_scene_data->actors[actor_index];
-          for (std::size_t track_index = 0; track_index < actor.tracks.size(); ++track_index) {
-            const auto& track = actor.tracks[track_index];
-            if (track.type_id != 23 || track.no_vo_in_game != 0 || track.strref == 0) {
-              continue;
-            }
-            const auto [group, offset] = facial_group(track);
-            if (!group.empty() && track.start + offset <= cut_play_time) {
-              cut_voice_triggered.emplace(actor_index, track_index);
-            }
-          }
-        }
-        std::printf("cut playback: '%.1fs' loop, Esc quits, subtitles %s\n",
-                    cut_scene_data->duration, cut_subtitles ? "on" : "off (--cut-subtitles)");
-        std::fflush(stdout);
-      }
+      CutPlaybackBootState cut_boot_state{.cut_playback = cut_playback,
+                                          .cut_scene_data = cut_scene_data,
+                                          .cut_play_time = cut_play_time,
+                                          .cut_subtitles = cut_subtitles,
+                                          .cut_voice_triggered = cut_voice_triggered,
+                                          .facial_group = facial_group,
+                                          .cut_audio = cut_audio,
+                                          .cut_voice_pcm = cut_voice_pcm};
+      start_cut_voice_session(cut_boot_state);
 #else
       (void)cut_voice_triggered;
 #endif
@@ -1291,42 +1236,23 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       for (const auto& door : doors) {
         door_object_indices.insert(door.object_index);
       }
-      auto attach_door_colliders = [&]() {
-        if (!walk_body || !walk_body->world) {
-          return;
-        }
-        for (auto& door : doors) {
-          if (door.open || !door.collision_bodies.empty() ||
-              door.collision.primitives.empty()) {
-            continue;
-          }
-          door.collision_bodies = dao::physics::add_placeable_collision_bodies(
-              *walk_body->world, door.collision, false);
-        }
-      };
       auto ensure_walk_body = [&]() {
         if (walk_body) {
           return;
         }
-        // Rebuilding the Jolt world (e.g. leaving debug noclip) invalidates every
-        // door collision body id from the old world. Clear them so a later door
-        // open does not call remove_body with stale ids and crash the process.
-        for (auto& door : doors) {
-          door.collision_bodies.clear();
-        }
-        walk_body = build_walk_body(manager, area, area_env,
-                                    {player_x, player_y, player_z}, &door_object_indices);
-        walk_body->settle();
-        attach_door_colliders();
-        player_z = walk_body->position()[2];
-        trigger_volumes = dao::world::read_trigger_volumes(area);
-        trigger_inside.assign(trigger_volumes.size(), false);
-        triggers_ready = true;
-        if (std::getenv("DAO_WALK_DEBUG") != nullptr) {
-          std::printf("walk: physics %s bodies %zu at (%.2f, %.2f, %.2f)\n",
-                      walk_body->collisions ? "jolt" : "null",
-                      walk_body->world->body_count(), player_x, player_y, player_z);
-        }
+        EnsureWalkState ensure_state{.manager = manager,
+                                     .area = area,
+                                     .area_env = area_env,
+                                     .doors = doors,
+                                     .walk_body = walk_body,
+                                     .player_x = player_x,
+                                     .player_y = player_y,
+                                     .player_z = player_z,
+                                     .door_object_indices = door_object_indices,
+                                     .trigger_volumes = trigger_volumes,
+                                     .trigger_inside = trigger_inside,
+                                     .triggers_ready = triggers_ready};
+        ensure_area_walk_body(ensure_state);
       };
       // Built before the first frame so hover picking can ray-cast against the
       // same static world that the capsule walks in.
