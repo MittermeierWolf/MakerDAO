@@ -17,10 +17,10 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-26 after phase 73)
+## Current numbers (verified 2026-12-26 after phase 74)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 48/48 (~0.7 s, includes the `journal-menu` test).
-- Python oracle: `.venv/bin/pytest -q`: 504 passed, 17 skipped (~6.2 s).
+- Python oracle: `.venv/bin/pytest -q`: 504 passed, 17 skipped (~6.3 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -178,16 +178,19 @@ pause menu) and remain documented in the phase files.
   category labels/counters, resRef sorting with one global index, DLC codex
   roster placeholders, collapsible category banners and starting Controls
   tutorials (Highever 126, Duncan 169, Howe 176, Controls 284/290/297 match
-  the original). Details: `docs/native/phase-73-journal-fidelity.md` and
+  the original). Phase 74 added full-height moving scrollbars from the
+  journal.gfx Scrollbar/Slider sprites and disabled Make Active styling.
+  Details: `docs/native/phase-73-journal-fidelity.md`,
+  `docs/native/phase-74-journal-scrollbar.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`.
 
 ## Next Move
 
-1. Journal UI follow-ups: PRC/Downloadable Content tab content, moving
-   scrollbar thumb, rich-text bullets and disabled Make Active state, wider
-   FontFace glyph range for names, and DLC offer startup (Protected V2.2
-   codex placeholders stay opaque; Stone Prisoner `Premium Content`/Sulcher's
-   Pass active quest not started yet).
+1. Journal UI remaining follow-ups: PRC/Downloadable Content tab content
+   (offers list/details/purchase flow), rich-text `<emp>` emphasis / coloured
+   updated bullets, wider FontFace glyph range for names, and DLC offer
+   startup (Protected V2.2 codex placeholders stay opaque; Stone Prisoner
+   `Premium Content`/Sulcher's Pass active quest not started yet).
 2. Combine new-game intro passes where possible to avoid loading the area once per
    cut/gameplay pass, and launch area-script `LoadCutscene` requests in gameplay
    instead of only logging them.

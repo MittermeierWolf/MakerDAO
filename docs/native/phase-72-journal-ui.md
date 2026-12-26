@@ -118,12 +118,15 @@ start` runs it with the pause/save/loading bakes; outputs are not committed.
 - PRC/Downloadable Content tab (chest icon) currently shows the chrome and
   the localized placeholder message only; the PRC offer/list UI and
   purchase flow remain unimplemented.
-- Scroll ornaments are baked static poses (no moving thumb); the list clips
-  and scrolls by wheel/PageUp/PageDown/keyboard selection.
+- Scroll ornaments were baked static poses (no moving thumb); **resolved in
+  phase 74**: full-height scrollbar tracks/arrows/thumb are rendered from the
+  journal.gfx Scrollbar/Slider sprites and the thumb follows list/description
+  scrolling (`docs/native/phase-74-journal-scrollbar.md`).
 - Title/codex description text is plain BodyFont; rich per-entry formatting
   (`<emp>`, coloured updated/completed bullets) is stripped to ink.
 - Player names outside ASCII (for example Cyrillic) display as "Player" in
   conversation history until FontFace rasterises a wider glyph range.
-- Make Active does not yet dim/disable when the selected quest is already
-  the active one; double-click activation and journal filtering/sorting
-  beyond the shipped group order are not implemented.
+- Make Active dims/disables when the selected quest is already active
+  (**resolved in phase 74**, also suppresses hover); double-click activation
+  and journal filtering/sorting beyond the shipped group order are not
+  implemented.
