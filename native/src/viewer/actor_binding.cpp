@@ -1,4 +1,5 @@
 #include "viewer/actor_binding.hpp"
+#include "dao/world/actor_binding.hpp"
 
 namespace dao::viewer {
 
@@ -54,8 +55,14 @@ void bind_placed_creatures(ActorBindingState& state) {
     state.spawn_cut_weapons(slot, utc);
   };
   for (const auto* object : creatures) {
-    if (static_cast<int>(placed) >= limit) {
-      break;
+    // ``--limit`` caps the ambient area creatures (loading-screen budget), not
+    // cut-only role bodies requested with ``--cut-role`` / synthesized for the
+    // active cut.  Those were appended after the area rows, so a limit below
+    // creatures.size() used to stop before them (e.g. opening line 61's
+    // CamFollowSoldier/GatesSoldier guards never bound with the default 40).
+    const bool synthetic_cut = synthetic_cut_objects.count(object) != 0;
+    if (!dao::world::creature_slot_within_limit(synthetic_cut, static_cast<int>(placed), limit)) {
+      continue;
     }
     if (!tag_filter.empty() && object->tag.value_or("").find(tag_filter) == std::string::npos) {
       continue;
