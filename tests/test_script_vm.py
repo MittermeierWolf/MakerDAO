@@ -186,6 +186,38 @@ def test_readarray_indexes_a_stored_array_and_party_list_is_an_array():
     assert party_machine.stack[party_machine.sp - 1].data == 2
 
 
+def test_nearest_objects_sort_by_distance_and_get_team_is_an_array():
+    source = ObjectState(tag="area", kind="area", position=(0.0, 0.0, 0.0))
+    near = ObjectState(tag="Guard", kind="creature", position=(1.0, 0.0, 0.0))
+    far = ObjectState(tag="guard", kind="creature", position=(5.0, 0.0, 0.0))
+    body = (_const_int(0) + _const_int(0) + _const_int(-1) + _const_int(2)
+            + _const_int(-1) + _const_string("GUARD") + _action(223, 0)
+            + _action(435, 7))
+    # Handcrafted bytecode keeps the same source object (GET_AREA) used by shipped scripts.
+    source_ref = ObjectRef(tag="area", kind="area")
+    state = GameState(module="area")
+    data = _wrap(body + bytes([0x20, 0x00]))
+    script = read_ncs_bytes(data, "synthetic.ncs")
+    machine = Machine(script, {}, state=state, object_list=[source, far, near])
+    machine.set_self(source_ref)
+    result = machine.run(data)
+    assert result.halted == "retn"
+    top = machine.stack[machine.sp - 1]
+    assert top.kind == TYPE_ARRAY
+    assert len(top.data) == 2
+    assert [item.data.tag for item in top.data] == ["Guard", "guard"]
+
+    team_body = _const_int(1) + _action(808, 1)
+    team_machine, _ = _run_with_state(team_body, state)
+    team_top = team_machine.stack[team_machine.sp - 1]
+    assert team_top.kind == TYPE_ARRAY
+    assert team_top.data == ()
+
+    inc_body = _const_int(5) + bytes([0x24, 0x03]) + struct.pack(">i", -4)
+    inc_machine, _ = _run(inc_body)
+    assert inc_machine.stack[inc_machine.sp - 1].data == 6
+
+
 def test_set_local_writes_persist_into_the_module_table():
     # SetLocalString(GetModule(), "PLOT", "VALUE"): arguments push value, name, object.
     body = (_const_string("VALUE") + _const_string("PLOT") + _action(224) + _action(70, 3))

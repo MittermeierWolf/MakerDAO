@@ -352,6 +352,64 @@ void test_arrays_read_indices_and_party_list() {
   CHECK(party_machine.top().integer == 2);
 }
 
+// GetNearestObjectsByTag(GetArea, "GUARD", -1, 2, -1, 0, 0) with two guards.
+constexpr std::string_view kNearestObjectsSortedScript =
+    "4e43532056312e3042000000400403000000000403000000000403ffffffff040300000002"
+    "0403ffffffff040500054755415244050000df00050001b3072000";
+
+// GetTeam(1) returns an object array, not an integer.
+constexpr std::string_view kGetTeamScript = "4e43532056312e30420000001a04030000000105000328012000";
+
+// const int 5; incsp int -4; retn => 6
+constexpr std::string_view kIncspScript = "4e43532056312e30420000001b0403000000052403fffffffc2000";
+
+void test_nearest_objects_sort_by_distance_and_get_team_is_an_array() {
+  const auto bytes = from_hex(kNearestObjectsSortedScript);
+  const auto script = dao::content::read_ncs_bytes(bytes, "nearest_sorted.ncs");
+  Machine machine(script, {});
+  GameState state;
+  state.module = "area";
+  ObjectState source;
+  source.tag = "area";
+  source.kind = "area";
+  ObjectState far;
+  far.tag = "guard";
+  far.kind = "creature";
+  far.position = {5.0, 0.0, 0.0};
+  ObjectState near;
+  near.tag = "Guard";
+  near.kind = "creature";
+  near.position = {1.0, 0.0, 0.0};
+  machine.set_object_list({source, far, near});
+  machine.set_state(state);
+  machine.set_self(ObjectRef{"area", "area"});
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(machine.top().kind == ValueKind::array);
+  CHECK(machine.top().array != nullptr);
+  CHECK(machine.top().array->size() == 2);
+  CHECK((*machine.top().array)[0].object.tag == "Guard");
+  CHECK((*machine.top().array)[1].object.tag == "guard");
+
+  const auto team_bytes = from_hex(kGetTeamScript);
+  const auto team_script = dao::content::read_ncs_bytes(team_bytes, "get_team.ncs");
+  Machine team_machine(team_script, {});
+  team_machine.set_state(state);
+  const auto team_result = team_machine.run(team_bytes);
+  CHECK(team_result.halted == "retn");
+  CHECK(team_machine.top().kind == ValueKind::array);
+  CHECK(team_machine.top().array != nullptr);
+  CHECK(team_machine.top().array->empty());
+
+  const auto inc_bytes = from_hex(kIncspScript);
+  const auto inc_script = dao::content::read_ncs_bytes(inc_bytes, "incsp.ncs");
+  Machine inc_machine(inc_script, {});
+  const auto inc_result = inc_machine.run(inc_bytes);
+  CHECK(inc_result.halted == "retn");
+  CHECK(inc_machine.top().kind == ValueKind::integer);
+  CHECK(inc_machine.top().integer == 6);
+}
+
 void test_unary_neg_pops_one_operand() {
   // const int 5; neg; retn
   const auto bytes = from_hex("4e43532056312e30420000001704030000000519002000");
@@ -412,6 +470,7 @@ int main() {
     test_module_locals_and_conversation_requests();
     test_string_left_and_load_cutscene_requests();
     test_arrays_read_indices_and_party_list();
+    test_nearest_objects_sort_by_distance_and_get_team_is_an_array();
     test_unary_neg_pops_one_operand();
     test_do_area_transition_records_area_then_waypoint();
     test_placeable_action_reads_object_self_variables();

@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "dao/content/resource_manager.hpp"
 #include "dao/content/script_vm.hpp"
@@ -29,7 +30,8 @@ ScriptRunReport run_named_script(const content::ResourceManager& manager,
                                  std::map<std::string, content::VariableValue> variables = {},
                                  content::ObjectRef self = {},
                                  std::map<std::string, content::ObjectState> objects = {},
-                                 std::optional<content::GameEvent> event = std::nullopt);
+                                 std::optional<content::GameEvent> event = std::nullopt,
+                                 std::vector<content::ObjectState> object_list = {});
 
 /// Run the area's own ``<area>.ncs`` script for one area-load event. The ARE
 /// VarTable seeds the script variables, every placed object is known by tag,

@@ -33,7 +33,8 @@ ScriptRunReport run_named_script(const content::ResourceManager& manager,
                                  std::map<std::string, content::VariableValue> variables,
                                  content::ObjectRef self,
                                  std::map<std::string, content::ObjectState> objects,
-                                 std::optional<content::GameEvent> event) {
+                                 std::optional<content::GameEvent> event,
+                                 std::vector<content::ObjectState> object_list) {
   ScriptRunReport report;
   try {
     const auto bytes = manager.read(std::string(script_name) + ".ncs");
@@ -43,7 +44,9 @@ ScriptRunReport run_named_script(const content::ResourceManager& manager,
     if (!self.tag.empty() || !self.kind.empty()) {
       machine.set_self(self);
     }
-    if (!objects.empty()) {
+    if (!object_list.empty()) {
+      machine.set_object_list(std::move(object_list));
+    } else if (!objects.empty()) {
       machine.set_objects(std::move(objects));
     }
     if (event.has_value()) {
@@ -83,16 +86,18 @@ ScriptRunReport run_area_event_script(
   for (const auto& variable : area.variables) {
     variables[variable.name] = area_variable_value(variable);
   }
-  std::map<std::string, content::ObjectState> objects;
+  std::vector<content::ObjectState> object_list;
   for (const auto& object : area.objects) {
-    if (!object.tag.has_value() || object.tag->empty()) {
-      continue;
-    }
     content::ObjectState object_state;
-    object_state.tag = *object.tag;
     object_state.kind = object.kind;
     object_state.active = object.active.value_or(true);
-    objects[*object.tag] = std::move(object_state);
+    object_state.position = object.position;
+    object_state.group_id =
+        object.group.has_value() ? static_cast<std::int32_t>(*object.group) : -1;
+    if (object.tag.has_value() && !object.tag->empty()) {
+      object_state.tag = *object.tag;
+    }
+    object_list.push_back(std::move(object_state));
   }
   content::GameEvent event;
   event.kind = "area_load";
@@ -101,8 +106,8 @@ ScriptRunReport run_area_event_script(
     event.creator = content::ObjectRef{std::string(hero_tag), "creature"};
   }
   ScriptRunReport report = run_named_script(manager, area_name, state, std::move(variables),
-                                            content::ObjectRef{std::string(area_name), "area"},
-                                            std::move(objects), std::move(event));
+                                            content::ObjectRef{std::string(area_name), "area"}, {},
+                                            std::move(event), std::move(object_list));
   module_variables = state.module_variables;
   return report;
 }
