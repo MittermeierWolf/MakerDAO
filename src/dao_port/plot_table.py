@@ -202,12 +202,194 @@ def parse_plot_bytes(data: bytes, source: str = "<memory>") -> tuple[PlotDefinit
     return tuple(plots)
 
 
+PLOT_TYPE_ROW_LIST = 10003
+PLOT_TYPE_ID = 10005
+PLOT_TYPE_NAME = 10006
+PLOT_TYPE_CODEX = 10008
+PLOT_TYPE_TUTORIAL = 10009
+
+
+@dataclass(frozen=True)
+class PlotType:
+    """One ``plottypes.gda`` row (entry type classification)."""
+
+    type_id: int
+    name: str
+    is_codex: bool = False
+    is_tutorial: bool = False
+
+
+class PlotTypeTable:
+    """Parsed ``plottypes.gda`` row classification table."""
+
+    def __init__(self) -> None:
+        self.rows: dict[int, PlotType] = {}
+
+    @classmethod
+    def from_bytes(cls, data: bytes) -> "PlotTypeTable":
+        table = cls()
+        document = gff4.read_gff4_bytes(data)
+        if document.top_level is None:
+            return table
+        rows = document.top_level.get(PLOT_TYPE_ROW_LIST)
+        if rows is None or not isinstance(rows.value, list):
+            return table
+        for row in rows.value:
+            type_id = _int(row.get(PLOT_TYPE_ID))
+            table.rows[type_id] = PlotType(
+                type_id=type_id,
+                name=_text(row.get(PLOT_TYPE_NAME)),
+                is_codex=_int(row.get(PLOT_TYPE_CODEX)) != 0,
+                is_tutorial=_int(row.get(PLOT_TYPE_TUTORIAL)) != 0,
+            )
+        return table
+
+    @classmethod
+    def load(cls, manager: Any, name: str = "plottypes.gda") -> "PlotTypeTable":
+        table = cls()
+        try:
+            resolution = manager.resolve(name)
+            if resolution.missing:
+                return table
+            return cls.from_bytes(manager.read_resolution(resolution))
+        except Exception:
+            return table
+
+    def codex(self, entry_type: int) -> bool:
+        row = self.rows.get(entry_type)
+        return bool(row and row.is_codex)
+
+    def tutorial(self, entry_type: int) -> bool:
+        row = self.rows.get(entry_type)
+        return bool(row and row.is_tutorial)
+
+
+@dataclass
+class JournalEntry:
+    resref: str
+    title: str = ""
+    title_strref: int = 0
+    text: str = ""
+    text_strref: int = 0
+    parent_plot: str = ""
+    area_tag: str = ""
+    offer_id: str = ""
+    group_name: str = ""
+    completed: bool = False
+    updated: bool = False
+
+
+@dataclass
+class CodexEntry:
+    resref: str
+    entry_type: int = 0
+    flag: int = 0
+    text: str = ""
+    text_strref: int = 0
+    updated: bool = False
+    unread: bool = False
+
+
+@dataclass
+class JournalState:
+    """Journal/codex side effects of PlotManager::SetPlotFlag / SetStoryPlot."""
+
+    active: list[JournalEntry] = field(default_factory=list)
+    completed: list[JournalEntry] = field(default_factory=list)
+    codex: list[CodexEntry] = field(default_factory=list)
+    destinations: dict[str, set[str]] = field(default_factory=dict)
+    plot_groups: set[str] = field(default_factory=set)
+    story_plot: str = ""
+    story_text: str = ""
+    story_text_strref: int = 0
+
+    def _find_entry(self, entries: list[JournalEntry], resref: str) -> JournalEntry | None:
+        wanted = resref.lower()
+        for entry in entries:
+            if entry.resref.lower() == wanted:
+                return entry
+        return None
+
+    def set_story_plot(self, resref: str) -> None:
+        self.story_plot = resref
+
+    def apply_flag(self, definition: PlotDefinition, flag: PlotFlag, old: bool, value: bool,
+                   plot_types: PlotTypeTable) -> None:
+        if not value:
+            return
+        for assist in flag.assists:
+            guids = self.destinations.setdefault(assist.tag.lower(), set())
+            if assist.advances_plot:
+                guids.add(definition.guid.lower())
+            else:
+                guids.discard(definition.guid.lower())
+        if definition.entry_type == 2 and definition.resref.lower() == self.story_plot.lower():
+            self.story_text = flag.journal_text
+            self.story_text_strref = flag.journal_strref
+        if value == old:
+            return
+        if definition.entry_type == 1:
+            text = flag.journal_text
+            ends = flag.ends_plot
+            if ends:
+                entry = self._find_entry(self.active, definition.resref)
+                if entry is None:
+                    entry = JournalEntry(resref=definition.resref)
+                else:
+                    self.active.remove(entry)
+                entry.title = definition.name_text or definition.resref
+                entry.title_strref = definition.name_strref
+                entry.text = text
+                entry.text_strref = flag.journal_strref
+                entry.parent_plot = definition.parent_plot
+                entry.area_tag = flag.area_location_tag
+                entry.offer_id = flag.offer_id
+                entry.completed = True
+                existing = self._find_entry(self.completed, definition.resref)
+                if existing is None:
+                    self.completed.append(entry)
+                else:
+                    existing.__dict__.update(entry.__dict__)
+                return
+            if text:
+                entry = self._find_entry(self.active, definition.resref)
+                if entry is None:
+                    entry = JournalEntry(resref=definition.resref)
+                    self.active.append(entry)
+                entry.title = definition.name_text or definition.resref
+                entry.title_strref = definition.name_strref
+                entry.text = text
+                entry.text_strref = flag.journal_strref
+                entry.parent_plot = definition.parent_plot
+                entry.area_tag = flag.area_location_tag
+                entry.offer_id = flag.offer_id
+                entry.group_name = definition.parent_plot
+                entry.completed = False
+                entry.updated = True
+        elif plot_types.codex(definition.entry_type) and flag.journal_text:
+            wanted = definition.resref.lower()
+            entry = next((item for item in self.codex if item.resref.lower() == wanted), None)
+            if entry is None:
+                entry = CodexEntry(resref=definition.resref)
+                self.codex.append(entry)
+            entry.entry_type = definition.entry_type
+            entry.flag = flag.flag_id
+            entry.text = flag.journal_text
+            entry.text_strref = flag.journal_strref
+            entry.updated = True
+            entry.unread = not plot_types.tutorial(definition.entry_type)
+
+    def unread_codex(self) -> list[str]:
+        return sorted({entry.resref for entry in self.codex if entry.unread})
+
+
 class PlotTable:
     """Installation plot definitions, keyed by lowercase GUID and resref."""
 
     def __init__(self) -> None:
         self.entries: dict[str, PlotDefinition] = {}
         self.by_resref: dict[str, str] = {}
+        self.plot_types = PlotTypeTable()
         self.parsed_resources = 0
         self.skipped_resources = 0
         self.skipped_protected = 0
@@ -244,6 +426,7 @@ class PlotTable:
                     continue
                 table.entries[key] = definition
                 table.by_resref[definition.resref.lower()] = key
+        table.plot_types = PlotTypeTable.load(manager)
         return table
 
     def find_guid(self, guid: str) -> PlotDefinition | None:
@@ -308,6 +491,7 @@ class PlotState:
     #: Host-computed answers for script-driven flags (>127), e.g. the character
     #: creation plot script; not persisted in a save.
     computed: dict[str, set[int]] = field(default_factory=dict)
+    journal: JournalState = field(default_factory=JournalState)
 
     def __post_init__(self) -> None:
         for key, definition in self.table.entries.items():
@@ -349,14 +533,24 @@ class PlotState:
         if found is None:
             return False
         key, definition = found
-        if definition.flag(flag) is None:
+        declared = definition.flag(flag)
+        if declared is None:
             return False
         if flag > 127:
             # Engine runs the plot script for high flags; this runtime records the
             # host-computed value only for read queries, never as stored words.
             return False
         words = self.words.setdefault(key, [0, 0, 0, 0])
+        old = self.stored_bit(words, flag)
         self.set_stored_bit(words, flag, value)
+        self.journal.apply_flag(definition, declared, old, value, self.table.plot_types)
+        return True
+
+    def set_story_plot(self, guid: str) -> bool:
+        found = self._check(guid)
+        if found is None:
+            return False
+        self.journal.set_story_plot(found[1].resref)
         return True
 
     def set_computed(self, guid: str, flag: int, value: bool) -> None:

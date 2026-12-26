@@ -37,6 +37,16 @@ struct PlotFlagDefinition {
   [[nodiscard]] bool operator==(const PlotFlagDefinition&) const = default;
 };
 
+/// One ``plottypes.gda`` row (journal entry type classification).
+struct PlotTypeDefinition {
+  std::int32_t type_id = 0;
+  std::string name;
+  bool is_codex = false;
+  bool is_tutorial = false;
+
+  [[nodiscard]] bool operator==(const PlotTypeDefinition&) const = default;
+};
+
 /// One plot definition from a PLTS ``.plo`` resource.
 struct PlotDefinition {
   std::string guid;
@@ -68,6 +78,7 @@ class PlotTable {
 
   std::map<std::string, PlotDefinition> entries;
   std::map<std::string, std::string> by_resref;
+  std::map<std::int32_t, PlotTypeDefinition> plot_types;
   std::size_t parsed_resources = 0;
   std::size_t skipped_resources = 0;
   std::size_t skipped_protected = 0;
@@ -78,6 +89,47 @@ class PlotTable {
 
   /// Deterministic projection shared with ``compare_plot_table.py`` (and Python).
   [[nodiscard]] std::vector<std::string> canonical_lines() const;
+};
+
+struct JournalEntry {
+  std::string resref;
+  std::string title;
+  std::uint32_t title_strref = 0;
+  std::string text;
+  std::uint32_t text_strref = 0;
+  std::string parent_plot;
+  std::string area_tag;
+  std::string offer_id;
+  std::string group_name;
+  bool completed = false;
+  bool updated = false;
+};
+
+struct CodexEntry {
+  std::string resref;
+  std::int32_t entry_type = 0;
+  std::int32_t flag = 0;
+  std::string text;
+  std::uint32_t text_strref = 0;
+  bool updated = false;
+  bool unread = false;
+};
+
+/// Journal/codex side effects of PlotManager::SetPlotFlag / SetStoryPlot.
+struct JournalState {
+  std::vector<JournalEntry> active;
+  std::vector<JournalEntry> completed;
+  std::vector<CodexEntry> codex;
+  std::map<std::string, std::set<std::string>> destinations;
+  std::set<std::string> plot_groups;
+  std::string story_plot;
+  std::string story_text;
+  std::uint32_t story_text_strref = 0;
+
+  void set_story_plot(std::string resref);
+  void apply_flag(const PlotDefinition& definition, const PlotFlagDefinition& flag, bool old,
+                  bool value, const std::map<std::int32_t, PlotTypeDefinition>& plot_types);
+  [[nodiscard]] std::vector<std::string> unread_codex() const;
 };
 
 /// Mutable plot flag state for one running game/save.  Plots keep four 32-bit
@@ -92,6 +144,8 @@ class PlotState {
   [[nodiscard]] bool get_flag(std::string_view guid, std::int32_t flag) const;
   /// Set one declared persisted flag; returns false when unknown/not declared.
   [[nodiscard]] bool set_flag(std::string_view guid, std::int32_t flag, bool value);
+  /// ``SetStoryPlot`` records the plot resref whose story flag text is shown.
+  [[nodiscard]] bool set_story_plot(std::string_view guid);
   void set_computed(std::string_view guid, std::int32_t flag, bool value);
 
   [[nodiscard]] static bool stored_bit(const std::array<std::uint32_t, 4>& words, int flag);
@@ -99,6 +153,7 @@ class PlotState {
 
   std::map<std::string, std::array<std::uint32_t, 4>> words;
   std::map<std::string, std::set<std::int32_t>> computed;
+  JournalState journal;
 
  private:
   std::shared_ptr<const PlotTable> table_;
