@@ -101,6 +101,7 @@ void test_catalog() {
     <Size>330</Size>
     <Version>1.0</Version>
     <GameVersion>1.03</GameVersion>
+    <Image>example_module</Image>
   </AddInItem>
 </AddInsList></Manifest>)");
   write_text(root.path / "Offers" / "dlc" / "manifest.xml",
@@ -135,6 +136,8 @@ void test_catalog() {
   CHECK(*catalog.items[0].version == "1.0");
   CHECK(catalog.items[0].game_version.has_value());
   CHECK(*catalog.items[0].game_version == "1.03");
+  CHECK(catalog.items[0].image.has_value());
+  CHECK(*catalog.items[0].image == "example_module");
   CHECK(catalog.items[0].dependencies.size() == 1);
   CHECK(catalog.items[0].dependencies[0] == "Single Player");
   CHECK(catalog.items[1].kind == "offer");

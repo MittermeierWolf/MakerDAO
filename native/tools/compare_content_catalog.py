@@ -71,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
             escaped_text(item.file_size),
             escaped_text(item.version),
             escaped_text(item.game_version),
+            escaped_text(item.image),
         ]
         sys.stdout.write("\t".join(columns) + "\n")
     return 0

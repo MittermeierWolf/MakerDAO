@@ -116,11 +116,15 @@ start` runs it with the pause/save/loading bakes; outputs are not committed.
 ## Known gaps / next
 
 - PRC/Downloadable Content tab (chest icon) originally showed the chrome and
-  placeholder only; **phase 75** fills it from the shipped Offers manifests as
-  an installed-content list with descriptions/metadata and a dynamic
-  scrollbar (`docs/native/phase-75-journal-content-tab.md`). Store prices,
-  redemption/download/refresh flows and OfferDetails field chrome remain
-  unimplemented.
+  placeholder only; **phase 75** fills it from the shipped content manifests;
+  **phase 76** formats it to the retail `downloadble.jpeg` layout: the
+  19-Addin "Active Content" list with compact rows/dark olive selection and
+  the OfferDetails pane with 132x132 per-DLC thumbnail, red Enabled status,
+  publisher/date dividers, Information body with hanging-indent bullets and
+  dynamic scrollbar (`docs/native/phase-76-journal-content-layout.md`).
+  Add Points/Buy Content and BioWare-points balance are intentionally omitted
+  (retired store servers); OfferDetails store purchase/redemption/download
+  flows remain unimplemented.
 - Scroll ornaments were baked static poses (no moving thumb); **resolved in
   phase 74**: full-height scrollbar tracks/arrows/thumb are rendered from the
   journal.gfx Scrollbar/Slider sprites and the thumb follows list/description

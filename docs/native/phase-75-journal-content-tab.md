@@ -1,5 +1,10 @@
 # Phase 75 — Journal Downloadable Content (PRC) tab
 
+> Superseded by phase 76 (`phase-76-journal-content-layout.md`): the retail
+> Content tab lists AddInItems under "Active Content" with the OfferDetails
+> layout and per-DLC thumbnail; phase 75's Offer metadata remains in the
+> catalog and parity output.
+
 ## What changed
 
 - **Offer metadata in the content catalog.** `dao::content::ContentItem` and

@@ -29,6 +29,7 @@ struct ContentItem {
   std::optional<std::string> file_size;
   std::optional<std::string> version;
   std::optional<std::string> game_version;
+  std::optional<std::string> image;
   std::vector<std::string> dependencies;
 
   /// ``uid`` when present, otherwise ``name``, otherwise ``manifest``.

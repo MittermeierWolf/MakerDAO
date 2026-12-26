@@ -21,6 +21,7 @@ def test_catalog_reads_addins_and_offers(tmp_path: Path) -> None:
             <Size>330</Size>
             <Version>1.0</Version>
             <GameVersion>1.03</GameVersion>
+            <Image>example_module</Image>
           </AddInItem>
         </AddInsList></Manifest>""",
     )
@@ -44,6 +45,7 @@ def test_catalog_reads_addins_and_offers(tmp_path: Path) -> None:
     assert catalog.items[0].file_size == "330"
     assert catalog.items[0].version == "1.0"
     assert catalog.items[0].game_version == "1.03"
+    assert catalog.items[0].image == "example_module"
     assert [item.uid for item in catalog.dependency_order(enabled_only=True)] == ["BASE"]
 
 

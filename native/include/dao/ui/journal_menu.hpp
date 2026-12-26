@@ -37,6 +37,8 @@ struct JournalListRow {
     CodexGroup,
     CodexEntry,
     ConversationEntry,
+    ContentGroup,
+    ContentEntry,
   };
 
   Kind kind = Kind::QuestEntry;
@@ -53,9 +55,12 @@ struct JournalListRow {
   bool active = false;
   bool locked = false;
   bool completed = false;
+  std::string image;         ///< content offer thumbnail resource name
+  std::string publisher;     ///< content "Created by" value
+  std::string release_date;  ///< content release date string
 
   [[nodiscard]] bool is_group() const {
-    return kind == Kind::QuestGroup || kind == Kind::CodexGroup;
+    return kind == Kind::QuestGroup || kind == Kind::CodexGroup || kind == Kind::ContentGroup;
   }
   [[nodiscard]] bool is_selectable() const {
     return !is_group() && !(kind == Kind::CodexEntry && locked);
