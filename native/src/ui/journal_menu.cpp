@@ -13,6 +13,7 @@
 #include "dao/content/resource_manager.hpp"
 #include "dao/render/dds.hpp"
 #include "dao/ui/font_face.hpp"
+#include "dao/ui/rich_text.hpp"
 
 namespace dao::ui {
 
@@ -404,6 +405,61 @@ void draw_text(std::vector<std::uint8_t>& canvas, int width, int height, const F
   }
 }
 
+void draw_text_span(std::vector<std::uint8_t>& canvas, int width, int height, const FontFace& face,
+                    const RichTextSpan& span, int pen_x, int baseline, const std::uint8_t colour[4],
+                    double opacity, const StageRect* clip_pixels) {
+  if (face.pixel_height() <= 0 || span.text.empty()) {
+    return;
+  }
+  const auto& atlas = face.atlas();
+  int pen = pen_x;
+  const int bold_offset = span.style.bold ? std::max(1, face.pixel_height() / 14) : 0;
+  for (const char raw : span.text) {
+    const auto& metric = face.glyph(raw);
+    for (int row = 0; row < metric.height; ++row) {
+      const int glyph_y = baseline - metric.bearing_y + row;
+      const int italic_shift = span.style.italic ? std::max(0, baseline - glyph_y) / 6 : 0;
+      for (int column = 0; column < metric.width; ++column) {
+        const std::size_t atlas_index =
+            (static_cast<std::size_t>(metric.y + row) * atlas.width + metric.x + column) * 4;
+        if (atlas_index + 3 >= atlas.rgba.size()) {
+          continue;
+        }
+        const std::uint8_t coverage = atlas.rgba[atlas_index + 3];
+        if (coverage == 0) {
+          continue;
+        }
+        const double alpha = (coverage / 255.0) * opacity;
+        const int x = pen + metric.bearing_x + column + italic_shift;
+        blend_pixel(canvas, width, height, x, glyph_y, colour, alpha, clip_pixels);
+        if (bold_offset > 0) {
+          blend_pixel(canvas, width, height, x + bold_offset, glyph_y, colour, alpha, clip_pixels);
+        }
+      }
+    }
+    pen += metric.advance;
+  }
+  if (span.style.underline) {
+    const int underline_y = baseline + std::max(1, face.pixel_height() / 12);
+    for (int x = pen_x; x < pen; ++x) {
+      blend_pixel(canvas, width, height, x, underline_y, colour, opacity * 0.9, clip_pixels);
+    }
+  }
+}
+
+void draw_rich_line(std::vector<std::uint8_t>& canvas, int width, int height, const FontFace& face,
+                    const RichTextLine& line, int x, int baseline, const std::uint8_t colour[4],
+                    double opacity, const StageRect* clip_pixels, int max_width) {
+  int pen = x;
+  if (line.center && max_width > 0) {
+    pen += std::max(0, (max_width - rich_line_width(face, line)) / 2);
+  }
+  for (const auto& span : line.spans) {
+    draw_text_span(canvas, width, height, face, span, pen, baseline, colour, opacity, clip_pixels);
+    pen += face.text_width(span.text);
+  }
+}
+
 std::string strip_markup(std::string_view source) {
   std::string output;
   output.reserve(source.size());
@@ -529,7 +585,7 @@ std::vector<std::string> wrap_text(const FontFace& face, std::string_view text, 
 }
 
 struct ContentTextLine {
-  std::string text;
+  std::vector<RichTextSpan> spans;
   std::string marker;
   double indent = 0.0;
 };
@@ -537,36 +593,50 @@ struct ContentTextLine {
 std::vector<ContentTextLine> wrap_content_lines(const FontFace& face, std::string_view text,
                                                 int max_width) {
   std::vector<ContentTextLine> result;
-  const std::string clean = strip_markup(text);
-  std::string_view view(clean);
+  const RichText rich = parse_rich_text(text);
+  const std::string_view view(rich.plain);
+  const auto sub_rich = [&rich](std::size_t begin, std::size_t end) {
+    RichText sub;
+    sub.plain = rich.plain.substr(begin, end - begin);
+    if (begin < rich.styles.size()) {
+      const std::size_t style_end = std::min(end, rich.styles.size());
+      sub.styles.assign(rich.styles.begin() + static_cast<std::ptrdiff_t>(begin),
+                        rich.styles.begin() + static_cast<std::ptrdiff_t>(style_end));
+    }
+    sub.styles.resize(sub.plain.size());
+    return sub;
+  };
   std::size_t start = 0;
   while (start <= view.size()) {
     const std::size_t newline = view.find('\n', start);
-    std::string_view paragraph = newline == std::string_view::npos
-                                     ? view.substr(start)
-                                     : view.substr(start, newline - start);
-    while (!paragraph.empty() && paragraph.front() == ' ') {
-      paragraph.remove_prefix(1);
+    const std::size_t paragraph_end = newline == std::string_view::npos ? view.size() : newline;
+    std::size_t paragraph_start = start;
+    while (paragraph_start < paragraph_end && view[paragraph_start] == ' ') {
+      ++paragraph_start;
     }
-    const bool is_bullet = !paragraph.empty() && paragraph.front() == '*';
+    const bool is_bullet = paragraph_start < paragraph_end && view[paragraph_start] == '*';
     if (is_bullet) {
-      std::string_view rest = paragraph.substr(1);
-      while (!rest.empty() && rest.front() == ' ') {
-        rest.remove_prefix(1);
+      std::size_t text_start = paragraph_start + 1;
+      while (text_start < paragraph_end && view[text_start] == ' ') {
+        ++text_start;
       }
-      const auto wrapped = wrap_text(face, rest, std::max(40, max_width - 12));
+      const RichText sub = sub_rich(text_start, paragraph_end);
+      const auto wrapped = wrap_rich_text(face, sub, std::max(40, max_width - 12));
       for (std::size_t index = 0; index < wrapped.size(); ++index) {
         ContentTextLine line;
-        line.text = wrapped[index];
+        line.spans = wrapped[index].spans;
         line.marker = index == 0 ? "*" : "";
         line.indent = 12.0;
         result.push_back(std::move(line));
       }
+    } else if (paragraph_start == paragraph_end) {
+      result.push_back(ContentTextLine{});
     } else {
-      const auto wrapped = wrap_text(face, paragraph, max_width);
+      const RichText sub = sub_rich(paragraph_start, paragraph_end);
+      const auto wrapped = wrap_rich_text(face, sub, max_width);
       for (const auto& wrapped_line : wrapped) {
         ContentTextLine line;
-        line.text = wrapped_line;
+        line.spans = wrapped_line.spans;
         result.push_back(std::move(line));
       }
     }
@@ -1391,8 +1461,8 @@ void JournalMenuRenderer::render(
                   baseline, kInk, 1.0, &content_desc_clip);
       }
       const int text_x = px(kContentDescriptionX + line.indent);
-      draw_text(canvas, width, height, *impl_->body14, line.text, text_x, baseline, kInk, 1.0,
-                &content_desc_clip);
+      draw_rich_line(canvas, width, height, *impl_->body14, RichTextLine{line.spans, false}, text_x,
+                     baseline, kInk, 1.0, &content_desc_clip, 0);
     }
   } else {
     // Right pane title (absent on Conversation History, per journal.gfx).
@@ -1406,7 +1476,8 @@ void JournalMenuRenderer::render(
     if (selected_row != nullptr && impl_->body14) {
       const std::string description = row_description(*selected_row);
       if (!description.empty()) {
-        const auto lines = wrap_text(*impl_->body14, description, ps(kDescriptionW));
+        const RichText rich = parse_rich_text(description);
+        const auto lines = wrap_rich_text(*impl_->body14, rich, ps(kDescriptionW));
         const int line_height =
             std::max(ps(12.0), ps(static_cast<double>(impl_->body14->line_height())));
         const int visible_lines = std::max(1, ps(kDescriptionH) / std::max(1, line_height));
@@ -1419,8 +1490,9 @@ void JournalMenuRenderer::render(
           if (top >= py(kDescriptionY) + ps(kDescriptionH)) {
             break;
           }
-          draw_text(canvas, width, height, *impl_->body14, lines[index], px(kDescriptionX),
-                    top + ps(impl_->body14->ascent()), kInk, 1.0, &desc_clip);
+          draw_rich_line(canvas, width, height, *impl_->body14, lines[index], px(kDescriptionX),
+                         top + ps(impl_->body14->ascent()), kInk, 1.0, &desc_clip,
+                         ps(kDescriptionW));
         }
       }
     }
@@ -1628,8 +1700,9 @@ void JournalMenuRenderer::scroll_description(JournalMenuState& state, int delta_
           std::max(1, static_cast<int>(kContentDescriptionH) / std::max(1, line_height));
       max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
     } else {
+      const RichText rich = parse_rich_text(description);
       const auto lines =
-          wrap_text(*impl_->body14, description, static_cast<int>(std::lround(kDescriptionW)));
+          wrap_rich_text(*impl_->body14, rich, static_cast<int>(std::lround(kDescriptionW)));
       const int line_height = std::max(12, impl_->body14->line_height());
       const int visible_lines =
           std::max(1, static_cast<int>(std::lround(kDescriptionH)) / std::max(1, line_height));

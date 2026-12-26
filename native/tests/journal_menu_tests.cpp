@@ -9,6 +9,7 @@
 #include "dao/content/plot_table.hpp"
 #include "dao/content/savegame.hpp"
 #include "dao/ui/journal_menu.hpp"
+#include "dao/ui/rich_text.hpp"
 #include "test_support.hpp"
 #include "viewer/journal_menu_ops.hpp"
 
@@ -399,6 +400,54 @@ void test_seed_area_starter_journal() {
   CHECK(plot.journal.codex.size() == 3);
 }
 
+void test_rich_text_parsing_and_wrapping() {
+  const auto parsed = dao::ui::parse_rich_text(
+      "<summary>List summary</summary>Body <emp>bold</emp> and <desc>stage</desc> "
+      "<attrib>attr</attrib> <title>title</title> <bodytitle>bt</bodytitle> "
+      "<u>link</u> <center>mid</center> &lt;3\r\nline2");
+  CHECK(parsed.plain == "Body bold and stage attr title bt link mid <3\nline2");
+  const auto style_of = [&](std::string_view needle) {
+    const std::size_t at = parsed.plain.find(needle);
+    CHECK(at != std::string::npos);
+    return parsed.styles[at];
+  };
+  CHECK(style_of("bold").bold);
+  CHECK(!style_of("bold").italic);
+  CHECK(!style_of("Body").bold);
+  CHECK(style_of("stage").italic);
+  CHECK(!style_of("stage").bold);
+  CHECK(style_of("attr").italic);
+  CHECK(style_of("title").bold);
+  CHECK(style_of("link").underline);
+  CHECK(style_of("mid").center);
+  CHECK(!style_of("<3").bold);
+
+  const auto face = dao::ui::FontFace::load_default(14);
+  CHECK(face != nullptr);
+  if (face) {
+    const auto wrapped = dao::ui::wrap_rich_text(
+        *face, dao::ui::parse_rich_text("<emp>alpha beta</emp> gamma\n\n<center>centered</center>"),
+        60);
+    CHECK(wrapped.size() >= 3);
+    bool saw_bold = false;
+    for (const auto& line : wrapped) {
+      for (const auto& span : line.spans) {
+        if (span.text.find("alpha") != std::string::npos && span.style.bold) {
+          saw_bold = true;
+        }
+      }
+    }
+    CHECK(saw_bold);
+    bool saw_centered = false;
+    for (const auto& line : wrapped) {
+      if (line.center) {
+        saw_centered = true;
+      }
+    }
+    CHECK(saw_centered);
+  }
+}
+
 void test_renderer_geometry_without_art() {
   dao::ui::JournalMenuRenderer renderer("/nonexistent-journal-art", nullptr);
   CHECK(!renderer.ready());
@@ -442,6 +491,7 @@ int main() {
     test_ops_actions_update_runtime_and_view(fixture);
     test_content_tab_builds_active_content_rows();
     test_seed_area_starter_journal();
+    test_rich_text_parsing_and_wrapping();
     test_renderer_geometry_without_art();
   });
 }

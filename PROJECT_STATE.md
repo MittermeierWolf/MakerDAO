@@ -17,7 +17,7 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-26 after phase 76)
+## Current numbers (verified 2026-12-27 after phase 77)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 48/48 (~0.7 s, includes the `journal-menu` test).
 - Python oracle: `.venv/bin/pytest -q`: 504 passed, 17 skipped (~6.3 s).
@@ -188,24 +188,31 @@ pause menu) and remain documented in the phase files.
   132x132 per-DLC DDS thumbnail, title, red Enabled status, Created by /
   Release date dividers, Information body with hanging-indent `*` bullets, and
   right scrollbar. Catalog `ContentItem` carries image/publisher/date fields
-  with Python/native parity.
+  with Python/native parity. Phase 77 added rich-text parsing/rendering:
+  `<emp>`/`<b>`/`<title>`/`<bodytitle>` bold, `<desc>`/`<i>`/`<attrib>`/
+  `<excerpt>` italic, `<u>` underline, `<center>` centered paragraphs,
+  `<summary>` skipped, entities decoded; styled spans preserved through
+  wrapping and drawn in generic/codex and PRC descriptions.
   Details: `docs/native/phase-73-journal-fidelity.md`,
   `docs/native/phase-74-journal-scrollbar.md`,
   `docs/native/phase-75-journal-content-tab.md`,
-  `docs/native/phase-76-journal-content-layout.md` and
+  `docs/native/phase-76-journal-content-layout.md`,
+  `docs/native/phase-77-journal-rich-text.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`,
   `docs/reverse-engineering/phase-75-content-offers.md`,
-  `docs/reverse-engineering/phase-76-prc-layout.md`.
+  `docs/reverse-engineering/phase-76-prc-layout.md`,
+  `docs/reverse-engineering/phase-77-rich-text.md`.
 
 ## Next Move
 
-1. Journal UI remaining follow-ups: underlined description links / rich-text
-   `<emp>` emphasis, wider FontFace glyph range for non-ASCII names, and DLC
-   offer startup (Protected V2.2 codex placeholders stay opaque; Stone
-   Prisoner `Premium Content`/Sulcher's Pass active quest not started yet;
-   Content tab is read-only installed-content list/details without
-   store/redemption/download flow or Add Points/Buy Content buttons, which
-   depended on retired BioWare servers).
+1. Journal UI remaining follow-ups: automatic underlined proper-name links in
+   Content descriptions, `<FirstName/>`/`<DogName/>` token substitution,
+   coloured updated/completed bullets, wider FontFace glyph range for
+   non-ASCII names, and DLC offer startup (Protected V2.2 codex placeholders
+   stay opaque; Stone Prisoner `Premium Content`/Sulcher's Pass active quest
+   not started yet; Content tab is read-only installed-content list/details
+   without store/redemption/download flow or Add Points/Buy Content buttons,
+   which depended on retired BioWare servers).
 2. Combine new-game intro passes where possible to avoid loading the area once per
    cut/gameplay pass, and launch area-script `LoadCutscene` requests in gameplay
    instead of only logging them.
