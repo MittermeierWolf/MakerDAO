@@ -122,4 +122,25 @@ ScriptRunReport run_cut_end_script(
   return report;
 }
 
+ScriptRunReport run_module_start_script(
+    const content::ResourceManager& manager, std::string_view area_name, std::string_view hero_tag,
+    const std::shared_ptr<content::PlotState>& plots,
+    std::map<std::string, content::VariableValue>& module_variables) {
+  content::GameState state;
+  state.module = std::string(area_name);
+  state.hero_tag = std::string(hero_tag);
+  state.plots = plots;
+  state.module_variables = module_variables;
+  content::GameEvent event;
+  event.kind = "module_start";
+  event.type_id = 19;
+  if (!hero_tag.empty()) {
+    event.creator = content::ObjectRef{std::string(hero_tag), "creature"};
+  }
+  ScriptRunReport report =
+      run_named_script(manager, "sp_module_start", state, {}, {}, {}, std::move(event));
+  module_variables = state.module_variables;
+  return report;
+}
+
 }  // namespace dao::world

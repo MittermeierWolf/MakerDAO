@@ -51,7 +51,7 @@ struct TriggerState {
 /// Outcome of running a trigger's event script in the VM.
 struct TriggerRunResult {
   content::ExecutionResult result;
-  std::string error;  ///< empty when the script ended normally
+  std::string error;                     ///< empty when the script ended normally
   std::optional<std::uint16_t> routine;  ///< unimplemented routine that stopped it
 };
 
@@ -61,7 +61,7 @@ struct TriggerRunResult {
 [[nodiscard]] TriggerRunResult run_trigger_event(const TriggerState& state,
                                                  const AreaObject& object,
                                                  const content::ResourceManager& manager,
-                                                 const content::GameState& game_state,
+                                                 content::GameState& game_state,
                                                  std::int32_t event_type = 8);
 
 /// Execute a placeable's ``EventScript`` in the game's USE event context
@@ -70,7 +70,7 @@ struct TriggerRunResult {
 [[nodiscard]] TriggerRunResult run_placeable_use_script(const TriggerState& state,
                                                         const AreaObject& object,
                                                         const content::ResourceManager& manager,
-                                                        const content::GameState& game_state,
+                                                        content::GameState& game_state,
                                                         std::int32_t event_type = 14);
 
 }  // namespace dao::world

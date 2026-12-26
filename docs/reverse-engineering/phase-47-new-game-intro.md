@@ -479,6 +479,17 @@ rendered frames).
   `cut_save.das`; saving again from that loaded save kept `(8,0,0,0)`.
   Details and limits (`--script-var`, array approximation) are in
   `docs/native/phase-58-script-events.md`.
+- Phase 59 executes `sp_module_start.ncs` event 19 (module locals
+  `CUTSCENE_SET_PLOT=D5301...`, flag 13 `GEN_START_CHARGEN`, plus
+  `LoadCutscene("game_intro.cut")`), shares module locals with trigger/placeable
+  scripts, and wires Dalish/City origins:
+  - `bed100ar_forest_clearing` event 38 -> `BeginConversation(PLAYER,
+    bed100cr_tamlen)`; `bed100cr_tamlen.dlg` line 79 embeds `bed100cs_intro.cut`.
+  - `bec110ar_players_house` event 40 sets `CUTSCENE_SET_PLOT=55557EE4...` flag 4,
+    speaker `bec110cr_shianni`, `LoadCutscene("beccs_intro.cut")`; event 38 ->
+    `BeginConversation(PLAYER, bec110cr_shianni)`.
+  - `readarray` operand base fixed in both VMs; details in
+    `docs/native/phase-59-module-start-and-origins.md`.
 
 ### Dialogue line/end plot actions (world state after Duncan)
 

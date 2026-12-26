@@ -134,6 +134,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& font_path = options.font_path;
   auto& font_disabled = options.font_disabled;
   auto& no_hud = options.no_hud;
+  // Module-object locals (trigger/placeable/dialogue/cut caller parameters) live for
+  // the whole viewer run; --script-var seeds them for headless verification.
+  std::map<std::string, dao::content::VariableValue> module_variables;
+  for (const auto& [name, value] : options.script_variables) {
+    module_variables[name] = dao::content::VariableValue::from_text(value);
+  }
   // Accumulated across the area's rooms and placements; a run normally visits one.
   CollisionSoup collision;
   std::optional<dao::content::SaveGame> loaded_save;
@@ -183,6 +189,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     area_load_input.area_entry = &area_entry;
     area_load_input.area_resolution = &area_resolution;
     area_load_input.transition = transition;
+    area_load_input.module_variables = &module_variables;
     AreaLoadOutput area_load_output = prepare_area_objects(area_load_input);
     if (area_load_output.status != AreaLoadStatus::Continue) {
       co_return area_load_output.exit_code;
@@ -646,7 +653,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                          .player_template = player_template,
                                          .has_look_at = has_look_at,
                                          .look_at = look_at,
-                                         .creatures = creatures};
+                                         .creatures = creatures,
+                                         .module_variables = &module_variables};
     AreaQueriesResult area_queries = run_area_queries(area_queries_state);
     if (area_queries.handled) {
       co_return area_queries.code;
@@ -1051,16 +1059,63 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       double dialogue_reveal_at = -1.0;
       double dialogue_ui_time = 0.0;
       std::vector<std::string> pending_opening_talks = opening_talk_tags;
-      // Module-object locals (cut caller parameters) persist across script
-      // calls in this run; --script-var seeds them for headless verification.
-      std::map<std::string, dao::content::VariableValue> module_variables;
-      for (const auto& [name, value] : options.script_variables) {
-        module_variables[name] = dao::content::VariableValue::from_text(value);
-      }
       dialogue.script_manager = &manager;
       dialogue.script_module = area_name;
       dialogue.script_hero_tag = "PLAYER";
       dialogue.module_variables = &module_variables;
+      if ((cut_requested || !loaded_save) &&
+          !manager.resolve("sp_module_start.ncs").missing()) {
+        const auto caller_variables = module_variables;
+        dao::world::ScriptRunReport module_script = dao::world::run_module_start_script(
+            manager, area_name, "PLAYER", plot_state, module_variables);
+        std::printf("script: module sp_module_start event 19 instructions %zu halted %s "
+                    "writes %zu cuts %zu\n",
+                    module_script.result.instructions, module_script.result.halted.c_str(),
+                    module_script.result.writes.size(), module_script.result.cut_requests.size());
+        if (!module_script.error.empty()) {
+          std::printf("script: module start error %s\n", module_script.error.c_str());
+        }
+        bool cut_matches = false;
+        for (const auto& request : module_script.result.cut_requests) {
+          std::printf("script: LoadCutscene %s player='%s' immediate %d\n",
+                      request.cutscene.c_str(), request.player.c_str(), request.immediate);
+          if (cut_requested && request.cutscene == options.cut_name) {
+            cut_matches = true;
+          }
+        }
+        if (cut_requested && !cut_matches) {
+          // Another caller launches this cut; do not leak the universal intro's
+          // caller locals into it.
+          module_variables = caller_variables;
+        }
+        std::fflush(stdout);
+      }
+      if (cut_requested && !manager.resolve(area_name + ".ncs").missing()) {
+        // A standalone origin intro cut is launched by the area's own script
+        // (e.g. bec110ar event 40 sets CUTSCENE_SET_PLOT* and LoadCutscene
+        // beccs_intro.cut); the area script has to provide the caller locals.
+        const auto caller_variables = module_variables;
+        dao::world::ScriptRunReport area_script = dao::world::run_area_event_script(
+            manager, area, area_name, "PLAYER", plot_state, module_variables, 40);
+        std::printf("script: area %s event 40 instructions %zu halted %s cuts %zu\n",
+                    area_name.c_str(), area_script.result.instructions,
+                    area_script.result.halted.c_str(), area_script.result.cut_requests.size());
+        if (!area_script.error.empty()) {
+          std::printf("script: area cut error %s\n", area_script.error.c_str());
+        }
+        bool cut_matches = false;
+        for (const auto& request : area_script.result.cut_requests) {
+          std::printf("script: LoadCutscene %s player='%s' immediate %d\n",
+                      request.cutscene.c_str(), request.player.c_str(), request.immediate);
+          if (request.cutscene == options.cut_name) {
+            cut_matches = true;
+          }
+        }
+        if (!cut_matches) {
+          module_variables = caller_variables;
+        }
+        std::fflush(stdout);
+      }
       if (!cut_requested && !manager.resolve(area_name + ".ncs").missing()) {
         // Engine order: SPECIAL (40), PRELOADEXIT (38), POSTLOADEXIT (39). The
         // shipped Human Noble area script logs, marks AREA_DO_ONCE_A, and opens
@@ -1086,6 +1141,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                           conversation.target) == pending_opening_talks.end()) {
               pending_opening_talks.push_back(conversation.target);
             }
+          }
+          for (const auto& request : area_script.result.cut_requests) {
+            std::printf("script: LoadCutscene %s player='%s' immediate %d\n",
+                        request.cutscene.c_str(), request.player.c_str(), request.immediate);
           }
           std::fflush(stdout);
         }

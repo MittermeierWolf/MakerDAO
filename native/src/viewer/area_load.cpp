@@ -169,7 +169,7 @@ AreaLoadOutput prepare_area_objects(AreaLoadInput& input) {
       return out;
     }
     const auto requested = fire_placeable_use(manager, area, *index, area.tag.value_or(area_name),
-                                              player_template, plot_state);
+                                              player_template, plot_state, input.module_variables);
     for (const auto& request : requested) {
       if (!request.area.empty() && request.area != "world_map" && transition != nullptr) {
         transition->requested = true;

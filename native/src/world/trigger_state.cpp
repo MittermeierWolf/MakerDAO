@@ -39,8 +39,7 @@ namespace {
       continue;
     }
     std::string name;
-    if (const auto* name_field = entry->find("Name");
-        name_field != nullptr) {
+    if (const auto* name_field = entry->find("Name"); name_field != nullptr) {
       if (const auto* text = std::get_if<std::string>(&name_field->value.storage);
           text != nullptr) {
         name = *text;
@@ -91,8 +90,8 @@ TriggerState build_object_script_state(const AreaObject& object,
     throw TriggerStateError(object.kind + " " + object.tag.value_or("<untagged>") +
                             " has no TemplateResRef");
   }
-  const auto area_template = read_area_template_bytes(template_payload,
-                                                      std::filesystem::path(std::string(template_name)));
+  const auto area_template =
+      read_area_template_bytes(template_payload, std::filesystem::path(std::string(template_name)));
 
   TriggerState state;
   state.tag = object.tag.value_or("");
@@ -120,7 +119,7 @@ namespace {
 [[nodiscard]] TriggerRunResult run_script_for_object(const TriggerState& state,
                                                      const AreaObject& object,
                                                      const content::ResourceManager& manager,
-                                                     const content::GameState& game_state,
+                                                     content::GameState& game_state,
                                                      content::GameEvent event) {
   if (state.event_script.empty()) {
     throw TriggerStateError(object.kind + " " + state.tag + " names no event script");
@@ -154,6 +153,9 @@ namespace {
     run.result.halted = "error";
     run.error = error.what();
   }
+  // Module-object locals written by the script (cut caller parameters / persistent
+  // script progression) belong to the host's running game state.
+  game_state.module_variables = machine.state().module_variables;
   return run;
 }
 
@@ -161,28 +163,24 @@ namespace {
 
 TriggerRunResult run_trigger_event(const TriggerState& state, const AreaObject& object,
                                    const content::ResourceManager& manager,
-                                   const content::GameState& game_state,
-                                   std::int32_t event_type) {
+                                   content::GameState& game_state, std::int32_t event_type) {
   content::GameEvent event;
   event.kind = "trigger_enter";
   // The event's creator is the entering object (the hero in this runtime when known);
   // OBJECT_SELF stays the trigger whose script is running.
-  event.creator = !game_state.hero_tag.empty()
-                      ? content::ObjectRef{game_state.hero_tag, "creature"}
-                      : content::ObjectRef{state.tag, "trigger"};
+  event.creator = !game_state.hero_tag.empty() ? content::ObjectRef{game_state.hero_tag, "creature"}
+                                               : content::ObjectRef{state.tag, "trigger"};
   event.type_id = event_type;
   return run_script_for_object(state, object, manager, game_state, std::move(event));
 }
 
 TriggerRunResult run_placeable_use_script(const TriggerState& state, const AreaObject& object,
                                           const content::ResourceManager& manager,
-                                          const content::GameState& game_state,
-                                          std::int32_t event_type) {
+                                          content::GameState& game_state, std::int32_t event_type) {
   content::GameEvent event;
   event.kind = "placeable_use";
-  event.creator = !game_state.hero_tag.empty()
-                      ? content::ObjectRef{game_state.hero_tag, "creature"}
-                      : content::ObjectRef{};
+  event.creator = !game_state.hero_tag.empty() ? content::ObjectRef{game_state.hero_tag, "creature"}
+                                               : content::ObjectRef{};
   event.type_id = event_type;
   return run_script_for_object(state, object, manager, game_state, std::move(event));
 }

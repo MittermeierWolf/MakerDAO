@@ -109,8 +109,8 @@ struct OriginSeed {
 constexpr OriginSeed kOriginSeeds[] = {
     {3, 5, "Human Noble", "bhn100cs_intro.cut", "bhn100cr_father", "bhn100cr_duncan",
      true},
-    {2, 1, "Dalish Elf", "", "", "", false},
-    {2, 3, "City Elf", "", "", "", false},
+    {2, 1, "Dalish Elf", "bed100cs_intro.cut", "bed100cr_tamlen", "", true},
+    {2, 3, "City Elf", "beccs_intro.cut", "bec110cr_shianni", "", false},
     {3, 4, "Mage", "bhmcs_intro.cut", "", "", false},
     {1, 5, "Dwarf Noble", "bdncs_intro.cut", "", "", false},
     {1, 2, "Dwarf Commoner", "bdccs_intro.cut", "", "", false},

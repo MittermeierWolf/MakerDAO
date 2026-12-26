@@ -43,13 +43,15 @@ std::vector<dao::content::AreaTransitionRequest> fire_trigger_volume(
     const ResourceManager& manager, const dao::world::AreaObjects& area,
     const dao::world::TriggerVolume& volume, std::string_view area_name,
     const std::string& hero_tag,
-    const std::shared_ptr<dao::content::PlotState>& plots);
+    const std::shared_ptr<dao::content::PlotState>& plots,
+    std::map<std::string, dao::content::VariableValue>* module_variables = nullptr);
 
 /// Run a placeable's ``EventScript`` with EVENT_TYPE_USE when the player uses it.
 /// Returns that script's ``DoAreaTransition`` requests (empty when it did not ask).
 std::vector<dao::content::AreaTransitionRequest> fire_placeable_use(
     const ResourceManager& manager, const dao::world::AreaObjects& area,
     std::size_t object_index, std::string_view area_name, const std::string& hero_tag,
-    const std::shared_ptr<dao::content::PlotState>& plots);
+    const std::shared_ptr<dao::content::PlotState>& plots,
+    std::map<std::string, dao::content::VariableValue>* module_variables = nullptr);
 
 }  // namespace dao::viewer

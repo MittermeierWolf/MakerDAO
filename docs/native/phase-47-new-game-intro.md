@@ -340,8 +340,10 @@ restricting to creature rows.)
   (`gen00cs_cutscene_end`) execute through the VM (phase 58).
 - Dalish Elf / City Elf origin areas were unmatched by their `*cs_intro.cut`
   at this phase; phase 56 corrected both areas from `background_defaults.gda`
-  (`bed100ar_forest_clearing`, `bec110ar_players_house`), with their intro
-  cuts still left to wire.
+  (`bed100ar_forest_clearing`, `bec110ar_players_house`), and phase 59 wired
+  their intro cuts/opening talks (`bed100cr_tamlen` embeds `bed100cs_intro.cut`
+  in line 79; City's `beccs_intro.cut` is launched by `bec110ar` event 40 and
+  opens `bec110cr_shianni`).
 - Each new-game intro pass currently loads the area once per viewer pass
   (loading screen shown again between the two cuts and before gameplay);
   combining the passes would remove the repeated load.
