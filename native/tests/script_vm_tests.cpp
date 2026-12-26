@@ -410,6 +410,45 @@ void test_nearest_objects_sort_by_distance_and_get_team_is_an_array() {
   CHECK(inc_machine.top().integer == 6);
 }
 
+// write array index 0 with GetArea, then read it back.
+constexpr std::string_view kWritearrayScript =
+    "4e43532056312e30420000004e0206040500054755415244050001b3010101fffffff800041b00fffffffc"
+    "040300000000050000df003001fffffff400040403000000003201fffffff800042000";
+
+// UT_GetNearestObjectByTag(GetArea, "GUARD", 0) picks the nearer guard.
+constexpr std::string_view kUtNearestDistanceScript =
+    "4e43532056312e304200000028040300000000040500054755415244050000df0005000168032000";
+
+void test_writearray_and_ut_nearest_distance() {
+  const auto source = ObjectState{"area", "area"};
+  ObjectState near{"Guard", "creature"};
+  near.position = {1.0, 0.0, 0.0};
+  ObjectState far{"guard", "creature"};
+  far.position = {5.0, 0.0, 0.0};
+
+  const auto bytes = from_hex(kWritearrayScript);
+  const auto script = dao::content::read_ncs_bytes(bytes, "writearray.ncs");
+  Machine machine(script, {});
+  GameState state;
+  state.module = "area";
+  machine.set_state(state);
+  machine.set_object_list({source, far, near});
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(machine.top().kind == ValueKind::object);
+  CHECK(machine.top().object.tag == "area");
+
+  const auto ut_bytes = from_hex(kUtNearestDistanceScript);
+  const auto ut_script = dao::content::read_ncs_bytes(ut_bytes, "ut_nearest.ncs");
+  Machine ut_machine(ut_script, {});
+  ut_machine.set_state(state);
+  ut_machine.set_object_list({source, far, near});
+  const auto ut_result = ut_machine.run(ut_bytes);
+  CHECK(ut_result.halted == "retn");
+  CHECK(ut_machine.top().kind == ValueKind::object);
+  CHECK(ut_machine.top().object.tag == "Guard");
+}
+
 void test_unary_neg_pops_one_operand() {
   // const int 5; neg; retn
   const auto bytes = from_hex("4e43532056312e30420000001704030000000519002000");
@@ -471,6 +510,7 @@ int main() {
     test_string_left_and_load_cutscene_requests();
     test_arrays_read_indices_and_party_list();
     test_nearest_objects_sort_by_distance_and_get_team_is_an_array();
+    test_writearray_and_ut_nearest_distance();
     test_unary_neg_pops_one_operand();
     test_do_area_transition_records_area_then_waypoint();
     test_placeable_action_reads_object_self_variables();

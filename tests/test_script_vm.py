@@ -218,6 +218,38 @@ def test_nearest_objects_sort_by_distance_and_get_team_is_an_array():
     assert inc_machine.stack[inc_machine.sp - 1].data == 6
 
 
+def test_writearray_and_ut_nearest_distance():
+    source = ObjectState(tag="area", kind="area", position=(0.0, 0.0, 0.0))
+    near = ObjectState(tag="Guard", kind="creature", position=(1.0, 0.0, 0.0))
+    far = ObjectState(tag="guard", kind="creature", position=(5.0, 0.0, 0.0))
+    cpdownsp = bytes([0x01, 0x01]) + struct.pack(">i", -8) + struct.pack(">h", 4)
+    movsp = bytes([0x1B, 0x00]) + struct.pack(">i", -4)
+    writearray = bytes([0x30, 0x01]) + struct.pack(">i", -12) + struct.pack(">h", 4)
+    readarray = bytes([0x32, 0x01]) + struct.pack(">i", -8) + struct.pack(">h", 4)
+    body = (bytes([0x02, 0x06]) + _const_string("GUARD") + _action(435, 1) + cpdownsp
+            + movsp + _const_int(0) + _action(223, 0) + writearray + _const_int(0)
+            + readarray)
+    state = GameState(module="area")
+    data = _wrap(body + bytes([0x20, 0x00]))
+    machine = Machine(read_ncs_bytes(data, "write.ncs"), {}, state=state,
+                      object_list=[source, far, near])
+    result = machine.run(data)
+    assert result.halted == "retn"
+    # The array element was overwritten with the area object by writearray.
+    assert machine.stack[machine.sp - 1].kind == TYPE_OBJECT
+    assert machine.stack[machine.sp - 1].data.tag == "area"
+
+    ut_body = (_const_int(0) + _const_string("GUARD") + _action(223, 0)
+               + _action(360, 3))
+    ut_data = _wrap(ut_body + bytes([0x20, 0x00]))
+    ut_machine = Machine(read_ncs_bytes(ut_data, "ut.ncs"), {}, state=state,
+                         object_list=[source, far, near])
+    ut_machine.run(ut_data)
+    top = ut_machine.stack[ut_machine.sp - 1]
+    assert top.kind == TYPE_OBJECT
+    assert top.data.tag == "Guard"
+
+
 def test_set_local_writes_persist_into_the_module_table():
     # SetLocalString(GetModule(), "PLOT", "VALUE"): arguments push value, name, object.
     body = (_const_string("VALUE") + _const_string("PLOT") + _action(224) + _action(70, 3))

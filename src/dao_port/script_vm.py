@@ -873,10 +873,35 @@ class Machine:
             tag = str(arguments[1].data) if len(arguments) > 1 else ""
             include_self = int(arguments[2].data or 0) if len(arguments) > 2 and isinstance(
                 arguments[2].data, (int, float)) else 0
-            state = self.objects.get(tag)
-            if state is None or (not include_self and tag == self.self_ref.tag):
+            source_tag = ""
+            if arguments and arguments[0].kind == TYPE_OBJECT and isinstance(
+                    arguments[0].data, ObjectRef):
+                source_tag = arguments[0].data.tag
+            origin = (0.0, 0.0, 0.0)
+            if source_tag:
+                source = self.objects.get(source_tag)
+                if source is not None:
+                    origin = source.position
+            wanted = tag.lower()
+            object_states = self.object_list or list(self.objects.values())
+            best = None
+            best_distance = 0.0
+            for object_state in object_states:
+                if not object_state.tag or object_state.tag.lower() != wanted:
+                    continue
+                if not include_self and source_tag and object_state.tag == source_tag:
+                    continue
+                pos = object_state.position
+                dx = (pos[0] if len(pos) > 0 else 0.0) - origin[0]
+                dy = (pos[1] if len(pos) > 1 else 0.0) - origin[1]
+                dz = (pos[2] if len(pos) > 2 else 0.0) - origin[2]
+                distance = dx * dx + dy * dy + dz * dz
+                if best is None or distance < best_distance:
+                    best = object_state
+                    best_distance = distance
+            if best is None:
                 return Value(TYPE_OBJECT, ObjectRef())
-            return Value(TYPE_OBJECT, ObjectRef(tag=state.tag, kind=state.kind))
+            return Value(TYPE_OBJECT, ObjectRef(tag=best.tag, kind=best.kind))
         if routine == GET_NEAREST_OBJECTS_BY_TAG:
             # GetNearestObjectsByTag(oSource, sTag, nTypeMask, nCount, nGroup,
             # nLiving, nIncludeSource): arguments are in pop order, so index 0 is
@@ -1173,6 +1198,19 @@ class Machine:
                     cell = self.stack[index]
                     current = cell.data if isinstance(cell.data, (int, float)) else 0
                     self.stack[index] = _int(int(current) + (-1 if opcode == 0x23 else 1))
+            elif opcode == 0x30:  # writearray: type, array stack offset, element size
+                offset_bytes = struct.unpack_from(">i", data, start + 2)[0]
+                base_sp = self.sp
+                stored_value = self._pop()
+                index_value = self._pop()
+                index = int(index_value.data) if isinstance(index_value.data, (int, float)) else -1
+                slot = base_sp + offset_bytes // 4
+                if 0 <= slot < self.sp:
+                    stored = self.stack[slot]
+                    if stored.kind == TYPE_ARRAY and 0 <= index < len(stored.data):
+                        updated = list(stored.data)
+                        updated[index] = stored_value
+                        self.stack[slot] = Value(TYPE_ARRAY, tuple(updated))
             elif opcode == 0x32:  # readarray: type, array stack offset, element size
                 offset_bytes = struct.unpack_from(">i", data, start + 2)[0]
                 # The operand is relative to SP *with the index still on the stack*;

@@ -38,7 +38,6 @@
 - Team membership/map (teamType masks) is not modelled; `GetTeam` is truthful
   empty.
 - `GetNearestObjectsByTag` ignores living/perceived filters and group selection
-  (only tag commands pass group -1); `GetNearestObjectByTag` (360) still returns
-  a single first match without distance ordering.
-- `writearray` (0x30) is parsed but still unimplemented in the interpreter; no
-  shipped executed path has needed it yet.
+  (only tag commands pass group -1).
+- `UT_GetNearestObjectByTag` (360) now finds the single nearest same-tag object by
+  distance (phase 63).
