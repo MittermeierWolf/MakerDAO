@@ -17,7 +17,7 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-26 after phase 63)
+## Current numbers (verified 2026-12-26 after phase 64)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 47/47 (~0.62 s, includes the new `session-state` test).
 - Python oracle: `.venv/bin/pytest -q`: 494 passed, 17 skipped (~4.6 s).
@@ -297,7 +297,8 @@ and next checks. Additional open items:
   `docs/native/phase-60-session-state-and-save-root.md`,
   `docs/native/phase-61-script-arrays.md`,
   `docs/native/phase-62-script-nearest-and-team-arrays.md`,
-  `docs/native/phase-63-writearray-and-ut-nearest.md`;
+  `docs/native/phase-63-writearray-and-ut-nearest.md`,
+  `docs/native/phase-64-save-load-skips-area-events.md`;
   matching `docs/reverse-engineering/phase-*.md`.
 - Historical full state: `docs/history/project-state-archive-2026-12-25.md`.
 - Key source: `native/tools/dao-area-view.cpp`, `native/src/viewer/`,

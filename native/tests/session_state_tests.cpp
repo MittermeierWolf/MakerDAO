@@ -4,6 +4,7 @@
 #include <string>
 
 #include "dao/content/plot_table.hpp"
+#include "viewer/area_events.hpp"
 #include "viewer/session_state.hpp"
 #include "test_support.hpp"
 
@@ -14,6 +15,14 @@ using dao::viewer::read_session_state;
 using dao::viewer::write_session_state;
 
 namespace {
+
+void test_save_load_skips_area_load_events() {
+  using dao::viewer::should_run_area_load_events;
+  CHECK(should_run_area_load_events(false, false, true));
+  CHECK(!should_run_area_load_events(true, false, true));
+  CHECK(!should_run_area_load_events(false, true, true));
+  CHECK(!should_run_area_load_events(false, false, false));
+}
 
 void test_session_state_round_trip() {
   const auto path = std::filesystem::path("session_state_test.dat");
@@ -53,5 +62,8 @@ void test_session_state_round_trip() {
 }  // namespace
 
 int main() {
-  return dao::test::run("session_state", [] { test_session_state_round_trip(); });
+  return dao::test::run("session_state", [] {
+    test_save_load_skips_area_load_events();
+    test_session_state_round_trip();
+  });
 }

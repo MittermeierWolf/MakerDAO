@@ -8,6 +8,7 @@
 
 #include "viewer/viewer.hpp"
 
+#include "viewer/area_events.hpp"
 #include "dao/platform/platform.hpp"
 #include "dao/world/script_runner.hpp"
 
@@ -1130,10 +1131,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         std::fflush(stdout);
       }
-      if (!cut_requested && !manager.resolve(area_name + ".ncs").missing()) {
+      if (should_run_area_load_events(loaded_save.has_value(), cut_requested,
+                                      !manager.resolve(area_name + ".ncs").missing())) {
         // Engine order: SPECIAL (40), PRELOADEXIT (38), POSTLOADEXIT (39). The
         // shipped Human Noble area script logs, marks AREA_DO_ONCE_A, and opens
         // Teyrn Bryce's conversation from PRELOADEXIT via BeginConversation.
+        // Loading a save restores its own state and must not replay those
+        // first-entry events.
         for (const std::int32_t event_type : {40, 38, 39}) {
           dao::world::ScriptRunReport area_script = dao::world::run_area_event_script(
               manager, area, area_name, "PLAYER", plot_state, module_variables, event_type);
