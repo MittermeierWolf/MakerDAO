@@ -1178,8 +1178,10 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(PLOT_FLAGS_3, 4)
         .add(PLOT_FLAGS_4, 4)
     )
-    plot_manager = _GffTemplate().add(
-        PLOT_LIST, plot_entry, gff4.FLAG_LIST | gff4.FLAG_STRUCT
+    plot_manager = (
+        _GffTemplate()
+        .add(PLOT_LIST, plot_entry, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
+        .add(JOURNAL_UNREAD_CODEX_LIST, 14, gff4.FLAG_LIST)
     )
     party = (
         _GffTemplate()
@@ -1557,6 +1559,142 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
                 break
             struct.pack_into("<f", buffer, offset + index * 4, float(entry))
 
+    base_save = parse_save_bytes(base, save.metadata)
+    journal_changed = (
+        save.journal_active,
+        save.journal_completed,
+        save.journal_story_plot,
+        save.journal_story_text,
+        save.journal_story_text_strref,
+        save.unread_codex,
+    ) != (
+        base_save.journal_active,
+        base_save.journal_completed,
+        base_save.journal_story_plot,
+        base_save.journal_story_text,
+        base_save.journal_story_text_strref,
+        base_save.unread_codex,
+    )
+    data_offset = document.header.data_offset
+
+    def append_blob(blob: bytes) -> int:
+        start = len(buffer)
+        buffer.extend(blob)
+        return start - data_offset
+
+    def append_string(value: str) -> int:
+        if not value:
+            return 0xFFFFFFFF
+        encoded = value.encode("utf-16-le")
+        return append_blob(struct.pack("<I", len(encoded) // 2) + encoded)
+
+    def field_offset(target: gff4.Struct, label: int) -> tuple[int, gff4.FieldDeclaration] | None:
+        if not 0 <= target.template_index < len(document.templates):
+            return None
+        template = document.templates[target.template_index]
+        declaration = next((item for item in template.fields if item.label == label), None)
+        if declaration is None:
+            return None
+        return target.position + declaration.offset, declaration
+
+    def write_pointer(target: gff4.Struct, label: int, relative: int) -> None:
+        located = field_offset(target, label)
+        if located is None:
+            return
+        offset, _ = located
+        struct.pack_into("<I", buffer, offset, relative & 0xFFFFFFFF)
+
+    def write_string(target: gff4.Struct, label: int, value: str) -> None:
+        write_pointer(target, label, append_string(value))
+
+    def write_tlk(target: gff4.Struct, label: int, strref: int, text: str) -> None:
+        located = field_offset(target, label)
+        if located is None:
+            return
+        offset, _ = located
+        pointer = append_string(text)
+        struct.pack_into("<II", buffer, offset, int(strref) & 0xFFFFFFFF, pointer & 0xFFFFFFFF)
+
+    def encode_scalar(declaration: gff4.FieldDeclaration, value: object) -> bytes:
+        if declaration.type == 0:
+            return struct.pack("<B", int(value or 0) & 0xFF)
+        if declaration.type == 1:
+            return struct.pack("<b", int(value or 0))
+        if declaration.type == 2:
+            return struct.pack("<H", int(value or 0) & 0xFFFF)
+        if declaration.type == 3:
+            return struct.pack("<h", int(value or 0))
+        if declaration.type == 4:
+            return struct.pack("<I", int(value or 0) & 0xFFFFFFFF)
+        if declaration.type == 5:
+            return struct.pack("<i", int(value or 0))
+        if declaration.type == 6:
+            return struct.pack("<Q", int(value or 0) & 0xFFFFFFFFFFFFFFFF)
+        if declaration.type == 7:
+            return struct.pack("<q", int(value or 0))
+        if declaration.type == 8:
+            return struct.pack("<f", float(value or 0.0))
+        return b"\x00" * gff4.TYPE_SIZES.get(declaration.type, 0)
+
+    def write_journal_list(journal: gff4.Struct, label: int,
+                           entries: tuple[SavedJournalEntry, ...]) -> None:
+        located = field_offset(journal, label)
+        if located is None:
+            return
+        offset, declaration = located
+        if not entries:
+            struct.pack_into("<I", buffer, offset, 0xFFFFFFFF)
+            return
+        entry_template = document.templates[declaration.type]
+        block = bytearray(4 + len(entries) * entry_template.size)
+        struct.pack_into("<I", block, 0, len(entries))
+        scalar_values = {
+            JOURNAL_QUEST_COMPLETED: lambda item: 1 if item.completed else 0,
+            JOURNAL_QUEST_UPDATED: lambda item: 1 if item.updated else 0,
+        }
+        for index, entry in enumerate(entries):
+            base = 4 + index * entry_template.size
+            for field_decl in entry_template.fields:
+                target = base + field_decl.offset
+                if field_decl.type == 14:
+                    values = {
+                        JOURNAL_PARENT_PLOT: entry.parent_plot,
+                        JOURNAL_RESREF: entry.resref,
+                        JOURNAL_AREA_TAG: entry.area_tag,
+                        JOURNAL_QUEST_GROUP: entry.group_name,
+                        JOURNAL_OFFER_ID: entry.offer_id,
+                    }
+                    pointer = append_string(values.get(field_decl.label, ""))
+                    struct.pack_into("<I", block, target, pointer & 0xFFFFFFFF)
+                elif field_decl.type == 17:
+                    if field_decl.label == JOURNAL_TITLE:
+                        strref, text = entry.title_strref, entry.title
+                    else:
+                        strref, text = entry.text_strref, entry.text
+                    struct.pack_into(
+                        "<II", block, target, int(strref) & 0xFFFFFFFF,
+                        append_string(text) & 0xFFFFFFFF,
+                    )
+                else:
+                    value = scalar_values.get(field_decl.label, lambda _item: 0)(entry)
+                    raw = encode_scalar(field_decl, value)
+                    block[target : target + len(raw)] = raw
+        struct.pack_into("<I", buffer, offset, append_blob(bytes(block)) & 0xFFFFFFFF)
+
+    def write_string_list(target: gff4.Struct, label: int, values: tuple[str, ...]) -> None:
+        located = field_offset(target, label)
+        if located is None:
+            return
+        offset, _ = located
+        if not values:
+            struct.pack_into("<I", buffer, offset, 0xFFFFFFFF)
+            return
+        block = bytearray(4 + len(values) * 4)
+        struct.pack_into("<I", block, 0, len(values))
+        for index, value in enumerate(values):
+            struct.pack_into("<I", block, 4 + index * 4, append_string(value) & 0xFFFFFFFF)
+        struct.pack_into("<I", buffer, offset, append_blob(bytes(block)) & 0xFFFFFFFF)
+
     root = document.top_level
     player_section = _as_struct(root.get(PLAYER_CHAR))
     player_struct = _as_struct(player_section.get(PLAYER_CHAR_CHAR)) if player_section else None
@@ -1621,6 +1759,22 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
             put_int(raw, OBJECT_RANK, saved.rank)
             put_int(raw, CREATURE_GROUP, saved.group_id)
             put_int(raw, CREATURE_TEAM, saved.team_id)
+    if journal_changed:
+        campaign = _as_struct(root.get(16000))
+        journal = _as_struct(campaign.get(CAMPAIGN_JOURNAL)) if campaign is not None else None
+        if journal is not None:
+            write_journal_list(journal, JOURNAL_ACTIVE_LIST, save.journal_active)
+            write_journal_list(journal, JOURNAL_COMPLETE_LIST, save.journal_completed)
+            write_string(journal, JOURNAL_STORY_PLOT, save.journal_story_plot)
+            write_tlk(
+                journal,
+                JOURNAL_STORY_TEXT,
+                save.journal_story_text_strref,
+                save.journal_story_text,
+            )
+        plot_manager = _as_struct(party.get(PARTY_PLOT_MANAGER)) if party is not None else None
+        if plot_manager is not None:
+            write_string_list(plot_manager, JOURNAL_UNREAD_CODEX_LIST, save.unread_codex)
     return bytes(buffer)
 
 

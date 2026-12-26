@@ -144,6 +144,45 @@ def test_journal_entries_round_trip_from_scratch():
     assert "STORY\tstory_plot\t9001\tChapter One" in lines
 
 
+def test_patch_resizes_journal_and_unread_codex_on_fresh_save():
+    manual = _manual_save()
+    first = SavedJournalEntry(
+        resref="quest_one", title="Test Quest", title_strref=7001, text="Find the thing",
+        text_strref=9002, parent_plot="", area_tag="area1", offer_id="offer1",
+        completed=False, group_name="", updated=True,
+    )
+    second = SavedJournalEntry(
+        resref="quest_two", title="Second Quest", title_strref=7003, text="More work",
+        text_strref=9004, parent_plot="group", area_tag="area2", offer_id="offer2",
+        completed=False, group_name="group", updated=False,
+    )
+    completed = SavedJournalEntry(
+        resref="quest_zero", title="Old Quest", title_strref=7002, text="Done",
+        text_strref=9003, parent_plot="group", area_tag="", offer_id="",
+        completed=True, group_name="group", updated=False,
+    )
+    initial = replace(manual, journal_active=(first,), unread_codex=())
+    base = build_save_bytes(initial)
+    assert patch_save_bytes(base, initial) == base
+    target = replace(
+        initial,
+        journal_active=(first, second),
+        journal_completed=(completed,),
+        journal_story_plot="story_plot",
+        journal_story_text="Chapter One",
+        journal_story_text_strref=9001,
+        unread_codex=("codex_a", "codex_b"),
+    )
+    patched = patch_save_bytes(base, target)
+    reparsed = parse_save_bytes(patched)
+    assert reparsed.journal_active == (first, second)
+    assert reparsed.journal_completed == (completed,)
+    assert (reparsed.journal_story_plot, reparsed.journal_story_text,
+            reparsed.journal_story_text_strref) == ("story_plot", "Chapter One", 9001)
+    assert reparsed.unread_codex == ("codex_a", "codex_b")
+    assert patch_save_bytes(patched, reparsed) == patched
+
+
 def test_from_scratch_creature_health_uses_crs1_stats():
     manual = _manual_save()
     creature = SavedCreature(
@@ -301,6 +340,35 @@ def test_real_save_creature_health_comes_from_stats_and_patches_current():
 
 
 @pytest.mark.skipif(not REAL_SAVES.exists(), reason="local DAO saves not mounted")
+def test_real_save_patch_resizes_journal_and_unread_codex():
+    base = REAL_SAVES / "Characters/Aedan/Saves/AutoSave_1/savegame.das"
+    data = base.read_bytes()
+    save = read_save(base)
+    assert patch_save_bytes(data, save) == data
+    added = SavedJournalEntry(
+        resref="quest_new", title="New Quest", title_strref=7001, text="Do it",
+        text_strref=9001, parent_plot="grp", area_tag="area", offer_id="off",
+        completed=False, group_name="grp", updated=True,
+    )
+    changed = replace(
+        save,
+        journal_active=save.journal_active + (added,),
+        journal_story_plot="story_new",
+        journal_story_text="Story Text",
+        journal_story_text_strref=9002,
+        unread_codex=("cod_cha_duncan", "codex_new"),
+    )
+    patched = patch_save_bytes(data, changed)
+    reparsed = parse_save_bytes(patched)
+    assert reparsed.journal_active[-1] == added
+    assert reparsed.journal_active[:-1] == save.journal_active
+    assert (reparsed.journal_story_plot, reparsed.journal_story_text,
+            reparsed.journal_story_text_strref) == ("story_new", "Story Text", 9002)
+    assert reparsed.unread_codex == ("cod_cha_duncan", "codex_new")
+    assert patch_save_bytes(patched, reparsed) == patched
+
+
+@pytest.mark.skipif(not REAL_SAVES.exists(), reason="local DAO saves not mounted")
 def test_discovery_of_real_characters_and_slots():
     slots = discover_save_slots(REAL_SAVES)
     assert len(slots) == 23
@@ -398,9 +466,9 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
     )
     payload = build_save_bytes(save)
     meta_bytes = build_metadata_bytes(metadata)
-    assert len(payload) == 1840
+    assert len(payload) == 1856
     assert hashlib.sha256(payload).hexdigest() == (
-        "56e6f159c141889fab64ec013e0cae5ac4890084f6dfd2825aedcc93e3f4b7cf"
+        "7324cecfda65a579f72be5fe5282058e07aeeb80e9009660110fa68acb16f132"
     )
     assert len(meta_bytes) == 346
     assert hashlib.sha256(meta_bytes).hexdigest() == (
@@ -420,5 +488,5 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
             value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
         return value
 
-    assert fnv64(payload) == 0x31415C78F8636AF1
+    assert fnv64(payload) == 0xD91FC22F8AF870B9
     assert fnv64(meta_bytes) == 0xC1EECDD1BACF2F5B
