@@ -41,8 +41,9 @@
 
 ## Remaining
 
-- Automatic underlined proper-name links in Content descriptions (e.g.
-  Duncan/Dog in the retail screenshot) are not tag-driven and remain open.
-- `<FirstName/>`/`<DogName/>` token substitution, FontFace glyphs beyond
-  ASCII, coloured updated/completed bullets, and DLC offer startup remain
-  journal follow-ups.
+- Automatic underlined proper-name links in Content descriptions were checked
+  against the zoomed retail `downloadble.jpeg`: the reference text is plain
+  with no underlines, so none are needed.
+- `<FirstName/>`/`<DogName/>` token substitution landed in phase 78
+  (`docs/native/phase-78-journal-tokens.md`); FontFace glyphs beyond ASCII,
+  coloured updated/completed bullets and DLC offer startup remain open.

@@ -67,7 +67,7 @@ reference showed the retail screen is different:
 
 ## Remaining
 
-- Underlined links in descriptions (e.g. Duncan/Dog), FontFace glyph range
-  beyond ASCII, and DLC offer startup / Stone Prisoner active quest remain
-  open journal follow-ups; tag-driven rich-text emphasis and styling landed
-  in phase 77 (`docs/native/phase-77-journal-rich-text.md`).
+- FontFace glyph range beyond ASCII and DLC offer startup / Stone Prisoner
+  active quest remain open journal follow-ups; tag-driven rich-text emphasis
+  and styling landed in phase 77 (`docs/native/phase-77-journal-rich-text.md`).
+  The zoomed retail reference text is plain (no underlined links).

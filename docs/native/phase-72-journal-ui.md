@@ -132,8 +132,9 @@ start` runs it with the pause/save/loading bakes; outputs are not committed.
 - Title/codex description rich formatting (`<emp>`/`<desc>`/`<attrib>`/
   `<title>`/`<u>`/`<center>`) renders with synthetic bold/italic/underline/
   centering as of **phase 77** (`docs/native/phase-77-journal-rich-text.md`);
-  automatic underlined proper-name links, token substitution and coloured
-  updated/completed bullets remain open.
+  name tokens resolve in **phase 78** (`docs/native/phase-78-journal-tokens.md`);
+  coloured updated/completed bullets remain open. (The retail DLC reference
+  shows plain text, not underlined proper names.)
 - Player names outside ASCII (for example Cyrillic) display as "Player" in
   conversation history until FontFace rasterises a wider glyph range.
 - Make Active dims/disables when the selected quest is already active
