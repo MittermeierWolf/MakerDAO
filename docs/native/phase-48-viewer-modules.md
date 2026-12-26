@@ -139,7 +139,11 @@ resource/area setup and `run_area_view` wiring.
 - Area / cut bootstrap (`viewer/area_setup.hpp/.cpp`): cutscene playback
   loading (`load_cut_playback`), cut player gender lookup, ARE environment +
   navigation loading (`load_area_environment`) and active-party tag resolution
-  (`build_active_party`). `dao-area-view.cpp` is 2,204 lines.
+  (`build_active_party`).
+- Interactive context field list (`viewer/interactive_context.hpp`): X-macro
+  consolidating the 164 reference-bound fields of the shell-built
+  `InteractiveContext` (type aliases, struct fields and aggregate initialiser
+  now share one list). `dao-area-view.cpp` is 1,721 lines.
 
 ## Validation
 
