@@ -75,6 +75,23 @@ the aged-page composite seen in the original journal screenshot.
     `tut_journal` ("Journal") and 297 `tut_plot_map` ("Plot Helpers")
     (`tut_explore` word 3 / `tut_plot_map` word 1 in QuickSave_1). The host
     seeds flag 0 for these three tutorial codex plots at startup.
+- Real save `plot_flags` also carry module-randomized side-quest words
+  (`lite_chant_rand_*` / `lite_chant_red_zombie`, `den200pt_*`, `pre100pt_mabari`)
+  while the saved `journal_active` list contains only `shl000pt_main` and
+  `bhn100pt_father`. The saved journal active/completed/unread lists are
+  authoritative on load; replaying every stored word through `set_flag` would
+  invent unaccepted side quests (observed: Chanter's Board/Denerim rows). Port
+  saves written before the journal model have empty journal lists; their words
+  cannot recover which flags were journal entries, so Castle Cousland's Human
+  Noble starter journal is seeded directly at area entry instead.
+- Human Noble starter journal seeded for `bhn100ar_castle_cousland`: an active
+  `Father's Task` entry (title `bhn100pt_father` 34157, flag-0 description
+  34156, group `bhn_plot_group`) written directly into `journal.active` (NOT by
+  pre-setting `bhn100pt_father` flag 0, which the opening dialogue checks and
+  updates itself), plus codex flags `cod_hst_highever` bits 0+3,
+  `cod_cha_howe` bits 0+2, `cod_cha_duncan` bit 0 so the Codex shows Highever
+  126, Duncan 169 and Arl Rendon Howe 176 from the start even if the opening
+  conversation is dismissed early.
 - Codex group labels are localized TLK strings `296632..296641`:
   Creatures, Items, Magic and Religion, Culture and History, Characters,
   Books and Songs, Notes, News Sheet, Spell Combinations, Controls; type 16

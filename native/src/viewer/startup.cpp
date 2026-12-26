@@ -148,6 +148,54 @@ RunPrepareResult prepare_viewer_run(RunPrepareState& state) {
   return {true, 0};
 }
 
+void seed_area_starter_journal(const dao::content::PlotTable& plot_table,
+                               dao::content::PlotState& plot_state, const std::string& area_name) {
+  if (lower_text(area_name) != "bhn100ar_castle_cousland") {
+    return;
+  }
+  static const std::pair<const char*, std::int32_t> kStarterCodexFlags[] = {{"cod_hst_highever", 0},
+                                                                            {"cod_hst_highever", 3},
+                                                                            {"cod_cha_howe", 0},
+                                                                            {"cod_cha_howe", 2},
+                                                                            {"cod_cha_duncan", 0}};
+  for (const auto& [resref, flag] : kStarterCodexFlags) {
+    const auto* definition = plot_table.find_resref(resref);
+    if (definition == nullptr || plot_state.get_flag(definition->guid, flag)) {
+      continue;
+    }
+    (void)plot_state.set_flag(definition->guid, flag, true, /*call_script=*/false);
+  }
+  // Father's Task is written straight into the active journal list instead of
+  // pre-setting its plot flag: the opening conversation checks/updates that
+  // flag itself, and pre-setting it would alter its branching.
+  const auto* father = plot_table.find_resref("bhn100pt_father");
+  bool has_father_entry = false;
+  for (const auto& entry : plot_state.journal.active) {
+    if (lower_text(entry.resref) == "bhn100pt_father") {
+      has_father_entry = true;
+      break;
+    }
+  }
+  if (father != nullptr && !has_father_entry) {
+    dao::content::JournalEntry entry;
+    entry.resref = father->resref;
+    entry.title = father->name_text.empty() ? father->resref : father->name_text;
+    entry.title_strref = father->name_strref;
+    entry.parent_plot = father->parent_plot;
+    entry.group_name = father->parent_plot;
+    for (const auto& flag : father->flags) {
+      if (flag.flag_id == 0) {
+        entry.text = flag.journal_text;
+        entry.text_strref = flag.journal_strref;
+        break;
+      }
+    }
+    entry.completed = false;
+    entry.updated = true;
+    plot_state.journal.active.push_back(std::move(entry));
+  }
+}
+
 PlotSetupResult setup_plot_state(PlotSetupState& state) {
   const auto& manager = state.manager;
   const auto& player_template = state.player_template;
@@ -294,6 +342,11 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
       }
       plot_state->journal.conversations.push_back(std::move(conversation));
     }
+    // Saves written before the journal save model existed have plot words but
+    // no journal entries/unread list. Replaying every set word would resurrect
+    // module-randomized side quests that were never accepted (e.g. the
+    // Chanter's Board lite_* flags), so those saves keep the words and get
+    // only the area starter unlocks below.
   }
   if (session != nullptr && session->found) {
     // Replaying the persisted words through set_flag rebuilds active/completed
@@ -332,6 +385,14 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
       continue;
     }
     (void)plot_state->set_flag(definition->guid, 0, true, /*call_script=*/false);
+  }
+  // Human Noble starts in Castle Cousland with the opening journal state
+  // already present in the original (see phase 73): active Father's Task and
+  // unread codex Highever, Arl Rendon Howe and Duncan. Seed it at area entry
+  // so the journal stays faithful even if the opening talk is skipped early
+  // and older saves whose words predate the dialogue actions are migrated.
+  if (state.area_name != nullptr) {
+    seed_area_starter_journal(*plot_table, *plot_state, *state.area_name);
   }
   for (const auto& [guid, flag] : plot_overrides) {
     const bool applied = plot_state->set_flag(guid, flag, true);

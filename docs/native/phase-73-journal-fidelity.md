@@ -43,6 +43,17 @@ and hashes in `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`.
     toggle on banner click/Enter; the renderer layout now respects the expanded
     flag (6 columns, 5 visible grid rows). Tab switches start at the top of the
     list rather than scrolling to the selected entry.
+- **Starter journal at Castle Cousland / legacy save migration (fix).**
+  `seed_area_starter_journal` runs at area entry for
+  `bhn100ar_castle_cousland` and writes the active `Father's Task` entry
+  directly (leaving its plot flag for the opening dialogue, whose branching
+  depends on it) and seeds the Highever/Howe/Duncan codex flags. This makes
+  Current Quests ("The Couslands of Highever" -> Father's Task -> "Find Fergus")
+  appear immediately on a new game and after an early dismissal of the opening
+  talk, and populates old port saves that lack journal metadata. Replaying all
+  legacy plot words was rejected because module-randomized `lite_*` flags
+  would add unaccepted Chanter's Board/Denerim quests; real saves keep their
+  authoritative saved journal lists. Covered by `journal-menu` unit test.
 - **Startup plot-table scope + tutorial entries.** `PlotTable::load` accepts
   an excluded-addin set; startup excludes standalone campaign addins
   (`dao_prc_ep_1`, `dao_prc_drk`, `dao_prc_gib`, `dao_prc_lel`,
@@ -69,6 +80,14 @@ and hashes in `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`.
     Characters banner beneath it;
   - loaded real save Conversation History: rows "Duncan"/"Teyrn Bryce
     Cousland" and full speaker-labelled transcript (Aedan for player lines).
+  - loaded pre-journal repo save (`saves/Characters/Hero/Saves/Slot_1`):
+    Current Quests shows only The Couslands of Highever / Father's Task with
+    the full Find Fergus body (no module-randomized side quests), and Codex
+    Characters 2/30 shows tiles 169 (Duncan) and 176 (Arl Rendon Howe).
+  - new game through the normal opening chain (`--opening-talk` +
+    `--opening-talk-next`): both conversations record, Father's Task is
+    active, and the conversation history has 2 records; unit test covers
+    direct starter seeding/idempotence.
 - Real-save replay confirmed the new-game session transcript lines match the
   real `AutoSave_1` records; `journal_base.png` visually matches the reference
   aged paper/blood pages.
