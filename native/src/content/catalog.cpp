@@ -81,35 +81,33 @@ namespace fs = std::filesystem;
       continue;
     }
     if (character < '0' || character > '9') {
-      diagnostics.push_back({"warning",
-                             "invalid integer attribute '" + std::string(name) + "': '" + *value +
-                                 "'",
-                             manifest.string(), std::nullopt});
+      diagnostics.push_back(
+          {"warning", "invalid integer attribute '" + std::string(name) + "': '" + *value + "'",
+           manifest.string(), std::nullopt});
       return std::nullopt;
     }
     any_digit = true;
     const auto digit = static_cast<std::int64_t>(character - '0');
     if (result > (std::numeric_limits<std::int64_t>::max() - digit) / 10) {
-      diagnostics.push_back({"warning",
-                             "invalid integer attribute '" + std::string(name) + "': '" + *value +
-                                 "'",
-                             manifest.string(), std::nullopt});
+      diagnostics.push_back(
+          {"warning", "invalid integer attribute '" + std::string(name) + "': '" + *value + "'",
+           manifest.string(), std::nullopt});
       return std::nullopt;
     }
     result = result * 10 + digit;
   }
   if (!any_digit) {
-    diagnostics.push_back({"warning",
-                           "invalid integer attribute '" + std::string(name) + "': '" + *value + "'",
-                           manifest.string(), std::nullopt});
+    diagnostics.push_back(
+        {"warning", "invalid integer attribute '" + std::string(name) + "': '" + *value + "'",
+         manifest.string(), std::nullopt});
     return std::nullopt;
   }
   return negative ? -result : result;
 }
 
-[[nodiscard]] std::optional<bool> bool_attribute(
-    const std::optional<std::string>& value, const fs::path& manifest, std::string_view name,
-    std::vector<CatalogDiagnostic>& diagnostics) {
+[[nodiscard]] std::optional<bool> bool_attribute(const std::optional<std::string>& value,
+                                                 const fs::path& manifest, std::string_view name,
+                                                 std::vector<CatalogDiagnostic>& diagnostics) {
   if (!value || value->empty()) {
     return std::nullopt;
   }
@@ -123,6 +121,68 @@ namespace fs = std::filesystem;
   diagnostics.push_back({"warning",
                          "invalid boolean attribute '" + std::string(name) + "': '" + *value + "'",
                          manifest.string(), std::nullopt});
+  return std::nullopt;
+}
+
+[[nodiscard]] std::optional<std::string> nested_text(const xml::Node& node) {
+  const auto text = strip(node.text);
+  if (!text.empty()) {
+    return text;
+  }
+  for (const auto& child : node.children) {
+    auto found = nested_text(child);
+    if (found) {
+      return found;
+    }
+  }
+  return std::nullopt;
+}
+
+std::string normalize_newlines(std::string value) {
+  std::string normalized;
+  normalized.reserve(value.size());
+  for (std::size_t index = 0; index < value.size(); ++index) {
+    if (value[index] == '\r') {
+      normalized.push_back('\n');
+      if (index + 1 < value.size() && value[index + 1] == '\n') {
+        ++index;
+      }
+    } else {
+      normalized.push_back(value[index]);
+    }
+  }
+  return normalized;
+}
+
+[[nodiscard]] std::optional<std::string> localized_child(const xml::Node& child) {
+  for (const auto& nested : child.children) {
+    if (lower_ascii(local_name(nested.name)) != "en-us") {
+      continue;
+    }
+    auto text = nested_text(nested);
+    if (text) {
+      return normalize_newlines(*text);
+    }
+  }
+  if (const auto* default_text = child.attribute("DefaultText"); default_text != nullptr) {
+    if (!default_text->empty()) {
+      return normalize_newlines(strip(*default_text));
+    }
+  }
+  auto fallback = nested_text(child);
+  return fallback ? std::optional<std::string>(normalize_newlines(*fallback)) : std::nullopt;
+}
+
+[[nodiscard]] std::optional<std::string> child_localized_text(const xml::Node& element,
+                                                              std::string_view name) {
+  for (const auto& child : element.children) {
+    if (lower_ascii(local_name(child.name)) != name) {
+      continue;
+    }
+    if (auto found = localized_child(child); found) {
+      return found;
+    }
+  }
   return std::nullopt;
 }
 
@@ -184,12 +244,9 @@ void process_item(const xml::Node& element, std::string_view local, const fs::pa
         {"warning", "item has neither UID nor Name", manifest.string(), std::nullopt});
   }
   if (!root_type.empty() && local != (root_type == "offer" ? "offeritem" : "addinitem")) {
-    catalog.diagnostics.push_back({"warning",
-                                   std::string(local) + " found in " + std::string(root_type) +
-                                       " manifest",
-                                   manifest.string(),
-                                   uid.empty() ? std::nullopt
-                                               : std::optional<std::string>(uid)});
+    catalog.diagnostics.push_back(
+        {"warning", std::string(local) + " found in " + std::string(root_type) + " manifest",
+         manifest.string(), uid.empty() ? std::nullopt : std::optional<std::string>(uid)});
   }
 
   const auto extended_attribute = attribute(element, "ExtendedModuleUID");
@@ -204,23 +261,27 @@ void process_item(const xml::Node& element, std::string_view local, const fs::pa
   item.uid = uid;
   item.name = name;
   item.extended_module_uid = extended_text;
-  item.priority = int_attribute(attribute(element, "Priority"), manifest, "Priority",
-                                catalog.diagnostics);
+  item.priority =
+      int_attribute(attribute(element, "Priority"), manifest, "Priority", catalog.diagnostics);
   item.enabled =
       bool_attribute(attribute(element, "Enabled"), manifest, "Enabled", catalog.diagnostics);
-  item.state =
-      int_attribute(attribute(element, "State"), manifest, "State", catalog.diagnostics);
-  item.requires_authorization = bool_attribute(attribute(element, "RequiresAuthorization"),
-                                               manifest, "RequiresAuthorization",
-                                               catalog.diagnostics);
-  item.presentation =
-      int_attribute(attribute(element, "Presentation"), manifest, "Presentation",
-                    catalog.diagnostics);
+  item.state = int_attribute(attribute(element, "State"), manifest, "State", catalog.diagnostics);
+  item.requires_authorization =
+      bool_attribute(attribute(element, "RequiresAuthorization"), manifest, "RequiresAuthorization",
+                     catalog.diagnostics);
+  item.presentation = int_attribute(attribute(element, "Presentation"), manifest, "Presentation",
+                                    catalog.diagnostics);
   item.format =
       int_attribute(attribute(element, "Format"), manifest, "Format", catalog.diagnostics);
   item.bioware =
       bool_attribute(attribute(element, "BioWare"), manifest, "BioWare", catalog.diagnostics);
   item.title = title_of(element);
+  item.description = child_localized_text(element, "description");
+  item.publisher = child_localized_text(element, "publisher");
+  item.release_date = child_localized_text(element, "releasedate");
+  item.file_size = child_localized_text(element, "size");
+  item.version = child_localized_text(element, "version");
+  item.game_version = child_localized_text(element, "gameversion");
   if (extended_text && !extended_text->empty()) {
     item.dependencies.push_back(*extended_text);
   }
@@ -268,10 +329,9 @@ void walk(const xml::Node& node, const fs::path& manifest, std::string_view root
       }
     }
   }
-  std::sort(paths.begin(), paths.end(),
-            [](const fs::path& left, const fs::path& right) {
-              return left.string() < right.string();
-            });
+  std::sort(paths.begin(), paths.end(), [](const fs::path& left, const fs::path& right) {
+    return left.string() < right.string();
+  });
   return paths;
 }
 
@@ -322,8 +382,7 @@ std::vector<const ContentItem*> ContentCatalog::ordered_items(bool enabled_only)
                      if (left->kind != right->kind) {
                        return left->kind < right->kind;
                      }
-                     return lower_ascii(left->effective_id()) <
-                            lower_ascii(right->effective_id());
+                     return lower_ascii(left->effective_id()) < lower_ascii(right->effective_id());
                    });
   return source;
 }
@@ -344,8 +403,7 @@ std::vector<const ContentItem*> ContentCatalog::dependency_order(bool enabled_on
       return;
     }
     if (visiting.count(key) != 0) {
-      diagnostics.push_back(
-          {"error", "dependency cycle detected", item.manifest, key});
+      diagnostics.push_back({"error", "dependency cycle detected", item.manifest, key});
       return;
     }
     visiting.insert(key);
@@ -371,9 +429,9 @@ void parse_manifest(const fs::path& manifest, ContentCatalog& catalog) {
   try {
     read_file(manifest, text);
   } catch (const std::exception& error) {
-    catalog.diagnostics.push_back(
-        {"error", std::string("could not parse manifest: ") + error.what(), manifest.string(),
-         std::nullopt});
+    catalog.diagnostics.push_back({"error",
+                                   std::string("could not parse manifest: ") + error.what(),
+                                   manifest.string(), std::nullopt});
     return;
   }
 
@@ -381,9 +439,9 @@ void parse_manifest(const fs::path& manifest, ContentCatalog& catalog) {
   try {
     root = xml::parse(text);
   } catch (const std::exception& error) {
-    catalog.diagnostics.push_back(
-        {"error", std::string("could not parse manifest: ") + error.what(), manifest.string(),
-         std::nullopt});
+    catalog.diagnostics.push_back({"error",
+                                   std::string("could not parse manifest: ") + error.what(),
+                                   manifest.string(), std::nullopt});
     return;
   }
 
@@ -398,17 +456,17 @@ ContentCatalog load_catalog(const fs::path& root) {
 
   std::error_code error;
   if (!fs::is_directory(root_path, error)) {
-    catalog.diagnostics.push_back(
-        {"error", "installation root does not exist or is not a directory", catalog.root,
-         std::nullopt});
+    catalog.diagnostics.push_back({"error",
+                                   "installation root does not exist or is not a directory",
+                                   catalog.root, std::nullopt});
     return catalog;
   }
 
   const auto paths = manifest_paths(root_path);
   if (paths.empty()) {
-    catalog.diagnostics.push_back(
-        {"warning", "no Addins/*/manifest.xml or Offers/*/manifest.xml files found",
-         catalog.root, std::nullopt});
+    catalog.diagnostics.push_back({"warning",
+                                   "no Addins/*/manifest.xml or Offers/*/manifest.xml files found",
+                                   catalog.root, std::nullopt});
   }
   for (const auto& path : paths) {
     parse_manifest(path, catalog);
@@ -421,8 +479,7 @@ ContentCatalog load_catalog(const fs::path& root) {
   for (const auto& item : catalog.items) {
     for (const auto& dependency : item.dependencies) {
       if (known_ids.count(dependency) == 0 && dependency != "Single Player") {
-        catalog.diagnostics.push_back({"info",
-                                       "unknown module dependency: " + dependency,
+        catalog.diagnostics.push_back({"info", "unknown module dependency: " + dependency,
                                        item.manifest, item.effective_id()});
       }
     }

@@ -39,7 +39,7 @@
 
 ## Remaining journal follow-ups
 
-- PRC/Downloadable Content tab content (offers list/details/purchase flow);
-  currently localized placeholder text.
 - Rich-text emphasis/coloured updated bullets, FontFace glyph range beyond
   ASCII (Cyrillic names), and double-click activation/filter-sorting.
+- Content tab is done as an installed-content list/details view in phase 75;
+  store purchase/download/refresh flows remain out of current scope.

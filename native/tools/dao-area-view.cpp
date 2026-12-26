@@ -10,6 +10,7 @@
 #include "viewer/journal_menu_ops.hpp"
 
 #include "viewer/area_events.hpp"
+#include "dao/content/catalog.hpp"
 #include "dao/platform/platform.hpp"
 #include "dao/world/script_runner.hpp"
 
@@ -169,6 +170,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
 
   try {
     ResourceManager manager(root);
+    dao::content::ContentCatalog content_catalog = dao::content::load_catalog(manager.root());
   PlotSetupState plot_setup_state{.manager = manager,
                                   .player_template = player_template,
                                   .hero_gender = hero_gender,
@@ -1517,6 +1519,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           .loaded_save = loaded_save,
           .load_texts = [&]() -> const TalkTexts& { return load_texts(); },
           .player_name = current_character_name,
+          .content_catalog = &content_catalog,
       };
       const auto current_area_display_name = [&]() -> std::string {
         return ui_current_area_display_name(ui_wiring_state);

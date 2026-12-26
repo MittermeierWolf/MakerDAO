@@ -1216,7 +1216,7 @@ void JournalMenuRenderer::render(
     }
   }
 
-  if (state.tab == JournalTab::Content && impl_->body14) {
+  if (state.tab == JournalTab::Content && impl_->body14 && state.lists[4].empty()) {
     const std::string message = "No downloadable content available";
     const int width_px = impl_->body14->text_width(message);
     draw_text(canvas, width, height, *impl_->body14, message,
