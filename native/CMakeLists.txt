@@ -364,6 +364,7 @@ if(SDL2_FOUND)
     src/viewer/cut_frames.cpp
     src/viewer/startup.cpp
     src/viewer/area_setup.cpp
+    src/viewer/backend_setup.cpp
     src/viewer/cut_binding.cpp
     src/viewer/cut_roles.cpp
     src/viewer/dialogue_cut.cpp
