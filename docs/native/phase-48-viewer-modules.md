@@ -113,7 +113,11 @@ resource/area setup and `run_area_view` wiring.
 - Scene draw pass (`viewer/scene_draw.hpp/.cpp`): the ~430-line `draw_scene`
   lambda body (sky, batches, actors, doors, player body, hover/interactable
   glow, effect sprites) moved into `draw_area_scene(SceneDrawState&, ...)`.
-  `dao-area-view.cpp` is 2,937 lines.
+- Material batch loading (`viewer/material_loading.hpp/.cpp`): accumulator
+  batch → render mesh transfer, diffuse loading, hair/skin/eye tint handling
+  and the parallel material loader moved into
+  `load_area_materials(MaterialLoadingState&)`. `dao-area-view.cpp` is 2,832
+  lines.
 
 ## Validation
 
