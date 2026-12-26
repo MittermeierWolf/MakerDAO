@@ -13,8 +13,9 @@
   constitution 14, current 120 → health 120 / max 120; `gen00fl_dog` 150/150;
   `bhn100cr_gilmore` 120/120.  `Hero/Slot_21` demons have fractional stats
   (current 750.5, max 750.5) and the original getters truncate to 750.
-- The 16251/16252 labels remain the from-scratch save-template fields; real
-  retail saves do not carry them.
+- The 16251/16252 labels are kept only as a reader fallback for previously
+  generated from-scratch saves; phase 68 replaced them with the 16209 stats
+  layout in the from-scratch writer.
 
 ## Implementation
 
@@ -36,9 +37,9 @@
 
 ## Limits kept explicit
 
-- From-scratch saves still use the custom 16251/16252 labels instead of a
-  full CRS1 stat list; they round-trip through this port but are not the
-  retail stats layout.
+- From-scratch saves now emit the real 16209 `CRS1` stats layout with a health
+  property entry (phase 68), but only that one property entry; viewers still
+  initialize live creature health at 0/0 until a template stat source is wired.
 - Max health adjustment when changing a creature's max patches the health
   property base while preserving the derived constitution bonus; fractional
   stat values remain truncated in the model.
