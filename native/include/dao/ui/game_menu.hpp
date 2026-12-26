@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "dao/ui/journal_menu.hpp"
 #include "dao/ui/save_menu.hpp"
 
 namespace dao::ui {
@@ -22,6 +23,7 @@ enum class GameMenuScreen {
   Saving,
   ExitConfirm,
   LoadSelect,
+  Journal,
 };
 
 struct GameMenuState {
@@ -48,6 +50,13 @@ struct GameMenuState {
   [[nodiscard]] bool active() const { return screen != GameMenuScreen::None; }
   void open_pause() {
     screen = GameMenuScreen::Pause;
+    pause_focus = -1;
+    pause_hover = -1;
+    pause_pressed = -1;
+    pause_rollover.fill(0.0);
+  }
+  void open_journal() {
+    screen = GameMenuScreen::Journal;
     pause_focus = -1;
     pause_hover = -1;
     pause_pressed = -1;
@@ -99,7 +108,8 @@ class GameMenuRenderer {
   /// ``save_renderer`` draw the embedded Save/Load select screens.
   void render(std::vector<std::uint8_t>& canvas, int width, int height,
               const GameMenuState& state, const SaveMenuState& save_state,
-              const SaveMenuRenderer& save_renderer,
+              const SaveMenuRenderer& save_renderer, const JournalMenuState& journal_state,
+              const JournalMenuRenderer& journal_renderer,
               const std::function<std::string(std::uint32_t, std::string_view)>& localize)
       const;
 

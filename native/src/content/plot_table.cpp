@@ -394,6 +394,31 @@ bool PlotState::set_story_plot(std::string_view guid) {
 
 void JournalState::set_story_plot(std::string resref) { story_plot = std::move(resref); }
 
+void JournalState::set_active_plot(std::string resref) { active_plot = std::move(resref); }
+
+void JournalState::mark_all_quests_read() {
+  for (auto& entry : active) {
+    entry.updated = false;
+  }
+}
+
+void JournalState::mark_all_codex_read() {
+  for (auto& entry : codex) {
+    entry.updated = false;
+    entry.unread = false;
+  }
+}
+
+void JournalState::mark_codex_read(std::string_view resref) {
+  const auto wanted = lower_ascii(std::string(resref));
+  for (auto& entry : codex) {
+    if (lower_ascii(entry.resref) == wanted) {
+      entry.updated = false;
+      entry.unread = false;
+    }
+  }
+}
+
 void JournalState::apply_flag(const PlotDefinition& definition, const PlotFlagDefinition& flag,
                               bool old, bool value,
                               const std::map<std::int32_t, PlotTypeDefinition>& plot_types) {

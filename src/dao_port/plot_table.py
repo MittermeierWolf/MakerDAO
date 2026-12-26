@@ -302,6 +302,26 @@ class JournalState:
     story_plot: str = ""
     story_text: str = ""
     story_text_strref: int = 0
+    active_plot: str = ""
+
+    def set_active_plot(self, resref: str) -> None:
+        self.active_plot = resref
+
+    def mark_all_quests_read(self) -> None:
+        for entry in self.active:
+            entry.updated = False
+
+    def mark_all_codex_read(self) -> None:
+        for entry in self.codex:
+            entry.updated = False
+            entry.unread = False
+
+    def mark_codex_read(self, resref: str) -> None:
+        wanted = resref.lower()
+        for entry in self.codex:
+            if entry.resref.lower() == wanted:
+                entry.updated = False
+                entry.unread = False
 
     def _find_entry(self, entries: list[JournalEntry], resref: str) -> JournalEntry | None:
         wanted = resref.lower()

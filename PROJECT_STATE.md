@@ -17,10 +17,10 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-26 after phase 71)
+## Current numbers (verified 2026-12-26 after phase 72)
 
-- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 47/47 (~0.62 s, includes the new `session-state` test).
-- Python oracle: `.venv/bin/pytest -q`: 501 passed, 17 skipped (~6.7 s).
+- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 48/48 (~0.8 s, includes the new `journal-menu` test).
+- Python oracle: `.venv/bin/pytest -q`: 502 passed, 17 skipped (~6.9 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -174,10 +174,9 @@ pause menu) and remain documented in the phase files.
 
 ## Next Move
 
-1. Build the journal UI: the journal/codex save model, retail parsing,
-   from-scratch emission and patch resizing are complete for
-   active/completed/orphan entries, story text, destinations, conversations,
-   plot groups and unread codex (phases 65–71; CRS1 health phases 67/68).
+1. Journal UI follow-ups (phase 72 landed the core screen): PRC/Downloadable
+   Content tab content, moving scrollbar thumb, rich-text bullets and
+   disabled Make Active state, and a wider FontFace glyph range for names.
 2. Combine new-game intro passes where possible to avoid loading the area once per
    cut/gameplay pass, and launch area-script `LoadCutscene` requests in gameplay
    instead of only logging them.
@@ -228,10 +227,15 @@ and next checks. Additional open items:
   from-scratch saves serialize/restore active and completed journal entries
   (phase 66), patch saves resize journal/unread strings and lists by appending
   blocks (phase 69), and destination/conversation/orphan/group lists are
-  parsed, emitted and resized too (phase 71); only the journal UI remains open; Delete Save/Options/Profile/character-
-  select, pause during cutscenes remain open. Startup `--documents`/launcher
-  save-root forwarding and new-game session carry are done (phase 60).
-  `saveload.gfx` is not rasterizable; `menu_shell.py --mode pause` is flat gray.
+  parsed, emitted and resized too (phase 71), and the in-game journal UI
+  (quest log, codex index, conversation history, Mark All as Read / Make
+  Active, active plot persistence through field 16510) is implemented and
+  verified headlessly (phase 72). Journal follow-ups open: PRC/content tab,
+  moving scrollbar thumb, rich-text bullets, disabled Make Active state and
+  non-ASCII glyphs. Delete Save/Options/Profile/character-select, pause during
+  cutscenes remain open. Startup `--documents`/launcher save-root forwarding
+  and new-game session carry are done (phase 60). `saveload.gfx` is not
+  rasterizable; `menu_shell.py --mode pause` is flat gray.
 - Resource/data uncertainties: package search order inside a package and
   module/Addin activation remain inferred (30,767 names tie in layer + `Priority`);
   talk-table merge order and base/`_f` choice remain `conflict` rather than a
@@ -312,7 +316,8 @@ and next checks. Additional open items:
   `docs/native/phase-68-from-scratch-health-stats.md`,
   `docs/native/phase-69-patch-save-journal-resizing.md`,
   `docs/native/phase-70-from-scratch-unread-codex.md`,
-  `docs/native/phase-71-complete-journal-save-model.md`;
+  `docs/native/phase-71-complete-journal-save-model.md`,
+  `docs/native/phase-72-journal-ui.md`;
   matching `docs/reverse-engineering/phase-*.md`.
 - Historical full state: `docs/history/project-state-archive-2026-12-25.md`.
 - Key source: `native/tools/dao-area-view.cpp`, `native/src/viewer/`,

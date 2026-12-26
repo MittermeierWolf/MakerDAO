@@ -208,6 +208,7 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
     restore_journal(loaded_save->journal_active, plot_state->journal.active, false);
     restore_journal(loaded_save->journal_completed, plot_state->journal.completed, true);
     plot_state->journal.story_plot = loaded_save->journal_story_plot;
+    plot_state->journal.active_plot = loaded_save->journal_story_plot;
     plot_state->journal.story_text = loaded_save->journal_story_text;
     plot_state->journal.story_text_strref = loaded_save->journal_story_text_strref;
     for (const auto& codex_name : loaded_save->unread_codex) {

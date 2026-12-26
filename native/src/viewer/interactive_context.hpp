@@ -169,4 +169,7 @@
   X(162, activate_exit_choice) \
   X(163, activate_name_choice) \
   X(164, finish_standalone_cut) \
-  X(165, module_variables)
+  X(165, module_variables) \
+  X(166, journal_state) \
+  X(167, journal_menu_renderer) \
+  X(168, journal_ops)

@@ -6,6 +6,9 @@ import struct
 
 from dao_port.ncs import read_ncs_bytes
 from dao_port.plot_table import (
+    CodexEntry,
+    JournalEntry,
+    JournalState,
     PlotAssist,
     PlotDefinition,
     PlotFlag,
@@ -195,3 +198,27 @@ def test_vm_plot_metadata_queries():
     assert call(_const_int(0) + _const_string("TESTGUID0001")
                 + _action(GET_PLOT_REWARD_ID, 2)) == 17
     assert call(_const_string("missing") + _action(GET_PLOT_ENTRY_NAME, 1)) == 0
+
+
+def test_journal_active_quest_and_read_actions():
+    journal = JournalState(
+        active=[
+            JournalEntry(resref="q1", updated=True),
+            JournalEntry(resref="q2", updated=False),
+        ],
+        codex=[
+            CodexEntry(resref="cod_a", unread=True, updated=True),
+            CodexEntry(resref="cod_b", unread=True, updated=False),
+        ],
+    )
+    journal.set_active_plot("q2")
+    assert journal.active_plot == "q2"
+    journal.mark_all_quests_read()
+    assert [entry.updated for entry in journal.active] == [False, False]
+    journal.mark_codex_read("COD_A")
+    assert [(entry.updated, entry.unread) for entry in journal.codex] == [
+        (False, False),
+        (False, True),
+    ]
+    journal.mark_all_codex_read()
+    assert all(not entry.updated and not entry.unread for entry in journal.codex)

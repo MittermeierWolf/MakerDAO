@@ -24,6 +24,8 @@ struct UiWiringState {
   dao::ui::GameMenuRenderer& game_menu_renderer;
   dao::ui::SaveMenuState& save_menu_state;
   dao::ui::SaveMenuRenderer& save_menu_renderer;
+  dao::ui::JournalMenuState& journal_menu_state;
+  dao::ui::JournalMenuRenderer& journal_menu_renderer;
   dao::render::Texture& ui_texture;
   bool& ui_texture_ready;
   bool& ui_dirty;

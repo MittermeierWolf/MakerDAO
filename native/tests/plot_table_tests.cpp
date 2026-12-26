@@ -236,6 +236,32 @@ void test_journal_and_codex_side_effects_of_plot_flags() {
   CHECK(state->journal.unread_codex() == std::vector<std::string>{"codex_wolf"});
 }
 
+void test_journal_active_quest_and_read_actions() {
+  auto state = std::make_shared<PlotState>(make_journal_table());
+  state->journal.set_active_plot("quest_one");
+  CHECK(state->journal.active_plot == "quest_one");
+  CHECK(state->set_flag("QUESTGUID", 0, true));
+  CHECK(state->journal.active.size() == 1);
+  CHECK(state->journal.active[0].updated);
+  state->journal.mark_all_quests_read();
+  CHECK(!state->journal.active[0].updated);
+
+  CHECK(state->set_flag("CODEXGUID", 0, true));
+  CHECK(state->set_flag("TUTORIALGUID", 0, true));
+  CHECK(state->journal.codex.size() == 2);
+  CHECK(state->journal.codex[0].unread);
+  state->journal.mark_codex_read("CODEX_WOLF");
+  CHECK(!state->journal.codex[0].unread);
+  CHECK(!state->journal.codex[0].updated);
+  // Re-mark the entry unread so mark_all_codex_read has work to do.
+  state->journal.codex[0].unread = true;
+  state->journal.codex[0].updated = true;
+  state->journal.mark_all_codex_read();
+  CHECK(!state->journal.codex[0].unread);
+  CHECK(!state->journal.codex[0].updated);
+  CHECK(!state->journal.codex[1].unread);
+}
+
 void test_vm_party_plot_flag_routines() {
   GameState game;
   game.plots = std::make_shared<PlotState>(make_table());
@@ -267,6 +293,7 @@ int main() {
   return dao::test::run("plot_table", [] {
     test_plot_state_words_and_declarations();
     test_journal_and_codex_side_effects_of_plot_flags();
+    test_journal_active_quest_and_read_actions();
     test_vm_party_plot_flag_routines();
     test_vm_plot_metadata();
   });

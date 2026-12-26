@@ -2,6 +2,7 @@
 // Interactive event loop for the area viewer (extracted from dao-area-view.cpp).
 // The context is the shell's local state bound by reference from run_area_view.
 #include "viewer/support.hpp"
+#include "viewer/journal_menu_ops.hpp"
 #include "viewer/viewer.hpp"
 
 #include <type_traits>
@@ -95,6 +96,23 @@ void run_interactive_event_loop(Context& ctx) {
                 }
                 ctx.ui_dirty = true;
               }
+            } else if (event.type == SDL_MOUSEWHEEL &&
+                       ctx.game_menu.screen == dao::ui::GameMenuScreen::Journal) {
+              int mx = 0;
+              int my = 0;
+              SDL_GetMouseState(&mx, &my);
+              double sx = 0.0;
+              double sy = 0.0;
+              if (stage_from_window(mx, my, ctx.width, ctx.height, ctx.window, sx, sy)) {
+                if (ctx.journal_menu_renderer.description_at(sx, sy)) {
+                  ctx.journal_menu_renderer.scroll_description(ctx.journal_state,
+                                                               event.wheel.y > 0 ? -3 : 3);
+                } else if (sx >= 100.0 && sx <= 457.0 && sy >= 235.0 && sy <= 566.0) {
+                  ctx.journal_menu_renderer.scroll_list(ctx.journal_state,
+                                                        event.wheel.y > 0 ? -3 : 3);
+                }
+                ctx.ui_dirty = true;
+              }
             } else if (event.type == SDL_KEYDOWN) {
               const bool key_repeat = event.key.repeat;
               const SDL_Keycode key = dao::input::effective_key(event.key);
@@ -132,6 +150,65 @@ void run_interactive_event_loop(Context& ctx) {
                   ctx.activate_pause(ctx.game_menu.pause_focus);
                 } else if (key == SDLK_ESCAPE && !key_repeat) {
                   ctx.resume_from_menu();
+                }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Journal) {
+                const auto close_journal = [&]() {
+                  ctx.journal_state.clear();
+                  ctx.game_menu.resume();
+                  ctx.ui_dirty = true;
+                  std::printf("menu: journal closed\n");
+                  std::fflush(stdout);
+                };
+                if (key == SDLK_ESCAPE || key == SDLK_j) {
+                  if (!key_repeat) {
+                    close_journal();
+                  }
+                } else if (key == SDLK_LEFT || key == SDLK_a) {
+                  if (!key_repeat) {
+                    const int tab = static_cast<int>(ctx.journal_state.tab);
+                    ctx.journal_state.set_tab(static_cast<dao::ui::JournalTab>(
+                        (tab + static_cast<int>(dao::ui::kJournalTabCount) - 1) %
+                        static_cast<int>(dao::ui::kJournalTabCount)));
+                    ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
+                    dao::viewer::journal_mark_selected_codex_read(ctx.journal_ops);
+                    ctx.ui_dirty = true;
+                  }
+                } else if (key == SDLK_RIGHT || key == SDLK_d || key == SDLK_TAB) {
+                  if (!key_repeat) {
+                    const int tab = static_cast<int>(ctx.journal_state.tab);
+                    ctx.journal_state.set_tab(static_cast<dao::ui::JournalTab>(
+                        (tab + 1) % static_cast<int>(dao::ui::kJournalTabCount)));
+                    ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
+                    dao::viewer::journal_mark_selected_codex_read(ctx.journal_ops);
+                    ctx.ui_dirty = true;
+                  }
+                } else if (key == SDLK_UP || key == SDLK_w) {
+                  ctx.journal_state.move_selection(-1);
+                  ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
+                  dao::viewer::journal_mark_selected_codex_read(ctx.journal_ops);
+                  ctx.ui_dirty = true;
+                } else if (key == SDLK_DOWN || key == SDLK_s) {
+                  ctx.journal_state.move_selection(1);
+                  ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
+                  dao::viewer::journal_mark_selected_codex_read(ctx.journal_ops);
+                  ctx.ui_dirty = true;
+                } else if (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN) {
+                  ctx.journal_menu_renderer.scroll_list(ctx.journal_state,
+                                                        key == SDLK_PAGEUP ? -6 : 6);
+                  ctx.ui_dirty = true;
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) &&
+                           !key_repeat) {
+                  auto* row = ctx.journal_state.selected_row();
+                  if (row != nullptr && row->is_group()) {
+                    const std::size_t index = ctx.journal_state.selected[
+                        static_cast<std::size_t>(ctx.journal_state.tab)];
+                    ctx.journal_state.toggle_group(index);
+                    ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
+                    ctx.ui_dirty = true;
+                  } else if (ctx.journal_state.tab == dao::ui::JournalTab::CurrentQuests) {
+                    dao::viewer::journal_make_active(ctx.journal_ops);
+                    ctx.ui_dirty = true;
+                  }
                 }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
                          ctx.game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
@@ -227,6 +304,39 @@ void run_interactive_event_loop(Context& ctx) {
                     ctx.ui_dirty = true;
                   }
                 }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Journal) {
+                const int mouse_x = event.motion.x;
+                const int mouse_y = event.motion.y;
+                double sx = 0.0;
+                double sy = 0.0;
+                bool changed = false;
+                if (stage_from_window(mouse_x, mouse_y, ctx.width, ctx.height, ctx.window, sx, sy)) {
+                  const int hover_tab = ctx.journal_menu_renderer.tab_at(sx, sy);
+                  const bool hover_close = ctx.journal_menu_renderer.close_at(sx, sy);
+                  const int hover_button =
+                      ctx.journal_menu_renderer.button_at(ctx.journal_state, sx, sy);
+                  const int hover_row =
+                      ctx.journal_menu_renderer.row_at(ctx.journal_state, sx, sy);
+                  if (ctx.journal_state.hover_tab != hover_tab) {
+                    ctx.journal_state.hover_tab = hover_tab;
+                    changed = true;
+                  }
+                  if (ctx.journal_state.hover_close != hover_close) {
+                    ctx.journal_state.hover_close = hover_close;
+                    changed = true;
+                  }
+                  if (ctx.journal_state.hover_button != hover_button) {
+                    ctx.journal_state.hover_button = hover_button;
+                    changed = true;
+                  }
+                  if (ctx.journal_state.hover_row != hover_row) {
+                    ctx.journal_state.hover_row = hover_row;
+                    changed = true;
+                  }
+                }
+                if (changed) {
+                  ctx.ui_dirty = true;
+                }
               }
             } else if (event.type == SDL_MOUSEBUTTONDOWN &&
                        event.button.button == SDL_BUTTON_LEFT) {
@@ -254,6 +364,54 @@ void run_interactive_event_loop(Context& ctx) {
                     // press.  Activating on press made the outline invisible.
                     ctx.game_menu.pause_pressed = picked;
                     ctx.ui_dirty = true;
+                  }
+                } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Journal) {
+                  const auto close_journal = [&]() {
+                    ctx.journal_state.clear();
+                    ctx.game_menu.resume();
+                    ctx.ui_dirty = true;
+                    std::printf("menu: journal closed\n");
+                    std::fflush(stdout);
+                  };
+                  if (ctx.journal_menu_renderer.close_at(sx, sy)) {
+                    close_journal();
+                  } else if (const int tab = ctx.journal_menu_renderer.tab_at(sx, sy);
+                             tab >= 0) {
+                    ctx.journal_state.set_tab(static_cast<dao::ui::JournalTab>(tab));
+                    ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
+                    dao::viewer::journal_mark_selected_codex_read(ctx.journal_ops);
+                    ctx.ui_dirty = true;
+                  } else if (const int button =
+                                 ctx.journal_menu_renderer.button_at(ctx.journal_state, sx, sy);
+                             button >= 0) {
+                    if (ctx.journal_state.tab == dao::ui::JournalTab::CurrentQuests) {
+                      if (button == 0) {
+                        dao::viewer::journal_mark_all_quests_read(ctx.journal_ops);
+                      } else {
+                        dao::viewer::journal_make_active(ctx.journal_ops);
+                      }
+                      ctx.ui_dirty = true;
+                    } else if (ctx.journal_state.tab == dao::ui::JournalTab::Codex) {
+                      dao::viewer::journal_mark_all_codex_read(ctx.journal_ops);
+                      ctx.ui_dirty = true;
+                    }
+                  } else if (const int row =
+                                 ctx.journal_menu_renderer.row_at(ctx.journal_state, sx, sy);
+                             row >= 0) {
+                    auto& rows = ctx.journal_state.rows();
+                    if (row < static_cast<int>(rows.size())) {
+                      const std::size_t index = static_cast<std::size_t>(row);
+                      if (rows[index].is_group()) {
+                        ctx.journal_state.toggle_group(index);
+                        ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
+                        ctx.ui_dirty = true;
+                      } else if (rows[index].is_selectable()) {
+                        ctx.journal_state.select_row(index);
+                        ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
+                        dao::viewer::journal_mark_selected_codex_read(ctx.journal_ops);
+                        ctx.ui_dirty = true;
+                      }
+                    }
                   }
                 } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
                   const int button = ctx.game_menu_renderer.popup_button_at(
@@ -458,6 +616,19 @@ void run_interactive_event_loop(Context& ctx) {
                   ctx.ui_dirty = true;
                   std::printf("menu: paused\n");
                   std::fflush(stdout);
+                }
+                break;
+              case SDLK_j:
+                if (down_state && !conversation_locked && !ctx.cut_playback) {
+                  ctx.mouse_look = false;
+                  SDL_SetRelativeMouseMode(SDL_FALSE);
+                  ctx.forward = ctx.backward = ctx.strafe_left = ctx.strafe_right = false;
+                  ctx.up = ctx.down = ctx.boost = ctx.turn_left = ctx.turn_right = ctx.tilt_up = ctx.tilt_down = false;
+                  dao::viewer::journal_open(ctx.journal_ops);
+                  ctx.journal_menu_renderer.ensure_selection_visible(ctx.journal_state);
+                  ctx.game_menu.open_journal();
+                  ctx.reset_menu_input();
+                  ctx.ui_dirty = true;
                 }
                 break;
               case SDLK_t:

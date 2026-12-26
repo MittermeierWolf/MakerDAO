@@ -7,6 +7,7 @@
 // loads the area and orchestrates the viewer loop.
 
 #include "viewer/viewer.hpp"
+#include "viewer/journal_menu_ops.hpp"
 
 #include "viewer/area_events.hpp"
 #include "dao/platform/platform.hpp"
@@ -1419,6 +1420,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       dao::ui::GameMenuRenderer game_menu_renderer(menu_art);
       dao::ui::SaveMenuState save_menu_state;
       dao::ui::GameMenuState game_menu;
+      dao::ui::JournalMenuRenderer journal_menu_renderer(menu_art, &manager);
+      dao::ui::JournalMenuState journal_state;
       std::vector<std::uint8_t> ui_canvas(static_cast<std::size_t>(width) * height * 4, 0);
       // One persistent overlay texture: backends cache uploads by address, so
       // allocating a fresh Texture per redraw hit stale cache entries (flicker)
@@ -1473,6 +1476,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           .game_menu_renderer = game_menu_renderer,
           .save_menu_state = save_menu_state,
           .save_menu_renderer = save_menu_renderer,
+          .journal_menu_state = journal_state,
+          .journal_menu_renderer = journal_menu_renderer,
           .ui_texture = ui_texture,
           .ui_texture_ready = ui_texture_ready,
           .ui_dirty = ui_dirty,
@@ -1503,6 +1508,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         return current_character_folder;
       }();
+      dao::viewer::JournalMenuOpsState journal_ops{
+          .state = journal_state,
+          .plot_state = *plot_state,
+          .plot_table = *plot_table,
+          .loaded_save = loaded_save,
+          .load_texts = [&]() -> const TalkTexts& { return load_texts(); },
+          .player_name = current_character_name,
+      };
       const auto current_area_display_name = [&]() -> std::string {
         return ui_current_area_display_name(ui_wiring_state);
       };
@@ -1520,8 +1533,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         dao::ui::GameMenuState warm_state;
         warm_state.open_pause();
         dao::ui::SaveMenuState warm_save_state;
+        dao::ui::JournalMenuState warm_journal_state;
         game_menu_renderer.render(ui_canvas, width, height, warm_state, warm_save_state,
-                                  save_menu_renderer, localize_menu);
+                                  save_menu_renderer, warm_journal_state,
+                                  journal_menu_renderer, localize_menu);
         std::fill(ui_canvas.begin(), ui_canvas.end(), std::uint8_t{0});
       }
       const auto redraw_ui_overlay = [&]() { ui_redraw_overlay(ui_wiring_state); };

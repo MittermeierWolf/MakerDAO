@@ -89,6 +89,8 @@ void ui_redraw_overlay(UiWiringState& state) {
   auto& game_menu_renderer = state.game_menu_renderer;
   auto& save_menu_state = state.save_menu_state;
   auto& save_menu_renderer = state.save_menu_renderer;
+  auto& journal_menu_state = state.journal_menu_state;
+  auto& journal_menu_renderer = state.journal_menu_renderer;
   auto& ui_texture = state.ui_texture;
   auto& ui_texture_ready = state.ui_texture_ready;
   auto& ui_dirty = state.ui_dirty;
@@ -103,7 +105,8 @@ void ui_redraw_overlay(UiWiringState& state) {
   const auto redraw_started = std::chrono::steady_clock::now();
   game_menu.time_seconds = ui_time_seconds;
   game_menu_renderer.render(ui_texture.rgba, width, height, game_menu, save_menu_state,
-                            save_menu_renderer, localize_menu);
+                            save_menu_renderer, journal_menu_state, journal_menu_renderer,
+                            localize_menu);
   ++ui_texture.revision;
   ui_texture_ready = true;
   ui_dirty = false;
