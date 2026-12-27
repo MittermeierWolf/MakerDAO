@@ -134,7 +134,22 @@ DISPLAY_STATUS_MESSAGE = 747
 DISPLAY_FLOATY_MESSAGE = 744
 DISPLAY_PORTRAIT_MESSAGE = 770
 IS_DEAD = 237
+GET_GROUP_HOSTILITY = 466
+SET_GROUP_HOSTILITY = 467
 IS_OBJECT_HOSTILE = 468
+GET_GROUP_ID = 469
+SET_GROUP_ID = 470
+IS_PERCEIVING = 170
+IS_PERCEIVING_HOSTILES = 164
+IS_PARTY_PERCEIVING_HOSTILES = 165
+CLEAR_AMBIENT_DIALOGS = 626
+DIALOG_IS_AMBIENT = 344
+GET_PCSPEAKER = 438
+GET_CONVERSATION_ENTRY_PARAMETER = 443
+HAS_CONVERSATION = 444
+COMMAND_START_CONVERSATION = 579
+GET_TEAM_ID = 807
+GET_TEAM = 808
 IS_CONTROLLED = 714
 GET_APPEARANCE_TYPE = 150
 GET_STEALTH_ENABLED = 759
@@ -143,6 +158,9 @@ GET_DEBUG_HELPERS_ENABLED = 331
 #: Engine utility / progression routines used by dialogue actions, cut end
 #: scripts and area/trigger scripts.
 UT_GET_NEAREST_OBJECT_BY_TAG = 360
+GET_NEAREST_OBJECTS = 433
+GET_NEAREST_OBJECTS_BY_GROUP = 436
+GET_NEAREST_OBJECTS_BY_HOSTILITY = 127
 GET_NEAREST_OBJECTS_BY_TAG = 435  # array form; the runtime returns the first match
 GET_PARTY_LIST = 504
 DO_AUTOSAVE = 513
@@ -226,7 +244,7 @@ SET_TRAINING_MODE = 842
 #: value on the stack. Pushing one for them shifted every later SP-relative local access.
 VOID_ROUTINES = frozenset({
     SET_LOCAL_INT, SET_LOCAL_STRING, HANDLE_EVENT, SEND_GAME_EVENT_RUN_DATABASE,
-    SET_PARTY_PLOT_FLAG,
+    SET_PARTY_PLOT_FLAG, SET_GROUP_HOSTILITY,
     SET_MUSIC_INTENSITY, SET_LOAD_HINT, SET_WORLD_MAP_LOCATION_STATUS,
     SET_PLACEABLE_ACTION_RESULT, LOG_TRACE, SIGNAL_EVENT, SET_OBJECT_ACTIVE,
     APPLY_EFFECT_VISUAL_EFFECT, DISPLAY_STATUS_MESSAGE, DISPLAY_FLOATY_MESSAGE,
@@ -274,6 +292,25 @@ ROUTINE_NAMES = {
     GET_LOCAL_FLOAT: "GetLocalFloat",
     GET_LOCAL_STRING: "GetLocalString",
     SET_LOCAL_STRING: "SetLocalString",
+    GET_TEAM: "GetTeam",
+    GET_TEAM_ID: "GetTeamId",
+    SET_TEAM_ID: "SetTeamId",
+    GET_GROUP_HOSTILITY: "GetGroupHostility",
+    SET_GROUP_HOSTILITY: "SetGroupHostility",
+    IS_OBJECT_HOSTILE: "IsObjectHostile",
+    IS_DEAD: "IsDead",
+    IS_PERCEIVING: "IsPerceiving",
+    IS_PERCEIVING_HOSTILES: "IsPerceivingHostiles",
+    IS_PARTY_PERCEIVING_HOSTILES: "IsPartyPerceivingHostiles",
+    CLEAR_AMBIENT_DIALOGS: "ClearAmbientDialogs",
+    DIALOG_IS_AMBIENT: "DialogIsAmbient",
+    GET_PCSPEAKER: "GetPCSpeaker",
+    GET_CONVERSATION_ENTRY_PARAMETER: "GetConversationEntryParameter",
+    HAS_CONVERSATION: "HasConversation",
+    COMMAND_START_CONVERSATION: "CommandStartConversation",
+    GET_NEAREST_OBJECTS: "GetNearestObjects",
+    GET_NEAREST_OBJECTS_BY_GROUP: "GetNearestObjectsByGroup",
+    GET_NEAREST_OBJECTS_BY_HOSTILITY: "GetNearestObjectsByHostility",
 }
 
 
@@ -326,6 +363,12 @@ class GameState:
     followers: set[str] = field(default_factory=set)
     modal_abilities: dict[str, set[int]] = field(default_factory=dict)
     module: str = ""
+    #: ``DialogIsAmbient`` state of the running conversation.
+    conversation_ambient: bool = False
+    #: ``GetConversationEntryParameter``; conversation entry parameter id.
+    conversation_parameter: int = 0
+    #: Group hostility pairs normalised as ``(max(groupA,groupB), min(...))``.
+    group_hostility: set[tuple[int, int]] = field(default_factory=set)
     #: Real plot table and persisted flag words (phase 45). None keeps a fresh
     #: runtime tableless: every plot flag reads unset and writes are refused.
     plots: object | None = None
@@ -335,6 +378,21 @@ class GameState:
 
     def modal_active(self, tag: str, ability: int) -> bool:
         return ability in self.modal_abilities.get(tag, set())
+
+    def group_hostile(self, group_a: int, group_b: int) -> bool:
+        if group_a == group_b:
+            return False
+        return (max(group_a, group_b), min(group_a, group_b)) in self.group_hostility
+
+    def set_group_hostility(self, group_a: int, group_b: int, hostile: bool) -> bool:
+        if group_a == group_b:
+            return False
+        key = (max(group_a, group_b), min(group_a, group_b))
+        if hostile:
+            self.group_hostility.add(key)
+        else:
+            self.group_hostility.discard(key)
+        return True
 
     def plot_flag(self, guid: str, flag: int) -> bool:
         return bool(self.plots is not None and self.plots.get_flag(guid, flag))
@@ -354,6 +412,14 @@ class ObjectState:
     active: bool | None = None
     position: tuple[float, float, float] = (0.0, 0.0, 0.0)
     group_id: int = -1
+    team_id: int = -1
+    #: ``GetHealth() <= 0`` from the engine; the VM carries an explicit living flag
+    #: because area rows do not expose health until a creature stats template is loaded.
+    alive: bool = True
+    #: ``Conversation`` resRef from the object template (``HasConversation``).
+    conversation: str = ""
+    #: Creature ids/tags in ``perceivedIds`` (``IsPerceiving``, nearest perceived filter).
+    perceived: set[str] = field(default_factory=set)
     variables: dict[str, object] = field(default_factory=dict)
 
     @property
@@ -590,6 +656,142 @@ class Machine:
             # A bare integer object id other than invalid: nothing in the data maps it.
             raise ScriptVmError(f"object id {data} cannot be resolved to a tag")
         return None
+
+    def _all_object_states(self) -> list[ObjectState]:
+        return self.object_list or list(self.objects.values())
+
+    def _hostile_objects(self, source: ObjectState, target: ObjectState) -> bool:
+        if source.kind != "creature" or target.kind != "creature":
+            return False
+        return self.state.group_hostile(source.group_id, target.group_id)
+
+    def _object_state_by_tag(self, tag: str) -> ObjectState | None:
+        if not tag:
+            return None
+        if tag in self.objects:
+            return self.objects[tag]
+        return next((item for item in self._all_object_states() if item.tag == tag), None)
+
+    def _set_object_field(self, target: Value, attribute: str, value: object) -> None:
+        state = self._object_state(target)
+        if state is None:
+            return
+        setattr(state, attribute, value)
+        if state.tag:
+            for item in self._all_object_states():
+                if item.tag == state.tag:
+                    if item is not state:
+                        setattr(item, attribute, value)
+                    break
+
+    def _perceives_hostiles(self, state: ObjectState | None) -> bool:
+        if state is None or state.kind != "creature":
+            return False
+        for tag in state.perceived:
+            other = self._object_state_by_tag(tag)
+            if other is not None and self._hostile_objects(state, other):
+                return True
+        return False
+
+    def _nearest_objects(self, routine: int, arguments: list[Value]) -> Value:
+        argc = len(arguments)
+
+        def int_arg(index: int, default: int) -> int:
+            if index < argc and isinstance(arguments[index].data, (int, float)):
+                return int(arguments[index].data)
+            return default
+
+        tag = ""
+        layout: str
+        if routine == GET_NEAREST_OBJECTS_BY_TAG:
+            layout = "tag"
+            if argc > 1 and arguments[1].kind in (TYPE_STRING, TYPE_RESOURCE):
+                tag = str(arguments[1].data)
+            else:
+                tag = next((str(a.data) for a in arguments
+                            if a.kind in (TYPE_STRING, TYPE_RESOURCE) and a.data), "")
+        elif routine == GET_NEAREST_OBJECTS_BY_GROUP:
+            layout = "group"
+        elif routine == GET_NEAREST_OBJECTS_BY_HOSTILITY:
+            layout = "hostility"
+        else:
+            layout = "all"
+
+        # Argument order from the GetNearestObjects command handler:
+        # ByTag:      source, tag, typeMask, count, living, perceived, includeSource
+        # ByGroup:    source, group, typeMask, count, living, perceived, includeSource
+        # ByHostility:source, hostility, typeMask, count, living, perceived, includeSource
+        # All:        source, typeMask, count, living, perceived, includeSource
+        if layout == "tag":
+            if argc >= 3:
+                type_mask = int_arg(2, -1)
+                count = int_arg(3, 0)
+                living = int_arg(4, 0)
+                perceived = int_arg(5, 0)
+                include_source = argc > 6 and int_arg(6, 0) != 0
+            else:
+                type_mask, count, living, perceived, include_source = -1, 1, 0, 0, False
+            group_filter, hostility_filter = -1, 0
+        elif layout in ("group", "hostility"):
+            if layout == "group":
+                group_filter, hostility_filter = int_arg(1, -1), 0
+            else:
+                group_filter, hostility_filter = -1, int_arg(1, 0)
+            type_mask = int_arg(2, -1)
+            count = int_arg(3, 0)
+            living = int_arg(4, 0)
+            perceived = int_arg(5, 0)
+            include_source = argc > 6 and int_arg(6, 0) != 0
+        else:
+            type_mask = int_arg(1, -1)
+            count = int_arg(2, 0)
+            living = int_arg(3, 0)
+            perceived = int_arg(4, 0)
+            include_source = argc > 5 and int_arg(5, 0) != 0
+            group_filter, hostility_filter = -1, 0
+        if count <= 0:
+            count = 1
+
+        source_tag = ""
+        if argc > 0 and arguments[0].kind == TYPE_OBJECT and isinstance(
+                arguments[0].data, ObjectRef):
+            source_tag = arguments[0].data.tag
+        source_state = self.objects.get(source_tag) if source_tag else None
+        origin = source_state.position if source_state is not None else (0.0, 0.0, 0.0)
+        wanted = tag.lower()
+        candidates: list[tuple[float, int, ObjectState]] = []
+        for order, candidate in enumerate(self._all_object_states(), start=1):
+            if not candidate.tag:
+                continue
+            if wanted and candidate.tag.lower() != wanted:
+                continue
+            if not wanted and candidate.active is False:
+                continue
+            if type_mask != -1 and (type_mask & candidate.type_id) == 0:
+                continue
+            if group_filter != -1 and candidate.group_id != group_filter:
+                continue
+            if not include_source and source_tag and candidate.tag == source_tag:
+                continue
+            if hostility_filter and (source_state is None or not self._hostile_objects(
+                    source_state, candidate)):
+                continue
+            if living and not candidate.alive:
+                continue
+            if perceived:
+                if source_state is None or source_state.kind != "creature":
+                    continue
+                if candidate.tag not in source_state.perceived:
+                    continue
+            pos = candidate.position
+            dx = (pos[0] if len(pos) > 0 else 0.0) - origin[0]
+            dy = (pos[1] if len(pos) > 1 else 0.0) - origin[1]
+            dz = (pos[2] if len(pos) > 2 else 0.0) - origin[2]
+            candidates.append((dx * dx + dy * dy + dz * dz, order, candidate))
+        candidates.sort(key=lambda entry: (entry[0], entry[1]))
+        items = [Value(TYPE_OBJECT, ObjectRef(tag=entry[2].tag, kind=entry[2].kind))
+                 for entry in candidates[:count]]
+        return _array(items)
 
     def _call(self, routine: int, argc: int) -> Value:
         arguments = [self._pop() for _ in range(argc)] if argc else []
@@ -888,7 +1090,7 @@ class Machine:
             return _int(len(value.data) if value.kind == TYPE_ARRAY else 0)
         if routine in (GET_M2DA_ROWS,
                        GET_M2DA_ROW_ID_FROM_ROW_INDEX, GET_M2DA_INT,
-                       GET_GAME_MODE, IS_DEAD, IS_OBJECT_HOSTILE, IS_CONTROLLED,
+                       GET_GAME_MODE, IS_CONTROLLED,
                        GET_APPEARANCE_TYPE, GET_STEALTH_ENABLED, GET_DEBUG_HELPERS_ENABLED):
             if routine == IS_CONTROLLED:
                 target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
@@ -951,56 +1153,9 @@ class Machine:
             if best is None:
                 return Value(TYPE_OBJECT, ObjectRef())
             return Value(TYPE_OBJECT, ObjectRef(tag=best.tag, kind=best.kind))
-        if routine == GET_NEAREST_OBJECTS_BY_TAG:
-            # GetNearestObjectsByTag(oSource, sTag, nTypeMask, nCount, nGroup,
-            # nLiving, nIncludeSource): arguments are in pop order, so index 0 is
-            # the source object.
-            if len(arguments) > 1 and arguments[1].kind in (TYPE_STRING, TYPE_RESOURCE):
-                tag = str(arguments[1].data)
-            else:
-                tag = next((str(a.data) for a in arguments
-                            if a.kind in (TYPE_STRING, TYPE_RESOURCE) and a.data), "")
-            full_call = len(arguments) >= 7
-            def _int_arg(index: int, default: int) -> int:
-                if full_call and index < len(arguments) and isinstance(
-                        arguments[index].data, (int, float)):
-                    return int(arguments[index].data)
-                return default
-            type_mask = _int_arg(2, -1)
-            count = _int_arg(3, 0)
-            if count <= 0:
-                count = 1
-            include_source = full_call and isinstance(arguments[6].data, (int, float)) and \
-                int(arguments[6].data) != 0
-            source_tag = ""
-            if full_call and arguments[0].kind == TYPE_OBJECT and isinstance(
-                    arguments[0].data, ObjectRef):
-                source_tag = arguments[0].data.tag
-            origin = (0.0, 0.0, 0.0)
-            if source_tag:
-                source = self.objects.get(source_tag)
-                if source is not None:
-                    origin = tuple(source.position[:3]) if len(source.position) >= 3 else origin
-            wanted = tag.lower()
-            object_states = self.object_list or list(self.objects.values())
-            candidates: list[tuple[float, int, ObjectState]] = []
-            for order, object_state in enumerate(object_states, start=1):
-                if not object_state.tag or object_state.tag.lower() != wanted:
-                    continue
-                if full_call and type_mask != -1 and (type_mask & object_state.type_id) == 0:
-                    continue
-                if (full_call and not include_source and source_tag
-                        and object_state.tag == source_tag):
-                    continue
-                pos = object_state.position
-                dx = (pos[0] if len(pos) > 0 else 0.0) - origin[0]
-                dy = (pos[1] if len(pos) > 1 else 0.0) - origin[1]
-                dz = (pos[2] if len(pos) > 2 else 0.0) - origin[2]
-                candidates.append((dx * dx + dy * dy + dz * dz, order, object_state))
-            candidates.sort(key=lambda entry: (entry[0], entry[1]))
-            items = [Value(TYPE_OBJECT, ObjectRef(tag=entry[2].tag, kind=entry[2].kind))
-                     for entry in candidates[:count]]
-            return _array(items)
+        if routine in (GET_NEAREST_OBJECTS, GET_NEAREST_OBJECTS_BY_GROUP,
+                       GET_NEAREST_OBJECTS_BY_HOSTILITY, GET_NEAREST_OBJECTS_BY_TAG):
+            return self._nearest_objects(routine, arguments)
         if routine == GET_PARTY_LIST:
             items = []
             if self.state.hero_tag:
@@ -1016,6 +1171,39 @@ class Machine:
             target = _tag(arguments[1]) if len(arguments) > 1 else ""
             dialog = str(arguments[2].data) if len(arguments) > 2 and isinstance(arguments[2].data, str) else ""
             self.result.conversations.append((initiator, target, dialog))
+            return _int(1)
+        if routine == COMMAND_START_CONVERSATION:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            target_tag = target.data.tag if target.kind == TYPE_OBJECT and isinstance(
+                target.data, ObjectRef) else ""
+            dialog = ""
+            if len(arguments) > 1 and arguments[1].kind in (TYPE_STRING, TYPE_RESOURCE):
+                dialog = str(arguments[1].data)
+            self.result.dispatched.append(
+                DispatchedEvent(event_id=0, object_tag="", target_tag=target_tag,
+                                param1=0, param2=0, string1=dialog, string2="",
+                                event_type="command_start_conversation"))
+            return _int(0)
+        if routine == DIALOG_IS_AMBIENT:
+            return _int(1 if self.state.conversation_ambient else 0)
+        if routine == GET_PCSPEAKER:
+            hero = self.state.hero_tag
+            return Value(TYPE_OBJECT, ObjectRef(tag=hero, kind="creature") if hero else ObjectRef())
+        if routine == GET_CONVERSATION_ENTRY_PARAMETER:
+            return _int(self.state.conversation_parameter)
+        if routine == HAS_CONVERSATION:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            resolved = self._object_state(target)
+            return _int(1 if resolved is not None and resolved.conversation else 0)
+        if routine == CLEAR_AMBIENT_DIALOGS:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            target_tag = target.data.tag if target.kind == TYPE_OBJECT and isinstance(
+                target.data, ObjectRef) else ""
+            self.result.dispatched.append(
+                DispatchedEvent(event_id=0, object_tag=target_tag, target_tag="",
+                                param1=1 if not target_tag else 0, param2=1,
+                                string1="", string2="",
+                                event_type="clear_ambient_dialogs"))
             return _int(1)
         if routine == RANDOM_FLOAT:
             self.random_state = (self.random_state * 1103515245 + 12345) & 0x7FFFFFFF
@@ -1038,8 +1226,36 @@ class Machine:
         if routine in (SET_EFFECT_INTEGER, SET_EFFECT_CREATOR):
             return arguments[0] if arguments else _int(0)
         if routine == GET_TEAM:
-            return _array([])
-        if routine in (CLEAR_AMBIENT_DIALOGS, SET_CREATURE_PROPERTY):
+            if not arguments or not isinstance(arguments[0].data, (int, float)):
+                return _array([])
+            team = int(arguments[0].data)
+            if team == -1:
+                return _array([])
+            if len(arguments) > 1 and isinstance(arguments[1].data, (int, float)):
+                mask = int(arguments[1].data)
+                if mask <= 0:
+                    return _array([])
+                team_type = max(1, mask.bit_length())  # floor(log2(mask)) + 1
+            else:
+                team_type = 6  # OBJECT_TYPE_CREATURE ordinal
+            if team_type < 1 or team_type > 31:
+                return _array([])
+            wanted_type = 1 << (team_type - 1)
+            items = [Value(TYPE_OBJECT, ObjectRef(tag=obj.tag, kind=obj.kind))
+                     for obj in self._all_object_states()
+                     if obj.team_id == team and obj.type_id == wanted_type]
+            return _array(items)
+        if routine == GET_TEAM_ID:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            resolved = self._object_state(target)
+            return _int(resolved.team_id if resolved is not None else -1)
+        if routine == SET_TEAM_ID:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            team = int(arguments[1].data) if len(arguments) > 1 and isinstance(
+                arguments[1].data, (int, float)) else -1
+            self._set_object_field(target, "team_id", team)
+            return _int(0)
+        if routine == SET_CREATURE_PROPERTY:
             return _int(0)
         if routine == GET_LOW_RES_TIMER:
             return _int(0)
@@ -1069,19 +1285,57 @@ class Machine:
         if routine == GET_GROUP_ID:
             target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
             resolved = self._object_state(target)
-            return _int(resolved.group_id if resolved is not None else 0)
+            return _int(resolved.group_id if resolved is not None else -1)
         if routine == SET_GROUP_ID:
             target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
-            resolved = self._object_state(target)
-            group = int(arguments[1].data) if len(arguments) > 1 and isinstance(arguments[1].data, (int, float)) else 0
-            if resolved is not None:
-                resolved.group_id = group
+            group = int(arguments[1].data) if len(arguments) > 1 and isinstance(
+                arguments[1].data, (int, float)) else -1
+            self._set_object_field(target, "group_id", group)
             return _int(0)
-        if routine in (SET_EVENT_SCRIPT, END_HEARTBEAT, SET_TEAM_ID, SET_CREATURE_RANK,
+        if routine == GET_GROUP_HOSTILITY:
+            group_a = int(arguments[0].data) if arguments and isinstance(
+                arguments[0].data, (int, float)) else 0
+            group_b = int(arguments[1].data) if len(arguments) > 1 and isinstance(
+                arguments[1].data, (int, float)) else 0
+            return _int(1 if self.state.group_hostile(group_a, group_b) else 0)
+        if routine == SET_GROUP_HOSTILITY:
+            group_a = int(arguments[0].data) if arguments and isinstance(
+                arguments[0].data, (int, float)) else 0
+            group_b = int(arguments[1].data) if len(arguments) > 1 and isinstance(
+                arguments[1].data, (int, float)) else 0
+            hostile = int(arguments[2].data) != 0 if len(arguments) > 2 and isinstance(
+                arguments[2].data, (int, float)) else False
+            self.state.set_group_hostility(group_a, group_b, hostile)
+            return _int(0)
+        if routine == IS_OBJECT_HOSTILE:
+            source = self._object_state(arguments[0]) if arguments else None
+            target = self._object_state(arguments[1]) if len(arguments) > 1 else None
+            return _int(1 if source is not None and target is not None and
+                        self._hostile_objects(source, target) else 0)
+        if routine == IS_PERCEIVING:
+            source = self._object_state(arguments[0]) if arguments else None
+            target = self._object_state(arguments[1]) if len(arguments) > 1 else None
+            if source is None or target is None or source.kind != "creature":
+                return _int(0)
+            return _int(1 if target.tag in source.perceived else 0)
+        if routine == IS_PERCEIVING_HOSTILES:
+            target = self._object_state(arguments[0]) if arguments else None
+            return _int(1 if self._perceives_hostiles(target) else 0)
+        if routine == IS_PARTY_PERCEIVING_HOSTILES:
+            members = {self.state.hero_tag, *self.state.followers}
+            for member in members:
+                if member and self._perceives_hostiles(self._object_state_by_tag(member)):
+                    return _int(1)
+            return _int(0)
+        if routine == IS_DEAD:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            resolved = self._object_state(target)
+            return _int(1 if resolved is not None and not resolved.alive else 0)
+        if routine in (SET_EVENT_SCRIPT, END_HEARTBEAT, SET_CREATURE_RANK,
                        ENGINE_SET_IMMORTAL, SET_PLOT, INIT_HEARTBEAT,
                        ENGINE_APPLY_EFFECT_ON_OBJECT, ADD_CREATURE_MONEY):
             return _int(0)
-        if routine in (IS_PARTY_PERCEIVING_HOSTILES, GET_EFFECT_TYPE, GET_BASE_ITEM_TYPE):
+        if routine in (GET_EFFECT_TYPE, GET_BASE_ITEM_TYPE):
             return _int(0)
         if routine == CREATE_ITEM_ON_OBJECT:
             return Value(TYPE_OBJECT, ObjectRef())
@@ -1104,7 +1358,7 @@ class Machine:
             return _int(0)
         if routine in (GET_ITEM_IN_EQUIP_SLOT, GET_ITEM_POSSESSED_BY):
             return Value(TYPE_OBJECT, ObjectRef())
-        if routine in (EQUIP_ITEM, GET_EFFECT_INTEGER, GET_MAX_HEALTH, IS_PERCEIVING_HOSTILES):
+        if routine in (EQUIP_ITEM, GET_EFFECT_INTEGER, GET_MAX_HEALTH):
             return _int(0)
         if routine in (STRING_LEFT, STRING_RIGHT):
             text = str(arguments[0].data) if arguments else ""

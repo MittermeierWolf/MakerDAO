@@ -394,6 +394,39 @@ constexpr std::string_view kNearestObjectsSortedScript =
 // GetTeam(1) returns an object array, not an integer.
 constexpr std::string_view kGetTeamScript = "4e43532056312e30420000001a04030000000105000328012000";
 
+// GetTeam(2, OBJECT_TYPE_CREATURE), SetTeamId+GetTeamId, group hostility,
+// perception and alive/dead state.
+constexpr std::string_view kTeamQueryScript =
+    "4e43532056312e30420000002004030000002004030000000205000328022000";
+constexpr std::string_view kTeamSetAndReadScript =
+    "4e43532056312e3042000000330403000000050405000163050000d301050003260204050001"
+    "63050000d30105000327012000";
+constexpr std::string_view kGroupHostilityScript =
+    "4e43532056312e304200000037040300000001040300000002040300000001050001d30304"
+    "0300000002040300000001050001d2022000";
+constexpr std::string_view kIsPerceivingScript =
+    "4e43532056312e3042000000280405000162050000d3010405000161050000d301050000aa"
+    "022000";
+constexpr std::string_view kIsPerceivingHostilesScript =
+    "4e43532056312e30420000001e0405000161050000d301050000a4012000";
+constexpr std::string_view kIsDeadScript =
+    "4e43532056312e30420000001e0405000163050000d301050000ed012000";
+constexpr std::string_view kNearestLivingScript =
+    "4e43532056312e304200000040040300000000040300000000040300000001040300000005"
+    "0403ffffffff040500054755415244050000df00050001b3072000";
+constexpr std::string_view kNearestPerceivedScript =
+    "4e43532056312e30420000003f040300000000040300000001040300000000040300000005"
+    "0403000000200405000473656572050000d301050001b1062000";
+constexpr std::string_view kDialogIsAmbientScript = "4e43532056312e30420000001405000158002000";
+constexpr std::string_view kGetPcSpeakerScript = "4e43532056312e304200000014050001b6002000";
+constexpr std::string_view kHasConversationScript =
+    "4e43532056312e304200000021040500046865726f050000d301050001bc012000";
+constexpr std::string_view kCommandStartConversationScript =
+    "4e43532056312e30420000002b040500076e70632e646c67040500036e7063050000d30105"
+    "000243022000";
+constexpr std::string_view kClearAmbientDialogsScript =
+    "4e43532056312e304200000020040500036e7063050000d30105000272012000";
+
 // const int 5; incsp int -4; retn => 6
 constexpr std::string_view kIncspScript = "4e43532056312e30420000001b0403000000052403fffffffc2000";
 
@@ -442,6 +475,167 @@ void test_nearest_objects_sort_by_distance_and_get_team_is_an_array() {
   CHECK(inc_result.halted == "retn");
   CHECK(inc_machine.top().kind == ValueKind::integer);
   CHECK(inc_machine.top().integer == 6);
+}
+
+void test_team_group_perception_and_living_state() {
+  GameState state;
+  state.module = "area";
+  ObjectState a;
+  a.tag = "a";
+  a.kind = "creature";
+  a.team_id = 2;
+  a.group_id = 1;
+  a.perceived = {"b", "p"};
+  ObjectState b;
+  b.tag = "b";
+  b.kind = "creature";
+  b.team_id = 2;
+  b.group_id = 2;
+  b.position = {3.0, 0.0, 0.0};
+  ObjectState c;
+  c.tag = "c";
+  c.kind = "creature";
+  c.team_id = 3;
+  c.group_id = 1;
+  c.position = {1.0, 0.0, 0.0};
+  ObjectState p;
+  p.tag = "p";
+  p.kind = "placeable";
+  p.team_id = 2;
+
+  auto make_machine = [&](std::string_view hex, const std::string& name) {
+    const auto bytes = from_hex(hex);
+    const auto script = dao::content::read_ncs_bytes(bytes, name);
+    Machine machine(script, {});
+    machine.set_object_list({a, b, c, p});
+    machine.set_state(state);
+    const auto result = machine.run(bytes);
+    CHECK(result.halted == "retn");
+    return machine;
+  };
+
+  auto team_machine = make_machine(kTeamQueryScript, "team_query.ncs");
+  CHECK(team_machine.top().kind == ValueKind::array);
+  CHECK(team_machine.top().array != nullptr);
+  CHECK(team_machine.top().array->size() == 2);
+  CHECK((*team_machine.top().array)[0].object.tag == "a");
+  CHECK((*team_machine.top().array)[1].object.tag == "b");
+
+  auto set_machine = make_machine(kTeamSetAndReadScript, "team_set.ncs");
+  CHECK(set_machine.top().kind == ValueKind::integer);
+  CHECK(set_machine.top().integer == 5);
+
+  auto hostility_machine = make_machine(kGroupHostilityScript, "hostility.ncs");
+  CHECK(hostility_machine.top().integer == 1);
+  CHECK(hostility_machine.state().group_hostile(1, 2));
+  CHECK(hostility_machine.state().group_hostile(2, 1));
+
+  auto perceive_machine = make_machine(kIsPerceivingScript, "perceive.ncs");
+  CHECK(perceive_machine.top().integer == 1);
+  // The machine owns a copy of GameState; persist the hostility pair for later runs.
+  state.group_hostility = hostility_machine.state().group_hostility;
+  auto hostiles_machine = make_machine(kIsPerceivingHostilesScript, "hostiles.ncs");
+  CHECK(hostiles_machine.top().integer == 1);
+
+  c.alive = false;
+  auto dead_machine = make_machine(kIsDeadScript, "dead.ncs");
+  CHECK(dead_machine.top().integer == 1);
+}
+
+void test_nearest_filters_and_dialogue_state() {
+  GameState state;
+  state.module = "area";
+  state.hero_tag = "hero";
+  state.conversation_ambient = true;
+  state.conversation_parameter = 7;
+
+  ObjectState area;
+  area.tag = "area";
+  area.kind = "area";
+  ObjectState dead;
+  dead.tag = "Guard";
+  dead.kind = "creature";
+  dead.alive = false;
+  dead.position = {1.0, 0.0, 0.0};
+  ObjectState alive;
+  alive.tag = "guard";
+  alive.kind = "creature";
+  alive.position = {5.0, 0.0, 0.0};
+
+  auto run = [&](std::string_view hex, const std::string& name, std::vector<ObjectState> objects,
+                 ExecutionResult* out = nullptr) {
+    const auto bytes = from_hex(hex);
+    const auto script = dao::content::read_ncs_bytes(bytes, name);
+    Machine machine(script, {});
+    machine.set_object_list(std::move(objects));
+    machine.set_state(state);
+    const auto result = machine.run(bytes);
+    CHECK(result.halted == "retn");
+    if (out != nullptr) {
+      *out = result;
+    }
+    return machine;
+  };
+
+  auto living_machine = run(kNearestLivingScript, "nearest_living.ncs", {area, dead, alive});
+  CHECK(living_machine.top().kind == ValueKind::array);
+  CHECK(living_machine.top().array != nullptr);
+  CHECK(living_machine.top().array->size() == 1);
+  CHECK((*living_machine.top().array)[0].object.tag == "guard");
+
+  ObjectState seer;
+  seer.tag = "seer";
+  seer.kind = "creature";
+  seer.position = {0.0, 0.0, 0.0};
+  seer.perceived = {"near_guard"};
+  ObjectState near_guard;
+  near_guard.tag = "near_guard";
+  near_guard.kind = "creature";
+  near_guard.position = {1.0, 0.0, 0.0};
+  ObjectState far_guard;
+  far_guard.tag = "far_guard";
+  far_guard.kind = "creature";
+  far_guard.position = {5.0, 0.0, 0.0};
+  auto perceive_machine =
+      run(kNearestPerceivedScript, "nearest_perceived.ncs", {seer, near_guard, far_guard});
+  CHECK(perceive_machine.top().kind == ValueKind::array);
+  CHECK(perceive_machine.top().array != nullptr);
+  CHECK(perceive_machine.top().array->size() == 1);
+  CHECK((*perceive_machine.top().array)[0].object.tag == "near_guard");
+
+  ObjectState hero;
+  hero.tag = "hero";
+  hero.kind = "creature";
+  hero.conversation = "hero.dlg";
+  ObjectState npc;
+  npc.tag = "npc";
+  npc.kind = "creature";
+  auto ambient_machine = run(kDialogIsAmbientScript, "ambient.ncs", {hero, npc});
+  CHECK(ambient_machine.top().integer == 1);
+  auto speaker_machine = run(kGetPcSpeakerScript, "speaker.ncs", {hero, npc});
+  CHECK(speaker_machine.top().kind == ValueKind::object);
+  CHECK(speaker_machine.top().object.tag == "hero");
+  auto has_conversation_machine = run(kHasConversationScript, "has_conv.ncs", {hero, npc});
+  CHECK(has_conversation_machine.top().integer == 1);
+
+  ExecutionResult conversation_result;
+  auto start_machine =
+      run(kCommandStartConversationScript, "start_conv.ncs", {hero, npc}, &conversation_result);
+  CHECK(start_machine.top().integer == 0);
+  CHECK(conversation_result.dispatched.size() == 1);
+  CHECK(conversation_result.dispatched[0].event_type == "command_start_conversation");
+  CHECK(conversation_result.dispatched[0].target_tag == "npc");
+  CHECK(conversation_result.dispatched[0].string1 == "npc.dlg");
+
+  ExecutionResult clear_result;
+  auto clear_machine =
+      run(kClearAmbientDialogsScript, "clear_ambient.ncs", {hero, npc}, &clear_result);
+  CHECK(clear_machine.top().integer == 1);
+  CHECK(clear_result.dispatched.size() == 1);
+  CHECK(clear_result.dispatched[0].event_type == "clear_ambient_dialogs");
+  CHECK(clear_result.dispatched[0].object_tag == "npc");
+  CHECK(clear_result.dispatched[0].param1 == 0);
+  CHECK(clear_result.dispatched[0].param2 == 1);
 }
 
 // write array index 0 with GetArea, then read it back.
@@ -551,6 +745,8 @@ int main() {
     test_string_left_and_load_cutscene_requests();
     test_arrays_read_indices_and_party_list();
     test_nearest_objects_sort_by_distance_and_get_team_is_an_array();
+    test_team_group_perception_and_living_state();
+    test_nearest_filters_and_dialogue_state();
     test_writearray_and_ut_nearest_distance();
     test_unary_neg_pops_one_operand();
     test_do_area_transition_records_area_then_waypoint();

@@ -93,6 +93,10 @@ def _action(routine: int, argc: int = 0) -> bytes:
     return bytes([0x05, 0x00]) + struct.pack(">H", routine) + bytes([argc])
 
 
+def _obj_by_tag(tag: str) -> bytes:
+    return _const_string(tag) + _action(211, 1)
+
+
 def _run_with_state(body: bytes, state: GameState, variables: dict[str, object] | None = None):
     data = _wrap(body + bytes([0x20, 0x00]))
     script = read_ncs_bytes(data, "synthetic.ncs")
@@ -216,6 +220,177 @@ def test_nearest_objects_sort_by_distance_and_get_team_is_an_array():
     inc_body = _const_int(5) + bytes([0x24, 0x03]) + struct.pack(">i", -4)
     inc_machine, _ = _run(inc_body)
     assert inc_machine.stack[inc_machine.sp - 1].data == 6
+
+
+def test_team_membership_group_hostility_and_perception_state():
+    a = ObjectState(tag="a", kind="creature", team_id=2, group_id=1,
+                    position=(0.0, 0.0, 0.0), perceived={"b", "p"})
+    b = ObjectState(tag="b", kind="creature", team_id=2, group_id=2,
+                    position=(3.0, 0.0, 0.0))
+    c = ObjectState(tag="c", kind="creature", team_id=3, group_id=1,
+                    position=(1.0, 0.0, 0.0))
+    p = ObjectState(tag="p", kind="placeable", team_id=2, group_id=1,
+                    position=(2.0, 0.0, 0.0))
+    state = GameState(module="area", hero_tag="a", followers={"b"})
+    objects = [a, b, c, p]
+
+    def run(body: bytes):
+        data = _wrap(body + bytes([0x20, 0x00]))
+        machine = Machine(read_ncs_bytes(data, "team.ncs"), {}, state=state,
+                          object_list=objects)
+        return machine, machine.run(data)
+
+    machine, result = run(_const_int(32) + _const_int(2) + _action(808, 2))
+    assert result.halted == "retn"
+    top = machine.stack[machine.sp - 1]
+    assert top.kind == TYPE_ARRAY
+    assert [item.data.tag for item in top.data] == ["a", "b"]
+    machine, _ = run(_const_int(2) + _action(808, 1))
+    assert [item.data.tag for item in machine.stack[machine.sp - 1].data] == ["a", "b"]
+    machine, _ = run(_const_int(512) + _const_int(2) + _action(808, 2))
+    assert [item.data.tag for item in machine.stack[machine.sp - 1].data] == ["p"]
+    machine, _ = run(_const_int(32) + _const_int(-1) + _action(808, 2))
+    assert machine.stack[machine.sp - 1].data == ()
+
+    machine, _ = run(_obj_by_tag("a") + _action(807, 1))
+    assert machine.stack[machine.sp - 1].data == 2
+    machine, _ = run(_obj_by_tag("ghost") + _action(807, 1))
+    assert machine.stack[machine.sp - 1].data == -1
+    machine, _ = run(_obj_by_tag("b") + _action(469, 1))
+    assert machine.stack[machine.sp - 1].data == 2
+    machine, _ = run(_obj_by_tag("ghost") + _action(469, 1))
+    assert machine.stack[machine.sp - 1].data == -1
+
+    machine, _ = run(_const_int(1) + _const_int(2) + _const_int(1) + _action(467, 3))
+    assert machine.sp == 0
+    machine, _ = run(_const_int(2) + _const_int(1) + _action(466, 2))
+    assert machine.stack[machine.sp - 1].data == 1
+    machine, _ = run(_obj_by_tag("b") + _obj_by_tag("a") + _action(468, 2))
+    assert machine.stack[machine.sp - 1].data == 1
+    machine, _ = run(_obj_by_tag("c") + _obj_by_tag("a") + _action(468, 2))
+    assert machine.stack[machine.sp - 1].data == 0
+    machine, _ = run(_obj_by_tag("b") + _obj_by_tag("a") + _action(170, 2))
+    assert machine.stack[machine.sp - 1].data == 1
+    machine, _ = run(_obj_by_tag("c") + _obj_by_tag("a") + _action(170, 2))
+    assert machine.stack[machine.sp - 1].data == 0
+    machine, _ = run(_obj_by_tag("a") + _action(164, 1))
+    assert machine.stack[machine.sp - 1].data == 1
+    machine, _ = run(_obj_by_tag("c") + _action(164, 1))
+    assert machine.stack[machine.sp - 1].data == 0
+    machine, _ = run(_obj_by_tag("a") + _action(165, 1))
+    assert machine.stack[machine.sp - 1].data == 1
+
+    c.alive = False
+    machine, _ = run(_obj_by_tag("c") + _action(237, 1))
+    assert machine.stack[machine.sp - 1].data == 1
+    machine, _ = run(_obj_by_tag("a") + _action(237, 1))
+    assert machine.stack[machine.sp - 1].data == 0
+
+    machine, _ = run(_const_int(5) + _obj_by_tag("c") + _action(806, 2)
+                     + _obj_by_tag("c") + _action(807, 1))
+    assert machine.stack[machine.sp - 1].data == 5
+    # Persist the mutated object states (the Machine copies its input list).
+    objects[:] = machine.object_list
+    machine, _ = run(_const_int(4) + _obj_by_tag("a") + _action(470, 2)
+                     + _obj_by_tag("a") + _action(469, 1))
+    assert machine.stack[machine.sp - 1].data == 4
+    machine, _ = run(_const_int(32) + _const_int(5) + _action(808, 2))
+    assert [item.data.tag for item in machine.stack[machine.sp - 1].data] == ["c"]
+    machine, _ = run(_const_int(32) + _const_int(2) + _action(808, 2))
+    assert [item.data.tag for item in machine.stack[machine.sp - 1].data] == ["a", "b"]
+
+
+def test_nearest_filters_use_living_and_perceived_object_state():
+    area = ObjectState(tag="area", kind="area", position=(0.0, 0.0, 0.0))
+    dead = ObjectState(tag="Guard", kind="creature", position=(1.0, 0.0, 0.0), alive=False)
+    alive = ObjectState(tag="guard", kind="creature", position=(5.0, 0.0, 0.0))
+    state = GameState(module="area")
+
+    def run(objects, body: bytes):
+        data = _wrap(body + bytes([0x20, 0x00]))
+        machine = Machine(read_ncs_bytes(data, "nearest_filter.ncs"), {}, state=state,
+                          object_list=objects)
+        return machine, machine.run(data)
+
+    def by_tag(living: int) -> bytes:
+        # GetNearestObjectsByTag(GetArea, "GUARD", -1, 5, living, perceived, include)
+        return (_const_int(0) + _const_int(0) + _const_int(living) + _const_int(5)
+                + _const_int(-1) + _const_string("GUARD") + _action(223, 0)
+                + _action(435, 7))
+
+    machine, _ = run([area, dead, alive], by_tag(1))
+    top = machine.stack[machine.sp - 1]
+    assert [item.data.tag for item in top.data] == ["guard"]
+    machine, _ = run([area, dead, alive], by_tag(0))
+    top = machine.stack[machine.sp - 1]
+    assert [item.data.tag for item in top.data] == ["Guard", "guard"]
+
+    source = ObjectState(tag="seer", kind="creature", position=(0.0, 0.0, 0.0),
+                         perceived={"near_guard"})
+    near = ObjectState(tag="near_guard", kind="creature", position=(1.0, 0.0, 0.0))
+    far = ObjectState(tag="far_guard", kind="creature", position=(5.0, 0.0, 0.0))
+    off = ObjectState(tag="off_guard", kind="creature", active=False,
+                      position=(0.0, 2.0, 0.0))
+
+    def all_nearest(perceived: int) -> bytes:
+        # GetNearestObjects(seer, OBJECT_TYPE_CREATURE, 5, 0, perceived, 0)
+        return (_const_int(0) + _const_int(perceived) + _const_int(0) + _const_int(5)
+                + _const_int(32) + _obj_by_tag("seer") + _action(433, 6))
+
+    machine, _ = run([source, near, far, off], all_nearest(1))
+    top = machine.stack[machine.sp - 1]
+    assert [item.data.tag for item in top.data] == ["near_guard"]
+    machine, _ = run([source, near, far, off], all_nearest(0))
+    top = machine.stack[machine.sp - 1]
+    assert [item.data.tag for item in top.data] == ["near_guard", "far_guard"]
+
+    machine, _ = run([area], _const_int(0) + _const_int(1) + _const_int(0)
+                     + _const_int(5) + _const_int(32) + _action(223, 0) + _action(433, 6))
+    assert machine.stack[machine.sp - 1].data == ()
+
+
+def test_dialogue_ambient_state_and_requests():
+    hero = ObjectState(tag="hero", kind="creature", conversation="hero.dlg")
+    npc = ObjectState(tag="npc", kind="creature")
+    state = GameState(hero_tag="hero", conversation_ambient=True,
+                      conversation_parameter=7)
+
+    def run(body: bytes):
+        data = _wrap(body + bytes([0x20, 0x00]))
+        machine = Machine(read_ncs_bytes(data, "dialogue.ncs"), {},
+                          state=state, object_list=[hero, npc])
+        return machine, machine.run(data)
+
+    machine, result = run(_action(344, 0))
+    assert machine.stack[machine.sp - 1].data == 1
+    machine, _ = run(_action(443, 0))
+    assert machine.stack[machine.sp - 1].data == 7
+    machine, _ = run(_action(438, 0))
+    assert machine.stack[machine.sp - 1].data.tag == "hero"
+    machine, _ = run(_obj_by_tag("hero") + _action(444, 1))
+    assert machine.stack[machine.sp - 1].data == 1
+    machine, _ = run(_obj_by_tag("npc") + _action(444, 1))
+    assert machine.stack[machine.sp - 1].data == 0
+
+    machine, result = run(_const_string("npc.dlg") + _obj_by_tag("npc") + _action(579, 2))
+    assert machine.stack[machine.sp - 1].data == 0
+    assert len(result.dispatched) == 1
+    event = result.dispatched[0]
+    assert event.event_type == "command_start_conversation"
+    assert event.target_tag == "npc"
+    assert event.string1 == "npc.dlg"
+
+    machine, result = run(_obj_by_tag("npc") + _action(626, 1))
+    assert machine.stack[machine.sp - 1].data == 1
+    event = result.dispatched[-1]
+    assert event.event_type == "clear_ambient_dialogs"
+    assert event.object_tag == "npc"
+    assert event.param1 == 0 and event.param2 == 1
+    machine, result = run(_action(626, 0))
+    assert machine.stack[machine.sp - 1].data == 1
+    event = result.dispatched[-1]
+    assert event.object_tag == ""
+    assert event.param1 == 1 and event.param2 == 1
 
 
 def test_writearray_and_ut_nearest_distance():

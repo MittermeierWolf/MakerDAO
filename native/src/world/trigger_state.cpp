@@ -142,6 +142,7 @@ namespace {
   object_state.kind = object.kind.empty() ? std::string("object") : object.kind;
   object_state.active = object.active.value_or(true);
   object_state.position = object.position;
+  object_state.group_id = object.group.has_value() ? static_cast<std::int32_t>(*object.group) : -1;
   for (const auto& [name, value] : state.variables) {
     object_state.variables[name] = value.as_text();
   }

@@ -132,6 +132,18 @@ constexpr std::uint16_t kAbs = 26;
 constexpr std::uint16_t kSetEffectInteger = 684;
 constexpr std::uint16_t kSetEffectCreator = 613;
 constexpr std::uint16_t kGetTeam = 808;
+constexpr std::uint16_t kGetTeamId = 807;
+constexpr std::uint16_t kGetGroupHostility = 466;
+constexpr std::uint16_t kSetGroupHostility = 467;
+constexpr std::uint16_t kIsPerceiving = 170;
+constexpr std::uint16_t kDialogIsAmbient = 344;
+constexpr std::uint16_t kGetPCSpeaker = 438;
+constexpr std::uint16_t kGetConversationEntryParameter = 443;
+constexpr std::uint16_t kHasConversation = 444;
+constexpr std::uint16_t kCommandStartConversation = 579;
+constexpr std::uint16_t kGetNearestObjects = 433;
+constexpr std::uint16_t kGetNearestObjectsByGroup = 436;
+constexpr std::uint16_t kGetNearestObjectsByHostility = 127;
 constexpr std::uint16_t kClearAmbientDialogs = 626;
 constexpr std::uint16_t kSetCreatureProperty = 740;
 constexpr std::uint16_t kGetFollowerState = 399;
@@ -230,6 +242,7 @@ constexpr std::uint16_t kSetTrainingMode = 842;
     case kSetFollowerApprovalEnabled:
     case kSetFollowerApprovalDescription:
     case kSetGroupId:
+    case kSetGroupHostility:
     case kSetEventScript:
     case kEndHeartbeat:
     case kSetTeamId:
@@ -468,6 +481,29 @@ bool GameState::modal_active(const std::string& tag, std::int32_t ability) const
   return entry->second.count(ability) != 0;
 }
 
+bool GameState::group_hostile(std::int32_t group_a, std::int32_t group_b) const {
+  if (group_a == group_b) {
+    return false;
+  }
+  const auto high = std::max(group_a, group_b);
+  const auto low = std::min(group_a, group_b);
+  return group_hostility.count({high, low}) != 0;
+}
+
+bool GameState::set_group_hostility(std::int32_t group_a, std::int32_t group_b, bool hostile) {
+  if (group_a == group_b) {
+    return false;
+  }
+  const auto high = std::max(group_a, group_b);
+  const auto low = std::min(group_a, group_b);
+  if (hostile) {
+    group_hostility.insert({high, low});
+  } else {
+    group_hostility.erase({high, low});
+  }
+  return true;
+}
+
 bool GameState::plot_flag(const std::string& guid, std::int32_t flag) const {
   return plots && plots->get_flag(guid, flag);
 }
@@ -667,6 +703,210 @@ const ObjectState* Machine::object_state(const Value& value) const {
     return nullptr;
   }
   return nullptr;
+}
+
+const ObjectState* Machine::object_state_by_tag(const std::string& tag) const {
+  if (tag.empty()) {
+    return nullptr;
+  }
+  const auto entry = objects_.find(tag);
+  if (entry != objects_.end()) {
+    return &entry->second;
+  }
+  for (const auto& object : object_list_) {
+    if (object.tag == tag) {
+      return &object;
+    }
+  }
+  return nullptr;
+}
+
+bool Machine::hostile_objects(const ObjectState& source, const ObjectState& target) const {
+  if (source.kind != "creature" || target.kind != "creature") {
+    return false;
+  }
+  return state_.group_hostile(source.group_id, target.group_id);
+}
+
+bool Machine::perceives_hostiles(const ObjectState* state) const {
+  if (state == nullptr || state->kind != "creature") {
+    return false;
+  }
+  for (const auto& tag : state->perceived) {
+    const ObjectState* other = object_state_by_tag(tag);
+    if (other != nullptr && hostile_objects(*state, *other)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void Machine::set_object_field(const Value& target, const std::string& attribute,
+                               std::int32_t value) {
+  if (target.kind != ValueKind::object || target.object.tag.empty()) {
+    return;
+  }
+  const std::string& tag = target.object.tag;
+  auto entry = objects_.find(tag);
+  if (entry == objects_.end()) {
+    return;
+  }
+  for (auto& object : object_list_) {
+    if (object.tag == tag) {
+      if (attribute == "team_id") {
+        object.team_id = value;
+      } else if (attribute == "group_id") {
+        object.group_id = value;
+      }
+      break;
+    }
+  }
+  if (attribute == "team_id") {
+    entry->second.team_id = value;
+  } else if (attribute == "group_id") {
+    entry->second.group_id = value;
+  }
+}
+
+Value Machine::nearest_objects(std::uint16_t routine, const std::vector<Value>& arguments) const {
+  const std::size_t argc = arguments.size();
+  auto int_arg = [&arguments, argc](std::size_t index, std::int32_t fallback) -> std::int32_t {
+    if (index >= argc) {
+      return fallback;
+    }
+    const Value& value = arguments[index];
+    if (value.kind == ValueKind::integer || value.kind == ValueKind::floating) {
+      return static_cast<std::int32_t>(as_int(value));
+    }
+    return fallback;
+  };
+
+  std::string tag;
+  enum class Layout { Tag, Group, Hostility, All } layout = Layout::All;
+  if (routine == kGetNearestObjectsByTag) {
+    layout = Layout::Tag;
+    if (argc > 1 && arguments[1].kind == ValueKind::text) {
+      tag = arguments[1].text;
+    } else {
+      for (const auto& item : arguments) {
+        if (item.kind == ValueKind::text && !item.text.empty()) {
+          tag = item.text;
+          break;
+        }
+      }
+    }
+  } else if (routine == kGetNearestObjectsByGroup) {
+    layout = Layout::Group;
+  } else if (routine == kGetNearestObjectsByHostility) {
+    layout = Layout::Hostility;
+  }
+
+  std::int32_t type_mask = -1;
+  std::int32_t count = 1;
+  std::int32_t living = 0;
+  std::int32_t perceived = 0;
+  std::int32_t group_filter = -1;
+  std::int32_t hostility_filter = 0;
+  bool include_source = false;
+  if (layout == Layout::Tag) {
+    if (argc >= 3) {
+      type_mask = int_arg(2, -1);
+      count = int_arg(3, 0);
+      living = int_arg(4, 0);
+      perceived = int_arg(5, 0);
+      include_source = argc > 6 && int_arg(6, 0) != 0;
+    }
+  } else if (layout == Layout::Group || layout == Layout::Hostility) {
+    if (layout == Layout::Group) {
+      group_filter = int_arg(1, -1);
+    } else {
+      hostility_filter = int_arg(1, 0);
+    }
+    type_mask = int_arg(2, -1);
+    count = int_arg(3, 0);
+    living = int_arg(4, 0);
+    perceived = int_arg(5, 0);
+    include_source = argc > 6 && int_arg(6, 0) != 0;
+  } else {
+    type_mask = int_arg(1, -1);
+    count = int_arg(2, 0);
+    living = int_arg(3, 0);
+    perceived = int_arg(4, 0);
+    include_source = argc > 5 && int_arg(5, 0) != 0;
+  }
+  if (count <= 0) {
+    count = 1;
+  }
+
+  std::string source_tag;
+  if (argc > 0 && arguments[0].kind == ValueKind::object) {
+    source_tag = arguments[0].object.tag;
+  }
+  const ObjectState* source_state = object_state_by_tag(source_tag);
+  std::array<double, 3> origin{0.0, 0.0, 0.0};
+  if (source_state != nullptr) {
+    origin = source_state->position;
+  }
+  const std::string wanted = lower_ascii(tag);
+  struct Candidate {
+    double distance = 0.0;
+    std::size_t order = 0;
+    const ObjectState* object = nullptr;
+  };
+  std::vector<Candidate> candidates;
+  std::size_t order = 0;
+  for (const auto& object : object_list_) {
+    ++order;
+    if (object.tag.empty()) {
+      continue;
+    }
+    if (!wanted.empty() && lower_ascii(object.tag) != wanted) {
+      continue;
+    }
+    if (wanted.empty() && !object.active) {
+      continue;
+    }
+    if (type_mask != -1 && (static_cast<std::uint32_t>(type_mask) & object.type_id()) == 0) {
+      continue;
+    }
+    if (group_filter != -1 && object.group_id != group_filter) {
+      continue;
+    }
+    if (!include_source && !source_tag.empty() && object.tag == source_tag) {
+      continue;
+    }
+    if (hostility_filter != 0 &&
+        (source_state == nullptr || !hostile_objects(*source_state, object))) {
+      continue;
+    }
+    if (living != 0 && !object.alive) {
+      continue;
+    }
+    if (perceived != 0) {
+      if (source_state == nullptr || source_state->kind != "creature" ||
+          source_state->perceived.count(object.tag) == 0) {
+        continue;
+      }
+    }
+    const double dx = object.position[0] - origin[0];
+    const double dy = object.position[1] - origin[1];
+    const double dz = object.position[2] - origin[2];
+    candidates.push_back(Candidate{dx * dx + dy * dy + dz * dz, order, &object});
+  }
+  std::stable_sort(candidates.begin(), candidates.end(),
+                   [](const Candidate& left, const Candidate& right) {
+                     if (left.distance != right.distance) {
+                       return left.distance < right.distance;
+                     }
+                     return left.order < right.order;
+                   });
+  std::vector<Value> items;
+  const auto limit = static_cast<std::size_t>(count);
+  for (std::size_t index = 0; index < candidates.size() && index < limit; ++index) {
+    items.push_back(
+        make_object(ObjectRef{candidates[index].object->tag, candidates[index].object->kind}));
+  }
+  return make_array(std::move(items));
 }
 
 void Machine::constant(std::span<const std::byte> data, std::size_t start) {
@@ -1412,8 +1652,7 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   if (routine == kGetItemInEquipSlot || routine == kGetItemPossessedBy) {
     return make_object(ObjectRef{});
   }
-  if (routine == kEquipItem || routine == kGetEffectInteger || routine == kGetMaxHealth ||
-      routine == kIsPerceivingHostiles) {
+  if (routine == kEquipItem || routine == kGetEffectInteger || routine == kGetMaxHealth) {
     return make_int(0);
   }
   if (routine == kUtGetNearestObjectByTag) {
@@ -1454,81 +1693,9 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     }
     return make_object(ObjectRef{best->tag, best->kind});
   }
-  if (routine == kGetNearestObjectsByTag) {
-    // GetNearestObjectsByTag(oSource, sTag, nTypeMask, nCount, nGroup, nLiving,
-    // nIncludeSource): arguments are in pop order, so index 0 is the source.
-    std::string tag;
-    if (arguments.size() > 1 && arguments[1].kind == ValueKind::text) {
-      tag = arguments[1].text;
-    } else {
-      for (const auto& item : arguments) {
-        if (item.kind == ValueKind::text && !item.text.empty()) {
-          tag = item.text;
-          break;
-        }
-      }
-    }
-    const bool full_call = arguments.size() >= 7;
-    const std::int32_t type_mask = full_call && arguments[2].kind == ValueKind::integer
-                                       ? static_cast<std::int32_t>(arguments[2].integer)
-                                       : -1;
-    std::int32_t count = full_call && arguments[3].kind == ValueKind::integer
-                             ? static_cast<std::int32_t>(arguments[3].integer)
-                             : 0;
-    if (count <= 0) {
-      count = 1;
-    }
-    const bool include_source =
-        full_call && arguments[6].kind == ValueKind::integer && arguments[6].integer != 0;
-    const std::string source_tag = full_call && arguments[0].kind == ValueKind::object
-                                       ? arguments[0].object.tag
-                                       : std::string();
-    std::array<double, 3> origin{0.0, 0.0, 0.0};
-    if (!source_tag.empty()) {
-      const auto source = objects_.find(source_tag);
-      if (source != objects_.end()) {
-        origin = source->second.position;
-      }
-    }
-    const std::string wanted = lower_ascii(tag);
-    struct Candidate {
-      const ObjectState* object = nullptr;
-      double distance = 0.0;
-      std::size_t order = 0;
-    };
-    std::vector<Candidate> candidates;
-    std::size_t order = 0;
-    for (const auto& object : object_list_) {
-      ++order;
-      if (object.tag.empty() || lower_ascii(object.tag) != wanted) {
-        continue;
-      }
-      if (full_call && type_mask != -1 &&
-          (static_cast<std::uint32_t>(type_mask) & object.type_id()) == 0) {
-        continue;
-      }
-      if (full_call && !include_source && !source_tag.empty() && object.tag == source_tag) {
-        continue;
-      }
-      const double dx = object.position[0] - origin[0];
-      const double dy = object.position[1] - origin[1];
-      const double dz = object.position[2] - origin[2];
-      candidates.push_back(Candidate{&object, dx * dx + dy * dy + dz * dz, order});
-    }
-    std::stable_sort(candidates.begin(), candidates.end(),
-                     [](const Candidate& left, const Candidate& right) {
-                       if (left.distance != right.distance) {
-                         return left.distance < right.distance;
-                       }
-                       return left.order < right.order;
-                     });
-    std::vector<Value> items;
-    const auto limit = static_cast<std::size_t>(count);
-    for (std::size_t index = 0; index < candidates.size() && index < limit; ++index) {
-      items.push_back(
-          make_object(ObjectRef{candidates[index].object->tag, candidates[index].object->kind}));
-    }
-    return make_array(std::move(items));
+  if (routine == kGetNearestObjects || routine == kGetNearestObjectsByGroup ||
+      routine == kGetNearestObjectsByHostility || routine == kGetNearestObjectsByTag) {
+    return nearest_objects(routine, arguments);
   }
   if (routine == kGetPartyList) {
     std::vector<Value> items;
@@ -1556,6 +1723,48 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       request.dialog = arguments[2].text;
     }
     result_.conversations.push_back(std::move(request));
+    return make_int(1);
+  }
+  if (routine == kCommandStartConversation) {
+    DispatchedEvent event;
+    const std::string target = !arguments.empty() && arguments[0].kind == ValueKind::object
+                                   ? arguments[0].object.tag
+                                   : std::string();
+    const std::string dialog = arguments.size() > 1 && arguments[1].kind == ValueKind::text
+                                   ? arguments[1].text
+                                   : std::string();
+    event.event_type = "command_start_conversation";
+    event.target_tag = target;
+    event.string1 = dialog;
+    result_.dispatched.push_back(std::move(event));
+    return make_int(0);
+  }
+  if (routine == kDialogIsAmbient) {
+    return make_int(state_.conversation_ambient ? 1 : 0);
+  }
+  if (routine == kGetPCSpeaker) {
+    if (state_.hero_tag.empty()) {
+      return make_object(ObjectRef{});
+    }
+    return make_object(ObjectRef{state_.hero_tag, "creature"});
+  }
+  if (routine == kGetConversationEntryParameter) {
+    return make_int(state_.conversation_parameter);
+  }
+  if (routine == kHasConversation) {
+    const ObjectState* state = object_state(argument(0));
+    return make_int(state != nullptr && !state->conversation.empty() ? 1 : 0);
+  }
+  if (routine == kClearAmbientDialogs) {
+    DispatchedEvent event;
+    const std::string target = !arguments.empty() && arguments[0].kind == ValueKind::object
+                                   ? arguments[0].object.tag
+                                   : std::string();
+    event.event_type = "clear_ambient_dialogs";
+    event.object_tag = target;
+    event.param1 = target.empty() ? 1 : 0;
+    event.param2 = 1;
+    result_.dispatched.push_back(std::move(event));
     return make_int(1);
   }
   if (routine == kRandomFloat) {
@@ -1593,23 +1802,61 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   }
   if (routine == kGetGroupId) {
     const ObjectState* state = object_state(argument(0));
-    return make_int(state != nullptr ? state->group_id : 0);
+    return make_int(state != nullptr ? state->group_id : -1);
   }
   if (routine == kSetGroupId) {
-    const ObjectState* state = object_state(argument(0));
     const std::int32_t group = static_cast<std::int32_t>(as_int(argument(1)));
-    if (state != nullptr) {
-      const auto found = objects_.find(state->tag);
-      if (found != objects_.end()) {
-        found->second.group_id = group;
+    set_object_field(argument(0), "group_id", group);
+    return make_int(0);
+  }
+  if (routine == kGetGroupHostility) {
+    const auto group_a = static_cast<std::int32_t>(as_int(argument(0)));
+    const auto group_b = static_cast<std::int32_t>(as_int(argument(1)));
+    return make_int(state_.group_hostile(group_a, group_b) ? 1 : 0);
+  }
+  if (routine == kSetGroupHostility) {
+    const auto group_a = static_cast<std::int32_t>(as_int(argument(0)));
+    const auto group_b = static_cast<std::int32_t>(as_int(argument(1)));
+    const bool hostile = as_int(argument(2)) != 0;
+    (void)state_.set_group_hostility(group_a, group_b, hostile);
+    return make_int(0);
+  }
+  if (routine == kIsObjectHostile) {
+    const ObjectState* source = object_state(argument(0));
+    const ObjectState* target = object_state(argument(1));
+    return make_int(
+        source != nullptr && target != nullptr && hostile_objects(*source, *target) ? 1 : 0);
+  }
+  if (routine == kIsPerceiving) {
+    const ObjectState* source = object_state(argument(0));
+    const ObjectState* target = object_state(argument(1));
+    if (source == nullptr || target == nullptr || source->kind != "creature") {
+      return make_int(0);
+    }
+    return make_int(source->perceived.count(target->tag) != 0 ? 1 : 0);
+  }
+  if (routine == kIsPerceivingHostiles) {
+    const ObjectState* target = object_state(argument(0));
+    return make_int(perceives_hostiles(target) ? 1 : 0);
+  }
+  if (routine == kIsPartyPerceivingHostiles) {
+    if (!state_.hero_tag.empty() && perceives_hostiles(object_state_by_tag(state_.hero_tag))) {
+      return make_int(1);
+    }
+    for (const auto& follower : state_.followers) {
+      if (!follower.empty() && perceives_hostiles(object_state_by_tag(follower))) {
+        return make_int(1);
       }
     }
     return make_int(0);
   }
-  if (routine == kSetEventScript || routine == kEndHeartbeat || routine == kSetTeamId ||
-      routine == kSetCreatureRank || routine == kEngineSetImmortal || routine == kSetPlot ||
-      routine == kInitHeartbeat || routine == kEngineApplyEffectOnObject ||
-      routine == kAddCreatureMoney || routine == kIsPartyPerceivingHostiles ||
+  if (routine == kIsDead) {
+    const ObjectState* state = object_state(argument(0));
+    return make_int(state != nullptr && !state->alive ? 1 : 0);
+  }
+  if (routine == kSetEventScript || routine == kEndHeartbeat || routine == kSetCreatureRank ||
+      routine == kEngineSetImmortal || routine == kSetPlot || routine == kInitHeartbeat ||
+      routine == kEngineApplyEffectOnObject || routine == kAddCreatureMoney ||
       routine == kGetEffectType || routine == kGetBaseItemType) {
     return make_int(0);
   }
@@ -1642,12 +1889,49 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     return make_text(value.kind == ValueKind::text ? value.text : std::string());
   }
   if (routine == kGetTeam) {
-    // Team arrays depend on runtime team membership, which the area VM does not
-    // carry yet; the engine returns an (empty) object array, not an integer.
-    return make_array({});
+    if (arguments.empty() ||
+        !(arguments[0].kind == ValueKind::integer || arguments[0].kind == ValueKind::floating)) {
+      return make_array({});
+    }
+    const auto team = static_cast<std::int32_t>(as_int(arguments[0]));
+    if (team == -1) {
+      return make_array({});
+    }
+    std::int32_t team_type = 6;  // OBJECT_TYPE_CREATURE ordinal
+    if (arguments.size() > 1 &&
+        (arguments[1].kind == ValueKind::integer || arguments[1].kind == ValueKind::floating)) {
+      const auto mask = as_int(arguments[1]);
+      if (mask <= 0) {
+        return make_array({});
+      }
+      std::int32_t bits = 0;
+      for (auto value = static_cast<std::uint64_t>(mask); value != 0; value >>= 1) {
+        ++bits;
+      }
+      team_type = bits > 0 ? bits : 1;  // floor(log2(mask)) + 1
+    }
+    if (team_type < 1 || team_type > 31) {
+      return make_array({});
+    }
+    const auto wanted_type = static_cast<std::uint32_t>(1u << (team_type - 1));
+    std::vector<Value> items;
+    for (const auto& object : object_list_) {
+      if (object.team_id == team && object.type_id() == wanted_type) {
+        items.push_back(make_object(ObjectRef{object.tag, object.kind}));
+      }
+    }
+    return make_array(std::move(items));
   }
-  if (routine == kEffect || routine == kGetLowResTimer || routine == kClearAmbientDialogs ||
-      routine == kHasDeathEffect) {
+  if (routine == kGetTeamId) {
+    const ObjectState* state = object_state(argument(0));
+    return make_int(state != nullptr ? state->team_id : -1);
+  }
+  if (routine == kSetTeamId) {
+    const auto team = static_cast<std::int32_t>(as_int(argument(1)));
+    set_object_field(argument(0), "team_id", team);
+    return make_int(0);
+  }
+  if (routine == kEffect || routine == kGetLowResTimer || routine == kHasDeathEffect) {
     return make_int(0);
   }
   if (routine == kGetCommandType || routine == kGetCombatState || routine == kGetCommandQueueSize ||
@@ -1665,8 +1949,7 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     return make_int(static_cast<std::int64_t>(size));
   }
   if (routine == kGetM2daRows || routine == kGetM2daRowIdFromRowIndex || routine == kGetM2daInt ||
-      routine == kGetGameMode || routine == kIsDead || routine == kIsObjectHostile ||
-      routine == kGetAppearanceType || routine == kGetStealthEnabled ||
+      routine == kGetGameMode || routine == kGetAppearanceType || routine == kGetStealthEnabled ||
       routine == kGetDebugHelpersEnabled || routine == kIsControlled) {
     if (routine == kIsControlled) {
       const ObjectState* state = object_state(argument(0));

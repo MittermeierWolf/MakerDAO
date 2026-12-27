@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <memory>
@@ -94,6 +95,13 @@ struct ObjectState {
   bool active = true;
   std::array<double, 3> position{0.0, 0.0, 0.0};
   std::int32_t group_id = -1;
+  std::int32_t team_id = -1;
+  /// ``GetHealth() <= 0`` from the engine; the VM carries an explicit living flag.
+  bool alive = true;
+  /// ``Conversation`` resRef from the object template (``HasConversation``).
+  std::string conversation;
+  /// Creature tags in ``perceivedIds`` (``IsPerceiving``, nearest perceived filter).
+  std::set<std::string> perceived;
   std::map<std::string, std::string> variables;
 
   [[nodiscard]] std::uint32_t type_id() const;
@@ -122,6 +130,12 @@ struct GameState {
   std::set<std::string> followers;
   std::map<std::string, std::set<std::int32_t>> modal_abilities;
   std::string module;
+  /// ``DialogIsAmbient`` state of the running conversation.
+  bool conversation_ambient = false;
+  /// ``GetConversationEntryParameter``; conversation entry parameter id.
+  std::int32_t conversation_parameter = 0;
+  /// Group hostility pairs normalised as (max(groupA, groupB), min(...)).
+  std::set<std::pair<std::int32_t, std::int32_t>> group_hostility;
   /// Real plot table and persisted flag words (phase 45). Null keeps a fresh
   /// runtime tableless: every plot flag reads unset and writes are refused.
   std::shared_ptr<PlotState> plots;
@@ -129,6 +143,8 @@ struct GameState {
   std::map<std::string, VariableValue> module_variables;
 
   [[nodiscard]] bool modal_active(const std::string& tag, std::int32_t ability) const;
+  [[nodiscard]] bool group_hostile(std::int32_t group_a, std::int32_t group_b) const;
+  bool set_group_hostility(std::int32_t group_a, std::int32_t group_b, bool hostile);
   [[nodiscard]] bool plot_flag(const std::string& guid, std::int32_t flag) const;
   [[nodiscard]] bool set_plot_flag(const std::string& guid, std::int32_t flag, bool value);
 };
@@ -221,6 +237,12 @@ class Machine {
   [[nodiscard]] Value read_local(std::uint16_t routine, const std::string& name,
                                  const Value* target = nullptr) const;
   [[nodiscard]] const ObjectState* object_state(const Value& value) const;
+  [[nodiscard]] const ObjectState* object_state_by_tag(const std::string& tag) const;
+  [[nodiscard]] bool hostile_objects(const ObjectState& source, const ObjectState& target) const;
+  [[nodiscard]] bool perceives_hostiles(const ObjectState* state) const;
+  void set_object_field(const Value& target, const std::string& attribute, std::int32_t value);
+  [[nodiscard]] Value nearest_objects(std::uint16_t routine,
+                                      const std::vector<Value>& arguments) const;
   void push(Value value);
   [[nodiscard]] Value pop();
   [[nodiscard]] Value call_routine(std::uint16_t routine, std::uint32_t argc);
