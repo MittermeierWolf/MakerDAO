@@ -20,7 +20,7 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-27 after phase 93)
+## Current numbers (verified 2026-12-27 after phase 94)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 50/50 (~0.9 s, includes `journal-menu`, `party-formation`, `script-runner`).
 - Python oracle: `.venv/bin/pytest -q`: 513 passed, 17 skipped (~6.3 s).
@@ -225,7 +225,8 @@ pause menu) and remain documented in the phase files.
   `docs/native/phase-90-template-health-module-hostility-queued-talks.md`,
   `docs/native/phase-91-formation-side-and-tables.md`,
   `docs/native/phase-92-active-party-switching.md`,
-  `docs/native/phase-93-hero-follow-door-path.md` and
+  `docs/native/phase-93-hero-follow-door-path.md`,
+  `docs/native/phase-94-combat-contact.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`,
   `docs/reverse-engineering/phase-75-content-offers.md`,
   `docs/reverse-engineering/phase-76-prc-layout.md`,
@@ -245,16 +246,23 @@ pause menu) and remain documented in the phase files.
   `docs/reverse-engineering/phase-90-template-health-module-hostility-queued-talks.md`,
   `docs/reverse-engineering/phase-91-formation-side-and-tables.md`,
   `docs/reverse-engineering/phase-92-active-party-switching.md`,
-  `docs/reverse-engineering/phase-93-hero-follow-door-path.md`.
+  `docs/reverse-engineering/phase-93-hero-follow-door-path.md`,
+  `docs/reverse-engineering/phase-94-combat-contact.md`.
 
 ## Next Move
 
-1. Follower polish follow-ups: automatic `FlipFormationSide` on click-move,
+1. Combat follow-up (phase 94 started it with hostile targeting, red hover glow
+   and 1-point contact exchange): replace provisional contact damage/health
+   with the engine's weapon/defense formulas and saved player stats, wire
+   attack/death animations and auto-walk to the ordered target, add hostile AI
+   chase/target selection, combat-mode UI health bars and script VM combat
+   state, then loot/body bags.
+2. Follower polish follow-ups: automatic `FlipFormationSide` on click-move,
    actor-capsule avoidance between the former hero and companions, and dynamic
    nav-grid updates for doors; persist the selected controlled character
    (`SavegameSelectedCharacter`) and thread it into script VM/player-template
    queries.
-2. Remaining script/runtime follow-ups: queue plot-flag script conversation
+3. Remaining script/runtime follow-ups: queue plot-flag script conversation
    requests from the startup plot hook, model rank/level-derived stat scaling
    for fresh creatures, and add room/stealth-based perception.
 
@@ -300,7 +308,13 @@ and next checks. Additional open items:
   (0.65 m centre clearance). `formationSide` flipping, the arrival/tight
   formation tables, active-companion control switching, true Jolt capsule
   collision between characters, and dynamic nav-grid updates for doors remain
-  open. Saves written before phase 84 have no pool-member field and cannot
+  open. Phase 94 adds group-hostility driven combat targeting (right-click /
+  `--attack`), hostile hover glow `{130,40,40}`, a 1-point melee contact
+  exchange in a 1.8 m reach with dead-target deactivation, and fixes saved
+  health 0/max>0 rows (QuickSave rats) to keep template health. Still open:
+  engine weapon/defense damage and attack rolls, attack/death animations,
+  auto-walk to a distant target, hostile AI chase, saved player health,
+  combat UI and script VM combat state. Saves written before phase 84 have no pool-member field and cannot
   restore a follower until re-saved after recruitment. Trigger
   `SavegameObjectActive` (16201) rows are parsed, emitted and patched from
   phase 86; one-shot talk triggers (`TRIG_TALK_REPEAT = 0`, e.g. the Highever

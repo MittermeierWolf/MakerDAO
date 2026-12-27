@@ -125,6 +125,9 @@ struct ViewerOptions {
   // ``--controlled <tag|slot0..3>`` starts with that active-party member
   // selected (0/absent = the hero). F1..F4 switch at runtime.
   std::string controlled_start;
+  // ``--attack <tag>`` issues one attack order at startup (headless combat
+  // exercise); right-clicking a hostile creature does the same interactively.
+  std::string attack_target;
   // ``--owner <tag|utc>`` resolves the conversation owner explicitly (tag of
   // an area creature, else a .utc template); empty keeps the nearest-creature
   // fallback when the conversation owner is not available.

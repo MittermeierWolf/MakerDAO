@@ -133,6 +133,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& formation_side = options.formation_side;
   auto& formation_table = options.formation_table;
   auto& controlled_start = options.controlled_start;
+  auto& attack_target = options.attack_target;
   auto& requested_owner = options.requested_owner;
   auto& player_template = options.player_template;
   auto& player_morph = options.player_morph;
@@ -903,6 +904,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     int hover_mouse_y = 0;
     bool hover_mouse_valid = false;
     std::string hover_glow_tag;
+    bool hover_glow_hostile = false;
     std::optional<WalkBody> walk_body;
     const auto fire_clock_start = std::chrono::steady_clock::now();
     SceneDrawState scene_draw_state{.backend = backend,
@@ -921,6 +923,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                     .fire_clock_start = fire_clock_start,
                                     .suppress_player_body = suppress_player_body,
                                     .hover_glow_tag = hover_glow_tag,
+                                    .hover_glow_hostile = hover_glow_hostile,
                                     .hover_mouse_x = hover_mouse_x,
                                     .hover_mouse_y = hover_mouse_y,
                                     .hover_mouse_valid = hover_mouse_valid,

@@ -319,6 +319,123 @@ void run_interactive_event_loop(Context& ctx) {
       std::fflush(stdout);
     }
   }
+  // Combat contact slice: group hostility from the runtime GameState classifies
+  // hostile area creatures; right-click / --attack issues an attack order.
+  // Damage is the provisional 1-point contact value until the engine's
+  // weapon/defense formulas replace it.
+  std::map<std::string, int> template_group_cache;
+  const auto template_group_id = [&](std::string resref) -> int {
+    const auto lower = lower_text(resref);
+    std::string base = lower;
+    if (base.size() > 4 && base.substr(base.size() - 4) == ".utc") {
+      base.resize(base.size() - 4);
+    }
+    if (base.empty()) {
+      return -1;
+    }
+    if (const auto found = template_group_cache.find(base); found != template_group_cache.end()) {
+      return found->second;
+    }
+    int group = -1;
+    try {
+      const auto resolution = ctx.manager.resolve(base + ".utc");
+      if (!resolution.missing() && resolution.winner.has_value()) {
+        const std::string resource = resolution.winner->name;
+        const auto payload = ctx.manager.read_resolution(resolution);
+        const auto area_template =
+            dao::world::read_area_template_bytes(payload, resource, resource);
+        if (area_template.group_id.has_value()) {
+          group = *area_template.group_id;
+        }
+      }
+    } catch (const std::exception&) {
+    }
+    template_group_cache.emplace(base, group);
+    return group;
+  };
+  const auto area_object_group = [&](const dao::world::AreaObject& object) -> int {
+    if (object.group.has_value()) {
+      return static_cast<int>(*object.group);
+    }
+    if (object.template_resref.has_value()) {
+      return template_group_id(*object.template_resref);
+    }
+    return -1;
+  };
+  const auto controlled_group_id = [&]() -> int {
+    if (ctx.controlled_tag.empty()) {
+      return template_group_id(ctx.player_template);
+    }
+    for (const auto& object : ctx.area.objects) {
+      if (object.kind == "creature" && object.tag.has_value() &&
+          lower_text(*object.tag) == ctx.controlled_tag) {
+        return area_object_group(object);
+      }
+    }
+    return -1;
+  };
+  const auto controlled_name = [&]() -> std::string {
+    return ctx.controlled_tag.empty() ? lower_text(ctx.player_template) : ctx.controlled_tag;
+  };
+  const auto is_hostile_object = [&](const dao::world::AreaObject& object) -> bool {
+    if (object.kind != "creature" || ctx.script_state == nullptr) {
+      return false;
+    }
+    const int target_group = area_object_group(object);
+    const int party_group = controlled_group_id();
+    if (target_group < 0 || party_group < 0) {
+      return false;
+    }
+    if (object.max_health.has_value() && object.max_health.value_or(0) > 0 &&
+        object.health.value_or(0) <= 0) {
+      return false;
+    }
+    if (!object.active.value_or(true)) {
+      return false;
+    }
+    return ctx.script_state->group_hostile(party_group, target_group);
+  };
+  std::string combat_target_tag;
+  double controlled_health = 100.0;
+  constexpr double controlled_max_health = 100.0;
+  double controlled_attack_cooldown = 0.0;
+  std::map<std::string, double> hostile_attack_cooldowns;
+  bool combat_defeat_logged = false;
+  const auto issue_attack_order = [&](const dao::world::AreaObject& target) -> bool {
+    if (!target.tag.has_value() || target.kind != "creature") {
+      return false;
+    }
+    const std::string target_tag = lower_text(*target.tag);
+    if (!is_hostile_object(target)) {
+      std::printf("combat: %s is not hostile to %s\n", target_tag.c_str(),
+                  controlled_name().c_str());
+      std::fflush(stdout);
+      return false;
+    }
+    combat_target_tag = target_tag;
+    const double distance =
+        std::hypot(target.position[0] - ctx.player_x, target.position[1] - ctx.player_y);
+    std::printf("combat: attack order %s -> %s distance=%.2f\n", controlled_name().c_str(),
+                target_tag.c_str(), distance);
+    std::fflush(stdout);
+    return true;
+  };
+  if (!ctx.attack_target.empty()) {
+    const std::string wanted = lower_text(ctx.attack_target);
+    bool found = false;
+    for (const auto& object : ctx.area.objects) {
+      if (object.kind == "creature" && object.tag.has_value() &&
+          lower_text(*object.tag) == wanted) {
+        issue_attack_order(object);
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      std::printf("combat: attack target '%s' not present in area\n", ctx.attack_target.c_str());
+      std::fflush(stdout);
+    }
+  }
       while (ctx.running && (ctx.frames <= 0 || ctx.frame < ctx.frames)) {
         if (ctx.script_cut_advance_pending) {
           ctx.script_cut_advance_pending = false;
@@ -823,6 +940,9 @@ void run_interactive_event_loop(Context& ctx) {
           } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_RIGHT) {
             if (!ctx.dialogue.active() && !ctx.dialogue_cut_active && !ctx.dialogue_camera_active) {
               if (!ctx.fly_mode && ctx.hovered_creature != nullptr) {
+                if (is_hostile_object(*ctx.hovered_creature)) {
+                  issue_attack_order(*ctx.hovered_creature);
+                } else {
                 // Explore mode: right mouse button on an NPC opens that NPC's
                 // conversation (instead of starting the camera drag), but only
                 // while the player is near. Original click-to-talk queues
@@ -841,6 +961,7 @@ void run_interactive_event_loop(Context& ctx) {
                               ctx.hovered_creature->tag.value_or("(untagged)").c_str(),
                               npc_distance, kTalkRange);
                   std::fflush(stdout);
+                }
                 }
               } else {
                 ctx.mouse_look = true;
@@ -2731,6 +2852,92 @@ void run_interactive_event_loop(Context& ctx) {
               ctx.trigger_inside[index] = in_volume;
             }
           }
+          // Combat contact tick: hostile creatures in reach exchange provisional
+          // 1-point contact hits with the controlled party member; dead targets
+          // clear their active flag and body.
+          if (!ctx.dialogue.active() && !ctx.dialogue_cut_active &&
+              !ctx.dialogue_camera_active && !ctx.script_cut_playback && !ctx.cut_playback) {
+            controlled_attack_cooldown = std::max(0.0, controlled_attack_cooldown - dt);
+            for (auto& entry : hostile_attack_cooldowns) {
+              entry.second = std::max(0.0, entry.second - dt);
+            }
+            constexpr double kMeleeReach = 1.8;
+            if (!combat_target_tag.empty()) {
+              dao::world::AreaObject* target = nullptr;
+              for (auto& object : ctx.area.objects) {
+                if (object.kind == "creature" && object.tag.has_value() &&
+                    lower_text(*object.tag) == combat_target_tag) {
+                  target = &object;
+                  break;
+                }
+              }
+              if (target == nullptr || !target->active.value_or(true) ||
+                  (target->max_health.has_value() && target->max_health.value_or(0) > 0 &&
+                   target->health.value_or(0) <= 0)) {
+                std::printf("combat: target %s is gone\n", combat_target_tag.c_str());
+                std::fflush(stdout);
+                combat_target_tag.clear();
+              } else {
+                const double distance = std::hypot(
+                    target->position[0] - ctx.player_x, target->position[1] - ctx.player_y);
+                if (distance <= kMeleeReach && controlled_attack_cooldown <= 0.0) {
+                  const int max_hp = std::max(1, target->max_health.value_or(1));
+                  const int before = target->health.value_or(max_hp);
+                  const int after = std::max(0, before - 1);
+                  target->max_health = max_hp;
+                  target->health = after;
+                  controlled_attack_cooldown = 1.2;
+                  const bool dead = after <= 0;
+                  std::printf(
+                      "combat: %s hits %s for 1 damage (health %d/%d%s)\n",
+                      controlled_name().c_str(), combat_target_tag.c_str(), after, max_hp,
+                      dead ? " dead" : "");
+                  std::fflush(stdout);
+                  if (dead) {
+                    target->active = false;
+                    for (auto& body : ctx.animated_actors) {
+                      if (body != nullptr && lower_text(body->source_tag) == combat_target_tag) {
+                        body->cut_actor_visible = false;
+                      }
+                    }
+                    combat_target_tag.clear();
+                  }
+                }
+              }
+            }
+            if (controlled_health > 0.0) {
+              for (auto& object : ctx.area.objects) {
+                if (object.kind != "creature" || !object.tag.has_value() ||
+                    lower_text(*object.tag) == controlled_name()) {
+                  continue;
+                }
+                if (!is_hostile_object(object)) {
+                  continue;
+                }
+                const double distance =
+                    std::hypot(object.position[0] - ctx.player_x, object.position[1] - ctx.player_y);
+                if (distance > kMeleeReach) {
+                  continue;
+                }
+                const std::string attacker_tag = lower_text(*object.tag);
+                double& cooldown = hostile_attack_cooldowns[attacker_tag];
+                if (cooldown > 0.0) {
+                  continue;
+                }
+                cooldown = 1.5;
+                controlled_health = std::max(0.0, controlled_health - 1.0);
+                std::printf("combat: %s hits %s for 1 damage (health %.0f/%.0f)\n",
+                            attacker_tag.c_str(), controlled_name().c_str(), controlled_health,
+                            controlled_max_health);
+                std::fflush(stdout);
+                if (controlled_health <= 0.0 && !combat_defeat_logged) {
+                  combat_defeat_logged = true;
+                  std::printf("combat: %s defeated\n", controlled_name().c_str());
+                  std::fflush(stdout);
+                }
+              }
+            }
+          }
           if (ctx.player_body.active) {
             const double body_x = ctx.controlled_tag.empty() ? ctx.player_x : ctx.hero_x;
             const double body_y = ctx.controlled_tag.empty() ? ctx.player_y : ctx.hero_y;
@@ -2886,9 +3093,11 @@ void run_interactive_event_loop(Context& ctx) {
           }
           ctx.hovered_creature = new_hovered;
           ctx.hover_glow_tag.clear();
+          ctx.hover_glow_hostile = false;
           if (!ctx.dialogue.active() && ctx.hovered_creature != nullptr &&
               ctx.hovered_creature->tag.has_value()) {
             ctx.hover_glow_tag = lower_text(*ctx.hovered_creature->tag);
+            ctx.hover_glow_hostile = is_hostile_object(*ctx.hovered_creature);
           }
           if (std::getenv("DAO_HOVER_DEBUG") != nullptr &&
               ctx.hovered_creature != ctx.last_debug_hovered) {

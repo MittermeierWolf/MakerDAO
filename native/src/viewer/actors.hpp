@@ -1036,7 +1036,7 @@ namespace dao::viewer {
     }
 
     void draw(dao::render::Backend& backend, const Mat4& view_projection,
-              bool hover_glow_enabled = false) {
+              bool hover_glow_enabled = false, bool hover_glow_hostile = false) {
       if (!active || live.size() != items.size() || !cut_actor_visible) {
         return;
       }
@@ -1052,10 +1052,17 @@ namespace dao::viewer {
         item.normals = normal_matrix;
         if (hover_glow_enabled) {
           // CCreature::SetGlow(1): g_glowColorFriendly {120,100,50}/255 for a
-          // non-hostile creature, tint alpha left at the object's value (0).
-          item.glow[0] = 120.0F / 255.0F;
-          item.glow[1] = 100.0F / 255.0F;
-          item.glow[2] = 50.0F / 255.0F;
+          // non-hostile creature and g_glowColorHostile {130,40,40}/255 for a
+          // hostile one; tint alpha left at the object's value (0).
+          if (hover_glow_hostile) {
+            item.glow[0] = 130.0F / 255.0F;
+            item.glow[1] = 40.0F / 255.0F;
+            item.glow[2] = 40.0F / 255.0F;
+          } else {
+            item.glow[0] = 120.0F / 255.0F;
+            item.glow[1] = 100.0F / 255.0F;
+            item.glow[2] = 50.0F / 255.0F;
+          }
           item.glow[3] = 0.0F;
         }
         apply_character_lighting(item, world,

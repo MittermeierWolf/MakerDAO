@@ -190,4 +190,6 @@
   X(183, hero_y) \
   X(184, hero_z) \
   X(185, hero_yaw) \
-  X(186, hero_moving)
+  X(186, hero_moving) \
+  X(187, attack_target) \
+  X(188, hover_glow_hostile)

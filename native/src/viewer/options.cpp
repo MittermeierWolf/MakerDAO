@@ -415,6 +415,8 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       party_slot_overrides.emplace_back(lower_text(tag), slot);
     } else if (argument == "--controlled" && index + 1 < argc) {
       result.options.controlled_start = argv[++index];
+    } else if (argument == "--attack" && index + 1 < argc) {
+      result.options.attack_target = argv[++index];
     } else if (argument == "--formation-side") {
       if (index + 1 >= argc || std::string_view(argv[index + 1]).starts_with("--")) {
         std::cerr << "dao-area-view: --formation-side expects 0 or 1\n";

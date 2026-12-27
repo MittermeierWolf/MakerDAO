@@ -54,7 +54,7 @@ void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projec
   }
   for (auto& actor : animated_actors) {
     const bool glow = !hover_glow_tag.empty() && lower_text(actor->source_tag) == hover_glow_tag;
-    actor->draw(backend, view_projection, glow);
+    actor->draw(backend, view_projection, glow, state.hover_glow_hostile);
   }
   for (const auto& door : doors) {
     door.draw(backend, view_projection);

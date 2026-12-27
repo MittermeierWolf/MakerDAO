@@ -30,6 +30,7 @@ struct SceneDrawState {
   const std::chrono::steady_clock::time_point& fire_clock_start;
   bool& suppress_player_body;
   const std::string& hover_glow_tag;
+  const bool& hover_glow_hostile;
   int& hover_mouse_x;
   int& hover_mouse_y;
   bool& hover_mouse_valid;
