@@ -52,6 +52,8 @@ OP_NEQ = 0x0C
 OP_DESTRUCT = 0x21
 
 #: Engine routines this machine implements, by id (see ``script.ldf``).
+GET_CURRENT_SCRIPT_NAME = 145
+GET_CURRENT_SCRIPT_RESOURCE = 308
 GET_CURRENT_EVENT = 108
 GET_EVENT_CREATOR = 109
 GET_EVENT_TYPE = 111
@@ -163,6 +165,8 @@ GET_NEAREST_OBJECTS_BY_GROUP = 436
 GET_NEAREST_OBJECTS_BY_HOSTILITY = 127
 GET_NEAREST_OBJECTS_BY_TAG = 435  # array form; the runtime returns the first match
 GET_PARTY_LIST = 504
+GET_PARTY_POOL_LIST = 395
+SET_PLOT_GIVER = 751
 DO_AUTOSAVE = 513
 CLEAR_ALL_COMMANDS = 538
 GET_COMMAND_TYPE = 541
@@ -208,6 +212,9 @@ IS_PERCEIVING_HOSTILES = 164
 DESTROY_OBJECT = 214
 CLEAR_AMBIENT_DIALOGS = 626
 SET_CREATURE_PROPERTY = 740
+SET_CREATURE_GORE_LEVEL = 720
+SET_PLACEABLE_STATE = 287
+COMMAND_MOVE_TO_OBJECT = 560
 GET_FOLLOWER_STATE = 399
 SET_FOLLOWER_STATE = 706
 GET_FOLLOWER_SUB_STATE = 400
@@ -284,6 +291,8 @@ ROUTINE_NAMES = {
     GET_TAG: "GetTag",
     GET_LOCAL_RESOURCE: "GetLocalResource",
     GET_CURRENT_EVENT: "GetCurrentEvent",
+    GET_CURRENT_SCRIPT_NAME: "GetCurrentScriptName",
+    GET_CURRENT_SCRIPT_RESOURCE: "GetCurrentScriptResource",
     GET_EVENT_CREATOR: "GetEventCreator",
     GET_EVENT_TYPE: "GetEventType",
     GET_LOCAL_INT: "GetLocalInt",
@@ -916,6 +925,13 @@ class Machine:
                                 target_tag=tag_of(2), param1=int_of(3), param2=int_of(4),
                                 string1=str_of(5), string2=str_of(6), event_type=str_of(7)))
             return _int(1)
+        if routine in (GET_CURRENT_SCRIPT_NAME, GET_CURRENT_SCRIPT_RESOURCE):
+            # CVirtualMachineCommands::GETCURRENTSCRIPTNAME (0x00654D40) returns
+            # scripts[nestingLevel].name; GETCURRENTSCRIPTRESOURCE appends .ncs.
+            base = str(getattr(self.script, "path", "") or "").replace("\\", "/").rsplit("/", 1)[-1]
+            if base.lower().endswith(".ncs"):
+                base = base[:-4]
+            return _text(base + (".ncs" if routine == GET_CURRENT_SCRIPT_RESOURCE else ""))
         if routine == GET_CURRENT_EVENT:
             return Value(TYPE_EVENT, self.event or GameEvent(kind="none", creator=ObjectRef()))
         if routine == STRING_TO_INT:
@@ -1156,7 +1172,7 @@ class Machine:
         if routine in (GET_NEAREST_OBJECTS, GET_NEAREST_OBJECTS_BY_GROUP,
                        GET_NEAREST_OBJECTS_BY_HOSTILITY, GET_NEAREST_OBJECTS_BY_TAG):
             return self._nearest_objects(routine, arguments)
-        if routine == GET_PARTY_LIST:
+        if routine in (GET_PARTY_LIST, GET_PARTY_POOL_LIST):
             items = []
             if self.state.hero_tag:
                 items.append(Value(TYPE_OBJECT, ObjectRef(tag=self.state.hero_tag, kind="creature")))
@@ -1164,6 +1180,8 @@ class Machine:
                 if follower and follower != self.state.hero_tag:
                     items.append(Value(TYPE_OBJECT, ObjectRef(tag=follower, kind="creature")))
             return _array(items)
+        if routine == SET_PLOT_GIVER:
+            return _int(0)
         if routine == BEGIN_CONVERSATION:
             def _tag(value: Value) -> str:
                 return value.data.tag if value.kind == TYPE_OBJECT and isinstance(value.data, ObjectRef) else ""
@@ -1255,7 +1273,8 @@ class Machine:
                 arguments[1].data, (int, float)) else -1
             self._set_object_field(target, "team_id", team)
             return _int(0)
-        if routine == SET_CREATURE_PROPERTY:
+        if routine in (SET_CREATURE_PROPERTY, SET_CREATURE_GORE_LEVEL, SET_PLACEABLE_STATE,
+                       COMMAND_MOVE_TO_OBJECT):
             return _int(0)
         if routine == GET_LOW_RES_TIMER:
             return _int(0)

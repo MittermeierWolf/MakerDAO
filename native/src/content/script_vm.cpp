@@ -23,6 +23,8 @@ namespace dao::content {
 namespace {
 
 constexpr std::uint16_t kGetCurrentEvent = 108;
+constexpr std::uint16_t kGetCurrentScriptName = 145;
+constexpr std::uint16_t kGetCurrentScriptResource = 308;
 constexpr std::uint16_t kGetEventCreator = 109;
 constexpr std::uint16_t kGetEventType = 111;
 constexpr std::uint16_t kIsFollower = 129;
@@ -105,6 +107,8 @@ constexpr std::uint16_t kGetDebugHelpersEnabled = 331;
 constexpr std::uint16_t kUtGetNearestObjectByTag = 360;
 constexpr std::uint16_t kGetNearestObjectsByTag = 435;
 constexpr std::uint16_t kGetPartyList = 504;
+constexpr std::uint16_t kGetPartyPoolList = 395;
+constexpr std::uint16_t kSetPlotGiver = 751;
 constexpr std::uint16_t kDoAutoSave = 513;
 constexpr std::uint16_t kClearAllCommands = 538;
 constexpr std::uint16_t kGetCommandType = 541;
@@ -146,6 +150,9 @@ constexpr std::uint16_t kGetNearestObjectsByGroup = 436;
 constexpr std::uint16_t kGetNearestObjectsByHostility = 127;
 constexpr std::uint16_t kClearAmbientDialogs = 626;
 constexpr std::uint16_t kSetCreatureProperty = 740;
+constexpr std::uint16_t kSetCreatureGoreLevel = 720;
+constexpr std::uint16_t kSetPlaceableState = 287;
+constexpr std::uint16_t kCommandMoveToObject = 560;
 constexpr std::uint16_t kGetFollowerState = 399;
 constexpr std::uint16_t kSetFollowerState = 706;
 constexpr std::uint16_t kGetFollowerSubState = 400;
@@ -1354,6 +1361,22 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     result_.dispatched.push_back(std::move(event));
     return make_int(1);
   }
+  if (routine == kGetCurrentScriptName || routine == kGetCurrentScriptResource) {
+    // CVirtualMachineCommands::GETCURRENTSCRIPTNAME (0x00654D40) pushes
+    // scripts[nestingLevel].name; GETCURRENTSCRIPTRESOURCE appends .ncs.
+    std::string base = script_.path;
+    const auto slash = base.find_last_of("/\\");
+    if (slash != std::string::npos) {
+      base = base.substr(slash + 1);
+    }
+    if (base.size() > 4 && base.substr(base.size() - 4) == ".ncs") {
+      base.resize(base.size() - 4);
+    }
+    if (routine == kGetCurrentScriptResource) {
+      base += ".ncs";
+    }
+    return make_text(base);
+  }
   if (routine == kGetCurrentEvent) {
     GameEvent event;
     if (event_.has_value()) {
@@ -1697,7 +1720,7 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       routine == kGetNearestObjectsByHostility || routine == kGetNearestObjectsByTag) {
     return nearest_objects(routine, arguments);
   }
-  if (routine == kGetPartyList) {
+  if (routine == kGetPartyList || routine == kGetPartyPoolList) {
     std::vector<Value> items;
     if (!state_.hero_tag.empty()) {
       items.push_back(make_object(ObjectRef{state_.hero_tag, "creature"}));
@@ -1939,7 +1962,9 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       routine == kCommandWait || routine == kCommandMoveToLocation || routine == kDoAutoSave ||
       routine == kClearAllCommands || routine == kRevealCurrentMap ||
       routine == kSetObjectInteractive || routine == kWarning || routine == kSetCommandFloat ||
-      routine == kAddCommand || routine == kSetAiLevel || routine == kSetCreatureProperty) {
+      routine == kAddCommand || routine == kSetAiLevel || routine == kSetCreatureProperty ||
+      routine == kSetCreatureGoreLevel || routine == kSetPlaceableState ||
+      routine == kCommandMoveToObject || routine == kSetPlotGiver) {
     return make_int(0);
   }
   if (routine == kGetArraySize) {

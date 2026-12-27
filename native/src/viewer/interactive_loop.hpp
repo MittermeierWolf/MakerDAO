@@ -401,6 +401,16 @@ void run_interactive_event_loop(Context& ctx) {
   double controlled_attack_cooldown = 0.0;
   std::map<std::string, double> hostile_attack_cooldowns;
   bool combat_defeat_logged = false;
+  bool dog_sniff_started = false;
+  struct ServantMove {
+    std::string tag;
+    std::array<double, 2> target{0.0, 0.0};
+    std::vector<std::array<double, 2>> path;
+    std::size_t next_waypoint = 0;
+    bool logged = false;
+  };
+  std::vector<ServantMove> servant_moves;
+  bool servant_moves_initialized = false;
   const auto issue_attack_order = [&](const dao::world::AreaObject& target) -> bool {
     if (!target.tag.has_value() || target.kind != "creature") {
       return false;
@@ -970,7 +980,12 @@ void run_interactive_event_loop(Context& ctx) {
             }
           } else if (event.type == SDL_MOUSEBUTTONDOWN &&
                      event.button.button == SDL_BUTTON_LEFT && !ctx.dialogue.active()) {
-            interact_requested = true;
+            if (!ctx.fly_mode && ctx.hovered_creature != nullptr &&
+                is_hostile_object(*ctx.hovered_creature)) {
+              issue_attack_order(*ctx.hovered_creature);
+            } else {
+              interact_requested = true;
+            }
           } else if (event.type == SDL_MOUSEBUTTONUP &&
                      event.button.button == SDL_BUTTON_RIGHT) {
             ctx.mouse_look = false;
@@ -2880,6 +2895,37 @@ void run_interactive_event_loop(Context& ctx) {
               } else {
                 const double distance = std::hypot(
                     target->position[0] - ctx.player_x, target->position[1] - ctx.player_y);
+                if (distance > kMeleeReach && ctx.walk_body && ctx.walk_body->character) {
+                  const double dir_x = (target->position[0] - ctx.player_x) / distance;
+                  const double dir_y = (target->position[1] - ctx.player_y) / distance;
+                  const double speed = ctx.jogging ? ctx.player_body.jog_speed
+                                                   : ctx.player_body.walk_speed;
+                  const double step = std::min(distance - kMeleeReach + 0.15, speed * dt);
+                  if (step > 1e-5) {
+                    const auto before = ctx.walk_body->character->position();
+                    const auto after = ctx.walk_body->character->move(
+                        {dir_x, dir_y, 0.0}, speed, step / speed);
+                    if (std::hypot(after[0] - before[0], after[1] - before[1]) > 1e-4) {
+                      ctx.player_x = after[0];
+                      ctx.player_y = after[1];
+                      ctx.player_z = after[2];
+                      ctx.player_yaw = std::atan2(-dir_x, dir_y);
+                      ctx.player_moving = true;
+                      if (!ctx.controlled_tag.empty()) {
+                        for (auto& object : ctx.area.objects) {
+                          if (object.kind == "creature" && object.tag.has_value() &&
+                              lower_text(*object.tag) == ctx.controlled_tag) {
+                            object.position = {ctx.player_x, ctx.player_y, ctx.player_z};
+                            const double half_yaw = 0.5 * ctx.player_yaw;
+                            object.orientation = {0.0, 0.0, std::sin(half_yaw),
+                                                  std::cos(half_yaw)};
+                            break;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
                 if (distance <= kMeleeReach && controlled_attack_cooldown <= 0.0) {
                   const int max_hp = std::max(1, target->max_health.value_or(1));
                   const int before = target->health.value_or(max_hp);
@@ -2935,6 +2981,142 @@ void run_interactive_event_loop(Context& ctx) {
                   std::printf("combat: %s defeated\n", controlled_name().c_str());
                   std::fflush(stdout);
                 }
+              }
+            }
+          }
+          // Story triggers for the Highever kitchen larder (bhn100pt_cook):
+          // agreeing to fetch the dog (flag 4) moves the two kitchen servants
+          // to their waypoints and auto-starts the dog sniff conversation when
+          // the controlled character enters the larder.
+          if (!ctx.dialogue.active() && !ctx.dialogue_cut_active &&
+              !ctx.dialogue_camera_active && !ctx.script_cut_playback && !ctx.cut_playback &&
+              ctx.plot_state != nullptr) {
+            constexpr const char* kCookPlot = "A56E106980F44CBDA8E24F9696EDB6B8";
+            const bool cook_agreed = ctx.plot_state->get_flag(kCookPlot, 4);
+            if (cook_agreed && !servant_moves_initialized) {
+              servant_moves_initialized = true;
+              const auto waypoint_position = [&](const std::string& tag)
+                  -> std::optional<std::array<double, 2>> {
+                for (const auto& object : ctx.area.objects) {
+                  if (object.kind == "waypoint" && object.tag.has_value() &&
+                      lower_text(*object.tag) == tag) {
+                    return std::array<double, 2>{object.position[0], object.position[1]};
+                  }
+                }
+                return std::nullopt;
+              };
+              for (const auto& [servant, waypoint] :
+                   {std::pair<std::string, std::string>{"bhn100cr_kitchen_servant_f",
+                                                        "bhn100wp_servantf"},
+                    std::pair<std::string, std::string>{"bhn100cr_kitchen_servant_m",
+                                                        "bhn100wp_servantm"}}) {
+                const auto target = waypoint_position(waypoint);
+                if (!target) {
+                  continue;
+                }
+                const dao::world::AreaObject* creature = nullptr;
+                for (const auto& object : ctx.area.objects) {
+                  if (object.kind == "creature" && object.tag.has_value() &&
+                      lower_text(*object.tag) == servant) {
+                    creature = &object;
+                    break;
+                  }
+                }
+                if (creature == nullptr) {
+                  continue;
+                }
+                ServantMove move;
+                move.tag = servant;
+                move.target = *target;
+                if (ctx.navigation) {
+                  try {
+                    const auto start =
+                        nearest_walkable_nav_point(*ctx.navigation, creature->position[0],
+                                                   creature->position[1]);
+                    const auto goal = nearest_walkable_nav_point(
+                        *ctx.navigation, (*target)[0], (*target)[1]);
+                    if (start && goal) {
+                      const auto path = dao::world::find_path(
+                          *ctx.navigation, (*start)[0], (*start)[1], (*goal)[0], (*goal)[1]);
+                      if (path) {
+                        for (const auto& cell : path->cells) {
+                          move.path.push_back(
+                              ctx.navigation->cell_center(cell.first, cell.second));
+                        }
+                      }
+                    }
+                  } catch (const dao::world::NavGridError&) {
+                    move.path.clear();
+                  }
+                }
+                if (move.path.empty()) {
+                  move.path.push_back(*target);
+                }
+                move.next_waypoint = 0;
+                std::printf("servant: %s -> %s\n", servant.c_str(), waypoint.c_str());
+                std::fflush(stdout);
+                servant_moves.push_back(std::move(move));
+              }
+            }
+            for (auto& move : servant_moves) {
+              if (move.next_waypoint >= move.path.size()) {
+                continue;
+              }
+              dao::world::AreaObject* creature = nullptr;
+              for (auto& object : ctx.area.objects) {
+                if (object.kind == "creature" && object.tag.has_value() &&
+                    lower_text(*object.tag) == move.tag) {
+                  creature = &object;
+                  break;
+                }
+              }
+              if (creature == nullptr) {
+                continue;
+              }
+              const auto waypoint = move.path[move.next_waypoint];
+              const double dx = waypoint[0] - creature->position[0];
+              const double dy = waypoint[1] - creature->position[1];
+              const double distance = std::hypot(dx, dy);
+              if (distance <= 0.30) {
+                ++move.next_waypoint;
+                continue;
+              }
+              const double speed = 1.2;
+              const double step = std::min(distance, speed * dt);
+              const double dir_x = dx / distance;
+              const double dir_y = dy / distance;
+              creature->position[0] += dir_x * step;
+              creature->position[1] += dir_y * step;
+              const double yaw = std::atan2(-dir_x, dir_y);
+              const double half_yaw = 0.5 * yaw;
+              creature->orientation = {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)};
+              for (auto& body : ctx.animated_actors) {
+                if (body != nullptr && lower_text(body->source_tag) == move.tag) {
+                  body->home_world = Mat4::multiply(
+                      y_up_to_z_up(),
+                      dao::render::placement_matrix(creature->position, creature->orientation));
+                  body->world = body->home_world;
+                  break;
+                }
+              }
+            }
+            if (cook_agreed && !dog_sniff_started && !ctx.dialogue.active() &&
+                ctx.plot_state->followers.count("gen00fl_dog") == 0) {
+              dao::world::AreaObject* dog = nullptr;
+              for (auto& object : ctx.area.objects) {
+                if (object.kind == "creature" && object.tag.has_value() &&
+                    lower_text(*object.tag) == "gen00fl_dog") {
+                  dog = &object;
+                  break;
+                }
+              }
+              if (dog != nullptr &&
+                  std::hypot(dog->position[0] - ctx.player_x, dog->position[1] - ctx.player_y) <
+                      7.5) {
+                ctx.start_talk_with(*dog);
+                dog_sniff_started = true;
+                std::printf("storage: dog sniff conversation auto-started\n");
+                std::fflush(stdout);
               }
             }
           }
