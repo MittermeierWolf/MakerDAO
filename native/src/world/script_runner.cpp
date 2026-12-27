@@ -13,6 +13,7 @@
 
 #include "dao/content/ncs.hpp"
 #include "dao/content/script_vm.hpp"
+#include "dao/gff3/gff3.hpp"
 #include "dao/world/area_objects.hpp"
 
 namespace dao::world {
@@ -97,6 +98,12 @@ ScriptRunReport run_named_script(const content::ResourceManager& manager,
       report.result.halted = "error";
       report.error = error.what();
     }
+    for (const auto& dispatched : report.result.dispatched) {
+      if (dispatched.event_type == "command_start_conversation" && !dispatched.target_tag.empty()) {
+        report.result.conversations.push_back(
+            content::ConversationRequest{"", dispatched.target_tag, dispatched.string1});
+      }
+    }
     state.module_variables = machine.state().module_variables;
     state.followers = machine.state().followers;
     state.group_hostility = machine.state().group_hostility;
@@ -167,6 +174,78 @@ void apply_save_group_hostility(content::GameState& state, const content::SaveGa
       state.set_group_hostility(row.group_id, hostile, true);
     }
   }
+}
+
+std::size_t apply_module_group_hostility(content::GameState& state,
+                                         const content::ResourceManager& manager,
+                                         std::string_view module_name) {
+  std::vector<std::string> candidates;
+  if (!module_name.empty()) {
+    candidates.push_back(std::string(module_name) + ".ifo");
+  }
+  candidates.emplace_back("campaign.ifo");
+  candidates.emplace_back("module.ifo");
+  for (const auto& candidate : candidates) {
+    const auto resolution = manager.resolve(candidate);
+    if (resolution.missing()) {
+      continue;
+    }
+    try {
+      const auto bytes = manager.read_resolution(resolution);
+      const auto document = dao::gff3::parse_gff3(bytes, candidate);
+      if (!document.root) {
+        continue;
+      }
+      const auto* master = document.root->find("GroupMasterlist");
+      if (master == nullptr) {
+        continue;
+      }
+      const auto* rows = std::get_if<std::vector<dao::gff3::StructPtr>>(&master->value.storage);
+      if (rows == nullptr) {
+        continue;
+      }
+      state.group_hostility.clear();
+      std::size_t pairs = 0;
+      for (const auto& row : *rows) {
+        if (!row) {
+          continue;
+        }
+        std::int32_t group = 0;
+        if (const auto* group_field = row->find("GroupID"); group_field != nullptr) {
+          if (const auto* number = std::get_if<std::int64_t>(&group_field->value.storage);
+              number != nullptr) {
+            group = static_cast<std::int32_t>(*number);
+          }
+        }
+        const auto* hostiles = row->find("GroupList");
+        if (hostiles == nullptr) {
+          continue;
+        }
+        if (const auto* entries =
+                std::get_if<std::vector<dao::gff3::StructPtr>>(&hostiles->value.storage);
+            entries != nullptr) {
+          for (const auto& entry : *entries) {
+            if (!entry) {
+              continue;
+            }
+            const auto* hostile_field = entry->find("GroupHostile");
+            if (hostile_field == nullptr) {
+              continue;
+            }
+            if (const auto* number = std::get_if<std::int64_t>(&hostile_field->value.storage);
+                number != nullptr) {
+              state.set_group_hostility(group, static_cast<std::int32_t>(*number), true);
+              ++pairs;
+            }
+          }
+        }
+      }
+      return pairs;
+    } catch (const std::exception&) {
+      continue;
+    }
+  }
+  return 0;
 }
 
 ScriptRunReport run_area_event_script(

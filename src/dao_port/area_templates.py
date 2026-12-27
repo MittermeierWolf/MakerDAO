@@ -74,6 +74,8 @@ class AreaTemplate:
     rank: int | None = None
     group_id: int | None = None
     team_id: int | None = None
+    health: int | None = None
+    max_health: int | None = None
 
 
 @dataclass(frozen=True)
@@ -213,6 +215,56 @@ def _locstring(root: Struct3, label: str) -> dict[str, object] | None:
     return field.value
 
 
+def _number(root: Struct3, label: str) -> float | None:
+    field = root.fields.get(label)
+    if field is None:
+        return None
+    if isinstance(field.value, int) and not isinstance(field.value, bool):
+        return float(field.value)
+    if isinstance(field.value, float):
+        return field.value
+    return None
+
+
+def _creature_template_health(root: Struct3, file_type: str) -> tuple[int, int] | None:
+    """Derive (current, max) health from a UTC PropertyList.
+
+    ``properties.gda`` defines Health (index 7) as a depletable property with
+    minimum 1, default base 1, and engineLink 6 = Formula_Health
+    (``max(Constitution - 10, 0) * 5``). A template PropertyList normally only
+    lists ``Index`` rows; explicit Base/Modifier/Current override the defaults.
+    """
+    if file_type != "UTC":
+        return None
+    base: dict[int, float] = {}
+    modifier: dict[int, float] = {}
+    current: dict[int, float] = {}
+    properties = root.fields.get("PropertyList")
+    entries = properties.value if properties is not None and isinstance(properties.value, list) else []
+    for entry in entries:
+        if not isinstance(entry, Struct3):
+            continue
+        index = _int(entry, "Index")
+        if index is None:
+            continue
+        value = _number(entry, "Base")
+        if value is not None:
+            base[index] = value
+        value = _number(entry, "Modifier")
+        if value is not None:
+            modifier[index] = value
+        value = _number(entry, "Current")
+        if value is not None:
+            current[index] = value
+    constitution = base.get(6, 0.0) + modifier.get(6, 0.0)
+    derived = max(constitution - 10.0, 0.0) * 5.0
+    health_base = base.get(7, 1.0)
+    health_modifier = modifier.get(7, 0.0)
+    max_health = health_base + health_modifier + derived
+    health = current.get(7, max_health)
+    return int(round(health)), int(round(max_health))
+
+
 def read_area_template_bytes(
     data: bytes,
     source: str | Path | None = None,
@@ -241,6 +293,7 @@ def read_area_template_bytes(
         )
 
     root = document.root
+    health_fields = _creature_template_health(root, document.file_type)
     return AreaTemplate(
         source=source_path,
         resource_name=resource_name,
@@ -258,6 +311,8 @@ def read_area_template_bytes(
         rank=_int(root, "Rank"),
         group_id=_int(root, "GroupId"),
         team_id=_int(root, "TeamId"),
+        health=health_fields[0] if health_fields is not None else None,
+        max_health=health_fields[1] if health_fields is not None else None,
     )
 
 

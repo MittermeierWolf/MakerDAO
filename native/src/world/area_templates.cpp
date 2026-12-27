@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -93,6 +94,59 @@ using dao::hash::Fnv1a64;
     return static_cast<std::int32_t>(*value);
   }
   return std::nullopt;
+}
+
+[[nodiscard]] std::optional<double> number_field(const Struct3& root, std::string_view label) {
+  const auto* field = find_field(root, label);
+  if (field == nullptr) {
+    return std::nullopt;
+  }
+  if (const auto* value = std::get_if<std::int64_t>(&field->value.storage)) {
+    return static_cast<double>(*value);
+  }
+  if (const auto* value = std::get_if<double>(&field->value.storage)) {
+    return *value;
+  }
+  return std::nullopt;
+}
+
+[[nodiscard]] std::optional<std::pair<std::int32_t, std::int32_t>> creature_template_health(
+    const Struct3& root) {
+  std::map<std::int32_t, double> base;
+  std::map<std::int32_t, double> modifier;
+  std::map<std::int32_t, double> current;
+  if (const auto* properties = find_field(root, "PropertyList"); properties != nullptr) {
+    if (const auto* entries = std::get_if<std::vector<StructPtr>>(&properties->value.storage);
+        entries != nullptr) {
+      for (const auto& entry : *entries) {
+        if (!entry) {
+          continue;
+        }
+        const auto index = int_field(*entry, "Index");
+        if (!index.has_value()) {
+          continue;
+        }
+        if (const auto value = number_field(*entry, "Base"); value.has_value()) {
+          base[*index] = *value;
+        }
+        if (const auto value = number_field(*entry, "Modifier"); value.has_value()) {
+          modifier[*index] = *value;
+        }
+        if (const auto value = number_field(*entry, "Current"); value.has_value()) {
+          current[*index] = *value;
+        }
+      }
+    }
+  }
+  const double constitution =
+      (base.contains(6) ? base[6] : 0.0) + (modifier.contains(6) ? modifier[6] : 0.0);
+  const double derived = std::max(constitution - 10.0, 0.0) * 5.0;
+  const double health_base = base.contains(7) ? base[7] : 1.0;
+  const double health_modifier = modifier.contains(7) ? modifier[7] : 0.0;
+  const double max_health = health_base + health_modifier + derived;
+  const double health = current.contains(7) ? current[7] : max_health;
+  return std::pair<std::int32_t, std::int32_t>{static_cast<std::int32_t>(std::lround(health)),
+                                               static_cast<std::int32_t>(std::lround(max_health))};
 }
 
 void hash_struct(Fnv1a64& hasher, const Struct3& value, std::set<std::uint32_t>& active);
@@ -202,6 +256,12 @@ AreaTemplate read_area_template_bytes(std::span<const std::byte> data, std::file
   result.rank = int_field(*result.root, "Rank");
   result.group_id = int_field(*result.root, "GroupId");
   result.team_id = int_field(*result.root, "TeamId");
+  if (result.file_type == "UTC") {
+    if (const auto health = creature_template_health(*result.root); health.has_value()) {
+      result.health = health->first;
+      result.max_health = health->second;
+    }
+  }
   return result;
 }
 
@@ -231,6 +291,11 @@ std::size_t apply_area_template_script_metadata(AreaObjects& area,
     }
     if (value.team_id.has_value()) {
       object.team_id = *value.team_id;
+      updated = true;
+    }
+    if (object.kind == "creature" && value.max_health.has_value()) {
+      object.health = value.health.value_or(*value.max_health);
+      object.max_health = *value.max_health;
       updated = true;
     }
     if (updated) {

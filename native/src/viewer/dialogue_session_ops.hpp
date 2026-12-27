@@ -41,7 +41,7 @@ struct DialogueSessionState {
   const std::vector<const AreaObject*>& creatures;
   double& player_x;
   double& player_y;
-  std::vector<std::string>& pending_opening_talks;
+  std::vector<std::pair<std::string, std::string>>& pending_opening_talks;
   bool& suppress_player_body;
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
   std::unique_ptr<VoiceAudioOutput>& cut_audio;

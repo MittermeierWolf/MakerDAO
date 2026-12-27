@@ -20,10 +20,10 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-27 after phase 89)
+## Current numbers (verified 2026-12-27 after phase 90)
 
-- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 50/50 (~0.8 s, includes `journal-menu`, `party-formation` and `script-runner`).
-- Python oracle: `.venv/bin/pytest -q`: 512 passed, 17 skipped (~6.2 s).
+- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 50/50 (~0.9 s, includes `journal-menu`, `party-formation`, `script-runner`).
+- Python oracle: `.venv/bin/pytest -q`: 513 passed, 17 skipped (~6.3 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -221,7 +221,8 @@ pause menu) and remain documented in the phase files.
   `docs/native/phase-86-trigger-active-save.md`,
   `docs/native/phase-87-script-team-filters-dialogue.md`,
   `docs/native/phase-88-follower-formation-and-capsule-avoidance.md`,
-  `docs/native/phase-89-runtime-script-state.md` and
+  `docs/native/phase-89-runtime-script-state.md`,
+  `docs/native/phase-90-template-health-module-hostility-queued-talks.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`,
   `docs/reverse-engineering/phase-75-content-offers.md`,
   `docs/reverse-engineering/phase-76-prc-layout.md`,
@@ -237,18 +238,18 @@ pause menu) and remain documented in the phase files.
   `docs/reverse-engineering/phase-86-trigger-active-save.md`,
   `docs/reverse-engineering/phase-87-script-team-filters-dialogue.md`,
   `docs/reverse-engineering/phase-88-follower-formation-and-capsule-avoidance.md`,
-  `docs/reverse-engineering/phase-89-runtime-script-state.md`.
+  `docs/reverse-engineering/phase-89-runtime-script-state.md`,
+  `docs/reverse-engineering/phase-90-template-health-module-hostility-queued-talks.md`.
 
 ## Next Move
 
-1. Finish template runtime state: derive creature health for unsaved area
-   objects from creature class/rank template data (so `ObjectState.alive` is
-   right in new games), add new-game module `GroupMasterlist` loading, and
-   queue dialogue-action `CommandStartConversation` requests.
-2. Follower polish follow-ups: active-companion selection/switching in the
+1. Follower polish follow-ups: active-companion selection/switching in the
    viewer, `formationSide` flip / arrival and tight formation tables, true
    capsule collision against the hero/companions, and dynamic nav-grid updates
    for doors.
+2. Remaining script/runtime follow-ups: queue plot-flag script conversation
+   requests from the startup plot hook, model rank/level-derived stat scaling
+   for fresh creatures, and add room/stealth-based perception.
 
 ## Open divergences and known gaps
 
@@ -304,10 +305,14 @@ and next checks. Additional open items:
   `TeamId`, saved creature health into `ObjectState.alive`, geometric 60 m
   creature perception, saved `GroupMasterlist` hostility into a persistent
   viewer `GameState`, and executes trigger/placeable
-  `CommandStartConversation` requests. Still open: unsaved-creature health
-  derivation, new-game module `GroupMasterlist` source, room/stealth perception
-  and queued dialogue-action conversation requests; group-hostility patch
-  cannot add field 16450 to base saves lacking it.
+  `CommandStartConversation` requests. Phase 90 adds UTC template health
+  derivation (PropertyList index 7 default 1 + Constitution formula), a generic
+  module IFO `GroupMasterlist` loader (no `.ifo` resource is exposed by the
+  retail install), and queued post-conversation talk requests with dialog
+  overrides from dialogue, area, module-start and cut-end scripts. Still open:
+  rank/level stat scaling for fresh creatures, room/stealth perception, and
+  plot-flag script conversation queuing; group-hostility patch cannot add field
+  16450 to base saves lacking it.
 - Gameplay labels: Dalish/City intro cuts and opening talks are wired (phase
   59); non-cut `HasVO` from the VO bank is not read; participant ambient pattern
   restore, facial/lipsync participant state and action-clip continuity across
@@ -327,9 +332,9 @@ and next checks. Additional open items:
   CRS1 stats struct (16209), parsed and patchable now (phase 67); from-scratch
   saves now emit the real 16209 stats layout with a health property entry
   (phase 68), and viewer loaded saves now use that health for
-  `ObjectState.alive` (phase 89), while from-scratch snapshots still start
-  unsaved live creatures at 0/0 until the creature-template stat source is
-  wired; runtime journal/codex/destination
+  `ObjectState.alive` (phase 89), while from-scratch snapshots now seed
+  template-derived default health (1 for ordinary UTC templates; phase 90)
+  until rank/level scaling is wired; runtime journal/codex/destination
   side effects of `SetPlotFlag`/`SetStoryPlot` are modelled (phase 65),
   from-scratch saves serialize/restore active and completed journal entries
   (phase 66), patch saves resize journal/unread strings and lists by appending

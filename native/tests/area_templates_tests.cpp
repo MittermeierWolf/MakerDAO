@@ -24,7 +24,6 @@ using dao::world::AreaObject;
 using dao::world::AreaObjects;
 using dao::world::AreaTemplateError;
 
-
 void put_u32(Bytes& data, std::size_t offset, std::uint32_t value) {
   for (std::size_t index = 0; index < 4; ++index) {
     data[offset + index] = static_cast<std::byte>((value >> (index * 8)) & 0xFF);
@@ -91,8 +90,7 @@ Bytes build_template(std::string_view file_type = "UTC") {
   put_u32(data, kStructOffset + 4, 0);
   put_u32(data, kStructOffset + 8, 3);
 
-  const std::uint32_t fields[] = {11, 0, resref_offset, 10, 1, tag_offset, 12, 2,
-                                  loc_name_offset};
+  const std::uint32_t fields[] = {11, 0, resref_offset, 10, 1, tag_offset, 12, 2, loc_name_offset};
   for (std::size_t index = 0; index < 9; ++index) {
     put_u32(data, kFieldOffset + index * 4, fields[index]);
   }
@@ -195,9 +193,9 @@ void test_binds_area_objects_and_deduplicates_resources() {
   }
 
   std::map<std::string, std::vector<ResourceCandidate>> index;
-  index["sample_creature.utc"].push_back(candidate(
-      "sample_creature.utc", container.generic_string(), "V2.0",
-      static_cast<std::uint32_t>(payload.size())));
+  index["sample_creature.utc"].push_back(candidate("sample_creature.utc",
+                                                   container.generic_string(), "V2.0",
+                                                   static_cast<std::uint32_t>(payload.size())));
   index["protected.utc"].push_back(
       candidate("protected.utc", "Addins/test/data/a.erf", "V2.2", 40));
   dao::content::ResourceManager manager(root, index);
@@ -233,6 +231,8 @@ void test_binds_area_objects_and_deduplicates_resources() {
   CHECK(result.counts.at("resolved") == 2);
   CHECK(result.counts.at("protected_v22") == 1);
   CHECK(result.templates[0].value.tag.value() == "sample_tag");
+  CHECK(result.templates[0].value.health == 1);
+  CHECK(result.templates[0].value.max_health == 1);
 
   fs::remove_all(root, error);
 }
@@ -259,12 +259,11 @@ void test_resolves_template_references() {
 
   const auto references = dao::world::resolve_template_references(manager, value);
   CHECK(references.size() == 3);
-  const auto find_reference = [&references](std::string_view field)
-      -> const dao::world::TemplateReferenceResolution& {
-    const auto found = std::find_if(references.begin(), references.end(),
-                                    [field](const auto& reference) {
-                                      return reference.field == field;
-                                    });
+  const auto find_reference =
+      [&references](std::string_view field) -> const dao::world::TemplateReferenceResolution& {
+    const auto found =
+        std::find_if(references.begin(), references.end(),
+                     [field](const auto& reference) { return reference.field == field; });
     CHECK(found != references.end());
     return *found;
   };

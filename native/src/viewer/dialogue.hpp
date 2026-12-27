@@ -67,6 +67,9 @@ struct Dialogue {
   /// Persistent viewer runtime state and placed objects for script actions.
   dao::content::GameState* script_state = nullptr;
   std::vector<dao::content::ObjectState>* script_objects = nullptr;
+  /// CommandStartConversation/BeginConversation requests issued by line/end
+  /// script actions, executed after this conversation closes.
+  std::vector<dao::content::ConversationRequest> queued_conversations;
   std::int32_t last_action_node = -1;
   bool open = false;
 

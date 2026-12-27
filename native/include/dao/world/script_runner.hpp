@@ -39,6 +39,14 @@ void refresh_area_script_objects(const AreaObjects& area,
 /// ``SavegameGroupList`` (field 16450) rows.
 void apply_save_group_hostility(content::GameState& state, const content::SaveGame& save);
 
+/// Seed group hostility from a module IFO's GFF3 ``GroupMasterlist`` (the
+/// engine's ``GroupHostility::LoadMasterlist``). Tries ``<module>.ifo``,
+/// ``campaign.ifo`` and ``module.ifo``; returns the number of hostile pairs
+/// seeded (0 when no IFO resource is present in this installation).
+std::size_t apply_module_group_hostility(content::GameState& state,
+                                         const content::ResourceManager& manager,
+                                         std::string_view module_name = {});
+
 /// Run any compiled script resource through the VM. ``state`` is updated with
 /// module locals the script wrote (cut caller locals survive across scripts).
 ScriptRunReport run_named_script(const content::ResourceManager& manager,

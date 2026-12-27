@@ -159,6 +159,14 @@ void session_close_conversation(DialogueSessionState& state) {
     apply_dialog_plot_action(dialogue, dialogue.file.end_plot_guid, dialogue.file.end_plot_flag,
                              dialogue.file.end_plot_test, dialogue.file.end_script, "end action");
   }
+  for (const auto& conversation : dialogue.queued_conversations) {
+    const std::string tag =
+        !conversation.target.empty() ? conversation.target : conversation.initiator;
+    if (!tag.empty()) {
+      state.pending_opening_talks.emplace_back(tag, conversation.dialog);
+    }
+  }
+  dialogue.queued_conversations.clear();
   dialogue_camera_active = false;
   dialogue_cut_ended = false;
   suppress_player_body = false;
@@ -372,8 +380,10 @@ bool session_start_next_opening_talk(DialogueSessionState& state) {
     return session_start_talk_with(state, object, conv);
   };
   while (!pending_opening_talks.empty()) {
-    const std::string tag = pending_opening_talks.front();
+    const auto pending = pending_opening_talks.front();
     pending_opening_talks.erase(pending_opening_talks.begin());
+    const std::string& tag = pending.first;
+    const std::string& dialog_override = pending.second;
     const AreaObject* opening_object = nullptr;
     for (const auto* candidate : creatures) {
       if (candidate != nullptr && candidate->tag.has_value() &&
@@ -383,9 +393,10 @@ bool session_start_next_opening_talk(DialogueSessionState& state) {
       }
     }
     if (opening_object != nullptr) {
-      std::printf("opening talk: auto-starting %s\n", tag.c_str());
+      std::printf("opening talk: auto-starting %s%s%s\n", tag.c_str(),
+                  dialog_override.empty() ? "" : " dialog=", dialog_override.c_str());
       std::fflush(stdout);
-      start_talk_with(*opening_object);
+      start_talk_with(*opening_object, dialog_override);
       return true;
     }
     std::printf("opening talk: no creature tagged %s\n", tag.c_str());

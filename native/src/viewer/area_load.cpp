@@ -83,8 +83,10 @@ AreaLoadOutput prepare_area_objects(AreaLoadInput& input) {
       object.position = saved.position;
       object.orientation = saved.orientation;
       object.active = saved.active;
-      object.health = saved.health;
-      object.max_health = saved.max_health;
+      if (saved.max_health > 0 || saved.health > 0) {
+        object.health = saved.health;
+        object.max_health = saved.max_health;
+      }
       if (!object.group.has_value()) {
         object.group = saved.group_id;
       }

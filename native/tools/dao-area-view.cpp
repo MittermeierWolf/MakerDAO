@@ -210,6 +210,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   script_state->hero_tag = player_template;
   script_state->plots = plot_state;
   script_state->module_variables = module_variables;
+  const std::size_t module_hostility_pairs =
+      dao::world::apply_module_group_hostility(*script_state, manager, "campaign");
+  if (module_hostility_pairs > 0) {
+    std::printf("script: module GroupMasterlist seeded %zu hostile pairs\n",
+                module_hostility_pairs);
+  }
   if (loaded_save.has_value()) {
     dao::world::apply_save_group_hostility(*script_state, *loaded_save);
   }
@@ -1106,7 +1112,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       bool dialogue_callback_pending = false;
       double dialogue_reveal_at = -1.0;
       double dialogue_ui_time = 0.0;
-      std::vector<std::string> pending_opening_talks = opening_talk_tags;
+      std::vector<std::pair<std::string, std::string>> pending_opening_talks;
+      for (const auto& tag : opening_talk_tags) {
+        pending_opening_talks.emplace_back(tag, std::string());
+      }
       dialogue.script_manager = &manager;
       dialogue.script_module = area_name;
       dialogue.script_hero_tag = "PLAYER";
@@ -1124,6 +1133,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                     module_script.result.writes.size(), module_script.result.cut_requests.size());
         if (!module_script.error.empty()) {
           std::printf("script: module start error %s\n", module_script.error.c_str());
+        }
+        for (const auto& conversation : module_script.result.conversations) {
+          std::printf("script: module start conversation %s -> %s dialogs='%s'\n",
+                      conversation.initiator.c_str(), conversation.target.c_str(),
+                      conversation.dialog.c_str());
+          if (!conversation.target.empty()) {
+            const bool queued = std::any_of(
+                pending_opening_talks.begin(), pending_opening_talks.end(),
+                [&](const auto& pending) { return pending.first == conversation.target; });
+            if (!queued) {
+              pending_opening_talks.emplace_back(conversation.target, conversation.dialog);
+            }
+          }
         }
         bool cut_matches = false;
         for (const auto& request : module_script.result.cut_requests) {
@@ -1188,13 +1210,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                         area_script.error.c_str());
           }
           for (const auto& conversation : area_script.result.conversations) {
-            std::printf("script: BeginConversation %s -> %s dialogs='%s'\n",
+            std::printf("script: conversation %s -> %s dialogs='%s'\n",
                         conversation.initiator.c_str(), conversation.target.c_str(),
                         conversation.dialog.c_str());
-            if (!conversation.target.empty() &&
-                std::find(pending_opening_talks.begin(), pending_opening_talks.end(),
-                          conversation.target) == pending_opening_talks.end()) {
-              pending_opening_talks.push_back(conversation.target);
+            if (!conversation.target.empty()) {
+              const bool queued = std::any_of(
+                  pending_opening_talks.begin(), pending_opening_talks.end(),
+                  [&](const auto& pending) { return pending.first == conversation.target; });
+              if (!queued) {
+                pending_opening_talks.emplace_back(conversation.target, conversation.dialog);
+              }
             }
           }
           for (const auto& request : area_script.result.cut_requests) {
@@ -1358,6 +1383,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         for (const auto& write : cut_script.result.writes) {
           std::printf("cut end: script write %s %s\n", write.first.c_str(), write.second.c_str());
+        }
+        for (const auto& conversation : cut_script.result.conversations) {
+          std::printf("cut end: script conversation %s -> %s dialogs='%s'\n",
+                      conversation.initiator.c_str(), conversation.target.c_str(),
+                      conversation.dialog.c_str());
+          if (!conversation.target.empty()) {
+            const bool queued = std::any_of(
+                pending_opening_talks.begin(), pending_opening_talks.end(),
+                [&](const auto& pending) { return pending.first == conversation.target; });
+            if (!queued) {
+              pending_opening_talks.emplace_back(conversation.target, conversation.dialog);
+            }
+          }
         }
         std::fflush(stdout);
       };

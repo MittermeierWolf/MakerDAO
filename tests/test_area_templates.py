@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from gff3_builder import INT, LOCSTRING, RESREF, STRING, build_gff3
+from gff3_builder import INT, LIST, LOCSTRING, RESREF, STRING, build_gff3
 
 from dao_port.area_objects import AreaObject, AreaObjects
 from dao_port.area_templates import (
@@ -73,6 +73,62 @@ def test_template_group_and_team_ids() -> None:
     template = read_area_template_bytes(payload, resource_name="grouped.utc")
     assert template.group_id == 3
     assert template.team_id == -1
+    assert template.health == 1
+    assert template.max_health == 1
+
+
+def test_creature_template_health_from_property_list() -> None:
+    default_payload = build_gff3(
+        "UTC",
+        "V3.2",
+        {
+            "type_id": 0xFFFFFFFF,
+            "fields": [
+                ("TemplateResRef", RESREF, "plain_creature"),
+                (
+                    "PropertyList",
+                    LIST,
+                    [
+                        {
+                            "fields": [
+                                ("Index", INT, 7),
+                            ]
+                        }
+                    ],
+                ),
+            ],
+        },
+    )
+    default_template = read_area_template_bytes(default_payload, resource_name="plain.utc")
+    assert default_template.health == 1
+    assert default_template.max_health == 1
+
+    explicit_payload = build_gff3(
+        "UTC",
+        "V3.2",
+        {
+            "type_id": 0xFFFFFFFF,
+            "fields": [
+                ("TemplateResRef", RESREF, "tough_creature"),
+                (
+                    "PropertyList",
+                    LIST,
+                    [
+                        {
+                            "fields": [
+                                ("Index", INT, 7),
+                                ("Base", INT, 20),
+                                ("Current", INT, 20),
+                            ]
+                        }
+                    ],
+                ),
+            ],
+        },
+    )
+    explicit_template = read_area_template_bytes(explicit_payload, resource_name="tough.utc")
+    assert explicit_template.health == 20
+    assert explicit_template.max_health == 20
 
 
 def test_template_digest_and_summary_cover_the_tree() -> None:

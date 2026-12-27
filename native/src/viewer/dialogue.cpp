@@ -255,6 +255,15 @@ void apply_dialog_plot_action(Dialogue& dialogue, const std::string& plot_guid, 
       std::printf("dialogue %s: script write %s %s\n", phase, write.first.c_str(),
                   write.second.c_str());
     }
+    for (const auto& conversation : report.result.conversations) {
+      const std::string target =
+          !conversation.target.empty() ? conversation.target : conversation.initiator;
+      if (!target.empty()) {
+        std::printf("dialogue %s: script requests conversation -> %s%s%s\n", phase, target.c_str(),
+                    conversation.dialog.empty() ? "" : " dialog=", conversation.dialog.c_str());
+        dialogue.queued_conversations.push_back(conversation);
+      }
+    }
     std::fflush(stdout);
   }
 }

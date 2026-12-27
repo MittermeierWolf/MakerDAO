@@ -44,6 +44,10 @@ struct AreaTemplate {
   /// Creature ``GroupId`` / ``TeamId`` template fields that seed the script VM object state.
   std::optional<std::int32_t> group_id;
   std::optional<std::int32_t> team_id;
+  /// UTC template health derived from ``PropertyList`` index 7 (default base 1
+  /// from ``properties.gda`` plus the Constitution Formula_Health bonus).
+  std::optional<std::int32_t> health;
+  std::optional<std::int32_t> max_health;
 };
 
 /// Existence lookup for one conversation or script resref. The target payload
