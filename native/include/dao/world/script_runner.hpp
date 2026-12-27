@@ -23,6 +23,11 @@ struct ScriptRunReport {
   std::optional<std::uint16_t> routine;
 };
 
+/// Placed area objects in the shape the script VM answers `GetObjectByTag`
+/// and nearest-object queries from: tag/kind/active/position/group plus each
+/// object's own VarTable strings.
+[[nodiscard]] std::vector<content::ObjectState> build_area_script_objects(const AreaObjects& area);
+
 /// Run any compiled script resource through the VM. ``state`` is updated with
 /// module locals the script wrote (cut caller locals survive across scripts).
 ScriptRunReport run_named_script(const content::ResourceManager& manager,
@@ -66,6 +71,7 @@ ScriptRunReport run_plot_flag_script(
     std::string_view area_name, std::string_view hero_tag,
     const std::shared_ptr<content::PlotState>& plots,
     std::map<std::string, content::VariableValue>& module_variables,
-    const content::PlotDefinition& definition, std::int32_t flag, bool value, bool old_value);
+    const content::PlotDefinition& definition, std::int32_t flag, bool value, bool old_value,
+    std::vector<content::ObjectState> area_objects = {});
 
 }  // namespace dao::world

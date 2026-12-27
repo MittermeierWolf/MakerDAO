@@ -190,6 +190,36 @@ IS_PERCEIVING_HOSTILES = 164
 DESTROY_OBJECT = 214
 CLEAR_AMBIENT_DIALOGS = 626
 SET_CREATURE_PROPERTY = 740
+GET_FOLLOWER_STATE = 399
+SET_FOLLOWER_STATE = 706
+GET_FOLLOWER_SUB_STATE = 400
+SET_FOLLOWER_SUB_STATE = 144
+IS_FOLLOWER_LOCKED = 146
+SET_FOLLOWER_LOCKED = 147
+GET_FOLLOW_PARTY_LEADER = 768
+SET_FOLLOW_PARTY_LEADER = 769
+GET_AUTO_LEVEL_UP = 384
+SET_AUTO_LEVEL_UP = 385
+ADJUST_FOLLOWER_APPROVAL = 324
+GET_FOLLOWER_APPROVAL = 622
+SET_FOLLOWER_APPROVAL_ENABLED = 382
+SET_FOLLOWER_APPROVAL_DESCRIPTION = 829
+GET_GROUP_ID = 469
+SET_GROUP_ID = 470
+SET_EVENT_SCRIPT = 122
+END_HEARTBEAT = 343
+IS_PARTY_PERCEIVING_HOSTILES = 165
+SET_TEAM_ID = 806
+SET_CREATURE_RANK = 766
+ENGINE_SET_IMMORTAL = 220
+SET_PLOT = 218
+INIT_HEARTBEAT = 342
+GET_EFFECT_TYPE = 604
+ENGINE_APPLY_EFFECT_ON_OBJECT = 597
+ADD_CREATURE_MONEY = 406
+CREATE_ITEM_ON_OBJECT = 212
+GET_BASE_ITEM_TYPE = 135
+GET_M2DA_RESOURCE = 13
 SET_TRAINING_MODE = 842
 
 #: Engine functions declared ``void``: per the engine's command handlers they leave no
@@ -204,7 +234,11 @@ VOID_ROUTINES = frozenset({
     REVEAL_CURRENT_MAP, SET_OBJECT_INTERACTIVE, WARNING, SET_COMMAND_FLOAT,
     ADD_COMMAND, SET_AI_LEVEL, SET_CREATURE_PROPERTY, PRELOAD_CHARGEN, LOAD_CUTSCENE,
     SET_STORY_PLOT, SET_WORLD_MAP_PRIMARY, SET_PLACEABLE_HEALTH, PRINT_RESOURCE, DESTROY_OBJECT,
-    SET_TRAINING_MODE,
+    SET_TRAINING_MODE, SET_FOLLOWER_STATE, SET_FOLLOWER_SUB_STATE, SET_FOLLOWER_LOCKED,
+    SET_FOLLOW_PARTY_LEADER, SET_AUTO_LEVEL_UP, ADJUST_FOLLOWER_APPROVAL,
+    SET_FOLLOWER_APPROVAL_ENABLED, SET_FOLLOWER_APPROVAL_DESCRIPTION, SET_GROUP_ID,
+    SET_EVENT_SCRIPT, END_HEARTBEAT, SET_TEAM_ID, SET_CREATURE_RANK, ENGINE_SET_IMMORTAL,
+    SET_PLOT, INIT_HEARTBEAT, ENGINE_APPLY_EFFECT_ON_OBJECT, ADD_CREATURE_MONEY,
 })
 
 ROUTINE_NAMES = {
@@ -590,7 +624,8 @@ class Machine:
             resolved = self._object_state(target)
             if resolved is None:
                 return _int(0)
-            return _int(1 if resolved.tag in self.state.followers else 0)
+            return _int(1 if (resolved.tag and (resolved.tag == self.state.hero_tag or
+                                                resolved.tag in self.state.followers)) else 0)
         if routine in (GET_HERO, GET_PARTY_LEADER):
             hero = self.state.hero_tag
             return Value(TYPE_OBJECT, ObjectRef(tag=hero, kind="creature") if hero else ObjectRef())
@@ -1008,10 +1043,50 @@ class Machine:
             return _int(0)
         if routine == GET_LOW_RES_TIMER:
             return _int(0)
-        if routine == 399:  # GetFollowerState
+        if routine == GET_FOLLOWER_STATE:
             target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
             tag = target.data.tag if target.kind == TYPE_OBJECT and isinstance(target.data, ObjectRef) else ""
-            return _int(1 if tag and tag in self.state.followers else 0)
+            return _int(1 if tag and (tag == self.state.hero_tag or tag in self.state.followers) else 0)
+        if routine == SET_FOLLOWER_STATE:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            tag = target.data.tag if target.kind == TYPE_OBJECT and isinstance(target.data, ObjectRef) else ""
+            state_value = int(arguments[1].data) if len(arguments) > 1 and isinstance(arguments[1].data, (int, float)) else 0
+            if tag:
+                if state_value in (1, 7):  # FOLLOWER_STATE_ACTIVE / LOCKEDACTIVE
+                    self.state.followers.add(tag)
+                else:
+                    self.state.followers.discard(tag)
+            return _int(0)
+        if routine in (GET_FOLLOWER_SUB_STATE, IS_FOLLOWER_LOCKED, GET_AUTO_LEVEL_UP,
+                       GET_FOLLOWER_APPROVAL):
+            return _int(0)
+        if routine in (SET_FOLLOWER_SUB_STATE, SET_FOLLOWER_LOCKED, SET_FOLLOW_PARTY_LEADER,
+                       SET_AUTO_LEVEL_UP, ADJUST_FOLLOWER_APPROVAL,
+                       SET_FOLLOWER_APPROVAL_ENABLED, SET_FOLLOWER_APPROVAL_DESCRIPTION):
+            return _int(0)
+        if routine == GET_FOLLOW_PARTY_LEADER:
+            return _int(1)
+        if routine == GET_GROUP_ID:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            resolved = self._object_state(target)
+            return _int(resolved.group_id if resolved is not None else 0)
+        if routine == SET_GROUP_ID:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            resolved = self._object_state(target)
+            group = int(arguments[1].data) if len(arguments) > 1 and isinstance(arguments[1].data, (int, float)) else 0
+            if resolved is not None:
+                resolved.group_id = group
+            return _int(0)
+        if routine in (SET_EVENT_SCRIPT, END_HEARTBEAT, SET_TEAM_ID, SET_CREATURE_RANK,
+                       ENGINE_SET_IMMORTAL, SET_PLOT, INIT_HEARTBEAT,
+                       ENGINE_APPLY_EFFECT_ON_OBJECT, ADD_CREATURE_MONEY):
+            return _int(0)
+        if routine in (IS_PARTY_PERCEIVING_HOSTILES, GET_EFFECT_TYPE, GET_BASE_ITEM_TYPE):
+            return _int(0)
+        if routine == CREATE_ITEM_ON_OBJECT:
+            return Value(TYPE_OBJECT, ObjectRef())
+        if routine == GET_M2DA_RESOURCE:
+            return _text("")
         if routine == FABS:
             value = arguments[0] if arguments else Value(TYPE_FLOAT, 0.0)
             return Value(TYPE_FLOAT, abs(float(value.data)) if isinstance(value.data, (int, float)) else 0.0)

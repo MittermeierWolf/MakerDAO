@@ -557,6 +557,9 @@ class PlotState:
     #: creation plot script; not persisted in a save.
     computed: dict[str, set[int]] = field(default_factory=dict)
     journal: JournalState = field(default_factory=JournalState)
+    #: Active party ids known to the running game (hero handled separately by
+    #: script_vm); the viewer carries this across trigger/plot/area scripts.
+    followers: set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         for key, definition in self.table.entries.items():

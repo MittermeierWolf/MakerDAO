@@ -196,6 +196,10 @@ class PlotState {
   std::map<std::string, std::set<std::int32_t>> computed;
   JournalState journal;
   PlotScriptHook plot_script_hook;
+  /// Active party ids known to the running game (hero handled separately by the
+  /// script VM); script runners copy it in and back out so a plot script that
+  /// hires a follower updates the host's running game.
+  std::set<std::string> followers;
 
  private:
   std::shared_ptr<const PlotTable> table_;

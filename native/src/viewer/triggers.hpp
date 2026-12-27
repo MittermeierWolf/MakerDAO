@@ -19,38 +19,40 @@ struct TriggerTalkPlan {
   std::vector<std::pair<std::string, int>> set_plots;
 };
 
-
 std::string talk_variable(const dao::world::TriggerState& state, const char* name);
 
-
-int talk_variable_int(const dao::world::TriggerState& state, const char* name,
-                      int fallback);
-
+int talk_variable_int(const dao::world::TriggerState& state, const char* name, int fallback);
 
 bool talk_variable_none(const std::string& text);
-
 
 TriggerTalkPlan plan_trigger_talk(const dao::content::ResourceManager& manager,
                                   const dao::world::AreaObjects& area,
                                   const dao::world::TriggerVolume& volume,
                                   const std::shared_ptr<dao::content::PlotState>& plots);
 
+/// Outcome of running a non-talk trigger's EventScript: area transitions the
+/// host should apply and conversations the script asked BeginConversation for.
+struct TriggerFireResult {
+  std::vector<dao::content::AreaTransitionRequest> transitions;
+  std::vector<dao::content::ConversationRequest> conversations;
+};
+
 /// The host's reaction to the player entering a trigger volume: join the ARE
 /// row to its ``.utt`` template, run its ``EventScript`` with the VM's
 /// ``EVENT_TYPE_ENTER`` (8) event and report what the script did. Returns the
-/// ``DoAreaTransition`` requests so the interactive host can load the destination.
-std::vector<dao::content::AreaTransitionRequest> fire_trigger_volume(
+/// ``DoAreaTransition`` and ``BeginConversation`` requests so the interactive
+/// host can apply them.
+TriggerFireResult fire_trigger_volume(
     const ResourceManager& manager, const dao::world::AreaObjects& area,
     const dao::world::TriggerVolume& volume, std::string_view area_name,
-    const std::string& hero_tag,
-    const std::shared_ptr<dao::content::PlotState>& plots,
+    const std::string& hero_tag, const std::shared_ptr<dao::content::PlotState>& plots,
     std::map<std::string, dao::content::VariableValue>* module_variables = nullptr);
 
 /// Run a placeable's ``EventScript`` with EVENT_TYPE_USE when the player uses it.
 /// Returns that script's ``DoAreaTransition`` requests (empty when it did not ask).
 std::vector<dao::content::AreaTransitionRequest> fire_placeable_use(
-    const ResourceManager& manager, const dao::world::AreaObjects& area,
-    std::size_t object_index, std::string_view area_name, const std::string& hero_tag,
+    const ResourceManager& manager, const dao::world::AreaObjects& area, std::size_t object_index,
+    std::string_view area_name, const std::string& hero_tag,
     const std::shared_ptr<dao::content::PlotState>& plots,
     std::map<std::string, dao::content::VariableValue>* module_variables = nullptr);
 

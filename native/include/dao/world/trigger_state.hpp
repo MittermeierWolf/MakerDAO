@@ -58,11 +58,10 @@ struct TriggerRunResult {
 /// Execute the trigger's ``EventScript`` in the game's trigger event context
 /// (``EVENT_TYPE_ENTER`` = 8 by default). Throws :class:`TriggerStateError` when
 /// the trigger names no script or the script resource is missing.
-[[nodiscard]] TriggerRunResult run_trigger_event(const TriggerState& state,
-                                                 const AreaObject& object,
-                                                 const content::ResourceManager& manager,
-                                                 content::GameState& game_state,
-                                                 std::int32_t event_type = 8);
+[[nodiscard]] TriggerRunResult run_trigger_event(
+    const TriggerState& state, const AreaObject& object, const content::ResourceManager& manager,
+    content::GameState& game_state, std::int32_t event_type = 8,
+    std::vector<content::ObjectState> area_objects = {});
 
 /// Execute a placeable's ``EventScript`` in the game's USE event context
 /// (``EVENT_TYPE_USE`` = 14 by default): the hero is the event creator and the

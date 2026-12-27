@@ -18,6 +18,15 @@
 namespace dao::world {
 namespace {
 
+[[nodiscard]] std::string ascii_lower(std::string text) {
+  for (char& character : text) {
+    if (character >= 'A' && character <= 'Z') {
+      character = static_cast<char>(character - 'A' + 'a');
+    }
+  }
+  return text;
+}
+
 /// ``VarTable`` entries carry ``Name``, ``Type`` and ``Value``; the value is an int
 /// for ``VAR_INT`` and a string otherwise.
 [[nodiscard]] std::map<std::string, content::VariableValue> read_var_table(
@@ -116,11 +125,10 @@ TriggerState build_object_script_state(const AreaObject& object,
 
 namespace {
 
-[[nodiscard]] TriggerRunResult run_script_for_object(const TriggerState& state,
-                                                     const AreaObject& object,
-                                                     const content::ResourceManager& manager,
-                                                     content::GameState& game_state,
-                                                     content::GameEvent event) {
+[[nodiscard]] TriggerRunResult run_script_for_object(
+    const TriggerState& state, const AreaObject& object, const content::ResourceManager& manager,
+    content::GameState& game_state, content::GameEvent event,
+    std::vector<content::ObjectState> area_objects) {
   if (state.event_script.empty()) {
     throw TriggerStateError(object.kind + " " + state.tag + " names no event script");
   }
@@ -133,10 +141,27 @@ namespace {
   object_state.tag = state.tag;
   object_state.kind = object.kind.empty() ? std::string("object") : object.kind;
   object_state.active = object.active.value_or(true);
+  object_state.position = object.position;
   for (const auto& [name, value] : state.variables) {
     object_state.variables[name] = value.as_text();
   }
-  machine.set_objects({{state.tag, object_state}});
+  if (!area_objects.empty()) {
+    for (auto& placed : area_objects) {
+      if (!placed.tag.empty() && ascii_lower(placed.tag) == ascii_lower(state.tag)) {
+        const auto position = placed.position;
+        const auto kind = placed.kind;
+        placed = object_state;
+        placed.position = position;
+        placed.kind = kind.empty() ? object_state.kind : kind;
+        goto replaced;
+      }
+    }
+    area_objects.push_back(object_state);
+  replaced:
+    machine.set_object_list(std::move(area_objects));
+  } else {
+    machine.set_objects({{state.tag, object_state}});
+  }
   machine.set_self(content::ObjectRef{state.tag, object_state.kind});
   machine.set_state(game_state);
 
@@ -156,6 +181,10 @@ namespace {
   // Module-object locals written by the script (cut caller parameters / persistent
   // script progression) belong to the host's running game state.
   game_state.module_variables = machine.state().module_variables;
+  game_state.followers = machine.state().followers;
+  if (game_state.plots != nullptr) {
+    game_state.plots->followers = game_state.followers;
+  }
   return run;
 }
 
@@ -163,7 +192,8 @@ namespace {
 
 TriggerRunResult run_trigger_event(const TriggerState& state, const AreaObject& object,
                                    const content::ResourceManager& manager,
-                                   content::GameState& game_state, std::int32_t event_type) {
+                                   content::GameState& game_state, std::int32_t event_type,
+                                   std::vector<content::ObjectState> area_objects) {
   content::GameEvent event;
   event.kind = "trigger_enter";
   // The event's creator is the entering object (the hero in this runtime when known);
@@ -171,7 +201,11 @@ TriggerRunResult run_trigger_event(const TriggerState& state, const AreaObject& 
   event.creator = !game_state.hero_tag.empty() ? content::ObjectRef{game_state.hero_tag, "creature"}
                                                : content::ObjectRef{state.tag, "trigger"};
   event.type_id = event_type;
-  return run_script_for_object(state, object, manager, game_state, std::move(event));
+  if (game_state.plots != nullptr) {
+    game_state.followers = game_state.plots->followers;
+  }
+  return run_script_for_object(state, object, manager, game_state, std::move(event),
+                               std::move(area_objects));
 }
 
 TriggerRunResult run_placeable_use_script(const TriggerState& state, const AreaObject& object,
@@ -182,7 +216,10 @@ TriggerRunResult run_placeable_use_script(const TriggerState& state, const AreaO
   event.creator = !game_state.hero_tag.empty() ? content::ObjectRef{game_state.hero_tag, "creature"}
                                                : content::ObjectRef{};
   event.type_id = event_type;
-  return run_script_for_object(state, object, manager, game_state, std::move(event));
+  if (game_state.plots != nullptr) {
+    game_state.followers = game_state.plots->followers;
+  }
+  return run_script_for_object(state, object, manager, game_state, std::move(event), {});
 }
 
 }  // namespace dao::world

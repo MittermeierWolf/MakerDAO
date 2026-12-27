@@ -135,6 +135,35 @@ constexpr std::uint16_t kGetTeam = 808;
 constexpr std::uint16_t kClearAmbientDialogs = 626;
 constexpr std::uint16_t kSetCreatureProperty = 740;
 constexpr std::uint16_t kGetFollowerState = 399;
+constexpr std::uint16_t kSetFollowerState = 706;
+constexpr std::uint16_t kGetFollowerSubState = 400;
+constexpr std::uint16_t kSetFollowerSubState = 144;
+constexpr std::uint16_t kIsFollowerLocked = 146;
+constexpr std::uint16_t kSetFollowerLocked = 147;
+constexpr std::uint16_t kGetFollowPartyLeader = 768;
+constexpr std::uint16_t kSetFollowPartyLeader = 769;
+constexpr std::uint16_t kGetAutoLevelUp = 384;
+constexpr std::uint16_t kSetAutoLevelUp = 385;
+constexpr std::uint16_t kAdjustFollowerApproval = 324;
+constexpr std::uint16_t kGetFollowerApproval = 622;
+constexpr std::uint16_t kSetFollowerApprovalEnabled = 382;
+constexpr std::uint16_t kSetFollowerApprovalDescription = 829;
+constexpr std::uint16_t kGetGroupId = 469;
+constexpr std::uint16_t kSetGroupId = 470;
+constexpr std::uint16_t kSetEventScript = 122;
+constexpr std::uint16_t kEndHeartbeat = 343;
+constexpr std::uint16_t kIsPartyPerceivingHostiles = 165;
+constexpr std::uint16_t kSetTeamId = 806;
+constexpr std::uint16_t kSetCreatureRank = 766;
+constexpr std::uint16_t kEngineSetImmortal = 220;
+constexpr std::uint16_t kSetPlot = 218;
+constexpr std::uint16_t kInitHeartbeat = 342;
+constexpr std::uint16_t kGetEffectType = 604;
+constexpr std::uint16_t kEngineApplyEffectOnObject = 597;
+constexpr std::uint16_t kAddCreatureMoney = 406;
+constexpr std::uint16_t kCreateItemOnObject = 212;
+constexpr std::uint16_t kGetBaseItemType = 135;
+constexpr std::uint16_t kGetM2daResource = 13;
 constexpr std::uint16_t kSetEventInteger = 114;
 constexpr std::uint16_t kStringLeft = 100;
 constexpr std::uint16_t kStringRight = 99;
@@ -192,6 +221,24 @@ constexpr std::uint16_t kSetTrainingMode = 842;
     case kPrintResource:
     case kDestroyObject:
     case kSetTrainingMode:
+    case kSetFollowerState:
+    case kSetFollowerSubState:
+    case kSetFollowerLocked:
+    case kSetFollowPartyLeader:
+    case kSetAutoLevelUp:
+    case kAdjustFollowerApproval:
+    case kSetFollowerApprovalEnabled:
+    case kSetFollowerApprovalDescription:
+    case kSetGroupId:
+    case kSetEventScript:
+    case kEndHeartbeat:
+    case kSetTeamId:
+    case kSetCreatureRank:
+    case kEngineSetImmortal:
+    case kSetPlot:
+    case kInitHeartbeat:
+    case kEngineApplyEffectOnObject:
+    case kAddCreatureMoney:
       return true;
     default:
       return false;
@@ -954,7 +1001,8 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
         state != nullptr
             ? state->tag
             : (argument(0).kind == ValueKind::object ? argument(0).object.tag : std::string());
-    return make_int(state_.followers.count(tag) != 0 ? 1 : 0);
+    return make_int(
+        !tag.empty() && (tag == state_.hero_tag || state_.followers.count(tag) != 0) ? 1 : 0);
   }
   if (routine == kGetHero || routine == kGetPartyLeader) {
     if (state_.hero_tag.empty()) {
@@ -1520,7 +1568,62 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   if (routine == kGetFollowerState) {
     const Value target = argument(0);
     const std::string tag = target.kind == ValueKind::object ? target.object.tag : std::string();
-    return make_int(!tag.empty() && state_.followers.count(tag) != 0 ? 1 : 0);
+    return make_int(
+        !tag.empty() && (tag == state_.hero_tag || state_.followers.count(tag) != 0) ? 1 : 0);
+  }
+  if (routine == kSetFollowerState) {
+    const Value target = argument(0);
+    const std::string tag = target.kind == ValueKind::object ? target.object.tag : std::string();
+    const std::int64_t state_value = as_int(argument(1));
+    if (!tag.empty()) {
+      if (state_value == 1 || state_value == 7) {  // ACTIVE / LOCKEDACTIVE
+        state_.followers.insert(tag);
+      } else {
+        state_.followers.erase(tag);
+      }
+    }
+    return make_int(0);
+  }
+  if (routine == kGetFollowerSubState || routine == kIsFollowerLocked ||
+      routine == kGetAutoLevelUp || routine == kGetFollowerApproval) {
+    return make_int(0);
+  }
+  if (routine == kGetFollowPartyLeader) {
+    return make_int(1);
+  }
+  if (routine == kGetGroupId) {
+    const ObjectState* state = object_state(argument(0));
+    return make_int(state != nullptr ? state->group_id : 0);
+  }
+  if (routine == kSetGroupId) {
+    const ObjectState* state = object_state(argument(0));
+    const std::int32_t group = static_cast<std::int32_t>(as_int(argument(1)));
+    if (state != nullptr) {
+      const auto found = objects_.find(state->tag);
+      if (found != objects_.end()) {
+        found->second.group_id = group;
+      }
+    }
+    return make_int(0);
+  }
+  if (routine == kSetEventScript || routine == kEndHeartbeat || routine == kSetTeamId ||
+      routine == kSetCreatureRank || routine == kEngineSetImmortal || routine == kSetPlot ||
+      routine == kInitHeartbeat || routine == kEngineApplyEffectOnObject ||
+      routine == kAddCreatureMoney || routine == kIsPartyPerceivingHostiles ||
+      routine == kGetEffectType || routine == kGetBaseItemType) {
+    return make_int(0);
+  }
+  if (routine == kCreateItemOnObject) {
+    return make_object(ObjectRef{});
+  }
+  if (routine == kGetM2daResource) {
+    return make_text("");
+  }
+  if (routine == kSetFollowerSubState || routine == kSetFollowerLocked ||
+      routine == kSetFollowPartyLeader || routine == kSetAutoLevelUp ||
+      routine == kAdjustFollowerApproval || routine == kSetFollowerApprovalEnabled ||
+      routine == kSetFollowerApprovalDescription) {
+    return make_int(0);
   }
   if (routine == kFabs) {
     Value value;

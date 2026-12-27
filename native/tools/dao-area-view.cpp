@@ -182,6 +182,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   try {
     ResourceManager manager(root);
     dao::content::ContentCatalog content_catalog = dao::content::load_catalog(manager.root());
+  // Published after the area load so dialogue/plot scripts can resolve placed
+  // objects (e.g. a plot script that hires the creature it looks up by tag).
+  auto plot_script_objects = std::make_shared<std::vector<dao::content::ObjectState>>();
   PlotSetupState plot_setup_state{.manager = manager,
                                   .player_template = player_template,
                                   .hero_gender = hero_gender,
@@ -192,7 +195,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                   .session_state = loaded_session.found ? &loaded_session : nullptr,
                                   .module_name = &area_name,
                                   .area_name = &area_name,
-                                  .module_variables = &module_variables};
+                                  .module_variables = &module_variables,
+                                  .script_objects = plot_script_objects.get()};
   PlotSetupResult plot_setup = setup_plot_state(plot_setup_state);
   auto plot_table = plot_setup.plot_table;
   auto plot_state = plot_setup.plot_state;
@@ -226,6 +230,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       co_return area_load_output.exit_code;
     }
     auto area = std::move(*area_load_output.area);
+    *plot_script_objects = dao::world::build_area_script_objects(area);
     const auto appearance_resolution = manager.resolve("apr_base.gda");
     if (appearance_resolution.missing()) {
       std::cerr << "dao-area-view: apr_base.gda not found\n";

@@ -1408,6 +1408,42 @@ void run_interactive_event_loop(Context& ctx) {
               }
             }
           }
+          // Companions the running scripts put into the party follow the hero
+          // in the area: keep each follower body about two metres behind the
+          // player instead of staying frozen at its placed spot.
+          if (ctx.plot_state != nullptr && !ctx.plot_state->followers.empty() &&
+              !ctx.dialogue_cut_active && !ctx.script_cut_playback) {
+            const std::string hero_tag = lower_text(ctx.player_template);
+            for (auto& body : ctx.animated_actors) {
+              if (body == nullptr || body->source_tag.empty()) {
+                continue;
+              }
+              const std::string tag = lower_text(body->source_tag);
+              if (tag == hero_tag || ctx.plot_state->followers.count(tag) == 0) {
+                continue;
+              }
+              for (auto& object : ctx.area.objects) {
+                if (object.kind != "creature" || !object.tag.has_value() ||
+                    lower_text(*object.tag) != tag) {
+                  continue;
+                }
+                const double dx = ctx.player_x - object.position[0];
+                const double dy = ctx.player_y - object.position[1];
+                const double distance = std::hypot(dx, dy);
+                const double desired = 2.0;
+                if (distance > desired + 0.05) {
+                  const double step = std::min(distance - desired, 3.5 * dt);
+                  object.position[0] += dx / distance * step;
+                  object.position[1] += dy / distance * step;
+                  body->home_world = Mat4::multiply(
+                      y_up_to_z_up(),
+                      dao::render::placement_matrix(object.position, object.orientation));
+                  body->world = body->home_world;
+                }
+                break;
+              }
+            }
+          }
           if (ctx.triggers_ready && !(ctx.transition != nullptr && ctx.transition->requested)) {
             for (std::size_t index = 0; index < ctx.trigger_volumes.size(); ++index) {
               const bool inside = dao::world::trigger_contains(
@@ -1417,6 +1453,7 @@ void run_interactive_event_loop(Context& ctx) {
                             ctx.trigger_volumes[index].tag.c_str(), ctx.player_x, ctx.player_y);
                 std::fflush(stdout);
                 std::vector<dao::content::AreaTransitionRequest> requested;
+                std::vector<dao::content::ConversationRequest> requested_conversations;
                 const auto talk_plan = plan_trigger_talk(
                     ctx.manager, ctx.area, ctx.trigger_volumes[index], ctx.plot_state);
                 if (talk_plan.talk_script) {
@@ -1459,10 +1496,12 @@ void run_interactive_event_loop(Context& ctx) {
                     }
                   }
                 } else {
-                  requested = fire_trigger_volume(
+                  auto fired = fire_trigger_volume(
                       ctx.manager, ctx.area, ctx.trigger_volumes[index],
                       ctx.area.tag.value_or(ctx.area_name), ctx.player_template, ctx.plot_state,
                       &ctx.module_variables);
+                  requested = std::move(fired.transitions);
+                  requested_conversations = std::move(fired.conversations);
                 }
                 for (const auto& request : requested) {
                   if (!request.area.empty() && request.area != "world_map" && ctx.transition != nullptr) {
@@ -1474,6 +1513,41 @@ void run_interactive_event_loop(Context& ctx) {
                                 request.waypoint.c_str());
                     break;
                   }
+                }
+                for (const auto& conversation : requested_conversations) {
+                  if (ctx.dialogue.active() || ctx.dialogue_cut_active ||
+                      ctx.dialogue_camera_active) {
+                    std::printf("    trigger conversation skipped while a conversation is active\n");
+                    break;
+                  }
+                  const AreaObject* speaker = nullptr;
+                  for (const std::string& tag :
+                       {conversation.target, conversation.initiator}) {
+                    if (tag.empty()) {
+                      continue;
+                    }
+                    for (const auto* candidate : ctx.creatures) {
+                      if (candidate != nullptr && candidate->tag.has_value() &&
+                          lower_text(*candidate->tag) == lower_text(tag)) {
+                        speaker = candidate;
+                        break;
+                      }
+                    }
+                    if (speaker != nullptr) {
+                      break;
+                    }
+                  }
+                  if (speaker == nullptr) {
+                    std::printf("    trigger conversation target '%s' not placed in area\n",
+                                conversation.target.c_str());
+                    continue;
+                  }
+                  std::printf("    trigger conversation: speaker=%s%s%s\n",
+                              speaker->tag.value_or("").c_str(),
+                              conversation.dialog.empty() ? "" : " conversation=",
+                              conversation.dialog.c_str());
+                  ctx.start_talk_with(*speaker, conversation.dialog);
+                  break;
                 }
                 std::fflush(stdout);
               }

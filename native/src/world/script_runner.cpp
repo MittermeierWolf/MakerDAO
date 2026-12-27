@@ -36,6 +36,9 @@ ScriptRunReport run_named_script(const content::ResourceManager& manager,
                                  std::optional<content::GameEvent> event,
                                  std::vector<content::ObjectState> object_list) {
   ScriptRunReport report;
+  if (state.plots != nullptr) {
+    state.followers = state.plots->followers;
+  }
   try {
     const auto bytes = manager.read(std::string(script_name) + ".ncs");
     const auto script = content::read_ncs_bytes(bytes, std::string(script_name) + ".ncs");
@@ -65,11 +68,42 @@ ScriptRunReport run_named_script(const content::ResourceManager& manager,
       report.error = error.what();
     }
     state.module_variables = machine.state().module_variables;
+    state.followers = machine.state().followers;
   } catch (const std::exception& error) {
     report.result.halted = "error";
     report.error = error.what();
   }
+  if (state.plots != nullptr) {
+    state.plots->followers = state.followers;
+  }
   return report;
+}
+
+std::vector<content::ObjectState> build_area_script_objects(const AreaObjects& area) {
+  std::vector<content::ObjectState> object_list;
+  object_list.reserve(area.objects.size());
+  for (const auto& object : area.objects) {
+    content::ObjectState object_state;
+    object_state.kind = object.kind;
+    object_state.active = object.active.value_or(true);
+    object_state.position = object.position;
+    object_state.group_id =
+        object.group.has_value() ? static_cast<std::int32_t>(*object.group) : -1;
+    if (object.tag.has_value() && !object.tag->empty()) {
+      object_state.tag = *object.tag;
+    }
+    for (const auto& variable : object.variables) {
+      if (const auto* number = std::get_if<std::int64_t>(&variable.value.storage);
+          number != nullptr) {
+        object_state.variables[variable.name] = std::to_string(*number);
+      } else if (const auto* text = std::get_if<std::string>(&variable.value.storage);
+                 text != nullptr) {
+        object_state.variables[variable.name] = *text;
+      }
+    }
+    object_list.push_back(std::move(object_state));
+  }
+  return object_list;
 }
 
 ScriptRunReport run_area_event_script(
@@ -86,19 +120,7 @@ ScriptRunReport run_area_event_script(
   for (const auto& variable : area.variables) {
     variables[variable.name] = area_variable_value(variable);
   }
-  std::vector<content::ObjectState> object_list;
-  for (const auto& object : area.objects) {
-    content::ObjectState object_state;
-    object_state.kind = object.kind;
-    object_state.active = object.active.value_or(true);
-    object_state.position = object.position;
-    object_state.group_id =
-        object.group.has_value() ? static_cast<std::int32_t>(*object.group) : -1;
-    if (object.tag.has_value() && !object.tag->empty()) {
-      object_state.tag = *object.tag;
-    }
-    object_list.push_back(std::move(object_state));
-  }
+  std::vector<content::ObjectState> object_list = build_area_script_objects(area);
   content::GameEvent event;
   event.kind = "area_load";
   event.type_id = event_type;
@@ -153,7 +175,8 @@ ScriptRunReport run_plot_flag_script(
     std::string_view area_name, std::string_view hero_tag,
     const std::shared_ptr<content::PlotState>& plots,
     std::map<std::string, content::VariableValue>& module_variables,
-    const content::PlotDefinition& definition, std::int32_t flag, bool value, bool old_value) {
+    const content::PlotDefinition& definition, std::int32_t flag, bool value, bool old_value,
+    std::vector<content::ObjectState> area_objects) {
   content::GameState state;
   state.module = std::string(area_name);
   state.hero_tag = std::string(hero_tag);
@@ -172,8 +195,8 @@ ScriptRunReport run_plot_flag_script(
   event.integers[3] = old_value ? 1 : 0;
   event.integers[4] = flag > 127 ? 1 : 0;
   event.integers[5] = definition.entry_type;
-  ScriptRunReport report =
-      run_named_script(manager, script_name, state, {}, creator, {}, std::move(event));
+  ScriptRunReport report = run_named_script(manager, script_name, state, {}, creator, {},
+                                            std::move(event), std::move(area_objects));
   module_variables = state.module_variables;
   return report;
 }

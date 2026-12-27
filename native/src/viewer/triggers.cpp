@@ -1,6 +1,7 @@
 // triggers viewer module implementation.
 #include "viewer/triggers.hpp"
 #include "viewer/common.hpp"
+#include "dao/world/script_runner.hpp"
 
 namespace dao::viewer {
 std::string talk_variable(const dao::world::TriggerState& state, const char* name) {
@@ -16,16 +17,14 @@ std::string talk_variable(const dao::world::TriggerState& state, const char* nam
       clean.push_back(character);
     }
   }
-  while (!clean.empty() &&
-         (clean.back() == ' ' || clean.back() == '\t' || clean.back() == '\r' ||
-          clean.back() == '\n')) {
+  while (!clean.empty() && (clean.back() == ' ' || clean.back() == '\t' || clean.back() == '\r' ||
+                            clean.back() == '\n')) {
     clean.pop_back();
   }
   return clean;
 }
 
-int talk_variable_int(const dao::world::TriggerState& state, const char* name,
-                      int fallback) {
+int talk_variable_int(const dao::world::TriggerState& state, const char* name, int fallback) {
   const std::string text = talk_variable(state, name);
   if (text.empty()) {
     return fallback;
@@ -58,8 +57,8 @@ TriggerTalkPlan plan_trigger_talk(const dao::content::ResourceManager& manager,
       return plan;
     }
     plan.talk_script = true;
-    const auto flag_check = [&](const char* plot_name, const char* flag_name,
-                                bool want_set, std::string& failure) -> bool {
+    const auto flag_check = [&](const char* plot_name, const char* flag_name, bool want_set,
+                                std::string& failure) -> bool {
       const std::string plot_guid = talk_variable(state, plot_name);
       const int flag = talk_variable_int(state, flag_name, -1);
       if (talk_variable_none(plot_guid) || flag < 0) {
@@ -67,16 +66,15 @@ TriggerTalkPlan plan_trigger_talk(const dao::content::ResourceManager& manager,
       }
       const bool set = plots != nullptr && plots->get_flag(plot_guid, flag);
       if (set != want_set) {
-        failure = std::string(plot_name) + " " + plot_guid + "[" +
-                  std::to_string(flag) + "] " + (set ? "active" : "inactive");
+        failure = std::string(plot_name) + " " + plot_guid + "[" + std::to_string(flag) + "] " +
+                  (set ? "active" : "inactive");
         return false;
       }
       return true;
     };
     std::string failure;
     if (!flag_check("TRIG_TALK_ACTIVE_FOR_PLOT", "TRIG_TALK_ACTIVE_FOR_FLAG", true, failure) ||
-        !flag_check("TRIG_TALK_INACTIVE_FOR_PLOT", "TRIG_TALK_INACTIVE_FOR_FLAG", false,
-                    failure) ||
+        !flag_check("TRIG_TALK_INACTIVE_FOR_PLOT", "TRIG_TALK_INACTIVE_FOR_FLAG", false, failure) ||
         !flag_check("TRIG_TALK_INACTIVE_FOR_PLOT2", "TRIG_TALK_INACTIVE_FOR_FLAG2", false,
                     failure)) {
       plan.reason = failure;
@@ -114,24 +112,24 @@ TriggerTalkPlan plan_trigger_talk(const dao::content::ResourceManager& manager,
 /// row to its ``.utt`` template, run its ``EventScript`` with the VM's
 /// ``EVENT_TYPE_ENTER`` (8) event and report what the script did. Returns the
 /// ``DoAreaTransition`` requests so the interactive host can load the destination.
-std::vector<dao::content::AreaTransitionRequest> fire_trigger_volume(
+TriggerFireResult fire_trigger_volume(
     const ResourceManager& manager, const dao::world::AreaObjects& area,
     const dao::world::TriggerVolume& volume, std::string_view area_name,
-    const std::string& hero_tag,
-    const std::shared_ptr<dao::content::PlotState>& plots,
+    const std::string& hero_tag, const std::shared_ptr<dao::content::PlotState>& plots,
     std::map<std::string, dao::content::VariableValue>* module_variables) {
+  TriggerFireResult fired;
   const auto& object = area.objects[volume.object_index];
   try {
     const auto template_resolution = manager.resolve(volume.template_resref + ".utt");
     if (template_resolution.missing()) {
       std::printf("    template %s.utt missing\n", volume.template_resref.c_str());
-      return {};
+      return fired;
     }
     const auto state =
         dao::world::build_trigger_state(object, manager.read_resolution(template_resolution));
     if (state.event_script.empty()) {
       std::printf("    template %s.utt names no EventScript\n", volume.template_resref.c_str());
-      return {};
+      return fired;
     }
     dao::content::GameState game_state;
     game_state.module = std::string(area_name);
@@ -140,15 +138,17 @@ std::vector<dao::content::AreaTransitionRequest> fire_trigger_volume(
     if (module_variables != nullptr) {
       game_state.module_variables = *module_variables;
     }
-    const auto run = dao::world::run_trigger_event(state, object, manager, game_state, 8);
+    const auto run = dao::world::run_trigger_event(state, object, manager, game_state, 8,
+                                                   dao::world::build_area_script_objects(area));
     if (module_variables != nullptr) {
       *module_variables = game_state.module_variables;
     }
     std::printf(
         "    event trigger_enter script %s instructions %zu halted %s decisions %zu writes %zu "
-        "transitions %zu\n",
+        "transitions %zu conversations %zu\n",
         state.event_script.c_str(), run.result.instructions, run.result.halted.c_str(),
-        run.result.decisions.size(), run.result.writes.size(), run.result.transitions.size());
+        run.result.decisions.size(), run.result.writes.size(), run.result.transitions.size(),
+        run.result.conversations.size());
     if (!run.error.empty()) {
       std::printf("    error %s\n", run.error.c_str());
     }
@@ -156,18 +156,25 @@ std::vector<dao::content::AreaTransitionRequest> fire_trigger_volume(
       std::printf("    transition %s -> %s\n", transition.area.c_str(),
                   transition.waypoint.c_str());
     }
-    return run.result.transitions;
+    for (const auto& conversation : run.result.conversations) {
+      std::printf("    conversation %s -> %s%s%s\n", conversation.initiator.c_str(),
+                  conversation.target.c_str(),
+                  conversation.dialog.empty() ? "" : " dialog=", conversation.dialog.c_str());
+    }
+    fired.transitions = run.result.transitions;
+    fired.conversations = run.result.conversations;
+    return fired;
   } catch (const std::exception& error) {
     std::printf("    trigger %s failed: %s\n", volume.tag.c_str(), error.what());
-    return {};
+    return fired;
   }
 }
 
 /// Run a placeable's ``EventScript`` with EVENT_TYPE_USE when the player uses it.
 /// Returns that script's ``DoAreaTransition`` requests (empty when it did not ask).
 std::vector<dao::content::AreaTransitionRequest> fire_placeable_use(
-    const ResourceManager& manager, const dao::world::AreaObjects& area,
-    std::size_t object_index, std::string_view area_name, const std::string& hero_tag,
+    const ResourceManager& manager, const dao::world::AreaObjects& area, std::size_t object_index,
+    std::string_view area_name, const std::string& hero_tag,
     const std::shared_ptr<dao::content::PlotState>& plots,
     std::map<std::string, dao::content::VariableValue>* module_variables) {
   if (object_index >= area.objects.size()) {

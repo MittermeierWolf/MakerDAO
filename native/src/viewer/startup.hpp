@@ -4,12 +4,14 @@
 // and LookAt resources + HUD/dialogue typefaces.
 #include <map>
 #include <set>
+#include <vector>
 
 #include "viewer/support.hpp"
 #include "viewer/common.hpp"
 #include "viewer/options.hpp"
 #include "viewer/hud.hpp"
 #include "viewer/session_state.hpp"
+#include "dao/content/script_vm.hpp"
 
 namespace dao::viewer {
 
@@ -43,6 +45,9 @@ struct PlotSetupState {
   const std::string* module_name = nullptr;
   const std::string* area_name = nullptr;
   std::map<std::string, dao::content::VariableValue>* module_variables = nullptr;
+  /// Area objects the running area load published for script queries; empty
+  /// until the area is loaded, then read lazily at each plot-script call.
+  const std::vector<dao::content::ObjectState>* script_objects = nullptr;
 };
 
 struct PlotSetupResult {
