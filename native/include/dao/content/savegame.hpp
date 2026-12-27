@@ -86,6 +86,8 @@ struct SavedCreature {
   std::int32_t rank = 0;
   std::int32_t group_id = 0;
   std::int32_t team_id = 0;
+
+  bool operator==(const SavedCreature&) const = default;
 };
 
 struct SavedWaypoint {
@@ -170,6 +172,8 @@ struct SaveGame {
   std::int32_t money = 0;
   std::vector<SavedPlotFlag> plot_flags;
   std::vector<std::string> unread_codex;
+  /// Active party followers (SavegamePartyPoolMembers, field 16204).
+  std::vector<SavedCreature> party_followers;
   std::optional<SaveMetadata> metadata;
   std::size_t extra_area_count = 0;
   std::vector<SavedJournalEntry> journal_active;

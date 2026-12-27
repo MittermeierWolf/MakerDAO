@@ -540,9 +540,9 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
     )
     payload = build_save_bytes(save)
     meta_bytes = build_metadata_bytes(metadata)
-    assert len(payload) == 2104
+    assert len(payload) == 2120
     assert hashlib.sha256(payload).hexdigest() == (
-        "4abaae60a3c35dbcc3bb291376bc675c1e9894799b00b51107409dd53a4618c9"
+        "33b059b9784e9283d26753d053d88b28e93bf2862d84c66905d2bb1f88f791c2"
     )
     assert len(meta_bytes) == 346
     assert hashlib.sha256(meta_bytes).hexdigest() == (
@@ -562,5 +562,39 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
             value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
         return value
 
-    assert fnv64(payload) == 0xE2280D5346D06E91
+    assert fnv64(payload) == 0x33CEB44EF46460E
     assert fnv64(meta_bytes) == 0xC1EECDD1BACF2F5B
+
+
+def test_party_followers_round_trip_and_patch():
+    follower = SavedCreature(
+        template_resref="bhn100cr_gilmore",
+        position=(0.0, 0.0, 0.0),
+        orientation=(0.0, 0.0, 0.0, 1.0),
+        object_id=1020,
+        active=True,
+        tag="bhn100cr_gilmore",
+        plot=False,
+        health=0,
+        max_health=0,
+        rank=0,
+        group_id=0,
+        team_id=0,
+    )
+    save = replace(_manual_save(), party_followers=(follower,))
+    payload = build_save_bytes(save)
+    assert len(payload) == 2310
+    value = 0xCBF29CE484222325
+    for byte in payload:
+        value ^= byte
+        value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    assert value == 0xA9E5D96BA58808E
+    parsed = parse_save_bytes(payload)
+    assert parsed.party_followers == (follower,)
+    assert any(line.startswith("FOLLOWER\tbhn100cr_gilmore\t") for line in parsed.canonical_lines())
+    assert patch_save_bytes(payload, parsed) == payload
+
+    base = build_save_bytes(_manual_save())
+    patched = patch_save_bytes(base, save)
+    reparsed = parse_save_bytes(patched)
+    assert reparsed.party_followers == (follower,)

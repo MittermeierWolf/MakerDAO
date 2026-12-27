@@ -321,7 +321,11 @@ namespace dao::viewer {
     const dao::world::Animation* run_clip = nullptr;
     bool follower_clips_initialized = false;
     bool follower_moving = false;
+    bool follower_running = false;
     double animation_rate = 1.0;
+    std::vector<dao::physics::Pose> previous_local;
+    double transition_remaining = 0.0;
+    static constexpr double kTransitionSeconds = 0.22;
     // Ambient NPCs in cut playback sample their idle/pattern loop at
     // ambient_base_time + cut_time so they advance with the cut and reset
     // deterministically on replay/loop.
@@ -951,6 +955,18 @@ namespace dao::viewer {
       advance_animation(0.0);
     }
 
+    void switch_animation_clip(const dao::world::Animation* next_clip, double next_rate) {
+      animation_rate = next_rate;
+      if (next_clip == nullptr || next_clip == clip) {
+        return;
+      }
+      if (!previous_local.empty()) {
+        transition_remaining = kTransitionSeconds;
+      }
+      clip = next_clip;
+      animation_time = 0.0;
+    }
+
     void advance_animation(double dt) {
       if (use_cut_layers) {
         return;
@@ -973,6 +989,12 @@ namespace dao::viewer {
         const auto start = dao::world::sample_poses(*clip, *skeleton, 0.0);
         local = dao::world::blend_poses(local, start, blend);
       }
+      if (transition_remaining > 0.0 && previous_local.size() == local.size()) {
+        const double alpha = 1.0 - transition_remaining / kTransitionSeconds;
+        local = dao::world::blend_poses(previous_local, local, smoothstep(alpha));
+        transition_remaining = std::max(0.0, transition_remaining - dt);
+      }
+      previous_local = local;
       const auto worlds = dao::world::node_world_poses(*skeleton, local);
       cut_node_worlds.resize(worlds.size());
       for (std::size_t index = 0; index < worlds.size(); ++index) {

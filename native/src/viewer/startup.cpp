@@ -329,6 +329,13 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
     for (const auto& saved_plot : loaded_save->plot_flags) {
       plot_state->words[lower_text(saved_plot.guid)] = saved_plot.words;
     }
+    for (const auto& saved_follower : loaded_save->party_followers) {
+      const std::string follower_id =
+          !saved_follower.tag.empty() ? saved_follower.tag : saved_follower.template_resref;
+      if (!follower_id.empty()) {
+        plot_state->followers.insert(lower_text(follower_id));
+      }
+    }
     auto restore_journal = [&plot_state](
                                const std::vector<dao::content::SavedJournalEntry>& entries,
                                std::vector<dao::content::JournalEntry>& target, bool completed) {

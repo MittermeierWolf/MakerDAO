@@ -1461,12 +1461,15 @@ void run_interactive_event_loop(Context& ctx) {
                 const double dy = ctx.player_y - object.position[1];
                 const double distance = std::hypot(dx, dy);
                 const double desired = 2.0;
-                const bool moving = can_follow && distance > desired + 0.05;
+                const bool moving =
+                    can_follow && distance > desired + (body->follower_moving ? 0.10 : 0.35);
                 const bool was_moving = body->follower_moving;
                 if (moving) {
-                  const bool running = distance > 4.0;
-                  const double speed = running ? ctx.player_body.jog_speed
-                                               : ctx.player_body.walk_speed;
+                  const bool running =
+                      body->follower_running ? distance > 3.3 : distance > 4.5;
+                  body->follower_running = running;
+                  const double speed =
+                      running ? ctx.player_body.jog_speed : ctx.player_body.walk_speed;
                   const double step = std::min(distance - desired, speed * dt);
                   object.position[0] += dx / distance * step;
                   object.position[1] += dy / distance * step;
@@ -1481,17 +1484,14 @@ void run_interactive_event_loop(Context& ctx) {
                   if (wanted == nullptr) {
                     wanted = body->walk_clip != nullptr ? body->walk_clip : body->run_clip;
                   }
-                  if (wanted != nullptr && body->clip != wanted) {
-                    body->clip = wanted;
-                    body->animation_time = 0.0;
+                  body->switch_animation_clip(
+                      wanted, running ? ctx.player_body.jog_animation_rate
+                                      : ctx.player_body.walk_animation_rate);
+                } else {
+                  body->follower_running = false;
+                  if (body->idle_clip != nullptr && body->clip != body->idle_clip) {
+                    body->switch_animation_clip(body->idle_clip, 1.0);
                   }
-                  body->animation_rate =
-                      running ? ctx.player_body.jog_animation_rate
-                              : ctx.player_body.walk_animation_rate;
-                } else if (body->idle_clip != nullptr && body->clip != body->idle_clip) {
-                  body->clip = body->idle_clip;
-                  body->animation_time = 0.0;
-                  body->animation_rate = 1.0;
                 }
                 if (std::getenv("DAO_FOLLOWER_DEBUG") != nullptr && was_moving != moving) {
                   std::printf("follower %s %s distance=%.2f clip=%s\n", tag.c_str(),

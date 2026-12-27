@@ -92,12 +92,12 @@ Observed:
 
 ## Limits
 
-- Active party is not yet persisted into savegame metadata; only the session's
-  plot flags load, so reloading a save after hiring Gilmore reproduces the flag
-  history but not the live `followers` set until discovered/restored.
+- Active party followers are persisted in save games through
+  `SaveGame.party_followers` / `SavegamePartyPoolMembers` (16204) and restored
+  on load; see `docs/native/phase-84-follower-save-and-transitions.md`.
 - Follower movement is a simple straight-line follow; it does not yet use the
-  nav grid or collision avoidance (the walk/run animation clips and facing
-  direction are applied while moving).
+  nav grid or collision avoidance (the walk/run animation clips, facing and
+  clip crossfades are applied while moving).
 - The follower script-support routines are minimal state/no-op implementations
   for the engine side effects not yet modelled; they are enough to reach
   `SetFollowerState` in `bhn100pt_gilmore`.

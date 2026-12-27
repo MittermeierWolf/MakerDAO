@@ -60,6 +60,7 @@ APPEARANCE_MORPH_NAME = 16328
 
 # Party / plot manager.
 PARTY_MONEY = 16212
+PARTY_POOL_MEMBERS = 16204
 PARTY_SELECTED_CHARACTER = 16270
 PARTY_LEADER = 16278
 PARTY_PLOT_MANAGER = 16400
@@ -453,6 +454,7 @@ class SaveGame:
     money: int
     plot_flags: tuple[SavedPlotFlag, ...]
     unread_codex: tuple[str, ...]
+    party_followers: tuple[SavedCreature, ...] = ()
     metadata: SaveMetadata | None = None
     extra_area_count: int = 0
     journal_active: tuple[SavedJournalEntry, ...] = ()
@@ -521,6 +523,26 @@ class SaveGame:
                 ]
             ),
         ]
+        for follower in self.party_followers:
+            lines.append(
+                "\t".join(
+                    [
+                        "FOLLOWER",
+                        follower.template_resref,
+                        _fmt_floats(follower.position),
+                        _fmt_floats(follower.orientation),
+                        str(follower.object_id),
+                        "1" if follower.active else "0",
+                        follower.tag,
+                        "1" if follower.plot else "0",
+                        str(follower.health),
+                        str(follower.max_health),
+                        str(follower.rank),
+                        str(follower.group_id),
+                        str(follower.team_id),
+                    ]
+                )
+            )
         if self.metadata is not None:
             meta = self.metadata
             lines.append(
@@ -767,6 +789,24 @@ def _parse_creature_health(struct: gff4.Struct) -> tuple[int, int]:
     return _int(struct, CREATURE_HEALTH), _int(struct, CREATURE_MAX_HEALTH)
 
 
+def _parse_creature_entry(entry: gff4.Struct) -> SavedCreature:
+    health, max_health = _parse_creature_health(entry)
+    return SavedCreature(
+        template_resref=_text(entry, OBJECT_TEMPLATE_RESREF),
+        position=_floats(entry, OBJECT_POSITION, (0.0, 0.0, 0.0))[:3],
+        orientation=_floats(entry, OBJECT_ORIENTATION, (0.0, 0.0, 0.0, 1.0))[:4],
+        object_id=_int(entry, OBJECT_ID),
+        active=_int(entry, OBJECT_ACTIVE) != 0,
+        tag=_text(entry, OBJECT_TAG),
+        plot=_int(entry, OBJECT_PLOT) != 0,
+        health=health,
+        max_health=max_health,
+        rank=_int(entry, OBJECT_RANK),
+        group_id=_int(entry, CREATURE_GROUP),
+        team_id=_int(entry, CREATURE_TEAM),
+    )
+
+
 def _parse_area(struct: gff4.Struct) -> SavedArea:
     placeables = []
     for entry in _struct_elements(_field(struct, AREA_PLACEABLES)):
@@ -783,25 +823,10 @@ def _parse_area(struct: gff4.Struct) -> SavedArea:
                 plot=_int(entry, OBJECT_PLOT) != 0,
             )
         )
-    creatures = []
-    for entry in _struct_elements(_field(struct, AREA_CREATURES)):
-        health, max_health = _parse_creature_health(entry)
-        creatures.append(
-            SavedCreature(
-                template_resref=_text(entry, OBJECT_TEMPLATE_RESREF),
-                position=_floats(entry, OBJECT_POSITION, (0.0, 0.0, 0.0))[:3],
-                orientation=_floats(entry, OBJECT_ORIENTATION, (0.0, 0.0, 0.0, 1.0))[:4],
-                object_id=_int(entry, OBJECT_ID),
-                active=_int(entry, OBJECT_ACTIVE) != 0,
-                tag=_text(entry, OBJECT_TAG),
-                plot=_int(entry, OBJECT_PLOT) != 0,
-                health=health,
-                max_health=max_health,
-                rank=_int(entry, OBJECT_RANK),
-                group_id=_int(entry, CREATURE_GROUP),
-                team_id=_int(entry, CREATURE_TEAM),
-            )
-        )
+    creatures = [
+        _parse_creature_entry(entry)
+        for entry in _struct_elements(_field(struct, AREA_CREATURES))
+    ]
     waypoints = []
     for entry in _struct_elements(_field(struct, AREA_WAYPOINTS)):
         waypoints.append(
@@ -941,6 +966,10 @@ def parse_save_bytes(
         money=_int(party, PARTY_MONEY),
         plot_flags=tuple(plots),
         unread_codex=tuple(unread),
+        party_followers=tuple(
+            _parse_creature_entry(entry)
+            for entry in _struct_elements(_field(party, PARTY_POOL_MEMBERS))
+        ),
         metadata=metadata,
         extra_area_count=max(0, len(areas) - 1),
         journal_active=journal_active,
@@ -1355,13 +1384,6 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(PLOT_LIST, plot_entry, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
         .add(JOURNAL_UNREAD_CODEX_LIST, 14, gff4.FLAG_LIST)
     )
-    party = (
-        _GffTemplate()
-        .add(PARTY_LEADER, 4)
-        .add(PARTY_SELECTED_CHARACTER, 4)
-        .add(PARTY_MONEY, 5)
-        .add(PARTY_PLOT_MANAGER, plot_manager, gff4.FLAG_STRUCT)
-    )
 
     placeable = (
         _GffTemplate()
@@ -1400,6 +1422,14 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(OBJECT_RANK, 4)
         .add(CREATURE_GROUP, 4)
         .add(CREATURE_TEAM, 5)
+    )
+    party = (
+        _GffTemplate()
+        .add(PARTY_LEADER, 4)
+        .add(PARTY_SELECTED_CHARACTER, 4)
+        .add(PARTY_MONEY, 5)
+        .add(PARTY_POOL_MEMBERS, creature, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
+        .add(PARTY_PLOT_MANAGER, plot_manager, gff4.FLAG_STRUCT)
     )
     waypoint = (
         _GffTemplate()
@@ -1504,6 +1534,37 @@ def build_save_bytes(save: SaveGame) -> bytes:
 
     root, _ = _save_schema()
     player = save.player
+
+    def _creature_values(item: SavedCreature) -> dict[int, object]:
+        return {
+            OBJECT_TEMPLATE_RESREF: item.template_resref,
+            OBJECT_POSITION: list(item.position),
+            OBJECT_ORIENTATION: list(item.orientation),
+            OBJECT_ID: item.object_id,
+            OBJECT_ACTIVE: 1 if item.active else 0,
+            OBJECT_TAG: item.tag,
+            OBJECT_PLOT: 1 if item.plot else 0,
+            CREATURE_STATS: {
+                CREATURE_STAT_PROPERTY_LIST: (
+                    [
+                        {
+                            CREATURE_STAT_PROPERTY_INDEX: CREATURE_HEALTH_PROPERTY_INDEX,
+                            CREATURE_STAT_PROPERTY_BASE: float(item.max_health),
+                            CREATURE_STAT_PROPERTY_MODIFIER: 0.0,
+                            CREATURE_STAT_PROPERTY_CURRENT: float(item.health),
+                            CREATURE_STAT_PROPERTY_REGEN: 0,
+                            CREATURE_STAT_PROPERTY_COMREGEN: 0,
+                        }
+                    ]
+                    if item.health or item.max_health
+                    else []
+                )
+            },
+            OBJECT_RANK: item.rank,
+            CREATURE_GROUP: item.group_id,
+            CREATURE_TEAM: item.team_id,
+        }
+
     areas: list[dict[int, object]] = []
     for area in save.areas:
         placeables = []
@@ -1521,38 +1582,7 @@ def build_save_bytes(save: SaveGame) -> bytes:
                     OBJECT_PLOT: 1 if item.plot else 0,
                 }
             )
-        creatures = []
-        for item in area.creatures:
-            creatures.append(
-                {
-                    OBJECT_TEMPLATE_RESREF: item.template_resref,
-                    OBJECT_POSITION: list(item.position),
-                    OBJECT_ORIENTATION: list(item.orientation),
-                    OBJECT_ID: item.object_id,
-                    OBJECT_ACTIVE: 1 if item.active else 0,
-                    OBJECT_TAG: item.tag,
-                    OBJECT_PLOT: 1 if item.plot else 0,
-                    CREATURE_STATS: {
-                        CREATURE_STAT_PROPERTY_LIST: (
-                            [
-                                {
-                                    CREATURE_STAT_PROPERTY_INDEX: CREATURE_HEALTH_PROPERTY_INDEX,
-                                    CREATURE_STAT_PROPERTY_BASE: float(item.max_health),
-                                    CREATURE_STAT_PROPERTY_MODIFIER: 0.0,
-                                    CREATURE_STAT_PROPERTY_CURRENT: float(item.health),
-                                    CREATURE_STAT_PROPERTY_REGEN: 0,
-                                    CREATURE_STAT_PROPERTY_COMREGEN: 0,
-                                }
-                            ]
-                            if item.health or item.max_health
-                            else []
-                        )
-                    },
-                    OBJECT_RANK: item.rank,
-                    CREATURE_GROUP: item.group_id,
-                    CREATURE_TEAM: item.team_id,
-                }
-            )
+        creatures = [_creature_values(item) for item in area.creatures]
         waypoints = []
         for item in area.waypoints:
             waypoints.append(
@@ -1675,6 +1705,7 @@ def build_save_bytes(save: SaveGame) -> bytes:
             PARTY_LEADER: save.party_leader_id,
             PARTY_SELECTED_CHARACTER: save.selected_character_id,
             PARTY_MONEY: save.money,
+            PARTY_POOL_MEMBERS: [_creature_values(item) for item in save.party_followers],
             PARTY_PLOT_MANAGER: {
                 PLOT_LIST: plot_values,
                 JOURNAL_UNREAD_CODEX_LIST: list(save.unread_codex),
@@ -1772,6 +1803,7 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
             struct.pack_into("<f", buffer, offset + index * 4, float(entry))
 
     base_save = parse_save_bytes(base, save.metadata)
+    followers_changed = save.party_followers != base_save.party_followers
     journal_changed = (
         save.journal_active,
         save.journal_completed,
@@ -1943,6 +1975,19 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
                         4 + index * child_template.size,
                     )
                 put_u32_block(block, at, append_blob(bytes(nested)))
+            elif field_decl.is_struct:
+                encode_structured_fields(
+                    document.templates[field_decl.type],
+                    values.get(label) or {},
+                    block,
+                    at,
+                )
+            elif field_decl.type in (10, 12, 13, 15, 16):
+                count = {10: 3, 12: 4, 13: 4, 15: 4, 16: 16}[field_decl.type]
+                components = list(values.get(label) or [])
+                for index in range(count):
+                    value = float(components[index]) if index < len(components) else 0.0
+                    struct.pack_into("<f", block, at + index * 4, value)
             elif field_decl.type == 14:
                 if field_decl.is_list:
                     entries = list(values.get(label) or [])
@@ -1988,6 +2033,36 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
             )
         struct.pack_into("<I", buffer, offset, append_blob(bytes(block)))
 
+    def follower_values(item: SavedCreature) -> dict[int, object]:
+        return {
+            OBJECT_TEMPLATE_RESREF: item.template_resref,
+            OBJECT_POSITION: list(item.position),
+            OBJECT_ORIENTATION: list(item.orientation),
+            OBJECT_ID: item.object_id,
+            OBJECT_ACTIVE: 1 if item.active else 0,
+            OBJECT_TAG: item.tag,
+            OBJECT_PLOT: 1 if item.plot else 0,
+            CREATURE_STATS: {
+                CREATURE_STAT_PROPERTY_LIST: (
+                    [
+                        {
+                            CREATURE_STAT_PROPERTY_INDEX: CREATURE_HEALTH_PROPERTY_INDEX,
+                            CREATURE_STAT_PROPERTY_BASE: float(item.max_health),
+                            CREATURE_STAT_PROPERTY_MODIFIER: 0.0,
+                            CREATURE_STAT_PROPERTY_CURRENT: float(item.health),
+                            CREATURE_STAT_PROPERTY_REGEN: 0,
+                            CREATURE_STAT_PROPERTY_COMREGEN: 0,
+                        }
+                    ]
+                    if item.health or item.max_health
+                    else []
+                )
+            },
+            OBJECT_RANK: item.rank,
+            CREATURE_GROUP: item.group_id,
+            CREATURE_TEAM: item.team_id,
+        }
+
     root = document.top_level
     player_section = _as_struct(root.get(PLAYER_CHAR))
     player_struct = _as_struct(player_section.get(PLAYER_CHAR_CHAR)) if player_section else None
@@ -2005,6 +2080,12 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
         put_int(party, PARTY_LEADER, save.party_leader_id)
         put_int(party, PARTY_SELECTED_CHARACTER, save.selected_character_id)
         put_int(party, PARTY_MONEY, save.money)
+        if followers_changed:
+            write_structured_list(
+                party,
+                PARTY_POOL_MEMBERS,
+                [follower_values(item) for item in save.party_followers],
+            )
         plot_manager = _as_struct(party.get(PARTY_PLOT_MANAGER))
         if plot_manager is not None:
             raw_plots = _struct_elements(plot_manager.get(PLOT_LIST))
@@ -2118,11 +2199,26 @@ def write_save(base_path: str | Path, output_path: str | Path, save: SaveGame) -
     """Write ``save`` patched onto the ``base_path`` save to ``output_path``.
 
     The sibling ``.met`` is copied unchanged when present.  Returns the number
-    of bytes written to the ``.das`` file.
+    of bytes written to the ``.das`` file.  Older base saves without a party
+    pool member field (16204) fall back to a from-scratch save when followers
+    changed, because the fixed-layout patch cannot add a field declaration.
     """
     base = Path(base_path)
     output = Path(output_path)
-    data = patch_save_bytes(base.read_bytes(), save)
+    raw_base = base.read_bytes()
+    base_save = parse_save_bytes(raw_base)
+    data: bytes
+    if save.party_followers != base_save.party_followers:
+        document = gff4.read_gff4_bytes(raw_base, max_elements=5_000_000)
+        root = document.top_level
+        party = _as_struct(_field(root, PARTY_LIST)) if root is not None else None
+        has_pool_field = False
+        if party is not None and 0 <= party.template_index < len(document.templates):
+            template = document.templates[party.template_index]
+            has_pool_field = any(field.label == PARTY_POOL_MEMBERS for field in template.fields)
+        data = patch_save_bytes(raw_base, save) if has_pool_field else build_save_bytes(save)
+    else:
+        data = patch_save_bytes(raw_base, save)
     output.write_bytes(data)
     meta = Path(str(base) + ".met")
     if meta.exists():

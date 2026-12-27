@@ -2,6 +2,48 @@
 
 namespace dao::viewer {
 
+namespace {
+
+void sync_party_followers(dao::content::SaveGame& save,
+                          const std::shared_ptr<dao::content::PlotState>& plot_state) {
+  save.party_followers.clear();
+  if (!plot_state || plot_state->followers.empty() || save.areas.empty()) {
+    return;
+  }
+  const auto& creatures = save.areas.front().creatures;
+  for (const auto& follower_id : plot_state->followers) {
+    const std::string wanted = lower_text(follower_id);
+    if (wanted.empty()) {
+      continue;
+    }
+    const dao::content::SavedCreature* source = nullptr;
+    for (const auto& saved : creatures) {
+      if (lower_text(saved.tag) == wanted || lower_text(saved.template_resref) == wanted) {
+        source = &saved;
+        break;
+      }
+    }
+    if (source == nullptr) {
+      continue;
+    }
+    dao::content::SavedCreature entry = *source;
+    if (entry.tag.empty()) {
+      entry.tag = follower_id;
+    }
+    if (entry.template_resref.empty()) {
+      entry.template_resref = follower_id;
+    }
+    entry.position = {0.0, 0.0, 0.0};
+    entry.orientation = {0.0, 0.0, 0.0, 1.0};
+    entry.health = 0;
+    entry.max_health = 0;
+    entry.active = true;
+    save.party_followers.push_back(std::move(entry));
+  }
+}
+
+}  // namespace
+
 std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& input) {
   const std::vector<AreaObject>& area_objects = *input.area_objects;
   const std::string& area_name = *input.area_name;
@@ -310,6 +352,7 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
       }
     }
   }
+  sync_party_followers(save_game, plot_state);
   // Metadata (.met): preserve existing story/module text when overwriting
   // a discovered save; a brand-new session derives its identity from the
   // origin/hero inputs and the current area.
@@ -361,6 +404,7 @@ void write_runtime_save_out(RuntimeSaveOutInput& input) {
   saved_game.player.position = {player_x, player_y, player_z};
   saved_game.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5),
                                    std::cos(player_yaw * 0.5)};
+  sync_party_followers(saved_game, plot_state);
   for (auto& entry : saved_game.plot_flags) {
     const auto found = plot_state->words.find(lower_text(entry.guid));
     if (found != plot_state->words.end()) {

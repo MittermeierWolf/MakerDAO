@@ -20,10 +20,10 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-27 after phase 83)
+## Current numbers (verified 2026-12-27 after phase 84)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 48/48 (~0.7 s, includes the `journal-menu` test).
-- Python oracle: `.venv/bin/pytest -q`: 505 passed, 17 skipped (~6.1 s).
+- Python oracle: `.venv/bin/pytest -q`: 506 passed, 17 skipped (~6.7 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -212,7 +212,8 @@ pause menu) and remain documented in the phase files.
   `docs/native/phase-80-journal-updated-markers.md`,
   `docs/native/phase-81-journal-bookback-and-offer-startup.md`,
   `docs/native/phase-82-combined-new-game-pass.md`,
-  `docs/native/phase-83-trigger-talk-and-companions.md` and
+  `docs/native/phase-83-trigger-talk-and-companions.md`,
+  `docs/native/phase-84-follower-save-and-transitions.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`,
   `docs/reverse-engineering/phase-75-content-offers.md`,
   `docs/reverse-engineering/phase-76-prc-layout.md`,
@@ -222,13 +223,13 @@ pause menu) and remain documented in the phase files.
   `docs/reverse-engineering/phase-80-journal-updated-markers.md`,
   `docs/reverse-engineering/phase-81-journal-bookback-and-offer-startup.md`,
   `docs/reverse-engineering/phase-82-loadcutscene-requests.md`,
-  `docs/reverse-engineering/phase-83-trigger-talk-and-companions.md`.
+  `docs/reverse-engineering/phase-83-trigger-talk-and-companions.md`,
+  `docs/reverse-engineering/phase-84-follower-save-and-transitions.md`.
 
 ## Next Move
 
-1. Persist the active party / followers through savegame load (map the save's
-   party member entries to `PlotState.followers`) and route follower movement
-   through the nav grid/collision instead of straight-line follow.
+1. Route follower movement through the nav grid/collision instead of
+   straight-line follow, so companions path around walls and props.
 2. Script VM remaining subset: model team membership for `GetTeam`, living /
    perceived nearest filters, and handle more of the dialogue/ambient routine
    set.
@@ -256,10 +257,12 @@ and next checks. Additional open items:
   state carries through `--session-state` (phase 60; combined pass phase 82).
   Script-cut actor binding covers matching live area bodies; cut-only synthetic
   creatures/static animated door models are still not spawned at script-cut
-  time. Followers: `PlotState.followers` is runtime-only (not yet restored from
-  the save party data), and follower movement is straight-line at 2 m without
-  nav pathing or collision (walk/run animation clips and facing are applied
-  while moving).
+  time. Followers are persisted in save games (`party_followers` /
+  `SavegamePartyPoolMembers` 16204), restored on load and use crossfaded
+  walk/run/idle clips with threshold hysteresis; movement is still straight-line
+  at 2 m without nav pathing or collision. Saves written before phase 84 have no
+  pool-member field and cannot restore a follower until re-saved after
+  recruitment.
 - Gameplay labels: Dalish/City intro cuts and opening talks are wired (phase
   59); non-cut `HasVO` from the VO bank is not read; participant ambient pattern
   restore, facial/lipsync participant state and action-clip continuity across

@@ -128,8 +128,8 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
     }
     return value;
   };
-  CHECK(payload.size() == 2104);
-  CHECK(fnv64(payload) == 0xE2280D5346D06E91ULL);
+  CHECK(payload.size() == 2120);
+  CHECK(fnv64(payload) == 0x033CEB44EF46460EULL);
   CHECK(meta_bytes.size() == 346);
   CHECK(fnv64(meta_bytes) == 0xC1EECDD1BACF2F5BULL);
   const auto parsed = dao::content::parse_save_bytes(payload, metadata);
@@ -187,8 +187,8 @@ void test_from_scratch_journal_related_lists_round_trip() {
     }
     return hash;
   };
-  CHECK(payload.size() == 2462);
-  CHECK(fnv64(payload) == 0x4C832700BB1E3068ULL);
+  CHECK(payload.size() == 2478);
+  CHECK(fnv64(payload) == 0x12A19939A09472E8ULL);
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK(parsed.journal_destinations ==
         std::vector<dao::content::SavedJournalDestination>{destination});
@@ -304,8 +304,8 @@ void test_patch_resizes_journal_and_unread_codex_on_fresh_save() {
     }
     return hash;
   };
-  CHECK(patched.size() == 3126);
-  CHECK(fnv64(patched) == 0xE9EE09F870D64222ULL);
+  CHECK(patched.size() == 3142);
+  CHECK(fnv64(patched) == 0x390CD3103B434CE9ULL);
   const auto reparsed = dao::content::parse_save_bytes(patched);
   CHECK(reparsed.journal_active.size() == 2);
   CHECK(reparsed.journal_active[0] == first);
@@ -415,6 +415,43 @@ void test_journal_entries_round_trip_from_scratch() {
   CHECK(saw_story);
 }
 
+void test_party_followers_round_trip_and_patch() {
+  auto save = manual_save();
+  dao::content::SavedCreature follower;
+  follower.template_resref = "bhn100cr_gilmore";
+  follower.object_id = 1020;
+  follower.active = true;
+  follower.tag = "bhn100cr_gilmore";
+  save.party_followers = {follower};
+  const auto payload = dao::content::build_save_bytes(save);
+  {
+    std::uint64_t hash = 0xCBF29CE484222325ULL;
+    for (const std::byte byte : payload) {
+      hash ^= std::to_integer<std::uint8_t>(byte);
+      hash *= 0x100000001B3ULL;
+    }
+    CHECK(payload.size() == 2310);
+    CHECK(hash == 0xA9E5D96BA58808EULL);
+  }
+  const auto parsed = dao::content::parse_save_bytes(payload);
+  CHECK(parsed.party_followers.size() == 1);
+  CHECK(parsed.party_followers.front() == follower);
+  bool saw_follower = false;
+  for (const auto& line : parsed.canonical_lines()) {
+    if (line.rfind("FOLLOWER\tbhn100cr_gilmore\t", 0) == 0) {
+      saw_follower = true;
+    }
+  }
+  CHECK(saw_follower);
+  CHECK(dao::content::patch_save_bytes(payload, parsed) == payload);
+
+  const auto base = dao::content::build_save_bytes(manual_save());
+  const auto patched = dao::content::patch_save_bytes(base, save);
+  const auto reparsed = dao::content::parse_save_bytes(patched);
+  CHECK(reparsed.party_followers.size() == 1);
+  CHECK(reparsed.party_followers.front() == follower);
+}
+
 }  // namespace
 
 int main() {
@@ -426,5 +463,6 @@ int main() {
     test_journal_entries_round_trip_from_scratch();
     test_plot_words_and_missing_area();
     test_fresh_save_writer_roundtrip_and_cross_language_digest();
+    test_party_followers_round_trip_and_patch();
   });
 }

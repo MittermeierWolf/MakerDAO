@@ -55,6 +55,7 @@ constexpr std::uint32_t kAppearanceGender = 16322;
 constexpr std::uint32_t kAppearanceMorphName = 16328;
 
 constexpr std::uint32_t kPartyMoney = 16212;
+constexpr std::uint32_t kPartyPoolMembers = 16204;
 constexpr std::uint32_t kPartySelectedCharacter = 16270;
 constexpr std::uint32_t kPartyLeader = 16278;
 constexpr std::uint32_t kPartyPlotManager = 16400;
@@ -481,6 +482,24 @@ std::pair<std::int32_t, std::int32_t> parse_creature_health(const gff4::Struct4*
           static_cast<std::int32_t>(integer(entry, kCreatureMaxHealth))};
 }
 
+SavedCreature parse_creature_entry(const gff4::Struct4* entry) {
+  SavedCreature creature;
+  creature.template_resref = text(entry, kObjectTemplateResRef);
+  creature.position = vector3(entry, kObjectPosition);
+  creature.orientation = vector4(entry, kObjectOrientation);
+  creature.object_id = static_cast<std::int32_t>(integer(entry, kObjectId));
+  creature.active = integer(entry, kObjectActive) != 0;
+  creature.tag = text(entry, 16222);
+  creature.plot = integer(entry, kObjectPlot) != 0;
+  const auto [health, max_health] = parse_creature_health(entry);
+  creature.health = health;
+  creature.max_health = max_health;
+  creature.rank = static_cast<std::int32_t>(integer(entry, kObjectRank));
+  creature.group_id = static_cast<std::int32_t>(integer(entry, kCreatureGroup));
+  creature.team_id = static_cast<std::int32_t>(integer(entry, kCreatureTeam));
+  return creature;
+}
+
 SavedArea parse_area(const gff4::Struct4& root) {
   SavedArea area;
   area.resref = text(&root, kAreaTemplateResRef);
@@ -499,21 +518,7 @@ SavedArea parse_area(const gff4::Struct4& root) {
     area.placeables.push_back(std::move(placeable));
   }
   for (const auto* entry : struct_elements(field(&root, kAreaCreatures))) {
-    SavedCreature creature;
-    creature.template_resref = text(entry, kObjectTemplateResRef);
-    creature.position = vector3(entry, kObjectPosition);
-    creature.orientation = vector4(entry, kObjectOrientation);
-    creature.object_id = static_cast<std::int32_t>(integer(entry, kObjectId));
-    creature.active = integer(entry, kObjectActive) != 0;
-    creature.tag = text(entry, 16222);
-    creature.plot = integer(entry, kObjectPlot) != 0;
-    const auto [health, max_health] = parse_creature_health(entry);
-    creature.health = health;
-    creature.max_health = max_health;
-    creature.rank = static_cast<std::int32_t>(integer(entry, kObjectRank));
-    creature.group_id = static_cast<std::int32_t>(integer(entry, kCreatureGroup));
-    creature.team_id = static_cast<std::int32_t>(integer(entry, kCreatureTeam));
-    area.creatures.push_back(std::move(creature));
+    area.creatures.push_back(parse_creature_entry(entry));
   }
   for (const auto* entry : struct_elements(field(&root, kAreaWaypoints))) {
     SavedWaypoint waypoint;
@@ -598,6 +603,9 @@ SaveGame parse_save_bytes(std::span<const std::byte> data, std::optional<SaveMet
   save.party_leader_id = static_cast<std::int32_t>(integer(party, kPartyLeader));
   save.selected_character_id = static_cast<std::int32_t>(integer(party, kPartySelectedCharacter));
   save.money = static_cast<std::int32_t>(integer(party, kPartyMoney));
+  for (const auto* entry : struct_elements(field(party, kPartyPoolMembers))) {
+    save.party_followers.push_back(parse_creature_entry(entry));
+  }
   for (const auto* entry : struct_elements(field(plot_manager, kPlotList))) {
     SavedPlotFlag plot;
     plot.guid = text(entry, kPlotGuid);
@@ -1301,6 +1309,7 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kPartyLeader, 4),
       raw_scalar(kPartySelectedCharacter, 4),
       raw_scalar(kPartyMoney, 5),
+      raw_child(kPartyPoolMembers, 10, gff4::kFlagList | gff4::kFlagStruct),
       raw_child(kPartyPlotManager, 18, gff4::kFlagStruct),
   };
   templates[18].raw = {raw_child(kPlotList, 19, gff4::kFlagList | gff4::kFlagStruct),
@@ -1314,6 +1323,37 @@ std::vector<GffTemplateDef> save_templates() {
 }
 GffValue build_save_root_values(const SaveGame& save) {
   GffValue root = gv_struct();
+  const auto build_creature_value = [](const SavedCreature& item) {
+    GffValue entry = gv_struct();
+    gv_set(entry, kObjectTemplateResRef, gv_text(item.template_resref));
+    gv_set(entry, kObjectPosition,
+           gv_vector({item.position[0], item.position[1], item.position[2]}));
+    gv_set(entry, kObjectOrientation,
+           gv_vector({item.orientation[0], item.orientation[1], item.orientation[2],
+                      item.orientation[3]}));
+    gv_set(entry, kObjectId, gv_scalar(item.object_id));
+    gv_set(entry, kObjectActive, gv_scalar(item.active ? 1 : 0));
+    gv_set(entry, kObjectTag, gv_text(item.tag));
+    gv_set(entry, kObjectPlot, gv_scalar(item.plot ? 1 : 0));
+    GffValue stats = gv_struct();
+    GffValue properties = gv_list();
+    if (item.health != 0 || item.max_health != 0) {
+      GffValue property = gv_struct();
+      gv_set(property, kCreatureStatPropertyIndex, gv_scalar(kCreatureHealthPropertyIndex));
+      gv_set(property, kCreatureStatPropertyBase, gv_float(static_cast<double>(item.max_health)));
+      gv_set(property, kCreatureStatPropertyModifier, gv_float(0.0));
+      gv_set(property, kCreatureStatPropertyCurrent, gv_float(static_cast<double>(item.health)));
+      gv_set(property, kCreatureStatPropertyRegen, gv_scalar(0));
+      gv_set(property, kCreatureStatPropertyComregen, gv_scalar(0));
+      properties.items.push_back(std::move(property));
+    }
+    gv_set(stats, kCreatureStatPropertyList, std::move(properties));
+    gv_set(entry, kCreatureStats, std::move(stats));
+    gv_set(entry, kObjectRank, gv_scalar(item.rank));
+    gv_set(entry, kCreatureGroup, gv_scalar(item.group_id));
+    gv_set(entry, kCreatureTeam, gv_scalar(item.team_id));
+    return entry;
+  };
   {
     GffValue campaign = gv_struct();
     gv_set(campaign, kCampaignResource, gv_text(save.campaign_resource));
@@ -1415,37 +1455,7 @@ GffValue build_save_root_values(const SaveGame& save) {
       gv_set(saved_area, kAreaPlaceables, std::move(placeables));
       GffValue creatures = gv_list();
       for (const auto& item : area.creatures) {
-        GffValue entry = gv_struct();
-        gv_set(entry, kObjectTemplateResRef, gv_text(item.template_resref));
-        gv_set(entry, kObjectPosition,
-               gv_vector({item.position[0], item.position[1], item.position[2]}));
-        gv_set(entry, kObjectOrientation,
-               gv_vector({item.orientation[0], item.orientation[1], item.orientation[2],
-                          item.orientation[3]}));
-        gv_set(entry, kObjectId, gv_scalar(item.object_id));
-        gv_set(entry, kObjectActive, gv_scalar(item.active ? 1 : 0));
-        gv_set(entry, kObjectTag, gv_text(item.tag));
-        gv_set(entry, kObjectPlot, gv_scalar(item.plot ? 1 : 0));
-        GffValue stats = gv_struct();
-        GffValue properties = gv_list();
-        if (item.health != 0 || item.max_health != 0) {
-          GffValue property = gv_struct();
-          gv_set(property, kCreatureStatPropertyIndex, gv_scalar(kCreatureHealthPropertyIndex));
-          gv_set(property, kCreatureStatPropertyBase,
-                 gv_float(static_cast<double>(item.max_health)));
-          gv_set(property, kCreatureStatPropertyModifier, gv_float(0.0));
-          gv_set(property, kCreatureStatPropertyCurrent,
-                 gv_float(static_cast<double>(item.health)));
-          gv_set(property, kCreatureStatPropertyRegen, gv_scalar(0));
-          gv_set(property, kCreatureStatPropertyComregen, gv_scalar(0));
-          properties.items.push_back(std::move(property));
-        }
-        gv_set(stats, kCreatureStatPropertyList, std::move(properties));
-        gv_set(entry, kCreatureStats, std::move(stats));
-        gv_set(entry, kObjectRank, gv_scalar(item.rank));
-        gv_set(entry, kCreatureGroup, gv_scalar(item.group_id));
-        gv_set(entry, kCreatureTeam, gv_scalar(item.team_id));
-        creatures.items.push_back(std::move(entry));
+        creatures.items.push_back(build_creature_value(item));
       }
       gv_set(saved_area, kAreaCreatures, std::move(creatures));
       GffValue waypoints = gv_list();
@@ -1500,6 +1510,11 @@ GffValue build_save_root_values(const SaveGame& save) {
     gv_set(party, kPartyLeader, gv_scalar(save.party_leader_id));
     gv_set(party, kPartySelectedCharacter, gv_scalar(save.selected_character_id));
     gv_set(party, kPartyMoney, gv_scalar(save.money));
+    GffValue followers = gv_list();
+    for (const auto& item : save.party_followers) {
+      followers.items.push_back(build_creature_value(item));
+    }
+    gv_set(party, kPartyPoolMembers, std::move(followers));
     GffValue manager = gv_struct();
     GffValue plots = gv_list();
     std::vector<const SavedPlotFlag*> ordered;
@@ -1923,6 +1938,97 @@ struct PatchContext {
     put_pointer_at(target, label, pointer);
   }
 
+  void write_creature_list(const gff4::Struct4& target, std::uint32_t label,
+                           const std::vector<SavedCreature>& entries) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr) {
+      return;
+    }
+    std::uint32_t pointer = 0xFFFFFFFFU;
+    if (!entries.empty()) {
+      const auto& entry_template = document.template_by_index(decl->type);
+      std::vector<std::byte> block(4 + entries.size() * entry_template.size, std::byte{0});
+      put_u32_blob(block, 0, static_cast<std::uint32_t>(entries.size()));
+      std::function<void(std::size_t, int, const SavedCreature&)> fill_struct =
+          [&](std::size_t base, int template_index, const SavedCreature& entry) {
+            const auto& tmpl = document.template_by_index(template_index);
+            for (const auto& field_decl : tmpl.fields) {
+              const std::size_t at = base + field_decl.offset;
+              if (field_decl.is_struct()) {
+                if (field_decl.is_list()) {
+                  put_u32_blob(block, at, 0xFFFFFFFFU);
+                } else {
+                  fill_struct(at, field_decl.type, entry);
+                }
+                continue;
+              }
+              if (field_decl.type == 14) {
+                if (field_decl.is_list()) {
+                  put_u32_blob(block, at, 0xFFFFFFFFU);
+                  continue;
+                }
+                std::string value;
+                if (field_decl.label == kObjectTemplateResRef) {
+                  value = entry.template_resref;
+                } else if (field_decl.label == kObjectTag || field_decl.label == 16222) {
+                  value = entry.tag;
+                }
+                put_u32_blob(block, at, append_string(value));
+                continue;
+              }
+              if (field_decl.type == 10) {
+                if (field_decl.label == kObjectPosition) {
+                  for (std::size_t index = 0; index < 3; ++index) {
+                    const float converted = static_cast<float>(entry.position[index]);
+                    const auto raw = std::bit_cast<std::uint32_t>(converted);
+                    std::vector<std::byte> bytes(4, std::byte{0});
+                    put_u32_blob(bytes, 0, raw);
+                    for (std::size_t byte = 0; byte < 4; ++byte) {
+                      block[at + index * 4 + byte] = bytes[byte];
+                    }
+                  }
+                }
+                continue;
+              }
+              if (field_decl.type == 13) {
+                if (field_decl.label == kObjectOrientation) {
+                  for (std::size_t index = 0; index < 4; ++index) {
+                    const float converted = static_cast<float>(entry.orientation[index]);
+                    const auto raw = std::bit_cast<std::uint32_t>(converted);
+                    std::vector<std::byte> bytes(4, std::byte{0});
+                    put_u32_blob(bytes, 0, raw);
+                    for (std::size_t byte = 0; byte < 4; ++byte) {
+                      block[at + index * 4 + byte] = bytes[byte];
+                    }
+                  }
+                }
+                continue;
+              }
+              std::int64_t value = 0;
+              if (field_decl.label == kObjectId) {
+                value = entry.object_id;
+              } else if (field_decl.label == kObjectActive) {
+                value = entry.active ? 1 : 0;
+              } else if (field_decl.label == kObjectPlot) {
+                value = entry.plot ? 1 : 0;
+              } else if (field_decl.label == kObjectRank) {
+                value = entry.rank;
+              } else if (field_decl.label == kCreatureGroup) {
+                value = entry.group_id;
+              } else if (field_decl.label == kCreatureTeam) {
+                value = entry.team_id;
+              }
+              put_scalar_blob(block, at, field_decl.type, value);
+            }
+          };
+      for (std::size_t index = 0; index < entries.size(); ++index) {
+        fill_struct(4 + index * entry_template.size, decl->type, entries[index]);
+      }
+      pointer = append_blob(block);
+    }
+    put_pointer_at(target, label, pointer);
+  }
+
   void write_group_list(const gff4::Struct4& target, std::uint32_t label,
                         const std::vector<SavedPlotGroup>& entries) {
     const auto* decl = declaration(target, label);
@@ -1985,11 +2091,16 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
     }
   }
 
+  const auto base_save = parse_save_bytes(base, save.metadata);
+  const bool followers_changed = save.party_followers != base_save.party_followers;
   const auto* party = field_struct(&root, kPartyList);
   if (party != nullptr) {
     context.put_int(*party, kPartyLeader, save.party_leader_id);
     context.put_int(*party, kPartySelectedCharacter, save.selected_character_id);
     context.put_int(*party, kPartyMoney, save.money);
+    if (followers_changed) {
+      context.write_creature_list(*party, kPartyPoolMembers, save.party_followers);
+    }
     if (const auto* plot_manager = field_struct(party, kPartyPlotManager);
         plot_manager != nullptr) {
       std::map<std::string, const gff4::Struct4*> raw_plots;
@@ -2087,7 +2198,6 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
       context.put_int(raw, kCreatureTeam, saved.team_id);
     }
   }
-  const auto base_save = parse_save_bytes(base, save.metadata);
   const bool journal_changed =
       save.journal_active != base_save.journal_active ||
       save.journal_completed != base_save.journal_completed ||
@@ -2132,7 +2242,27 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
 std::size_t write_save(const std::filesystem::path& base_path,
                        const std::filesystem::path& output_path, const SaveGame& save) {
   const auto base = read_file(base_path, "save base");
-  const auto patched = patch_save_bytes(base, save);
+  bool rebuild = false;
+  auto base_save = parse_save_bytes(base);
+  if (save.party_followers != base_save.party_followers) {
+    const auto document = gff4::parse_gff4(base, "save-base", 5'000'000);
+    bool has_pool_field = false;
+    if (document.top_level) {
+      if (const auto* party = field_struct(document.top_level.get(), kPartyList);
+          party != nullptr && party->template_index >= 0 &&
+          static_cast<std::size_t>(party->template_index) < document.templates.size()) {
+        for (const auto& field_decl :
+             document.templates[static_cast<std::size_t>(party->template_index)].fields) {
+          if (field_decl.label == kPartyPoolMembers) {
+            has_pool_field = true;
+            break;
+          }
+        }
+      }
+    }
+    rebuild = !has_pool_field;
+  }
+  const auto patched = rebuild ? build_save_bytes(save) : patch_save_bytes(base, save);
   std::ofstream stream(output_path, std::ios::binary | std::ios::trunc);
   if (!stream) {
     throw SaveGameError("cannot write save " + output_path.string());
@@ -2194,6 +2324,15 @@ std::vector<std::string> SaveGame::canonical_lines() const {
                    std::to_string(player.appearance_type), std::to_string(player.appearance_gender),
                    player.appearance_morph_name, player.sound_set, format_double(player.map_zoom),
                    std::to_string(player.map_legend), std::to_string(player.time_played)}));
+  for (const auto& follower : party_followers) {
+    lines.push_back(
+        join_fields({"FOLLOWER", follower.template_resref, format_floats3(follower.position),
+                     format_floats4(follower.orientation), std::to_string(follower.object_id),
+                     follower.active ? "1" : "0", follower.tag, follower.plot ? "1" : "0",
+                     std::to_string(follower.health), std::to_string(follower.max_health),
+                     std::to_string(follower.rank), std::to_string(follower.group_id),
+                     std::to_string(follower.team_id)}));
+  }
   if (metadata.has_value()) {
     const auto& meta = *metadata;
     lines.push_back(join_fields(

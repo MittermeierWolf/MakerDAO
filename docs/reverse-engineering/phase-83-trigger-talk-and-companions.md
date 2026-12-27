@@ -53,5 +53,6 @@ plot script not receiving area objects / follower state.
 - The exact `FOLLOWER_STATE_*` numeric enum values are inferred from the
   script command handler naming and the used values (1 active, 7 locked-active);
   only `FOLLOWER_STATE_UNAVAILABLE` was observed directly in the decompilation.
-- Save-game party membership serialisation is not yet mapped; live followers
-  currently live only in the running `PlotState`.
+- Save-game party membership serialisation is mapped in phase 84
+  (`SavegamePartyPoolMembers = 16204`, struct list of saved creatures; see
+  `docs/reverse-engineering/phase-84-follower-save-and-transitions.md`).
