@@ -258,7 +258,8 @@ and next checks. Additional open items:
   creatures/static animated door models are still not spawned at script-cut
   time. Followers: `PlotState.followers` is runtime-only (not yet restored from
   the save party data), and follower movement is straight-line at 2 m without
-  nav pathing or collision.
+  nav pathing or collision (walk/run animation clips and facing are applied
+  while moving).
 - Gameplay labels: Dalish/City intro cuts and opening talks are wired (phase
   59); non-cut `HasVO` from the VO bank is not read; participant ambient pattern
   restore, facial/lipsync participant state and action-clip continuity across

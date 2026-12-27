@@ -73,7 +73,10 @@ Observed:
   conversation with the placed speaker (the trigger path that was missing).
 - Companions in `PlotState::followers` are kept near the hero in the area by the
   interactive loop (2 m follow distance; update of the placed object position and
-  body placement matrix).
+  body placement matrix), face their movement direction, and switch between
+  idle (ambient), `mov.walkf.ani` (near follow) and `mov.runf.ani` (chasing over
+  4 m) with the player's appearance playback rates. `DAO_FOLLOWER_DEBUG=1` logs
+  moving/stopped transitions with the active clip.
 
 ## Verified
 
@@ -93,7 +96,8 @@ Observed:
   plot flags load, so reloading a save after hiring Gilmore reproduces the flag
   history but not the live `followers` set until discovered/restored.
 - Follower movement is a simple straight-line follow; it does not yet use the
-  nav grid or collision avoidance.
+  nav grid or collision avoidance (the walk/run animation clips and facing
+  direction are applied while moving).
 - The follower script-support routines are minimal state/no-op implementations
   for the engine side effects not yet modelled; they are enough to reach
   `SetFollowerState` in `bhn100pt_gilmore`.

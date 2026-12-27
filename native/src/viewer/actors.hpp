@@ -314,6 +314,14 @@ namespace dao::viewer {
     const dao::world::Skeleton* skeleton = nullptr;
     const dao::world::Animation* clip = nullptr;
     double animation_time = 0.0;
+    /// Idle/walk/run clips the follower controller switches between; the idle
+    /// pointer keeps the ambient clip loaded at area bind time.
+    const dao::world::Animation* idle_clip = nullptr;
+    const dao::world::Animation* walk_clip = nullptr;
+    const dao::world::Animation* run_clip = nullptr;
+    bool follower_clips_initialized = false;
+    bool follower_moving = false;
+    double animation_rate = 1.0;
     // Ambient NPCs in cut playback sample their idle/pattern loop at
     // ambient_base_time + cut_time so they advance with the cut and reset
     // deterministically on replay/loop.
@@ -951,7 +959,7 @@ namespace dao::viewer {
         return;
       }
       if (clip->length > 0.0) {
-        animation_time += dt;
+        animation_time += dt * animation_rate;
         animation_time = std::fmod(animation_time, clip->length);
         if (animation_time < 0.0) {
           animation_time += clip->length;

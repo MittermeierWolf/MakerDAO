@@ -1413,6 +1413,30 @@ void run_interactive_event_loop(Context& ctx) {
           // player instead of staying frozen at its placed spot.
           if (ctx.plot_state != nullptr && !ctx.plot_state->followers.empty() &&
               !ctx.dialogue_cut_active && !ctx.script_cut_playback) {
+            const auto load_follower_clip =
+                [&](const char* name) -> const dao::world::Animation* {
+              auto cached = ctx.idle_cache.find(name);
+              if (cached == ctx.idle_cache.end()) {
+                const auto resolution = ctx.manager.resolve(name);
+                if (resolution.missing()) {
+                  return nullptr;
+                }
+                try {
+                  cached = ctx.idle_cache
+                               .emplace(name, dao::world::parse_ani(
+                                                   dao::content::read_entry_payload(
+                                                       ctx.manager.root() /
+                                                           resolution.winner->container,
+                                                       resolution.winner->name),
+                                                   name))
+                               .first;
+                } catch (const std::exception&) {
+                  return nullptr;
+                }
+              }
+              return &cached->second;
+            };
+            const bool can_follow = !ctx.dialogue.active();
             const std::string hero_tag = lower_text(ctx.player_template);
             for (auto& body : ctx.animated_actors) {
               if (body == nullptr || body->source_tag.empty()) {
@@ -1427,19 +1451,57 @@ void run_interactive_event_loop(Context& ctx) {
                     lower_text(*object.tag) != tag) {
                   continue;
                 }
+                if (!body->follower_clips_initialized) {
+                  body->follower_clips_initialized = true;
+                  body->idle_clip = body->clip;
+                  body->walk_clip = load_follower_clip("mov.walkf.ani");
+                  body->run_clip = load_follower_clip("mov.runf.ani");
+                }
                 const double dx = ctx.player_x - object.position[0];
                 const double dy = ctx.player_y - object.position[1];
                 const double distance = std::hypot(dx, dy);
                 const double desired = 2.0;
-                if (distance > desired + 0.05) {
-                  const double step = std::min(distance - desired, 3.5 * dt);
+                const bool moving = can_follow && distance > desired + 0.05;
+                const bool was_moving = body->follower_moving;
+                if (moving) {
+                  const bool running = distance > 4.0;
+                  const double speed = running ? ctx.player_body.jog_speed
+                                               : ctx.player_body.walk_speed;
+                  const double step = std::min(distance - desired, speed * dt);
                   object.position[0] += dx / distance * step;
                   object.position[1] += dy / distance * step;
+                  const double half_yaw = 0.5 * std::atan2(-dx, dy);
+                  object.orientation = {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)};
                   body->home_world = Mat4::multiply(
                       y_up_to_z_up(),
                       dao::render::placement_matrix(object.position, object.orientation));
                   body->world = body->home_world;
+                  const dao::world::Animation* wanted =
+                      running ? body->run_clip : body->walk_clip;
+                  if (wanted == nullptr) {
+                    wanted = body->walk_clip != nullptr ? body->walk_clip : body->run_clip;
+                  }
+                  if (wanted != nullptr && body->clip != wanted) {
+                    body->clip = wanted;
+                    body->animation_time = 0.0;
+                  }
+                  body->animation_rate =
+                      running ? ctx.player_body.jog_animation_rate
+                              : ctx.player_body.walk_animation_rate;
+                } else if (body->idle_clip != nullptr && body->clip != body->idle_clip) {
+                  body->clip = body->idle_clip;
+                  body->animation_time = 0.0;
+                  body->animation_rate = 1.0;
                 }
+                if (std::getenv("DAO_FOLLOWER_DEBUG") != nullptr && was_moving != moving) {
+                  std::printf("follower %s %s distance=%.2f clip=%s\n", tag.c_str(),
+                              moving ? "moving" : "stopped", distance,
+                              body->clip == body->run_clip
+                                  ? "run"
+                                  : (body->clip == body->walk_clip ? "walk" : "idle"));
+                  std::fflush(stdout);
+                }
+                body->follower_moving = moving;
                 break;
               }
             }

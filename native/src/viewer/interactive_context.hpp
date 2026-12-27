@@ -175,4 +175,5 @@
   X(168, journal_ops) \
   X(169, script_cut_playback) \
   X(170, script_cut_advance_pending) \
-  X(171, advance_script_cut)
+  X(171, advance_script_cut) \
+  X(172, idle_cache)
