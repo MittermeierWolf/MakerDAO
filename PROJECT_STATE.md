@@ -20,7 +20,7 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-27 after phase 84)
+## Current numbers (verified 2026-12-27 after phase 85)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 48/48 (~0.7 s, includes the `journal-menu` test).
 - Python oracle: `.venv/bin/pytest -q`: 506 passed, 17 skipped (~6.7 s).
@@ -213,7 +213,8 @@ pause menu) and remain documented in the phase files.
   `docs/native/phase-81-journal-bookback-and-offer-startup.md`,
   `docs/native/phase-82-combined-new-game-pass.md`,
   `docs/native/phase-83-trigger-talk-and-companions.md`,
-  `docs/native/phase-84-follower-save-and-transitions.md` and
+  `docs/native/phase-84-follower-save-and-transitions.md`,
+  `docs/native/phase-85-follower-nav-pathing.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`,
   `docs/reverse-engineering/phase-75-content-offers.md`,
   `docs/reverse-engineering/phase-76-prc-layout.md`,
@@ -224,15 +225,16 @@ pause menu) and remain documented in the phase files.
   `docs/reverse-engineering/phase-81-journal-bookback-and-offer-startup.md`,
   `docs/reverse-engineering/phase-82-loadcutscene-requests.md`,
   `docs/reverse-engineering/phase-83-trigger-talk-and-companions.md`,
-  `docs/reverse-engineering/phase-84-follower-save-and-transitions.md`.
+  `docs/reverse-engineering/phase-84-follower-save-and-transitions.md`,
+  `docs/reverse-engineering/phase-85-follower-nav-pathing.md`.
 
 ## Next Move
 
-1. Route follower movement through the nav grid/collision instead of
-   straight-line follow, so companions path around walls and props.
-2. Script VM remaining subset: model team membership for `GetTeam`, living /
+1. Script VM remaining subset: model team membership for `GetTeam`, living /
    perceived nearest filters, and handle more of the dialogue/ambient routine
    set.
+2. Follower polish: avoid other companion capsules and the hero capsule, and
+   expose party/companion selection or formation slots.
 
 ## Open divergences and known gaps
 
@@ -258,11 +260,13 @@ and next checks. Additional open items:
   Script-cut actor binding covers matching live area bodies; cut-only synthetic
   creatures/static animated door models are still not spawned at script-cut
   time. Followers are persisted in save games (`party_followers` /
-  `SavegamePartyPoolMembers` 16204), restored on load and use crossfaded
-  walk/run/idle clips with threshold hysteresis; movement is still straight-line
-  at 2 m without nav pathing or collision. Saves written before phase 84 have no
-  pool-member field and cannot restore a follower until re-saved after
-  recruitment.
+  `SavegamePartyPoolMembers` 16204), restored on load, use crossfaded
+  walk/run/idle clips with threshold hysteresis, and follow the hero along
+  nav-grid A* routes with Jolt capsule collision, raycast steering and a blocked
+  retry cooldown (phase 85); companions do not yet avoid each other's capsules
+  or the hero capsule, and the nav grid is not updated dynamically for doors.
+  Saves written before phase 84 have no pool-member field and cannot restore a
+  follower until re-saved after recruitment.
 - Gameplay labels: Dalish/City intro cuts and opening talks are wired (phase
   59); non-cut `HasVO` from the VO bank is not read; participant ambient pattern
   restore, facial/lipsync participant state and action-clip continuity across

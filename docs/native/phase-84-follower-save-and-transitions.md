@@ -62,8 +62,9 @@
 
 ## Limits
 
-- Follower movement is still a straight-line 2 m follow (no nav grid/collision
-  avoidance), though walk/run clips, facing and crossfades are applied.
-- Saves written before this phase have no `SavegamePartyPoolMembers` field; when
+- Follower movement follows the nav grid and Jolt collision capsule with
+  raycast steering and blocked retry cooldown (phase 85); companions do not
+  avoid each other's capsules or the hero capsule yet.
+- Saves written before phase 84 have no `SavegamePartyPoolMembers` field; when
   loaded they keep their plot flags but cannot restore a live follower until
   re-saved after recruitment (or a new save is made).
