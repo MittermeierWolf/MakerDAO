@@ -38,6 +38,7 @@
 #include "viewer/cut_binding.hpp"
 #include "viewer/cut_roles.hpp"
 #include "viewer/dialogue_cut.hpp"
+#include "viewer/script_cut.hpp"
 #include "viewer/dialogue_camera.hpp"
 #include "viewer/dialogue_session_ops.hpp"
 #include "viewer/menu_save_ops.hpp"

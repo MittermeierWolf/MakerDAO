@@ -12,6 +12,10 @@ namespace dao::viewer {
 template <typename Context>
 void run_interactive_event_loop(Context& ctx) {
       while (ctx.running && (ctx.frames <= 0 || ctx.frame < ctx.frames)) {
+        if (ctx.script_cut_advance_pending) {
+          ctx.script_cut_advance_pending = false;
+          ctx.advance_script_cut();
+        }
         for (const auto& entry : ctx.simulated) {
           if (entry.frame == ctx.frame) {
             SDL_Event injected{};
@@ -557,7 +561,8 @@ void run_interactive_event_loop(Context& ctx) {
           } else if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
             const bool down_state = event.type == SDL_KEYDOWN;
             const bool conversation_locked =
-                ctx.dialogue.active() || ctx.dialogue_cut_active || ctx.dialogue_camera_active;
+                ctx.dialogue.active() || ctx.dialogue_cut_active || ctx.dialogue_camera_active ||
+                ctx.script_cut_playback;
             if (down_state && std::getenv("DAO_KEY_DEBUG") != nullptr) {
               std::printf("key sym 0x%x scancode %d name '%s' -> effective '%s'\n",
                           static_cast<unsigned>(event.key.keysym.sym),
@@ -571,6 +576,16 @@ void run_interactive_event_loop(Context& ctx) {
             const SDL_Keycode sym = dao::input::effective_key(event.key);
             switch (sym) {
               case SDLK_ESCAPE:
+                // Script-requested intro cut: skip it and resume the game (or
+                // the next queued cut) without closing the viewer.
+                if (down_state && ctx.script_cut_playback && ctx.cut_playback &&
+                    !ctx.game_menu.active()) {
+                  std::printf("cut playback: skipped with Escape\n");
+                  std::fflush(stdout);
+                  ctx.finish_standalone_cut();
+                  ctx.advance_script_cut();
+                  break;
+                }
                 // ends the current cut immediately so testing does not wait
                 // for the full movie/cut duration (dao-game then starts the
                 // next pass or gameplay).
@@ -884,7 +899,7 @@ void run_interactive_event_loop(Context& ctx) {
         if (ctx.dialogue.active()) {
           ctx.drain_automatic_lines();
         } else if (!ctx.dialogue_cut_active && !ctx.dialogue_camera_active && !ctx.game_menu.active() &&
-                   !ctx.pending_opening_talks.empty()) {
+                   !ctx.cut_playback && !ctx.pending_opening_talks.empty()) {
           ctx.start_next_opening_talk();
         }
         const bool has_cut_scene = ctx.cut_playback && ctx.cut_scene_data.has_value();
@@ -925,7 +940,14 @@ void run_interactive_event_loop(Context& ctx) {
               ctx.cut_play_time += dt;
               if (ctx.cut_scene_data->duration > 0.0 &&
                   ctx.cut_play_time > ctx.cut_scene_data->duration) {
-                if (ctx.cut_once) {
+                if (ctx.script_cut_playback) {
+                  // Script-requested intro cut: settle the final frame, run
+                  // its EndScript, then advance at the top of the next frame
+                  // (next queued cut or gameplay).
+                  ctx.cut_play_time = ctx.cut_scene_data->duration;
+                  ctx.finish_standalone_cut();
+                  ctx.script_cut_advance_pending = true;
+                } else if (ctx.cut_once) {
                   // New-game intro pass: finish this cut and return instead of
                   // looping it; the host then starts the next pass.
                   ctx.cut_play_time = ctx.cut_scene_data->duration;

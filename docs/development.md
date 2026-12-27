@@ -159,6 +159,11 @@ native/build/dao-cub      "<root>" --scan --limit 50
 native/build/dao-assemble "<root>" --cut 100082_morrigan_enters.cut --verbose
 native/build/dao-assemble "<root>" --scan --limit 20
 native/build/dao-cutplay "<root>" --cut 113900.cut --time 1.0 --verbose   # stage playback sample
+# Combined new-game intro/gameplay pass: script LoadCutscene requests play once
+# inside the loaded area (session state carries flags to later passes)
+SDL_VIDEODRIVER=dummy native/build/dao-area-view "<root>" --area bhn100ar_castle_cousland \
+  --play-cut-requests --opening-talk bhn100cr_father --frames 10 --interactive --width 160 --height 90
+# --queue-cut <name.cut> appends an origin intro hint after script requests (deduped)
 PYTHONPATH=src python3 native/tools/compare_cutplay.py "<root>" --limit 60
 # headless cutscene frame with the authored camera and posed cut actors
 SDL_VIDEODRIVER=dummy native/build/dao-area-view "<root>" --area arl150ar_tavern \

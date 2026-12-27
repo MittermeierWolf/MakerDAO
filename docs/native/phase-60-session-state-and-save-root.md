@@ -2,10 +2,13 @@
 
 ## New-game session state
 
-- The new-game flow runs separate viewer passes: universal `game_intro.cut`,
+- The new-game flow originally ran separate viewer passes: universal `game_intro.cut`,
   origin intro cut (when standalone), then gameplay.  Plot flags and
   module-object locals written in one pass were lost when the next viewer
   process started from a fresh `PlotState`/`GameState`.
+- Phase 82 combines those passes into one loaded-area interactive run
+  (`--play-cut-requests` + optional `--queue-cut` origin hint); the session
+  file remains the carry mechanism across area transitions / later processes.
 - Added `viewer/session_state.{hpp,cpp}` and `--session-state <file>`:
   - format: `DAO_NEW_GAME_STATE 1`, sorted nonzero plot words as
     `P <guid> <w0> <w1> <w2> <w3>`, and module locals as `I <hex-name> <int>` /
@@ -53,4 +56,6 @@
   `SetPlotFlag`/`SetStoryPlot` remain open.
 - Session state stores persisted bits and module locals only; computed flags
   above 127, cut finalized actor transforms outside the save snapshot, and
-  area-script LoadCutscene requests are unchanged.
+  area-script LoadCutscene requests were unchanged at phase 60; area-script
+  LoadCutscene requests in gameplay landed in phase 82 (combined new-game
+  loaded-area pass).

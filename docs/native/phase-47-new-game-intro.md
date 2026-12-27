@@ -366,6 +366,8 @@ restricting to creature rows.)
   their intro cuts/opening talks (`bed100cr_tamlen` embeds `bed100cs_intro.cut`
   in line 79; City's `beccs_intro.cut` is launched by `bec110ar` event 40 and
   opens `bec110cr_shianni`).
-- Each new-game intro pass currently loads the area once per viewer pass
-  (loading screen shown again between the two cuts and before gameplay);
-  combining the passes would remove the repeated load.
+- Each new-game intro pass loaded the area once per viewer pass (loading
+  screen shown again between the two cuts and before gameplay); phase 82
+  combines module-start / area-script `LoadCutscene` requests and gameplay
+  into one loaded-area pass (`--play-cut-requests`, `--queue-cut`), so this
+  repeated load is gone.

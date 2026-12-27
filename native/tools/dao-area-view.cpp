@@ -117,6 +117,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& conversation_turn_offset = options.conversation_turn_offset;
   auto& cut_requested = options.cut_requested;
   auto& cut_once = options.cut_once;
+  auto& play_cut_requests = options.play_cut_requests;
+  auto& queued_startup_cuts = options.queued_startup_cuts;
   auto& cut_hud_requested = options.cut_hud_requested;
   auto& apply_cut_final_name = options.apply_cut_final_name;
   auto& opening_talk_tags = options.opening_talk_tags;
@@ -142,6 +144,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // Module-object locals (trigger/placeable/dialogue/cut caller parameters) live for
   // the whole viewer run; --script-var seeds them for headless verification.
   std::map<std::string, dao::content::VariableValue> module_variables;
+  // LoadCutscene requests from module-start / area-load scripts, played in
+  // order inside this interactive pass when --play-cut-requests is set.
+  std::vector<std::string> pending_script_cuts;
+  const auto queue_script_cut = [&](const std::string& cutscene) {
+    if (!play_cut_requests || interactive == false || cut_requested || cutscene.empty()) {
+      return;
+    }
+    pending_script_cuts.push_back(cutscene);
+  };
   SessionState loaded_session;
   if (!session_state_path.empty()) {
     loaded_session = read_session_state(session_state_path);
@@ -1099,6 +1110,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         for (const auto& request : module_script.result.cut_requests) {
           std::printf("script: LoadCutscene %s player='%s' immediate %d\n",
                       request.cutscene.c_str(), request.player.c_str(), request.immediate);
+          queue_script_cut(request.cutscene);
           if (cut_requested && request.cutscene == options.cut_name) {
             cut_matches = true;
           }
@@ -1168,6 +1180,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           for (const auto& request : area_script.result.cut_requests) {
             std::printf("script: LoadCutscene %s player='%s' immediate %d\n",
                         request.cutscene.c_str(), request.player.c_str(), request.immediate);
+            queue_script_cut(request.cutscene);
           }
           std::fflush(stdout);
         }
@@ -1310,7 +1323,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           return;
         }
         cut_end_script_ran = true;
-        if (!cut_requested || !cut_scene_data.has_value() ||
+        if (!cut_scene_data.has_value() ||
             cut_scene_data->end_script.empty()) {
           return;
         }
@@ -1328,7 +1341,127 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         std::fflush(stdout);
       };
-      start_next_opening_talk();
+      ScriptCutState script_cut_state{
+          .suppress_player_body = suppress_player_body,
+          .cut_has_stage = cut_has_stage,
+          .cut_time = cut_time,
+          .cut_play_time = cut_play_time,
+          .active_cut_name = active_cut_name,
+          .area_name = area_name,
+          .manager = manager,
+          .area = area,
+          .animated_actors = animated_actors,
+          .preloaded_role_tags = preloaded_role_tags,
+          .cut_scene_data = cut_scene_data,
+          .cut_sample = cut_sample,
+          .cut_stage_data = cut_stage_data,
+          .cut_stage_placement = cut_stage_placement,
+          .cut_lookat = cut_lookat,
+          .cut_cub_nodes = cut_cub_nodes,
+          .cut_actor_by_tag = cut_actor_by_tag,
+          .cut_actor_by_suffix = cut_actor_by_suffix,
+          .cut_actor_tag_cursor = cut_actor_tag_cursor,
+          .cut_actor_suffix_cursor = cut_actor_suffix_cursor,
+          .cut_actor_heights = cut_actor_heights,
+          .cut_voice_triggered = cut_voice_triggered,
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+          .cut_audio = cut_audio,
+          .cut_voice_pcm = cut_voice_pcm,
+#endif
+          .conversation_turn_offset = conversation_turn_offset,
+          .cut_ground_height = [&](double x, double y, double ceiling) {
+            return cut_lookat.cut_ground_height(x, y, ceiling);
+          },
+          .cut_actor_height =
+              [&](const dao::world::CutActor& actor) { return cut_lookat.cut_actor_height(actor); },
+          .reset_cut_lookat = [&]() { cut_lookat.reset_cut_lookat(); },
+          .simulate_lookat_to = [&](double target_time) { cut_lookat.simulate_lookat_to(target_time); },
+          .refresh_cut_bodies_final = [&](const dao::world::PlaybackSample& sample, double time) {
+            cut_lookat.refresh_cut_bodies_final(sample, time);
+          },
+          .face_blueprint_for =
+              [&](const std::string& requested) { return cut_faces.face_blueprint_for(requested); },
+          .resolve_cut_clip_anim = [&](const std::string& node_name) {
+            return cut_pose_binder.resolve_cut_clip_anim(node_name);
+          },
+          .player_x = player_x,
+          .player_y = player_y,
+          .player_z = player_z,
+          .player_yaw = player_yaw,
+          .walk_body = walk_body,
+      };
+      bool script_cut_playback = false;
+      bool script_cut_advance_pending = false;
+      std::size_t script_cut_index = 0;
+      const auto start_script_cut_name = [&](const std::string& name) -> bool {
+        cut_play_last_line = 0;
+        cut_voice_triggered.clear();
+        cut_end_script_ran = false;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+        cut_movie_overlay.stop_audio(cut_audio.get());
+#endif
+        if (!script_cut_start(script_cut_state, name)) {
+          return false;
+        }
+        script_cut_playback = true;
+        cut_playback = true;
+        cut_time = 0.0;
+        cut_play_time = 0.0;
+        return true;
+      };
+      const auto advance_script_cut = [&]() {
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+        cut_movie_overlay.stop_audio(cut_audio.get());
+#endif
+        script_cut_end(script_cut_state);
+        script_cut_playback = false;
+        cut_playback = false;
+        cut_time = 0.0;
+        cut_play_time = 0.0;
+        cut_play_last_line = 0;
+        cut_voice_triggered.clear();
+        while (script_cut_index < pending_script_cuts.size()) {
+          const std::string next = pending_script_cuts[script_cut_index++];
+          if (start_script_cut_name(next)) {
+            return;
+          }
+        }
+        // Opening talks queued by the same area-load events start on the next
+        // gameplay frame once the last intro cut has finished.
+      };
+      if (play_cut_requests && interactive && !cut_requested) {
+        const auto normalize_cut_name = [](std::string name) {
+          if (name.size() < 4 || lower_text(name.substr(name.size() - 4)) != ".cut") {
+            name += ".cut";
+          }
+          return name;
+        };
+        for (const auto& hint : queued_startup_cuts) {
+          if (hint.empty()) {
+            continue;
+          }
+          const std::string normalized = normalize_cut_name(hint);
+          bool queued = false;
+          for (const auto& existing : pending_script_cuts) {
+            if (lower_text(normalize_cut_name(existing)) == lower_text(normalized)) {
+              queued = true;
+              break;
+            }
+          }
+          if (!queued) {
+            pending_script_cuts.push_back(normalized);
+          }
+        }
+      }
+      while (script_cut_index < pending_script_cuts.size()) {
+        const std::string first = pending_script_cuts[script_cut_index++];
+        if (start_script_cut_name(first)) {
+          break;
+        }
+      }
+      if (!script_cut_playback) {
+        start_next_opening_talk();
+      }
       auto last = std::chrono::steady_clock::now();
       // Milliseconds since an arbitrary origin; used for pacing and the stats line.
       const auto now_ms = [] {

@@ -82,6 +82,15 @@ struct ViewerOptions {
   std::array<double, 3> conversation_turn_offset{0.0, 0.0, 0.0};
   bool cut_requested = false;
   bool cut_once = false;
+  // Launch ``LoadCutscene`` requests made by module-start / area-load / script
+  // events inside the interactive gameplay pass (play once, run the cut's
+  // EndScript, then resume gameplay) instead of logging them only. The
+  // new-game flow uses this to avoid a separate area load per intro cut.
+  bool play_cut_requests = false;
+  // Extra startup cut(s) queued after script LoadCutscene requests (deduped
+  // case-insensitively); dao-game passes an origin intro cut whose area script
+  // may not issue LoadCutscene itself (e.g. Magi).
+  std::vector<std::string> queued_startup_cuts;
   bool cut_hud_requested = false;
   std::string apply_cut_final_name;
   std::vector<std::string> opening_talk_tags;

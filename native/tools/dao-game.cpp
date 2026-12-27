@@ -125,6 +125,16 @@ constexpr OriginSeed kOriginSeeds[] = {
   return {};
 }
 
+[[nodiscard]] bool origin_intro_cut_in_opening_conversation_for_area(
+    std::span<const Origin> origins, std::string_view area) {
+  for (const auto& origin : origins) {
+    if (std::string_view(origin.area) == area) {
+      return origin.intro_cut_in_opening_conversation;
+    }
+  }
+  return false;
+}
+
 [[nodiscard]] std::string origin_opening_talk_for_area(std::span<const Origin> origins,
                                                        std::string_view area) {
   for (const auto& origin : origins) {
@@ -143,16 +153,6 @@ constexpr OriginSeed kOriginSeeds[] = {
     }
   }
   return {};
-}
-
-[[nodiscard]] bool origin_intro_cut_in_opening_conversation_for_area(
-    std::span<const Origin> origins, std::string_view area) {
-  for (const auto& origin : origins) {
-    if (std::string_view(origin.area) == area) {
-      return origin.intro_cut_in_opening_conversation;
-    }
-  }
-  return false;
 }
 
 enum class Screen { Menu, Origins, SaveSelect };
@@ -1242,8 +1242,8 @@ int main(int argc, char** argv) {
   };
   const auto launch_command = [&](const std::string& target, const std::string& player_template,
                                   const std::string& morph, const std::string& save_path,
-                                  const std::string& character,
-                                  const std::string& session_state) {
+                                  const std::string& character, const std::string& session_state,
+                                  bool new_game) {
     std::vector<std::string> parts = {viewer.string(), root.string()};
     if (!save_path.empty()) {
       parts.push_back("--load-save");
@@ -1253,6 +1253,26 @@ int main(int argc, char** argv) {
       parts.push_back(target);
       parts.push_back("--player");
       parts.push_back(player_template);
+    }
+    if (new_game && save_path.empty()) {
+      parts.push_back("--play-cut-requests");
+      const std::string origin_cut = origin_intro_cut_for_area(origins, target);
+      const bool cut_in_conversation = origin_intro_cut_in_opening_conversation_for_area(
+          origins, target);
+      if (!origin_cut.empty() && !cut_in_conversation) {
+        parts.push_back("--queue-cut");
+        parts.push_back(origin_cut);
+      }
+      const std::string opening_talk = origin_opening_talk_for_area(origins, target);
+      if (!opening_talk.empty()) {
+        parts.push_back("--opening-talk");
+        parts.push_back(opening_talk);
+        const std::string opening_talk_next = origin_opening_talk_next_for_area(origins, target);
+        if (!opening_talk_next.empty()) {
+          parts.push_back("--opening-talk-next");
+          parts.push_back(opening_talk_next);
+        }
+      }
     }
     if (!documents_dir.empty()) {
       parts.push_back("--documents");
@@ -1294,7 +1314,7 @@ int main(int argc, char** argv) {
                               const std::string& target,
                               const std::string& player_template, const std::string& morph,
                               const std::string& save_path, const std::string& character,
-                              bool new_game, const std::string& origin_intro_cut) -> bool {
+                              bool new_game) -> bool {
     std::string session_state_path;
     if (new_game && save_path.empty() && !character.empty()) {
       const auto documents = documents_dir.empty() ? dao::content::portable_documents_root()
@@ -1305,7 +1325,7 @@ int main(int argc, char** argv) {
     if (dry_run) {
       const std::string line =
           launch_command(target, player_template, morph, save_path, character,
-                         session_state_path);
+                         session_state_path, new_game);
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
       return false;
@@ -1315,8 +1335,7 @@ int main(int argc, char** argv) {
     std::string next_save = save_path;
     std::string next_character = character;
     const bool trace = std::getenv("DAO_TRACE_VIEWER") != nullptr;
-    bool intro_played = !new_game;
-    bool apply_intro_final = false;
+    bool first_gameplay_pass = true;
     for (;;) {
       if (trace) {
         std::printf("dao-game: run_viewer loop area='%s' save='%s'\n", next_area.c_str(),
@@ -1373,16 +1392,24 @@ int main(int argc, char** argv) {
             arguments.push_back("--character");
             arguments.push_back(next_character);
           }
-          if (apply_intro_final && !origin_intro_cut.empty() &&
-              !origin_intro_cut_in_opening_conversation_for_area(origins, next_area)) {
-            // The origin intro cutscene moved its bound courtyard actors:
-            // apply FinalPos/FinalOri to the ARE rows before gameplay.
-            arguments.push_back("--apply-cut-final");
-            arguments.push_back(origin_intro_cut);
+          const bool opening_pass = first_gameplay_pass && new_game;
+          if (opening_pass) {
+            // Module-start (universal game_intro.cut) and area-load
+            // (origin LoadCutscene) requests play inside this same loaded-area
+            // pass instead of each reloading the area in a separate run.
+            arguments.push_back("--play-cut-requests");
+            const std::string origin_cut = origin_intro_cut_for_area(origins, next_area);
+            if (!origin_cut.empty() &&
+                !origin_intro_cut_in_opening_conversation_for_area(origins, next_area)) {
+              // Hint for origins whose area script does not itself issue
+              // LoadCutscene (e.g. Magi); deduped against script requests.
+              arguments.push_back("--queue-cut");
+              arguments.push_back(origin_cut);
+            }
           }
           const std::string opening_talk =
               origin_opening_talk_for_area(origins, next_area);
-          if (apply_intro_final && !opening_talk.empty()) {
+          if (opening_pass && !opening_talk.empty()) {
             // Human Noble: the area's AREALOAD_SPECIAL opens Teyrn Bryce's
             // conversation; its line 61 cut is bhn100cs_intro and line 62 cut
             // is 26080, so both halves play in one loaded area before Duncan.
@@ -1440,45 +1467,7 @@ int main(int argc, char** argv) {
       };
       int status = 0;
       dao::runtime::AreaTransitionOutcome transition;
-      if (!intro_played && next_save.empty()) {
-        intro_played = true;
-        apply_intro_final = true;
-        std::vector<std::string> intro_cuts{"game_intro.cut"};
-        if (!origin_intro_cut.empty() &&
-            !origin_intro_cut_in_opening_conversation_for_area(origins, next_area)) {
-          intro_cuts.push_back(origin_intro_cut);
-        }
-        for (const auto& cut_name : intro_cuts) {
-          std::printf("dao-game: playing new-game intro cut %s\n", cut_name.c_str());
-          std::fflush(stdout);
-          transition = {};
-          invoke(gpu, status, transition, cut_name);
-          if (gpu && status != 0 && status != 2) {
-            std::printf("dao-game: GPU intro cut failed (status %d); retrying with software\n",
-                        status);
-            std::fflush(stdout);
-            gpu = false;
-            transition = {};
-            invoke(false, status, transition, cut_name);
-          }
-          if (status != 0) {
-            std::printf("dao-game: intro cut %s failed with status %d\n", cut_name.c_str(),
-                        status);
-            std::fflush(stdout);
-            break;
-          }
-        }
-      }
       invoke(gpu, status, transition);
-      apply_intro_final = false;
-      if (trace) {
-        std::printf("dao-game: viewer returned status=%d load_save='%s' return=%d area='%s'\n",
-                    status, transition.load_save.c_str(), transition.return_to_menu ? 1 : 0,
-                    transition.area.c_str());
-        std::fflush(stdout);
-      }
-      // Exit code 2 is the viewer rejecting its arguments (no root, unknown flag); retrying
-      // without --present would fail the same way and hide the real reason.
       if (gpu && status != 0 && status != 2) {
         std::printf(
             "dao-game: GPU window failed (status %d); retrying with the software renderer\n",
@@ -1488,6 +1477,15 @@ int main(int argc, char** argv) {
         transition = {};
         invoke(false, status, transition);
       }
+      first_gameplay_pass = false;
+      if (trace) {
+        std::printf("dao-game: viewer returned status=%d load_save='%s' return=%d area='%s'\n",
+                    status, transition.load_save.c_str(), transition.return_to_menu ? 1 : 0,
+                    transition.area.c_str());
+        std::fflush(stdout);
+      }
+      // Exit code 2 is the viewer rejecting its arguments (no root, unknown flag); retrying
+      // without --present would fail the same way and hide the real reason.
       if (status != 0) {
         return false;
       }
@@ -1630,8 +1628,6 @@ int main(int argc, char** argv) {
   std::string launch_morph;
   std::string launch_save;
   std::string launch_character;
-  std::string launch_intro_cut;
-
   dao::ui::SaveMenuState save_state;
   if (documents_dir.empty()) {
     const char* env_documents = std::getenv("DAO_DOCUMENTS");
@@ -1878,7 +1874,6 @@ int main(int argc, char** argv) {
             launch_player = player;
             launch_morph = player_morph;
             launch_character = allocate_character_folder();
-            launch_intro_cut = origins[origin].intro_cut;
             launch_requested = true;
             running = false;
           }
@@ -1922,7 +1917,6 @@ int main(int argc, char** argv) {
                 launch_player = player;
                 launch_morph = player_morph;
                 launch_character = allocate_character_folder();
-                launch_intro_cut = origin_intro_cut_for_area(origins, launch_area);
                 launch_requested = true;
                 running = false;
                 break;
@@ -2040,7 +2034,7 @@ int main(int argc, char** argv) {
     }
     const bool returned_to_menu =
         run_viewer(window, launch_area, launch_player, launch_morph, launch_save,
-                   launch_character, launch_save.empty(), launch_intro_cut);
+                   launch_character, launch_save.empty());
     if (!returned_to_menu) {
       break;
     }

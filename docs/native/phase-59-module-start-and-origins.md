@@ -100,11 +100,11 @@
 - Arrays are still approximated (`GetNearestObjectsByTag` returns first match;
   `readarray` handles index 0 only; `GetTeam` returns 0).  `LoadCutscene` ignores
   the actor-tag/replacement arrays and records only cut name/player/immediate.
-- Area-script `LoadCutscene` requests seen during gameplay are printed but not
-  launched (origin cuts are driven by `dao-game`'s separate cut pass); a new-game
-  cut pass writes plot flags into its own in-memory `PlotState`, which has no
-  base save to carry it into the later gameplay process until phase 46's
-  save-without-base-save work lands.
+- Area-script `LoadCutscene` requests during gameplay are launched inside the
+  interactive pass since phase 82 (`--play-cut-requests`): each queued cut plays
+  once in the loaded area, runs its EndScript, applies FinalPos/FinalOri and
+  resumes gameplay/opening talks. The new-game flow uses one loaded-area pass
+  for `game_intro.cut`, the origin intro cut and gameplay (phase 82).
 - `SetStoryPlot` / `SetWorldMapPrimary` / journal-side effects are acknowledged
   without a journal/world-map UI model; `ReadIniEntry` returns empty (no user
   `DragonAge.ini` reader yet).

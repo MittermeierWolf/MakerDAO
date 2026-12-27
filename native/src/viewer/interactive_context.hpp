@@ -172,4 +172,7 @@
   X(165, module_variables) \
   X(166, journal_state) \
   X(167, journal_menu_renderer) \
-  X(168, journal_ops)
+  X(168, journal_ops) \
+  X(169, script_cut_playback) \
+  X(170, script_cut_advance_pending) \
+  X(171, advance_script_cut)

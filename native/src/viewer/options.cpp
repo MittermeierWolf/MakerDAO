@@ -65,6 +65,8 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
   auto& conversation_turn_offset = result.options.conversation_turn_offset;
   auto& cut_requested = result.options.cut_requested;
   auto& cut_once = result.options.cut_once;
+  auto& play_cut_requests = result.options.play_cut_requests;
+  auto& queued_startup_cuts = result.options.queued_startup_cuts;
   auto& cut_hud_requested = result.options.cut_hud_requested;
   auto& apply_cut_final_name = result.options.apply_cut_final_name;
   auto& opening_talk_tags = result.options.opening_talk_tags;
@@ -268,6 +270,10 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       // handled above
     } else if (argument == "--cut-once") {
       cut_once = true;
+    } else if (argument == "--play-cut-requests") {
+      play_cut_requests = true;
+    } else if (argument == "--queue-cut" && index + 1 < argc) {
+      queued_startup_cuts.push_back(argv[++index]);
     } else if (argument == "--cut-hud") {
       cut_hud_requested = true;
     } else if (argument == "--apply-cut-final" && index + 1 < argc) {

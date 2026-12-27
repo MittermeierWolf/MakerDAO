@@ -72,6 +72,14 @@ CutPlaybackResult load_cut_playback(CutPlaybackState& state) {
     return {false, 1};
   }
   const auto cut_bytes = manager.read_resolution(cut_resolution);
+  cut_scene_data.reset();
+  cut_stage_data.reset();
+  cut_has_stage = false;
+  cut_sample.reset();
+  cut_cub_nodes.clear();
+  cut_actor_by_tag.clear();
+  cut_actor_by_suffix.clear();
+  cut_actor_heights.clear();
   cut_scene_data = dao::world::parse_cut(cut_bytes, cut_resolution.winner->name);
   active_cut_name = cut_entry;
   const auto& scene = *cut_scene_data;
