@@ -39,6 +39,7 @@ constexpr std::uint32_t kObjectPosition = 4;
 constexpr std::uint32_t kObjectOrientation = 5;
 constexpr std::uint32_t kObjectId = 23;
 constexpr std::uint32_t kObjectActive = 16201;
+constexpr std::uint32_t kObjectEventScript = 16221;
 constexpr std::uint32_t kObjectTag = 16222;
 constexpr std::uint32_t kObjectPlot = 16250;
 constexpr std::uint32_t kObjectName = 16255;
@@ -110,6 +111,7 @@ constexpr std::uint32_t kAreaMinCreatureImportance = 16020;
 
 constexpr std::uint32_t kPlaceableState = 16100;
 constexpr std::uint32_t kPlaceableUsable = 16102;
+constexpr std::uint32_t kTriggerType = 16112;
 
 constexpr std::uint32_t kCreatureStats = 16209;
 constexpr std::uint32_t kCreatureStatPropertyList = 16350;
@@ -532,8 +534,21 @@ SavedArea parse_area(const gff4::Struct4& root) {
     waypoint.map_note_type = static_cast<std::int32_t>(integer(entry, kWaypointMapNoteType));
     area.waypoints.push_back(std::move(waypoint));
   }
+  for (const auto* entry : struct_elements(field(&root, kAreaTriggers))) {
+    SavedTrigger trigger;
+    trigger.object_id = static_cast<std::int32_t>(integer(entry, kObjectId));
+    trigger.tag = text(entry, 16222);
+    trigger.position = vector3(entry, kObjectPosition);
+    trigger.orientation = vector4(entry, kObjectOrientation);
+    trigger.template_resref = text(entry, kObjectTemplateResRef);
+    trigger.active = integer(entry, kObjectActive) != 0;
+    trigger.event_script = text(entry, 16221);
+    trigger.trigger_type = static_cast<std::int32_t>(integer(entry, kTriggerType));
+    area.triggers.push_back(std::move(trigger));
+  }
   const auto* triggers = field(&root, kAreaTriggers);
-  if (triggers != nullptr) {
+  area.trigger_count = area.triggers.size();
+  if (area.triggers.empty() && triggers != nullptr) {
     if (triggers->value.kind == gff4::ValueKind::list) {
       area.trigger_count = triggers->value.list.size();
     } else if (triggers->value.kind == gff4::ValueKind::struct_value && triggers->value.structure) {
@@ -1188,13 +1203,13 @@ GffTemplateDef template_version() {
 
 std::vector<GffTemplateDef> save_templates() {
   // Template order follows the Python oracle's depth-first schema compile.
-  std::vector<GffTemplateDef> templates(21);
+  std::vector<GffTemplateDef> templates(22);
   templates[0].raw = {
       raw_child(kCampaign, 1, gff4::kFlagStruct),
       raw_child(kAreaList, 8, gff4::kFlagList | gff4::kFlagStruct),
-      raw_child(kPlayerChar, 14, gff4::kFlagStruct),
-      raw_child(kPartyList, 17, gff4::kFlagStruct),
-      raw_child(kSaveVersion, 20, gff4::kFlagStruct),
+      raw_child(kPlayerChar, 15, gff4::kFlagStruct),
+      raw_child(kPartyList, 18, gff4::kFlagStruct),
+      raw_child(kSaveVersion, 21, gff4::kFlagStruct),
   };
   templates[1].raw = {raw_scalar(kCampaignResource, 14),
                       raw_child(kCampaignJournal, 2, gff4::kFlagStruct)};
@@ -1240,6 +1255,7 @@ std::vector<GffTemplateDef> save_templates() {
       raw_child(kAreaCreatures, 10, gff4::kFlagList | gff4::kFlagStruct),
       raw_child(kAreaWaypoints, 13, gff4::kFlagList | gff4::kFlagStruct),
       raw_scalar(kAreaMinCreatureImportance, 5),
+      raw_child(kAreaTriggers, 14, gff4::kFlagList | gff4::kFlagStruct),
   };
   templates[9].raw = {
       raw_scalar(kObjectTemplateResRef, 14),
@@ -1284,41 +1300,51 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kWaypointMapNoteType, 4),
   };
   templates[14].raw = {
-      raw_child(kPlayerCharChar, 15, gff4::kFlagStruct),
+      raw_scalar(kObjectId, 5),
+      raw_scalar(kObjectTag, 14),
+      raw_scalar(kObjectPosition, 10),
+      raw_scalar(kObjectOrientation, 13),
+      raw_scalar(kObjectTemplateResRef, 14),
+      raw_scalar(kObjectActive, 0),
+      raw_scalar(kObjectEventScript, 14),
+      raw_scalar(kTriggerType, 5),
+  };
+  templates[15].raw = {
+      raw_child(kPlayerCharChar, 16, gff4::kFlagStruct),
       raw_scalar(kPlayerMapZoom, 8),
       raw_scalar(kPlayerMapLegend, 0),
       raw_scalar(kPlayerTimePlayed, 5),
   };
-  templates[15].raw = {
+  templates[16].raw = {
       raw_scalar(kObjectTemplateResRef, 14),
       raw_scalar(kObjectPosition, 10),
       raw_scalar(kObjectOrientation, 13),
       raw_scalar(kObjectId, 5),
       raw_scalar(kObjectName, 17),
       raw_scalar(kObjectActive, 0),
-      raw_child(kPlayerAppearance, 16, gff4::kFlagStruct),
+      raw_child(kPlayerAppearance, 17, gff4::kFlagStruct),
       raw_scalar(kPlayerSoundSet, 14),
       raw_scalar(kObjectPlot, 0),
   };
-  templates[16].raw = {
+  templates[17].raw = {
       raw_scalar(kAppearanceType, 5),
       raw_scalar(kAppearanceGender, 0),
       raw_scalar(kAppearanceMorphName, 14),
   };
-  templates[17].raw = {
+  templates[18].raw = {
       raw_scalar(kPartyLeader, 4),
       raw_scalar(kPartySelectedCharacter, 4),
       raw_scalar(kPartyMoney, 5),
       raw_child(kPartyPoolMembers, 10, gff4::kFlagList | gff4::kFlagStruct),
-      raw_child(kPartyPlotManager, 18, gff4::kFlagStruct),
+      raw_child(kPartyPlotManager, 19, gff4::kFlagStruct),
   };
-  templates[18].raw = {raw_child(kPlotList, 19, gff4::kFlagList | gff4::kFlagStruct),
+  templates[19].raw = {raw_child(kPlotList, 20, gff4::kFlagList | gff4::kFlagStruct),
                        raw_scalar(kJournalUnreadCodexList, 14, gff4::kFlagList)};
-  templates[19].raw = {
+  templates[20].raw = {
       raw_scalar(kPlotGuid, 14),  raw_scalar(kPlotFlags1, 4), raw_scalar(kPlotFlags2, 4),
       raw_scalar(kPlotFlags3, 4), raw_scalar(kPlotFlags4, 4),
   };
-  templates[20] = template_version();
+  templates[21] = template_version();
   return templates;
 }
 GffValue build_save_root_values(const SaveGame& save) {
@@ -1476,6 +1502,23 @@ GffValue build_save_root_values(const SaveGame& save) {
       }
       gv_set(saved_area, kAreaWaypoints, std::move(waypoints));
       gv_set(saved_area, kAreaMinCreatureImportance, gv_scalar(area.min_creature_importance));
+      GffValue triggers = gv_list();
+      for (const auto& item : area.triggers) {
+        GffValue entry = gv_struct();
+        gv_set(entry, kObjectId, gv_scalar(item.object_id));
+        gv_set(entry, kObjectTag, gv_text(item.tag));
+        gv_set(entry, kObjectPosition,
+               gv_vector({item.position[0], item.position[1], item.position[2]}));
+        gv_set(entry, kObjectOrientation,
+               gv_vector({item.orientation[0], item.orientation[1], item.orientation[2],
+                          item.orientation[3]}));
+        gv_set(entry, kObjectTemplateResRef, gv_text(item.template_resref));
+        gv_set(entry, kObjectActive, gv_scalar(item.active ? 1 : 0));
+        gv_set(entry, kObjectEventScript, gv_text(item.event_script));
+        gv_set(entry, kTriggerType, gv_scalar(item.trigger_type));
+        triggers.items.push_back(std::move(entry));
+      }
+      gv_set(saved_area, kAreaTriggers, std::move(triggers));
       areas.items.push_back(std::move(saved_area));
     }
     gv_set(root, kAreaList, std::move(areas));
@@ -2197,6 +2240,12 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
       context.put_int(raw, kCreatureGroup, saved.group_id);
       context.put_int(raw, kCreatureTeam, saved.team_id);
     }
+    const auto raw_triggers = struct_elements(field(&raw_area, kAreaTriggers));
+    for (std::size_t index = 0; index < raw_triggers.size() && index < saved_area.triggers.size();
+         ++index) {
+      context.put_int(*raw_triggers[index], kObjectActive,
+                      saved_area.triggers[index].active ? 1 : 0);
+    }
   }
   const bool journal_changed =
       save.journal_active != base_save.journal_active ||
@@ -2261,6 +2310,19 @@ std::size_t write_save(const std::filesystem::path& base_path,
       }
     }
     rebuild = !has_pool_field;
+  }
+  bool triggers_changed = false;
+  if (!save.areas.empty()) {
+    triggers_changed = base_save.areas.empty()
+                           ? !save.areas[0].triggers.empty()
+                           : save.areas[0].triggers != base_save.areas[0].triggers;
+  }
+  if (triggers_changed && !rebuild) {
+    const auto& base_triggers =
+        base_save.areas.empty() ? std::vector<SavedTrigger>{} : base_save.areas[0].triggers;
+    if (base_triggers.empty() || base_triggers.size() != save.areas[0].triggers.size()) {
+      rebuild = true;
+    }
   }
   const auto patched = rebuild ? build_save_bytes(save) : patch_save_bytes(base, save);
   std::ofstream stream(output_path, std::ios::binary | std::ios::trunc);
@@ -2431,6 +2493,13 @@ std::vector<std::string> SaveGame::canonical_lines() const {
            format_floats4(waypoint.orientation), std::to_string(waypoint.object_id),
            waypoint.active ? "1" : "0", waypoint.map_note ? "1" : "0",
            waypoint.map_note_enabled ? "1" : "0", std::to_string(waypoint.map_note_type)}));
+    }
+    for (const auto& trigger : area.triggers) {
+      lines.push_back(
+          join_fields({"TRIGGER", trigger.tag, trigger.template_resref,
+                       format_floats3(trigger.position), format_floats4(trigger.orientation),
+                       std::to_string(trigger.object_id), trigger.active ? "1" : "0",
+                       trigger.event_script, std::to_string(trigger.trigger_type)}));
     }
   }
   return lines;

@@ -128,8 +128,8 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
     }
     return value;
   };
-  CHECK(payload.size() == 2120);
-  CHECK(fnv64(payload) == 0x033CEB44EF46460EULL);
+  CHECK(payload.size() == 2248);
+  CHECK(fnv64(payload) == 0xB29673865778D3CFULL);
   CHECK(meta_bytes.size() == 346);
   CHECK(fnv64(meta_bytes) == 0xC1EECDD1BACF2F5BULL);
   const auto parsed = dao::content::parse_save_bytes(payload, metadata);
@@ -187,8 +187,8 @@ void test_from_scratch_journal_related_lists_round_trip() {
     }
     return hash;
   };
-  CHECK(payload.size() == 2478);
-  CHECK(fnv64(payload) == 0x12A19939A09472E8ULL);
+  CHECK(payload.size() == 2606);
+  CHECK(fnv64(payload) == 0xC6568635B818E4E1ULL);
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK(parsed.journal_destinations ==
         std::vector<dao::content::SavedJournalDestination>{destination});
@@ -304,8 +304,8 @@ void test_patch_resizes_journal_and_unread_codex_on_fresh_save() {
     }
     return hash;
   };
-  CHECK(patched.size() == 3142);
-  CHECK(fnv64(patched) == 0x390CD3103B434CE9ULL);
+  CHECK(patched.size() == 3270);
+  CHECK(fnv64(patched) == 0xDE9BFEE21AD9AF9EULL);
   const auto reparsed = dao::content::parse_save_bytes(patched);
   CHECK(reparsed.journal_active.size() == 2);
   CHECK(reparsed.journal_active[0] == first);
@@ -430,8 +430,8 @@ void test_party_followers_round_trip_and_patch() {
       hash ^= std::to_integer<std::uint8_t>(byte);
       hash *= 0x100000001B3ULL;
     }
-    CHECK(payload.size() == 2310);
-    CHECK(hash == 0xA9E5D96BA58808EULL);
+    CHECK(payload.size() == 2438);
+    CHECK(hash == 0xEAD8435101662BBFULL);
   }
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK(parsed.party_followers.size() == 1);
@@ -452,6 +452,42 @@ void test_party_followers_round_trip_and_patch() {
   CHECK(reparsed.party_followers.front() == follower);
 }
 
+void test_triggers_round_trip_and_patch() {
+  auto save = manual_save();
+  dao::content::SavedTrigger trigger;
+  trigger.tag = "bhn100tr_cook_init";
+  trigger.template_resref = "bhn100tr_cook_init";
+  trigger.position = {0.0, 0.0, 0.0};
+  trigger.orientation = {0.0, 0.0, 0.0, 1.0};
+  trigger.object_id = 500;
+  trigger.active = false;
+  trigger.event_script = "gen00tr_talk";
+  trigger.trigger_type = 0;
+  save.areas.front().triggers = {trigger};
+  save.areas.front().trigger_count = 1;
+  const auto payload = dao::content::build_save_bytes(save);
+  const auto parsed = dao::content::parse_save_bytes(payload);
+  CHECK(parsed.areas.size() == 1);
+  CHECK(parsed.areas.front().triggers.size() == 1);
+  CHECK(parsed.areas.front().triggers.front() == trigger);
+  CHECK(parsed.areas.front().trigger_count == 1);
+  bool saw_trigger = false;
+  for (const auto& line : parsed.canonical_lines()) {
+    if (line.rfind("TRIGGER\tbhn100tr_cook_init\tbhn100tr_cook_init\t", 0) == 0) {
+      saw_trigger = true;
+    }
+  }
+  CHECK(saw_trigger);
+  CHECK(dao::content::patch_save_bytes(payload, parsed) == payload);
+
+  auto active_save = save;
+  active_save.areas.front().triggers.front().active = true;
+  const auto active_payload = dao::content::build_save_bytes(active_save);
+  const auto patched = dao::content::patch_save_bytes(active_payload, save);
+  const auto reparsed = dao::content::parse_save_bytes(patched);
+  CHECK(reparsed.areas.front().triggers == std::vector<dao::content::SavedTrigger>{trigger});
+}
+
 }  // namespace
 
 int main() {
@@ -464,5 +500,6 @@ int main() {
     test_plot_words_and_missing_area();
     test_fresh_save_writer_roundtrip_and_cross_language_digest();
     test_party_followers_round_trip_and_patch();
+    test_triggers_round_trip_and_patch();
   });
 }

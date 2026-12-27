@@ -20,10 +20,10 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-27 after phase 85)
+## Current numbers (verified 2026-12-27 after phase 86)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 48/48 (~0.7 s, includes the `journal-menu` test).
-- Python oracle: `.venv/bin/pytest -q`: 506 passed, 17 skipped (~6.7 s).
+- Python oracle: `.venv/bin/pytest -q`: 507 passed, 17 skipped (~6.2 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -91,7 +91,9 @@ Completed phase narratives and the full historical state were moved to
 - VM parity: 253/253 scripts walk to declared length.
 - `compare_plot_table`: 1,193/1,193 plots, 0 only/mismatch (186 protected V2.2 skipped).
 - `compare_savegame`: 4 sampled real saves, 0 mismatches (1,129 / 1,131 / 11,011 / 12,810
-  canonical lines) plus byte-identical patch-writer output.
+  canonical lines, historical count before phase-86 `TRIGGER` lines; phase-86
+  spot check on `QuickSave_1`, `AutoSave_1` and `follower_save.das`: 3,864/3,864
+  canonical lines, byte-identical patch).
 - `compare_saves_discovery`: 23 slots / 25 lines, 0 mismatches.
 - `compare_cutscene`: 3,156 cuts / 0 divergences (542 V2.2 skipped);
   `compare_cutplay`: 40 cuts / 0 divergences; `compare_dialog`: 200 / 0;
@@ -214,7 +216,8 @@ pause menu) and remain documented in the phase files.
   `docs/native/phase-82-combined-new-game-pass.md`,
   `docs/native/phase-83-trigger-talk-and-companions.md`,
   `docs/native/phase-84-follower-save-and-transitions.md`,
-  `docs/native/phase-85-follower-nav-pathing.md` and
+  `docs/native/phase-85-follower-nav-pathing.md`,
+  `docs/native/phase-86-trigger-active-save.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`,
   `docs/reverse-engineering/phase-75-content-offers.md`,
   `docs/reverse-engineering/phase-76-prc-layout.md`,
@@ -226,7 +229,8 @@ pause menu) and remain documented in the phase files.
   `docs/reverse-engineering/phase-82-loadcutscene-requests.md`,
   `docs/reverse-engineering/phase-83-trigger-talk-and-companions.md`,
   `docs/reverse-engineering/phase-84-follower-save-and-transitions.md`,
-  `docs/reverse-engineering/phase-85-follower-nav-pathing.md`.
+  `docs/reverse-engineering/phase-85-follower-nav-pathing.md`,
+  `docs/reverse-engineering/phase-86-trigger-active-save.md`.
 
 ## Next Move
 
@@ -266,7 +270,13 @@ and next checks. Additional open items:
   retry cooldown (phase 85); companions do not yet avoid each other's capsules
   or the hero capsule, and the nav grid is not updated dynamically for doors.
   Saves written before phase 84 have no pool-member field and cannot restore a
-  follower until re-saved after recruitment.
+  follower until re-saved after recruitment. Trigger `SavegameObjectActive`
+  (16201) rows are parsed, emitted and patched from phase 86; one-shot talk
+  triggers (`TRIG_TALK_REPEAT = 0`, e.g. the Highever cook) disable themselves
+  after firing and stay disabled across load, so they no longer replay the
+  dialogue line when the hero walks past. Port saves written before phase 86
+  may lack trigger rows or carry stale active bytes until re-saved; retail
+  saves already carry the flag (`QuickSave_1` cook trigger is inactive).
 - Gameplay labels: Dalish/City intro cuts and opening talks are wired (phase
   59); non-cut `HasVO` from the VO bank is not read; participant ambient pattern
   restore, facial/lipsync participant state and action-clip continuity across

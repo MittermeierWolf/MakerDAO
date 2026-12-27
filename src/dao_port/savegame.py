@@ -118,6 +118,7 @@ AREA_MIN_CREATURE_IMPORTANCE = 16020
 
 PLACEABLE_STATE = 16100
 PLACEABLE_USABLE = 16102
+TRIGGER_TYPE = 16112
 
 # Real saves keep creature stats in 16209 (generic struct) whose 16350
 # property list holds DPLT entries keyed by 16353 property index; health is
@@ -387,12 +388,25 @@ class SavedWaypoint:
 
 
 @dataclass(frozen=True)
+class SavedTrigger:
+    tag: str
+    template_resref: str
+    position: tuple[float, float, float]
+    orientation: tuple[float, float, float, float]
+    object_id: int
+    active: bool
+    event_script: str = ""
+    trigger_type: int = 0
+
+
+@dataclass(frozen=True)
 class SavedArea:
     resref: str
     object_id: int
     placeables: tuple[SavedPlaceable, ...] = ()
     creatures: tuple[SavedCreature, ...] = ()
     waypoints: tuple[SavedWaypoint, ...] = ()
+    triggers: tuple[SavedTrigger, ...] = ()
     trigger_count: int = 0
     sound_count: int = 0
     area_map: tuple[int, ...] = ()
@@ -728,6 +742,22 @@ class SaveGame:
                         ]
                     )
                 )
+            for trigger in area.triggers:
+                lines.append(
+                    "\t".join(
+                        [
+                            "TRIGGER",
+                            trigger.tag,
+                            trigger.template_resref,
+                            _fmt_floats(trigger.position),
+                            _fmt_floats(trigger.orientation),
+                            str(trigger.object_id),
+                            "1" if trigger.active else "0",
+                            trigger.event_script,
+                            str(trigger.trigger_type),
+                        ]
+                    )
+                )
         return lines
 
 
@@ -841,14 +871,28 @@ def _parse_area(struct: gff4.Struct) -> SavedArea:
                 map_note_type=_int(entry, WAYPOINT_MAP_NOTE_TYPE),
             )
         )
-    triggers = _field(struct, AREA_TRIGGERS)
-    trigger_count = 0
-    if triggers is not None:
-        trigger_struct = _as_struct(triggers.value)
+    triggers: list[SavedTrigger] = []
+    for entry in _struct_elements(_field(struct, AREA_TRIGGERS)):
+        triggers.append(
+            SavedTrigger(
+                tag=_text(entry, OBJECT_TAG),
+                template_resref=_text(entry, OBJECT_TEMPLATE_RESREF),
+                position=_floats(entry, OBJECT_POSITION, (0.0, 0.0, 0.0))[:3],
+                orientation=_floats(entry, OBJECT_ORIENTATION, (0.0, 0.0, 0.0, 1.0))[:4],
+                object_id=_int(entry, OBJECT_ID),
+                active=_int(entry, OBJECT_ACTIVE) != 0,
+                event_script=_text(entry, OBJECT_EVENT_SCRIPT),
+                trigger_type=_int(entry, TRIGGER_TYPE),
+            )
+        )
+    triggers_field = _field(struct, AREA_TRIGGERS)
+    trigger_count = len(triggers)
+    if not triggers and triggers_field is not None:
+        trigger_struct = _as_struct(triggers_field.value)
         if trigger_struct is not None and trigger_struct.template_index == -1:
             trigger_count = len(trigger_struct.fields)
-        elif isinstance(triggers.value, list):
-            trigger_count = len(triggers.value)
+        elif isinstance(triggers_field.value, list):
+            trigger_count = len(triggers_field.value)
         elif trigger_struct is not None:
             trigger_count = 1
     return SavedArea(
@@ -857,6 +901,7 @@ def _parse_area(struct: gff4.Struct) -> SavedArea:
         placeables=tuple(placeables),
         creatures=tuple(creatures),
         waypoints=tuple(waypoints),
+        triggers=tuple(triggers),
         trigger_count=trigger_count,
         sound_count=len(_struct_elements(_field(struct, AREA_SOUNDS))),
         area_map=_ints(struct, AREA_MAP),
@@ -1442,6 +1487,17 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(WAYPOINT_MAP_NOTE_ENABLED, 0)
         .add(WAYPOINT_MAP_NOTE_TYPE, 4)
     )
+    trigger = (
+        _GffTemplate()
+        .add(OBJECT_ID, 5)
+        .add(OBJECT_TAG, 14)
+        .add(OBJECT_POSITION, 10)
+        .add(OBJECT_ORIENTATION, 13)
+        .add(OBJECT_TEMPLATE_RESREF, 14)
+        .add(OBJECT_ACTIVE, 0)
+        .add(OBJECT_EVENT_SCRIPT, 14)
+        .add(TRIGGER_TYPE, 5)
+    )
     area = (
         _GffTemplate()
         .add(AREA_TEMPLATE_RESREF, 14)
@@ -1450,6 +1506,7 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(AREA_CREATURES, creature, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
         .add(AREA_WAYPOINTS, waypoint, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
         .add(AREA_MIN_CREATURE_IMPORTANCE, 5)
+        .add(AREA_TRIGGERS, trigger, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
     )
 
     root = (
@@ -1597,6 +1654,20 @@ def build_save_bytes(save: SaveGame) -> bytes:
                     WAYPOINT_MAP_NOTE_TYPE: item.map_note_type,
                 }
             )
+        triggers = []
+        for item in area.triggers:
+            triggers.append(
+                {
+                    OBJECT_ID: item.object_id,
+                    OBJECT_TAG: item.tag,
+                    OBJECT_POSITION: list(item.position),
+                    OBJECT_ORIENTATION: list(item.orientation),
+                    OBJECT_TEMPLATE_RESREF: item.template_resref,
+                    OBJECT_ACTIVE: 1 if item.active else 0,
+                    OBJECT_EVENT_SCRIPT: item.event_script,
+                    TRIGGER_TYPE: item.trigger_type,
+                }
+            )
         areas.append(
             {
                 AREA_TEMPLATE_RESREF: area.resref,
@@ -1605,6 +1676,7 @@ def build_save_bytes(save: SaveGame) -> bytes:
                 AREA_CREATURES: creatures,
                 AREA_WAYPOINTS: waypoints,
                 AREA_MIN_CREATURE_IMPORTANCE: area.min_creature_importance,
+                AREA_TRIGGERS: triggers,
             }
         )
 
@@ -2133,6 +2205,9 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
             put_int(raw, OBJECT_RANK, saved.rank)
             put_int(raw, CREATURE_GROUP, saved.group_id)
             put_int(raw, CREATURE_TEAM, saved.team_id)
+        raw_triggers = _struct_elements(raw_area.get(AREA_TRIGGERS))
+        for raw, saved in zip(raw_triggers, saved_area.triggers):
+            put_int(raw, OBJECT_ACTIVE, 1 if saved.active else 0)
     if journal_changed:
         campaign = _as_struct(root.get(16000))
         journal = _as_struct(campaign.get(CAMPAIGN_JOURNAL)) if campaign is not None else None
@@ -2208,7 +2283,14 @@ def write_save(base_path: str | Path, output_path: str | Path, save: SaveGame) -
     raw_base = base.read_bytes()
     base_save = parse_save_bytes(raw_base)
     data: bytes
-    if save.party_followers != base_save.party_followers:
+    followers_changed = save.party_followers != base_save.party_followers
+    triggers_changed = bool(save.areas) and (
+        save.areas[0].triggers != base_save.areas[0].triggers
+        if base_save.areas
+        else bool(save.areas[0].triggers)
+    )
+    rebuild = False
+    if followers_changed:
         document = gff4.read_gff4_bytes(raw_base, max_elements=5_000_000)
         root = document.top_level
         party = _as_struct(_field(root, PARTY_LIST)) if root is not None else None
@@ -2216,9 +2298,14 @@ def write_save(base_path: str | Path, output_path: str | Path, save: SaveGame) -
         if party is not None and 0 <= party.template_index < len(document.templates):
             template = document.templates[party.template_index]
             has_pool_field = any(field.label == PARTY_POOL_MEMBERS for field in template.fields)
-        data = patch_save_bytes(raw_base, save) if has_pool_field else build_save_bytes(save)
-    else:
-        data = patch_save_bytes(raw_base, save)
+        if not has_pool_field:
+            rebuild = True
+    if triggers_changed and not rebuild:
+        base_triggers = base_save.areas[0].triggers if base_save.areas else ()
+        new_triggers = save.areas[0].triggers
+        if not base_triggers or len(base_triggers) != len(new_triggers):
+            rebuild = True
+    data = build_save_bytes(save) if rebuild else patch_save_bytes(raw_base, save)
     output.write_bytes(data)
     meta = Path(str(base) + ".met")
     if meta.exists():

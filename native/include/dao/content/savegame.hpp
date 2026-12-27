@@ -101,12 +101,26 @@ struct SavedWaypoint {
   std::int32_t map_note_type = 0;
 };
 
+struct SavedTrigger {
+  std::string tag;
+  std::string template_resref;
+  std::array<double, 3> position = {0.0, 0.0, 0.0};
+  std::array<double, 4> orientation = {0.0, 0.0, 0.0, 1.0};
+  std::int32_t object_id = 0;
+  bool active = false;
+  std::string event_script;
+  std::int32_t trigger_type = 0;
+
+  bool operator==(const SavedTrigger&) const = default;
+};
+
 struct SavedArea {
   std::string resref;
   std::int32_t object_id = 0;
   std::vector<SavedPlaceable> placeables;
   std::vector<SavedCreature> creatures;
   std::vector<SavedWaypoint> waypoints;
+  std::vector<SavedTrigger> triggers;
   std::size_t trigger_count = 0;
   std::size_t sound_count = 0;
   std::vector<std::int32_t> area_map;

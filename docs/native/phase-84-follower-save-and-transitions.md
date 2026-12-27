@@ -27,10 +27,11 @@
   follows produce no lines; existing fixtures without followers keep their line
   counts). Python and C++ writers cross-check the same FNV-1a digest for a
   one-follower fixture:
-  - 1-follower fixture: 2,310 bytes, FNV-1a 64 `0xA9E5D96BA58808E`.
-  - Updated from-scratch fixtures: 2,120 bytes / `0x33CEB44EF46460E`, and the
-    two-list journal fixture 2,478 bytes / `0x12A19939A09472E8` (the party
-    template gained one field declaration, +16 bytes).
+  - 1-follower fixture: 2,438 bytes, FNV-1a 64 `0xEAD8435101662BBF`.
+  - Updated from-scratch fixtures: 2,248 bytes / `0xB29673865778D3CF`, and the
+    two-list journal fixture 2,606 bytes / `0xC6568635B818E4E1` (phase 86 later
+    added the trigger template and area trigger-list field; see
+    `phase-86-trigger-active-save.md`).
 
 ## Companion animation transitions
 

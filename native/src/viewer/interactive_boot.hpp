@@ -41,6 +41,7 @@ struct EnsureWalkState {
   std::vector<dao::world::TriggerVolume>& trigger_volumes;
   std::vector<bool>& trigger_inside;
   bool& triggers_ready;
+  bool loaded_from_save = false;
 };
 
 void ensure_area_walk_body(EnsureWalkState& state);

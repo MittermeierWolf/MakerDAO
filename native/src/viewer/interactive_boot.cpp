@@ -97,6 +97,16 @@ void ensure_area_walk_body(EnsureWalkState& state) {
   player_z = walk_body->position()[2];
   trigger_volumes = dao::world::read_trigger_volumes(area);
   trigger_inside.assign(trigger_volumes.size(), false);
+  if (state.loaded_from_save) {
+    // CCObject::RaiseEnterOrExitEvent is suppressed while the area loads from
+    // a save (area->loadingFromSave); triggers the hero is already inside are
+    // part of the initial trigger set, not a fresh enter.
+    for (std::size_t index = 0; index < trigger_volumes.size(); ++index) {
+      if (dao::world::trigger_contains(trigger_volumes[index], player_x, player_y)) {
+        trigger_inside[index] = true;
+      }
+    }
+  }
   triggers_ready = true;
   if (std::getenv("DAO_WALK_DEBUG") != nullptr) {
     std::printf("walk: physics %s bodies %zu at (%.2f, %.2f, %.2f)\n",

@@ -1839,8 +1839,12 @@ void run_interactive_event_loop(Context& ctx) {
           }
           if (ctx.triggers_ready && !(ctx.transition != nullptr && ctx.transition->requested)) {
             for (std::size_t index = 0; index < ctx.trigger_volumes.size(); ++index) {
-              const bool inside = dao::world::trigger_contains(
+              auto& trigger_object = ctx.area.objects[ctx.trigger_volumes[index].object_index];
+              const bool trigger_active =
+                  !trigger_object.active.has_value() || *trigger_object.active;
+              const bool in_volume = dao::world::trigger_contains(
                   ctx.trigger_volumes[index], ctx.player_x, ctx.player_y);
+              const bool inside = trigger_active && in_volume;
               if (inside && !ctx.trigger_inside[index]) {
                 std::printf("trigger entered: %s at (%.2f, %.2f)\n",
                             ctx.trigger_volumes[index].tag.c_str(), ctx.player_x, ctx.player_y);
@@ -1883,6 +1887,13 @@ void run_interactive_event_loop(Context& ctx) {
                                   talk_plan.conversation_override.empty() ? "" : " conversation=",
                                   talk_plan.conversation_override.c_str());
                       ctx.start_talk_with(*speaker, talk_plan.conversation_override);
+                      if (!talk_plan.repeat) {
+                        // gen00tr_talk calls SetObjectActive(OBJECT_SELF, 0) when
+                        // TRIG_TALK_REPEAT == 0; the trigger stays disabled in the
+                        // area and in the save's SavegameAreaTriggers row.
+                        trigger_object.active = false;
+                        std::printf("    trigger talk: %s disabled (repeat 0)\n", tag.c_str());
+                      }
                     } else {
                       std::printf("    trigger talk: %s speaker '%s' not placed in area\n",
                                   tag.c_str(), talk_plan.speaker.c_str());
@@ -1944,7 +1955,7 @@ void run_interactive_event_loop(Context& ctx) {
                 }
                 std::fflush(stdout);
               }
-              ctx.trigger_inside[index] = inside;
+              ctx.trigger_inside[index] = in_volume;
             }
           }
           if (ctx.player_body.active) {

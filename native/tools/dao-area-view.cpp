@@ -1535,7 +1535,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                      .door_object_indices = door_object_indices,
                                      .trigger_volumes = trigger_volumes,
                                      .trigger_inside = trigger_inside,
-                                     .triggers_ready = triggers_ready};
+                                     .triggers_ready = triggers_ready,
+                                     .loaded_from_save = loaded_save.has_value()};
         ensure_area_walk_body(ensure_state);
       };
       // Built before the first frame so hover picking can ray-cast against the

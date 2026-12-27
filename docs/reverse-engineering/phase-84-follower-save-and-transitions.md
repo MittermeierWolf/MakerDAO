@@ -29,7 +29,7 @@
 ## Verified facts
 
 - Saved follower fixture (one `bhn100cr_gilmore` entry in a manual save):
-  2,310 bytes, Python and C++ FNV-1a 64 `0xA9E5D96BA58808E`, round-trips
-  byte-identically.
+  2,438 bytes, Python and C++ FNV-1a 64 `0xEAD8435101662BBF` (after the phase
+  86 trigger schema addition), round-trips byte-identically.
 - Runtime save from the real install after recruiting Gilmore contains one
   `FOLLOWER` row and reloads into a live follower.

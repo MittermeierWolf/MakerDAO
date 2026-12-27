@@ -42,6 +42,27 @@ void sync_party_followers(dao::content::SaveGame& save,
   }
 }
 
+void sync_triggers(dao::content::SaveGame& save, const std::vector<AreaObject>& area_objects) {
+  if (save.areas.empty()) {
+    return;
+  }
+  auto& triggers = save.areas.front().triggers;
+  triggers.clear();
+  for (const auto& object : area_objects) {
+    if (object.kind != "trigger") {
+      continue;
+    }
+    dao::content::SavedTrigger trigger;
+    trigger.tag = object.tag.value_or("");
+    trigger.template_resref = object.template_resref.value_or("");
+    trigger.position = object.position;
+    trigger.orientation = object.orientation;
+    trigger.active = object.active.value_or(true);
+    triggers.push_back(std::move(trigger));
+  }
+  save.areas.front().trigger_count = triggers.size();
+}
+
 }  // namespace
 
 std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& input) {
@@ -353,6 +374,7 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
     }
   }
   sync_party_followers(save_game, plot_state);
+  sync_triggers(save_game, area_objects);
   // Metadata (.met): preserve existing story/module text when overwriting
   // a discovered save; a brand-new session derives its identity from the
   // origin/hero inputs and the current area.
@@ -405,6 +427,7 @@ void write_runtime_save_out(RuntimeSaveOutInput& input) {
   saved_game.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5),
                                    std::cos(player_yaw * 0.5)};
   sync_party_followers(saved_game, plot_state);
+  sync_triggers(saved_game, area_objects);
   for (auto& entry : saved_game.plot_flags) {
     const auto found = plot_state->words.find(lower_text(entry.guid));
     if (found != plot_state->words.end()) {

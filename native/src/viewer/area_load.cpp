@@ -79,6 +79,46 @@ AreaLoadOutput prepare_area_objects(AreaLoadInput& input) {
     }
     std::printf("save: applied %zu/%zu saved creatures to area rows\n", matched,
                 saved_creatures.size());
+    const auto& saved_triggers = loaded_save->area().triggers;
+    if (!saved_triggers.empty()) {
+      std::vector<bool> matched_triggers(saved_triggers.size(), false);
+      std::size_t applied_triggers = 0;
+      for (auto& object : area.objects) {
+        if (object.kind != "trigger") {
+          continue;
+        }
+        const std::string wanted_tag = lower_text(object.tag.value_or(""));
+        const std::string wanted_template = lower_text(object.template_resref.value_or(""));
+        std::optional<std::size_t> best;
+        double best_distance = 1e30;
+        for (std::size_t index = 0; index < saved_triggers.size(); ++index) {
+          if (matched_triggers[index]) {
+            continue;
+          }
+          const auto& saved = saved_triggers[index];
+          if (!wanted_tag.empty() && lower_text(saved.tag) == wanted_tag) {
+            best = index;
+            break;
+          }
+          if (lower_text(saved.template_resref) != wanted_template) {
+            continue;
+          }
+          const double distance = distance_sq(saved.position, object.position);
+          if (distance < best_distance) {
+            best_distance = distance;
+            best = index;
+          }
+        }
+        if (!best.has_value()) {
+          continue;
+        }
+        matched_triggers[*best] = true;
+        object.active = saved_triggers[*best].active;
+        ++applied_triggers;
+      }
+      std::printf("save: applied %zu/%zu saved triggers to area rows\n", applied_triggers,
+                  saved_triggers.size());
+    }
     std::fflush(stdout);
     if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
       std::printf("viewer-trace: after creature apply\n");

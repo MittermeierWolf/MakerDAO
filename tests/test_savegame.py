@@ -19,6 +19,7 @@ from dao_port.savegame import (
     SavedPlayer,
     SavedPlotFlag,
     SavedPlotGroup,
+    SavedTrigger,
     SaveGame,
     SaveGameError,
     SaveMetadata,
@@ -33,6 +34,7 @@ from dao_port.savegame import (
     portable_save_path,
     read_profile,
     read_save,
+    write_save,
 )
 
 REAL_SAVES = Path(
@@ -540,9 +542,9 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
     )
     payload = build_save_bytes(save)
     meta_bytes = build_metadata_bytes(metadata)
-    assert len(payload) == 2120
+    assert len(payload) == 2248
     assert hashlib.sha256(payload).hexdigest() == (
-        "33b059b9784e9283d26753d053d88b28e93bf2862d84c66905d2bb1f88f791c2"
+        "1ec9caef7e7645eaaff9fc624e98f65202f0582cae42c54ff1c9f462bb010504"
     )
     assert len(meta_bytes) == 346
     assert hashlib.sha256(meta_bytes).hexdigest() == (
@@ -562,7 +564,7 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
             value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
         return value
 
-    assert fnv64(payload) == 0x33CEB44EF46460E
+    assert fnv64(payload) == 0xB29673865778D3CF
     assert fnv64(meta_bytes) == 0xC1EECDD1BACF2F5B
 
 
@@ -583,12 +585,12 @@ def test_party_followers_round_trip_and_patch():
     )
     save = replace(_manual_save(), party_followers=(follower,))
     payload = build_save_bytes(save)
-    assert len(payload) == 2310
+    assert len(payload) == 2438
     value = 0xCBF29CE484222325
     for byte in payload:
         value ^= byte
         value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
-    assert value == 0xA9E5D96BA58808E
+    assert value == 0xEAD8435101662BBF
     parsed = parse_save_bytes(payload)
     assert parsed.party_followers == (follower,)
     assert any(line.startswith("FOLLOWER\tbhn100cr_gilmore\t") for line in parsed.canonical_lines())
@@ -598,3 +600,41 @@ def test_party_followers_round_trip_and_patch():
     patched = patch_save_bytes(base, save)
     reparsed = parse_save_bytes(patched)
     assert reparsed.party_followers == (follower,)
+
+
+def test_triggers_round_trip_and_patch(tmp_path):
+    trigger = SavedTrigger(
+        tag="bhn100tr_cook_init",
+        template_resref="bhn100tr_cook_init",
+        position=(0.0, 0.0, 0.0),
+        orientation=(0.0, 0.0, 0.0, 1.0),
+        object_id=500,
+        active=False,
+        event_script="gen00tr_talk",
+        trigger_type=0,
+    )
+    base_save = _manual_save()
+    area = replace(base_save.areas[0], triggers=(trigger,), trigger_count=1)
+    save = replace(base_save, areas=(area,))
+    payload = build_save_bytes(save)
+    parsed = parse_save_bytes(payload)
+    assert parsed.areas[0].triggers == (trigger,)
+    assert parsed.areas[0].trigger_count == 1
+    assert any(
+        line.startswith("TRIGGER\tbhn100tr_cook_init\tbhn100tr_cook_init\t")
+        for line in parsed.canonical_lines()
+    )
+    assert patch_save_bytes(payload, parsed) == payload
+
+    active_trigger = replace(trigger, active=True)
+    base_with_trigger = build_save_bytes(
+        replace(base_save, areas=(replace(area, triggers=(active_trigger,)),))
+    )
+    patched = patch_save_bytes(base_with_trigger, save)
+    assert parse_save_bytes(patched).areas[0].triggers == (trigger,)
+
+    base_path = tmp_path / "base.das"
+    out_path = tmp_path / "out.das"
+    base_path.write_bytes(build_save_bytes(base_save))
+    write_save(base_path, out_path, save)
+    assert parse_save_bytes(out_path.read_bytes()).areas[0].triggers == (trigger,)
