@@ -104,6 +104,12 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& dump_every = options.dump_every;
   auto& walk_camera = options.walk_camera;
   auto& interactive = options.interactive;
+  if (interactive && !limit_given) {
+    // Interactive play is not a loading-screen budget: every placed creature
+    // must be bound/visible (otherwise unbound area rats stay targetable in
+    // the area object list while invisible, producing invisible attackers).
+    limit = 1000000;
+  }
   auto& frames = options.frames;
   auto& fps_arg = options.fps_arg;
   auto& auto_forward = options.auto_forward;

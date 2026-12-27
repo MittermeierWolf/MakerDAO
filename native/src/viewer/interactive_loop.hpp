@@ -2989,8 +2989,11 @@ void run_interactive_event_loop(Context& ctx) {
               !ctx.dialogue_camera_active && !ctx.script_cut_playback && !ctx.cut_playback &&
               ctx.plot_state != nullptr) {
             constexpr const char* kCookPlot = "A56E106980F44CBDA8E24F9696EDB6B8";
-            const bool cook_agreed =
-                ctx.plot_state->get_flag(kCookPlot, 4) || ctx.plot_state->get_flag(kCookPlot, 7);
+            // ``bhn100pt_cook`` flag 3 is BHN_COOK_DOG_PLOT_GIVEN (the cook
+            // agreement response). Flag 7 (BHN_COOK_DESTINATION_COOK) and
+            // flag 4 (BHN_COOK_COWED) are unrelated and must not start the
+            // servant move or the dog sniff scene.
+            const bool cook_agreed = ctx.plot_state->get_flag(kCookPlot, 3);
             if (cook_agreed && !servant_moves_initialized) {
               servant_moves_initialized = true;
               const auto waypoint_position = [&](const std::string& tag)
