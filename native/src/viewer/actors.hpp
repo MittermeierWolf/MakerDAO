@@ -154,6 +154,12 @@ namespace dao::viewer {
       if (!active() || hidden || (cut_animated && !cut_visible)) {
         return;
       }
+      if (!cut_clip_override && open && !clips.open && !clips.open_idle) {
+        // Template has no usable open clip (e.g. a simple pantry door whose
+        // .anb is missing): hide the closed leaf instead of drawing a closed
+        // door over an open collision state.
+        return;
+      }
       const dao::world::Animation* active_clip = nullptr;
       double sample_time = 0.0;
       if (cut_animated) {

@@ -390,9 +390,6 @@ void run_interactive_event_loop(Context& ctx) {
         object.health.value_or(0) <= 0) {
       return false;
     }
-    if (!object.active.value_or(true)) {
-      return false;
-    }
     return ctx.script_state->group_hostile(party_group, target_group);
   };
   std::string combat_target_tag;
@@ -2886,7 +2883,7 @@ void run_interactive_event_loop(Context& ctx) {
                   break;
                 }
               }
-              if (target == nullptr || !target->active.value_or(true) ||
+              if (target == nullptr ||
                   (target->max_health.has_value() && target->max_health.value_or(0) > 0 &&
                    target->health.value_or(0) <= 0)) {
                 std::printf("combat: target %s is gone\n", combat_target_tag.c_str());
@@ -2992,7 +2989,8 @@ void run_interactive_event_loop(Context& ctx) {
               !ctx.dialogue_camera_active && !ctx.script_cut_playback && !ctx.cut_playback &&
               ctx.plot_state != nullptr) {
             constexpr const char* kCookPlot = "A56E106980F44CBDA8E24F9696EDB6B8";
-            const bool cook_agreed = ctx.plot_state->get_flag(kCookPlot, 4);
+            const bool cook_agreed =
+                ctx.plot_state->get_flag(kCookPlot, 4) || ctx.plot_state->get_flag(kCookPlot, 7);
             if (cook_agreed && !servant_moves_initialized) {
               servant_moves_initialized = true;
               const auto waypoint_position = [&](const std::string& tag)
@@ -3112,7 +3110,7 @@ void run_interactive_event_loop(Context& ctx) {
               }
               if (dog != nullptr &&
                   std::hypot(dog->position[0] - ctx.player_x, dog->position[1] - ctx.player_y) <
-                      7.5) {
+                      5.0) {
                 ctx.start_talk_with(*dog);
                 dog_sniff_started = true;
                 std::printf("storage: dog sniff conversation auto-started\n");

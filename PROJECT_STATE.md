@@ -20,7 +20,7 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-27 after phase 95)
+## Current numbers (verified 2026-12-27 after phase 96)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 50/50 (~0.9 s, includes `journal-menu`, `party-formation`, `script-runner`).
 - Python oracle: `.venv/bin/pytest -q`: 513 passed, 17 skipped (~6.3 s).

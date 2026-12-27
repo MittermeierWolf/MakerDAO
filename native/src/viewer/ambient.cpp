@@ -154,8 +154,9 @@ std::pair<std::string, double> AmbientAnimations::idle_for(std::string_view tag)
     
 }
 
-std::pair<std::string, double> AmbientAnimations::ambient_for(std::string_view tag,
-                                                             int pattern) const {
+std::pair<std::string, double> AmbientAnimations::ambient_for(std::string_view tag, int pattern,
+                                                              std::string_view model,
+                                                              const ResourceManager* manager) const {
       const auto phase = idle_for(tag).second;
       if (pattern > 0) {
         const auto pattern_it = ambient_patterns_.find(pattern);
@@ -200,6 +201,23 @@ std::pair<std::string, double> AmbientAnimations::ambient_for(std::string_view t
             if (!clip.empty()) {
               return {clip, phase};
             }
+          }
+        }
+      }
+      // Non-humanoid models (e.g. c_rata) must not sample the humanoid
+      // mh_m.p.ani fallback: shared node names retarget the humanoid root
+      // rotation and tip the rat upright. Try the model-derived pause clip.
+      if (manager != nullptr && !model.empty()) {
+        std::string base = lower_text(std::string(model));
+        const auto nul = base.find('\0');
+        if (nul != std::string::npos) base.resize(nul);
+        std::vector<std::string> candidates;
+        candidates.push_back(base);
+        if (base.size() > 1) candidates.push_back(base.substr(0, base.size() - 1));
+        if (base.size() > 2) candidates.push_back(base.substr(0, base.size() - 2));
+        for (const auto& candidate : candidates) {
+          if (!candidate.empty() && !manager->resolve(candidate + ".pause.ani").missing()) {
+            return {candidate + ".pause.ani", phase};
           }
         }
       }

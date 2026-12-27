@@ -446,7 +446,8 @@ void bind_placed_creatures(ActorBindingState& state) {
       double active_time = anim_time;
       std::string active_clip = anim_name;
       if (idle && !animation && object->tag) {
-        const auto [clip, phase] = ambient_animations.ambient_for(*object->tag, ambient_pattern_id);
+        const auto [clip, phase] = ambient_animations.ambient_for(*object->tag, ambient_pattern_id,
+                                                                  appearance->model, &manager);
         auto cached = idle_cache.find(clip);
         if (cached == idle_cache.end()) {
           const auto resolution = manager.resolve(clip);
@@ -592,7 +593,8 @@ void bind_placed_creatures(ActorBindingState& state) {
         // to the skeleton bind/T-pose while no ActionPlayAnimation clip was
         // active (phase 47 T-pose in bhn100cs_intro).
         const auto [ambient_clip_name, ambient_phase] =
-            ambient_animations.ambient_for(object->tag.value_or(""), ambient_pattern_id);
+            ambient_animations.ambient_for(object->tag.value_or(""), ambient_pattern_id,
+                                           appearance->model, &manager);
         auto ambient_cached = idle_cache.find(ambient_clip_name);
         if (ambient_cached == idle_cache.end()) {
           const auto resolution = manager.resolve(ambient_clip_name);
@@ -643,7 +645,8 @@ void bind_placed_creatures(ActorBindingState& state) {
                   << cut_actor->position[2] << '\n';
       } else {
         const auto [clip_name, phase] =
-            ambient_animations.ambient_for(object->tag.value_or(""), ambient_pattern_id);
+            ambient_animations.ambient_for(object->tag.value_or(""), ambient_pattern_id,
+                                           appearance->model, &manager);
         auto cached = idle_cache.find(clip_name);
         if (cached == idle_cache.end()) {
           const auto resolution = manager.resolve(clip_name);

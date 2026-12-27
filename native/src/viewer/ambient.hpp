@@ -16,7 +16,9 @@ class AmbientAnimations {
   explicit AmbientAnimations(const ResourceManager& manager);
 
   [[nodiscard]] std::pair<std::string, double> idle_for(std::string_view tag) const;
-  [[nodiscard]] std::pair<std::string, double> ambient_for(std::string_view tag, int pattern) const;
+  [[nodiscard]] std::pair<std::string, double> ambient_for(std::string_view tag, int pattern,
+                                                          std::string_view model = {},
+                                                          const ResourceManager* manager = nullptr) const;
 
  private:
   struct AmbientPatternRow {
