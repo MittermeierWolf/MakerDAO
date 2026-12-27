@@ -129,6 +129,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& subtitles_level = options.subtitles_level;
   auto& cut_roles = options.cut_roles;
   auto& party_templates = options.party_templates;
+  auto& party_slot_overrides = options.party_slot_overrides;
   auto& requested_owner = options.requested_owner;
   auto& player_template = options.player_template;
   auto& player_morph = options.player_morph;

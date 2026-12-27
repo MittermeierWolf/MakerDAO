@@ -4,6 +4,7 @@
 #include "viewer/support.hpp"
 #include "viewer/journal_menu_ops.hpp"
 #include "viewer/viewer.hpp"
+#include "dao/world/party_formation.hpp"
 
 #include <type_traits>
 
@@ -76,8 +77,10 @@ void run_interactive_event_loop(Context& ctx) {
     double blocked_cooldown = 0.0;
     std::array<double, 2> progress_anchor{0.0, 0.0};
     double progress_timer = 0.5;
+    int formation_slot = -1;
   };
   std::map<const ActorBody*, FollowerNavState> follower_nav;
+  constexpr double kFollowerObstacleMargin = 0.05;
       while (ctx.running && (ctx.frames <= 0 || ctx.frame < ctx.frames)) {
         if (ctx.script_cut_advance_pending) {
           ctx.script_cut_advance_pending = false;
@@ -1525,6 +1528,89 @@ void run_interactive_event_loop(Context& ctx) {
                   body->run_clip = load_follower_clip("mov.runf.ani");
                 }
                 FollowerNavState& nav = follower_nav[body.get()];
+                if (nav.formation_slot < 0) {
+                  int chosen_slot = -1;
+                  bool pinned_slot = false;
+                  for (const auto& override : ctx.party_slot_overrides) {
+                    if (lower_text(override.first) == tag) {
+                      chosen_slot = override.second;
+                      pinned_slot = true;
+                      break;
+                    }
+                  }
+                  if (!pinned_slot) {
+                    for (std::size_t index = 1; index < ctx.active_party.size(); ++index) {
+                      if (lower_text(ctx.active_party[index].first) == tag) {
+                        chosen_slot = static_cast<int>(index) - 1;
+                        break;
+                      }
+                    }
+                    const auto slot_available = [&](int slot) {
+                      if (slot < 0 || slot >= dao::world::kMaxPartyFormationSlots) {
+                        return false;
+                      }
+                      for (const auto& entry : follower_nav) {
+                        if (entry.first != body.get() &&
+                            entry.second.formation_slot == slot) {
+                          return false;
+                        }
+                      }
+                      return true;
+                    };
+                    if (!slot_available(chosen_slot)) {
+                      if (chosen_slot < 0 || chosen_slot >= dao::world::kMaxPartyFormationSlots) {
+                        // Deterministic fallback: sorted active follower order.
+                        int rank = 0;
+                        for (const auto& follower : ctx.plot_state->followers) {
+                          if (follower == tag) {
+                            break;
+                          }
+                          ++rank;
+                        }
+                        chosen_slot = rank;
+                      }
+                      if (!slot_available(chosen_slot)) {
+                        chosen_slot = -1;
+                        for (int candidate = 0;
+                             candidate < dao::world::kMaxPartyFormationSlots; ++candidate) {
+                          if (slot_available(candidate)) {
+                            chosen_slot = candidate;
+                            break;
+                          }
+                        }
+                      }
+                    }
+                  }
+                  if (chosen_slot < 0) {
+                    chosen_slot = 0;  // More than 11 followers share rows; avoidance separates.
+                  }
+                  nav.formation_slot = chosen_slot;
+                  if (std::getenv("DAO_FOLLOWER_DEBUG") != nullptr) {
+                    std::printf("follower %s formation slot=%d\n", tag.c_str(), chosen_slot);
+                    std::fflush(stdout);
+                  }
+                }
+                std::vector<dao::world::FollowerObstacle> actor_obstacles;
+                if (can_follow) {
+                  if (!hero_tag.empty() && hero_tag != tag) {
+                    actor_obstacles.push_back(dao::world::FollowerObstacle{
+                        ctx.player_x, ctx.player_y, dao::world::kFollowerCapsuleRadius});
+                  }
+                  for (const auto& other : ctx.area.objects) {
+                    if (other.kind != "creature" || !other.tag.has_value()) {
+                      continue;
+                    }
+                    const std::string other_tag = lower_text(*other.tag);
+                    if (other_tag == tag || other_tag == hero_tag) {
+                      continue;
+                    }
+                    if (ctx.plot_state->followers.count(other_tag) == 0) {
+                      continue;
+                    }
+                    actor_obstacles.push_back(dao::world::FollowerObstacle{
+                        other.position[0], other.position[1], dao::world::kFollowerCapsuleRadius});
+                  }
+                }
                 if (!ctx.walk_body) {
                   ctx.ensure_walk_body();
                 }
@@ -1572,9 +1658,24 @@ void run_interactive_event_loop(Context& ctx) {
                 const double dx = ctx.player_x - object.position[0];
                 const double dy = ctx.player_y - object.position[1];
                 const double distance = std::hypot(dx, dy);
-                const double desired = 2.0;
+                const std::array<double, 2> leader_pos{ctx.player_x, ctx.player_y};
+                std::array<double, 2> follow_target = leader_pos;
+                if (const auto slot_position = dao::world::formation_slot_position(
+                        leader_pos, ctx.player_yaw, nav.formation_slot)) {
+                  follow_target = *slot_position;
+                  if (ctx.navigation &&
+                      !ctx.navigation->is_walkable(follow_target[0], follow_target[1])) {
+                    if (const auto snapped = nearest_walkable_nav_point(
+                            *ctx.navigation, follow_target[0], follow_target[1], 4)) {
+                      follow_target = *snapped;
+                    }
+                  }
+                }
+                const double slot_distance =
+                    std::hypot(follow_target[0] - object.position[0],
+                               follow_target[1] - object.position[1]);
                 const bool moving =
-                    can_follow && distance > desired + (body->follower_moving ? 0.10 : 0.35);
+                    can_follow && slot_distance > (body->follower_moving ? 0.25 : 0.55);
                 const bool was_moving = body->follower_moving;
                 bool actual_moving = false;
                 bool running = false;
@@ -1591,19 +1692,19 @@ void run_interactive_event_loop(Context& ctx) {
                   nav.repath_timer -= dt;
                   const bool goal_moved =
                       !nav.has_planned_goal ||
-                      std::hypot(ctx.player_x - nav.planned_goal[0],
-                                 ctx.player_y - nav.planned_goal[1]) > 0.75;
+                      std::hypot(follow_target[0] - nav.planned_goal[0],
+                                 follow_target[1] - nav.planned_goal[1]) > 0.75;
                   if (ctx.navigation &&
                       (!nav.has_planned_goal || nav.repath_timer <= 0.0 || goal_moved ||
                        (!nav.path.empty() && nav.next_waypoint >= nav.path.size()))) {
                     nav.path.clear();
                     nav.has_planned_goal = true;
-                    nav.planned_goal = {ctx.player_x, ctx.player_y};
+                    nav.planned_goal = follow_target;
                     nav.repath_timer = 0.35;
                     const auto start = nearest_walkable_nav_point(
                         *ctx.navigation, object.position[0], object.position[1]);
                     const auto goal = nearest_walkable_nav_point(
-                        *ctx.navigation, ctx.player_x, ctx.player_y);
+                        *ctx.navigation, follow_target[0], follow_target[1]);
                     if (start && goal) {
                       try {
                         const auto path = dao::world::find_path(
@@ -1620,8 +1721,8 @@ void run_interactive_event_loop(Context& ctx) {
                     }
                     nav.next_waypoint = nav.path.size() > 1 ? 1 : 0;
                   }
-                  double target_x = ctx.player_x;
-                  double target_y = ctx.player_y;
+                  double target_x = follow_target[0];
+                  double target_y = follow_target[1];
                   if (!nav.path.empty()) {
                     while (nav.next_waypoint < nav.path.size() &&
                            std::hypot(nav.path[nav.next_waypoint][0] - object.position[0],
@@ -1636,9 +1737,11 @@ void run_interactive_event_loop(Context& ctx) {
                       nav.path.clear();
                     }
                   }
-                  const bool navigation_blocked = ctx.navigation && nav.path.empty() &&
-                                                  std::hypot(target_x - ctx.player_x,
-                                                             target_y - ctx.player_y) < 1e-6;
+                  const bool direct_final_approach =
+                      std::hypot(follow_target[0] - object.position[0],
+                                 follow_target[1] - object.position[1]) <= 0.75;
+                  const bool navigation_blocked =
+                      ctx.navigation && nav.path.empty() && !direct_final_approach;
                   const double to_target_x = target_x - object.position[0];
                   const double to_target_y = target_y - object.position[1];
                   const double target_distance = std::hypot(to_target_x, to_target_y);
@@ -1649,12 +1752,26 @@ void run_interactive_event_loop(Context& ctx) {
                     double steer_y = dir_y;
                     const double speed =
                         running ? ctx.player_body.jog_speed : ctx.player_body.walk_speed;
-                    const double stop_margin = std::max(0.0, distance - desired);
+                    const double stop_margin = std::max(0.0, slot_distance - 0.10);
                     const double move_dt =
-                        stop_margin > 0.0 ? std::min(dt, stop_margin / speed) : dt;
-                    if (ctx.walk_body && ctx.walk_body->world) {
+                        stop_margin > 0.0 ? std::min(dt, stop_margin / speed) : 0.0;
+                    if (move_dt > 1e-6) {
                       const double probe =
                           std::max(0.65, std::min(2.0, speed * move_dt * 1.8));
+                      const auto heading_is_clear = [&](double candidate_x,
+                                                        double candidate_y) {
+                        if (ctx.walk_body && ctx.walk_body->world &&
+                            !follower_heading_clear(*ctx.walk_body->world, object.position,
+                                                    candidate_x, candidate_y, probe)) {
+                          return false;
+                        }
+                        const std::array<double, 2> from{object.position[0], object.position[1]};
+                        const std::array<double, 2> to{object.position[0] + candidate_x * probe,
+                                                       object.position[1] + candidate_y * probe};
+                        return dao::world::obstacle_path_clear(
+                            from, to, actor_obstacles, dao::world::kFollowerCapsuleRadius,
+                            kFollowerObstacleMargin);
+                      };
                       constexpr std::array<double, 8> kProbeAngles = {
                           0.0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4};
                       for (const double angle : kProbeAngles) {
@@ -1662,8 +1779,7 @@ void run_interactive_event_loop(Context& ctx) {
                         const double sine = std::sin(angle);
                         const double candidate_x = dir_x * cosine - dir_y * sine;
                         const double candidate_y = dir_x * sine + dir_y * cosine;
-                        if (follower_heading_clear(*ctx.walk_body->world, object.position,
-                                                   candidate_x, candidate_y, probe)) {
+                        if (heading_is_clear(candidate_x, candidate_y)) {
                           steer_x = candidate_x;
                           steer_y = candidate_y;
                           break;
@@ -1673,6 +1789,14 @@ void run_interactive_event_loop(Context& ctx) {
                     if (nav.character) {
                       auto try_step = [&](double move_x, double move_y) {
                         const auto before = nav.character->position();
+                        const double predicted_x = before[0] + move_x * speed * move_dt;
+                        const double predicted_y = before[1] + move_y * speed * move_dt;
+                        if (!dao::world::obstacle_path_clear(
+                                {before[0], before[1]}, {predicted_x, predicted_y},
+                                actor_obstacles, dao::world::kFollowerCapsuleRadius,
+                                kFollowerObstacleMargin)) {
+                          return 0.0;
+                        }
                         const auto after =
                             nav.character->move({move_x, move_y, 0.0}, speed, move_dt);
                         const double step_moved =
@@ -1680,6 +1804,13 @@ void run_interactive_event_loop(Context& ctx) {
                         const double forward =
                             (after[0] - before[0]) * move_x + (after[1] - before[1]) * move_y;
                         if (step_moved > 1e-4 && forward > 0.25 * step_moved) {
+                          if (!dao::world::obstacle_point_clear(
+                                  {after[0], after[1]}, actor_obstacles,
+                                  dao::world::kFollowerCapsuleRadius,
+                                  kFollowerObstacleMargin)) {
+                            nav.character->set_position(before);
+                            return 0.0;
+                          }
                           object.position = after;
                           return step_moved;
                         }
@@ -1725,7 +1856,10 @@ void run_interactive_event_loop(Context& ctx) {
                       const double step = std::min(target_distance, speed * move_dt);
                       const double next_x = object.position[0] + dir_x * step;
                       const double next_y = object.position[1] + dir_y * step;
-                      if (ctx.navigation && !ctx.navigation->is_walkable(next_x, next_y)) {
+                      if ((ctx.navigation && !ctx.navigation->is_walkable(next_x, next_y)) ||
+                          !dao::world::obstacle_point_clear(
+                              {next_x, next_y}, actor_obstacles,
+                              dao::world::kFollowerCapsuleRadius, kFollowerObstacleMargin)) {
                         nav.path.clear();
                         nav.repath_timer = 0.0;
                         nav.stuck_timer += dt;
@@ -1755,6 +1889,9 @@ void run_interactive_event_loop(Context& ctx) {
                         const auto center = nearest_walkable_nav_point(
                             *ctx.navigation, object.position[0], object.position[1], 3);
                         if (center &&
+                            dao::world::obstacle_point_clear(
+                                {(*center)[0], (*center)[1]}, actor_obstacles,
+                                dao::world::kFollowerCapsuleRadius, kFollowerObstacleMargin) &&
                             std::hypot((*center)[0] - object.position[0],
                                        (*center)[1] - object.position[1]) > 0.12) {
                           const std::array<double, 3> snapped{(*center)[0], (*center)[1],
@@ -1787,6 +1924,35 @@ void run_interactive_event_loop(Context& ctx) {
                     nav.progress_anchor = {object.position[0], object.position[1]};
                     nav.progress_timer = 0.5;
                   }
+                  }
+                }
+                if (can_follow && nav.character && (!moving || !actual_moving)) {
+                  const std::array<double, 2> point{object.position[0], object.position[1]};
+                  if (const auto avoid = dao::world::obstacle_avoid_direction(
+                          point, actor_obstacles, dao::world::kFollowerCapsuleRadius,
+                          kFollowerObstacleMargin)) {
+                    const auto before = nav.character->position();
+                    const double separation_speed =
+                        std::max(0.25, ctx.player_body.walk_speed * 0.4);
+                    const double step_length = separation_speed * dt;
+                    const std::array<double, 2> from{before[0], before[1]};
+                    const std::array<double, 2> to{
+                        before[0] + (*avoid)[0] * step_length,
+                        before[1] + (*avoid)[1] * step_length};
+                    if (dao::world::obstacle_path_clear(
+                            from, to, actor_obstacles, dao::world::kFollowerCapsuleRadius,
+                            kFollowerObstacleMargin)) {
+                      const auto after =
+                          nav.character->move({(*avoid)[0], (*avoid)[1], 0.0},
+                                              separation_speed, dt);
+                      if (std::hypot(after[0] - before[0], after[1] - before[1]) > 1e-4) {
+                        object.position = after;
+                        body->home_world = Mat4::multiply(
+                            y_up_to_z_up(),
+                            dao::render::placement_matrix(object.position, object.orientation));
+                        body->world = body->home_world;
+                      }
+                    }
                   }
                 }
                 if (moving && actual_moving) {
@@ -1827,9 +1993,11 @@ void run_interactive_event_loop(Context& ctx) {
                 }
                 if (std::getenv("DAO_FOLLOWER_DEBUG") != nullptr && ctx.frame % 60 == 0) {
                   std::printf(
-                      "follower %s trace pos=(%.2f,%.2f,%.2f) distance=%.2f path=%zu actual=%d\n",
+                      "follower %s trace pos=(%.2f,%.2f,%.2f) distance=%.2f path=%zu actual=%d "
+                      "slot=%d target=(%.2f,%.2f)\n",
                       tag.c_str(), object.position[0], object.position[1], object.position[2],
-                      distance, nav.path.size(), actual_moving ? 1 : 0);
+                      distance, nav.path.size(), actual_moving ? 1 : 0, nav.formation_slot,
+                      follow_target[0], follow_target[1]);
                   std::fflush(stdout);
                 }
                 body->follower_moving = moving;

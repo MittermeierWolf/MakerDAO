@@ -176,4 +176,6 @@
   X(169, script_cut_playback) \
   X(170, script_cut_advance_pending) \
   X(171, advance_script_cut) \
-  X(172, idle_cache)
+  X(172, idle_cache) \
+  X(173, active_party) \
+  X(174, party_slot_overrides)

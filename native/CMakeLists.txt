@@ -159,6 +159,7 @@ add_library(dao_core STATIC
   src/world/model_collision.cpp
   src/world/nav_grid.cpp
   src/world/nav_path.cpp
+  src/world/party_formation.cpp
   src/world/navigation.cpp
   src/world/room_layout.cpp
   src/world/skinning.cpp
@@ -427,6 +428,7 @@ if(DAO_BUILD_TESTS)
   dao_add_test(collision)
   dao_add_test(area-scene)
   dao_add_test(nav-path)
+  dao_add_test(party-formation)
   dao_add_test(area-objects)
   dao_add_test(area-templates)
   dao_add_test(trigger-volume)

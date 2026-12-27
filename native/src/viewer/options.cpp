@@ -1,6 +1,7 @@
 // CLI option parser for the area viewer.
 #include "viewer/options.hpp"
 
+#include <charconv>
 #include <iostream>
 #include <string_view>
 
@@ -78,6 +79,7 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
   auto& subtitles_level = result.options.subtitles_level;
   auto& cut_roles = result.options.cut_roles;
   auto& party_templates = result.options.party_templates;
+  auto& party_slot_overrides = result.options.party_slot_overrides;
   auto& requested_owner = result.options.requested_owner;
   auto& player_template = result.options.player_template;
   auto& player_morph = result.options.player_morph;
@@ -370,6 +372,47 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
         }
         start = comma + 1;
       }
+    } else if (argument == "--party-slot") {
+      if (index + 1 >= argc || std::string_view(argv[index + 1]).starts_with("--")) {
+        std::cerr << "dao-area-view: --party-slot expects <tag>=<slot> with slot 0..10\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+      const std::string spec = argv[++index];
+      const std::size_t equals = spec.find('=');
+      if (equals == std::string::npos || equals == 0 || equals + 1 >= spec.size()) {
+        std::cerr << "dao-area-view: --party-slot expects <tag>=<slot> with slot 0..10\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+      std::string tag = spec.substr(0, equals);
+      std::string slot_text = spec.substr(equals + 1);
+      while (!tag.empty() && (tag.front() == ' ' || tag.front() == '\t')) {
+        tag.erase(tag.begin());
+      }
+      while (!tag.empty() && (tag.back() == ' ' || tag.back() == '\t')) {
+        tag.pop_back();
+      }
+      while (!slot_text.empty() && (slot_text.front() == ' ' || slot_text.front() == '\t')) {
+        slot_text.erase(slot_text.begin());
+      }
+      while (!slot_text.empty() && (slot_text.back() == ' ' || slot_text.back() == '\t')) {
+        slot_text.pop_back();
+      }
+      int slot = -1;
+      const auto* begin = slot_text.data();
+      const auto* end = begin + slot_text.size();
+      const auto parsed = std::from_chars(begin, end, slot);
+      if (tag.empty() || slot_text.empty() || parsed.ec != std::errc{} || parsed.ptr != end ||
+          slot < 0 || slot >= 11) {
+        std::cerr << "dao-area-view: --party-slot expects <tag>=<slot> with slot 0..10\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+      party_slot_overrides.emplace_back(lower_text(tag), slot);
     } else if (argument == "--owner" && index + 1 < argc) {
       requested_owner = argv[++index];
       while (!requested_owner.empty() &&

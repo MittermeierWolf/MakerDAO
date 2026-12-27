@@ -107,11 +107,15 @@ struct ViewerOptions {
   // ``--cut-role <tag|role>=<utc>`` spawns a cut role actor (e.g. PLAYER) from
   // that creature template; repeatable.
   std::vector<std::pair<std::string, std::string>> cut_roles;
-  // ``--part:`` active party in engine slot order (``CCParty::activePartyIds``):
+  // ``--party`` active party in engine slot order (``CCParty::activePartyIds``):
   // slot 0 is the leader/PLAYER template, slots 1.. are companions used for
   // ``HENCH:<resname>`` (scans from slot 1 by creature tag) and
   // ``HENCHMAN <n>`` (slot n).  ``--player`` overrides the slot-0 template.
+  // Followers use the same order for party walk-formation slots 0..10.
   std::vector<std::string> party_templates;
+  // ``--party-slot <tag>=<slot>`` pins one companion to an explicit walk-formation
+  // row (0..10) instead of deriving it from ``--party``/follower order.
+  std::vector<std::pair<std::string, int>> party_slot_overrides;
   // ``--owner <tag|utc>`` resolves the conversation owner explicitly (tag of
   // an area creature, else a .utc template); empty keeps the nearest-creature
   // fallback when the conversation owner is not available.

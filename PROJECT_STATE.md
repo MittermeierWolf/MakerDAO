@@ -20,9 +20,9 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-27 after phase 87)
+## Current numbers (verified 2026-12-27 after phase 88)
 
-- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 48/48 (~0.7 s, includes the `journal-menu` test).
+- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 49/49 (~0.7 s, includes the `journal-menu` and `party-formation` tests).
 - Python oracle: `.venv/bin/pytest -q`: 510 passed, 17 skipped (~6.2 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
@@ -219,7 +219,8 @@ pause menu) and remain documented in the phase files.
   `docs/native/phase-84-follower-save-and-transitions.md`,
   `docs/native/phase-85-follower-nav-pathing.md`,
   `docs/native/phase-86-trigger-active-save.md`,
-  `docs/native/phase-87-script-team-filters-dialogue.md` and
+  `docs/native/phase-87-script-team-filters-dialogue.md`,
+  `docs/native/phase-88-follower-formation-and-capsule-avoidance.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`,
   `docs/reverse-engineering/phase-75-content-offers.md`,
   `docs/reverse-engineering/phase-76-prc-layout.md`,
@@ -233,16 +234,19 @@ pause menu) and remain documented in the phase files.
   `docs/reverse-engineering/phase-84-follower-save-and-transitions.md`,
   `docs/reverse-engineering/phase-85-follower-nav-pathing.md`,
   `docs/reverse-engineering/phase-86-trigger-active-save.md`,
-  `docs/reverse-engineering/phase-87-script-team-filters-dialogue.md`.
+  `docs/reverse-engineering/phase-87-script-team-filters-dialogue.md`,
+  `docs/reverse-engineering/phase-88-follower-formation-and-capsule-avoidance.md`.
 
 ## Next Move
 
-1. Follower polish: avoid other companion capsules and the hero capsule, and
-   expose party/companion selection or formation slots.
-2. Script VM follow-ups: wire runtime creature health into `ObjectState.alive`,
+1. Script VM follow-ups: wire runtime creature health into `ObjectState.alive`,
    template `Conversation`/`DialogResRef` into `HasConversation`, AI perception
    and group-hostility state into the VM, and execute modelled
    `CommandStartConversation` requests in the viewer.
+2. Follower polish follow-ups: active-companion selection/switching in the
+   viewer, `formationSide` flip / arrival and tight formation tables, true
+   capsule collision against the hero/companions, and dynamic nav-grid updates
+   for doors.
 
 ## Open divergences and known gaps
 
@@ -279,16 +283,22 @@ and next checks. Additional open items:
   `SavegamePartyPoolMembers` 16204), restored on load, use crossfaded
   walk/run/idle clips with threshold hysteresis, and follow the hero along
   nav-grid A* routes with Jolt capsule collision, raycast steering and a blocked
-  retry cooldown (phase 85); companions do not yet avoid each other's capsules
-  or the hero capsule, and the nav grid is not updated dynamically for doors.
-  Saves written before phase 84 have no pool-member field and cannot restore a
-  follower until re-saved after recruitment. Trigger `SavegameObjectActive`
-  (16201) rows are parsed, emitted and patched from phase 86; one-shot talk
-  triggers (`TRIG_TALK_REPEAT = 0`, e.g. the Highever cook) disable themselves
-  after firing and stay disabled across load, so they no longer replay the
-  dialogue line when the hero walks past. Port saves written before phase 86
-  may lack trigger rows or carry stale active bytes until re-saved; retail
-  saves already carry the flag (`QuickSave_1` cook trigger is inactive).
+  retry cooldown (phase 85). Phase 88 puts them on the engine's 11-row walk
+  formation table (selected through `--party` order or `--party-slot
+  tag=0..10`; sorted follower fallback), targets their slot with yaw-rotated
+  offsets, and steers/separates around the hero and other companion capsules
+  (0.65 m centre clearance). `formationSide` flipping, the arrival/tight
+  formation tables, active-companion control switching, true Jolt capsule
+  collision between characters, and dynamic nav-grid updates for doors remain
+  open. Saves written before phase 84 have no pool-member field and cannot
+  restore a follower until re-saved after recruitment. Trigger
+  `SavegameObjectActive` (16201) rows are parsed, emitted and patched from
+  phase 86; one-shot talk triggers (`TRIG_TALK_REPEAT = 0`, e.g. the Highever
+  cook) disable themselves after firing and stay disabled across load, so they
+  no longer replay the dialogue line when the hero walks past. Port saves
+  written before phase 86 may lack trigger rows or carry stale active bytes
+  until re-saved; retail saves already carry the flag (`QuickSave_1` cook
+  trigger is inactive).
 - Gameplay labels: Dalish/City intro cuts and opening talks are wired (phase
   59); non-cut `HasVO` from the VO bank is not read; participant ambient pattern
   restore, facial/lipsync participant state and action-clip continuity across
