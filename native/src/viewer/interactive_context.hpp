@@ -180,4 +180,6 @@
   X(173, active_party) \
   X(174, party_slot_overrides) \
   X(175, script_objects) \
-  X(176, script_state)
+  X(176, script_state) \
+  X(177, formation_side) \
+  X(178, formation_table)

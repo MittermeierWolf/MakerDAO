@@ -413,6 +413,48 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
         return result;
       }
       party_slot_overrides.emplace_back(lower_text(tag), slot);
+    } else if (argument == "--formation-side") {
+      if (index + 1 >= argc || std::string_view(argv[index + 1]).starts_with("--")) {
+        std::cerr << "dao-area-view: --formation-side expects 0 or 1\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+      const std::string text = argv[++index];
+      if (text == "0") {
+        result.options.formation_side = 0;
+      } else if (text == "1") {
+        result.options.formation_side = 1;
+      } else {
+        std::cerr << "dao-area-view: --formation-side expects 0 or 1\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+    } else if (argument == "--formation-style") {
+      if (index + 1 >= argc || std::string_view(argv[index + 1]).starts_with("--")) {
+        std::cerr << "dao-area-view: --formation-style expects walk|arrival|tight1|tight2|tight3\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+      const std::string style = lower_text(argv[++index]);
+      if (style == "walk") {
+        result.options.formation_table = dao::world::PartyFormationTable::walk;
+      } else if (style == "arrival") {
+        result.options.formation_table = dao::world::PartyFormationTable::arrival;
+      } else if (style == "tight1") {
+        result.options.formation_table = dao::world::PartyFormationTable::tight1;
+      } else if (style == "tight2") {
+        result.options.formation_table = dao::world::PartyFormationTable::tight2;
+      } else if (style == "tight3") {
+        result.options.formation_table = dao::world::PartyFormationTable::tight3;
+      } else {
+        std::cerr << "dao-area-view: --formation-style expects walk|arrival|tight1|tight2|tight3\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
     } else if (argument == "--owner" && index + 1 < argc) {
       requested_owner = argv[++index];
       while (!requested_owner.empty() &&

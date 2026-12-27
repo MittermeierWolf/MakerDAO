@@ -8,7 +8,8 @@ namespace {
 
 // PartyFollow::s_walkFormation (DAODecomp 0x007605B0 / 0x00A38A40): x is lateral
 // (positive right), y is forward (negative behind the leader).
-constexpr std::array<std::array<double, 2>, kMaxPartyFormationSlots> kFormationRows = {{
+using RowTable = std::array<std::array<double, 2>, kMaxPartyFormationSlots>;
+constexpr RowTable kWalkFormationRows = {{
     {-1.5, -1.0},
     {1.5, -1.0},
     {0.0, -2.5},
@@ -21,6 +22,82 @@ constexpr std::array<std::array<double, 2>, kMaxPartyFormationSlots> kFormationR
     {-3.5, -1.0},
     {3.5, -1.0},
 }};
+
+// PartyFollow::s_arrivalFormation.
+constexpr RowTable kArrivalFormationRows = {{
+    {-1.0, -0.5},
+    {1.0, -0.5},
+    {0.0, -1.0},
+    {-2.0, -1.0},
+    {2.0, -1.0},
+    {-3.0, -1.0},
+    {3.0, -1.0},
+    {-1.0, -2.0},
+    {1.0, -2.0},
+    {-3.0, -2.0},
+    {3.0, -2.0},
+}};
+
+// PartyFollow::s_formationTight1.
+constexpr RowTable kTight1FormationRows = {{
+    {-1.38, -0.88},
+    {1.38, -0.88},
+    {0.0, -2.13},
+    {-1.63, -3.25},
+    {1.63, -3.25},
+    {-3.0, -1.75},
+    {3.0, -1.75},
+    {-1.0, -2.75},
+    {1.0, -2.75},
+    {-3.38, -1.25},
+    {3.38, -1.25},
+}};
+
+// PartyFollow::s_formationTight2.
+constexpr RowTable kTight2FormationRows = {{
+    {-1.25, -0.75},
+    {1.25, -0.75},
+    {0.0, -1.75},
+    {-1.75, -2.5},
+    {1.75, -2.5},
+    {-3.0, -1.5},
+    {3.0, -1.5},
+    {-1.0, -2.5},
+    {1.0, -2.5},
+    {-3.25, -1.5},
+    {3.25, -1.5},
+}};
+
+// PartyFollow::s_formationTight3.
+constexpr RowTable kTight3FormationRows = {{
+    {-1.13, -0.63},
+    {1.13, -0.63},
+    {0.0, -1.38},
+    {-1.88, -1.75},
+    {1.88, -1.75},
+    {-3.0, -1.25},
+    {3.0, -1.25},
+    {-1.0, -2.25},
+    {1.0, -2.25},
+    {-3.13, -1.75},
+    {3.13, -1.75},
+}};
+
+constexpr const RowTable& formation_rows(PartyFormationTable table) {
+  switch (table) {
+    case PartyFormationTable::arrival:
+      return kArrivalFormationRows;
+    case PartyFormationTable::tight1:
+      return kTight1FormationRows;
+    case PartyFormationTable::tight2:
+      return kTight2FormationRows;
+    case PartyFormationTable::tight3:
+      return kTight3FormationRows;
+    case PartyFormationTable::walk:
+      break;
+  }
+  return kWalkFormationRows;
+}
 
 double squared_distance_to_segment(const std::array<double, 2>& point,
                                    const std::array<double, 2>& from,
@@ -44,24 +121,50 @@ double squared_distance_to_segment(const std::array<double, 2>& point,
 
 }  // namespace
 
-std::optional<std::array<double, 2>> walk_formation_offset(int slot) {
+std::optional<std::array<double, 2>> formation_offset(PartyFormationTable table, int slot) {
   if (slot < 0 || slot >= kMaxPartyFormationSlots) {
     return std::nullopt;
   }
-  return kFormationRows[static_cast<std::size_t>(slot)];
+  return formation_rows(table)[static_cast<std::size_t>(slot)];
+}
+
+std::optional<std::array<double, 2>> walk_formation_offset(int slot) {
+  return formation_offset(PartyFormationTable::walk, slot);
 }
 
 double walk_formation_length(int slot) {
   if (slot < 0 || slot >= kMaxPartyFormationSlots) {
     return 5.0;  // PartyFollow::GetSlotLength default for an out-of-range slot.
   }
-  const auto& row = kFormationRows[static_cast<std::size_t>(slot)];
+  const auto& row = kWalkFormationRows[static_cast<std::size_t>(slot)];
   return std::hypot(row[0], row[1]);
 }
 
+int formation_side_slot(int formation_side, int slot) {
+  if (formation_side != 0) {
+    return slot;
+  }
+  if (slot == 0) {
+    return 1;
+  }
+  if (slot == 1) {
+    return 0;
+  }
+  if (slot > 2) {
+    return (slot & 1) != 0 ? slot + 1 : slot - 1;
+  }
+  return slot;
+}
+
 std::optional<std::array<double, 2>> formation_slot_position(const std::array<double, 2>& leader,
-                                                             double leader_yaw, int slot) {
-  const auto offset = walk_formation_offset(slot);
+                                                             double leader_yaw, int slot,
+                                                             PartyFormationTable table,
+                                                             int formation_side) {
+  const int row_slot = formation_side_slot(formation_side, slot);
+  if (row_slot < 0 || row_slot >= kMaxPartyFormationSlots) {
+    return std::nullopt;
+  }
+  const auto offset = formation_offset(table, row_slot);
   if (!offset) {
     return std::nullopt;
   }

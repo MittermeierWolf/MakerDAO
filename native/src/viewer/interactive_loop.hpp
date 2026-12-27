@@ -1733,7 +1733,8 @@ void run_interactive_event_loop(Context& ctx) {
                 const std::array<double, 2> leader_pos{ctx.player_x, ctx.player_y};
                 std::array<double, 2> follow_target = leader_pos;
                 if (const auto slot_position = dao::world::formation_slot_position(
-                        leader_pos, ctx.player_yaw, nav.formation_slot)) {
+                        leader_pos, ctx.player_yaw, nav.formation_slot, ctx.formation_table,
+                        ctx.formation_side)) {
                   follow_target = *slot_position;
                   if (ctx.navigation &&
                       !ctx.navigation->is_walkable(follow_target[0], follow_target[1])) {

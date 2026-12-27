@@ -20,7 +20,7 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-27 after phase 90)
+## Current numbers (verified 2026-12-27 after phase 91)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 50/50 (~0.9 s, includes `journal-menu`, `party-formation`, `script-runner`).
 - Python oracle: `.venv/bin/pytest -q`: 513 passed, 17 skipped (~6.3 s).
@@ -222,7 +222,8 @@ pause menu) and remain documented in the phase files.
   `docs/native/phase-87-script-team-filters-dialogue.md`,
   `docs/native/phase-88-follower-formation-and-capsule-avoidance.md`,
   `docs/native/phase-89-runtime-script-state.md`,
-  `docs/native/phase-90-template-health-module-hostility-queued-talks.md` and
+  `docs/native/phase-90-template-health-module-hostility-queued-talks.md`,
+  `docs/native/phase-91-formation-side-and-tables.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`,
   `docs/reverse-engineering/phase-75-content-offers.md`,
   `docs/reverse-engineering/phase-76-prc-layout.md`,
@@ -239,14 +240,14 @@ pause menu) and remain documented in the phase files.
   `docs/reverse-engineering/phase-87-script-team-filters-dialogue.md`,
   `docs/reverse-engineering/phase-88-follower-formation-and-capsule-avoidance.md`,
   `docs/reverse-engineering/phase-89-runtime-script-state.md`,
-  `docs/reverse-engineering/phase-90-template-health-module-hostility-queued-talks.md`.
+  `docs/reverse-engineering/phase-90-template-health-module-hostility-queued-talks.md`,
+  `docs/reverse-engineering/phase-91-formation-side-and-tables.md`.
 
 ## Next Move
 
 1. Follower polish follow-ups: active-companion selection/switching in the
-   viewer, `formationSide` flip / arrival and tight formation tables, true
-   capsule collision against the hero/companions, and dynamic nav-grid updates
-   for doors.
+   viewer, automatic `FlipFormationSide` on click-move, true capsule collision
+   against the hero/companions, and dynamic nav-grid updates for doors.
 2. Remaining script/runtime follow-ups: queue plot-flag script conversation
    requests from the startup plot hook, model rank/level-derived stat scaling
    for fresh creatures, and add room/stealth-based perception.

@@ -2,6 +2,7 @@
 // CLI options for the area viewer.
 #include "viewer/support.hpp"
 #include "viewer/common.hpp"
+#include "dao/world/party_formation.hpp"
 
 namespace dao::viewer {
 
@@ -116,6 +117,11 @@ struct ViewerOptions {
   // ``--party-slot <tag>=<slot>`` pins one companion to an explicit walk-formation
   // row (0..10) instead of deriving it from ``--party``/follower order.
   std::vector<std::pair<std::string, int>> party_slot_overrides;
+  // ``--formation-side 0|1`` mirrors CCParty::formationSide (default 1; 0 swaps
+  // the left/right rows). ``--formation-style`` selects PartyFollow's walk,
+  // arrival, tight1, tight2 or tight3 table (walk is the default).
+  int formation_side = 1;
+  dao::world::PartyFormationTable formation_table = dao::world::PartyFormationTable::walk;
   // ``--owner <tag|utc>`` resolves the conversation owner explicitly (tag of
   // an area creature, else a .utc template); empty keeps the nearest-creature
   // fallback when the conversation owner is not available.
