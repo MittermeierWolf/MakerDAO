@@ -225,10 +225,6 @@ pause menu) and remain documented in the phase files.
 2. Script VM remaining subset: model team membership for `GetTeam`, living /
    perceived nearest filters, and handle more of the dialogue/ambient routine
    set.
-3. Journal UI is feature-complete for the shipped data: bookback.gfx chrome,
-   exact blood timeline, unread codex/tile highlights, updated/completed
-   subplot bullets and Stone Prisoner offer startup are done (phases 80-81);
-   only the retired-server Content-tab store/download flow stays out of scope.
 
 ## Open divergences and known gaps
 
