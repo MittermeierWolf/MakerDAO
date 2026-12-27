@@ -178,4 +178,6 @@
   X(171, advance_script_cut) \
   X(172, idle_cache) \
   X(173, active_party) \
-  X(174, party_slot_overrides)
+  X(174, party_slot_overrides) \
+  X(175, script_objects) \
+  X(176, script_state)

@@ -41,6 +41,9 @@ struct AreaTemplate {
   /// Creature rank row in ``creatureranks.gda`` (the UTC ``Rank`` field). The
   /// floaty name colour and whether the health bar is shown come from this.
   std::optional<std::int32_t> rank;
+  /// Creature ``GroupId`` / ``TeamId`` template fields that seed the script VM object state.
+  std::optional<std::int32_t> group_id;
+  std::optional<std::int32_t> team_id;
 };
 
 /// Existence lookup for one conversation or script resref. The target payload
@@ -95,8 +98,14 @@ struct AreaTemplateBindings {
 
 /// Resolve the direct template for each area object kind supported by this
 /// layer (creature/UTC, placeable/UTP, trigger/UTT). Other kinds remain explicit.
-[[nodiscard]] AreaTemplateBindings resolve_area_object_templates(
-    const AreaObjects& area, content::ResourceManager& manager);
+[[nodiscard]] AreaTemplateBindings resolve_area_object_templates(const AreaObjects& area,
+                                                                 content::ResourceManager& manager);
+
+/// Apply template-derived runtime script state to placed objects: template
+/// ``Conversation``/``DialogResRef``, ``GroupId`` and ``TeamId``. Returns the
+/// number of objects updated from a resolved template.
+std::size_t apply_area_template_script_metadata(AreaObjects& area,
+                                                content::ResourceManager& manager);
 
 /// Look up a template's conversation/script targets without reading them.
 [[nodiscard]] std::vector<TemplateReferenceResolution> resolve_template_references(

@@ -1,4 +1,5 @@
 #include "viewer/area_load.hpp"
+#include "dao/world/area_templates.hpp"
 
 namespace dao::viewer {
 
@@ -22,6 +23,13 @@ AreaLoadOutput prepare_area_objects(AreaLoadInput& input) {
   }
   auto area = dao::world::read_area_objects_from_rim(
       manager.root() / area_resolution.winner->container, area_resolution.winner->name);
+  const std::size_t template_script_objects =
+      dao::world::apply_area_template_script_metadata(area, manager);
+  if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
+    std::printf("viewer-trace: template script metadata applied to %zu objects\n",
+                template_script_objects);
+    std::fflush(stdout);
+  }
   if (loaded_save) {
     // Restore saved creature positions, orientations and active flags onto
     // the ARE creature rows.  Saved creatures are not necessarily in ARE
@@ -75,6 +83,14 @@ AreaLoadOutput prepare_area_objects(AreaLoadInput& input) {
       object.position = saved.position;
       object.orientation = saved.orientation;
       object.active = saved.active;
+      object.health = saved.health;
+      object.max_health = saved.max_health;
+      if (!object.group.has_value()) {
+        object.group = saved.group_id;
+      }
+      if (!object.team_id.has_value()) {
+        object.team_id = saved.team_id;
+      }
       ++matched;
     }
     std::printf("save: applied %zu/%zu saved creatures to area rows\n", matched,

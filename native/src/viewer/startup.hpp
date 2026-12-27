@@ -48,6 +48,8 @@ struct PlotSetupState {
   /// Area objects the running area load published for script queries; empty
   /// until the area is loaded, then read lazily at each plot-script call.
   const std::vector<dao::content::ObjectState>* script_objects = nullptr;
+  /// Persistent viewer script VM state (group hostility and conversation flags).
+  dao::content::GameState* script_state = nullptr;
 };
 
 struct PlotSetupResult {

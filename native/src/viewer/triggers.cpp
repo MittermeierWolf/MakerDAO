@@ -116,7 +116,8 @@ TriggerFireResult fire_trigger_volume(
     const ResourceManager& manager, const dao::world::AreaObjects& area,
     const dao::world::TriggerVolume& volume, std::string_view area_name,
     const std::string& hero_tag, const std::shared_ptr<dao::content::PlotState>& plots,
-    std::map<std::string, dao::content::VariableValue>* module_variables) {
+    std::map<std::string, dao::content::VariableValue>* module_variables,
+    std::vector<dao::content::ObjectState>* script_objects, dao::content::GameState* script_state) {
   TriggerFireResult fired;
   const auto& object = area.objects[volume.object_index];
   try {
@@ -132,16 +133,29 @@ TriggerFireResult fire_trigger_volume(
       return fired;
     }
     dao::content::GameState game_state;
+    if (script_state != nullptr) {
+      game_state = *script_state;
+    }
     game_state.module = std::string(area_name);
     game_state.hero_tag = hero_tag;
     game_state.plots = plots;
     if (module_variables != nullptr) {
       game_state.module_variables = *module_variables;
     }
-    const auto run = dao::world::run_trigger_event(state, object, manager, game_state, 8,
-                                                   dao::world::build_area_script_objects(area));
+    std::vector<dao::content::ObjectState> objects;
+    if (script_objects != nullptr) {
+      dao::world::refresh_area_script_objects(area, *script_objects);
+      objects = *script_objects;
+    } else {
+      objects = dao::world::build_area_script_objects(area);
+    }
+    const auto run =
+        dao::world::run_trigger_event(state, object, manager, game_state, 8, std::move(objects));
     if (module_variables != nullptr) {
       *module_variables = game_state.module_variables;
+    }
+    if (script_state != nullptr) {
+      *script_state = game_state;
     }
     std::printf(
         "    event trigger_enter script %s instructions %zu halted %s decisions %zu writes %zu "
@@ -163,6 +177,16 @@ TriggerFireResult fire_trigger_volume(
     }
     fired.transitions = run.result.transitions;
     fired.conversations = run.result.conversations;
+    for (const auto& dispatched : run.result.dispatched) {
+      if (dispatched.event_type == "command_start_conversation") {
+        std::printf("    command_start_conversation target=%s%s%s\n", dispatched.target_tag.c_str(),
+                    dispatched.string1.empty() ? "" : " dialog=", dispatched.string1.c_str());
+        if (!dispatched.target_tag.empty()) {
+          fired.conversations.push_back(
+              dao::content::ConversationRequest{"", dispatched.target_tag, dispatched.string1});
+        }
+      }
+    }
     return fired;
   } catch (const std::exception& error) {
     std::printf("    trigger %s failed: %s\n", volume.tag.c_str(), error.what());
@@ -176,7 +200,9 @@ std::vector<dao::content::AreaTransitionRequest> fire_placeable_use(
     const ResourceManager& manager, const dao::world::AreaObjects& area, std::size_t object_index,
     std::string_view area_name, const std::string& hero_tag,
     const std::shared_ptr<dao::content::PlotState>& plots,
-    std::map<std::string, dao::content::VariableValue>* module_variables) {
+    std::map<std::string, dao::content::VariableValue>* module_variables,
+    std::vector<dao::content::ConversationRequest>* conversations,
+    std::vector<dao::content::ObjectState>* script_objects, dao::content::GameState* script_state) {
   if (object_index >= area.objects.size()) {
     return {};
   }
@@ -197,15 +223,29 @@ std::vector<dao::content::AreaTransitionRequest> fire_placeable_use(
       return {};
     }
     dao::content::GameState game_state;
+    if (script_state != nullptr) {
+      game_state = *script_state;
+    }
     game_state.module = std::string(area_name);
     game_state.hero_tag = hero_tag;
     game_state.plots = plots;
     if (module_variables != nullptr) {
       game_state.module_variables = *module_variables;
     }
-    const auto run = dao::world::run_placeable_use_script(state, object, manager, game_state, 14);
+    std::vector<dao::content::ObjectState> objects;
+    if (script_objects != nullptr) {
+      dao::world::refresh_area_script_objects(area, *script_objects);
+      objects = *script_objects;
+    } else {
+      objects = dao::world::build_area_script_objects(area);
+    }
+    const auto run = dao::world::run_placeable_use_script(state, object, manager, game_state, 14,
+                                                          std::move(objects));
     if (module_variables != nullptr) {
       *module_variables = game_state.module_variables;
+    }
+    if (script_state != nullptr) {
+      *script_state = game_state;
     }
     std::printf(
         "    event placeable_use script %s instructions %zu halted %s decisions %zu writes %zu "
@@ -218,6 +258,27 @@ std::vector<dao::content::AreaTransitionRequest> fire_placeable_use(
     for (const auto& transition : run.result.transitions) {
       std::printf("    transition %s -> %s\n", transition.area.c_str(),
                   transition.waypoint.c_str());
+    }
+    auto append_conversation = [conversations](const dao::content::ConversationRequest& request) {
+      if (conversations != nullptr) {
+        conversations->push_back(request);
+      }
+    };
+    for (const auto& conversation : run.result.conversations) {
+      std::printf("    conversation %s -> %s%s%s\n", conversation.initiator.c_str(),
+                  conversation.target.c_str(),
+                  conversation.dialog.empty() ? "" : " dialog=", conversation.dialog.c_str());
+      append_conversation(conversation);
+    }
+    for (const auto& dispatched : run.result.dispatched) {
+      if (dispatched.event_type == "command_start_conversation") {
+        std::printf("    command_start_conversation target=%s%s%s\n", dispatched.target_tag.c_str(),
+                    dispatched.string1.empty() ? "" : " dialog=", dispatched.string1.c_str());
+        if (!dispatched.target_tag.empty()) {
+          append_conversation(
+              dao::content::ConversationRequest{"", dispatched.target_tag, dispatched.string1});
+        }
+      }
     }
     return run.result.transitions;
   } catch (const std::exception& error) {

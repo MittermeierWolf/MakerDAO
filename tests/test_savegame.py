@@ -13,6 +13,7 @@ from dao_port.savegame import (
     SavedConversation,
     SavedConversationLine,
     SavedCreature,
+    SavedGroupHostility,
     SavedJournalDestination,
     SavedJournalEntry,
     SavedPlaceable,
@@ -542,9 +543,9 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
     )
     payload = build_save_bytes(save)
     meta_bytes = build_metadata_bytes(metadata)
-    assert len(payload) == 2248
+    assert len(payload) == 2304
     assert hashlib.sha256(payload).hexdigest() == (
-        "1ec9caef7e7645eaaff9fc624e98f65202f0582cae42c54ff1c9f462bb010504"
+        "75cb1aa46911fbb4e6ec36fb7fcf695af435577fd27d55991bbb8344cbc66b67"
     )
     assert len(meta_bytes) == 346
     assert hashlib.sha256(meta_bytes).hexdigest() == (
@@ -564,7 +565,7 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
             value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
         return value
 
-    assert fnv64(payload) == 0xB29673865778D3CF
+    assert fnv64(payload) == 0x830E8EA80D3770DC
     assert fnv64(meta_bytes) == 0xC1EECDD1BACF2F5B
 
 
@@ -585,12 +586,12 @@ def test_party_followers_round_trip_and_patch():
     )
     save = replace(_manual_save(), party_followers=(follower,))
     payload = build_save_bytes(save)
-    assert len(payload) == 2438
+    assert len(payload) == 2494
     value = 0xCBF29CE484222325
     for byte in payload:
         value ^= byte
         value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
-    assert value == 0xEAD8435101662BBF
+    assert value == 0x7BE1B7A4B20A5368
     parsed = parse_save_bytes(payload)
     assert parsed.party_followers == (follower,)
     assert any(line.startswith("FOLLOWER\tbhn100cr_gilmore\t") for line in parsed.canonical_lines())
@@ -638,3 +639,18 @@ def test_triggers_round_trip_and_patch(tmp_path):
     base_path.write_bytes(build_save_bytes(base_save))
     write_save(base_path, out_path, save)
     assert parse_save_bytes(out_path.read_bytes()).areas[0].triggers == (trigger,)
+
+
+def test_group_hostility_round_trip_and_patch() -> None:
+    rows = (SavedGroupHostility(1, (0,)), SavedGroupHostility(2, (1,)))
+    base = _manual_save()
+    save = replace(base, group_hostilities=rows)
+    payload = build_save_bytes(save)
+    parsed = parse_save_bytes(payload)
+    assert parsed.group_hostilities == rows
+    lines = parsed.canonical_lines()
+    assert "HOSTILITY\t1\t0" in lines
+    assert "HOSTILITY\t2\t1" in lines
+    assert patch_save_bytes(payload, parsed) == payload
+    patched = patch_save_bytes(build_save_bytes(base), save)
+    assert parse_save_bytes(patched).group_hostilities == rows

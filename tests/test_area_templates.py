@@ -53,6 +53,26 @@ def test_extracts_common_identity_and_locstrings() -> None:
     assert template.event_script == "creature_core"
     assert template.conversation is None
     assert template.root.get("Race") == 11
+    assert template.group_id is None
+    assert template.team_id is None
+
+
+def test_template_group_and_team_ids() -> None:
+    payload = build_gff3(
+        "UTC",
+        "V3.2",
+        {
+            "type_id": 0xFFFFFFFF,
+            "fields": [
+                ("TemplateResRef", RESREF, "sample_creature"),
+                ("GroupId", INT, 3),
+                ("TeamId", INT, -1),
+            ],
+        },
+    )
+    template = read_area_template_bytes(payload, resource_name="grouped.utc")
+    assert template.group_id == 3
+    assert template.team_id == -1
 
 
 def test_template_digest_and_summary_cover_the_tree() -> None:

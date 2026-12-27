@@ -61,11 +61,9 @@ using dao::hash::Fnv1a64;
   return root.find(label);
 }
 
-[[nodiscard]] std::optional<std::string> string_field(const Struct3& root,
-                                                      std::string_view label) {
+[[nodiscard]] std::optional<std::string> string_field(const Struct3& root, std::string_view label) {
   const auto* field = find_field(root, label);
-  if (field == nullptr ||
-      (field->type != FieldType::string && field->type != FieldType::resref)) {
+  if (field == nullptr || (field->type != FieldType::string && field->type != FieldType::resref)) {
     return std::nullopt;
   }
   if (const auto* value = std::get_if<std::string>(&field->value.storage)) {
@@ -86,8 +84,7 @@ using dao::hash::Fnv1a64;
   return std::nullopt;
 }
 
-[[nodiscard]] std::optional<std::int32_t> int_field(const Struct3& root,
-                                                    std::string_view label) {
+[[nodiscard]] std::optional<std::int32_t> int_field(const Struct3& root, std::string_view label) {
   const auto* field = find_field(root, label);
   if (field == nullptr) {
     return std::nullopt;
@@ -158,8 +155,7 @@ void hash_struct(Fnv1a64& hasher, const Struct3& value, std::set<std::uint32_t>&
 
 }  // namespace
 
-AreaTemplate read_area_template_bytes(std::span<const std::byte> data,
-                                      std::filesystem::path source,
+AreaTemplate read_area_template_bytes(std::span<const std::byte> data, std::filesystem::path source,
                                       std::string resource_name) {
   GFF3File document;
   try {
@@ -204,7 +200,44 @@ AreaTemplate read_area_template_bytes(std::span<const std::byte> data,
   result.dialog_resref = string_field(*result.root, "DialogResRef");
   result.event_script = string_field(*result.root, "EventScript");
   result.rank = int_field(*result.root, "Rank");
+  result.group_id = int_field(*result.root, "GroupId");
+  result.team_id = int_field(*result.root, "TeamId");
   return result;
+}
+
+std::size_t apply_area_template_script_metadata(AreaObjects& area,
+                                                content::ResourceManager& manager) {
+  const auto bindings = resolve_area_object_templates(area, manager);
+  std::size_t applied = 0;
+  for (const auto& binding : bindings.bindings) {
+    if (!binding.template_index.has_value() || binding.object_index >= area.objects.size() ||
+        *binding.template_index >= bindings.templates.size()) {
+      continue;
+    }
+    const auto& value = bindings.templates[*binding.template_index].value;
+    auto& object = area.objects[binding.object_index];
+    bool updated = false;
+    const std::string conversation =
+        value.dialog_resref.has_value() && !value.dialog_resref->empty()
+            ? *value.dialog_resref
+            : (value.conversation.has_value() ? *value.conversation : std::string());
+    if (!conversation.empty()) {
+      object.conversation = conversation;
+      updated = true;
+    }
+    if (value.group_id.has_value()) {
+      object.group = *value.group_id;
+      updated = true;
+    }
+    if (value.team_id.has_value()) {
+      object.team_id = *value.team_id;
+      updated = true;
+    }
+    if (updated) {
+      ++applied;
+    }
+  }
+  return applied;
 }
 
 std::vector<TemplateReferenceResolution> resolve_template_references(
@@ -245,9 +278,8 @@ std::vector<TemplateReferenceResolution> resolve_template_references(
       const auto& candidate = *resolution.winner;
       reference.resource_name = candidate.name;
       reference.container = candidate.container;
-      reference.status = (candidate.version && *candidate.version == "V2.2")
-                             ? "protected_v22"
-                             : "resolved";
+      reference.status =
+          (candidate.version && *candidate.version == "V2.2") ? "protected_v22" : "resolved";
     }
     result.push_back(std::move(reference));
   }
@@ -300,8 +332,8 @@ AreaTemplateBindings resolve_area_object_templates(const AreaObjects& area,
             value.status = "protected_v22";
           } else {
             try {
-              const auto bytes = content::read_entry_payload(
-                  manager.root() / candidate.container, candidate.name);
+              const auto bytes =
+                  content::read_entry_payload(manager.root() / candidate.container, candidate.name);
               auto template_value = read_area_template_bytes(bytes, {}, candidate.name);
               auto references = resolve_template_references(manager, template_value);
               value.status = "resolved";

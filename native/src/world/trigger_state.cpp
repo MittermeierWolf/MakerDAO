@@ -143,6 +143,11 @@ namespace {
   object_state.active = object.active.value_or(true);
   object_state.position = object.position;
   object_state.group_id = object.group.has_value() ? static_cast<std::int32_t>(*object.group) : -1;
+  object_state.team_id = object.team_id.value_or(-1);
+  object_state.alive = object.max_health.value_or(0) > 0 ? object.health.value_or(0) > 0 : true;
+  if (object.conversation.has_value()) {
+    object_state.conversation = *object.conversation;
+  }
   for (const auto& [name, value] : state.variables) {
     object_state.variables[name] = value.as_text();
   }
@@ -151,9 +156,17 @@ namespace {
       if (!placed.tag.empty() && ascii_lower(placed.tag) == ascii_lower(state.tag)) {
         const auto position = placed.position;
         const auto kind = placed.kind;
+        const auto team_id = placed.team_id;
+        const auto conversation = placed.conversation;
+        const auto alive = placed.alive;
+        const auto perceived = placed.perceived;
         placed = object_state;
         placed.position = position;
         placed.kind = kind.empty() ? object_state.kind : kind;
+        placed.team_id = team_id;
+        placed.conversation = conversation;
+        placed.alive = alive;
+        placed.perceived = perceived;
         goto replaced;
       }
     }
@@ -183,6 +196,9 @@ namespace {
   // script progression) belong to the host's running game state.
   game_state.module_variables = machine.state().module_variables;
   game_state.followers = machine.state().followers;
+  game_state.group_hostility = machine.state().group_hostility;
+  game_state.conversation_ambient = machine.state().conversation_ambient;
+  game_state.conversation_parameter = machine.state().conversation_parameter;
   if (game_state.plots != nullptr) {
     game_state.plots->followers = game_state.followers;
   }
@@ -211,7 +227,8 @@ TriggerRunResult run_trigger_event(const TriggerState& state, const AreaObject& 
 
 TriggerRunResult run_placeable_use_script(const TriggerState& state, const AreaObject& object,
                                           const content::ResourceManager& manager,
-                                          content::GameState& game_state, std::int32_t event_type) {
+                                          content::GameState& game_state, std::int32_t event_type,
+                                          std::vector<content::ObjectState> area_objects) {
   content::GameEvent event;
   event.kind = "placeable_use";
   event.creator = !game_state.hero_tag.empty() ? content::ObjectRef{game_state.hero_tag, "creature"}
@@ -220,7 +237,8 @@ TriggerRunResult run_placeable_use_script(const TriggerState& state, const AreaO
   if (game_state.plots != nullptr) {
     game_state.followers = game_state.plots->followers;
   }
-  return run_script_for_object(state, object, manager, game_state, std::move(event), {});
+  return run_script_for_object(state, object, manager, game_state, std::move(event),
+                               std::move(area_objects));
 }
 
 }  // namespace dao::world

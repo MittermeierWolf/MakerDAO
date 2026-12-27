@@ -1364,9 +1364,11 @@ void run_interactive_event_loop(Context& ctx) {
                 std::printf("door %s %s\n", door.tag.c_str(),
                             door.open ? "opened" : "closed");
                 std::fflush(stdout);
+                std::vector<dao::content::ConversationRequest> placeable_conversations;
                 const auto requested = fire_placeable_use(
                     ctx.manager, ctx.area, door.object_index, ctx.area.tag.value_or(ctx.area_name),
-                    ctx.player_template, ctx.plot_state, &ctx.module_variables);
+                    ctx.player_template, ctx.plot_state, &ctx.module_variables,
+                    &placeable_conversations, ctx.script_objects, ctx.script_state);
                 for (const auto& request : requested) {
                   if (!request.area.empty() && request.area != "world_map" && ctx.transition != nullptr) {
                     ctx.transition->requested = true;
@@ -1378,6 +1380,40 @@ void run_interactive_event_loop(Context& ctx) {
                     break;
                   }
                 }
+                for (const auto& conversation : placeable_conversations) {
+                  if (ctx.dialogue.active() || ctx.dialogue_cut_active ||
+                      ctx.dialogue_camera_active) {
+                    std::printf("    placeable conversation skipped while a conversation is active\n");
+                    break;
+                  }
+                  const AreaObject* speaker = nullptr;
+                  for (const std::string& tag : {conversation.target, conversation.initiator}) {
+                    if (tag.empty()) {
+                      continue;
+                    }
+                    for (const auto* candidate : ctx.creatures) {
+                      if (candidate != nullptr && candidate->tag.has_value() &&
+                          lower_text(*candidate->tag) == lower_text(tag)) {
+                        speaker = candidate;
+                        break;
+                      }
+                    }
+                    if (speaker != nullptr) {
+                      break;
+                    }
+                  }
+                  if (speaker == nullptr) {
+                    std::printf("    placeable conversation target '%s' not placed in area\n",
+                                conversation.target.c_str());
+                    continue;
+                  }
+                  std::printf("    placeable conversation: speaker=%s%s%s\n",
+                              speaker->tag.value_or("").c_str(),
+                              conversation.dialog.empty() ? "" : " conversation=",
+                              conversation.dialog.c_str());
+                  ctx.start_talk_with(*speaker, conversation.dialog);
+                  break;
+                }
               }
               std::fflush(stdout);
             } else if (nearest_prop >= 0) {
@@ -1387,9 +1423,11 @@ void run_interactive_event_loop(Context& ctx) {
               } else {
                 std::printf("used %s\n", prop.tag.c_str());
                 std::fflush(stdout);
+                std::vector<dao::content::ConversationRequest> placeable_conversations;
                 const auto requested = fire_placeable_use(
                     ctx.manager, ctx.area, prop.object_index, ctx.area.tag.value_or(ctx.area_name),
-                    ctx.player_template, ctx.plot_state, &ctx.module_variables);
+                    ctx.player_template, ctx.plot_state, &ctx.module_variables,
+                    &placeable_conversations, ctx.script_objects, ctx.script_state);
                 for (const auto& request : requested) {
                   if (!request.area.empty() && request.area != "world_map" && ctx.transition != nullptr) {
                     ctx.transition->requested = true;
@@ -1400,6 +1438,40 @@ void run_interactive_event_loop(Context& ctx) {
                                 request.waypoint.c_str());
                     break;
                   }
+                }
+                for (const auto& conversation : placeable_conversations) {
+                  if (ctx.dialogue.active() || ctx.dialogue_cut_active ||
+                      ctx.dialogue_camera_active) {
+                    std::printf("    placeable conversation skipped while a conversation is active\n");
+                    break;
+                  }
+                  const AreaObject* speaker = nullptr;
+                  for (const std::string& tag : {conversation.target, conversation.initiator}) {
+                    if (tag.empty()) {
+                      continue;
+                    }
+                    for (const auto* candidate : ctx.creatures) {
+                      if (candidate != nullptr && candidate->tag.has_value() &&
+                          lower_text(*candidate->tag) == lower_text(tag)) {
+                        speaker = candidate;
+                        break;
+                      }
+                    }
+                    if (speaker != nullptr) {
+                      break;
+                    }
+                  }
+                  if (speaker == nullptr) {
+                    std::printf("    placeable conversation target '%s' not placed in area\n",
+                                conversation.target.c_str());
+                    continue;
+                  }
+                  std::printf("    placeable conversation: speaker=%s%s%s\n",
+                              speaker->tag.value_or("").c_str(),
+                              conversation.dialog.empty() ? "" : " conversation=",
+                              conversation.dialog.c_str());
+                  ctx.start_talk_with(*speaker, conversation.dialog);
+                  break;
                 }
               }
               std::fflush(stdout);
@@ -2071,7 +2143,7 @@ void run_interactive_event_loop(Context& ctx) {
                   auto fired = fire_trigger_volume(
                       ctx.manager, ctx.area, ctx.trigger_volumes[index],
                       ctx.area.tag.value_or(ctx.area_name), ctx.player_template, ctx.plot_state,
-                      &ctx.module_variables);
+                      &ctx.module_variables, ctx.script_objects, ctx.script_state);
                   requested = std::move(fired.transitions);
                   requested_conversations = std::move(fired.conversations);
                 }

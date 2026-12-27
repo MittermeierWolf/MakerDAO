@@ -64,6 +64,9 @@ struct Dialogue {
   std::string script_hero_tag = "PLAYER";
   std::shared_ptr<dao::content::PlotState> script_plots;
   std::map<std::string, dao::content::VariableValue>* module_variables = nullptr;
+  /// Persistent viewer runtime state and placed objects for script actions.
+  dao::content::GameState* script_state = nullptr;
+  std::vector<dao::content::ObjectState>* script_objects = nullptr;
   std::int32_t last_action_node = -1;
   bool open = false;
 

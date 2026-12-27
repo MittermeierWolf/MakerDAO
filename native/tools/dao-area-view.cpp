@@ -186,6 +186,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // Published after the area load so dialogue/plot scripts can resolve placed
   // objects (e.g. a plot script that hires the creature it looks up by tag).
   auto plot_script_objects = std::make_shared<std::vector<dao::content::ObjectState>>();
+  auto* script_objects = plot_script_objects.get();
+  dao::content::GameState runtime_game_state;
+  auto* script_state = &runtime_game_state;
   PlotSetupState plot_setup_state{.manager = manager,
                                   .player_template = player_template,
                                   .hero_gender = hero_gender,
@@ -197,11 +200,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                   .module_name = &area_name,
                                   .area_name = &area_name,
                                   .module_variables = &module_variables,
-                                  .script_objects = plot_script_objects.get()};
+                                  .script_objects = plot_script_objects.get(),
+                                  .script_state = script_state};
   PlotSetupResult plot_setup = setup_plot_state(plot_setup_state);
   auto plot_table = plot_setup.plot_table;
   auto plot_state = plot_setup.plot_state;
   const dao::content::PlotFlagQuery plot_flag_lookup = plot_setup.plot_flag_lookup;
+  script_state->module = area_name;
+  script_state->hero_tag = player_template;
+  script_state->plots = plot_state;
+  script_state->module_variables = module_variables;
+  if (loaded_save.has_value()) {
+    dao::world::apply_save_group_hostility(*script_state, *loaded_save);
+  }
     ResourcesSetupState resources_setup_state{.manager = manager,
                                                .font_path = font_path,
                                                .font_disabled = font_disabled,
@@ -1100,11 +1111,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       dialogue.script_module = area_name;
       dialogue.script_hero_tag = "PLAYER";
       dialogue.module_variables = &module_variables;
+      dialogue.script_state = script_state;
+      dialogue.script_objects = script_objects;
       if ((cut_requested || !loaded_save) &&
           !manager.resolve("sp_module_start.ncs").missing()) {
         const auto caller_variables = module_variables;
         dao::world::ScriptRunReport module_script = dao::world::run_module_start_script(
-            manager, area_name, "PLAYER", plot_state, module_variables);
+            manager, area_name, "PLAYER", plot_state, module_variables, script_state);
         std::printf("script: module sp_module_start event 19 instructions %zu halted %s "
                     "writes %zu cuts %zu\n",
                     module_script.result.instructions, module_script.result.halted.c_str(),
@@ -1134,7 +1147,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         // beccs_intro.cut); the area script has to provide the caller locals.
         const auto caller_variables = module_variables;
         dao::world::ScriptRunReport area_script = dao::world::run_area_event_script(
-            manager, area, area_name, "PLAYER", plot_state, module_variables, 40);
+            manager, area, area_name, "PLAYER", plot_state, module_variables, 40, script_state);
         std::printf("script: area %s event 40 instructions %zu halted %s cuts %zu\n",
                     area_name.c_str(), area_script.result.instructions,
                     area_script.result.halted.c_str(), area_script.result.cut_requests.size());
@@ -1163,7 +1176,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         // first-entry events.
         for (const std::int32_t event_type : {40, 38, 39}) {
           dao::world::ScriptRunReport area_script = dao::world::run_area_event_script(
-              manager, area, area_name, "PLAYER", plot_state, module_variables, event_type);
+              manager, area, area_name, "PLAYER", plot_state, module_variables, event_type,
+              script_state);
           std::printf("script: area %s event %d instructions %zu halted %s writes %zu "
                       "conversations %zu\n",
                       area_name.c_str(), event_type, area_script.result.instructions,
@@ -1335,7 +1349,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         dao::world::ScriptRunReport cut_script = dao::world::run_cut_end_script(
             manager, cut_scene_data->end_script, area_name, "PLAYER", plot_state,
-            module_variables);
+            module_variables, script_state);
         std::printf("cut end: script %s instructions %zu halted %s writes %zu\n",
                     cut_scene_data->end_script.c_str(), cut_script.result.instructions,
                     cut_script.result.halted.c_str(), cut_script.result.writes.size());

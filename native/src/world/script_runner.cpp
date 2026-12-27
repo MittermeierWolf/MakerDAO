@@ -1,5 +1,7 @@
 #include "dao/world/script_runner.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -24,6 +26,34 @@ namespace {
     return content::VariableValue::from_text(*text);
   }
   return content::VariableValue::from_int(0);
+}
+
+/// `CCCreature::CanPerceive`: living active creatures in the same area
+/// within 60 m on the XY plane add each other to `perceivedIds`.
+void refresh_perception(std::vector<content::ObjectState>& objects) {
+  for (auto& object : objects) {
+    if (object.kind == "creature") {
+      object.perceived.clear();
+    }
+  }
+  constexpr double kPerceptionRadius = 60.0;
+  constexpr double kPerceptionRadiusSq = kPerceptionRadius * kPerceptionRadius;
+  for (auto& source : objects) {
+    if (source.kind != "creature" || !source.alive || !source.active || source.tag.empty()) {
+      continue;
+    }
+    for (const auto& target : objects) {
+      if (&source == &target || target.kind != "creature" || !target.alive || !target.active ||
+          target.tag.empty()) {
+        continue;
+      }
+      const double dx = target.position[0] - source.position[0];
+      const double dy = target.position[1] - source.position[1];
+      if (dx * dx + dy * dy < kPerceptionRadiusSq) {
+        source.perceived.insert(target.tag);
+      }
+    }
+  }
 }
 
 }  // namespace
@@ -69,6 +99,9 @@ ScriptRunReport run_named_script(const content::ResourceManager& manager,
     }
     state.module_variables = machine.state().module_variables;
     state.followers = machine.state().followers;
+    state.group_hostility = machine.state().group_hostility;
+    state.conversation_ambient = machine.state().conversation_ambient;
+    state.conversation_parameter = machine.state().conversation_parameter;
   } catch (const std::exception& error) {
     report.result.halted = "error";
     report.error = error.what();
@@ -89,6 +122,11 @@ std::vector<content::ObjectState> build_area_script_objects(const AreaObjects& a
     object_state.position = object.position;
     object_state.group_id =
         object.group.has_value() ? static_cast<std::int32_t>(*object.group) : -1;
+    object_state.team_id = object.team_id.value_or(-1);
+    object_state.alive = object.max_health.value_or(0) > 0 ? object.health.value_or(0) > 0 : true;
+    if (object.conversation.has_value()) {
+      object_state.conversation = *object.conversation;
+    }
     if (object.tag.has_value() && !object.tag->empty()) {
       object_state.tag = *object.tag;
     }
@@ -103,14 +141,43 @@ std::vector<content::ObjectState> build_area_script_objects(const AreaObjects& a
     }
     object_list.push_back(std::move(object_state));
   }
+  refresh_perception(object_list);
   return object_list;
+}
+
+void refresh_area_script_objects(const AreaObjects& area,
+                                 std::vector<content::ObjectState>& objects) {
+  const std::size_t count = std::min(area.objects.size(), objects.size());
+  for (std::size_t index = 0; index < count; ++index) {
+    const auto& object = area.objects[index];
+    auto& state = objects[index];
+    if (state.kind != object.kind) {
+      continue;
+    }
+    state.position = object.position;
+    state.active = object.active.value_or(true);
+  }
+  refresh_perception(objects);
+}
+
+void apply_save_group_hostility(content::GameState& state, const content::SaveGame& save) {
+  state.group_hostility.clear();
+  for (const auto& row : save.group_hostilities) {
+    for (const std::int32_t hostile : row.hostiles) {
+      state.set_group_hostility(row.group_id, hostile, true);
+    }
+  }
 }
 
 ScriptRunReport run_area_event_script(
     const content::ResourceManager& manager, const AreaObjects& area, std::string_view area_name,
     std::string_view hero_tag, const std::shared_ptr<content::PlotState>& plots,
-    std::map<std::string, content::VariableValue>& module_variables, std::int32_t event_type) {
+    std::map<std::string, content::VariableValue>& module_variables, std::int32_t event_type,
+    content::GameState* runtime_state) {
   content::GameState state;
+  if (runtime_state != nullptr) {
+    state = *runtime_state;
+  }
   state.module = std::string(area_name);
   state.hero_tag = std::string(hero_tag);
   state.plots = plots;
@@ -131,29 +198,43 @@ ScriptRunReport run_area_event_script(
                                             content::ObjectRef{std::string(area_name), "area"}, {},
                                             std::move(event), std::move(object_list));
   module_variables = state.module_variables;
+  if (runtime_state != nullptr) {
+    *runtime_state = state;
+  }
   return report;
 }
 
-ScriptRunReport run_cut_end_script(
-    const content::ResourceManager& manager, std::string_view script_name,
-    std::string_view area_name, std::string_view hero_tag,
-    const std::shared_ptr<content::PlotState>& plots,
-    std::map<std::string, content::VariableValue>& module_variables) {
+ScriptRunReport run_cut_end_script(const content::ResourceManager& manager,
+                                   std::string_view script_name, std::string_view area_name,
+                                   std::string_view hero_tag,
+                                   const std::shared_ptr<content::PlotState>& plots,
+                                   std::map<std::string, content::VariableValue>& module_variables,
+                                   content::GameState* runtime_state) {
   content::GameState state;
+  if (runtime_state != nullptr) {
+    state = *runtime_state;
+  }
   state.module = std::string(area_name);
   state.hero_tag = std::string(hero_tag);
   state.plots = plots;
   state.module_variables = module_variables;
   ScriptRunReport report = run_named_script(manager, script_name, state);
   module_variables = state.module_variables;
+  if (runtime_state != nullptr) {
+    *runtime_state = state;
+  }
   return report;
 }
 
 ScriptRunReport run_module_start_script(
     const content::ResourceManager& manager, std::string_view area_name, std::string_view hero_tag,
     const std::shared_ptr<content::PlotState>& plots,
-    std::map<std::string, content::VariableValue>& module_variables) {
+    std::map<std::string, content::VariableValue>& module_variables,
+    content::GameState* runtime_state) {
   content::GameState state;
+  if (runtime_state != nullptr) {
+    state = *runtime_state;
+  }
   state.module = std::string(area_name);
   state.hero_tag = std::string(hero_tag);
   state.plots = plots;
@@ -167,6 +248,9 @@ ScriptRunReport run_module_start_script(
   ScriptRunReport report =
       run_named_script(manager, "sp_module_start", state, {}, {}, {}, std::move(event));
   module_variables = state.module_variables;
+  if (runtime_state != nullptr) {
+    *runtime_state = state;
+  }
   return report;
 }
 
@@ -176,8 +260,11 @@ ScriptRunReport run_plot_flag_script(
     const std::shared_ptr<content::PlotState>& plots,
     std::map<std::string, content::VariableValue>& module_variables,
     const content::PlotDefinition& definition, std::int32_t flag, bool value, bool old_value,
-    std::vector<content::ObjectState> area_objects) {
+    std::vector<content::ObjectState> area_objects, content::GameState* runtime_state) {
   content::GameState state;
+  if (runtime_state != nullptr) {
+    state = *runtime_state;
+  }
   state.module = std::string(area_name);
   state.hero_tag = std::string(hero_tag);
   state.plots = plots;
@@ -198,6 +285,9 @@ ScriptRunReport run_plot_flag_script(
   ScriptRunReport report = run_named_script(manager, script_name, state, {}, creator, {},
                                             std::move(event), std::move(area_objects));
   module_variables = state.module_variables;
+  if (runtime_state != nullptr) {
+    *runtime_state = state;
+  }
   return report;
 }
 

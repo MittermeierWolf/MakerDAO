@@ -224,16 +224,26 @@ void apply_dialog_plot_action(Dialogue& dialogue, const std::string& plot_guid, 
       return;
     }
     dao::content::GameState state;
+    if (dialogue.script_state != nullptr) {
+      state = *dialogue.script_state;
+    }
     state.module = dialogue.script_module;
     state.hero_tag = dialogue.script_hero_tag;
     state.plots = dialogue.script_plots;
     if (dialogue.module_variables != nullptr) {
       state.module_variables = *dialogue.module_variables;
     }
-    dao::world::ScriptRunReport report =
-        dao::world::run_named_script(*dialogue.script_manager, script, state);
+    std::vector<dao::content::ObjectState> area_objects;
+    if (dialogue.script_objects != nullptr) {
+      area_objects = *dialogue.script_objects;
+    }
+    dao::world::ScriptRunReport report = dao::world::run_named_script(
+        *dialogue.script_manager, script, state, {}, {}, {}, std::nullopt, std::move(area_objects));
     if (dialogue.module_variables != nullptr) {
       *dialogue.module_variables = state.module_variables;
+    }
+    if (dialogue.script_state != nullptr) {
+      *dialogue.script_state = state;
     }
     std::printf("dialogue %s: script action '%s' instructions %zu halted %s writes %zu\n", phase,
                 script.c_str(), report.result.instructions, report.result.halted.c_str(),

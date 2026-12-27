@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "dao/content/resource_manager.hpp"
+#include "dao/content/savegame.hpp"
 #include "dao/content/script_vm.hpp"
 #include "dao/world/area_objects.hpp"
 
@@ -27,6 +28,16 @@ struct ScriptRunReport {
 /// and nearest-object queries from: tag/kind/active/position/group plus each
 /// object's own VarTable strings.
 [[nodiscard]] std::vector<content::ObjectState> build_area_script_objects(const AreaObjects& area);
+
+/// Refresh volatile object state (positions, active flags and the geometric
+/// 60 m creature perception set) from the current area rows while keeping
+/// script-mutated fields such as team/group ids and variables.
+void refresh_area_script_objects(const AreaObjects& area,
+                                 std::vector<content::ObjectState>& objects);
+
+/// Seed the VM's group hostility table from a save game's campaign
+/// ``SavegameGroupList`` (field 16450) rows.
+void apply_save_group_hostility(content::GameState& state, const content::SaveGame& save);
 
 /// Run any compiled script resource through the VM. ``state`` is updated with
 /// module locals the script wrote (cut caller locals survive across scripts).
@@ -44,7 +55,8 @@ ScriptRunReport run_named_script(const content::ResourceManager& manager,
 ScriptRunReport run_area_event_script(
     const content::ResourceManager& manager, const AreaObjects& area, std::string_view area_name,
     std::string_view hero_tag, const std::shared_ptr<content::PlotState>& plots,
-    std::map<std::string, content::VariableValue>& module_variables, std::int32_t event_type);
+    std::map<std::string, content::VariableValue>& module_variables, std::int32_t event_type,
+    content::GameState* runtime_state = nullptr);
 
 /// Run a cut's ``EndScript`` the way GameModeCutscene::Leave does: no event,
 /// OBJECT_SELF invalid, module locals supplied by the host caller.
@@ -52,7 +64,8 @@ ScriptRunReport run_cut_end_script(const content::ResourceManager& manager,
                                    std::string_view script_name, std::string_view area_name,
                                    std::string_view hero_tag,
                                    const std::shared_ptr<content::PlotState>& plots,
-                                   std::map<std::string, content::VariableValue>& module_variables);
+                                   std::map<std::string, content::VariableValue>& module_variables,
+                                   content::GameState* runtime_state = nullptr);
 
 /// Run ``sp_module_start.ncs`` for EVENT_TYPE_MODULE_START (19). The script sets
 /// the module locals (CUTSCENE_SET_PLOT*, PARTY_PICKER...) and records a
@@ -60,7 +73,8 @@ ScriptRunReport run_cut_end_script(const content::ResourceManager& manager,
 ScriptRunReport run_module_start_script(
     const content::ResourceManager& manager, std::string_view area_name, std::string_view hero_tag,
     const std::shared_ptr<content::PlotState>& plots,
-    std::map<std::string, content::VariableValue>& module_variables);
+    std::map<std::string, content::VariableValue>& module_variables,
+    content::GameState* runtime_state = nullptr);
 
 /// Run a plot definition's script for EVENT_TYPE_PLOT_FLAG_SET (27), carrying
 /// the engine's event payload: string 0 = plot GUID, string 1 = template resref;
@@ -72,6 +86,7 @@ ScriptRunReport run_plot_flag_script(
     const std::shared_ptr<content::PlotState>& plots,
     std::map<std::string, content::VariableValue>& module_variables,
     const content::PlotDefinition& definition, std::int32_t flag, bool value, bool old_value,
-    std::vector<content::ObjectState> area_objects = {});
+    std::vector<content::ObjectState> area_objects = {},
+    content::GameState* runtime_state = nullptr);
 
 }  // namespace dao::world

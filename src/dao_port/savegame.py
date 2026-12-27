@@ -138,6 +138,9 @@ CREATURE_HEALTH_PROPERTY_INDEX = 7
 CREATURE_CONSTITUTION_PROPERTY_INDEX = 6
 CREATURE_GROUP = 16451
 CREATURE_TEAM = 16453
+GROUP_HOSTILITY_LIST = 16450
+GROUP_HOSTILITY_GROUP = 16451
+GROUP_HOSTILITY_HOSTILES = 16452
 
 WAYPOINT_MAP_NOTE = 16710
 WAYPOINT_MAP_NOTE_ENABLED = 16711
@@ -456,6 +459,12 @@ class SavedPlotGroup:
 
 
 @dataclass(frozen=True)
+class SavedGroupHostility:
+    group_id: int
+    hostiles: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class SaveGame:
     version_build: int
     version_internal: int
@@ -480,6 +489,7 @@ class SaveGame:
     journal_conversations: tuple[SavedConversation, ...] = ()
     journal_orphans: tuple[SavedJournalEntry, ...] = ()
     plot_groups: tuple[SavedPlotGroup, ...] = ()
+    group_hostilities: tuple[SavedGroupHostility, ...] = ()
 
     @property
     def area(self) -> SavedArea:
@@ -506,6 +516,16 @@ class SaveGame:
                 ]
             ),
             "\t".join(["CAMPAIGN", self.campaign_resource]),
+            *(
+                "\t".join(
+                    [
+                        "HOSTILITY",
+                        str(hostility.group_id),
+                        ",".join(str(group) for group in hostility.hostiles),
+                    ]
+                )
+                for hostility in self.group_hostilities
+            ),
             "\t".join(
                 [
                     "PARTY",
@@ -997,6 +1017,13 @@ def parse_save_bytes(
         )
         for group in _struct_elements(_field(journal, JOURNAL_GROUP_LIST))
     )
+    group_hostilities = tuple(
+        SavedGroupHostility(
+            group_id=_int(entry, GROUP_HOSTILITY_GROUP),
+            hostiles=_ints(entry, GROUP_HOSTILITY_HOSTILES),
+        )
+        for entry in _struct_elements(_field(campaign, GROUP_HOSTILITY_LIST))
+    )
     areas_structs = _struct_elements(_field(root, AREA_LIST))
     areas = tuple(_parse_area(entry) for entry in areas_structs)
     return SaveGame(
@@ -1026,6 +1053,7 @@ def parse_save_bytes(
         journal_conversations=journal_conversations,
         journal_orphans=journal_orphans,
         plot_groups=plot_groups,
+        group_hostilities=group_hostilities,
     )
 
 
@@ -1103,6 +1131,10 @@ class _GffTemplate:
     compiled: list[tuple[int, int, int, int, int, "_GffTemplate | None"]] = field(
         default_factory=list
     )
+    #: Deferred templates are assigned the next template index after the
+    #: depth-first schema walk, keeping new additions at the end for the
+    #: native writer's fixed template table.
+    defer: bool = False
 
     def add(self, label: int, type_spec: object, flags: int = 0) -> "_GffTemplate":
         self.fields.append((label, type_spec, flags))
@@ -1112,11 +1144,18 @@ class _GffTemplate:
 def _compile_gff4_schema(root: _GffTemplate) -> list[_GffTemplate]:
     templates: list[_GffTemplate] = []
     lookup: dict[int, int] = {}
+    deferred: list[_GffTemplate] = []
+    deferred_ids: set[int] = set()
 
-    def register(template: _GffTemplate) -> int:
+    def register(template: _GffTemplate, force: bool = False) -> int:
         key = id(template)
         if key in lookup:
             return lookup[key]
+        if template.defer and not force:
+            if key not in deferred_ids:
+                deferred_ids.add(key)
+                deferred.append(template)
+            return -1
         index = len(templates)
         lookup[key] = index
         template.index = index
@@ -1129,6 +1168,8 @@ def _compile_gff4_schema(root: _GffTemplate) -> list[_GffTemplate]:
     register(root)
     if templates[0] is not root:
         raise SaveGameError("root template must be template 0")
+    for template in deferred:
+        register(template, True)
 
     sizes: dict[int, int] = {}
 
@@ -1272,6 +1313,23 @@ def _encode_gff4(
                 else:
                     write_struct(child.index, absolute, values.get(label) or {})
                 continue
+            if (flags & gff4.FLAG_LIST) and code != 14:
+                entries = list(values.get(label) or [])
+                if not entries:
+                    ensure(absolute + 4)
+                    struct.pack_into("<I", data, absolute, 0xFFFFFFFF)
+                    continue
+                formats = {0: ("<B", 1), 1: ("<b", 1), 2: ("<H", 2), 3: ("<h", 2),
+                           4: ("<I", 4), 5: ("<i", 4), 6: ("<Q", 8), 7: ("<q", 8),
+                           8: ("<f", 4)}
+                fmt, width = formats.get(code, ("<I", 4))
+                block = alloc(4 + len(entries) * width)
+                ensure(absolute + 4)
+                struct.pack_into("<I", data, absolute, block)
+                struct.pack_into("<I", data, block, len(entries))
+                for index, entry in enumerate(entries):
+                    struct.pack_into(fmt, data, block + 4 + index * width, int(entry))
+                continue
             if code == 14:
                 if flags & gff4.FLAG_LIST:
                     entries = list(values.get(label) or [])
@@ -1373,6 +1431,11 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(JOURNAL_GROUP_FLAG2, 0)
         .add(JOURNAL_GROUP_TYPE, 2)
     )
+    group_hostility = (
+        _GffTemplate(defer=True)
+        .add(GROUP_HOSTILITY_GROUP, 4)
+        .add(GROUP_HOSTILITY_HOSTILES, 4, gff4.FLAG_LIST)
+    )
     journal = (
         _GffTemplate()
         .add(JOURNAL_ACTIVE_LIST, journal_entry, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
@@ -1388,6 +1451,7 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         _GffTemplate()
         .add(CAMPAIGN_RESOURCE, 14)
         .add(CAMPAIGN_JOURNAL, journal, gff4.FLAG_STRUCT)
+        .add(GROUP_HOSTILITY_LIST, group_hostility, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
     )
 
     appearance = (
@@ -1526,6 +1590,7 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         "conversation_line": conversation_line,
         "conversation": conversation,
         "plot_group": plot_group,
+        "group_hostility": group_hostility,
         "creature_stat": creature_stat,
         "creature_stats": creature_stats,
         "appearance": appearance,
@@ -1738,6 +1803,13 @@ def build_save_bytes(save: SaveGame) -> bytes:
         }
         for item in save.plot_groups
     ]
+    hostility_values = [
+        {
+            GROUP_HOSTILITY_GROUP: item.group_id,
+            GROUP_HOSTILITY_HOSTILES: list(item.hostiles),
+        }
+        for item in save.group_hostilities
+    ]
     values = {
         16000: {
             CAMPAIGN_RESOURCE: save.campaign_resource,
@@ -1751,6 +1823,7 @@ def build_save_bytes(save: SaveGame) -> bytes:
                 JOURNAL_ORPHAN_LIST: _journal_values(save.journal_orphans),
                 JOURNAL_GROUP_LIST: group_values,
             },
+            GROUP_HOSTILITY_LIST: hostility_values,
         },
         AREA_LIST: areas,
         PLAYER_CHAR: {
@@ -1876,6 +1949,7 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
 
     base_save = parse_save_bytes(base, save.metadata)
     followers_changed = save.party_followers != base_save.party_followers
+    group_hostility_changed = save.group_hostilities != base_save.group_hostilities
     journal_changed = (
         save.journal_active,
         save.journal_completed,
@@ -2060,6 +2134,19 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
                 for index in range(count):
                     value = float(components[index]) if index < len(components) else 0.0
                     struct.pack_into("<f", block, at + index * 4, value)
+            elif field_decl.is_list and field_decl.type != 14:
+                entries = list(values.get(label) or [])
+                if not entries:
+                    put_u32_block(block, at, 0xFFFFFFFF)
+                else:
+                    widths = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 8, 7: 8, 8: 4}
+                    width = widths.get(field_decl.type, 4)
+                    nested = bytearray(4 + len(entries) * width)
+                    put_u32_block(nested, 0, len(entries))
+                    for index, entry in enumerate(entries):
+                        raw = encode_scalar(field_decl, entry)
+                        nested[4 + index * width : 4 + (index + 1) * width] = raw
+                    put_u32_block(block, at, append_blob(bytes(nested)))
             elif field_decl.type == 14:
                 if field_decl.is_list:
                     entries = list(values.get(label) or [])
@@ -2265,6 +2352,20 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
                         JOURNAL_GROUP_TYPE: group.group_type,
                     }
                     for group in save.plot_groups
+                ],
+            )
+    if group_hostility_changed:
+        campaign = _as_struct(root.get(16000))
+        if campaign is not None:
+            write_structured_list(
+                campaign,
+                GROUP_HOSTILITY_LIST,
+                [
+                    {
+                        GROUP_HOSTILITY_GROUP: row.group_id,
+                        GROUP_HOSTILITY_HOSTILES: list(row.hostiles),
+                    }
+                    for row in save.group_hostilities
                 ],
             )
     return bytes(buffer)

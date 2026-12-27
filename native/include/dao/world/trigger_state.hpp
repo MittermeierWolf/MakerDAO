@@ -66,10 +66,9 @@ struct TriggerRunResult {
 /// Execute a placeable's ``EventScript`` in the game's USE event context
 /// (``EVENT_TYPE_USE`` = 14 by default): the hero is the event creator and the
 /// placeable is OBJECT_SELF, with its template/ARE variables in the VM table.
-[[nodiscard]] TriggerRunResult run_placeable_use_script(const TriggerState& state,
-                                                        const AreaObject& object,
-                                                        const content::ResourceManager& manager,
-                                                        content::GameState& game_state,
-                                                        std::int32_t event_type = 14);
+[[nodiscard]] TriggerRunResult run_placeable_use_script(
+    const TriggerState& state, const AreaObject& object, const content::ResourceManager& manager,
+    content::GameState& game_state, std::int32_t event_type = 14,
+    std::vector<content::ObjectState> area_objects = {});
 
 }  // namespace dao::world

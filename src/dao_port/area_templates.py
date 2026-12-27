@@ -72,6 +72,8 @@ class AreaTemplate:
     dialog_resref: str | None
     event_script: str | None
     rank: int | None = None
+    group_id: int | None = None
+    team_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -254,6 +256,8 @@ def read_area_template_bytes(
         dialog_resref=_string(root, "DialogResRef"),
         event_script=_string(root, "EventScript"),
         rank=_int(root, "Rank"),
+        group_id=_int(root, "GroupId"),
+        team_id=_int(root, "TeamId"),
     )
 
 

@@ -174,6 +174,15 @@ struct SavedPlotGroup {
   bool operator==(const SavedPlotGroup&) const = default;
 };
 
+/// Campaign group hostility row (SavegameGroupList 16450): group 16451 is
+/// hostile to each group id in 16452.
+struct SavedGroupHostility {
+  std::int32_t group_id = 0;
+  std::vector<std::int32_t> hostiles;
+
+  bool operator==(const SavedGroupHostility&) const = default;
+};
+
 struct SaveGame {
   std::int32_t version_build = 0;
   std::int32_t version_internal = 0;
@@ -199,6 +208,7 @@ struct SaveGame {
   std::vector<SavedConversation> journal_conversations;
   std::vector<SavedJournalEntry> journal_orphans;
   std::vector<SavedPlotGroup> plot_groups;
+  std::vector<SavedGroupHostility> group_hostilities;
 
   [[nodiscard]] const SavedArea& area() const;
   [[nodiscard]] std::array<std::uint32_t, 4> plot_words(std::string_view guid) const;

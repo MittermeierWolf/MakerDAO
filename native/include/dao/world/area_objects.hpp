@@ -54,6 +54,12 @@ struct AreaObject {
   std::optional<std::int64_t> room_id;
   std::optional<std::string> sound;
   std::optional<std::int64_t> group;
+  /// Runtime creature health applied from a loaded save; nullopt when unknown.
+  std::optional<std::int32_t> health;
+  std::optional<std::int32_t> max_health;
+  /// Runtime script state from the object template / save (not ARE fields).
+  std::optional<std::string> conversation;
+  std::optional<std::int32_t> team_id;
   /// Trigger polygon vertices from the ARE ``Geometry`` list: offsets relative
   /// to ``position`` in local XY, Z being the terrain height of the vertex.
   /// Only trigger rows with geometry carry it.

@@ -271,10 +271,11 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
     auto* variables = state.module_variables;
     const auto* manager_ptr = &manager;
     const auto* script_objects = state.script_objects;
+    auto* script_state = state.script_state;
     std::weak_ptr<dao::content::PlotState> weak_state = plot_state;
-    plot_state->plot_script_hook = [weak_state, manager_ptr, module_name, variables,
-                                    script_objects](const dao::content::PlotDefinition& definition,
-                                                    std::int32_t flag, bool value, bool old_value) {
+    plot_state->plot_script_hook = [weak_state, manager_ptr, module_name, variables, script_objects,
+                                    script_state](const dao::content::PlotDefinition& definition,
+                                                  std::int32_t flag, bool value, bool old_value) {
       const auto state_ptr = weak_state.lock();
       if (!state_ptr) {
         return;
@@ -292,7 +293,7 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
       }
       const auto report = dao::world::run_plot_flag_script(
           *manager_ptr, definition.script, module_name, "PLAYER", state_ptr, *variables, definition,
-          flag, value, old_value, std::move(area_objects));
+          flag, value, old_value, std::move(area_objects), script_state);
       --depth;
       if (report.error.empty()) {
         std::printf("plot script: %s[%d]=%d instructions %zu halted %s writes %zu\n",

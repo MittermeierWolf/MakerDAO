@@ -97,6 +97,9 @@ constexpr std::uint32_t kJournalGroupFlag2 = 16528;
 constexpr std::uint32_t kJournalGroupType = 16529;
 
 constexpr std::uint32_t kCampaignResource = 16014;
+constexpr std::uint32_t kCampaignGroupList = 16450;
+constexpr std::uint32_t kCampaignGroupId = 16451;
+constexpr std::uint32_t kCampaignGroupHostiles = 16452;
 
 constexpr std::uint32_t kAreaTemplateResRef = 1;
 constexpr std::uint32_t kAreaObjectId = 23;
@@ -615,6 +618,12 @@ SaveGame parse_save_bytes(std::span<const std::byte> data, std::optional<SaveMet
   save.version_internal = static_cast<std::int32_t>(integer(version, kSaveVersionInternal));
   save.cheat_used = integer(version, kSaveCheatUsed) != 0;
   save.campaign_resource = text(campaign, kCampaignResource);
+  for (const auto* entry : struct_elements(field(campaign, kCampaignGroupList))) {
+    SavedGroupHostility row;
+    row.group_id = static_cast<std::int32_t>(integer(entry, kCampaignGroupId));
+    row.hostiles = int_list(entry, kCampaignGroupHostiles);
+    save.group_hostilities.push_back(std::move(row));
+  }
   save.party_leader_id = static_cast<std::int32_t>(integer(party, kPartyLeader));
   save.selected_character_id = static_cast<std::int32_t>(integer(party, kPartySelectedCharacter));
   save.money = static_cast<std::int32_t>(integer(party, kPartyMoney));
@@ -1118,6 +1127,28 @@ std::vector<std::byte> encode_gff4(std::vector<GffTemplateDef> templates,
             }
             continue;
           }
+          if ((field.flags & gff4::kFlagList) != 0 && field.code != 14) {
+            const auto& items = value != nullptr ? value->items : std::vector<GffValue>{};
+            if (items.empty()) {
+              put_u32(absolute, 0xFFFFFFFF);
+              continue;
+            }
+            const std::uint32_t width = scalar_size(field.code);
+            const std::uint32_t block = alloc(4 + items.size() * width);
+            put_u32(absolute, block);
+            put_u32(block, static_cast<std::uint32_t>(items.size()));
+            for (std::size_t index = 0; index < items.size(); ++index) {
+              const std::size_t at = block + 4 + index * width;
+              if (field.code == 8) {
+                const float converted = static_cast<float>(items[index].number);
+                const auto raw = std::bit_cast<std::uint32_t>(converted);
+                put_u32(at, raw);
+              } else {
+                put_u32(at, static_cast<std::uint32_t>(items[index].integer));
+              }
+            }
+            continue;
+          }
           if (field.code == 14) {
             if ((field.flags & gff4::kFlagList) != 0) {
               const auto& items = value != nullptr ? value->items : std::vector<GffValue>{};
@@ -1203,7 +1234,7 @@ GffTemplateDef template_version() {
 
 std::vector<GffTemplateDef> save_templates() {
   // Template order follows the Python oracle's depth-first schema compile.
-  std::vector<GffTemplateDef> templates(22);
+  std::vector<GffTemplateDef> templates(23);
   templates[0].raw = {
       raw_child(kCampaign, 1, gff4::kFlagStruct),
       raw_child(kAreaList, 8, gff4::kFlagList | gff4::kFlagStruct),
@@ -1212,7 +1243,8 @@ std::vector<GffTemplateDef> save_templates() {
       raw_child(kSaveVersion, 21, gff4::kFlagStruct),
   };
   templates[1].raw = {raw_scalar(kCampaignResource, 14),
-                      raw_child(kCampaignJournal, 2, gff4::kFlagStruct)};
+                      raw_child(kCampaignJournal, 2, gff4::kFlagStruct),
+                      raw_child(kCampaignGroupList, 22, gff4::kFlagList | gff4::kFlagStruct)};
   templates[2].raw = {
       raw_child(kJournalActiveList, 3, gff4::kFlagList | gff4::kFlagStruct),
       raw_child(kJournalCompleteList, 3, gff4::kFlagList | gff4::kFlagStruct),
@@ -1345,6 +1377,10 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kPlotFlags3, 4), raw_scalar(kPlotFlags4, 4),
   };
   templates[21] = template_version();
+  templates[22].raw = {
+      raw_scalar(kCampaignGroupId, 4),
+      raw_scalar(kCampaignGroupHostiles, 4, gff4::kFlagList),
+  };
   return templates;
 }
 GffValue build_save_root_values(const SaveGame& save) {
@@ -1453,6 +1489,18 @@ GffValue build_save_root_values(const SaveGame& save) {
     }
     gv_set(journal, kJournalGroupList, std::move(groups));
     gv_set(campaign, kCampaignJournal, std::move(journal));
+    GffValue hostility_rows = gv_list();
+    for (const auto& row : save.group_hostilities) {
+      GffValue entry = gv_struct();
+      gv_set(entry, kCampaignGroupId, gv_scalar(row.group_id));
+      GffValue hostiles = gv_list();
+      for (const std::int32_t group : row.hostiles) {
+        hostiles.items.push_back(gv_scalar(group));
+      }
+      gv_set(entry, kCampaignGroupHostiles, std::move(hostiles));
+      hostility_rows.items.push_back(std::move(entry));
+    }
+    gv_set(campaign, kCampaignGroupList, std::move(hostility_rows));
     gv_set(root, kCampaign, std::move(campaign));
   }
   {
@@ -2103,6 +2151,39 @@ struct PatchContext {
     }
     put_pointer_at(target, label, pointer);
   }
+
+  void write_hostility_list(const gff4::Struct4& target, std::uint32_t label,
+                            const std::vector<SavedGroupHostility>& entries) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr) {
+      return;
+    }
+    std::uint32_t pointer = 0xFFFFFFFFU;
+    if (!entries.empty()) {
+      const auto& row_template = document.template_by_index(decl->type);
+      std::vector<std::byte> block(4 + entries.size() * row_template.size, std::byte{0});
+      put_u32_blob(block, 0, static_cast<std::uint32_t>(entries.size()));
+      for (std::size_t index = 0; index < entries.size(); ++index) {
+        const auto& row = entries[index];
+        const std::size_t base = 4 + index * row_template.size;
+        for (const auto& field_decl : row_template.fields) {
+          const std::size_t at = base + field_decl.offset;
+          if (field_decl.label == kCampaignGroupId) {
+            put_scalar_blob(block, at, field_decl.type, row.group_id);
+          } else if (field_decl.label == kCampaignGroupHostiles) {
+            std::vector<std::byte> nested(4 + row.hostiles.size() * 4, std::byte{0});
+            put_u32_blob(nested, 0, static_cast<std::uint32_t>(row.hostiles.size()));
+            for (std::size_t hostile = 0; hostile < row.hostiles.size(); ++hostile) {
+              put_scalar_blob(nested, 4 + hostile * 4, field_decl.type, row.hostiles[hostile]);
+            }
+            put_u32_blob(block, at, row.hostiles.empty() ? 0xFFFFFFFFU : append_blob(nested));
+          }
+        }
+      }
+      pointer = append_blob(block);
+    }
+    put_pointer_at(target, label, pointer);
+  }
 };
 
 }  // namespace
@@ -2285,6 +2366,11 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
       }
     }
   }
+  if (save.group_hostilities != base_save.group_hostilities) {
+    if (const auto* campaign = field_struct(&root, kCampaign); campaign != nullptr) {
+      context.write_hostility_list(*campaign, kCampaignGroupList, save.group_hostilities);
+    }
+  }
   return buffer;
 }
 
@@ -2375,6 +2461,10 @@ std::vector<std::string> SaveGame::canonical_lines() const {
   lines.push_back(join_fields({"VERSION", std::to_string(version_build),
                                std::to_string(version_internal), cheat_used ? "1" : "0"}));
   lines.push_back(join_fields({"CAMPAIGN", campaign_resource}));
+  for (const auto& hostility : group_hostilities) {
+    lines.push_back(join_fields(
+        {"HOSTILITY", std::to_string(hostility.group_id), join_ints(hostility.hostiles)}));
+  }
   lines.push_back(
       join_fields({"PARTY", std::to_string(party_leader_id), std::to_string(selected_character_id),
                    std::to_string(money), std::to_string(plot_flags.size()),
