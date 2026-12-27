@@ -80,6 +80,7 @@ void run_interactive_event_loop(Context& ctx) {
     int formation_slot = -1;
   };
   std::map<const ActorBody*, FollowerNavState> follower_nav;
+  FollowerNavState hero_follow_nav;
   constexpr double kFollowerObstacleMargin = 0.05;
   // Active-party selection (CCParty::SelectPartyMemberIndexMessage /
   // F1..F4 in keymap.gda): index 0 is the hero; higher indices are the
@@ -210,6 +211,12 @@ void run_interactive_event_loop(Context& ctx) {
       ctx.player_yaw = ctx.hero_yaw;
       ctx.player_moving = false;
       ctx.hero_moving = false;
+      hero_follow_nav.character.reset();
+      hero_follow_nav.path.clear();
+      hero_follow_nav.next_waypoint = 0;
+      hero_follow_nav.has_planned_goal = false;
+      hero_follow_nav.repath_timer = 0.0;
+      hero_follow_nav.stuck_timer = 0.0;
       relocate_walk_body();
       std::printf("control: member=0 tag=%s controlled pos=(%.2f,%.2f,%.2f) yaw=%.3f\n",
                   lower_text(ctx.player_template).c_str(), ctx.player_x, ctx.player_y, ctx.player_z,
@@ -251,6 +258,11 @@ void run_interactive_event_loop(Context& ctx) {
       ctx.hero_y = ctx.player_y;
       ctx.hero_z = ctx.player_z;
       ctx.hero_yaw = ctx.player_yaw;
+      if (std::getenv("DAO_FOLLOWER_DEBUG") != nullptr) {
+        std::printf("follower hero released at (%.2f,%.2f,%.2f)\n", ctx.hero_x, ctx.hero_y,
+                    ctx.hero_z);
+        std::fflush(stdout);
+      }
     } else {
       release_controlled_follower(ctx.controlled_tag);
     }
@@ -1809,7 +1821,9 @@ void run_interactive_event_loop(Context& ctx) {
             ctx.hero_moving = ctx.player_moving;
           } else {
             // Drive the selected party member's placed creature with the walk
-            // capsule; the former leader becomes a formation follower.
+            // capsule; the former leader follows the same nav-path/capsule
+            // route as the companions (a bare straight-line step stopped at
+            // door and doorway cells).
             const double half_yaw = 0.5 * ctx.player_yaw;
             for (auto& object : ctx.area.objects) {
               if (object.kind == "creature" && object.tag.has_value() &&
@@ -1817,6 +1831,24 @@ void run_interactive_event_loop(Context& ctx) {
                 object.position = {ctx.player_x, ctx.player_y, ctx.player_z};
                 object.orientation = {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)};
                 break;
+              }
+            }
+            if (!hero_follow_nav.character && ctx.walk_body && ctx.walk_body->world) {
+              hero_follow_nav.character = ctx.walk_body->world->add_character(
+                  walk_character_desc({ctx.hero_x, ctx.hero_y, ctx.hero_z}));
+              if (hero_follow_nav.character) {
+                for (int settle = 0; settle < 30; ++settle) {
+                  hero_follow_nav.character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+                }
+                const auto settled = hero_follow_nav.character->position();
+                ctx.hero_x = settled[0];
+                ctx.hero_y = settled[1];
+                ctx.hero_z = settled[2];
+                if (std::getenv("DAO_FOLLOWER_DEBUG") != nullptr) {
+                  std::printf("follower hero capsule at (%.2f,%.2f,%.2f)\n", ctx.hero_x,
+                              ctx.hero_y, ctx.hero_z);
+                  std::fflush(stdout);
+                }
               }
             }
             const int active_count = std::max(party_member_count(), ctx.controlled_member + 1);
@@ -1838,24 +1870,181 @@ void run_interactive_event_loop(Context& ctx) {
                 std::hypot(hero_target[0] - ctx.hero_x, hero_target[1] - ctx.hero_y);
             const bool hero_should_move =
                 hero_distance > (ctx.hero_moving ? 0.25 : 0.55);
-            if (hero_should_move && hero_distance > 1e-4) {
-              const double hero_speed = ctx.jogging ? ctx.player_body.jog_speed
-                                                    : ctx.player_body.walk_speed;
-              const double step = std::min(hero_distance, hero_speed * dt);
-              const double dir_x = (hero_target[0] - ctx.hero_x) / hero_distance;
-              const double dir_y = (hero_target[1] - ctx.hero_y) / hero_distance;
-              const double next_x = ctx.hero_x + dir_x * step;
-              const double next_y = ctx.hero_y + dir_y * step;
-              if (!ctx.navigation || ctx.navigation->is_walkable(next_x, next_y)) {
-                ctx.hero_x = next_x;
-                ctx.hero_y = next_y;
-                ctx.hero_yaw = std::atan2(-dir_x, dir_y);
-                ctx.hero_moving = true;
+            if (hero_should_move) {
+              if (hero_follow_nav.repath_timer > 0.0) {
+                hero_follow_nav.repath_timer -= dt;
+              }
+              const bool goal_moved =
+                  !hero_follow_nav.has_planned_goal ||
+                  std::hypot(hero_target[0] - hero_follow_nav.planned_goal[0],
+                             hero_target[1] - hero_follow_nav.planned_goal[1]) > 0.75;
+              if (ctx.navigation &&
+                  (!hero_follow_nav.has_planned_goal || hero_follow_nav.repath_timer <= 0.0 ||
+                   goal_moved ||
+                   (!hero_follow_nav.path.empty() &&
+                    hero_follow_nav.next_waypoint >= hero_follow_nav.path.size()))) {
+                hero_follow_nav.path.clear();
+                hero_follow_nav.has_planned_goal = true;
+                hero_follow_nav.planned_goal = hero_target;
+                hero_follow_nav.repath_timer = 0.35;
+                const auto start = nearest_walkable_nav_point(*ctx.navigation, ctx.hero_x, ctx.hero_y);
+                const auto goal = nearest_walkable_nav_point(
+                    *ctx.navigation, hero_target[0], hero_target[1]);
+                if (start && goal) {
+                  try {
+                    const auto path = dao::world::find_path(
+                        *ctx.navigation, (*start)[0], (*start)[1], (*goal)[0], (*goal)[1]);
+                    if (path) {
+                      for (const auto& cell : path->cells) {
+                        hero_follow_nav.path.push_back(
+                            ctx.navigation->cell_center(cell.first, cell.second));
+                      }
+                    }
+                  } catch (const dao::world::NavGridError&) {
+                    hero_follow_nav.path.clear();
+                  }
+                }
+                hero_follow_nav.next_waypoint =
+                    hero_follow_nav.path.size() > 1 ? 1 : 0;
+              }
+              double target_x = hero_target[0];
+              double target_y = hero_target[1];
+              if (!hero_follow_nav.path.empty()) {
+                while (hero_follow_nav.next_waypoint < hero_follow_nav.path.size() &&
+                       std::hypot(
+                           hero_follow_nav.path[hero_follow_nav.next_waypoint][0] - ctx.hero_x,
+                           hero_follow_nav.path[hero_follow_nav.next_waypoint][1] - ctx.hero_y) <
+                           0.30) {
+                  ++hero_follow_nav.next_waypoint;
+                }
+                if (hero_follow_nav.next_waypoint < hero_follow_nav.path.size()) {
+                  target_x = hero_follow_nav.path[hero_follow_nav.next_waypoint][0];
+                  target_y = hero_follow_nav.path[hero_follow_nav.next_waypoint][1];
+                } else {
+                  hero_follow_nav.path.clear();
+                }
+              }
+              const bool direct_final_approach =
+                  std::hypot(hero_target[0] - ctx.hero_x, hero_target[1] - ctx.hero_y) <= 0.75;
+              const bool navigation_blocked =
+                  ctx.navigation && hero_follow_nav.path.empty() && !direct_final_approach;
+              const double to_target_x = target_x - ctx.hero_x;
+              const double to_target_y = target_y - ctx.hero_y;
+              const double target_distance = std::hypot(to_target_x, to_target_y);
+              if (!navigation_blocked && target_distance > 1e-4) {
+                const double dir_x = to_target_x / target_distance;
+                const double dir_y = to_target_y / target_distance;
+                const double hero_speed =
+                    ctx.jogging ? ctx.player_body.jog_speed : ctx.player_body.walk_speed;
+                const double stop_margin = std::max(0.0, hero_distance - 0.10);
+                const double move_dt =
+                    stop_margin > 0.0 ? std::min(dt, stop_margin / hero_speed) : 0.0;
+                bool moved = false;
+                if (move_dt > 1e-6) {
+                  if (hero_follow_nav.character) {
+                    const auto try_step = [&](double steer_x, double steer_y) -> double {
+                      const auto before = hero_follow_nav.character->position();
+                      const auto after = hero_follow_nav.character->move(
+                          {steer_x, steer_y, 0.0}, hero_speed, move_dt);
+                      const double moved_distance =
+                          std::hypot(after[0] - before[0], after[1] - before[1]);
+                      const double forward = (after[0] - before[0]) * steer_x +
+                                             (after[1] - before[1]) * steer_y;
+                      if (moved_distance > 1e-4 && forward > 0.25 * moved_distance) {
+                        ctx.hero_x = after[0];
+                        ctx.hero_y = after[1];
+                        ctx.hero_z = after[2];
+                        return moved_distance;
+                      }
+                      return 0.0;
+                    };
+                    double steer_x = dir_x;
+                    double steer_y = dir_y;
+                    double step_moved = try_step(steer_x, steer_y);
+                    if (step_moved <= 1e-4) {
+                      // Waypoint centres can hug a wall/door corner the nav grid
+                      // considers open; fan out so the capsule slides around it
+                      // instead of stopping dead at the doorway.
+                      constexpr std::array<double, 6> kFanAngles = {
+                          0.55, -0.55, 1.05, -1.05, 1.45, -1.45};
+                      for (const double angle : kFanAngles) {
+                        const double cosine = std::cos(angle);
+                        const double sine = std::sin(angle);
+                        const double candidate_x = dir_x * cosine - dir_y * sine;
+                        const double candidate_y = dir_x * sine + dir_y * cosine;
+                        step_moved = try_step(candidate_x, candidate_y);
+                        if (step_moved > 1e-4) {
+                          steer_x = candidate_x;
+                          steer_y = candidate_y;
+                          break;
+                        }
+                      }
+                    }
+                    if (step_moved > 1e-4) {
+                      ctx.hero_yaw = std::atan2(-steer_x, steer_y);
+                      moved = true;
+                    }
+                  } else {
+                    const double step = std::min(target_distance, hero_speed * move_dt);
+                    const double next_x = ctx.hero_x + dir_x * step;
+                    const double next_y = ctx.hero_y + dir_y * step;
+                    if (!ctx.navigation || ctx.navigation->is_walkable(next_x, next_y)) {
+                      ctx.hero_x = next_x;
+                      ctx.hero_y = next_y;
+                      ctx.hero_yaw = std::atan2(-dir_x, dir_y);
+                      moved = true;
+                    }
+                  }
+                }
+                if (moved) {
+                  hero_follow_nav.stuck_timer = 0.0;
+                  ctx.hero_moving = true;
+                } else {
+                  hero_follow_nav.stuck_timer += dt;
+                  if (hero_follow_nav.stuck_timer > 0.35) {
+                    if (ctx.navigation && hero_follow_nav.character) {
+                      const auto center = nearest_walkable_nav_point(
+                          *ctx.navigation, ctx.hero_x, ctx.hero_y, 3);
+                      if (center &&
+                          std::hypot((*center)[0] - ctx.hero_x, (*center)[1] - ctx.hero_y) >
+                              0.12) {
+                        const std::array<double, 3> snapped{(*center)[0], (*center)[1],
+                                                            ctx.hero_z};
+                        hero_follow_nav.character->set_position(snapped);
+                        for (int settle = 0; settle < 8; ++settle) {
+                          hero_follow_nav.character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+                        }
+                        const auto settled = hero_follow_nav.character->position();
+                        ctx.hero_x = settled[0];
+                        ctx.hero_y = settled[1];
+                        ctx.hero_z = settled[2];
+                      }
+                    }
+                    hero_follow_nav.path.clear();
+                    hero_follow_nav.repath_timer = 0.0;
+                    hero_follow_nav.stuck_timer = 0.0;
+                  }
+                  ctx.hero_moving = false;
+                }
               } else {
+                hero_follow_nav.stuck_timer += dt;
+                if (hero_follow_nav.stuck_timer > 0.35) {
+                  hero_follow_nav.repath_timer = 0.0;
+                  hero_follow_nav.stuck_timer = 0.0;
+                }
                 ctx.hero_moving = false;
               }
             } else {
               ctx.hero_moving = false;
+              hero_follow_nav.stuck_timer = 0.0;
+            }
+            if (std::getenv("DAO_FOLLOWER_DEBUG") != nullptr && ctx.frame % 60 == 0) {
+              std::printf(
+                  "follower hero trace pos=(%.2f,%.2f,%.2f) distance=%.2f path=%zu "
+                  "target=(%.2f,%.2f)\n",
+                  ctx.hero_x, ctx.hero_y, ctx.hero_z, hero_distance,
+                  hero_follow_nav.path.size(), hero_target[0], hero_target[1]);
+              std::fflush(stdout);
             }
           }
           // Companions the running scripts put into the party follow the hero
