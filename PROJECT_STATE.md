@@ -16,11 +16,20 @@ placed speaker's dialogue, and script-driven followers join the active party and
 follow the hero in the area (`PlotState.followers`). Saves are portable under
 `<repo>/saves`.
 
+Recent milestone (phases 89–99): runtime script state, template health and
+hostility, formation tables and controlled-member switching (`F1`–`F4`),
+nav-pathed former-hero following, provisional melee targeting/contact combat,
+the Highever larder cook/servant/dog-sniff hooks, state-clip door animation, and
+persistent dead-rat hiding. `513 passed, 17 skipped` Python tests; 50/50 ctest.
+The larder dog quest stop after the sniff cutscene (naming popup, follower
+insertion, rat-fight start) and real combat formulas/animations are the next
+open gameplay work.
+
 Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-27 after phase 96)
+## Current numbers (verified 2026-12-27 after phase 99)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 50/50 (~0.9 s, includes `journal-menu`, `party-formation`, `script-runner`).
 - Python oracle: `.venv/bin/pytest -q`: 513 passed, 17 skipped (~6.3 s).
@@ -227,7 +236,11 @@ pause menu) and remain documented in the phase files.
   `docs/native/phase-92-active-party-switching.md`,
   `docs/native/phase-93-hero-follow-door-path.md`,
   `docs/native/phase-94-combat-contact.md`,
-  `docs/native/phase-95-larder-script-and-combat-click.md` and
+  `docs/native/phase-95-larder-script-and-combat-click.md`,
+  `docs/native/phase-96-rat-idle-door-larder-fixes.md`,
+  `docs/native/phase-97-new-game-hostility-door-walk.md`,
+  `docs/native/phase-98-cook-flag3-limit-door-gate.md`,
+  `docs/native/phase-99-door-animation-and-dead-rats.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`,
   `docs/reverse-engineering/phase-75-content-offers.md`,
   `docs/reverse-engineering/phase-76-prc-layout.md`,
@@ -249,24 +262,37 @@ pause menu) and remain documented in the phase files.
   `docs/reverse-engineering/phase-92-active-party-switching.md`,
   `docs/reverse-engineering/phase-93-hero-follow-door-path.md`,
   `docs/reverse-engineering/phase-94-combat-contact.md`,
-  `docs/reverse-engineering/phase-95-larder-script-and-combat-click.md`.
+  `docs/reverse-engineering/phase-95-larder-script-and-combat-click.md`,
+  `docs/reverse-engineering/phase-96-rat-idle-door-larder-fixes.md`,
+  `docs/reverse-engineering/phase-97-new-game-hostility-door-walk.md`,
+  `docs/reverse-engineering/phase-98-cook-flag3-limit-door-gate.md`,
+  `docs/reverse-engineering/phase-99-door-animation-and-dead-rats.md`.
 
 ## Next Move
 
-1. Combat follow-up (phase 94 started it with hostile targeting, red hover glow
-   and 1-point contact exchange): replace provisional contact damage/health
-   with the engine's weapon/defense formulas and saved player stats, wire
-   attack/death animations and auto-walk to the ordered target, add hostile AI
-   chase/target selection, combat-mode UI health bars and script VM combat
-   state, then loot/body bags.
-2. Follower polish follow-ups: automatic `FlipFormationSide` on click-move,
+1. Finish the Highever larder dog quest (phase 95–99 hooks): after the dog sniff
+   cutscene (`dog00cr_main` root line 200) implement the dog-name prompt, add
+   `gen00fl_dog`/the dog to the active party/follower pool, and start the
+   scripted rat fight; unblock `ShowPopup` (323), `GetEffects` (712) and the
+   `bhn100pt_dog` flag-5 chains; execute scripted `AddCommand`/
+   `CommandPlayAnimation` so servants play chore animations; wire
+   `SetPlaceableState` (287) semantics instead of the no-op.
+2. Real combat follow-up (phase 94 started hostile targeting, hover glow,
+   1-point contact, click-to-attack and auto-approach): replace provisional
+   contact damage/health with engine weapon/defense formulas and saved player
+   stats, wire attack/death animations, hostile AI chase/target selection,
+   combat-mode UI health bars and script VM combat state, then loot/body bags.
+3. Follower polish follow-ups: automatic `FlipFormationSide` on click-move,
    actor-capsule avoidance between the former hero and companions, and dynamic
    nav-grid updates for doors; persist the selected controlled character
    (`SavegameSelectedCharacter`) and thread it into script VM/player-template
    queries.
-3. Remaining script/runtime follow-ups: queue plot-flag script conversation
+4. Remaining script/runtime follow-ups: queue plot-flag script conversation
    requests from the startup plot hook, model rank/level-derived stat scaling
    for fresh creatures, and add room/stealth-based perception.
+
+Also update the README whenever features/controls change; keep this file short
+and point to phase docs for detail.
 
 ## Open divergences and known gaps
 
@@ -313,10 +339,17 @@ and next checks. Additional open items:
   open. Phase 94 adds group-hostility driven combat targeting (right-click /
   `--attack`), hostile hover glow `{130,40,40}`, a 1-point melee contact
   exchange in a 1.8 m reach with dead-target deactivation, and fixes saved
-  health 0/max>0 rows (QuickSave rats) to keep template health. Still open:
+  health 0/max>0 rows (QuickSave rats) to keep template health. Phases 95–99
+  add left-click attack, auto-walk to an ordered target, script-VM
+  unblocking for `GetCurrentScriptName`/`GetCurrentScriptResource` and larder
+  plot flags, model-derived ambient pause clips (rat idle orientation),
+  new-game default group hostility, interactive unlimited creature binding,
+  servant walk clips, cook flag-3 agreement gating, state-clip pantry door
+  animation, and persistent dead-body hiding across dialogue cuts. Still open:
   engine weapon/defense damage and attack rolls, attack/death animations,
-  auto-walk to a distant target, hostile AI chase, saved player health,
-  combat UI and script VM combat state. Saves written before phase 84 have no pool-member field and cannot
+  hostile AI chase, saved player health, combat UI and script VM combat state;
+  dog naming popup/follower insertion/rat-fight start and scripted chore
+  command playback remain open. Saves written before phase 84 have no pool-member field and cannot
   restore a follower until re-saved after recruitment. Trigger
   `SavegameObjectActive` (16201) rows are parsed, emitted and patched from
   phase 86; one-shot talk triggers (`TRIG_TALK_REPEAT = 0`, e.g. the Highever

@@ -38,16 +38,27 @@ hound and guards are bound automatically.
 - Native C++20 core for ERF/RIM containers, GFF3/GFF4, resource resolution,
   ARE/ARL/RML/PHY/OPF area data, NAVI pathfinding, NCS script VM, dialogue
   graphs, cutscenes, skeletons, skinning and animation clips.
+- Script runtime for the early campaign: trigger/placeable/area/module-start
+  and cut-end scripts, plot flags and story state, team and group hostility,
+  character/party queries, conversation requests, queued post-dialogue talks,
+  and script-driven cutscene playback from `LoadCutscene`.
 - Cutscene playback from `.cut`/`.stg`: authored cameras and FOV, actor
   placement and GAD root motion, pose/animation clips, visibility events,
   talk-table subtitles, camera shake, and automatic cut-only creature
   resolution.
 - Software and Vulkan renderers with baked room lightmaps, textured materials,
-  skinned actors, ambient idles, doors, sky dome, sun beams, fire and fog
-  effects, and a textured HUD.
+  skinned actors, ambient idles, doors with state-clip animation, sky dome,
+  sun beams, fire and fog effects, and a textured HUD.
 - Playable area viewer and game shell: start menu, loading screen, walk/fly
-  camera, Jolt Physics collision, doors, triggers, conversations, and the six
-  origin starting areas.
+  camera, Jolt Physics collision, doors, triggers, conversations with reply
+  UI and subtitles, the six origin starting areas, the Human Noble opening
+  chain, followers with formation nav-path following, and party-member
+  switching (`F1`-`F4`, `PageUp`/`PageDown`).
+- In-game UI: pause menu with save/load/exit, save-select screen, journal
+  (quest log, codex, conversation history, Content tab), hover names and
+  interactable highlights; the Highever kitchen larder scripts and combat
+  targeting are playable in progress (combat damage/animation and the
+  post-sniff dog naming/follower steps remain open).
 - Python format readers and digest validators that keep the C++ runtime in
   lockstep with the oracle.
 
@@ -96,6 +107,15 @@ Or open any area directly:
 
 `--offscreen frame.bmp` renders a still; `--no-hud` hides the debug overlay;
 `--area` accepts any area name from `singleplayer.cif`.
+
+In `--interactive` walk mode: `WASD` moves, mouse looks/aims, `E` uses
+doors/props, `T` talks, `F` toggles fly/walk, `KP+`/`KP-` walk/jog, `F1`-`F4`
+select party members, `PageUp`/`PageDown` cycle them, left/right click
+attacks a hostile creature or interacts/talks, `J` opens the journal and `Esc`
+opens the pause menu. `--controlled <tag|slot>`, `--party a,b,c`,
+`--party-slot tag=slot`, `--formation-side 0|1`,
+`--formation-style walk|arrival|tight1|tight2|tight3` and `--attack <tag>`
+are useful for scripted/headless checks.
 
 Render a cutscene frame from the authored `.cut` timeline (role slots use
 placeholder creature templates until campaign roster data is wired in):
