@@ -1292,6 +1292,9 @@ void run_interactive_event_loop(Context& ctx) {
         ctx.last = now;
         dt = std::clamp(dt, 0.001, 0.05);
         const double real_dt = dt;
+        for (auto& door : ctx.doors) {
+          door.advance(real_dt);
+        }
         ctx.ui_time_seconds += real_dt;
         ctx.game_menu.time_seconds = ctx.ui_time_seconds;
         ctx.journal_state.time_seconds = ctx.ui_time_seconds;
@@ -1622,9 +1625,6 @@ void run_interactive_event_loop(Context& ctx) {
         for (auto& actor : ctx.animated_actors) {
           actor->advance_animation(dt);
         }
-        for (auto& door : ctx.doors) {
-          door.advance(dt);
-        }
 
         const double turn_rate = 1.9;  // radians per second
         const double tilt_rate = 1.2;  // radians per second
@@ -1686,7 +1686,11 @@ void run_interactive_event_loop(Context& ctx) {
           ctx.hover_glow_tag.clear();
           ctx.draw_scene(ctx.build_view(ctx.fly_eye, look_target), ctx.fly_eye, look_target);
         } else {
+          if (ctx.dialogue.active()) {
+            interact_requested = false;
+          }
           if (interact_requested && !ctx.dialogue.active()) {
+            interact_requested = false;
             const auto distance_to_bounds = [](const std::array<float, 3>& minimum,
                                                const std::array<float, 3>& maximum, double x,
                                                double y) {
@@ -2940,6 +2944,7 @@ void run_interactive_event_loop(Context& ctx) {
                     target->active = false;
                     for (auto& body : ctx.animated_actors) {
                       if (body != nullptr && lower_text(body->source_tag) == combat_target_tag) {
+                        body->dead = true;
                         body->cut_actor_visible = false;
                       }
                     }

@@ -375,6 +375,7 @@ namespace dao::viewer {
     std::vector<ClipLayer> cut_layers;
     bool use_cut_layers = false;
     bool cut_actor_visible = true;
+    bool dead = false;
     int cut_actor_index = -1;
     std::string cut_actor_tag;
     // Head tracking (LookAt): additive lookcenter/lookup/lookdown clips driven
@@ -1043,7 +1044,7 @@ namespace dao::viewer {
 
     void draw(dao::render::Backend& backend, const Mat4& view_projection,
               bool hover_glow_enabled = false, bool hover_glow_hostile = false) {
-      if (!active || live.size() != items.size() || !cut_actor_visible) {
+      if (!active || live.size() != items.size() || !cut_actor_visible || dead) {
         return;
       }
       const Mat4 combined = Mat4::multiply(view_projection, world);
