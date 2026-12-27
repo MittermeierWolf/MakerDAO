@@ -5,9 +5,10 @@ Writes raw straight-alpha RGBA + ``.size`` pairs next to the menu prefix
 (default ``native/build/menu``).  The geometry comes from the shipped
 Scaleform movie (root frames 28/51/74/97 and the exported item templates):
 
-  journal_base.{rgba,size}          1024x768 static chrome (panels, parchment,
-                                    dividers, header ribbon, medallions,
-                                    placeholder list page, scroll ornaments)
+  journal_base.{rgba,size}          1024x768 static chrome (bookback.gfx
+                                    open-book cover/frame, journal.gfx panels,
+                                    parchment watermarks, dividers, header
+                                    ribbon, medallions, blood timeline)
   journal_close_{normal,hover}      red X close button (27x27, local canvas)
   journal_button_wide_{normal,hover} 363x45 codex "Mark All as Read" button
   journal_button_left_{normal,hover} 180x42 quest list left button
@@ -45,7 +46,6 @@ from dao_port.gfx import (  # noqa: E402
     Matrix,
     Placement,
     _draw_display,
-    _draw_image,
     link_imports,
     parse_movie,
     write_png,
@@ -121,122 +121,28 @@ def render_sprite(
     return straight_rgba(canvas)
 
 
-def load_atlas_crop(loader: ImageLoader, name: str) -> tuple[bytes, int, int]:
-    crop = loader(name)
-    if crop is None:
-        raise SystemExit(f"missing atlas image {name}")
-    return crop
-
-
-def draw_texture(
-    canvas: bytearray,
-    width: int,
-    height: int,
-    loader: ImageLoader,
-    name: str,
-    x: float,
-    y: float,
-    w: float,
-    h: float,
-    opacity: float = 1.0,
-    blend: str = "",
-) -> None:
-    """Draw one atlas crop stretched into a destination rectangle."""
-    rgba, iw, ih = load_atlas_crop(loader, name)
-    _draw_image(
+def bake_base(movie, bookback, loader, out_dir: Path) -> None:
+    width, height = movie.stage_width, movie.stage_height
+    canvas = bytearray(width * height * 4)
+    # The shipped journal screen is layered over the open-book scene
+    # (bookback.gfx frame 25): its leather cover, gold corners and right/
+    # bottom page frame remain visible around journal.gfx's panels.  journal.gfx
+    # then adds its multiply-blended page watermarks (journalR/journalL), the
+    # top/bottom printy dividers, and the 157-frame blood-splatter timeline
+    # (sprite 548, settled on its final frame).  The frame art is exact; do not
+    # approximate the paper or splatters with atlas crops.
+    outer = bookback.frames[25]
+    _draw_display(
+        bookback,
+        outer,
+        Matrix(),
         canvas,
         width,
         height,
-        Matrix(tx=x, ty=y),
-        rgba,
-        iw,
-        ih,
-        int(round(w)),
-        int(round(h)),
-        opacity,
-        blend,
+        image_loader=loader,
     )
-
-
-def bake_base(movie, loader, out_dir: Path) -> None:
-    width, height = movie.stage_width, movie.stage_height
-    canvas = bytearray(width * height * 4)
-    # The leather frame leaves the middle of the left panel transparent.  The
-    # movie's journalR/journalL crops are white-matted watermark art (quill,
-    # inkwell, scrolls) meant to be multiplied over the aged parchment ground
-    # from shared atlas textures (paperspice/paperfold), exactly as the retail
-    # UI's page background composes them.  The left panel backing and the right
-    # reading page are filled with that parchment before the GFX watermarks and
-    # blood-splatter overlays are blended on top.
-    left_page = (100.0, 207.0, 357.0, 411.0)
-    right_page = (521.0, 78.0, 413.0, 576.0)
-    for rect in (left_page, right_page):
-        x, y, w, h = rect
-        draw_texture(canvas, width, height, loader, "dxt1_paperspice.png.dds", x, y, w, h)
-        draw_texture(
-            canvas, width, height, loader, "dxt1_paperfold.png.dds", x, y, w, h, 0.38, "multiply"
-        )
-    lx, ly, lw, lh = left_page
-    rx, ry, rw, rh = right_page
-    # GFX journalR / journalL watermark art (quill, inkwell, stacked pages,
-    # crest; two bound scrolls on the list page), multiplied onto the paper.
-    draw_texture(
-        canvas, width, height, loader, "dxt1_bgart_journalr_75%.dds",
-        rx, ry, rw, rh, 1.0, "multiply"
-    )
-    draw_texture(
-        canvas, width, height, loader, "dxt1_bgart_journall_75%.dds",
-        100.0, 235.0, 357.0, 331.0, 1.0, "multiply"
-    )
-    # White-matted blood washes on the aged pages (multiplied so the paper
-    # grain stays visible through the translucent washes).  The original pages
-    # carry a broad reddish wash near the bottom, a strong splatter near the
-    # lower-right corner of the reading page, dark marks near the top-left
-    # gutter, and vertical blood smears along the list page's left edge.
-    draw_texture(
-        canvas, width, height, loader, "dxt1_bllood1_75%.dds",
-        rx - rw * 0.02, ry + rh * 0.64, rw * 1.04, rh * 0.36, 0.66, "multiply"
-    )
-    draw_texture(
-        canvas, width, height, loader, "dxt1_bllood2_75%.dds",
-        rx, ry, rw * 0.52, rh * 0.14, 0.42, "multiply"
-    )
-    draw_texture(
-        canvas, width, height, loader, "dxt1_charrecblood04_crp.dds",
-        rx - rw * 0.02, ry + rh * 0.72, rw * 0.52, rh * 0.25, 0.62, "multiply"
-    )
-    draw_texture(
-        canvas, width, height, loader, "dxt1_charrecblood02.dds",
-        rx + rw * 0.82, ry + rh * 0.86, rw * 0.14, rh * 0.11, 0.75, "multiply"
-    )
-    draw_texture(
-        canvas, width, height, loader, "dxt1_Spells_blood3_crp.dds",
-        lx - lw * 0.01, ly + lh * 0.20, lw * 0.17, lh * 0.55, 0.45, "multiply"
-    )
-    draw_texture(
-        canvas, width, height, loader, "dxt1_charrecblood03.dds",
-        lx + lw * 0.66, ly + lh * 0.82, lw * 0.34, lh * 0.15, 0.58, "multiply"
-    )
-
-    def placed(character: int, x: float, y: float, alpha: float = 1.0) -> Placement:
-        return Placement(
-            character=character,
-            has_character=True,
-            matrix=Matrix(tx=x * 20.0, ty=y * 20.0),
-            has_matrix=True,
-            mult_alpha=alpha,
-        )
-
-    # The Scrollbar component is stretched to the full list/description
-    # height by the movie's AS at runtime; bake its pieces separately so the
-    # renderer can move the diamond thumb and size the shaft to the viewport.
     display = {
-        71: placed(456, 545.0, 654.0),  # bottom divider
-        73: placed(456, 545.0, 130.0),  # top divider
-        91: placed(557, 43.0, 42.0),  # leather frame
-        120: placed(651, 65.0, 44.0),  # header ribbon + footer crest
-        202: placed(654, 436.0, 55.0),  # right header medallion
-        204: placed(657, 64.0, 52.0),  # left header medallion
+        depth: movie.frames[28][depth] for depth in (1, 17, 71, 73, 89, 91, 120, 202, 204)
     }
     _draw_display(
         movie,
@@ -246,7 +152,7 @@ def bake_base(movie, loader, out_dir: Path) -> None:
         width,
         height,
         image_loader=loader,
-        frame_overrides={651: 6},
+        frame_overrides={548: 156, 651: 6},
     )
     rgba = straight_rgba(canvas)
     write_rgba(out_dir / "journal_base", rgba, width, height)
@@ -275,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
     manager = ResourceManager(args.root, use_cache=True)
     loader = ImageLoader(manager)
     movie = parse_movie(manager.read_resolution(manager.resolve("journal.gfx")))
+    bookback = parse_movie(manager.read_resolution(manager.resolve("bookback.gfx")))
     cache: dict[str, object] = {}
 
     def load_movie(url: str):
@@ -285,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
         return cache[key]
 
     link_imports(movie, load_movie)
-    bake_base(movie, loader, out_dir)
+    bake_base(movie, bookback, loader, out_dir)
 
     def save(name: str, rgba: bytes, width: int, height: int, source: str) -> None:
         write_rgba(out_dir / name, rgba, width, height)

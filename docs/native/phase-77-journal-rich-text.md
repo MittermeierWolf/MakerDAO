@@ -47,5 +47,6 @@
 - `<FirstName/>`/`<DogName/>` token substitution landed in phase 78
   (`docs/native/phase-78-journal-tokens.md`); UTF-8 FontFace glyph coverage
   landed in phase 79 (`docs/native/phase-79-font-unicode.md`); codex unread
-  highlights and updated/completed subplot bullets landed in phase 80; DLC
-  offer startup remains open.
+  highlights and updated/completed subplot bullets landed in phase 80;
+  bookback.gfx chrome and DLC offer startup landed in phase 81; only the
+  retired-server store flow remains out of scope.

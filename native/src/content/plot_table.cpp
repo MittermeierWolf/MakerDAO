@@ -528,7 +528,8 @@ void JournalState::apply_flag(const PlotDefinition& definition, const PlotFlagDe
       return;
     }
     JournalEntry* entry = find_entry(active, definition.resref);
-    if (entry == nullptr) {
+    const bool newly_added = entry == nullptr;
+    if (newly_added) {
       active.push_back(JournalEntry{});
       entry = &active.back();
       entry->resref = definition.resref;
@@ -543,6 +544,11 @@ void JournalState::apply_flag(const PlotDefinition& definition, const PlotFlagDe
     entry->group_name = definition.parent_plot;
     entry->completed = false;
     entry->updated = true;
+    // Journal::UpdateEntry auto-activates the first added quest when no active
+    // plot is selected yet.
+    if (newly_added && active_plot.empty()) {
+      active_plot = definition.resref;
+    }
     return;
   }
   const auto type = plot_types.find(definition.entry_type);

@@ -76,4 +76,5 @@ the unread highlight, not the selected state.
     with grey `#454545` text.
 
 Remaining journal follow-up: DLC offer startup / Stone Prisoner active quest
-(the retired store download flow stays out of scope).
+was completed in phase 81; only the retired-server Content-tab store flow
+stays out of scope.

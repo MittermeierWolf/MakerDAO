@@ -17,10 +17,10 @@ Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
 `docs/native/phase-*.md` and `docs/reverse-engineering/phase-*.md`.
 
-## Current numbers (verified 2026-12-27 after phase 80)
+## Current numbers (verified 2026-12-27 after phase 81)
 
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build`: 48/48 (~0.7 s, includes the `journal-menu` test).
-- Python oracle: `.venv/bin/pytest -q`: 504 passed, 17 skipped (~6.3 s).
+- Python oracle: `.venv/bin/pytest -q`: 505 passed, 17 skipped (~6.1 s).
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -206,29 +206,29 @@ pause menu) and remain documented in the phase files.
   `docs/native/phase-77-journal-rich-text.md`,
   `docs/native/phase-78-journal-tokens.md`,
   `docs/native/phase-79-font-unicode.md`,
-  `docs/native/phase-80-journal-updated-markers.md` and
+  `docs/native/phase-80-journal-updated-markers.md`,
+  `docs/native/phase-81-journal-bookback-and-offer-startup.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`,
   `docs/reverse-engineering/phase-75-content-offers.md`,
   `docs/reverse-engineering/phase-76-prc-layout.md`,
   `docs/reverse-engineering/phase-77-rich-text.md`,
   `docs/reverse-engineering/phase-78-name-tokens.md`,
   `docs/reverse-engineering/phase-79-font-unicode.md`,
-  `docs/reverse-engineering/phase-80-journal-updated-markers.md`.
+  `docs/reverse-engineering/phase-80-journal-updated-markers.md`,
+  `docs/reverse-engineering/phase-81-journal-bookback-and-offer-startup.md`.
 
 ## Next Move
 
-1. Journal UI remaining follow-up: DLC offer startup (Protected V2.2 codex
-   placeholders stay opaque; Stone Prisoner `Premium Content`/Sulcher's Pass
-   active quest not started yet; Content tab is read-only installed-content
-   list/details without store/redemption/download flow or Add Points/Buy
-   Content buttons, which depended on retired BioWare servers). Unread codex
-   entry highlights and updated/completed subplot bullets are done (phase 80).
-2. Combine new-game intro passes where possible to avoid loading the area once per
+1. Combine new-game intro passes where possible to avoid loading the area once per
    cut/gameplay pass, and launch area-script `LoadCutscene` requests in gameplay
    instead of only logging them.
-3. Script VM remaining subset: model team membership for `GetTeam`, living /
+2. Script VM remaining subset: model team membership for `GetTeam`, living /
    perceived nearest filters, and handle more of the dialogue/ambient routine
    set.
+3. Journal UI is feature-complete for the shipped data: bookback.gfx chrome,
+   exact blood timeline, unread codex/tile highlights, updated/completed
+   subplot bullets and Stone Prisoner offer startup are done (phases 80-81);
+   only the retired-server Content-tab store/download flow stays out of scope.
 
 ## Open divergences and known gaps
 
@@ -277,8 +277,10 @@ and next checks. Additional open items:
   (quest log, codex index, conversation history, Mark All as Read / Make
   Active, active plot persistence through field 16510) is implemented and
   verified headlessly (phase 72). Unread codex gold category/tile pulses and
-  updated/completed subplot bullets landed in phase 80. Journal follow-up
-  open: DLC offer startup.
+  updated/completed subplot bullets landed in phase 80; bookback.gfx open-book
+  chrome, exact journal.gfx blood timeline and Stone Prisoner DLC offer
+  startup landed in phase 81. The Content-tab store/purchase/download flow
+  stays out of scope (retired BioWare servers).
   Rich-text emphasis (phase 77), name-token substitution (phase 78) and UTF-8
   FontFace glyph coverage (phase 79) are done; the retail DLC screenshot shows
   no underlined links (zoomed reference is plain text). Content tab is formatted per retail in phase 76 (Addin Active Content list

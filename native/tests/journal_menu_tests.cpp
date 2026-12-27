@@ -16,7 +16,9 @@
 namespace dao::viewer {
 void seed_area_starter_journal(const dao::content::PlotTable& plot_table,
                                dao::content::PlotState& plot_state, const std::string& area_name);
-}
+void seed_dlc_offer_startup(const dao::content::PlotTable& plot_table,
+                            dao::content::PlotState& plot_state);
+}  // namespace dao::viewer
 
 namespace {
 
@@ -343,6 +345,57 @@ void test_content_tab_builds_active_content_rows() {
   CHECK(state.selected[static_cast<std::size_t>(JournalTab::Content)] == 1);
 }
 
+void test_seed_dlc_offer_startup() {
+  auto table = std::make_shared<PlotTable>();
+  table->plot_types[1] = PlotTypeDefinition{1, "Quests", false, false};
+  table->plot_types[14] = PlotTypeDefinition{14, "Plot Group", false, false};
+
+  PlotDefinition group;
+  group.guid = "gwbgroupguid";
+  group.resref = "gwb_plot_group";
+  group.entry_type = 14;
+  group.name_strref = 395092;
+  table->by_resref[group.resref] = group.guid;
+  table->entries[group.guid] = group;
+
+  PlotDefinition offer;
+  offer.guid = "shlmainguid";
+  offer.resref = "shl000pt_main";
+  offer.name_strref = 402878;
+  offer.entry_type = 1;
+  offer.parent_plot = "gwb_plot_group";
+  offer.script = "shl000pt_main";
+  PlotFlagDefinition installed;
+  installed.flag_id = 8;
+  installed.name = "SHL_INSTALLED";
+  installed.journal_strref = 404370;
+  installed.journal_text = "Travel to Sulcher's Pass";
+  offer.flags = {installed};
+  table->by_resref[offer.resref] = offer.guid;
+  table->entries[offer.guid] = offer;
+
+  PlotState plot{std::shared_ptr<const PlotTable>(table)};
+  dao::viewer::seed_dlc_offer_startup(*table, plot);
+  CHECK(plot.journal.active.size() == 1);
+  CHECK(plot.journal.active[0].resref == "shl000pt_main");
+  CHECK(plot.journal.active[0].title_strref == 402878);
+  CHECK(plot.journal.active[0].text_strref == 404370);
+  CHECK(plot.journal.active[0].group_name == "gwb_plot_group");
+  CHECK(plot.journal.active[0].updated);
+  CHECK(plot.journal.active_plot == "shl000pt_main");
+  CHECK(plot.get_flag("shlmainguid", 8));
+
+  // Startup is idempotent and does nothing without the offer resource.
+  dao::viewer::seed_dlc_offer_startup(*table, plot);
+  CHECK(plot.journal.active.size() == 1);
+
+  auto empty_table = std::make_shared<PlotTable>();
+  PlotState empty_plot{std::shared_ptr<const PlotTable>(empty_table)};
+  dao::viewer::seed_dlc_offer_startup(empty_plot.table(), empty_plot);
+  CHECK(empty_plot.journal.active.empty());
+  CHECK(empty_plot.journal.active_plot.empty());
+}
+
 void test_seed_area_starter_journal() {
   auto table = std::make_shared<PlotTable>();
   table->plot_types[6] = PlotTypeDefinition{6, "Codex - Culture", true, false};
@@ -552,6 +605,7 @@ int main() {
     test_state_navigation_and_group_toggle();
     test_ops_actions_update_runtime_and_view(fixture);
     test_content_tab_builds_active_content_rows();
+    test_seed_dlc_offer_startup();
     test_seed_area_starter_journal();
     test_journal_token_substitution();
     test_rich_text_parsing_and_wrapping();

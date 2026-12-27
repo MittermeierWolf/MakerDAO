@@ -53,6 +53,13 @@ struct PlotSetupResult {
 
 PlotSetupResult setup_plot_state(PlotSetupState& state);
 
+/// Applies the starting DLC offer quest from an original new game: the
+/// Stone Prisoner offer graph's ``shl000pt_main`` flag ``SHL_INSTALLED`` is
+/// set so Sulcher's Pass appears in the Premium Content group and is selected
+/// as the active quest.  Installs without that offer resource leave no entry.
+void seed_dlc_offer_startup(const dao::content::PlotTable& plot_table,
+                            dao::content::PlotState& plot_state);
+
 /// Grants the journal unlocks that the original already has when Castle
 /// Cousland starts (Human Noble): Father's Task active (written directly,
 /// without pre-setting its plot flag so the opening dialogue branches

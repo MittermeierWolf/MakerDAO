@@ -1153,7 +1153,7 @@ def _draw_text(canvas: bytearray, width: int, height: int, matrix: Matrix, text:
 
 
 def _composite_mask(canvas: bytearray, layer: bytearray, mask: bytearray, width: int,
-                    height: int) -> None:
+                    height: int, blend: str = "") -> None:
     """Draw ``layer`` onto ``canvas`` weighted by ``mask``'s coverage."""
     total = width * height * 4
     for index in range(0, total, 4):
@@ -1164,15 +1164,30 @@ def _composite_mask(canvas: bytearray, layer: bytearray, mask: bytearray, width:
         if source_alpha == 0:
             continue
         alpha = (source_alpha / 255.0) * (coverage / 255.0)
+        source_r = layer[index]
+        source_g = layer[index + 1]
+        source_b = layer[index + 2]
+        if blend == "multiply":
+            source_r = source_r * canvas[index] // 255
+            source_g = source_g * canvas[index + 1] // 255
+            source_b = source_b * canvas[index + 2] // 255
+        elif blend == "screen":
+            source_r = 255 - (255 - source_r) * (255 - canvas[index]) // 255
+            source_g = 255 - (255 - source_g) * (255 - canvas[index + 1]) // 255
+            source_b = 255 - (255 - source_b) * (255 - canvas[index + 2]) // 255
+        elif blend == "add":
+            source_r = min(255, source_r + canvas[index])
+            source_g = min(255, source_g + canvas[index + 1])
+            source_b = min(255, source_b + canvas[index + 2])
         if alpha >= 1.0:
-            canvas[index] = layer[index]
-            canvas[index + 1] = layer[index + 1]
-            canvas[index + 2] = layer[index + 2]
+            canvas[index] = source_r
+            canvas[index + 1] = source_g
+            canvas[index + 2] = source_b
             canvas[index + 3] = 255
         elif alpha > 0.0:
-            canvas[index] = int(canvas[index] * (1 - alpha) + layer[index] * alpha)
-            canvas[index + 1] = int(canvas[index + 1] * (1 - alpha) + layer[index + 1] * alpha)
-            canvas[index + 2] = int(canvas[index + 2] * (1 - alpha) + layer[index + 2] * alpha)
+            canvas[index] = int(canvas[index] * (1 - alpha) + source_r * alpha)
+            canvas[index + 1] = int(canvas[index + 1] * (1 - alpha) + source_g * alpha)
+            canvas[index + 2] = int(canvas[index + 2] * (1 - alpha) + source_b * alpha)
             canvas[index + 3] = max(canvas[index + 3], int(255 * alpha))
 
 
@@ -1216,6 +1231,7 @@ def _draw_display(
     stage: tuple[int, int] | None = None,
     layout: dict[str, str] | None = None,
     blend_overrides: dict[str, str] | None = None,
+    parent_blend: str = "",
 ) -> None:
     if depth > 24:
         return
@@ -1228,19 +1244,33 @@ def _draw_display(
         if only_under and placement.name in only_under:
             if only_under[placement.name] not in names:
                 continue
+        own_blend = placement.blend or parent_blend
         if placement.clip_depth and placement.clip_depth > d:
             group = {depth_key: item for depth_key, item in display.items()
                      if d < depth_key <= placement.clip_depth}
             if group:
-                temp = bytearray(width * height * 4)
+                temp = bytearray(canvas)
                 _draw_display(movie, group, matrix, temp, width, height, depth, image_loader,
                               frame_overrides, labels, names, hidden, opacity, alpha_overrides,
-                              only_under, dimmed, focus)
+                              only_under, dimmed, focus, parent_blend=parent_blend)
                 mask_canvas = bytearray(width * height * 4)
                 _draw_display(movie, {d: replace(placement, clip_depth=0)}, matrix, mask_canvas,
                               width, height, depth, image_loader, frame_overrides, labels, names,
-                              hidden, opacity, alpha_overrides, only_under, dimmed)
-                _composite_mask(canvas, temp, mask_canvas, width, height)
+                              hidden, opacity, alpha_overrides, only_under, dimmed,
+                              parent_blend=parent_blend)
+                for index in range(0, width * height * 4, 4):
+                    coverage = mask_canvas[index + 3]
+                    if coverage == 0:
+                        continue
+                    if coverage >= 255:
+                        canvas[index:index + 4] = temp[index:index + 4]
+                        continue
+                    amount = coverage / 255.0
+                    inverse = 1.0 - amount
+                    for channel in range(4):
+                        canvas[index + channel] = int(
+                            canvas[index + channel] * inverse + temp[index + channel] * amount
+                        )
             skip_until = placement.clip_depth
             continue
         local_opacity = max(0.0, min(1.0, opacity * placement.mult_alpha + placement.add_alpha))
@@ -1307,16 +1337,16 @@ def _draw_display(
                                          c=mapped.c / 20.0, d=mapped.d / 20.0,
                                          tx=mapped.tx / 20.0, ty=mapped.ty / 20.0)
                     clip = by_style.get(key)
-                    blend = placement.blend or forced_blend or (
+                    blend = own_blend or forced_blend or (
                         "multiply" if _is_matte_texture(image.name, rgba) else "")
                     if clip:
                         layer = bytearray(width * height * 4)
                         _draw_image(layer, width, height, draw_matrix, rgba, iw, ih, iw, ih,
-                                    local_opacity, blend, style.repeat)
+                                    local_opacity, "", style.repeat)
                         stencil = bytearray(width * height * 4)
                         _fill_polygons(stencil, width, height, clip,
                                        (255, 255, 255, 255), 1.0)
-                        _composite_mask(canvas, layer, stencil, width, height)
+                        _composite_mask(canvas, layer, stencil, width, height, blend)
                     else:
                         x0, y0, x1, y1 = shape.bounds
                         box_w = int(round((x1 - x0) / 20.0))
@@ -1332,7 +1362,7 @@ def _draw_display(
             if loaded is not None:
                 rgba, iw, ih = loaded
                 _draw_image(canvas, width, height, pixels, rgba, iw, ih, image.width, image.height,
-                            local_opacity, placement.blend)
+                            local_opacity, own_blend or forced_blend)
             continue
         text = movie.texts.get(placement.character)
         if text is not None:
@@ -1365,7 +1395,7 @@ def _draw_display(
             _draw_display(movie, sprite.frames[frame_index], world, canvas, width, height, depth + 1,
                           image_loader, frame_overrides, labels, child_names, hidden, local_opacity,
                           alpha_overrides, only_under, dimmed, focus, stage, layout,
-                          blend_overrides)
+                          blend_overrides, own_blend)
 
 
 def render_frame(data: bytes, width: int = 800, height: int = 600, image_loader=None) -> bytearray:

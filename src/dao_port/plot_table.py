@@ -413,7 +413,8 @@ class JournalState:
                 return
             if has_text:
                 entry = self._find_entry(self.active, definition.resref)
-                if entry is None:
+                newly_added = entry is None
+                if newly_added:
                     entry = JournalEntry(resref=definition.resref)
                     self.active.append(entry)
                 entry.title = definition.name_text or definition.resref
@@ -426,6 +427,10 @@ class JournalState:
                 entry.group_name = definition.parent_plot
                 entry.completed = False
                 entry.updated = True
+                # Journal::UpdateEntry auto-activates the first added quest
+                # when no active plot is selected yet.
+                if newly_added and not self.active_plot:
+                    self.active_plot = definition.resref
         elif plot_types.codex(definition.entry_type) and has_text:
             wanted = definition.resref.lower()
             entry = next((item for item in self.codex if item.resref.lower() == wanted), None)
@@ -605,6 +610,25 @@ class PlotState:
         self.set_stored_bit(words, flag, value)
         self.journal.apply_flag(definition, declared, old, value, self.table.plot_types)
         return True
+
+    def seed_dlc_offer_startup(self) -> bool:
+        """Apply the starting DLC offer quest present in an original new save.
+
+        The Stone Prisoner offer graph defines ``shl000pt_main`` with flag
+        ``SHL_INSTALLED`` (flag 8, journal strref 404370); the original
+        new-game AutoSave has that bit set and lists Sulcher's Pass in the
+        Premium Content group as an active quest.
+        """
+        definition = self.table.find_resref("shl000pt_main")
+        if definition is None:
+            return False
+        if any(entry.resref.lower() == "shl000pt_main"
+               for entry in self.journal.active + self.journal.completed):
+            return False
+        flag = next((item for item in definition.flags if item.name == "SHL_INSTALLED"), None)
+        if flag is None:
+            return False
+        return self.set_flag(definition.guid, flag.flag_id, True)
 
     def set_story_plot(self, guid: str) -> bool:
         found = self._check(guid)

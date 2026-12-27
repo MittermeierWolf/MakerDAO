@@ -166,6 +166,8 @@ def test_journal_and_codex_side_effects_of_plot_flags():
     assert (entry.resref, entry.title, entry.text, entry.parent_plot, entry.area_tag,
             entry.offer_id) == ("quest_one", "Test Quest", "Find the thing", "", "area1",
                                 "offer1")
+    # Journal::UpdateEntry activates the first added quest when none is active.
+    assert state.journal.active_plot == "quest_one"
     assert state.journal.destinations["marker"] == {"questguid"}
     assert state.set_flag("QUESTGUID", 1, True)
     assert state.journal.active == []
@@ -235,6 +237,46 @@ def test_journal_text_lookup_and_conversation_records():
     first, second = state.journal.conversations[0].lines
     assert (first.speaker, first.line, first.is_player) == (300, 301, False)
     assert (second.speaker, second.line, second.is_player) == (0, 302, True)
+
+
+def test_seed_stone_prisoner_offer_startup():
+    table = PlotTable()
+    table.plot_types.rows[1] = PlotType(1, "Quests", False, False)
+    table.plot_types.rows[14] = PlotType(14, "Plot Group", False, False)
+
+    def add_plot(guid: str, resref: str, entry_type: int, name_strref: int,
+                 parent: str = "", flags: tuple[PlotFlag, ...] = ()) -> None:
+        table.entries[guid.lower()] = PlotDefinition(
+            guid=guid, resref=resref, name_strref=name_strref, name_text="",
+            script="", priority=1, entry_type=entry_type, allow_pausing=False,
+            flags_words=(0, 0, 0, 0), flags=flags, parent_plot=parent,
+        )
+        table.by_resref[resref.lower()] = guid.lower()
+
+    add_plot("5A5C0ECE5C1243F0AA6C23F172EEE762", "gwb_plot_group", 14, 395092)
+    add_plot(
+        "83CA726284D348AF92357FBA3C4B63AE", "shl000pt_main", 1, 402878,
+        parent="gwb_plot_group",
+        flags=(
+            PlotFlag(0, "SHL_TALKED_TO_FELIX", 0, 402875, "", False, False, "", ""),
+            PlotFlag(8, "SHL_INSTALLED", 0, 404370, "", False, False, "", ""),
+        ),
+    )
+
+    state = PlotState(table)
+    assert state.seed_dlc_offer_startup() is True
+    entry = state.journal.active[0]
+    assert (entry.resref, entry.title_strref, entry.text_strref, entry.group_name,
+            entry.updated) == ("shl000pt_main", 402878, 404370, "gwb_plot_group", True)
+    assert state.get_flag("83CA726284D348AF92357FBA3C4B63AE", 8) is True
+    assert state.journal.active_plot == "shl000pt_main"
+    assert state.seed_dlc_offer_startup() is False
+    assert len(state.journal.active) == 1
+
+    empty = PlotState(PlotTable())
+    assert empty.seed_dlc_offer_startup() is False
+    assert empty.journal.active == []
+    assert empty.journal.active_plot == ""
 
 
 def test_journal_active_quest_and_read_actions():

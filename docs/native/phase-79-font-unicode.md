@@ -35,6 +35,6 @@
 ## Remaining
 
 - Unread codex highlights and updated/completed subplot bullets landed in
-  phase 80; DLC offer startup / Stone Prisoner active quest remain open
-  journal follow-ups. CJK codepoints are outside the
+  phase 80; bookback.gfx chrome and DLC offer startup landed in phase 81.
+  CJK codepoints are outside the
   selected ranges and game fonts lack them, so they fall back to `?`.

@@ -97,7 +97,9 @@ and hashes in `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`.
 - Protected V2.2 DLC codex entries remain locked placeholders (titles resolve
   only as resRefs; `cp3_credits`/`cp7_credits` stay unread-unlocked only when a
   loaded save lists them). Stone Prisoner's `Premium Content`/`Sulcher's
-  Pass` active quest is not started until DLC offer scripts are supported.
+  Pass` active quest is started by phase 81's DLC offer startup
+  (`shl000pt_main` flag `SHL_INSTALLED`); protected V2.2 codex text stays
+  placeholder.
 - Right-pane long descriptions scroll within their pane; rich markup/styles
-  are rendered since phase 77 (watermark parity beyond the baked base remains
-  open).
+  are rendered since phase 77; the open-book chrome, watermarks and blood
+  timeline are exact journal.gfx/bookback.gfx layers since phase 81.

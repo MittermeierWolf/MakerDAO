@@ -67,8 +67,10 @@ reference showed the retail screen is different:
 
 ## Remaining
 
-- DLC offer startup / Stone Prisoner active quest remains an open journal
-  follow-up; tag-driven rich-text emphasis and styling landed in phase 77
+- DLC offer startup / Stone Prisoner active quest landed in phase 81
+  (`shl000pt_main` `SHL_INSTALLED` -> Premium Content / Sulcher's Pass); the
+  open-book bookback.gfx frame and exact blood timeline also landed there.
+  Tag-driven rich-text emphasis and styling landed in phase 77
   (`docs/native/phase-77-journal-rich-text.md`), and wide UTF-8 FontFace
   glyphs in phase 79. The zoomed retail reference text is plain (no
   underlined links).

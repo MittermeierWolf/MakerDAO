@@ -26,9 +26,12 @@ Atlas regions used by the journal baker (all in `atl_shared_dxt1_00.dds`):
 `dxt1_charrecblood02.dds`, `dxt1_spells_blood3_crp.dds`.
 `journal.gfx` images 15/16 (`bgArt_journalR/L`) are white-matted watermark art
 (mean RGB ~246/243/237); they are meant to be multiplied over the aged
-parchment ground, not drawn opaque. `journal.gfx` does not place the paper
-texture itself on the timeline; the shared atlas paper/fold/blood crops supply
-the aged-page composite seen in the original journal screenshot.
+parchment ground, not drawn opaque. Phase 73 initially filled that ground with
+shared-atlas `paperspice`/`paperfold` crops and manually placed atlas blood
+crops; phase 81 superseded that approximation: `bookback.gfx` frame 25 supplies
+the real open-book pages/cover, and `journal.gfx` sprite 548 (final frame 156)
+supplies the exact two-page blood timeline. See
+`docs/reverse-engineering/phase-81-journal-bookback-and-offer-startup.md`.
 
 ## Engine behaviour (DaoDecomp facts)
 
@@ -111,6 +114,8 @@ the aged-page composite seen in the original journal screenshot.
   `empressletter`, `kcc_credits` (verified category totals/indices against the
   original numbers above). They unlock only if a loaded save has unread codex
   names for them; titles/text remain placeholders until DLC payload support.
+  (Stone Prisoner's readable V2.0 offer startup is implemented in phase 81;
+  the protected V2.2 codex payloads stay opaque.)
 
 ## Journal Scrollbar component (phase 74)
 

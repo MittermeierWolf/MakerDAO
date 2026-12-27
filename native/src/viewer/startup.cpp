@@ -148,6 +148,38 @@ RunPrepareResult prepare_viewer_run(RunPrepareState& state) {
   return {true, 0};
 }
 
+void seed_dlc_offer_startup(const dao::content::PlotTable& plot_table,
+                            dao::content::PlotState& plot_state) {
+  const auto* definition = plot_table.find_resref("shl000pt_main");
+  if (definition == nullptr) {
+    return;
+  }
+  auto has_entry = [&plot_state, definition]() {
+    for (const auto* entries : {&plot_state.journal.active, &plot_state.journal.completed}) {
+      for (const auto& entry : *entries) {
+        if (lower_text(entry.resref) == lower_text(definition->resref)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  if (has_entry()) {
+    return;
+  }
+  const dao::content::PlotFlagDefinition* installed = nullptr;
+  for (const auto& flag : definition->flags) {
+    if (flag.name == "SHL_INSTALLED") {
+      installed = &flag;
+      break;
+    }
+  }
+  if (installed == nullptr) {
+    return;
+  }
+  (void)plot_state.set_flag(definition->guid, installed->flag_id, true, /*call_script=*/false);
+}
+
 void seed_area_starter_journal(const dao::content::PlotTable& plot_table,
                                dao::content::PlotState& plot_state, const std::string& area_name) {
   if (lower_text(area_name) != "bhn100ar_castle_cousland") {
@@ -386,6 +418,9 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
     }
     (void)plot_state->set_flag(definition->guid, 0, true, /*call_script=*/false);
   }
+  // DLC offer startup: an original new game has the Stone Prisoner offer
+  // active from the start (Sulcher's Pass in the Premium Content group).
+  seed_dlc_offer_startup(*plot_table, *plot_state);
   // Human Noble starts in Castle Cousland with the opening journal state
   // already present in the original (see phase 73): active Father's Task and
   // unread codex Highever, Arl Rendon Howe and Duncan. Seed it at area entry

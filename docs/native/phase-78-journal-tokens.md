@@ -32,4 +32,5 @@
   shows plain text (no underlines on Duncan/Dog), so no implementation is
   needed.
 - Unread codex highlights and updated/completed subplot bullets landed in
-  phase 80; DLC offer startup / Stone Prisoner active quest remain open.
+  phase 80; bookback.gfx chrome and DLC offer startup landed in phase 81
+  (journal feature-complete apart from the retired store flow).
