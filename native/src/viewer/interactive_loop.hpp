@@ -3075,8 +3075,39 @@ void run_interactive_event_loop(Context& ctx) {
               const double dx = waypoint[0] - creature->position[0];
               const double dy = waypoint[1] - creature->position[1];
               const double distance = std::hypot(dx, dy);
+              const auto load_servant_clip =
+                  [&](const char* name) -> const dao::world::Animation* {
+                auto cached = ctx.idle_cache.find(name);
+                if (cached == ctx.idle_cache.end()) {
+                  const auto resolution = ctx.manager.resolve(name);
+                  if (resolution.missing()) {
+                    return nullptr;
+                  }
+                  try {
+                    cached = ctx.idle_cache
+                                 .emplace(name, dao::world::parse_ani(
+                                                    dao::content::read_entry_payload(
+                                                        ctx.manager.root() /
+                                                            resolution.winner->container,
+                                                        resolution.winner->name),
+                                                    name))
+                                 .first;
+                  } catch (const std::exception&) {
+                    return nullptr;
+                  }
+                }
+                return &cached->second;
+              };
               if (distance <= 0.30) {
                 ++move.next_waypoint;
+                for (auto& body : ctx.animated_actors) {
+                  if (body != nullptr && lower_text(body->source_tag) == move.tag) {
+                    if (body->idle_clip != nullptr && body->clip != body->idle_clip) {
+                      body->switch_animation_clip(body->idle_clip, 1.0);
+                    }
+                    break;
+                  }
+                }
                 continue;
               }
               const double speed = 1.2;
@@ -3088,8 +3119,15 @@ void run_interactive_event_loop(Context& ctx) {
               const double yaw = std::atan2(-dir_x, dir_y);
               const double half_yaw = 0.5 * yaw;
               creature->orientation = {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)};
+              const dao::world::Animation* walk_clip = load_servant_clip("mov.walkf.ani");
               for (auto& body : ctx.animated_actors) {
                 if (body != nullptr && lower_text(body->source_tag) == move.tag) {
+                  if (body->idle_clip == nullptr) {
+                    body->idle_clip = body->clip;
+                  }
+                  if (walk_clip != nullptr && body->clip != walk_clip) {
+                    body->switch_animation_clip(walk_clip, 1.0);
+                  }
                   body->home_world = Mat4::multiply(
                       y_up_to_z_up(),
                       dao::render::placement_matrix(creature->position, creature->orientation));
@@ -3100,6 +3138,13 @@ void run_interactive_event_loop(Context& ctx) {
             }
             if (cook_agreed && !dog_sniff_started && !ctx.dialogue.active() &&
                 ctx.plot_state->followers.count("gen00fl_dog") == 0) {
+              bool pantry_open_and_settled = false;
+              for (const auto& door : ctx.doors) {
+                if (lower_text(door.tag) == "bhn000ip_door_pantry") {
+                  pantry_open_and_settled = door.open && !door.moving;
+                  break;
+                }
+              }
               dao::world::AreaObject* dog = nullptr;
               for (auto& object : ctx.area.objects) {
                 if (object.kind == "creature" && object.tag.has_value() &&
@@ -3108,9 +3153,9 @@ void run_interactive_event_loop(Context& ctx) {
                   break;
                 }
               }
-              if (dog != nullptr &&
+              if (pantry_open_and_settled && dog != nullptr &&
                   std::hypot(dog->position[0] - ctx.player_x, dog->position[1] - ctx.player_y) <
-                      5.0) {
+                      6.5) {
                 ctx.start_talk_with(*dog);
                 dog_sniff_started = true;
                 std::printf("storage: dog sniff conversation auto-started\n");

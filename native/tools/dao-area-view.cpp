@@ -223,6 +223,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   if (loaded_save.has_value()) {
     dao::world::apply_save_group_hostility(*script_state, *loaded_save);
   }
+  if (runtime_game_state.group_hostility.empty()) {
+    // Retail single-player starts without an IFO GroupMasterlist resource;
+    // use the shipped default row pattern observed in QuickSave_1 (and the
+    // original new-game module masterlist): group1 hostile to 0, group2
+    // hostile to 1. Without this, new-game rats (group1) are not hostile to
+    // the party (group2).
+    runtime_game_state.set_group_hostility(1, 0, true);
+    runtime_game_state.set_group_hostility(2, 1, true);
+    std::printf("script: default GroupMasterlist seeded 2 hostile pairs\n");
+  }
     ResourcesSetupState resources_setup_state{.manager = manager,
                                                .font_path = font_path,
                                                .font_disabled = font_disabled,
