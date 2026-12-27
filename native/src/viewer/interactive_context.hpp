@@ -182,4 +182,12 @@
   X(175, script_objects) \
   X(176, script_state) \
   X(177, formation_side) \
-  X(178, formation_table)
+  X(178, formation_table) \
+  X(179, controlled_start) \
+  X(180, controlled_tag) \
+  X(181, controlled_member) \
+  X(182, hero_x) \
+  X(183, hero_y) \
+  X(184, hero_z) \
+  X(185, hero_yaw) \
+  X(186, hero_moving)

@@ -12,8 +12,7 @@ std::vector<SimInputEvent> parse_sim_input(std::string_view script) {
   while (position < text.size()) {
     const auto comma = text.find(',', position);
     const std::string token =
-        text.substr(position, comma == std::string::npos ? std::string::npos
-                                                        : comma - position);
+        text.substr(position, comma == std::string::npos ? std::string::npos : comma - position);
     const auto first = token.find(':');
     const auto second = token.find(':', first + 1);
     if (first != std::string::npos && second != std::string::npos) {
@@ -37,7 +36,7 @@ std::vector<SimInputEvent> parse_sim_input(std::string_view script) {
       } else if (name == "rmb" || name == "lmb" || name == "mmb") {
         entry.mouse = true;
         entry.button = name == "rmb" ? SDL_BUTTON_RIGHT
-                                      : (name == "lmb" ? SDL_BUTTON_LEFT : SDL_BUTTON_MIDDLE);
+                                     : (name == "lmb" ? SDL_BUTTON_LEFT : SDL_BUTTON_MIDDLE);
       } else if (name.size() == 1) {
         entry.key = static_cast<SDL_Keycode>(static_cast<unsigned char>(name[0]));
       } else {
@@ -60,6 +59,18 @@ std::vector<SimInputEvent> parse_sim_input(std::string_view script) {
           entry.key = SDLK_BACKSPACE;
         } else if (lowered == "tab") {
           entry.key = SDLK_TAB;
+        } else if (lowered == "f1") {
+          entry.key = SDLK_F1;
+        } else if (lowered == "f2") {
+          entry.key = SDLK_F2;
+        } else if (lowered == "f3") {
+          entry.key = SDLK_F3;
+        } else if (lowered == "f4") {
+          entry.key = SDLK_F4;
+        } else if (lowered == "pageup" || lowered == "pgup") {
+          entry.key = SDLK_PAGEUP;
+        } else if (lowered == "pagedown" || lowered == "pgdn") {
+          entry.key = SDLK_PAGEDOWN;
         } else if (lowered == "delete") {
           entry.key = SDLK_DELETE;
         } else {
@@ -83,16 +94,15 @@ int pause_button_at(double sx, double sy) {
   // Resume is depth 63, Save 59, Load 55, Options 51, Profile 47, Exit 37.
   constexpr double kRectY[6] = {216.0, 266.0, 316.0, 366.0, 416.0, 516.0};
   for (int index = 0; index < 6; ++index) {
-    if (sx >= 365.0 && sx <= 659.0 && sy >= kRectY[index] &&
-        sy <= kRectY[index] + 57.0) {
+    if (sx >= 365.0 && sx <= 659.0 && sy >= kRectY[index] && sy <= kRectY[index] + 57.0) {
       return index;
     }
   }
   return -1;
 }
 
-bool stage_from_window(int wx, int wy, int width, int height, SDL_Window* window,
-                       double& sx, double& sy) {
+bool stage_from_window(int wx, int wy, int width, int height, SDL_Window* window, double& sx,
+                       double& sy) {
   int window_width = width;
   int window_height = height;
   if (window != nullptr) {

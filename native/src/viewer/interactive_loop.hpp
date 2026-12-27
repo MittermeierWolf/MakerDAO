@@ -81,6 +81,232 @@ void run_interactive_event_loop(Context& ctx) {
   };
   std::map<const ActorBody*, FollowerNavState> follower_nav;
   constexpr double kFollowerObstacleMargin = 0.05;
+  // Active-party selection (CCParty::SelectPartyMemberIndexMessage /
+  // F1..F4 in keymap.gda): index 0 is the hero; higher indices are the
+  // ordered active party members or, without --party, sorted followers.
+  const auto sorted_follower_tags = [&]() {
+    std::vector<std::string> tags;
+    if (ctx.plot_state != nullptr) {
+      for (const auto& follower : ctx.plot_state->followers) {
+        tags.push_back(lower_text(follower));
+      }
+    }
+    std::sort(tags.begin(), tags.end());
+    return tags;
+  };
+  const auto party_member_count = [&]() -> int {
+    if (!ctx.active_party.empty()) {
+      return static_cast<int>(ctx.active_party.size());
+    }
+    return 1 + static_cast<int>(sorted_follower_tags().size());
+  };
+  const auto member_tag = [&](int index) -> std::string {
+    if (index <= 0) {
+      return lower_text(ctx.player_template);
+    }
+    if (!ctx.active_party.empty()) {
+      if (index < static_cast<int>(ctx.active_party.size())) {
+        return lower_text(ctx.active_party[static_cast<std::size_t>(index)].first);
+      }
+      return {};
+    }
+    const auto tags = sorted_follower_tags();
+    if (index - 1 < static_cast<int>(tags.size())) {
+      return tags[static_cast<std::size_t>(index - 1)];
+    }
+    return {};
+  };
+  const auto member_utc = [&](int index) -> std::string {
+    if (index <= 0 || ctx.active_party.empty() ||
+        index >= static_cast<int>(ctx.active_party.size())) {
+      return {};
+    }
+    std::string utc = lower_text(ctx.active_party[static_cast<std::size_t>(index)].second);
+    if (utc.size() > 4 && utc.substr(utc.size() - 4) == ".utc") {
+      utc.resize(utc.size() - 4);
+    }
+    return utc;
+  };
+  const auto find_member_index = [&](const std::string& spec) -> int {
+    const std::string wanted = lower_text(spec);
+    const std::string hero_tag = lower_text(ctx.player_template);
+    if (wanted == "0" || wanted == "hero" || wanted == "player" || wanted == hero_tag) {
+      return 0;
+    }
+    const int count = party_member_count();
+    for (int member = 1; member < count; ++member) {
+      if (member_tag(member) == wanted || member_utc(member) == wanted) {
+        return member;
+      }
+    }
+    return -1;
+  };
+  const auto release_controlled_follower = [&](const std::string& released_tag) {
+    if (released_tag.empty()) {
+      return;
+    }
+    for (auto& object : ctx.area.objects) {
+      if (object.kind != "creature" || !object.tag.has_value() ||
+          lower_text(*object.tag) != released_tag) {
+        continue;
+      }
+      object.position = {ctx.player_x, ctx.player_y, ctx.player_z};
+      const double half_yaw = 0.5 * ctx.player_yaw;
+      object.orientation = {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)};
+      for (auto& body : ctx.animated_actors) {
+        if (body == nullptr || lower_text(body->source_tag) != released_tag) {
+          continue;
+        }
+        const auto found = follower_nav.find(body.get());
+        if (found != follower_nav.end()) {
+          auto& nav = found->second;
+          if (nav.character) {
+            nav.character->set_position(object.position);
+            for (int settle = 0; settle < 6; ++settle) {
+              nav.character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+            }
+            object.position = nav.character->position();
+          }
+          nav.path.clear();
+          nav.next_waypoint = 0;
+          nav.repath_timer = 0.0;
+          nav.has_planned_goal = false;
+          nav.stuck_timer = 0.0;
+        }
+        body->follower_moving = false;
+        body->follower_running = false;
+        break;
+      }
+      break;
+    }
+  };
+  const auto relocate_walk_body = [&]() {
+    if (!ctx.walk_body || !ctx.walk_body->character) {
+      return;
+    }
+    ctx.walk_body->character->set_position({ctx.player_x, ctx.player_y, ctx.player_z});
+    for (int settle = 0; settle < 8; ++settle) {
+      ctx.walk_body->character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+    }
+    const auto settled = ctx.walk_body->character->position();
+    ctx.player_x = settled[0];
+    ctx.player_y = settled[1];
+    ctx.player_z = settled[2];
+  };
+  const auto switch_controlled_member = [&](int member) -> bool {
+    const int count = party_member_count();
+    if (member < 0 || member >= count) {
+      std::printf("control: no party member index %d (count=%d)\n", member, count);
+      std::fflush(stdout);
+      return false;
+    }
+    if (member == 0) {
+      release_controlled_follower(ctx.controlled_tag);
+      ctx.controlled_tag.clear();
+      ctx.controlled_member = 0;
+      ctx.player_x = ctx.hero_x;
+      ctx.player_y = ctx.hero_y;
+      ctx.player_z = ctx.hero_z;
+      ctx.player_yaw = ctx.hero_yaw;
+      ctx.player_moving = false;
+      ctx.hero_moving = false;
+      relocate_walk_body();
+      std::printf("control: member=0 tag=%s controlled pos=(%.2f,%.2f,%.2f) yaw=%.3f\n",
+                  lower_text(ctx.player_template).c_str(), ctx.player_x, ctx.player_y, ctx.player_z,
+                  ctx.player_yaw);
+      std::fflush(stdout);
+      return true;
+    }
+    const std::string wanted_tag = member_tag(member);
+    const std::string wanted_utc = member_utc(member);
+    dao::world::AreaObject* target = nullptr;
+    for (auto& object : ctx.area.objects) {
+      if (object.kind != "creature") {
+        continue;
+      }
+      if (object.tag.has_value() && lower_text(*object.tag) == wanted_tag) {
+        target = &object;
+        break;
+      }
+      if (target == nullptr && !wanted_utc.empty() && object.template_resref.has_value() &&
+          lower_text(*object.template_resref) == wanted_utc) {
+        target = &object;
+      }
+    }
+    if (target == nullptr) {
+      std::printf("control: member %d '%s' not present in area\n", member, wanted_tag.c_str());
+      std::fflush(stdout);
+      return false;
+    }
+    const std::string target_tag =
+        target->tag.has_value() ? lower_text(*target->tag) : wanted_tag;
+    if (ctx.controlled_tag == target_tag) {
+      std::printf("control: member=%d tag=%s already controlled\n", member,
+                  target_tag.c_str());
+      std::fflush(stdout);
+      return true;
+    }
+    if (ctx.controlled_tag.empty()) {
+      ctx.hero_x = ctx.player_x;
+      ctx.hero_y = ctx.player_y;
+      ctx.hero_z = ctx.player_z;
+      ctx.hero_yaw = ctx.player_yaw;
+    } else {
+      release_controlled_follower(ctx.controlled_tag);
+    }
+    if (ctx.plot_state != nullptr) {
+      ctx.plot_state->followers.insert(target_tag);
+    }
+    ctx.controlled_tag = target_tag;
+    ctx.controlled_member = member;
+    ctx.player_x = target->position[0];
+    ctx.player_y = target->position[1];
+    ctx.player_z = target->position[2];
+    ctx.player_yaw = 2.0 * std::atan2(target->orientation[2], target->orientation[3]);
+    ctx.player_moving = false;
+    ctx.hero_moving = false;
+    relocate_walk_body();
+    for (auto& body : ctx.animated_actors) {
+      if (body == nullptr || lower_text(body->source_tag) != target_tag) {
+        continue;
+      }
+      const auto found = follower_nav.find(body.get());
+      if (found != follower_nav.end() && found->second.character) {
+        found->second.character->set_position(target->position);
+        for (int settle = 0; settle < 6; ++settle) {
+          found->second.character->move({0.0, 0.0, 0.0}, 0.0, 1.0 / 60.0);
+        }
+        target->position = found->second.character->position();
+        found->second.path.clear();
+        found->second.next_waypoint = 0;
+        found->second.has_planned_goal = false;
+      }
+      body->follower_moving = false;
+      body->follower_running = false;
+      break;
+    }
+    std::printf("control: member=%d tag=%s controlled pos=(%.2f,%.2f,%.2f) yaw=%.3f\n",
+                member, target_tag.c_str(), ctx.player_x, ctx.player_y, ctx.player_z,
+                ctx.player_yaw);
+    std::fflush(stdout);
+    return true;
+  };
+  if (!ctx.controlled_start.empty()) {
+    int member = -1;
+    const std::string& start = ctx.controlled_start;
+    if (std::all_of(start.begin(), start.end(),
+                    [](unsigned char c) { return std::isdigit(c) != 0; })) {
+      member = std::stoi(start);
+    } else {
+      member = find_member_index(start);
+    }
+    if (member >= 0) {
+      switch_controlled_member(member);
+    } else {
+      std::printf("control: unknown starting member '%s'\n", start.c_str());
+      std::fflush(stdout);
+    }
+  }
       while (ctx.running && (ctx.frames <= 0 || ctx.frame < ctx.frames)) {
         if (ctx.script_cut_advance_pending) {
           ctx.script_cut_advance_pending = false;
@@ -747,6 +973,26 @@ void run_interactive_event_loop(Context& ctx) {
                   }
                 }
                 break;
+              case SDLK_F1:
+              case SDLK_F2:
+              case SDLK_F3:
+              case SDLK_F4:
+                if (down_state && !event.key.repeat && !conversation_locked) {
+                  switch_controlled_member(static_cast<int>(sym - SDLK_F1));
+                }
+                break;
+              case SDLK_PAGEUP:
+              case SDLK_PAGEDOWN:
+                if (down_state && !event.key.repeat && !conversation_locked &&
+                    !ctx.game_menu.active()) {
+                  const int count = party_member_count();
+                  if (count > 0) {
+                    const int step = sym == SDLK_PAGEUP ? -1 : 1;
+                    const int next = ((ctx.controlled_member + step) % count + count) % count;
+                    switch_controlled_member(next);
+                  }
+                }
+                break;
               case SDLK_1:
               case SDLK_2:
               case SDLK_3:
@@ -1061,10 +1307,15 @@ void run_interactive_event_loop(Context& ctx) {
               actor->advance_animation(dt);
             }
             if (ctx.player_body.active) {
-              const double half_yaw = 0.5 * ctx.player_yaw;
-              ctx.player_body.set_pose({ctx.player_x, ctx.player_y, ctx.player_z},
+              const double body_x = ctx.controlled_tag.empty() ? ctx.player_x : ctx.hero_x;
+              const double body_y = ctx.controlled_tag.empty() ? ctx.player_y : ctx.hero_y;
+              const double body_z = ctx.controlled_tag.empty() ? ctx.player_z : ctx.hero_z;
+              const double body_yaw = ctx.controlled_tag.empty() ? ctx.player_yaw : ctx.hero_yaw;
+              const double half_yaw = 0.5 * body_yaw;
+              ctx.player_body.set_pose({body_x, body_y, body_z},
                                    {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)});
-              ctx.player_body.advance_animation(dt, false, ctx.jogging);
+              ctx.player_body.advance_animation(
+                  dt, ctx.controlled_tag.empty() ? false : ctx.hero_moving, ctx.jogging);
             }
             const auto pose = ctx.dialogue_camera_pose();
             eye_render = {pose[0], pose[2], -pose[1]};
@@ -1550,6 +1801,63 @@ void run_interactive_event_loop(Context& ctx) {
               }
             }
           }
+          if (ctx.controlled_tag.empty()) {
+            ctx.hero_x = ctx.player_x;
+            ctx.hero_y = ctx.player_y;
+            ctx.hero_z = ctx.player_z;
+            ctx.hero_yaw = ctx.player_yaw;
+            ctx.hero_moving = ctx.player_moving;
+          } else {
+            // Drive the selected party member's placed creature with the walk
+            // capsule; the former leader becomes a formation follower.
+            const double half_yaw = 0.5 * ctx.player_yaw;
+            for (auto& object : ctx.area.objects) {
+              if (object.kind == "creature" && object.tag.has_value() &&
+                  lower_text(*object.tag) == ctx.controlled_tag) {
+                object.position = {ctx.player_x, ctx.player_y, ctx.player_z};
+                object.orientation = {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)};
+                break;
+              }
+            }
+            const int active_count = std::max(party_member_count(), ctx.controlled_member + 1);
+            const int hero_slot =
+                dao::world::follower_formation_slot(0, ctx.controlled_member, active_count);
+            const std::array<double, 2> leader_pos{ctx.player_x, ctx.player_y};
+            std::array<double, 2> hero_target{ctx.hero_x, ctx.hero_y};
+            if (const auto slot_position = dao::world::formation_slot_position(
+                    leader_pos, ctx.player_yaw, hero_slot, ctx.formation_table, ctx.formation_side)) {
+              hero_target = *slot_position;
+              if (ctx.navigation && !ctx.navigation->is_walkable(hero_target[0], hero_target[1])) {
+                if (const auto snapped = nearest_walkable_nav_point(
+                        *ctx.navigation, hero_target[0], hero_target[1], 4)) {
+                  hero_target = *snapped;
+                }
+              }
+            }
+            const double hero_distance =
+                std::hypot(hero_target[0] - ctx.hero_x, hero_target[1] - ctx.hero_y);
+            const bool hero_should_move =
+                hero_distance > (ctx.hero_moving ? 0.25 : 0.55);
+            if (hero_should_move && hero_distance > 1e-4) {
+              const double hero_speed = ctx.jogging ? ctx.player_body.jog_speed
+                                                    : ctx.player_body.walk_speed;
+              const double step = std::min(hero_distance, hero_speed * dt);
+              const double dir_x = (hero_target[0] - ctx.hero_x) / hero_distance;
+              const double dir_y = (hero_target[1] - ctx.hero_y) / hero_distance;
+              const double next_x = ctx.hero_x + dir_x * step;
+              const double next_y = ctx.hero_y + dir_y * step;
+              if (!ctx.navigation || ctx.navigation->is_walkable(next_x, next_y)) {
+                ctx.hero_x = next_x;
+                ctx.hero_y = next_y;
+                ctx.hero_yaw = std::atan2(-dir_x, dir_y);
+                ctx.hero_moving = true;
+              } else {
+                ctx.hero_moving = false;
+              }
+            } else {
+              ctx.hero_moving = false;
+            }
+          }
           // Companions the running scripts put into the party follow the hero
           // in the area: keep each follower body about two metres behind the
           // player instead of staying frozen at its placed spot.
@@ -1598,6 +1906,41 @@ void run_interactive_event_loop(Context& ctx) {
                   body->idle_clip = body->clip;
                   body->walk_clip = load_follower_clip("mov.walkf.ani");
                   body->run_clip = load_follower_clip("mov.runf.ani");
+                }
+                if (!ctx.controlled_tag.empty() && tag == ctx.controlled_tag) {
+                  FollowerNavState& nav = follower_nav[body.get()];
+                  if (nav.character) {
+                    nav.character->set_position(object.position);
+                  }
+                  nav.path.clear();
+                  nav.next_waypoint = 0;
+                  nav.repath_timer = 0.0;
+                  nav.has_planned_goal = false;
+                  nav.stuck_timer = 0.0;
+                  nav.blocked_cooldown = 0.0;
+                  body->home_world = Mat4::multiply(
+                      y_up_to_z_up(),
+                      dao::render::placement_matrix(object.position, object.orientation));
+                  body->world = body->home_world;
+                  if (ctx.player_moving) {
+                    const dao::world::Animation* wanted =
+                        ctx.jogging ? body->run_clip : body->walk_clip;
+                    if (wanted == nullptr) {
+                      wanted = body->walk_clip != nullptr ? body->walk_clip : body->run_clip;
+                    }
+                    if (wanted != nullptr) {
+                      body->switch_animation_clip(
+                          wanted, ctx.jogging ? ctx.player_body.jog_animation_rate
+                                              : ctx.player_body.walk_animation_rate);
+                    }
+                  } else {
+                    body->follower_running = false;
+                    if (body->idle_clip != nullptr && body->clip != body->idle_clip) {
+                      body->switch_animation_clip(body->idle_clip, 1.0);
+                    }
+                  }
+                  body->follower_moving = ctx.player_moving;
+                  break;
                 }
                 FollowerNavState& nav = follower_nav[body.get()];
                 if (nav.formation_slot < 0) {
@@ -2200,14 +2543,19 @@ void run_interactive_event_loop(Context& ctx) {
             }
           }
           if (ctx.player_body.active) {
-            const double half_yaw = 0.5 * ctx.player_yaw;
-            ctx.player_body.set_pose({ctx.player_x, ctx.player_y, ctx.player_z},
+            const double body_x = ctx.controlled_tag.empty() ? ctx.player_x : ctx.hero_x;
+            const double body_y = ctx.controlled_tag.empty() ? ctx.player_y : ctx.hero_y;
+            const double body_z = ctx.controlled_tag.empty() ? ctx.player_z : ctx.hero_z;
+            const double body_yaw = ctx.controlled_tag.empty() ? ctx.player_yaw : ctx.hero_yaw;
+            const double half_yaw = 0.5 * body_yaw;
+            ctx.player_body.set_pose({body_x, body_y, body_z},
                                  {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)});
           }
           // Area (x, y, z) -> render (x, z, -y); look a little above the feet.
           const std::array<double, 3> walk_target{ctx.player_x, ctx.player_z + 1.5, -ctx.player_y};
           const double follow_distance = std::max(2.0, static_cast<double>(ctx.distance));
-          ctx.player_body.advance_animation(dt, ctx.player_moving, ctx.jogging);
+          ctx.player_body.advance_animation(
+              dt, ctx.controlled_tag.empty() ? ctx.player_moving : ctx.hero_moving, ctx.jogging);
           // Walk-mode camera collision: keep the original third-person orbit,
           // but do not let the eye pass into walls/floor/roof. Cast a ray from
           // the player's head to the desired eye in the same Jolt world the

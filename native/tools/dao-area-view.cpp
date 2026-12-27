@@ -132,6 +132,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& party_slot_overrides = options.party_slot_overrides;
   auto& formation_side = options.formation_side;
   auto& formation_table = options.formation_table;
+  auto& controlled_start = options.controlled_start;
   auto& requested_owner = options.requested_owner;
   auto& player_template = options.player_template;
   auto& player_morph = options.player_morph;
@@ -1026,6 +1027,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       double player_z = player_start[2];
       double player_yaw = spawn_yaw;
       bool player_moving = false;
+      double hero_x = player_x;
+      double hero_y = player_y;
+      double hero_z = player_z;
+      double hero_yaw = player_yaw;
+      bool hero_moving = false;
+      std::string controlled_tag;
+      int controlled_member = 0;
       // The original game jogs by default; Keypad / toggles between walk and jog.
       bool jogging = true;
       double cam_yaw = yaw_angle;

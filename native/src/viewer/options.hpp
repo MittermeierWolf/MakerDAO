@@ -122,6 +122,9 @@ struct ViewerOptions {
   // arrival, tight1, tight2 or tight3 table (walk is the default).
   int formation_side = 1;
   dao::world::PartyFormationTable formation_table = dao::world::PartyFormationTable::walk;
+  // ``--controlled <tag|slot0..3>`` starts with that active-party member
+  // selected (0/absent = the hero). F1..F4 switch at runtime.
+  std::string controlled_start;
   // ``--owner <tag|utc>`` resolves the conversation owner explicitly (tag of
   // an area creature, else a .utc template); empty keeps the nearest-creature
   // fallback when the conversation owner is not available.
