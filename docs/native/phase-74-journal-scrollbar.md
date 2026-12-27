@@ -39,10 +39,10 @@
 
 ## Remaining journal follow-ups
 
-- Coloured updated/completed bullets and double-click activation/filter-
-  sorting remain open (rich markup emphasis landed in phase 77, name tokens in
-  phase 78, UTF-8/wide FontFace glyphs in phase 79; the retail DLC screenshot
-  has no underlined links).
+- Double-click activation/filter-sorting remain open (rich markup emphasis
+  landed in phase 77, name tokens in phase 78, UTF-8/wide FontFace glyphs in
+  phase 79, codex unread highlights and updated/completed subplot bullets in
+  phase 80; the retail DLC screenshot has no underlined links).
 - Content tab is done as the retail Active Content list + OfferDetails
   thumbnail/details layout in phase 76 (`phase-76-journal-content-layout.md`);
   store purchase/download/refresh and Add Points/Buy Content flow remain out

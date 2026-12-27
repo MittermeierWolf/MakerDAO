@@ -818,6 +818,7 @@ void run_interactive_event_loop(Context& ctx) {
         const double real_dt = dt;
         ctx.ui_time_seconds += real_dt;
         ctx.game_menu.time_seconds = ctx.ui_time_seconds;
+        ctx.journal_state.time_seconds = ctx.ui_time_seconds;
         if (ctx.game_menu.active()) {
           // Clear any relative camera-look mode left over from gameplay;
           // the menus use the absolute cursor delivered in event coords.

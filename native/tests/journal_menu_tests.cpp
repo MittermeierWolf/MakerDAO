@@ -87,6 +87,7 @@ void populate(Fixture& fixture) {
   first.title = "Quest A";
   first.text = "Do A";
   first.group_name = "group_a";
+  first.parent_plot = "group_a";
   first.updated = true;
   JournalEntry second;
   second.resref = "quest_b";
@@ -130,6 +131,7 @@ void test_builder_populates_tabs_and_selection(const Fixture& fixture) {
   CHECK(quests[0].kind == JournalListRow::Kind::QuestGroup);
   CHECK(quests[0].label == "Main Group");
   CHECK(quests[1].kind == JournalListRow::Kind::QuestEntry);
+  CHECK(quests[1].parent_plot == "group_a");
   CHECK(quests[1].updated);
   CHECK(quests[1].active);
   CHECK(state.selected[0] == 1);  // active quest is the default selection

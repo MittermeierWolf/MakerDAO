@@ -46,5 +46,6 @@
   with no underlines, so none are needed.
 - `<FirstName/>`/`<DogName/>` token substitution landed in phase 78
   (`docs/native/phase-78-journal-tokens.md`); UTF-8 FontFace glyph coverage
-  landed in phase 79 (`docs/native/phase-79-font-unicode.md`); coloured
-  updated/completed bullets and DLC offer startup remain open.
+  landed in phase 79 (`docs/native/phase-79-font-unicode.md`); codex unread
+  highlights and updated/completed subplot bullets landed in phase 80; DLC
+  offer startup remains open.

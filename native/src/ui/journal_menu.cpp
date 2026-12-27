@@ -26,6 +26,9 @@ constexpr std::uint8_t kGold[4] = {206, 184, 116, 255};  // #ceb874 header + but
 constexpr std::uint8_t kGoldDim[4] = {132, 120, 92, 255};
 constexpr std::uint8_t kWhite[4] = {255, 255, 255, 255};
 constexpr std::uint8_t kEnabledRed[4] = {156, 30, 24, 255};  // "Enabled" status
+// journal.gfx ColorDefines.JOURNAL_TEXT_UPDATED / JOURNAL_TEXT_COMPLETE.
+constexpr std::uint8_t kUpdatedInk[4] = {112, 46, 1, 255};   // #702e01 subplot update
+constexpr std::uint8_t kCompleteInk[4] = {69, 69, 69, 255};  // #454545 subplot done
 
 constexpr double kRowX = 94.0;
 constexpr double kRowWidth = 369.0;
@@ -774,6 +777,145 @@ std::string row_title(const JournalListRow& row) {
   return row.title.empty() ? row.label : row.title;
 }
 
+// ParentPlot/ChildPlot/GrandchildPlot right-pane description rules from
+// journal.gfx: the selected quest's own body has no bullet; nested child and
+// grandchild plots sit in a 55 px row with a 59x54 state bullet at x=0/x=30,
+// text indented 40/70 px (DefineEditText LeftMargin), 13/12 pt body fonts.
+constexpr double kSubplotChildIndent = 40.0;
+constexpr double kSubplotGrandchildIndent = 70.0;
+constexpr double kSubplotChildBulletX = 0.0;
+constexpr double kSubplotGrandchildBulletX = 30.0;
+constexpr double kSubplotBulletY = -7.0;
+constexpr double kSubplotIconHeight = 55.0;
+constexpr double kSubplotSpacing = 4.0;
+
+struct QuestDescriptionBlock {
+  const JournalListRow* row = nullptr;
+  int depth = 0;
+  const FontFace* face = nullptr;
+  double top = 0.0;
+  double height = 0.0;
+  double text_x = 0.0;
+  double bullet_x = 0.0;
+  std::vector<RichTextLine> lines;
+};
+
+struct QuestDescriptionLayout {
+  std::vector<QuestDescriptionBlock> blocks;
+  double content_height = 0.0;
+  int base_line_height = 18;
+};
+
+QuestDescriptionLayout build_quest_description_layout(const JournalMenuState& state,
+                                                      std::size_t selected_index,
+                                                      const FontFace* body14,
+                                                      const FontFace* body13,
+                                                      const FontFace* body12) {
+  QuestDescriptionLayout layout;
+  if (body14 != nullptr) {
+    layout.base_line_height = std::max(12, body14->line_height());
+  }
+  if (state.tab != JournalTab::CurrentQuests && state.tab != JournalTab::CompletedQuests) {
+    return layout;
+  }
+  const auto& rows = state.lists[static_cast<std::size_t>(state.tab)];
+  if (selected_index >= rows.size() ||
+      rows[selected_index].kind != JournalListRow::Kind::QuestEntry) {
+    return layout;
+  }
+  const FontFace* parent_face = body14;
+  if (parent_face == nullptr) {
+    return layout;
+  }
+  const auto body_face = [&](int depth) -> const FontFace* {
+    if (depth == 1 && body13 != nullptr) {
+      return body13;
+    }
+    if (depth == 2 && body12 != nullptr) {
+      return body12;
+    }
+    return parent_face;
+  };
+  double cursor = kDescriptionY;
+  const auto append_block = [&](const JournalListRow& row, int depth) {
+    if (row.description.empty()) {
+      return;
+    }
+    const FontFace* face = body_face(depth);
+    const double text_x =
+        depth == 0 ? 0.0 : (depth == 1 ? kSubplotChildIndent : kSubplotGrandchildIndent);
+    const double bullet_x =
+        depth == 1 ? kSubplotChildBulletX : (depth == 2 ? kSubplotGrandchildBulletX : 0.0);
+    const int wrap_width = std::max(40, static_cast<int>(std::lround(kDescriptionW - text_x)));
+    const RichText rich = parse_rich_text(row.description);
+    QuestDescriptionBlock block;
+    block.row = &row;
+    block.depth = depth;
+    block.face = face;
+    block.text_x = text_x;
+    block.bullet_x = bullet_x;
+    block.lines = wrap_rich_text(*face, rich, wrap_width);
+    if (block.lines.empty()) {
+      return;
+    }
+    const int line_height = std::max(12, face->line_height());
+    block.top = cursor;
+    block.height = static_cast<double>(block.lines.size()) * line_height;
+    if (depth > 0) {
+      block.height = std::max(kSubplotIconHeight, block.height + 2.0);
+    }
+    cursor = block.top + block.height + kSubplotSpacing;
+    layout.blocks.push_back(std::move(block));
+  };
+
+  const JournalListRow& parent = rows[selected_index];
+  append_block(parent, 0);
+  std::set<std::string> seen;
+  seen.insert(lower_ascii(parent.resref));
+  const auto add_children = [&](auto&& self, std::string_view parent_resref, int depth) -> void {
+    if (depth > 2) {
+      return;
+    }
+    const std::string wanted = lower_ascii(std::string(parent_resref));
+    if (wanted.empty()) {
+      return;
+    }
+    for (const auto& row : rows) {
+      if (row.kind != JournalListRow::Kind::QuestEntry || row.resref.empty()) {
+        continue;
+      }
+      if (lower_ascii(row.parent_plot) != wanted) {
+        continue;
+      }
+      const std::string key = lower_ascii(row.resref);
+      if (!seen.insert(key).second) {
+        continue;
+      }
+      append_block(row, depth);
+      self(self, row.resref, depth + 1);
+    }
+  };
+  add_children(add_children, parent.resref, 1);
+  if (!layout.blocks.empty()) {
+    layout.content_height =
+        std::max(0.0, layout.blocks.back().top + layout.blocks.back().height - kDescriptionY);
+  }
+  return layout;
+}
+
+bool group_has_updated_children(const std::vector<JournalListRow>& rows, std::size_t header_index) {
+  if (header_index >= rows.size() || !rows[header_index].is_group()) {
+    return false;
+  }
+  const std::string& key = rows[header_index].key;
+  for (const auto& row : rows) {
+    if (!row.is_group() && row.key == key && (row.updated || row.unread)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 std::string row_description(const JournalListRow& row) {
   if (row.kind == JournalListRow::Kind::QuestGroup ||
       row.kind == JournalListRow::Kind::CodexGroup) {
@@ -800,7 +942,11 @@ void JournalMenuArt::load(const std::filesystem::path& directory) {
   row_selected = load_image_file(directory / "journal_row_selected");
   codex_entry_normal = load_image_file(directory / "journal_codex_entry_normal");
   codex_entry_disabled = load_image_file(directory / "journal_codex_entry_disabled");
-  codex_entry_selected = load_image_file(directory / "journal_codex_entry_selected");
+  codex_entry_glow = load_image_file(directory / "journal_codex_entry_glow");
+  codex_entry_brackets = load_image_file(directory / "journal_codex_entry_brackets");
+  quest_bullet_updated = load_image_file(directory / "journal_quest_bullet_updated");
+  quest_bullet_completed = load_image_file(directory / "journal_quest_bullet_completed");
+  quest_bullet_active = load_image_file(directory / "journal_quest_bullet_active");
   active_ornament = load_image_file(directory / "journal_active_ornament");
   scroll_arrow_up = load_image_file(directory / "journal_scroll_arrow_up");
   scroll_arrow_down = load_image_file(directory / "journal_scroll_arrow_down");
@@ -1082,6 +1228,8 @@ struct JournalMenuRenderer::Impl {
   std::unique_ptr<FontFace> title14;
   std::unique_ptr<FontFace> body18;
   std::unique_ptr<FontFace> body14;
+  std::unique_ptr<FontFace> body13;
+  std::unique_ptr<FontFace> body12;
   const dao::content::ResourceManager* manager = nullptr;
   std::map<std::string, JournalMenuImage> content_images;
   bool art_ready = false;
@@ -1098,6 +1246,8 @@ JournalMenuRenderer::JournalMenuRenderer(const std::filesystem::path& art_direct
   impl_->title14 = load_ui_font(manager, "nogard.ttf", 14, true);
   impl_->body18 = load_ui_font(manager, "nogard_text.ttf", 18, false);
   impl_->body14 = load_ui_font(manager, "nogard_text.ttf", 14, false);
+  impl_->body13 = load_ui_font(manager, "nogard_text.ttf", 13, false);
+  impl_->body12 = load_ui_font(manager, "nogard_text.ttf", 12, false);
 }
 
 JournalMenuRenderer::~JournalMenuRenderer() = default;
@@ -1210,7 +1360,9 @@ void JournalMenuRenderer::render(
     if (laid.kind == JournalListRow::Kind::QuestGroup ||
         laid.kind == JournalListRow::Kind::CodexGroup ||
         laid.kind == JournalListRow::Kind::ContentGroup) {
-      const auto& header = (is_hovered || is_selected) ? art.group_hover : art.group_normal;
+      const bool group_updated = group_has_updated_children(rows, laid.index);
+      const auto& header =
+          (is_hovered || is_selected || group_updated) ? art.group_hover : art.group_normal;
       if (header.valid()) {
         blit(canvas, width, height, px(laid.x), py(row_y), ps(header.width), ps(header.height),
              header, 1.0, &list_clip);
@@ -1291,12 +1443,8 @@ void JournalMenuRenderer::render(
     }
 
     if (row.kind == JournalListRow::Kind::CodexEntry) {
-      const JournalMenuImage* icon = &art.codex_entry_normal;
-      if (row.locked) {
-        icon = &art.codex_entry_disabled;
-      } else if (is_selected || is_hovered) {
-        icon = &art.codex_entry_selected;
-      }
+      const JournalMenuImage* icon =
+          row.locked ? &art.codex_entry_disabled : &art.codex_entry_normal;
       if (icon != nullptr && icon->valid()) {
         blit(canvas, width, height, px(laid.x), py(row_y), ps(laid.w), ps(laid.h), *icon, 1.0,
              &list_clip);
@@ -1308,6 +1456,26 @@ void JournalMenuRenderer::render(
                         &list_clip);
           }
         }
+      }
+      if (!row.locked && (row.updated || row.unread) && art.codex_entry_glow.valid()) {
+        // CodexEntry.Highlight_mc: the 60-frame alpha triangle pulse in
+        // journal.gfx (frames 0..29 fade up, 30..59 down).
+        const double cycle = std::fmod(std::max(0.0, state.time_seconds) * 30.0, 60.0);
+        const int frame = static_cast<int>(std::floor(cycle));
+        const double pulse = frame <= 29 ? static_cast<double>(frame) / 29.0
+                                         : static_cast<double>(59 - frame) / 29.0;
+        if (pulse > 0.0) {
+          blit(canvas, width, height, px(laid.x - 6.0), py(row_y - 6.0),
+               ps(art.codex_entry_glow.width), ps(art.codex_entry_glow.height),
+               art.codex_entry_glow, pulse, &list_clip);
+        }
+      }
+      if (!row.locked && is_selected && art.codex_entry_brackets.valid()) {
+        // CodexEntry.Down_mc (journal_IF7.dds) is the selected-state frame;
+        // it sits (-8,-8) around the page.
+        blit(canvas, width, height, px(laid.x - 8.0), py(row_y - 8.0),
+             ps(art.codex_entry_brackets.width), ps(art.codex_entry_brackets.height),
+             art.codex_entry_brackets, 1.0, &list_clip);
       }
       if (!row.locked && !row.index_label.empty() && impl_->body18) {
         const int width_px = impl_->body18->text_width(row.index_label);
@@ -1476,25 +1644,84 @@ void JournalMenuRenderer::render(
       }
     }
     if (selected_row != nullptr && impl_->body14) {
-      const std::string description = row_description(*selected_row);
-      if (!description.empty()) {
-        const RichText rich = parse_rich_text(description);
-        const auto lines = wrap_rich_text(*impl_->body14, rich, ps(kDescriptionW));
-        const int line_height =
-            std::max(ps(12.0), ps(static_cast<double>(impl_->body14->line_height())));
-        const int visible_lines = std::max(1, ps(kDescriptionH) / std::max(1, line_height));
-        description_max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
-        const int first_line = std::max(0, state.description_scroll);
-        for (std::size_t index = static_cast<std::size_t>(first_line); index < lines.size();
-             ++index) {
-          const int line_row = static_cast<int>(index) - first_line;
-          const int top = py(kDescriptionY) + line_row * line_height;
-          if (top >= py(kDescriptionY) + ps(kDescriptionH)) {
-            break;
+      if (state.tab == JournalTab::CurrentQuests || state.tab == JournalTab::CompletedQuests) {
+        const std::size_t selected_index = state.selected[static_cast<std::size_t>(state.tab)];
+        const QuestDescriptionLayout desc_layout = build_quest_description_layout(
+            state, selected_index, impl_->body14.get(), impl_->body13.get(), impl_->body12.get());
+        const double scroll_offset =
+            static_cast<double>(state.description_scroll * desc_layout.base_line_height);
+        description_max_scroll =
+            desc_layout.content_height > kDescriptionH
+                ? static_cast<int>(
+                      std::ceil((desc_layout.content_height - kDescriptionH) /
+                                static_cast<double>(std::max(1, desc_layout.base_line_height))))
+                : 0;
+        for (const auto& block : desc_layout.blocks) {
+          if (block.row == nullptr || block.face == nullptr) {
+            continue;
           }
-          draw_rich_line(canvas, width, height, *impl_->body14, lines[index], px(kDescriptionX),
-                         top + ps(impl_->body14->ascent()), kInk, 1.0, &desc_clip,
-                         ps(kDescriptionW));
+          const double block_top = block.top - scroll_offset;
+          if (block_top >= kDescriptionY + kDescriptionH ||
+              block_top + block.height <= kDescriptionY) {
+            continue;
+          }
+          const std::uint8_t* colour = kInk;
+          if (block.depth > 0) {
+            if (block.row->completed) {
+              colour = kCompleteInk;
+            } else if (block.row->updated) {
+              colour = kUpdatedInk;
+            }
+            const JournalMenuImage* bullet = nullptr;
+            if (block.row->completed) {
+              bullet = &art.quest_bullet_completed;
+            } else if (block.row->updated) {
+              bullet = &art.quest_bullet_updated;
+            } else {
+              bullet = &art.quest_bullet_active;
+            }
+            if (bullet != nullptr && bullet->valid()) {
+              blit(canvas, width, height, px(kDescriptionX + block.bullet_x),
+                   py(block.top + kSubplotBulletY - scroll_offset), ps(bullet->width),
+                   ps(bullet->height), *bullet, 1.0, &desc_clip);
+            }
+          }
+          const int line_height = std::max(12, block.face->line_height());
+          for (std::size_t index = 0; index < block.lines.size(); ++index) {
+            const double line_top = block_top + static_cast<double>(index) * line_height;
+            if (line_top >= kDescriptionY + kDescriptionH) {
+              break;
+            }
+            if (line_top + line_height <= kDescriptionY) {
+              continue;
+            }
+            draw_rich_line(canvas, width, height, *block.face, block.lines[index],
+                           px(kDescriptionX + block.text_x),
+                           py(line_top) + ps(block.face->ascent()), colour, 1.0, &desc_clip,
+                           ps(kDescriptionW - block.text_x));
+          }
+        }
+      } else {
+        const std::string description = row_description(*selected_row);
+        if (!description.empty()) {
+          const RichText rich = parse_rich_text(description);
+          const auto lines = wrap_rich_text(*impl_->body14, rich, ps(kDescriptionW));
+          const int line_height =
+              std::max(ps(12.0), ps(static_cast<double>(impl_->body14->line_height())));
+          const int visible_lines = std::max(1, ps(kDescriptionH) / std::max(1, line_height));
+          description_max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
+          const int first_line = std::max(0, state.description_scroll);
+          for (std::size_t index = static_cast<std::size_t>(first_line); index < lines.size();
+               ++index) {
+            const int line_row = static_cast<int>(index) - first_line;
+            const int top = py(kDescriptionY) + line_row * line_height;
+            if (top >= py(kDescriptionY) + ps(kDescriptionH)) {
+              break;
+            }
+            draw_rich_line(canvas, width, height, *impl_->body14, lines[index], px(kDescriptionX),
+                           top + ps(impl_->body14->ascent()), kInk, 1.0, &desc_clip,
+                           ps(kDescriptionW));
+          }
         }
       }
     }
@@ -1693,15 +1920,25 @@ void JournalMenuRenderer::scroll_description(JournalMenuState& state, int delta_
   }
   const std::string description = selected->description;
   int max_scroll = 0;
-  if (!description.empty() && impl_ != nullptr && impl_->body14) {
-    if (state.tab == JournalTab::Content && selected->kind == JournalListRow::Kind::ContentEntry) {
+  if (impl_ != nullptr && impl_->body14) {
+    if (state.tab == JournalTab::Content && selected->kind == JournalListRow::Kind::ContentEntry &&
+        !description.empty()) {
       const auto lines =
           wrap_content_lines(*impl_->body14, description, static_cast<int>(kContentDescriptionW));
       const int line_height = std::max(12, impl_->body14->line_height());
       const int visible_lines =
           std::max(1, static_cast<int>(kContentDescriptionH) / std::max(1, line_height));
       max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
-    } else {
+    } else if (state.tab == JournalTab::CurrentQuests || state.tab == JournalTab::CompletedQuests) {
+      const std::size_t selected_index = state.selected[static_cast<std::size_t>(state.tab)];
+      const QuestDescriptionLayout layout = build_quest_description_layout(
+          state, selected_index, impl_->body14.get(), impl_->body13.get(), impl_->body12.get());
+      const int line_height = std::max(12, layout.base_line_height);
+      if (layout.content_height > kDescriptionH) {
+        max_scroll = static_cast<int>(
+            std::ceil((layout.content_height - kDescriptionH) / static_cast<double>(line_height)));
+      }
+    } else if (!description.empty()) {
       const RichText rich = parse_rich_text(description);
       const auto lines =
           wrap_rich_text(*impl_->body14, rich, static_cast<int>(std::lround(kDescriptionW)));

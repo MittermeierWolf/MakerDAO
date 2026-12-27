@@ -385,17 +385,23 @@ def main(argv: list[str] | None = None) -> int:
         53,
         "journal.gfx CodexEntry_disable",
     )
-    # Highlight_mc (246) frame 1 contains a 60-frame glow tween (245); frame
-    # 29 is its full-opacity peak, so use that as the selected tile state.
-    save(
-        "journal_codex_entry_selected",
-        render_sprite(
-            movie, loader, 250, 40, 53, overrides={246: 1, 245: 29}, hidden={"TextField"}
-        ),
-        40,
-        53,
-        "journal.gfx CodexEntry highlight",
-    )
+    # Highlight_mc (246) frame 1 contains the 60-frame alpha-pulse glow
+    # (journal_IF3.dds) that marks an unread/updated codex entry. Down_mc
+    # (249) is the selected-state corner-bracket frame (journal_IF7.dds).
+    # The templates draw the glow at (-6,-6) and the brackets at (-8,-8)
+    # relative to the 40x53 page tile.
+    for name, resource in (
+        ("journal_codex_entry_glow", "journal_IF3.dds"),
+        ("journal_codex_entry_brackets", "journal_IF7.dds"),
+        ("journal_quest_bullet_updated", "inventory_I1C5.dds"),
+        ("journal_quest_bullet_completed", "journal_I136.dds"),
+        ("journal_quest_bullet_active", "inventory_I1C3.dds"),
+    ):
+        loaded = loader(resource)
+        if loaded is None:
+            raise SystemExit(f"missing journal art resource {resource}")
+        rgba, w, h = loaded
+        save(name, rgba, w, h, resource)
 
     save(
         "journal_active_ornament",

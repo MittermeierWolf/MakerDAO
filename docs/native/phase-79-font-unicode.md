@@ -34,6 +34,7 @@
 
 ## Remaining
 
-- Coloured updated/completed bullets and DLC offer startup / Stone Prisoner
-  active quest remain open journal follow-ups. CJK codepoints are outside the
+- Unread codex highlights and updated/completed subplot bullets landed in
+  phase 80; DLC offer startup / Stone Prisoner active quest remain open
+  journal follow-ups. CJK codepoints are outside the
   selected ranges and game fonts lack them, so they fall back to `?`.

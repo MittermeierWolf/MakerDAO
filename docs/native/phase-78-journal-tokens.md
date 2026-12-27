@@ -31,5 +31,5 @@
   investigated against the retail `downloadble.jpeg`: the zoomed reference
   shows plain text (no underlines on Duncan/Dog), so no implementation is
   needed.
-- Coloured updated/completed bullets and DLC offer startup / Stone Prisoner
-  active quest remain open (UTF-8 FontFace glyphs landed in phase 79).
+- Unread codex highlights and updated/completed subplot bullets landed in
+  phase 80; DLC offer startup / Stone Prisoner active quest remain open.

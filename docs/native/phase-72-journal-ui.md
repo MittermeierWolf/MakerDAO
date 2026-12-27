@@ -133,8 +133,10 @@ start` runs it with the pause/save/loading bakes; outputs are not committed.
   `<title>`/`<u>`/`<center>`) renders with synthetic bold/italic/underline/
   centering as of **phase 77** (`docs/native/phase-77-journal-rich-text.md`);
   name tokens resolve in **phase 78** (`docs/native/phase-78-journal-tokens.md`);
-  coloured updated/completed bullets remain open. (The retail DLC reference
-  shows plain text, not underlined proper names.)
+  codex unread category/tile highlights and updated/completed subplot bullets
+  landed in **phase 80**
+  (`docs/native/phase-80-journal-updated-markers.md`). (The retail DLC
+  reference shows plain text, not underlined proper names.)
 - Player names outside ASCII (for example Cyrillic) render directly since
   **phase 79** (`docs/native/phase-79-font-unicode.md`) via UTF-8 decoding and
   wider FontFace glyph ranges; only an empty name falls back to "Player".

@@ -176,6 +176,7 @@ void build_quest_tab(dao::ui::JournalMenuState& state, dao::ui::JournalTab tab,
       row.kind = dao::ui::JournalListRow::Kind::QuestEntry;
       row.key = key;
       row.resref = entry->resref;
+      row.parent_plot = entry->parent_plot;
       row.label = resolve_text(texts, entry->title_strref,
                                entry->title.empty() ? entry->resref : entry->title);
       row.title = row.label;

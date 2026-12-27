@@ -55,9 +55,10 @@ struct JournalListRow {
   bool active = false;
   bool locked = false;
   bool completed = false;
-  std::string image;         ///< content offer thumbnail resource name
-  std::string publisher;     ///< content "Created by" value
-  std::string release_date;  ///< content release date string
+  std::string image;          ///< content offer thumbnail resource name
+  std::string publisher;      ///< content "Created by" value
+  std::string release_date;   ///< content release date string
+  std::string parent_plot{};  ///< parent plot resref (right-pane subplot nesting)
 
   [[nodiscard]] bool is_group() const {
     return kind == Kind::QuestGroup || kind == Kind::CodexGroup || kind == Kind::ContentGroup;
@@ -131,7 +132,11 @@ struct JournalMenuArt {
   JournalMenuImage row_selected;
   JournalMenuImage codex_entry_normal;
   JournalMenuImage codex_entry_disabled;
-  JournalMenuImage codex_entry_selected;
+  JournalMenuImage codex_entry_glow;
+  JournalMenuImage codex_entry_brackets;
+  JournalMenuImage quest_bullet_updated;
+  JournalMenuImage quest_bullet_completed;
+  JournalMenuImage quest_bullet_active;
   JournalMenuImage active_ornament;
   JournalMenuImage scroll_arrow_up;
   JournalMenuImage scroll_arrow_down;
