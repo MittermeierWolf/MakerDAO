@@ -49,17 +49,24 @@ physics::Pose inverse_pose(const physics::Pose& pose) {
   };
 }
 
-std::vector<physics::Pose> node_world_poses(const Skeleton& skeleton,
-                                            std::span<const physics::Pose> local_poses) {
-  std::vector<physics::Pose> worlds;
-  worlds.reserve(skeleton.nodes.size());
+void node_world_poses_into(const Skeleton& skeleton,
+                           std::span<const physics::Pose> local_poses,
+                           std::vector<physics::Pose>& out) {
+  out.resize(skeleton.nodes.size());
   for (std::size_t index = 0; index < skeleton.nodes.size(); ++index) {
     const auto& node = skeleton.nodes[index];
     const physics::Pose local =
         local_poses.empty() ? bind_local_pose(node) : local_poses[index];
     const std::int32_t parent = node.parent_index;
-    worlds.push_back(parent < 0 ? local : physics::compose(worlds[static_cast<std::size_t>(parent)], local));
+    out[index] =
+        parent < 0 ? local : physics::compose(out[static_cast<std::size_t>(parent)], local);
   }
+}
+
+std::vector<physics::Pose> node_world_poses(const Skeleton& skeleton,
+                                            std::span<const physics::Pose> local_poses) {
+  std::vector<physics::Pose> worlds;
+  node_world_poses_into(skeleton, local_poses, worlds);
   return worlds;
 }
 
@@ -93,21 +100,74 @@ std::vector<physics::Pose> bone_world_poses(const Skeleton& skeleton,
   return result;
 }
 
+const SkeletonBindCache& skeleton_bind_cache(const Skeleton& skeleton) {
+  const auto existing = skeleton.bind_cache;
+  if (existing && existing->node_count == skeleton.nodes.size() &&
+      existing->bone_count == skeleton.bone_count && existing->digest == skeleton.digest) {
+    return *existing;
+  }
+  auto cache = std::make_shared<SkeletonBindCache>();
+  cache->node_count = skeleton.nodes.size();
+  cache->bone_count = skeleton.bone_count;
+  cache->digest = skeleton.digest;
+  const auto bind_worlds = node_world_poses(skeleton);
+  std::vector<int> bone_node(skeleton.bone_count, -1);
+  for (std::size_t index = 0; index < skeleton.nodes.size(); ++index) {
+    const std::int32_t bone = skeleton.nodes[index].bone_index;
+    if (bone >= 0 && static_cast<std::size_t>(bone) < bone_node.size() &&
+        bone_node[static_cast<std::size_t>(bone)] < 0) {
+      bone_node[static_cast<std::size_t>(bone)] = static_cast<int>(index);
+    }
+  }
+  cache->source_node.assign(skeleton.bone_count, -1);
+  cache->inverse_bind.resize(skeleton.bone_count);
+  for (std::size_t bone = 0; bone < skeleton.bone_count; ++bone) {
+    int source = bone_node[bone];
+    if (source < 0 && bone > 0) {
+      for (int candidate = static_cast<int>(bone) - 1; candidate >= 0; --candidate) {
+        if (bone_node[static_cast<std::size_t>(candidate)] >= 0) {
+          source = bone_node[static_cast<std::size_t>(candidate)];
+          break;
+        }
+      }
+    }
+    cache->source_node[bone] = source;
+    const physics::Pose& bind_pose =
+        source >= 0 ? bind_worlds[static_cast<std::size_t>(source)] : physics::kIdentityPose;
+    cache->inverse_bind[bone] = inverse_pose(bind_pose);
+  }
+  skeleton.bind_cache = cache;
+  return *cache;
+}
+
+void skin_matrices_into(const Skeleton& skeleton,
+                        std::span<const physics::Pose> pose_worlds,
+                        std::vector<physics::Pose>& out) {
+  const auto& cache = skeleton_bind_cache(skeleton);
+  const std::span<const physics::Pose> current = [&] {
+    if (!pose_worlds.empty()) {
+      return pose_worlds;
+    }
+    // Bind pose: build once into thread-local scratch (the caller may own
+    // nothing to place it in, and this path is rare outside bind-pose draws).
+    thread_local std::vector<physics::Pose> bind_worlds;
+    node_world_poses_into(skeleton, {}, bind_worlds);
+    return std::span<const physics::Pose>(bind_worlds);
+  }();
+  const std::size_t bone_count = cache.source_node.size();
+  out.resize(bone_count);
+  for (std::size_t bone = 0; bone < bone_count; ++bone) {
+    const std::int32_t source = cache.source_node[bone];
+    const physics::Pose current_pose =
+        source >= 0 ? current[static_cast<std::size_t>(source)] : physics::kIdentityPose;
+    out[bone] = physics::compose(current_pose, cache.inverse_bind[bone]);
+  }
+}
+
 std::vector<physics::Pose> skin_matrices(const Skeleton& skeleton,
                                          std::span<const physics::Pose> pose_worlds) {
-  const auto bind_worlds = node_world_poses(skeleton);
-  const auto bind_bone = bone_world_poses(skeleton, bind_worlds);
-  std::vector<physics::Pose> inverse_bind(bind_bone.size());
-  for (std::size_t bone = 0; bone < bind_bone.size(); ++bone) {
-    inverse_bind[bone] = inverse_pose(bind_bone[bone]);
-  }
-  const std::span<const physics::Pose> current =
-      pose_worlds.empty() ? std::span<const physics::Pose>(bind_worlds) : pose_worlds;
-  const auto current_bone = bone_world_poses(skeleton, current);
-  std::vector<physics::Pose> result(current_bone.size());
-  for (std::size_t bone = 0; bone < current_bone.size(); ++bone) {
-    result[bone] = physics::compose(current_bone[bone], inverse_bind[bone]);
-  }
+  std::vector<physics::Pose> result;
+  skin_matrices_into(skeleton, pose_worlds, result);
   return result;
 }
 

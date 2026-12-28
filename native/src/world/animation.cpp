@@ -409,48 +409,104 @@ std::vector<physics::Pose> blend_poses(std::span<const physics::Pose> first,
   return result;
 }
 
-std::vector<physics::Pose> sample_poses(const Animation& animation, const Skeleton& skeleton,
-                                        double t) {
-  std::vector<char> assigned(animation.channels.size(), 0);
-  std::vector<std::array<double, 4>> translations(skeleton.nodes.size());
-  std::vector<std::array<double, 4>> rotations(skeleton.nodes.size());
-  for (std::size_t index = 0; index < skeleton.nodes.size(); ++index) {
-    translations[index] = {skeleton.nodes[index].translation[0],
-                           skeleton.nodes[index].translation[1],
-                           skeleton.nodes[index].translation[2], 1.0};
-    rotations[index] = {skeleton.nodes[index].rotation[0], skeleton.nodes[index].rotation[1],
-                        skeleton.nodes[index].rotation[2], skeleton.nodes[index].rotation[3]};
-  }
+std::vector<std::int32_t> bind_channel_nodes(const Animation& animation,
+                                             const Skeleton& skeleton) {
+  // ASCII case-insensitive views without the suffix; compare lengths first so
+  // the O(channels * nodes) scan costs a few byte compares instead of two
+  // std::string allocations per pair.
+  const auto lower_char = [](char ch) {
+    return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch;
+  };
+  const auto iequal = [&](std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) {
+      return false;
+    }
+    for (std::size_t index = 0; index < a.size(); ++index) {
+      if (lower_char(a[index]) != lower_char(b[index])) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const auto node_view = [](std::string_view channel_name) -> std::string_view {
+    for (std::string_view suffix : {"_rotation", "_translation"}) {
+      if (channel_name.size() >= suffix.size() &&
+          channel_name.substr(channel_name.size() - suffix.size()) == suffix) {
+        return channel_name.substr(0, channel_name.size() - suffix.size());
+      }
+    }
+    return channel_name;
+  };
+  std::vector<std::int32_t> nodes(animation.channels.size(), -1);
   for (std::size_t channel_index = 0; channel_index < animation.channels.size(); ++channel_index) {
-    const auto& channel = animation.channels[channel_index];
-    const std::string node_name = lower(channel_node_name(channel.name));
+    const std::string_view wanted = node_view(animation.channels[channel_index].name);
     for (std::size_t index = 0; index < skeleton.nodes.size(); ++index) {
-      if (lower(skeleton.nodes[index].name) != node_name) {
-        continue;
+      if (iequal(wanted, skeleton.nodes[index].name)) {
+        nodes[channel_index] = static_cast<std::int32_t>(index);
+        break;
       }
-      const auto value = sample_channel(channel, t);
-      if (channel.rotation) {
-        rotations[index] = value;
-      } else {
-        // Translation channels are offsets from the bind translation: the
-        // humanoid root sits about a metre above the feet in bind, so replacing
-        // its translation drops the whole body through the floor.
-        translations[index] = {skeleton.nodes[index].translation[0] + value[0],
-                               skeleton.nodes[index].translation[1] + value[1],
-                               skeleton.nodes[index].translation[2] + value[2], 1.0};
-      }
-      break;
     }
   }
-  std::vector<physics::Pose> poses;
-  poses.reserve(skeleton.nodes.size());
-  for (std::size_t index = 0; index < skeleton.nodes.size(); ++index) {
+  return nodes;
+}
+
+void sample_poses_into(const Animation& animation, const Skeleton& skeleton, double t,
+                       std::span<const std::int32_t> channel_nodes,
+                       std::vector<physics::Pose>& out) {
+  const auto& nodes = skeleton.nodes;
+  const std::size_t node_count = nodes.size();
+  // Scratch arrays live on the calling thread so repeated samples do not
+  // allocate 3.3 KB per node per frame; out is resized in place instead of
+  // returned fresh.
+  thread_local std::vector<std::array<double, 4>> translations;
+  thread_local std::vector<std::array<double, 4>> rotations;
+  translations.resize(node_count);
+  rotations.resize(node_count);
+  for (std::size_t index = 0; index < node_count; ++index) {
+    translations[index] = {nodes[index].translation[0], nodes[index].translation[1],
+                           nodes[index].translation[2], 1.0};
+    rotations[index] = {nodes[index].rotation[0], nodes[index].rotation[1], nodes[index].rotation[2],
+                        nodes[index].rotation[3]};
+  }
+  const std::size_t channel_count =
+      std::min(animation.channels.size(), channel_nodes.size());
+  for (std::size_t channel_index = 0; channel_index < channel_count; ++channel_index) {
+    const std::int32_t target = channel_nodes[channel_index];
+    if (target < 0) {
+      continue;
+    }
+    const auto index = static_cast<std::size_t>(target);
+    if (index >= node_count) {
+      continue;
+    }
+    const auto& channel = animation.channels[channel_index];
+    const auto value = sample_channel(channel, t);
+    if (channel.rotation) {
+      rotations[index] = value;
+    } else {
+      // Translation channels are offsets from the bind translation: the
+      // humanoid root sits about a metre above the feet in bind, so replacing
+      // its translation drops the whole body through the floor.
+      translations[index] = {nodes[index].translation[0] + value[0],
+                             nodes[index].translation[1] + value[1],
+                             nodes[index].translation[2] + value[2], 1.0};
+    }
+  }
+  out.resize(node_count);
+  for (std::size_t index = 0; index < node_count; ++index) {
     const std::array<double, 3> position{translations[index][0], translations[index][1],
                                          translations[index][2]};
     const std::array<double, 4> orientation{rotations[index][0], rotations[index][1],
                                             rotations[index][2], rotations[index][3]};
-    poses.push_back(physics::pose_from(&position, &orientation));
+    out[index] = physics::pose_from(&position, &orientation);
   }
+}
+
+std::vector<physics::Pose> sample_poses(const Animation& animation, const Skeleton& skeleton,
+                                        double t) {
+  const auto channel_nodes = bind_channel_nodes(animation, skeleton);
+  std::vector<physics::Pose> poses;
+  sample_poses_into(animation, skeleton, t, channel_nodes, poses);
   return poses;
 }
 

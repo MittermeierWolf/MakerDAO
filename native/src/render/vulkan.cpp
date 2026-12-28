@@ -1302,12 +1302,27 @@ const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
   // animation is expressed through palettes, not by rewriting vertices.
   const auto found = meshes_.find(&mesh);
   const bool dynamic = dynamic_meshes_.count(&mesh) != 0;
-  if (!dynamic && found != meshes_.end() &&
-      found->second.vertex_count == mesh.vertices.size() &&
-      found->second.index_count == mesh.indices.size()) {
-    return found->second;
-  }
+  const std::size_t vertex_bytes = mesh.vertices.size() * sizeof(Vertex);
+  const std::size_t index_bytes = mesh.indices.size() * sizeof(std::uint32_t);
   if (found != meshes_.end()) {
+    if (dynamic && found->second.vertices.mapped != nullptr &&
+        found->second.indices.mapped != nullptr &&
+        found->second.vertices.size >= vertex_bytes &&
+        found->second.indices.size >= index_bytes) {
+      // Per-frame overlay text (HUD, dialogue): rewrite the mapped buffers and
+      // keep the GPU allocation. Destroying and re-creating both buffers each
+      // frame (vkCreateBuffer + vkAllocateMemory x2 per overlay draw) cost
+      // ~2 ms per frame on the HUD alone.
+      write_buffer(found->second.vertices, mesh.vertices.data(), vertex_bytes);
+      write_buffer(found->second.indices, mesh.indices.data(), index_bytes);
+      found->second.vertex_count = mesh.vertices.size();
+      found->second.index_count = mesh.indices.size();
+      return found->second;
+    }
+    if (!dynamic && found->second.vertex_count == mesh.vertices.size() &&
+        found->second.index_count == mesh.indices.size()) {
+      return found->second;
+    }
     destroy_buffer(found->second.vertices);
     destroy_buffer(found->second.indices);
     meshes_.erase(found);
@@ -1315,14 +1330,15 @@ const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
   MeshSlot slot;
   slot.vertex_count = mesh.vertices.size();
   slot.index_count = mesh.indices.size();
-  const auto vertex_bytes = mesh.vertices.size() * sizeof(Vertex);
-  const auto index_bytes = mesh.indices.size() * sizeof(std::uint32_t);
   if (dynamic) {
-    // Per-frame HUD meshes are tiny; skip the staging round trip.
-    slot.vertices = create_buffer(vertex_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+    // Per-frame HUD meshes are tiny; skip the staging round trip. Round the
+    // capacity up so slightly longer text next frame reuses the same buffers.
+    const std::size_t vertex_capacity = std::max<std::size_t>(vertex_bytes, 4096);
+    const std::size_t index_capacity = std::max<std::size_t>(index_bytes, 4096);
+    slot.vertices = create_buffer(vertex_capacity, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    slot.indices = create_buffer(index_bytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+    slot.indices = create_buffer(index_capacity, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     write_buffer(slot.vertices, mesh.vertices.data(), vertex_bytes);
@@ -1592,7 +1608,8 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
     std::uint32_t palette_base = 0;
     std::uint32_t padding[3] = {0, 0, 0};
   };
-  std::vector<InstanceRaw> raw(instances.size());
+  static thread_local std::vector<InstanceRaw> raw;
+  raw.resize(instances.size());
   std::size_t palette_bones = palette_cursor_;
   for (std::size_t index = 0; index < instances.size(); ++index) {
     std::memcpy(raw[index].model, instances[index].transform.m, sizeof(raw[index].model));

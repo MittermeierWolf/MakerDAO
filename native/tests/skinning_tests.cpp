@@ -152,6 +152,37 @@ void test_posed_rotation() {
   CHECK_NEAR(deformed[0][4], 0.5F, 1e-4);
 }
 
+void test_bind_cache_reused_across_poses() {
+  auto skeleton = synthetic_skeleton();
+  const auto bind = dao::world::skin_matrices(skeleton);
+  CHECK(skeleton.bind_cache != nullptr);
+  CHECK(bind.size() == skeleton.bone_count);
+  const auto cache = skeleton.bind_cache;
+  // A second call with a posed world view must reuse the same cached inverse
+  // binds and still produce world * inverse(bind).
+  const auto bind_worlds = dao::world::node_world_poses(skeleton);
+  std::vector<Pose> posed = bind_worlds;
+  Pose shift = dao::physics::kIdentityPose;
+  shift[9] = 3.0;
+  posed[1] = dao::physics::compose(shift, bind_worlds[1]);
+  const auto posed_skin = dao::world::skin_matrices(skeleton, posed);
+  CHECK(skeleton.bind_cache == cache);
+  CHECK(posed_skin.size() == bind.size());
+  const auto expected = dao::physics::compose(posed[1], dao::world::inverse_pose(bind_worlds[1]));
+  for (std::size_t index = 0; index < expected.size(); ++index) {
+    CHECK_NEAR(posed_skin[1][index], expected[index], 1e-9);
+  }
+  // Writing into a caller buffer matches the returning variant.
+  std::vector<Pose> into;
+  dao::world::skin_matrices_into(skeleton, posed, into);
+  CHECK(into.size() == posed_skin.size());
+  for (std::size_t index = 0; index < into.size(); ++index) {
+    for (std::size_t component = 0; component < into[index].size(); ++component) {
+      CHECK(into[index][component] == posed_skin[index][component]);
+    }
+  }
+}
+
 void test_nodeless_bone_inherits_parent() {
   Skeleton skeleton;
   skeleton.bone_count = 3;
@@ -172,6 +203,7 @@ int main() {
     test_node_world_poses();
     test_bind_pose_is_identity();
     test_posed_rotation();
+    test_bind_cache_reused_across_poses();
     test_nodeless_bone_inherits_parent();
   });
 }

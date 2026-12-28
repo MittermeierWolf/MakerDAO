@@ -48,6 +48,24 @@ void collect_character_point_lights(const dao::gff4::Value4& value,
 [[nodiscard]] std::array<float, 3> transform_point(const Mat4& matrix,
                                                   const std::array<float, 3>& point);
 
+/// Resolved world-space character lighting for one actor at one position.
+/// Independent of the draw item: evaluating it per sub-mesh re-ran the room
+/// lookup for every part of every actor every frame.
+struct CharacterLighting {
+  bool enabled = false;
+  Mat4 world{};
+  dao::render::WorldLighting lighting{};
+};
+
+/// Pick the room char-light recipe nearest the actor and resolve its
+/// world-lit block once per actor (not once per sub-mesh).
+[[nodiscard]] CharacterLighting sample_character_lighting(
+    const Mat4& world, const std::array<double, 3>& actor_render_position,
+    const std::array<double, 3>& actor_area_position, bool cut_actor = false);
+
+/// Apply a resolved character lighting block to a draw item.
+void apply_character_lighting(dao::render::DrawItem& item, const CharacterLighting& lighting);
+
 /// Pick the room char-light recipe nearest the actor and fill the draw item's
 /// world-lit block. Rooms whose ``_lc`` anchors are closest are the actor's
 /// room; each room's three ``Char_*`` lights are then evaluated in world space.

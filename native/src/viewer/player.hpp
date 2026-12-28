@@ -35,6 +35,20 @@ struct PlayerBody {
   std::optional<dao::world::Animation> jog_clip;
   std::vector<dao::render::Mat4> palette;
   std::vector<dao::physics::Pose> previous_local;
+  std::map<const dao::world::Animation*, std::vector<std::int32_t>> clip_channel_maps;
+  std::vector<dao::physics::Pose> pose_scratch;
+  std::vector<dao::physics::Pose> seam_scratch;
+  std::vector<dao::physics::Pose> world_scratch;
+  std::vector<dao::physics::Pose> skin_scratch;
+  const std::vector<std::int32_t>& channel_nodes_for(const dao::world::Animation& animation) {
+    auto it = clip_channel_maps.find(&animation);
+    if (it == clip_channel_maps.end()) {
+      it = clip_channel_maps
+               .emplace(&animation, dao::world::bind_channel_nodes(animation, skeleton))
+               .first;
+    }
+    return it->second;
+  }
   const dao::world::Animation* active_clip = nullptr;
   double animation_time = 0.0;
   bool animation_started = false;
@@ -107,22 +121,26 @@ struct PlayerBody {
         animation_time += clip->length;
       }
     }
-    auto local = dao::world::sample_poses(*clip, skeleton, animation_time);
+    const auto& nodes_for = channel_nodes_for(*clip);
+    dao::world::sample_poses_into(*clip, skeleton, animation_time, nodes_for, pose_scratch);
     if (clip->length > 2.0 * kLoopFadeSeconds &&
         animation_time > clip->length - kLoopFadeSeconds) {
       const double blend =
           smoothstep((animation_time - (clip->length - kLoopFadeSeconds)) / kLoopFadeSeconds);
-      const auto start = dao::world::sample_poses(*clip, skeleton, 0.0);
-      local = dao::world::blend_poses(local, start, blend);
+      dao::world::sample_poses_into(*clip, skeleton, 0.0, nodes_for, seam_scratch);
+      auto blended = dao::world::blend_poses(pose_scratch, seam_scratch, blend);
+      pose_scratch.swap(blended);
     }
-    if (transition_remaining > 0.0 && previous_local.size() == local.size()) {
+    if (transition_remaining > 0.0 && previous_local.size() == pose_scratch.size()) {
       const double alpha = 1.0 - transition_remaining / kTransitionSeconds;
-      local = dao::world::blend_poses(previous_local, local, smoothstep(alpha));
+      auto blended = dao::world::blend_poses(previous_local, pose_scratch, smoothstep(alpha));
+      pose_scratch.swap(blended);
       transition_remaining = std::max(0.0, transition_remaining - dt);
     }
-    previous_local = local;
-    const auto worlds = dao::world::node_world_poses(skeleton, local);
-    const auto matrices = dao::world::skin_matrices(skeleton, worlds);
+    previous_local = pose_scratch;
+    dao::world::node_world_poses_into(skeleton, pose_scratch, world_scratch);
+    dao::world::skin_matrices_into(skeleton, world_scratch, skin_scratch);
+    const auto& matrices = skin_scratch;
     palette.resize(matrices.size());
     for (std::size_t index = 0; index < matrices.size(); ++index) {
       const auto& pose = matrices[index];
@@ -158,13 +176,14 @@ struct PlayerBody {
     normal_matrix.m[12] = 0.0F;
     normal_matrix.m[13] = 0.0F;
     normal_matrix.m[14] = 0.0F;
+    const auto character_lighting = sample_character_lighting(
+        world, {world.m[12], world.m[13], world.m[14]}, position);
     for (std::size_t index = 0; index < geometry.batches.size(); ++index) {
       auto item = items[index];
       item.mesh = &live[index];
       item.transform = combined;
       item.normals = normal_matrix;
-      apply_character_lighting(item, world,
-                               {world.m[12], world.m[13], world.m[14]}, position);
+      apply_character_lighting(item, character_lighting);
       if (!palette.empty()) {
         item.palette = palette.data();
         item.palette_size = palette.size();

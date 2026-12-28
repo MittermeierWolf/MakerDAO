@@ -28,6 +28,15 @@ void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projec
   const auto& fx_instances = state.fx_instances;
   auto& fx_kinds = state.fx_kinds;
   auto& fx_textures = state.fx_textures;
+  std::chrono::steady_clock::time_point lap_t0 = std::chrono::steady_clock::now();
+  static double prof_static_ms = 0.0, prof_actor_ms = 0.0, prof_doors_ms = 0.0, prof_player_ms = 0.0,
+                prof_hover_ms = 0.0, prof_fx_ms = 0.0;
+  static int prof_frames = 0;
+  const auto lap = [&](double& acc) {
+    const auto now = std::chrono::steady_clock::now();
+    acc += std::chrono::duration<double, std::milli>(now - lap_t0).count();
+    lap_t0 = now;
+  };
   if (std::getenv("DAO_VK_DIAG") != nullptr) {
     std::fprintf(stderr, "draw_scene eye=%g,%g,%g target=%g,%g,%g items=%zu\n", eye_render[0],
                  eye_render[1], eye_render[2], target_render[0], target_render[1], target_render[2],
@@ -52,19 +61,23 @@ void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projec
     entry.transform = view_projection;
     backend.draw(entry);
   }
+  lap(prof_static_ms);
   for (auto& actor : animated_actors) {
     const bool glow = !hover_glow_tag.empty() && lower_text(actor->source_tag) == hover_glow_tag;
     actor->draw(backend, view_projection, glow, state.hover_glow_hostile);
   }
+  lap(prof_actor_ms);
   for (const auto& door : doors) {
     door.draw(backend, view_projection);
   }
   for (const auto& cutdoor : cut_rigid_models) {
     cutdoor.draw(backend, view_projection);
   }
+  lap(prof_doors_ms);
   if (!suppress_player_body) {
     player_body.draw(backend, view_projection);
   }
+  lap(prof_player_ms);
 
   // Hover highlight: project each usable placeable's world AABB into the
   // current frame and draw a slight blue overlay when the cursor is over it.
@@ -285,6 +298,7 @@ void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projec
   // oriented, for sun beams) quads.
   const double fx_time =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - fire_clock_start).count();
+  lap(prof_hover_ms);
   const std::array<float, 3> fx_world_up{0.0F, 1.0F, 0.0F};
   std::array<float, 3> camera_forward{0.0F, 0.0F, -1.0F};
   {
@@ -423,6 +437,18 @@ void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projec
       backend.draw(item);
       ++fx_draws;
     }
+  }
+  if (std::getenv("DAO_DRAW_PROFILE") != nullptr) {
+    ++prof_frames;
+    if (prof_frames % 120 == 0) {
+      std::fprintf(stderr,
+                   "draw profile: static %.2f actor %.2f doors %.2f player %.2f hover %.2f fx %.2f ms\n",
+                   prof_static_ms / 120.0, prof_actor_ms / 120.0, prof_doors_ms / 120.0,
+                   prof_player_ms / 120.0, prof_hover_ms / 120.0, prof_fx_ms / 120.0);
+      prof_static_ms = prof_actor_ms = prof_doors_ms = prof_player_ms = prof_hover_ms = prof_fx_ms = 0.0;
+    }
+    lap_t0 = std::chrono::steady_clock::now();
+    lap(prof_fx_ms);
   }
   if (std::getenv("DAO_AREA_DEBUG") != nullptr && fx_draws > 0) {
     static bool reported_fx = false;

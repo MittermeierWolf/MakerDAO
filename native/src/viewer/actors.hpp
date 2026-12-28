@@ -354,6 +354,49 @@ namespace dao::viewer {
     /// the addresses stable across vector growth).
     std::vector<std::unique_ptr<dao::render::Texture>> morph_textures;
     std::vector<dao::render::Mat4> palette;
+    /// Precomputed channel -> skeleton node maps per clip (skeleton is fixed
+    /// for a body). The naive per-frame name lookup allocated two strings per
+    /// channel/node pair and dominated host frame time with dozens of NPCs.
+    struct ClipChannelMap {
+      std::uint64_t digest = 0;
+      std::size_t channels = 0;
+      std::vector<std::int32_t> nodes;
+    };
+    std::map<const dao::world::Animation*, ClipChannelMap> clip_channel_maps;
+    const dao::world::Skeleton* channel_map_skeleton = nullptr;
+    /// Reused per-frame storage (poses, world poses, skin matrices, cut pose
+    /// channels) so 50+ animated bodies do not churn megabytes per frame.
+    std::vector<dao::physics::Pose> pose_scratch;
+    std::vector<dao::physics::Pose> seam_scratch;
+    std::vector<dao::physics::Pose> world_scratch;
+    std::vector<dao::physics::Pose> skin_scratch;
+    std::vector<std::array<double, 3>> cut_translations_scratch;
+    std::vector<std::array<double, 4>> cut_rotations_scratch;
+    std::vector<std::array<double, 3>> cut_bind_translations_scratch;
+
+    const std::vector<std::int32_t>& channel_nodes_for(const dao::world::Animation& animation) {
+      if (channel_map_skeleton != skeleton) {
+        channel_map_skeleton = skeleton;
+        clip_channel_maps.clear();
+      }
+      auto it = clip_channel_maps.find(&animation);
+      if (it == clip_channel_maps.end() || it->second.channels != animation.channels.size() ||
+          it->second.digest != animation.digest) {
+        ClipChannelMap entry;
+        entry.channels = animation.channels.size();
+        entry.digest = animation.digest;
+        entry.nodes = dao::world::bind_channel_nodes(animation, *skeleton);
+        it = clip_channel_maps.insert_or_assign(&animation, std::move(entry)).first;
+      }
+      return it->second.nodes;
+    }
+
+    void cuts_scratch_resize() {
+      const std::size_t count = skeleton == nullptr ? 0 : skeleton->nodes.size();
+      cut_translations_scratch.resize(count);
+      cut_rotations_scratch.resize(count);
+      cut_bind_translations_scratch.resize(count);
+    }
     /// Model-space world matrices of skeleton nodes from the last posed frame
     /// (bind pose or cut layers), used to attach linked static cut models.
     std::vector<dao::render::Mat4> cut_node_worlds;
@@ -714,17 +757,16 @@ namespace dao::viewer {
       const auto& nodes = skeleton->nodes;
       has_eye_node = false;
       has_eye_model_rotation = false;
-      std::vector<std::array<double, 3>> translations(nodes.size());
-      std::vector<std::array<double, 4>> rotations(nodes.size());
-      std::vector<std::array<double, 3>> bind_translations(nodes.size());
-      std::map<std::string, std::size_t> node_index;
+      cuts_scratch_resize();
+      auto& translations = cut_translations_scratch;
+      auto& rotations = cut_rotations_scratch;
+      auto& bind_translations = cut_bind_translations_scratch;
       for (std::size_t index = 0; index < nodes.size(); ++index) {
         translations[index] = {nodes[index].translation[0], nodes[index].translation[1],
                                nodes[index].translation[2]};
         bind_translations[index] = translations[index];
         rotations[index] = {nodes[index].rotation[0], nodes[index].rotation[1],
                             nodes[index].rotation[2], nodes[index].rotation[3]};
-        node_index.emplace(lower_text(nodes[index].name), index);
       }
       // Non-additive layers replace/blend channels first; additive layers
       // (Animation.isAdditive: eyelids, eye jitter, po_* gesture overlays)
@@ -740,13 +782,17 @@ namespace dao::viewer {
             continue;
           }
           const double weight = std::clamp(layer.weight, 0.0, 1.0);
-          for (const auto& channel : layer.animation->channels) {
-            const auto found =
-                node_index.find(lower_text(dao::world::channel_node_name(channel.name)));
-            if (found == node_index.end()) {
+          const auto& channel_nodes = channel_nodes_for(*layer.animation);
+          const auto& animation_channels = layer.animation->channels;
+          for (std::size_t channel_index = 0;
+               channel_index < animation_channels.size() && channel_index < channel_nodes.size();
+               ++channel_index) {
+            const std::int32_t target_node = channel_nodes[channel_index];
+            if (target_node < 0) {
               continue;
             }
-            const std::size_t index = found->second;
+            const auto& channel = animation_channels[channel_index];
+            const std::size_t index = static_cast<std::size_t>(target_node);
             const auto value = dao::world::sample_channel(channel, layer.time);
             if (channel.rotation) {
               std::array<double, 4> target{value[0], value[1], value[2], value[3]};
@@ -820,12 +866,12 @@ namespace dao::viewer {
           }
         }
       }
-      std::vector<dao::physics::Pose> local;
-      local.reserve(nodes.size());
+      pose_scratch.resize(nodes.size());
       for (std::size_t index = 0; index < nodes.size(); ++index) {
-        local.push_back(dao::physics::pose_from(&translations[index], &rotations[index]));
+        pose_scratch[index] = dao::physics::pose_from(&translations[index], &rotations[index]);
       }
-      const auto worlds = dao::world::node_world_poses(*skeleton, local);
+      dao::world::node_world_poses_into(*skeleton, pose_scratch, world_scratch);
+      auto& worlds = world_scratch;
       cut_node_worlds.resize(worlds.size());
       for (std::size_t index = 0; index < worlds.size(); ++index) {
         const auto& pose = worlds[index];
@@ -846,8 +892,9 @@ namespace dao::viewer {
       }
       if (has_eye_hook) {
         if (eye_hook_parent_index < 0) {
+          const std::string wanted_parent = lower_text(eye_hook_parent);
           for (std::size_t index = 0; index < nodes.size(); ++index) {
-            if (lower_text(nodes[index].name) == lower_text(eye_hook_parent)) {
+            if (lower_text(nodes[index].name) == wanted_parent) {
               eye_hook_parent_index = static_cast<int>(index);
               break;
             }
@@ -895,7 +942,8 @@ namespace dao::viewer {
           has_eye_model_rotation = true;
         }
       }
-      const auto matrices = dao::world::skin_matrices(*skeleton, worlds);
+      dao::world::skin_matrices_into(*skeleton, worlds, skin_scratch);
+      const auto& matrices = skin_scratch;
       palette.resize(matrices.size());
       for (std::size_t index = 0; index < matrices.size(); ++index) {
         const auto& pose = matrices[index];
@@ -988,24 +1036,27 @@ namespace dao::viewer {
           animation_time += clip->length;
         }
       }
-      auto local = dao::world::sample_poses(*clip, *skeleton, animation_time);
+      const auto& nodes_for = channel_nodes_for(*clip);
+      dao::world::sample_poses_into(*clip, *skeleton, animation_time, nodes_for, pose_scratch);
       if (clip->length > 2.0 * kLoopFadeSeconds &&
           animation_time > clip->length - kLoopFadeSeconds) {
         const double blend =
             smoothstep((animation_time - (clip->length - kLoopFadeSeconds)) / kLoopFadeSeconds);
-        const auto start = dao::world::sample_poses(*clip, *skeleton, 0.0);
-        local = dao::world::blend_poses(local, start, blend);
+        dao::world::sample_poses_into(*clip, *skeleton, 0.0, nodes_for, seam_scratch);
+        auto blended = dao::world::blend_poses(pose_scratch, seam_scratch, blend);
+        pose_scratch.swap(blended);
       }
-      if (transition_remaining > 0.0 && previous_local.size() == local.size()) {
+      if (transition_remaining > 0.0 && previous_local.size() == pose_scratch.size()) {
         const double alpha = 1.0 - transition_remaining / kTransitionSeconds;
-        local = dao::world::blend_poses(previous_local, local, smoothstep(alpha));
+        auto blended = dao::world::blend_poses(previous_local, pose_scratch, smoothstep(alpha));
+        pose_scratch.swap(blended);
         transition_remaining = std::max(0.0, transition_remaining - dt);
       }
-      previous_local = local;
-      const auto worlds = dao::world::node_world_poses(*skeleton, local);
-      cut_node_worlds.resize(worlds.size());
-      for (std::size_t index = 0; index < worlds.size(); ++index) {
-        const auto& pose = worlds[index];
+      previous_local = pose_scratch;
+      dao::world::node_world_poses_into(*skeleton, pose_scratch, world_scratch);
+      cut_node_worlds.resize(world_scratch.size());
+      for (std::size_t index = 0; index < world_scratch.size(); ++index) {
+        const auto& pose = world_scratch[index];
         auto& matrix = cut_node_worlds[index];
         matrix = Mat4{};
         matrix.m[0] = static_cast<float>(pose[0]);
@@ -1021,10 +1072,10 @@ namespace dao::viewer {
         matrix.m[10] = static_cast<float>(pose[8]);
         matrix.m[14] = static_cast<float>(pose[11]);
       }
-      const auto matrices = dao::world::skin_matrices(*skeleton, worlds);
-      palette.resize(matrices.size());
-      for (std::size_t index = 0; index < matrices.size(); ++index) {
-        const auto& pose = matrices[index];
+      dao::world::skin_matrices_into(*skeleton, world_scratch, skin_scratch);
+      palette.resize(skin_scratch.size());
+      for (std::size_t index = 0; index < skin_scratch.size(); ++index) {
+        const auto& pose = skin_scratch[index];
         auto& matrix = palette[index];
         matrix = Mat4{};
         matrix.m[0] = static_cast<float>(pose[0]);
@@ -1052,6 +1103,11 @@ namespace dao::viewer {
       normal_matrix.m[12] = 0.0F;
       normal_matrix.m[13] = 0.0F;
       normal_matrix.m[14] = 0.0F;
+      // The actor's lighting depends only on its world placement; resolve it
+      // once for all of its sub-meshes instead of per draw item.
+      const auto character_lighting = sample_character_lighting(
+          world, {world.m[12], world.m[13], world.m[14]},
+          {world.m[12], -world.m[14], world.m[13]}, cut_actor_index >= 0);
       for (std::size_t index = 0; index < live.size(); ++index) {
         auto item = items[index];
         item.mesh = &live[index];
@@ -1072,10 +1128,7 @@ namespace dao::viewer {
           }
           item.glow[3] = 0.0F;
         }
-        apply_character_lighting(item, world,
-                                 {world.m[12], world.m[13], world.m[14]},
-                                 {world.m[12], -world.m[14], world.m[13]},
-                                 cut_actor_index >= 0);
+        apply_character_lighting(item, character_lighting);
         if (!palette.empty()) {
           item.palette = palette.data();
           item.palette_size = palette.size();

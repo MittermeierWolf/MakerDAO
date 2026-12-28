@@ -71,6 +71,23 @@ class UnsupportedAnimation : public AnimationError {
 [[nodiscard]] std::vector<physics::Pose> sample_poses(const Animation& animation,
                                                       const Skeleton& skeleton, double t);
 
+/// Precompute, once per (clip, skeleton) pair, which skeleton node each clip
+/// channel drives. Matching is ASCII case-insensitive after stripping the
+/// ``_rotation``/``_translation`` suffix, and the first node with the name wins
+/// (the same rule ``sample_poses`` applies). ``-1`` means the channel matches
+/// no node. Reuse the result for every frame instead of resolving names per
+/// sample: the naive lookup is O(channels * nodes) with two string allocations
+/// per comparison and dominated skinned-actor frame time.
+[[nodiscard]] std::vector<std::int32_t> bind_channel_nodes(const Animation& animation,
+                                                          const Skeleton& skeleton);
+
+/// Same result as ``sample_poses`` (bit-for-bit) using a precomputed
+/// ``bind_channel_nodes`` map, writing into ``out`` so callers can reuse their
+/// storage across frames.
+void sample_poses_into(const Animation& animation, const Skeleton& skeleton, double t,
+                       std::span<const std::int32_t> channel_nodes,
+                       std::vector<physics::Pose>& out);
+
 /// Blend two sets of local poses with ``alpha`` in [0, 1] (translations
 /// linearly, rotations by slerp). Used for crossfades between clips and at a
 /// clip's loop seam.

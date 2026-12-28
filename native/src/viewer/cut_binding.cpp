@@ -899,8 +899,18 @@ void CutLookAtRuntime::refresh_cut_bodies_final(const dao::world::PlaybackSample
       setup_cut_bodies_base(smp, sample_time, true);
       apply_cut_bodies_with_lookat();
       drive_cut_lookat_at(smp, scene, sample_time);
-      // Rebuild the layers so the refreshed LookAt weights/time are applied.
-      setup_cut_bodies_base(smp, sample_time, true);
+      // Rebuild the base layers so the refreshed LookAt weights/time are
+      // applied on top, without re-running actor placement, face pose, weapon
+      // and door setup that does not depend on the LookAt state.
+      for (auto& body : animated_actors_) {
+        if (!body || body->cut_actor_tag.empty() || body->cut_actor_index < 0 ||
+            static_cast<std::size_t>(body->cut_actor_index) >= smp.actors.size()) {
+          continue;
+        }
+        cut_pose_binder_.apply_cut_body_layers(*body,
+                                               smp.actors[static_cast<std::size_t>(body->cut_actor_index)],
+                                               sample_time);
+      }
       apply_cut_bodies_with_lookat();
       sync_cut_ambient_time(sample_time);
 }

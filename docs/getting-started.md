@@ -131,6 +131,7 @@ Useful options:
 - Without arguments the viewer prints the full option list.
 
 Headless debugging helpers include `DAO_FRAME_STATS=1` (frame timings),
+`DAO_DRAW_PROFILE=1` (per-stage draw/animation/cut/HUD host milliseconds),
 `DAO_AREA_DEBUG=1`, `DAO_WALK_DEBUG=1`, `DAO_COLLISION_DEBUG=1`,
 `DAO_FX_FILTER=<resref>`, `DAO_NO_FX=1`, `DAO_NO_SKY=1`, `DAO_CAM_DEBUG=1`,
 `DAO_HUD_DEBUG=1`, `DAO_KEY_DEBUG=1` and `DAO_PIXEL_DEBUG=x,y`. Use

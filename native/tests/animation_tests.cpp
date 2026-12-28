@@ -151,6 +151,57 @@ void test_sample_poses_adds_translation_offset() {
   CHECK(std::abs(at_end[0][11] - 0.935) < 1e-6);
 }
 
+void test_bound_sampling_matches_plain() {
+  Skeleton skeleton;
+  skeleton.bone_count = 3;
+  skeleton.nodes = {node("Root", 0, -1), node("LeftArm", 1, 0), node("Chest", 2, 0)};
+  Animation animation;
+  animation.length = 2.0;
+  AnimChannel rot;
+  rot.name = "LEFTARM_rotation";  // name match is ASCII case-insensitive
+  rot.rotation = true;
+  AnimKeyframe r0;
+  r0.time = 0.0;
+  r0.value = {0.0, 0.0, 0.0, 1.0};
+  AnimKeyframe r1;
+  r1.time = 2.0;
+  r1.value = {0.0, 0.0, 1.0, 0.0};
+  rot.keyframes = {r0, r1};
+  AnimChannel trans;
+  trans.name = "root_translation";
+  trans.rotation = false;
+  AnimKeyframe t0;
+  t0.time = 0.0;
+  t0.value = {0.1, 0.0, 0.2, 0.0};
+  AnimKeyframe t1;
+  t1.time = 2.0;
+  t1.value = {0.3, 0.0, -0.1, 0.0};
+  trans.keyframes = {t0, t1};
+  AnimChannel missing;
+  missing.name = "not_a_node_rotation";
+  missing.rotation = true;
+  missing.keyframes = {r0, r1};
+  animation.channels = {rot, trans, missing};
+
+  const auto nodes_for = dao::world::bind_channel_nodes(animation, skeleton);
+  CHECK(nodes_for.size() == 3);
+  CHECK(nodes_for[0] == 1);
+  CHECK(nodes_for[1] == 0);
+  CHECK(nodes_for[2] == -1);
+
+  for (const double t : {0.0, 0.75, 2.0}) {
+    const auto plain = sample_poses(animation, skeleton, t);
+    std::vector<physics::Pose> bound;
+    dao::world::sample_poses_into(animation, skeleton, t, nodes_for, bound);
+    CHECK(bound.size() == plain.size());
+    for (std::size_t index = 0; index < plain.size(); ++index) {
+      for (std::size_t component = 0; component < plain[index].size(); ++component) {
+        CHECK(bound[index][component] == plain[index][component]);
+      }
+    }
+  }
+}
+
 void test_blend_poses() {
   const physics::Pose identity = physics::kIdentityPose;
   physics::Pose shifted = identity;
@@ -173,6 +224,7 @@ int main() {
     test_sample_poses_applies_channel();
     test_sample_poses_keeps_bind();
     test_sample_poses_adds_translation_offset();
+    test_bound_sampling_matches_plain();
     test_blend_poses();
   });
 }

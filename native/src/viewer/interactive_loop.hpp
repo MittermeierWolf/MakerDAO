@@ -1373,6 +1373,8 @@ void run_interactive_event_loop(Context& ctx) {
             ctx.dialogue_ui_time += dt;
           }
           const double draw_begin = ctx.now_ms();
+          static double prof_cut_sample_ms = 0.0, prof_cut_lookat_ms = 0.0, prof_cut_refresh_ms = 0.0;
+          static int prof_cut_frames = 0;
           std::array<double, 3> eye_render{};
           std::array<double, 3> target_render{};
           double fov_degrees = 45.0;
@@ -1433,12 +1435,27 @@ void run_interactive_event_loop(Context& ctx) {
               }
             }
             ctx.cut_time = ctx.cut_play_time;
+            auto cut_t0 = std::chrono::steady_clock::now();
             ctx.cut_sample = dao::world::sample_playback(
                 *ctx.cut_scene_data, ctx.cut_play_time, ctx.cut_has_stage ? &*ctx.cut_stage_data : nullptr,
                 ctx.cut_stage_placement, ctx.cut_ground_height, ctx.cut_actor_height,
                 ctx.conversation_turn_offset);
+            {
+              const auto t = std::chrono::steady_clock::now();
+              prof_cut_sample_ms += std::chrono::duration<double, std::milli>(t - cut_t0).count();
+              cut_t0 = t;
+            }
             ctx.simulate_lookat_to(ctx.cut_play_time);
+            {
+              const auto t = std::chrono::steady_clock::now();
+              prof_cut_lookat_ms += std::chrono::duration<double, std::milli>(t - cut_t0).count();
+              cut_t0 = t;
+            }
             ctx.refresh_cut_bodies_final(*ctx.cut_sample, ctx.cut_play_time);
+            {
+              const auto t = std::chrono::steady_clock::now();
+              prof_cut_refresh_ms += std::chrono::duration<double, std::milli>(t - cut_t0).count();
+            }
             const auto cut_to_render = [](const std::array<double, 3>& value) {
               return std::array<double, 3>{value[0], value[2], -value[1]};
             };
@@ -1477,6 +1494,13 @@ void run_interactive_event_loop(Context& ctx) {
           const auto cut_projection = Mat4::multiply(
               make_perspective(cut_fov, cut_aspect, ctx.near_plane, ctx.far_plane), cut_view);
           ctx.draw_scene(cut_projection, eye_render, target_render);
+          if (std::getenv("DAO_DRAW_PROFILE") != nullptr && ++prof_cut_frames % 120 == 0) {
+            std::fprintf(stderr,
+                         "cut profile: sample_playback %.2f lookat %.2f refresh_bodies %.2f ms\n",
+                         prof_cut_sample_ms / 120.0, prof_cut_lookat_ms / 120.0,
+                         prof_cut_refresh_ms / 120.0);
+            prof_cut_sample_ms = prof_cut_lookat_ms = prof_cut_refresh_ms = 0.0;
+          }
           bool cut_movie_drawn = false;
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
           cut_movie_drawn = ctx.cut_movie_overlay.update(
@@ -1622,8 +1646,22 @@ void run_interactive_event_loop(Context& ctx) {
           continue;
         }
         ctx.player_moving = false;
-        for (auto& actor : ctx.animated_actors) {
-          actor->advance_animation(dt);
+        {
+          const auto advance_begin = std::chrono::steady_clock::now();
+          for (auto& actor : ctx.animated_actors) {
+            actor->advance_animation(dt);
+          }
+          static double prof_advance_ms = 0.0;
+          static int prof_advance_frames = 0;
+          if (std::getenv("DAO_DRAW_PROFILE") != nullptr) {
+            prof_advance_ms +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - advance_begin)
+                    .count();
+            if (++prof_advance_frames % 120 == 0) {
+              std::fprintf(stderr, "advance profile: actors %.2f ms\n", prof_advance_ms / 120.0);
+              prof_advance_ms = 0.0;
+            }
+          }
         }
 
         const double turn_rate = 1.9;  // radians per second
@@ -1666,6 +1704,13 @@ void run_interactive_event_loop(Context& ctx) {
         }
 
         const double draw_begin = ctx.now_ms();
+        static double prof_pick_ms = 0.0, prof_walk_scene_ms = 0.0, prof_post_ms = 0.0;
+        auto prof_last = std::chrono::steady_clock::now();
+        const auto prof_mark = [&](double& acc) {
+          const auto now = std::chrono::steady_clock::now();
+          acc += std::chrono::duration<double, std::milli>(now - prof_last).count();
+          prof_last = now;
+        };
         if (ctx.fly_mode) {
           // Free camera: forward follows the look direction (Y-up render space),
           // right is its cross with world up, Q/E slide along world up.
@@ -3340,7 +3385,9 @@ void run_interactive_event_loop(Context& ctx) {
                              ? ctx.hovered_creature->tag.value_or("(untagged)").c_str()
                              : "(none)");
           }
+          prof_mark(prof_pick_ms);
           ctx.draw_scene(walk_projection, walk_eye, walk_target);
+          prof_mark(prof_walk_scene_ms);
           if (ctx.hovered_creature != nullptr && ctx.hover_face != nullptr) {
             const TalkTexts& texts = ctx.load_texts();
             std::string display_name;
@@ -3430,9 +3477,17 @@ void run_interactive_event_loop(Context& ctx) {
               ctx.game_menu.active() &&
               ctx.game_menu.screen != dao::ui::GameMenuScreen::Saving;
           if (!ctx.no_hud && !hide_hud_for_menu) {
+            const auto hud_t0 = std::chrono::steady_clock::now();
             const char* mode = ctx.noclip ? "NOCLIP" : (ctx.fly_mode ? "FLY" : "WALK");
             draw_hud_overlay(ctx.backend, ctx.hud_meshes, ctx.width, ctx.height, ctx.area_name, mode, eye, player,
                              ctx.travelled, ctx.blocked, ctx.frame, target, 1, ctx.hud_face.get());
+            static double prof_hud_ms = 0.0;
+            prof_hud_ms += std::chrono::duration<double, std::milli>(
+                               std::chrono::steady_clock::now() - hud_t0).count();
+            if (std::getenv("DAO_DRAW_PROFILE") != nullptr && ctx.frame % 120 == 119) {
+              std::fprintf(stderr, "hud profile: draw_hud %.2f ms\n", prof_hud_ms / 120.0);
+              prof_hud_ms = 0.0;
+            }
             if (ctx.dialogue.active()) {
               const bool line_visible =
                   !(ctx.subtitles_level <= 0 && ctx.dialogue_line_has_vo) ||
@@ -3444,6 +3499,12 @@ void run_interactive_event_loop(Context& ctx) {
         }
 
         ctx.draw_ui_overlay();
+        prof_mark(prof_post_ms);
+        if (std::getenv("DAO_DRAW_PROFILE") != nullptr && ctx.frame % 120 == 119) {
+          std::fprintf(stderr, "walk profile: pre+pick %.2f scene %.2f post %.2f ms\n",
+                       prof_pick_ms / 120.0, prof_walk_scene_ms / 120.0, prof_post_ms / 120.0);
+          prof_pick_ms = prof_walk_scene_ms = prof_post_ms = 0.0;
+        }
         if (ctx.presenting) {
           // The backend blits to the swapchain and presents inside resolve().
           const double resolve_begin = ctx.now_ms();

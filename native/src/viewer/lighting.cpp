@@ -135,12 +135,13 @@ void collect_character_point_lights(const dao::gff4::Value4& value,
 /// Pick the room char-light recipe nearest the actor and fill the draw item's
 /// world-lit block. Rooms whose ``_lc`` anchors are closest are the actor's
 /// room; each room's three ``Char_*`` lights are then evaluated in world space.
-void apply_character_lighting(dao::render::DrawItem& item, const Mat4& world,
-                              const std::array<double, 3>& actor_render_position,
-                              const std::array<double, 3>& actor_area_position,
-                              bool cut_actor) {
+CharacterLighting sample_character_lighting(const Mat4& world,
+                                            const std::array<double, 3>& actor_render_position,
+                                            const std::array<double, 3>& actor_area_position,
+                                            bool cut_actor) {
+  CharacterLighting result;
   if (character_light_sets().empty()) {
-    return;
+    return result;
   }
   const CharacterLightSet* best = nullptr;
   const int actor_room = collision_room_at(actor_area_position[0], actor_area_position[1],
@@ -197,16 +198,15 @@ void apply_character_lighting(dao::render::DrawItem& item, const Mat4& world,
     }
   }
   if (best == nullptr) {
-    return;
+    return result;
   }
-  item.world = world;
-  item.world_lit = true;
-  item.lighting = dao::render::WorldLighting{};
+  result.enabled = true;
+  result.world = world;
   const auto& source_lights = use_level_lights ? best->level_lights : best->lights;
-  item.lighting.count = static_cast<int>(std::min<std::size_t>(source_lights.size(), 3));
-  for (int index = 0; index < item.lighting.count; ++index) {
+  result.lighting.count = static_cast<int>(std::min<std::size_t>(source_lights.size(), 3));
+  for (int index = 0; index < result.lighting.count; ++index) {
     const auto& source = source_lights[static_cast<std::size_t>(index)];
-    auto& destination = item.lighting.lights[index];
+    auto& destination = result.lighting.lights[index];
     for (std::size_t component = 0; component < 3; ++component) {
       destination.position[component] = source.position[component];
       destination.colour[component] = source.colour[component];
@@ -218,20 +218,39 @@ void apply_character_lighting(dao::render::DrawItem& item, const Mat4& world,
   // ambient comes from the light-probe irradiance + RenderContext ambient
   // (0.0 at normal detail), not from the `_ll` nalt ambient group. Keep ambient
   // zero for moving actors.
-  item.lighting.ambient[0] = 0.0F;
-  item.lighting.ambient[1] = 0.0F;
-  item.lighting.ambient[2] = 0.0F;
-  item.lighting.ambient[3] = 1.0F;
+  result.lighting.ambient[0] = 0.0F;
+  result.lighting.ambient[1] = 0.0F;
+  result.lighting.ambient[2] = 0.0F;
+  result.lighting.ambient[3] = 1.0F;
   if (use_level_lights && best->has_ambient) {
     for (int channel = 0; channel < 3; ++channel) {
-      item.lighting.ambient[channel] = best->ambient[static_cast<std::size_t>(channel)];
+      result.lighting.ambient[channel] = best->ambient[static_cast<std::size_t>(channel)];
     }
   }
   if (std::getenv("DAO_LIGHT_DEBUG") != nullptr) {
     std::fprintf(stderr, "char lights %s anchor %.2f %.2f %.2f count=%d ambient=%.3f\n",
                  best->entry.c_str(), best->anchor[0], best->anchor[1], best->anchor[2],
-                 item.lighting.count, item.lighting.ambient[0]);
+                 result.lighting.count, result.lighting.ambient[0]);
   }
+  return result;
+}
+
+void apply_character_lighting(dao::render::DrawItem& item, const CharacterLighting& lighting) {
+  if (!lighting.enabled) {
+    return;
+  }
+  item.world = lighting.world;
+  item.world_lit = true;
+  item.lighting = lighting.lighting;
+}
+
+void apply_character_lighting(dao::render::DrawItem& item, const Mat4& world,
+                              const std::array<double, 3>& actor_render_position,
+                              const std::array<double, 3>& actor_area_position,
+                              bool cut_actor) {
+  apply_character_lighting(
+      item, sample_character_lighting(world, actor_render_position, actor_area_position,
+                                      cut_actor));
 }
 
 std::vector<CharacterLightSet>& character_light_sets() {

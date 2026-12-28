@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -60,11 +61,19 @@ struct SkeletonNode {
   std::array<float, 4> rotation{};  // quaternion (x, y, z, w)
 };
 
+/// Cached bind-pose skinning data derived from a skeleton (bone->node map,
+/// inverse bind poses). Built lazily by ``skin_matrices`` and owned by the
+/// skeleton; declared in ``skinning.hpp``.
+struct SkeletonBindCache;
+
 /// The skeleton extracted from a model hierarchy.
 struct Skeleton {
   std::uint32_t bone_count = 0;
   std::vector<SkeletonNode> nodes;  // depth-first order
   std::uint64_t digest = 0;
+  /// Lazily-filled bind-pose cache. Recomputing the inverse bind poses on
+  /// every skinned actor every frame was a large share of host frame time.
+  mutable std::shared_ptr<const SkeletonBindCache> bind_cache;
 };
 
 class ModelError : public std::runtime_error {
