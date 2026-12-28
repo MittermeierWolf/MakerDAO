@@ -238,5 +238,13 @@ void main() {
     out_alpha = clamp(out_alpha, 0.0, 1.0);
   }
 
+  // Locally additive particle cards (vfx0_addv.psh): the fragment's alpha is
+  // clamped to the brightest colour channel and the additive blend state is
+  // SRC_ALPHA/ONE, so near-black card texels (sun beams, dust, the white-RGB
+  // dot_blur disc) fade out instead of painting their quad as a white square.
+  if (frame.fog_params.w > 0.5) {
+    out_alpha = min(out_alpha, max(max(shaded.r, shaded.g), shaded.b));
+  }
+
   out_colour = vec4(shaded, out_alpha);
 }

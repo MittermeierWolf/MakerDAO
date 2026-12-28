@@ -639,12 +639,21 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
           continue;
         }
         auto* target = color_.data() + offset * 4;
+        // Original Addv blend: SRC_ALPHA / ONE with the pixel shader
+        // clamping alpha to max(rgb) (vfx0_addv.psh). White-RGB shape-in-alpha
+        // cards (dot_blur) and near-black beam/dust cards must fade with
+        // their alpha instead of painting their quad as a white square.
+        const float peak = static_cast<float>(std::max({colour.r, colour.g, colour.b})) / 255.0F;
+        const float source_alpha = std::min(
+            static_cast<float>(texel_alpha) / 255.0F * static_cast<float>(item.colour.a) / 255.0F,
+            peak);
         for (int channel = 0; channel < 3; ++channel) {
           const std::uint8_t source_channel =
               channel == 0 ? colour.r : (channel == 1 ? colour.g : colour.b);
           target[channel] = static_cast<std::uint8_t>(std::clamp(
-              static_cast<float>(target[channel]) + static_cast<float>(source_channel), 0.0F,
-              255.0F));
+              static_cast<float>(target[channel]) +
+                  static_cast<float>(source_channel) * source_alpha,
+              0.0F, 255.0F));
         }
         target[3] = 255;
         continue;

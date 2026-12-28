@@ -34,9 +34,11 @@ on persistent SUBOPTIMAL, no double pre-loop acquire, texture-generation
 descriptor invalidation on overlay resize, target resize before acquire,
 desktop-fullscreen no-toggle apply, menu hover-pick skip, cached 2x pause
 chrome/buttons, and Options menu state resync after live resolution changes),
-and the look-parity post chain (HDR RGBA16F scene + MSAA resolve, bloom
+the look-parity post chain (HDR RGBA16F scene + MSAA resolve, bloom
 mask/Gaussian/composite, calibrated display curve, live Video Gamma /
-Framebuffer effects / AA wiring in the viewer; phase 107).
+Framebuffer effects / AA wiring in the viewer; phase 107), and the additive
+particle card blend fix matching the original `vfx0_addv.psh` (white-square
+light artifacts; phase 108).
 `513 passed, 17 skipped` Python tests; 51/51 ctest.
 The larder dog quest stop after the sniff cutscene (naming popup, follower
 insertion, rat-fight start) and real combat formulas/animations are the next

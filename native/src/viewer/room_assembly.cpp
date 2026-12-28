@@ -69,18 +69,9 @@ void assemble_area_rooms(RoomAssemblyState& state) {
           texture.width <= 0 || texture.height <= 0) {
         return false;
       }
-      if (*blend_mode == dao::render::Blend::Additive &&
-          material.find("dotblur") != std::string::npos) {
-        // dot_blur.dds is a white RGB disc with the shape in alpha; additive
-        // blending has no alpha, so premultiply it into the colour.
-        for (std::size_t pixel = 0; pixel + 3 < texture.rgba.size(); pixel += 4) {
-          const float alpha = static_cast<float>(texture.rgba[pixel + 3]) / 255.0F;
-          for (int channel = 0; channel < 3; ++channel) {
-            texture.rgba[pixel + channel] = static_cast<std::uint8_t>(
-                static_cast<float>(texture.rgba[pixel + channel]) * alpha);
-          }
-        }
-      }
+      // dot_blur.dds is a white RGB disc with the shape in alpha. The additive
+      // blend state is SRC_ALPHA/ONE (original vfx0_addv.psh), so the texture's
+      // alpha modulates the card directly; no RGB premultiply is needed.
       FxKind kind;
       kind.material = material;
       kind.blend = *blend_mode;

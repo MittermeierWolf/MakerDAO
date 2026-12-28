@@ -40,6 +40,13 @@ while the rest of the room is flatter.
 
 ### 1. Post-processing: exposure/tonemap + bloom + display gamma
 
+**Status (phase 108, fixed):** the emitted white squares were additive
+particle cards drawn with `ONE/ONE` instead of the original `SRC_ALPHA/ONE`
+blend and `alpha = min(alpha, max(rgb))` clamp (`vfx0_addv.psh`); fixed in
+both Vulkan and software paths, regression test added, see
+`docs/native/phase-108-additive-card-blending.md`. Measured still after the
+fix: RGB 68.8/54.7/38.1, luma 57.0, std 31.3, p5/p99 7/172, 0 % pixels >250.
+
 **Status (phase 107, implemented on Vulkan):** HDR RGBA16F scene target, bloom
 mask/downsample + separable Gaussian + composite, calibrated display curve,
 Video Gamma slider wired (exponent mapping), Framebuffer effects toggle and

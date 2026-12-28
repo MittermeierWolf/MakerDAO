@@ -1359,7 +1359,9 @@ void VulkanBackend::create_scene_pipeline_set(VkRenderPass pass, VkSampleCountFl
     } else if (mode == 2) {
       depth_state.depthWriteEnable = VK_FALSE;
       attachment.blendEnable = VK_TRUE;
-      attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+      // Original Addv blend state: SRC_ALPHA / ONE, with the pixel shader
+      // clamping alpha to max(rgb) (vfx0_addv.psh).
+      attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
       attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
       attachment.colorBlendOp = VK_BLEND_OP_ADD;
       attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
@@ -2515,6 +2517,10 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
     uniforms_.post_display[component] = display_params_[component];
     uniforms_.post_white[component] = display_params_[4 + component];
   }
+  // z/w of fog_params are unused by the fog model; w tags additive particle
+  // cards so dao_simple.frag applies the original min(alpha, max(rgb)) rule.
+  uniforms_.fog_params[2] = 0.0F;
+  uniforms_.fog_params[3] = pending_additive_ ? 1.0F : 0.0F;
   uniforms_.material_flags[0] = pending_lightmap_ != nullptr ? 1.0F : 0.0F;
   uniforms_.material_flags[1] = pending_normal_map_ != nullptr ? 1.0F : 0.0F;
   uniforms_.material_flags[2] = pending_specular_mask_ != nullptr ? 1.0F : 0.0F;

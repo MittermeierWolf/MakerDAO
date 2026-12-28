@@ -334,6 +334,51 @@ int main() {
             centre_software[2] > 200);
     }
 
+    // Additive particle cards (original vfx0_addv.psh): the blend is
+    // SRC_ALPHA/ONE with alpha clamped to max(rgb). A white RGB texture whose
+    // shape lives only in alpha (dot_blur.dds) must therefore stay a disc and
+    // never paint its opaque quad as a white square.
+    {
+      Texture disc;
+      disc.width = 64;
+      disc.height = 64;
+      disc.rgba.assign(64 * 64 * 4, 255);
+      for (int y = 0; y < 64; ++y) {
+        for (int x = 0; x < 64; ++x) {
+          const bool inner = x >= 20 && x < 44 && y >= 20 && y < 44;
+          disc.rgba[(y * 64 + x) * 4 + 3] = inner ? 255 : 0;
+        }
+      }
+      DrawItem card;
+      card.mesh = &mesh;
+      card.texture = &disc;
+      card.lit = false;
+      card.blend = dao::render::Blend::Additive;
+      card.depth_test = false;
+      card.colour = Color{255, 255, 255, 255};
+      software.begin_frame(64, 64, Color{0, 0, 0, 255});
+      software.draw(card);
+      const auto software_card = software.resolve();
+      const auto* software_centre = software_card.pixel(32, 32);
+      const auto* software_corner = software_card.pixel(8, 8);
+      CHECK(software_centre != nullptr && software_corner != nullptr);
+      CHECK(software_centre[0] > 240 && software_centre[1] > 240 && software_centre[2] > 240);
+      CHECK(software_corner[0] < 4 && software_corner[1] < 4 && software_corner[2] < 4);
+      vulkan->begin_frame(64, 64, Color{0, 0, 0, 255});
+      vulkan->draw(card);
+      const auto card_frame = vulkan->resolve();
+      const auto* card_centre = card_frame.pixel(32, 32);
+      const auto* card_corner = card_frame.pixel(8, 8);
+      CHECK(card_centre != nullptr && card_corner != nullptr);
+      std::cout << "additive card centre " << static_cast<int>(card_centre[0]) << ' '
+                << static_cast<int>(card_centre[1]) << ' ' << static_cast<int>(card_centre[2])
+                << " corner " << static_cast<int>(card_corner[0]) << ' '
+                << static_cast<int>(card_corner[1]) << ' ' << static_cast<int>(card_corner[2])
+                << '\n';
+      CHECK(card_centre[0] > 240 && card_centre[1] > 240 && card_centre[2] > 240);
+      CHECK(card_corner[0] < 4 && card_corner[1] < 4 && card_corner[2] < 4);
+    }
+
     // A mutable texture edited in place must re-upload when its revision bumps
     // (the pause-menu overlay).  Size changes on the same pointer must also
     // refresh the cached image/view instead of sampling stale contents.

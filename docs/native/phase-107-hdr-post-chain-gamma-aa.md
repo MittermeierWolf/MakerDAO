@@ -56,7 +56,9 @@ Measured against the retail still (see `look-parity-gaps.md`): shadows lifted
   but its mask is built from the engine's LDR back buffer while this chain
   feeds linear-lit values; tuning against the retail still needed the lower
   strength to stop the hearth clipping to white). Point additive fire cards are
-  scaled 0.5 → 0.35 (`DAO_FIRE_SCALE`) for the same reason.
+  scaled 0.5 → 0.35 (`DAO_FIRE_SCALE`) for the same reason. Additive card
+  blending later matched `vfx0_addv.psh` (`SRC_ALPHA/ONE`, alpha clamped to
+  max(rgb)); see `docs/native/phase-108-additive-card-blending.md`.
 - **Calibrated display defaults** (neutral gamma 0.5): exposure 0.95, exponent
   0.82, contrast slope 1.30 pivot 0.24, gains R 1.08 / G 1.0 / B 1.0,
   saturation 1.0. Gamma slider maps exponent as `base * (0.8 + 0.4*(1-g))`,
