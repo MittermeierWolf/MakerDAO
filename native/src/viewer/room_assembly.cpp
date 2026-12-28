@@ -432,12 +432,15 @@ void assemble_area_rooms(RoomAssemblyState& state) {
                     instance.keys = emitter.keys;
                     instance.oriented = emitter_model.find("day_beam") != std::string::npos;
                     instance.scale = scale;
-                    // Emitter cards are centred on their authored offset (the
-                    // flame position); only ground-hugging fog cards stand on
-                    // the floor. Bottom-anchoring short torch/lamp cards pushed
-                    // their whole glow above the lantern fixture.
+                    // Hanging-lamp flame/fire sheets rise from their emitter
+                    // base (bottom-anchored) so the flame sits in the neck
+                    // under the cap; the radial dotblur halo is centred on its
+                    // authored offset (+0.314 m, around the lantern), and only
+                    // ground-hugging fog cards stand on the floor.
+                    const bool lamp_flame = mesh_name.find("fire_small") != std::string::npos;
                     const bool fog = emitter_model.find("smoke_vol") != std::string::npos;
-                    instance.bottom_anchor = fog;
+                    const bool radial_glow = emitter_model.find("dotblur") != std::string::npos;
+                    instance.bottom_anchor = fog || (lamp_flame && !radial_glow);
                     if (fog) {
                       instance.brightness = 0.8F;
                     } else if (emitter_model.find("fire") != std::string::npos) {

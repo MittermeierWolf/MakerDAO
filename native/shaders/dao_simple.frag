@@ -45,7 +45,12 @@ void main() {
   vec3 base = push.colour.rgb;
   float out_alpha = push.colour.a;
   if (push.flags.y > 0.5) {
-    vec4 texel = texture(diffuse, fract(in_uv));
+    // Sample with the hardware REPEAT address mode; do not wrap with fract()
+    // in the shader: fract() is discontinuous at the 0/1 seam, so helper
+    // invocations just outside a quad edge wrap across the seam and the
+    // derivative explodes to the 1x1 mip, drawing a bright 1-pixel border
+    // around additive glow cards (the faint square/cube around lanterns).
+    vec4 texel = texture(diffuse, in_uv);
     // Alpha cutout, matching the software reference: only fully transparent
     // texels are dropped, so DXT5 diffuse maps with a zero alpha plane stay
     // visible while hair cards cut out.
@@ -57,7 +62,7 @@ void main() {
     if (push.info.w > 1.5) {
       // Skin is painted inside the clothing atlas: the mask says how much of the
       // tint applies per texel, exactly as the software reference blends it.
-      float weight = texture(tint_mask, fract(in_uv)).a;
+      float weight = texture(tint_mask, in_uv).a;
       base = texel.rgb * (vec3(1.0) + (tint - vec3(1.0)) * weight);
     } else if (push.info.w > 0.5) {
       // Hair shells carry a mask, not a diffuse: brightness is the strand
@@ -104,7 +109,7 @@ void main() {
         if (b_len > 1e-5) {
           B /= b_len;
         }
-        const vec3 nm = texture(normal_map, fract(in_uv)).rgb * 2.0 - 1.0;
+        const vec3 nm = texture(normal_map, in_uv).rgb * 2.0 - 1.0;
         const vec3 perturbed = nm.x * T + nm.y * B + nm.z * N;
         const float p_len = length(perturbed);
         if (p_len > 1e-5) {
@@ -126,7 +131,7 @@ void main() {
     vec3 spec_mask = vec3(0.0);
     const bool has_spec = frame.material_flags.z > 0.5;
     if (has_spec) {
-      const vec4 mask = texture(specular_mask, fract(in_uv));
+      const vec4 mask = texture(specular_mask, in_uv);
       spec_mask = mask.rgb;
       gloss = mask.a * 255.0 + 1.0;
     }

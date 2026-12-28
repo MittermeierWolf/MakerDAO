@@ -76,6 +76,28 @@ mismatches:
 - `frame.fog_params.z/w` are now reserved (z zero, w additive tag); the fog
   model only uses x/y.
 
+## Follow-up — flame sheet anchor and the faint square/cube border
+
+Two regressions from the first centring attempt were fixed:
+
+- **Fire dropped below the bowl:** centring *every* `fire_small` card put the
+  flame/fire-ring contact-sheet sheets half a metre below their emitter base.
+  Hanging-lamp flame/fire sheets rise from their emitter (bottom-anchored, as
+  before); only the radial `dotblur` Glow halo is centred on its authored
+  offset (+0.314 m). `instance.bottom_anchor = fog || (lamp_flame &&
+  !radial_glow)`; verified the flame sits in the lantern neck under the cap.
+- **Thin square/cube border around the glow:** `dao_simple.frag` wrapped UVs
+  with `fract(in_uv)` before `texture()`. At a billboard's quad edge, helper
+  invocations just outside the triangle extrapolate UV past 1.0; `fract`
+  wraps that to ~0.0 across the 0/1 seam, the derivative explodes and the
+  hardware picks the 1x1 mip, which holds the averaged glow colour — drawing a
+  bright one-pixel quad border around every additive card (the "almost
+  invisible cube"). Removed `fract()` for the diffuse/tint-mask/normal/spec
+  samples and rely on the sampler's REPEAT address mode, which wraps without a
+  derivative discontinuity. Verified with an isolated FX-minus-noFX diff at
+  the close camera: the straight quad border is gone and the halo falls off
+  softly on all four sides (test suite 51/51, pytest 513 passed, 17 skipped).
+
 ## Follow-up — torch/lamp glow placement above the fixture
 
 `light_source.jpeg` showed the hanging lantern (`fxe_fire_small_p`) emitting
@@ -84,10 +106,10 @@ its warm glow above the cap instead of at the flame. Root cause:
 skipped the `-0.5 * card_height` centering offset. The authored `Glow`
 (`dotblur_add`) emitter already sits at +0.314 m (its own `trsl`) with a 1.25 m
 card, so anchoring its base at the bowl pushed the whole glow card above the
-lantern roof and lit the ceiling/beam above. Centering all emitter cards on
-their authored offsets (only ground-hugging `smoke_vol` fog stays bottom
-anchored) puts the glow back around the cage, keeps the flame sheet in the
-neck under the cap, and leaves the beam above dark. Verified by re-rendering
+lantern roof and lit the ceiling/beam above. Centering the radial glow on its
+authored offset (while keeping the fire sheets bottom-anchored — see the
+follow-up above) puts the glow back around the cage, keeps the flame sheet in
+the neck under the cap, and leaves the beam above dark. Verified by re-rendering
 the hanging lantern at `hrt201d_10` (`--at -54.9 56.21 6.05 --distance 2.2
 --yaw 3.14159 --pitch -0.05`, 640x480) before/after and by FX-filter renders
 (dotblur / torch flame / ring / base sheets).
