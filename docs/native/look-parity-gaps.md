@@ -1,0 +1,153 @@
+# Visual look parity gaps — Castle Cousland hall
+
+Comparison of `native/build/scratch/original_look.jpeg` (retail DAO, 3839×2097)
+with `native/build/scratch/reimplementation_look.jpeg` (walking view,
+3829×2139). Evidence comes from the two stills, the renderer source
+(`native/shaders/dao_simple.frag`, `native/src/render/vulkan.cpp`,
+`native/src/viewer/lighting.cpp`, `native/src/viewer/hud.cpp`), and the
+extracted original shaders in `native/build/scratch/lightsrc/`
+(`tonemapshader.psh`, `bloomblend.psh`, `illuminationmask.psh`,
+`lightprobeproj.psh`, `da_bloom.ffx.xml`).
+
+## Measured difference
+
+Whole frame (ImageStat on the JPEGs):
+
+| metric | original | reimplementation |
+| --- | --- | --- |
+| mean RGB | 69 / 53 / 48 | 74 / 68 / 62 |
+| mean luma | 57.3 | 68.7 |
+| luma std-dev | 43.5 | 30.6 |
+| luma p5 / p50 / p99 | 6 / 48 / 208 | 30 / 64 / 183 |
+| pixels ≤ 5 % luma | 4.65 % | 0.17 % |
+| R : G ratio | 1.31 | 1.09 |
+
+Zone samples (fraction boxes, indicative — framing differs slightly):
+
+| zone | original RGB / L | reimplementation RGB / L |
+| --- | --- | --- |
+| centre torso | 105 / 77 / 61 · 84 | 74 / 61 / 56 · 64 |
+| hearth area | 58 / 44 / 42 · 48 | 114 / 90 / 79 · 96 |
+| left pillar | 70 / 53 / 53 · 58 | 77 / 70 / 72 · 72 |
+| upper wall | 72 / 67 / 72 · 69 | 65 / 61 / 66 · 62 |
+
+So the gap is not only gamma/AA: blacks are lifted (p5 30 vs 6), highlights are
+capped (p99 183 vs 208), the frame is cooler (R:G 1.09 vs 1.31), characters are
+underlit/cool, and the hearth is roughly twice as bright as the original's
+while the rest of the room is flatter.
+
+## Gaps to implement (impact order)
+
+### 1. Post-processing: exposure/tonemap + bloom + display gamma
+
+- Renderer draws to one `VK_FORMAT_R8G8B8A8_UNORM` colour attachment with
+  `VK_SAMPLE_COUNT_1_BIT`; the transform is inline at the end of
+  `dao_simple.frag`: `pow(shaded, 1/1.35)`, then `*= vec3(0.95, 1.0, 1.12)`,
+  then contrast 1.06 about 0.5. No HDR target and no post pass.
+- Original pipeline: float scene target → `da_bloom.ffx` (`EndFrame`):
+  2× downsample (`Downsampled16`), illumination mask (`illuminationmask.psh`:
+  desaturate by luminance `c2=(0.2125, 0.7154, 0.0721)`, brightness 0.5 /
+  contrast 0.5, multiply back), separable Gaussian H+V (2 targets, blur
+  widths 2), `bloomblend.psh` additive with `GlowIntensity` 0.25; then
+  `tonemapshader.psh` (eye-adaptation: samples scene + adaptation texture,
+  luminance `dp4` with `c0`, reciprocal scaling, `saturate`) and the display
+  gamma driven by the Video "Gamma" option (default 0.50).
+- The inline blue bias (`vec3(0.95, 1.0, 1.12)`) cools a frame that the
+  original grades warm, and `pow(x, 1/1.35)` is what lifts the shadows so
+  blacks never land. Implement the real chain: RGBA16F target, bloom chain,
+  exposure/tonemap, display gamma from `OptionsSettings::gamma`; calibrate
+  the whole-frame stats above back to the reference.
+- The fire is over-bright partly because there is no exposure/bloom roll-off
+  and the additive fire cards are hot (hearth zone L96 vs 48). Re-check the
+  `0.5` additive scale from phase 101 together with the post chain.
+- Wire Video "Framebuffer effects" to the bloom toggle and the Gamma slider
+  live (phase 102/104 currently only store them).
+
+### 2. Anti-aliasing + options wiring
+
+- No MSAA (`samples = 1`) and no FXAA/resolve pass. Add MSAA on the offscreen
+  target and/or FXAA on the final pass, driven by the Video "Anti-aliasing"
+  setting (default Off in `DragonAge.ini`).
+- Confirm `vsync`/audio volume/AA/gamma settings from phase 102 actually
+  reach the renderer; they are documented as later wiring.
+
+### 3. Shadows / occlusion
+
+- Known limit from phase 101: no baked static shadow partition
+  (`smpShadowPartition1/2`) maps, and lightmap RGB alone carries baked
+  occlusion. Real-time points add unshadowed. The zone samples fit that: the
+  actor is dimmer and cooler (L64 vs 84), the unshadowed pillar is brighter
+  and cooler (L72 vs 58), and the fire side floods (L96 vs 48).
+- Original shows clear contact/AO shadow beneath feet and props and dark
+  recesses under the hood/arches. Implement shadow-partition lookup in the
+  world-lit branch plus a ground/contact shadow (or shadow map) for moving
+  actors and props, then retune the room light list.
+
+### 4. Light probes/cubemaps and character (`_lc`) lighting
+
+- `lightprobeproj.psh` samples a cubemap (`texld ... s10`) for irradiance;
+  the code comments and phase 101 Known limits say there is no probe
+  (`aur_cmLightProbe0`) sampling and moving actors use the room `_ll` `nalt`
+  ambient as stand-in fill. Specular has no environment probe either.
+- Result: armour/metal is matte grey, faces are evenly cool-lit, and there is
+  no warm fire rim on shoulders/hair (torso RGB 105/77/61 vs 74/61/56).
+  Implement `probeGroup` cubemap irradiance + environment specular for
+  actors, and use the `_lc` figureStatic/figureDynamic recipe for moving
+  actors.
+- `level_lighting_for_room` sorts `level_lights` by `reach × colour` and
+  keeps four. Verify the hearth's dynamic light (`levelDynamic`) survives
+  that cut and that its colour/reach match the `_ll` groups (the original's
+  warmth is largely the fire light); compare `DAO_LIGHT_DEBUG` output with
+  the room data.
+
+### 5. Player appearance / equipment
+
+- Original player: short swept dark hair, stubble, layered armour (segmented
+  pauldrons, riveted cuirass, crossed studded leather straps, scale/lamellar
+  skirt, trousers, knee plates) and a sword hilt over the right shoulder.
+- Reimplementation player: shoulder-length centre-parted brown hair and
+  goatee, bare biceps and thighs, fringed leather strip skirt, embossed
+  greaves, and a blade sticking out nearly horizontal behind the shoulder.
+  This reads as the `player_placeholder_human_m` template rather than the
+  origin player.
+- Render the real origin player (`HM_CPS_P01.mop` head/hair + the UTC
+  `Equip_ItemList` armour and weapon appearance sockets) so the body, outfit,
+  hair and back weapon match the retail frame.
+
+### 6. HUD / UI
+
+- Original screen has two circular party portraits top-left with rings/stance
+  icons, the top-centre icon menu bar (~8 icons) and a top-right circular
+  minimap labelled "Castle Cousland".
+- `draw_hud_overlay` only draws debug strings (`AREA`, `MODE`, `EYE`, ...);
+  there is no party-frame, menu-bar or minimap art, and the debug text is
+  visible by default. Build the in-area HUD from the shipped GFX assets
+  (minimap projection can use the ARL `minimap_lower_left`/`upper_right`
+  GFF fields 3138/3139), and keep the debug overlay behind `--debug`.
+
+### 7. Camera framing
+
+- Original frames the player about knee-up (character ~55 % of frame height);
+  the reimplementation shows head-to-toe at smaller scale.
+- The walk camera uses a fixed vertical FOV of 0.9 rad (`camera_projection.cpp`)
+  and `--distance`; match DAO's default follow-camera distance, pitch, target
+  height, shoulder offset and FOV, and verify wheel-zoom framing.
+
+### 8. Scene / actor state
+
+- Original has a tight group of two figures at the left pillar and a
+  dark-armoured man right of the player near the lattice; the
+  reimplementation shows four figures at the left and no right-side man.
+  Check actor placement/visibility/room assignment (and equipment) so the
+  scene contents match the retail frame.
+
+### Minor / open
+
+- `da_dof` / `da_bloom` cutscene framebuffer effects are still unrendered
+  (not visible in this frame).
+- Face normal maps remain skipped (phase 101 Known limits).
+- AtmoData fog is applied in the shader, but the original's visible haze is
+  mostly bloom/exposure; revisit after the post chain.
+- Vulkan sampler already does trilinear + up to 8× anisotropy; the original's
+  "Texture Medium" setting is softer, so re-compare filtering once the grade
+  is fixed.

@@ -306,6 +306,10 @@ pause menu) and remain documented in the phase files.
 4. Remaining script/runtime follow-ups: queue plot-flag script conversation
    requests from the startup plot hook, model rank/level-derived stat scaling
    for fresh creatures, and add room/stealth-based perception.
+5. Visual look parity against the original HUD and post-process: see
+   `docs/native/look-parity-gaps.md` (post chain + bloom/exposure/gamma, AA,
+   shadow partitions/contact shadows, light-probe cubemaps, origin player
+   appearance/equipment, in-area HUD/minimap, camera framing).
 
 Also update the README whenever features/controls change; keep this file short
 and point to phase docs for detail.
