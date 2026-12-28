@@ -1,6 +1,25 @@
 #include "viewer/material_loading.hpp"
 
+#include <sstream>
+
 namespace dao::viewer {
+namespace {
+
+/// Load all per-material maps/params used by the Static1/Ch1 shading model:
+/// diffuse + tint mask (via ``load_diffuse``) plus the DXT5nm normal map, the
+/// specular mask and the falloff/specular parameters declared in the ``.mao``.
+[[nodiscard]] MaterialResources load_material_resources_pack(const ResourceManager& manager,
+                                                             const std::string& material_name) {
+  MaterialResources result;
+  static_cast<void>(load_diffuse(manager, material_name, result.texture, result.alpha_test,
+                                 result.tint_class, result.tint_mask));
+  static_cast<void>(load_material_shading(manager, material_name, result.normal_map,
+                                          result.specular_mask, result.falloff,
+                                          result.specular_mult));
+  return result;
+}
+
+}  // namespace
 
 void load_area_materials(MaterialLoadingState& state) {
   const auto& manager = state.manager;
@@ -18,18 +37,78 @@ void load_area_materials(MaterialLoadingState& state) {
   const bool hair_ok = read_tint(manager, hair_tint, 14000, hair_colour);
   const bool skin_ok = read_tint(manager, skin_tint, 14006, skin_colour);
   const bool eye_ok = read_tint(manager, eye_tint, 14000, eye_colour);
+  const bool load_debug = std::getenv("DAO_AREA_DEBUG") != nullptr;
+
+  // The room accumulator now holds one bucket per (material, room lights,
+  // lightmap atlas). Decode each material's maps once and share them through the
+  // persistent cache; decoding per bucket would duplicate every diffuse/normal
+  // texture dozens of times.
   std::vector<std::pair<const std::string*, Batch*>> material_entries;
   material_entries.reserve(accumulator.batches.size());
+  std::vector<std::string> unique_materials;
+  std::map<std::string, std::size_t> material_index;
   for (auto& [name, batch] : accumulator.batches) {
+    const std::string material = batch.material.empty() ? name : batch.material;
+    if (material_index.find(material) == material_index.end()) {
+      material_index.emplace(material, unique_materials.size());
+      unique_materials.push_back(material);
+    }
     material_entries.emplace_back(&name, &batch);
   }
+  std::vector<MaterialResources> loaded(unique_materials.size());
+  auto load_one = [&](std::size_t index) {
+    loaded[index] = load_material_resources_pack(manager, unique_materials[index]);
+  };
+  unsigned material_threads = 1;
+  if (!load_debug && unique_materials.size() > 3) {
+    material_threads = std::thread::hardware_concurrency();
+    if (material_threads == 0) {
+      material_threads = 4;
+    }
+    material_threads = std::clamp(material_threads, 1U, 8U);
+  }
+  if (material_threads <= 1) {
+    for (std::size_t index = 0; index < unique_materials.size(); ++index) {
+      load_one(index);
+    }
+  } else {
+    std::vector<std::thread> workers;
+    workers.reserve(material_threads);
+    for (unsigned worker = 0; worker < material_threads; ++worker) {
+      workers.emplace_back([&, worker]() {
+        for (std::size_t index = worker; index < unique_materials.size();
+             index += material_threads) {
+          load_one(index);
+        }
+      });
+    }
+    for (auto& worker : workers) {
+      worker.join();
+    }
+  }
+  auto& cache = material_resource_cache();
+  std::vector<const MaterialResources*> resource_ptrs(unique_materials.size(), nullptr);
+  for (std::size_t index = 0; index < unique_materials.size(); ++index) {
+    auto inserted = cache.emplace(unique_materials[index], std::move(loaded[index]));
+    resource_ptrs[index] = &inserted.first->second;
+  }
+
   meshes.resize(material_entries.size());
-  std::vector<char> texture_ok(material_entries.size(), 0);
-  std::vector<char> tint_applied(material_entries.size(), 0);
-  const bool load_debug = std::getenv("DAO_AREA_DEBUG") != nullptr;
-  const auto load_material_entry = [&](std::size_t index) {
-    const std::string& name = *material_entries[index].first;
+  std::size_t texture_count = 0;
+  std::size_t tint_count = 0;
+  for (std::size_t index = 0; index < material_entries.size(); ++index) {
+    const std::string& key_name = *material_entries[index].first;
     Batch& batch = *material_entries[index].second;
+    const std::string material = batch.material.empty() ? key_name : batch.material;
+    const auto found_index = material_index.find(material);
+    batch.material_res =
+        found_index != material_index.end() ? resource_ptrs[found_index->second] : nullptr;
+    if (batch.material_res == nullptr) {
+      continue;
+    }
+    const MaterialResources& resources = *batch.material_res;
+    batch.alpha_test = resources.alpha_test;
+    batch.tint_class = resources.tint_class;
     dao::render::MeshData mesh;
     mesh.vertices = std::move(batch.vertices);
     mesh.indices = std::move(batch.indices);
@@ -50,82 +129,54 @@ void load_area_materials(MaterialLoadingState& state) {
       }
       if (std::getenv("DAO_NORMAL_DEBUG") != nullptr && !mesh.vertices.empty()) {
         const auto& first = mesh.vertices.front();
-        std::cerr << "normals " << name << " first " << first.nx << ' ' << first.ny << ' '
+        std::cerr << "normals " << key_name << " first " << first.nx << ' ' << first.ny << ' '
                   << first.nz << '\n';
       }
       if (bad_values > 0 || high[0] - low[0] > 500.0F || high[1] - low[1] > 500.0F ||
           high[2] - low[2] > 500.0F) {
-        std::cerr << "suspect mesh " << name << " verts " << mesh.vertices.size() << " nonfinite "
-                  << bad_values << " extent " << (high[0] - low[0]) << ' ' << (high[1] - low[1])
-                  << ' ' << (high[2] - low[2]) << std::endl;
+        std::cerr << "suspect mesh " << key_name << " verts " << mesh.vertices.size()
+                  << " nonfinite " << bad_values << " extent " << (high[0] - low[0]) << ' '
+                  << (high[1] - low[1]) << ' ' << (high[2] - low[2]) << std::endl;
       }
     }
     meshes[index] = std::move(mesh);
-    if (load_diffuse(manager, name, batch.texture, batch.alpha_test, batch.tint_class,
-                     batch.tint_mask)) {
-      texture_ok[index] = 1;
+    if (resources.texture.width > 0) {
+      ++texture_count;
     }
     const float* source = nullptr;
-    if (batch.tint_class == 1 && hair_ok) {
+    if (resources.tint_class == 1 && hair_ok) {
       source = hair_colour;
       batch.tint_luminance = true;
-    } else if (batch.tint_class == 2 && skin_ok) {
+    } else if (resources.tint_class == 2 && skin_ok) {
       // Only bare skin (nude parts and the face), never the robe: tinting
       // ``Character.mat`` wholesale would recolour clothing too.
-      auto material_name = name;
+      auto material_name = material;
       std::transform(material_name.begin(), material_name.end(), material_name.begin(),
                      [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
       // With a tint mask the atlas itself decides which texels are skin, so
       // the whole ``Character.mat`` family can take the tint safely.
-      if (batch.tint_mask.width > 0 || material_name.find("_nud") != std::string::npos ||
+      if (resources.tint_mask.width > 0 || material_name.find("_nud") != std::string::npos ||
           material_name.find("_hed") != std::string::npos ||
           material_name.find("_hnd") != std::string::npos) {
         source = skin_colour;
       }
-    } else if (batch.tint_class == 3 && eye_ok) {
+    } else if (resources.tint_class == 3 && eye_ok) {
       source = eye_colour;
     }
     if (load_debug) {
-      std::cerr << "  batch " << name << (batch.alpha_test ? " ALPHA" : "") << " tex "
-                << batch.texture.width << 'x' << batch.texture.height << " tint_class "
-                << batch.tint_class << '\n';
+      std::cerr << "  batch " << key_name << (batch.alpha_test ? " ALPHA" : "") << " tex "
+                << resources.texture.width << 'x' << resources.texture.height << " nm "
+                << resources.normal_map.width << 'x' << resources.normal_map.height << " spec "
+                << resources.specular_mask.width << 'x' << resources.specular_mask.height
+                << " tint_class " << resources.tint_class << '\n';
     }
     if (source != nullptr) {
       std::copy(source, source + 4, batch.tint);
-      tint_applied[index] = 1;
-    }
-  };
-  unsigned material_threads = 1;
-  if (!load_debug && material_entries.size() > 3) {
-    material_threads = std::thread::hardware_concurrency();
-    if (material_threads == 0) {
-      material_threads = 4;
-    }
-    material_threads = std::clamp(material_threads, 1U, 8U);
-  }
-  if (material_threads <= 1) {
-    for (std::size_t index = 0; index < material_entries.size(); ++index) {
-      load_material_entry(index);
-    }
-  } else {
-    std::vector<std::thread> workers;
-    workers.reserve(material_threads);
-    for (unsigned worker = 0; worker < material_threads; ++worker) {
-      workers.emplace_back([&, worker]() {
-        for (std::size_t index = worker; index < material_entries.size();
-             index += material_threads) {
-          load_material_entry(index);
-        }
-      });
-    }
-    for (auto& worker : workers) {
-      worker.join();
+      ++tint_count;
     }
   }
-  for (std::size_t index = 0; index < material_entries.size(); ++index) {
-    textured += texture_ok[index] != 0 ? 1 : 0;
-    tinted += tint_applied[index] != 0 ? 1 : 0;
-  }
+  textured += texture_count;
+  tinted += tint_count;
 }
 
 }  // namespace dao::viewer

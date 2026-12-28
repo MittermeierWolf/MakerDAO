@@ -59,23 +59,29 @@ void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projec
   }
   for (auto& entry : items) {
     entry.transform = view_projection;
+    // Static level batches store render-space vertices and render-space lights,
+    // so the lighting-space camera is eye_render itself.
+    entry.view_position[0] = static_cast<float>(eye_render[0]);
+    entry.view_position[1] = static_cast<float>(eye_render[1]);
+    entry.view_position[2] = static_cast<float>(eye_render[2]);
+    entry.view_position[3] = 1.0F;
     backend.draw(entry);
   }
   lap(prof_static_ms);
   for (auto& actor : animated_actors) {
     const bool glow = !hover_glow_tag.empty() && lower_text(actor->source_tag) == hover_glow_tag;
-    actor->draw(backend, view_projection, glow, state.hover_glow_hostile);
+    actor->draw(backend, view_projection, glow, state.hover_glow_hostile, eye_render);
   }
   lap(prof_actor_ms);
   for (const auto& door : doors) {
-    door.draw(backend, view_projection);
+    door.draw(backend, view_projection, eye_render);
   }
   for (const auto& cutdoor : cut_rigid_models) {
-    cutdoor.draw(backend, view_projection);
+    cutdoor.draw(backend, view_projection, eye_render);
   }
   lap(prof_doors_ms);
   if (!suppress_player_body) {
-    player_body.draw(backend, view_projection);
+    player_body.draw(backend, view_projection, eye_render);
   }
   lap(prof_player_ms);
 
@@ -413,7 +419,13 @@ void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projec
       // Sun-beam cards are authored with tinted streaks but the shader reads
       // them as white light; use their luminance as the additive weight.
       item.tint_luminance = fx.oriented && kind.blend == dao::render::Blend::Additive;
-      const float intensity = color[3] * fx.brightness;
+      // Additive emitters stack dozens of cards per brazier in DAO's dense
+      // fire fixtures; full-strength RGB clips the whole hearth to white and
+      // loses flame structure. Scale point additive cards back so the hot core
+      // stays readable (oriented sun-beam cards keep full strength).
+      const float additive_scale =
+          (kind.blend == dao::render::Blend::Additive && !fx.oriented) ? 0.5F : 1.0F;
+      const float intensity = color[3] * fx.brightness * additive_scale;
       if (kind.blend == dao::render::Blend::Alpha) {
         // Volumetric fog/cloud cards: RGB is the cloud colour (cooled
         // slightly toward the ambient blue from the source texture), alpha

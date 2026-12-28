@@ -136,6 +136,11 @@ struct SkySettings {
   std::string skydome_model;
   std::array<float, 3> sun_direction{0.0F, 0.0F, -1.0F};
   std::array<float, 3> sun_color{1.0F, 1.0F, 1.0F};
+  // AtmoData fields used by mml_vFogParams (mm_GFF4ARL "ENV" atmosphere).
+  std::array<float, 3> fog_color{0.0F, 0.0F, 0.0F};
+  float fog_intensity = 0.0F;
+  float fog_cap = 1.0F;
+  float fog_tactical_multiplier = 0.0F;
 };
 
 

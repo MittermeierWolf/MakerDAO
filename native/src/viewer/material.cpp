@@ -1,6 +1,9 @@
 // material viewer module implementation.
 #include "viewer/material.hpp"
 #include "viewer/common.hpp"
+#include "viewer/scene.hpp"
+
+#include <sstream>
 
 namespace dao::viewer {
 /// Resolve a ``.dds`` resource by name (including assets inside ``*.gpu.rim``)
@@ -191,6 +194,58 @@ namespace dao::viewer {
     return {};
   }
   return {};
+}
+
+[[nodiscard]] bool load_material_shading(const ResourceManager& manager,
+                                         std::string_view material_name,
+                                         dao::render::Texture& normal_map,
+                                         dao::render::Texture& specular_mask, float falloff[4],
+                                         float& specular_mult) {
+  const auto resolution = manager.resolve(std::string(material_name) + ".mao");
+  if (resolution.missing() || !resolution.winner) {
+    return false;
+  }
+  const auto& candidate = *resolution.winner;
+  if (candidate.version && *candidate.version == "V2.2") {
+    return false;
+  }
+  try {
+    const auto bytes = dao::content::read_entry_payload(manager.root() / candidate.container,
+                                                        candidate.name);
+    const auto material = dao::world::parse_mao(bytes, candidate.name);
+    const auto load_map = [&](const char* binding, dao::render::Texture& texture) {
+      const auto* resname = material.texture(binding);
+      if (resname == nullptr || resname->empty()) {
+        return;
+      }
+      dao::render::Texture loaded;
+      if (load_dds_resource(manager, *resname, loaded)) {
+        texture = std::move(loaded);
+      }
+    };
+    load_map("mml_tNormalMap", normal_map);
+    if (normal_map.width > 0 && normal_map.height > 0) {
+      unpack_dxt5nm_normal(normal_map);
+    }
+    load_map("mml_tSpecularMask", specular_mask);
+    for (const auto& param : material.params) {
+      if (param.tag == "Vector4f" && param.name == "mml_vFalloffParams") {
+        std::istringstream stream(param.value);
+        float values[4] = {falloff[0], falloff[1], falloff[2], falloff[3]};
+        if (stream >> values[0] >> values[1] >> values[2] >> values[3]) {
+          std::copy(values, values + 4, falloff);
+        }
+      } else if (param.tag == "Float" && param.name == "mml_fSpecularReflectionMult") {
+        try {
+          specular_mult = std::stof(param.value);
+        } catch (const std::exception&) {
+        }
+      }
+    }
+  } catch (const std::exception&) {
+    return false;
+  }
+  return true;
 }
 
 }  // namespace dao::viewer

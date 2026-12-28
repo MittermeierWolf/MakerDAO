@@ -17,8 +17,12 @@ namespace dao::viewer {
     struct Entry {
       dao::render::Texture texture;
       dao::render::Texture tint_mask;
+      dao::render::Texture normal_map;
+      dao::render::Texture specular_mask;
       bool alpha_test = false;
       int tint_class = 0;
+      float falloff[4] = {0.0F, 0.0F, 1.5F, 1.5F};
+      float specular_mult = 1.0F;
     };
 
     const ResourceManager* manager = nullptr;
@@ -34,6 +38,9 @@ namespace dao::viewer {
       Entry entry;
       static_cast<void>(load_diffuse(*manager, material_name, entry.texture, entry.alpha_test,
                                      entry.tint_class, entry.tint_mask));
+      static_cast<void>(load_material_shading(*manager, material_name, entry.normal_map,
+                                              entry.specular_mask, entry.falloff,
+                                              entry.specular_mult));
       return entries.emplace(material_name, std::move(entry)).first->second;
     }
     };
@@ -100,6 +107,8 @@ namespace dao::viewer {
     // clip set, and the matching ARE placeable is skipped so it does not draw
     // a duplicate static closed door.
     bool cut_animated = false;
+    /// Room whose `_ll` level lights/ambient light this door (-1 = default fill).
+    int lighting_room = -1;
     int cut_actor_slot = -1;
     const dao::world::Animation* cut_clip_override = nullptr;
     double cut_clip_time = 0.0;
@@ -150,10 +159,13 @@ namespace dao::viewer {
     }
 
     void draw_impl(dao::render::Backend& backend, const Mat4& view_projection,
-                   bool highlight) const {
+                   bool highlight, const std::array<double, 3>& eye_render = {0.0, 0.0, 0.0}) const {
       if (!active() || hidden || (cut_animated && !cut_visible)) {
         return;
       }
+      const std::array<float, 3> eye_area{static_cast<float>(eye_render[0]),
+                                          static_cast<float>(-eye_render[2]),
+                                          static_cast<float>(eye_render[1])};
       if (!cut_clip_override && open && !clips.open && !clips.open_idle) {
         // Template has no usable open clip (e.g. a simple pantry door whose
         // .anb is missing): hide the closed leaf instead of drawing a closed
@@ -262,12 +274,25 @@ namespace dao::viewer {
         }
         item.transform = combined;
         item.normals = normal_matrix;
+        if (!highlight && std::getenv("DAO_UNLIT") == nullptr) {
+          // Static1/Prop1 world lighting for door leaves: same room point lights
+          // + ambient + per-pixel normal/spec maps as nearby wall batches.
+          item.world = world;
+          item.world_lit = true;
+          item.lighting = level_lighting_for_room(lighting_room);
+          apply_scene_fog(item);
+          item.view_position[0] = eye_area[0];
+          item.view_position[1] = eye_area[1];
+          item.view_position[2] = eye_area[2];
+          item.view_position[3] = 1.0F;
+        }
         backend.draw(item);
       }
     }
 
-    void draw(dao::render::Backend& backend, const Mat4& view_projection) const {
-      draw_impl(backend, view_projection, false);
+    void draw(dao::render::Backend& backend, const Mat4& view_projection,
+              const std::array<double, 3>& eye_render = {0.0, 0.0, 0.0}) const {
+      draw_impl(backend, view_projection, false, eye_render);
     }
 
     void draw_highlight(dao::render::Backend& backend, const Mat4& view_projection) const {
@@ -673,6 +698,17 @@ namespace dao::viewer {
         }
         item.tint_mask =
             (!bake_face_palette && material.tint_mask.width > 0) ? &material.tint_mask : nullptr;
+        // Per-pixel Static1/Ch1 surface maps: normal map for body/clothing parts
+        // (the face keeps its morph-baked, vertex-applied normal perturbation)
+        // and the specular mask for all character materials.
+        if (!face_material && material.normal_map.width > 0) {
+          item.normal_map = &material.normal_map;
+        }
+        if (material.specular_mask.width > 0) {
+          item.specular_mask = &material.specular_mask;
+        }
+        std::copy(std::begin(material.falloff), std::end(material.falloff), item.falloff);
+        item.specular_mult = material.specular_mult;
         item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit && !batch.lightmapped;
         item.alpha_test = material.alpha_test;
         item.debug_name = name.c_str();
@@ -1094,7 +1130,8 @@ namespace dao::viewer {
     }
 
     void draw(dao::render::Backend& backend, const Mat4& view_projection,
-              bool hover_glow_enabled = false, bool hover_glow_hostile = false) {
+              bool hover_glow_enabled = false, bool hover_glow_hostile = false,
+              const std::array<double, 3>& eye_render = {0.0, 0.0, 0.0}) {
       if (!active || live.size() != items.size() || !cut_actor_visible || dead) {
         return;
       }
@@ -1108,6 +1145,10 @@ namespace dao::viewer {
       const auto character_lighting = sample_character_lighting(
           world, {world.m[12], world.m[13], world.m[14]},
           {world.m[12], -world.m[14], world.m[13]}, cut_actor_index >= 0);
+      // Camera in the area z-up space used by the actor's world/lighting.
+      const std::array<float, 3> eye_area{
+          static_cast<float>(eye_render[0]), static_cast<float>(-eye_render[2]),
+          static_cast<float>(eye_render[1])};
       for (std::size_t index = 0; index < live.size(); ++index) {
         auto item = items[index];
         item.mesh = &live[index];
@@ -1129,6 +1170,13 @@ namespace dao::viewer {
           item.glow[3] = 0.0F;
         }
         apply_character_lighting(item, character_lighting);
+        if (item.world_lit) {
+          apply_scene_fog(item);
+        }
+        item.view_position[0] = eye_area[0];
+        item.view_position[1] = eye_area[1];
+        item.view_position[2] = eye_area[2];
+        item.view_position[3] = 1.0F;
         if (!palette.empty()) {
           item.palette = palette.data();
           item.palette_size = palette.size();

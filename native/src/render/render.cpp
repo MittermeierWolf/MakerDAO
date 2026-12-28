@@ -241,6 +241,8 @@ SoftwareBackend::RasterVertex SoftwareBackend::project(const Vertex& vertex,
   out.sy = (0.5F - out.y * out.inv_w * 0.5F) * static_cast<float>(height_);
   out.u = vertex.u;
   out.v = vertex.v;
+  out.u2 = vertex.u2;
+  out.v2 = vertex.v2;
   out.lr = vertex.lr;
   out.lg = vertex.lg;
   out.lb = vertex.lb;
@@ -285,7 +287,7 @@ SoftwareBackend::RasterVertex SoftwareBackend::project(const Vertex& vertex,
         lb += lighting.sun_colour[2] * ndl;
       }
     }
-    for (int index = 0; index < lighting.count && index < 3; ++index) {
+    for (int index = 0; index < lighting.count && index < 4; ++index) {
       const auto& light = lighting.lights[index];
       const float dx = light.position[0] - wx;
       const float dy = light.position[1] - wy;
@@ -419,6 +421,8 @@ void SoftwareBackend::rasterise(const DrawItem& item, const RasterVertex& a,
       cut.sy = (0.5F - cut.y * cut.inv_w * 0.5F) * static_cast<float>(height_);
       cut.u = current.u + (next.u - current.u) * t;
       cut.v = current.v + (next.v - current.v) * t;
+      cut.u2 = current.u2 + (next.u2 - current.u2) * t;
+      cut.v2 = current.v2 + (next.v2 - current.v2) * t;
       cut.light = current.light + (next.light - current.light) * t;
       polygon[count++] = cut;
     }
@@ -435,9 +439,11 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
   const float inv_b = b.inv_w;
   const float inv_c = c.inv_w;
 
-  const std::array<float, 4> pa{a.sx, a.sy, a.u, a.v};
-  const std::array<float, 4> pb{b.sx, b.sy, b.u, b.v};
-  const std::array<float, 4> pc{c.sx, c.sy, c.u, c.v};
+  const std::array<float, 6> pa{a.sx, a.sy, a.u, a.v, a.u2, a.v2};
+  const std::array<float, 6> pb{b.sx, b.sy, b.u, b.v, b.u2, b.v2};
+  const std::array<float, 6> pc{c.sx, c.sy, c.u, c.v, c.u2, c.v2};
+  // Interpolation attributes for lightmap atlas coordinates are read from the
+  // extra pair only when a lightmap is present.
 
   const float area = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
   if (std::fabs(area) < 1e-5F) {
@@ -508,6 +514,8 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
 
       const float u = (w0 * pa[2] * inv_a + w1 * pb[2] * inv_b + w2 * pc[2] * inv_c) / inv_w;
       const float v = (w0 * pa[3] * inv_a + w1 * pb[3] * inv_b + w2 * pc[3] * inv_c) / inv_w;
+      const float u2 = (w0 * pa[4] * inv_a + w1 * pb[4] * inv_b + w2 * pc[4] * inv_c) / inv_w;
+      const float v2 = (w0 * pa[5] * inv_a + w1 * pb[5] * inv_b + w2 * pc[5] * inv_c) / inv_w;
       const float light = item.lit
                               ? (w0 * a.light * inv_a + w1 * b.light * inv_b +
                                  w2 * c.light * inv_c) / inv_w
@@ -516,6 +524,25 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
       lm[0] = (w0 * a.lr * inv_a + w1 * b.lr * inv_b + w2 * c.lr * inv_c) / inv_w;
       lm[1] = (w0 * a.lg * inv_a + w1 * b.lg * inv_b + w2 * c.lg * inv_c) / inv_w;
       lm[2] = (w0 * a.lb * inv_a + w1 * b.lb * inv_b + w2 * c.lb * inv_c) / inv_w;
+      if (item.world_lit && item.lightmap != nullptr && item.lightmap->width > 0 &&
+          item.lightmap->height > 0) {
+        // Per-pixel baked lightmap: Static1 adds the atlas RGB and scales the
+        // real-time static lights by the atlas alpha (illumination mask).
+        const float wrapped_u2 = u2 - std::floor(u2);
+        const float wrapped_v2 = v2 - std::floor(v2);
+        const int lx = std::clamp(
+            static_cast<int>(wrapped_u2 * static_cast<float>(item.lightmap->width)), 0,
+            item.lightmap->width - 1);
+        const int ly = std::clamp(
+            static_cast<int>(wrapped_v2 * static_cast<float>(item.lightmap->height)), 0,
+            item.lightmap->height - 1);
+        const auto* lm_texel = item.lightmap->rgba.data() +
+                               (static_cast<std::size_t>(ly) * item.lightmap->width + lx) * 4;
+        const float lm_alpha = static_cast<float>(lm_texel[3]) / 255.0F;
+        lm[0] = static_cast<float>(lm_texel[0]) / 255.0F + lm_alpha * lm[0];
+        lm[1] = static_cast<float>(lm_texel[1]) / 255.0F + lm_alpha * lm[1];
+        lm[2] = static_cast<float>(lm_texel[2]) / 255.0F + lm_alpha * lm[2];
+      }
 
       Color colour = item.colour;
       std::uint8_t texel_alpha = 255;
@@ -594,6 +621,18 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
         };
         colour = Color{boost(colour.r, 0), boost(colour.g, 1), boost(colour.b, 2),
                        colour.a};
+      }
+      if (item.fog_enabled) {
+        const float fog_ratio = std::clamp(depth * depth * item.fog_params[1], 0.0F, 80.0F);
+        const float fog_factor = std::max(std::exp2(-fog_ratio), item.fog_params[0]);
+        const auto fog_channel = [&](std::uint8_t channel, int slot) {
+          const float target = item.fog_colour[slot];
+          const float value = static_cast<float>(channel) / 255.0F;
+          const float mixed = target + fog_factor * (value - target);
+          return static_cast<std::uint8_t>(std::clamp(mixed, 0.0F, 1.0F) * 255.0F);
+        };
+        colour = Color{fog_channel(colour.r, 0), fog_channel(colour.g, 1),
+                       fog_channel(colour.b, 2), colour.a};
       }
       if (item.blend == Blend::Additive) {
         if (texel_alpha == 0) {

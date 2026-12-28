@@ -57,6 +57,18 @@ struct CharacterLighting {
   dao::render::WorldLighting lighting{};
 };
 
+/// Global atmosphere fog (ARL AtmoData: fog colour, intensity, cap) applied to
+/// world-lit draws. ``density`` is the raw AtmoFogIntensity; the shader uses
+/// exp2(-distance^2 * density^2) clamped to 1-fogCap, matching static1.psh.
+void set_scene_fog(bool enabled, const std::array<float, 3>& colour, float cap, float density);
+void apply_scene_fog(dao::render::DrawItem& item);
+
+/// Level-geometry lighting (``_ll`` room levelStatic lights + nalt ambient) in
+/// render space (Y-up: area (x, y, z) -> (x, z, -y)), up to four strongest
+/// point lights. Batches already store vertices in render space, so their draw
+/// items use an identity ``world`` with these pre-converted lights.
+[[nodiscard]] dao::render::WorldLighting level_lighting_for_room(int room_id);
+
 /// Pick the room char-light recipe nearest the actor and resolve its
 /// world-lit block once per actor (not once per sub-mesh).
 [[nodiscard]] CharacterLighting sample_character_lighting(

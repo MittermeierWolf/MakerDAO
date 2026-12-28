@@ -1,4 +1,5 @@
 #include "viewer/room_assembly.hpp"
+#include "viewer/lighting.hpp"
 
 namespace dao::viewer {
 
@@ -49,8 +50,9 @@ void assemble_area_rooms(RoomAssemblyState& state) {
     std::map<std::string, dao::world::RenderModel> room_geometry;
     // Parallel cache of each hierarchy's chunk -> LMAT suffix (``_5e`` etc).
     std::map<std::string, std::map<std::string, std::string>> room_suffixes;
-    // Baked room lightmap atlases (``hrt201d_Room400.dds`` and friends).
-    std::map<std::string, dao::render::Texture> lightmap_textures;
+    // Baked room lightmap atlases (``hrt201d_Room400.dds`` and friends), kept
+    // alive in the persistent cache so batches/items can point at them.
+    auto& lightmap_textures = lightmap_atlas_cache();
     const auto build_fx_kind = [&](const std::string& material, int cols, int rows) -> bool {
       if (fx_kinds.find(material) != fx_kinds.end()) {
         return true;
@@ -364,7 +366,12 @@ void assemble_area_rooms(RoomAssemblyState& state) {
                                   << target->anchor[0] << ' ' << target->anchor[1] << ' '
                                   << target->anchor[2] << " lights " << target->lights.size()
                                   << " level " << target->level_lights.size() << " ambient "
-                                  << (target->has_ambient ? 1 : 0) << '\n';
+                                  << (target->has_ambient ? 1 : 0);
+                        if (target->has_ambient) {
+                          std::cerr << " nalt " << target->ambient[0] << ' ' << target->ambient[1]
+                                    << ' ' << target->ambient[2] << ' ' << target->ambient[3];
+                        }
+                        std::cerr << '\n';
                         for (const auto& light : target->lights) {
                           std::cerr << "  light " << light.position[0] << ' ' << light.position[1]
                                     << ' ' << light.position[2] << " reach " << light.reach
@@ -499,7 +506,8 @@ void assemble_area_rooms(RoomAssemblyState& state) {
                   Mat4::multiply(y_up_to_z_up(), room_model_matrix(layout, model, room_scale)),
                   nullptr, nullptr, &model.lightmaps, &lightmap_textures,
                   room_suffixes.find(mesh_name) != room_suffixes.end() ? &room_suffixes[mesh_name]
-                                                                       : nullptr);
+                                                                       : nullptr,
+                  layout_room_id);
               ++room_models;
               continue;
             }
@@ -633,7 +641,7 @@ void assemble_area_rooms(RoomAssemblyState& state) {
             room_suffixes.emplace(mesh_name, suffix_map);
             accumulator.begin_actor();
             accumulator.append(geometry, world, nullptr, nullptr, &model.lightmaps,
-                               &lightmap_textures, &room_suffixes[mesh_name]);
+                               &lightmap_textures, &room_suffixes[mesh_name], layout_room_id);
             room_geometry.emplace(mesh_name, std::move(geometry));
             ++room_models;
           }
@@ -656,6 +664,10 @@ void assemble_area_rooms(RoomAssemblyState& state) {
     // so drive it with vertex colours from the ARL sun/sky parameters.
     if (const auto layout_path = find_area_layout(manager.root(), area_env)) {
       const auto sky = read_sky_settings(*layout_path);
+      // static1.psh mml_vFogParams: density is AtmoFogIntensity (fogBlend held
+      // at full here), cap is AtmoFogCap (minimum scene factor = 1 - cap).
+      set_scene_fog(sky.fog_intensity > 0.0F, sky.fog_color, sky.fog_cap,
+                    sky.fog_intensity);
       if (!sky.skydome_model.empty()) {
         try {
           const auto sky_model = sky.skydome_model + ".mmh";

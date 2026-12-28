@@ -216,7 +216,12 @@ void collect_fx_emitters(const dao::gff4::Struct4& structure,
   if (bytes.size() < 16) {
     return settings;
   }
-  dao::gff4::LabelSet labels{3025, 3150, 3152};
+  dao::gff4::LabelSet labels{3025, 3150, 3152, 22500};
+  for (const std::uint32_t label : {22519u, 22520u, 22521u, 22522u, 22523u, 22524u, 22525u,
+                                    22526u, 22527u, 22528u, 22529u, 22530u, 22531u, 22532u,
+                                    22533u, 22534u, 22535u}) {
+    labels.insert(label);
+  }
   try {
     const auto document = dao::gff4::parse_gff4_selected(
         std::as_bytes(std::span(bytes.data(), bytes.size())), &labels, {}, path.string());
@@ -229,6 +234,33 @@ void collect_fx_emitters(const dao::gff4::Struct4& structure,
     }
     settings.sun_direction = fx_vector3(document.top_level->get(3150), settings.sun_direction);
     settings.sun_color = fx_vector3(document.top_level->get(3152), settings.sun_color);
+    if (const auto* atmo_field = document.top_level->get(22500);
+        atmo_field != nullptr && atmo_field->value.structure) {
+      const auto& atmo = *atmo_field->value.structure;
+      const auto field_number = [&](std::uint32_t label, double fallback) {
+        const auto* field = atmo.get(label);
+        if (field == nullptr) {
+          return fallback;
+        }
+        if (!field->value.numbers.empty()) {
+          return field->value.numbers.front();
+        }
+        return field->value.number;
+      };
+      const auto field_vector3 = [&](std::uint32_t label, std::array<float, 3> fallback) {
+        const auto* field = atmo.get(label);
+        if (field == nullptr || field->value.numbers.size() < 3) {
+          return fallback;
+        }
+        return std::array<float, 3>{static_cast<float>(field->value.numbers[0]),
+                                    static_cast<float>(field->value.numbers[1]),
+                                    static_cast<float>(field->value.numbers[2])};
+      };
+      settings.fog_color = field_vector3(22529, settings.fog_color);
+      settings.fog_intensity = static_cast<float>(field_number(22530, 0.0));
+      settings.fog_cap = static_cast<float>(field_number(22531, 1.0));
+      settings.fog_tactical_multiplier = static_cast<float>(field_number(22535, 0.0));
+    }
   } catch (const std::exception&) {
     settings = SkySettings{};
   }

@@ -229,4 +229,15 @@ void apply_vertex_normal_map(Batch& batch, const dao::render::Texture& normal_ma
   }
 }
 
+
+std::map<std::string, MaterialResources>& material_resource_cache() {
+  static std::map<std::string, MaterialResources> cache;
+  return cache;
+}
+
+std::map<std::string, dao::render::Texture>& lightmap_atlas_cache() {
+  static std::map<std::string, dao::render::Texture> cache;
+  return cache;
+}
+
 }  // namespace dao::viewer

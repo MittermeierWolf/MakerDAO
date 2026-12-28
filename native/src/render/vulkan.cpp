@@ -26,7 +26,7 @@ namespace {
 // Descriptor-pool ceiling for cached texture sets. A full level brings ~200
 // materials plus masks and the HUD atlas; the old 64 cut off every texture after
 // the first 64 and left rooms untextured (and the HUD glyphs as solid blocks).
-constexpr std::uint32_t kMaxTextures = 2048;
+constexpr std::uint32_t kMaxTextures = 8192;
 constexpr std::uint32_t kUniformSlotSize = 512;  // aligned, holds normals + world + lights
 // One slot per draw recorded in a frame. A full area with effect particles can
 // issue a few thousand small draws; 512 silently wrapped past the end of the
@@ -43,13 +43,19 @@ constexpr std::uint32_t kPaletteSlots = 512;
 struct FrameUniforms {
   float normals[16];
   float world[16];
-  float light_pos[3][4];
-  float light_colour[3][4];
+  float light_pos[4][4];
+  float light_colour[4][4];
   float ambient[4];
   float sun_direction[4];
   float sun_colour[4];
-  float lighting_flags[4];  // x: world_lit, y: light count
+  float lighting_flags[4];  // x: world_lit, y: light count, z: fog enabled
+  float view_position[4];   // xyz camera in lighting space, w = valid
+  float fog_colour[4];
+  float fog_params[4];      // x: 1-fogCap, y: density squared
+  float falloff[4];         // mml_vFalloffParams
+  float material_flags[4];  // x: lightmap, y: normal map, z: spec mask, w: spec mult
 };
+static_assert(sizeof(FrameUniforms) <= kUniformSlotSize, "frame uniform exceeds slot");
 
 struct PushConstants {
   float transform[16];
@@ -113,6 +119,21 @@ class VulkanBackend final : public Backend {
     std::size_t vertex_count = 0;
     std::size_t index_count = 0;
   };
+  struct TextureKey {
+    const Texture* textures[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+    bool operator<(const TextureKey& other) const {
+      for (int index = 0; index < 5; ++index) {
+        if (textures[index] != other.textures[index]) {
+          return textures[index] < other.textures[index];
+        }
+      }
+      return false;
+    }
+  };
+  struct TextureSetSlot {
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    std::array<VkImageView, 5> views{};
+  };
 
   void create_instance();
   void create_device();
@@ -130,7 +151,10 @@ class VulkanBackend final : public Backend {
   void write_buffer(Buffer& buffer, const void* data, std::size_t size);
   void one_time(const std::function<void(VkCommandBuffer)>& record);
   [[nodiscard]] bool upload_texture(const Texture& texture, TextureSlot& slot);
-  [[nodiscard]] VkDescriptorSet texture_set(const Texture* texture, const Texture* mask);
+  [[nodiscard]] VkImageView ensure_image(const Texture* texture);
+  [[nodiscard]] VkDescriptorSet texture_set(const Texture* diffuse, const Texture* mask,
+                                            const Texture* lightmap, const Texture* normal_map,
+                                            const Texture* specular_mask);
   [[nodiscard]] const MeshSlot& mesh_slot(const MeshData& mesh);
   void mark_dynamic(const MeshData& mesh) override;
 
@@ -182,14 +206,8 @@ class VulkanBackend final : public Backend {
   Buffer ubo_{};
   FrameUniforms uniforms_{};
   TextureSlot white_{};
-  /// Descriptor set that samples the white texture, reused by every untextured
-  /// draw. Allocating one per draw exhausted the descriptor pool once a frame had
-  /// a few dozen batches, and the draws that lost the race sampled stale state.
-  VkDescriptorSet white_set_ = VK_NULL_HANDLE;
-  std::map<const Texture*, TextureSlot> textures_;
-  /// Pairs that need a second sampler for the tint mask (skin inside a clothing
-  /// atlas). Keyed by both textures so the plain map stays untouched.
-  std::map<std::pair<const Texture*, const Texture*>, TextureSlot> masked_textures_;
+  std::map<const Texture*, TextureSlot> image_slots_;
+  std::map<TextureKey, TextureSetSlot> texture_sets_;
   std::map<const MeshData*, MeshSlot> meshes_;
   /// Meshes whose contents change every frame; never trusted to the cache.
   std::set<const MeshData*> dynamic_meshes_;
@@ -210,6 +228,15 @@ class VulkanBackend final : public Backend {
   bool pending_world_lit_ = false;
   Mat4 pending_world_{};
   WorldLighting pending_lighting_{};
+  const Texture* pending_lightmap_ = nullptr;
+  const Texture* pending_normal_map_ = nullptr;
+  const Texture* pending_specular_mask_ = nullptr;
+  bool pending_fog_enabled_ = false;
+  float pending_fog_colour_[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+  float pending_fog_params_[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+  float pending_falloff_[4] = {0.0F, 0.0F, 1.5F, 1.5F};
+  float pending_specular_mult_ = 1.0F;
+  float pending_view_position_[4] = {0.0F, 0.0F, 0.0F, 0.0F};
   std::uint32_t draw_index_ = 0;
   /// Next free bone matrix slot in the palette buffer, reset every frame.
   /// Without this every draw wrote at offset 0 and all draws sampled the last
@@ -329,11 +356,8 @@ VulkanBackend::~VulkanBackend() {
   palette_reuse_ptr_ = nullptr;
   palette_reuse_base_ = 0;
   palette_reuse_count_ = 0;
-  for (auto& [key, slot] : textures_) {
+  for (auto& [key, slot] : image_slots_) {
     static_cast<void>(key);
-    if (slot.set != VK_NULL_HANDLE) {
-      vkFreeDescriptorSets(device_, descriptor_pool_, 1, &slot.set);
-    }
     if (slot.view != VK_NULL_HANDLE) {
       vkDestroyImageView(device_, slot.view, nullptr);
     }
@@ -342,6 +366,12 @@ VulkanBackend::~VulkanBackend() {
     }
     if (slot.memory != VK_NULL_HANDLE) {
       vkFreeMemory(device_, slot.memory, nullptr);
+    }
+  }
+  for (auto& [key, slot] : texture_sets_) {
+    static_cast<void>(key);
+    if (slot.set != VK_NULL_HANDLE) {
+      vkFreeDescriptorSets(device_, descriptor_pool_, 1, &slot.set);
     }
   }
   if (white_.view != VK_NULL_HANDLE) {
@@ -772,7 +802,7 @@ void VulkanBackend::create_pipeline() {
   ubo_binding.binding = 0;
   ubo_binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
   ubo_binding.descriptorCount = 1;
-  ubo_binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+  ubo_binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   VkDescriptorSetLayoutCreateInfo ubo_info{};
   ubo_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
   ubo_info.bindingCount = 1;
@@ -781,7 +811,7 @@ void VulkanBackend::create_pipeline() {
     throw std::runtime_error("vkCreateDescriptorSetLayout (ubo) failed");
   }
 
-  std::array<VkDescriptorSetLayoutBinding, 2> texture_bindings{};
+  std::array<VkDescriptorSetLayoutBinding, 5> texture_bindings{};
   texture_bindings[0].binding = 0;  // diffuse
   texture_bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   texture_bindings[0].descriptorCount = 1;
@@ -790,6 +820,18 @@ void VulkanBackend::create_pipeline() {
   texture_bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   texture_bindings[1].descriptorCount = 1;
   texture_bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  texture_bindings[2].binding = 2;  // baked lightmap
+  texture_bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  texture_bindings[2].descriptorCount = 1;
+  texture_bindings[2].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  texture_bindings[3].binding = 3;  // normal map
+  texture_bindings[3].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  texture_bindings[3].descriptorCount = 1;
+  texture_bindings[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  texture_bindings[4].binding = 4;  // specular mask
+  texture_bindings[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  texture_bindings[4].descriptorCount = 1;
+  texture_bindings[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
   VkDescriptorSetLayoutCreateInfo texture_info{};
   texture_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
   texture_info.bindingCount = static_cast<std::uint32_t>(texture_bindings.size());
@@ -817,7 +859,7 @@ void VulkanBackend::create_pipeline() {
   sizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
   sizes[0].descriptorCount = 1;
   sizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  sizes[1].descriptorCount = kMaxTextures * 2;
+  sizes[1].descriptorCount = kMaxTextures * 5;
   sizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
   sizes[2].descriptorCount = 1;
   VkDescriptorPoolCreateInfo pool{};
@@ -910,7 +952,7 @@ void VulkanBackend::create_pipeline() {
   std::array<VkVertexInputBindingDescription, 2> bindings{};
   bindings[0] = {0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
   bindings[1] = {1, 80, VK_VERTEX_INPUT_RATE_INSTANCE};
-  std::array<VkVertexInputAttributeDescription, 11> attributes{};
+  std::array<VkVertexInputAttributeDescription, 12> attributes{};
   attributes[0] = {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, px)};
   attributes[1] = {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, nx)};
   attributes[2] = {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, u)};
@@ -922,6 +964,7 @@ void VulkanBackend::create_pipeline() {
   attributes[8] = {8, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48};
   attributes[9] = {9, 1, VK_FORMAT_R32_UINT, 64};
   attributes[10] = {10, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, lr)};
+  attributes[11] = {11, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, u2)};
   VkPipelineVertexInputStateCreateInfo vertex_input{};
   vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
   vertex_input.vertexBindingDescriptionCount = static_cast<std::uint32_t>(bindings.size());
@@ -1352,63 +1395,87 @@ const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
   return meshes_.emplace(&mesh, std::move(slot)).first->second;
 }
 
-VkDescriptorSet VulkanBackend::texture_set(const Texture* texture, const Texture* mask) {
-  const bool diag = std::getenv("DAO_VK_DIAG") != nullptr;
-  if (diag) {
+VkImageView VulkanBackend::ensure_image(const Texture* texture) {
+  if (texture == nullptr || texture->width <= 0 || texture->height <= 0 ||
+      texture->rgba.empty()) {
+    return white_.view;
+  }
+  const auto found = image_slots_.find(texture);
+  if (found != image_slots_.end()) {
+    TextureSlot& slot = found->second;
+    if (slot.view != VK_NULL_HANDLE && slot.revision == texture->revision &&
+        slot.width == texture->width && slot.height == texture->height &&
+        slot.mipmaps == texture->mipmaps) {
+      return slot.view;
+    }
+    // Mutable texture (menu overlay) edited in place: upload_texture reuses
+    // the image/view when the shape is unchanged so descriptor sets stay valid.
+    if (!upload_texture(*texture, slot) || slot.view == VK_NULL_HANDLE) {
+      return white_.view;
+    }
+    return slot.view;
+  }
+  TextureSlot slot;
+  if (!upload_texture(*texture, slot) || slot.view == VK_NULL_HANDLE) {
+    return white_.view;
+  }
+  const auto inserted = image_slots_.emplace(texture, slot).first;
+  return inserted->second.view;
+}
+
+VkDescriptorSet VulkanBackend::texture_set(const Texture* diffuse, const Texture* mask,
+                                           const Texture* lightmap, const Texture* normal_map,
+                                           const Texture* specular_mask) {
+  TextureKey key;
+  key.textures[0] = diffuse;
+  key.textures[1] = mask;
+  key.textures[2] = lightmap;
+  key.textures[3] = normal_map;
+  key.textures[4] = specular_mask;
+  const std::array<VkImageView, 5> views{
+      ensure_image(diffuse),
+      mask != nullptr ? ensure_image(mask) : white_.view,
+      lightmap != nullptr ? ensure_image(lightmap) : white_.view,
+      normal_map != nullptr ? ensure_image(normal_map) : white_.view,
+      specular_mask != nullptr ? ensure_image(specular_mask) : white_.view};
+  if (std::getenv("DAO_VK_DIAG") != nullptr) {
     static int calls = 0;
     std::fprintf(stderr, "texture_set call %d ptr %p size %dx%d rev %llu\n", ++calls,
-                 static_cast<const void*>(texture), texture ? texture->width : 0,
-                 texture ? texture->height : 0,
-                 texture ? static_cast<unsigned long long>(texture->revision) : 0ULL);
+                 static_cast<const void*>(diffuse), diffuse ? diffuse->width : 0,
+                 diffuse ? diffuse->height : 0,
+                 diffuse ? static_cast<unsigned long long>(diffuse->revision) : 0ULL);
   }
-  const auto masked = std::make_pair(texture, mask);
-  if (mask != nullptr) {
-    const auto found = masked_textures_.find(masked);
-    if (found != masked_textures_.end()) {
-      return found->second.set;
+
+  const auto write_set = [&](VkDescriptorSet set, std::array<VkImageView, 5>& target) {
+    std::array<VkDescriptorImageInfo, 5> images{};
+    for (int binding = 0; binding < 5; ++binding) {
+      images[binding].sampler = sampler_;
+      images[binding].imageView = views[binding];
+      images[binding].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
-  } else if (texture != nullptr) {
-    auto found = textures_.find(texture);
-    if (found != textures_.end()) {
-      TextureSlot& slot = found->second;
-      if (slot.set != VK_NULL_HANDLE && slot.revision == texture->revision &&
-          slot.width == texture->width && slot.height == texture->height &&
-          slot.mipmaps == texture->mipmaps) {
-        return slot.set;
-      }
-      // A mutable texture (menu overlay) was edited in place: re-upload it.
-      // upload_texture reuses the image/view when the shape is unchanged, so
-      // the descriptor set stays valid without leaking GPU images each frame.
-      const bool same_view = slot.view != VK_NULL_HANDLE && slot.width == texture->width &&
-                             slot.height == texture->height &&
-                             slot.mipmaps == texture->mipmaps;
-      if (!upload_texture(*texture, slot)) {
-        return VK_NULL_HANDLE;
-      }
-      if (!same_view && slot.set != VK_NULL_HANDLE) {
-        std::array<VkDescriptorImageInfo, 2> images{};
-        images[0].sampler = sampler_;
-        images[0].imageView = slot.view;
-        images[0].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        images[1].sampler = sampler_;
-        images[1].imageView = white_.view;
-        images[1].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        std::array<VkWriteDescriptorSet, 2> writes{};
-        for (std::size_t binding = 0; binding < writes.size(); ++binding) {
-          writes[binding].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-          writes[binding].dstSet = slot.set;
-          writes[binding].dstBinding = static_cast<std::uint32_t>(binding);
-          writes[binding].descriptorCount = 1;
-          writes[binding].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-          writes[binding].pImageInfo = &images[binding];
-        }
-        vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(writes.size()),
-                               writes.data(), 0, nullptr);
-      }
+    std::array<VkWriteDescriptorSet, 5> writes{};
+    for (int binding = 0; binding < 5; ++binding) {
+      writes[binding].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      writes[binding].dstSet = set;
+      writes[binding].dstBinding = static_cast<std::uint32_t>(binding);
+      writes[binding].descriptorCount = 1;
+      writes[binding].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+      writes[binding].pImageInfo = &images[binding];
+    }
+    vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(writes.size()), writes.data(),
+                           0, nullptr);
+    target = views;
+  };
+
+  const auto found = texture_sets_.find(key);
+  if (found != texture_sets_.end()) {
+    auto& slot = found->second;
+    if (slot.views == views) {
       return slot.set;
     }
-  } else if (white_set_ != VK_NULL_HANDLE) {
-    return white_set_;
+    // An image view was recreated (shape change): refresh the descriptors.
+    write_set(slot.set, slot.views);
+    return slot.set;
   }
 
   VkDescriptorSet set = VK_NULL_HANDLE;
@@ -1422,52 +1489,14 @@ VkDescriptorSet VulkanBackend::texture_set(const Texture* texture, const Texture
     if (std::getenv("DAO_VK_DIAG") != nullptr) {
       std::fprintf(stderr, "descriptor set allocation failed: %s (ptr %p)\n",
                    error_text("vkAllocateDescriptorSets", allocate_result).c_str(),
-                   static_cast<const void*>(texture));
+                   static_cast<const void*>(diffuse));
     }
     return VK_NULL_HANDLE;
   }
-  TextureSlot slot;
-  VkImageView view = white_.view;
-  if (texture != nullptr && upload_texture(*texture, slot) && slot.view != VK_NULL_HANDLE) {
-    view = slot.view;
-  }
-
-  VkImageView mask_view = white_.view;
-  if (mask != nullptr) {
-    // The mask upload gets its own slot: reusing ``slot`` would overwrite the
-    // diffuse image handles and leak the diffuse texture.
-    TextureSlot mask_slot;
-    if (upload_texture(*mask, mask_slot) && mask_slot.view != VK_NULL_HANDLE) {
-      mask_view = mask_slot.view;
-    }
-  }
-
-  std::array<VkDescriptorImageInfo, 2> images{};
-  images[0].sampler = sampler_;
-  images[0].imageView = view;
-  images[0].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-  images[1].sampler = sampler_;
-  images[1].imageView = mask_view;
-  images[1].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-  std::array<VkWriteDescriptorSet, 2> writes{};
-  for (std::size_t binding = 0; binding < writes.size(); ++binding) {
-    writes[binding].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[binding].dstSet = set;
-    writes[binding].dstBinding = static_cast<std::uint32_t>(binding);
-    writes[binding].descriptorCount = 1;
-    writes[binding].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    writes[binding].pImageInfo = &images[binding];
-  }
-  vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(writes.size()), writes.data(), 0,
-                         nullptr);
+  TextureSetSlot slot;
   slot.set = set;
-  if (mask != nullptr) {
-    masked_textures_[masked] = slot;
-  } else if (texture != nullptr) {
-    textures_[texture] = slot;
-  } else {
-    white_set_ = set;
-  }
+  write_set(set, slot.views);
+  texture_sets_.emplace(key, slot);
   return set;
 }
 
@@ -1573,9 +1602,18 @@ void VulkanBackend::draw(const DrawItem& item) {
   pending_world_lit_ = item.world_lit;
   pending_world_ = item.world;
   pending_lighting_ = item.lighting;
+  pending_lightmap_ = item.lightmap;
+  pending_normal_map_ = item.normal_map;
+  pending_specular_mask_ = item.specular_mask;
+  pending_fog_enabled_ = item.fog_enabled;
+  pending_specular_mult_ = item.specular_mult;
   for (int slot = 0; slot < 4; ++slot) {
     pending_tint_[slot] = item.tint[slot];
     pending_glow_[slot] = item.glow[slot];
+    pending_fog_colour_[slot] = item.fog_colour[slot];
+    pending_fog_params_[slot] = item.fog_params[slot];
+    pending_falloff_[slot] = item.falloff[slot];
+    pending_view_position_[slot] = item.view_position[slot];
   }
   draw_instanced(*item.mesh, item.texture, Mat4{}, item.normals, item.lit, item.colour,
                  std::span<const Instance>(&single, 1));
@@ -1588,12 +1626,30 @@ void VulkanBackend::draw(const DrawItem& item) {
   pending_world_lit_ = false;
   pending_world_ = Mat4{};
   pending_lighting_ = WorldLighting{};
+  pending_lightmap_ = nullptr;
+  pending_normal_map_ = nullptr;
+  pending_specular_mask_ = nullptr;
+  pending_fog_enabled_ = false;
+  pending_specular_mult_ = 1.0F;
   for (float& component : pending_tint_) {
     component = 1.0F;
   }
   for (float& component : pending_glow_) {
     component = 0.0F;
   }
+  for (float& component : pending_fog_colour_) {
+    component = 0.0F;
+  }
+  for (float& component : pending_fog_params_) {
+    component = 0.0F;
+  }
+  for (float& component : pending_view_position_) {
+    component = 0.0F;
+  }
+  pending_falloff_[0] = 0.0F;
+  pending_falloff_[1] = 0.0F;
+  pending_falloff_[2] = 1.5F;
+  pending_falloff_[3] = 1.5F;
 }
 
 void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
@@ -1702,7 +1758,7 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
       uniforms_.light_colour[index][2] = 0.0F;
       uniforms_.light_colour[index][3] = 1.0F;
     }
-    for (int index = 0; index < pending_lighting_.count && index < 3; ++index) {
+    for (int index = 0; index < pending_lighting_.count && index < 4; ++index) {
       const auto& light = pending_lighting_.lights[index];
       uniforms_.light_pos[index][0] = light.position[0];
       uniforms_.light_pos[index][1] = light.position[1];
@@ -1722,7 +1778,7 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
     uniforms_.sun_direction[3] = 1.0F;
     uniforms_.lighting_flags[0] = 1.0F;
     uniforms_.lighting_flags[1] = static_cast<float>(
-        std::clamp(pending_lighting_.count, 0, 3));
+        std::clamp(pending_lighting_.count, 0, 4));
     uniforms_.lighting_flags[2] = 0.0F;
     uniforms_.lighting_flags[3] = 0.0F;
   } else {
@@ -1736,6 +1792,17 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
       uniforms_.lighting_flags[component] = 0.0F;
     }
   }
+  uniforms_.lighting_flags[2] = pending_fog_enabled_ ? 1.0F : 0.0F;
+  for (int component = 0; component < 4; ++component) {
+    uniforms_.view_position[component] = pending_view_position_[component];
+    uniforms_.fog_colour[component] = pending_fog_colour_[component];
+    uniforms_.fog_params[component] = pending_fog_params_[component];
+    uniforms_.falloff[component] = pending_falloff_[component];
+  }
+  uniforms_.material_flags[0] = pending_lightmap_ != nullptr ? 1.0F : 0.0F;
+  uniforms_.material_flags[1] = pending_normal_map_ != nullptr ? 1.0F : 0.0F;
+  uniforms_.material_flags[2] = pending_specular_mask_ != nullptr ? 1.0F : 0.0F;
+  uniforms_.material_flags[3] = pending_specular_mult_;
   std::memcpy(static_cast<std::uint8_t*>(ubo_.mapped) + uniform_offset, &uniforms_,
               sizeof(uniforms_));
 
@@ -1756,7 +1823,8 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
   vkCmdBindIndexBuffer(command_, slot.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
   vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
                           &ubo_set_, 1, &uniform_offset);
-  const auto set = texture_set(texture, pending_tint_mask_);
+  const auto set = texture_set(texture, pending_tint_mask_, pending_lightmap_,
+                               pending_normal_map_, pending_specular_mask_);
   if (set != VK_NULL_HANDLE) {
     vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 1, 1,
                             &set, 0, nullptr);

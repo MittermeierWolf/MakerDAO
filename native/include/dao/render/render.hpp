@@ -44,6 +44,10 @@ struct Vertex {
   float lr = 1.0F;
   float lg = 1.0F;
   float lb = 1.0F;
+  /// Lightmap atlas coordinates (already offset/scaled by the room LMAT into
+  /// the atlas, so the shader samples ``lightmap`` directly).
+  float u2 = 0.0F;
+  float v2 = 0.0F;
 };
 
 /// Immutable geometry, shared by every draw that references it.
@@ -82,11 +86,11 @@ struct WorldLight {
   float colour[4] = {0.0F, 0.0F, 0.0F, 1.0F};
 };
 
-/// Per-draw lighting block: three static point lights (the engine's static
-/// register set) plus ambient and sun, in world space (z-up area coordinates).
+/// Per-draw lighting block: static point lights (the engine's static register
+/// set plus the room's dynamic slot) plus ambient and sun, in world space.
 struct WorldLighting {
   int count = 0;
-  WorldLight lights[3]{};
+  WorldLight lights[4]{};
   float ambient[4] = {0.0F, 0.0F, 0.0F, 1.0F};
   float sun_direction[3] = {0.0F, 0.0F, 0.0F};
   float sun_colour[4] = {0.0F, 0.0F, 0.0F, 0.0F};
@@ -110,6 +114,31 @@ struct DrawItem {
   Mat4 world{};
   bool world_lit = false;
   WorldLighting lighting{};
+  /// True when the material is baked-lightmapped (Static1): draw item keeps
+  /// track for diagnostics / software fallback; the Vulkan path uses
+  /// ``lightmap != nullptr``.
+  bool lightmapped = false;
+  /// Baked room lightmap atlas (Static1 ``smpLightmap``) sampled per pixel with
+  /// the vertex lightmap UVs (already LMAT-transformed at load).
+  const Texture* lightmap = nullptr;
+  /// Tangent-space normal map (RGB, unpacked from DXT5nm at load).
+  const Texture* normal_map = nullptr;
+  /// Specular mask (Static1 ``smpSpecularMask``): rgb scales specular, alpha is
+  /// the Blinn exponent (alpha * 255 + 1).
+  const Texture* specular_mask = nullptr;
+  /// ``mml_vFalloffParams`` (x y z w); z/w drive the grazing-angle fresnel
+  /// factor that multiplies specular in Static1.vsh/Ch1.vsh.
+  float falloff[4] = {0.0F, 0.0F, 1.5F, 1.5F};
+  /// ``mml_fSpecularReflectionMult`` (reflection probe contribution; reserved
+  /// for the cubemap pass and the specular self-gain).
+  float specular_mult = 1.0F;
+  /// Fog mix matching ``mml_vFogParams``: rgb fog colour, params.x = 1-fogCap
+  /// (minimum remaining scene factor), params.y = fog density squared.
+  bool fog_enabled = false;
+  float fog_colour[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+  float fog_params[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+  /// Lighting-space camera position (x y z, w = 1 when valid) for specular.
+  float view_position[4] = {0.0F, 0.0F, 0.0F, 0.0F};
   /// ``false`` uses ``colour`` flat; ``true`` shades by the view-space normal.
   bool lit = false;
   /// Multiplied into sampled texels (hair/skin tint, and the HUD's text colour).
@@ -214,6 +243,8 @@ class SoftwareBackend final : public Backend {
     float sy = 0.0F;     ///< cached screen y (pixels)
     float u = 0.0F;
     float v = 0.0F;
+    float u2 = 0.0F;
+    float v2 = 0.0F;
     float lr = 1.0F;
     float lg = 1.0F;
     float lb = 1.0F;

@@ -216,6 +216,7 @@ void bind_area_props(PropBindingState& state) {
         door.position = {shifted_placement.m[12], shifted_placement.m[13], shifted_placement.m[14]};
         door.orientation = object.orientation;
         door.base = Mat4::multiply(y_up_to_z_up(), shifted_placement);
+        door.lighting_room = object.room_id.value_or(-1);
         door.useable = template_useable && initial_state < 3;
         // Door state table (StateCnt_Door): 0 Closed_Unlocked, 1
         // Closed_Locked, 2 Open, 3 Dead, 4 Open_1, 5 Dead_2. The ARE
@@ -374,7 +375,8 @@ void bind_area_props(PropBindingState& state) {
         interactable_props.push_back(std::move(prop));
       }
       accumulator.begin_actor();
-      accumulator.append(model, world, nullptr, nullptr);
+      accumulator.append(model, world, nullptr, nullptr, nullptr, nullptr, nullptr,
+                         object.room_id.value_or(-1));
       if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
         const auto& box = accumulator.actor_bounds.back();
         std::cerr << "  prop box " << mesh_name << " size " << (box[3] - box[0]) << ' '

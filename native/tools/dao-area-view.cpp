@@ -848,20 +848,65 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       }
       dao::render::DrawItem item;
       item.mesh = &meshes[batch_index];
-      item.texture = batch.texture.width > 0 ? &batch.texture : nullptr;
+      const MaterialResources* resources = batch.material_res;
+      const dao::render::Texture* diffuse_texture =
+          resources != nullptr ? &resources->texture
+                               : (batch.texture.width > 0 ? &batch.texture : nullptr);
+      item.texture = diffuse_texture != nullptr && diffuse_texture->width > 0 ? diffuse_texture
+                                                                            : nullptr;
+      if (resources == nullptr && batch.texture.width == 0) {
+        item.texture = nullptr;
+      }
       item.transform = projection;
       item.normals = Mat4{};
-      item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit && !batch.lightmapped;
+      const bool unlit_dispatch = std::getenv("DAO_UNLIT") != nullptr;
+      item.lit = !unlit_dispatch && !batch.unlit && !batch.lightmapped;
       item.alpha_test = batch.alpha_test;
       item.debug_name = name.c_str();
       std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
       item.tint_luminance = batch.tint_luminance;
-      item.tint_mask = batch.tint_mask.width > 0 ? &batch.tint_mask : nullptr;
+      if (resources != nullptr) {
+        item.tint_mask =
+            resources->tint_mask.width > 0 ? &resources->tint_mask : nullptr;
+        item.normal_map =
+            resources->normal_map.width > 0 ? &resources->normal_map : nullptr;
+        item.specular_mask =
+            resources->specular_mask.width > 0 ? &resources->specular_mask : nullptr;
+        std::copy(std::begin(resources->falloff), std::end(resources->falloff), item.falloff);
+        item.specular_mult = resources->specular_mult;
+      } else {
+        item.tint_mask = batch.tint_mask.width > 0 ? &batch.tint_mask : nullptr;
+      }
+      if (!unlit_dispatch && !batch.unlit && !debug_ids) {
+        // Level geometry / props: Static1/Prop1-style per-pixel lighting from
+        // the room's _ll point lights + ambient, with per-pixel lightmap,
+        // normal map and specular mask. Vertices are already in render space
+        // and the lights are converted to render space, so frame.world is
+        // identity.
+        item.world_lit = true;
+        item.world = Mat4{};
+        item.lighting = level_lighting_for_room(batch.lighting_room);
+        item.lightmap = batch.lightmap_texture;
+        if (std::getenv("DAO_LIGHT_DEBUG") != nullptr) {
+          static int level_prints = 0;
+          if (level_prints < 12) {
+            std::fprintf(stderr,
+                         "level lighting %s room %d lights %d ambient %.3f %.3f %.3f lm %d\n",
+                         name.c_str(), batch.lighting_room, item.lighting.count,
+                         item.lighting.ambient[0], item.lighting.ambient[1],
+                         item.lighting.ambient[2], item.lightmap != nullptr ? 1 : 0);
+            ++level_prints;
+          }
+        }
+        item.lightmapped = batch.lightmapped;
+        apply_scene_fog(item);
+      }
       if (debug_ids) {
         // Flat colour per material (no texture, no lighting): the fast way to
         // tell walls apart from meshes glued to the camera.
         item.texture = nullptr;
         item.lit = false;
+        item.world_lit = false;
         std::uint32_t hash = 2166136261U;
         for (const char character : name) {
           hash ^= static_cast<std::uint8_t>(character);

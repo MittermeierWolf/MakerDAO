@@ -30,6 +30,8 @@ struct ModelBounds {
                                                    const Mat4& placement);
 
 /// One draw batch: every sub-mesh that shares a material.
+struct MaterialResources;
+
 struct Batch {
   std::string material;
   dao::render::Texture texture;
@@ -45,9 +47,34 @@ struct Batch {
   /// At least one vertex carries a baked lightmap colour; the room already
   /// supplies its lighting, so the viewer's normal lamp is not applied.
   bool lightmapped = false;
+  /// Shared material resources (diffuse/tint/normal/spec maps and params).
+  /// Set by ``load_area_materials``; batches split per room/lightmap reuse the
+  /// same decoded textures instead of duplicating them for every room.
+  const struct MaterialResources* material_res = nullptr;
+  /// Room whose ``_ll`` level lights/ambient light this batch (-1 = none).
+  int lighting_room = -1;
+  /// Baked lightmap atlas this batch samples (nullptr = vertex lightmap only).
+  const dao::render::Texture* lightmap_texture = nullptr;
   std::vector<dao::render::Vertex> vertices;
   std::vector<std::uint32_t> indices;
 };
+
+/// Decoded material maps and parameters shared by all batches using a material.
+struct MaterialResources {
+  dao::render::Texture texture;
+  dao::render::Texture tint_mask;
+  dao::render::Texture normal_map;
+  dao::render::Texture specular_mask;
+  bool alpha_test = false;
+  int tint_class = 0;  // 0 none, 1 hair, 2 skin, 3 eyes
+  float falloff[4] = {0.0F, 0.0F, 1.5F, 1.5F};  // mml_vFalloffParams
+  float specular_mult = 1.0F;                   // mml_fSpecularReflectionMult
+};
+
+/// Persistent per-area caches (cleared by the area loader). The map nodes keep
+/// stable addresses, so batches/draw items can point into them.
+[[nodiscard]] std::map<std::string, MaterialResources>& material_resource_cache();
+[[nodiscard]] std::map<std::string, dao::render::Texture>& lightmap_atlas_cache();
 
 /// Convert a DAO PC normal map (DXT5nm: X in alpha, Y in the grayscale RGB
 /// channel, Z reconstructed) into an ordinary RGB tangent-space normal map so
@@ -133,7 +160,8 @@ struct Accumulator {
               const dao::world::ModelHierarchy* hierarchy = nullptr,
               const std::vector<dao::world::RoomLightmapAtlas>* lightmaps = nullptr,
               const std::map<std::string, dao::render::Texture>* lightmap_textures = nullptr,
-              const std::map<std::string, std::string>* suffixes = nullptr) {
+              const std::map<std::string, std::string>* suffixes = nullptr,
+              int lighting_room = -1) {
     std::size_t appended = 0;
     const std::size_t call_begin = vertices.size();
     const auto lower = [](std::string text) {
@@ -142,8 +170,6 @@ struct Accumulator {
       return text;
     };
     for (const auto& submesh : model.submeshes) {
-      auto& batch = batches[submesh.material];
-      batch.material = submesh.material;
       const dao::world::RoomLightmapAtlas* lightmap = nullptr;
       const dao::render::Texture* lightmap_texture = nullptr;
       if (lightmaps != nullptr && lightmap_textures != nullptr && suffixes != nullptr) {
@@ -165,8 +191,23 @@ struct Accumulator {
           }
         }
       }
+      // One bucket per (material, room lights, lightmap atlas): the engine
+      // draws each room object as its own material instance with its room's
+      // static light set, and a per-pixel lightmap needs one atlas per draw.
+      std::string batch_key = submesh.material;
+      if (lighting_room >= 0) {
+        batch_key += "#R";
+        batch_key += std::to_string(lighting_room);
+      }
+      batch_key += "#L";
+      batch_key += (lightmap != nullptr && lightmap_texture != nullptr) ? lower(lightmap->atlas)
+                                                                        : std::string("none");
+      auto& batch = batches[batch_key];
+      batch.material = submesh.material;
+      batch.lighting_room = lighting_room;
       if (lightmap_texture != nullptr) {
         batch.lightmapped = true;
+        batch.lightmap_texture = lightmap_texture;
       }
       const auto base = static_cast<std::uint32_t>(vertices.size());
       std::size_t vertex_index = 0;
@@ -206,10 +247,14 @@ struct Accumulator {
               (static_cast<std::size_t>(ty) * static_cast<std::size_t>(lightmap_texture->width) +
                static_cast<std::size_t>(tx)) *
                   4;
-          constexpr float kLightmapExposure = 2.2F;
-          vertex.lr = static_cast<float>(texel[0]) / 255.0F * kLightmapExposure;
-          vertex.lg = static_cast<float>(texel[1]) / 255.0F * kLightmapExposure;
-          vertex.lb = static_cast<float>(texel[2]) / 255.0F * kLightmapExposure;
+          // Raw lightmap RGB (Static1 adds it without exposure) and atlas UVs
+          // for per-pixel sampling; the alpha channel is the illumination mask
+          // that scales live static lights.
+          vertex.lr = static_cast<float>(texel[0]) / 255.0F;
+          vertex.lg = static_cast<float>(texel[1]) / 255.0F;
+          vertex.lb = static_cast<float>(texel[2]) / 255.0F;
+          vertex.u2 = lu;
+          vertex.v2 = lv;
         }
         if (skin != nullptr && appended < skin->chunks.size() &&
             vertex_index < skin->chunks[appended].vertices.size()) {

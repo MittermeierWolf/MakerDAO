@@ -165,7 +165,8 @@ struct PlayerBody {
   /// vertices and is uploaded once; placement lives in the draw transform, the
   /// rotation-only matrix feeds shading normals and ``palette`` carries the
   /// current animation pose.
-  void draw(dao::render::Backend& backend, const Mat4& view_projection) {
+  void draw(dao::render::Backend& backend, const Mat4& view_projection,
+            const std::array<double, 3>& eye_render = {0.0, 0.0, 0.0}) {
     if (!active || live.size() != geometry.batches.size()) {
       return;
     }
@@ -178,12 +179,22 @@ struct PlayerBody {
     normal_matrix.m[14] = 0.0F;
     const auto character_lighting = sample_character_lighting(
         world, {world.m[12], world.m[13], world.m[14]}, position);
+    const std::array<float, 3> eye_area{static_cast<float>(eye_render[0]),
+                                        static_cast<float>(-eye_render[2]),
+                                        static_cast<float>(eye_render[1])};
     for (std::size_t index = 0; index < geometry.batches.size(); ++index) {
       auto item = items[index];
       item.mesh = &live[index];
       item.transform = combined;
       item.normals = normal_matrix;
       apply_character_lighting(item, character_lighting);
+      if (item.world_lit) {
+        apply_scene_fog(item);
+      }
+      item.view_position[0] = eye_area[0];
+      item.view_position[1] = eye_area[1];
+      item.view_position[2] = eye_area[2];
+      item.view_position[3] = 1.0F;
       if (!palette.empty()) {
         item.palette = palette.data();
         item.palette_size = palette.size();

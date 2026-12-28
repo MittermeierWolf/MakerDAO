@@ -1,8 +1,38 @@
 // lighting viewer module implementation.
 #include "viewer/lighting.hpp"
+
+#include <algorithm>
 #include "viewer/common.hpp"
 
 namespace dao::viewer {
+namespace {
+bool g_scene_fog_enabled = false;
+float g_scene_fog_colour[3] = {0.0F, 0.0F, 0.0F};
+float g_scene_fog_cap = 1.0F;
+float g_scene_fog_density = 0.0F;
+}  // namespace
+
+void set_scene_fog(bool enabled, const std::array<float, 3>& colour, float cap, float density) {
+  g_scene_fog_enabled = enabled && density > 0.0F;
+  for (int channel = 0; channel < 3; ++channel) {
+    g_scene_fog_colour[channel] = colour[static_cast<std::size_t>(channel)];
+  }
+  g_scene_fog_cap = std::clamp(cap, 0.0F, 1.0F);
+  g_scene_fog_density = density;
+}
+
+void apply_scene_fog(dao::render::DrawItem& item) {
+  item.fog_enabled = g_scene_fog_enabled;
+  if (!g_scene_fog_enabled) {
+    return;
+  }
+  item.fog_colour[0] = g_scene_fog_colour[0];
+  item.fog_colour[1] = g_scene_fog_colour[1];
+  item.fog_colour[2] = g_scene_fog_colour[2];
+  item.fog_colour[3] = 1.0F;
+  item.fog_params[0] = 1.0F - g_scene_fog_cap;
+  item.fog_params[1] = g_scene_fog_density * g_scene_fog_density;
+}
 [[nodiscard]] float gff4_number(const dao::gff4::Value4& value, std::size_t index) {
   if (index < value.numbers.size()) {
     return static_cast<float>(value.numbers[index]);
@@ -135,6 +165,66 @@ void collect_character_point_lights(const dao::gff4::Value4& value,
 /// Pick the room char-light recipe nearest the actor and fill the draw item's
 /// world-lit block. Rooms whose ``_lc`` anchors are closest are the actor's
 /// room; each room's three ``Char_*`` lights are then evaluated in world space.
+dao::render::WorldLighting level_lighting_for_room(int room_id) {
+  dao::render::WorldLighting lighting{};
+  const CharacterLightSet* best = nullptr;
+  if (room_id >= 0) {
+    for (const auto& set : character_light_sets()) {
+      if (set.room_id != room_id) {
+        continue;
+      }
+      if (!set.level_lights.empty() || set.has_ambient) {
+        best = &set;
+        break;
+      }
+    }
+  }
+  // Fallback ambient for rooms without an _ll set: the analysed interiors sit
+  // around 0.22 in the nalt ambient light (e.g. hrt201d._ll).
+  const float fallback_ambient = 0.22F;
+  for (int channel = 0; channel < 3; ++channel) {
+    lighting.ambient[channel] =
+        best != nullptr && best->has_ambient ? best->ambient[static_cast<std::size_t>(channel)]
+                                             : fallback_ambient;
+  }
+  lighting.ambient[3] = 1.0F;
+  if (best == nullptr) {
+    return lighting;
+  }
+  // Static1 gets the room's levelStatic group (up to three) plus one dynamic
+  // slot. We have up to four: prefer the strongest (reach * colour) lights so
+  // hearths/torches survive the cut instead of dim fill lights.
+  std::vector<const CharacterPointLight*> candidates;
+  candidates.reserve(best->level_lights.size());
+  for (const auto& light : best->level_lights) {
+    if (light.reach > 0.0F) {
+      candidates.push_back(&light);
+    }
+  }
+  const auto score = [](const CharacterPointLight* light) {
+    return light->reach * std::max({light->colour[0], light->colour[1], light->colour[2]});
+  };
+  std::sort(candidates.begin(), candidates.end(),
+            [&](const CharacterPointLight* a, const CharacterPointLight* b) {
+              return score(a) > score(b);
+            });
+  const int count = static_cast<int>(std::min<std::size_t>(candidates.size(), 4));
+  lighting.count = count;
+  for (int index = 0; index < count; ++index) {
+    const auto& source = *candidates[static_cast<std::size_t>(index)];
+    auto& destination = lighting.lights[static_cast<std::size_t>(index)];
+    // Area z-up -> renderer Y-up.
+    destination.position[0] = source.position[0];
+    destination.position[1] = source.position[2];
+    destination.position[2] = -source.position[1];
+    destination.reach = source.reach;
+    for (std::size_t component = 0; component < 4; ++component) {
+      destination.colour[component] = source.colour[component];
+    }
+  }
+  return lighting;
+}
+
 CharacterLighting sample_character_lighting(const Mat4& world,
                                             const std::array<double, 3>& actor_render_position,
                                             const std::array<double, 3>& actor_area_position,
@@ -218,9 +308,15 @@ CharacterLighting sample_character_lighting(const Mat4& world,
   // ambient comes from the light-probe irradiance + RenderContext ambient
   // (0.0 at normal detail), not from the `_ll` nalt ambient group. Keep ambient
   // zero for moving actors.
-  result.lighting.ambient[0] = 0.0F;
-  result.lighting.ambient[1] = 0.0F;
-  result.lighting.ambient[2] = 0.0F;
+  // `ChooseForMoving` asks for zero RenderContext ambient, but the engine's
+  // probeGroup still supplies irradiance fill. We have no light probes, so use
+  // the room's `_ll` nalt ambient (0.225, 0.225, 0.2475 in hrt201d) as the
+  // missing indirect fill; without it the shadowed sides of moving actors went
+  // black.
+  const auto room_fill = level_lighting_for_room(actor_room);
+  result.lighting.ambient[0] = room_fill.ambient[0];
+  result.lighting.ambient[1] = room_fill.ambient[1];
+  result.lighting.ambient[2] = room_fill.ambient[2];
   result.lighting.ambient[3] = 1.0F;
   if (use_level_lights && best->has_ambient) {
     for (int channel = 0; channel < 3; ++channel) {
