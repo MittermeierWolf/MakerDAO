@@ -98,14 +98,57 @@ Modern internals (encouraged):
 - Use modern Vulkan practices internally: explicit synchronization, dynamic
   rendering, descriptor indexing, pipeline caching, multithreaded command
   recording, GPU-driven culling, ... as long as default output is unchanged.
-- Optimize when performance is measurably bad: profile first, report
-  before/after, and prove the output is unchanged.
+- Profile before speculative micro-optimizations. Obvious waste (per-frame
+  rebuilds/reloads, full UI/scene rebuild on hover, avoidable O(everything)
+  steady-state work) must be avoided in the initial implementation. When
+  optimizing a measured hotspot, report before/after and prove the output is
+  unchanged.
 
 Optional enhancements (opt-in only):
 - Visual improvements (better shadows, AA, upscaling, PBR materials, ...) go
   behind settings, default OFF, documented in `docs/native/rendering.md`.
 - They must never change the default look and must degrade cleanly.
 
+## Performance by default
+
+Design for steady-state performance in the first implementation. Do not land an
+obviously wasteful design and defer cleanup to a later "optimize" pass.
+
+This is not speculative micro-optimization: keep code clear, but avoid work that
+scales with the whole scene/UI or runs on every input/frame when it can be
+cached or made dirty-driven.
+
+- **Separate phases.** Keep build/prepare (expensive, only on real change)
+  separate from event handling (mutate state) and draw/submit (per frame). An
+  input handler must not render; a draw path must not rebuild static data.
+- **Dirty-driven updates.** Mouse move/hover/focus/selection changes may update
+  affected state and mark affected widgets/regions dirty. They must not rebuild
+  the whole UI, reload assets, recreate GPU resources, or re-record unrelated
+  work.
+- **Cache stable work.** Parse/load assets, layouts, glyph atlases, textures,
+  pipelines, descriptor layouts/sets, and static vertex/index data once (or on
+  actual content/size change), then reuse them.
+- **Per-frame budget.** Per-frame work should be limited to what actually
+  changed plus the necessary draw/submit work. Do not allocate, parse, decode,
+  read files, compile shaders, create pipelines, or re-upload static
+  geometry/textures per frame.
+- **Complexity.** Prefer O(changed) or O(visible) updates over O(everything).
+  Avoid per-frame full-scene/full-widget scans when an index or dirty list is
+  straightforward.
+- **3D rendering.** Keep static meshes/textures/material state persistent.
+  Per-frame command recording is fine when required by the renderer, but do not
+  recreate pipelines/descriptors/static buffers/textures or rebuild static scene
+  data because the camera/input changed unless required.
+- **UI/menus.** A menu hover should at most change hover state and redraw the
+  affected elements/frame; it must not rebuild layout from source data or
+  reconstruct the whole menu scene graph.
+- **Evidence.** For rendering/UI changes, sanity-check the steady-state path
+  (frame time, draw/submission counts, rebuild/upload counters, or a small
+  log/benchmark). Before finishing, be explicit about what runs on input, on
+  data/layout change, and per frame. Profile before speculative
+  micro-optimizations; do not use "profile first" to justify an obviously bad
+  design.
+  
 ## Local reference trees
 
 These live on this machine and are **read-only**. Never modify them, never copy
