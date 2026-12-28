@@ -109,6 +109,19 @@ committed) and the `Static1`/`Character` `.mat.xml` parameter sets show:
   ~1.33 GB peak RSS after decoding normal/specular maps for all visible
   materials; this is the main cost of parity.
 
+## Follow-up fix: character textures after batch-key split
+
+The per-(material, room, lightmap atlas) accumulator split stores composite
+map keys (`material#R<room>#L<atlas>`). `ActorBody::finalize` and the player
+setup still looked up `materials.get(name)` using the map key instead of
+`batch.material`, so every character material miss-resolved to a missing `.mao`
+and used the white fallback texture (the static hall batches were unaffected).
+Both now resolve `batch.material` (falling back to the map key only when a
+batch has no material), including the face/morph material lookups and debug
+names. Verified on the `bhn100ar_castle_cousland` intro cut and walking frame:
+skin, hair, faces and clothing textures are back; the hall lighting is
+unchanged.
+
 ## Known limits
 
 - No cubemap/reflection probe (`aur_cmLightProbe0`) sampling; specular uses the

@@ -208,10 +208,11 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
   for (auto& entry_batch : body.geometry.batches) {
     const std::string& name = entry_batch.first;
     auto& batch = entry_batch.second;
+    const std::string material_name = batch.material.empty() ? name : batch.material;
     static_cast<void>(
-        load_diffuse(manager, name, batch.texture, batch.alpha_test, batch.tint_class,
+        load_diffuse(manager, material_name, batch.texture, batch.alpha_test, batch.tint_class,
                      batch.tint_mask));
-    const bool face_material = is_face_material_name(batch.tint_class, name);
+    const bool face_material = is_face_material_name(batch.tint_class, material_name);
     const bool bake_face_palette =
         face_material && shade.has_tint_mask_colours && batch.tint_mask.width > 0;
     const bool facial_hair = face_material && face_hair_active(shade);
@@ -220,12 +221,12 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
       source = hair_colour;
       batch.tint_luminance = true;
     } else if (batch.tint_class == 2 && skin_ok && !bake_face_palette) {
-      auto material_name = name;
-      std::transform(material_name.begin(), material_name.end(), material_name.begin(),
+      auto lowered_name = material_name;
+      std::transform(lowered_name.begin(), lowered_name.end(), lowered_name.begin(),
                      [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-      if (batch.tint_mask.width > 0 || material_name.find("_nud") != std::string::npos ||
-          material_name.find("_hed") != std::string::npos ||
-          material_name.find("_hnd") != std::string::npos) {
+      if (batch.tint_mask.width > 0 || lowered_name.find("_nud") != std::string::npos ||
+          lowered_name.find("_hed") != std::string::npos ||
+          lowered_name.find("_hnd") != std::string::npos) {
         source = skin_colour;
       }
     } else if (batch.tint_class == 3 && eye_ok) {
@@ -250,10 +251,10 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
       if (std::getenv("DAO_MORPH_DEBUG") != nullptr) {
         std::fprintf(stderr,
                      "player face %s palette=%d hair=%d diffuse=%s age=%s w=%g\n",
-                     name.c_str(), bake_face_palette ? 1 : 0, facial_hair ? 1 : 0,
+                     material_name.c_str(), bake_face_palette ? 1 : 0, facial_hair ? 1 : 0,
                      shade.diffuse.c_str(), shade.age_diffuse.c_str(), shade.age_weight);
       }
-      apply_morph_face_normal_map(manager, name, shade, batch);
+      apply_morph_face_normal_map(manager, material_name, shade, batch);
     }
     dao::render::DrawItem item;
     if (has_face_override) {
@@ -267,7 +268,7 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
         (!bake_face_palette && batch.tint_mask.width > 0) ? &batch.tint_mask : nullptr;
     item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit;
     item.alpha_test = batch.alpha_test;
-    item.debug_name = name.c_str();
+    item.debug_name = material_name.c_str();
     std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
     item.tint_luminance = batch.tint_luminance;
     item.colour = batch.colour;

@@ -491,9 +491,14 @@ namespace dao::viewer {
       live.reserve(geometry.batches.size());
       items.reserve(geometry.batches.size());
       for (auto& [name, batch] : geometry.batches) {
-        const auto& material = materials.get(name);
+        // Accumulator keys are composite (material + room lights + lightmap
+        // atlas); the actual material name lives on the batch. Using the map
+        // key here made actor materials fail to resolve and rendered every
+        // character with the white fallback texture.
+        const std::string& material_name = batch.material.empty() ? name : batch.material;
+        const auto& material = materials.get(material_name);
         const float* source = nullptr;
-        std::string lowered_name = name;
+        std::string lowered_name = material_name;
         std::transform(lowered_name.begin(), lowered_name.end(), lowered_name.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         const bool face_material =
@@ -535,7 +540,7 @@ namespace dao::viewer {
           std::fprintf(stderr,
                        "finalize skin material=%s class=%d tex=%dx%d hed=%d palette=%d "
                        "hair=%d face=%s age=%s w=%g\n",
-                       name.c_str(), material.tint_class, material.texture.width,
+                       material_name.c_str(), material.tint_class, material.texture.width,
                        material.texture.height, face_material ? 1 : 0,
                        bake_face_palette ? 1 : 0, facial_hair_active ? 1 : 0,
                        face_diffuse_override.c_str(), face_age_diffuse_override.c_str(),
@@ -630,7 +635,7 @@ namespace dao::viewer {
                 stubble.width > 0 && stubble.height > 0;
             if (std::getenv("DAO_MORPH_DEBUG") != nullptr) {
               std::fprintf(stderr, "face hair %s active=%d name=%s loaded=%d %dx%d\n",
-                           name.c_str(), facial_hair_active ? 1 : 0, stubble_name.c_str(),
+                           material_name.c_str(), facial_hair_active ? 1 : 0, stubble_name.c_str(),
                            stubble_loaded ? 1 : 0, stubble.width, stubble.height);
             }
             if (stubble_loaded) {
@@ -711,7 +716,7 @@ namespace dao::viewer {
         item.specular_mult = material.specular_mult;
         item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit && !batch.lightmapped;
         item.alpha_test = material.alpha_test;
-        item.debug_name = name.c_str();
+        item.debug_name = material_name.c_str();
         std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
         item.tint_luminance = batch.tint_luminance;
         item.colour = batch.colour;
@@ -727,7 +732,7 @@ namespace dao::viewer {
           };
           std::string normal_name = face_normal_override;
           if (normal_name.empty()) {
-            normal_name = material_texture_name(manager, name, "mml_tNormalMap");
+            normal_name = material_texture_name(manager, material_name, "mml_tNormalMap");
           }
           dao::render::Texture normal_map;
           if (!normal_name.empty() &&
