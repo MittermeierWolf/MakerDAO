@@ -133,8 +133,10 @@ class VulkanBackend final : public Backend {
   struct TextureSetSlot {
     VkDescriptorSet set = VK_NULL_HANDLE;
     std::array<VkImageView, 5> views{};
+    std::uint64_t generation = 0;
   };
 
+  std::uint64_t texture_generation_ = 0;
   void create_instance();
   void create_device();
   void create_command_resources();
@@ -660,6 +662,9 @@ bool VulkanBackend::upload_texture(const Texture& texture, TextureSlot& slot) {
     if (slot.view != VK_NULL_HANDLE) {
       vkDestroyImageView(device_, slot.view, nullptr);
       slot.view = VK_NULL_HANDLE;
+      // Cached descriptor sets must be rewritten even if the driver recycles
+      // the same VkImageView handle value (comparing handles alone misses it).
+      ++texture_generation_;
     }
     if (slot.image != VK_NULL_HANDLE) {
       vkDestroyImage(device_, slot.image, nullptr);
@@ -1501,11 +1506,12 @@ VkDescriptorSet VulkanBackend::texture_set(const Texture* diffuse, const Texture
   const auto found = texture_sets_.find(key);
   if (found != texture_sets_.end()) {
     auto& slot = found->second;
-    if (slot.views == views) {
+    if (slot.generation == texture_generation_ && slot.views == views) {
       return slot.set;
     }
     // An image view was recreated (shape change): refresh the descriptors.
     write_set(slot.set, slot.views);
+    slot.generation = texture_generation_;
     return slot.set;
   }
 
@@ -1526,6 +1532,7 @@ VkDescriptorSet VulkanBackend::texture_set(const Texture* diffuse, const Texture
   }
   TextureSetSlot slot;
   slot.set = set;
+  slot.generation = texture_generation_;
   write_set(set, slot.views);
   texture_sets_.emplace(key, slot);
   return set;
@@ -1541,6 +1548,17 @@ bool timing() { return std::getenv("DAO_VULKAN_TIMING") != nullptr; }
 
 void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color clear) {
   const auto started = std::chrono::steady_clock::now();
+  // Resize targets before acquiring a swapchain image: create_targets() calls
+  // vkDeviceWaitIdle(), which must not run with an acquired image/signalled
+  // acquire semaphore pending on the queue (NVIDIA stalls indefinitely), and
+  // on Wayland the swapchain fallback extent should see the new size.
+  if (!targets_ready_ || width != width_ || height != height_) {
+    create_targets(width, height);
+  }
+  for (auto& buffer : frame_buffers_) {
+    destroy_buffer(buffer);
+  }
+  frame_buffers_.clear();
   if (presenting()) {
     if (swap_needs_recreate_ || swapchain_extent_stale()) {
       vkDeviceWaitIdle(device_);
@@ -1571,18 +1589,15 @@ void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color c
       swap_needs_recreate_ = true;
       recording_ = false;
       return;
+    } else if (acquired == VK_NOT_READY || acquired == VK_TIMEOUT) {
+      swap_acquired_ = false;
+      recording_ = false;
+      return;
     } else {
       swap_acquired_ = false;
       throw std::runtime_error(error_text("vkAcquireNextImageKHR", acquired));
     }
   }
-  if (!targets_ready_ || width != width_ || height != height_) {
-    create_targets(width, height);
-  }
-  for (auto& buffer : frame_buffers_) {
-    destroy_buffer(buffer);
-  }
-  frame_buffers_.clear();
 
   // Grow the instance arena to cover the previous frame with headroom. Growth
   // must happen before recording: recorded commands reference the buffer handle.
@@ -2001,7 +2016,10 @@ Surface VulkanBackend::resolve() {
   if (submit_result != VK_SUCCESS) {
     throw std::runtime_error(error_text("vkQueueSubmit", submit_result));
   }
-  vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX);
+  const VkResult wait_result = vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX);
+  if (wait_result != VK_SUCCESS) {
+    throw std::runtime_error(error_text("vkWaitForFences", wait_result));
+  }
   g_wait_ms = std::chrono::duration<double, std::milli>(
                   std::chrono::steady_clock::now() - submit_started)
                   .count();

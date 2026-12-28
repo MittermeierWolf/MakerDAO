@@ -30,8 +30,10 @@ UI/HUD typefaces, the 4K menu pass (cached Options chrome, no Options repaint
 on mouse motion, FreeType Options labels, scaled Journal typography and
 native 4K main-title bake), and the resolution-change stability/stutter pass
 (robust Vulkan swapchain acquire/recreate semantics with no per-frame recreate
-on persistent SUBOPTIMAL, desktop-fullscreen no-toggle apply, menu hover-pick skip,
-cached 2x pause chrome/buttons).
+on persistent SUBOPTIMAL, no double pre-loop acquire, texture-generation
+descriptor invalidation on overlay resize, target resize before acquire,
+desktop-fullscreen no-toggle apply, menu hover-pick skip, cached 2x pause
+chrome/buttons).
 `513 passed, 17 skipped` Python tests; 51/51 ctest.
 The larder dog quest stop after the sniff cutscene (naming popup, follower
 insertion, rat-fight start) and real combat formulas/animations are the next

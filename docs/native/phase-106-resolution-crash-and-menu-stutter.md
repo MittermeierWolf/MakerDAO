@@ -2,6 +2,33 @@
 
 ## Resolution / full-screen crash (VK_ERROR_DEVICE_LOST)
 
+- **Stale texture descriptors on overlay resize (root cause of the resolution
+  change crash).** When the menu overlay texture changed size (window 1280x720
+  -> 1024x768, 3840x2004 -> 2560x1440), `upload_texture` destroyed its image
+  view and created a new one.  The cached `texture_sets_` entry only compared
+  the `VkImageView` handle values; drivers readily recycle the same handle
+  value, so the "unchanged" check returned the old descriptor set still
+  pointing at the destroyed view.  The next submitted frame sampled the stale
+  view and the GPU dropped the device (`vkWaitForFences`/`vkQueueSubmit -4`).
+  `TextureSetSlot` now carries a `texture_generation_` stamp, bumped whenever
+  an existing texture view is destroyed, forcing cached descriptor sets to be
+  rewritten before use.
+- **Double swapchain acquire at startup (`vkAcquireNextImageKHR failed (1)`).**
+  `dao-area-view` called the initial `draw_scene()` before the interactive
+  loop even in presenting mode; that called `begin_frame()` and acquired a
+  swapchain image without resolving.  The loop's first `begin_frame()` then
+  acquired a second image with the already-signalled `image_available_`
+  semaphore, which returned `VK_NOT_READY` (1).  The earlier strict handling
+  threw it as fatal, producing `GPU window failed (status 1)` on every new
+  game/load and a destructor/fallback crash.  The pre-interactive draw is now
+  skipped for the interactive presenting path (the still-frame path still
+  uses it), and `VK_NOT_READY`/`VK_TIMEOUT` skip the frame rather than aborting.
+- **Target resize order.** `begin_frame` used to acquire the swapchain image
+  and then call `create_targets()`, whose `destroy_targets()` calls
+  `vkDeviceWaitIdle()` with the acquired image/acquire semaphore outstanding;
+  on NVIDIA that stalls the queue.  Targets/frame buffers are now resized and
+  cleaned up before swapchain acquire; the swapchain fallback extent also sees
+  the new size on Wayland.  `vkWaitForFences` results are now checked.
 - `VulkanBackend` swapchain recreation on resize/full-screen mode changes was
   unsafe:
   - `VK_SUBOPTIMAL_KHR` from `vkAcquireNextImageKHR` is a successful acquire
@@ -63,6 +90,15 @@
 ## Verified
 
 - Build clean; `ctest`: 51/51; pytest: 513 passed, 17 skipped.
+- Headless Vulkan repro (`native/build/scratch/vk_resize_headless.cpp`): three
+  1280x720 frames, then resizing the overlay texture and render target to
+  1024x768 for four frames — previously `vkQueueSubmit failed (-4)` on the
+  second resized frame; now completes all frames.
+- Live Xvfb Vulkan viewer (`--present --future 300` interactive walk):
+  opened Esc -> Options -> Video, selected 1024x768, OK; log shows
+  `video: mode 1024x768 fullscreen=0`, swapchain recreated 1280x720 ->
+  1024x768, and all 300 interactive frames completed with exit status 0 and
+  no device-lost error.
 - Software Xvfb viewer resolution change (1280x720 -> 1024x768) still logs
   `video: mode 1024x768 fullscreen=0` and rebuilds faces without crash.
 - Xvfb viewer Options mouse-motion test: redraw counter unchanged before/after

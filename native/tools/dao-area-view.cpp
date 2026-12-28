@@ -1037,13 +1037,19 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       co_return 0;
     }
 
-    if (cut_requested && cut_sample.has_value() && cut_scene_data.has_value()) {
-      reset_cut_lookat();
-      simulate_lookat_to(cut_time);
-      refresh_cut_bodies_final(*cut_sample, cut_time);
+    // The pre-interactive draw starts a frame for the offscreen/still-frame
+    // path (present_still_frame calls resolve).  An interactive presenting
+    // backend must not acquire a second swapchain image before the loop's
+    // first begin_frame/resolve pair.
+    if (!interactive) {
+      if (cut_requested && cut_sample.has_value() && cut_scene_data.has_value()) {
+        reset_cut_lookat();
+        simulate_lookat_to(cut_time);
+        refresh_cut_bodies_final(*cut_sample, cut_time);
+      }
+      draw_scene(projection, {render_eye[0], render_eye[1], render_eye[2]},
+                 {render_target[0], render_target[1], render_target[2]});
     }
-    draw_scene(projection, {render_eye[0], render_eye[1], render_eye[2]},
-               {render_target[0], render_target[1], render_target[2]});
 
     if (interactive) {
 #ifdef DAO_HAVE_SDL
