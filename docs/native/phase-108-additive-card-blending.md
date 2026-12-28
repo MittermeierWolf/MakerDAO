@@ -76,7 +76,18 @@ mismatches:
 - `frame.fog_params.z/w` are now reserved (z zero, w additive tag); the fog
   model only uses x/y.
 
-## Follow-up
+## Follow-up — torch/lamp glow placement above the fixture
 
-See `docs/native/look-parity-gaps.md` for the remaining shadow-partition,
-light-probe cubemap and in-area HUD/minimap gaps.
+`light_source.jpeg` showed the hanging lantern (`fxe_fire_small_p`) emitting
+its warm glow above the cap instead of at the flame. Root cause:
+`room_assembly.cpp` marked every `fire_small` emitter as `bottom_anchor`, which
+skipped the `-0.5 * card_height` centering offset. The authored `Glow`
+(`dotblur_add`) emitter already sits at +0.314 m (its own `trsl`) with a 1.25 m
+card, so anchoring its base at the bowl pushed the whole glow card above the
+lantern roof and lit the ceiling/beam above. Centering all emitter cards on
+their authored offsets (only ground-hugging `smoke_vol` fog stays bottom
+anchored) puts the glow back around the cage, keeps the flame sheet in the
+neck under the cap, and leaves the beam above dark. Verified by re-rendering
+the hanging lantern at `hrt201d_10` (`--at -54.9 56.21 6.05 --distance 2.2
+--yaw 3.14159 --pitch -0.05`, 640x480) before/after and by FX-filter renders
+(dotblur / torch flame / ring / base sheets).

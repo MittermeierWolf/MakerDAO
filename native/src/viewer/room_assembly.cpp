@@ -432,13 +432,12 @@ void assemble_area_rooms(RoomAssemblyState& state) {
                     instance.keys = emitter.keys;
                     instance.oriented = emitter_model.find("day_beam") != std::string::npos;
                     instance.scale = scale;
-                    // Mounted flame emitters (hanging lamps / sconces) sit at
-                    // their fixture origin and are bottom-anchored; the larger
-                    // effects (bonfire, sun beams) author particle centres
-                    // relative to their root. Fog cards sit on the ground.
-                    const bool lamp_flame = mesh_name.find("fire_small") != std::string::npos;
+                    // Emitter cards are centred on their authored offset (the
+                    // flame position); only ground-hugging fog cards stand on
+                    // the floor. Bottom-anchoring short torch/lamp cards pushed
+                    // their whole glow above the lantern fixture.
                     const bool fog = emitter_model.find("smoke_vol") != std::string::npos;
-                    instance.bottom_anchor = lamp_flame || fog;
+                    instance.bottom_anchor = fog;
                     if (fog) {
                       instance.brightness = 0.8F;
                     } else if (emitter_model.find("fire") != std::string::npos) {
