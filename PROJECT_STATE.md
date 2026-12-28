@@ -38,7 +38,11 @@ the look-parity post chain (HDR RGBA16F scene + MSAA resolve, bloom
 mask/Gaussian/composite, calibrated display curve, live Video Gamma /
 Framebuffer effects / AA wiring in the viewer; phase 107), and the additive
 particle card blend fix matching the original `vfx0_addv.psh` (white-square
-light artifacts; phase 108).
+light artifacts; phase 108), and the main in-game HUD (baked `portraits.gfx` /
+`navbar.gfx` / `minimap.gfx` art, party portraits with health/mana/stamina
+arcs and click/F-key selection, nine-button localized menu bar with tooltips,
+derived head-shot snapshots, ARL-nav-grid minimap with zoom button/facing
+wedge/area label; phase 109).
 `513 passed, 17 skipped` Python tests; 51/51 ctest.
 The larder dog quest stop after the sniff cutscene (naming popup, follower
 insertion, rat-fight start) and real combat formulas/animations are the next
@@ -54,6 +58,12 @@ Completed phase narratives and the full historical state were moved to
 - Frame time (2026-12-27, phase 100): 1920x1080 Vulkan present ~7.5–8.5 ms/frame (vsync-limited ~120–133 fps) in `bhn100ar_castle_cousland` intro cut and `den360ar_slaver_compound` walking; host work ~1 ms walking (tavern) and ~2 ms walking (41 actors) after caching animation channel maps/inverse bind poses, removing the duplicate cut-body setup and per-item character lighting, and reusing dynamic HUD GPU buffers. Details `docs/native/phase-100-host-frame-time.md`.
 - Lighting (2026-12-27, phase 101): level and character draws now run the original Static1/Ch1 per-pixel model — room `_ll` point lights with exact `cos²(0.5π·d/reach)` falloff, per-room ambient, baked lightmap RGB + alpha-masked static lights, `.mao` normal maps (DXT5nm) and specular masks, Blinn specular with `mml_vFalloffParams`, display gamma/grade, ARL `AtmoData` fog, and `_lc` character lighting with room fill. Batches split per (material, room, lightmap atlas) with shared `MaterialResources`; Vulkan texture descriptors grew to five samplers; `bhn100ar` cold load ~5.8 s / ~1.33 GB RSS for 191 materials; 1080p present remains vsync-bound (~8 ms) and steady-state `DAO_DRAW_PROFILE` host draw is static ~0.25 ms / actor ~0.51 ms in `den360ar_slaver_compound`. Details `docs/native/phase-101-lighting-parity.md`.
 - Python oracle: `.venv/bin/pytest -q`: 513 passed, 17 skipped (~6.3 s).
+- Main HUD (2026-12-28, phase 109): `hud profile: draw_hud 0.03 ms` average per
+  frame in `arl100ar_redcliffe_village` 1920x1080 walk (130 frames, dummy SDL);
+  static HUD quad rebuilds only on state-signature changes, minimap fan/wedge
+  ~100 vertices/frame, baked art loaded once. Minimap map for the 299x276
+  `hrt201d` grid is 694x648 RGBA; `arl100ar_redcliffe_village` 1012x1062 grid
+  is 2120x2220 (~18.8 MB). Details `docs/native/phase-109-main-hud.md`.
 - CI: `.github/workflows/ci.yml` runs two jobs on Ubuntu:
   `linux-release` (Python 3.10: Ninja Release build of all native targets,
   ctest 44/44, `pytest` 474 passed / 21 skipped without the retail installation)
@@ -314,7 +324,11 @@ pause menu) and remain documented in the phase files.
 5. Visual look parity against the original HUD and post-process: see
    `docs/native/look-parity-gaps.md` (post chain + bloom/exposure/gamma, AA,
    shadow partitions/contact shadows, light-probe cubemaps, origin player
-   appearance/equipment, in-area HUD/minimap, camera framing).
+   appearance/equipment, minimap POI/note icons and room-outline fidelity,
+   quickbar/nameplate, camera framing).  The core HUD (portraits/menu
+   bar/minimap) is in place since phase 109; remaining screens (Inventory,
+   Character Record, Spells & Talents, Skills, Tactics, Party, area map)
+   still need renderers.
 
 Also update the README whenever features/controls change; keep this file short
 and point to phase docs for detail.

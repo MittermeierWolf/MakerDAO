@@ -205,6 +205,7 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
   const FaceShadeInputs shade = face_shade_from_morph(morph);
   body.live.reserve(body.geometry.batches.size());
   body.items.reserve(body.geometry.batches.size());
+  body.material_names.reserve(body.geometry.batches.size());
   for (auto& entry_batch : body.geometry.batches) {
     const std::string& name = entry_batch.first;
     auto& batch = entry_batch.second;
@@ -268,7 +269,8 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
         (!bake_face_palette && batch.tint_mask.width > 0) ? &batch.tint_mask : nullptr;
     item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit;
     item.alpha_test = batch.alpha_test;
-    item.debug_name = material_name.c_str();
+    body.material_names.push_back(material_name);
+    item.debug_name = body.material_names.back().c_str();
     std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
     item.tint_luminance = batch.tint_luminance;
     item.colour = batch.colour;

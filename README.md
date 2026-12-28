@@ -105,17 +105,41 @@ Or open any area directly:
   --width 1280 --height 720 --backend vulkan --present --interactive
 ```
 
-`--offscreen frame.bmp` renders a still; `--no-hud` hides the debug overlay;
+`--offscreen frame.bmp` renders a still; `--no-hud` hides the HUD/overlays;
 `--area` accepts any area name from `singleplayer.cif`.
 
 In `--interactive` walk mode: `WASD` moves, mouse looks/aims, `E` uses
 doors/props, `T` talks, `F` toggles fly/walk, `KP+`/`KP-` walk/jog, `F1`-`F4`
 select party members, `PageUp`/`PageDown` cycle them, left/right click
 attacks a hostile creature or interacts/talks, `J` opens the journal and `Esc`
-opens the pause menu. `--controlled <tag|slot>`, `--party a,b,c`,
-`--party-slot tag=slot`, `--formation-side 0|1`,
-`--formation-style walk|arrival|tight1|tight2|tight3` and `--attack <tag>`
-are useful for scripted/headless checks.
+opens the pause menu. Clicking a party portrait ring also switches the
+controlled member; the top bar's Journal and Main Menu icons open those
+screens, and the minimap zoom button cycles the map window. `--controlled
+<tag|slot>`, `--party a,b,c`, `--party-slot tag=slot`, `--formation-side
+0|1`, `--formation-style walk|arrival|tight1|tight2|tight3` and `--attack
+<tag>` are useful for scripted/headless checks.
+
+## In-game main HUD
+
+The gameplay HUD follows the shipped `portraits.gfx`, `navbar.gfx` and
+`minimap.gfx` layouts: stacked party portraits with health (red, left) and
+mana/stamina (blue/gold, right) arcs plus the selected glow, the nine-icon top
+menu bar (Character Record, Spells & Talents, Skills, Inventory, Journal, Map,
+Tactics, Party, Main Menu) and the circular top-right minimap generated from
+the area navigation grid with player marker/facing cone and area label.
+Portraits are rendered from each member's bound head meshes (72x72 circular
+snapshot).
+Bake the shipped art once per install:
+
+```bash
+PYTHONPATH=src .venv/bin/python native/tools/bake_hud.py \
+  "$DAO_ROOT" native/build/menu
+```
+
+Without the baked files the viewer falls back to the debug text HUD.
+Journal and Main Menu buttons are wired; Character Record, Spells & Talents,
+Skills, Inventory, Map, Tactics and Party show a short "not available yet"
+notice until those screens exist. Details: `docs/native/phase-109-main-hud.md`.
 
 Render a cutscene frame from the authored `.cut` timeline (role slots use
 placeholder creature templates until campaign roster data is wired in):

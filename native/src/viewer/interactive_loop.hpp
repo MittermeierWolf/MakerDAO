@@ -4,6 +4,8 @@
 #include "viewer/support.hpp"
 #include "viewer/journal_menu_ops.hpp"
 #include "viewer/viewer.hpp"
+#include "viewer/portraits.hpp"
+#include "dao/ui/main_hud.hpp"
 #include "dao/world/party_formation.hpp"
 
 #include <type_traits>
@@ -443,7 +445,338 @@ void run_interactive_event_loop(Context& ctx) {
       std::fflush(stdout);
     }
   }
+
+  // ---- Main HUD (party portraits, top menu bar, minimap) -------------------
+  // The real HUD is a baked-art overlay drawn directly through the backend;
+  // world-space hover picking/click-to-attack is suppressed while the pointer
+  // is over one of its widgets.  Clicks on implemented menu buttons open the
+  // existing Journal/Pause screens (the other screens are not built yet).
+  const auto hud_main_visible = [&]() -> bool {
+    if (ctx.no_hud || !ctx.main_hud_renderer.ready()) {
+      return false;
+    }
+    if (std::getenv("DAO_HUD_FORCE") != nullptr) {
+      // QA hook: draw the main HUD despite the dialogue/fly visibility flags
+      // in the walk branch so headless screenshots can verify its layout.
+      return true;
+    }
+    if (ctx.game_menu.active() && ctx.game_menu.screen != dao::ui::GameMenuScreen::Saving) {
+      return false;
+    }
+    if (ctx.dialogue.active() || ctx.dialogue_cut_active || ctx.dialogue_camera_active) {
+      return false;
+    }
+    if (ctx.cut_playback || ctx.script_cut_playback) {
+      return false;
+    }
+    if (ctx.fly_mode || ctx.noclip) {
+      return false;
+    }
+    return true;
+  };
+  const auto hud_pixel_from_window = [&](int wx, int wy, double& px, double& py) -> bool {
+    int window_width = ctx.width;
+    int window_height = ctx.height;
+    if (ctx.window != nullptr) {
+      SDL_GetWindowSize(ctx.window, &window_width, &window_height);
+    }
+    if (window_width <= 0 || window_height <= 0) {
+      return false;
+    }
+    px = static_cast<double>(wx) * ctx.width / window_width;
+    py = static_cast<double>(wy) * ctx.height / window_height;
+    return true;
+  };
+  const auto sync_main_hud = [&]() {
+    auto& hud = ctx.main_hud_state;
+    hud.party_count = std::clamp(party_member_count(), 0, dao::ui::kHudPartyMax);
+    hud.controlled = std::clamp(ctx.controlled_member, 0,
+                                std::max(0, hud.party_count - 1));
+    for (int index = 0; index < hud.party_count; ++index) {
+      auto& member = hud.party[static_cast<std::size_t>(index)];
+      std::string tag = lower_text(member_tag(index));
+      if (tag.empty() && index == 0) {
+        tag = lower_text(ctx.player_template);
+      }
+      const std::string key = tag.empty() ? "member" + std::to_string(index) : tag;
+      if (member.key != key) {
+        member.key = key;
+        member.portrait_key.clear();
+        member.portrait_ready = false;
+        member.portrait.rgba.clear();
+        member.portrait.width = 0;
+        member.portrait.height = 0;
+        std::string display;
+        if (index == 0) {
+          display = ctx.current_character_name.empty() ? std::string("Player")
+                                                       : ctx.current_character_name;
+        } else {
+          const std::string utc = member_utc(index);
+          if (!utc.empty()) {
+            const TalkTexts& texts = ctx.load_texts();
+            display = resolve_template_display_name(ctx.manager, texts, utc,
+                                                    ctx.dialogue_name_cache);
+          }
+          if (display.empty()) {
+            display = tag;
+          }
+        }
+        member.name = std::move(display);
+      }
+      if (member.portrait_key != key) {
+        member.portrait_key = key;
+        std::vector<std::uint8_t> portrait;
+        bool rendered = false;
+        if (index == 0) {
+          if (ctx.player_body.active) {
+            rendered = render_head_portrait(ctx.player_body.live, ctx.player_body.items, 72,
+                                            portrait);
+          }
+        } else {
+          for (auto& body : ctx.animated_actors) {
+            if (body == nullptr || lower_text(body->source_tag) != key) {
+              continue;
+            }
+            rendered = render_head_portrait(body->live, body->items, 72, portrait);
+            break;
+          }
+        }
+        if (rendered && portrait.size() == 72U * 72U * 4U) {
+          member.portrait.width = 72;
+          member.portrait.height = 72;
+          member.portrait.rgba = std::move(portrait);
+          member.portrait.mipmaps = false;
+          ++member.portrait.revision;
+          member.portrait_ready = true;
+        } else if (const auto* placeholder = ctx.main_hud_renderer.placeholder_portrait();
+                   placeholder != nullptr) {
+          member.portrait = *placeholder;
+          ++member.portrait.revision;
+          member.portrait_ready = true;
+        } else {
+          member.portrait.width = 0;
+          member.portrait.height = 0;
+          member.portrait.rgba.clear();
+          member.portrait_ready = false;
+        }
+        if (const char* debug = std::getenv("DAO_HUD_DEBUG");
+            debug != nullptr && member.portrait_ready) {
+          std::printf("hud: portrait %s %s (%dx%d)\n", key.c_str(),
+                      rendered ? "head-snapshot" : "placeholder", member.portrait.width,
+                      member.portrait.height);
+          std::fflush(stdout);
+        }
+      }
+      member.uses_mana = index == 0 && lower_text(ctx.hero_class) == "mage";
+      int max_health = 100;
+      int health = 100;
+      if (index == ctx.controlled_member) {
+        max_health = std::max(1, static_cast<int>(std::lround(controlled_max_health)));
+        health = std::clamp(static_cast<int>(std::lround(controlled_health)), 0, max_health);
+      } else {
+        for (const auto& object : ctx.area.objects) {
+          if (object.kind != "creature" || !object.tag.has_value() ||
+              lower_text(*object.tag) != key) {
+            continue;
+          }
+          if (object.max_health.has_value() && *object.max_health > 0) {
+            max_health = *object.max_health;
+            health = object.health.value_or(max_health);
+          }
+          break;
+        }
+      }
+      member.max_health = std::max(1, max_health);
+      member.health = std::clamp(health, 0, member.max_health);
+      member.max_resource = 100;
+      member.resource = 100;
+      member.alive = member.health > 0;
+    }
+    hud.player_x = ctx.player_x;
+    hud.player_y = ctx.player_y;
+    hud.player_yaw = ctx.player_yaw;
+  };
+  const auto update_hud_hover = [&]() {
+    auto& hud = ctx.main_hud_state;
+    if (!hud.notice.empty() && ctx.ui_time_seconds >= hud.notice_until) {
+      hud.notice.clear();
+      hud.notice_until = 0.0;
+    }
+    int portrait = -1;
+    int nav = -1;
+    int mode = -1;
+    int minimap_button = -1;
+    const bool visible = hud_main_visible() && !ctx.mouse_look && ctx.hover_mouse_valid;
+    if (visible) {
+      const double scale_x = static_cast<double>(ctx.width) /
+                             static_cast<double>(std::max(1, ctx.render_width));
+      const double scale_y = static_cast<double>(ctx.height) /
+                             static_cast<double>(std::max(1, ctx.render_height));
+      const double mx = static_cast<double>(ctx.hover_mouse_x) * scale_x;
+      const double my = static_cast<double>(ctx.hover_mouse_y) * scale_y;
+      portrait = dao::ui::hud_portrait_at(hud.party_count, ctx.width, ctx.height, mx, my);
+      if (portrait < 0) {
+        nav = dao::ui::hud_nav_button_at(ctx.width, ctx.height, mx, my);
+      }
+      if (portrait < 0 && nav < 0) {
+        mode = dao::ui::hud_party_mode_at(hud.party_count, ctx.width, ctx.height, mx, my);
+      }
+      if (portrait < 0 && nav < 0 && mode < 0 &&
+          dao::ui::hud_minimap_button_at(ctx.width, ctx.height, mx, my)) {
+        minimap_button = 0;
+      }
+    }
+    if (hud.hover_nav != nav) {
+      hud.hover_nav = nav;
+      if (nav >= 0 && nav < dao::ui::kHudNavCount) {
+        hud.nav_hover_start[static_cast<std::size_t>(nav)] = ctx.ui_time_seconds;
+      }
+    }
+    hud.hover_portrait = portrait;
+    hud.hover_party_mode = mode;
+    hud.hover_minimap_button = minimap_button;
+    if (hud.pressed_nav >= 0 && hud.pressed_nav != nav) {
+      hud.pressed_nav = -1;
+    }
+    if (hud.pressed_party_mode >= 0 && hud.pressed_party_mode != mode) {
+      hud.pressed_party_mode = -1;
+    }
+    if (hud.minimap_button_pressed && minimap_button < 0) {
+      hud.minimap_button_pressed = false;
+    }
+  };
+  const auto hud_pointer_over_main = [&]() -> bool {
+    const auto& hud = ctx.main_hud_state;
+    return hud.hover_portrait >= 0 || hud.hover_nav >= 0 || hud.hover_party_mode >= 0 ||
+           hud.hover_minimap_button >= 0;
+  };
+  const auto activate_hud_nav = [&](int index) {
+    auto& hud = ctx.main_hud_state;
+    const std::string label = index >= 0 && index < dao::ui::kHudNavCount
+                                  ? hud.nav_labels[static_cast<std::size_t>(index)]
+                                  : std::string();
+    if (index == dao::ui::kHudNavJournal) {
+      ctx.mouse_look = false;
+      SDL_SetRelativeMouseMode(SDL_FALSE);
+      ctx.forward = ctx.backward = ctx.strafe_left = ctx.strafe_right = false;
+      ctx.up = ctx.down = ctx.boost = ctx.turn_left = ctx.turn_right = ctx.tilt_up =
+          ctx.tilt_down = false;
+      journal_open(ctx.journal_ops);
+      ctx.game_menu.open_journal();
+      ctx.reset_menu_input();
+      ctx.ui_dirty = true;
+      std::printf("hud: Journal opened\n");
+      std::fflush(stdout);
+    } else if (index == dao::ui::kHudNavEscape) {
+      ctx.mouse_look = false;
+      SDL_SetRelativeMouseMode(SDL_FALSE);
+      ctx.forward = ctx.backward = ctx.strafe_left = ctx.strafe_right = false;
+      ctx.up = ctx.down = ctx.boost = ctx.turn_left = ctx.turn_right = ctx.tilt_up =
+          ctx.tilt_down = false;
+      ctx.game_menu.open_pause();
+      ctx.reset_menu_input();
+      ctx.ui_dirty = true;
+      std::printf("hud: Main Menu opened\n");
+      std::fflush(stdout);
+    } else {
+      hud.notice = (label.empty() ? std::string("This menu") : label) +
+                   " is not available yet";
+      hud.notice_until = ctx.ui_time_seconds + 2.5;
+      std::printf("hud: menu button %d (%s) not wired yet\n", index,
+                  label.empty() ? "?" : label.c_str());
+      std::fflush(stdout);
+    }
+  };
+  const auto hud_press_at = [&](double px, double py) -> bool {
+    auto& hud = ctx.main_hud_state;
+    if (!hud_main_visible() || ctx.mouse_look) {
+      return false;
+    }
+    const int portrait =
+        dao::ui::hud_portrait_at(hud.party_count, ctx.width, ctx.height, px, py);
+    if (portrait >= 0) {
+      switch_controlled_member(portrait);
+      return true;
+    }
+    const int nav = dao::ui::hud_nav_button_at(ctx.width, ctx.height, px, py);
+    if (nav >= 0) {
+      hud.pressed_nav = nav;
+      hud.hover_nav = nav;
+      if (nav < dao::ui::kHudNavCount) {
+        hud.nav_hover_start[static_cast<std::size_t>(nav)] = ctx.ui_time_seconds;
+      }
+      return true;
+    }
+    const int mode =
+        dao::ui::hud_party_mode_at(hud.party_count, ctx.width, ctx.height, px, py);
+    if (mode >= 0) {
+      hud.pressed_party_mode = mode;
+      return true;
+    }
+    if (dao::ui::hud_minimap_button_at(ctx.width, ctx.height, px, py)) {
+      hud.minimap_button_pressed = true;
+      return true;
+    }
+    if (dao::ui::hud_minimap_circle_at(ctx.width, ctx.height, px, py)) {
+      hud.notice = "Area map is not available yet";
+      hud.notice_until = ctx.ui_time_seconds + 2.5;
+      std::printf("hud: area map screen not wired yet\n");
+      std::fflush(stdout);
+      return true;
+    }
+    return false;
+  };
+  const auto hud_release_at = [&](double px, double py) -> bool {
+    auto& hud = ctx.main_hud_state;
+    const bool had_press = hud.pressed_nav >= 0 || hud.pressed_party_mode >= 0 ||
+                           hud.minimap_button_pressed;
+    if (!had_press) {
+      return false;
+    }
+    if (!hud_main_visible()) {
+      hud.pressed_nav = -1;
+      hud.pressed_party_mode = -1;
+      hud.minimap_button_pressed = false;
+      return false;
+    }
+    if (hud.pressed_nav >= 0) {
+      const int pressed = hud.pressed_nav;
+      hud.pressed_nav = -1;
+      if (dao::ui::hud_nav_button_at(ctx.width, ctx.height, px, py) == pressed) {
+        activate_hud_nav(pressed);
+      }
+      return true;
+    }
+    if (hud.pressed_party_mode >= 0) {
+      const int pressed = hud.pressed_party_mode;
+      hud.pressed_party_mode = -1;
+      if (dao::ui::hud_party_mode_at(hud.party_count, ctx.width, ctx.height, px, py) == pressed) {
+        if (pressed == 0) {
+          hud.select_all = !hud.select_all;
+          std::printf("hud: select all %s\n", hud.select_all ? "on" : "off");
+        } else {
+          hud.hold_position = !hud.hold_position;
+          std::printf("hud: hold position %s\n", hud.hold_position ? "on" : "off");
+        }
+        std::fflush(stdout);
+      }
+      return true;
+    }
+    if (hud.minimap_button_pressed) {
+      hud.minimap_button_pressed = false;
+      if (dao::ui::hud_minimap_button_at(ctx.width, ctx.height, px, py)) {
+        hud.zoom_index = (hud.zoom_index + 1) % 4;
+        std::printf("hud: minimap zoom %d\n", hud.zoom_index + 1);
+        std::fflush(stdout);
+      }
+      return true;
+    }
+    return false;
+  };
       while (ctx.running && (ctx.frames <= 0 || ctx.frame < ctx.frames)) {
+        if (!ctx.no_hud && ctx.main_hud_renderer.ready()) {
+          sync_main_hud();
+        }
         if (ctx.script_cut_advance_pending) {
           ctx.script_cut_advance_pending = false;
           ctx.advance_script_cut();
@@ -1224,12 +1557,32 @@ void run_interactive_event_loop(Context& ctx) {
             }
           } else if (event.type == SDL_MOUSEBUTTONDOWN &&
                      event.button.button == SDL_BUTTON_LEFT && !ctx.dialogue.active()) {
-            if (!ctx.fly_mode && ctx.hovered_creature != nullptr &&
-                is_hostile_object(*ctx.hovered_creature)) {
-              issue_attack_order(*ctx.hovered_creature);
-            } else {
-              interact_requested = true;
+            double hud_x_px = 0.0;
+            double hud_y_px = 0.0;
+            bool hud_consumed = false;
+            if (ctx.main_hud_state.pressed_nav < 0 &&
+                ctx.main_hud_state.pressed_party_mode < 0 &&
+                !ctx.main_hud_state.minimap_button_pressed && hud_main_visible() &&
+                hud_pixel_from_window(event.button.x, event.button.y, hud_x_px, hud_y_px)) {
+              hud_consumed = hud_press_at(hud_x_px, hud_y_px);
             }
+            if (!hud_consumed) {
+              if (!ctx.fly_mode && ctx.hovered_creature != nullptr &&
+                  is_hostile_object(*ctx.hovered_creature)) {
+                issue_attack_order(*ctx.hovered_creature);
+              } else {
+                interact_requested = true;
+              }
+            }
+          } else if (event.type == SDL_MOUSEBUTTONUP &&
+                     event.button.button == SDL_BUTTON_LEFT) {
+            double hud_x_px = 0.0;
+            double hud_y_px = 0.0;
+            if (!hud_pixel_from_window(event.button.x, event.button.y, hud_x_px, hud_y_px)) {
+              hud_x_px = -1.0e9;
+              hud_y_px = -1.0e9;
+            }
+            static_cast<void>(hud_release_at(hud_x_px, hud_y_px));
           } else if (event.type == SDL_MOUSEBUTTONUP &&
                      event.button.button == SDL_BUTTON_RIGHT) {
             ctx.mouse_look = false;
@@ -1619,6 +1972,7 @@ void run_interactive_event_loop(Context& ctx) {
           if (ctx.dialogue.active() || ctx.dialogue_cut_active || ctx.dialogue_camera_active) {
             ctx.dialogue_ui_time += dt;
           }
+          update_hud_hover();
           const double draw_begin = ctx.now_ms();
           static double prof_cut_sample_ms = 0.0, prof_cut_lookat_ms = 0.0, prof_cut_refresh_ms = 0.0;
           static int prof_cut_frames = 0;
@@ -1950,13 +2304,14 @@ void run_interactive_event_loop(Context& ctx) {
           }
         }
 
+        update_hud_hover();
         const double draw_begin = ctx.now_ms();
         static double prof_pick_ms = 0.0, prof_walk_scene_ms = 0.0, prof_post_ms = 0.0;
         auto prof_last = std::chrono::steady_clock::now();
         const auto prof_mark = [&](double& acc) {
-          const auto now = std::chrono::steady_clock::now();
-          acc += std::chrono::duration<double, std::milli>(now - prof_last).count();
-          prof_last = now;
+          const auto sample_now = std::chrono::steady_clock::now();
+          acc += std::chrono::duration<double, std::milli>(sample_now - prof_last).count();
+          prof_last = sample_now;
         };
         if (ctx.fly_mode) {
           // Free camera: forward follows the look direction (Y-up render space),
@@ -3530,7 +3885,7 @@ void run_interactive_event_loop(Context& ctx) {
           const AreaObject* new_hovered = nullptr;
           if (!ctx.game_menu.active() && ctx.hover_mouse_valid && !ctx.no_hud && !ctx.noclip &&
               !ctx.mouse_look && !ctx.dialogue.active() && !ctx.dialogue_cut_active &&
-              !ctx.dialogue_camera_active) {
+              !ctx.dialogue_camera_active && !hud_pointer_over_main()) {
             std::array<double, 3> forward{walk_target[0] - walk_eye[0],
                                           walk_target[1] - walk_eye[1],
                                           walk_target[2] - walk_eye[2]};
@@ -3727,8 +4082,25 @@ void run_interactive_event_loop(Context& ctx) {
           if (!ctx.no_hud && !hide_hud_for_menu) {
             const auto hud_t0 = std::chrono::steady_clock::now();
             const char* mode = ctx.noclip ? "NOCLIP" : (ctx.fly_mode ? "FLY" : "WALK");
-            draw_hud_overlay(ctx.backend, ctx.hud_meshes, ctx.width, ctx.height, ctx.area_name, mode, eye, player,
-                             ctx.travelled, ctx.blocked, ctx.frame, target, 1, ctx.hud_face.get());
+            if (ctx.main_hud_renderer.ready()) {
+              if (hud_main_visible()) {
+                ctx.main_hud_renderer.draw(ctx.backend, ctx.main_hud_state, ctx.width,
+                                           ctx.height, ctx.ui_time_seconds);
+              }
+              if (ctx.debug_options) {
+                // --debug keeps the old text overlay (area/mode/frame/target)
+                // on top of the real HUD; default gameplay is text-free.
+                draw_hud_overlay(ctx.backend, ctx.hud_meshes, ctx.width, ctx.height,
+                                 ctx.area_name, mode, eye, player, ctx.travelled,
+                                 ctx.blocked, ctx.frame, target, 1, ctx.hud_face.get());
+              }
+            } else {
+              // Art not baked yet: keep the diagnostic text HUD so the viewer
+              // still reports area/mode/position (run bake_hud.py for the HUD).
+              draw_hud_overlay(ctx.backend, ctx.hud_meshes, ctx.width, ctx.height, ctx.area_name,
+                               mode, eye, player, ctx.travelled, ctx.blocked, ctx.frame, target,
+                               1, ctx.hud_face.get());
+            }
             static double prof_hud_ms = 0.0;
             prof_hud_ms += std::chrono::duration<double, std::milli>(
                                std::chrono::steady_clock::now() - hud_t0).count();

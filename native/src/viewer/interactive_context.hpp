@@ -194,4 +194,8 @@
   X(187, attack_target) \
   X(188, hover_glow_hostile) \
   X(189, documents_root) \
-  X(190, apply_video_settings)
+  X(190, apply_video_settings) \
+  X(191, main_hud_state) \
+  X(192, main_hud_renderer) \
+  X(193, hero_class) \
+  X(194, current_character_name)

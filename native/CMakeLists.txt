@@ -129,6 +129,7 @@ add_library(dao_core STATIC
   src/ui/font_face.cpp
   src/ui/game_menu.cpp
   src/ui/journal_menu.cpp
+  src/ui/main_hud.cpp
   src/ui/options_menu.cpp
   src/ui/save_menu.cpp
   src/runtime/runtime.cpp
@@ -362,6 +363,8 @@ if(SDL2_FOUND)
     src/viewer/player.cpp
     src/viewer/dialogue.cpp
     src/viewer/hud.cpp
+    src/viewer/main_hud_setup.cpp
+    src/viewer/portraits.cpp
     src/viewer/input.cpp
     src/viewer/options.cpp
     src/viewer/ambient.cpp

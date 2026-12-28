@@ -22,6 +22,9 @@ struct PlayerBody {
   Accumulator geometry;
   std::vector<dao::render::MeshData> live;
   std::vector<dao::render::DrawItem> items;
+  /// Stable material names referenced by DrawItem::debug_name (the portrait
+  /// head-part filter reads them).
+  std::vector<std::string> material_names;
   /// Morph-baked face textures referenced by DrawItems (stable addresses).
   std::vector<std::unique_ptr<dao::render::Texture>> morph_textures;
   std::array<double, 3> position{0.0, 0.0, 0.0};

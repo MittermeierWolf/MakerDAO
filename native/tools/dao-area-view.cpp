@@ -8,6 +8,8 @@
 
 #include "viewer/viewer.hpp"
 #include "viewer/journal_menu_ops.hpp"
+#include "viewer/main_hud_setup.hpp"
+#include "dao/ui/main_hud.hpp"
 
 #include "viewer/area_events.hpp"
 #include "dao/content/catalog.hpp"
@@ -1713,6 +1715,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       dao::ui::GameMenuState game_menu;
       dao::ui::JournalMenuRenderer journal_menu_renderer(menu_art, &manager);
       dao::ui::JournalMenuState journal_state;
+      dao::ui::MainHudRenderer main_hud_renderer(menu_art, manager);
+      dao::ui::MainHudState main_hud_state;
       std::vector<std::uint8_t> ui_canvas(static_cast<std::size_t>(width) * height * 4, 0);
       // One persistent overlay texture: backends cache uploads by address, so
       // allocating a fresh Texture per redraw hit stale cache entries (flicker)
@@ -1818,6 +1822,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                      std::string_view fallback) -> std::string {
         return ui_localize_menu(ui_wiring_state, strref, fallback);
       };
+      // Main HUD static labels and minimap map (viewer module; the tool only
+      // wires the state/renderer through the interactive context).
+      dao::viewer::configure_main_hud(main_hud_state, current_area_display_name(), navigation,
+                                      localize_menu);
+      if (!main_hud_renderer.ready()) {
+        std::fprintf(stderr,
+                     "hud: main HUD art missing in %s; run native/tools/bake_hud.py <root> "
+                     "to bake it (falling back to debug text HUD)\n",
+                     menu_art.string().c_str());
+      }
       // Warm the talk-table lookup, FreeType glyph atlases and baked chrome
       // before gameplay starts so the first Esc press doesn't hitch while the
       // input queue is live.

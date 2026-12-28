@@ -272,6 +272,7 @@ PYTHONPATH=src python3 native/tools/render_gfx.py        "<root>" mainmenu.gfx m
 PYTHONPATH=src python3 native/tools/menu_shell.py        "<root>" start.png  # assembled start screen
 PYTHONPATH=src python3 native/tools/bake_menu.py        "<root>" native/build/menu/title  # title/pause/save/loading/journal art
 PYTHONPATH=src python3 native/tools/bake_journal_menu.py "<root>" native/build/menu  # journal.gfx UI art only
+PYTHONPATH=src python3 native/tools/bake_hud.py          "<root>" native/build/menu  # main HUD portraits/navbar/minimap art
 PYTHONPATH=src python3 native/tools/check_gfx_shapes.py  "<root>"   # shape harness
 ```
 
@@ -283,6 +284,13 @@ tabs, rows, close, Make Active / Mark All as Read and the wheel scrolls the
 list or the description under the cursor. `bake_menu.py --mode start` bakes the
 journal assets alongside pause/save/loading (`native/tools/bake_journal_menu.py`
 also runs standalone); details in `docs/native/phase-72-journal-ui.md`.
+The main in-game HUD (party portraits with health/resource arcs, nine-icon top
+menu bar, minimap built from the ARL navigation grid) uses art from
+`native/tools/bake_hud.py`; without those baked files the viewer falls back to
+the debug text HUD.  Click portrait rings to switch the controlled member
+(F1–F4 also work), click Journal/Main Menu in the top bar to open those
+screens, and click the minimap zoom button to cycle the map window; details in
+`docs/native/phase-109-main-hud.md`.
 
 The first executable prototype is the content catalog in
 `src/dao_port/content_catalog.py`. It reads local manifests without running the
