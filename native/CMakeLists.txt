@@ -193,32 +193,41 @@ find_program(GLSLC_EXECUTABLE glslc)
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Vulkan_FOUND AND GLSLC_EXECUTABLE AND Python3_Interpreter_FOUND)
   set(DAO_SPIRV_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
-  set(DAO_SPIRV_VERT ${DAO_SPIRV_DIR}/dao_simple.vert.spv)
-  set(DAO_SPIRV_FRAG ${DAO_SPIRV_DIR}/dao_simple.frag.spv)
-  add_custom_command(
-    OUTPUT ${DAO_SPIRV_VERT}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${DAO_SPIRV_DIR}
-    COMMAND ${GLSLC_EXECUTABLE} -fshader-stage=vert
-            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dao_simple.vert -o ${DAO_SPIRV_VERT}
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dao_simple.vert
-    COMMENT "Compiling dao_simple.vert")
-  add_custom_command(
-    OUTPUT ${DAO_SPIRV_FRAG}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${DAO_SPIRV_DIR}
-    COMMAND ${GLSLC_EXECUTABLE} -fshader-stage=frag
-            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dao_simple.frag -o ${DAO_SPIRV_FRAG}
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dao_simple.frag
-    COMMENT "Compiling dao_simple.frag")
   set(DAO_SHADERS_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/dao/render/shaders_generated.hpp)
+  set(DAO_SHADER_SOURCES
+      simple_vert:vert:dao_simple.vert
+      simple_frag:frag:dao_simple.frag
+      post_vert:vert:post.vert
+      post_mask:frag:post_mask.frag
+      post_blur:frag:post_blur.frag
+      post_composite:frag:post_composite.frag)
+  set(DAO_SPIRV_OUTPUTS)
+  set(DAO_SPIRV_ARGS)
+  foreach(shader_entry IN LISTS DAO_SHADER_SOURCES)
+    string(REPLACE ":" ";" shader_parts "${shader_entry}")
+    list(GET shader_parts 0 shader_name)
+    list(GET shader_parts 1 shader_stage)
+    list(GET shader_parts 2 shader_file)
+    set(spirv_out ${DAO_SPIRV_DIR}/${shader_name}.spv)
+    add_custom_command(
+      OUTPUT ${spirv_out}
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${DAO_SPIRV_DIR}
+      COMMAND ${GLSLC_EXECUTABLE} -fshader-stage=${shader_stage}
+              ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader_file} -o ${spirv_out}
+      DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader_file}
+      COMMENT "Compiling ${shader_file}")
+    list(APPEND DAO_SPIRV_OUTPUTS ${spirv_out})
+    list(APPEND DAO_SPIRV_ARGS ${spirv_out})
+  endforeach()
   add_custom_command(
     OUTPUT ${DAO_SHADERS_HEADER}
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_spirv.py
-            ${DAO_SPIRV_VERT} ${DAO_SPIRV_FRAG} ${DAO_SHADERS_HEADER}
-    DEPENDS ${DAO_SPIRV_VERT} ${DAO_SPIRV_FRAG}
+            ${DAO_SHADERS_HEADER} ${DAO_SPIRV_ARGS}
+    DEPENDS ${DAO_SPIRV_OUTPUTS}
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_spirv.py
     COMMENT "Embedding SPIR-V shaders")
 
-  target_sources(dao_core PRIVATE src/render/vulkan.cpp ${DAO_SPIRV_VERT} ${DAO_SPIRV_FRAG}
+  target_sources(dao_core PRIVATE src/render/vulkan.cpp ${DAO_SPIRV_OUTPUTS}
                                  ${DAO_SHADERS_HEADER})
   # PUBLIC: tools that present through the backend need the Vulkan types from
   # dao/render/vulkan.hpp.

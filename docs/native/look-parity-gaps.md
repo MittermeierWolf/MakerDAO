@@ -40,6 +40,17 @@ while the rest of the room is flatter.
 
 ### 1. Post-processing: exposure/tonemap + bloom + display gamma
 
+**Status (phase 107, implemented on Vulkan):** HDR RGBA16F scene target, bloom
+mask/downsample + separable Gaussian + composite, calibrated display curve,
+Video Gamma slider wired (exponent mapping), Framebuffer effects toggle and
+Options apply wired in the viewer. Measured still after the change: RGB
+69.8/56.2/39.8, luma 58.4, std 35.1, p5/p99 7/198, R:G 1.24 (baseline
+68.0/63.7/51.9, luma 63.6, std 29.5, p5/p99 19/173, R:G 1.07; retail
+69.3/52.9/48.3, luma 57.3, std 43.5, p5/p99 6/208, R:G 1.31). Dead end
+measured: forcing the retail B:G ratio on this different framing (B gain
+~1.28) turns stone magenta, rejected. Fire core still clips sightly more than
+retail. Details: `docs/native/phase-107-hdr-post-chain-gamma-aa.md`.
+
 - Renderer draws to one `VK_FORMAT_R8G8B8A8_UNORM` colour attachment with
   `VK_SAMPLE_COUNT_1_BIT`; the transform is inline at the end of
   `dao_simple.frag`: `pow(shaded, 1/1.35)`, then `*= vec3(0.95, 1.0, 1.12)`,
@@ -64,6 +75,12 @@ while the rest of the room is flatter.
   live (phase 102/104 currently only store them).
 
 ### 2. Anti-aliasing + options wiring
+
+**Status (phase 107):** MSAA 2x/4x/8x on the HDR scene target with resolve,
+selected by `VideoOptions.AntialiasIndex` and applied live (recreates the pass/
+targets on the next frame); gamma / framebuffer effects / AA read from
+DragonAge.ini at viewer startup and from the Options OK callback. FXAA is not
+implemented.
 
 - No MSAA (`samples = 1`) and no FXAA/resolve pass. Add MSAA on the offscreen
   target and/or FXAA on the final pass, driven by the Video "Anti-aliasing"

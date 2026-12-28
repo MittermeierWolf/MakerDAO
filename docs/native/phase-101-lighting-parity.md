@@ -99,6 +99,10 @@ committed) and the `Static1`/`Character` `.mat.xml` parameter sets show:
   screenshot's `86/77/72`; `vision_analyze` reports warm fire/cool stone
   separation, visible stone normal relief and readable layered flame after the
   additive scale; no black/NaN or lightmap-bleed artifacts.
+- Phase 107 implements the HDR post chain, bloom, display gamma and
+  anti-aliasing, and wires the Video Gamma / Framebuffer effects / AA options
+  to the Vulkan backend; tests and docs in
+  `docs/native/phase-107-hdr-post-chain-gamma-aa.md`.
 - Tavern (`arl150ar_tavern`) at eye level: 16 actors render lit by the room
   ambient/lantern rather than black/flat, with no visible seams.
 - Performance (Vulkan `DAO_DRAW_PROFILE=1 DAO_FRAME_STATS=1`):

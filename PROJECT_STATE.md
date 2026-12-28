@@ -16,7 +16,7 @@ placed speaker's dialogue, and script-driven followers join the active party and
 follow the hero in the area (`PlotState.followers`). Saves are portable under
 `<repo>/saves`.
 
-Recent milestone (phases 89–106): runtime script state, template health and
+Recent milestone (phases 89–107): runtime script state, template health and
 hostility, formation tables and controlled-member switching (`F1`–`F4`),
 nav-pathed former-hero following, provisional melee targeting/contact combat,
 the Highever larder cook/servant/dog-sniff hooks, state-clip door animation,
@@ -33,7 +33,10 @@ native 4K main-title bake), and the resolution-change stability/stutter pass
 on persistent SUBOPTIMAL, no double pre-loop acquire, texture-generation
 descriptor invalidation on overlay resize, target resize before acquire,
 desktop-fullscreen no-toggle apply, menu hover-pick skip, cached 2x pause
-chrome/buttons, and Options menu state resync after live resolution changes).
+chrome/buttons, and Options menu state resync after live resolution changes),
+and the look-parity post chain (HDR RGBA16F scene + MSAA resolve, bloom
+mask/Gaussian/composite, calibrated display curve, live Video Gamma /
+Framebuffer effects / AA wiring in the viewer; phase 107).
 `513 passed, 17 skipped` Python tests; 51/51 ctest.
 The larder dog quest stop after the sniff cutscene (naming popup, follower
 insertion, rat-fight start) and real combat formulas/animations are the next

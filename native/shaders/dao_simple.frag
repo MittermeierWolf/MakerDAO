@@ -29,6 +29,8 @@ layout(set = 0, binding = 0) uniform Frame {
   vec4 fog_params;
   vec4 falloff;
   vec4 material_flags;
+  vec4 post_display;
+  vec4 post_white;
 } frame;
 
 layout(set = 1, binding = 0) uniform sampler2D diffuse;
@@ -196,15 +198,14 @@ void main() {
     }
 
     shaded = base * diffuse_light + specular;
-    // DAO's frame pipeline ends in a tonemap/gamma pass (tonemapshader.psh);
-    // applying the display gamma here reproduces its brighter, richer mid-
-    // tones instead of the raw linear product looking dark and muddy.
-    shaded = pow(max(shaded, vec3(0.0)), vec3(1.0 / 1.35));
-    // Display-space colour grade matching the original's cooler, slightly
-    // higher-contrast look (DAO's baked lighting leans cool in shadows while
-    // fire/torch highlights stay warm).
-    shaded *= vec3(0.95, 1.0, 1.12);
-    shaded = clamp((shaded - vec3(0.5)) * 1.06 + vec3(0.5), vec3(0.0), vec3(1.0));
+    // Legacy fallback (post chain off): the old inline display transform.
+    // With the HDR post chain active the composite pass applies exposure,
+    // tonemap and the Video Gamma slider instead.
+    if (frame.lighting_flags.w < 0.5) {
+      shaded = pow(max(shaded, vec3(0.0)), vec3(1.0 / 1.35));
+      shaded *= vec3(0.95, 1.0, 1.12);
+      shaded = clamp((shaded - vec3(0.5)) * 1.06 + vec3(0.5), vec3(0.0), vec3(1.0));
+    }
   }
 
   // Character material mml_vTintColor (ch1.psh c29 / face0.psh c48):
@@ -220,6 +221,21 @@ void main() {
     const float factor = max(exp2(-(distance * distance) * frame.fog_params.y),
                              frame.fog_params.x);
     shaded = frame.fog_colour.rgb + factor * (shaded - frame.fog_colour.rgb);
+  }
+
+  // Unlit/legacy draws (fire cards, flat props, overlays drawn in-scene) are
+  // authored in display space. When the HDR post chain is active, encode them
+  // with the exact inverse of the composite display curve so the composite
+  // reproduces their authored colour (and they still feed the bloom mask).
+  if (frame.lighting_flags.x < 0.5 && frame.lighting_flags.w > 0.5) {
+    vec3 c = shaded;
+    c = c / max(frame.post_white.rgb, vec3(1.0e-4));
+    c = (c - vec3(frame.post_display.w)) / max(frame.post_display.z, 1.0e-4) +
+        vec3(frame.post_display.w);
+    c = pow(max(c, vec3(0.0)), vec3(1.0 / max(frame.post_display.y, 1.0e-4)));
+    c = c / max(frame.post_display.x, 1.0e-4);
+    shaded = clamp(c, vec3(0.0), vec3(1.0));
+    out_alpha = clamp(out_alpha, 0.0, 1.0);
   }
 
   out_colour = vec4(shaded, out_alpha);

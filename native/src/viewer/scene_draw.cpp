@@ -423,8 +423,10 @@ void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projec
       // fire fixtures; full-strength RGB clips the whole hearth to white and
       // loses flame structure. Scale point additive cards back so the hot core
       // stays readable (oriented sun-beam cards keep full strength).
+      const char* fire_scale_env = std::getenv("DAO_FIRE_SCALE");
+      const float fire_scale = fire_scale_env != nullptr ? std::strtof(fire_scale_env, nullptr) : 0.35F;
       const float additive_scale =
-          (kind.blend == dao::render::Blend::Additive && !fx.oriented) ? 0.5F : 1.0F;
+          (kind.blend == dao::render::Blend::Additive && !fx.oriented) ? fire_scale : 1.0F;
       const float intensity = color[3] * fx.brightness * additive_scale;
       if (kind.blend == dao::render::Blend::Alpha) {
         // Volumetric fog/cloud cards: RGB is the cloud colour (cooled

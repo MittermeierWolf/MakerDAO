@@ -35,6 +35,8 @@ layout(set = 0, binding = 0) uniform Frame {
   vec4 fog_params;       // x: 1-fogCap, y: density squared
   vec4 falloff;          // mml_vFalloffParams
   vec4 material_flags;   // x: lightmap, y: normal map, z: spec mask, w: specular mult
+  vec4 post_display;     // x: exposure, y: gamma exponent, z: contrast slope, w: pivot
+  vec4 post_white;       // rgb: channel gains, w: saturation
 } frame;
 
 layout(set = 2, binding = 0) readonly buffer Palette {

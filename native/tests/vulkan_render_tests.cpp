@@ -370,6 +370,91 @@ int main() {
       CHECK(green.pixel(16, 16) != nullptr && green.pixel(16, 16)[1] > 180);
     }
 
+    // HDR post chain: world-lit scene, deferred display-space overlay, and
+    // runtime MSAA sample-count changes must all resolve without device loss.
+    {
+      struct SettingsGuard {
+        Backend* backend;
+        ~SettingsGuard() { backend->set_render_settings(dao::render::RenderSettings{}); }
+      } guard{vulkan.get()};
+      dao::render::RenderSettings settings;
+      settings.post_process = true;
+      settings.framebuffer_effects = false;  // isolate the display transform
+      settings.gamma = 0.5F;
+      settings.antialiasing = 0;
+      vulkan->set_render_settings(settings);
+
+      DrawItem lit;
+      lit.mesh = &mesh;
+      lit.lit = false;
+      lit.world_lit = true;
+      lit.world = Mat4{};
+      lit.lighting.count = 0;
+      lit.lighting.ambient[0] = 0.5F;
+      lit.lighting.ambient[1] = 0.5F;
+      lit.lighting.ambient[2] = 0.5F;
+      lit.lighting.ambient[3] = 1.0F;
+      lit.colour = Color{200, 150, 100, 255};
+
+      vulkan->begin_frame(96, 96, Color{0, 0, 0, 255});
+      vulkan->draw(lit);
+      const auto hdr_frame = vulkan->resolve();
+      const auto* hdr_centre = hdr_frame.pixel(48, 48);
+      CHECK(hdr_centre != nullptr);
+      std::cout << "post chain centre rgb " << static_cast<int>(hdr_centre[0]) << ' '
+                << static_cast<int>(hdr_centre[1]) << ' ' << static_cast<int>(hdr_centre[2])
+                << '\n';
+      // Linear ambient-shaded colour through the calibrated display curve.
+      CHECK(hdr_centre[0] > 115 && hdr_centre[0] < 165);
+      CHECK(hdr_centre[1] > 80 && hdr_centre[1] < 120);
+      CHECK(hdr_centre[2] > 45 && hdr_centre[2] < 90);
+
+      // Screen-space alpha overlay (HUD) must stay display-space after the
+      // composite instead of being tonemapped with the scene.
+      DrawItem overlay;
+      overlay.mesh = &mesh;
+      overlay.lit = false;
+      overlay.colour = Color{220, 40, 40, 255};
+      overlay.blend = dao::render::Blend::Alpha;
+      overlay.depth_test = false;
+      vulkan->begin_frame(96, 96, Color{0, 0, 0, 255});
+      vulkan->draw(lit);
+      vulkan->draw(overlay);
+      const auto overlay_frame = vulkan->resolve();
+      const auto* overlay_centre = overlay_frame.pixel(48, 48);
+      CHECK(overlay_centre != nullptr);
+      std::cout << "post overlay centre rgb " << static_cast<int>(overlay_centre[0]) << ' '
+                << static_cast<int>(overlay_centre[1]) << ' '
+                << static_cast<int>(overlay_centre[2]) << '\n';
+      CHECK(std::abs(static_cast<int>(overlay_centre[0]) - 220) <= 2);
+      CHECK(std::abs(static_cast<int>(overlay_centre[1]) - 40) <= 2);
+      CHECK(std::abs(static_cast<int>(overlay_centre[2]) - 40) <= 2);
+
+      // Switching anti-aliasing mid-run recreates the scene target/pipelines;
+      // the uniform surface colour must stay identical.
+      settings.antialiasing = 2;  // 4x MSAA
+      vulkan->set_render_settings(settings);
+      vulkan->begin_frame(96, 96, Color{0, 0, 0, 255});
+      vulkan->draw(lit);
+      const auto msaa_frame = vulkan->resolve();
+      const auto* msaa_centre = msaa_frame.pixel(48, 48);
+      CHECK(msaa_centre != nullptr);
+      CHECK(std::abs(static_cast<int>(msaa_centre[0]) - static_cast<int>(hdr_centre[0])) <= 2);
+      CHECK(std::abs(static_cast<int>(msaa_centre[1]) - static_cast<int>(hdr_centre[1])) <= 2);
+      CHECK(std::abs(static_cast<int>(msaa_centre[2]) - static_cast<int>(hdr_centre[2])) <= 2);
+
+      // Bloom chain enabled (default framebuffer effects) must not crash or
+      // produce black/NaN pixels.
+      settings.framebuffer_effects = true;
+      vulkan->set_render_settings(settings);
+      vulkan->begin_frame(96, 96, Color{0, 0, 0, 255});
+      vulkan->draw(lit);
+      const auto bloom_frame = vulkan->resolve();
+      const auto* bloom_centre = bloom_frame.pixel(48, 48);
+      CHECK(bloom_centre != nullptr && bloom_centre[0] > 60 && bloom_centre[1] > 40 &&
+            bloom_centre[2] > 20);
+    }
+
     // An empty frame must still match the clear colour on both backends.
     vulkan->begin_frame(32, 32, Color{7, 8, 9, 255});
     const auto cleared = vulkan->resolve();

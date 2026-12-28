@@ -56,7 +56,22 @@ struct MeshData {
   std::vector<std::uint32_t> indices;
 };
 
-/// RGBA8 image used for sampling (``dds`` payloads decoded once, uploaded once).
+/// Display/post-processing settings matching the original Video options and
+/// the shipped framebuffer-effect chain (`da_bloom.ffx` + `tonemapshader.psh`
+/// + the Video Gamma slider). `post_process` is the viewer's default; the
+/// software/legacy parity paths leave it off so their output is unchanged.
+struct RenderSettings {
+  /// `VideoOptions.Gamma` (0..1, shipped default 0.5 = neutral).
+  float gamma = 0.5F;
+  /// `VideoOptions.EnableFrameBufferEffects`: bloom chain on/off.
+  bool framebuffer_effects = true;
+  /// `VideoOptions.AntialiasIndex`: 0 off, 1=2x, 2=4x, 3=8x MSAA.
+  int antialiasing = 0;
+  /// Render the HDR scene + post chain (bloom, exposure/tonemap, gamma).
+  bool post_process = false;
+};
+
+/// RGBA8 image used for sampling (`dds` payloads decoded once, uploaded once).
 struct Texture {
   std::int32_t width = 0;
   std::int32_t height = 0;
@@ -199,6 +214,12 @@ class Backend {
   /// Tell the backend this mesh's vertices/indices change every frame (HUD text), so a
   /// caching backend must re-upload it instead of trusting its contents.
   virtual void mark_dynamic(const MeshData& mesh) { static_cast<void>(mesh); }
+
+  /// Apply display/post-processing settings (Video options). Backends that do
+  /// not implement the chain ignore this; Vulkan applies it on the next frame.
+  virtual void set_render_settings(const RenderSettings& settings) {
+    static_cast<void>(settings);
+  }
 
   /// Draw one mesh once per instance (one GPU draw where the backend allows).
   virtual void draw_instanced(const MeshData& mesh, const Texture* texture,

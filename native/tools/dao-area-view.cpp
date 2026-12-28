@@ -735,6 +735,20 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       co_return area_queries.code;
     }
     dao::render::Backend& backend = gpu_backend ? *gpu_backend : software_backend;
+    {
+      // Viewer default: HDR scene + shipped post chain, with gamma / bloom /
+      // MSAA taken from the persisted Video options (DragonAge.ini).
+      dao::ui::OptionsSettings startup_options;
+      const auto documents = documents_root.empty() ? dao::content::portable_documents_root()
+                                                   : std::filesystem::path(documents_root);
+      (void)dao::ui::load_options_settings(documents, startup_options);
+      dao::render::RenderSettings render_settings;
+      render_settings.gamma = startup_options.gamma;
+      render_settings.framebuffer_effects = startup_options.enable_framebuffer_effects;
+      render_settings.antialiasing = startup_options.antialiasing_index;
+      render_settings.post_process = true;
+      backend.set_render_settings(render_settings);
+    }
     backend.begin_frame(render_width, render_height, dao::render::Color{24, 26, 30, 255});
 
     std::vector<dao::render::MeshData> meshes;
@@ -1905,6 +1919,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       activate_exit_choice = [&]() { menu_activate_exit_choice(menu_activation_state); };
       activate_name_choice = [&]() { menu_activate_name_choice(menu_activation_state); };
       const auto apply_video_settings = [&](const dao::ui::OptionsSettings& settings) {
+        {
+          dao::render::RenderSettings render_settings;
+          render_settings.gamma = settings.gamma;
+          render_settings.framebuffer_effects = settings.enable_framebuffer_effects;
+          render_settings.antialiasing = settings.antialiasing_index;
+          render_settings.post_process = true;
+          backend.set_render_settings(render_settings);
+        }
         if (window == nullptr) {
           return;
         }
