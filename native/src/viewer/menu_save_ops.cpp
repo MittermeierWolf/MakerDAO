@@ -243,10 +243,21 @@ void menu_activate_pause(MenuActivationState& state, int index) {
     case 2:
       open_load_screen();
       break;
-    case 3:
-      std::printf("menu: Options: not wired yet\n");
+    case 3: {
+      dao::ui::OptionsSettings settings;
+      (void)load_options_settings(viewer_documents_root(state.documents_root), settings);
+      const int resolution_index =
+          dao::ui::options_resolution_index_for_size(state.width, state.height);
+      if (resolution_index >= 0) {
+        settings.resolution_index = resolution_index;
+      }
+      settings.fullscreen = state.fullscreen;
+      game_menu.open_options(settings);
+      ui_dirty = true;
+      std::printf("menu: Options\n");
       std::fflush(stdout);
       break;
+    }
     case 4:
       std::printf("menu: Player Profile: not wired yet\n");
       std::fflush(stdout);

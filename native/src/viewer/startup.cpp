@@ -486,31 +486,41 @@ ViewerResources load_viewer_resources(ResourcesSetupState& state) {
 
   // Overlay text: a real typeface sized to the frame, or the 5x7 bitmap font as fallback.
   // ~19 px at 1080p reads cleanly without swallowing the scene.
-  if (!font_disabled) {
-    const int font_pixels = std::clamp(height / 56, 11, 30);
-    hud_face = font_path.empty() ? dao::ui::FontFace::load_default(font_pixels)
-                                 : dao::ui::FontFace::load(font_path, font_pixels);
-    if (hud_face != nullptr) {
-      std::printf("text: %d px face (%s)\n", font_pixels,
-                  font_path.empty() ? "system font" : font_path.c_str());
-    } else {
-      std::printf("text: no typeface available, using the 5x7 bitmap font\n");
-    }
-    // conversation.gfx / cutscene.gfx use Dragon Text 16 px on the 1024x768 stage;
-    // floatylayer.gfx name_m uses 14 px. Scale the authored pixel sizes to the
-    // requested frame height so the proportions stay the movie's.
-    const int dialogue_px =
-        std::max(8, static_cast<int>(std::lround(16.0 * static_cast<double>(height) / 768.0)));
-    const int floaty_px =
-        std::max(8, static_cast<int>(std::lround(14.0 * static_cast<double>(height) / 768.0)));
-    overlay_face = load_ui_face(manager, font_path, "nogard_text.ttf", dialogue_px);
-    hover_face = load_ui_face(manager, font_path, "nogard_text.ttf", floaty_px);
-    if (overlay_face != nullptr) {
-      std::printf("text: dialogue %d px face (Dragon Text), floaty %d px\n", dialogue_px,
-                  floaty_px);
-    }
-  }
+  load_viewer_fonts(manager, font_path, font_disabled, height, hud_face, overlay_face,
+                    hover_face);
   return result;
+}
+
+void load_viewer_fonts(const ResourceManager& manager, const std::string& font_path,
+                       bool font_disabled, int height,
+                       std::unique_ptr<dao::ui::FontFace>& hud_face,
+                       std::unique_ptr<dao::ui::FontFace>& overlay_face,
+                       std::unique_ptr<dao::ui::FontFace>& hover_face) {
+  if (font_disabled) {
+    return;
+  }
+  const int font_pixels = std::clamp(height / 56, 11, 64);
+  hud_face = font_path.empty() ? dao::ui::FontFace::load_default(font_pixels)
+                               : dao::ui::FontFace::load(font_path, font_pixels);
+  if (hud_face != nullptr) {
+    std::printf("text: %d px face (%s)\n", font_pixels,
+                font_path.empty() ? "system font" : font_path.c_str());
+  } else {
+    std::printf("text: no typeface available, using the 5x7 bitmap font\n");
+  }
+  // conversation.gfx / cutscene.gfx use Dragon Text 16 px on the 1024x768 stage;
+  // floatylayer.gfx name_m uses 14 px. Scale the authored pixel sizes to the
+  // requested frame height so the proportions stay the movie's.
+  const int dialogue_px =
+      std::max(8, static_cast<int>(std::lround(16.0 * static_cast<double>(height) / 768.0)));
+  const int floaty_px =
+      std::max(8, static_cast<int>(std::lround(14.0 * static_cast<double>(height) / 768.0)));
+  overlay_face = load_ui_face(manager, font_path, "nogard_text.ttf", dialogue_px);
+  hover_face = load_ui_face(manager, font_path, "nogard_text.ttf", floaty_px);
+  if (overlay_face != nullptr) {
+    std::printf("text: dialogue %d px face (Dragon Text), floaty %d px\n", dialogue_px,
+                floaty_px);
+  }
 }
 
 }  // namespace dao::viewer

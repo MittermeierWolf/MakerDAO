@@ -89,5 +89,10 @@ struct ResourcesSetupState {
 };
 
 ViewerResources load_viewer_resources(ResourcesSetupState& state);
+void load_viewer_fonts(const ResourceManager& manager, const std::string& font_path,
+                       bool font_disabled, int height,
+                       std::unique_ptr<dao::ui::FontFace>& hud_face,
+                       std::unique_ptr<dao::ui::FontFace>& overlay_face,
+                       std::unique_ptr<dao::ui::FontFace>& hover_face);
 
 }  // namespace dao::viewer

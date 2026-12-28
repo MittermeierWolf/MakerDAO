@@ -129,6 +129,8 @@ def main() -> int:
     parser.add_argument("--frame", type=int, default=None, help="Menu_mc settle frame")
     parser.add_argument("--root-frame", type=int, default=None, help="root timeline frame")
     parser.add_argument("--size", default=None, help="output size WxH (stage layout)")
+    parser.add_argument("--scale", nargs=2, type=float, default=None,
+                        help="render the whole stage at SX SY (for high-res bakes)")
     parser.add_argument("--stretch", action="store_true", help="resample instead of relayout")
     args = parser.parse_args()
 
@@ -170,10 +172,17 @@ def main() -> int:
         labels[clip] = (text or fallback).rstrip("\x00")
 
     stage = None
+    root_matrix = Matrix()
     if args.size:
         stage = tuple(int(part) for part in args.size.lower().split("x"))
     width, height = movie.stage_width, movie.stage_height
-    render_width, render_height = stage if stage else (width, height)
+    if args.scale:
+        sx, sy = args.scale
+        root_matrix = Matrix(a=sx, d=sy)
+        render_width = max(1, int(round(width * sx)))
+        render_height = max(1, int(round(height * sy)))
+    else:
+        render_width, render_height = stage if stage else (width, height)
     canvas = bytearray([0, 0, 0, 255]) * (render_width * render_height)
     r, g, b = movie.background
     for index in range(0, len(canvas), 4):
@@ -187,7 +196,7 @@ def main() -> int:
 
 
 
-    _draw_display(movie, display, Matrix(), canvas, render_width, render_height,
+    _draw_display(movie, display, root_matrix, canvas, render_width, render_height,
                   image_loader=loader, frame_overrides=frame_overrides, labels=labels,
                   hidden=set(profile["hidden"]),
                   alpha_overrides=dict(profile.get("alpha_overrides") or {}),

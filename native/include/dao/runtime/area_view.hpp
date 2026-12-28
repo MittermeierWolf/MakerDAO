@@ -29,6 +29,10 @@ struct AreaTransitionOutcome {
   std::string load_save;
   /// Set by Exit Game -> Exit: the host returns to the main menu.
   bool return_to_menu = false;
+  /// Video resolution applied in-game (0 = unchanged), so the host reuses the
+  /// same back-buffer size for the next area/menu.
+  int width = 0;
+  int height = 0;
 };
 
 /// Coroutine handle for one interactive area-view run. It can be resumed on a worker

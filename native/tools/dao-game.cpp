@@ -19,8 +19,10 @@
 #include "dao/content/savegame.hpp"
 #include "dao/content/talk_table.hpp"
 #include "dao/platform/platform.hpp"
+#include "dao/platform/video_mode.hpp"
 #include "dao/ui/font5x7.hpp"
 #include "dao/ui/font_face.hpp"
+#include "dao/ui/options_menu.hpp"
 #include "dao/ui/save_menu.hpp"
 
 #include <algorithm>
@@ -155,7 +157,7 @@ constexpr OriginSeed kOriginSeeds[] = {
   return {};
 }
 
-enum class Screen { Menu, Origins, SaveSelect };
+enum class Screen { Menu, Origins, SaveSelect, Options };
 
 /// Localized labels for the save/load screen, read from the shipped talk
 /// tables (never invented).  Core labels live in core_en-us.tlk; module
@@ -338,26 +340,30 @@ void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t fo
   const std::uint8_t white[4] = {235, 235, 235, 255};
   const std::uint8_t gold[4] = {214, 190, 120, 255};
   const std::uint8_t dim[4] = {150, 150, 150, 255};
+  const double stage_sx = menu.stage_width / 1024.0;
+  const double stage_sy = menu.stage_height / 768.0;
+  const auto sx = [&](double value) { return static_cast<int>(std::lround(value * stage_sx)); };
+  const auto sy = [&](double value) { return static_cast<int>(std::lround(value * stage_sy)); };
   if (screen == Screen::Origins) {
     // The origin list is drawn with the runtime's own 5x7 font; the frame behind it is
     // the game's title screen, dimmed by the panel.
-    const int left = 90;
-    int y = 150;
+    const int left = sx(90.0);
+    int y = sy(150.0);
     dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left,
-                               y, "CHOOSE YOUR ORIGIN", 3, gold);
-    y += 60;
+                               y, "CHOOSE YOUR ORIGIN", std::max(1, sx(3.0)), gold);
+    y += sy(60.0);
     for (int index = 0; index < static_cast<int>(origins.size()); ++index) {
       char line[96];
       const auto& entry = origins[static_cast<std::size_t>(index)];
       std::snprintf(line, sizeof(line), "%d  %-16s %s", index + 1, entry.name.c_str(),
                     entry.area.c_str());
       dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left,
-                                 y, line, 2, index == origin ? gold : dim);
-      y += 34;
+                                 y, line, std::max(1, sx(2.0)), index == origin ? gold : dim);
+      y += sy(34.0);
     }
     dao::ui::draw_text_blended(canvas.data(), menu.stage_width, menu.stage_height, left,
-                               y + 20, "1-6 OR UP-DOWN SELECT   ENTER START   ESC BACK", 1,
-                               white);
+                               y + sy(20.0), "1-6 OR UP-DOWN SELECT   ENTER START   ESC BACK",
+                               std::max(1, sx(1.0)), white);
     return;
   }
   if (focus >= menu.rows.size()) {
@@ -366,10 +372,25 @@ void compose(std::vector<std::uint8_t>& canvas, const Menu& menu, std::size_t fo
   const Row& row = menu.rows[focus];
   const std::uint8_t bar[4] = {214, 190, 120, 255};
   const std::uint8_t underline[4] = {150, 130, 84, 255};
-  fill_rect(canvas, menu.stage_width, menu.stage_height, static_cast<int>(row.x) - 18,
-            static_cast<int>(row.y) + 2, 10, static_cast<int>(row.h) - 4, bar);
+  fill_rect(canvas, menu.stage_width, menu.stage_height, static_cast<int>(row.x) - sx(18.0),
+            static_cast<int>(row.y) + sy(2.0), sx(10.0),
+            std::max(1, static_cast<int>(row.h) - sy(4.0)), bar);
   fill_rect(canvas, menu.stage_width, menu.stage_height, static_cast<int>(row.x),
-            static_cast<int>(row.y + row.h), static_cast<int>(row.w), 1, underline);
+            static_cast<int>(row.y + row.h), static_cast<int>(row.w), std::max(1, sy(1.0)),
+            underline);
+}
+
+int menu_row_at(const Menu& menu, double sx, double sy) {
+  const double margin_x = 4.0 * menu.stage_width / 1024.0;
+  const double margin_y = 4.0 * menu.stage_height / 768.0;
+  for (std::size_t index = 0; index < menu.rows.size(); ++index) {
+    const Row& row = menu.rows[index];
+    if (sx >= row.x - margin_x && sx <= row.x + row.w + margin_x &&
+        sy >= row.y - margin_y && sy <= row.y + row.h + margin_y) {
+      return static_cast<int>(index);
+    }
+  }
+  return -1;
 }
 
 struct LoadingScreen {
@@ -1477,6 +1498,10 @@ int main(int argc, char** argv) {
         transition = {};
         invoke(false, status, transition);
       }
+      if (transition.width > 0 && transition.height > 0) {
+        width = transition.width;
+        height = transition.height;
+      }
       first_gameplay_pass = false;
       if (trace) {
         std::printf("dao-game: viewer returned status=%d load_save='%s' return=%d area='%s'\n",
@@ -1573,10 +1598,9 @@ int main(int argc, char** argv) {
     SDL_Quit();
     return 1;
   }
-  // Keep the menu's own coordinate space (the movie's 1024x768) and let SDL scale it to
-  // the window: row positions come from the composed matrices and stay valid.
-  SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
-  SDL_SetWindowMinimumSize(window, menu.stage_width / 2, menu.stage_height / 2);
+  // Present the whole menu at the configured resolution across the window.
+  SDL_RenderSetLogicalSize(renderer, width, height);
+  SDL_SetWindowMinimumSize(window, 640, 360);
   std::printf("dao-game: window %dx%d, menu stage %dx%d\n", width, height, menu.stage_width,
               menu.stage_height);
   // Same as the area viewer: under Wayland the compositor can route character keys to
@@ -1657,9 +1681,26 @@ int main(int argc, char** argv) {
     }
   }
   auto save_menu = std::make_unique<dao::ui::SaveMenuRenderer>(menu_prefix.parent_path());
-  std::vector<std::uint8_t> save_canvas(1920 * 1080 * 4, 0);
+  auto options_menu = std::make_unique<dao::ui::OptionsMenuRenderer>(menu_prefix.parent_path());
+  dao::ui::OptionsMenuState options_state;
+  // Apply the saved Video selections once at boot: the window/render frame
+  // then matches the selected back-buffer resolution (and full-screen mode).
+  dao::ui::OptionsSettings startup_settings;
+  if (!documents_dir.empty() &&
+      dao::ui::load_options_settings(documents_dir, startup_settings)) {
+    const auto startup_mode =
+        dao::ui::options_resolution_mode(startup_settings.resolution_index);
+    if (startup_mode.width > 0 && startup_mode.height > 0) {
+      dao::platform::apply_video_mode(window, startup_settings);
+      width = startup_mode.width;
+      height = startup_mode.height;
+    }
+  }
+  std::vector<std::uint8_t> save_canvas(static_cast<std::size_t>(width) * height * 4, 0);
+  int save_surface_width = width;
+  int save_surface_height = height;
   SDL_Texture* save_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
-                                                SDL_TEXTUREACCESS_STATIC, 1920, 1080);
+                                                SDL_TEXTUREACCESS_STATIC, width, height);
   if (save_texture == nullptr) {
     std::fprintf(stderr, "dao-game: save menu texture: %s\n", SDL_GetError());
     SDL_DestroyTexture(texture);
@@ -1668,22 +1709,118 @@ int main(int argc, char** argv) {
     SDL_Quit();
     return 1;
   }
+  const auto ensure_save_surface = [&]() {
+    const std::size_t expected = static_cast<std::size_t>(width) * height * 4;
+    if (save_canvas.size() != expected) {
+      save_canvas.assign(expected, 0);
+    }
+    if (renderer != nullptr &&
+        (save_texture == nullptr || save_surface_width != width ||
+         save_surface_height != height)) {
+      if (save_texture != nullptr) {
+        SDL_DestroyTexture(save_texture);
+      }
+      save_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                       SDL_TEXTUREACCESS_STATIC, width, height);
+      save_surface_width = width;
+      save_surface_height = height;
+    }
+  };
   const auto render_save_screen = [&]() {
+    ensure_save_surface();
     save_menu->render(
-        save_canvas, 1920, 1080, save_state,
+        save_canvas, width, height, save_state,
         [&](std::uint32_t strref, std::string_view fallback) {
           return menu_strings.lookup(strref, fallback);
         });
     if (renderer != nullptr) {
-      SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), 1920 * 4);
-      SDL_RenderSetLogicalSize(renderer, 1920, 1080);
+      SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
+      SDL_RenderSetLogicalSize(renderer, width, height);
     }
+  };
+  const auto render_options_screen = [&]() {
+    ensure_save_surface();
+    options_menu->render(
+        save_canvas, width, height, options_state,
+        [&](std::uint32_t strref, std::string_view fallback) {
+          return menu_strings.lookup(strref, fallback);
+        },
+        &menu.pixels, menu.stage_width, menu.stage_height);
+    if (renderer != nullptr) {
+      SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
+      SDL_RenderSetLogicalSize(renderer, width, height);
+    }
+  };
+  const auto apply_video_settings = [&](const dao::ui::OptionsSettings& settings) {
+    const bool applied = dao::platform::apply_video_mode(window, settings);
+    const auto mode = dao::ui::options_resolution_mode(settings.resolution_index);
+    if (mode.width > 0 && mode.height > 0) {
+      width = mode.width;
+      height = mode.height;
+    }
+    ensure_save_surface();
+    return applied;
+  };
+  // Convert a window mouse position into the current logical frame used by the
+  // main menu and Options/save overlays.  SDL_RenderSetLogicalSize converts
+  // incoming event coordinates to logical pixels already; the Vulkan overlay
+  // path mirrors its aspect-preserving letterbox transform manually.
+  const auto logical_from_window = [&](int wx, int wy, double& lx, double& ly) -> bool {
+    if (renderer != nullptr) {
+      lx = wx;
+      ly = wy;
+      return true;
+    }
+    int window_width = width;
+    int window_height = height;
+    if (window != nullptr) {
+      SDL_GetWindowSize(window, &window_width, &window_height);
+    }
+    if (window_width <= 0 || window_height <= 0 || width <= 0 || height <= 0) {
+      return false;
+    }
+    const double scale =
+        std::min(window_width / static_cast<double>(width),
+                 window_height / static_cast<double>(height));
+    if (scale <= 0.0) {
+      return false;
+    }
+    const double ox = (window_width - width * scale) / 2.0;
+    const double oy = (window_height - height * scale) / 2.0;
+    lx = (wx - ox) / scale;
+    ly = (wy - oy) / scale;
+    return true;
+  };
+  const auto options_stage_from_window = [&](int wx, int wy, double& sx, double& sy) -> bool {
+    double lx = 0.0;
+    double ly = 0.0;
+    if (!logical_from_window(wx, wy, lx, ly) || width <= 0 || height <= 0) {
+      return false;
+    }
+    const double scale = std::min(width / 1920.0, height / 1080.0);
+    const double ox = (width - 1024.0 * scale) / 2.0;
+    const double oy = (height - 768.0 * scale) / 2.0;
+    sx = (lx - ox) / scale;
+    sy = (ly - oy) / scale;
+    return true;
+  };
+  const auto menu_stage_from_window = [&](int wx, int wy, double& sx, double& sy) -> bool {
+    double lx = 0.0;
+    double ly = 0.0;
+    if (!logical_from_window(wx, wy, lx, ly) || width <= 0 || height <= 0) {
+      return false;
+    }
+    sx = lx * menu.stage_width / width;
+    sy = ly * menu.stage_height / height;
+    return true;
   };
   std::vector<std::uint8_t> canvas;
   if (screen == Screen::SaveSelect) {
     render_save_screen();
+  } else if (screen == Screen::Options) {
+    render_options_screen();
   } else {
-    SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
+    SDL_RenderSetLogicalSize(renderer, width, height);
     compose(canvas, menu, focus, screen, origin, origins, menu_load_enabled);
     SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
   }
@@ -1731,6 +1868,62 @@ int main(int argc, char** argv) {
     }
   };
   int frame_count = 0;
+  const auto activate_focus = [&]() {
+    if (focus >= menu.rows.size()) {
+      return;
+    }
+    const Row& row = menu.rows[focus];
+    if (row.clip == "NewGameButton") {
+      if (area_override) {
+        // An explicit --area skips the picker: the caller already chose.
+        std::printf("dao-game: New Game -> area %s\n", area.c_str());
+        std::fflush(stdout);
+        launch_area = area;
+        launch_player = player;
+        launch_morph = player_morph;
+        launch_character = allocate_character_folder();
+        launch_requested = true;
+        running = false;
+        return;
+      }
+      // New Game is the origin choice, not a jump into a fixed area.
+      screen = Screen::Origins;
+      origin = 0;
+      dirty = true;
+      std::printf("dao-game: choose an origin (1-%d), Enter starts, Esc goes back\n",
+                  origin_count);
+      std::fflush(stdout);
+    } else if (row.clip == "QuitButton") {
+      running = false;
+    } else if (row.clip == "LoadGameButton") {
+      if (!save_state.groups.empty() && save_state.group() != nullptr &&
+          !save_state.group()->slots.empty()) {
+        screen = Screen::SaveSelect;
+        dirty = true;
+        status = "Load Game: select a save";
+        std::printf("dao-game: %s\n", status.c_str());
+        std::fflush(stdout);
+      } else {
+        status = "Load Game: no save yet";
+        std::printf("dao-game: %s\n", status.c_str());
+        std::fflush(stdout);
+      }
+    } else if (row.clip == "OptionsButton") {
+      dao::ui::OptionsSettings settings;
+      (void)dao::ui::load_options_settings(documents_dir, settings);
+      dao::platform::sync_video_settings(settings, window, width, height);
+      options_state.open(settings);
+      screen = Screen::Options;
+      dirty = true;
+      status = "Options";
+      std::printf("dao-game: Options\n");
+      std::fflush(stdout);
+    } else {
+      status = row.text + ": not wired yet";
+      std::printf("dao-game: %s\n", status.c_str());
+      std::fflush(stdout);
+    }
+  };
   if (activate) {
     SDL_Event press{};
     press.type = SDL_KEYDOWN;
@@ -1745,6 +1938,23 @@ int main(int argc, char** argv) {
     }
   }
   bool first_menu_iteration = true;
+  int menu_refresh_hz = 120;
+  if (window != nullptr) {
+    const int display_index = SDL_GetWindowDisplayIndex(window);
+    SDL_DisplayMode display_mode{};
+    if (display_index >= 0 &&
+        SDL_GetCurrentDisplayMode(display_index, &display_mode) == 0 &&
+        display_mode.refresh_rate > 0) {
+      menu_refresh_hz = display_mode.refresh_rate;
+    } else if (display_index >= 0 &&
+               SDL_GetDisplayMode(display_index, 0, &display_mode) == 0 &&
+               display_mode.refresh_rate > 0) {
+      menu_refresh_hz = display_mode.refresh_rate;
+    }
+  }
+  const auto menu_frame_interval =
+      std::chrono::nanoseconds(1000000000LL / std::max(1, menu_refresh_hz));
+  auto menu_next_frame = std::chrono::steady_clock::now();
   while (true) {
     if (!first_menu_iteration) {
       // Returned from the area viewer through Exit Game -> Exit: reset the
@@ -1767,6 +1977,19 @@ int main(int argc, char** argv) {
       launch_character.clear();
       dirty = true;
       frame_count = 0;
+      // The viewer can change Video options (resolution/full-screen) on the
+      // shared window; restore the saved resolution so the returned menu and
+      // any following area use the same back-buffer size.
+      dao::ui::OptionsSettings restored_settings;
+      if (!documents_dir.empty() &&
+          dao::ui::load_options_settings(documents_dir, restored_settings)) {
+        const auto restored_mode =
+            dao::ui::options_resolution_mode(restored_settings.resolution_index);
+        if (restored_mode.width > 0 && restored_mode.height > 0) {
+          width = restored_mode.width;
+          height = restored_mode.height;
+        }
+      }
       // After a Vulkan viewer ran, SDL's renderer cannot be re-created or used
       // (MangoHud aborts in SDL_CreateRenderer and sdl2-compat corrupts a
       // renderer that shared the Vulkan window).  Present the returned main
@@ -1790,11 +2013,15 @@ int main(int argc, char** argv) {
           launch_requested = false;
           break;
         }
+        SDL_RenderSetLogicalSize(renderer, width, height);
         texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
                                     SDL_TEXTUREACCESS_STATIC, menu.stage_width,
                                     menu.stage_height);
         save_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
-                                         SDL_TEXTUREACCESS_STATIC, 1920, 1080);
+                                         SDL_TEXTUREACCESS_STATIC, width, height);
+        save_surface_width = width;
+        save_surface_height = height;
+        save_canvas.assign(static_cast<std::size_t>(width) * height * 4, 0);
         if (texture == nullptr || save_texture == nullptr) {
           std::fprintf(stderr, "dao-game: menu texture after return: %s\n", SDL_GetError());
           running = false;
@@ -1823,6 +2050,112 @@ int main(int argc, char** argv) {
       } else if (event.type == SDL_KEYDOWN) {
         // Wayland can deliver keysym 0 for character keys; see dao/input/keyboard.hpp.
         const SDL_Keycode key = dao::input::effective_key(event.key);
+        if (screen == Screen::Options) {
+          auto& options = options_state;
+          if (!options.keyboard_nav) {
+            options.keyboard_nav = true;
+            dirty = true;
+          }
+          if (options.remap_action >= 0) {
+            if (key == SDLK_ESCAPE) {
+              options.remap_action = -1;
+            } else {
+              std::string name;
+              switch (key) {
+                case SDLK_RETURN:
+                  name = "Enter";
+                  break;
+                case SDLK_ESCAPE:
+                  name = "Esc";
+                  break;
+                case SDLK_LCTRL:
+                  name = "LCtrl";
+                  break;
+                case SDLK_RCTRL:
+                  name = "RCtrl";
+                  break;
+                case SDLK_LSHIFT:
+                  name = "LShift";
+                  break;
+                case SDLK_RSHIFT:
+                  name = "RShift";
+                  break;
+                case SDLK_LALT:
+                  name = "LAlt";
+                  break;
+                case SDLK_RALT:
+                  name = "RAlt";
+                  break;
+                case SDLK_SPACE:
+                  name = "Space";
+                  break;
+                case SDLK_TAB:
+                  name = "Tab";
+                  break;
+                case SDLK_BACKSPACE:
+                  name = "Backspace";
+                  break;
+                case SDLK_PRINTSCREEN:
+                  name = "PrintScreen";
+                  break;
+                default: {
+                  const char* raw = SDL_GetKeyName(key);
+                  name = raw != nullptr ? raw : "";
+                  if (name.rfind("Keypad ", 0) == 0) {
+                    name = "Numpad" + name.substr(7);
+                  }
+                  break;
+                }
+              }
+              if (event.key.keysym.mod & KMOD_CTRL) {
+                name = "Ctrl + " + name;
+              }
+              if (event.key.keysym.mod & KMOD_ALT) {
+                name = "Alt + " + name;
+              }
+              if ((event.key.keysym.mod & KMOD_SHIFT) && key != SDLK_LSHIFT &&
+                  key != SDLK_RSHIFT) {
+                name = "Shift + " + name;
+              }
+              options.set_key_binding(options.remap_action, options.remap_column, name);
+              options.remap_action = -1;
+            }
+            dirty = true;
+            continue;
+          }
+          if (key == SDLK_ESCAPE) {
+            options.cancel();
+            screen = Screen::Menu;
+            dirty = true;
+            std::printf("dao-game: Options cancelled\n");
+            std::fflush(stdout);
+            continue;
+          }
+          if ((key == SDLK_LEFT || key == SDLK_a || key == SDLK_TAB) &&
+              options.open_picker < 0) {
+            const int tab = static_cast<int>(options.tab);
+            options.select_tab((tab + static_cast<int>(dao::ui::kOptionsTabCount) - 1) %
+                               static_cast<int>(dao::ui::kOptionsTabCount));
+            dirty = true;
+          } else if ((key == SDLK_RIGHT || key == SDLK_d) && options.open_picker < 0) {
+            const int tab = static_cast<int>(options.tab);
+            options.select_tab((tab + 1) % static_cast<int>(dao::ui::kOptionsTabCount));
+            dirty = true;
+          } else if ((key == SDLK_UP || key == SDLK_w) && options.open_picker >= 0) {
+            if (options.picker_hover > 0) {
+              --options.picker_hover;
+              dirty = true;
+            }
+          } else if ((key == SDLK_DOWN || key == SDLK_s) && options.open_picker >= 0) {
+            options.picker_hover += 1;
+            dirty = true;
+          } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) &&
+                     options.open_picker >= 0) {
+            options.pick_picker(options.open_picker, options.picker_hover);
+            dirty = true;
+          }
+          continue;
+        }
         if (screen == Screen::SaveSelect) {
           if (key == SDLK_UP || key == SDLK_w) {
             save_state.move_selection(-1);
@@ -1906,52 +2239,143 @@ int main(int argc, char** argv) {
             break;
           case SDLK_RETURN:
           case SDLK_KP_ENTER:
-          case SDLK_SPACE: {
-            const Row& row = menu.rows[focus];
-            if (row.clip == "NewGameButton") {
-              if (area_override) {
-                // An explicit --area skips the picker: the caller already chose.
-                std::printf("dao-game: New Game -> area %s\n", area.c_str());
-                std::fflush(stdout);
-                launch_area = area;
-                launch_player = player;
-                launch_morph = player_morph;
-                launch_character = allocate_character_folder();
-                launch_requested = true;
-                running = false;
-                break;
-              }
-              // New Game is the origin choice, not a jump into a fixed area.
-              screen = Screen::Origins;
-              origin = 0;
-              dirty = true;
-              std::printf("dao-game: choose an origin (1-%d), Enter starts, Esc goes back\n",
-                          origin_count);
-              std::fflush(stdout);
-            } else if (row.clip == "QuitButton") {
-              running = false;
-            } else if (row.clip == "LoadGameButton") {
-              if (!save_state.groups.empty() && save_state.group() != nullptr &&
-                  !save_state.group()->slots.empty()) {
-                screen = Screen::SaveSelect;
-                dirty = true;
-                status = "Load Game: select a save";
-                std::printf("dao-game: %s\n", status.c_str());
-                std::fflush(stdout);
-              } else {
-                status = "Load Game: no save yet";
-                std::printf("dao-game: %s\n", status.c_str());
-                std::fflush(stdout);
-              }
-            } else {
-              status = row.text + ": not wired yet";
-              std::printf("dao-game: %s\n", status.c_str());
-              std::fflush(stdout);
-            }
+          case SDLK_SPACE:
+            activate_focus();
             break;
-          }
           default:
             break;
+        }
+      } else if (event.type == SDL_MOUSEMOTION && screen == Screen::Menu) {
+        double sx = 0.0;
+        double sy = 0.0;
+        if (menu_stage_from_window(event.motion.x, event.motion.y, sx, sy)) {
+          const int row = menu_row_at(menu, sx, sy);
+          if (row >= 0 && focus != static_cast<std::size_t>(row)) {
+            focus = static_cast<std::size_t>(row);
+            dirty = true;
+          }
+        }
+      } else if (event.type == SDL_MOUSEBUTTONDOWN &&
+                 event.button.button == SDL_BUTTON_LEFT && screen == Screen::Menu) {
+        double sx = 0.0;
+        double sy = 0.0;
+        if (menu_stage_from_window(event.button.x, event.button.y, sx, sy)) {
+          const int row = menu_row_at(menu, sx, sy);
+          if (row >= 0) {
+            focus = static_cast<std::size_t>(row);
+            dirty = true;
+            activate_focus();
+          }
+        }
+      } else if (event.type == SDL_MOUSEMOTION && screen == Screen::Options) {
+        double sx = 0.0;
+        double sy = 0.0;
+        if (options_stage_from_window(event.motion.x, event.motion.y, sx, sy)) {
+          bool changed = false;
+          if (options_state.keyboard_nav) {
+            options_state.keyboard_nav = false;
+            changed = true;
+          }
+          const int hover_tab = options_menu->tab_at(sx, sy);
+          const int hover_button = options_menu->action_button_at(sx, sy);
+          const dao::ui::OptionsControlHit hit =
+              options_menu->control_at(options_state.tab, sx, sy);
+          // Hover fields feed click/keyboard state; mouse motion alone does not
+          // request a full-resolution menu redraw.
+          options_state.hover_tab = hover_tab;
+          options_state.hover_button = hover_button;
+          options_state.hover_control = hit.control;
+          if (options_state.open_picker >= 0) {
+            options_state.picker_hover = options_menu->picker_entry_at(options_state, sx, sy);
+          }
+          if (options_state.dragged_slider >= 0) {
+            options_state.set_slider_percent(
+                options_state.dragged_slider,
+                options_menu->slider_percent_at(options_state.tab,
+                                                 options_state.dragged_slider, sx));
+            changed = true;
+          }
+          const dao::ui::OptionsKeyHit key_hit =
+              options_menu->keybind_at(options_state, sx, sy);
+          options_state.hover_key_action = key_hit.action;
+          options_state.hover_key_column = key_hit.column;
+          if (changed) {
+            dirty = true;
+          }
+        }
+      } else if (event.type == SDL_MOUSEBUTTONDOWN &&
+                 event.button.button == SDL_BUTTON_LEFT && screen == Screen::Options) {
+        double sx = 0.0;
+        double sy = 0.0;
+        if (options_stage_from_window(event.button.x, event.button.y, sx, sy)) {
+          options_state.keyboard_nav = false;
+          if (options_state.open_picker >= 0) {
+            const int entry = options_menu->picker_entry_at(options_state, sx, sy);
+            if (entry >= 0) {
+              options_state.pick_picker(options_state.open_picker, entry);
+            } else {
+              options_state.close_picker();
+            }
+            dirty = true;
+          } else if (const int tab = options_menu->tab_at(sx, sy); tab >= 0) {
+            options_state.select_tab(tab);
+            dirty = true;
+          } else if (const int button = options_menu->action_button_at(sx, sy); button >= 0) {
+            if (button == 0) {
+              const bool video_changed =
+                  options_state.settings.resolution_index !=
+                      options_state.initial.resolution_index ||
+                  options_state.settings.fullscreen != options_state.initial.fullscreen;
+              (void)dao::ui::save_options_settings(documents_dir, options_state.settings);
+              if (video_changed) {
+                apply_video_settings(options_state.settings);
+                std::printf("dao-game: Options applied %dx%d fullscreen=%d\n", width,
+                            height, options_state.settings.fullscreen ? 1 : 0);
+              }
+              options_state.initial = options_state.settings;
+              screen = Screen::Menu;
+              std::printf("dao-game: Options -> OK\n");
+            } else if (button == 1) {
+              options_state.cancel();
+              screen = Screen::Menu;
+              std::printf("dao-game: Options -> Cancel\n");
+            } else if (button == 2) {
+              options_state.restore_tab_defaults();
+              std::printf("dao-game: Options -> Restore Defaults\n");
+            }
+            std::fflush(stdout);
+            dirty = true;
+          } else {
+            const dao::ui::OptionsControlHit hit =
+                options_menu->control_at(options_state.tab, sx, sy);
+            if (hit.control >= 0) {
+              options_state.click_control(hit.control, hit.part);
+              if (hit.part == 0 && options_state.dragged_slider == hit.control) {
+                options_state.set_slider_percent(
+                    hit.control,
+                    options_menu->slider_percent_at(options_state.tab, hit.control, sx));
+              }
+              dirty = true;
+            } else {
+              const dao::ui::OptionsKeyHit key_hit =
+                  options_menu->keybind_at(options_state, sx, sy);
+              if (key_hit.action >= 0) {
+                options_state.remap_action = key_hit.action;
+                options_state.remap_column = key_hit.column;
+                dirty = true;
+              }
+            }
+          }
+        }
+      } else if (event.type == SDL_MOUSEBUTTONUP &&
+                 event.button.button == SDL_BUTTON_LEFT && screen == Screen::Options) {
+        options_state.dragged_slider = -1;
+        options_state.active_slider = -1;
+        dirty = true;
+      } else if (event.type == SDL_MOUSEWHEEL && screen == Screen::Options) {
+        if (options_state.tab == dao::ui::OptionsTab::Controls) {
+          options_state.scroll_keybindings(event.wheel.y > 0 ? -66 : 66);
+          dirty = true;
         }
       }
     }
@@ -1959,23 +2383,31 @@ int main(int argc, char** argv) {
       if (screen == Screen::SaveSelect) {
         render_save_screen();
         if (use_vulkan_menu && menu_overlay.ready()) {
-          menu_overlay.set_aspect_override(1920.0F / 1080.0F);
-          menu_overlay.set_image(save_canvas, 1920, 1080);
+          menu_overlay.set_aspect_override(static_cast<float>(width) / height);
+          menu_overlay.set_image(save_canvas, width, height);
         } else if (renderer != nullptr) {
-          SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), 1920 * 4);
-          SDL_RenderSetLogicalSize(renderer, 1920, 1080);
+          SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
+          SDL_RenderSetLogicalSize(renderer, width, height);
         }
         if (const auto* selected = save_state.selected_slot(); selected != nullptr) {
           std::printf("dao-game: selected save -> %s\n", selected->label.c_str());
         }
+      } else if (screen == Screen::Options) {
+        render_options_screen();
+        if (use_vulkan_menu && menu_overlay.ready()) {
+          menu_overlay.set_aspect_override(static_cast<float>(width) / height);
+          menu_overlay.set_image(save_canvas, width, height);
+        } else if (renderer != nullptr) {
+          SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
+          SDL_RenderSetLogicalSize(renderer, width, height);
+        }
       } else {
         if (renderer != nullptr) {
-          SDL_RenderSetLogicalSize(renderer, menu.stage_width, menu.stage_height);
+          SDL_RenderSetLogicalSize(renderer, width, height);
         }
         compose(canvas, menu, focus, screen, origin, origins, menu_load_enabled);
         if (use_vulkan_menu && menu_overlay.ready()) {
-          menu_overlay.set_aspect_override(static_cast<float>(menu.stage_width) /
-                                           menu.stage_height);
+          menu_overlay.set_aspect_override(static_cast<float>(width) / height);
           menu_overlay.set_image(canvas, menu.stage_width, menu.stage_height);
         } else if (renderer != nullptr) {
           SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
@@ -1987,20 +2419,20 @@ int main(int argc, char** argv) {
     }
 
     if (use_vulkan_menu && menu_overlay.ready()) {
-      const bool save_screen = screen == Screen::SaveSelect;
-      menu_overlay.present(window, save_screen ? 1920 : menu.stage_width,
-                           save_screen ? 1080 : menu.stage_height, true);
+      const bool overlay_screen = screen == Screen::SaveSelect || screen == Screen::Options;
+      menu_overlay.present(window, overlay_screen ? width : menu.stage_width,
+                           overlay_screen ? height : menu.stage_height, true);
     } else if (renderer != nullptr) {
       // The renderer already works in the menu's own coordinate space (logical size above),
       // so a full-rect blit is a full-frame blit. Scaling here as well applied the factor
       // twice: the menu zoomed with the window and the labels fell outside the frame.
       SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
       SDL_RenderClear(renderer);
-      if (screen == Screen::SaveSelect) {
-        SDL_Rect destination{0, 0, 1920, 1080};
+      if (screen == Screen::SaveSelect || screen == Screen::Options) {
+        SDL_Rect destination{0, 0, width, height};
         SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
       } else {
-        SDL_Rect destination{0, 0, menu.stage_width, menu.stage_height};
+        SDL_Rect destination{0, 0, width, height};
         SDL_RenderCopy(renderer, texture, nullptr, &destination);
       }
       SDL_RenderPresent(renderer);
@@ -2010,7 +2442,13 @@ int main(int argc, char** argv) {
     if (frames > 0 && frame_count >= frames) {
       running = false;
     }
-    SDL_Delay(16);
+    menu_next_frame += menu_frame_interval;
+    const auto menu_now = std::chrono::steady_clock::now();
+    if (menu_next_frame > menu_now) {
+      std::this_thread::sleep_until(menu_next_frame);
+    } else if (menu_now - menu_next_frame > menu_frame_interval * 4) {
+      menu_next_frame = menu_now;
+    }
     }
     if (!launch_requested) {
       break;
@@ -2041,12 +2479,14 @@ int main(int argc, char** argv) {
   }
 
   if (!shot.empty()) {
-    const bool save_screen = screen == Screen::SaveSelect;
-    if (write_bmp(save_screen ? save_canvas.data() : canvas.data(),
-                  save_screen ? 1920 : menu.stage_width,
-                  save_screen ? 1080 : menu.stage_height, shot)) {
+    const bool overlay_screen = screen == Screen::SaveSelect || screen == Screen::Options;
+    if (write_bmp(overlay_screen ? save_canvas.data() : canvas.data(),
+                  overlay_screen ? width : menu.stage_width,
+                  overlay_screen ? height : menu.stage_height, shot)) {
       std::printf("dao-game: wrote %s (screen %s)\n", shot.c_str(),
-                  save_screen ? "save-select" : menu.rows[focus].text.c_str());
+                  screen == Screen::SaveSelect
+                      ? "save-select"
+                      : (screen == Screen::Options ? "options" : menu.rows[focus].text.c_str()));
     }
   }
 

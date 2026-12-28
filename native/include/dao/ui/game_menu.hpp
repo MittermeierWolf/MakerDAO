@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "dao/ui/journal_menu.hpp"
+#include "dao/ui/options_menu.hpp"
 #include "dao/ui/save_menu.hpp"
 
 namespace dao::ui {
@@ -24,6 +25,7 @@ enum class GameMenuScreen {
   ExitConfirm,
   LoadSelect,
   Journal,
+  Options,
 };
 
 struct GameMenuState {
@@ -46,6 +48,7 @@ struct GameMenuState {
   bool overwrite_prompt = false;  ///< SaveName opened on an existing row (LOC_OVERWRITE_SAVE)
   std::string name_input;
   double time_seconds = 0.0;  ///< for the blinking caret
+  OptionsMenuState options;
 
   [[nodiscard]] bool active() const { return screen != GameMenuScreen::None; }
   void open_pause() {
@@ -57,6 +60,14 @@ struct GameMenuState {
   }
   void open_journal() {
     screen = GameMenuScreen::Journal;
+    pause_focus = -1;
+    pause_hover = -1;
+    pause_pressed = -1;
+    pause_rollover.fill(0.0);
+  }
+  void open_options(const OptionsSettings& current) {
+    options.open(current);
+    screen = GameMenuScreen::Options;
     pause_focus = -1;
     pause_hover = -1;
     pause_pressed = -1;
@@ -119,6 +130,8 @@ class GameMenuRenderer {
       const GameMenuState& state,
       const std::function<std::string(std::uint32_t, std::string_view)>& localize,
       double sx, double sy) const;
+  /// Shared Options renderer owned with this menu renderer.
+  [[nodiscard]] const OptionsMenuRenderer& options_renderer() const;
 
  private:
   struct Impl;

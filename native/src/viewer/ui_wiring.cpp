@@ -104,6 +104,7 @@ void ui_redraw_overlay(UiWiringState& state) {
   };
   const auto redraw_started = std::chrono::steady_clock::now();
   game_menu.time_seconds = ui_time_seconds;
+  game_menu.options.time_seconds = ui_time_seconds;
   journal_menu_state.time_seconds = ui_time_seconds;
   game_menu_renderer.render(ui_texture.rgba, width, height, game_menu, save_menu_state,
                             save_menu_renderer, journal_menu_state, journal_menu_renderer,

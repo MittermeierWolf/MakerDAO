@@ -12,6 +12,7 @@
 #include "viewer/area_events.hpp"
 #include "dao/content/catalog.hpp"
 #include "dao/platform/platform.hpp"
+#include "dao/platform/video_mode.hpp"
 #include "dao/world/script_runner.hpp"
 
 using namespace dao::viewer;
@@ -672,8 +673,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     assemble_area_rooms(room_assembly_state);
     // Small triangles alias badly in the software rasteriser (stipple at
     // distance). Render at ``supersample`` times the size and box-filter down.
-    const int render_width = width * supersample;
-    const int render_height = height * supersample;
+    int render_width = width * supersample;
+    int render_height = height * supersample;
     if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
       std::printf("viewer-trace: after room models\n");
       std::fflush(stdout);
@@ -1875,6 +1876,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           .transition = transition,
           .running = running,
           .ui_dirty = ui_dirty,
+          .documents_root = documents_root,
+          .width = width,
+          .height = height,
+          .fullscreen = window != nullptr &&
+                        (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0U,
           .resume_from_menu = [&]() { resume_from_menu(); },
           .open_save_screen = [&]() { open_save_screen(); },
           .open_load_screen = [&]() { open_load_screen(); },
@@ -1892,6 +1898,53 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       activate_save_row = [&]() { menu_activate_save_row(menu_activation_state); };
       activate_exit_choice = [&]() { menu_activate_exit_choice(menu_activation_state); };
       activate_name_choice = [&]() { menu_activate_name_choice(menu_activation_state); };
+      const auto apply_video_settings = [&](const dao::ui::OptionsSettings& settings) {
+        if (window == nullptr) {
+          return;
+        }
+        const auto mode = dao::ui::options_resolution_mode(settings.resolution_index);
+        if (mode.width <= 0 || mode.height <= 0) {
+          return;
+        }
+        const bool window_fullscreen =
+            (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0U;
+        const bool changed = mode.width != width || mode.height != height ||
+                             settings.fullscreen != window_fullscreen;
+        if (changed) {
+          dao::platform::apply_video_mode(window, settings);
+        }
+        width = mode.width;
+        height = mode.height;
+        render_width = width * supersample;
+        render_height = height * supersample;
+        if (transition != nullptr) {
+          transition->width = width;
+          transition->height = height;
+        }
+        // Resize the UI overlay target and rebuild the typefaces at the new
+        // frame height so menu/HUD text is rasterised at native pixels instead
+        // of being upscaled from a fixed 1080p canvas.
+        ui_texture.width = width;
+        ui_texture.height = height;
+        ui_texture.rgba.assign(static_cast<std::size_t>(width) * height * 4, 0);
+        ++ui_texture.revision;
+        ui_texture_ready = false;
+        ui_wiring_state.width = width;
+        ui_wiring_state.height = height;
+        load_viewer_fonts(manager, font_path, font_disabled, height, hud_face, overlay_face,
+                          hover_face);
+        if (!presenting && renderer != nullptr) {
+          if (texture != nullptr) {
+            SDL_DestroyTexture(texture);
+          }
+          texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                      SDL_TEXTUREACCESS_STREAMING, width, height);
+          if (texture != nullptr) {
+            SDL_RenderSetLogicalSize(renderer, width, height);
+          }
+        }
+        ui_dirty = true;
+      };
     // Context for the extracted interactive event loop: references to the
     // orchestration state owned by run_area_view.
 #define DAO_CTX_ALIAS(n, name) using CtxType##n = std::remove_reference_t<decltype(name)>;

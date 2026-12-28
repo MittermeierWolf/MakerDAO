@@ -39,8 +39,8 @@ TEXT_RIGHT = 990.0
 ROW_HEIGHT = 26.0
 
 
-def locate_buttons(movie, profile) -> list[dict[str, object]]:
-    """Return every named button clip with its stage-space origin and label."""
+def locate_buttons(movie, profile, sx: float = 1.0, sy: float = 1.0) -> list[dict[str, object]]:
+    """Return every named button clip with its output-pixel origin and label."""
     labels = profile["labels"]
     hidden = set(profile.get("hidden", ()))
     found: dict[str, tuple[float, float]] = {}
@@ -74,10 +74,10 @@ def locate_buttons(movie, profile) -> list[dict[str, object]]:
         rows.append({
             "clip": clip,
             "text": text,
-            "x": x,
-            "y": y,
-            "w": max(24.0, TEXT_RIGHT - x),
-            "h": ROW_HEIGHT,
+            "x": x * sx,
+            "y": y * sy,
+            "w": max(24.0, TEXT_RIGHT - x) * sx,
+            "h": ROW_HEIGHT * sy,
         })
     return rows
 
@@ -109,6 +109,9 @@ def main(argv: list[str] | None = None) -> int:
     render_args = [args.root, str(png), "--mode", args.mode]
     if args.size:
         render_args += ["--size", args.size]
+    elif args.mode == "start":
+        # Bake the title screen at native 4K so its vector menu labels stay sharp.
+        render_args += ["--scale", "3.75", "2.8125"]
     previous_argv = sys.argv
     sys.argv = ["menu_shell.py"] + render_args
     try:
@@ -128,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
     profile = menu_shell.PROFILES[args.mode]
     resources = ResourceManager(args.root, use_cache=False)
     movie = parse_movie(resources.read_resolution(resources.resolve(str(profile["gfx"]))))
-    rows = locate_buttons(movie, profile)
+    rows = locate_buttons(movie, profile, width / movie.stage_width, height / movie.stage_height)
     payload = {"stage": [width, height], "mode": args.mode, "movie": str(profile["gfx"]),
                "rows": rows}
     prefix.with_suffix(".json").write_text(json.dumps(payload, indent=2) + "\n")
@@ -160,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
         sys.argv = ["menu_shell.py", args.root, str(enabled_png), "--mode", "start"]
         if args.size:
             sys.argv += ["--size", args.size]
+        elif args.mode == "start":
+            sys.argv += ["--scale", "3.75", "2.8125"]
         try:
             status = menu_shell.main()
         finally:
@@ -184,6 +189,9 @@ def main(argv: list[str] | None = None) -> int:
         import bake_journal_menu  # noqa: PLC0415 - in-game journal art
 
         bake_journal_menu.main([args.root, str(prefix.parent)])
+        import bake_options_menu  # noqa: PLC0415 - in-game options menu art
+
+        bake_options_menu.main([args.root, str(prefix.parent)])
     return 0
 
 

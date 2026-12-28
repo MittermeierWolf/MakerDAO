@@ -47,6 +47,10 @@ struct MenuActivationState {
   dao::runtime::AreaTransitionOutcome* transition = nullptr;
   bool& running;
   bool& ui_dirty;
+  const std::string& documents_root;
+  int width = 0;
+  int height = 0;
+  bool fullscreen = false;
   std::function<void()> resume_from_menu;
   std::function<void()> open_save_screen;
   std::function<void()> open_load_screen;

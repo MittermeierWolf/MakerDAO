@@ -16,11 +16,22 @@ placed speaker's dialogue, and script-driven followers join the active party and
 follow the hero in the area (`PlotState.followers`). Saves are portable under
 `<repo>/saves`.
 
-Recent milestone (phases 89–99): runtime script state, template health and
+Recent milestone (phases 89–106): runtime script state, template health and
 hostility, formation tables and controlled-member switching (`F1`–`F4`),
 nav-pathed former-hero following, provisional melee targeting/contact combat,
-the Highever larder cook/servant/dog-sniff hooks, state-clip door animation, and
-persistent dead-rat hiding. `513 passed, 17 skipped` Python tests; 50/50 ctest.
+the Highever larder cook/servant/dog-sniff hooks, state-clip door animation,
+persistent dead-rat hiding, the Options menu GUI (shipped `optionsmenu.gfx`
+art, five tabs, DAO defaults + `DragonAge.ini` persistence, controls/key
+binding UI) reachable from both the Esc pause menu and the main menu, the main
+menu update (mouse hover/click on title rows, 16:9 full-window presentation,
+display-refresh frame pacing, shared logical-coordinate Options/save overlays),
+live Video resolution/full-screen apply in both hosts with resolution-scaled
+UI/HUD typefaces, the 4K menu pass (cached Options chrome, no Options repaint
+on mouse motion, FreeType Options labels, scaled Journal typography and
+native 4K main-title bake), and the resolution-change stability/stutter pass
+(robust Vulkan swapchain acquire/recreate semantics, desktop-fullscreen
+no-toggle apply, menu hover-pick skip, cached 2x pause chrome/buttons).
+`513 passed, 17 skipped` Python tests; 51/51 ctest.
 The larder dog quest stop after the sniff cutscene (naming popup, follower
 insertion, rat-fight start) and real combat formulas/animations are the next
 open gameplay work.
@@ -31,7 +42,7 @@ Completed phase narratives and the full historical state were moved to
 
 ## Current numbers (verified 2026-12-27 after phase 101)
 
-- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 50/50 (~0.9 s, includes `journal-menu`, `party-formation`, `script-runner`).
+- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 51/51 (~0.9 s, includes `journal-menu`, `options-menu`, `party-formation`, `script-runner`).
 - Frame time (2026-12-27, phase 100): 1920x1080 Vulkan present ~7.5–8.5 ms/frame (vsync-limited ~120–133 fps) in `bhn100ar_castle_cousland` intro cut and `den360ar_slaver_compound` walking; host work ~1 ms walking (tavern) and ~2 ms walking (41 actors) after caching animation channel maps/inverse bind poses, removing the duplicate cut-body setup and per-item character lighting, and reusing dynamic HUD GPU buffers. Details `docs/native/phase-100-host-frame-time.md`.
 - Lighting (2026-12-27, phase 101): level and character draws now run the original Static1/Ch1 per-pixel model — room `_ll` point lights with exact `cos²(0.5π·d/reach)` falloff, per-room ambient, baked lightmap RGB + alpha-masked static lights, `.mao` normal maps (DXT5nm) and specular masks, Blinn specular with `mml_vFalloffParams`, display gamma/grade, ARL `AtmoData` fog, and `_lc` character lighting with room fill. Batches split per (material, room, lightmap atlas) with shared `MaterialResources`; Vulkan texture descriptors grew to five samplers; `bhn100ar` cold load ~5.8 s / ~1.33 GB RSS for 191 materials; 1080p present remains vsync-bound (~8 ms) and steady-state `DAO_DRAW_PROFILE` host draw is static ~0.25 ms / actor ~0.51 ms in `den360ar_slaver_compound`. Details `docs/native/phase-101-lighting-parity.md`.
 - Python oracle: `.venv/bin/pytest -q`: 513 passed, 17 skipped (~6.3 s).

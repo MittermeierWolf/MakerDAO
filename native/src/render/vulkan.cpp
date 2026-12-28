@@ -263,6 +263,7 @@ class VulkanBackend final : public Backend {
   VkSemaphore render_finished_ = VK_NULL_HANDLE;
   std::uint32_t swap_index_ = 0;
   bool swap_acquired_ = false;
+  bool swap_needs_recreate_ = false;
 
   [[nodiscard]] bool presenting() const noexcept { return swapchain_ != VK_NULL_HANDLE; }
   void create_swapchain();
@@ -1147,6 +1148,13 @@ void VulkanBackend::create_swapchain() {
   if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps) != VK_SUCCESS) {
     throw std::runtime_error("vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed");
   }
+  const VkExtent2D requested{
+      caps.currentExtent.width != 0xFFFFFFFFU
+          ? caps.currentExtent.width
+          : static_cast<std::uint32_t>(width_ > 0 ? width_ : 1280),
+      caps.currentExtent.height != 0xFFFFFFFFU
+          ? caps.currentExtent.height
+          : static_cast<std::uint32_t>(height_ > 0 ? height_ : 720)};
   std::uint32_t format_count = 0;
   vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &format_count, nullptr);
   std::vector<VkSurfaceFormatKHR> formats(format_count);
@@ -1166,11 +1174,10 @@ void VulkanBackend::create_swapchain() {
     }
   }
 
-  const VkExtent2D extent =
-      caps.currentExtent.width != 0xFFFFFFFFU
-          ? caps.currentExtent
-          : VkExtent2D{static_cast<std::uint32_t>(width_ > 0 ? width_ : 1280),
-                       static_cast<std::uint32_t>(height_ > 0 ? height_ : 720)};
+  VkExtent2D extent{std::clamp(requested.width, caps.minImageExtent.width,
+                               caps.maxImageExtent.width),
+                    std::clamp(requested.height, caps.minImageExtent.height,
+                               caps.maxImageExtent.height)};
 
   std::uint32_t image_count = caps.minImageCount + 1;
   if (caps.maxImageCount > 0 && image_count > caps.maxImageCount) {
@@ -1215,9 +1222,15 @@ void VulkanBackend::create_swapchain() {
   VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
   vkCreateSemaphore(device_, &semaphore, nullptr, &image_available_);
   vkCreateSemaphore(device_, &semaphore, nullptr, &render_finished_);
+  swap_acquired_ = false;
+  swap_index_ = 0;
+  swap_needs_recreate_ = false;
 }
 
 void VulkanBackend::destroy_swapchain() {
+  swap_acquired_ = false;
+  swap_index_ = 0;
+  swap_needs_recreate_ = false;
   if (image_available_ != VK_NULL_HANDLE) {
     vkDestroySemaphore(device_, image_available_, nullptr);
     image_available_ = VK_NULL_HANDLE;
@@ -1511,16 +1524,42 @@ bool timing() { return std::getenv("DAO_VULKAN_TIMING") != nullptr; }
 void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color clear) {
   const auto started = std::chrono::steady_clock::now();
   if (presenting()) {
-    const auto acquired = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX,
-                                                image_available_, VK_NULL_HANDLE, &swap_index_);
-    if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+    if (swap_needs_recreate_) {
       vkDeviceWaitIdle(device_);
       destroy_swapchain();
       create_swapchain();
-      vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, image_available_, VK_NULL_HANDLE,
-                            &swap_index_);
     }
-    swap_acquired_ = true;
+    auto acquire = [&]() {
+      return vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, image_available_,
+                                   VK_NULL_HANDLE, &swap_index_);
+    };
+    VkResult acquired = acquire();
+    if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+      // Window/full-screen state changed: recreate once, then acquire.  If the
+      // compositor has not settled the new window size yet, skip this frame and
+      // retry on the next one instead of faulting/losing the device.
+      vkDeviceWaitIdle(device_);
+      destroy_swapchain();
+      create_swapchain();
+      acquired = acquire();
+    }
+    // SUBOPTIMAL is a successful acquire: use the image now and recreate on
+    // the next frame after presentation.  Recreating while an image is
+    // acquired or its semaphore is signalled can lose the device.
+    if (acquired == VK_SUCCESS) {
+      swap_acquired_ = true;
+    } else if (acquired == VK_SUBOPTIMAL_KHR) {
+      swap_acquired_ = true;
+      swap_needs_recreate_ = true;
+    } else if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+      swap_acquired_ = false;
+      swap_needs_recreate_ = true;
+      recording_ = false;
+      return;
+    } else {
+      swap_acquired_ = false;
+      throw std::runtime_error(error_text("vkAcquireNextImageKHR", acquired));
+    }
   }
   if (!targets_ready_ || width != width_ || height != height_) {
     create_targets(width, height);
@@ -1962,8 +2001,16 @@ Surface VulkanBackend::resolve() {
     present.swapchainCount = 1;
     present.pSwapchains = &swapchain_;
     present.pImageIndices = &swap_index_;
-    vkQueuePresentKHR(queue_, &present);
+    const VkResult present_result = vkQueuePresentKHR(queue_, &present);
     swap_acquired_ = false;
+    if (present_result == VK_ERROR_OUT_OF_DATE_KHR || present_result == VK_SUBOPTIMAL_KHR) {
+      swap_needs_recreate_ = true;
+    } else if (present_result != VK_SUCCESS) {
+      if (timing()) {
+        std::fprintf(stderr, "vulkan present failed: %s\n",
+                     error_text("vkQueuePresentKHR", present_result).c_str());
+      }
+    }
     if (timing()) {
       std::fprintf(stderr,
                    "vulkan frame: begin %.2f ms, draw %.2f ms, submit+wait %.2f ms, "

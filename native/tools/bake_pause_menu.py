@@ -124,9 +124,13 @@ def main(argv: list[str] | None = None) -> int:
     movie.root = display
     movie.frames = [display]
 
+    # Bake at 2x so the 4K pause screen uses the source chrome/button art 1:1
+    # (crisp icons and no per-hover bilinear scaling in the renderer).
+    bake_scale = 2
     width, height = movie.stage_width, movie.stage_height
-    canvas = bytearray(width * height * 4)
-    _draw_display(movie, display, Matrix(), canvas, width, height, image_loader=loader)
+    canvas = bytearray(width * bake_scale * height * bake_scale * 4)
+    _draw_display(movie, display, Matrix(a=bake_scale, d=bake_scale), canvas,
+                  width * bake_scale, height * bake_scale, image_loader=loader)
     # The renderer accumulates premultiplied colour on transparent black;
     # convert to straight RGBA for the runtime's source-over blending.
     for index in range(0, len(canvas), 4):
@@ -139,7 +143,8 @@ def main(argv: list[str] | None = None) -> int:
             for channel in range(3):
                 value = int(canvas[index + channel] * inverse + 0.5)
                 canvas[index + channel] = min(255, value)
-    write_rgba(out_dir / "pause_chrome", bytes(canvas), width, height)
+    write_rgba(out_dir / "pause_chrome", bytes(canvas), width * bake_scale,
+               height * bake_scale)
 
     # Preview on a dark warm background.
     preview = bytearray(canvas)
@@ -159,12 +164,12 @@ def main(argv: list[str] | None = None) -> int:
     #   char34 -> sprite34 -> shape33 -> MainMenu_I20 (Down_mc gold outline)
     def render_character(character_id: int, art_width: int = 294,
                          art_height: int = 57) -> bytes:
-        layer = bytearray(art_width * art_height * 4)
+        layer = bytearray(art_width * bake_scale * art_height * bake_scale * 4)
         display_single = {
             1: Placement(character=character_id, matrix=Matrix(), has_character=True)
         }
-        _draw_display(movie, display_single, Matrix(), layer, art_width, art_height,
-                      image_loader=loader)
+        _draw_display(movie, display_single, Matrix(a=bake_scale, d=bake_scale), layer,
+                      art_width * bake_scale, art_height * bake_scale, image_loader=loader)
         for index in range(0, len(layer), 4):
             alpha = layer[index + 3]
             if alpha == 0:
@@ -178,12 +183,12 @@ def main(argv: list[str] | None = None) -> int:
         return bytes(layer)
 
     normal_bytes = render_character(30)
-    write_rgba(out_dir / "pause_button_normal", normal_bytes, 294, 57)
+    write_rgba(out_dir / "pause_button_normal", normal_bytes, 294 * bake_scale, 57 * bake_scale)
     down_bytes = render_character(34)
-    write_rgba(out_dir / "pause_button_focus", down_bytes, 294, 57)
-    print("baked pause_button_normal.rgba 294x57")
-    print("baked pause_button_focus.rgba (Down_mc) 294x57")
-    print(f"baked pause_chrome.rgba {width}x{height} from mainmenu.gfx")
+    write_rgba(out_dir / "pause_button_focus", down_bytes, 294 * bake_scale, 57 * bake_scale)
+    print(f"baked pause_button_normal.rgba {294 * bake_scale}x{57 * bake_scale}")
+    print(f"baked pause_button_focus.rgba (Down_mc) {294 * bake_scale}x{57 * bake_scale}")
+    print(f"baked pause_chrome.rgba {width * bake_scale}x{height * bake_scale} from mainmenu.gfx")
     return 0
 
 

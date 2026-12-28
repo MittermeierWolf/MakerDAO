@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cctype>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <utility>
@@ -479,17 +480,46 @@ void GameMenuArt::load(const std::filesystem::path& directory) {
 
 struct GameMenuRenderer::Impl {
   GameMenuArt art;
+  std::unique_ptr<OptionsMenuRenderer> options;
   std::unique_ptr<FontFace> title_face;
   std::unique_ptr<FontFace> button_face;
   std::unique_ptr<FontFace> body_face;
   std::unique_ptr<FontFace> dialog_face;
   std::unique_ptr<FontFace> small_face;
+  double font_scale = 1.0;
   bool ready = false;
+
+  struct PauseCache {
+    int width = 0;
+    int height = 0;
+    std::vector<std::uint8_t> pixels;
+    bool valid = false;
+  };
+  PauseCache pause_cache;
+
+  void ensure_font_scale(double scale) {
+    if (!(scale > 0.0)) {
+      scale = 1.0;
+    }
+    if (std::abs(scale - font_scale) < 0.001) {
+      return;
+    }
+    font_scale = scale;
+    const auto pixels = [scale](double base) {
+      return std::max(8, static_cast<int>(std::lround(base * scale)));
+    };
+    title_face = load_serif_face(pixels(24.0));
+    button_face = load_serif_face(pixels(18.0));
+    body_face = load_serif_face(pixels(14.0));
+    dialog_face = load_serif_face(pixels(16.0));
+    small_face = load_serif_face(pixels(12.0));
+  }
 };
 
 GameMenuRenderer::GameMenuRenderer(const std::filesystem::path& art_directory)
     : impl_(std::make_unique<Impl>()) {
   impl_->art.load(art_directory);
+  impl_->options = std::make_unique<OptionsMenuRenderer>(art_directory);
   impl_->ready = impl_->art.pause_chrome.valid();
   impl_->title_face = load_serif_face(24);
   impl_->button_face = load_serif_face(18);
@@ -515,27 +545,42 @@ void GameMenuRenderer::render(
       canvas.size() < static_cast<std::size_t>(width) * height * 4) {
     return;
   }
-  std::fill(canvas.begin(), canvas.end(), std::uint8_t{0});
+  if (!((state.screen == GameMenuScreen::Options && impl_->options != nullptr) ||
+        (state.screen == GameMenuScreen::Journal && journal_renderer.ready()))) {
+    std::fill(canvas.begin(), canvas.end(), std::uint8_t{0});
+  }
   const auto text = [&](std::uint32_t strref, std::string_view fallback) {
     return localize ? localize(strref, fallback) : clean_text(std::string(fallback));
   };
   const double scale = std::min(width / 1920.0, height / 1080.0);
   const int origin_x = static_cast<int>(std::lround((width - kStageWidth * scale) / 2.0));
   const int origin_y = static_cast<int>(std::lround((height - kStageHeight * scale) / 2.0));
+  impl_->ensure_font_scale(scale);
   const auto px = [&](double x) { return origin_x + static_cast<int>(std::lround(x * scale)); };
   const auto py = [&](double y) { return origin_y + static_cast<int>(std::lround(y * scale)); };
   const auto ps = [&](double value) {
     return std::max(1, static_cast<int>(std::lround(value * scale)));
   };
   const auto draw_pause = [&]() {
-    fill_black_scrim(canvas, width, height, 150, true);
-    if (impl_->art.pause_chrome.valid()) {
-      blit_image(canvas, width, height, px(0), py(0), ps(kStageWidth), ps(kStageHeight),
-                 impl_->art.pause_chrome.rgba.data(), impl_->art.pause_chrome.width,
-                 impl_->art.pause_chrome.height);
-    } else {
-      fill_rect(canvas, width, height, px(280), py(170), ps(464), ps(430), kGoldSoft, 0.30);
+    const std::size_t canvas_bytes = static_cast<std::size_t>(width) * height * 4;
+    auto& pause_cache = impl_->pause_cache;
+    if (!pause_cache.valid || pause_cache.width != width || pause_cache.height != height ||
+        pause_cache.pixels.size() != canvas_bytes) {
+      pause_cache.pixels.assign(canvas_bytes, 0);
+      fill_black_scrim(pause_cache.pixels, width, height, 150, true);
+      if (impl_->art.pause_chrome.valid()) {
+        blit_image(pause_cache.pixels, width, height, px(0), py(0), ps(kStageWidth),
+                   ps(kStageHeight), impl_->art.pause_chrome.rgba.data(),
+                   impl_->art.pause_chrome.width, impl_->art.pause_chrome.height);
+      } else {
+        fill_rect(pause_cache.pixels, width, height, px(280), py(170), ps(464), ps(430),
+                  kGoldSoft, 0.30);
+      }
+      pause_cache.width = width;
+      pause_cache.height = height;
+      pause_cache.valid = true;
     }
+    std::memcpy(canvas.data(), pause_cache.pixels.data(), canvas_bytes);
     if (impl_->button_face) {
       for (int index = 0; index < 6; ++index) {
         const int y = kPauseButtonY + kPauseOffsets[index];
@@ -710,6 +755,12 @@ void GameMenuRenderer::render(
     journal_renderer.render(canvas, width, height, journal_state, localize);
     return;
   }
+  if (state.screen == GameMenuScreen::Options) {
+    if (impl_->options != nullptr) {
+      impl_->options->render(canvas, width, height, state.options, localize);
+    }
+    return;
+  }
   if (state.screen == GameMenuScreen::Saving) {
     // In-game saving banner: the live scene stays visible, the game is paused
     // by the viewer while this overlay is showing.
@@ -760,6 +811,11 @@ void GameMenuRenderer::render(
                state.modal_focus, std::string());
     return;
   }
+}
+
+const OptionsMenuRenderer& GameMenuRenderer::options_renderer() const {
+  static const OptionsMenuRenderer empty{std::filesystem::path{}};
+  return impl_ != nullptr && impl_->options != nullptr ? *impl_->options : empty;
 }
 
 int GameMenuRenderer::popup_button_at(

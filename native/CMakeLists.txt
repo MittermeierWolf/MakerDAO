@@ -129,6 +129,7 @@ add_library(dao_core STATIC
   src/ui/font_face.cpp
   src/ui/game_menu.cpp
   src/ui/journal_menu.cpp
+  src/ui/options_menu.cpp
   src/ui/save_menu.cpp
   src/runtime/runtime.cpp
   src/world/area_collision.cpp
@@ -440,6 +441,7 @@ if(DAO_BUILD_TESTS)
   dao_add_test(plot-table)
   dao_add_test(savegame)
   dao_add_test(save-menu)
+  dao_add_test(options-menu)
   dao_add_test(script-ldf)
   dao_add_test(ncs)
   dao_add_test(talk-table)

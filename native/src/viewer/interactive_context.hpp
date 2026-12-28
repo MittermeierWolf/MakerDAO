@@ -192,4 +192,6 @@
   X(185, hero_yaw) \
   X(186, hero_moving) \
   X(187, attack_target) \
-  X(188, hover_glow_hostile)
+  X(188, hover_glow_hostile) \
+  X(189, documents_root) \
+  X(190, apply_video_settings)

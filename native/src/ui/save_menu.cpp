@@ -456,7 +456,24 @@ struct SaveMenuRenderer::Impl {
   std::unique_ptr<FontFace> title_face;
   std::unique_ptr<FontFace> button_face;
   std::unique_ptr<FontFace> body_face;
+  double font_scale = 1.0;
   bool art_ready = false;
+
+  void ensure_font_scale(double scale) {
+    if (!(scale > 0.0)) {
+      scale = 1.0;
+    }
+    if (std::abs(scale - font_scale) < 0.001) {
+      return;
+    }
+    font_scale = scale;
+    const auto pixels = [scale](double base) {
+      return std::max(8, static_cast<int>(std::lround(base * scale)));
+    };
+    title_face = load_serif_face(pixels(24.0));
+    button_face = load_serif_face(pixels(18.0));
+    body_face = load_serif_face(pixels(14.0));
+  }
 };
 
 void SaveMenuState::populate(const std::vector<dao::content::SaveSlotInfo>& slots) {
@@ -735,6 +752,7 @@ void SaveMenuRenderer::render(
   const double scale = std::min(width / 1920.0, height / 1080.0);
   const int origin_x = static_cast<int>(std::lround((width - kStageWidth * scale) / 2.0));
   const int origin_y = static_cast<int>(std::lround((height - kStageHeight * scale) / 2.0));
+  impl_->ensure_font_scale(scale);
   const auto px = [&](double x) { return origin_x + static_cast<int>(std::lround(x * scale)); };
   const auto py = [&](double y) { return origin_y + static_cast<int>(std::lround(y * scale)); };
   const auto ps = [&](double value) {

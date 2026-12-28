@@ -549,6 +549,13 @@ void run_interactive_event_loop(Context& ctx) {
                 }
                 ctx.ui_dirty = true;
               }
+            } else if (event.type == SDL_MOUSEWHEEL &&
+                       ctx.game_menu.screen == dao::ui::GameMenuScreen::Options) {
+              auto& options = ctx.game_menu.options;
+              if (options.tab == dao::ui::OptionsTab::Controls) {
+                options.scroll_keybindings(event.wheel.y > 0 ? -66 : 66);
+                ctx.ui_dirty = true;
+              }
             } else if (event.type == SDL_KEYDOWN) {
               const bool key_repeat = event.key.repeat;
               const SDL_Keycode key = dao::input::effective_key(event.key);
@@ -586,6 +593,130 @@ void run_interactive_event_loop(Context& ctx) {
                   ctx.activate_pause(ctx.game_menu.pause_focus);
                 } else if (key == SDLK_ESCAPE && !key_repeat) {
                   ctx.resume_from_menu();
+                }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Options) {
+                auto& options = ctx.game_menu.options;
+                if (!options.keyboard_nav) {
+                  options.keyboard_nav = true;
+                  ctx.ui_dirty = true;
+                }
+                if (options.remap_action >= 0) {
+                  if (!key_repeat) {
+                    if (key == SDLK_ESCAPE) {
+                      options.remap_action = -1;
+                    } else {
+                      std::string name;
+                      switch (key) {
+                        case SDLK_RETURN:
+                          name = "Enter";
+                          break;
+                        case SDLK_ESCAPE:
+                          name = "Esc";
+                          break;
+                        case SDLK_LCTRL:
+                          name = "LCtrl";
+                          break;
+                        case SDLK_RCTRL:
+                          name = "RCtrl";
+                          break;
+                        case SDLK_LSHIFT:
+                          name = "LShift";
+                          break;
+                        case SDLK_RSHIFT:
+                          name = "RShift";
+                          break;
+                        case SDLK_LALT:
+                          name = "LAlt";
+                          break;
+                        case SDLK_RALT:
+                          name = "RAlt";
+                          break;
+                        case SDLK_SPACE:
+                          name = "Space";
+                          break;
+                        case SDLK_TAB:
+                          name = "Tab";
+                          break;
+                        case SDLK_BACKSPACE:
+                          name = "Backspace";
+                          break;
+                        case SDLK_PRINTSCREEN:
+                          name = "PrintScreen";
+                          break;
+                        default: {
+                          const char* raw = SDL_GetKeyName(key);
+                          name = raw != nullptr ? raw : "";
+                          if (name.rfind("Keypad ", 0) == 0) {
+                            name = "Numpad" + name.substr(7);
+                          }
+                          break;
+                        }
+                      }
+                      if (event.key.keysym.mod & KMOD_CTRL) {
+                        name = "Ctrl + " + name;
+                      }
+                      if (event.key.keysym.mod & KMOD_ALT) {
+                        name = "Alt + " + name;
+                      }
+                      if ((event.key.keysym.mod & KMOD_SHIFT) && key != SDLK_LSHIFT &&
+                          key != SDLK_RSHIFT) {
+                        name = "Shift + " + name;
+                      }
+                      const int action = options.remap_action;
+                      const int column = options.remap_column;
+                      options.set_key_binding(action, column, name);
+                      options.remap_action = -1;
+                      std::printf("menu: Options key binding %d.%d = %s\n", action, column,
+                                  name.c_str());
+                    }
+                    ctx.ui_dirty = true;
+                  }
+                } else if (key == SDLK_ESCAPE && !key_repeat) {
+                  if (options.open_picker >= 0) {
+                    options.close_picker();
+                    ctx.ui_dirty = true;
+                  } else {
+                    options.cancel();
+                    ctx.game_menu.screen = dao::ui::GameMenuScreen::Pause;
+                    ctx.ui_dirty = true;
+                    std::printf("menu: Options cancelled\n");
+                    std::fflush(stdout);
+                  }
+                } else if ((key == SDLK_LEFT || key == SDLK_a || key == SDLK_TAB) &&
+                           !key_repeat && options.open_picker < 0) {
+                  const int tab = static_cast<int>(options.tab);
+                  options.select_tab((tab + static_cast<int>(dao::ui::kOptionsTabCount) - 1) %
+                                     static_cast<int>(dao::ui::kOptionsTabCount));
+                  ctx.ui_dirty = true;
+                } else if ((key == SDLK_RIGHT || key == SDLK_d) && !key_repeat &&
+                           options.open_picker < 0) {
+                  const int tab = static_cast<int>(options.tab);
+                  options.select_tab((tab + 1) % static_cast<int>(dao::ui::kOptionsTabCount));
+                  ctx.ui_dirty = true;
+                } else if ((key == SDLK_UP || key == SDLK_w || key == SDLK_KP_8) &&
+                           options.open_picker >= 0) {
+                  if (options.picker_hover > 0) {
+                    --options.picker_hover;
+                    ctx.ui_dirty = true;
+                  }
+                } else if ((key == SDLK_DOWN || key == SDLK_s || key == SDLK_KP_2) &&
+                           options.open_picker >= 0) {
+                  options.picker_hover += 1;
+                  ctx.ui_dirty = true;
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) &&
+                           !key_repeat && options.open_picker >= 0) {
+                  options.pick_picker(options.open_picker, options.picker_hover);
+                  ctx.ui_dirty = true;
+                } else if (key == SDLK_UP || key == SDLK_w) {
+                  --options.hover_control;
+                  ctx.ui_dirty = true;
+                } else if (key == SDLK_DOWN || key == SDLK_s) {
+                  ++options.hover_control;
+                  ctx.ui_dirty = true;
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) &&
+                           !key_repeat && options.hover_control >= 0) {
+                  options.click_control(options.hover_control, 0);
+                  ctx.ui_dirty = true;
                 }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Journal) {
                 const auto close_journal = [&]() {
@@ -738,6 +869,46 @@ void run_interactive_event_loop(Context& ctx) {
                     ctx.ui_dirty = true;
                   }
                 }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Options) {
+                double sx = 0.0;
+                double sy = 0.0;
+                if (stage_from_window(event.motion.x, event.motion.y, ctx.width, ctx.height,
+                                      ctx.window, sx, sy)) {
+                  auto& options = ctx.game_menu.options;
+                  const auto& renderer = ctx.game_menu_renderer.options_renderer();
+                  // Hover state is tracked for clicks/keyboard but mouse motion
+                  // alone does not repaint the full-resolution overlay; only
+                  // active edits (slider drag) or clearing keyboard focus do.
+                  bool changed = false;
+                  if (options.keyboard_nav) {
+                    options.keyboard_nav = false;
+                    changed = true;
+                  }
+                  const int hover_tab = renderer.tab_at(sx, sy);
+                  const int hover_button = renderer.action_button_at(sx, sy);
+                  const dao::ui::OptionsControlHit hit =
+                      renderer.control_at(options.tab, sx, sy);
+                  options.hover_tab = hover_tab;
+                  options.hover_button = hover_button;
+                  const int hover_control = hit.control;
+                  options.hover_control = hover_control;
+                  if (options.open_picker >= 0) {
+                    options.picker_hover = renderer.picker_entry_at(options, sx, sy);
+                  }
+                  if (options.dragged_slider >= 0) {
+                    options.set_slider_percent(
+                        options.dragged_slider,
+                        renderer.slider_percent_at(options.tab, options.dragged_slider, sx));
+                    changed = true;
+                  }
+                  const dao::ui::OptionsKeyHit key_hit =
+                      renderer.keybind_at(options, sx, sy);
+                  options.hover_key_action = key_hit.action;
+                  options.hover_key_column = key_hit.column;
+                  if (changed) {
+                    ctx.ui_dirty = true;
+                  }
+                }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Journal) {
                 const int mouse_x = event.motion.x;
                 const int mouse_y = event.motion.y;
@@ -798,6 +969,75 @@ void run_interactive_event_loop(Context& ctx) {
                     // press.  Activating on press made the outline invisible.
                     ctx.game_menu.pause_pressed = picked;
                     ctx.ui_dirty = true;
+                  }
+                } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Options) {
+                  auto& options = ctx.game_menu.options;
+                  options.keyboard_nav = false;
+                  const auto& renderer = ctx.game_menu_renderer.options_renderer();
+                  if (options.open_picker >= 0) {
+                    const int entry = renderer.picker_entry_at(options, sx, sy);
+                    if (entry >= 0) {
+                      options.pick_picker(options.open_picker, entry);
+                    } else {
+                      options.close_picker();
+                    }
+                    ctx.ui_dirty = true;
+                  } else if (const int tab = renderer.tab_at(sx, sy); tab >= 0) {
+                    options.select_tab(tab);
+                    ctx.ui_dirty = true;
+                  } else if (const int button = renderer.action_button_at(sx, sy); button >= 0) {
+                    if (button == 0) {
+                      const std::filesystem::path documents =
+                          ctx.documents_root.empty()
+                              ? dao::content::portable_documents_root()
+                              : std::filesystem::path(ctx.documents_root);
+                      const bool video_changed =
+                          options.settings.resolution_index !=
+                              options.initial.resolution_index ||
+                          options.settings.fullscreen != options.initial.fullscreen;
+                      const bool saved = dao::ui::save_options_settings(
+                          documents, options.settings);
+                      ctx.subtitles_level = options.settings.subtitles_level;
+                      options.initial = options.settings;
+                      ctx.game_menu.screen = dao::ui::GameMenuScreen::Pause;
+                      if (video_changed) {
+                        ctx.apply_video_settings(options.settings);
+                      }
+                      std::printf("menu: Options -> OK (%s)\n",
+                                  saved ? "saved" : "not saved");
+                    } else if (button == 1) {
+                      options.cancel();
+                      ctx.game_menu.screen = dao::ui::GameMenuScreen::Pause;
+                      std::printf("menu: Options -> Cancel\n");
+                    } else if (button == 2) {
+                      options.restore_tab_defaults();
+                      std::printf("menu: Options -> Restore Defaults\n");
+                    }
+                    std::fflush(stdout);
+                    ctx.ui_dirty = true;
+                  } else {
+                    const dao::ui::OptionsControlHit hit =
+                        renderer.control_at(options.tab, sx, sy);
+                    if (hit.control >= 0) {
+                      options.click_control(hit.control, hit.part);
+                      if (hit.part == 0 && options.dragged_slider == hit.control) {
+                        options.set_slider_percent(
+                            hit.control,
+                            renderer.slider_percent_at(options.tab, hit.control, sx));
+                      }
+                      ctx.ui_dirty = true;
+                    } else {
+                      const dao::ui::OptionsKeyHit key_hit =
+                          renderer.keybind_at(options, sx, sy);
+                      if (key_hit.action >= 0) {
+                        options.remap_action = key_hit.action;
+                        options.remap_column = key_hit.column;
+                        ctx.ui_dirty = true;
+                        std::printf("menu: Options remap action %d column %d\n",
+                                    key_hit.action, key_hit.column);
+                        std::fflush(stdout);
+                      }
+                    }
                   }
                 } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Journal) {
                   const auto close_journal = [&]() {
@@ -933,6 +1173,13 @@ void run_interactive_event_loop(Context& ctx) {
                 if (stage_from_window(event.button.x, event.button.y, ctx.width, ctx.height, ctx.window, sx, sy) &&
                     pause_button_at(sx, sy) == pressed) {
                   ctx.activate_pause(pressed);
+                }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Options) {
+                auto& options = ctx.game_menu.options;
+                if (options.dragged_slider >= 0 || options.active_slider >= 0) {
+                  options.dragged_slider = -1;
+                  options.active_slider = -1;
+                  ctx.ui_dirty = true;
                 }
               }
             }
@@ -3281,8 +3528,9 @@ void run_interactive_event_loop(Context& ctx) {
           const auto walk_projection =
               ctx.build_projection(walk_target, ctx.cam_yaw, ctx.cam_pitch, effective_distance);
           const AreaObject* new_hovered = nullptr;
-          if (ctx.hover_mouse_valid && !ctx.no_hud && !ctx.noclip && !ctx.mouse_look && !ctx.dialogue.active() &&
-              !ctx.dialogue_cut_active && !ctx.dialogue_camera_active) {
+          if (!ctx.game_menu.active() && ctx.hover_mouse_valid && !ctx.no_hud && !ctx.noclip &&
+              !ctx.mouse_look && !ctx.dialogue.active() && !ctx.dialogue_cut_active &&
+              !ctx.dialogue_camera_active) {
             std::array<double, 3> forward{walk_target[0] - walk_eye[0],
                                           walk_target[1] - walk_eye[1],
                                           walk_target[2] - walk_eye[2]};

@@ -1377,6 +1377,8 @@ def _draw_display(
                 if overlay is not None:
                     # SetText supplies the locale string, not the clip's template markup.
                     colour = (206, 184, 116, 255)
+                    if isinstance(overlay, tuple):
+                        overlay, colour = overlay
                     if dimmed and any(ancestor in dimmed for ancestor in names):
                         colour = (138, 124, 100, 255)
                     text = replace(text, text=overlay, color=colour)

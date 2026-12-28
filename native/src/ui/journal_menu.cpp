@@ -810,10 +810,15 @@ QuestDescriptionLayout build_quest_description_layout(const JournalMenuState& st
                                                       std::size_t selected_index,
                                                       const FontFace* body14,
                                                       const FontFace* body13,
-                                                      const FontFace* body12) {
+                                                      const FontFace* body12,
+                                                      double scale = 1.0) {
   QuestDescriptionLayout layout;
+  if (!(scale > 0.0)) {
+    scale = 1.0;
+  }
   if (body14 != nullptr) {
-    layout.base_line_height = std::max(12, body14->line_height());
+    layout.base_line_height =
+        std::max(12, static_cast<int>(std::lround(body14->line_height() / scale)));
   }
   if (state.tab != JournalTab::CurrentQuests && state.tab != JournalTab::CompletedQuests) {
     return layout;
@@ -846,7 +851,8 @@ QuestDescriptionLayout build_quest_description_layout(const JournalMenuState& st
         depth == 0 ? 0.0 : (depth == 1 ? kSubplotChildIndent : kSubplotGrandchildIndent);
     const double bullet_x =
         depth == 1 ? kSubplotChildBulletX : (depth == 2 ? kSubplotGrandchildBulletX : 0.0);
-    const int wrap_width = std::max(40, static_cast<int>(std::lround(kDescriptionW - text_x)));
+    const int wrap_width =
+        std::max(40, static_cast<int>(std::lround((kDescriptionW - text_x) * scale)));
     const RichText rich = parse_rich_text(row.description);
     QuestDescriptionBlock block;
     block.row = &row;
@@ -858,7 +864,8 @@ QuestDescriptionLayout build_quest_description_layout(const JournalMenuState& st
     if (block.lines.empty()) {
       return;
     }
-    const int line_height = std::max(12, face->line_height());
+    const int line_height =
+        std::max(12, static_cast<int>(std::lround(face->line_height() / scale)));
     block.top = cursor;
     block.height = static_cast<double>(block.lines.size()) * line_height;
     if (depth > 0) {
@@ -1232,7 +1239,28 @@ struct JournalMenuRenderer::Impl {
   std::unique_ptr<FontFace> body12;
   const dao::content::ResourceManager* manager = nullptr;
   std::map<std::string, JournalMenuImage> content_images;
+  double font_scale = 1.0;
   bool art_ready = false;
+
+  void ensure_font_scale(double scale) {
+    if (!(scale > 0.0)) {
+      scale = 1.0;
+    }
+    if (std::abs(scale - font_scale) < 0.001) {
+      return;
+    }
+    font_scale = scale;
+    const auto pixels = [scale](int base) {
+      return std::max(8, static_cast<int>(std::lround(base * scale)));
+    };
+    title24 = load_ui_font(manager, "nogard.ttf", pixels(24), true);
+    title18 = load_ui_font(manager, "nogard.ttf", pixels(18), true);
+    title14 = load_ui_font(manager, "nogard.ttf", pixels(14), true);
+    body18 = load_ui_font(manager, "nogard_text.ttf", pixels(18), false);
+    body14 = load_ui_font(manager, "nogard_text.ttf", pixels(14), false);
+    body13 = load_ui_font(manager, "nogard_text.ttf", pixels(13), false);
+    body12 = load_ui_font(manager, "nogard_text.ttf", pixels(12), false);
+  }
 };
 
 JournalMenuRenderer::JournalMenuRenderer(const std::filesystem::path& art_directory,
@@ -1265,6 +1293,7 @@ void JournalMenuRenderer::render(
   fill_scrim(canvas, width, height, 175);
 
   const double scale = std::min(width / 1920.0, height / 1080.0);
+  impl_->ensure_font_scale(scale);
   const int origin_x = static_cast<int>(std::lround((width - kStageWidth * scale) / 2.0));
   const int origin_y = static_cast<int>(std::lround((height - kStageHeight * scale) / 2.0));
   const auto px = [&](double value) {
@@ -1298,18 +1327,18 @@ void JournalMenuRenderer::render(
   if (impl_->title24) {
     const std::string title = localize_text(kStrrefTitle, "Journal");
     const int title_width = impl_->title24->text_width(title);
-    const int pen = px(kHeaderTitleX + (kHeaderTitleW - title_width) / 2.0);
+    const int pen = px(kHeaderTitleX + (kHeaderTitleW - title_width / scale) / 2.0);
     draw_text(canvas, width, height, *impl_->title24, title, pen,
-              py(kHeaderTitleY) + ps(impl_->title24->ascent()), kGold, 1.0, nullptr);
+              py(kHeaderTitleY) + impl_->title24->ascent(), kGold, 1.0, nullptr);
   }
   if (impl_->title18) {
     const auto tab_index = static_cast<std::size_t>(state.tab);
     const std::string subtitle = localize_text(kTabStrrefs[tab_index], kTabFallbacks[tab_index]);
     const int subtitle_width = impl_->title18->text_width(subtitle);
-    const int pen = px(kSubtitleX + (kSubtitleW - subtitle_width) / 2.0);
+    const int pen = px(kSubtitleX + (kSubtitleW - subtitle_width / scale) / 2.0);
     const std::uint8_t black[4] = {0, 0, 0, 255};
     draw_text(canvas, width, height, *impl_->title18, subtitle, pen,
-              py(kSubtitleY) + ps(impl_->title18->ascent()), black, 1.0, nullptr);
+              py(kSubtitleY) + impl_->title18->ascent(), black, 1.0, nullptr);
   }
 
   // Close button.
@@ -1377,7 +1406,7 @@ void JournalMenuRenderer::render(
       }
       if (impl_->title18) {
         if (laid.kind == JournalListRow::Kind::CodexGroup) {
-          const int baseline = py(row_y + 6.0) + ps(impl_->title18->ascent());
+          const int baseline = py(row_y + 6.0) + impl_->title18->ascent();
           draw_text(canvas, width, height, *impl_->title18, row.label, px(laid.x + 38.0), baseline,
                     kInk, 1.0, &list_clip);
           if (!row.progress.empty() && impl_->body14) {
@@ -1386,7 +1415,7 @@ void JournalMenuRenderer::render(
                       px(laid.x + laid.w - 20.0) - width_px, baseline, kInk, 1.0, &list_clip);
           }
         } else {
-          const int baseline = py(row_y + 6.0) + ps(impl_->title18->ascent());
+          const int baseline = py(row_y + 6.0) + impl_->title18->ascent();
           const int width_px = impl_->title18->text_width(row.label);
           draw_text(canvas, width, height, *impl_->title18, row.label,
                     px(laid.x + laid.w / 2.0) - width_px / 2, baseline, kInk, 1.0, &list_clip);
@@ -1411,7 +1440,7 @@ void JournalMenuRenderer::render(
       }
       if (impl_->title14) {
         const int width_px = impl_->title14->text_width(row.label);
-        const int baseline = py(row_y + 2.0) + ps(impl_->title14->ascent());
+        const int baseline = py(row_y + 2.0) + impl_->title14->ascent();
         draw_text(canvas, width, height, *impl_->title14, row.label,
                   px(laid.x + laid.w / 2.0) - width_px / 2, baseline, kInk, 1.0, &list_clip);
       }
@@ -1434,7 +1463,7 @@ void JournalMenuRenderer::render(
       }
       if (impl_->title14) {
         const int width_px = impl_->title14->text_width(row.label);
-        const int baseline = py(row_y + 1.0) + ps(impl_->title14->ascent());
+        const int baseline = py(row_y + 1.0) + impl_->title14->ascent();
         draw_text(canvas, width, height, *impl_->title14, row.label,
                   px(laid.x + laid.w / 2.0) - width_px / 2, baseline, is_selected ? kWhite : kInk,
                   1.0, &list_clip);
@@ -1479,7 +1508,7 @@ void JournalMenuRenderer::render(
       }
       if (!row.locked && !row.index_label.empty() && impl_->body18) {
         const int width_px = impl_->body18->text_width(row.index_label);
-        const int baseline = py(row_y + 14.0) + ps(impl_->body18->ascent());
+        const int baseline = py(row_y + 14.0) + impl_->body18->ascent();
         draw_text(canvas, width, height, *impl_->body18, row.index_label,
                   px(laid.x + 21.0) - width_px / 2, baseline, kInk, 1.0, &list_clip);
       }
@@ -1496,7 +1525,7 @@ void JournalMenuRenderer::render(
         }
       }
       if (impl_->title14) {
-        const int baseline = py(row_y + 5.0) + ps(impl_->title14->ascent());
+        const int baseline = py(row_y + 5.0) + impl_->title14->ascent();
         draw_text(canvas, width, height, *impl_->title14, row.label, px(laid.x + 8.0), baseline,
                   kInk, 1.0, &list_clip);
       }
@@ -1566,15 +1595,14 @@ void JournalMenuRenderer::render(
       }
       if (title_face != nullptr) {
         const auto lines = wrap_text(*title_face, title, ps(kContentTitleW));
-        const int line_height =
-            std::max(ps(12.0), ps(static_cast<double>(title_face->line_height())));
+        const int line_height = std::max(1, title_face->line_height());
         int line_top = py(kContentTitleY);
         for (std::size_t index = 0; index < lines.size() && index < 3; ++index) {
           if (line_top + line_height > py(kContentStatusY) - ps(4.0)) {
             break;
           }
           draw_text(canvas, width, height, *title_face, lines[index], px(kContentTitleX),
-                    line_top + ps(title_face->ascent()), kInk, 1.0, &right_clip);
+                    line_top + title_face->ascent(), kInk, 1.0, &right_clip);
           line_top += line_height;
         }
       }
@@ -1582,7 +1610,7 @@ void JournalMenuRenderer::render(
 
     const auto draw_content_row = [&](double label_x, double top_y, const std::string& label,
                                       const std::string& value, bool enabled_red) {
-      const int baseline = py(top_y) + ps(impl_->body14->ascent());
+      const int baseline = py(top_y) + impl_->body14->ascent();
       if (!label.empty()) {
         draw_text(canvas, width, height, *impl_->body14, label, px(label_x), baseline, kInk, 1.0,
                   &right_clip);
@@ -1608,13 +1636,12 @@ void JournalMenuRenderer::render(
       draw_line(kContentDescriptionX, kContentRightX, kContentReleaseY + 19.0, 0.42);
     }
     draw_text(canvas, width, height, *impl_->body14, localize_text(378263, "Information:"),
-              px(kContentDescriptionX), py(kContentInfoHeadingY) + ps(impl_->body14->ascent()),
+              px(kContentDescriptionX), py(kContentInfoHeadingY) + impl_->body14->ascent(),
               kInk, 1.0, &right_clip);
 
     const auto lines =
         wrap_content_lines(*impl_->body14, row.description, ps(kContentDescriptionW));
-    const int line_height =
-        std::max(ps(12.0), ps(static_cast<double>(impl_->body14->line_height())));
+    const int line_height = std::max(1, impl_->body14->line_height());
     const int visible_lines = std::max(1, ps(kContentDescriptionH) / std::max(1, line_height));
     description_max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
     const int first_line = std::max(0, state.description_scroll);
@@ -1625,7 +1652,7 @@ void JournalMenuRenderer::render(
         break;
       }
       const auto& line = lines[index];
-      const int baseline = top + ps(impl_->body14->ascent());
+      const int baseline = top + impl_->body14->ascent();
       if (!line.marker.empty()) {
         draw_text(canvas, width, height, *impl_->body14, line.marker, px(kContentDescriptionX),
                   baseline, kInk, 1.0, &content_desc_clip);
@@ -1640,14 +1667,14 @@ void JournalMenuRenderer::render(
       const std::string title = row_title(*selected_row);
       if (!title.empty()) {
         draw_text(canvas, width, height, *impl_->title18, title, px(kTitleX),
-                  py(kTitleY) + ps(impl_->title18->ascent()), kInk, 1.0, &right_clip);
+                  py(kTitleY) + impl_->title18->ascent(), kInk, 1.0, &right_clip);
       }
     }
     if (selected_row != nullptr && impl_->body14) {
       if (state.tab == JournalTab::CurrentQuests || state.tab == JournalTab::CompletedQuests) {
         const std::size_t selected_index = state.selected[static_cast<std::size_t>(state.tab)];
         const QuestDescriptionLayout desc_layout = build_quest_description_layout(
-            state, selected_index, impl_->body14.get(), impl_->body13.get(), impl_->body12.get());
+            state, selected_index, impl_->body14.get(), impl_->body13.get(), impl_->body12.get(), scale);
         const double scroll_offset =
             static_cast<double>(state.description_scroll * desc_layout.base_line_height);
         description_max_scroll =
@@ -1686,7 +1713,8 @@ void JournalMenuRenderer::render(
                    ps(bullet->height), *bullet, 1.0, &desc_clip);
             }
           }
-          const int line_height = std::max(12, block.face->line_height());
+          const int line_height =
+              std::max(12, static_cast<int>(std::lround(block.face->line_height() / scale)));
           for (std::size_t index = 0; index < block.lines.size(); ++index) {
             const double line_top = block_top + static_cast<double>(index) * line_height;
             if (line_top >= kDescriptionY + kDescriptionH) {
@@ -1697,7 +1725,7 @@ void JournalMenuRenderer::render(
             }
             draw_rich_line(canvas, width, height, *block.face, block.lines[index],
                            px(kDescriptionX + block.text_x),
-                           py(line_top) + ps(block.face->ascent()), colour, 1.0, &desc_clip,
+                           py(line_top) + block.face->ascent(), colour, 1.0, &desc_clip,
                            ps(kDescriptionW - block.text_x));
           }
         }
@@ -1706,8 +1734,7 @@ void JournalMenuRenderer::render(
         if (!description.empty()) {
           const RichText rich = parse_rich_text(description);
           const auto lines = wrap_rich_text(*impl_->body14, rich, ps(kDescriptionW));
-          const int line_height =
-              std::max(ps(12.0), ps(static_cast<double>(impl_->body14->line_height())));
+          const int line_height = std::max(1, impl_->body14->line_height());
           const int visible_lines = std::max(1, ps(kDescriptionH) / std::max(1, line_height));
           description_max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
           const int first_line = std::max(0, state.description_scroll);
@@ -1719,7 +1746,7 @@ void JournalMenuRenderer::render(
               break;
             }
             draw_rich_line(canvas, width, height, *impl_->body14, lines[index], px(kDescriptionX),
-                           top + ps(impl_->body14->ascent()), kInk, 1.0, &desc_clip,
+                           top + impl_->body14->ascent(), kInk, 1.0, &desc_clip,
                            ps(kDescriptionW));
           }
         }
@@ -1786,7 +1813,7 @@ void JournalMenuRenderer::render(
       const std::string active_label = localize_text(kStrrefMakeActive, "Make Active");
       const int mark_width = impl_->title14->text_width(mark_label);
       const int active_width = impl_->title14->text_width(active_label);
-      const int baseline = py(640.0 + 13.0) + ps(impl_->title14->ascent());
+      const int baseline = py(640.0 + 13.0) + impl_->title14->ascent();
       const std::uint8_t mark_colour[4] = {
           kGold[0], kGold[1], kGold[2],
           static_cast<std::uint8_t>(state.has_updated_quests() ? 255 : 165)};
@@ -1810,7 +1837,7 @@ void JournalMenuRenderer::render(
       const std::uint8_t colour[4] = {
           kGold[0], kGold[1], kGold[2],
           static_cast<std::uint8_t>(state.has_unread_codex() ? 255 : 165)};
-      const int baseline = py(631.0 + 14.0) + ps(impl_->title14->ascent());
+      const int baseline = py(631.0 + 14.0) + impl_->title14->ascent();
       draw_text(canvas, width, height, *impl_->title14, label, px(99.0 + 181.5) - label_width / 2,
                 baseline, colour, 1.0, nullptr);
     }
@@ -1821,7 +1848,7 @@ void JournalMenuRenderer::render(
     const int width_px = impl_->body14->text_width(message);
     draw_text(canvas, width, height, *impl_->body14, message,
               px(kListX + (kListW - width_px / std::max(1.0, scale)) / 2.0),
-              py(kListY + 40.0) + ps(impl_->body14->ascent()), kInk, 0.85, nullptr);
+              py(kListY + 40.0) + impl_->body14->ascent(), kInk, 0.85, nullptr);
   }
 }
 
@@ -1919,20 +1946,26 @@ void JournalMenuRenderer::scroll_description(JournalMenuState& state, int delta_
     return;
   }
   const std::string description = selected->description;
+  const double scale =
+      (impl_ != nullptr && impl_->font_scale > 0.0) ? impl_->font_scale : 1.0;
+  const auto stage_line_height = [scale](const FontFace& face) {
+    return std::max(12, static_cast<int>(std::lround(face.line_height() / scale)));
+  };
   int max_scroll = 0;
   if (impl_ != nullptr && impl_->body14) {
     if (state.tab == JournalTab::Content && selected->kind == JournalListRow::Kind::ContentEntry &&
         !description.empty()) {
-      const auto lines =
-          wrap_content_lines(*impl_->body14, description, static_cast<int>(kContentDescriptionW));
-      const int line_height = std::max(12, impl_->body14->line_height());
+      const auto lines = wrap_content_lines(
+          *impl_->body14, description,
+          static_cast<int>(std::lround(kContentDescriptionW * scale)));
+      const int line_height = stage_line_height(*impl_->body14);
       const int visible_lines =
           std::max(1, static_cast<int>(kContentDescriptionH) / std::max(1, line_height));
       max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
     } else if (state.tab == JournalTab::CurrentQuests || state.tab == JournalTab::CompletedQuests) {
       const std::size_t selected_index = state.selected[static_cast<std::size_t>(state.tab)];
       const QuestDescriptionLayout layout = build_quest_description_layout(
-          state, selected_index, impl_->body14.get(), impl_->body13.get(), impl_->body12.get());
+          state, selected_index, impl_->body14.get(), impl_->body13.get(), impl_->body12.get(), scale);
       const int line_height = std::max(12, layout.base_line_height);
       if (layout.content_height > kDescriptionH) {
         max_scroll = static_cast<int>(
@@ -1940,9 +1973,9 @@ void JournalMenuRenderer::scroll_description(JournalMenuState& state, int delta_
       }
     } else if (!description.empty()) {
       const RichText rich = parse_rich_text(description);
-      const auto lines =
-          wrap_rich_text(*impl_->body14, rich, static_cast<int>(std::lround(kDescriptionW)));
-      const int line_height = std::max(12, impl_->body14->line_height());
+      const auto lines = wrap_rich_text(*impl_->body14, rich,
+                                        static_cast<int>(std::lround(kDescriptionW * scale)));
+      const int line_height = stage_line_height(*impl_->body14);
       const int visible_lines =
           std::max(1, static_cast<int>(std::lround(kDescriptionH)) / std::max(1, line_height));
       max_scroll = std::max(0, static_cast<int>(lines.size()) - visible_lines);
