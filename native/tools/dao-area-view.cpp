@@ -1921,6 +1921,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
         width = mode.width;
         height = mode.height;
+        // MenuActivationState carries value copies of its dimensions/mode; keep
+        // them in sync so reopening Options after a resolution/full-screen
+        // change preselects the active mode instead of the previous one.
+        menu_activation_state.width = width;
+        menu_activation_state.height = height;
+        menu_activation_state.fullscreen =
+            window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0U;
         render_width = width * supersample;
         render_height = height * supersample;
         if (transition != nullptr) {

@@ -75,6 +75,17 @@
 - `OptionsMenuState::open` resets `keyboard_nav` so a previous keyboard
   interaction cannot leave hover repaint mode active when reopened by mouse.
 
+## Options menu resolution state after in-game apply
+
+- `MenuActivationState` keeps value copies of the viewer width/height/fullscreen.
+  After applying a new Video mode from the pause Options screen, those copies
+  were not updated, so reopening Options mapped the original dimensions back
+  into a resolution index and displayed the old mode (e.g. 4K after switching
+  to 720p).  The apply callback now syncs `menu_activation_state.width`,
+  `height` and `fullscreen` alongside the live viewer dimensions/fullscreen
+  state, so reopening Options preselects the active mode and the next change
+  compares against it correctly.
+
 ## Files
 
 - `native/src/render/vulkan.cpp`: safe acquire/recreate loop, semantics of
@@ -99,6 +110,12 @@
   `video: mode 1024x768 fullscreen=0`, swapchain recreated 1280x720 ->
   1024x768, and all 300 interactive frames completed with exit status 0 and
   no device-lost error.
+- Reopen check on the same Vulkan viewer: after 1280x720 -> 1024x768 OK,
+  reopened Pause -> Options -> Video; selecting the 1280x720 picker row (entry
+  1) and OK produced `video: mode 1280x720 fullscreen=0` and saved
+  `Resolution=1280x720`.  With the stale state the reopened menu showed the old
+  1280x720 mode, so selecting entry 1 would have been a no-op and no mode
+  change would have been logged.
 - Software Xvfb viewer resolution change (1280x720 -> 1024x768) still logs
   `video: mode 1024x768 fullscreen=0` and rebuilds faces without crash.
 - Xvfb viewer Options mouse-motion test: redraw counter unchanged before/after
