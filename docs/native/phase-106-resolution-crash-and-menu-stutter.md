@@ -15,9 +15,16 @@
     (`recording_ = false`) and retries on the next frame after SDL has pumped
     the resize/full-screen events, instead of throwing and dropping to the
     software fallback.
-  - `VK_SUBOPTIMAL_KHR` images are rendered normally and the swapchain is
-    recreated on the following frame after presentation.  Present results
-    also schedule recreation for out-of-date/suboptimal results.
+  - `VK_SUBOPTIMAL_KHR` images are used without recreating the swapchain.
+    Some compositors/drivers report `SUBOPTIMAL` persistently; recreating on it
+    caused per-frame swapchain teardown (and device loss on resize/present).
+    Swapchain recreation is now driven only by `OUT_OF_DATE` before an image
+    is acquired, or by `swapchain_extent_stale()` (a defined surface
+    `currentExtent` that differs from the active swapchain extent) at the
+    start of the next frame before acquiring an image.
+  - Present results schedule recreation only for `OUT_OF_DATE`; persistent
+    `SUBOPTIMAL` is ignored and unrelated present errors are logged only in
+    timing mode.
   - Swapchain extent is clamped to the surface min/max image extents;
     `destroy_swapchain` resets `swap_acquired_`, `swap_index_` and the recreate
     flag.

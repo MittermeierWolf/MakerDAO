@@ -266,6 +266,7 @@ class VulkanBackend final : public Backend {
   bool swap_needs_recreate_ = false;
 
   [[nodiscard]] bool presenting() const noexcept { return swapchain_ != VK_NULL_HANDLE; }
+  bool swapchain_extent_stale();
   void create_swapchain();
   void destroy_swapchain();
 
@@ -1143,6 +1144,23 @@ void VulkanBackend::create_pipeline() {
   vkDestroyShaderModule(device_, modules[1], nullptr);
 }
 
+bool VulkanBackend::swapchain_extent_stale() {
+  if (surface_ == VK_NULL_HANDLE || swapchain_ == VK_NULL_HANDLE) {
+    return false;
+  }
+  VkSurfaceCapabilitiesKHR caps{};
+  if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps) != VK_SUCCESS) {
+    return false;
+  }
+  // Wayland reports an undefined current extent; the compositor scales our
+  // swapchain image, so only recreate when a defined surface extent differs.
+  if (caps.currentExtent.width == 0xFFFFFFFFU || caps.currentExtent.height == 0xFFFFFFFFU) {
+    return false;
+  }
+  return caps.currentExtent.width != swap_extent_.width ||
+         caps.currentExtent.height != swap_extent_.height;
+}
+
 void VulkanBackend::create_swapchain() {
   VkSurfaceCapabilitiesKHR caps{};
   if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps) != VK_SUCCESS) {
@@ -1524,7 +1542,7 @@ bool timing() { return std::getenv("DAO_VULKAN_TIMING") != nullptr; }
 void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color clear) {
   const auto started = std::chrono::steady_clock::now();
   if (presenting()) {
-    if (swap_needs_recreate_) {
+    if (swap_needs_recreate_ || swapchain_extent_stale()) {
       vkDeviceWaitIdle(device_);
       destroy_swapchain();
       create_swapchain();
@@ -1543,14 +1561,11 @@ void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color c
       create_swapchain();
       acquired = acquire();
     }
-    // SUBOPTIMAL is a successful acquire: use the image now and recreate on
-    // the next frame after presentation.  Recreating while an image is
-    // acquired or its semaphore is signalled can lose the device.
-    if (acquired == VK_SUCCESS) {
+    // SUBOPTIMAL is a successful acquire; use the image.  Drivers/compositors
+    // can report it persistently, so it must not trigger per-frame swapchain
+    // recreation; the next begin_frame's extent check handles real resizes.
+    if (acquired == VK_SUCCESS || acquired == VK_SUBOPTIMAL_KHR) {
       swap_acquired_ = true;
-    } else if (acquired == VK_SUBOPTIMAL_KHR) {
-      swap_acquired_ = true;
-      swap_needs_recreate_ = true;
     } else if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
       swap_acquired_ = false;
       swap_needs_recreate_ = true;
@@ -2003,9 +2018,9 @@ Surface VulkanBackend::resolve() {
     present.pImageIndices = &swap_index_;
     const VkResult present_result = vkQueuePresentKHR(queue_, &present);
     swap_acquired_ = false;
-    if (present_result == VK_ERROR_OUT_OF_DATE_KHR || present_result == VK_SUBOPTIMAL_KHR) {
+    if (present_result == VK_ERROR_OUT_OF_DATE_KHR) {
       swap_needs_recreate_ = true;
-    } else if (present_result != VK_SUCCESS) {
+    } else if (present_result != VK_SUCCESS && present_result != VK_SUBOPTIMAL_KHR) {
       if (timing()) {
         std::fprintf(stderr, "vulkan present failed: %s\n",
                      error_text("vkQueuePresentKHR", present_result).c_str());
