@@ -395,12 +395,20 @@ bed muted only while a full-cut soundtrack plays (ducked 0.80 instead when a
 cut has no resolved soundtrack so music/ambience keep playing under VO), and on
 Escape skip cut slots stopped and Escape keyup no longer closes the opening
 talk.
-Details: `docs/native/phase-127-audio-playback.md`,
+Combat music: `music.fev` `_c`/`combat` playlists are resolved per area theme
+(origin aliases human→denerim, dwarf noble→pro, etc., fallback
+`DA_m_miniboss_c`); main theme resolution skips combat leaves; `combat_stance`
+crossfades to combat and holds 2.5 s after combat before returning to main.
+Dog fixes: interior dog/wardog ambient events now resolve to the matching
+`amb_ext_dog_sgl`/`amb_ext_wardog_sgl` event instead of a sibling layer mix,
+and dog creature idle refs cover 58 bark/howl/yelp/snarl/growl/grunt/whimper/
+whine waves. Details: `docs/native/phase-127-audio-playback.md`,
 `docs/reverse-engineering/phase-127-fev-events-and-audio.md`.
 Validation: clean build, ctest 52/52, `pytest` 517 passed / 20 skipped,
-`fev_events` parity 2418/2418 matched (10,511 events / 90,168 waves), and
+`fev_events` parity 2418/2418 matched (10,511 events / 90,168 waves),
 headless audio dumps for `bhn100ar_castle_cousland`,
-`den360ar_slaver_compound` and `bhn100cs_intro.cut`.
+`den360ar_slaver_compound` and `bhn100cs_intro.cut`, dog emitter resolution
+logs, and `bhn100ar` larder combat music switch/switch-back logs.
 
 ## Next Move
 

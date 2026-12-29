@@ -2779,7 +2779,8 @@ void run_interactive_event_loop(Context& ctx) {
           const bool cut_active =
               ctx.cut_playback || ctx.dialogue_cut_active || ctx.script_cut_playback;
           ctx.cut_audio->update_soundscape(real_dt, listener_x, listener_y, listener_z,
-                                           right_x, right_y, right_z, cut_active);
+                                           right_x, right_y, right_z, cut_active,
+                                           ctx.player_body.combat_stance);
         }
 #endif
         drain_script_requests();

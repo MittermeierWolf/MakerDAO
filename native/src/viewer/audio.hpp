@@ -71,7 +71,7 @@ class VoiceAudioOutput {
   /// cutscene owns the audio (the original pauses area sounds during cuts).
   void update_soundscape(double dt, double listener_x, double listener_y, double listener_z,
                          double right_x, double right_y, double right_z,
-                         bool cut_active = false);
+                         bool cut_active = false, bool combat_active = false);
   void play_cut_sound(const std::string& event_path, bool loop = false,
                       bool bed = false);
   void play_creature_soundset(const std::string& soundset_name, const std::string& tag,

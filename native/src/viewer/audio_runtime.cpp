@@ -174,6 +174,48 @@ constexpr std::size_t kMaxLayers = 8;
   return tokens;
 }
 
+[[nodiscard]] bool is_combat_music_leaf(const std::string& leaf) {
+  const std::string lowered = lower_text(leaf);
+  if (contains(lowered, "death") || contains(lowered, "blank") ||
+      contains(lowered, "slides") || contains(lowered, "sting") ||
+      contains(lowered, "tran") || contains(lowered, "_hit")) {
+    return false;
+  }
+  if (contains(lowered, "combat") || contains(lowered, "battle") ||
+      contains(lowered, "boss") || contains(lowered, "miniboss") ||
+      contains(lowered, "fight")) {
+    return true;
+  }
+  std::string token;
+  for (std::size_t index = 0; index <= lowered.size(); ++index) {
+    const char character = index < lowered.size() ? lowered[index] : '_';
+    if (std::isalnum(static_cast<unsigned char>(character)) != 0) {
+      token.push_back(character);
+      continue;
+    }
+    if (token == "c") {
+      return true;
+    }
+    if (token.size() >= 2 && token.front() == 'c' &&
+        std::all_of(token.begin() + 1, token.end(), [](char value) {
+          return std::isdigit(static_cast<unsigned char>(value)) != 0;
+        })) {
+      return true;
+    }
+    token.clear();
+  }
+  return false;
+}
+
+[[nodiscard]] bool music_token_matches(const std::string& wanted,
+                                       const std::string& candidate) {
+  if (wanted == candidate) {
+    return true;
+  }
+  const std::size_t shorter = std::min(wanted.size(), candidate.size());
+  return shorter >= 3 && (wanted.compare(0, shorter, candidate, 0, shorter) == 0);
+}
+
 [[nodiscard]] std::string strip_sample_extension(const std::string& name) {
   const std::string lowered = lower_text(path_leaf(name));
   if (ends_with(lowered, ".wav")) {
@@ -366,6 +408,10 @@ struct VoiceAudioOutput::Impl {
   std::vector<CreatureVocalState> creatures;
   std::uint64_t music_voice = 0;
   std::string music_theme_event;
+  ResolvedEvent music_main_event;
+  ResolvedEvent music_combat_event;
+  bool music_combat_active = false;
+  double music_combat_hold = 0.0;
   double listener_x = 0.0;
   double listener_y = 0.0;
   double listener_z = 0.0;
@@ -461,6 +507,10 @@ struct VoiceAudioOutput::Impl {
           voice.gain = std::min(voice.target_gain, voice.gain + voice.fade_step);
         } else if (voice.gain > voice.target_gain) {
           voice.gain = std::max(voice.target_gain, voice.gain - voice.fade_step);
+        }
+        if (voice.target_gain <= 0.0 && voice.gain <= 0.0) {
+          voice.finished = true;
+          break;
         }
         const double fade = voice.gain;
         if (clip.channels == 1) {
@@ -830,6 +880,52 @@ struct VoiceAudioOutput::Impl {
         }
       }
       if (!directory_events.empty()) {
+        // Interior/exterior variants of the same area effect (amb_int_dog_sgl
+        // vs amb_ext_dog_sgl) live in one emitter directory with many
+        // unrelated events. Prefer the directory event that shares a
+        // distinctive leaf token instead of layering every sibling event
+        // (which turned amb_int_dog_sgl/amb_int_wardog_sgl into a random dog +
+        // ratsqueak + bell mix).
+        const auto distinctive = [](const std::set<std::string>& tokens_in) {
+          std::set<std::string> tokens = tokens_in;
+          for (const auto& generic : {std::string("amb"), std::string("ext"),
+                                      std::string("int"), std::string("sgl"),
+                                      std::string("lp"), std::string("urg"),
+                                      std::string("em"), std::string("scr"),
+                                      std::string("lan"), std::string("nan"),
+                                      std::string("med"), std::string("lg"),
+                                      std::string("sm"), std::string("d"),
+                                      std::string("n")}) {
+            tokens.erase(generic);
+          }
+          return tokens;
+        };
+        const auto wanted_tokens = distinctive(leaf_tokens(leaf));
+        if (!wanted_tokens.empty()) {
+          const dao::audio::FevEventRecord* best = nullptr;
+          int best_overlap = 0;
+          for (const auto* record : directory_events) {
+            const auto tokens = distinctive(leaf_tokens(record->path));
+            int overlap = 0;
+            for (const auto& token : wanted_tokens) {
+              if (tokens.count(token) != 0) {
+                ++overlap;
+              }
+            }
+            if (overlap > best_overlap ||
+                (overlap == best_overlap && overlap > 0 && best != nullptr &&
+                 record->path.size() < best->path.size())) {
+              best_overlap = overlap;
+              best = record;
+            }
+          }
+          if (best != nullptr && best_overlap > 0) {
+            result.refs = make_refs(*best);
+            result.matched_event = best->path;
+            result.loop = waves_loop_hint(*best);
+            return result;
+          }
+        }
         const bool want_loop = looks_like_loop(leaf) ||
                                (!looks_like_one_shot(leaf) && any_loop && !any_shot);
         if (want_loop) {
@@ -1110,6 +1206,9 @@ struct VoiceAudioOutput::Impl {
           contains(leaf, "death") || contains(leaf, "slides")) {
         continue;
       }
+      if (is_combat_music_leaf(leaf)) {
+        continue;
+      }
       const std::vector<std::string> event_tokens =
           music_tokens(strip_sample_extension(leaf));
       const std::set<std::string> unique_event(event_tokens.begin(), event_tokens.end());
@@ -1160,6 +1259,187 @@ struct VoiceAudioOutput::Impl {
     return result;
   }
 
+  ResolvedEvent resolve_combat_music_locked(const std::string& theme,
+                                            const ResolvedEvent& main) {
+    ResolvedEvent result;
+    const auto events = load_project_events_locked("music");
+    if (events->events.empty()) {
+      return result;
+    }
+    const auto theme_tokens = music_tokens(strip_sample_extension(theme));
+    const std::string theme_lower = lower_text(theme);
+    std::set<std::string> wanted_theme(theme_tokens.begin(), theme_tokens.end());
+    auto add_token = [&wanted_theme](const std::string& token) {
+      if (!token.empty()) {
+        wanted_theme.insert(token);
+      }
+    };
+    // Theme-group aliases that the FMOD project uses for combat playlists.
+    if (contains(theme_lower, "human") || contains(theme_lower, "city_elf") ||
+        contains(theme_lower, "landsmeet")) {
+      add_token("denerim");
+    }
+    if (contains(theme_lower, "dwarf_noble")) {
+      add_token("pro");
+    }
+    if (contains(theme_lower, "dwarf_commoner")) {
+      add_token("gang");
+    }
+    if (contains(theme_lower, "mage") || contains(theme_lower, "circle") ||
+        contains(theme_lower, "broken")) {
+      add_token("tower");
+    }
+    if (contains(theme_lower, "dalish") || contains(theme_lower, "nature")) {
+      add_token("forest");
+    }
+    if (contains(theme_lower, "lothering")) {
+      add_token("lot");
+      add_token("village");
+    }
+    if (contains(theme_lower, "redcliffe")) {
+      add_token("arl");
+    }
+    if (contains(theme_lower, "paragon") || contains(theme_lower, "orzammar")) {
+      add_token("par");
+    }
+    if (contains(theme_lower, "haven")) {
+      add_token("haven");
+    }
+    if (contains(theme_lower, "fade")) {
+      add_token("fade");
+    }
+    if (contains(theme_lower, "tavern")) {
+      add_token("tavern");
+    }
+    const auto main_tokens =
+        main.ok() ? music_tokens(strip_sample_extension(path_leaf(main.matched_event)))
+                  : std::vector<std::string>{};
+    auto score_record = [&](const dao::audio::FevEventRecord& record) {
+      const std::string leaf = lower_text(path_leaf(record.path));
+      const auto event_tokens = music_tokens(strip_sample_extension(leaf));
+      std::set<std::string> unique_event(event_tokens.begin(), event_tokens.end());
+      int theme_overlap = 0;
+      for (const auto& wanted : wanted_theme) {
+        if (std::any_of(unique_event.begin(), unique_event.end(),
+                        [&wanted](const std::string& token) {
+                          return music_token_matches(wanted, token);
+                        })) {
+          ++theme_overlap;
+        }
+      }
+      int main_overlap = 0;
+      for (const auto& wanted : main_tokens) {
+        if (std::any_of(unique_event.begin(), unique_event.end(),
+                        [&wanted](const std::string& token) {
+                          return music_token_matches(wanted, token);
+                        })) {
+          ++main_overlap;
+        }
+      }
+      if (theme_overlap == 0 && main_overlap == 0) {
+        return 0.0;
+      }
+      double score = static_cast<double>(theme_overlap) * 4.0 +
+                     static_cast<double>(main_overlap) * 2.0;
+      score -= 0.05 * static_cast<double>(leaf.size());
+      if (contains(leaf, "da_m_") || contains(leaf, "da_music_")) {
+        score += 1.0;
+      }
+      return score;
+    };
+    const dao::audio::FevEventRecord* best = nullptr;
+    double best_score = 0.0;
+    for (const auto& record : events->events) {
+      if (record.waves.empty()) {
+        continue;
+      }
+      const std::string leaf = lower_text(path_leaf(record.path));
+      if (!is_combat_music_leaf(leaf)) {
+        continue;
+      }
+      const double score = score_record(record);
+      if (score > best_score) {
+        best_score = score;
+        best = &record;
+      }
+    }
+    if (best == nullptr) {
+      // No theme-specific combat track for this preset (origin/camp themes):
+      // use the shipped mini-boss combat bed as the generic fight music.
+      for (const auto& record : events->events) {
+        if (record.waves.empty()) {
+          continue;
+        }
+        const std::string leaf = lower_text(path_leaf(record.path));
+        if (!is_combat_music_leaf(leaf)) {
+          continue;
+        }
+        if (leaf == "da_m_miniboss_c" || contains(leaf, "miniboss")) {
+          best = &record;
+          break;
+        }
+      }
+      if (best == nullptr) {
+        for (const auto& record : events->events) {
+          if (!record.waves.empty() &&
+              is_combat_music_leaf(lower_text(path_leaf(record.path))) &&
+              !contains(lower_text(path_leaf(record.path)), "boss")) {
+            best = &record;
+            break;
+          }
+        }
+      }
+    }
+    if (best == nullptr) {
+      return result;
+    }
+    for (const auto& wave : best->waves) {
+      result.refs.push_back(SoundSampleRef{wave.bank, wave.sample_index, wave.wave,
+                                          wave.duration_ms});
+    }
+    result.matched_event = best->path;
+    result.loop = true;
+    return result;
+  }
+
+  std::uint64_t start_music_locked(const ResolvedEvent& music, bool random_variant) {
+    if (!music.ok()) {
+      return 0;
+    }
+    const std::size_t count = music.refs.size();
+    const std::size_t first =
+        random_variant
+            ? std::uniform_int_distribution<std::size_t>(0, count - 1)(rng)
+            : 0;
+    for (std::size_t attempt = 0; attempt < count; ++attempt) {
+      const auto& ref = music.refs[(first + attempt) % count];
+      const auto clip = decode_clip_locked(ref.bank, ref.sample_index);
+      if (!clip) {
+        continue;
+      }
+      return add_voice_locked(
+          clip, static_cast<int>(VoiceAudioOutput::Category::Music), 0.0, true, false,
+          {0.0, 0.0, 0.0}, random_variant ? 0.5 : 1.0, 1.0, 0, false);
+    }
+    return 0;
+  }
+
+  void switch_music_locked(const ResolvedEvent& music, const char* label) {
+    for (auto& voice : voices) {
+      if (!voice.finished && voice.category == static_cast<int>(VoiceAudioOutput::Category::Music)) {
+        voice.target_gain = 0.0;
+        voice.fade_step = 1.0 / (0.35 * static_cast<double>(rate));
+      }
+    }
+    music_voice = start_music_locked(music, true);
+    if (debug_enabled()) {
+      std::printf("audio: music switch %s event '%s' wave '%s'\n", label,
+                  music.matched_event.c_str(),
+                  music.refs.empty() ? "" : music.refs.front().wave.c_str());
+      std::fflush(stdout);
+    }
+  }
+
   void bind_area_locked(const std::filesystem::path& area_root,
                         ResourceManager& area_manager,
                         const dao::world::AreaObjects& area,
@@ -1187,6 +1467,10 @@ struct VoiceAudioOutput::Impl {
                    voices.end());
       music_voice = 0;
       music_theme_event.clear();
+      music_main_event = ResolvedEvent{};
+      music_combat_event = ResolvedEvent{};
+      music_combat_active = false;
+      music_combat_hold = 0.0;
     }
     std::size_t emitters = 0;
     std::size_t resolved_count = 0;
@@ -1289,19 +1573,17 @@ struct VoiceAudioOutput::Impl {
     }
     if (!music_theme.empty()) {
       std::lock_guard<std::mutex> lock(mutex);
-      const ResolvedEvent music = resolve_music_theme_locked(music_theme);
-      if (music.ok()) {
-        music_theme_event = music.matched_event;
-        for (const auto& ref : music.refs) {
-          const auto clip = decode_clip_locked(ref.bank, ref.sample_index);
-          if (!clip) {
-            continue;
-          }
-          music_voice = add_voice_locked(
-              clip, static_cast<int>(VoiceAudioOutput::Category::Music), 0.0, true, false,
-              {0.0, 0.0, 0.0}, 1.0, 1.0, 0, false);
-          break;
-        }
+      music_main_event = resolve_music_theme_locked(music_theme);
+      music_combat_event = resolve_combat_music_locked(music_theme, music_main_event);
+      if (music_main_event.ok()) {
+        music_theme_event = music_main_event.matched_event;
+        music_voice = start_music_locked(music_main_event, false);
+      }
+      if (debug_enabled()) {
+        std::printf("audio: music preset '%s' main='%s' combat='%s'\n",
+                    music_theme.c_str(), music_main_event.matched_event.c_str(),
+                    music_combat_event.matched_event.c_str());
+        std::fflush(stdout);
       }
     }
 
@@ -1337,8 +1619,17 @@ struct VoiceAudioOutput::Impl {
           const auto events = load_project_events_locked("glo_dog");
           for (const auto& record : events->events) {
             const std::string leaf = lower_text(path_leaf(record.path));
-            if (leaf.find("bark") == std::string::npos && leaf.find("howl") == std::string::npos &&
-                leaf.find("yelp") == std::string::npos) {
+            const bool bark_like =
+                leaf.find("bark") != std::string::npos ||
+                leaf.find("howl") != std::string::npos ||
+                leaf.find("yelp") != std::string::npos ||
+                leaf.find("snarl") != std::string::npos ||
+                leaf.find("growl") != std::string::npos ||
+                leaf.find("grunt") != std::string::npos ||
+                leaf.find("whimper") != std::string::npos ||
+                leaf.find("whine") != std::string::npos;
+            if (!bark_like || leaf.find("constant") != std::string::npos ||
+                leaf.find("bite") != std::string::npos) {
               continue;
             }
             for (const auto& wave : record.waves) {
@@ -1405,12 +1696,18 @@ struct VoiceAudioOutput::Impl {
     recompute_spatial_locked();
     if (debug_enabled()) {
       std::printf("audio: ambience emitters %zu resolved %zu loops %zu one-shots %zu "
-                  "unresolved %zu music theme '%s' event '%s' creatures %zu "
-                  "listener_room=%d\n",
+                  "unresolved %zu music theme '%s' event '%s' combat_event '%s' "
+                  "creatures %zu listener_room=%d\n",
                   emitters, resolved_count, loops, one_shots, unresolved.size(),
-                  music_theme.c_str(), music_theme_event.c_str(), creatures.size(),
+                  music_theme.c_str(), music_theme_event.c_str(),
+                  music_combat_event.matched_event.c_str(), creatures.size(),
                   listener_room);
       for (const auto& emitter : ambient) {
+        if (emitter.path.find("dog") != std::string::npos) {
+          std::printf("audio: dog emitter %s -> event='%s' waves=%zu loop=%d\n",
+                      emitter.tag.c_str(), emitter.resolved.matched_event.c_str(),
+                      emitter.resolved.refs.size(), emitter.resolved.loop ? 1 : 0);
+        }
         if (emitter.path.find("sewer") != std::string::npos) {
           std::printf("audio: sewer emitter %s room=%d pos=(%.2f, %.2f, %.2f)\n",
                       emitter.tag.c_str(), emitter.room_id, emitter.position[0],
@@ -1427,13 +1724,31 @@ struct VoiceAudioOutput::Impl {
   }
 
   void update_locked(double dt, double lx, double ly, double lz, double rx, double ry,
-                     double rz, bool cut_active) {
+                     double rz, bool cut_active, bool combat_active) {
     listener_x = lx;
     listener_y = ly;
     listener_z = lz;
     listener_right_x = rx;
     listener_right_y = ry;
     listener_right_z = rz;
+    // Combat music: switch to the theme's `_c` track while hostiles are in
+    // combat stance / an attack order is active; hold 2.5 s to avoid flicker
+    // when a target dies or combat stance briefly drops, then fade back to the
+    // area main theme. Crossfades over 0.35 s in/out.
+    if (combat_active) {
+      music_combat_hold = 2.5;
+    } else if (music_combat_hold > 0.0) {
+      music_combat_hold = std::max(0.0, music_combat_hold - dt);
+    }
+    const bool want_combat =
+        music_combat_event.ok() && (combat_active || music_combat_hold > 0.0);
+    if (want_combat != music_combat_active) {
+      const ResolvedEvent& desired = want_combat ? music_combat_event : music_main_event;
+      if (desired.ok()) {
+        switch_music_locked(desired, want_combat ? "combat" : "main");
+      }
+      music_combat_active = want_combat;
+    }
     // Only mute the area bed when a cut actually has its own full-cut
     // soundtrack; a cut without a resolved bed (most dialogue/cutscene
     // switches) keeps the area music/ambience alive, slightly ducked under VO.
@@ -1621,13 +1936,13 @@ void VoiceAudioOutput::bind_area(const std::filesystem::path& root,
 
 void VoiceAudioOutput::update_soundscape(double dt, double listener_x, double listener_y,
                                          double listener_z, double right_x, double right_y,
-                                         double right_z, bool cut_active) {
+                                         double right_z, bool cut_active, bool combat_active) {
   if (impl_->device == 0) {
     return;
   }
   std::lock_guard<std::mutex> lock(impl_->mutex);
   impl_->update_locked(std::max(0.0, dt), listener_x, listener_y, listener_z, right_x,
-                       right_y, right_z, cut_active);
+                       right_y, right_z, cut_active, combat_active);
 }
 
 void VoiceAudioOutput::play_cut_sound(const std::string& event_path, bool loop, bool bed) {

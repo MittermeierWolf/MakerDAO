@@ -93,9 +93,23 @@ sha256 of the untouched files under `packages/core/audio/sound/`:
   mix weights are inferred.
 - INFERENCE: `MusicPreset` theme names correspond to `music.fev` event leaf
   names by token match; verified for `Human_noble_origin`, `Landsmeet_slaver`,
+  `Landsmeet_ARL` (main `da_m_arl_castle_a1`, combat `DA_m_arl_castle_c`),
   `ARL_Eamon_village_day`, `city_elf`, `Dwarf_Noble_Origin`. The authoritative
   mapping lives in the FMOD event tree and `CMusicThemeContent_FMOD` state
   machine, which is not decoded.
+- Observed: `music.fev` carries combat tracks alongside ambient themes; `_c`,
+  `_c1`, `_c2` and `combat` leaves are fight playlists (`da_m_arl_village_c`,
+  `DA_m_arl_castle_c`, `DA_music_denerim_c`, `DA_music_Tower_c`,
+  `da_m_tavern_c`, `DA_music_pre_kwilds_c`, `DA_music_lot_village_c`,
+  `DA_music_nb_forest_c2`, `DA_music_par_pro_c`, `DA_m_par_gang_c`,
+  `DA_music_IM_dungeon_c`, `DA_m_URN_haven_c`, `DA_music_fade_c2`,
+  `DA_music_docs_c`, `deep_roads_combat`, `DA_music_boss_c1`,
+  `DA_music_final_boss_c`, `DA_m_miniboss_c`). The original `CContent_FMOD`
+  switches the theme group to its `combat` event in combat and back to `main`.
+- Observed dog ambience: `global_ambience/exterior_ambience/3d_placeables/
+  3d_areaeffect/amb_int_dog_sgl` resolves to `amb_ext_dog_sgl` (16 `amb_ext_*dog`
+  waves) and `amb_int_wardog_sgl` to `amb_ext_wardog_sgl` (15 waves) in
+  `global_amb_glo.fev`; the matching events are random one-shot variants.
 - UNKNOWN: sound-set GDA row semantics (`sse_ss_dog*.gda`, `sst_ss_dog*.gda`,
   `playersoundsets.gda`); barks are drawn uniformly across all decoded dog
   bark/howl/yelp waves. `PlaySoundSet` ignores `soundSet` and `volume`.

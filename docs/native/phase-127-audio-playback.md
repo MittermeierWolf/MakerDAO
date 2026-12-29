@@ -221,13 +221,44 @@ Root causes and fixes:
    leaves the opening talk line cut running.
 6. **Mix balance:** ambient category base 0.90 → 0.65, music base 0.70/0.75 →
    0.90 and music voice gain −3 dB → 0 dB so the area theme is not buried.
+7. **Dog ambient emitters resolving to sibling mixes.** The global ambience
+   directory `exterior_ambience/3d_placeables/3d_areaeffect` contains many
+   placeable one-shots (`amb_ext_dog_sgl`, `amb_ext_wardog_sgl`, ratsqueak,
+   bell, ...); `amb_int_dog_sgl`/`amb_int_wardog_sgl` missed exact/family match
+   and fell into the directory layer fallback, mixing unrelated sibling events
+   (so only some dog barks played). Directory matching now prefers the event
+   sharing a distinctive leaf token: `amb_int_dog_sgl` →
+   `/global_ambience/exterior_ambience/3d_placeables/3d_areaeffect/amb_ext_dog_sgl`
+   (16 waves) and `amb_int_wardog_sgl` → `.../amb_ext_wardog_sgl` (15 waves).
+   Dog creature idle refs also cover all `glo_dog` bark/howl/yelp/snarl/growl/
+   grunt/whimper/whine events (58 waves, skipping constant growl and bite).
+8. **Combat music.** `music.fev` ships combat playlists alongside the area
+   themes: `_c`/`_c1`/`_c2`/`combat` events per theme (`da_m_arl_village_c`,
+   `DA_m_arl_castle_c`, `DA_music_denerim_c`, `DA_music_Tower_c`,
+   `da_m_tavern_c`, `DA_music_pre_kwilds_c`, `DA_music_lot_village_c`,
+   `DA_music_nb_forest_c2`, `DA_music_par_pro_c`, `DA_m_par_gang_c`,
+   `DA_music_IM_dungeon_c`, `DA_m_URN_haven_c`, `DA_music_fade_c2`,
+   `DA_music_docs_c`, `deep_roads_combat`, boss/miniboss beds). Main theme
+   resolution now skips combat leaves (previously a combat `_c` event could
+   win over the ambient track); combat resolution scores theme + main-theme
+   tokens with origin/area aliases (`human`/`city_elf`/`landsmeet` → `denerim`,
+   dwarf noble → `pro`, dwarf commoner → `gang`, mage/circle → `tower`,
+   dalish/nature → `forest`, etc.) and falls back to `DA_m_miniboss_c`.
+   `update_soundscape` receives combat state (`ctx.player_body.combat_stance`),
+   crossfades to the combat playlist over 0.35 s and holds 2.5 s before fading
+   back to the main theme (`audio: music switch combat/main`). Verified in
+   `bhn100ar`: `Human_noble_origin` main `/music_ingame/DA_music_human_noble_a`,
+   combat `/music_ingame/DA_music_denerim_c`; walking into the larder rats
+   logged `music switch combat ... DA_m_denerim_c.wav`; after the aggro group
+   was killed (`party stance=0`) it switched back to `DA_m_human_noble_a.wav`.
 
 Validation: clean build, ctest 52/52, pytest 517 passed / 20 skipped; headless
 `bhn100ar` loaded-save dump with no cut; `game_intro.cut` Escape-skip log with
 `stopped=1`; `bed100cs_intro` / `pre100cs_intro` / `den210cs_denerim_intro`
 cut-sound resolution logs; `113900.cut` (no cut bed) dump keeps area music +
 ambience audible under VO; `bhn100cs_intro` logs `bed=1` and plays its cut
-track.
+track; dog emitter logs for `amb_int_dog_sgl`/`amb_int_wardog_sgl`; combat
+music switch + switch-back logs in `bhn100ar_castle_cousland`.
 
 ## Known gaps / next
 
