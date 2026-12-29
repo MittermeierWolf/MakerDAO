@@ -430,6 +430,15 @@ void run_interactive_event_loop(Context& ctx) {
   const dao::world::Animation* controlled_swing_clip = nullptr;
   ActorBody* controlled_swing_actor = nullptr;
   std::string controlled_swing_target;
+  /// Retaliation (auto-attack when the controlled character is hit): hostile
+  /// tags that damaged the controlled character recently, the current auto
+  /// target, and whether an explicit movement command suppressed auto-attack
+  /// until the next hit. Matches the original controlled-character
+  /// auto-defense when no attack order was clicked.
+  std::map<std::string, double> recent_hostile_attackers;
+  std::string auto_retaliate_target;
+  bool auto_retaliate_suppressed = false;
+  constexpr double kAutoRetaliateWindow = 5.0;
   double controlled_health = 100.0;
   constexpr double controlled_max_health = 100.0;
   double controlled_attack_cooldown = 0.0;
@@ -4637,12 +4646,27 @@ void run_interactive_event_loop(Context& ctx) {
             for (auto& entry : follower_attack_cooldowns) {
               entry.second = std::max(0.0, entry.second - dt);
             }
+            for (auto it = recent_hostile_attackers.begin();
+                 it != recent_hostile_attackers.end();) {
+              it->second -= dt;
+              if (it->second <= 0.0) {
+                it = recent_hostile_attackers.erase(it);
+              } else {
+                ++it;
+              }
+            }
+            const bool player_move_input =
+                std::abs(move_forward) > 1e-6 || std::abs(move_side) > 1e-6;
+            if (player_move_input && !ctx.player_body.action_locks_movement) {
+              // A movement command drops auto-retaliation until the next hit;
+              // it also cancels any current attack order below.
+              auto_retaliate_suppressed = true;
+              auto_retaliate_target.clear();
+            }
             // Movement command (Drive) cancels the active Attack command:
             // the current swing blends out instead of snapping, its not-yet-
             // landed impact is dropped, and the target id is retained for a
             // few seconds so moving near it strafes/circles while facing it.
-            const bool player_move_input =
-                std::abs(move_forward) > 1e-6 || std::abs(move_side) > 1e-6;
             if (player_move_input && !ctx.player_body.action_locks_movement &&
                 !combat_target_tag.empty()) {
               const std::string cancelled_target = combat_target_tag;
@@ -4723,6 +4747,21 @@ void run_interactive_event_loop(Context& ctx) {
                   continue;
                 }
                 apply_damage_to_controlled(attack.attacker, attack.damage);
+                const std::string attacker_tag = lower_text(attack.attacker);
+                recent_hostile_attackers[attacker_tag] = kAutoRetaliateWindow;
+                if (!player_move_input) {
+                  auto_retaliate_suppressed = false;
+                  if (auto_retaliate_target.empty()) {
+                    for (auto& object : ctx.area.objects) {
+                      if (object.kind == "creature" && object.tag.has_value() &&
+                          lower_text(*object.tag) == attacker_tag &&
+                          object.active && is_hostile_object(object)) {
+                        auto_retaliate_target = attacker_tag;
+                        break;
+                      }
+                    }
+                  }
+                }
               } else {
                 dao::world::AreaObject* target = nullptr;
                 for (auto& object : ctx.area.objects) {
@@ -4747,6 +4786,72 @@ void run_interactive_event_loop(Context& ctx) {
                   }
                 }
               }
+            }
+            // Auto-retaliation: keep the current auto target if it is still
+            // an active hostile, otherwise fall back to a recently attacking
+            // hostile nearby. A movement command suppressed auto-retaliation
+            // until the controlled character is hit again.
+            if (!auto_retaliate_target.empty()) {
+              bool alive = false;
+              for (auto& object : ctx.area.objects) {
+                if (object.kind == "creature" && object.tag.has_value() &&
+                    lower_text(*object.tag) == auto_retaliate_target && object.active &&
+                    is_hostile_object(object) &&
+                    !(object.max_health.has_value() &&
+                      object.max_health.value_or(0) > 0 && object.health.value_or(0) <= 0)) {
+                  alive = true;
+                  break;
+                }
+              }
+              if (!alive) {
+                auto_retaliate_target.clear();
+              }
+            }
+            if (auto_retaliate_target.empty() && !auto_retaliate_suppressed &&
+                controlled_health > 0.0 && party_in_combat) {
+              double best_distance = kCombatStanceRange;
+              for (const auto& [recent_tag, ttl] : recent_hostile_attackers) {
+                (void)ttl;
+                for (auto& object : ctx.area.objects) {
+                  if (object.kind != "creature" || !object.tag.has_value() ||
+                      lower_text(*object.tag) != recent_tag || !object.active ||
+                      !is_hostile_object(object) ||
+                      (object.max_health.has_value() &&
+                       object.max_health.value_or(0) > 0 &&
+                       object.health.value_or(0) <= 0)) {
+                    continue;
+                  }
+                  const double distance =
+                      std::hypot(object.position[0] - ctx.player_x,
+                                 object.position[1] - ctx.player_y);
+                  if (distance <= best_distance) {
+                    best_distance = distance;
+                    auto_retaliate_target = recent_tag;
+                  }
+                  break;
+                }
+              }
+            }
+            if (!auto_retaliate_target.empty() && combat_target_tag.empty() &&
+                controlled_health > 0.0 && party_in_combat && !player_move_input &&
+                !ctx.player_body.action_locks_movement) {
+              double distance = 0.0;
+              for (auto& object : ctx.area.objects) {
+                if (object.kind == "creature" && object.tag.has_value() &&
+                    lower_text(*object.tag) == auto_retaliate_target) {
+                  distance =
+                      std::hypot(object.position[0] - ctx.player_x,
+                                 object.position[1] - ctx.player_y);
+                  break;
+                }
+              }
+              combat_target_tag = auto_retaliate_target;
+              target_lock_tag.clear();
+              target_lock_remaining = 0.0;
+              std::printf("combat: %s auto-retaliates against %s distance=%.2f\n",
+                          controlled_name().c_str(), auto_retaliate_target.c_str(),
+                          distance);
+              std::fflush(stdout);
             }
             constexpr double kMeleeReach = 1.8;
             if (!combat_target_tag.empty()) {

@@ -16,7 +16,7 @@ placed speaker's dialogue, and script-driven followers join the active party and
 follow the hero in the area (`PlotState.followers`). Saves are portable under
 `<repo>/saves`.
 
-Recent milestone (phases 89–125): runtime script state, template health and
+Recent milestone (phases 89–126): runtime script state, template health and
 hostility, formation tables and controlled-member switching (`F1`–`F4`),
 nav-pathed former-hero following, provisional melee targeting/contact combat,
 the Highever larder cook/servant/dog-sniff hooks, state-clip door animation,
@@ -76,7 +76,11 @@ rates (1.287 / 1.75). Phase 125 cancels the controlled attack on movement
 input with a short crossfade (dropping unlanded impacts), retains a 3 s
 target lock and strafes/circles the locked target while facing it using the
 six `combat_movement.anb` directional clips and personal-space range from
-`apr_base` 10066.
+`apr_base` 10066. Phase 126 adds damage-triggered auto-retaliation: when a
+hostile hits the controlled character without a click order, the attacker is
+auto-targeted (5 s recent-attacker window, next attacker on death) and
+fought through the normal attack order/approach/swing path, with movement
+suppressing auto-retaliation until the next hit.
 `515 passed, 20 skipped` Python tests; 51/51 ctest.
 The larder dog quest now completes end to end (phase 111): cook agreement
 moves the servants through the scripted command queue and chore animations,
@@ -102,7 +106,8 @@ implementation checklist are documented in
 `docs/native/phase-122-hit-reaction-overlay-and-chase-fallback.md`,
 `docs/native/phase-123-weapon-sheathe-and-grip.md`,
 `docs/native/phase-124-stationary-draw-and-combat-speed.md`,
-`docs/native/phase-125-attack-cancel-and-target-lock.md` and
+`docs/native/phase-125-attack-cancel-and-target-lock.md`,
+`docs/native/phase-126-auto-retaliation.md` and
 `docs/reverse-engineering/phase-113-combat-equipment-animations.md`,
 `docs/reverse-engineering/phase-114-hostile-ai-chase.md`,
 `docs/reverse-engineering/phase-117-hit-reaction-overlay.md`,
@@ -112,7 +117,8 @@ implementation checklist are documented in
 `docs/reverse-engineering/phase-122-partial-overlay-and-chase-fallback.md`,
 `docs/reverse-engineering/phase-123-weapon-sheathe-and-grip.md`,
 `docs/reverse-engineering/phase-124-stationary-draw-and-combat-speed.md`,
-`docs/reverse-engineering/phase-125-attack-cancel-and-target-lock.md`
+`docs/reverse-engineering/phase-125-attack-cancel-and-target-lock.md`,
+`docs/reverse-engineering/phase-126-auto-retaliation.md`
 (one-shot start gate
 `DestroyObject`, removed-companion body cleanup, door action-result states;
 gameplay weapons, attack/death clips, hostile chase, follower swings,
@@ -385,7 +391,8 @@ pause menu) and remain documented in the phase files.
    sheathed/drawn node switching with enter/exit events and grip poses; phase
    124 stops movement during draw/sheath clips and applies apr_base combat
    movement speeds/rates; phase 125 cancels attacks on movement with a blend
-   and strafes around a retained target lock): replace
+   and strafes around a retained target lock; phase 126 auto-retaliates
+   against a hostile that damages the controlled character): replace
    provisional contact damage/health with engine weapon/defense formulas and
    saved player stats, line-of-sight/room perception, per-hostile collision
    capsules, combat-mode UI health bars and script VM combat state, then
@@ -478,7 +485,9 @@ and next checks. Additional open items:
   translation during draw/sheath full-body clips and uses apr_base combat
   movement speeds/rates in stance; phase 125 cancels attacks on move input
   with a short pose blend, drops unlanded impacts and strafes/circles a
-  retained target lock for a few seconds. Still
+  retained target lock for a few seconds; phase 126 auto-retaliates against
+  a hostile that hits the controlled character (5 s recent-attacker window,
+  next attacker on death; movement suppresses until the next hit). Still
   open: engine weapon/defense damage and attack rolls, miss/evade/block
   results, saved player health, combat UI and script VM combat state,
   followed by a true parallel upper-body overlay layer, follower target
