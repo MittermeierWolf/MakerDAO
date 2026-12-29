@@ -411,6 +411,7 @@ void run_interactive_event_loop(Context& ctx) {
   constexpr double controlled_max_health = 100.0;
   double controlled_attack_cooldown = 0.0;
   std::map<std::string, double> hostile_attack_cooldowns;
+  std::map<std::string, double> follower_attack_cooldowns;
   bool combat_defeat_logged = false;
   struct HostileChaseState {
     std::vector<std::array<double, 2>> path;
@@ -4207,8 +4208,74 @@ void run_interactive_event_loop(Context& ctx) {
           // clear their active flag and body.
           if (!ctx.dialogue.active() && !ctx.dialogue_cut_active &&
               !ctx.dialogue_camera_active && !ctx.script_cut_playback && !ctx.cut_playback) {
+            // Shared melee damage resolution: apply integer damage, log the
+            // health change, and on death play the fall/hide + death event.
+            // Used by the controlled attacker and follower auto-attacks.
+            const auto finalize_creature_death = [&](dao::world::AreaObject& target,
+                                                     const std::string& dead_tag) {
+              target.active = false;
+              target.health = 0;
+              if (!target.max_health.has_value() || target.max_health.value_or(0) <= 0) {
+                target.max_health = std::max(1, target.max_health.value_or(1));
+              }
+              // Death animation fallback: hide immediately if no die clip.
+              if (!trigger_death_animation(dead_tag)) {
+                for (auto& body : ctx.animated_actors) {
+                  if (body != nullptr && !body->equip_weapon_model &&
+                      lower_text(body->source_tag) == dead_tag) {
+                    body->dead = true;
+                    body->cut_actor_visible = false;
+                  }
+                }
+              }
+              if (ctx.script_objects != nullptr) {
+                for (auto& object : *ctx.script_objects) {
+                  if (lower_text(object.tag) == dead_tag) {
+                    object.alive = false;
+                    object.active = false;
+                    break;
+                  }
+                }
+              }
+              // EVENT_TYPE_DEATH (4): the target's own event script owns
+              // corpse cleanup and, for the larder rats, the area event that
+              // reports its team wiped out.
+              const std::string event_script = resolve_event_script(dead_tag);
+              if (!event_script.empty()) {
+                dao::content::GameEvent death_event;
+                death_event.kind = "death";
+                death_event.type_id = 4;  // EVENT_TYPE_DEATH
+                death_event.creator =
+                    dao::content::ObjectRef{ctx.player_template, "creature"};
+                death_event.objects.push_back(
+                    dao::content::ObjectRef{dead_tag, "creature"});
+                (void)run_script_event(event_script, dead_tag, death_event);
+              }
+            };
+            const auto apply_creature_damage = [&](dao::world::AreaObject& target,
+                                                   const std::string& attacker_name,
+                                                   int damage) -> bool {
+              const std::string target_tag = lower_text(target.tag.value_or(""));
+              const int max_hp = std::max(1, target.max_health.value_or(1));
+              const int before = target.health.value_or(max_hp);
+              const int after = std::max(0, before - damage);
+              target.max_health = max_hp;
+              target.health = after;
+              const bool dead = after <= 0;
+              std::printf("combat: %s hits %s for %d damage (health %d/%d%s)\n",
+                          attacker_name.c_str(), target_tag.c_str(), damage, after, max_hp,
+                          dead ? " dead" : "");
+              std::fflush(stdout);
+              if (dead) {
+                finalize_creature_death(target, target_tag);
+              }
+              return dead;
+            };
             controlled_attack_cooldown = std::max(0.0, controlled_attack_cooldown - dt);
             for (auto& entry : hostile_attack_cooldowns) {
+              entry.second = std::max(0.0, entry.second - dt);
+            }
+            for (auto& entry : follower_attack_cooldowns) {
               entry.second = std::max(0.0, entry.second - dt);
             }
             constexpr double kMeleeReach = 1.8;
@@ -4291,60 +4358,87 @@ void run_interactive_event_loop(Context& ctx) {
                   }
                   const double attack_anim = trigger_attack_animation(
                       ctx.controlled_tag.empty() ? std::string() : ctx.controlled_tag);
-                  const int max_hp = std::max(1, target->max_health.value_or(1));
-                  const int before = target->health.value_or(max_hp);
-                  const int after = std::max(0, before - 1);
-                  target->max_health = max_hp;
-                  target->health = after;
                   controlled_attack_cooldown = std::max(1.2, attack_anim);
-                  const bool dead = after <= 0;
-                  std::printf(
-                      "combat: %s hits %s for 1 damage (health %d/%d%s)\n",
-                      controlled_name().c_str(), combat_target_tag.c_str(), after, max_hp,
-                      dead ? " dead" : "");
-                  std::fflush(stdout);
+                  const bool dead = apply_creature_damage(*target, controlled_name(), 1);
                   if (dead) {
-                    const std::string dead_tag = combat_target_tag;
-                    target->active = false;
-                    target->health = 0;
-                    if (!target->max_health.has_value() || target->max_health.value_or(0) <= 0) {
-                      target->max_health = max_hp;
-                    }
-                    // Death animation fallback: hide immediately if no die clip.
-                    if (!trigger_death_animation(dead_tag)) {
-                      for (auto& body : ctx.animated_actors) {
-                        if (body != nullptr && !body->equip_weapon_model &&
-                            lower_text(body->source_tag) == dead_tag) {
-                          body->dead = true;
-                          body->cut_actor_visible = false;
-                        }
-                      }
-                    }
-                    if (ctx.script_objects != nullptr) {
-                      for (auto& object : *ctx.script_objects) {
-                        if (lower_text(object.tag) == dead_tag) {
-                          object.alive = false;
-                          object.active = false;
-                          break;
-                        }
-                      }
-                    }
-                    // EVENT_TYPE_DEATH (4): the target's own event script owns
-                    // corpse cleanup and, for the larder rats, the area event
-                    // that reports its team wiped out.
-                    const std::string event_script = resolve_event_script(dead_tag);
-                    if (!event_script.empty()) {
-                      dao::content::GameEvent death_event;
-                      death_event.kind = "death";
-                      death_event.type_id = 4;  // EVENT_TYPE_DEATH
-                      death_event.creator =
-                          dao::content::ObjectRef{ctx.player_template, "creature"};
-                      death_event.objects.push_back(
-                          dao::content::ObjectRef{dead_tag, "creature"});
-                      (void)run_script_event(event_script, dead_tag, death_event);
-                    }
                     combat_target_tag.clear();
                   }
+                }
+              }
+            }
+            // Follower auto-attack: non-controlled party companions swing at
+            // the nearest hostile creature in melee reach on their own cooldown.
+            {
+              std::vector<std::string> companion_tags;
+              if (!ctx.active_party.empty()) {
+                for (std::size_t index = 1; index < ctx.active_party.size(); ++index) {
+                  companion_tags.push_back(lower_text(ctx.active_party[index].first));
+                }
+              } else {
+                companion_tags = sorted_follower_tags();
+              }
+              const std::string hero_tag = lower_text(ctx.player_template);
+              const std::string controlled_tag = lower_text(ctx.controlled_tag);
+              for (const auto& companion_tag : companion_tags) {
+                if (companion_tag.empty() || companion_tag == hero_tag ||
+                    companion_tag == controlled_tag) {
+                  continue;
+                }
+                double& cooldown = follower_attack_cooldowns[companion_tag];
+                if (cooldown > 0.0) {
+                  continue;
+                }
+                ActorBody* body = find_actor_body(companion_tag);
+                if (body == nullptr || body->dead) {
+                  continue;
+                }
+                dao::world::AreaObject* follower_object = nullptr;
+                for (auto& object : ctx.area.objects) {
+                  if (object.kind == "creature" && object.tag.has_value() &&
+                      lower_text(*object.tag) == companion_tag) {
+                    follower_object = &object;
+                    break;
+                  }
+                }
+                if (follower_object == nullptr) {
+                  continue;
+                }
+                dao::world::AreaObject* target = nullptr;
+                double best_distance = kMeleeReach;
+                for (auto& object : ctx.area.objects) {
+                  if (object.kind != "creature" || !object.tag.has_value() ||
+                      !is_hostile_object(object)) {
+                    continue;
+                  }
+                  const double distance =
+                      std::hypot(object.position[0] - follower_object->position[0],
+                                 object.position[1] - follower_object->position[1]);
+                  if (distance <= best_distance) {
+                    best_distance = distance;
+                    target = &object;
+                  }
+                }
+                if (target == nullptr) {
+                  continue;
+                }
+                if (best_distance > 1e-4) {
+                  const double face_x = target->position[0] - follower_object->position[0];
+                  const double face_y = target->position[1] - follower_object->position[1];
+                  const double yaw = std::atan2(-face_x, face_y);
+                  const double half_yaw = 0.5 * yaw;
+                  follower_object->orientation = {0.0, 0.0, std::sin(half_yaw),
+                                                  std::cos(half_yaw)};
+                  body->home_world = Mat4::multiply(
+                      y_up_to_z_up(),
+                      dao::render::placement_matrix(follower_object->position,
+                                                    follower_object->orientation));
+                  body->world = body->home_world;
+                }
+                const double attack_anim = trigger_attack_animation(companion_tag);
+                cooldown = std::max(1.2, attack_anim);
+                const bool dead = apply_creature_damage(*target, companion_tag, 1);
+                if (dead && lower_text(target->tag.value_or("")) == combat_target_tag) {
+                  combat_target_tag.clear();
                 }
               }
             }

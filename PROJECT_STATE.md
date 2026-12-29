@@ -16,7 +16,7 @@ placed speaker's dialogue, and script-driven followers join the active party and
 follow the hero in the area (`PlotState.followers`). Saves are portable under
 `<repo>/saves`.
 
-Recent milestone (phases 89–114): runtime script state, template health and
+Recent milestone (phases 89–115): runtime script state, template health and
 hostility, formation tables and controlled-member switching (`F1`–`F4`),
 nav-pathed former-hero following, provisional melee targeting/contact combat,
 the Highever larder cook/servant/dog-sniff hooks, state-clip door animation,
@@ -49,7 +49,8 @@ hero, followers and area creatures, `bitm_base.gda` weapon-set selection
 OW/WS/TW/DW/Bow/Cbow/Staff, one-shot attack swings and death falls from the
 shipped `.anb` trees with crossfades), and hostile AI aggro/nav chase plus
 attack facing (phase 114: 22 m perception, nav-grid A* pathing, combat
-movement walk/run clips and enemy orientation toward the controlled character).
+movement walk/run clips and enemy orientation toward the controlled character),
+and follower reach auto-attacks sharing the melee damage/death path (phase 115).
 `514 passed, 18 skipped` Python tests; 51/51 ctest.
 The larder dog quest now completes end to end (phase 111): cook agreement
 moves the servants through the scripted command queue and chore animations,
@@ -64,11 +65,12 @@ implementation checklist are documented in
 `docs/native/phase-111-larder-dog-quest-completion.md`,
 `docs/native/phase-112-gilmore-trigger-and-leave.md`,
 `docs/native/phase-113-combat-equipment-animations.md`,
-`docs/native/phase-114-hostile-ai-chase.md` and
+`docs/native/phase-114-hostile-ai-chase.md`,
+`docs/native/phase-115-follower-auto-attack.md` and
 `docs/reverse-engineering/phase-113-combat-equipment-animations.md`,
 `docs/reverse-engineering/phase-114-hostile-ai-chase.md` (one-shot start gate
 `DestroyObject`, removed-companion body cleanup, door action-result states;
-gameplay weapons, attack/death clips and hostile chase).
+gameplay weapons, attack/death clips, hostile chase and follower swings).
 
 Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
@@ -327,12 +329,12 @@ pause menu) and remain documented in the phase files.
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
    click-to-attack and auto-approach; phase 113 visible weapons and
-   attack/death animations; phase 114 hostile aggro/nav chase): replace
-   provisional contact damage/health with engine weapon/defense formulas and
-   saved player stats, follower auto-attack, attack impact timing/hit
-   reactions, drawn/sheathed combat-ready stance transitions, per-hostile
-   capsules/line-of-sight perception, combat-mode UI health bars and script VM
-   combat state, then loot/body bags.
+   attack/death animations; phase 114 hostile aggro/nav chase; phase 115
+   follower auto-attack): replace provisional contact damage/health with
+   engine weapon/defense formulas and saved player stats, attack impact
+   timing/hit reactions, drawn/sheathed combat-ready stance transitions,
+   per-hostile capsules/line-of-sight perception, combat-mode UI health bars
+   and script VM combat state, then loot/body bags.
 2. Follower polish follow-ups: automatic `FlipFormationSide` on click-move,
    actor-capsule avoidance between the former hero and companions, and dynamic
    nav-grid updates for doors; persist the selected controlled character
@@ -408,11 +410,12 @@ and next checks. Additional open items:
   adds gameplay equipment weapons (UTC `Equip_ItemList` -> main/offhand meshes
   on `Prop01`/`Prop02`) and one-shot attack/death animations from the shipped
   `.anb` trees. Phase 114 adds hostile aggro/nav-grid chase with combat
-  movement clips and attack facing. Still open:
-  engine weapon/defense damage and attack rolls, follower auto-attack,
+  movement clips and attack facing; phase 115 adds follower reach
+  auto-attacks sharing the melee damage/death helper. Still open:
+  engine weapon/defense damage and attack rolls,
   saved player health, combat UI and script VM combat state, followed by
-  combat-ready/drawn weapon stances, hit reactions and line-of-sight/room
-  perception;
+  combat-ready/drawn weapon stances, hit reactions, follower target
+  selection/chase and line-of-sight/room perception;
   dog naming popup/follower insertion/rat-fight start and scripted chore
   command playback remain open. Saves written before phase 84 have no pool-member field and cannot
   restore a follower until re-saved after recruitment. Trigger
@@ -437,11 +440,12 @@ and next checks. Additional open items:
 - Combat/equipment: phase 113 attaches equipped main/offhand weapons to
   `Prop01`/`Prop02` and plays `OW/WS/TW/DW`/unarmed/rat attack and death clips
   (death falls play once, then hide the body). Phase 114 adds hostile
-  aggro/nav-grid chase and target facing. Weapon socket placement in the
-  unarmed idle clip keeps the weapon at hip/back; a drawn/sheathed stance,
-  attack impact timing, hit reactions, follower auto-attack, line-of-sight
-  perception, per-hostile collision capsules and engine damage formulas
-  remain open.
+  aggro/nav-grid chase and target facing; phase 115 adds follower reach
+  auto-attacks and shared damage/death finalization. Weapon socket placement in
+  the unarmed idle clip keeps the weapon at hip/back; a drawn/sheathed stance,
+  attack impact timing, hit reactions, follower target selection/chase,
+  line-of-sight perception, per-hostile collision capsules and engine damage
+  formulas remain open.
 - Gameplay labels: Dalish/City intro cuts and opening talks are wired (phase
   59); non-cut `HasVO` from the VO bank is not read; participant ambient pattern
   restore, facial/lipsync participant state and action-clip continuity across
