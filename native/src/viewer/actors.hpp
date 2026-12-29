@@ -336,6 +336,8 @@ namespace dao::viewer {
     /// cache; each actor keeps its own phase, tint and bone palette.
     struct ActorBody {
     bool active = false;
+    /// Runtime `SetObjectActive` state: inactive/destroyed creatures are not drawn.
+    bool actor_active = true;
     Accumulator geometry;
     std::vector<dao::render::MeshData> live;
     std::vector<dao::render::DrawItem> items;
@@ -1137,7 +1139,8 @@ namespace dao::viewer {
     void draw(dao::render::Backend& backend, const Mat4& view_projection,
               bool hover_glow_enabled = false, bool hover_glow_hostile = false,
               const std::array<double, 3>& eye_render = {0.0, 0.0, 0.0}) {
-      if (!active || live.size() != items.size() || !cut_actor_visible || dead) {
+      if (!active || live.size() != items.size() || !cut_actor_visible || dead ||
+          !actor_active) {
         return;
       }
       const Mat4 combined = Mat4::multiply(view_projection, world);

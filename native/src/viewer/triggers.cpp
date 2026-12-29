@@ -117,7 +117,9 @@ TriggerFireResult fire_trigger_volume(
     const dao::world::TriggerVolume& volume, std::string_view area_name,
     const std::string& hero_tag, const std::shared_ptr<dao::content::PlotState>& plots,
     std::map<std::string, dao::content::VariableValue>* module_variables,
-    std::vector<dao::content::ObjectState>* script_objects, dao::content::GameState* script_state) {
+    std::vector<dao::content::ObjectState>* script_objects,
+    dao::content::GameState* script_state,
+    dao::content::ScriptRequestQueue* script_requests) {
   TriggerFireResult fired;
   const auto& object = area.objects[volume.object_index];
   try {
@@ -156,6 +158,9 @@ TriggerFireResult fire_trigger_volume(
     }
     if (script_state != nullptr) {
       *script_state = game_state;
+    }
+    if (script_requests != nullptr) {
+      script_requests->append(run.result);
     }
     std::printf(
         "    event trigger_enter script %s instructions %zu halted %s decisions %zu writes %zu "

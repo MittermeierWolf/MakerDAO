@@ -999,6 +999,8 @@ void test_request_queue_appends_all_request_kinds() {
   ExecutionResult result;
   result.popups.push_back(PopupRequest{362390, 2, ObjectRef{"dog", "creature"}, 1, 0});
   result.placeable_states.push_back(PlaceableStateRequest{ObjectRef{"door", "placeable"}, 1});
+  result.destroy_objects.push_back(
+      dao::content::DestroyObjectRequest{ObjectRef{"gate", "trigger"}});
   result.set_names.push_back(SetNameRequest{ObjectRef{"dog", "creature"}, "Barky"});
   result.object_active_requests.push_back(ObjectActiveRequest{ObjectRef{"rat", "creature"}, 1, 0, 0});
   SignalEventRequest signal;
@@ -1012,6 +1014,7 @@ void test_request_queue_appends_all_request_kinds() {
   queue.append(result);
   CHECK(queue.popups.size() == 1);
   CHECK(queue.placeable_states.size() == 1);
+  CHECK(queue.destroy_objects.size() == 1);
   CHECK(queue.set_names.size() == 1);
   CHECK(queue.object_active_requests.size() == 1);
   CHECK(queue.signals.size() == 1);

@@ -586,6 +586,8 @@ void ScriptRequestQueue::append(const ExecutionResult& result) {
   placeable_action_results.insert(placeable_action_results.end(),
                                   result.placeable_action_results.begin(),
                                   result.placeable_action_results.end());
+  destroy_objects.insert(destroy_objects.end(), result.destroy_objects.begin(),
+                         result.destroy_objects.end());
   set_names.insert(set_names.end(), result.set_names.begin(), result.set_names.end());
   object_active_requests.insert(object_active_requests.end(),
                                 result.object_active_requests.begin(),
@@ -606,6 +608,7 @@ void ScriptRequestQueue::append(ScriptRequestQueue&& other) {
   move_into(command_clear_requests, other.command_clear_requests);
   move_into(placeable_states, other.placeable_states);
   move_into(placeable_action_results, other.placeable_action_results);
+  move_into(destroy_objects, other.destroy_objects);
   move_into(set_names, other.set_names);
   move_into(object_active_requests, other.object_active_requests);
   move_into(signals, other.signals);
@@ -614,8 +617,9 @@ void ScriptRequestQueue::append(ScriptRequestQueue&& other) {
 
 bool ScriptRequestQueue::empty() const {
   return popups.empty() && command_requests.empty() && command_clear_requests.empty() &&
-         placeable_states.empty() && placeable_action_results.empty() && set_names.empty() &&
-         object_active_requests.empty() && signals.empty() && handle_events.empty();
+         placeable_states.empty() && placeable_action_results.empty() &&
+         destroy_objects.empty() && set_names.empty() && object_active_requests.empty() &&
+         signals.empty() && handle_events.empty();
 }
 
 VariableValue VariableValue::from_int(std::int64_t value) {
@@ -1863,6 +1867,27 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     request.update_state = as_int(argument(2)) != 0;
     request.variation = as_int(argument(3)) != 0;
     result_.placeable_action_results.push_back(std::move(request));
+    return make_int(0);
+  }
+  if (routine == kDestroyObject) {
+    DestroyObjectRequest request;
+    if (arguments.size() > 0 && arguments[0].kind == ValueKind::object) {
+      request.object = arguments[0].object;
+    }
+    if (!request.object.tag.empty()) {
+      const std::string tag = request.object.tag;
+      const auto entry = objects_.find(tag);
+      if (entry != objects_.end()) {
+        entry->second.active = false;
+      }
+      for (auto& object : object_list_) {
+        if (object.tag == tag) {
+          object.active = false;
+          break;
+        }
+      }
+      result_.destroy_objects.push_back(std::move(request));
+    }
     return make_int(0);
   }
   if (routine == kSetName) {

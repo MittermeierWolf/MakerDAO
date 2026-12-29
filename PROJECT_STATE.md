@@ -52,8 +52,10 @@ scripted fight. Real combat formulas/animations are the next open gameplay
 work. The shipped script chain, popup/event conventions, VM gaps, and
 implementation checklist are documented in
 `docs/native/phase-110-larder-dog-quest-findings.md`,
-`docs/reverse-engineering/phase-110-larder-dog-quest-script-chain.md`, and
-`docs/native/phase-111-larder-dog-quest-completion.md`.
+`docs/reverse-engineering/phase-110-larder-dog-quest-script-chain.md`,
+`docs/native/phase-111-larder-dog-quest-completion.md`, and
+`docs/native/phase-112-gilmore-trigger-and-leave.md` (one-shot start gate
+`DestroyObject`, removed-companion body cleanup, door action-result states).
 
 Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in

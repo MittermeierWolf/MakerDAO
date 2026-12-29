@@ -1041,6 +1041,25 @@ void run_interactive_event_loop(Context& ctx) {
 
   const auto drain_script_requests = [&]() {
     auto& queue = ctx.pending_script_requests;
+    const auto set_door_open_state = [&](auto& door, bool wanted_open) {
+      if (wanted_open == door.open) {
+        return;
+      }
+      door.open = wanted_open;
+      door.moving = true;
+      door.clip_time = 0.0;
+      if (ctx.walk_body && ctx.walk_body->world) {
+        if (door.open) {
+          for (const auto id : door.collision_bodies) {
+            ctx.walk_body->world->remove_body(id);
+          }
+          door.collision_bodies.clear();
+        } else if (door.collision_bodies.empty()) {
+          door.collision_bodies = dao::physics::add_placeable_collision_bodies(
+              *ctx.walk_body->world, door.collision, false);
+        }
+      }
+    };
     for (const auto& request : queue.placeable_states) {
       const std::string tag = lower_text(request.placeable.tag);
       for (auto& door : ctx.doors) {
@@ -1051,22 +1070,7 @@ void run_interactive_event_loop(Context& ctx) {
         const bool wanted_locked = request.state == 1;
         door.locked = wanted_locked;
         door.useable = request.state < 3;
-        if (wanted_open != door.open) {
-          door.open = wanted_open;
-          door.moving = true;
-          door.clip_time = 0.0;
-          if (ctx.walk_body && ctx.walk_body->world) {
-            if (door.open) {
-              for (const auto id : door.collision_bodies) {
-                ctx.walk_body->world->remove_body(id);
-              }
-              door.collision_bodies.clear();
-            } else if (door.collision_bodies.empty()) {
-              door.collision_bodies = dao::physics::add_placeable_collision_bodies(
-                  *ctx.walk_body->world, door.collision, false);
-            }
-          }
-        }
+        set_door_open_state(door, wanted_open);
         std::printf("door %s state=%d open=%d locked=%d\n", door.tag.c_str(), request.state,
                     door.open ? 1 : 0, door.locked ? 1 : 0);
         std::fflush(stdout);
@@ -1081,26 +1085,64 @@ void run_interactive_event_loop(Context& ctx) {
         if (lower_text(door.tag) != tag) {
           continue;
         }
-        // StateCnt_Door: from Closed_Locked (state 1), action 3 resolves to
-        // Closed_Unlocked (state 0); that is what the larder area script fires
-        // when the last team-25 rat dies.
-        const bool was_locked = door.locked;
-        if (request.action_id == 3 && request.update_state && was_locked && !door.open) {
-          door.locked = false;
-          door.useable = true;
-          std::printf("door %s action=%d state=0 open=%d locked=%d\n", door.tag.c_str(),
-                      request.action_id, door.open ? 1 : 0, door.locked ? 1 : 0);
-          std::fflush(stdout);
-        } else {
-          std::printf("door %s action=%d state unchanged open=%d locked=%d\n",
-                      door.tag.c_str(), request.action_id, door.open ? 1 : 0,
-                      door.locked ? 1 : 0);
-          std::fflush(stdout);
+        // StateCnt_Door: Closed_Locked + action 3 -> Closed_Unlocked;
+        // Closed_Unlocked + action 1 -> Open; Open/Open_2 + action 2 -> Closed_Unlocked.
+        const int current_state = door.locked ? 1 : (door.open ? 2 : 0);
+        bool changed = false;
+        int next_state = current_state;
+        if (request.update_state) {
+          if (request.action_id == 3 && current_state == 1) {
+            door.locked = false;
+            door.useable = true;
+            next_state = 0;
+            changed = true;
+          } else if (request.action_id == 1 && current_state == 0 && !door.locked) {
+            door.useable = true;
+            set_door_open_state(door, true);
+            next_state = request.variation ? 4 : 2;
+            changed = true;
+          } else if (request.action_id == 2 && (current_state == 2 || current_state == 4)) {
+            set_door_open_state(door, false);
+            next_state = 0;
+            changed = true;
+          }
         }
+        std::printf("door %s action=%d state=%d open=%d locked=%d%s\n", door.tag.c_str(),
+                    request.action_id, next_state, door.open ? 1 : 0, door.locked ? 1 : 0,
+                    changed ? "" : " (unchanged)");
+        std::fflush(stdout);
         break;
       }
     }
     queue.placeable_action_results.clear();
+
+    for (const auto& request : queue.destroy_objects) {
+      const std::string tag = lower_text(request.object.tag);
+      if (tag.empty()) {
+        continue;
+      }
+      for (auto& object : ctx.area.objects) {
+        if (object.tag.has_value() && lower_text(*object.tag) == tag) {
+          object.active = false;
+        }
+      }
+      if (ctx.script_objects != nullptr) {
+        for (auto& object : *ctx.script_objects) {
+          if (lower_text(object.tag) == tag) {
+            object.active = false;
+            break;
+          }
+        }
+      }
+      for (auto& body : ctx.animated_actors) {
+        if (body != nullptr && lower_text(body->source_tag) == tag) {
+          body->actor_active = false;
+        }
+      }
+      std::printf("script: DestroyObject %s\n", tag.c_str());
+      std::fflush(stdout);
+    }
+    queue.destroy_objects.clear();
 
     for (const auto& request : queue.set_names) {
       if (lower_text(request.object.tag) == "gen00fl_dog" && !request.name.empty() &&
@@ -1124,6 +1166,11 @@ void run_interactive_event_loop(Context& ctx) {
           if (lower_text(object.tag) == tag) {
             object.active = request.active != 0;
           }
+        }
+      }
+      for (auto& body : ctx.animated_actors) {
+        if (body != nullptr && lower_text(body->source_tag) == tag) {
+          body->actor_active = request.active != 0;
         }
       }
       std::printf("script: SetObjectActive %s=%d\n", tag.c_str(), request.active);
@@ -3306,8 +3353,8 @@ void run_interactive_event_loop(Context& ctx) {
           // Companions the running scripts put into the party follow the hero
           // in the area: keep each follower body about two metres behind the
           // player instead of staying frozen at its placed spot.
-          if (ctx.plot_state != nullptr && !ctx.plot_state->followers.empty() &&
-              !ctx.dialogue_cut_active && !ctx.script_cut_playback) {
+          if (ctx.plot_state != nullptr && !ctx.dialogue_cut_active &&
+              !ctx.script_cut_playback) {
             const auto load_follower_clip =
                 [&](const char* name) -> const dao::world::Animation* {
               auto cached = ctx.idle_cache.find(name);
@@ -3338,7 +3385,35 @@ void run_interactive_event_loop(Context& ctx) {
                 continue;
               }
               const std::string tag = lower_text(body->source_tag);
-              if (tag == hero_tag || ctx.plot_state->followers.count(tag) == 0) {
+              if (tag == hero_tag) {
+                continue;
+              }
+              if (ctx.plot_state->followers.count(tag) == 0) {
+                // A companion removed from the party while following must not
+                // keep looping the walk/run clip after the follower loop stops
+                // updating it (Gilmore leaving after the post-rats talk).
+                if (body->follower_clips_initialized) {
+                  body->follower_clips_initialized = false;
+                  body->follower_running = false;
+                  body->follower_moving = false;
+                  if (body->idle_clip != nullptr && body->clip != body->idle_clip) {
+                    body->switch_animation_clip(body->idle_clip, 1.0);
+                  }
+                  const auto nav_it = follower_nav.find(body.get());
+                  if (nav_it != follower_nav.end()) {
+                    nav_it->second.path.clear();
+                    nav_it->second.next_waypoint = 0;
+                    nav_it->second.repath_timer = 0.0;
+                    nav_it->second.has_planned_goal = false;
+                    nav_it->second.stuck_timer = 0.0;
+                    nav_it->second.blocked_cooldown = 0.0;
+                  }
+                  if (std::getenv("DAO_FOLLOWER_DEBUG") != nullptr) {
+                    std::printf("follower %s left party; idle clip restored\n",
+                                tag.c_str());
+                    std::fflush(stdout);
+                  }
+                }
                 continue;
               }
               for (auto& object : ctx.area.objects) {
@@ -3932,7 +4007,8 @@ void run_interactive_event_loop(Context& ctx) {
                   auto fired = fire_trigger_volume(
                       ctx.manager, ctx.area, ctx.trigger_volumes[index],
                       ctx.area.tag.value_or(ctx.area_name), ctx.player_template, ctx.plot_state,
-                      &ctx.module_variables, ctx.script_objects, ctx.script_state);
+                      &ctx.module_variables, ctx.script_objects, ctx.script_state,
+                      &ctx.pending_script_requests);
                   requested = std::move(fired.transitions);
                   requested_conversations = std::move(fired.conversations);
                 }

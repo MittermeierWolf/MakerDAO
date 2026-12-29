@@ -48,7 +48,8 @@ TriggerFireResult fire_trigger_volume(
     const std::string& hero_tag, const std::shared_ptr<dao::content::PlotState>& plots,
     std::map<std::string, dao::content::VariableValue>* module_variables = nullptr,
     std::vector<dao::content::ObjectState>* script_objects = nullptr,
-    dao::content::GameState* script_state = nullptr);
+    dao::content::GameState* script_state = nullptr,
+    dao::content::ScriptRequestQueue* script_requests = nullptr);
 
 /// Run a placeable's ``EventScript`` with EVENT_TYPE_USE when the player uses it.
 /// Returns that script's ``DoAreaTransition`` requests (empty when it did not ask);

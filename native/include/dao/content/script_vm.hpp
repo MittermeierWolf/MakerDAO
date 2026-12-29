@@ -239,6 +239,11 @@ struct PlaceableActionResultRequest {
   bool variation = false;
 };
 
+/// ``DestroyObject(oObject)`` request; triggers use it to remove one-shot gates.
+struct DestroyObjectRequest {
+  ObjectRef object;
+};
+
 /// ``SetName(oObject, sName)`` request (the dog-name party field).
 struct SetNameRequest {
   ObjectRef object;
@@ -290,6 +295,7 @@ struct ExecutionResult {
   std::vector<CommandClearRequest> command_clear_requests;
   std::vector<PlaceableStateRequest> placeable_states;
   std::vector<PlaceableActionResultRequest> placeable_action_results;
+  std::vector<DestroyObjectRequest> destroy_objects;
   std::vector<SetNameRequest> set_names;
   std::vector<ObjectActiveRequest> object_active_requests;
   std::vector<SignalEventRequest> signals;
@@ -306,6 +312,7 @@ struct ScriptRequestQueue {
   std::vector<CommandClearRequest> command_clear_requests;
   std::vector<PlaceableStateRequest> placeable_states;
   std::vector<PlaceableActionResultRequest> placeable_action_results;
+  std::vector<DestroyObjectRequest> destroy_objects;
   std::vector<SetNameRequest> set_names;
   std::vector<ObjectActiveRequest> object_active_requests;
   std::vector<SignalEventRequest> signals;
