@@ -212,6 +212,49 @@ void test_attack_impact_time() {
   CHECK_NEAR(dao::world::attack_impact_time(none_events), -1.0, 1e-9);
 }
 
+void test_overlay_pose_preserves_untouched_nodes() {
+  Skeleton skeleton;
+  skeleton.bone_count = 2;
+  SkeletonNode body = node("body", 0, -1);
+  body.translation = {0.2F, 0.3F, 0.4F};
+  SkeletonNode head = node("head", 1, 0);
+  head.translation = {0.0F, 1.0F, 0.0F};
+  skeleton.nodes = {body, head};
+
+  const std::array<double, 3> body_position{0.2, 0.3, 0.4};
+  const std::array<double, 3> head_position{0.0, 1.0, 0.0};
+  const std::array<double, 4> identity{0.0, 0.0, 0.0, 1.0};
+  const std::vector<physics::Pose> base = {
+      physics::pose_from(&body_position, &identity),
+      physics::pose_from(&head_position, &identity)};
+
+  Animation overlay;
+  overlay.name = "overlay";
+  overlay.length = 0.5;
+  AnimChannel channel;
+  channel.name = "head_rotation";
+  channel.rotation = true;
+  AnimKeyframe key;
+  key.time = 0.0;
+  key.value = {0.0, 0.0, 0.7071067811865476, 0.7071067811865476};
+  channel.keyframes = {key};
+  overlay.channels = {channel};
+
+  const auto nodes = dao::world::bind_channel_nodes(overlay, skeleton);
+  std::vector<physics::Pose> out;
+  dao::world::sample_overlay_poses_into(overlay, skeleton, 0.0, nodes, base, out);
+  CHECK(out.size() == 2);
+  // Untouched body node keeps the base transform bit-for-bit.
+  for (int index = 0; index < 12; ++index) {
+    CHECK_NEAR(out[0][index], base[0][index], 1e-12);
+  }
+  // Head keeps the base translation but gets the animated 90-degree Z rotation.
+  CHECK_NEAR(out[1][9], 0.0, 1e-9);
+  CHECK_NEAR(out[1][10], 1.0, 1e-9);
+  CHECK_NEAR(out[1][0], 0.0, 1e-6);
+  CHECK_NEAR(std::abs(out[1][1]), 1.0, 1e-6);
+}
+
 void test_blend_poses() {
   const physics::Pose identity = physics::kIdentityPose;
   physics::Pose shifted = identity;
@@ -236,6 +279,7 @@ int main() {
     test_sample_poses_adds_translation_offset();
     test_bound_sampling_matches_plain();
     test_attack_impact_time();
+    test_overlay_pose_preserves_untouched_nodes();
     test_blend_poses();
   });
 }

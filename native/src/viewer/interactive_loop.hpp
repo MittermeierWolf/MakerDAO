@@ -432,6 +432,8 @@ void run_interactive_event_loop(Context& ctx) {
     bool has_planned_goal = false;
     double repath_timer = 0.0;
     bool aggro_logged = false;
+    double stuck_timer = 0.0;
+    bool direct_fallback = false;
   };
   std::map<std::string, HostileChaseState> hostile_chase;
   struct PendingAttack {
@@ -568,7 +570,7 @@ void run_interactive_event_loop(Context& ctx) {
     if (wanted.empty() || wanted == hero || wanted == "player") {
       if (ctx.player_body.active && !ctx.player_body.action_playing() &&
           ctx.player_body.hit_clip.has_value()) {
-        ctx.player_body.play_action_clip(&*ctx.player_body.hit_clip, 1.0, false);
+        ctx.player_body.play_action_clip(&*ctx.player_body.hit_clip, 1.0, false, false, true);
         if (std::getenv("DAO_COMBAT_DEBUG") != nullptr) {
           std::printf("combat: %s hit reaction clip %s len=%.2f\n", controlled_name().c_str(),
                       ctx.player_body.hit_clip->name.c_str(),
@@ -587,7 +589,7 @@ void run_interactive_event_loop(Context& ctx) {
     if (set == nullptr || set->hit == nullptr) {
       return;
     }
-    body->play_action_clip(set->hit, 1.0, false, false);
+    body->play_action_clip(set->hit, 1.0, false, false, true);
     if (std::getenv("DAO_COMBAT_DEBUG") != nullptr) {
       std::printf("combat: %s hit reaction clip %s len=%.2f\n", wanted.c_str(),
                   set->hit->name.c_str(), set->hit->length);
@@ -4719,6 +4721,8 @@ void run_interactive_event_loop(Context& ctx) {
                 if (distance > kHostileAggroRange) {
                   set_actor_combat_stance(*body, false);
                   chase.aggro_logged = false;
+                  chase.stuck_timer = 0.0;
+                  chase.direct_fallback = false;
                   continue;
                 }
                 // Aggro acquisition stays distance-based (phase 114): a
@@ -4744,6 +4748,8 @@ void run_interactive_event_loop(Context& ctx) {
                   }
                   chase.path.clear();
                   chase.has_planned_goal = false;
+                  chase.stuck_timer = 0.0;
+                  chase.direct_fallback = false;
                   if (body->action_clip == nullptr && body->idle_clip != nullptr &&
                       body->clip != body->idle_clip) {
                     body->switch_animation_clip(body->idle_clip, 1.0);
@@ -4751,6 +4757,22 @@ void run_interactive_event_loop(Context& ctx) {
                   continue;
                 }
                 const bool running = distance > kHostileRunThreshold;
+                const auto note_stuck = [&] {
+                  chase.stuck_timer += dt;
+                  if (chase.stuck_timer >= 0.75) {
+                    chase.direct_fallback = !chase.direct_fallback;
+                    chase.stuck_timer = 0.0;
+                    chase.path.clear();
+                    chase.has_planned_goal = false;
+                    chase.repath_timer = 0.0;
+                    if (std::getenv("DAO_COMBAT_DEBUG") != nullptr) {
+                      std::printf("hostile chase %s %s dist=%.2f\n", hostile_tag.c_str(),
+                                  chase.direct_fallback ? "direct fallback" : "retry nav path",
+                                  distance);
+                      std::fflush(stdout);
+                    }
+                  }
+                };
                 if (std::getenv("DAO_COMBAT_DEBUG") != nullptr && ctx.frame % 20 == 0) {
                   std::printf(
                       "hostile chase %s pos=(%.2f,%.2f) dist=%.2f path=%zu wp=%zu planned=%d "
@@ -4763,7 +4785,7 @@ void run_interactive_event_loop(Context& ctx) {
                 chase.repath_timer = std::max(0.0, chase.repath_timer - dt);
                 double target_x = ctx.player_x;
                 double target_y = ctx.player_y;
-                if (ctx.navigation) {
+                if (ctx.navigation && !chase.direct_fallback) {
                   const bool goal_moved =
                       !chase.has_planned_goal ||
                       std::hypot(ctx.player_x - chase.planned_goal[0],
@@ -4814,8 +4836,17 @@ void run_interactive_event_loop(Context& ctx) {
                       chase.has_planned_goal = false;
                     }
                   } else if (distance > 2.5) {
-                    // No nav route: stay put instead of walking through walls.
-                    continue;
+                    // No nav route from the hostile's cell (e.g. the player
+                    // stands in an off-grid pocket): try direct steering
+                    // toward the player; the nav-cell and physics-ray checks
+                    // below still prevent walking through walls/props.
+                    target_x = ctx.player_x;
+                    target_y = ctx.player_y;
+                    if (std::getenv("DAO_COMBAT_DEBUG") != nullptr && ctx.frame % 60 == 0) {
+                      std::printf("hostile chase %s direct fallback dist=%.2f\n",
+                                  hostile_tag.c_str(), distance);
+                      std::fflush(stdout);
+                    }
                   }
                 }
                 const double to_target_x = target_x - object.position[0];
@@ -4836,19 +4867,23 @@ void run_interactive_event_loop(Context& ctx) {
                                 hostile_tag.c_str(), step, dt, target_x, target_y);
                     std::fflush(stdout);
                   }
+                  note_stuck();
                   continue;
                 }
                 const double next_x = object.position[0] + dir_x * step;
                 const double next_y = object.position[1] + dir_y * step;
-                if (ctx.navigation && !ctx.navigation->is_walkable(next_x, next_y)) {
+                if (ctx.navigation && !chase.direct_fallback &&
+                    !ctx.navigation->is_walkable(next_x, next_y)) {
                   if (std::getenv("DAO_COMBAT_DEBUG") != nullptr && ctx.frame % 20 == 0) {
                     std::printf("hostile chase %s blocked: next=(%.2f,%.2f) off-nav\n",
                                 hostile_tag.c_str(), next_x, next_y);
                     std::fflush(stdout);
                   }
+                  note_stuck();
                   continue;
                 }
-                const bool following_nav_waypoint = ctx.navigation && !chase.path.empty();
+                const bool following_nav_waypoint =
+                    ctx.navigation && !chase.direct_fallback && !chase.path.empty();
                 if (!following_nav_waypoint && ctx.walk_body && ctx.walk_body->world &&
                     !follower_heading_clear(*ctx.walk_body->world, object.position, dir_x, dir_y,
                                             std::max(0.25, step + 0.2))) {
@@ -4857,8 +4892,10 @@ void run_interactive_event_loop(Context& ctx) {
                                 hostile_tag.c_str(), dir_x, dir_y);
                     std::fflush(stdout);
                   }
+                  note_stuck();
                   continue;
                 }
+                chase.stuck_timer = 0.0;
                 const double yaw = std::atan2(-dir_x, dir_y);
                 const double half_yaw = 0.5 * yaw;
                 object.position[0] = next_x;

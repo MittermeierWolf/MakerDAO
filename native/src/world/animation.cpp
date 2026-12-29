@@ -558,6 +558,39 @@ void sample_poses_into(const Animation& animation, const Skeleton& skeleton, dou
   }
 }
 
+void sample_overlay_poses_into(const Animation& animation, const Skeleton& skeleton, double t,
+                               std::span<const std::int32_t> channel_nodes,
+                               std::span<const physics::Pose> base,
+                               std::vector<physics::Pose>& out) {
+  if (base.size() != skeleton.nodes.size()) {
+    out.assign(base.begin(), base.end());
+    return;
+  }
+  out.resize(base.size());
+  for (std::size_t index = 0; index < base.size(); ++index) {
+    out[index] = base[index];
+  }
+  const std::size_t channel_count =
+      std::min(animation.channels.size(), channel_nodes.size());
+  for (std::size_t channel_index = 0; channel_index < channel_count; ++channel_index) {
+    const std::int32_t target = channel_nodes[channel_index];
+    if (target < 0 || static_cast<std::size_t>(target) >= out.size()) {
+      continue;
+    }
+    const auto index = static_cast<std::size_t>(target);
+    const auto& channel = animation.channels[channel_index];
+    const auto value = sample_channel(channel, t);
+    if (channel.rotation) {
+      const std::array<double, 3> position{out[index][9], out[index][10], out[index][11]};
+      out[index] = physics::pose_from(&position, &value);
+    } else {
+      out[index][9] += value[0];
+      out[index][10] += value[1];
+      out[index][11] += value[2];
+    }
+  }
+}
+
 std::vector<physics::Pose> sample_poses(const Animation& animation, const Skeleton& skeleton,
                                         double t) {
   const auto channel_nodes = bind_channel_nodes(animation, skeleton);

@@ -112,6 +112,15 @@ void sample_poses_into(const Animation& animation, const Skeleton& skeleton, dou
                        std::span<const std::int32_t> channel_nodes,
                        std::vector<physics::Pose>& out);
 
+/// Overlay a partial clip (e.g. the ``bdmg`` hit reaction, which only has
+/// head/chest/face channels) on top of an already sampled base pose. Nodes
+/// without a channel keep their base transform; rotation channels replace the
+/// base rotation, translation channels are added to the base translation.
+void sample_overlay_poses_into(const Animation& animation, const Skeleton& skeleton, double t,
+                               std::span<const std::int32_t> channel_nodes,
+                               std::span<const physics::Pose> base,
+                               std::vector<physics::Pose>& out);
+
 /// Blend two sets of local poses with ``alpha`` in [0, 1] (translations
 /// linearly, rotations by slerp). Used for crossfades between clips and at a
 /// clip's loop seam.

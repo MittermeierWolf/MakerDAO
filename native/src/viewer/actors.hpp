@@ -395,6 +395,7 @@ namespace dao::viewer {
     /// channels) so 50+ animated bodies do not churn megabytes per frame.
     std::vector<dao::physics::Pose> pose_scratch;
     std::vector<dao::physics::Pose> seam_scratch;
+    std::vector<dao::physics::Pose> action_base_scratch;
     std::vector<dao::physics::Pose> world_scratch;
     std::vector<dao::physics::Pose> skin_scratch;
     std::vector<std::array<double, 3>> cut_translations_scratch;
@@ -1134,7 +1135,8 @@ namespace dao::viewer {
     /// animation (attack swing, death fall). The locomotion clip keeps its
     /// state so the body returns to idle/walk when the action finishes.
     void play_action_clip(const dao::world::Animation* next_clip, double rate = 1.0,
-                          bool looping = false, bool hide_on_finish = false) {
+                          bool looping = false, bool hide_on_finish = false,
+                          bool overlay = false) {
       if (next_clip == nullptr) {
         return;
       }
@@ -1144,6 +1146,7 @@ namespace dao::viewer {
       action_time = 0.0;
       action_finished = false;
       action_hide_on_finish = hide_on_finish;
+      action_overlay = overlay;
       if (!previous_local.empty()) {
         transition_remaining = kTransitionSeconds;
       }
@@ -1158,6 +1161,9 @@ namespace dao::viewer {
     bool action_looping = false;
     bool action_finished = false;
     bool action_hide_on_finish = false;
+    /// Partial-channel action (hit reaction) merged onto the locomotion pose
+    /// instead of replacing the whole skeleton (avoids bind/T-pose limbs).
+    bool action_overlay = false;
 
     void advance_animation(double dt) {
       if (use_cut_layers) {
@@ -1192,6 +1198,7 @@ namespace dao::viewer {
           cut_actor_visible = false;
           action_clip = nullptr;
           action_finished = false;
+          action_overlay = false;
           return;
         }
         if (action_finished) {
@@ -1199,6 +1206,7 @@ namespace dao::viewer {
           // source and resume the locomotion clip on this frame.
           action_clip = nullptr;
           action_finished = false;
+          action_overlay = false;
           if (!previous_local.empty()) {
             transition_remaining = kTransitionSeconds;
           }
@@ -1210,23 +1218,46 @@ namespace dao::viewer {
           }
         }
       }
-      if (!from_action && play->length > 0.0) {
+      const bool overlay_active = action_clip != nullptr && action_overlay;
+      if ((!from_action || overlay_active) && clip != nullptr && clip->length > 0.0) {
         animation_time += dt * animation_rate;
-        animation_time = std::fmod(animation_time, play->length);
+        animation_time = std::fmod(animation_time, clip->length);
         if (animation_time < 0.0) {
-          animation_time += play->length;
+          animation_time += clip->length;
         }
-        play_time = animation_time;
+        if (!from_action) {
+          play_time = animation_time;
+        }
       }
-      const auto& nodes_for = channel_nodes_for(*play);
-      dao::world::sample_poses_into(*play, *skeleton, play_time, nodes_for, pose_scratch);
-      if (!from_action && play->length > 2.0 * kLoopFadeSeconds &&
-          play_time > play->length - kLoopFadeSeconds) {
-        const double blend =
-            smoothstep((play_time - (play->length - kLoopFadeSeconds)) / kLoopFadeSeconds);
-        dao::world::sample_poses_into(*play, *skeleton, 0.0, nodes_for, seam_scratch);
-        auto blended = dao::world::blend_poses(pose_scratch, seam_scratch, blend);
-        pose_scratch.swap(blended);
+      if (overlay_active && clip != nullptr) {
+        // Partial-channel action (bdmg hit reaction) layered over the
+        // locomotion pose: head/chest/face react while limbs keep idling.
+        const auto& base_nodes = channel_nodes_for(*clip);
+        dao::world::sample_poses_into(*clip, *skeleton, animation_time, base_nodes,
+                                      action_base_scratch);
+        if (clip->length > 2.0 * kLoopFadeSeconds &&
+            animation_time > clip->length - kLoopFadeSeconds) {
+          const double blend =
+              smoothstep((animation_time - (clip->length - kLoopFadeSeconds)) /
+                         kLoopFadeSeconds);
+          dao::world::sample_poses_into(*clip, *skeleton, 0.0, base_nodes, seam_scratch);
+          auto blended = dao::world::blend_poses(action_base_scratch, seam_scratch, blend);
+          action_base_scratch.swap(blended);
+        }
+        const auto& action_nodes = channel_nodes_for(*play);
+        dao::world::sample_overlay_poses_into(*play, *skeleton, play_time, action_nodes,
+                                              action_base_scratch, pose_scratch);
+      } else {
+        const auto& nodes_for = channel_nodes_for(*play);
+        dao::world::sample_poses_into(*play, *skeleton, play_time, nodes_for, pose_scratch);
+        if (!from_action && play->length > 2.0 * kLoopFadeSeconds &&
+            play_time > play->length - kLoopFadeSeconds) {
+          const double blend =
+              smoothstep((play_time - (play->length - kLoopFadeSeconds)) / kLoopFadeSeconds);
+          dao::world::sample_poses_into(*play, *skeleton, 0.0, nodes_for, seam_scratch);
+          auto blended = dao::world::blend_poses(pose_scratch, seam_scratch, blend);
+          pose_scratch.swap(blended);
+        }
       }
       if (transition_remaining > 0.0 && previous_local.size() == pose_scratch.size()) {
         const double alpha = 1.0 - transition_remaining / kTransitionSeconds;

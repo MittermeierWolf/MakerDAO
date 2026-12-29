@@ -59,6 +59,8 @@ struct PlayerBody {
   double action_rate = 1.0;
   bool action_looping = false;
   bool action_finished = false;
+  /// Partial-channel action (hit reaction) merged onto locomotion.
+  bool action_overlay = false;
   /// Model-space skeleton node world matrices from the last posed frame, used
   /// to place equipped weapons on the Prop01/Prop02 nodes.
   std::vector<dao::render::Mat4> node_worlds;
@@ -67,6 +69,7 @@ struct PlayerBody {
   std::map<const dao::world::Animation*, std::vector<std::int32_t>> clip_channel_maps;
   std::vector<dao::physics::Pose> pose_scratch;
   std::vector<dao::physics::Pose> seam_scratch;
+  std::vector<dao::physics::Pose> action_base_scratch;
   std::vector<dao::physics::Pose> world_scratch;
   std::vector<dao::physics::Pose> skin_scratch;
   const std::vector<std::int32_t>& channel_nodes_for(const dao::world::Animation& animation) {
@@ -106,7 +109,9 @@ struct PlayerBody {
   /// Play a one-shot action clip (attack) over locomotion. When finished the
   /// body returns to idle/walk/jog with a crossfade from the last action pose.
   void play_action_clip(const dao::world::Animation* next_clip, double rate = 1.0,
-                        bool looping = false) {
+                        bool looping = false, bool hide_on_finish = false,
+                        bool overlay = false) {
+    static_cast<void>(hide_on_finish);
     if (next_clip == nullptr) {
       return;
     }
@@ -115,6 +120,7 @@ struct PlayerBody {
     action_looping = looping;
     action_time = 0.0;
     action_finished = false;
+    action_overlay = overlay;
     if (!previous_local.empty()) {
       transition_remaining = kTransitionSeconds;
     }
@@ -217,6 +223,7 @@ struct PlayerBody {
       if (action_finished) {
         action_clip = nullptr;
         action_finished = false;
+        action_overlay = false;
         if (!previous_local.empty()) {
           transition_remaining = kTransitionSeconds;
         }
@@ -231,35 +238,62 @@ struct PlayerBody {
     if (play == nullptr) {
       return;
     }
-    if (!from_action && play->length > 0.0) {
+    const bool overlay_active = action_clip != nullptr && action_overlay;
+    if ((!from_action || overlay_active) && play->length > 0.0) {
+      const dao::world::Animation* base_play = overlay_active ? clip : play;
+      if (base_play == nullptr) {
+        return;
+      }
       double playback_rate = 1.0;
       if (combat_stance) {
-        if (combat_run_clip.has_value() && play == &*combat_run_clip) {
+        if (combat_run_clip.has_value() && base_play == &*combat_run_clip) {
           playback_rate = combat_jog_animation_rate;
-        } else if (combat_walk_clip.has_value() && play == &*combat_walk_clip) {
+        } else if (combat_walk_clip.has_value() && base_play == &*combat_walk_clip) {
           playback_rate = combat_walk_animation_rate;
         }
-      } else if (jog_clip.has_value() && play == &*jog_clip) {
+      } else if (jog_clip.has_value() && base_play == &*jog_clip) {
         playback_rate = jog_animation_rate;
-      } else if (walk_clip.has_value() && play == &*walk_clip) {
+      } else if (walk_clip.has_value() && base_play == &*walk_clip) {
         playback_rate = walk_animation_rate;
       }
       animation_time += dt * playback_rate;
-      animation_time = std::fmod(animation_time, play->length);
+      animation_time = std::fmod(animation_time, base_play->length);
       if (animation_time < 0.0) {
-        animation_time += play->length;
+        animation_time += base_play->length;
       }
-      play_time = animation_time;
+      if (!from_action) {
+        play_time = animation_time;
+      }
     }
-    const auto& nodes_for = channel_nodes_for(*play);
-    dao::world::sample_poses_into(*play, skeleton, play_time, nodes_for, pose_scratch);
-    if (!from_action && play->length > 2.0 * kLoopFadeSeconds &&
-        play_time > play->length - kLoopFadeSeconds) {
-      const double blend =
-          smoothstep((play_time - (play->length - kLoopFadeSeconds)) / kLoopFadeSeconds);
-      dao::world::sample_poses_into(*play, skeleton, 0.0, nodes_for, seam_scratch);
-      auto blended = dao::world::blend_poses(pose_scratch, seam_scratch, blend);
-      pose_scratch.swap(blended);
+    if (overlay_active && clip != nullptr) {
+      // Partial-channel action (bdmg hit reaction) layered over the
+      // locomotion pose so only head/chest/face move.
+      const auto& base_nodes = channel_nodes_for(*clip);
+      dao::world::sample_poses_into(*clip, skeleton, animation_time, base_nodes,
+                                    action_base_scratch);
+      if (clip->length > 2.0 * kLoopFadeSeconds &&
+          animation_time > clip->length - kLoopFadeSeconds) {
+        const double blend =
+            smoothstep((animation_time - (clip->length - kLoopFadeSeconds)) /
+                       kLoopFadeSeconds);
+        dao::world::sample_poses_into(*clip, skeleton, 0.0, base_nodes, seam_scratch);
+        auto blended = dao::world::blend_poses(action_base_scratch, seam_scratch, blend);
+        action_base_scratch.swap(blended);
+      }
+      const auto& action_nodes = channel_nodes_for(*play);
+      dao::world::sample_overlay_poses_into(*play, skeleton, play_time, action_nodes,
+                                            action_base_scratch, pose_scratch);
+    } else {
+      const auto& nodes_for = channel_nodes_for(*play);
+      dao::world::sample_poses_into(*play, skeleton, play_time, nodes_for, pose_scratch);
+      if (!from_action && play->length > 2.0 * kLoopFadeSeconds &&
+          play_time > play->length - kLoopFadeSeconds) {
+        const double blend =
+            smoothstep((play_time - (play->length - kLoopFadeSeconds)) / kLoopFadeSeconds);
+        dao::world::sample_poses_into(*play, skeleton, 0.0, nodes_for, seam_scratch);
+        auto blended = dao::world::blend_poses(pose_scratch, seam_scratch, blend);
+        pose_scratch.swap(blended);
+      }
     }
     if (transition_remaining > 0.0 && previous_local.size() == pose_scratch.size()) {
       const double alpha = 1.0 - transition_remaining / kTransitionSeconds;

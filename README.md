@@ -60,9 +60,10 @@ hound and guards are bound automatically.
   equipment/attack/death animations, hostile AI chase, follower auto-attacks,
   the combat-ready drawn-weapon stance, hit reactions, `.evt` attack-impact
   timing and accurate per-model creature hover/click picking with hidden
-  inactive / dead-name cleanup are playable in progress (engine damage
-  formulas, line-of-sight/room perception and the post-sniff dog
-  naming/follower steps remain open).
+  inactive / dead-name cleanup are playable in progress; partial-channel hit
+  reactions layer over locomotion, and stuck/no-route hostiles fall back to
+  direct steering (engine damage formulas, line-of-sight/room perception and
+  the post-sniff dog naming/follower steps remain open).
 - Python format readers and digest validators that keep the C++ runtime in
   lockstep with the oracle.
 

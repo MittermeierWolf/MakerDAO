@@ -16,7 +16,7 @@ placed speaker's dialogue, and script-driven followers join the active party and
 follow the hero in the area (`PlotState.followers`). Saves are portable under
 `<repo>/saves`.
 
-Recent milestone (phases 89–121): runtime script state, template health and
+Recent milestone (phases 89–122): runtime script state, template health and
 hostility, formation tables and controlled-member switching (`F1`–`F4`),
 nav-pathed former-hero following, provisional melee targeting/contact combat,
 the Highever larder cook/servant/dog-sniff hooks, state-clip door animation,
@@ -62,7 +62,10 @@ distance-based behavior (appearance heights kept for future work). Phase 121
 switched hover/click picking to each actor's model AABB + active/dead
 exclusion, anchored nameplates to real bounds, and initialized `actor_active`
 from the ARE/save `Active` flag so hidden rats stay invisible until
-activated.
+activated. Phase 122 fixed the partial-channel `bdmg` hit reaction T-pose by
+layering overlay channels onto the locomotion pose, and added
+direct-steering/stuck fallbacks so active hostiles cannot freeze when their
+nav route is missing or blocked.
 `515 passed, 18 skipped` Python tests; 51/51 ctest.
 The larder dog quest now completes end to end (phase 111): cook agreement
 moves the servants through the scripted command queue and chore animations,
@@ -84,13 +87,15 @@ implementation checklist are documented in
 `docs/native/phase-118-attack-impact-timing.md`,
 `docs/native/phase-119-line-of-sight.md`,
 `docs/native/phase-120-larder-rat-aggro-regression.md`,
-`docs/native/phase-121-hover-targeting-and-creature-visibility.md` and
+`docs/native/phase-121-hover-targeting-and-creature-visibility.md`,
+`docs/native/phase-122-hit-reaction-overlay-and-chase-fallback.md` and
 `docs/reverse-engineering/phase-113-combat-equipment-animations.md`,
 `docs/reverse-engineering/phase-114-hostile-ai-chase.md`,
 `docs/reverse-engineering/phase-117-hit-reaction-overlay.md`,
 `docs/reverse-engineering/phase-118-attack-impact-timing.md`,
 `docs/reverse-engineering/phase-119-line-of-sight.md`,
-`docs/reverse-engineering/phase-121-hover-targeting-and-creature-visibility.md`
+`docs/reverse-engineering/phase-121-hover-targeting-and-creature-visibility.md`,
+`docs/reverse-engineering/phase-122-partial-overlay-and-chase-fallback.md`
 (one-shot start gate
 `DestroyObject`, removed-companion body cleanup, door action-result states;
 gameplay weapons, attack/death clips, hostile chase, follower swings,
@@ -357,7 +362,9 @@ pause menu) and remain documented in the phase files.
    attack/death animations; phase 114 hostile aggro/nav chase; phase 115
    follower auto-attack; phase 116 drawn/ready stance; phase 117 hit
    reactions; phase 118 `.evt` attack-impact timing; phase 120 reverted the
-   phase 119 LOS gating after the larder rat standstill regression): replace
+   phase 119 LOS gating after the larder rat standstill regression; phase 122
+   fixed partial-channel hit reaction overlay and added hostile chase
+   direct/stuck fallbacks): replace
    provisional contact damage/health with engine weapon/defense formulas and
    saved player stats, line-of-sight/room perception, per-hostile collision
    capsules, combat-mode UI health bars and script VM combat state, then
@@ -443,7 +450,9 @@ and next checks. Additional open items:
   engaged hostiles, holding weapons in the hand sockets); phase 117 adds
   overlay-tree `bdmg` hit reaction clips on non-lethal damage; phase 118
   resolves hits at the attack clip's `.evt` event id 1 time; phase 120 reverts
-  the phase 119 LOS gates after the larder rat standstill regression. Still
+  the phase 119 LOS gates after the larder rat standstill regression; phase
+  122 layers partial-channel `bdmg` hit reactions over locomotion and adds
+  hostile chase direct/stuck fallbacks. Still
   open: engine weapon/defense damage and attack rolls, miss/evade/block
   results, saved player health, combat UI and script VM combat state,
   followed by a true parallel upper-body overlay layer, follower target
