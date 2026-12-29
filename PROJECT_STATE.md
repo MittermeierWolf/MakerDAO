@@ -16,7 +16,7 @@ placed speaker's dialogue, and script-driven followers join the active party and
 follow the hero in the area (`PlotState.followers`). Saves are portable under
 `<repo>/saves`.
 
-Recent milestone (phases 89–117): runtime script state, template health and
+Recent milestone (phases 89–118): runtime script state, template health and
 hostility, formation tables and controlled-member switching (`F1`–`F4`),
 nav-pathed former-hero following, provisional melee targeting/contact combat,
 the Highever larder cook/servant/dog-sniff hooks, state-clip door animation,
@@ -52,9 +52,11 @@ attack facing (phase 114: 22 m perception, nav-grid A* pathing, combat
 movement walk/run clips and enemy orientation toward the controlled character),
 and follower reach auto-attacks sharing the melee damage/death path (phase 115),
 and a combat-ready stance holding drawn weapons in the hand sockets while the
-party or hostile is engaged (phase 116), and upper-body `bdmg` hit reactions
-from the appearance overlay tree on non-lethal damage (phase 117).
-`514 passed, 18 skipped` Python tests; 51/51 ctest.
+party or hostile is engaged (phase 116), upper-body `bdmg` hit reactions
+from the appearance overlay tree on non-lethal damage (phase 117), and
+attack-impact timing from `.evt` event id 1 with matching native/Python
+readers and parity check (phase 118).
+`515 passed, 18 skipped` Python tests; 51/51 ctest.
 The larder dog quest now completes end to end (phase 111): cook agreement
 moves the servants through the scripted command queue and chore animations,
 the pantry door locks, the dog-name popup runs through `sp_module` event 76
@@ -71,13 +73,15 @@ implementation checklist are documented in
 `docs/native/phase-114-hostile-ai-chase.md`,
 `docs/native/phase-115-follower-auto-attack.md`,
 `docs/native/phase-116-combat-ready-stance.md`,
-`docs/native/phase-117-hit-reaction-overlay.md` and
+`docs/native/phase-117-hit-reaction-overlay.md`,
+`docs/native/phase-118-attack-impact-timing.md` and
 `docs/reverse-engineering/phase-113-combat-equipment-animations.md`,
 `docs/reverse-engineering/phase-114-hostile-ai-chase.md`,
-`docs/reverse-engineering/phase-117-hit-reaction-overlay.md` (one-shot start
+`docs/reverse-engineering/phase-117-hit-reaction-overlay.md`,
+`docs/reverse-engineering/phase-118-attack-impact-timing.md` (one-shot start
 gate `DestroyObject`, removed-companion body cleanup, door action-result
 states; gameplay weapons, attack/death clips, hostile chase, follower swings,
-drawn/ready stance and hit reactions).
+drawn/ready stance, hit reactions and impact timing).
 
 Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
@@ -88,7 +92,7 @@ Completed phase narratives and the full historical state were moved to
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 51/51 (~0.9 s, includes `journal-menu`, `options-menu`, `party-formation`, `script-runner`).
 - Frame time (2026-12-27, phase 100): 1920x1080 Vulkan present ~7.5–8.5 ms/frame (vsync-limited ~120–133 fps) in `bhn100ar_castle_cousland` intro cut and `den360ar_slaver_compound` walking; host work ~1 ms walking (tavern) and ~2 ms walking (41 actors) after caching animation channel maps/inverse bind poses, removing the duplicate cut-body setup and per-item character lighting, and reusing dynamic HUD GPU buffers. Details `docs/native/phase-100-host-frame-time.md`.
 - Lighting (2026-12-27, phase 101): level and character draws now run the original Static1/Ch1 per-pixel model — room `_ll` point lights with exact `cos²(0.5π·d/reach)` falloff, per-room ambient, baked lightmap RGB + alpha-masked static lights, `.mao` normal maps (DXT5nm) and specular masks, Blinn specular with `mml_vFalloffParams`, display gamma/grade, ARL `AtmoData` fog, and `_lc` character lighting with room fill. Batches split per (material, room, lightmap atlas) with shared `MaterialResources`; Vulkan texture descriptors grew to five samplers; `bhn100ar` cold load ~5.8 s / ~1.33 GB RSS for 191 materials; 1080p present remains vsync-bound (~8 ms) and steady-state `DAO_DRAW_PROFILE` host draw is static ~0.25 ms / actor ~0.51 ms in `den360ar_slaver_compound`. Details `docs/native/phase-101-lighting-parity.md`.
-- Python oracle: `.venv/bin/pytest -q`: 514 passed, 18 skipped (~6.5 s).
+- Python oracle: `.venv/bin/pytest -q`: 515 passed, 18 skipped (~6.5 s).
 - Main HUD (2026-12-28, phase 109): `hud profile: draw_hud 0.03 ms` average per
   frame in `arl100ar_redcliffe_village` 1920x1080 walk (130 frames, dummy SDL);
   static HUD quad rebuilds only on state-signature changes, minimap fan/wedge
@@ -338,10 +342,10 @@ pause menu) and remain documented in the phase files.
    click-to-attack and auto-approach; phase 113 visible weapons and
    attack/death animations; phase 114 hostile aggro/nav chase; phase 115
    follower auto-attack; phase 116 drawn/ready stance; phase 117 hit
-   reactions): replace provisional contact damage/health with engine
-   weapon/defense formulas and saved player stats, attack impact timing,
-   per-hostile capsules/line-of-sight perception, combat-mode UI health bars
-   and script VM combat state, then loot/body bags.
+   reactions; phase 118 `.evt` attack-impact timing): replace provisional
+   contact damage/health with engine weapon/defense formulas and saved player
+   stats, per-hostile capsules/line-of-sight perception, combat-mode UI health
+   bars and script VM combat state, then loot/body bags.
 2. Follower polish follow-ups: automatic `FlipFormationSide` on click-move,
    actor-capsule avoidance between the former hero and companions, and dynamic
    nav-grid updates for doors; persist the selected controlled character
@@ -421,11 +425,12 @@ and next checks. Additional open items:
   auto-attacks sharing the melee damage/death helper; phase 116 adds the
   combat-ready stance (ready/combat-movement clips swap in for the party and
   engaged hostiles, holding weapons in the hand sockets); phase 117 adds
-  overlay-tree `bdmg` hit reaction clips on non-lethal damage. Still open:
-  engine weapon/defense damage and attack rolls, saved player health, combat
-  UI and script VM combat state, followed by a true parallel upper-body
-  overlay layer, follower target selection/chase and line-of-sight/room
-  perception;
+  overlay-tree `bdmg` hit reaction clips on non-lethal damage; phase 118
+  resolves hits at the attack clip's `.evt` event id 1 time. Still open:
+  engine weapon/defense damage and attack rolls, miss/evade/block results,
+  saved player health, combat UI and script VM combat state, followed by a
+  true parallel upper-body overlay layer, follower target selection/chase and
+  line-of-sight/room perception;
   dog naming popup/follower insertion/rat-fight start and scripted chore
   command playback remain open. Saves written before phase 84 have no pool-member field and cannot
   restore a follower until re-saved after recruitment. Trigger
@@ -455,10 +460,11 @@ and next checks. Additional open items:
   party and engaged hostiles into the weapon-set ready/combat-movement clips
   so the weapons are held in hand while in combat and returns to the sheathed
   idle pose afterwards. Phase 117 adds the appearance-overlay `bdmg` hit
-  reaction on non-lethal damage. A true parallel upper-body overlay layer,
-  follower target selection/chase, line-of-sight perception, per-hostile
-  collision capsules, enter/exit drawn animations and engine damage formulas
-  remain open.
+  reaction on non-lethal damage; phase 118 delays hit resolution to the
+  attack clip's `.evt` impact event (event id 1). A true parallel upper-body
+  overlay layer, follower target selection/chase, line-of-sight perception,
+  per-hostile collision capsules, enter/exit drawn animations and engine
+  damage formulas remain open.
 - Gameplay labels: Dalish/City intro cuts and opening talks are wired (phase
   59); non-cut `HasVO` from the VO bank is not read; participant ambient pattern
   restore, facial/lipsync participant state and action-clip continuity across

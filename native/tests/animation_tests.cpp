@@ -202,6 +202,16 @@ void test_bound_sampling_matches_plain() {
   }
 }
 
+void test_attack_impact_time() {
+  dao::world::AnimationEvents events;
+  events.events.push_back(dao::world::AnimEvent{0.13, 20, 1, "sound"});
+  events.events.push_back(dao::world::AnimEvent{0.40, 1, 1, ""});
+  events.events.push_back(dao::world::AnimEvent{0.55, 1, 1, ""});
+  CHECK_NEAR(dao::world::attack_impact_time(events), 0.40, 1e-9);
+  dao::world::AnimationEvents none_events;
+  CHECK_NEAR(dao::world::attack_impact_time(none_events), -1.0, 1e-9);
+}
+
 void test_blend_poses() {
   const physics::Pose identity = physics::kIdentityPose;
   physics::Pose shifted = identity;
@@ -225,6 +235,7 @@ int main() {
     test_sample_poses_keeps_bind();
     test_sample_poses_adds_translation_offset();
     test_bound_sampling_matches_plain();
+    test_attack_impact_time();
     test_blend_poses();
   });
 }

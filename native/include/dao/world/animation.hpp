@@ -37,6 +37,23 @@ struct Animation {
   bool additive = false;
 };
 
+/// One ``.evt`` animation event (GFF4 ``4020`` list entry): time in seconds,
+/// event id, target id and the event string value.
+struct AnimEvent {
+  double time = 0.0;
+  std::int32_t id = 0;
+  std::int32_t target = 0;
+  std::string value;
+};
+
+/// A decoded ``.evt`` animation-event list (GFF4 ``4020`` list). Event id 1 is
+/// ``OnAnimEventAttackImpact`` (the strike lands).
+struct AnimationEvents {
+  std::string name;
+  std::vector<AnimEvent> events;
+  std::uint64_t digest = 0;
+};
+
 class AnimationError : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
@@ -50,6 +67,13 @@ class UnsupportedAnimation : public AnimationError {
 
 /// Unpack a 32-bit compressed quaternion into ``(x, y, z, w)``.
 [[nodiscard]] std::array<double, 4> decode_quat32(std::uint32_t value);
+
+/// Decode one in-memory ``.evt`` animation-event payload.
+[[nodiscard]] AnimationEvents parse_evt(std::span<const std::byte> data,
+                                        std::string source = {});
+
+/// Time in seconds of the first attack-impact event (id 1), or -1 when absent.
+[[nodiscard]] double attack_impact_time(const AnimationEvents& events);
 
 /// Decode one in-memory ``.ani`` payload.
 [[nodiscard]] Animation parse_ani(std::span<const std::byte> data, std::string source = {});

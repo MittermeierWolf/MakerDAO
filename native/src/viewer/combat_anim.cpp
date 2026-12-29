@@ -31,6 +31,32 @@ namespace {
   }
 }
 
+[[nodiscard]] double clip_impact_time(const ResourceManager& manager,
+                                      const std::string& clip_name) {
+  if (clip_name.empty()) {
+    return -1.0;
+  }
+  std::string evt_name = clip_name;
+  const auto dot = evt_name.find_last_of('.');
+  if (dot == std::string::npos) {
+    evt_name += ".evt";
+  } else {
+    evt_name = evt_name.substr(0, dot) + ".evt";
+  }
+  const auto resolution = manager.resolve(evt_name);
+  if (resolution.missing() || !resolution.winner.has_value()) {
+    return -1.0;
+  }
+  try {
+    const auto payload = dao::content::read_entry_payload(
+        manager.root() / resolution.winner->container, resolution.winner->name);
+    const auto events = dao::world::parse_evt(payload, evt_name);
+    return dao::world::attack_impact_time(events);
+  } catch (const std::exception&) {
+    return -1.0;
+  }
+}
+
 [[nodiscard]] int attack_variant_index(std::string_view name) {
   constexpr std::string_view prefix = "attk_v";
   if (name.size() <= prefix.size() || name.substr(0, prefix.size()) != prefix) {
@@ -116,6 +142,7 @@ CombatAnimSet load_combat_anim_set(const ResourceManager& manager,
     (void)variant;
     if (clip != nullptr) {
       set.attacks.push_back(clip);
+      set.attack_impacts.push_back(clip_impact_time(manager, clip->name));
     }
   }
   if ((set.die == nullptr || set.die_loop == nullptr) && !die_fallback_tree.empty() &&

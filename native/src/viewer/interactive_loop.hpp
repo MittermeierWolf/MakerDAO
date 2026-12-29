@@ -434,6 +434,14 @@ void run_interactive_event_loop(Context& ctx) {
     bool aggro_logged = false;
   };
   std::map<std::string, HostileChaseState> hostile_chase;
+  struct PendingAttack {
+    double delay = 0.0;
+    std::string attacker;
+    std::string target_tag;
+    int damage = 1;
+    bool target_is_controlled = false;
+  };
+  std::vector<PendingAttack> pending_attacks;
 
   // Combat animation sets are loaded once per distinct tree pair from the
   // appearance/weapon `.anb` blend trees (OW/WS/TW/DW, Bow/Staff, c_RODENTa_cbt),
@@ -530,7 +538,13 @@ void run_interactive_event_loop(Context& ctx) {
       std::fflush(stdout);
     }
   };
-  const auto trigger_attack_animation = [&](const std::string& attacker_tag) -> double {
+  struct AttackAnimResult {
+    double clip_length = 0.0;
+    double impact_time = 0.0;
+    bool started = false;
+  };
+  const auto trigger_attack_animation = [&](const std::string& attacker_tag) -> AttackAnimResult {
+    AttackAnimResult result;
     const std::string wanted = lower_text(attacker_tag);
     const std::string hero = lower_text(ctx.player_template);
     if (wanted.empty() || wanted == hero || wanted == "player") {
@@ -538,34 +552,45 @@ void run_interactive_event_loop(Context& ctx) {
           combat_set_for(ctx.player_body.combat_tree, ctx.player_body.die_tree, {},
                          ctx.player_body.overlay_tree);
       if (set == nullptr || set->attacks.empty()) {
-        return 0.0;
+        return result;
       }
       std::size_t& cursor = attack_variant_cursor[&ctx.player_body];
-      const auto* clip = set->attacks[cursor % set->attacks.size()];
+      const std::size_t index = cursor % set->attacks.size();
+      const auto* clip = set->attacks[index];
+      const double impact =
+          index < set->attack_impacts.size() ? set->attack_impacts[index] : -1.0;
+      result.clip_length = clip->length;
+      result.impact_time = impact >= 0.0 ? impact : 0.0;
+      result.started = true;
       ++cursor;
       ctx.player_body.play_action_clip(clip, 1.0, false);
-      std::printf("combat: %s attack clip %s len=%.2f\n", controlled_name().c_str(),
-                  clip->name.c_str(), clip->length);
+      std::printf("combat: %s attack clip %s len=%.2f impact=%.2f\n", controlled_name().c_str(),
+                  clip->name.c_str(), clip->length, result.impact_time);
       std::fflush(stdout);
-      return clip->length;
+      return result;
     }
     ActorBody* body = find_actor_body(wanted);
     if (body == nullptr) {
-      return 0.0;
+      return result;
     }
     const CombatAnimSet* set =
         combat_set_for(body->combat_tree, body->die_tree, body->movement_tree, body->overlay_tree);
     if (set == nullptr || set->attacks.empty()) {
-      return 0.0;
+      return result;
     }
     std::size_t& cursor = attack_variant_cursor[body];
-    const auto* clip = set->attacks[cursor % set->attacks.size()];
+    const std::size_t index = cursor % set->attacks.size();
+    const auto* clip = set->attacks[index];
+    const double impact = index < set->attack_impacts.size() ? set->attack_impacts[index] : -1.0;
+    result.clip_length = clip->length;
+    result.impact_time = impact >= 0.0 ? impact : 0.0;
+    result.started = true;
     ++cursor;
     body->play_action_clip(clip, 1.0, false, false);
-    std::printf("combat: %s attack clip %s len=%.2f\n", wanted.c_str(), clip->name.c_str(),
-                clip->length);
+    std::printf("combat: %s attack clip %s len=%.2f impact=%.2f\n", wanted.c_str(),
+                clip->name.c_str(), clip->length, result.impact_time);
     std::fflush(stdout);
-    return clip->length;
+    return result;
   };
   const auto trigger_death_animation = [&](const std::string& dead_tag) -> bool {
     ActorBody* body = find_actor_body(dead_tag);
@@ -4345,6 +4370,26 @@ void run_interactive_event_loop(Context& ctx) {
               }
               return dead;
             };
+            const auto apply_damage_to_controlled = [&](const std::string& attacker_name,
+                                                        int damage) {
+              if (controlled_health <= 0.0) {
+                return;
+              }
+              controlled_health =
+                  std::max(0.0, controlled_health - static_cast<double>(damage));
+              std::printf("combat: %s hits %s for %d damage (health %.0f/%.0f)\n",
+                          attacker_name.c_str(), controlled_name().c_str(), damage,
+                          controlled_health, controlled_max_health);
+              std::fflush(stdout);
+              if (controlled_health > 0.0) {
+                trigger_hit_reaction(controlled_name());
+              }
+              if (controlled_health <= 0.0 && !combat_defeat_logged) {
+                combat_defeat_logged = true;
+                std::printf("combat: %s defeated\n", controlled_name().c_str());
+                std::fflush(stdout);
+              }
+            };
             // Combat-ready stance: while any active hostile is within the
             // party's stance radius (or an attack order is active), the hero
             // and companions swap exploration idle/walk/run clips for the
@@ -4391,6 +4436,48 @@ void run_interactive_event_loop(Context& ctx) {
             }
             for (auto& entry : follower_attack_cooldowns) {
               entry.second = std::max(0.0, entry.second - dt);
+            }
+            // Resolve swings whose impact event time has elapsed. Hits land at
+            // the clip's `.evt` event id 1 (attack impact), not at swing start.
+            for (auto it = pending_attacks.begin(); it != pending_attacks.end();) {
+              it->delay -= dt;
+              if (it->delay > 0.0) {
+                ++it;
+                continue;
+              }
+              PendingAttack attack = std::move(*it);
+              it = pending_attacks.erase(it);
+              if (attack.target_is_controlled) {
+                bool attacker_alive = false;
+                for (auto& object : ctx.area.objects) {
+                  if (object.kind == "creature" && object.tag.has_value() &&
+                      lower_text(*object.tag) == attack.attacker && object.active) {
+                    attacker_alive = true;
+                    break;
+                  }
+                }
+                if (!attacker_alive) {
+                  continue;
+                }
+                apply_damage_to_controlled(attack.attacker, attack.damage);
+              } else {
+                dao::world::AreaObject* target = nullptr;
+                for (auto& object : ctx.area.objects) {
+                  if (object.kind == "creature" && object.tag.has_value() &&
+                      lower_text(*object.tag) == attack.target_tag &&
+                      is_hostile_object(object)) {
+                    target = &object;
+                    break;
+                  }
+                }
+                if (target == nullptr) {
+                  continue;
+                }
+                const bool dead = apply_creature_damage(*target, attack.attacker, attack.damage);
+                if (dead && attack.target_tag == combat_target_tag) {
+                  combat_target_tag.clear();
+                }
+              }
             }
             constexpr double kMeleeReach = 1.8;
             if (!combat_target_tag.empty()) {
@@ -4470,13 +4557,12 @@ void run_interactive_event_loop(Context& ctx) {
                       }
                     }
                   }
-                  const double attack_anim = trigger_attack_animation(
+                  const AttackAnimResult attack_anim = trigger_attack_animation(
                       ctx.controlled_tag.empty() ? std::string() : ctx.controlled_tag);
-                  controlled_attack_cooldown = std::max(1.2, attack_anim);
-                  const bool dead = apply_creature_damage(*target, controlled_name(), 1);
-                  if (dead) {
-                    combat_target_tag.clear();
-                  }
+                  controlled_attack_cooldown = std::max(1.2, attack_anim.clip_length);
+                  pending_attacks.push_back(PendingAttack{attack_anim.impact_time,
+                                                          controlled_name(), combat_target_tag, 1,
+                                                          false});
                 }
               }
             }
@@ -4541,12 +4627,11 @@ void run_interactive_event_loop(Context& ctx) {
                                                     follower_object->orientation));
                   body->world = body->home_world;
                 }
-                const double attack_anim = trigger_attack_animation(companion_tag);
-                cooldown = std::max(1.2, attack_anim);
-                const bool dead = apply_creature_damage(*target, companion_tag, 1);
-                if (dead && lower_text(target->tag.value_or("")) == combat_target_tag) {
-                  combat_target_tag.clear();
-                }
+                const AttackAnimResult attack_anim = trigger_attack_animation(companion_tag);
+                cooldown = std::max(1.2, attack_anim.clip_length);
+                pending_attacks.push_back(
+                    PendingAttack{attack_anim.impact_time, companion_tag,
+                                  lower_text(target->tag.value_or("")), 1, false});
               }
             }
             if (controlled_health > 0.0) {
@@ -4771,21 +4856,10 @@ void run_interactive_event_loop(Context& ctx) {
                 if (cooldown > 0.0) {
                   continue;
                 }
-                const double attack_anim = trigger_attack_animation(attacker_tag);
-                cooldown = std::max(1.5, attack_anim);
-                controlled_health = std::max(0.0, controlled_health - 1.0);
-                std::printf("combat: %s hits %s for 1 damage (health %.0f/%.0f)\n",
-                            attacker_tag.c_str(), controlled_name().c_str(), controlled_health,
-                            controlled_max_health);
-                std::fflush(stdout);
-                if (controlled_health > 0.0) {
-                  trigger_hit_reaction(controlled_name());
-                }
-                if (controlled_health <= 0.0 && !combat_defeat_logged) {
-                  combat_defeat_logged = true;
-                  std::printf("combat: %s defeated\n", controlled_name().c_str());
-                  std::fflush(stdout);
-                }
+                const AttackAnimResult attack_anim = trigger_attack_animation(attacker_tag);
+                cooldown = std::max(1.5, attack_anim.clip_length);
+                pending_attacks.push_back(PendingAttack{attack_anim.impact_time, attacker_tag,
+                                                        controlled_name(), 1, true});
               }
             }
           }

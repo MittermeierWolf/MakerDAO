@@ -76,6 +76,51 @@ namespace {
   return errors == 0 ? 0 : 1;
 }
 
+[[nodiscard]] int scan_evt(const ResourceManager& manager, bool verbose, std::size_t limit) {
+  const auto started = std::chrono::steady_clock::now();
+  std::uint64_t resources = 0;
+  std::uint64_t readable = 0;
+  std::uint64_t protected_v22 = 0;
+  std::uint64_t errors = 0;
+  for (const auto& name : manager.list_extension(".evt")) {
+    ++resources;
+    const auto resolution = manager.resolve(name);
+    if (!resolution.winner) {
+      continue;
+    }
+    const auto& candidate = *resolution.winner;
+    if (candidate.version && *candidate.version == "V2.2") {
+      ++protected_v22;
+      continue;
+    }
+    try {
+      const auto bytes =
+          dao::content::read_entry_payload(manager.root() / candidate.container, candidate.name);
+      const auto events = dao::world::parse_evt(bytes, candidate.name);
+      ++readable;
+      if (verbose) {
+        std::cout << candidate.container << '\t' << candidate.name << '\t' << events.events.size()
+                  << '\t' << hex_digest(events.digest) << '\n';
+      }
+      if (limit != 0 && readable >= limit) {
+        break;
+      }
+    } catch (const std::exception& error) {
+      ++errors;
+      std::cerr << "error\t" << candidate.container << '\t' << candidate.name << '\t'
+                << error.what() << '\n';
+    }
+  }
+  const auto seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  std::cerr << "resources\t" << resources << '\n'
+            << "readable\t" << readable << '\n'
+            << "protected_v22\t" << protected_v22 << '\n'
+            << "errors\t" << errors << '\n'
+            << "seconds\t" << std::fixed << std::setprecision(2) << seconds << '\n';
+  return errors == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -84,17 +129,21 @@ int main(int argc, char** argv) {
     std::optional<std::string> anim_name;
     ResourceManagerOptions options;
     bool scan_mode = false;
+    bool scan_evt_mode = false;
     bool verbose = false;
     std::size_t limit = 0;
     for (int index = 1; index < argc; ++index) {
       const std::string_view argument = argv[index];
       if (argument == "-h" || argument == "--help") {
         std::cout << "usage: dao-anim <root> --anim <name.ani>\n"
-                     "       dao-anim <root> --scan [-v] [--limit <n>]\n";
+                     "       dao-anim <root> --scan [-v] [--limit <n>]\n"
+                     "       dao-anim <root> --scan-evt [-v] [--limit <n>]\n";
         return 0;
       }
       if (argument == "--scan") {
         scan_mode = true;
+      } else if (argument == "--scan-evt") {
+        scan_evt_mode = true;
       } else if (argument == "--limit") {
         if (index + 1 >= argc) {
           throw std::runtime_error("--limit requires a value");
@@ -126,6 +175,9 @@ int main(int argc, char** argv) {
     ResourceManager manager(root, std::move(options));
     if (scan_mode) {
       return scan(manager, verbose, limit);
+    }
+    if (scan_evt_mode) {
+      return scan_evt(manager, verbose, limit);
     }
     if (!anim_name) {
       throw std::runtime_error("missing --anim or --scan");

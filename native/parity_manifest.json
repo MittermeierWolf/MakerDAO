@@ -56,6 +56,23 @@
       "timeout": 300
     },
     {
+      "name": "anim_events",
+      "reader": "animation event lists (.evt, GFF4 field 4020)",
+      "mode": "harness",
+      "oracle": "compare_anim_events.py",
+      "native": "dao-anim",
+      "command": [
+        "{root}",
+        "--native",
+        "{native_dir}/dao-anim"
+      ],
+      "sample": "first 200 readable .evt winners (V2.2 skipped)",
+      "digest": "FNV-1a 64 over event count and each time/id/target/string",
+      "counts": "one row per event list",
+      "order": "keyed by container + entry (compared as sets)",
+      "timeout": 300
+    },
+    {
       "name": "area_collision_scan",
       "reader": "area collision (.opf + model .phy + .rml)",
       "mode": "paired",

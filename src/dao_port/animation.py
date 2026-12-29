@@ -28,6 +28,11 @@ _ANIM_CHANNELS = 0xFA5
 _ANIM_NAME = 0xFA6
 _ANIM_LENGTH = 0xFA9
 _ANIM_ADDITIVE = 0xFAB
+_ANIM_EVENT_TIME = 4016
+_ANIM_EVENT_ID = 4017
+_ANIM_EVENT_TARGET = 4018
+_ANIM_EVENT_STRING = 4019
+_ANIM_EVENT_LIST = 4020
 _CH_NAME = 0xFA0
 _CH_KIND = 0xFA1
 _CH_TRACK = 0xFA4
@@ -69,6 +74,32 @@ class Animation:
     channels: tuple[AnimationChannel, ...]
     digest: int
     additive: bool = False
+
+
+@dataclass(frozen=True)
+class AnimEvent:
+    """One ``.evt`` animation event: time in seconds, id, target and string."""
+
+    time: float
+    event_id: int
+    target: int = 1
+    value: str = ""
+
+
+@dataclass(frozen=True)
+class AnimationEvents:
+    """Decoded ``.evt`` animation-event list (GFF4 field 4020)."""
+
+    events: tuple[AnimEvent, ...]
+    digest: int = 0
+
+
+def attack_impact_time(events: AnimationEvents) -> float:
+    """Time of the first attack-impact event (id 1), or -1 when absent."""
+    for event in events.events:
+        if event.event_id == 1:
+            return event.time
+    return -1.0
 
 
 def _rebuild(index: int, ratios: list[float]) -> tuple[float, float, float, float]:
@@ -228,6 +259,40 @@ def _compute_digest(animation: Animation) -> int:
             for component in frame.value:
                 digest = _fnv1a64_update(digest, struct.pack("<d", component))
     return digest
+
+
+def read_evt_bytes(data: bytes, *, max_elements: int = 1_000_000) -> AnimationEvents:
+    """Read a GFF4 ``.evt`` animation-event list (field 4020)."""
+    document = read_gff4_bytes(data, max_elements=max_elements)
+    top = document.top_level
+    list_field = top.get(_ANIM_EVENT_LIST)
+    if list_field is None or not isinstance(list_field.value, list):
+        raise AnimationError("not a readable .evt document")
+    events: list[AnimEvent] = []
+    for entry in list_field.value:
+        if not hasattr(entry, "fields"):
+            continue
+        time_field = entry.get(_ANIM_EVENT_TIME)
+        id_field = entry.get(_ANIM_EVENT_ID)
+        target_field = entry.get(_ANIM_EVENT_TARGET)
+        value_field = entry.get(_ANIM_EVENT_STRING)
+        time_value = float(getattr(time_field, "value", 0.0) or 0.0) if time_field is not None else 0.0
+        event_id = int(getattr(id_field, "value", 0) or 0) if id_field is not None else 0
+        target = int(getattr(target_field, "value", 0) or 0) if target_field is not None else 0
+        value = getattr(value_field, "value", "") if value_field is not None else ""
+        if not isinstance(value, str):
+            value = ""
+        events.append(AnimEvent(time=time_value, event_id=event_id, target=target,
+                                value=value.rstrip("\x00")))
+    result = AnimationEvents(events=tuple(events))
+    digest = 0xCBF29CE484222325
+    digest = _fnv1a64_update(digest, struct.pack("<I", len(result.events)))
+    for event in result.events:
+        digest = _fnv1a64_update(digest, struct.pack("<d", event.time))
+        digest = _fnv1a64_update(digest, struct.pack("<I", event.event_id & 0xFFFFFFFF))
+        digest = _fnv1a64_update(digest, struct.pack("<I", event.target & 0xFFFFFFFF))
+        digest = _digest_text(digest, event.value)
+    return AnimationEvents(events=result.events, digest=digest)
 
 
 def read_ani_bytes(data: bytes, *, max_elements: int = 1_000_000) -> Animation:

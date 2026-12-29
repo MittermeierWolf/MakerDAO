@@ -29,6 +29,11 @@ constexpr std::uint32_t kChannelKind = 0xFA1;
 constexpr std::uint32_t kChannelTrack = 0xFA4;
 constexpr std::uint32_t kFrameTime = 0xFC3;
 constexpr std::uint32_t kFrameValue = 0xFC4;
+constexpr std::uint32_t kAnimEventTime = 4016;
+constexpr std::uint32_t kAnimEventId = 4017;
+constexpr std::uint32_t kAnimEventTarget = 4018;
+constexpr std::uint32_t kAnimEventString = 4019;
+constexpr std::uint32_t kAnimEventList = 4020;
 
 // sqrt(2) as a double literal so compile-time folding matches Python's
 // runtime math.sqrt(2.0) exactly.
@@ -113,6 +118,57 @@ std::array<double, 4> decode_quat48(int first, int second, int third) {
       (static_cast<double>(third) - 32767.5) * step};
   const int place = ((first & 1) << 1) | (second & 1);
   return rebuild_quat(place, ratios);
+}
+
+AnimationEvents parse_evt(std::span<const std::byte> data, std::string source) {
+  const auto document = gff4::parse_gff4(data, source);
+  if (!document.top_level) {
+    throw AnimationError("missing .evt top-level struct");
+  }
+  const auto* list_field = document.top_level->get(kAnimEventList);
+  if (list_field == nullptr || list_field->value.kind != gff4::ValueKind::list) {
+    throw AnimationError("not a readable .evt document");
+  }
+  AnimationEvents result;
+  for (const auto& entry : list_field->value.list) {
+    if (entry.kind != gff4::ValueKind::struct_value || !entry.structure) {
+      continue;
+    }
+    const auto& fields = *entry.structure;
+    AnimEvent event;
+    if (const auto* time_field = fields.get(kAnimEventTime); time_field != nullptr) {
+      event.time = time_field->value.number;
+    }
+    if (const auto* id_field = fields.get(kAnimEventId); id_field != nullptr) {
+      event.id = static_cast<std::int32_t>(id_field->value.integer);
+    }
+    if (const auto* target_field = fields.get(kAnimEventTarget); target_field != nullptr) {
+      event.target = static_cast<std::int32_t>(target_field->value.integer);
+    }
+    if (const auto* value_field = fields.get(kAnimEventString); value_field != nullptr) {
+      event.value = strip_null(value_field->value.text);
+    }
+    result.events.push_back(std::move(event));
+  }
+  hash::Fnv1a64 digest;
+  digest.u32(static_cast<std::uint32_t>(result.events.size()));
+  for (const auto& event : result.events) {
+    digest.f64(event.time);
+    digest.u32(static_cast<std::uint32_t>(event.id));
+    digest.u32(static_cast<std::uint32_t>(event.target));
+    digest.str(event.value);
+  }
+  result.digest = digest.value();
+  return result;
+}
+
+double attack_impact_time(const AnimationEvents& events) {
+  for (const auto& event : events.events) {
+    if (event.id == 1) {
+      return event.time;
+    }
+  }
+  return -1.0;
 }
 
 Animation parse_ani(std::span<const std::byte> data, std::string source) {

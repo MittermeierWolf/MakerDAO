@@ -5,9 +5,12 @@ from __future__ import annotations
 import math
 
 from dao_port.animation import (
+    AnimEvent,
     Animation,
     AnimationChannel,
+    AnimationEvents,
     Keyframe,
+    attack_impact_time,
     decode_quat32,
     decode_quat64,
     sample_channel,
@@ -33,6 +36,18 @@ def _channel(name, rotation, keyframes):
 
 def _frame(time, value):
     return Keyframe(time=time, raw_time=int(time * 65535 / 2.0), value=tuple(value))
+
+
+def test_attack_impact_time_uses_first_id1_event():
+    events = AnimationEvents(
+        events=(
+            AnimEvent(time=0.13, event_id=20, target=1, value="sound"),
+            AnimEvent(time=0.40, event_id=1, target=1, value=""),
+            AnimEvent(time=0.55, event_id=1, target=1, value=""),
+        )
+    )
+    assert abs(attack_impact_time(events) - 0.40) < 1e-9
+    assert attack_impact_time(AnimationEvents(events=())) == -1.0
 
 
 def test_decode_identity():

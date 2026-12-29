@@ -21,6 +21,9 @@ struct CombatAnimSet {
   const dao::world::Animation* walk = nullptr;
   const dao::world::Animation* run = nullptr;
   std::vector<const dao::world::Animation*> attacks;  ///< ``attk_v1`` .. ``attk_v6``
+  /// Attack-impact event times (seconds into each attack clip, ``.evt`` event
+  /// id 1), aligned with ``attacks``; -1 when the clip has no event list.
+  std::vector<double> attack_impacts;
 
   [[nodiscard]] bool has_attacks() const noexcept { return !attacks.empty(); }
 };
