@@ -164,6 +164,65 @@ Observed dumps: bhn100ar 18.28 s, mean −25.6 dB / max −10.5 dB; den360ar 3.4
 mean −23.2 dB / max −3.8 dB; cut run 3.59 MB, with `cut movie hn_intro_pt01
 audio silent ... peak=0` and `cut voice ... peak=20260` in the log.
 
+## Follow-up fixes — human noble sewage / intro skip
+
+Reported issues: Human Noble castle save/new game had a loud "ploppy" water
+loop drowning the low music; skipping the intro with Escape left the intro
+music playing.
+
+Root causes and fixes:
+
+1. **Loop variants were all started per emitter.** `ResolvedEvent.refs` holds
+   *random variants* for normal FEV events, but the loop binder started a
+   voice for every variant: 49 torch emitters × 3 variants = 147 loops and 14
+   sewer emitters × 4 variants = 56 loops. That made the sewer event 4× too loud
+   and filled the 192-voice cap so new cut sounds (`add_voice_locked`) returned
+   id 0 and were silent. Non-layered loop events now pick ONE random variant
+   per placed emitter (`bhn100ar`: 66 loop emitters → 66 loop voices; layered
+   directory events still start all layers).
+2. **No wall/floor occlusion.** The 14 `amb_ext_sewer_lp` emitters are placed
+   in sewer/cellar rooms at 0 dB while the pantry/listener is in room 9; with
+   linear 35 m falloff they leaked through every wall. `bind_area` now runs
+   after `ensure_walk_body()` (collision soup exists) and stores each emitter's
+   `collision_room_at(...)` room id; spatial falloff is squared over 25 m ×
+   `MaxDistanceMult` and voices in a different room than the listener get a
+   further ×0.06 occlusion factor. Measured in `bhn100ar`: listener room 9,
+   sewer rooms 48/55/47/59/58/46/45/51 (and -1 outdoors), all attenuated to
+   inaudibility at the pantry; the no-cut dump peak dropped from the previous
+   loud mix to 3,286 (−20 dBFS) with mean ambience/music around −30 dBFS.
+3. **Intro cut tracks failed to resolve.** Cut `ActionSound` paths like
+   `game_intro/game_intro/game_intro` and
+   `bed100cs_intro/bed100cs_intro/bed100cs_intro` do not match their FEV event
+   leaves (`/DA_intro_v8`, `/bed100_intro`). Added a cut-sound fallback in
+   `resolve_cut_sound_locked`: when normal resolution fails, a project whose FEV
+   has exactly one event (or whose bank has one sample) supplies the cut track.
+   Verified resolutions: `game_intro` → `/DA_intro_v8` (`DA_intro_v8.wav`,
+   10,248,768 stereo frames), `bhn100cs_intro` →
+   `/bhn100cs_intro/bhn100cs_intro_sfx` (`DA_bhn100cs_intro.wav`),
+   `bed100cs_intro` → `/bed100_intro`, `pre100cs_intro` → `/pre100cs_intro`,
+   `den210cs_denerim_intro` → `/den210_den_intro`. State switches
+   `music_cutscene/cutscene/*` stay unresolved (switch logic, not audio waves).
+4. **Area sound bed played through cuts and persisted after skip.** Area
+   music/ambience/creature bed is now faded out over 0.12 s while
+   `cut_playback || dialogue_cut_active || script_cut_playback` and restored
+   after; cut-sound Sfx slots and dialogue VO are not muted. The Escape skip
+   path now explicitly stops cut voices/movie audio before advancing; skip log:
+   `cut playback: skipped with Escape` → `audio: stop cut/movie/voice slots
+   stopped=1`, then the opening talk/cut starts (its own cut track triggers
+   fresh).
+5. **Escape keyup triggered a second skip/close.** The dialogue-cut Escape and
+   close-conversation branches lacked the `down_state` guard, so the keyup after
+   a script-cut skip closed the just-started opening talk. Both now require
+   `down_state`; `DAO_SIM_INPUT="5:esc:1,6:esc:0"` skips only the intro cut and
+   leaves the opening talk line cut running.
+6. **Mix balance:** ambient category base 0.90 → 0.65, music base 0.70/0.75 →
+   0.90 and music voice gain −3 dB → 0 dB so the area theme is not buried.
+
+Validation: clean build, ctest 52/52, pytest 517 passed / 20 skipped; headless
+`bhn100ar` loaded-save dump with no cut; `game_intro.cut` Escape-skip log with
+`stopped=1`; `bed100cs_intro` / `pre100cs_intro` / `den210cs_denerim_intro`
+cut-sound resolution logs.
+
 ## Known gaps / next
 
 - Decode the FMOD event tree/routing and `music.fev` state machine

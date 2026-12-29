@@ -18,6 +18,7 @@
 #include "dao/audio/adpcm.hpp"
 #include "dao/audio/fev.hpp"
 #include "dao/ui/options_menu.hpp"
+#include "viewer/collision.hpp"
 
 namespace dao::viewer {
 namespace {
@@ -298,6 +299,7 @@ struct AmbientEmitterState {
   double gain_db = 0.0;
   double max_distance_mult = 1.0;
   double fade_in_seconds = 0.1;
+  int room_id = -1;
   ResolvedEvent resolved;
   std::vector<std::uint64_t> loop_voices;
   double timer = 0.0;
@@ -308,6 +310,7 @@ struct CreatureVocalState {
   std::string tag;
   std::string soundset;
   std::array<double, 3> position{0.0, 0.0, 0.0};
+  int room_id = -1;
   std::vector<SoundSampleRef> refs;
   double timer = 5.0;
   double interval_min = 5.0;
@@ -327,6 +330,7 @@ struct MixVoice {
   bool positional = false;
   std::array<double, 3> position{0.0, 0.0, 0.0};
   double max_distance_mult = 1.0;
+  int room_id = -1;
   int category = 0;
   bool cut_sound = false;
   bool finished = false;
@@ -342,6 +346,8 @@ struct VoiceAudioOutput::Impl {
   std::vector<MixVoice> voices;
   std::array<std::atomic<float>, 6> category_gain;
   std::atomic<float> master_gain{1.0F};
+  std::atomic<float> scene_gain{1.0F};
+  double scene_gain_value = 1.0;
   std::vector<std::int32_t> mix_buffer;
   std::uint64_t next_id = 1;
   std::mt19937 rng{0x51A7U};
@@ -365,11 +371,15 @@ struct VoiceAudioOutput::Impl {
   double listener_right_x = 1.0;
   double listener_right_y = 0.0;
   double listener_right_z = 0.0;
+  int listener_room = -1;
+  double room_check_x = 1e9;
+  double room_check_y = 1e9;
+  double room_check_z = 1e9;
 
   Impl() {
     category_gain[0].store(1.0F);
-    category_gain[1].store(0.90F);
-    category_gain[2].store(0.70F);
+    category_gain[1].store(0.65F);
+    category_gain[2].store(0.90F);
     category_gain[3].store(1.0F);
     category_gain[4].store(0.90F);
     category_gain[5].store(1.0F);
@@ -408,6 +418,7 @@ struct VoiceAudioOutput::Impl {
     }
     std::fill(mix_buffer.begin(), mix_buffer.begin() + static_cast<std::ptrdiff_t>(capacity), 0);
     const float master = master_gain.load();
+    const float scene_gain_now = scene_gain.load();
     const std::array<float, 6> gains = {
         category_gain[0].load(), category_gain[1].load(), category_gain[2].load(),
         category_gain[3].load(), category_gain[4].load(), category_gain[5].load()};
@@ -421,9 +432,14 @@ struct VoiceAudioOutput::Impl {
         voice.finished = true;
         continue;
       }
+      // Area sound bed (ambient/music/creature vocals) fades out while a
+      // cutscene is running; cut sounds keep their own Sfx slot.
+      const bool area_voice = voice.category == 1 || voice.category == 2 ||
+                              (voice.category == 0 && !voice.cut_sound);
+      const float scene = area_voice ? scene_gain_now : 1.0F;
       const float category = gains[static_cast<std::size_t>(
           std::clamp(voice.category, 0, 5))] *
-                             master;
+                             master * scene;
       const double left = voice.base_gain * voice.spatial_left * category;
       const double right = voice.base_gain * voice.spatial_right * category;
       for (int frame = 0; frame < frames; ++frame) {
@@ -431,6 +447,11 @@ struct VoiceAudioOutput::Impl {
           if (voice.loop) {
             voice.cursor = 0;
           } else {
+            if (voice.cut_sound && debug_enabled()) {
+              std::printf("audio: cut sound voice finished after %zu frames\n",
+                          clip_frames);
+              std::fflush(stdout);
+            }
             voice.finished = true;
             break;
           }
@@ -902,6 +923,38 @@ struct VoiceAudioOutput::Impl {
     return result;
   }
 
+  ResolvedEvent resolve_cut_sound_locked(const std::string& raw_path) {
+    ResolvedEvent result = resolve_event_locked(raw_path);
+    if (result.ok()) {
+      return result;
+    }
+    const std::string path = normalize_path(raw_path);
+    const auto slash = path.find('/');
+    if (slash == std::string::npos || slash == 0) {
+      return result;
+    }
+    const std::string project = lower_text(path.substr(0, slash));
+    const auto project_events = load_project_events_locked(project);
+    if (project_events->events.size() == 1 && !project_events->events.front().waves.empty()) {
+      const auto& record = project_events->events.front();
+      for (const auto& wave : record.waves) {
+        result.refs.push_back(SoundSampleRef{wave.bank, wave.sample_index, wave.wave,
+                                             wave.duration_ms});
+      }
+      result.matched_event = record.path;
+      result.loop = looks_like_loop(path_leaf(record.path));
+      return result;
+    }
+    const auto table = load_fsb_table_locked(project);
+    if (table->ok && table->bank.samples.size() == 1) {
+      const auto& sample = table->bank.samples.front();
+      result.refs.push_back(SoundSampleRef{project, 0, sample.name, 0});
+      result.matched_event = project + "/" + path_leaf(path) + " (single bank sample)";
+      result.loop = false;
+    }
+    return result;
+  }
+
   void recompute_spatial_locked() {
     for (auto& voice : voices) {
       if (!voice.positional) {
@@ -913,13 +966,20 @@ struct VoiceAudioOutput::Impl {
       const double dy = voice.position[1] - listener_y;
       const double dz = voice.position[2] - listener_z;
       const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-      const double min_distance = 2.0;
-      const double max_distance = std::max(6.0, 35.0 * voice.max_distance_mult);
+      const double min_distance = 2.5;
+      const double max_distance = std::max(6.0, 25.0 * voice.max_distance_mult);
       double attenuation = 1.0;
       if (distance >= max_distance) {
         attenuation = 0.0;
       } else if (distance > min_distance) {
-        attenuation = 1.0 - (distance - min_distance) / (max_distance - min_distance);
+        const double falloff = (max_distance - distance) / (max_distance - min_distance);
+        attenuation = falloff * falloff;
+      }
+      // The shipped castle places sewer/water emitters inside walls and under
+      // floors; the original occludes emitters in other rooms. Without this a
+      // 0 dB loop leaks through every wall at half volume.
+      if (listener_room >= 0 && voice.room_id >= 0 && listener_room != voice.room_id) {
+        attenuation *= 0.06;
       }
       double pan = 0.0;
       if (distance > 1e-4) {
@@ -938,7 +998,7 @@ struct VoiceAudioOutput::Impl {
   std::uint64_t add_voice_locked(ClipPtr clip, int category, double gain_db, bool loop,
                                  bool positional, std::array<double, 3> position,
                                  double fade_seconds, double max_distance_mult,
-                                 std::size_t start_frame, bool cut_sound) {
+                                 std::size_t start_frame, bool cut_sound, int room_id = -1) {
     if (!clip || clip->frames() == 0) {
       return 0;
     }
@@ -971,6 +1031,7 @@ struct VoiceAudioOutput::Impl {
     voice.position = position;
     voice.max_distance_mult = max_distance_mult;
     voice.cut_sound = cut_sound;
+    voice.room_id = room_id;
     if (fade_seconds > 0.0) {
       voice.gain = 0.0;
       voice.target_gain = 1.0;
@@ -998,14 +1059,20 @@ struct VoiceAudioOutput::Impl {
   }
 
   void stop_cut_voices_locked() {
+    std::size_t stopped = 0;
     for (auto& voice : voices) {
       if (voice.cut_sound || voice.category == 3 || voice.category == 4) {
         voice.finished = true;
+        ++stopped;
       }
     }
     voices.erase(std::remove_if(voices.begin(), voices.end(),
                                 [](const MixVoice& voice) { return voice.finished; }),
                  voices.end());
+    if (stopped > 0 && debug_enabled()) {
+      std::printf("audio: stop cut/movie/voice slots stopped=%zu\n", stopped);
+      std::fflush(stdout);
+    }
   }
 
   [[nodiscard]] ClipPtr clip_from_vector(const std::vector<std::int16_t>& pcm) const {
@@ -1144,6 +1211,8 @@ struct VoiceAudioOutput::Impl {
                 : 1.0;
         const double fade_ms = object.sound_fade_in_ms.value_or(34);
         state.fade_in_seconds = std::max(0.05, fade_ms / 1000.0);
+        state.room_id = collision_room_at(state.position[0], state.position[1],
+                                          state.position[2]);
         state.resolved = resolve_event_locked(state.path);
         if (!state.resolved.ok()) {
           unresolved[path_leaf(normalize_path(state.path))]++;
@@ -1155,22 +1224,48 @@ struct VoiceAudioOutput::Impl {
           ++loops;
           const double layer_gain = state.gain_db -
                                     (state.resolved.layered ? 6.0 : 0.0);
-          for (const auto& ref : state.resolved.refs) {
-            const auto clip = decode_clip_locked(ref.bank, ref.sample_index);
-            if (!clip) {
-              continue;
+          // Non-layered events list random wave variants, not simultaneous
+          // layers: a torch event with 3 variants starts ONE loop per placed
+          // emitter. Playing every variant multiplied the soundtrack by
+          // 4x for sewers and 3x for torches and filled the voice cap.
+          if (!state.resolved.layered) {
+            if (!state.resolved.refs.empty()) {
+              const std::size_t first = std::uniform_int_distribution<std::size_t>(
+                  0, state.resolved.refs.size() - 1)(rng);
+              for (std::size_t attempt = 0; attempt < state.resolved.refs.size(); ++attempt) {
+                const auto& ref = state.resolved.refs[(first + attempt) %
+                                                      state.resolved.refs.size()];
+                const auto clip = decode_clip_locked(ref.bank, ref.sample_index);
+                if (!clip) {
+                  continue;
+                }
+                const std::size_t start_frame =
+                    clip->frames() > 0
+                        ? std::uniform_int_distribution<std::size_t>(0, clip->frames() - 1)(rng)
+                        : 0;
+                const std::uint64_t voice_id = add_voice_locked(
+                    clip, static_cast<int>(VoiceAudioOutput::Category::Ambient), layer_gain,
+                    true, true, state.position, state.fade_in_seconds,
+                    state.max_distance_mult, start_frame, false, state.room_id);
+                if (voice_id != 0) {
+                  state.loop_voices.push_back(voice_id);
+                }
+                break;
+              }
             }
-            std::size_t start_frame = 0;
-            if (!state.resolved.layered && clip->frames() > 0) {
-              start_frame = std::uniform_int_distribution<std::size_t>(
-                  0, clip->frames() - 1)(rng);
-            }
-            const std::uint64_t voice_id = add_voice_locked(
-                clip, static_cast<int>(VoiceAudioOutput::Category::Ambient), layer_gain, true,
-                true, state.position, state.fade_in_seconds, state.max_distance_mult,
-                start_frame, false);
-            if (voice_id != 0) {
-              state.loop_voices.push_back(voice_id);
+          } else {
+            for (const auto& ref : state.resolved.refs) {
+              const auto clip = decode_clip_locked(ref.bank, ref.sample_index);
+              if (!clip) {
+                continue;
+              }
+              const std::uint64_t voice_id = add_voice_locked(
+                  clip, static_cast<int>(VoiceAudioOutput::Category::Ambient), layer_gain,
+                  true, true, state.position, state.fade_in_seconds,
+                  state.max_distance_mult, 0, false, state.room_id);
+              if (voice_id != 0) {
+                state.loop_voices.push_back(voice_id);
+              }
             }
           }
         } else {
@@ -1200,7 +1295,7 @@ struct VoiceAudioOutput::Impl {
             continue;
           }
           music_voice = add_voice_locked(
-              clip, static_cast<int>(VoiceAudioOutput::Category::Music), -3.0, true, false,
+              clip, static_cast<int>(VoiceAudioOutput::Category::Music), 0.0, true, false,
               {0.0, 0.0, 0.0}, 1.0, 1.0, 0, false);
           break;
         }
@@ -1286,6 +1381,7 @@ struct VoiceAudioOutput::Impl {
         creature.tag = tag;
         creature.soundset = soundset;
         creature.position = entry.second;
+        creature.room_id = collision_room_at(entry.second[0], entry.second[1], entry.second[2]);
         creature.refs = std::move(refs);
         creature.interval_min = interval_min;
         creature.interval_max = interval_max;
@@ -1302,12 +1398,22 @@ struct VoiceAudioOutput::Impl {
     } catch (const std::exception&) {
     }
     std::lock_guard<std::mutex> lock(mutex);
+    listener_room = collision_room_at(listener_x, listener_y, listener_z);
     recompute_spatial_locked();
     if (debug_enabled()) {
       std::printf("audio: ambience emitters %zu resolved %zu loops %zu one-shots %zu "
-                  "unresolved %zu music theme '%s' event '%s' creatures %zu\n",
+                  "unresolved %zu music theme '%s' event '%s' creatures %zu "
+                  "listener_room=%d\n",
                   emitters, resolved_count, loops, one_shots, unresolved.size(),
-                  music_theme.c_str(), music_theme_event.c_str(), creatures.size());
+                  music_theme.c_str(), music_theme_event.c_str(), creatures.size(),
+                  listener_room);
+      for (const auto& emitter : ambient) {
+        if (emitter.path.find("sewer") != std::string::npos) {
+          std::printf("audio: sewer emitter %s room=%d pos=(%.2f, %.2f, %.2f)\n",
+                      emitter.tag.c_str(), emitter.room_id, emitter.position[0],
+                      emitter.position[1], emitter.position[2]);
+        }
+      }
       for (const auto& [leaf, count] : unresolved) {
         if (count > 0) {
           std::printf("audio: unresolved ambient %s x%zu\n", leaf.c_str(), count);
@@ -1317,13 +1423,33 @@ struct VoiceAudioOutput::Impl {
     }
   }
 
-  void update_locked(double dt, double lx, double ly, double lz, double rx, double ry, double rz) {
+  void update_locked(double dt, double lx, double ly, double lz, double rx, double ry,
+                     double rz, bool cut_active) {
     listener_x = lx;
     listener_y = ly;
     listener_z = lz;
     listener_right_x = rx;
     listener_right_y = ry;
     listener_right_z = rz;
+    const float target_scene = cut_active ? 0.0F : 1.0F;
+    if (dt > 0.0) {
+      const double step = dt / 0.12;
+      if (scene_gain_value < target_scene) {
+        scene_gain_value = std::min<double>(target_scene, scene_gain_value + step);
+      } else if (scene_gain_value > target_scene) {
+        scene_gain_value = std::max<double>(target_scene, scene_gain_value - step);
+      }
+    }
+    scene_gain.store(static_cast<float>(scene_gain_value));
+    // Room ids drive wall occlusion; recomputing is a full triangle scan, so
+    // only refresh the listener's room after moving more than 10 cm.
+    if (listener_room < 0 || std::abs(lx - room_check_x) > 0.10 ||
+        std::abs(ly - room_check_y) > 0.10 || std::abs(lz - room_check_z) > 0.10) {
+      listener_room = collision_room_at(lx, ly, lz);
+      room_check_x = lx;
+      room_check_y = ly;
+      room_check_z = lz;
+    }
     for (auto& emitter : ambient) {
       if (!emitter.resolved.ok() || emitter.resolved.loop) {
         continue;
@@ -1349,7 +1475,7 @@ struct VoiceAudioOutput::Impl {
       }
       add_voice_locked(clip, static_cast<int>(VoiceAudioOutput::Category::Ambient),
                        emitter.gain_db, false, true, emitter.position, 0.0,
-                       emitter.max_distance_mult, 0, false);
+                       emitter.max_distance_mult, 0, false, emitter.room_id);
     }
     for (auto& creature : creatures) {
       if (creature.refs.empty()) {
@@ -1374,7 +1500,7 @@ struct VoiceAudioOutput::Impl {
         std::fflush(stdout);
       }
       add_voice_locked(clip, static_cast<int>(VoiceAudioOutput::Category::Sfx), -3.0, false,
-                       true, creature.position, 0.0, 1.5, 0, false);
+                       true, creature.position, 0.0, 1.5, 0, false, creature.room_id);
     }
     recompute_spatial_locked();
   }
@@ -1482,13 +1608,13 @@ void VoiceAudioOutput::bind_area(const std::filesystem::path& root,
 
 void VoiceAudioOutput::update_soundscape(double dt, double listener_x, double listener_y,
                                          double listener_z, double right_x, double right_y,
-                                         double right_z) {
+                                         double right_z, bool cut_active) {
   if (impl_->device == 0) {
     return;
   }
   std::lock_guard<std::mutex> lock(impl_->mutex);
   impl_->update_locked(std::max(0.0, dt), listener_x, listener_y, listener_z, right_x,
-                       right_y, right_z);
+                       right_y, right_z, cut_active);
 }
 
 void VoiceAudioOutput::play_cut_sound(const std::string& event_path, bool loop) {
@@ -1496,20 +1622,42 @@ void VoiceAudioOutput::play_cut_sound(const std::string& event_path, bool loop) 
     return;
   }
   std::lock_guard<std::mutex> lock(impl_->mutex);
-  const ResolvedEvent resolved = impl_->resolve_event_locked(event_path);
+  const ResolvedEvent resolved = impl_->resolve_cut_sound_locked(event_path);
   if (!resolved.ok()) {
     if (impl_->debug_enabled()) {
       std::printf("audio: unresolved cut sound %s\n", event_path.c_str());
+      std::fflush(stdout);
     }
     return;
+  }
+  if (impl_->debug_enabled()) {
+    std::printf("audio: cut sound '%s' -> event '%s' wave '%s' loop=%d\n",
+                event_path.c_str(), resolved.matched_event.c_str(),
+                resolved.refs.front().wave.c_str(), resolved.loop ? 1 : 0);
+    std::fflush(stdout);
   }
   for (const auto& ref : resolved.refs) {
     const auto clip = impl_->decode_clip_locked(ref.bank, ref.sample_index);
     if (!clip) {
       continue;
     }
-    impl_->add_voice_locked(clip, static_cast<int>(Category::Sfx), 0.0, loop || resolved.loop,
-                            false, {0.0, 0.0, 0.0}, 0.0, 1.0, 0, true);
+    if (impl_->debug_enabled()) {
+      int peak = 0;
+      for (const auto sample : clip->data) {
+        peak = std::max(peak, std::abs(static_cast<int>(sample)));
+      }
+      std::printf("audio: cut sound decoded %s frames=%zu ch=%d peak=%d\n", ref.wave.c_str(),
+                  clip->frames(), clip->channels, peak);
+      std::fflush(stdout);
+    }
+    const std::uint64_t cut_id = impl_->add_voice_locked(
+        clip, static_cast<int>(Category::Sfx), 0.0, loop || resolved.loop, false,
+        {0.0, 0.0, 0.0}, 0.0, 1.0, 0, true);
+    if (impl_->debug_enabled()) {
+      std::printf("audio: cut sound voice id=%llu added\n",
+                  static_cast<unsigned long long>(cut_id));
+      std::fflush(stdout);
+    }
     if (!resolved.layered) {
       break;
     }
@@ -1539,8 +1687,8 @@ void VoiceAudioOutput::apply_audio_options(const dao::ui::OptionsSettings& setti
   const float voice = settings.dialog_disabled ? 0.0F : slider_gain(settings.dialog_volume);
   const float music = settings.music_disabled ? 0.0F : slider_gain(settings.music_volume);
   impl_->category_gain[0].store(sfx);
-  impl_->category_gain[1].store(sfx * 0.90F);
-  impl_->category_gain[2].store(music * 0.70F);
+  impl_->category_gain[1].store(sfx * 0.65F);
+  impl_->category_gain[2].store(music * 0.90F);
   impl_->category_gain[3].store(voice);
   impl_->category_gain[4].store(sfx * 0.90F);
   impl_->category_gain[5].store(sfx);

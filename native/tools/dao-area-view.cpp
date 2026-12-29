@@ -1196,8 +1196,6 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                                      : std::filesystem::path(documents_root);
         (void)dao::ui::load_options_settings(documents, audio_options);
         cut_audio->apply_audio_options(audio_options);
-        cut_audio->bind_area(root, manager, area, player_x, player_y, player_z,
-                             std::cos(cam_yaw), -std::sin(cam_yaw), 0.0);
       }
 #else
       (void)cut_voice_triggered;
@@ -1707,6 +1705,14 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // Built before the first frame so hover picking can ray-cast against the
       // same static world that the capsule walks in.
       ensure_walk_body();
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+      if (cut_audio) {
+        // Bind after the collision soup exists so emitters get their room ids
+        // for wall/floor occlusion.
+        cut_audio->bind_area(root, manager, area, player_x, player_y, player_z,
+                             std::cos(cam_yaw), -std::sin(cam_yaw), 0.0);
+      }
+#endif
 
       // ``DAO_SIM_INPUT`` injects synthetic input events into the real handler, so
       // the input path can be exercised without a keyboard: ``5:f:1,6:f:0`` for keys

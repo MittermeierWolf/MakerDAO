@@ -2473,6 +2473,12 @@ void run_interactive_event_loop(Context& ctx) {
                     !ctx.game_menu.active()) {
                   std::printf("cut playback: skipped with Escape\n");
                   std::fflush(stdout);
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+                  if (ctx.cut_audio) {
+                    ctx.cut_audio->stop();
+                  }
+                  ctx.cut_movie_overlay.stop_audio(ctx.cut_audio.get());
+#endif
                   ctx.finish_standalone_cut();
                   ctx.advance_script_cut();
                   break;
@@ -2493,7 +2499,7 @@ void run_interactive_event_loop(Context& ctx) {
                   std::fflush(stdout);
                   break;
                 }
-                if (ctx.dialogue_cut_active && !ctx.dialogue_cut_ended) {
+                if (down_state && ctx.dialogue_cut_active && !ctx.dialogue_cut_ended) {
                   // Escape on a running conversation line cut skips that cut
                   // (like skipping a cutscene in the original) without closing
                   // the conversation or dropping the pending opening chain.
@@ -2507,7 +2513,9 @@ void run_interactive_event_loop(Context& ctx) {
                 // pause menu (Resume/Save/Load/Options/Profile/Exit Game).
                 // Keep --opening-talk-next queued so skipping the opening
                 // conversation still reaches the follow-up cutscene (Duncan).
-                if (ctx.dialogue.active() || ctx.dialogue_cut_active || ctx.dialogue_camera_active) {
+                if (down_state &&
+                    (ctx.dialogue.active() || ctx.dialogue_cut_active ||
+                     ctx.dialogue_camera_active)) {
                   ctx.close_conversation();
                 } else if (down_state) {
                   ctx.mouse_look = false;
@@ -2768,8 +2776,10 @@ void run_interactive_event_loop(Context& ctx) {
             right_y = right[1];
             right_z = right[2];
           }
+          const bool cut_active =
+              ctx.cut_playback || ctx.dialogue_cut_active || ctx.script_cut_playback;
           ctx.cut_audio->update_soundscape(real_dt, listener_x, listener_y, listener_z,
-                                           right_x, right_y, right_z);
+                                           right_x, right_y, right_z, cut_active);
         }
 #endif
         drain_script_requests();

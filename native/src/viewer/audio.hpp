@@ -67,8 +67,11 @@ class VoiceAudioOutput {
                  double listener_x, double listener_y, double listener_z,
                  double right_x, double right_y, double right_z);
   /// Advance ambient one-shots / creature vocals and update listener pose.
+  /// ``cut_active`` fades the area music/ambience/creature bed out while a
+  /// cutscene owns the audio (the original pauses area sounds during cuts).
   void update_soundscape(double dt, double listener_x, double listener_y, double listener_z,
-                         double right_x, double right_y, double right_z);
+                         double right_x, double right_y, double right_z,
+                         bool cut_active = false);
   void play_cut_sound(const std::string& event_path, bool loop = false);
   void play_creature_soundset(const std::string& soundset_name, const std::string& tag,
                               int entry);
