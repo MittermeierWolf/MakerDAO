@@ -88,6 +88,11 @@ struct TreeClips {
   const dao::world::Animation* die_loop = nullptr;
   const dao::world::Animation* walk = nullptr;
   const dao::world::Animation* run = nullptr;
+  const dao::world::Animation* walk_forward_left = nullptr;
+  const dao::world::Animation* walk_forward_right = nullptr;
+  const dao::world::Animation* walk_backward = nullptr;
+  const dao::world::Animation* walk_backward_left = nullptr;
+  const dao::world::Animation* walk_backward_right = nullptr;
   const dao::world::Animation* hit = nullptr;
   std::map<int, const dao::world::Animation*> attacks;
 };
@@ -127,6 +132,16 @@ struct TreeClips {
       result.die_loop = cached_clip(manager, cache, node.clip);
     } else if (name == "walkf" && result.walk == nullptr) {
       result.walk = cached_clip(manager, cache, node.clip);
+    } else if (name == "walkfl" && result.walk_forward_left == nullptr) {
+      result.walk_forward_left = cached_clip(manager, cache, node.clip);
+    } else if (name == "walkfr" && result.walk_forward_right == nullptr) {
+      result.walk_forward_right = cached_clip(manager, cache, node.clip);
+    } else if (name == "walkb" && result.walk_backward == nullptr) {
+      result.walk_backward = cached_clip(manager, cache, node.clip);
+    } else if (name == "walkbl" && result.walk_backward_left == nullptr) {
+      result.walk_backward_left = cached_clip(manager, cache, node.clip);
+    } else if (name == "walkbr" && result.walk_backward_right == nullptr) {
+      result.walk_backward_right = cached_clip(manager, cache, node.clip);
     } else if (name == "runf" && result.run == nullptr) {
       result.run = cached_clip(manager, cache, node.clip);
     } else if (name == "bdmg" && result.hit == nullptr) {
@@ -186,9 +201,19 @@ CombatAnimSet load_combat_anim_set(const ResourceManager& manager,
     const TreeClips movement = read_tree(manager, cache, movement_tree);
     set.walk = movement.walk;
     set.run = movement.run;
+    set.strafe_forward_left = movement.walk_forward_left;
+    set.strafe_forward_right = movement.walk_forward_right;
+    set.strafe_backward = movement.walk_backward;
+    set.strafe_backward_left = movement.walk_backward_left;
+    set.strafe_backward_right = movement.walk_backward_right;
   } else {
     set.walk = primary.walk;
     set.run = primary.run;
+    set.strafe_forward_left = primary.walk_forward_left;
+    set.strafe_forward_right = primary.walk_forward_right;
+    set.strafe_backward = primary.walk_backward;
+    set.strafe_backward_left = primary.walk_backward_left;
+    set.strafe_backward_right = primary.walk_backward_right;
   }
   if (!overlay_tree.empty()) {
     const TreeClips overlay = read_tree(manager, cache, overlay_tree);

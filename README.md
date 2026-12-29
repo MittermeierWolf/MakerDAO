@@ -64,9 +64,11 @@ hound and guards are bound automatically.
   reactions layer over locomotion, stuck/no-route hostiles fall back to direct
   steering, equipped weapons sit sheathed on back/hip out of combat and
   draw into closed-hand sockets with the tree's enter/exit clips and equip
-  events (the actor stays stationary during those full-body clips, and combat
-  movement uses apr_base combat speeds 4.66/3.5 m/s with matching clip rates;
-  engine damage formulas, line-of-sight/room perception and the post-sniff dog
+  events (the actor stays stationary during those full-body clips, combat
+  movement uses apr_base combat speeds 4.66/3.5 m/s with matching clip
+  rates, and moving cancels an attack with a short blend while retaining
+  target lock that strafes/circles the target with directional clips; engine
+  damage formulas, line-of-sight/room perception and the post-sniff dog
   naming/follower steps remain open).
 - Python format readers and digest validators that keep the C++ runtime in
   lockstep with the oracle.

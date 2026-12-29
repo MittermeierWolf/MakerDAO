@@ -745,6 +745,9 @@ void bind_placed_creatures(ActorBindingState& state) {
           if (appearance->game_combat_speed > 0.0) {
             spawned_owner->combat_speed = appearance->game_combat_speed;
           }
+          if (appearance->radius > 0.0) {
+            spawned_owner->personal_space = appearance->radius;
+          }
           if (appearance->game_combat_strafe_speed > 0.0) {
             spawned_owner->combat_strafe_speed = appearance->game_combat_strafe_speed;
           }

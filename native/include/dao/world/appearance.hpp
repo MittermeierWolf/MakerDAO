@@ -36,6 +36,8 @@ struct Appearance {
   /// ``CAppearance::SizeFromAprBase``.
   double height_male = 0.0;
   double height_female = 0.0;
+  /// ``10066``: personal-space radius read by ``CAppearance::SetRadius``.
+  double radius = 0.0;
   /// ``10019``: exploration animation tree (``humanoid.anb``,
   /// ``c_RODENTa_exp.anb``). Also carries the default ``die``/``dieloop``
   /// nodes when the combat tree has none.

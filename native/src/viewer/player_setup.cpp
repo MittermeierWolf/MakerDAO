@@ -130,6 +130,21 @@ PlayerSetupResult setup_player_body(PlayerSetupState& state) {
             if (combat_set.run != nullptr) {
               player_body.combat_run_clip = *combat_set.run;
             }
+            if (combat_set.strafe_forward_left != nullptr) {
+              player_body.combat_strafe_forward_left_clip = *combat_set.strafe_forward_left;
+            }
+            if (combat_set.strafe_forward_right != nullptr) {
+              player_body.combat_strafe_forward_right_clip = *combat_set.strafe_forward_right;
+            }
+            if (combat_set.strafe_backward != nullptr) {
+              player_body.combat_strafe_backward_clip = *combat_set.strafe_backward;
+            }
+            if (combat_set.strafe_backward_left != nullptr) {
+              player_body.combat_strafe_backward_left_clip = *combat_set.strafe_backward_left;
+            }
+            if (combat_set.strafe_backward_right != nullptr) {
+              player_body.combat_strafe_backward_right_clip = *combat_set.strafe_backward_right;
+            }
             if (combat_set.hit != nullptr) {
               player_body.hit_clip = *combat_set.hit;
             }

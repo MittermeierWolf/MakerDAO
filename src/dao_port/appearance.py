@@ -45,6 +45,10 @@ ROW_GAME_COMBAT_SPEED_FIELD = 10037
 # from the values: human 1.75/1.68, elf 1.60/1.55, dwarf 1.426, dog 1.338).
 ROW_HEIGHT_MALE_FIELD = 10038
 ROW_HEIGHT_FEMALE_FIELD = 10039
+# CAppearance::SetRadius reads apr_base field 10066 (hash 0xb04db298): the
+# creature's personal-space radius (0.35 for Humans, used by
+# IsWithinCombatApproachRange and movement collision).
+ROW_RADIUS_FIELD = 10066
 ROW_ANIM_SET_FIELD = 10019
 ROW_COMBAT_TREE_FIELD = 10020
 ROW_MOVEMENT_TREE_FIELD = 10021
@@ -79,6 +83,8 @@ class Appearance:
     game_combat_speed: float = 0.0
     height_male: float = 0.0
     height_female: float = 0.0
+    # ``10066``: CAppearance radius / personal space (0.35 m for humans).
+    radius: float = 0.0
     anim_set: str = ""
     combat_tree: str = ""
     movement_tree: str = ""
@@ -133,6 +139,7 @@ def read_appearance_bytes(data: bytes) -> dict[int, Appearance]:
             game_combat_speed=_number(row, ROW_GAME_COMBAT_SPEED_FIELD),
             height_male=_number(row, ROW_HEIGHT_MALE_FIELD),
             height_female=_number(row, ROW_HEIGHT_FEMALE_FIELD),
+            radius=_number(row, ROW_RADIUS_FIELD),
             anim_set=_clean(str(_value(row, ROW_ANIM_SET_FIELD) or "")),
             combat_tree=_clean(str(_value(row, ROW_COMBAT_TREE_FIELD) or "")),
             movement_tree=_clean(str(_value(row, ROW_MOVEMENT_TREE_FIELD) or "")),

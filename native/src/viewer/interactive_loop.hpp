@@ -418,6 +418,18 @@ void run_interactive_event_loop(Context& ctx) {
     return ctx.script_state->group_hostile(party_group, target_group);
   };
   std::string combat_target_tag;
+  /// Retained combat target id (`CCCombatData::attackTargetId`): movement
+  /// cancels the attack order/swing but keeps facing/strafe lock on the
+  /// current target for a few seconds of circling.
+  std::string target_lock_tag;
+  double target_lock_remaining = 0.0;
+  constexpr double kTargetLockSeconds = 3.0;
+  constexpr double kAttackCancelBlendSeconds = 0.28;
+  /// Controlled attack clip/target currently being swung (for movement
+  /// cancellation and pending-impact cleanup).
+  const dao::world::Animation* controlled_swing_clip = nullptr;
+  ActorBody* controlled_swing_actor = nullptr;
+  std::string controlled_swing_target;
   double controlled_health = 100.0;
   constexpr double controlled_max_health = 100.0;
   double controlled_attack_cooldown = 0.0;
@@ -609,6 +621,7 @@ void run_interactive_event_loop(Context& ctx) {
     double clip_length = 0.0;
     double impact_time = 0.0;
     bool started = false;
+    const dao::world::Animation* clip = nullptr;
   };
   const auto trigger_attack_animation = [&](const std::string& attacker_tag) -> AttackAnimResult {
     AttackAnimResult result;
@@ -629,6 +642,7 @@ void run_interactive_event_loop(Context& ctx) {
       result.clip_length = clip->length;
       result.impact_time = impact >= 0.0 ? impact : 0.0;
       result.started = true;
+      result.clip = clip;
       ++cursor;
       ctx.player_body.play_action_clip(clip, 1.0, false);
       std::printf("combat: %s attack clip %s len=%.2f impact=%.2f\n", controlled_name().c_str(),
@@ -652,6 +666,7 @@ void run_interactive_event_loop(Context& ctx) {
     result.clip_length = clip->length;
     result.impact_time = impact >= 0.0 ? impact : 0.0;
     result.started = true;
+    result.clip = clip;
     ++cursor;
     body->play_action_clip(clip, 1.0, false, false);
     std::printf("combat: %s attack clip %s len=%.2f impact=%.2f\n", wanted.c_str(),
@@ -699,6 +714,8 @@ void run_interactive_event_loop(Context& ctx) {
       return false;
     }
     combat_target_tag = target_tag;
+    target_lock_tag.clear();
+    target_lock_remaining = 0.0;
     const double distance =
         std::hypot(target.position[0] - ctx.player_x, target.position[1] - ctx.player_y);
     std::printf("combat: attack order %s -> %s distance=%.2f\n", controlled_name().c_str(),
@@ -3348,12 +3365,52 @@ void run_interactive_event_loop(Context& ctx) {
           // Gait: default jog, Keypad / toggles a slower walk. Out of combat
           // speeds are apr_base Game_WalkSpeed/Game_RunSpeed (1.54 / 6.0 for
           // humans); in combat stance MovementController::GetSpeed uses
-          // Game_CombatSpeed (4.66) or Game_CombatStrafeSpeed (3.5) for the
-          // walk/move-target gait, with the combat movement clips.
+          // Game_CombatSpeed (4.66) or Game_CombatStrafeSpeed (3.5) while
+          // hasMoveTarget is set near a locked combat target.
+          const bool was_combat_strafing = ctx.player_body.combat_strafing;
+          ctx.player_body.combat_strafing = false;
+          ctx.player_body.combat_strafe_angle = 0.0;
+          ctx.player_body.combat_strafe_right = false;
+          bool target_lock_strafing = false;
+          double lock_target_x = 0.0;
+          double lock_target_y = 0.0;
+          if (!target_lock_tag.empty() && target_lock_remaining > 0.0 &&
+              ctx.player_body.combat_stance) {
+            for (auto& object : ctx.area.objects) {
+              if (object.kind != "creature" || !object.tag.has_value() ||
+                  lower_text(*object.tag) != target_lock_tag) {
+                continue;
+              }
+              if (!object.active.value_or(true) ||
+                  (object.max_health.has_value() &&
+                   object.max_health.value_or(0) > 0 && object.health.value_or(0) <= 0)) {
+                break;
+              }
+              lock_target_x = object.position[0];
+              lock_target_y = object.position[1];
+              const double distance =
+                  std::hypot(lock_target_x - ctx.player_x, lock_target_y - ctx.player_y);
+              double target_space = 0.35;
+              if (ActorBody* target_body = find_actor_body(target_lock_tag);
+                  target_body != nullptr) {
+                target_space = target_body->personal_space;
+              }
+              // CCCreature::IsWithinCombatApproachRange: target personal
+              // space + own personal space + 1.5 slack (+0.25 once move-target
+              // hasMoveTarget is active).
+              const double range = 1.5 + ctx.player_body.personal_space +
+                                   target_space + (was_combat_strafing ? 0.25 : 0.0);
+              target_lock_strafing = distance <= range;
+              break;
+            }
+          }
           double move_speed = ctx.jogging ? ctx.player_body.jog_speed : ctx.player_body.walk_speed;
           if (ctx.player_body.combat_stance) {
             const double combat_speed =
-                ctx.jogging ? ctx.player_body.combat_speed : ctx.player_body.combat_strafe_speed;
+                target_lock_strafing
+                    ? ctx.player_body.combat_strafe_speed
+                    : (ctx.jogging ? ctx.player_body.combat_speed
+                                   : ctx.player_body.combat_strafe_speed);
             if (combat_speed > 0.0) {
               move_speed = combat_speed;
             }
@@ -3412,7 +3469,32 @@ void run_interactive_event_loop(Context& ctx) {
                 // Face the direction the player asked for, not the tiny slide
                 // vector: walking into a wall or prop should not snap the character
                 // sideways (the original keeps the facing and slides along).
-                ctx.player_yaw = std::atan2(-dx, dy);
+                // While a locked combat target is within approach range the
+                // character keeps facing it and strafes (circles) along the
+                // input direction instead.
+                if (target_lock_strafing) {
+                  const double face_x = lock_target_x - ctx.player_x;
+                  const double face_y = lock_target_y - ctx.player_y;
+                  const double face_len = std::hypot(face_x, face_y);
+                  if (face_len > 1e-4) {
+                    const double motion_x = dx / step_length;
+                    const double motion_y = dy / step_length;
+                    const double face_dx = face_x / face_len;
+                    const double face_dy = face_y / face_len;
+                    const double dot =
+                        std::clamp(motion_x * face_dx + motion_y * face_dy, -1.0, 1.0);
+                    ctx.player_body.combat_strafing = true;
+                    ctx.player_body.combat_strafe_angle =
+                        std::acos(dot) * (180.0 / std::acos(-1.0));
+                    ctx.player_body.combat_strafe_right =
+                        (motion_x * face_dy - motion_y * face_dx) > 0.0;
+                    ctx.player_yaw = std::atan2(-face_x, face_y);
+                  } else {
+                    ctx.player_yaw = std::atan2(-dx, dy);
+                  }
+                } else {
+                  ctx.player_yaw = std::atan2(-dx, dy);
+                }
                 if (moved > 1e-4) {
                   ctx.player_x = after[0];
                   ctx.player_y = after[1];
@@ -3432,11 +3514,17 @@ void run_interactive_event_loop(Context& ctx) {
             ctx.hero_yaw = ctx.player_yaw;
             ctx.hero_moving = ctx.player_moving;
             if (std::getenv("DAO_MOVE_DEBUG") != nullptr && ctx.frame % 10 == 0) {
-              std::printf("move: frame=%d pos=(%.3f,%.3f) stance=%d lock=%d moving=%d\n",
-                          ctx.frame, ctx.player_x, ctx.player_y,
-                          ctx.player_body.combat_stance ? 1 : 0,
-                          ctx.player_body.action_locks_movement ? 1 : 0,
-                          ctx.player_moving ? 1 : 0);
+              std::printf(
+                  "move: frame=%d pos=(%.3f,%.3f) stance=%d lock=%d moving=%d strafe=%d "
+                  "angle=%.0f right=%d target_lock=%s(%.1fs)\n",
+                  ctx.frame, ctx.player_x, ctx.player_y,
+                  ctx.player_body.combat_stance ? 1 : 0,
+                  ctx.player_body.action_locks_movement ? 1 : 0,
+                  ctx.player_moving ? 1 : 0,
+                  ctx.player_body.combat_strafing ? 1 : 0,
+                  ctx.player_body.combat_strafe_angle,
+                  ctx.player_body.combat_strafe_right ? 1 : 0,
+                  target_lock_tag.c_str(), target_lock_remaining);
               std::fflush(stdout);
             }
           } else {
@@ -4549,6 +4637,69 @@ void run_interactive_event_loop(Context& ctx) {
             for (auto& entry : follower_attack_cooldowns) {
               entry.second = std::max(0.0, entry.second - dt);
             }
+            // Movement command (Drive) cancels the active Attack command:
+            // the current swing blends out instead of snapping, its not-yet-
+            // landed impact is dropped, and the target id is retained for a
+            // few seconds so moving near it strafes/circles while facing it.
+            const bool player_move_input =
+                std::abs(move_forward) > 1e-6 || std::abs(move_side) > 1e-6;
+            if (player_move_input && !ctx.player_body.action_locks_movement &&
+                !combat_target_tag.empty()) {
+              const std::string cancelled_target = combat_target_tag;
+              bool cancelled_swing = false;
+              if (controlled_swing_clip != nullptr) {
+                if (controlled_swing_actor == nullptr &&
+                    ctx.player_body.action_clip == controlled_swing_clip) {
+                  ctx.player_body.cancel_action(kAttackCancelBlendSeconds);
+                  cancelled_swing = true;
+                } else if (controlled_swing_actor != nullptr &&
+                           controlled_swing_actor->action_clip == controlled_swing_clip) {
+                  controlled_swing_actor->cancel_action();
+                  cancelled_swing = true;
+                }
+              }
+              if (cancelled_swing) {
+                for (auto it = pending_attacks.begin(); it != pending_attacks.end();) {
+                  if (it->attacker == controlled_name() && !it->target_is_controlled) {
+                    it = pending_attacks.erase(it);
+                  } else {
+                    ++it;
+                  }
+                }
+              }
+              combat_target_tag.clear();
+              controlled_swing_clip = nullptr;
+              controlled_swing_actor = nullptr;
+              controlled_swing_target.clear();
+              target_lock_tag = cancelled_target;
+              target_lock_remaining = kTargetLockSeconds;
+              if (std::getenv("DAO_COMBAT_DEBUG") != nullptr) {
+                std::printf(
+                    "combat: %s movement cancels attack on %s%s target lock %.1fs\n",
+                    controlled_name().c_str(), cancelled_target.c_str(),
+                    cancelled_swing ? " (swing blended out)" : "", kTargetLockSeconds);
+                std::fflush(stdout);
+              }
+            }
+            if (target_lock_remaining > 0.0) {
+              target_lock_remaining = std::max(0.0, target_lock_remaining - dt);
+              dao::world::AreaObject* locked_target = nullptr;
+              for (auto& object : ctx.area.objects) {
+                if (object.kind == "creature" && object.tag.has_value() &&
+                    lower_text(*object.tag) == target_lock_tag) {
+                  locked_target = &object;
+                  break;
+                }
+              }
+              if (target_lock_remaining <= 0.0 || locked_target == nullptr ||
+                  !locked_target->active.value_or(true) ||
+                  (locked_target->max_health.has_value() &&
+                   locked_target->max_health.value_or(0) > 0 &&
+                   locked_target->health.value_or(0) <= 0)) {
+                target_lock_tag.clear();
+                target_lock_remaining = 0.0;
+              }
+            }
             // Resolve swings whose impact event time has elapsed. Hits land at
             // the clip's `.evt` event id 1 (attack impact), not at swing start.
             for (auto it = pending_attacks.begin(); it != pending_attacks.end();) {
@@ -4586,8 +4737,14 @@ void run_interactive_event_loop(Context& ctx) {
                   continue;
                 }
                 const bool dead = apply_creature_damage(*target, attack.attacker, attack.damage);
-                if (dead && attack.target_tag == combat_target_tag) {
-                  combat_target_tag.clear();
+                if (dead) {
+                  if (attack.target_tag == combat_target_tag) {
+                    combat_target_tag.clear();
+                  }
+                  if (attack.target_tag == target_lock_tag) {
+                    target_lock_tag.clear();
+                    target_lock_remaining = 0.0;
+                  }
                 }
               }
             }
@@ -4607,6 +4764,9 @@ void run_interactive_event_loop(Context& ctx) {
                 std::printf("combat: target %s is gone\n", combat_target_tag.c_str());
                 std::fflush(stdout);
                 combat_target_tag.clear();
+                controlled_swing_clip = nullptr;
+                controlled_swing_actor = nullptr;
+                controlled_swing_target.clear();
               } else {
                 const double distance = std::hypot(
                     target->position[0] - ctx.player_x, target->position[1] - ctx.player_y);
@@ -4680,6 +4840,16 @@ void run_interactive_event_loop(Context& ctx) {
                   const AttackAnimResult attack_anim = trigger_attack_animation(
                       ctx.controlled_tag.empty() ? std::string() : ctx.controlled_tag);
                   controlled_attack_cooldown = std::max(1.2, attack_anim.clip_length);
+                  controlled_swing_clip = attack_anim.clip;
+                  controlled_swing_target = combat_target_tag;
+                  ActorBody* controlled_body = nullptr;
+                  if (!ctx.controlled_tag.empty()) {
+                    const std::string ct = lower_text(ctx.controlled_tag);
+                    if (ct != lower_text(ctx.player_template)) {
+                      controlled_body = find_actor_body(ct);
+                    }
+                  }
+                  controlled_swing_actor = controlled_body;
                   pending_attacks.push_back(PendingAttack{attack_anim.impact_time,
                                                           controlled_name(), combat_target_tag, 1,
                                                           false});

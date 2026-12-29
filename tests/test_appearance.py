@@ -31,3 +31,6 @@ def test_human_appearance_has_exploration_and_combat_move_speeds() -> None:
     assert human.game_combat_strafe_speed == pytest.approx(3.5, abs=1e-2)
     assert human.anim_combat_speed == pytest.approx(3.62, abs=1e-2)
     assert human.anim_combat_strafe_speed == pytest.approx(2.0, abs=1e-2)
+    # CAppearance::SetRadius: apr_base field 10066, used as personal space in
+    # IsWithinCombatApproachRange (1.5 slack + both radii).
+    assert human.radius == pytest.approx(0.35, abs=1e-2)

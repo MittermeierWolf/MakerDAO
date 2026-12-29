@@ -43,6 +43,9 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
   if (appearance->game_run_speed > 0.0) {
     body.jog_speed = appearance->game_run_speed;
   }
+  if (appearance->radius > 0.0) {
+    body.personal_space = appearance->radius;
+  }
   if (appearance->anim_walk_speed > 0.0) {
     body.walk_animation_rate = appearance->game_walk_speed / appearance->anim_walk_speed;
   }

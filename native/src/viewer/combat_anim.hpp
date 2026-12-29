@@ -26,10 +26,15 @@ struct CombatAnimSet {
   const dao::world::Animation* die_loop = nullptr;  ///< ``dieloop``
   /// Upper-body damage reaction from the appearance overlay tree (``bdmg``).
   const dao::world::Animation* hit = nullptr;
-  /// Locomotion clips from the appearance combat movement tree (``walkf`` /
-  /// ``runf``), used when a hostile AI moves its creature.
+  /// Locomotion clips from the appearance combat movement tree: ``walkf``,
+  /// ``runf`` and the six directional ``walkf[lr]``/``walkb[lr]`` strafe clips.
   const dao::world::Animation* walk = nullptr;
   const dao::world::Animation* run = nullptr;
+  const dao::world::Animation* strafe_forward_left = nullptr;
+  const dao::world::Animation* strafe_forward_right = nullptr;
+  const dao::world::Animation* strafe_backward = nullptr;
+  const dao::world::Animation* strafe_backward_left = nullptr;
+  const dao::world::Animation* strafe_backward_right = nullptr;
   std::vector<const dao::world::Animation*> attacks;  ///< ``attk_v1`` .. ``attk_v6``
   /// Attack-impact event times (seconds into each attack clip, ``.evt`` event
   /// id 1), aligned with ``attacks``; -1 when the clip has no event list.

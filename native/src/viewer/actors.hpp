@@ -494,6 +494,8 @@ namespace dao::viewer {
     /// `Game_CombatStrafeSpeed`).
     double combat_speed = 0.0;
     double combat_strafe_speed = 0.0;
+    /// `apr_base` 10066 personal-space radius (0.35 m for humans).
+    double personal_space = 0.35;
     /// Combat movement clip rates (`game_*_speed / anim_combat_speed`).
     double combat_walk_rate = 1.0;
     double combat_run_rate = 1.0;
@@ -1164,6 +1166,23 @@ namespace dao::viewer {
     }
 
     [[nodiscard]] bool action_playing() const noexcept { return action_clip != nullptr; }
+
+    /// Cancel the current action (movement-interrupted attack) with a smooth
+    /// crossfade back to the locomotion clip from the last action pose.
+    void cancel_action() {
+      if (action_clip == nullptr) {
+        return;
+      }
+      action_clip = nullptr;
+      action_finished = false;
+      action_looping = false;
+      action_overlay = false;
+      action_hide_on_finish = false;
+      action_locks_movement = false;
+      if (!previous_local.empty()) {
+        transition_remaining = kTransitionSeconds;
+      }
+    }
 
     /// Combat action clip state (independent of the locomotion ``clip``).
     const dao::world::Animation* action_clip = nullptr;

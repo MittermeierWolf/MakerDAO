@@ -42,13 +42,30 @@ struct PlayerBody {
   std::optional<dao::world::Animation> ready_clip;
   std::optional<dao::world::Animation> combat_walk_clip;
   std::optional<dao::world::Animation> combat_run_clip;
-  /// Upper-body damage reaction clip (``mh_o.rct_odmg_v1.ani``) from the
-  /// appearance overlay tree's ``bdmg`` node.
+  /// Combat movement directional strafe clips from `combat_movement.anb`
+  /// (`walkfl`, `walkfr`, `walkb`, `walkbl`, `walkbr`); `walkf` is
+  /// `combat_walk_clip`.
+  std::optional<dao::world::Animation> combat_strafe_forward_left_clip;
+  std::optional<dao::world::Animation> combat_strafe_forward_right_clip;
+  std::optional<dao::world::Animation> combat_strafe_backward_clip;
+  std::optional<dao::world::Animation> combat_strafe_backward_left_clip;
+  std::optional<dao::world::Animation> combat_strafe_backward_right_clip;
+  /// Set while a movement command is strafing around a locked combat target
+  /// (`MovementAnimController::data.strafing`): angle between movement
+  /// direction and facing (degrees) and which side of the facing is the
+  /// strafe to (cross.z > 0 -> right).
+  bool combat_strafing = false;
+  double combat_strafe_angle = 0.0;
+  bool combat_strafe_right = false;
+  /// Upper-body damage reaction clip (`mh_o.rct_odmg_v1.ani`) from the
+  /// appearance overlay tree's `bdmg` node.
   std::optional<dao::world::Animation> hit_clip;
   std::string overlay_tree;
   bool combat_stance = false;
   double combat_walk_animation_rate = 1.0;
   double combat_jog_animation_rate = 1.0;
+  /// `apr_base` 10066 personal-space radius (0.35 m for humans).
+  double personal_space = 0.35;
   /// Combat animation tree selected from the equipped weapon set (OW/WS/TW/DW
   /// or an appearance tree) and the exploration ``die`` fallback tree.
   std::string combat_tree;
@@ -89,6 +106,7 @@ struct PlayerBody {
   double animation_time = 0.0;
   bool animation_started = false;
   double transition_remaining = 0.0;
+  double transition_duration = kTransitionSeconds;
   /// From ``apr_base.gda`` (Game_*Speed / Anim_*Speed): movement in m/s and the
   /// playback rate that keeps the feet from sliding against it.
   double walk_speed = 1.54;
@@ -131,11 +149,26 @@ struct PlayerBody {
     action_overlay = overlay;
     action_locks_movement = false;
     if (!previous_local.empty()) {
-      transition_remaining = kTransitionSeconds;
+      transition_remaining = transition_duration = kTransitionSeconds;
     }
   }
 
   [[nodiscard]] bool action_playing() const noexcept { return action_clip != nullptr; }
+
+  /// Cancel the current action clip with a smooth blend from its last pose
+  /// into locomotion (movement-interrupted attack swing / command clear).
+  void cancel_action(double blend_seconds = kTransitionSeconds) {
+    if (action_clip == nullptr) {
+      return;
+    }
+    action_clip = nullptr;
+    action_finished = false;
+    action_looping = false;
+    action_overlay = false;
+    action_locks_movement = false;
+    transition_duration = std::max(kTransitionSeconds, blend_seconds);
+    transition_remaining = std::max(transition_remaining, blend_seconds);
+  }
 
   [[nodiscard]] Mat4 placement_world() const {
     return Mat4::multiply(y_up_to_z_up(), dao::render::placement_matrix(position, orientation));
@@ -165,12 +198,52 @@ struct PlayerBody {
       return;
     }
     const dao::world::Animation* clip = nullptr;
+    const dao::world::Animation* strafe_secondary = nullptr;
+    double strafe_secondary_weight = 0.0;
     if (combat_stance) {
       if (moving) {
-        if (jogging && combat_run_clip.has_value()) {
-          clip = &*combat_run_clip;
-        } else if (combat_walk_clip.has_value()) {
-          clip = &*combat_walk_clip;
+        bool strafe_selected = false;
+        if (combat_strafing) {
+          // MovementAnimController::UpdateStrafeWeights: blend the straight
+          // (walkf/walkb) clip with walkf[lr]/walkb[lr] by straightShare.
+          const bool backward = combat_strafe_angle > 90.0;
+          const std::optional<dao::world::Animation>* straight_clip =
+              backward ? &combat_strafe_backward_clip : &combat_walk_clip;
+          const std::optional<dao::world::Animation>* side_clip = nullptr;
+          if (!backward) {
+            side_clip = combat_strafe_right ? &combat_strafe_forward_right_clip
+                                            : &combat_strafe_forward_left_clip;
+          } else {
+            side_clip = combat_strafe_right ? &combat_strafe_backward_right_clip
+                                            : &combat_strafe_backward_left_clip;
+          }
+          double straight_share = 1.0;
+          if (combat_strafe_angle < 1.0 || combat_strafe_angle > 179.0) {
+            straight_share = 1.0;
+          } else if (!backward) {
+            straight_share = std::clamp((90.0 - combat_strafe_angle) / 90.0, 0.0, 1.0);
+          } else {
+            straight_share = std::clamp((combat_strafe_angle - 90.0) / 90.0, 0.0, 1.0);
+          }
+          if (straight_clip->has_value()) {
+            clip = &**straight_clip;
+          }
+          if (side_clip != nullptr && side_clip->has_value() && straight_share < 0.999) {
+            if (clip == nullptr) {
+              clip = &**side_clip;
+            } else {
+              strafe_secondary = &**side_clip;
+              strafe_secondary_weight = 1.0 - straight_share;
+            }
+          }
+          strafe_selected = clip != nullptr;
+        }
+        if (!strafe_selected) {
+          if (jogging && combat_run_clip.has_value()) {
+            clip = &*combat_run_clip;
+          } else if (combat_walk_clip.has_value()) {
+            clip = &*combat_walk_clip;
+          }
         }
       }
       if (clip == nullptr && ready_clip.has_value()) {
@@ -193,6 +266,25 @@ struct PlayerBody {
         clip = &*idle_clip;
       }
     }
+    const auto is_combat_strafe_clip = [&](const dao::world::Animation* candidate) {
+      if (candidate == nullptr) {
+        return false;
+      }
+      const std::optional<dao::world::Animation>* strafe_slots[] = {
+          &combat_walk_clip,
+          &combat_strafe_forward_left_clip,
+          &combat_strafe_forward_right_clip,
+          &combat_strafe_backward_clip,
+          &combat_strafe_backward_left_clip,
+          &combat_strafe_backward_right_clip,
+      };
+      for (const auto* slot : strafe_slots) {
+        if (slot->has_value() && candidate == &**slot) {
+          return true;
+        }
+      }
+      return false;
+    };
     if (clip == nullptr && action_clip == nullptr) {
       return;
     }
@@ -205,10 +297,17 @@ struct PlayerBody {
         active_clip = nullptr;
       }
     } else if (action_clip == nullptr && clip != active_clip && clip != nullptr) {
+      // All directional combat strafe clips share one gait cycle; keep the
+      // cycle phase when the strafe sector changes instead of restarting.
+      const bool same_strafe_cycle = combat_stance && combat_strafing &&
+                                     is_combat_strafe_clip(active_clip) &&
+                                     is_combat_strafe_clip(clip);
       active_clip = clip;
-      animation_time = 0.0;
-      if (!previous_local.empty()) {
-        transition_remaining = kTransitionSeconds;
+      if (!same_strafe_cycle) {
+        animation_time = 0.0;
+        if (!previous_local.empty()) {
+          transition_remaining = transition_duration = kTransitionSeconds;
+        }
       }
     }
     const dao::world::Animation* play = clip;
@@ -234,7 +333,7 @@ struct PlayerBody {
         action_finished = false;
         action_overlay = false;
         if (!previous_local.empty()) {
-          transition_remaining = kTransitionSeconds;
+          transition_remaining = transition_duration = kTransitionSeconds;
         }
         from_action = false;
         play = clip;
@@ -255,7 +354,9 @@ struct PlayerBody {
       }
       double playback_rate = 1.0;
       if (combat_stance) {
-        if (combat_run_clip.has_value() && base_play == &*combat_run_clip) {
+        if (combat_strafing) {
+          playback_rate = combat_walk_animation_rate;
+        } else if (combat_run_clip.has_value() && base_play == &*combat_run_clip) {
           playback_rate = combat_jog_animation_rate;
         } else if (combat_walk_clip.has_value() && base_play == &*combat_walk_clip) {
           playback_rate = combat_walk_animation_rate;
@@ -303,9 +404,22 @@ struct PlayerBody {
         auto blended = dao::world::blend_poses(pose_scratch, seam_scratch, blend);
         pose_scratch.swap(blended);
       }
+      if (strafe_secondary != nullptr && !from_action) {
+        const double secondary_time =
+            strafe_secondary->length > 0.0
+                ? std::fmod(play_time, strafe_secondary->length)
+                : 0.0;
+        const auto& secondary_nodes = channel_nodes_for(*strafe_secondary);
+        dao::world::sample_poses_into(*strafe_secondary, skeleton, secondary_time,
+                                      secondary_nodes, seam_scratch);
+        auto blended =
+            dao::world::blend_poses(pose_scratch, seam_scratch, strafe_secondary_weight);
+        pose_scratch.swap(blended);
+      }
     }
     if (transition_remaining > 0.0 && previous_local.size() == pose_scratch.size()) {
-      const double alpha = 1.0 - transition_remaining / kTransitionSeconds;
+      const double alpha =
+          transition_duration > 0.0 ? 1.0 - transition_remaining / transition_duration : 1.0;
       auto blended = dao::world::blend_poses(previous_local, pose_scratch, smoothstep(alpha));
       pose_scratch.swap(blended);
       transition_remaining = std::max(0.0, transition_remaining - dt);
