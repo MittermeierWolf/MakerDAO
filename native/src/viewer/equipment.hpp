@@ -28,6 +28,9 @@ struct CombatLoadout {
   std::string combat_tree;
   /// Exploration tree used for ``die``/``dieloop`` fallback.
   std::string die_tree;
+  /// Appearance combat movement tree (``combat_movement.anb``,
+  /// ``c_RODENTa_cbtmvt.anb``) for hostile walk/run clips.
+  std::string movement_tree;
   /// Equipped weapon slots to spawn visibly (main hand and offhand, primary set).
   std::vector<WeaponItem> weapons;
 };

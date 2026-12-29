@@ -14,16 +14,22 @@ struct CombatAnimSet {
   const dao::world::Animation* ready = nullptr;   ///< tree node ``pause``
   const dao::world::Animation* die = nullptr;     ///< ``die`` (combat or fallback)
   const dao::world::Animation* die_loop = nullptr;  ///< ``dieloop``
+  /// Locomotion clips from the appearance combat movement tree (``walkf`` /
+  /// ``runf``), used when a hostile AI moves its creature.
+  const dao::world::Animation* walk = nullptr;
+  const dao::world::Animation* run = nullptr;
   std::vector<const dao::world::Animation*> attacks;  ///< ``attk_v1`` .. ``attk_v6``
 
   [[nodiscard]] bool has_attacks() const noexcept { return !attacks.empty(); }
 };
 
-/// Load the ``paused``/attack/death clips from ``tree_name`` through
-/// ``cache`` (keyed by lower-case clip name). Missing nodes stay null; missing
-/// weapons or home rows degrade to no animations instead of failing.
+/// Load the ``pause``/attack/death clips from ``tree_name`` and the walk/run
+/// clips from ``movement_tree`` through ``cache`` (keyed by lower-case clip
+/// name). Missing nodes stay null; missing weapons or home rows degrade to no
+/// animations instead of failing.
 [[nodiscard]] CombatAnimSet load_combat_anim_set(
     const ResourceManager& manager, std::map<std::string, dao::world::Animation>& cache,
-    const std::string& tree_name, const std::string& die_fallback_tree = {});
+    const std::string& tree_name, const std::string& die_fallback_tree = {},
+    const std::string& movement_tree = {});
 
 }  // namespace dao::viewer

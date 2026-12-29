@@ -412,6 +412,15 @@ void run_interactive_event_loop(Context& ctx) {
   double controlled_attack_cooldown = 0.0;
   std::map<std::string, double> hostile_attack_cooldowns;
   bool combat_defeat_logged = false;
+  struct HostileChaseState {
+    std::vector<std::array<double, 2>> path;
+    std::size_t next_waypoint = 0;
+    std::array<double, 2> planned_goal{0.0, 0.0};
+    bool has_planned_goal = false;
+    double repath_timer = 0.0;
+    bool aggro_logged = false;
+  };
+  std::map<std::string, HostileChaseState> hostile_chase;
 
   // Combat animation sets are loaded once per distinct tree pair from the
   // appearance/weapon `.anb` blend trees (OW/WS/TW/DW, Bow/Staff, c_RODENTa_cbt),
@@ -419,21 +428,26 @@ void run_interactive_event_loop(Context& ctx) {
   // them. Clip pointers live in the caller's idle_cache (std::map: stable).
   std::map<std::string, CombatAnimSet> combat_anim_sets;
   std::map<const void*, std::size_t> attack_variant_cursor;
-  const auto combat_set_for = [&](const std::string& tree,
-                                  const std::string& die_tree) -> const CombatAnimSet* {
+  const auto combat_set_for = [&](const std::string& tree, const std::string& die_tree,
+                                  const std::string& movement_tree) -> const CombatAnimSet* {
     if (tree.empty()) {
       return nullptr;
     }
-    const std::string key = lower_text(tree) + "|" + lower_text(die_tree);
+    const std::string key =
+        lower_text(tree) + "|" + lower_text(die_tree) + "|" + lower_text(movement_tree);
     auto found = combat_anim_sets.find(key);
     if (found == combat_anim_sets.end()) {
       found = combat_anim_sets
-                  .emplace(key, load_combat_anim_set(ctx.manager, ctx.idle_cache, tree, die_tree))
+                  .emplace(key, load_combat_anim_set(ctx.manager, ctx.idle_cache, tree, die_tree,
+                                                     movement_tree))
                   .first;
       if (std::getenv("DAO_COMBAT_DEBUG") != nullptr) {
-        std::printf("combat anim set tree=%s fallback=%s attacks=%zu die=%d ready=%d\n",
-                    tree.c_str(), die_tree.c_str(), found->second.attacks.size(),
-                    found->second.die != nullptr ? 1 : 0, found->second.ready != nullptr ? 1 : 0);
+        const auto& set = found->second;
+        std::printf("combat anim set tree=%s fallback=%s move=%s attacks=%zu die=%d ready=%d "
+                    "walk=%d run=%d\n",
+                    tree.c_str(), die_tree.c_str(), movement_tree.c_str(), set.attacks.size(),
+                    set.die != nullptr ? 1 : 0, set.ready != nullptr ? 1 : 0,
+                    set.walk != nullptr ? 1 : 0, set.run != nullptr ? 1 : 0);
         std::fflush(stdout);
       }
     }
@@ -454,7 +468,7 @@ void run_interactive_event_loop(Context& ctx) {
     const std::string hero = lower_text(ctx.player_template);
     if (wanted.empty() || wanted == hero || wanted == "player") {
       const CombatAnimSet* set =
-          combat_set_for(ctx.player_body.combat_tree, ctx.player_body.die_tree);
+          combat_set_for(ctx.player_body.combat_tree, ctx.player_body.die_tree, {});
       if (set == nullptr || set->attacks.empty()) {
         return 0.0;
       }
@@ -471,7 +485,8 @@ void run_interactive_event_loop(Context& ctx) {
     if (body == nullptr) {
       return 0.0;
     }
-    const CombatAnimSet* set = combat_set_for(body->combat_tree, body->die_tree);
+    const CombatAnimSet* set =
+        combat_set_for(body->combat_tree, body->die_tree, body->movement_tree);
     if (set == nullptr || set->attacks.empty()) {
       return 0.0;
     }
@@ -489,7 +504,8 @@ void run_interactive_event_loop(Context& ctx) {
     if (body == nullptr) {
       return false;
     }
-    const CombatAnimSet* set = combat_set_for(body->combat_tree, body->die_tree);
+    const CombatAnimSet* set =
+        combat_set_for(body->combat_tree, body->die_tree, body->movement_tree);
     if (set == nullptr || set->die == nullptr) {
       return false;
     }
@@ -4246,6 +4262,33 @@ void run_interactive_event_loop(Context& ctx) {
                   }
                 }
                 if (distance <= kMeleeReach && controlled_attack_cooldown <= 0.0) {
+                  // Face the target on the swing (hero yaw drives the player
+                  // body; controlled companions also update their area row).
+                  if (distance > 1e-4) {
+                    const double face_x = target->position[0] - ctx.player_x;
+                    const double face_y = target->position[1] - ctx.player_y;
+                    const double yaw = std::atan2(-face_x, face_y);
+                    const double half_yaw = 0.5 * yaw;
+                    if (ctx.controlled_tag.empty()) {
+                      ctx.player_yaw = yaw;
+                      ctx.hero_yaw = yaw;
+                    } else {
+                      for (auto& object : ctx.area.objects) {
+                        if (object.kind == "creature" && object.tag.has_value() &&
+                            lower_text(*object.tag) == ctx.controlled_tag) {
+                          object.orientation = {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)};
+                          if (ActorBody* body = find_actor_body(ctx.controlled_tag);
+                              body != nullptr) {
+                            body->home_world = Mat4::multiply(
+                                y_up_to_z_up(),
+                                dao::render::placement_matrix(object.position, object.orientation));
+                            body->world = body->home_world;
+                          }
+                          break;
+                        }
+                      }
+                    }
+                  }
                   const double attack_anim = trigger_attack_animation(
                       ctx.controlled_tag.empty() ? std::string() : ctx.controlled_tag);
                   const int max_hp = std::max(1, target->max_health.value_or(1));
@@ -4306,6 +4349,203 @@ void run_interactive_event_loop(Context& ctx) {
               }
             }
             if (controlled_health > 0.0) {
+              // Hostile AI: active hostile creatures that perceive the
+              // controlled character aggro, nav-path toward them and stop at
+              // melee reach, switching to the combat movement clips while
+              // moving and restoring their idle clip once in reach.
+              constexpr double kHostileAggroRange = 22.0;
+              constexpr double kHostileRunThreshold = 4.5;
+              for (auto& object : ctx.area.objects) {
+                if (object.kind != "creature" || !object.tag.has_value()) {
+                  continue;
+                }
+                const std::string hostile_tag = lower_text(*object.tag);
+                if (hostile_tag == controlled_name()) {
+                  continue;
+                }
+                if (!is_hostile_object(object)) {
+                  continue;
+                }
+                ActorBody* body = find_actor_body(hostile_tag);
+                if (body == nullptr) {
+                  continue;
+                }
+                const double to_player_x = ctx.player_x - object.position[0];
+                const double to_player_y = ctx.player_y - object.position[1];
+                const double distance = std::hypot(to_player_x, to_player_y);
+                HostileChaseState& chase = hostile_chase[hostile_tag];
+                if (distance > kHostileAggroRange) {
+                  chase.aggro_logged = false;
+                  continue;
+                }
+                if (!chase.aggro_logged && distance > kMeleeReach) {
+                  chase.aggro_logged = true;
+                  std::printf("combat: %s aggros %s distance=%.2f\n", hostile_tag.c_str(),
+                              controlled_name().c_str(), distance);
+                  std::fflush(stdout);
+                }
+                if (distance <= kMeleeReach) {
+                  if (distance > 1e-4) {
+                    const double yaw = std::atan2(-to_player_x, to_player_y);
+                    const double half_yaw = 0.5 * yaw;
+                    object.orientation = {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)};
+                    body->home_world = Mat4::multiply(
+                        y_up_to_z_up(),
+                        dao::render::placement_matrix(object.position, object.orientation));
+                    body->world = body->home_world;
+                  }
+                  chase.path.clear();
+                  chase.has_planned_goal = false;
+                  if (body->action_clip == nullptr && body->idle_clip != nullptr &&
+                      body->clip != body->idle_clip) {
+                    body->switch_animation_clip(body->idle_clip, 1.0);
+                  }
+                  continue;
+                }
+                const bool running = distance > kHostileRunThreshold;
+                if (std::getenv("DAO_COMBAT_DEBUG") != nullptr && ctx.frame % 20 == 0) {
+                  std::printf(
+                      "hostile chase %s pos=(%.2f,%.2f) dist=%.2f path=%zu wp=%zu planned=%d "
+                      "running=%d\n",
+                      hostile_tag.c_str(), object.position[0], object.position[1], distance,
+                      chase.path.size(), chase.next_waypoint, chase.has_planned_goal ? 1 : 0,
+                      running ? 1 : 0);
+                  std::fflush(stdout);
+                }
+                chase.repath_timer = std::max(0.0, chase.repath_timer - dt);
+                double target_x = ctx.player_x;
+                double target_y = ctx.player_y;
+                if (ctx.navigation) {
+                  const bool goal_moved =
+                      !chase.has_planned_goal ||
+                      std::hypot(ctx.player_x - chase.planned_goal[0],
+                                 ctx.player_y - chase.planned_goal[1]) > 0.65;
+                  const bool path_done =
+                      !chase.path.empty() && chase.next_waypoint >= chase.path.size();
+                  const bool need_plan =
+                      !chase.has_planned_goal || goal_moved || path_done ||
+                      (chase.path.empty() && chase.repath_timer <= 0.0);
+                  if (need_plan) {
+                    chase.path.clear();
+                    chase.has_planned_goal = true;
+                    chase.planned_goal = {ctx.player_x, ctx.player_y};
+                    chase.repath_timer = 0.5;
+                    const auto start = nearest_walkable_nav_point(
+                        *ctx.navigation, object.position[0], object.position[1]);
+                    const auto goal = nearest_walkable_nav_point(
+                        *ctx.navigation, ctx.player_x, ctx.player_y);
+                    if (start && goal) {
+                      try {
+                        const auto path = dao::world::find_path(*ctx.navigation, (*start)[0],
+                                                                (*start)[1], (*goal)[0],
+                                                                (*goal)[1]);
+                        if (path) {
+                          for (const auto& cell : path->cells) {
+                            chase.path.push_back(
+                                ctx.navigation->cell_center(cell.first, cell.second));
+                          }
+                        }
+                      } catch (const dao::world::NavGridError&) {
+                        chase.path.clear();
+                      }
+                    }
+                    chase.next_waypoint = chase.path.size() > 1 ? 1 : 0;
+                  }
+                  if (!chase.path.empty()) {
+                    while (chase.next_waypoint < chase.path.size() &&
+                           std::hypot(chase.path[chase.next_waypoint][0] - object.position[0],
+                                      chase.path[chase.next_waypoint][1] - object.position[1]) <
+                               0.30) {
+                      ++chase.next_waypoint;
+                    }
+                    if (chase.next_waypoint < chase.path.size()) {
+                      target_x = chase.path[chase.next_waypoint][0];
+                      target_y = chase.path[chase.next_waypoint][1];
+                    } else {
+                      chase.path.clear();
+                      chase.has_planned_goal = false;
+                    }
+                  } else if (distance > 2.5) {
+                    // No nav route: stay put instead of walking through walls.
+                    continue;
+                  }
+                }
+                const double to_target_x = target_x - object.position[0];
+                const double to_target_y = target_y - object.position[1];
+                const double target_distance = std::hypot(to_target_x, to_target_y);
+                if (target_distance <= 1e-4) {
+                  continue;
+                }
+                const double dir_x = to_target_x / target_distance;
+                const double dir_y = to_target_y / target_distance;
+                const double speed =
+                    running ? std::max(1.0, body->run_speed) : std::max(0.5, body->walk_speed);
+                const double step = std::min(
+                    {speed * dt, target_distance, std::max(0.0, distance - 1.65)});
+                if (step <= 1e-5) {
+                  if (std::getenv("DAO_COMBAT_DEBUG") != nullptr && ctx.frame % 20 == 0) {
+                    std::printf("hostile chase %s blocked: step=%.4f dt=%.3f target=(%.2f,%.2f)\n",
+                                hostile_tag.c_str(), step, dt, target_x, target_y);
+                    std::fflush(stdout);
+                  }
+                  continue;
+                }
+                const double next_x = object.position[0] + dir_x * step;
+                const double next_y = object.position[1] + dir_y * step;
+                if (ctx.navigation && !ctx.navigation->is_walkable(next_x, next_y)) {
+                  if (std::getenv("DAO_COMBAT_DEBUG") != nullptr && ctx.frame % 20 == 0) {
+                    std::printf("hostile chase %s blocked: next=(%.2f,%.2f) off-nav\n",
+                                hostile_tag.c_str(), next_x, next_y);
+                    std::fflush(stdout);
+                  }
+                  continue;
+                }
+                const bool following_nav_waypoint = ctx.navigation && !chase.path.empty();
+                if (!following_nav_waypoint && ctx.walk_body && ctx.walk_body->world &&
+                    !follower_heading_clear(*ctx.walk_body->world, object.position, dir_x, dir_y,
+                                            std::max(0.25, step + 0.2))) {
+                  if (std::getenv("DAO_COMBAT_DEBUG") != nullptr && ctx.frame % 20 == 0) {
+                    std::printf("hostile chase %s blocked: ray dir=(%.2f,%.2f)\n",
+                                hostile_tag.c_str(), dir_x, dir_y);
+                    std::fflush(stdout);
+                  }
+                  continue;
+                }
+                const double yaw = std::atan2(-dir_x, dir_y);
+                const double half_yaw = 0.5 * yaw;
+                object.position[0] = next_x;
+                object.position[1] = next_y;
+                object.orientation = {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)};
+                body->home_world = Mat4::multiply(
+                    y_up_to_z_up(),
+                    dao::render::placement_matrix(object.position, object.orientation));
+                body->world = body->home_world;
+                if (body->walk_clip == nullptr && body->run_clip == nullptr) {
+                  if (const CombatAnimSet* set = combat_set_for(
+                          body->combat_tree, body->die_tree, body->movement_tree);
+                      set != nullptr) {
+                    body->walk_clip = set->walk;
+                    body->run_clip = set->run;
+                  }
+                }
+                {
+                  const dao::world::Animation* move_clip = nullptr;
+                  double rate = 1.0;
+                  if (running && body->run_clip != nullptr) {
+                    move_clip = body->run_clip;
+                    rate = body->run_animation_rate;
+                  } else if (body->walk_clip != nullptr) {
+                    move_clip = body->walk_clip;
+                    rate = body->walk_animation_rate;
+                  } else if (body->run_clip != nullptr) {
+                    move_clip = body->run_clip;
+                    rate = body->run_animation_rate;
+                  }
+                  if (move_clip != nullptr) {
+                    body->switch_animation_clip(move_clip, rate);
+                  }
+                }
+              }
               for (auto& object : ctx.area.objects) {
                 if (object.kind != "creature" || !object.tag.has_value() ||
                     lower_text(*object.tag) == controlled_name()) {

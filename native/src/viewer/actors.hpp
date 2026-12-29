@@ -447,6 +447,13 @@ namespace dao::viewer {
     /// exploration tree used as ``die`` fallback. Loaded lazily by the host.
     std::string combat_tree;
     std::string die_tree;
+    std::string movement_tree;
+    /// Appearance movement speeds (``apr_base`` game/anim columns) for AI
+    /// chase locomotion and clip playback rates.
+    double walk_speed = 1.54;
+    double run_speed = 6.0;
+    double walk_animation_rate = 1.0;
+    double run_animation_rate = 1.0;
 
     /// One cutscene animation layer: a clip sampled at a cut time with its
     /// weight curve (0..1).  Layers are combined per skeleton channel.

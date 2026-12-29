@@ -670,6 +670,7 @@ void bind_placed_creatures(ActorBindingState& state) {
         }
         if (cached != idle_cache.end()) {
           live_body->clip = &cached->second;
+          live_body->idle_clip = &cached->second;
           live_body->animation_time = phase;
           live_body->ambient_base_time = phase;
         }
@@ -715,6 +716,23 @@ void bind_placed_creatures(ActorBindingState& state) {
             resolve_combat_loadout(manager, document, item_defs, appearance);
         spawned_owner->combat_tree = loadout.combat_tree;
         spawned_owner->die_tree = loadout.die_tree;
+        spawned_owner->movement_tree = loadout.movement_tree;
+        if (appearance != nullptr) {
+          if (appearance->game_walk_speed > 0.0) {
+            spawned_owner->walk_speed = appearance->game_walk_speed;
+          }
+          if (appearance->game_run_speed > 0.0) {
+            spawned_owner->run_speed = appearance->game_run_speed;
+          }
+          if (appearance->anim_walk_speed > 0.0 && appearance->game_walk_speed > 0.0) {
+            spawned_owner->walk_animation_rate =
+                appearance->game_walk_speed / appearance->anim_walk_speed;
+          }
+          if (appearance->anim_run_speed > 0.0 && appearance->game_run_speed > 0.0) {
+            spawned_owner->run_animation_rate =
+                appearance->game_run_speed / appearance->anim_run_speed;
+          }
+        }
         spawn_equipped_weapons(manager, tables, actor_materials, loadout, spawned_owner, false,
                                animated_actors);
       }
