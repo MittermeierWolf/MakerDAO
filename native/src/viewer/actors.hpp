@@ -490,9 +490,15 @@ namespace dao::viewer {
     double run_speed = 6.0;
     double walk_animation_rate = 1.0;
     double run_animation_rate = 1.0;
+    /// Combat movement speeds (`apr_base` `Game_CombatSpeed` /
+    /// `Game_CombatStrafeSpeed`).
+    double combat_speed = 0.0;
+    double combat_strafe_speed = 0.0;
     /// Combat movement clip rates (`game_*_speed / anim_combat_speed`).
     double combat_walk_rate = 1.0;
     double combat_run_rate = 1.0;
+    /// Draw/sheath full-body action suppresses locomotion translation.
+    bool action_locks_movement = false;
     /// Combat-ready stance (drawn weapon in hand). `idle_clip`/`walk_clip`/
     /// `run_clip` are swapped to these while `combat_stance` is active and
     /// restored afterwards.
@@ -1151,6 +1157,7 @@ namespace dao::viewer {
       action_finished = false;
       action_hide_on_finish = hide_on_finish;
       action_overlay = overlay;
+      action_locks_movement = false;
       if (!previous_local.empty()) {
         transition_remaining = kTransitionSeconds;
       }

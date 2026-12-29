@@ -742,11 +742,21 @@ void bind_placed_creatures(ActorBindingState& state) {
             spawned_owner->run_animation_rate =
                 appearance->game_run_speed / appearance->anim_run_speed;
           }
-          if (appearance->anim_combat_speed > 0.0) {
-            spawned_owner->combat_walk_rate =
-                spawned_owner->walk_speed / appearance->anim_combat_speed;
+          if (appearance->game_combat_speed > 0.0) {
+            spawned_owner->combat_speed = appearance->game_combat_speed;
+          }
+          if (appearance->game_combat_strafe_speed > 0.0) {
+            spawned_owner->combat_strafe_speed = appearance->game_combat_strafe_speed;
+          }
+          if (appearance->anim_combat_speed > 0.0 && appearance->game_combat_speed > 0.0) {
             spawned_owner->combat_run_rate =
-                spawned_owner->run_speed / appearance->anim_combat_speed;
+                appearance->game_combat_speed / appearance->anim_combat_speed;
+          }
+          if (appearance->anim_combat_strafe_speed > 0.0 &&
+              appearance->game_combat_strafe_speed > 0.0) {
+            spawned_owner->combat_walk_rate =
+                appearance->game_combat_strafe_speed /
+                appearance->anim_combat_strafe_speed;
           }
         }
         spawn_equipped_weapons(manager, tables, actor_materials, loadout, spawned_owner, false,

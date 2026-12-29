@@ -133,14 +133,23 @@ PlayerSetupResult setup_player_body(PlayerSetupState& state) {
             if (combat_set.hit != nullptr) {
               player_body.hit_clip = *combat_set.hit;
             }
-            if (appearance != nullptr && appearance->anim_combat_speed > 0.0) {
-              if (player_body.walk_speed > 0.0) {
-                player_body.combat_walk_animation_rate =
-                    player_body.walk_speed / appearance->anim_combat_speed;
+            if (appearance != nullptr) {
+              if (appearance->game_combat_speed > 0.0) {
+                player_body.combat_speed = appearance->game_combat_speed;
               }
-              if (player_body.jog_speed > 0.0) {
+              if (appearance->game_combat_strafe_speed > 0.0) {
+                player_body.combat_strafe_speed = appearance->game_combat_strafe_speed;
+              }
+              if (appearance->anim_combat_speed > 0.0 &&
+                  appearance->game_combat_speed > 0.0) {
                 player_body.combat_jog_animation_rate =
-                    player_body.jog_speed / appearance->anim_combat_speed;
+                    appearance->game_combat_speed / appearance->anim_combat_speed;
+              }
+              if (appearance->anim_combat_strafe_speed > 0.0 &&
+                  appearance->game_combat_strafe_speed > 0.0) {
+                player_body.combat_walk_animation_rate =
+                    appearance->game_combat_strafe_speed /
+                    appearance->anim_combat_strafe_speed;
               }
             }
             spawn_equipped_weapons(manager, state.tables, state.actor_materials, loadout, nullptr,

@@ -61,6 +61,10 @@ struct PlayerBody {
   bool action_finished = false;
   /// Partial-channel action (hit reaction) merged onto locomotion.
   bool action_overlay = false;
+  /// Full-body draw/sheath clips drop movement in the original
+  /// (`CCCreature::DropWalk` from `PlayAnimation`); input translation is
+  /// suppressed until the action clears.
+  bool action_locks_movement = false;
   /// Model-space skeleton node world matrices from the last posed frame, used
   /// to place equipped weapons on the Prop01/Prop02 nodes.
   std::vector<dao::render::Mat4> node_worlds;
@@ -91,6 +95,10 @@ struct PlayerBody {
   double jog_speed = 6.0;
   double walk_animation_rate = 1.0;
   double jog_animation_rate = 1.0;
+  /// `apr_base` combat movement: `Game_CombatSpeed` (forward, 4.66 m/s for
+  /// humans) and `Game_CombatStrafeSpeed` (move-target/strafe, 3.5 m/s).
+  double combat_speed = 0.0;
+  double combat_strafe_speed = 0.0;
 
   static constexpr double kTransitionSeconds = 0.22;
   static constexpr double kLoopFadeSeconds = 0.2;
@@ -121,6 +129,7 @@ struct PlayerBody {
     action_time = 0.0;
     action_finished = false;
     action_overlay = overlay;
+    action_locks_movement = false;
     if (!previous_local.empty()) {
       transition_remaining = kTransitionSeconds;
     }

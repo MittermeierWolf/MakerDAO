@@ -3345,9 +3345,19 @@ void run_interactive_event_loop(Context& ctx) {
               std::fflush(stdout);
             }
           }
-          // Out-of-combat gait: default jog, Keypad / toggles a slower walk.
-          // Speeds come from apr_base.gda (Game_WalkSpeed / Game_RunSpeed).
-          const double move_speed = ctx.jogging ? ctx.player_body.jog_speed : ctx.player_body.walk_speed;
+          // Gait: default jog, Keypad / toggles a slower walk. Out of combat
+          // speeds are apr_base Game_WalkSpeed/Game_RunSpeed (1.54 / 6.0 for
+          // humans); in combat stance MovementController::GetSpeed uses
+          // Game_CombatSpeed (4.66) or Game_CombatStrafeSpeed (3.5) for the
+          // walk/move-target gait, with the combat movement clips.
+          double move_speed = ctx.jogging ? ctx.player_body.jog_speed : ctx.player_body.walk_speed;
+          if (ctx.player_body.combat_stance) {
+            const double combat_speed =
+                ctx.jogging ? ctx.player_body.combat_speed : ctx.player_body.combat_strafe_speed;
+            if (combat_speed > 0.0) {
+              move_speed = combat_speed;
+            }
+          }
           if (ctx.noclip) {
             // Debug noclip only: the character flies along the camera look vector
             // (including pitch), strafes, and climbs/descends with Space/Q, ignoring
@@ -3379,7 +3389,7 @@ void run_interactive_event_loop(Context& ctx) {
             const double dy =
                 (std::cos(ctx.cam_yaw) * move_forward - std::sin(ctx.cam_yaw) * move_side) *
                 move_speed * dt;
-            if (dx != 0.0 || dy != 0.0) {
+            if (!ctx.player_body.action_locks_movement && (dx != 0.0 || dy != 0.0)) {
               ctx.ensure_walk_body();
               const double step_length = std::hypot(dx, dy);
               const std::array<double, 3> direction{dx / step_length, dy / step_length, 0.0};
@@ -3421,6 +3431,14 @@ void run_interactive_event_loop(Context& ctx) {
             ctx.hero_z = ctx.player_z;
             ctx.hero_yaw = ctx.player_yaw;
             ctx.hero_moving = ctx.player_moving;
+            if (std::getenv("DAO_MOVE_DEBUG") != nullptr && ctx.frame % 10 == 0) {
+              std::printf("move: frame=%d pos=(%.3f,%.3f) stance=%d lock=%d moving=%d\n",
+                          ctx.frame, ctx.player_x, ctx.player_y,
+                          ctx.player_body.combat_stance ? 1 : 0,
+                          ctx.player_body.action_locks_movement ? 1 : 0,
+                          ctx.player_moving ? 1 : 0);
+              std::fflush(stdout);
+            }
           } else {
             // Drive the selected party member's placed creature with the walk
             // capsule; the former leader follows the same nav-path/capsule
@@ -3536,8 +3554,15 @@ void run_interactive_event_loop(Context& ctx) {
               if (!navigation_blocked && target_distance > 1e-4) {
                 const double dir_x = to_target_x / target_distance;
                 const double dir_y = to_target_y / target_distance;
-                const double hero_speed =
+                double hero_speed =
                     ctx.jogging ? ctx.player_body.jog_speed : ctx.player_body.walk_speed;
+                if (ctx.player_body.combat_stance) {
+                  const double combat_speed = ctx.jogging ? ctx.player_body.combat_speed
+                                                          : ctx.player_body.combat_strafe_speed;
+                  if (combat_speed > 0.0) {
+                    hero_speed = combat_speed;
+                  }
+                }
                 const double stop_margin = std::max(0.0, hero_distance - 0.10);
                 const double move_dt =
                     stop_margin > 0.0 ? std::min(dt, stop_margin / hero_speed) : 0.0;
@@ -3913,7 +3938,8 @@ void run_interactive_event_loop(Context& ctx) {
                     std::hypot(follow_target[0] - object.position[0],
                                follow_target[1] - object.position[1]);
                 const bool moving =
-                    can_follow && slot_distance > (body->follower_moving ? 0.25 : 0.55);
+                    can_follow && !body->action_locks_movement &&
+                    slot_distance > (body->follower_moving ? 0.25 : 0.55);
                 const bool was_moving = body->follower_moving;
                 bool actual_moving = false;
                 bool running = false;
@@ -3988,8 +4014,19 @@ void run_interactive_event_loop(Context& ctx) {
                     const double dir_y = to_target_y / target_distance;
                     double steer_x = dir_x;
                     double steer_y = dir_y;
-                    const double speed =
-                        running ? ctx.player_body.jog_speed : ctx.player_body.walk_speed;
+                    double speed = running ? ctx.player_body.jog_speed
+                                           : ctx.player_body.walk_speed;
+                    if (body->combat_stance) {
+                      if (running) {
+                        if (body->combat_speed > 0.0) {
+                          speed = body->combat_speed;
+                        }
+                      } else if (body->combat_strafe_speed > 0.0) {
+                        speed = body->combat_strafe_speed;
+                      } else if (body->combat_speed > 0.0) {
+                        speed = body->combat_speed;
+                      }
+                    }
                     const double stop_margin = std::max(0.0, slot_distance - 0.10);
                     const double move_dt =
                         stop_margin > 0.0 ? std::min(dt, stop_margin / speed) : 0.0;
@@ -4164,7 +4201,8 @@ void run_interactive_event_loop(Context& ctx) {
                   }
                   }
                 }
-                if (can_follow && nav.character && (!moving || !actual_moving)) {
+                if (can_follow && !body->action_locks_movement && nav.character &&
+                    (!moving || !actual_moving)) {
                   const std::array<double, 2> point{object.position[0], object.position[1]};
                   if (const auto avoid = dao::world::obstacle_avoid_direction(
                           point, actor_obstacles, dao::world::kFollowerCapsuleRadius,
@@ -4487,6 +4525,13 @@ void run_interactive_event_loop(Context& ctx) {
                             ctx.player_body.ready_clip.has_value() ? 1 : 0,
                             ctx.player_body.combat_walk_clip.has_value() ? 1 : 0,
                             ctx.player_body.combat_run_clip.has_value() ? 1 : 0);
+                std::printf(
+                    "combat: speeds walk=%.2f jog=%.2f combat=%.2f strafe=%.2f "
+                    "combat_rates walk=%.3f jog=%.3f\n",
+                    ctx.player_body.walk_speed, ctx.player_body.jog_speed,
+                    ctx.player_body.combat_speed, ctx.player_body.combat_strafe_speed,
+                    ctx.player_body.combat_walk_animation_rate,
+                    ctx.player_body.combat_jog_animation_rate);
                 std::fflush(stdout);
               }
             }
@@ -4565,11 +4610,19 @@ void run_interactive_event_loop(Context& ctx) {
               } else {
                 const double distance = std::hypot(
                     target->position[0] - ctx.player_x, target->position[1] - ctx.player_y);
-                if (distance > kMeleeReach && ctx.walk_body && ctx.walk_body->character) {
+                if (!ctx.player_body.action_locks_movement && distance > kMeleeReach &&
+                    ctx.walk_body && ctx.walk_body->character) {
                   const double dir_x = (target->position[0] - ctx.player_x) / distance;
                   const double dir_y = (target->position[1] - ctx.player_y) / distance;
-                  const double speed = ctx.jogging ? ctx.player_body.jog_speed
-                                                   : ctx.player_body.walk_speed;
+                  double speed = ctx.jogging ? ctx.player_body.jog_speed
+                                             : ctx.player_body.walk_speed;
+                  if (ctx.player_body.combat_stance) {
+                    const double combat_speed = ctx.jogging ? ctx.player_body.combat_speed
+                                                            : ctx.player_body.combat_strafe_speed;
+                    if (combat_speed > 0.0) {
+                      speed = combat_speed;
+                    }
+                  }
                   const double step = std::min(distance - kMeleeReach + 0.15, speed * dt);
                   if (step > 1e-5) {
                     const auto before = ctx.walk_body->character->position();
@@ -4739,6 +4792,9 @@ void run_interactive_event_loop(Context& ctx) {
                 // standing in place when props/walls sat between them and the
                 // player; kept disabled after the phase 119 regression.
                 set_actor_combat_stance(*body, true);
+                if (body->action_locks_movement) {
+                  continue;
+                }
                 if (!chase.aggro_logged && distance > kMeleeReach) {
                   chase.aggro_logged = true;
                   std::printf("combat: %s aggros %s distance=%.2f\n", hostile_tag.c_str(),
@@ -4866,8 +4922,19 @@ void run_interactive_event_loop(Context& ctx) {
                 }
                 const double dir_x = to_target_x / target_distance;
                 const double dir_y = to_target_y / target_distance;
-                const double speed =
+                double speed =
                     running ? std::max(1.0, body->run_speed) : std::max(0.5, body->walk_speed);
+                if (body->combat_stance) {
+                  if (running) {
+                    if (body->combat_speed > 0.0) {
+                      speed = body->combat_speed;
+                    }
+                  } else if (body->combat_strafe_speed > 0.0) {
+                    speed = body->combat_strafe_speed;
+                  } else if (body->combat_speed > 0.0) {
+                    speed = body->combat_speed;
+                  }
+                }
                 const double step = std::min(
                     {speed * dt, target_distance, std::max(0.0, distance - 1.65)});
                 if (step <= 1e-5) {
@@ -5024,6 +5091,11 @@ void run_interactive_event_loop(Context& ctx) {
                 if (st.phase == 0 && desired_drawn && !playing) {
                   if (set != nullptr && set->enter != nullptr) {
                     start_action(set->enter);
+                    if (pb != nullptr) {
+                      pb->action_locks_movement = true;
+                    } else {
+                      ab->action_locks_movement = true;
+                    }
                     st.phase = 1;
                     just_started = true;
                     if (equip_debug) {
@@ -5050,6 +5122,11 @@ void run_interactive_event_loop(Context& ctx) {
                 } else if (st.phase == 2 && !desired_drawn && !playing) {
                   if (set != nullptr && set->exit != nullptr) {
                     start_action(set->exit);
+                    if (pb != nullptr) {
+                      pb->action_locks_movement = true;
+                    } else {
+                      ab->action_locks_movement = true;
+                    }
                     st.phase = 3;
                     just_started = true;
                     if (equip_debug) {
@@ -5097,6 +5174,11 @@ void run_interactive_event_loop(Context& ctx) {
                     st.main_drawn = true;
                     st.off_drawn = true;
                     st.phase = 2;
+                    if (pb != nullptr) {
+                      pb->action_locks_movement = false;
+                    } else {
+                      ab->action_locks_movement = false;
+                    }
                   }
                 } else if (st.phase == 3) {
                   const bool exit_playing = set != nullptr && set->exit != nullptr &&
@@ -5129,6 +5211,11 @@ void run_interactive_event_loop(Context& ctx) {
                     st.main_drawn = false;
                     st.off_drawn = false;
                     st.phase = 0;
+                    if (pb != nullptr) {
+                      pb->action_locks_movement = false;
+                    } else {
+                      ab->action_locks_movement = false;
+                    }
                   }
                 }
               }

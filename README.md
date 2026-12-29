@@ -62,10 +62,12 @@ hound and guards are bound automatically.
   timing and accurate per-model creature hover/click picking with hidden
   inactive / dead-name cleanup are playable in progress; partial-channel hit
   reactions layer over locomotion, stuck/no-route hostiles fall back to direct
-  steering, and equipped weapons sit sheathed on back/hip out of combat and
+  steering, equipped weapons sit sheathed on back/hip out of combat and
   draw into closed-hand sockets with the tree's enter/exit clips and equip
-  events (engine damage formulas, line-of-sight/room perception and the
-  post-sniff dog naming/follower steps remain open).
+  events (the actor stays stationary during those full-body clips, and combat
+  movement uses apr_base combat speeds 4.66/3.5 m/s with matching clip rates;
+  engine damage formulas, line-of-sight/room perception and the post-sniff dog
+  naming/follower steps remain open).
 - Python format readers and digest validators that keep the C++ runtime in
   lockstep with the oracle.
 
