@@ -16,7 +16,7 @@ placed speaker's dialogue, and script-driven followers join the active party and
 follow the hero in the area (`PlotState.followers`). Saves are portable under
 `<repo>/saves`.
 
-Recent milestone (phases 89–119): runtime script state, template health and
+Recent milestone (phases 89–120): runtime script state, template health and
 hostility, formation tables and controlled-member switching (`F1`–`F4`),
 nav-pathed former-hero following, provisional melee targeting/contact combat,
 the Highever larder cook/servant/dog-sniff hooks, state-clip door animation,
@@ -55,8 +55,10 @@ and a combat-ready stance holding drawn weapons in the hand sockets while the
 party or hostile is engaged (phase 116), upper-body `bdmg` hit reactions
 from the appearance overlay tree on non-lethal damage (phase 117), and
 attack-impact timing from `.evt` event id 1 with matching native/Python
-readers and parity check (phase 118), and eye-height physics-ray line-of-sight
-gating for aggro, stance, melee and follower target selection (phase 119).
+readers and parity check (phase 118). Phase 119's strict physics-ray
+line-of-sight gates were reverted in phase 120 after leaving larder rats
+standing still; aggro/stance/melee/follower targeting are back to
+distance-based behavior (appearance heights kept for future work).
 `515 passed, 18 skipped` Python tests; 51/51 ctest.
 The larder dog quest now completes end to end (phase 111): cook agreement
 moves the servants through the scripted command queue and chore animations,
@@ -76,7 +78,8 @@ implementation checklist are documented in
 `docs/native/phase-116-combat-ready-stance.md`,
 `docs/native/phase-117-hit-reaction-overlay.md`,
 `docs/native/phase-118-attack-impact-timing.md`,
-`docs/native/phase-119-line-of-sight.md` and
+`docs/native/phase-119-line-of-sight.md`,
+`docs/native/phase-120-larder-rat-aggro-regression.md` and
 `docs/reverse-engineering/phase-113-combat-equipment-animations.md`,
 `docs/reverse-engineering/phase-114-hostile-ai-chase.md`,
 `docs/reverse-engineering/phase-117-hit-reaction-overlay.md`,
@@ -345,9 +348,10 @@ pause menu) and remain documented in the phase files.
    click-to-attack and auto-approach; phase 113 visible weapons and
    attack/death animations; phase 114 hostile aggro/nav chase; phase 115
    follower auto-attack; phase 116 drawn/ready stance; phase 117 hit
-   reactions; phase 118 `.evt` attack-impact timing; phase 119 line-of-sight
-   gating): replace provisional contact damage/health with engine
-   weapon/defense formulas and saved player stats, per-hostile collision
+   reactions; phase 118 `.evt` attack-impact timing; phase 120 reverted the
+   phase 119 LOS gating after the larder rat standstill regression): replace
+   provisional contact damage/health with engine weapon/defense formulas and
+   saved player stats, line-of-sight/room perception, per-hostile collision
    capsules, combat-mode UI health bars and script VM combat state, then
    loot/body bags.
 2. Follower polish follow-ups: automatic `FlipFormationSide` on click-move,
@@ -430,13 +434,12 @@ and next checks. Additional open items:
   combat-ready stance (ready/combat-movement clips swap in for the party and
   engaged hostiles, holding weapons in the hand sockets); phase 117 adds
   overlay-tree `bdmg` hit reaction clips on non-lethal damage; phase 118
-  resolves hits at the attack clip's `.evt` event id 1 time; phase 119 gates
-  aggro acquisition, stance, melee hits and follower targets with eye-height
-  physics-ray line of sight. Still open:
-  engine weapon/defense damage and attack rolls, miss/evade/block results,
-  saved player health, combat UI and script VM combat state, followed by a
-  true parallel upper-body overlay layer, follower target selection/chase and
-  room/stealth perception;
+  resolves hits at the attack clip's `.evt` event id 1 time; phase 120 reverts
+  the phase 119 LOS gates after the larder rat standstill regression. Still
+  open: engine weapon/defense damage and attack rolls, miss/evade/block
+  results, saved player health, combat UI and script VM combat state,
+  followed by a true parallel upper-body overlay layer, follower target
+  selection/chase and line-of-sight/room perception;
   dog naming popup/follower insertion/rat-fight start and scripted chore
   command playback remain open. Saves written before phase 84 have no pool-member field and cannot
   restore a follower until re-saved after recruitment. Trigger
@@ -467,12 +470,13 @@ and next checks. Additional open items:
   so the weapons are held in hand while in combat and returns to the sheathed
   idle pose afterwards. Phase 117 adds the appearance-overlay `bdmg` hit
   reaction on non-lethal damage; phase 118 delays hit resolution to the
-  attack clip's `.evt` impact event (event id 1); phase 119 adds physics-ray
-  line-of-sight gating for aggro, stance, melee and follower targeting based
-  on appearance heights. A true parallel upper-body overlay layer, follower
-  target selection/chase, room/stealth perception, per-hostile collision
-  capsules, enter/exit drawn animations and engine damage formulas remain
-  open.
+  attack clip's `.evt` impact event (event id 1); phase 120 reverted the
+  phase 119 physics-ray LOS gates because they froze larder rat aggro behind
+  props/walls (aggro/stance/melee/follower targeting are distance-based
+  again; appearance heights remain parsed for future work). A true parallel
+  upper-body overlay layer, follower target selection/chase,
+  line-of-sight/room perception, per-hostile collision capsules, enter/exit
+  drawn animations and engine damage formulas remain open.
 - Gameplay labels: Dalish/City intro cuts and opening talks are wired (phase
   59); non-cut `HasVO` from the VO bank is not read; participant ambient pattern
   restore, facial/lipsync participant state and action-clip continuity across

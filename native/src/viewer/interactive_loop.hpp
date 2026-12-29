@@ -486,35 +486,6 @@ void run_interactive_event_loop(Context& ctx) {
     }
     return nullptr;
   };
-  const auto line_of_sight_clear = [&](const std::array<double, 3>& from,
-                                       const std::array<double, 3>& to) -> bool {
-    if (!ctx.walk_body || !ctx.walk_body->world) {
-      return true;
-    }
-    const double dx = to[0] - from[0];
-    const double dy = to[1] - from[1];
-    const double dz = to[2] - from[2];
-    const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-    const double max_distance = distance - 0.25;
-    if (max_distance <= 0.05) {
-      return true;
-    }
-    const std::array<double, 3> direction{dx / distance, dy / distance, dz / distance};
-    dao::physics::RaycastHit hit;
-    return !(ctx.walk_body->world->raycast(from, direction, max_distance, hit) &&
-             hit.distance < max_distance);
-  };
-  const auto actor_eye_position = [&](const dao::world::AreaObject& object) {
-    double height = 1.8;
-    if (object.kind == "creature" && object.tag.has_value()) {
-      if (ActorBody* body = find_actor_body(*object.tag); body != nullptr && body->height > 0.0) {
-        height = body->height;
-      }
-    }
-    const double eye_height = std::clamp(height * 0.75, 0.25, 1.5);
-    return std::array<double, 3>{object.position[0], object.position[1],
-                                 object.position[2] + eye_height};
-  };
   const auto arm_combat_stance = [&](ActorBody& body) {
     if (body.stance_prepared) {
       return;
@@ -4435,10 +4406,7 @@ void run_interactive_event_loop(Context& ctx) {
                   continue;
                 }
                 if (std::hypot(object.position[0] - ctx.player_x,
-                               object.position[1] - ctx.player_y) <= kCombatStanceRange &&
-                    line_of_sight_clear(
-                        std::array<double, 3>{ctx.player_x, ctx.player_y, ctx.player_z + 0.9},
-                        actor_eye_position(object))) {
+                               object.position[1] - ctx.player_y) <= kCombatStanceRange) {
                   party_in_combat = true;
                   break;
                 }
@@ -4561,10 +4529,7 @@ void run_interactive_event_loop(Context& ctx) {
                     }
                   }
                 }
-                if (distance <= kMeleeReach && controlled_attack_cooldown <= 0.0 &&
-                    line_of_sight_clear(
-                        std::array<double, 3>{ctx.player_x, ctx.player_y, ctx.player_z + 0.9},
-                        actor_eye_position(*target))) {
+                if (distance <= kMeleeReach && controlled_attack_cooldown <= 0.0) {
                   // Face the target on the swing (hero yaw drives the player
                   // body; controlled companions also update their area row).
                   if (distance > 1e-4) {
@@ -4633,7 +4598,6 @@ void run_interactive_event_loop(Context& ctx) {
                 }
                 dao::world::AreaObject* target = nullptr;
                 double best_distance = kMeleeReach;
-                const auto follower_eye = actor_eye_position(*follower_object);
                 for (auto& object : ctx.area.objects) {
                   if (object.kind != "creature" || !object.tag.has_value() ||
                       !is_hostile_object(object)) {
@@ -4642,8 +4606,7 @@ void run_interactive_event_loop(Context& ctx) {
                   const double distance =
                       std::hypot(object.position[0] - follower_object->position[0],
                                  object.position[1] - follower_object->position[1]);
-                  if (distance <= best_distance &&
-                      line_of_sight_clear(follower_eye, actor_eye_position(object))) {
+                  if (distance <= best_distance) {
                     best_distance = distance;
                     target = &object;
                   }
@@ -4702,13 +4665,10 @@ void run_interactive_event_loop(Context& ctx) {
                   chase.aggro_logged = false;
                   continue;
                 }
-                if (!chase.aggro_logged &&
-                    !line_of_sight_clear(
-                        actor_eye_position(object),
-                        std::array<double, 3>{ctx.player_x, ctx.player_y, ctx.player_z + 0.9})) {
-                  set_actor_combat_stance(*body, false);
-                  continue;
-                }
+                // Aggro acquisition stays distance-based (phase 114): a
+                // strict physics-ray line-of-sight gate here left larder rats
+                // standing in place when props/walls sat between them and the
+                // player; kept disabled after the phase 119 regression.
                 set_actor_combat_stance(*body, true);
                 if (!chase.aggro_logged && distance > kMeleeReach) {
                   chase.aggro_logged = true;
@@ -4896,11 +4856,6 @@ void run_interactive_event_loop(Context& ctx) {
                   continue;
                 }
                 const std::string attacker_tag = lower_text(*object.tag);
-                if (!line_of_sight_clear(
-                        actor_eye_position(object),
-                        std::array<double, 3>{ctx.player_x, ctx.player_y, ctx.player_z + 0.9})) {
-                  continue;
-                }
                 double& cooldown = hostile_attack_cooldowns[attacker_tag];
                 if (cooldown > 0.0) {
                   continue;

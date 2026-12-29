@@ -1,5 +1,9 @@
 # Phase 119 — Line-of-sight gating for perception and melee
 
+> Superseded by phase 120: the strict single-ray LOS gates described below
+> were reverted because they left larder rats standing still. The appearance
+> height field remains in `ActorBody` for future work.
+
 ## What changed
 
 - `ActorBody` now stores the appearance model height (`apr_base` male/female
