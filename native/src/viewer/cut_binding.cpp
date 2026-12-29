@@ -1,5 +1,6 @@
 // Cutscene lookup helpers (weapon tables, line text, facial sets).
 #include "viewer/cut_binding.hpp"
+#include "viewer/equipment.hpp"
 #include "viewer/look_at.hpp"
 #include "viewer/dialogue.hpp"
 #include "viewer/audio.hpp"
@@ -1013,80 +1014,20 @@ void spawn_cut_weapons(const ResourceManager& manager, int parent_slot,
         if (nul != std::string::npos) {
           item_resref.resize(nul);
         }
-        const std::string table_name = cut_weapon_table(item_resref);
-        if (table_name.empty()) {
-          continue;
-        }
-        const auto item_resolution = manager.resolve_variant(item_resref + ".uti");
-        if (!item_resolution.winner) {
-          continue;
-        }
-        dao::gff3::GFF3File item_document;
-        try {
-          item_document = dao::gff3::parse_gff3(manager.read_resolution(item_resolution),
-                                               item_resolution.winner->name);
-        } catch (const std::exception&) {
-          continue;
-        }
-        const auto variation_pair = dao::world::item_variation(item_document);
-        if (!variation_pair) {
-          continue;
-        }
-        const dao::world::Variation* variation = nullptr;
-        try {
-          const auto& table = tables.table(table_name);
-          const auto found = table.find(variation_pair->second);
-          if (found != table.end()) {
-            variation = &found->second;
-          }
-        } catch (const std::exception&) {
-          continue;
-        }
-        if (variation == nullptr || variation->slot.empty()) {
-          continue;
-        }
-        const std::string base = "w_" + lower_text(variation->slot) + "_" +
-                                 lower_text(variation->code) + lower_text(variation->suffix);
         std::string weapon_mesh_name;
-        for (const int variant : {0, 1, 2}) {
-          const std::string candidate = base + "_" + std::to_string(variant) + ".mmh";
-          if (!manager.resolve(candidate).missing()) {
-            weapon_mesh_name = candidate;
-            break;
-          }
-        }
-        if (weapon_mesh_name.empty()) {
+        auto weapon = build_equipped_weapon_body(manager, item_resref, tables, actor_materials,
+                                                &weapon_mesh_name);
+        if (!weapon) {
           continue;
         }
-        const auto hierarchy_resolution = manager.resolve(weapon_mesh_name);
-        const auto hierarchy_bytes = manager.read_resolution(hierarchy_resolution);
-        try {
-          auto hierarchy = dao::world::parse_mmh(hierarchy_bytes, weapon_mesh_name);
-          const auto mesh_resolution = manager.resolve(hierarchy.mesh_name);
-          if (mesh_resolution.missing()) {
-            continue;
-          }
-          const auto mesh_bytes = manager.read_resolution(mesh_resolution);
-          auto mesh = dao::world::parse_msh(mesh_bytes, hierarchy.mesh_name);
-          auto model = dao::world::build_render_model(mesh, hierarchy);
-          apply_submesh_node_transforms(model, hierarchy);
-          auto weapon = std::make_unique<ActorBody>();
-          weapon->geometry.begin_actor();
-          weapon->geometry.append(model, Mat4{}, nullptr, &hierarchy);
-          weapon->finalize(manager, actor_materials);
-          if (!weapon->active) {
-            continue;
-          }
-          weapon->cut_weapon_model = true;
-          weapon->cut_weapon_parent_slot = parent_slot;
-          weapon->cut_weapon_slot = weapon_slot;
-          weapon->cut_weapon_node = weapon_slot == 3 ? "Prop01" : "Prop02";
-          weapon->cut_actor_visible = false;
-          std::cout << "cut weapon " << parent_slot << " slot=" << weapon_slot
-                    << " item=" << item_resref << " mesh=" << weapon_mesh_name << '\n';
-          animated_actors.push_back(std::move(weapon));
-        } catch (const std::exception&) {
-        }
+        weapon->cut_weapon_model = true;
+        weapon->cut_weapon_parent_slot = parent_slot;
+        weapon->cut_weapon_slot = weapon_slot;
+        weapon->cut_weapon_node = weapon_slot == 3 ? "Prop01" : "Prop02";
+        weapon->cut_actor_visible = false;
+        std::cout << "cut weapon " << parent_slot << " slot=" << weapon_slot
+                  << " item=" << item_resref << " mesh=" << weapon_mesh_name << '\n';
+        animated_actors.push_back(std::move(weapon));
       }
 }
 

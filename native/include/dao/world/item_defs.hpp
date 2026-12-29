@@ -1,0 +1,58 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "dao/content/resource_manager.hpp"
+#include "dao/gff3/gff3.hpp"
+
+namespace dao::world {
+
+/// One ``bitm_base.gda`` row (base item definitions).
+struct ItemDefRow {
+  /// ``10005``: row id, referenced by UTI ``BaseItem``.
+  int base_item = 0;
+  /// ``10006``: display name (``Weapon - Longsword``).
+  std::string name;
+  /// ``10011``: equippable slot bitmask (``1 << INVENTORY_SLOT_*``;
+  /// 1 = main hand, 2 = offhand, 16 = chest, ...).
+  int equippable_slots = 0;
+  /// ``10026``: per-weapon animation tree (``Bow.anb``, ``Staff.anb``),
+  /// empty for melee weapons.
+  std::string anim_tree;
+  /// ``10027``: per-weapon overlay animation tree.
+  std::string anim_overlay;
+  /// ``10034``: combat category (``Melee``, ``Ranged``, ``Shield``, ``Armor``).
+  std::string category;
+};
+
+class ItemDefsError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+/// Parsed ``bitm_base.gda`` indexed by base item id.
+class ItemDefs {
+ public:
+  ItemDefs() = default;
+  explicit ItemDefs(std::vector<ItemDefRow> rows);
+
+  [[nodiscard]] static ItemDefs parse(std::span<const std::byte> data,
+                                      std::string_view source = {});
+
+  [[nodiscard]] const ItemDefRow* lookup(int base_item) const noexcept;
+  [[nodiscard]] std::size_t size() const noexcept { return rows_.size(); }
+
+ private:
+  std::vector<ItemDefRow> rows_;
+};
+
+/// Load ``bitm_base.gda`` through the resource manager; returns false when the
+/// table is missing or unreadable.
+[[nodiscard]] bool load_item_defs(const content::ResourceManager& manager, ItemDefs& out);
+
+}  // namespace dao::world

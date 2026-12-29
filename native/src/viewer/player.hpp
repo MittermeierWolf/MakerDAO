@@ -36,6 +36,19 @@ struct PlayerBody {
   std::optional<dao::world::Animation> idle_clip;
   std::optional<dao::world::Animation> walk_clip;
   std::optional<dao::world::Animation> jog_clip;
+  /// Combat animation tree selected from the equipped weapon set (OW/WS/TW/DW
+  /// or an appearance tree) and the exploration ``die`` fallback tree.
+  std::string combat_tree;
+  std::string die_tree;
+  /// One-shot attack animation clip currently overlaying locomotion.
+  const dao::world::Animation* action_clip = nullptr;
+  double action_time = 0.0;
+  double action_rate = 1.0;
+  bool action_looping = false;
+  bool action_finished = false;
+  /// Model-space skeleton node world matrices from the last posed frame, used
+  /// to place equipped weapons on the Prop01/Prop02 nodes.
+  std::vector<dao::render::Mat4> node_worlds;
   std::vector<dao::render::Mat4> palette;
   std::vector<dao::physics::Pose> previous_local;
   std::map<const dao::world::Animation*, std::vector<std::int32_t>> clip_channel_maps;
@@ -77,6 +90,43 @@ struct PlayerBody {
     return value * value * (3.0 - 2.0 * value);
   }
 
+  /// Play a one-shot action clip (attack) over locomotion. When finished the
+  /// body returns to idle/walk/jog with a crossfade from the last action pose.
+  void play_action_clip(const dao::world::Animation* next_clip, double rate = 1.0,
+                        bool looping = false) {
+    if (next_clip == nullptr) {
+      return;
+    }
+    action_clip = next_clip;
+    action_rate = rate;
+    action_looping = looping;
+    action_time = 0.0;
+    action_finished = false;
+    if (!previous_local.empty()) {
+      transition_remaining = kTransitionSeconds;
+    }
+  }
+
+  [[nodiscard]] bool action_playing() const noexcept { return action_clip != nullptr; }
+
+  [[nodiscard]] Mat4 placement_world() const {
+    return Mat4::multiply(y_up_to_z_up(), dao::render::placement_matrix(position, orientation));
+  }
+
+  /// Model-space node matrix by skeleton node name from the last posed frame.
+  [[nodiscard]] const Mat4* node_world(const std::string& node_name) const {
+    if (!has_skeleton || node_worlds.size() != skeleton.nodes.size()) {
+      return nullptr;
+    }
+    const std::string wanted = lower_text(node_name);
+    for (std::size_t index = 0; index < skeleton.nodes.size(); ++index) {
+      if (lower_text(skeleton.nodes[index].name) == wanted) {
+        return &node_worlds[index];
+      }
+    }
+    return nullptr;
+  }
+
   /// Sample the current clip into the per-bone skinning palette. The vertices
   /// stay in bind pose; the renderer blends the palette on CPU (software) or in
   /// the vertex shader (Vulkan), so animation uploads only the bone matrices.
@@ -97,40 +147,80 @@ struct PlayerBody {
     if (clip == nullptr && idle_clip.has_value()) {
       clip = &*idle_clip;
     }
-    if (clip == nullptr) {
+    if (clip == nullptr && action_clip == nullptr) {
       return;
     }
     if (!animation_started) {
       animation_started = true;
       active_clip = clip;
       animation_time = 0.0;
-    } else if (clip != active_clip) {
+      if (clip == nullptr) {
+        clip = action_clip;
+        active_clip = nullptr;
+      }
+    } else if (action_clip == nullptr && clip != active_clip && clip != nullptr) {
       active_clip = clip;
       animation_time = 0.0;
       if (!previous_local.empty()) {
         transition_remaining = kTransitionSeconds;
       }
     }
-    if (clip->length > 0.0) {
+    const dao::world::Animation* play = clip;
+    double play_time = animation_time;
+    bool from_action = false;
+    if (action_clip != nullptr) {
+      from_action = true;
+      play = action_clip;
+      if (play->length > 0.0) {
+        action_time += dt * action_rate;
+        if (action_time >= play->length) {
+          if (action_looping) {
+            action_time = std::fmod(action_time, play->length);
+          } else {
+            action_time = play->length;
+            action_finished = true;
+          }
+        }
+      }
+      play_time = action_time;
+      if (action_finished) {
+        action_clip = nullptr;
+        action_finished = false;
+        if (!previous_local.empty()) {
+          transition_remaining = kTransitionSeconds;
+        }
+        from_action = false;
+        play = clip;
+        play_time = animation_time;
+        if (play == nullptr) {
+          return;
+        }
+      }
+    }
+    if (play == nullptr) {
+      return;
+    }
+    if (!from_action && play->length > 0.0) {
       double playback_rate = 1.0;
-      if (jog_clip.has_value() && clip == &*jog_clip) {
+      if (jog_clip.has_value() && play == &*jog_clip) {
         playback_rate = jog_animation_rate;
-      } else if (walk_clip.has_value() && clip == &*walk_clip) {
+      } else if (walk_clip.has_value() && play == &*walk_clip) {
         playback_rate = walk_animation_rate;
       }
       animation_time += dt * playback_rate;
-      animation_time = std::fmod(animation_time, clip->length);
+      animation_time = std::fmod(animation_time, play->length);
       if (animation_time < 0.0) {
-        animation_time += clip->length;
+        animation_time += play->length;
       }
+      play_time = animation_time;
     }
-    const auto& nodes_for = channel_nodes_for(*clip);
-    dao::world::sample_poses_into(*clip, skeleton, animation_time, nodes_for, pose_scratch);
-    if (clip->length > 2.0 * kLoopFadeSeconds &&
-        animation_time > clip->length - kLoopFadeSeconds) {
+    const auto& nodes_for = channel_nodes_for(*play);
+    dao::world::sample_poses_into(*play, skeleton, play_time, nodes_for, pose_scratch);
+    if (!from_action && play->length > 2.0 * kLoopFadeSeconds &&
+        play_time > play->length - kLoopFadeSeconds) {
       const double blend =
-          smoothstep((animation_time - (clip->length - kLoopFadeSeconds)) / kLoopFadeSeconds);
-      dao::world::sample_poses_into(*clip, skeleton, 0.0, nodes_for, seam_scratch);
+          smoothstep((play_time - (play->length - kLoopFadeSeconds)) / kLoopFadeSeconds);
+      dao::world::sample_poses_into(*play, skeleton, 0.0, nodes_for, seam_scratch);
       auto blended = dao::world::blend_poses(pose_scratch, seam_scratch, blend);
       pose_scratch.swap(blended);
     }
@@ -142,6 +232,24 @@ struct PlayerBody {
     }
     previous_local = pose_scratch;
     dao::world::node_world_poses_into(skeleton, pose_scratch, world_scratch);
+    node_worlds.resize(world_scratch.size());
+    for (std::size_t index = 0; index < world_scratch.size(); ++index) {
+      const auto& pose = world_scratch[index];
+      auto& matrix = node_worlds[index];
+      matrix = Mat4{};
+      matrix.m[0] = static_cast<float>(pose[0]);
+      matrix.m[4] = static_cast<float>(pose[1]);
+      matrix.m[8] = static_cast<float>(pose[2]);
+      matrix.m[12] = static_cast<float>(pose[9]);
+      matrix.m[1] = static_cast<float>(pose[3]);
+      matrix.m[5] = static_cast<float>(pose[4]);
+      matrix.m[9] = static_cast<float>(pose[5]);
+      matrix.m[13] = static_cast<float>(pose[10]);
+      matrix.m[2] = static_cast<float>(pose[6]);
+      matrix.m[6] = static_cast<float>(pose[7]);
+      matrix.m[10] = static_cast<float>(pose[8]);
+      matrix.m[14] = static_cast<float>(pose[11]);
+    }
     dao::world::skin_matrices_into(skeleton, world_scratch, skin_scratch);
     const auto& matrices = skin_scratch;
     palette.resize(matrices.size());
@@ -173,8 +281,7 @@ struct PlayerBody {
     if (!active || live.size() != geometry.batches.size()) {
       return;
     }
-    const Mat4 world = Mat4::multiply(y_up_to_z_up(),
-                                      dao::render::placement_matrix(position, orientation));
+    const Mat4 world = placement_world();
     const Mat4 combined = Mat4::multiply(view_projection, world);
     Mat4 normal_matrix = world;
     normal_matrix.m[12] = 0.0F;

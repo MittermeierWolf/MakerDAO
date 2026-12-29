@@ -1,0 +1,123 @@
+#include "viewer/combat_anim.hpp"
+
+#include <algorithm>
+#include <cctype>
+
+namespace dao::viewer {
+namespace {
+
+[[nodiscard]] const dao::world::Animation* cached_clip(
+    const ResourceManager& manager, std::map<std::string, dao::world::Animation>& cache,
+    const std::string& clip_name) {
+  if (clip_name.empty()) {
+    return nullptr;
+  }
+  const std::string key = lower_text(clip_name);
+  const auto found = cache.find(key);
+  if (found != cache.end()) {
+    return &found->second;
+  }
+  const auto resolution = manager.resolve(clip_name);
+  if (resolution.missing() || !resolution.winner.has_value()) {
+    return nullptr;
+  }
+  try {
+    const auto payload = dao::content::read_entry_payload(
+        manager.root() / resolution.winner->container, resolution.winner->name);
+    auto inserted = cache.emplace(key, dao::world::parse_ani(payload, clip_name));
+    return &inserted.first->second;
+  } catch (const std::exception&) {
+    return nullptr;
+  }
+}
+
+[[nodiscard]] int attack_variant_index(std::string_view name) {
+  constexpr std::string_view prefix = "attk_v";
+  if (name.size() <= prefix.size() || name.substr(0, prefix.size()) != prefix) {
+    return -1;
+  }
+  const auto suffix = name.substr(prefix.size());
+  if (suffix.empty() || suffix.size() > 1 || suffix.front() < '1' || suffix.front() > '6') {
+    return -1;
+  }
+  return suffix.front() - '0';
+}
+
+struct TreeClips {
+  const dao::world::Animation* ready = nullptr;
+  const dao::world::Animation* die = nullptr;
+  const dao::world::Animation* die_loop = nullptr;
+  std::map<int, const dao::world::Animation*> attacks;
+};
+
+[[nodiscard]] TreeClips read_tree(const ResourceManager& manager,
+                                  std::map<std::string, dao::world::Animation>& cache,
+                                  const std::string& tree_name) {
+  TreeClips result;
+  if (tree_name.empty()) {
+    return result;
+  }
+  const auto resolution = manager.resolve(tree_name);
+  if (resolution.missing() || !resolution.winner.has_value()) {
+    return result;
+  }
+  dao::world::CubTree tree;
+  try {
+    tree = dao::world::parse_cub(manager.read_resolution(resolution),
+                                 resolution.winner->name);
+  } catch (const std::exception&) {
+    return result;
+  }
+  for (const auto& node : tree.nodes) {
+    if (node.clip.empty()) {
+      continue;
+    }
+    const std::string name = lower_text(node.name);
+    if (name == "pause" && result.ready == nullptr) {
+      result.ready = cached_clip(manager, cache, node.clip);
+    } else if (name == "die" && result.die == nullptr) {
+      result.die = cached_clip(manager, cache, node.clip);
+    } else if (name == "dieloop" && result.die_loop == nullptr) {
+      result.die_loop = cached_clip(manager, cache, node.clip);
+    } else if (const int variant = attack_variant_index(name);
+               variant > 0 && result.attacks.find(variant) == result.attacks.end()) {
+      if (const auto* clip = cached_clip(manager, cache, node.clip); clip != nullptr) {
+        result.attacks.emplace(variant, clip);
+      }
+    }
+  }
+  return result;
+}
+
+}  // namespace
+
+CombatAnimSet load_combat_anim_set(const ResourceManager& manager,
+                                   std::map<std::string, dao::world::Animation>& cache,
+                                   const std::string& tree_name,
+                                   const std::string& die_fallback_tree) {
+  CombatAnimSet set;
+  set.tree_name = tree_name;
+  const TreeClips primary = read_tree(manager, cache, tree_name);
+  set.ready = primary.ready;
+  set.die = primary.die;
+  set.die_loop = primary.die_loop;
+  for (const auto& [variant, clip] : primary.attacks) {
+    (void)variant;
+    if (clip != nullptr) {
+      set.attacks.push_back(clip);
+    }
+  }
+  if ((set.die == nullptr || set.die_loop == nullptr) && !die_fallback_tree.empty() &&
+      lower_text(die_fallback_tree) != lower_text(tree_name)) {
+    const TreeClips fallback = read_tree(manager, cache, die_fallback_tree);
+    if (set.die == nullptr) {
+      set.die = fallback.die;
+    }
+    if (set.die_loop == nullptr) {
+      set.die_loop = fallback.die_loop;
+    }
+  }
+  return set;
+}
+
+}  // namespace dao::viewer

@@ -435,6 +435,19 @@ namespace dao::viewer {
     int cut_weapon_slot = 0;
     std::string cut_weapon_node;
 
+    /// Gameplay equipment weapon (not a cutscene actor): geometry attached to
+    /// the owning creature body's Prop01/Prop02 skeleton node each frame.
+    bool equip_weapon_model = false;
+    ActorBody* equip_owner_body = nullptr;  ///< area actor owner (null for player)
+    bool equip_weapon_owner_player = false;
+    std::string equip_weapon_node;
+    int equip_weapon_slot = 0;
+
+    /// Combat animation tree resolved from the creature's weapon set, and the
+    /// exploration tree used as ``die`` fallback. Loaded lazily by the host.
+    std::string combat_tree;
+    std::string die_tree;
+
     /// One cutscene animation layer: a clip sampled at a cut time with its
     /// weight curve (0..1).  Layers are combined per skeleton channel.
     struct ClipLayer {
@@ -1065,27 +1078,101 @@ namespace dao::viewer {
       animation_time = 0.0;
     }
 
+    /// Play a one-shot (or looping) combat action clip over the locomotion
+    /// animation (attack swing, death fall). The locomotion clip keeps its
+    /// state so the body returns to idle/walk when the action finishes.
+    void play_action_clip(const dao::world::Animation* next_clip, double rate = 1.0,
+                          bool looping = false, bool hide_on_finish = false) {
+      if (next_clip == nullptr) {
+        return;
+      }
+      action_clip = next_clip;
+      action_rate = rate;
+      action_looping = looping;
+      action_time = 0.0;
+      action_finished = false;
+      action_hide_on_finish = hide_on_finish;
+      if (!previous_local.empty()) {
+        transition_remaining = kTransitionSeconds;
+      }
+    }
+
+    [[nodiscard]] bool action_playing() const noexcept { return action_clip != nullptr; }
+
+    /// Combat action clip state (independent of the locomotion ``clip``).
+    const dao::world::Animation* action_clip = nullptr;
+    double action_time = 0.0;
+    double action_rate = 1.0;
+    bool action_looping = false;
+    bool action_finished = false;
+    bool action_hide_on_finish = false;
+
     void advance_animation(double dt) {
       if (use_cut_layers) {
         return;
       }
-      if (!active || skeleton == nullptr || clip == nullptr || skeleton->nodes.empty()) {
+      if (!active || skeleton == nullptr || skeleton->nodes.empty()) {
         return;
       }
-      if (clip->length > 0.0) {
-        animation_time += dt * animation_rate;
-        animation_time = std::fmod(animation_time, clip->length);
-        if (animation_time < 0.0) {
-          animation_time += clip->length;
+      if (action_clip == nullptr && clip == nullptr) {
+        return;
+      }
+      const dao::world::Animation* play = clip;
+      double play_time = animation_time;
+      bool from_action = false;
+      if (action_clip != nullptr) {
+        from_action = true;
+        play = action_clip;
+        if (play->length > 0.0) {
+          action_time += dt * action_rate;
+          if (action_time >= play->length) {
+            if (action_looping) {
+              action_time = std::fmod(action_time, play->length);
+            } else {
+              action_time = play->length;
+              action_finished = true;
+            }
+          }
+        }
+        play_time = action_time;
+        if (action_finished && action_hide_on_finish) {
+          dead = true;
+          cut_actor_visible = false;
+          action_clip = nullptr;
+          action_finished = false;
+          return;
+        }
+        if (action_finished) {
+          // One-shot finished: keep the last action pose as the crossfade
+          // source and resume the locomotion clip on this frame.
+          action_clip = nullptr;
+          action_finished = false;
+          if (!previous_local.empty()) {
+            transition_remaining = kTransitionSeconds;
+          }
+          from_action = false;
+          play = clip;
+          play_time = animation_time;
+          if (play == nullptr) {
+            return;
+          }
         }
       }
-      const auto& nodes_for = channel_nodes_for(*clip);
-      dao::world::sample_poses_into(*clip, *skeleton, animation_time, nodes_for, pose_scratch);
-      if (clip->length > 2.0 * kLoopFadeSeconds &&
-          animation_time > clip->length - kLoopFadeSeconds) {
+      if (!from_action && play->length > 0.0) {
+        animation_time += dt * animation_rate;
+        animation_time = std::fmod(animation_time, play->length);
+        if (animation_time < 0.0) {
+          animation_time += play->length;
+        }
+        play_time = animation_time;
+      }
+      const auto& nodes_for = channel_nodes_for(*play);
+      dao::world::sample_poses_into(*play, *skeleton, play_time, nodes_for, pose_scratch);
+      if (!from_action && play->length > 2.0 * kLoopFadeSeconds &&
+          play_time > play->length - kLoopFadeSeconds) {
         const double blend =
-            smoothstep((animation_time - (clip->length - kLoopFadeSeconds)) / kLoopFadeSeconds);
-        dao::world::sample_poses_into(*clip, *skeleton, 0.0, nodes_for, seam_scratch);
+            smoothstep((play_time - (play->length - kLoopFadeSeconds)) / kLoopFadeSeconds);
+        dao::world::sample_poses_into(*play, *skeleton, 0.0, nodes_for, seam_scratch);
         auto blended = dao::world::blend_poses(pose_scratch, seam_scratch, blend);
         pose_scratch.swap(blended);
       }

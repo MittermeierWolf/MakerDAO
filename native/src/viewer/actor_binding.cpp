@@ -1,9 +1,12 @@
 #include "viewer/actor_binding.hpp"
+#include "viewer/equipment.hpp"
 #include "dao/world/actor_binding.hpp"
 
 namespace dao::viewer {
 
 void bind_placed_creatures(ActorBindingState& state) {
+  dao::world::ItemDefs item_defs;
+  static_cast<void>(dao::world::load_item_defs(state.manager, item_defs));
   auto& creatures = state.creatures;
   auto& limit = state.limit;
   auto& placed = state.placed;
@@ -702,8 +705,18 @@ void bind_placed_creatures(ActorBindingState& state) {
       const std::string weapon_template =
           cut_actor_weapons ? object->template_resref.value_or("") : std::string();
       animated_actors.push_back(std::move(live_body));
+      ActorBody* spawned_owner = animated_actors.back().get();
       if (cut_actor_weapons && !weapon_template.empty()) {
         spawn_cut_weapons(cut_actor_slot_for_weapons, weapon_template);
+      } else if (live_actor && interactive && spawned_owner != nullptr) {
+        // Gameplay equipment: show the creature's equipped main/offhand items
+        // and remember its weapon-set combat animation tree.
+        const CombatLoadout loadout =
+            resolve_combat_loadout(manager, document, item_defs, appearance);
+        spawned_owner->combat_tree = loadout.combat_tree;
+        spawned_owner->die_tree = loadout.die_tree;
+        spawn_equipped_weapons(manager, tables, actor_materials, loadout, spawned_owner, false,
+                               animated_actors);
       }
     }
     if (any) {

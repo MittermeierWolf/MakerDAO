@@ -29,6 +29,8 @@ struct PlayerSetupState {
   VariationTables& tables;
   const std::string& player_morph;
   const std::optional<double>& loaded_yaw;
+  MaterialCache& actor_materials;
+  std::vector<std::unique_ptr<ActorBody>>& animated_actors;
 };
 
 struct PlayerSetupResult {

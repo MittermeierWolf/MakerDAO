@@ -16,7 +16,7 @@ placed speaker's dialogue, and script-driven followers join the active party and
 follow the hero in the area (`PlotState.followers`). Saves are portable under
 `<repo>/saves`.
 
-Recent milestone (phases 89–107): runtime script state, template health and
+Recent milestone (phases 89–113): runtime script state, template health and
 hostility, formation tables and controlled-member switching (`F1`–`F4`),
 nav-pathed former-hero following, provisional melee targeting/contact combat,
 the Highever larder cook/servant/dog-sniff hooks, state-clip door animation,
@@ -42,20 +42,29 @@ light artifacts; phase 108), and the main in-game HUD (baked `portraits.gfx` /
 `navbar.gfx` / `minimap.gfx` art, party portraits with health/mana/stamina
 arcs and click/F-key selection, nine-button localized menu bar with tooltips,
 derived head-shot snapshots, ARL-nav-grid minimap with zoom button/facing
-wedge/area label; phase 109).
-`513 passed, 17 skipped` Python tests; 51/51 ctest.
+wedge/area label; phase 109), and combat equipment plus attack/death
+animations (phase 113: equipped main/offhand weapon meshes from the UTC
+`Equip_ItemList` attached to the `Prop01`/`Prop02` skeleton sockets for the
+hero, followers and area creatures, `bitm_base.gda` weapon-set selection
+OW/WS/TW/DW/Bow/Cbow/Staff, one-shot attack swings and death falls from the
+shipped `.anb` trees with crossfades).
+`514 passed, 18 skipped` Python tests; 51/51 ctest.
 The larder dog quest now completes end to end (phase 111): cook agreement
 moves the servants through the scripted command queue and chore animations,
 the pantry door locks, the dog-name popup runs through `sp_module` event 76
 and `SetName`, the dog joins as follower, and the rats activate for the
-scripted fight. Real combat formulas/animations are the next open gameplay
+scripted fight. Combat equipment and attack/death animations are in place
+(phase 113); engine combat formulas and hostile AI are the next open gameplay
 work. The shipped script chain, popup/event conventions, VM gaps, and
 implementation checklist are documented in
 `docs/native/phase-110-larder-dog-quest-findings.md`,
 `docs/reverse-engineering/phase-110-larder-dog-quest-script-chain.md`,
-`docs/native/phase-111-larder-dog-quest-completion.md`, and
-`docs/native/phase-112-gilmore-trigger-and-leave.md` (one-shot start gate
-`DestroyObject`, removed-companion body cleanup, door action-result states).
+`docs/native/phase-111-larder-dog-quest-completion.md`,
+`docs/native/phase-112-gilmore-trigger-and-leave.md`,
+`docs/native/phase-113-combat-equipment-animations.md` and
+`docs/reverse-engineering/phase-113-combat-equipment-animations.md` (one-shot
+start gate `DestroyObject`, removed-companion body cleanup, door action-result
+states; gameplay weapons and attack/death clips).
 
 Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
@@ -66,7 +75,7 @@ Completed phase narratives and the full historical state were moved to
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 51/51 (~0.9 s, includes `journal-menu`, `options-menu`, `party-formation`, `script-runner`).
 - Frame time (2026-12-27, phase 100): 1920x1080 Vulkan present ~7.5–8.5 ms/frame (vsync-limited ~120–133 fps) in `bhn100ar_castle_cousland` intro cut and `den360ar_slaver_compound` walking; host work ~1 ms walking (tavern) and ~2 ms walking (41 actors) after caching animation channel maps/inverse bind poses, removing the duplicate cut-body setup and per-item character lighting, and reusing dynamic HUD GPU buffers. Details `docs/native/phase-100-host-frame-time.md`.
 - Lighting (2026-12-27, phase 101): level and character draws now run the original Static1/Ch1 per-pixel model — room `_ll` point lights with exact `cos²(0.5π·d/reach)` falloff, per-room ambient, baked lightmap RGB + alpha-masked static lights, `.mao` normal maps (DXT5nm) and specular masks, Blinn specular with `mml_vFalloffParams`, display gamma/grade, ARL `AtmoData` fog, and `_lc` character lighting with room fill. Batches split per (material, room, lightmap atlas) with shared `MaterialResources`; Vulkan texture descriptors grew to five samplers; `bhn100ar` cold load ~5.8 s / ~1.33 GB RSS for 191 materials; 1080p present remains vsync-bound (~8 ms) and steady-state `DAO_DRAW_PROFILE` host draw is static ~0.25 ms / actor ~0.51 ms in `den360ar_slaver_compound`. Details `docs/native/phase-101-lighting-parity.md`.
-- Python oracle: `.venv/bin/pytest -q`: 513 passed, 17 skipped (~6.3 s).
+- Python oracle: `.venv/bin/pytest -q`: 514 passed, 18 skipped (~6.5 s).
 - Main HUD (2026-12-28, phase 109): `hud profile: draw_hud 0.03 ms` average per
   frame in `arl100ar_redcliffe_village` 1920x1080 walk (130 frames, dummy SDL);
   static HUD quad rebuilds only on state-signature changes, minimap fan/wedge
@@ -312,11 +321,13 @@ pause menu) and remain documented in the phase files.
 
 ## Next Move
 
-1. Real combat follow-up (phase 94 started hostile targeting, hover glow,
-   1-point contact, click-to-attack and auto-approach): replace provisional
-   contact damage/health with engine weapon/defense formulas and saved player
-   stats, wire attack/death animations, hostile AI chase/target selection,
-   combat-mode UI health bars and script VM combat state, then loot/body bags.
+1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
+   click-to-attack and auto-approach; phase 113 visible weapons and
+   attack/death animations): replace provisional contact damage/health with
+   engine weapon/defense formulas and saved player stats, hostile AI
+   chase/target selection and follower auto-attack, attack impact timing/hit
+   reactions, drawn/sheathed combat-ready stance transitions, combat-mode UI
+   health bars and script VM combat state, then loot/body bags.
 2. Follower polish follow-ups: automatic `FlipFormationSide` on click-move,
    actor-capsule avoidance between the former hero and companions, and dynamic
    nav-grid updates for doors; persist the selected controlled character
@@ -388,9 +399,13 @@ and next checks. Additional open items:
   plot flags, model-derived ambient pause clips (rat idle orientation),
   new-game default group hostility, interactive unlimited creature binding,
   servant walk clips, cook flag-3 agreement gating, state-clip pantry door
-  animation, and persistent dead-body hiding across dialogue cuts. Still open:
-  engine weapon/defense damage and attack rolls, attack/death animations,
-  hostile AI chase, saved player health, combat UI and script VM combat state;
+  animation, and persistent dead-body hiding across dialogue cuts. Phase 113
+  adds gameplay equipment weapons (UTC `Equip_ItemList` -> main/offhand meshes
+  on `Prop01`/`Prop02`) and one-shot attack/death animations from the shipped
+  `.anb` trees. Still open:
+  engine weapon/defense damage and attack rolls, hostile AI chase,
+  saved player health, combat UI and script VM combat state, followed by
+  combat-ready/drawn weapon stances and hit reactions;
   dog naming popup/follower insertion/rat-fight start and scripted chore
   command playback remain open. Saves written before phase 84 have no pool-member field and cannot
   restore a follower until re-saved after recruitment. Trigger
@@ -412,6 +427,12 @@ and next checks. Additional open items:
   rank/level stat scaling for fresh creatures, room/stealth perception, and
   plot-flag script conversation queuing; group-hostility patch cannot add field
   16450 to base saves lacking it.
+- Combat/equipment: phase 113 attaches equipped main/offhand weapons to
+  `Prop01`/`Prop02` and plays `OW/WS/TW/DW`/unarmed/rat attack and death clips
+  (death falls play once, then hide the body). Weapon socket placement in the
+  unarmed idle clip keeps the weapon at hip/back; a drawn/sheathed stance,
+  attack impact timing, hit reactions, hostile AI chase, follower auto-attack
+  and engine damage formulas remain open.
 - Gameplay labels: Dalish/City intro cuts and opening talks are wired (phase
   59); non-cut `HasVO` from the VO bank is not read; participant ambient pattern
   restore, facial/lipsync participant state and action-clip continuity across

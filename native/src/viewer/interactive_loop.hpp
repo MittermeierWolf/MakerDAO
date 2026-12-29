@@ -5,6 +5,7 @@
 #include "viewer/journal_menu_ops.hpp"
 #include "viewer/look_at.hpp"
 #include "viewer/ambient.hpp"
+#include "viewer/combat_anim.hpp"
 #include "viewer/viewer.hpp"
 #include "viewer/portraits.hpp"
 #include "dao/ui/main_hud.hpp"
@@ -411,6 +412,93 @@ void run_interactive_event_loop(Context& ctx) {
   double controlled_attack_cooldown = 0.0;
   std::map<std::string, double> hostile_attack_cooldowns;
   bool combat_defeat_logged = false;
+
+  // Combat animation sets are loaded once per distinct tree pair from the
+  // appearance/weapon `.anb` blend trees (OW/WS/TW/DW, Bow/Staff, c_RODENTa_cbt),
+  // with the exploration tree supplying die/dieloop when the combat tree lacks
+  // them. Clip pointers live in the caller's idle_cache (std::map: stable).
+  std::map<std::string, CombatAnimSet> combat_anim_sets;
+  std::map<const void*, std::size_t> attack_variant_cursor;
+  const auto combat_set_for = [&](const std::string& tree,
+                                  const std::string& die_tree) -> const CombatAnimSet* {
+    if (tree.empty()) {
+      return nullptr;
+    }
+    const std::string key = lower_text(tree) + "|" + lower_text(die_tree);
+    auto found = combat_anim_sets.find(key);
+    if (found == combat_anim_sets.end()) {
+      found = combat_anim_sets
+                  .emplace(key, load_combat_anim_set(ctx.manager, ctx.idle_cache, tree, die_tree))
+                  .first;
+      if (std::getenv("DAO_COMBAT_DEBUG") != nullptr) {
+        std::printf("combat anim set tree=%s fallback=%s attacks=%zu die=%d ready=%d\n",
+                    tree.c_str(), die_tree.c_str(), found->second.attacks.size(),
+                    found->second.die != nullptr ? 1 : 0, found->second.ready != nullptr ? 1 : 0);
+        std::fflush(stdout);
+      }
+    }
+    return &found->second;
+  };
+  const auto find_actor_body = [&](const std::string& tag) -> ActorBody* {
+    const std::string wanted = lower_text(tag);
+    for (auto& body : ctx.animated_actors) {
+      if (body != nullptr && !body->equip_weapon_model && !body->source_tag.empty() &&
+          lower_text(body->source_tag) == wanted) {
+        return body.get();
+      }
+    }
+    return nullptr;
+  };
+  const auto trigger_attack_animation = [&](const std::string& attacker_tag) -> double {
+    const std::string wanted = lower_text(attacker_tag);
+    const std::string hero = lower_text(ctx.player_template);
+    if (wanted.empty() || wanted == hero || wanted == "player") {
+      const CombatAnimSet* set =
+          combat_set_for(ctx.player_body.combat_tree, ctx.player_body.die_tree);
+      if (set == nullptr || set->attacks.empty()) {
+        return 0.0;
+      }
+      std::size_t& cursor = attack_variant_cursor[&ctx.player_body];
+      const auto* clip = set->attacks[cursor % set->attacks.size()];
+      ++cursor;
+      ctx.player_body.play_action_clip(clip, 1.0, false);
+      std::printf("combat: %s attack clip %s len=%.2f\n", controlled_name().c_str(),
+                  clip->name.c_str(), clip->length);
+      std::fflush(stdout);
+      return clip->length;
+    }
+    ActorBody* body = find_actor_body(wanted);
+    if (body == nullptr) {
+      return 0.0;
+    }
+    const CombatAnimSet* set = combat_set_for(body->combat_tree, body->die_tree);
+    if (set == nullptr || set->attacks.empty()) {
+      return 0.0;
+    }
+    std::size_t& cursor = attack_variant_cursor[body];
+    const auto* clip = set->attacks[cursor % set->attacks.size()];
+    ++cursor;
+    body->play_action_clip(clip, 1.0, false, false);
+    std::printf("combat: %s attack clip %s len=%.2f\n", wanted.c_str(), clip->name.c_str(),
+                clip->length);
+    std::fflush(stdout);
+    return clip->length;
+  };
+  const auto trigger_death_animation = [&](const std::string& dead_tag) -> bool {
+    ActorBody* body = find_actor_body(dead_tag);
+    if (body == nullptr) {
+      return false;
+    }
+    const CombatAnimSet* set = combat_set_for(body->combat_tree, body->die_tree);
+    if (set == nullptr || set->die == nullptr) {
+      return false;
+    }
+    body->play_action_clip(set->die, 1.0, false, true);
+    std::printf("combat: %s death clip %s len=%.2f\n", lower_text(dead_tag).c_str(),
+                set->die->name.c_str(), set->die->length);
+    std::fflush(stdout);
+    return true;
+  };
   struct ServantMove {
     std::string tag;
     std::array<double, 2> target{0.0, 0.0};
@@ -4158,12 +4246,14 @@ void run_interactive_event_loop(Context& ctx) {
                   }
                 }
                 if (distance <= kMeleeReach && controlled_attack_cooldown <= 0.0) {
+                  const double attack_anim = trigger_attack_animation(
+                      ctx.controlled_tag.empty() ? std::string() : ctx.controlled_tag);
                   const int max_hp = std::max(1, target->max_health.value_or(1));
                   const int before = target->health.value_or(max_hp);
                   const int after = std::max(0, before - 1);
                   target->max_health = max_hp;
                   target->health = after;
-                  controlled_attack_cooldown = 1.2;
+                  controlled_attack_cooldown = std::max(1.2, attack_anim);
                   const bool dead = after <= 0;
                   std::printf(
                       "combat: %s hits %s for 1 damage (health %d/%d%s)\n",
@@ -4177,10 +4267,14 @@ void run_interactive_event_loop(Context& ctx) {
                     if (!target->max_health.has_value() || target->max_health.value_or(0) <= 0) {
                       target->max_health = max_hp;
                     }
-                    for (auto& body : ctx.animated_actors) {
-                      if (body != nullptr && lower_text(body->source_tag) == dead_tag) {
-                        body->dead = true;
-                        body->cut_actor_visible = false;
+                    // Death animation fallback: hide immediately if no die clip.
+                    if (!trigger_death_animation(dead_tag)) {
+                      for (auto& body : ctx.animated_actors) {
+                        if (body != nullptr && !body->equip_weapon_model &&
+                            lower_text(body->source_tag) == dead_tag) {
+                          body->dead = true;
+                          body->cut_actor_visible = false;
+                        }
                       }
                     }
                     if (ctx.script_objects != nullptr) {
@@ -4230,7 +4324,8 @@ void run_interactive_event_loop(Context& ctx) {
                 if (cooldown > 0.0) {
                   continue;
                 }
-                cooldown = 1.5;
+                const double attack_anim = trigger_attack_animation(attacker_tag);
+                cooldown = std::max(1.5, attack_anim);
                 controlled_health = std::max(0.0, controlled_health - 1.0);
                 std::printf("combat: %s hits %s for 1 damage (health %.0f/%.0f)\n",
                             attacker_tag.c_str(), controlled_name().c_str(), controlled_health,

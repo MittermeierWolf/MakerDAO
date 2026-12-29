@@ -138,6 +138,7 @@ add_library(dao_core STATIC
   src/world/area_objects.cpp
   src/world/appearance.cpp
   src/world/body_parts.cpp
+  src/world/item_defs.cpp
   src/world/actor_binding.cpp
   src/world/area_templates.cpp
   src/world/trigger_state.cpp
@@ -383,6 +384,8 @@ if(SDL2_FOUND)
     src/viewer/backend_setup.cpp
     src/viewer/interactive_boot.cpp
     src/viewer/cut_binding.cpp
+    src/viewer/combat_anim.cpp
+    src/viewer/equipment.cpp
     src/viewer/cut_roles.cpp
     src/viewer/dialogue_cut.cpp
     src/viewer/script_cut.cpp

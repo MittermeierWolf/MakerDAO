@@ -1,4 +1,5 @@
 #include "viewer/player_setup.hpp"
+#include "viewer/equipment.hpp"
 
 namespace dao::viewer {
 
@@ -94,6 +95,35 @@ PlayerSetupResult setup_player_body(PlayerSetupState& state) {
     player_body.jog_clip = load_clip("mov.runf.ani");
     player_body.advance_animation(0.0, false, true);
     player_body.set_pose(player_start, {0.0, 0.0, 0.0, 1.0});
+    // Gameplay equipment: visible weapon meshes on Prop01/Prop02 and the
+    // weapon-set combat animation tree (OW/WS/TW/DW, Bow/Staff, or unarmed).
+    {
+      std::string entry = player_template;
+      if (entry.find('.') == std::string::npos) {
+        entry += ".utc";
+      }
+      const auto utc_resolution = manager.resolve(entry);
+      if (!utc_resolution.missing() && utc_resolution.winner.has_value()) {
+        try {
+          const auto document = dao::gff3::parse_gff3(manager.read_resolution(utc_resolution),
+                                                      utc_resolution.winner->name);
+          if (document.root) {
+            const auto type_id = appearance_type(*document.root);
+            const auto* appearance =
+                type_id ? state.appearances.lookup(*type_id) : nullptr;
+            dao::world::ItemDefs item_defs;
+            static_cast<void>(dao::world::load_item_defs(manager, item_defs));
+            const CombatLoadout loadout =
+                resolve_combat_loadout(manager, document, item_defs, appearance);
+            player_body.combat_tree = loadout.combat_tree;
+            player_body.die_tree = loadout.die_tree;
+            spawn_equipped_weapons(manager, state.tables, state.actor_materials, loadout, nullptr,
+                                   true, state.animated_actors);
+          }
+        } catch (const std::exception&) {
+        }
+      }
+    }
     std::cout << "player " << player_template << " meshes " << player_body.geometry.batches.size()
               << " vertices " << player_body.geometry.vertices.size() << " bones "
               << player_body.skeleton.nodes.size() << " idle "

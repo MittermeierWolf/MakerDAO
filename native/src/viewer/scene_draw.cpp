@@ -69,7 +69,32 @@ void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projec
   }
   lap(prof_static_ms);
   for (auto& actor : animated_actors) {
-    const bool glow = !hover_glow_tag.empty() && lower_text(actor->source_tag) == hover_glow_tag;
+    // Gameplay weapon models ride their owner's Prop01/Prop02 skeleton node
+    // (owner skeleton pose was updated by the host before this draw pass).
+    if (actor != nullptr && actor->equip_weapon_model) {
+      bool visible = false;
+      if (actor->equip_weapon_owner_player) {
+        if (player_body.active && !suppress_player_body) {
+          if (const Mat4* node = player_body.node_world(actor->equip_weapon_node);
+              node != nullptr) {
+            actor->world = Mat4::multiply(player_body.placement_world(), *node);
+            visible = true;
+          }
+        }
+      } else if (actor->equip_owner_body != nullptr) {
+        ActorBody* owner = actor->equip_owner_body;
+        if (const Mat4* node = owner->cut_node_world(actor->equip_weapon_node);
+            node != nullptr) {
+          actor->world = Mat4::multiply(owner->world, *node);
+          visible = owner->cut_actor_visible && !owner->dead && owner->actor_active;
+        }
+      }
+      actor->cut_actor_visible = visible;
+    }
+  }
+  for (auto& actor : animated_actors) {
+    const bool glow = !hover_glow_tag.empty() && !actor->equip_weapon_model &&
+                      lower_text(actor->source_tag) == hover_glow_tag;
     actor->draw(backend, view_projection, glow, state.hover_glow_hostile, eye_render);
   }
   lap(prof_actor_ms);

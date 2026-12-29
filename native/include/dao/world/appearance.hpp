@@ -36,6 +36,16 @@ struct Appearance {
   /// ``CAppearance::SizeFromAprBase``.
   double height_male = 0.0;
   double height_female = 0.0;
+  /// ``10019``: exploration animation tree (``humanoid.anb``,
+  /// ``c_RODENTa_exp.anb``). Also carries the default ``die``/``dieloop``
+  /// nodes when the combat tree has none.
+  std::string anim_set;
+  /// ``10020``: combat animation tree (``combat_humanoid.anb``,
+  /// ``c_RODENTa_cbt.anb``).
+  std::string combat_tree;
+  /// ``10021`` / ``10022``: exploration and combat movement trees.
+  std::string movement_tree;
+  std::string combat_movement_tree;
 
   /// Meshes for this appearance (``<model>_<n>.mmh``); resolved by the caller.
   [[nodiscard]] std::vector<std::string> mesh_names() const;

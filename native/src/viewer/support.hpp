@@ -46,6 +46,7 @@
 #include "dao/render/render.hpp"
 #include "dao/world/appearance.hpp"
 #include "dao/world/actor_collision.hpp"
+#include "dao/world/item_defs.hpp"
 #include "dao/world/area_objects.hpp"
 #include "dao/world/body_parts.hpp"
 #include "dao/gff4/gff4.hpp"

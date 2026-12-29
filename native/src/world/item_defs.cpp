@@ -1,0 +1,109 @@
+#include "dao/world/item_defs.hpp"
+
+#include <algorithm>
+#include <cstddef>
+
+#include "dao/gff4/gff4.hpp"
+
+namespace dao::world {
+namespace {
+
+constexpr std::uint32_t kRowListField = 10003;
+constexpr std::uint32_t kRowIdField = 10005;
+constexpr std::uint32_t kRowNameField = 10006;
+constexpr std::uint32_t kEquippableSlotsField = 10011;
+constexpr std::uint32_t kAnimTreeField = 10026;
+constexpr std::uint32_t kAnimOverlayField = 10027;
+constexpr std::uint32_t kCategoryField = 10034;
+
+[[nodiscard]] std::string clean(std::string text) {
+  while (!text.empty() && (text.back() == '\0' || text.back() == '\r')) {
+    text.pop_back();
+  }
+  return text;
+}
+
+[[nodiscard]] std::string text_field(const gff4::Struct4& row, std::uint32_t label) {
+  const auto* field = row.get(label);
+  if (field == nullptr || field->value.kind != gff4::ValueKind::text) {
+    return {};
+  }
+  return clean(field->value.text);
+}
+
+[[nodiscard]] std::optional<int> int_field(const gff4::Struct4& row, std::uint32_t label) {
+  const auto* field = row.get(label);
+  if (field == nullptr || field->value.kind != gff4::ValueKind::integer) {
+    return std::nullopt;
+  }
+  return static_cast<int>(field->value.integer);
+}
+
+}  // namespace
+
+ItemDefs::ItemDefs(std::vector<ItemDefRow> rows) : rows_(std::move(rows)) {
+  std::sort(rows_.begin(), rows_.end(),
+            [](const ItemDefRow& left, const ItemDefRow& right) {
+              return left.base_item < right.base_item;
+            });
+}
+
+ItemDefs ItemDefs::parse(std::span<const std::byte> data, std::string_view source) {
+  gff4::GFF4File document;
+  try {
+    document = gff4::parse_gff4(data, std::string(source));
+  } catch (const std::exception& error) {
+    throw ItemDefsError(std::string("bitm_base.gda: ") + error.what());
+  }
+  if (!document.top_level) {
+    throw ItemDefsError("bitm_base.gda has no top-level struct");
+  }
+  const auto* rows = document.top_level->get(kRowListField);
+  if (rows == nullptr || rows->value.kind != gff4::ValueKind::list) {
+    throw ItemDefsError("bitm_base.gda has no row list");
+  }
+  std::vector<ItemDefRow> parsed;
+  for (const auto& entry : rows->value.list) {
+    if (entry.kind != gff4::ValueKind::struct_value || !entry.structure) {
+      continue;
+    }
+    const auto base_item = int_field(*entry.structure, kRowIdField);
+    if (!base_item) {
+      continue;
+    }
+    parsed.push_back(ItemDefRow{
+        *base_item,
+        text_field(*entry.structure, kRowNameField),
+        int_field(*entry.structure, kEquippableSlotsField).value_or(0),
+        text_field(*entry.structure, kAnimTreeField),
+        text_field(*entry.structure, kAnimOverlayField),
+        text_field(*entry.structure, kCategoryField)});
+  }
+  return ItemDefs(std::move(parsed));
+}
+
+const ItemDefRow* ItemDefs::lookup(int base_item) const noexcept {
+  const auto found = std::lower_bound(
+      rows_.begin(), rows_.end(), base_item, [](const ItemDefRow& row, int key) {
+        return row.base_item < key;
+      });
+  if (found == rows_.end() || found->base_item != base_item) {
+    return nullptr;
+  }
+  return &*found;
+}
+
+bool load_item_defs(const content::ResourceManager& manager, ItemDefs& out) {
+  const auto resolution = manager.resolve("bitm_base.gda");
+  if (resolution.missing()) {
+    return false;
+  }
+  try {
+    out = ItemDefs::parse(manager.read_resolution(resolution), resolution.winner->name);
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+}  // namespace dao::world
