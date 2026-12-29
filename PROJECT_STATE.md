@@ -16,7 +16,7 @@ placed speaker's dialogue, and script-driven followers join the active party and
 follow the hero in the area (`PlotState.followers`). Saves are portable under
 `<repo>/saves`.
 
-Recent milestone (phases 89–120): runtime script state, template health and
+Recent milestone (phases 89–121): runtime script state, template health and
 hostility, formation tables and controlled-member switching (`F1`–`F4`),
 nav-pathed former-hero following, provisional melee targeting/contact combat,
 the Highever larder cook/servant/dog-sniff hooks, state-clip door animation,
@@ -58,7 +58,11 @@ attack-impact timing from `.evt` event id 1 with matching native/Python
 readers and parity check (phase 118). Phase 119's strict physics-ray
 line-of-sight gates were reverted in phase 120 after leaving larder rats
 standing still; aggro/stance/melee/follower targeting are back to
-distance-based behavior (appearance heights kept for future work).
+distance-based behavior (appearance heights kept for future work). Phase 121
+switched hover/click picking to each actor's model AABB + active/dead
+exclusion, anchored nameplates to real bounds, and initialized `actor_active`
+from the ARE/save `Active` flag so hidden rats stay invisible until
+activated.
 `515 passed, 18 skipped` Python tests; 51/51 ctest.
 The larder dog quest now completes end to end (phase 111): cook agreement
 moves the servants through the scripted command queue and chore animations,
@@ -79,15 +83,19 @@ implementation checklist are documented in
 `docs/native/phase-117-hit-reaction-overlay.md`,
 `docs/native/phase-118-attack-impact-timing.md`,
 `docs/native/phase-119-line-of-sight.md`,
-`docs/native/phase-120-larder-rat-aggro-regression.md` and
+`docs/native/phase-120-larder-rat-aggro-regression.md`,
+`docs/native/phase-121-hover-targeting-and-creature-visibility.md` and
 `docs/reverse-engineering/phase-113-combat-equipment-animations.md`,
 `docs/reverse-engineering/phase-114-hostile-ai-chase.md`,
 `docs/reverse-engineering/phase-117-hit-reaction-overlay.md`,
 `docs/reverse-engineering/phase-118-attack-impact-timing.md`,
-`docs/reverse-engineering/phase-119-line-of-sight.md` (one-shot start gate
+`docs/reverse-engineering/phase-119-line-of-sight.md`,
+`docs/reverse-engineering/phase-121-hover-targeting-and-creature-visibility.md`
+(one-shot start gate
 `DestroyObject`, removed-companion body cleanup, door action-result states;
 gameplay weapons, attack/death clips, hostile chase, follower swings,
-drawn/ready stance, hit reactions, impact timing and line of sight).
+drawn/ready stance, hit reactions, impact timing and creature picking /
+active visibility).
 
 Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
@@ -482,11 +490,13 @@ and next checks. Additional open items:
   restore, facial/lipsync participant state and action-clip continuity across
   lines remain open. Raw `<desc>` / `<DogName/?>` / `<act>` markup can still
   appear in subtitles or choices.
-- Dialogue UX: hover pick is an AABB ray rather than the engine cursor/physics pick;
-  name height is fixed at 1.85 m; only digits select replies; floaty health bars/
-  flags are not drawn; ambient playback is not played; no hostility selection for
-  glow (always friendly); no auto-walk to distant talk targets; placeable blue
-  highlight and 20 m hover cutoff are approximate.
+- Dialogue UX: hover pick is an area-space per-actor model AABB ray with
+  static occlusion and active/dead filtering (phase 121), not per-triangle
+  hits or the engine cursor/physics pick; scripted `SetObjectActive` still
+  needs a full larder-flow check; nameplate anchors use real model bounds;
+  only digits select replies; floaty health bars/flags are not drawn; ambient
+  playback is not played; no auto-walk to distant talk targets; placeable blue
+  highlight is approximate.
 - Cut audit: 551 genuinely unmatched area actors and 4 missing pose ids
   (`pose_100`, `pose_134`) still need triage; 382 authored missing transition
   nodes and 384 authored empty cubs are handled/skipped by design.

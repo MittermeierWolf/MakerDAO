@@ -486,6 +486,62 @@ void run_interactive_event_loop(Context& ctx) {
     }
     return nullptr;
   };
+  // Returns an area-space (Z-up) AABB for hover picking; the hover ray is
+  // converted from render space to area space before intersecting it.
+  const auto creature_pick_bounds = [&](const dao::world::AreaObject& creature,
+                                        std::array<double, 3>& minimum,
+                                        std::array<double, 3>& maximum) -> bool {
+    double fallback_height = 1.8;
+    if (creature.tag.has_value()) {
+      if (ActorBody* body = find_actor_body(lower_text(*creature.tag)); body != nullptr) {
+        if (!body->actor_active || !body->cut_actor_visible || body->dead) {
+          return false;
+        }
+        if (body->height > 0.0) {
+          fallback_height = body->height;
+        }
+        if (!body->geometry.actor_bounds.empty()) {
+          const auto& box = body->geometry.actor_bounds.back();
+          if (box[0] <= box[3] && box[1] <= box[4] && box[2] <= box[5]) {
+            minimum = {std::numeric_limits<double>::max(),
+                       std::numeric_limits<double>::max(),
+                       std::numeric_limits<double>::max()};
+            maximum = {std::numeric_limits<double>::lowest(),
+                       std::numeric_limits<double>::lowest(),
+                       std::numeric_limits<double>::lowest()};
+            for (const float x : {box[0], box[3]}) {
+              for (const float y : {box[1], box[4]}) {
+                for (const float z : {box[2], box[5]}) {
+                  const double wx = body->world.m[0] * x + body->world.m[4] * y +
+                                    body->world.m[8] * z + body->world.m[12];
+                  const double wy = body->world.m[1] * x + body->world.m[5] * y +
+                                    body->world.m[9] * z + body->world.m[13];
+                  const double wz = body->world.m[2] * x + body->world.m[6] * y +
+                                    body->world.m[10] * z + body->world.m[14];
+                  // Render (x, y, z) = area (x, z, -y); invert to area.
+                  const double ax = wx;
+                  const double ay = -wz;
+                  const double az = wy;
+                  minimum[0] = std::min(minimum[0], ax);
+                  minimum[1] = std::min(minimum[1], ay);
+                  minimum[2] = std::min(minimum[2], az);
+                  maximum[0] = std::max(maximum[0], ax);
+                  maximum[1] = std::max(maximum[1], ay);
+                  maximum[2] = std::max(maximum[2], az);
+                }
+              }
+            }
+            return true;
+          }
+        }
+      }
+    }
+    const auto& pos = creature.position;
+    constexpr double half = 0.35;
+    minimum = {pos[0] - half, pos[1] - half, pos[2] - 0.05};
+    maximum = {pos[0] + half, pos[1] + half, pos[2] + std::max(0.25, fallback_height)};
+    return true;
+  };
   const auto arm_combat_stance = [&](ActorBody& body) {
     if (body.stance_prepared) {
       return;
@@ -5329,11 +5385,24 @@ void run_interactive_event_loop(Context& ctx) {
                   const std::array<double, 3> ray{direction[0], -direction[2], direction[1]};
                   double best_t = std::numeric_limits<double>::max();
                   for (const auto* creature : ctx.creatures) {
-                    const auto& pos = creature->position;
-                    const std::array<double, 3> minimum{pos[0] - 0.45, pos[1] - 0.45,
-                                                        pos[2] - 0.05};
-                    const std::array<double, 3> maximum{pos[0] + 0.45, pos[1] + 0.45,
-                                                        pos[2] + 1.85};
+                    if (!creature->active.value_or(true)) {
+                      continue;
+                    }
+                    if (creature->max_health.value_or(0) > 0 &&
+                        creature->health.value_or(0) <= 0) {
+                      continue;
+                    }
+                    if (creature->tag.has_value()) {
+                      ActorBody* body = find_actor_body(lower_text(*creature->tag));
+                      if (body != nullptr && (body->dead || !body->actor_active)) {
+                        continue;
+                      }
+                    }
+                    std::array<double, 3> minimum{};
+                    std::array<double, 3> maximum{};
+                    if (!creature_pick_bounds(*creature, minimum, maximum)) {
+                      continue;
+                    }
                     double t_min = 0.0;
                     double t_max = std::numeric_limits<double>::max();
                     bool hit = true;
@@ -5358,8 +5427,16 @@ void run_interactive_event_loop(Context& ctx) {
                     if (!hit || t_max < 0.0 || t_max > 25.0 || t_min >= best_t) {
                       continue;
                     }
+                    if (ctx.walk_body && ctx.walk_body->world && t_min > 0.0) {
+                      dao::physics::RaycastHit occluder;
+                      if (ctx.walk_body->world->raycast(origin, ray, t_min, occluder) &&
+                          occluder.distance < t_min - 0.05) {
+                        continue;
+                      }
+                    }
                     const double distance_to_player =
-                        std::hypot(pos[0] - ctx.player_x, pos[1] - ctx.player_y);
+                        std::hypot(creature->position[0] - ctx.player_x,
+                                   creature->position[1] - ctx.player_y);
                     if (distance_to_player > 20.0) {
                       continue;
                     }
@@ -5379,9 +5456,10 @@ void run_interactive_event_loop(Context& ctx) {
             ctx.hover_glow_hostile = is_hostile_object(*ctx.hovered_creature);
           }
           if (std::getenv("DAO_HOVER_DEBUG") != nullptr &&
-              ctx.hovered_creature != ctx.last_debug_hovered) {
+              (ctx.hovered_creature != ctx.last_debug_hovered || ctx.frame <= 2)) {
             ctx.last_debug_hovered = ctx.hovered_creature;
-            std::fprintf(stderr, "hover: %s\n",
+            std::fprintf(stderr, "hover: frame=%d mouse=(%d,%d) tag=%s\n", ctx.frame,
+                         ctx.hover_mouse_x, ctx.hover_mouse_y,
                          ctx.hovered_creature != nullptr
                              ? ctx.hovered_creature->tag.value_or("(untagged)").c_str()
                              : "(none)");
@@ -5426,9 +5504,16 @@ void run_interactive_event_loop(Context& ctx) {
                 }
               }
               const auto& pos = ctx.hovered_creature->position;
-              const double point_x = pos[0];
-              const double point_y = pos[2] + 1.75 + 0.1;
-              const double point_z = -pos[1];
+              double point_x = pos[0];
+              double point_y = pos[2] + 1.75 + 0.1;
+              double point_z = -pos[1];
+              std::array<double, 3> name_min{};
+              std::array<double, 3> name_max{};
+              if (creature_pick_bounds(*ctx.hovered_creature, name_min, name_max)) {
+                point_x = 0.5 * (name_min[0] + name_max[0]);
+                point_y = name_max[2] + 0.10;
+                point_z = -0.5 * (name_min[1] + name_max[1]);
+              }
               const auto& m = walk_projection;
               const float cx = m.m[0] * point_x + m.m[4] * point_y + m.m[8] * point_z + m.m[12];
               const float cy = m.m[1] * point_x + m.m[5] * point_y + m.m[9] * point_z + m.m[13];

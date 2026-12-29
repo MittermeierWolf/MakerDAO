@@ -301,7 +301,11 @@ void bind_placed_creatures(ActorBindingState& state) {
       live_body->facial_hair_weights = morph.facial_hair_weights;
       live_body->facial_hair_colour = morph.facial_hair_colour;
       live_body->has_facial_hair = morph.has_facial_hair;
-      live_body->geometry.begin_actor();
+      // Hidden ARE creatures (e.g. the larder rats placed Active=0) stay
+    // invisible until a script SetObjectActive reactivates them; cut actors
+    // ignore the area active row.
+    live_body->actor_active = cut_actor != nullptr ? true : object->active.value_or(true);
+    live_body->geometry.begin_actor();
     }
     if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
       std::cerr << "actor " << object->tag.value_or("-") << " meshes:";
