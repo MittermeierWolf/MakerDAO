@@ -391,8 +391,10 @@ room-based wall/floor occlusion for ambient emitters (sewers in bhn100ar rooms
 48/55/47/59/58/46/45/51 vs listener room 9 attenuated ×0.06 plus squared 25 m
 falloff), intro cut tracks resolved via single-project-event fallback
 (`game_intro` → `/DA_intro_v8`, `bed100cs_intro` → `/bed100_intro`), area sound
-bed muted during cuts and on Escape skip cut slots stopped, and Escape keyup no
-longer closes the opening talk.
+bed muted only while a full-cut soundtrack plays (ducked 0.80 instead when a
+cut has no resolved soundtrack so music/ambience keep playing under VO), and on
+Escape skip cut slots stopped and Escape keyup no longer closes the opening
+talk.
 Details: `docs/native/phase-127-audio-playback.md`,
 `docs/reverse-engineering/phase-127-fev-events-and-audio.md`.
 Validation: clean build, ctest 52/52, `pytest` 517 passed / 20 skipped,

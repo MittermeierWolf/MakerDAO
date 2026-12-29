@@ -3065,7 +3065,8 @@ void run_interactive_event_loop(Context& ctx) {
                   continue;
                 }
                 ctx.cut_voice_triggered.insert(key);
-                ctx.cut_audio->play_cut_sound(track.sound, false);
+                const bool cut_bed = track.start <= 0.05 && track.end - track.start >= 5.0;
+                ctx.cut_audio->play_cut_sound(track.sound, false, cut_bed);
                 std::printf("cut sound %s t=%.2f '%s'\n", track.name.c_str(), track.start,
                             track.sound.c_str());
                 std::fflush(stdout);

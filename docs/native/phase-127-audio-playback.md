@@ -202,11 +202,15 @@ Root causes and fixes:
    `bed100cs_intro` → `/bed100_intro`, `pre100cs_intro` → `/pre100cs_intro`,
    `den210cs_denerim_intro` → `/den210_den_intro`. State switches
    `music_cutscene/cutscene/*` stay unresolved (switch logic, not audio waves).
-4. **Area sound bed played through cuts and persisted after skip.** Area
-   music/ambience/creature bed is now faded out over 0.12 s while
-   `cut_playback || dialogue_cut_active || script_cut_playback` and restored
-   after; cut-sound Sfx slots and dialogue VO are not muted. The Escape skip
-   path now explicitly stops cut voices/movie audio before advancing; skip log:
+4. **Area sound bed played through cuts and persisted after skip.** A full-cut
+   `ActionSound` track (start ≤ 0.05 s and span ≥ 5 s: `bhn100cs_intro`,
+   `game_intro`, `bed100cs_intro`, …) is marked as the cut bed and fades the
+   area music/ambience/creature bed to 0 over 0.12 s while it plays. Cuts that
+   have no resolved full-cut soundtrack (most dialogue line cuts and
+   `music/cutscene/*_switch` cuts) instead keep the area bed alive ducked to
+   0.80 under VO — previously all sound except voice went silent on those
+   cuts. Cut-sound Sfx slots and dialogue VO are never muted. The Escape skip
+   path explicitly stops cut voices/movie audio before advancing; skip log:
    `cut playback: skipped with Escape` → `audio: stop cut/movie/voice slots
    stopped=1`, then the opening talk/cut starts (its own cut track triggers
    fresh).
@@ -221,7 +225,9 @@ Root causes and fixes:
 Validation: clean build, ctest 52/52, pytest 517 passed / 20 skipped; headless
 `bhn100ar` loaded-save dump with no cut; `game_intro.cut` Escape-skip log with
 `stopped=1`; `bed100cs_intro` / `pre100cs_intro` / `den210cs_denerim_intro`
-cut-sound resolution logs.
+cut-sound resolution logs; `113900.cut` (no cut bed) dump keeps area music +
+ambience audible under VO; `bhn100cs_intro` logs `bed=1` and plays its cut
+track.
 
 ## Known gaps / next
 

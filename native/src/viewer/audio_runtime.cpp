@@ -333,6 +333,7 @@ struct MixVoice {
   int room_id = -1;
   int category = 0;
   bool cut_sound = false;
+  bool cut_bed = false;
   bool finished = false;
   std::uint64_t id = 0;
 };
@@ -998,7 +999,8 @@ struct VoiceAudioOutput::Impl {
   std::uint64_t add_voice_locked(ClipPtr clip, int category, double gain_db, bool loop,
                                  bool positional, std::array<double, 3> position,
                                  double fade_seconds, double max_distance_mult,
-                                 std::size_t start_frame, bool cut_sound, int room_id = -1) {
+                                 std::size_t start_frame, bool cut_sound, int room_id = -1,
+                                 bool cut_bed = false) {
     if (!clip || clip->frames() == 0) {
       return 0;
     }
@@ -1031,6 +1033,7 @@ struct VoiceAudioOutput::Impl {
     voice.position = position;
     voice.max_distance_mult = max_distance_mult;
     voice.cut_sound = cut_sound;
+    voice.cut_bed = cut_bed;
     voice.room_id = room_id;
     if (fade_seconds > 0.0) {
       voice.gain = 0.0;
@@ -1431,7 +1434,17 @@ struct VoiceAudioOutput::Impl {
     listener_right_x = rx;
     listener_right_y = ry;
     listener_right_z = rz;
-    const float target_scene = cut_active ? 0.0F : 1.0F;
+    // Only mute the area bed when a cut actually has its own full-cut
+    // soundtrack; a cut without a resolved bed (most dialogue/cutscene
+    // switches) keeps the area music/ambience alive, slightly ducked under VO.
+    bool cut_bed_playing = false;
+    for (const auto& voice : voices) {
+      if (!voice.finished && voice.cut_bed) {
+        cut_bed_playing = true;
+        break;
+      }
+    }
+    const float target_scene = cut_bed_playing ? 0.0F : (cut_active ? 0.80F : 1.0F);
     if (dt > 0.0) {
       const double step = dt / 0.12;
       if (scene_gain_value < target_scene) {
@@ -1617,7 +1630,7 @@ void VoiceAudioOutput::update_soundscape(double dt, double listener_x, double li
                        right_y, right_z, cut_active);
 }
 
-void VoiceAudioOutput::play_cut_sound(const std::string& event_path, bool loop) {
+void VoiceAudioOutput::play_cut_sound(const std::string& event_path, bool loop, bool bed) {
   if (impl_->device == 0 || event_path.empty()) {
     return;
   }
@@ -1631,9 +1644,9 @@ void VoiceAudioOutput::play_cut_sound(const std::string& event_path, bool loop) 
     return;
   }
   if (impl_->debug_enabled()) {
-    std::printf("audio: cut sound '%s' -> event '%s' wave '%s' loop=%d\n",
+    std::printf("audio: cut sound '%s' -> event '%s' wave '%s' loop=%d bed=%d\n",
                 event_path.c_str(), resolved.matched_event.c_str(),
-                resolved.refs.front().wave.c_str(), resolved.loop ? 1 : 0);
+                resolved.refs.front().wave.c_str(), resolved.loop ? 1 : 0, bed ? 1 : 0);
     std::fflush(stdout);
   }
   for (const auto& ref : resolved.refs) {
@@ -1652,7 +1665,7 @@ void VoiceAudioOutput::play_cut_sound(const std::string& event_path, bool loop) 
     }
     const std::uint64_t cut_id = impl_->add_voice_locked(
         clip, static_cast<int>(Category::Sfx), 0.0, loop || resolved.loop, false,
-        {0.0, 0.0, 0.0}, 0.0, 1.0, 0, true);
+        {0.0, 0.0, 0.0}, 0.0, 1.0, 0, true, -1, bed);
     if (impl_->debug_enabled()) {
       std::printf("audio: cut sound voice id=%llu added\n",
                   static_cast<unsigned long long>(cut_id));
