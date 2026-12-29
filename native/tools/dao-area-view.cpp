@@ -158,6 +158,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // Module-object locals (trigger/placeable/dialogue/cut caller parameters) live for
   // the whole viewer run; --script-var seeds them for headless verification.
   std::map<std::string, dao::content::VariableValue> module_variables;
+  dao::content::ScriptRequestQueue pending_script_requests;
   // LoadCutscene requests from module-start / area-load scripts, played in
   // order inside this interactive pass when --play-cut-requests is set.
   std::vector<std::string> pending_script_cuts;
@@ -214,7 +215,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                   .area_name = &area_name,
                                   .module_variables = &module_variables,
                                   .script_objects = plot_script_objects.get(),
-                                  .script_state = script_state};
+                                  .script_state = script_state,
+                                  .script_requests = &pending_script_requests};
   PlotSetupResult plot_setup = setup_plot_state(plot_setup_state);
   auto plot_table = plot_setup.plot_table;
   auto plot_state = plot_setup.plot_state;
@@ -1811,6 +1813,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           .load_texts = [&]() -> const TalkTexts& { return load_texts(); },
           .player_name = current_character_name,
           .content_catalog = &content_catalog,
+          .dog_name = {},
       };
       const auto current_area_display_name = [&]() -> std::string {
         return ui_current_area_display_name(ui_wiring_state);

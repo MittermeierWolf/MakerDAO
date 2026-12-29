@@ -13,6 +13,7 @@
 #include <span>
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -56,6 +57,13 @@ constexpr std::uint16_t kSetLocalFloat = 67;
 /// ``object GetParty(object oCreature)``: the party member that creature belongs to.
 constexpr std::uint16_t kGetParty = 83;
 /// ``void HandleEvent(event evEvent, resource rScriptName)``.
+constexpr std::uint16_t kIntToHexString = 57;
+constexpr std::uint16_t kIsImmortal = 219;
+constexpr std::uint16_t kIsPlot = 217;
+constexpr std::uint16_t kPlaySoundSet = 479;
+constexpr std::uint16_t kGetPackageAi = 318;
+constexpr std::uint16_t kLogStoryEvent = 837;
+constexpr std::uint16_t kCommandJumpToObject = 580;
 constexpr std::uint16_t kHandleEvent = 121;
 /// ``int DoAreaTransition(string sArea, string sWaypointTag)``.
 constexpr std::uint16_t kDoAreaTransition = 745;
@@ -112,6 +120,11 @@ constexpr std::uint16_t kSetPlotGiver = 751;
 constexpr std::uint16_t kDoAutoSave = 513;
 constexpr std::uint16_t kClearAllCommands = 538;
 constexpr std::uint16_t kGetCommandType = 541;
+constexpr std::uint16_t kGetCommandInt = 544;
+constexpr std::uint16_t kSetCommandInt = 545;
+constexpr std::uint16_t kGetCommandFloat = 546;
+constexpr std::uint16_t kSetCommandObject = 551;
+constexpr std::uint16_t kGetCommandObject = 550;
 constexpr std::uint16_t kGetCurrentCommand = 539;
 constexpr std::uint16_t kGetLocation = 457;
 constexpr std::uint16_t kCommandWait = 578;
@@ -126,6 +139,9 @@ constexpr std::uint16_t kGetCommandQueueSize = 724;
 constexpr std::uint16_t kGetCommandByIndex = 536;
 constexpr std::uint16_t kSetCommandFloat = 547;
 constexpr std::uint16_t kAddCommand = 533;
+constexpr std::uint16_t kRemoveCommandByIndex = 534;
+constexpr std::uint16_t kRemoveCommand = 535;
+constexpr std::uint16_t kClearCurrentCommand = 540;
 constexpr std::uint16_t kSetAiLevel = 222;
 constexpr std::uint16_t kHasDeathEffect = 326;
 constexpr std::uint16_t kResourceToString = 732;
@@ -152,7 +168,17 @@ constexpr std::uint16_t kClearAmbientDialogs = 626;
 constexpr std::uint16_t kSetCreatureProperty = 740;
 constexpr std::uint16_t kSetCreatureGoreLevel = 720;
 constexpr std::uint16_t kSetPlaceableState = 287;
+constexpr std::uint16_t kShowPopup = 323;
+constexpr std::uint16_t kSetName = 276;
+constexpr std::uint16_t kGetEffects = 712;
+constexpr std::uint16_t kRemoveEffectsByParameters = 593;
+constexpr std::uint16_t kRemoveAllEffects = 594;
+constexpr std::uint16_t kRemoveEffect = 598;
+constexpr std::uint16_t kTakeScreenshot = 599;
+constexpr std::uint16_t kUnlockAchievementByID = 616;
+constexpr std::uint16_t kGetHasAchievementByID = 603;
 constexpr std::uint16_t kCommandMoveToObject = 560;
+constexpr std::uint16_t kCommandPlayAnimation = 569;
 constexpr std::uint16_t kGetFollowerState = 399;
 constexpr std::uint16_t kSetFollowerState = 706;
 constexpr std::uint16_t kGetFollowerSubState = 400;
@@ -224,12 +250,9 @@ constexpr std::uint16_t kSetTrainingMode = 842;
     case kDisplayFloatyMessage:
     case kDisplayPortraitMessage:
     case kDoAutoSave:
-    case kClearAllCommands:
     case kRevealCurrentMap:
     case kSetObjectInteractive:
     case kWarning:
-    case kSetCommandFloat:
-    case kAddCommand:
     case kSetAiLevel:
     case kSetCreatureProperty:
     case kLoadCutscene:
@@ -240,6 +263,22 @@ constexpr std::uint16_t kSetTrainingMode = 842;
     case kPrintResource:
     case kDestroyObject:
     case kSetTrainingMode:
+    case kShowPopup:
+    case kSetPlaceableState:
+    case kSetName:
+    case kLogStoryEvent:
+    case kPlaySoundSet:
+    case kSetCommandInt:
+    case kRemoveCommandByIndex:
+    case kRemoveCommand:
+    case kClearCurrentCommand:
+    case kRemoveEffectsByParameters:
+    case kRemoveAllEffects:
+    case kRemoveEffect:
+    case kTakeScreenshot:
+    case kUnlockAchievementByID:
+    case kSetCreatureGoreLevel:
+    case kSetPlotGiver:
     case kSetFollowerState:
     case kSetFollowerSubState:
     case kSetFollowerLocked:
@@ -515,8 +554,49 @@ bool GameState::plot_flag(const std::string& guid, std::int32_t flag) const {
   return plots && plots->get_flag(guid, flag);
 }
 
-bool GameState::set_plot_flag(const std::string& guid, std::int32_t flag, bool value) {
-  return plots && plots->set_flag(guid, flag, value);
+bool GameState::set_plot_flag(const std::string& guid, std::int32_t flag, bool value,
+                              bool call_script) {
+  return plots && plots->set_flag(guid, flag, value, call_script);
+}
+
+void ScriptRequestQueue::append(const ExecutionResult& result) {
+  popups.insert(popups.end(), result.popups.begin(), result.popups.end());
+  command_requests.insert(command_requests.end(), result.command_requests.begin(),
+                          result.command_requests.end());
+  command_clear_requests.insert(command_clear_requests.end(),
+                                result.command_clear_requests.begin(),
+                                result.command_clear_requests.end());
+  placeable_states.insert(placeable_states.end(), result.placeable_states.begin(),
+                          result.placeable_states.end());
+  set_names.insert(set_names.end(), result.set_names.begin(), result.set_names.end());
+  object_active_requests.insert(object_active_requests.end(),
+                                result.object_active_requests.begin(),
+                                result.object_active_requests.end());
+  signals.insert(signals.end(), result.signals.begin(), result.signals.end());
+  handle_events.insert(handle_events.end(), result.handle_events.begin(),
+                       result.handle_events.end());
+}
+
+void ScriptRequestQueue::append(ScriptRequestQueue&& other) {
+  auto move_into = [](auto& target, auto& source) {
+    target.insert(target.end(), std::make_move_iterator(source.begin()),
+                  std::make_move_iterator(source.end()));
+    source.clear();
+  };
+  move_into(popups, other.popups);
+  move_into(command_requests, other.command_requests);
+  move_into(command_clear_requests, other.command_clear_requests);
+  move_into(placeable_states, other.placeable_states);
+  move_into(set_names, other.set_names);
+  move_into(object_active_requests, other.object_active_requests);
+  move_into(signals, other.signals);
+  move_into(handle_events, other.handle_events);
+}
+
+bool ScriptRequestQueue::empty() const {
+  return popups.empty() && command_requests.empty() && command_clear_requests.empty() &&
+         placeable_states.empty() && set_names.empty() && object_active_requests.empty() &&
+         signals.empty() && handle_events.empty();
 }
 
 VariableValue VariableValue::from_int(std::int64_t value) {
@@ -583,6 +663,33 @@ void Machine::set_object_list(std::vector<ObjectState> objects) {
 void Machine::set_state(GameState state) { state_ = std::move(state); }
 
 void Machine::set_self(ObjectRef self) { self_ref_ = std::move(self); }
+
+std::vector<ObjectState> Machine::updated_object_list() const {
+  std::vector<ObjectState> list = object_list_;
+  for (auto& object : list) {
+    const auto found = objects_.find(object.tag);
+    if (found == objects_.end()) {
+      continue;
+    }
+    object.active = found->second.active;
+    object.team_id = found->second.team_id;
+    object.group_id = found->second.group_id;
+    object.variables = found->second.variables;
+  }
+  if (!self_ref_.tag.empty()) {
+    const std::string self_tag = lower_ascii(self_ref_.tag);
+    for (auto& object : list) {
+      if (lower_ascii(object.tag) != self_tag) {
+        continue;
+      }
+      for (const auto& [name, value] : variables_) {
+        object.variables[name] = value.as_text();
+      }
+      break;
+    }
+  }
+  return list;
+}
 
 std::size_t Machine::stack_depth() const { return sp_ > 0 ? static_cast<std::size_t>(sp_) : 0; }
 
@@ -1190,6 +1297,8 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       case ValueKind::event:
         text = value.event.kind;
         break;
+      case ValueKind::array:
+        break;
     }
     if (object_variables != nullptr) {
       (*object_variables)[name] =
@@ -1507,9 +1616,18 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     return make_int(1);
   }
   if (routine == kHandleEvent) {
-    // ``HandleEvent(evEvent, rScriptName)`` dispatches to the object's own event script.
-    // The runtime has no object-script registry, so the call is acknowledged and not
-    // forwarded; a script that depends on it stops doing whatever the handler would do.
+    // ``HandleEvent(evEvent, rScriptName)`` runs the named script on behalf of
+    // OBJECT_SELF. Captured for the host so scripted event delegation (e.g.
+    // creature_core -> rules_core) actually executes.
+    HandleEventRequest request;
+    request.self = self_ref_;
+    if (arguments.size() > 0 && arguments[0].kind == ValueKind::event) {
+      request.event = arguments[0].event;
+    }
+    if (arguments.size() > 1 && arguments[1].kind == ValueKind::text) {
+      request.script = arguments[1].text;
+    }
+    result_.handle_events.push_back(std::move(request));
     return make_int(0);
   }
   if (routine == kGetMainControlled) {
@@ -1517,6 +1635,12 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       return make_object(ObjectRef{});
     }
     return make_object(ObjectRef{state_.hero_tag, "creature"});
+  }
+  if (routine == kIntToHexString) {
+    char buffer[16] = {};
+    std::snprintf(buffer, sizeof(buffer), "0x%08x",
+                  static_cast<unsigned int>(static_cast<std::uint32_t>(as_int(argument(0)))));
+    return make_text(buffer);
   }
   if (routine == kToString || routine == kIntToString || routine == kFloatToInt) {
     const Value value = argument(0);
@@ -1554,6 +1678,8 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
         return make_text(value.object.tag);
       case ValueKind::event:
         return make_text(value.event.kind);
+      case ValueKind::array:
+        break;
     }
     return make_text("");
   }
@@ -1591,9 +1717,24 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     const Value plot = argument(1);
     const std::string guid = plot.kind == ValueKind::text ? plot.text : std::string();
     if (!guid.empty()) {
+      // SetPartyPlotFlag(oParty, strPlot, nFlag, nValue, nCallScript=false):
+      // the default suppresses the plot script, which keeps mutually
+      // notifying dog-party flags from recursing.
+      const bool call_script = arguments.size() > 4 && as_int(argument(4)) != 0;
       (void)state_.set_plot_flag(guid, static_cast<std::int32_t>(as_int(argument(2))),
-                                 as_int(argument(3)) != 0);
+                                 as_int(argument(3)) != 0, call_script);
     }
+    return make_int(0);
+  }
+  if (routine == kIsImmortal || routine == kIsPlot || routine == kGetPackageAi) {
+    return make_int(0);
+  }
+  if (routine == kLogStoryEvent) {
+    const auto event_id = static_cast<std::int64_t>(as_int(argument(0)));
+    std::printf("script: LogStoryEvent %lld\n", static_cast<long long>(event_id));
+    return make_int(0);
+  }
+  if (routine == kPlaySoundSet) {
     return make_int(0);
   }
   if (routine == kGetPlotEntryName || routine == kGetPlotResRef || routine == kGetPlotFlagName ||
@@ -1641,6 +1782,86 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     const auto n = static_cast<std::size_t>(count);
     return make_text(routine == kStringLeft ? text.substr(0, n)
                                             : text.substr(text.size() > n ? text.size() - n : 0));
+  }
+  if (routine == kSetPlaceableState) {
+    PlaceableStateRequest request;
+    if (arguments.size() > 0 && arguments[0].kind == ValueKind::object) {
+      request.placeable = arguments[0].object;
+    }
+    request.state = static_cast<std::int32_t>(as_int(argument(1)));
+    result_.placeable_states.push_back(std::move(request));
+    return make_int(0);
+  }
+  if (routine == kSetName) {
+    SetNameRequest request;
+    if (arguments.size() > 0 && arguments[0].kind == ValueKind::object) {
+      request.object = arguments[0].object;
+    }
+    if (arguments.size() > 1 && arguments[1].kind == ValueKind::text) {
+      request.name = arguments[1].text;
+    }
+    result_.set_names.push_back(std::move(request));
+    return make_int(0);
+  }
+  if (routine == kSetObjectActive) {
+    const Value target = argument(0);
+    const auto active = static_cast<std::int32_t>(as_int(argument(1)));
+    if (target.kind == ValueKind::object && !target.object.tag.empty()) {
+      const std::string& tag = target.object.tag;
+      const auto entry = objects_.find(tag);
+      if (entry != objects_.end()) {
+        entry->second.active = active != 0;
+      }
+      for (auto& object : object_list_) {
+        if (object.tag == tag) {
+          object.active = active != 0;
+          break;
+        }
+      }
+      ObjectActiveRequest request;
+      request.object = target.object;
+      request.active = active;
+      request.animation = static_cast<std::int32_t>(as_int(argument(2)));
+      request.vfx = static_cast<std::int32_t>(as_int(argument(3)));
+      result_.object_active_requests.push_back(std::move(request));
+    }
+    return make_int(0);
+  }
+  if (routine == kSignalEvent) {
+    SignalEventRequest request;
+    if (arguments.size() > 0 && arguments[0].kind == ValueKind::object) {
+      request.object = arguments[0].object;
+    }
+    if (arguments.size() > 1 && arguments[1].kind == ValueKind::event) {
+      request.event = arguments[1].event;
+    }
+    request.process_immediate = static_cast<std::int32_t>(as_int(argument(2)));
+    result_.signals.push_back(std::move(request));
+    return make_int(0);
+  }
+  if (routine == kGetEffects) {
+    return make_array({});
+  }
+  if (routine == kRemoveEffectsByParameters || routine == kRemoveAllEffects ||
+      routine == kRemoveEffect || routine == kTakeScreenshot ||
+      routine == kUnlockAchievementByID || routine == kSetCreatureGoreLevel ||
+      routine == kSetPlotGiver) {
+    return make_int(0);
+  }
+  if (routine == kGetHasAchievementByID) {
+    return make_int(0);
+  }
+  if (routine == kShowPopup) {
+    PopupRequest request;
+    request.message_strref = static_cast<std::int32_t>(as_int(argument(0)));
+    request.popup_type = static_cast<std::int32_t>(as_int(argument(1)));
+    if (arguments.size() > 2 && arguments[2].kind == ValueKind::object) {
+      request.owner = arguments[2].object;
+    }
+    request.show_input_field = static_cast<std::int32_t>(as_int(argument(3)));
+    request.default_input_strref = static_cast<std::int32_t>(as_int(argument(4)));
+    result_.popups.push_back(std::move(request));
+    return make_int(0);
   }
   if (routine == kLoadCutscene) {
     CutRequest request;
@@ -1731,6 +1952,144 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       }
     }
     return make_array(std::move(items));
+  }
+  auto command_for = [&](const Value& value) -> ScriptCommand* {
+    if (value.kind != ValueKind::integer) {
+      return nullptr;
+    }
+    const auto found = command_table_.find(value.integer);
+    return found == command_table_.end() ? nullptr : &found->second;
+  };
+  auto store_command = [&](ScriptCommand command) -> Value {
+    const std::int64_t id = next_command_id_++;
+    command_table_.emplace(id, std::move(command));
+    return make_int(id);
+  };
+  if (routine == kCommandJumpToObject) {
+    ScriptCommand command;
+    command.type = 9;  // COMMAND_TYPE_JUMP_TO_OBJECT
+    if (arguments.size() > 0 && arguments[0].kind == ValueKind::object) {
+      command.objects[0] = arguments[0].object;
+    }
+    return store_command(std::move(command));
+  }
+  if (routine == kCommandMoveToLocation) {
+    ScriptCommand command;
+    command.type = 20;  // COMMAND_TYPE_MOVE_TO_LOCATION
+    command.integers[0] = as_int(argument(1));
+    command.integers[1] = as_int(argument(2));
+    return store_command(std::move(command));
+  }
+  if (routine == kCommandMoveToObject) {
+    ScriptCommand command;
+    command.type = 21;  // COMMAND_TYPE_MOVE_TO_OBJECT
+    if (arguments.size() > 0 && arguments[0].kind == ValueKind::object) {
+      command.objects[0] = arguments[0].object;
+    }
+    command.integers[0] = as_int(argument(1));
+    command.floats[0] = as_double(argument(2));
+    command.integers[1] = as_int(argument(3));
+    command.floats[1] = as_double(argument(4));
+    return store_command(std::move(command));
+  }
+  if (routine == kCommandPlayAnimation) {
+    ScriptCommand command;
+    command.type = 14;  // COMMAND_TYPE_PLAY_ANIMATION
+    command.integers[0] = as_int(argument(0));
+    command.integers[1] = as_int(argument(1));
+    command.integers[2] = as_int(argument(2));
+    command.integers[3] = as_int(argument(3));
+    return store_command(std::move(command));
+  }
+  if (routine == kCommandWait) {
+    ScriptCommand command;
+    command.type = 13;  // COMMAND_TYPE_WAIT
+    command.floats[0] = as_double(argument(0));
+    return store_command(std::move(command));
+  }
+  if (routine == kSetCommandFloat) {
+    const Value command_value = argument(0);
+    ScriptCommand* command = command_for(command_value);
+    if (command != nullptr) {
+      const auto index = static_cast<std::int32_t>(as_int(argument(2)));
+      command->floats[index] = as_double(argument(1));
+    }
+    return command_value;
+  }
+  if (routine == kSetCommandInt) {
+    const Value command_value = argument(0);
+    ScriptCommand* command = command_for(command_value);
+    if (command != nullptr) {
+      const auto index = static_cast<std::int32_t>(as_int(argument(2)));
+      command->integers[index] = as_int(argument(1));
+    }
+    return command_value;
+  }
+  if (routine == kSetCommandObject) {
+    const Value command_value = argument(0);
+    ScriptCommand* command = command_for(command_value);
+    if (command != nullptr && arguments.size() > 1 && arguments[1].kind == ValueKind::object) {
+      const auto index = static_cast<std::int32_t>(as_int(argument(2)));
+      command->objects[index] = arguments[1].object;
+    }
+    return command_value;
+  }
+  if (routine == kGetCommandType) {
+    ScriptCommand* command = command_for(argument(0));
+    return make_int(command != nullptr ? command->type : 0);
+  }
+  if (routine == kGetCommandInt) {
+    ScriptCommand* command = command_for(argument(0));
+    if (command == nullptr) {
+      return make_int(0);
+    }
+    const auto found = command->integers.find(static_cast<std::int32_t>(as_int(argument(1))));
+    return make_int(found != command->integers.end() ? found->second : 0);
+  }
+  if (routine == kGetCommandFloat) {
+    ScriptCommand* command = command_for(argument(0));
+    Value value;
+    value.kind = ValueKind::floating;
+    if (command != nullptr) {
+      const auto found = command->floats.find(static_cast<std::int32_t>(as_int(argument(1))));
+      if (found != command->floats.end()) {
+        value.floating = found->second;
+      }
+    }
+    return value;
+  }
+  if (routine == kGetCommandObject) {
+    ScriptCommand* command = command_for(argument(0));
+    if (command != nullptr) {
+      const auto found = command->objects.find(static_cast<std::int32_t>(as_int(argument(1))));
+      if (found != command->objects.end()) {
+        return make_object(found->second);
+      }
+    }
+    return make_object(ObjectRef{});
+  }
+  if (routine == kAddCommand) {
+    CommandAddRequest request;
+    if (arguments.size() > 0 && arguments[0].kind == ValueKind::object) {
+      request.object = arguments[0].object;
+    }
+    if (ScriptCommand* command = command_for(argument(1))) {
+      request.command = *command;
+    }
+    request.add_to_front = static_cast<std::int32_t>(as_int(argument(2)));
+    request.is_static = static_cast<std::int32_t>(as_int(argument(3)));
+    request.override_behavior = static_cast<std::int32_t>(as_int(argument(4)));
+    result_.command_requests.push_back(std::move(request));
+    return make_int(1);
+  }
+  if (routine == kClearAllCommands) {
+    CommandClearRequest request;
+    if (arguments.size() > 0 && arguments[0].kind == ValueKind::object) {
+      request.object = arguments[0].object;
+    }
+    request.hard_clear = static_cast<std::int32_t>(as_int(argument(1)));
+    result_.command_clear_requests.push_back(std::move(request));
+    return make_int(1);
   }
   if (routine == kBeginConversation) {
     auto tag_of = [&arguments](std::size_t index) -> std::string {

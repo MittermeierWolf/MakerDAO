@@ -19,6 +19,9 @@ class AmbientAnimations {
   [[nodiscard]] std::pair<std::string, double> ambient_for(std::string_view tag, int pattern,
                                                           std::string_view model = {},
                                                           const ResourceManager* manager = nullptr) const;
+  /// Resolve an ``anim_base.gda`` row id (following its next chain) to the
+  /// humanoid.anb clip name, for scripted CommandPlayAnimation (569).
+  [[nodiscard]] std::string clip_for_anim_id(int id, int* out_next = nullptr) const;
 
  private:
   struct AmbientPatternRow {

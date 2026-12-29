@@ -3,11 +3,18 @@
 // The context is the shell's local state bound by reference from run_area_view.
 #include "viewer/support.hpp"
 #include "viewer/journal_menu_ops.hpp"
+#include "viewer/look_at.hpp"
+#include "viewer/ambient.hpp"
 #include "viewer/viewer.hpp"
 #include "viewer/portraits.hpp"
 #include "dao/ui/main_hud.hpp"
+#include "dao/world/area_templates.hpp"
 #include "dao/world/party_formation.hpp"
+#include "dao/world/script_runner.hpp"
 
+#include <cstdlib>
+#include <cctype>
+#include <deque>
 #include <type_traits>
 
 namespace dao::viewer {
@@ -383,6 +390,9 @@ void run_interactive_event_loop(Context& ctx) {
     if (object.kind != "creature" || ctx.script_state == nullptr) {
       return false;
     }
+    if (!object.active.value_or(true)) {
+      return false;
+    }
     const int target_group = area_object_group(object);
     const int party_group = controlled_group_id();
     if (target_group < 0 || party_group < 0) {
@@ -400,7 +410,6 @@ void run_interactive_event_loop(Context& ctx) {
   double controlled_attack_cooldown = 0.0;
   std::map<std::string, double> hostile_attack_cooldowns;
   bool combat_defeat_logged = false;
-  bool dog_sniff_started = false;
   struct ServantMove {
     std::string tag;
     std::array<double, 2> target{0.0, 0.0};
@@ -409,7 +418,10 @@ void run_interactive_event_loop(Context& ctx) {
     bool logged = false;
   };
   std::vector<ServantMove> servant_moves;
-  bool servant_moves_initialized = false;
+  std::map<std::string, std::deque<dao::content::ScriptCommand>> command_queues;
+  std::map<std::string, double> command_wait_remaining;
+  std::map<std::string, std::string> event_script_cache;
+  std::map<std::string, int> ambient_applied_pattern;
   const auto issue_attack_order = [&](const dao::world::AreaObject& target) -> bool {
     if (!target.tag.has_value() || target.kind != "creature") {
       return false;
@@ -661,6 +673,8 @@ void run_interactive_event_loop(Context& ctx) {
       ctx.forward = ctx.backward = ctx.strafe_left = ctx.strafe_right = false;
       ctx.up = ctx.down = ctx.boost = ctx.turn_left = ctx.turn_right = ctx.tilt_up =
           ctx.tilt_down = false;
+      ctx.journal_ops.dog_name =
+          ctx.script_state != nullptr ? ctx.script_state->dog_name : std::string();
       journal_open(ctx.journal_ops);
       ctx.game_menu.open_journal();
       ctx.reset_menu_input();
@@ -773,6 +787,370 @@ void run_interactive_event_loop(Context& ctx) {
     }
     return false;
   };
+  const auto activate_script_popup = [&](std::int32_t result_code) {
+    if (ctx.game_menu.screen != dao::ui::GameMenuScreen::ScriptPopup) {
+      return;
+    }
+    const std::int32_t row_id = ctx.game_menu.popup_row_id;
+    const std::string owner = ctx.game_menu.popup_owner_tag;
+    const std::string typed = ctx.game_menu.popup_input;
+    if (ctx.ui_text_input_started) {
+      SDL_StopTextInput();
+      ctx.ui_text_input_started = false;
+    }
+    ctx.game_menu.resume();
+    ctx.ui_dirty = true;
+    if (result_code == 1 && lower_text(owner) == "gen00fl_dog" && !typed.empty() &&
+        ctx.script_state != nullptr) {
+      ctx.script_state->dog_name = typed;
+      std::printf("popup: dog name set to '%s'\n", typed.c_str());
+      std::fflush(stdout);
+    }
+    if (result_code == 1 && ctx.script_state != nullptr && ctx.plot_state != nullptr) {
+      auto state = *ctx.script_state;
+      state.module = ctx.area_name;
+      state.hero_tag = ctx.player_template;
+      state.plots = ctx.plot_state;
+      state.module_variables = ctx.module_variables;
+      dao::content::GameEvent event;
+      event.kind = "popup_result";
+      event.type_id = 76;  // EVENT_TYPE_POPUP_RESULT
+      event.creator = dao::content::ObjectRef{ctx.player_template, "creature"};
+      event.objects = {dao::content::ObjectRef{owner, "creature"}};
+      event.integers[0] = row_id;
+      event.integers[1] = result_code;
+      event.strings[0] = typed;
+      const auto report = dao::world::run_named_script(
+          ctx.manager, "sp_module", state, {}, {}, {}, event,
+          ctx.script_objects != nullptr ? *ctx.script_objects
+                                         : std::vector<dao::content::ObjectState>{});
+      *ctx.script_state = state;
+      ctx.module_variables = state.module_variables;
+      ctx.pending_script_requests.append(report.result);
+      std::printf("popup: sp_module event76 row=%d result=%d halted=%s error=%s writes=%zu\n",
+                  row_id, result_code,
+                  report.result.halted.empty() ? "ended" : report.result.halted.c_str(),
+                  report.error.empty() ? "-" : report.error.c_str(),
+                  report.result.writes.size());
+      std::fflush(stdout);
+    }
+    std::printf("popup: row=%d button=%d owner=%s input='%s'\n", row_id, result_code,
+                owner.c_str(), typed.c_str());
+    std::fflush(stdout);
+  };
+
+  const auto open_script_popup = [&](const dao::content::PopupRequest& request) {
+    auto& menu = ctx.game_menu;
+    menu.popup_row_id = request.popup_type;
+    menu.popup_owner_tag = request.owner.tag;
+    menu.popup_message = ctx.localize_menu(request.message_strref, "");
+    if (menu.popup_message.empty()) {
+      menu.popup_message = "Popup " + std::to_string(request.message_strref);
+    }
+    std::vector<std::string> labels;
+    if (const auto table = la_read_gda(ctx.manager, "popups.gda")) {
+      for (const auto& row : table->rows) {
+        const auto* id = row->get(10005);
+        const std::int64_t row_id =
+            id != nullptr && id->value.kind == dao::gff4::ValueKind::integer
+                ? id->value.integer
+                : (id != nullptr && id->value.kind == dao::gff4::ValueKind::number
+                       ? static_cast<std::int64_t>(id->value.number)
+                       : 0);
+        if (row_id != request.popup_type) {
+          continue;
+        }
+        for (std::uint32_t index = 0; index < 4; ++index) {
+          const auto* field = row->get(10007 + index);
+          std::int64_t strref = 0;
+          if (field != nullptr && field->value.kind == dao::gff4::ValueKind::integer) {
+            strref = field->value.integer;
+          } else if (field != nullptr && field->value.kind == dao::gff4::ValueKind::number) {
+            strref = static_cast<std::int64_t>(field->value.number);
+          }
+          if (strref <= 0) {
+            break;
+          }
+          const std::string label =
+              ctx.localize_menu(static_cast<std::uint32_t>(strref), "");
+          if (!label.empty()) {
+            labels.push_back(label);
+          }
+        }
+        break;
+      }
+    }
+    menu.popup_button_count = static_cast<int>(labels.size());
+    if (menu.popup_button_count == 0) {
+      labels.push_back("Confirm");
+      menu.popup_button_count = 1;
+    }
+    menu.popup_left_label = labels[0];
+    menu.popup_right_label = labels.size() > 1 ? labels[1] : std::string();
+    menu.popup_with_input = request.show_input_field != 0;
+    menu.popup_input.clear();
+    if (request.default_input_strref != 0) {
+      menu.popup_input = ctx.localize_menu(
+          static_cast<std::uint32_t>(request.default_input_strref), "");
+    }
+    menu.modal_focus = 0;
+    menu.screen = dao::ui::GameMenuScreen::ScriptPopup;
+    ctx.ui_dirty = true;
+    if (menu.popup_with_input && std::getenv("DAO_SIM_INPUT") == nullptr) {
+      SDL_StartTextInput();
+      ctx.ui_text_input_started = true;
+    }
+    std::printf("popup: show row=%d message=%u input=%d buttons=%d text='%s'\n",
+                request.popup_type, request.message_strref, request.show_input_field ? 1 : 0,
+                menu.popup_button_count, menu.popup_message.c_str());
+    std::fflush(stdout);
+  };
+
+  const auto resolve_event_script = [&](const std::string& tag) -> std::string {
+    const std::string key = lower_text(tag);
+    const auto cached = event_script_cache.find(key);
+    if (cached != event_script_cache.end()) {
+      return cached->second;
+    }
+    std::string script;
+    for (const auto& object : ctx.area.objects) {
+      if (!object.tag.has_value() || lower_text(*object.tag) != key ||
+          !object.template_resref.has_value()) {
+        continue;
+      }
+      try {
+        const std::string template_name = *object.template_resref + ".utc";
+        const auto bytes = ctx.manager.read(template_name);
+        const auto parsed = dao::world::read_area_template_bytes(bytes, template_name,
+                                                                 template_name);
+        if (parsed.event_script.has_value()) {
+          script = *parsed.event_script;
+        }
+      } catch (const std::exception&) {
+        script.clear();
+      }
+      break;
+    }
+    event_script_cache.emplace(key, script);
+    return script;
+  };
+
+  const auto run_script_event = [&](const std::string& raw_script, const std::string& self_tag,
+                                    const dao::content::GameEvent& event) -> bool {
+    if (ctx.script_state == nullptr || ctx.plot_state == nullptr) {
+      return false;
+    }
+    std::string script = raw_script;
+    if (script.size() > 4 && lower_text(script.substr(script.size() - 4)) == ".ncs") {
+      script.resize(script.size() - 4);
+    }
+    if (script.empty()) {
+      return false;
+    }
+    auto state = *ctx.script_state;
+    state.module = ctx.area_name;
+    state.hero_tag = ctx.player_template;
+    state.plots = ctx.plot_state;
+    state.module_variables = ctx.module_variables;
+    std::map<std::string, dao::content::VariableValue> locals;
+    if (ctx.script_objects != nullptr) {
+      const std::string wanted = lower_text(self_tag);
+      for (const auto& object : *ctx.script_objects) {
+        if (lower_text(object.tag) != wanted) {
+          continue;
+        }
+        for (const auto& [name, value] : object.variables) {
+          locals[name] = dao::content::VariableValue::from_text(value);
+        }
+        break;
+      }
+    }
+    const auto report = dao::world::run_named_script(
+        ctx.manager, script, state, locals, dao::content::ObjectRef{self_tag, "creature"}, {},
+        event,
+        ctx.script_objects != nullptr ? *ctx.script_objects
+                                       : std::vector<dao::content::ObjectState>{});
+    *ctx.script_state = state;
+    ctx.module_variables = state.module_variables;
+    if (ctx.script_objects != nullptr && !report.objects.empty()) {
+      *ctx.script_objects = report.objects;
+    }
+    ctx.pending_script_requests.append(report.result);
+    for (const auto& dispatched : report.result.dispatched) {
+      if (dispatched.event_id == 27 && ctx.plot_state != nullptr) {
+        (void)dao::world::apply_plot_flag_event(*ctx.plot_state, dispatched);
+      }
+    }
+    std::printf("script event: %s self=%s type=%d instructions %zu halted %s error=%s "
+                "writes=%zu\n",
+                script.c_str(), self_tag.c_str(), event.type_id.value_or(0),
+                report.result.instructions, report.result.halted.c_str(),
+                report.error.empty() ? "-" : report.error.c_str(), report.result.writes.size());
+    std::fflush(stdout);
+    return true;
+  };
+
+  const auto ingest_command_requests = [&]() {
+    auto& queue = ctx.pending_script_requests;
+    for (const auto& request : queue.command_requests) {
+      const std::string tag = lower_text(request.object.tag);
+      if (tag.empty()) {
+        continue;
+      }
+      auto& commands = command_queues[tag];
+      if (request.add_to_front != 0) {
+        commands.push_front(request.command);
+      } else {
+        commands.push_back(request.command);
+      }
+      const auto target_it = request.command.objects.find(0);
+      std::printf("script: AddCommand %s type=%d target=%s front=%d static=%d override=%d\n",
+                  tag.c_str(), request.command.type,
+                  target_it != request.command.objects.end() ? target_it->second.tag.c_str() : "-",
+                  request.add_to_front, request.is_static, request.override_behavior);
+      std::fflush(stdout);
+    }
+    queue.command_requests.clear();
+    for (const auto& request : queue.command_clear_requests) {
+      const std::string tag = lower_text(request.object.tag);
+      if (tag.empty()) {
+        continue;
+      }
+      command_queues[tag].clear();
+      command_wait_remaining.erase(tag);
+      servant_moves.erase(
+          std::remove_if(servant_moves.begin(), servant_moves.end(),
+                         [&tag](const ServantMove& move) { return move.tag == tag; }),
+          servant_moves.end());
+      std::printf("script: ClearAllCommands %s hard=%d\n", tag.c_str(), request.hard_clear);
+      std::fflush(stdout);
+    }
+    queue.command_clear_requests.clear();
+  };
+
+  const auto drain_script_requests = [&]() {
+    auto& queue = ctx.pending_script_requests;
+    for (const auto& request : queue.placeable_states) {
+      const std::string tag = lower_text(request.placeable.tag);
+      for (auto& door : ctx.doors) {
+        if (lower_text(door.tag) != tag) {
+          continue;
+        }
+        const bool wanted_open = request.state == 2 || request.state == 4;
+        const bool wanted_locked = request.state == 1;
+        door.locked = wanted_locked;
+        door.useable = request.state < 3;
+        if (wanted_open != door.open) {
+          door.open = wanted_open;
+          door.moving = true;
+          door.clip_time = 0.0;
+          if (ctx.walk_body && ctx.walk_body->world) {
+            if (door.open) {
+              for (const auto id : door.collision_bodies) {
+                ctx.walk_body->world->remove_body(id);
+              }
+              door.collision_bodies.clear();
+            } else if (door.collision_bodies.empty()) {
+              door.collision_bodies = dao::physics::add_placeable_collision_bodies(
+                  *ctx.walk_body->world, door.collision, false);
+            }
+          }
+        }
+        std::printf("door %s state=%d open=%d locked=%d\n", door.tag.c_str(), request.state,
+                    door.open ? 1 : 0, door.locked ? 1 : 0);
+        std::fflush(stdout);
+        break;
+      }
+    }
+    queue.placeable_states.clear();
+
+    for (const auto& request : queue.set_names) {
+      if (lower_text(request.object.tag) == "gen00fl_dog" && !request.name.empty() &&
+          ctx.script_state != nullptr) {
+        ctx.script_state->dog_name = request.name;
+        std::printf("script: SetName gen00fl_dog '%s'\n", request.name.c_str());
+        std::fflush(stdout);
+      }
+    }
+    queue.set_names.clear();
+
+    for (const auto& request : queue.object_active_requests) {
+      const std::string tag = lower_text(request.object.tag);
+      for (auto& object : ctx.area.objects) {
+        if (object.tag.has_value() && lower_text(*object.tag) == tag) {
+          object.active = request.active != 0;
+        }
+      }
+      if (ctx.script_objects != nullptr) {
+        for (auto& object : *ctx.script_objects) {
+          if (lower_text(object.tag) == tag) {
+            object.active = request.active != 0;
+          }
+        }
+      }
+      std::printf("script: SetObjectActive %s=%d\n", tag.c_str(), request.active);
+      std::fflush(stdout);
+    }
+    queue.object_active_requests.clear();
+
+    ingest_command_requests();
+    for (int round = 0; round < 64; ++round) {
+      bool progressed = false;
+      while (!queue.handle_events.empty()) {
+        const auto request = queue.handle_events.front();
+        queue.handle_events.erase(queue.handle_events.begin());
+        const std::string self_tag =
+            !request.self.tag.empty() ? request.self.tag
+                                      : (!request.event.objects.empty()
+                                             ? request.event.objects.front().tag
+                                             : std::string());
+        if (!self_tag.empty() &&
+            run_script_event(request.script, self_tag, request.event)) {
+          progressed = true;
+        }
+      }
+      while (!queue.signals.empty()) {
+        const auto request = queue.signals.front();
+        queue.signals.erase(queue.signals.begin());
+        const std::string tag = request.object.tag;
+        if (tag.empty()) {
+          continue;
+        }
+        dao::content::GameEvent event = request.event;
+        if (event.objects.empty() || event.objects.front().tag.empty()) {
+          event.objects.insert(event.objects.begin(), request.object);
+        }
+        if (event.creator.tag.empty()) {
+          event.creator = request.object;
+          if (event.creator.kind.empty()) {
+            event.creator.kind = "creature";
+          }
+        }
+        const std::string script = resolve_event_script(tag);
+        if (script.empty() || !run_script_event(script, tag, event)) {
+          std::printf("script event: no event script for %s (type=%d)\\n", tag.c_str(),
+                      event.type_id.value_or(0));
+          std::fflush(stdout);
+        } else {
+          progressed = true;
+        }
+      }
+      if (!progressed) {
+        break;
+      }
+      ingest_command_requests();
+    }
+    ingest_command_requests();
+
+    while (!queue.popups.empty() && !ctx.game_menu.active() && !ctx.dialogue.active() &&
+           !ctx.dialogue_cut_active && !ctx.dialogue_camera_active && !ctx.cut_playback &&
+           !ctx.script_cut_playback) {
+      const auto request = queue.popups.front();
+      queue.popups.erase(queue.popups.begin());
+      open_script_popup(request);
+    }
+  };
+
       while (ctx.running && (ctx.frames <= 0 || ctx.frame < ctx.frames)) {
         if (!ctx.no_hud && ctx.main_hud_renderer.ready()) {
           sync_main_hud();
@@ -861,6 +1239,14 @@ void run_interactive_event_loop(Context& ctx) {
                 for (const char* cursor = event.text.text; *cursor != '\0'; ++cursor) {
                   if (ctx.game_menu.name_input.size() < 20 && *cursor >= 32 && *cursor < 127) {
                     ctx.game_menu.name_input.push_back(*cursor);
+                  }
+                }
+                ctx.ui_dirty = true;
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::ScriptPopup &&
+                         ctx.game_menu.popup_with_input) {
+                for (const char* cursor = event.text.text; *cursor != '\0'; ++cursor) {
+                  if (ctx.game_menu.popup_input.size() < 20 && *cursor >= 32 && *cursor < 127) {
+                    ctx.game_menu.popup_input.push_back(*cursor);
                   }
                 }
                 ctx.ui_dirty = true;
@@ -1162,6 +1548,29 @@ void run_interactive_event_loop(Context& ctx) {
                     ctx.ui_dirty = true;
                   }
                 }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::ScriptPopup) {
+                const bool two_buttons = ctx.game_menu.popup_button_count >= 2;
+                if (key == SDLK_ESCAPE && !key_repeat && two_buttons) {
+                  activate_script_popup(2);
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) &&
+                           !key_repeat) {
+                  const std::int32_t choice = two_buttons ? ctx.game_menu.modal_focus + 1 : 1;
+                  activate_script_popup(choice);
+                } else if ((key == SDLK_TAB || key == SDLK_LEFT || key == SDLK_RIGHT) &&
+                           !key_repeat && two_buttons) {
+                  ctx.game_menu.modal_focus = (ctx.game_menu.modal_focus + 1) % 2;
+                  ctx.ui_dirty = true;
+                } else if (key == SDLK_BACKSPACE || key == SDLK_DELETE) {
+                  if (!ctx.game_menu.popup_input.empty()) {
+                    ctx.game_menu.popup_input.pop_back();
+                    ctx.ui_dirty = true;
+                  }
+                } else if (!text_capture && !ctrl && key >= 32 && key < 127) {
+                  if (ctx.game_menu.popup_input.size() < 20) {
+                    ctx.game_menu.popup_input.push_back(static_cast<char>(key));
+                    ctx.ui_dirty = true;
+                  }
+                }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::ExitConfirm) {
                 if (key == SDLK_ESCAPE && !key_repeat) {
                   ctx.game_menu.screen = dao::ui::GameMenuScreen::Pause;
@@ -1274,6 +1683,18 @@ void run_interactive_event_loop(Context& ctx) {
                 }
                 if (changed) {
                   ctx.ui_dirty = true;
+                }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::ScriptPopup) {
+                double sx = 0.0;
+                double sy = 0.0;
+                if (stage_from_window(event.motion.x, event.motion.y, ctx.width, ctx.height,
+                                      ctx.window, sx, sy)) {
+                  const int hover = ctx.game_menu_renderer.popup_button_at(
+                      ctx.game_menu, ctx.localize_menu, sx, sy);
+                  if (hover >= 0 && ctx.game_menu.modal_focus != hover) {
+                    ctx.game_menu.modal_focus = hover;
+                    ctx.ui_dirty = true;
+                  }
                 }
               }
             } else if (event.type == SDL_MOUSEBUTTONDOWN &&
@@ -1425,6 +1846,13 @@ void run_interactive_event_loop(Context& ctx) {
                   if (button >= 0) {
                     ctx.game_menu.modal_focus = button;
                     ctx.activate_name_choice();
+                  }
+                } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::ScriptPopup) {
+                  const int button = ctx.game_menu_renderer.popup_button_at(
+                      ctx.game_menu, ctx.localize_menu, sx, sy);
+                  if (button >= 0) {
+                    ctx.game_menu.modal_focus = button;
+                    activate_script_popup(button + 1);
                   }
                 } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::ExitConfirm) {
                   const int button = ctx.game_menu_renderer.popup_button_at(
@@ -1677,6 +2105,8 @@ void run_interactive_event_loop(Context& ctx) {
                   SDL_SetRelativeMouseMode(SDL_FALSE);
                   ctx.forward = ctx.backward = ctx.strafe_left = ctx.strafe_right = false;
                   ctx.up = ctx.down = ctx.boost = ctx.turn_left = ctx.turn_right = ctx.tilt_up = ctx.tilt_down = false;
+                  ctx.journal_ops.dog_name =
+                      ctx.script_state != nullptr ? ctx.script_state->dog_name : std::string();
                   dao::viewer::journal_open(ctx.journal_ops);
                   ctx.game_menu.open_journal();
                   ctx.reset_menu_input();
@@ -1898,6 +2328,7 @@ void run_interactive_event_loop(Context& ctx) {
         ctx.ui_time_seconds += real_dt;
         ctx.game_menu.time_seconds = ctx.ui_time_seconds;
         ctx.journal_state.time_seconds = ctx.ui_time_seconds;
+        drain_script_requests();
         if (ctx.game_menu.active()) {
           // Clear any relative camera-look mode left over from gameplay;
           // the menus use the absolute cursor delivered in event coords.
@@ -1948,7 +2379,8 @@ void run_interactive_event_loop(Context& ctx) {
         }
         if (ctx.game_menu.active() &&
             (ctx.ui_dirty ||
-             (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveName &&
+             ((ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveName ||
+               ctx.game_menu.screen == dao::ui::GameMenuScreen::ScriptPopup) &&
               ctx.last_caret_phase != static_cast<int>(ctx.ui_time_seconds * 2.0)))) {
           ctx.redraw_ui_overlay();
         }
@@ -3640,54 +4072,121 @@ void run_interactive_event_loop(Context& ctx) {
           if (!ctx.dialogue.active() && !ctx.dialogue_cut_active &&
               !ctx.dialogue_camera_active && !ctx.script_cut_playback && !ctx.cut_playback &&
               ctx.plot_state != nullptr) {
-            constexpr const char* kCookPlot = "A56E106980F44CBDA8E24F9696EDB6B8";
             // ``bhn100pt_cook`` flag 3 is BHN_COOK_DOG_PLOT_GIVEN (the cook
-            // agreement response). Flag 7 (BHN_COOK_DESTINATION_COOK) and
-            // flag 4 (BHN_COOK_COWED) are unrelated and must not start the
-            // servant move or the dog sniff scene.
-            const bool cook_agreed = ctx.plot_state->get_flag(kCookPlot, 3);
-            if (cook_agreed && !servant_moves_initialized) {
-              servant_moves_initialized = true;
-              const auto waypoint_position = [&](const std::string& tag)
-                  -> std::optional<std::array<double, 2>> {
-                for (const auto& object : ctx.area.objects) {
-                  if (object.kind == "waypoint" && object.tag.has_value() &&
-                      lower_text(*object.tag) == tag) {
-                    return std::array<double, 2>{object.position[0], object.position[1]};
+            // agreement response). Scripted AddCommand requests now drive the
+            // servants toward bhn100wp_servantf/m and the ambient pattern
+            // variables select their chore clips.
+            const auto waypoint_position = [&](const std::string& tag)
+                -> std::optional<std::array<double, 2>> {
+              for (const auto& object : ctx.area.objects) {
+                if (object.tag.has_value() && lower_text(*object.tag) == tag) {
+                  return std::array<double, 2>{object.position[0], object.position[1]};
+                }
+              }
+              return std::nullopt;
+            };
+            const auto load_command_clip =
+                [&](const char* name) -> const dao::world::Animation* {
+              auto cached = ctx.idle_cache.find(name);
+              if (cached == ctx.idle_cache.end()) {
+                const auto resolution = ctx.manager.resolve(name);
+                if (resolution.missing()) {
+                  return nullptr;
+                }
+                try {
+                  cached = ctx.idle_cache
+                               .emplace(name, dao::world::parse_ani(
+                                                  dao::content::read_entry_payload(
+                                                      ctx.manager.root() /
+                                                          resolution.winner->container,
+                                                      resolution.winner->name),
+                                                  name))
+                               .first;
+                } catch (const std::exception&) {
+                  return nullptr;
+                }
+              }
+              return &cached->second;
+            };
+            const auto complete_command = [&](const std::string& tag) {
+              auto queue_it = command_queues.find(tag);
+              if (queue_it == command_queues.end() || queue_it->second.empty()) {
+                return;
+              }
+              const auto command = queue_it->second.front();
+              queue_it->second.pop_front();
+              command_wait_remaining.erase(tag);
+              std::printf("command: %s complete type=%d\n", tag.c_str(), command.type);
+              std::fflush(stdout);
+              dao::content::GameEvent complete_event;
+              complete_event.kind = "command_complete";
+              complete_event.type_id = 36;  // EVENT_TYPE_COMMAND_COMPLETE
+              complete_event.creator = dao::content::ObjectRef{tag, "creature"};
+              complete_event.objects.push_back(dao::content::ObjectRef{tag, "creature"});
+              const auto command_object = command.objects.find(0);
+              if (command_object != command.objects.end()) {
+                complete_event.objects.push_back(command_object->second);
+              }
+              complete_event.integers[0] = command.type;
+              complete_event.integers[1] = 1;  // COMMAND_SUCCESSFUL
+              dao::content::SignalEventRequest signal;
+              signal.object = dao::content::ObjectRef{tag, "creature"};
+              signal.event = std::move(complete_event);
+              ctx.pending_script_requests.signals.push_back(std::move(signal));
+            };
+            for (auto& [command_tag, commands] : command_queues) {
+              if (commands.empty()) {
+                continue;
+              }
+              auto& command = commands.front();
+              if (command.type == 20 || command.type == 21) {
+                bool already_moving = false;
+                for (const auto& move : servant_moves) {
+                  if (move.tag == command_tag && move.next_waypoint < move.path.size()) {
+                    already_moving = true;
+                    break;
                   }
                 }
-                return std::nullopt;
-              };
-              for (const auto& [servant, waypoint] :
-                   {std::pair<std::string, std::string>{"bhn100cr_kitchen_servant_f",
-                                                        "bhn100wp_servantf"},
-                    std::pair<std::string, std::string>{"bhn100cr_kitchen_servant_m",
-                                                        "bhn100wp_servantm"}}) {
-                const auto target = waypoint_position(waypoint);
-                if (!target) {
+                if (already_moving) {
                   continue;
                 }
+                if (command.type == 20) {
+                  std::printf("command: %s MoveToLocation unsupported; completing\n",
+                              command_tag.c_str());
+                  std::fflush(stdout);
+                  complete_command(command_tag);
+                  continue;
+                }
+                std::string target_tag;
+                const auto object_it = command.objects.find(0);
+                if (object_it != command.objects.end()) {
+                  target_tag = lower_text(object_it->second.tag);
+                }
+                const auto target = waypoint_position(target_tag);
                 const dao::world::AreaObject* creature = nullptr;
                 for (const auto& object : ctx.area.objects) {
                   if (object.kind == "creature" && object.tag.has_value() &&
-                      lower_text(*object.tag) == servant) {
+                      lower_text(*object.tag) == command_tag) {
                     creature = &object;
                     break;
                   }
                 }
-                if (creature == nullptr) {
+                if (!target || creature == nullptr) {
+                  std::printf("command: %s MoveToObject target '%s' not found\n",
+                              command_tag.c_str(), target_tag.c_str());
+                  std::fflush(stdout);
+                  complete_command(command_tag);
                   continue;
                 }
                 ServantMove move;
-                move.tag = servant;
+                move.tag = command_tag;
                 move.target = *target;
                 if (ctx.navigation) {
                   try {
-                    const auto start =
-                        nearest_walkable_nav_point(*ctx.navigation, creature->position[0],
-                                                   creature->position[1]);
-                    const auto goal = nearest_walkable_nav_point(
-                        *ctx.navigation, (*target)[0], (*target)[1]);
+                    const auto start = nearest_walkable_nav_point(
+                        *ctx.navigation, creature->position[0], creature->position[1]);
+                    const auto goal =
+                        nearest_walkable_nav_point(*ctx.navigation, (*target)[0], (*target)[1]);
                     if (start && goal) {
                       const auto path = dao::world::find_path(
                           *ctx.navigation, (*start)[0], (*start)[1], (*goal)[0], (*goal)[1]);
@@ -3706,9 +4205,91 @@ void run_interactive_event_loop(Context& ctx) {
                   move.path.push_back(*target);
                 }
                 move.next_waypoint = 0;
-                std::printf("servant: %s -> %s\n", servant.c_str(), waypoint.c_str());
+                ambient_applied_pattern[command_tag] = 0;
+                std::printf("command: %s MoveToObject -> %s\n", command_tag.c_str(),
+                            target_tag.c_str());
                 std::fflush(stdout);
                 servant_moves.push_back(std::move(move));
+              } else if (command.type == 14) {
+                const auto anim_id = command.integers.empty()
+                                         ? 0
+                                         : static_cast<int>(command.integers.begin()->second);
+                const std::string clip_name = ctx.ambient_animations.clip_for_anim_id(anim_id);
+                const dao::world::Animation* clip =
+                    clip_name.empty() ? nullptr : load_command_clip(clip_name.c_str());
+                if (clip != nullptr) {
+                  for (auto& body : ctx.animated_actors) {
+                    if (body != nullptr && lower_text(body->source_tag) == command_tag) {
+                      body->switch_animation_clip(clip, 1.0);
+                      body->idle_clip = clip;
+                      break;
+                    }
+                  }
+                }
+                std::printf("command: %s PlayAnimation id=%d clip=%s\n", command_tag.c_str(),
+                            anim_id, clip_name.c_str());
+                std::fflush(stdout);
+                complete_command(command_tag);
+              } else if (command.type == 13) {
+                double& remaining = command_wait_remaining[command_tag];
+                if (remaining <= 0.0) {
+                  const auto wait_it = command.floats.find(0);
+                  remaining = wait_it != command.floats.end() ? wait_it->second : 0.0;
+                }
+                remaining -= dt;
+                if (remaining <= 0.0) {
+                  complete_command(command_tag);
+                }
+              } else if (command.type == 9) {
+                // COMMAND_TYPE_JUMP_TO_OBJECT (580): teleport the creature to
+                // the target object's position, keeping its own z/yaw. Used by
+                // gen00pt_party to pull the recruited dog next to the hero.
+                std::string target_tag;
+                const auto object_it = command.objects.find(0);
+                if (object_it != command.objects.end()) {
+                  target_tag = lower_text(object_it->second.tag);
+                }
+                dao::world::AreaObject* creature = nullptr;
+                dao::world::AreaObject* target_obj = nullptr;
+                for (auto& object : ctx.area.objects) {
+                  if (!object.tag.has_value()) {
+                    continue;
+                  }
+                  if (object.kind == "creature" && lower_text(*object.tag) == command_tag) {
+                    creature = &object;
+                  } else if (lower_text(*object.tag) == target_tag) {
+                    target_obj = &object;
+                  }
+                }
+                if (creature != nullptr && target_obj != nullptr && creature != target_obj) {
+                  creature->position[0] = target_obj->position[0];
+                  creature->position[1] = target_obj->position[1];
+                  creature->position[2] = target_obj->position[2];
+                  creature->orientation = target_obj->orientation;
+                  for (auto& body : ctx.animated_actors) {
+                    if (body != nullptr && lower_text(body->source_tag) == command_tag) {
+                      body->home_world =
+                          Mat4::multiply(y_up_to_z_up(),
+                                         dao::render::placement_matrix(creature->position,
+                                                                     creature->orientation));
+                      body->world = body->home_world;
+                      break;
+                    }
+                  }
+                  std::printf("command: %s JumpToObject -> %s (%.2f, %.2f)\n",
+                              command_tag.c_str(), target_tag.c_str(), creature->position[0],
+                              creature->position[1]);
+                } else {
+                  std::printf("command: %s JumpToObject target '%s' unavailable\n",
+                              command_tag.c_str(), target_tag.c_str());
+                }
+                std::fflush(stdout);
+                complete_command(command_tag);
+              } else {
+                std::printf("command: %s unhandled type=%d; completing\n",
+                            command_tag.c_str(), command.type);
+                std::fflush(stdout);
+                complete_command(command_tag);
               }
             }
             for (auto& move : servant_moves) {
@@ -3730,31 +4311,11 @@ void run_interactive_event_loop(Context& ctx) {
               const double dx = waypoint[0] - creature->position[0];
               const double dy = waypoint[1] - creature->position[1];
               const double distance = std::hypot(dx, dy);
-              const auto load_servant_clip =
-                  [&](const char* name) -> const dao::world::Animation* {
-                auto cached = ctx.idle_cache.find(name);
-                if (cached == ctx.idle_cache.end()) {
-                  const auto resolution = ctx.manager.resolve(name);
-                  if (resolution.missing()) {
-                    return nullptr;
-                  }
-                  try {
-                    cached = ctx.idle_cache
-                                 .emplace(name, dao::world::parse_ani(
-                                                    dao::content::read_entry_payload(
-                                                        ctx.manager.root() /
-                                                            resolution.winner->container,
-                                                        resolution.winner->name),
-                                                    name))
-                                 .first;
-                  } catch (const std::exception&) {
-                    return nullptr;
-                  }
-                }
-                return &cached->second;
-              };
               if (distance <= 0.30) {
                 ++move.next_waypoint;
+                if (move.next_waypoint >= move.path.size()) {
+                  complete_command(move.tag);
+                }
                 for (auto& body : ctx.animated_actors) {
                   if (body != nullptr && lower_text(body->source_tag) == move.tag) {
                     if (body->idle_clip != nullptr && body->clip != body->idle_clip) {
@@ -3774,7 +4335,7 @@ void run_interactive_event_loop(Context& ctx) {
               const double yaw = std::atan2(-dir_x, dir_y);
               const double half_yaw = 0.5 * yaw;
               creature->orientation = {0.0, 0.0, std::sin(half_yaw), std::cos(half_yaw)};
-              const dao::world::Animation* walk_clip = load_servant_clip("mov.walkf.ani");
+              const dao::world::Animation* walk_clip = load_command_clip("mov.walkf.ani");
               for (auto& body : ctx.animated_actors) {
                 if (body != nullptr && lower_text(body->source_tag) == move.tag) {
                   if (body->idle_clip == nullptr) {
@@ -3791,29 +4352,64 @@ void run_interactive_event_loop(Context& ctx) {
                 }
               }
             }
-            if (cook_agreed && !dog_sniff_started && !ctx.dialogue.active() &&
-                ctx.plot_state->followers.count("gen00fl_dog") == 0) {
-              bool pantry_open_and_settled = false;
-              for (const auto& door : ctx.doors) {
-                if (lower_text(door.tag) == "bhn000ip_door_pantry") {
-                  pantry_open_and_settled = door.open && !door.moving;
-                  break;
+            servant_moves.erase(
+                std::remove_if(servant_moves.begin(), servant_moves.end(),
+                               [](const ServantMove& move) {
+                                 return move.next_waypoint >= move.path.size();
+                               }),
+                servant_moves.end());
+            if (ctx.script_objects != nullptr) {
+              for (const auto& object : *ctx.script_objects) {
+                const std::string tag = lower_text(object.tag);
+                const auto queue_it = command_queues.find(tag);
+                if (queue_it != command_queues.end() && !queue_it->second.empty()) {
+                  continue;
                 }
-              }
-              dao::world::AreaObject* dog = nullptr;
-              for (auto& object : ctx.area.objects) {
-                if (object.kind == "creature" && object.tag.has_value() &&
-                    lower_text(*object.tag) == "gen00fl_dog") {
-                  dog = &object;
-                  break;
+                bool moving = false;
+                for (const auto& move : servant_moves) {
+                  if (move.tag == tag && move.next_waypoint < move.path.size()) {
+                    moving = true;
+                    break;
+                  }
                 }
-              }
-              if (pantry_open_and_settled && dog != nullptr &&
-                  std::hypot(dog->position[0] - ctx.player_x, dog->position[1] - ctx.player_y) <
-                      6.5) {
-                ctx.start_talk_with(*dog);
-                dog_sniff_started = true;
-                std::printf("storage: dog sniff conversation auto-started\n");
+                if (moving) {
+                  continue;
+                }
+                const auto pattern_it = object.variables.find("AMBIENT_ANIM_PATTERN");
+                if (pattern_it == object.variables.end()) {
+                  continue;
+                }
+                int pattern = 0;
+                try {
+                  pattern = std::stoi(pattern_it->second);
+                } catch (const std::exception&) {
+                  continue;
+                }
+                if (pattern <= 0 || ambient_applied_pattern[tag] == pattern) {
+                  continue;
+                }
+                const auto [clip_name, phase] =
+                    ctx.ambient_animations.ambient_for(tag, pattern, {}, &ctx.manager);
+                (void)phase;
+                const dao::world::Animation* clip =
+                    clip_name.empty() ? nullptr : load_command_clip(clip_name.c_str());
+                if (clip == nullptr) {
+                  std::printf("ambient: %s pattern=%d clip=%s unavailable\n", tag.c_str(),
+                              pattern, clip_name.c_str());
+                  std::fflush(stdout);
+                  ambient_applied_pattern[tag] = pattern;
+                  continue;
+                }
+                for (auto& body : ctx.animated_actors) {
+                  if (body != nullptr && lower_text(body->source_tag) == tag) {
+                    body->switch_animation_clip(clip, 1.0);
+                    body->idle_clip = clip;
+                    break;
+                  }
+                }
+                ambient_applied_pattern[tag] = pattern;
+                std::printf("ambient: %s pattern=%d clip=%s\n", tag.c_str(), pattern,
+                            clip_name.c_str());
                 std::fflush(stdout);
               }
             }

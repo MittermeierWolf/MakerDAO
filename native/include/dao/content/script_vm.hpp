@@ -128,6 +128,9 @@ struct VariableValue {
 struct GameState {
   std::string hero_tag;
   std::set<std::string> followers;
+  /// ``CCParty::dogName``: copied from the dog creature's display name when it
+  /// joins and written by script ``SetName`` / the dog-name popup.
+  std::string dog_name;
   std::map<std::string, std::set<std::int32_t>> modal_abilities;
   std::string module;
   /// ``DialogIsAmbient`` state of the running conversation.
@@ -146,7 +149,8 @@ struct GameState {
   [[nodiscard]] bool group_hostile(std::int32_t group_a, std::int32_t group_b) const;
   bool set_group_hostility(std::int32_t group_a, std::int32_t group_b, bool hostile);
   [[nodiscard]] bool plot_flag(const std::string& guid, std::int32_t flag) const;
-  [[nodiscard]] bool set_plot_flag(const std::string& guid, std::int32_t flag, bool value);
+  [[nodiscard]] bool set_plot_flag(const std::string& guid, std::int32_t flag, bool value,
+                                   bool call_script = true);
 };
 
 struct Decision {
@@ -186,6 +190,77 @@ struct ConversationRequest {
   std::string dialog;
 };
 
+/// ``ShowPopup(nMessageStrRef, nPopupType, oOwner, bShowInputField,
+/// nDefaultInputStrRef)`` request. The host renders the popup and returns the
+/// result through EVENT_TYPE_POPUP_RESULT (76).
+struct PopupRequest {
+  std::int32_t message_strref = 0;
+  std::int32_t popup_type = 0;
+  ObjectRef owner;
+  std::int32_t show_input_field = 0;
+  std::int32_t default_input_strref = 0;
+};
+
+/// Engine command data carried by the script-visible ``command`` value. Slots
+/// follow the command builder's argument indices.
+struct ScriptCommand {
+  std::int32_t type = 0;
+  std::map<std::int32_t, std::int64_t> integers;
+  std::map<std::int32_t, double> floats;
+  std::map<std::int32_t, ObjectRef> objects;
+};
+
+/// ``AddCommand(oObject, cCommand, bAddToFront, bStatic, nOverride)`` request.
+struct CommandAddRequest {
+  ObjectRef object;
+  ScriptCommand command;
+  std::int32_t add_to_front = 0;
+  std::int32_t is_static = 0;
+  std::int32_t override_behavior = -1;
+};
+
+/// ``ClearAllCommands(oObject, nHardClear)`` request.
+struct CommandClearRequest {
+  ObjectRef object;
+  std::int32_t hard_clear = 1;
+};
+
+/// ``SetPlaceableState(oPlaceable, nState)`` request.
+struct PlaceableStateRequest {
+  ObjectRef placeable;
+  std::int32_t state = 0;
+};
+
+/// ``SetName(oObject, sName)`` request (the dog-name party field).
+struct SetNameRequest {
+  ObjectRef object;
+  std::string name;
+};
+
+/// ``SetObjectActive(oObject, nActive, nAnimation, nVFX)`` request.
+struct ObjectActiveRequest {
+  ObjectRef object;
+  std::int32_t active = 0;
+  std::int32_t animation = 0;
+  std::int32_t vfx = 0;
+};
+
+/// ``SignalEvent(oObject, evEvent, bProcessImmediate)`` request. The host
+/// delivers the event to the target object's event script / global rules.
+struct SignalEventRequest {
+  ObjectRef object;
+  GameEvent event;
+  std::int32_t process_immediate = 0;
+};
+
+/// ``HandleEvent(evEvent, rScriptName)``: deliver an event to the named script
+/// in the context of the running object (OBJECT_SELF).
+struct HandleEventRequest {
+  ObjectRef self;
+  GameEvent event;
+  std::string script;
+};
+
 /// ``LoadCutscene(rCutscene, oPlayer, bPlayImmediately, ...)`` request. The host
 /// starts the cut pass; arrays are not modelled yet.
 struct CutRequest {
@@ -202,8 +277,33 @@ struct ExecutionResult {
   std::vector<AreaTransitionRequest> transitions;
   std::vector<ConversationRequest> conversations;
   std::vector<CutRequest> cut_requests;
+  std::vector<PopupRequest> popups;
+  std::vector<CommandAddRequest> command_requests;
+  std::vector<CommandClearRequest> command_clear_requests;
+  std::vector<PlaceableStateRequest> placeable_states;
+  std::vector<SetNameRequest> set_names;
+  std::vector<ObjectActiveRequest> object_active_requests;
+  std::vector<SignalEventRequest> signals;
+  std::vector<HandleEventRequest> handle_events;
   std::string halted = "end";
   std::size_t stopped_at = 0;
+};
+
+/// Request sink captured by the host while plot/dialogue scripts run. Scripts do
+/// not perform GUI, door, activation, or command-queue work themselves.
+struct ScriptRequestQueue {
+  std::vector<PopupRequest> popups;
+  std::vector<CommandAddRequest> command_requests;
+  std::vector<CommandClearRequest> command_clear_requests;
+  std::vector<PlaceableStateRequest> placeable_states;
+  std::vector<SetNameRequest> set_names;
+  std::vector<ObjectActiveRequest> object_active_requests;
+  std::vector<SignalEventRequest> signals;
+  std::vector<HandleEventRequest> handle_events;
+
+  void append(const ExecutionResult& result);
+  void append(ScriptRequestQueue&& other);
+  [[nodiscard]] bool empty() const;
 };
 
 class Machine {
@@ -227,6 +327,8 @@ class Machine {
   [[nodiscard]] const ExecutionResult& result() const { return result_; }
 
   [[nodiscard]] const GameState& state() const { return state_; }
+  /// Area object rows after script mutations (variables, active flag, team/group).
+  [[nodiscard]] std::vector<ObjectState> updated_object_list() const;
 
   /// Live stack depth and the value on top, for checking a script's result.
   [[nodiscard]] std::size_t stack_depth() const;
@@ -268,6 +370,8 @@ class Machine {
   std::size_t pc_ = 0;
   ExecutionResult result_;
   std::map<std::size_t, const NcsInstruction*> instructions_;
+  std::map<std::int64_t, ScriptCommand> command_table_;
+  std::int64_t next_command_id_ = 1;
 };
 
 }  // namespace dao::content

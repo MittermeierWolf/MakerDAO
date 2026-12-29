@@ -21,6 +21,19 @@ namespace dao::viewer {
   return std::string(first, last);
 }
 
+[[nodiscard]] std::string resolve_dialogue_name_tokens(
+    std::string_view text, const dao::content::GameState* state) {
+  std::string out(text);
+  const std::string dog =
+      state != nullptr && !state->dog_name.empty() ? state->dog_name : std::string("Dog");
+  std::size_t position = 0;
+  while ((position = out.find("<DogName/>", position)) != std::string::npos) {
+    out.replace(position, std::string_view("<DogName/>").size(), dog);
+    position += dog.size();
+  }
+  return out;
+}
+
 /// Resolves a GFF3 ``CEXOLOCSTRING`` the way the engine's talk-table lookup does:
 /// a non-zero string reference wins from the merged table, otherwise the inline
 /// per-language entry (English language id 0 first) supplies the text.
@@ -245,6 +258,9 @@ void apply_dialog_plot_action(Dialogue& dialogue, const std::string& plot_guid, 
     if (dialogue.script_state != nullptr) {
       *dialogue.script_state = state;
     }
+    if (dialogue.script_objects != nullptr && !report.objects.empty()) {
+      *dialogue.script_objects = report.objects;
+    }
     std::printf("dialogue %s: script action '%s' instructions %zu halted %s writes %zu\n", phase,
                 script.c_str(), report.result.instructions, report.result.halted.c_str(),
                 report.result.writes.size());
@@ -384,7 +400,10 @@ bool begin_dialogue(dao::content::ResourceManager& manager, const TalkTexts& tex
   }
   dialogue.session = std::make_unique<dao::content::DialogSession>(
       dialogue.file, texts, start, owner, plot_flags,
-      [&dialogue](std::uint32_t played_node) { apply_dialog_line_node(dialogue, played_node); });
+      [&dialogue](std::uint32_t played_node) { apply_dialog_line_node(dialogue, played_node); },
+      [&dialogue](std::string_view raw) {
+        return resolve_dialogue_name_tokens(raw, dialogue.script_state);
+      });
   dialogue.title = conversation;
   dialogue.open = dialogue.session->active();
   if (!dialogue.open) {

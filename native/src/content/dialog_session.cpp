@@ -51,9 +51,11 @@ bool dialog_line_available(const DialogLine& line, const PlotFlagQuery& plot_fla
 DialogSession::DialogSession(const DialogFile& dialog,
                              const std::map<std::uint32_t, std::string>& texts,
                              std::uint32_t start, std::string_view owner_tag,
-                             PlotFlagQuery plot_flags, LinePlayedCallback line_played)
+                             PlotFlagQuery plot_flags, LinePlayedCallback line_played,
+                             TokenResolver token_resolver)
     : dialog_(dialog), texts_(texts), owner_tag_(owner_tag),
-      plot_flags_(std::move(plot_flags)), line_played_(std::move(line_played)), node_(start) {
+      plot_flags_(std::move(plot_flags)), line_played_(std::move(line_played)),
+      token_resolver_(std::move(token_resolver)), node_(start) {
   settle();
 }
 
@@ -181,6 +183,9 @@ void DialogSession::settle() {
                    ? owner_tag_
                    : (role == "PLAYER" ? "player" : role);
     text_ = resolve_text(line, texts_);
+    if (token_resolver_ && !text_.empty()) {
+      text_ = token_resolver_(text_);
+    }
 
     // A silent node with no cut is a cue: PlayLine passes it and Advance(-1)
     // follows its first available direct entry child. If it only routes
@@ -222,7 +227,10 @@ std::vector<std::string> DialogSession::choice_texts() const {
   std::vector<std::string> texts;
   texts.reserve(choices_.size());
   for (const std::uint32_t index : choices_) {
-    const std::string resolved = resolve_text(dialog_.lines[index], texts_);
+    std::string resolved = resolve_text(dialog_.lines[index], texts_);
+    if (token_resolver_ && !resolved.empty()) {
+      resolved = token_resolver_(resolved);
+    }
     texts.push_back(resolved.empty() ? "(continue)" : resolved);
   }
   return texts;

@@ -13,6 +13,11 @@ using TalkTexts = std::map<std::uint32_t, std::string>;
 /// the UI boundary so names and lines do not carry padding.
 [[nodiscard]] std::string clean_display_text(std::string text);
 
+/// Replaces dialogue name tokens (currently ``<DogName/>``) using the running
+/// party state; an unnamed dog falls back to the engine default "Dog".
+[[nodiscard]] std::string resolve_dialogue_name_tokens(
+    std::string_view text, const dao::content::GameState* state);
+
 /// Resolves a GFF3 ``CEXOLOCSTRING`` the way the engine's talk-table lookup does:
 /// a non-zero string reference wins from the merged table, otherwise the inline
 /// per-language entry (English language id 0 first) supplies the text.

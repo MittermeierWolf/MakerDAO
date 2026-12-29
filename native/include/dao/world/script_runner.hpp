@@ -20,6 +20,9 @@ namespace dao::world {
 
 struct ScriptRunReport {
   content::ExecutionResult result;
+  /// Area object rows after the script, including script-mutated variables and
+  /// team/group/active fields that the host must carry forward.
+  std::vector<content::ObjectState> objects;
   std::string error;
   std::optional<std::uint16_t> routine;
 };
@@ -46,6 +49,13 @@ void apply_save_group_hostility(content::GameState& state, const content::SaveGa
 std::size_t apply_module_group_hostility(content::GameState& state,
                                          const content::ResourceManager& manager,
                                          std::string_view module_name = {});
+
+/// Apply one script `SendGameEventRunDatabase` event to the plot manager. Event
+/// 27 names a plot (resref or GUID in string1) and one of its flags (string2) and
+/// carries the new boolean in param2; it is how plot scripts trigger another
+/// plot's flag script and journal side effects.
+[[nodiscard]] bool apply_plot_flag_event(content::PlotState& plots,
+                                         const content::DispatchedEvent& event);
 
 /// Run any compiled script resource through the VM. ``state`` is updated with
 /// module locals the script wrote (cut caller locals survive across scripts).

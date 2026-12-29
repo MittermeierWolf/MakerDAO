@@ -30,9 +30,13 @@ using PlotFlagQuery = std::function<bool(const std::string& guid, int flag)>;
 class DialogSession {
  public:
   using LinePlayedCallback = std::function<void(std::uint32_t line_index)>;
+  /// Optional text transform applied to every resolved line and reply, used by
+  /// the viewer for talk-table name tokens such as ``<DogName/>``.
+  using TokenResolver = std::function<std::string(std::string_view)>;
   DialogSession(const DialogFile& dialog, const std::map<std::uint32_t, std::string>& texts,
                 std::uint32_t start = 0, std::string_view owner_tag = {},
-                PlotFlagQuery plot_flags = {}, LinePlayedCallback line_played = {});
+                PlotFlagQuery plot_flags = {}, LinePlayedCallback line_played = {},
+                TokenResolver token_resolver = {});
 
   [[nodiscard]] bool active() const { return active_; }
   [[nodiscard]] std::uint32_t node() const { return node_; }
@@ -63,6 +67,7 @@ class DialogSession {
   std::string owner_tag_;
   PlotFlagQuery plot_flags_;
   LinePlayedCallback line_played_;
+  TokenResolver token_resolver_;
   std::uint32_t node_ = 0;
   bool active_ = false;
   std::string speaker_;

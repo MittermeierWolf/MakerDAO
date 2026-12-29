@@ -47,9 +47,11 @@ struct PlotSetupState {
   std::map<std::string, dao::content::VariableValue>* module_variables = nullptr;
   /// Area objects the running area load published for script queries; empty
   /// until the area is loaded, then read lazily at each plot-script call.
-  const std::vector<dao::content::ObjectState>* script_objects = nullptr;
+  std::vector<dao::content::ObjectState>* script_objects = nullptr;
   /// Persistent viewer script VM state (group hostility and conversation flags).
   dao::content::GameState* script_state = nullptr;
+  /// Host request sink filled by plot flag scripts and drained by the viewer.
+  dao::content::ScriptRequestQueue* script_requests = nullptr;
 };
 
 struct PlotSetupResult {

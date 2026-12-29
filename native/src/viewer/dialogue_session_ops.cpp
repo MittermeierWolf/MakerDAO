@@ -269,7 +269,10 @@ void session_start_talk_after_begin(DialogueSessionState& state) {
     dialogue.session = std::make_unique<dao::content::DialogSession>(
         dialogue.file, texts, static_cast<std::uint32_t>(requested_start_node), dialogue.owner_tag,
         plot_flag_lookup,
-        [&dialogue](std::uint32_t played_node) { apply_dialog_line_node(dialogue, played_node); });
+        [&dialogue](std::uint32_t played_node) { apply_dialog_line_node(dialogue, played_node); },
+        [&dialogue](std::string_view raw) {
+          return resolve_dialogue_name_tokens(raw, dialogue.script_state);
+        });
   }
   // CCObject::nameAttribute comes from the placed creature's template LocName
   // (string ref into the merged talk table). Resolve it for the owner and for

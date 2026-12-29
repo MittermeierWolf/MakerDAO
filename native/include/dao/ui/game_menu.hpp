@@ -26,6 +26,7 @@ enum class GameMenuScreen {
   LoadSelect,
   Journal,
   Options,
+  ScriptPopup,
 };
 
 struct GameMenuState {
@@ -47,6 +48,17 @@ struct GameMenuState {
   int modal_focus = 0;   ///< SaveName: 0 Save / 1 Cancel; ExitConfirm: 0 Exit / 1 Cancel
   bool overwrite_prompt = false;  ///< SaveName opened on an existing row (LOC_OVERWRITE_SAVE)
   std::string name_input;
+  /// Script-driven PopupLayer dialog (ShowPopup 323). ``popup_row_id`` is the
+  /// popups.gda row; ``popup_button_count`` is 1..4, the first two labels are
+  /// rendered. ``popup_owner_tag`` lets the host apply the result to the object.
+  std::int32_t popup_row_id = 0;
+  std::string popup_owner_tag;
+  std::string popup_message;
+  std::string popup_left_label;
+  std::string popup_right_label;
+  int popup_button_count = 0;
+  bool popup_with_input = false;
+  std::string popup_input;
   double time_seconds = 0.0;  ///< for the blinking caret
   OptionsMenuState options;
 
@@ -79,6 +91,15 @@ struct GameMenuState {
     pause_hover = -1;
     pause_pressed = -1;
     pause_rollover.fill(0.0);
+    modal_focus = 0;
+    popup_row_id = 0;
+    popup_owner_tag.clear();
+    popup_message.clear();
+    popup_left_label.clear();
+    popup_right_label.clear();
+    popup_button_count = 0;
+    popup_with_input = false;
+    popup_input.clear();
   }
 };
 

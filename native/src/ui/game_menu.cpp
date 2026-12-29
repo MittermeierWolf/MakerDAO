@@ -739,7 +739,9 @@ void GameMenuRenderer::render(
       }
     };
     draw_popup_button(left_x, left_label, true, focus == 0);
-    draw_popup_button(right_x, right_label, false, focus == 1);
+    if (!right_label.empty()) {
+      draw_popup_button(right_x, right_label, false, focus == 1);
+    }
   };
 
   if (state.screen == GameMenuScreen::Pause) {
@@ -789,6 +791,13 @@ void GameMenuRenderer::render(
     }
     return;
   }
+  if (state.screen == GameMenuScreen::ScriptPopup) {
+    fill_black_scrim(canvas, width, height, 128, false);
+    draw_popup(state.popup_message, state.popup_with_input, state.popup_left_label,
+               state.popup_button_count >= 2 ? state.popup_right_label : std::string(),
+               state.modal_focus, state.popup_input);
+    return;
+  }
   if (state.screen == GameMenuScreen::SaveName) {
     save_renderer.render(canvas, width, height, save_state, localize, nullptr, 0, 0, true);
     // PopupLayer root Background_mc is a full-screen black scrim at alpha 0.5.
@@ -830,15 +839,22 @@ int GameMenuRenderer::popup_button_at(
   };
   std::string message;
   bool with_input = false;
-  if (state.screen == GameMenuScreen::SaveName) {
+  bool two_buttons = false;
+  if (state.screen == GameMenuScreen::ScriptPopup) {
+    message = state.popup_message;
+    with_input = state.popup_with_input;
+    two_buttons = state.popup_button_count >= 2;
+  } else if (state.screen == GameMenuScreen::SaveName) {
     message = state.overwrite_prompt
                   ? text(336206, "Are you sure you want to overwrite this saved game?")
                   : text(363233, "Please name this saved game.");
     with_input = true;
+    two_buttons = true;
   } else if (state.screen == GameMenuScreen::ExitConfirm) {
     message = text(
         325620,
         "Are you sure you want to quit the game in progress and return to the main menu?");
+    two_buttons = true;
   } else {
     return -1;
   }
@@ -848,11 +864,12 @@ int GameMenuRenderer::popup_button_at(
   }
   const PopupMetrics metrics = make_popup_metrics(
       static_cast<int>(lines.size()), popup_line_height(impl_->button_face.get()),
-      with_input, state.name_input);
+      with_input, state.screen == GameMenuScreen::ScriptPopup ? state.popup_input
+                                                               : state.name_input);
   const double button_y = metrics.top + metrics.button_y;
   const double left_x = kPopupCenterX + kPopupButtonGroupX + kPopupButtonX1;
   const double right_x = kPopupCenterX + kPopupButtonGroupX + kPopupButtonX2;
-  if (sx >= right_x && sx <= right_x + kPopupButtonW && sy >= button_y &&
+  if (two_buttons && sx >= right_x && sx <= right_x + kPopupButtonW && sy >= button_y &&
       sy <= button_y + kPopupButtonH) {
     return 1;
   }

@@ -19,6 +19,8 @@ struct JournalMenuModelInput {
   const TalkTexts* texts = nullptr;
   const dao::content::ContentCatalog* content_catalog = nullptr;
   std::string player_name;
+  /// ``CCParty::dogName`` for ``<DogName/>`` substitutions; empty falls back to "Dog".
+  std::string dog_name;
 };
 
 /// Populate the journal list model from the running plot/journal state, the
@@ -34,6 +36,7 @@ struct JournalMenuOpsState {
   std::function<const TalkTexts&()> load_texts;
   std::string player_name;
   const dao::content::ContentCatalog* content_catalog = nullptr;
+  std::string dog_name;
 };
 
 /// Build the journal state from the current runtime model (called when J opens

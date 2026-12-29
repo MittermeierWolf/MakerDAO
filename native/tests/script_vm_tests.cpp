@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <iostream>
 #include <stdexcept>
@@ -23,9 +24,17 @@ using dao::content::GameState;
 using dao::content::Machine;
 using dao::content::make_int;
 using dao::content::make_text;
+using dao::content::CommandAddRequest;
+using dao::content::CommandClearRequest;
+using dao::content::ObjectActiveRequest;
 using dao::content::ObjectRef;
 using dao::content::ObjectState;
+using dao::content::PlaceableStateRequest;
+using dao::content::PopupRequest;
+using dao::content::ScriptCommand;
 using dao::content::ScriptVmError;
+using dao::content::SetNameRequest;
+using dao::content::SignalEventRequest;
 using dao::content::Value;
 using dao::content::ValueKind;
 using dao::content::VariableValue;
@@ -50,6 +59,70 @@ Bytes from_hex(std::string_view text) {
         static_cast<std::byte>((value_of(text[index]) << 4) | value_of(text[index + 1])));
   }
   return bytes;
+}
+
+void put_u16(Bytes& out, std::uint16_t value) {
+  out.push_back(static_cast<std::byte>((value >> 8) & 0xFF));
+  out.push_back(static_cast<std::byte>(value & 0xFF));
+}
+
+void put_u32(Bytes& out, std::uint32_t value) {
+  out.push_back(static_cast<std::byte>((value >> 24) & 0xFF));
+  out.push_back(static_cast<std::byte>((value >> 16) & 0xFF));
+  out.push_back(static_cast<std::byte>((value >> 8) & 0xFF));
+  out.push_back(static_cast<std::byte>(value & 0xFF));
+}
+
+Bytes make_ncs(const Bytes& body) {
+  Bytes out;
+  for (char character : std::string("NCS V1.0")) {
+    out.push_back(static_cast<std::byte>(character));
+  }
+  out.push_back(std::byte{0x42});
+  put_u32(out, static_cast<std::uint32_t>(dao::content::kNcsHeaderSize + body.size()));
+  out.insert(out.end(), body.begin(), body.end());
+  return out;
+}
+
+void emit_const_int(Bytes& out, std::int32_t value) {
+  out.push_back(std::byte{0x04});
+  out.push_back(std::byte{0x03});
+  put_u32(out, static_cast<std::uint32_t>(value));
+}
+
+void emit_const_object(Bytes& out, std::uint32_t id) {
+  out.push_back(std::byte{0x04});
+  out.push_back(std::byte{0x06});
+  put_u32(out, id);
+}
+
+void emit_const_string(Bytes& out, std::string_view text) {
+  out.push_back(std::byte{0x04});
+  out.push_back(std::byte{0x05});
+  put_u16(out, static_cast<std::uint16_t>(text.size()));
+  for (char character : text) {
+    out.push_back(static_cast<std::byte>(character));
+  }
+}
+
+void emit_const_float(Bytes& out, float value) {
+  std::uint32_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  out.push_back(std::byte{0x04});
+  out.push_back(std::byte{0x04});
+  put_u32(out, bits);
+}
+
+void emit_action(Bytes& out, std::uint16_t routine, std::uint8_t argc) {
+  out.push_back(std::byte{0x05});
+  out.push_back(std::byte{0x03});
+  put_u16(out, routine);
+  out.push_back(static_cast<std::byte>(argc));
+}
+
+void emit_retn(Bytes& out) {
+  out.push_back(std::byte{0x20});
+  out.push_back(std::byte{0x00});
 }
 
 // const string "X"; const object 0; action GetLocalInt argc 2; retn
@@ -709,6 +782,244 @@ void test_do_area_transition_records_area_then_waypoint() {
   CHECK(machine.top().integer == 1);
 }
 
+void test_show_popup_captures_the_dog_name_prompt() {
+  Bytes body;
+  emit_const_int(body, 0);
+  emit_const_int(body, 1);
+  emit_const_object(body, 0);  // OBJECT_SELF, gen00fl_dog below
+  emit_const_int(body, 2);
+  emit_const_int(body, 362390);
+  emit_action(body, 323, 5);
+  emit_retn(body);
+  const auto bytes = make_ncs(body);
+  const auto script = dao::content::read_ncs_bytes(bytes, "popup.ncs");
+  Machine machine(script, {});
+  machine.set_self(ObjectRef{"gen00fl_dog", "creature"});
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(machine.stack_depth() == 0);
+  CHECK(result.popups.size() == 1);
+  CHECK(result.popups.front().message_strref == 362390);
+  CHECK(result.popups.front().popup_type == 2);
+  CHECK(result.popups.front().owner.tag == "gen00fl_dog");
+  CHECK(result.popups.front().show_input_field == 1);
+  CHECK(result.popups.front().default_input_strref == 0);
+}
+
+void test_command_move_to_object_and_add_command_are_recorded() {
+  Bytes body;
+  emit_const_int(body, -1);
+  emit_const_int(body, 0);
+  emit_const_int(body, 0);
+  emit_const_float(body, 0.0F);
+  emit_const_int(body, 0);
+  emit_const_float(body, 0.0F);
+  emit_const_int(body, 1);
+  emit_const_string(body, "waypoint");
+  emit_action(body, 211, 1);
+  emit_action(body, 560, 5);
+  emit_const_string(body, "servant");
+  emit_action(body, 211, 1);
+  emit_action(body, 533, 5);
+  emit_retn(body);
+  const auto bytes = make_ncs(body);
+  const auto script = dao::content::read_ncs_bytes(bytes, "command_add.ncs");
+  Machine machine(script, {});
+  ObjectState servant;
+  servant.tag = "servant";
+  servant.kind = "creature";
+  ObjectState waypoint;
+  waypoint.tag = "waypoint";
+  waypoint.kind = "waypoint";
+  machine.set_objects({{servant.tag, servant}, {waypoint.tag, waypoint}});
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(machine.stack_depth() == 1);
+  CHECK(machine.top().kind == ValueKind::integer);
+  CHECK(machine.top().integer == 1);
+  CHECK(result.command_requests.size() == 1);
+  const auto& request = result.command_requests.front();
+  CHECK(request.object.tag == "servant");
+  CHECK(request.command.type == 21);
+  CHECK(request.command.objects.at(0).tag == "waypoint");
+  CHECK(request.command.integers.at(0) == 1);
+  CHECK(request.add_to_front == 0);
+  CHECK(request.is_static == 0);
+  CHECK(request.override_behavior == -1);
+}
+
+void test_clear_and_set_command_float_leave_return_values() {
+  Bytes clear_body;
+  emit_const_int(clear_body, 1);
+  emit_const_string(clear_body, "servant");
+  emit_action(clear_body, 211, 1);
+  emit_action(clear_body, 538, 2);
+  emit_retn(clear_body);
+  const auto clear_bytes = make_ncs(clear_body);
+  const auto clear_script = dao::content::read_ncs_bytes(clear_bytes, "command_clear.ncs");
+  Machine clear_machine(clear_script, {});
+  ObjectState servant;
+  servant.tag = "servant";
+  servant.kind = "creature";
+  clear_machine.set_objects({{servant.tag, servant}});
+  const auto clear_result = clear_machine.run(clear_bytes);
+  CHECK(clear_result.halted == "retn");
+  CHECK(clear_machine.stack_depth() == 1);
+  CHECK(clear_machine.top().integer == 1);
+  CHECK(clear_result.command_clear_requests.size() == 1);
+  CHECK(clear_result.command_clear_requests.front().object.tag == "servant");
+  CHECK(clear_result.command_clear_requests.front().hard_clear == 1);
+
+  Bytes float_body;
+  emit_const_int(float_body, 0);
+  emit_const_float(float_body, 0.75F);
+  emit_const_float(float_body, 1.5F);
+  emit_action(float_body, 578, 1);
+  emit_action(float_body, 547, 3);
+  emit_retn(float_body);
+  const auto float_bytes = make_ncs(float_body);
+  const auto float_script = dao::content::read_ncs_bytes(float_bytes, "command_float.ncs");
+  Machine float_machine(float_script, {});
+  const auto float_result = float_machine.run(float_bytes);
+  CHECK(float_result.halted == "retn");
+  CHECK(float_machine.stack_depth() == 1);
+  CHECK(float_machine.top().kind == ValueKind::integer);
+  CHECK(float_machine.top().integer != 0);
+}
+
+void test_placeable_state_and_set_name_record_requests_without_stack_values() {
+  Bytes body;
+  emit_const_int(body, 1);
+  emit_const_string(body, "door");
+  emit_action(body, 211, 1);
+  emit_action(body, 287, 2);
+  emit_const_string(body, "Barky");
+  emit_const_string(body, "dog");
+  emit_action(body, 211, 1);
+  emit_action(body, 276, 2);
+  emit_retn(body);
+  const auto bytes = make_ncs(body);
+  const auto script = dao::content::read_ncs_bytes(bytes, "placeable_name.ncs");
+  Machine machine(script, {});
+  ObjectState door;
+  door.tag = "door";
+  door.kind = "placeable";
+  ObjectState dog;
+  dog.tag = "dog";
+  dog.kind = "creature";
+  machine.set_objects({{door.tag, door}, {dog.tag, dog}});
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(machine.stack_depth() == 0);
+  CHECK(result.placeable_states.size() == 1);
+  CHECK(result.placeable_states.front().placeable.tag == "door");
+  CHECK(result.placeable_states.front().state == 1);
+  CHECK(result.set_names.size() == 1);
+  CHECK(result.set_names.front().object.tag == "dog");
+  CHECK(result.set_names.front().name == "Barky");
+}
+
+void test_set_object_active_signal_and_effects_queries() {
+  Bytes body;
+  emit_const_int(body, 0);
+  emit_const_int(body, 0);
+  emit_const_int(body, 1);
+  emit_const_string(body, "rat");
+  emit_action(body, 211, 1);
+  emit_action(body, 140, 4);
+  emit_const_string(body, "rat");
+  emit_action(body, 211, 1);
+  emit_action(body, 141, 1);
+  emit_const_int(body, 0);
+  emit_const_int(body, 1058);
+  emit_action(body, 106, 1);
+  emit_const_string(body, "rat");
+  emit_action(body, 211, 1);
+  emit_action(body, 105, 3);
+  emit_retn(body);
+  const auto bytes = make_ncs(body);
+  const auto script = dao::content::read_ncs_bytes(bytes, "active_signal.ncs");
+  Machine machine(script, {});
+  ObjectState rat;
+  rat.tag = "rat";
+  rat.kind = "creature";
+  rat.active = false;
+  machine.set_objects({{rat.tag, rat}});
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(machine.stack_depth() == 1);
+  CHECK(machine.top().kind == ValueKind::integer);
+  CHECK(machine.top().integer == 1);
+  CHECK(result.object_active_requests.size() == 1);
+  CHECK(result.object_active_requests.front().object.tag == "rat");
+  CHECK(result.object_active_requests.front().active == 1);
+  CHECK(result.signals.size() == 1);
+  CHECK(result.signals.front().object.tag == "rat");
+  CHECK(result.signals.front().event.type_id.has_value());
+  CHECK(result.signals.front().event.type_id.value() == 1058);
+  CHECK(result.signals.front().process_immediate == 0);
+
+  Bytes effects_body;
+  emit_const_int(effects_body, -1);
+  emit_const_int(effects_body, 0);
+  emit_const_object(effects_body, 1);
+  emit_const_int(effects_body, 0);
+  emit_const_int(effects_body, 0);
+  emit_const_object(effects_body, 0);
+  emit_action(effects_body, 712, 6);
+  emit_action(effects_body, 708, 1);
+  emit_retn(effects_body);
+  const auto effects_bytes = make_ncs(effects_body);
+  const auto effects_script = dao::content::read_ncs_bytes(effects_bytes, "effects.ncs");
+  Machine effects_machine(effects_script, {});
+  effects_machine.set_self(ObjectRef{"dog", "creature"});
+  const auto effects_result = effects_machine.run(effects_bytes);
+  CHECK(effects_result.halted == "retn");
+  CHECK(effects_machine.stack_depth() == 1);
+  CHECK(effects_machine.top().kind == ValueKind::integer);
+  CHECK(effects_machine.top().integer == 0);
+
+  Bytes remove_body;
+  emit_const_object(remove_body, 0);
+  emit_const_int(remove_body, 0);
+  emit_const_int(remove_body, 1016);
+  emit_const_object(remove_body, 0);
+  emit_action(remove_body, 593, 4);
+  emit_retn(remove_body);
+  const auto remove_bytes = make_ncs(remove_body);
+  const auto remove_script = dao::content::read_ncs_bytes(remove_bytes, "remove_effects.ncs");
+  Machine remove_machine(remove_script, {});
+  remove_machine.set_self(ObjectRef{"dog", "creature"});
+  const auto remove_result = remove_machine.run(remove_bytes);
+  CHECK(remove_result.halted == "retn");
+  CHECK(remove_machine.stack_depth() == 0);
+}
+
+void test_request_queue_appends_all_request_kinds() {
+  ExecutionResult result;
+  result.popups.push_back(PopupRequest{362390, 2, ObjectRef{"dog", "creature"}, 1, 0});
+  result.placeable_states.push_back(PlaceableStateRequest{ObjectRef{"door", "placeable"}, 1});
+  result.set_names.push_back(SetNameRequest{ObjectRef{"dog", "creature"}, "Barky"});
+  result.object_active_requests.push_back(ObjectActiveRequest{ObjectRef{"rat", "creature"}, 1, 0, 0});
+  SignalEventRequest signal;
+  signal.object = ObjectRef{"rat", "creature"};
+  signal.event.kind = "script";
+  signal.event.type_id = 1058;
+  result.signals.push_back(signal);
+  result.command_requests.push_back(CommandAddRequest{ObjectRef{"servant", "creature"}, ScriptCommand{21}, 0, 0, -1});
+  result.command_clear_requests.push_back(CommandClearRequest{ObjectRef{"servant", "creature"}, 1});
+  dao::content::ScriptRequestQueue queue;
+  queue.append(result);
+  CHECK(queue.popups.size() == 1);
+  CHECK(queue.placeable_states.size() == 1);
+  CHECK(queue.set_names.size() == 1);
+  CHECK(queue.object_active_requests.size() == 1);
+  CHECK(queue.signals.size() == 1);
+  CHECK(queue.command_requests.size() == 1);
+  CHECK(queue.command_clear_requests.size() == 1);
+  CHECK(!queue.empty());
+}
+
 void test_placeable_action_reads_object_self_variables() {
   // const object 0; action GetPlaceableAction argc 1; retn
   const auto bytes = from_hex("4e43532056312e30420000001a04060000000005030098012000");
@@ -750,6 +1061,12 @@ int main() {
     test_writearray_and_ut_nearest_distance();
     test_unary_neg_pops_one_operand();
     test_do_area_transition_records_area_then_waypoint();
+    test_show_popup_captures_the_dog_name_prompt();
+    test_command_move_to_object_and_add_command_are_recorded();
+    test_clear_and_set_command_float_leave_return_values();
+    test_placeable_state_and_set_name_record_requests_without_stack_values();
+    test_set_object_active_signal_and_effects_queries();
+    test_request_queue_appends_all_request_kinds();
     test_placeable_action_reads_object_self_variables();
   });
 }

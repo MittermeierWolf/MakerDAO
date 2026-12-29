@@ -154,6 +154,30 @@ std::pair<std::string, double> AmbientAnimations::idle_for(std::string_view tag)
     
 }
 
+std::string AmbientAnimations::clip_for_anim_id(int id, int* out_next) const {
+  int current = id;
+  for (int depth = 0; depth < 8 && current > 0; ++depth) {
+    const auto anim_it = ambient_anims_.find(current);
+    if (anim_it == ambient_anims_.end()) {
+      break;
+    }
+    if (!anim_it->second.tree.empty()) {
+      const auto clip_it = humanoid_clips_.find(lower_text(anim_it->second.tree));
+      if (clip_it != humanoid_clips_.end() && !clip_it->second.empty()) {
+        if (out_next != nullptr) {
+          *out_next = anim_it->second.next;
+        }
+        return clip_it->second;
+      }
+    }
+    if (anim_it->second.next <= 0 || anim_it->second.next == current) {
+      break;
+    }
+    current = anim_it->second.next;
+  }
+  return {};
+}
+
 std::pair<std::string, double> AmbientAnimations::ambient_for(std::string_view tag, int pattern,
                                                               std::string_view model,
                                                               const ResourceManager* manager) const {

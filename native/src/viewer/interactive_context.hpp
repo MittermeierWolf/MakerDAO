@@ -198,4 +198,6 @@
   X(191, main_hud_state) \
   X(192, main_hud_renderer) \
   X(193, hero_class) \
-  X(194, current_character_name)
+  X(194, current_character_name) \
+  X(195, pending_script_requests) \
+  X(196, ambient_animations)

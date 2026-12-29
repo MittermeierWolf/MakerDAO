@@ -1,8 +1,10 @@
 // Runtime object-state bridge tests: template metadata, health/dead state,
 // geometric perception and saved group hostility.
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "dao/content/plot_table.hpp"
 #include "dao/content/savegame.hpp"
 #include "dao/world/area_objects.hpp"
 #include "dao/world/script_runner.hpp"
@@ -72,6 +74,37 @@ void test_runtime_fields_health_and_perception() {
   CHECK((objects[1].perceived == std::set<std::string>{"c", "d", "e"}));
 }
 
+void test_dispatched_plot_flag_event_sets_named_flag() {
+  auto table = std::make_shared<dao::content::PlotTable>();
+  dao::content::PlotDefinition definition;
+  definition.guid = "abc";
+  definition.resref = "testplot";
+  dao::content::PlotFlagDefinition flag;
+  flag.flag_id = 5;
+  flag.name = "FLAG";
+  definition.flags.push_back(flag);
+  table->entries["abc"] = definition;
+  table->by_resref["testplot"] = "abc";
+  dao::content::PlotState plots(table);
+
+  dao::content::DispatchedEvent event;
+  event.event_id = 27;
+  event.object_tag = "PLAYER";
+  event.target_tag = "PLAYER";
+  event.param1 = 1;
+  event.param2 = 1;
+  event.string1 = "testplot";
+  event.string2 = "FLAG";
+  event.event_type = "xE";
+  CHECK(dao::world::apply_plot_flag_event(plots, event));
+  CHECK(plots.get_flag("abc", 5));
+  event.param2 = 0;
+  CHECK(dao::world::apply_plot_flag_event(plots, event));
+  CHECK(!plots.get_flag("abc", 5));
+  event.string2 = "NOT_DECLARED";
+  CHECK(!dao::world::apply_plot_flag_event(plots, event));
+}
+
 void test_saved_group_hostility_seeds_vm_state() {
   SaveGame save;
   save.group_hostilities = {{1, {0}}, {2, {1}}};
@@ -89,6 +122,7 @@ void test_saved_group_hostility_seeds_vm_state() {
 int main() {
   return dao::test::run("script-runner", [] {
     test_runtime_fields_health_and_perception();
+    test_dispatched_plot_flag_event_sets_named_flag();
     test_saved_group_hostility_seeds_vm_state();
   });
 }

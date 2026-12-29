@@ -47,11 +47,12 @@ void replace_all_tokens(std::string& text, std::string_view token, std::string_v
   }
 }
 
-std::string resolve_journal_tokens(std::string text, std::string_view player_name) {
+std::string resolve_journal_tokens(std::string text, std::string_view player_name,
+                                   std::string_view dog_name) {
   const std::string player = display_player_name(player_name);
   replace_all_tokens(text, "<FirstName/>", player);
   replace_all_tokens(text, "<CurrentCharacterName/>", player);
-  replace_all_tokens(text, "<DogName/>", "Dog");
+  replace_all_tokens(text, "<DogName/>", dog_name.empty() ? std::string_view("Dog") : dog_name);
   return text;
 }
 
@@ -535,14 +536,17 @@ void build_journal_menu_state(dao::ui::JournalMenuState& state,
     build_content_tab(state, *input.content_catalog, input.texts);
   }
   // Talk-table name tokens (<FirstName/>, <CurrentCharacterName/>, <DogName/>)
-  // are substituted in every journal list label/title/description. The dog's
-  // in-game name is always "Dog" in Origins; an empty hero name falls back to
-  // "Player", while non-ASCII names are rendered through the UTF-8 glyph atlas.
+  // are substituted in every journal list label/title/description. <DogName/>
+  // uses the scripted party dog name (CCParty::dogName), falling back to "Dog"
+  // before the naming popup; an empty hero name falls back to "Player".
   for (std::size_t tab = 0; tab < dao::ui::kJournalTabCount; ++tab) {
     for (auto& row : state.lists[tab]) {
-      row.label = resolve_journal_tokens(std::move(row.label), input.player_name);
-      row.title = resolve_journal_tokens(std::move(row.title), input.player_name);
-      row.description = resolve_journal_tokens(std::move(row.description), input.player_name);
+      row.label =
+          resolve_journal_tokens(std::move(row.label), input.player_name, input.dog_name);
+      row.title =
+          resolve_journal_tokens(std::move(row.title), input.player_name, input.dog_name);
+      row.description =
+          resolve_journal_tokens(std::move(row.description), input.player_name, input.dog_name);
     }
   }
   state.tab = dao::ui::JournalTab::CurrentQuests;
@@ -559,6 +563,7 @@ void journal_open(JournalMenuOpsState& ops) {
   input.loaded_save = &ops.loaded_save;
   input.content_catalog = ops.content_catalog;
   input.player_name = ops.player_name;
+  input.dog_name = ops.dog_name;
   const TalkTexts* texts = nullptr;
   if (ops.load_texts) {
     texts = &ops.load_texts();

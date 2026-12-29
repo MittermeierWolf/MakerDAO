@@ -270,12 +270,14 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
         state.module_name != nullptr ? *state.module_name : std::string();
     auto* variables = state.module_variables;
     const auto* manager_ptr = &manager;
-    const auto* script_objects = state.script_objects;
+    auto* script_objects = state.script_objects;
     auto* script_state = state.script_state;
+    auto* script_requests = state.script_requests;
     std::weak_ptr<dao::content::PlotState> weak_state = plot_state;
     plot_state->plot_script_hook = [weak_state, manager_ptr, module_name, variables, script_objects,
-                                    script_state](const dao::content::PlotDefinition& definition,
-                                                  std::int32_t flag, bool value, bool old_value) {
+                                    script_state, script_requests](
+                                       const dao::content::PlotDefinition& definition,
+                                       std::int32_t flag, bool value, bool old_value) {
       const auto state_ptr = weak_state.lock();
       if (!state_ptr) {
         return;
@@ -294,6 +296,41 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
       const auto report = dao::world::run_plot_flag_script(
           *manager_ptr, definition.script, module_name, "PLAYER", state_ptr, *variables, definition,
           flag, value, old_value, std::move(area_objects), script_state);
+      if (script_objects != nullptr && !report.objects.empty()) {
+        *script_objects = report.objects;
+      }
+      if (script_requests != nullptr) {
+        script_requests->append(report.result);
+      }
+      for (const auto& dispatched : report.result.dispatched) {
+        if (dispatched.event_id == 27) {
+          bool self_flag_event = false;
+          if (lower_text(dispatched.string1) == lower_text(definition.resref) ||
+              lower_text(dispatched.string1) == lower_text(definition.guid)) {
+            for (const auto& declared_flag : definition.flags) {
+              if (declared_flag.flag_id == flag &&
+                  lower_text(declared_flag.name) == lower_text(dispatched.string2) &&
+                  (dispatched.param2 != 0) == value) {
+                self_flag_event = true;
+                break;
+              }
+            }
+          }
+          if (self_flag_event) {
+            std::printf("plot event: %s %s -> %d (current flag, stored by outer set)\n",
+                        dispatched.string1.c_str(), dispatched.string2.c_str(),
+                        dispatched.param2);
+            continue;
+          }
+          if (dao::world::apply_plot_flag_event(*state_ptr, dispatched)) {
+            std::printf("plot event: %s %s -> %d\n", dispatched.string1.c_str(),
+                        dispatched.string2.c_str(), dispatched.param2);
+          } else {
+            std::printf("plot event: unresolved %s %s (%s)\n", dispatched.string1.c_str(),
+                        dispatched.string2.c_str(), dispatched.event_type.c_str());
+          }
+        }
+      }
       --depth;
       if (report.error.empty()) {
         std::printf("plot script: %s[%d]=%d instructions %zu halted %s writes %zu\n",

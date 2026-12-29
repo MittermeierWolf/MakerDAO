@@ -1,11 +1,13 @@
 #include "dao/world/script_runner.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -59,6 +61,51 @@ void refresh_perception(std::vector<content::ObjectState>& objects) {
 
 }  // namespace
 
+namespace {
+thread_local std::set<std::pair<std::string, std::int32_t>> active_plot_scripts;
+}
+
+bool apply_plot_flag_event(content::PlotState& plots, const content::DispatchedEvent& event) {
+  if (event.event_id != 27 || event.string1.empty() || event.string2.empty()) {
+    return false;
+  }
+  const content::PlotDefinition* definition = plots.table().find_resref(event.string1);
+  if (definition == nullptr) {
+    definition = plots.table().find_guid(event.string1);
+  }
+  if (definition == nullptr) {
+    return false;
+  }
+  std::string wanted = event.string2;
+  std::transform(wanted.begin(), wanted.end(), wanted.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  for (const auto& flag : definition->flags) {
+    std::string name = flag.name;
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (name == wanted) {
+      const bool value = event.param2 != 0;
+      // A plot script commonly emits EVENT_TYPE_SET_PLOT for the flag that
+      // just ran it.  PlotManager::SetPlotFlag still runs the script for the
+      // same value, but event 27 is queued (not recursive); in this runtime
+      // applying an unchanged value immediately would recurse until the depth
+      // guard fires, so treat it as already satisfied instead.
+      if (plots.get_flag(definition->guid, flag.flag_id) == value) {
+        return true;
+      }
+      std::string guid_key = definition->guid;
+      std::transform(guid_key.begin(), guid_key.end(), guid_key.begin(),
+                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      if (active_plot_scripts.contains({guid_key, flag.flag_id})) {
+        // The outer SetPlotFlag will store this value after the script returns.
+        return true;
+      }
+      return plots.set_flag(definition->guid, flag.flag_id, value);
+    }
+  }
+  return false;
+}
+
 ScriptRunReport run_named_script(const content::ResourceManager& manager,
                                  std::string_view script_name, content::GameState& state,
                                  std::map<std::string, content::VariableValue> variables,
@@ -98,6 +145,7 @@ ScriptRunReport run_named_script(const content::ResourceManager& manager,
       report.result.halted = "error";
       report.error = error.what();
     }
+    report.objects = machine.updated_object_list();
     for (const auto& dispatched : report.result.dispatched) {
       if (dispatched.event_type == "command_start_conversation" && !dispatched.target_tag.empty()) {
         report.result.conversations.push_back(
@@ -106,6 +154,7 @@ ScriptRunReport run_named_script(const content::ResourceManager& manager,
     }
     state.module_variables = machine.state().module_variables;
     state.followers = machine.state().followers;
+    state.dog_name = machine.state().dog_name;
     state.group_hostility = machine.state().group_hostility;
     state.conversation_ambient = machine.state().conversation_ambient;
     state.conversation_parameter = machine.state().conversation_parameter;
@@ -361,8 +410,13 @@ ScriptRunReport run_plot_flag_script(
   event.integers[3] = old_value ? 1 : 0;
   event.integers[4] = flag > 127 ? 1 : 0;
   event.integers[5] = definition.entry_type;
+  std::string active_key = definition.guid;
+  std::transform(active_key.begin(), active_key.end(), active_key.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  active_plot_scripts.insert({active_key, flag});
   ScriptRunReport report = run_named_script(manager, script_name, state, {}, creator, {},
                                             std::move(event), std::move(area_objects));
+  active_plot_scripts.erase({active_key, flag});
   module_variables = state.module_variables;
   if (runtime_state != nullptr) {
     *runtime_state = state;
