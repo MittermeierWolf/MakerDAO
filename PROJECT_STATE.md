@@ -16,7 +16,7 @@ placed speaker's dialogue, and script-driven followers join the active party and
 follow the hero in the area (`PlotState.followers`). Saves are portable under
 `<repo>/saves`.
 
-Recent milestone (phases 89–122): runtime script state, template health and
+Recent milestone (phases 89–123): runtime script state, template health and
 hostility, formation tables and controlled-member switching (`F1`–`F4`),
 nav-pathed former-hero following, provisional melee targeting/contact combat,
 the Highever larder cook/servant/dog-sniff hooks, state-clip door animation,
@@ -65,8 +65,11 @@ from the ARE/save `Active` flag so hidden rats stay invisible until
 activated. Phase 122 fixed the partial-channel `bdmg` hit reaction T-pose by
 layering overlay channels onto the locomotion pose, and added
 direct-steering/stuck fallbacks so active hostiles cannot freeze when their
-nav route is missing or blocked.
-`515 passed, 18 skipped` Python tests; 51/51 ctest.
+nav route is missing or blocked. Phase 123 resolves weapon sockets from
+bitm_base/weaponparts.gda, plays the tree's enter/exit draw-sheathe clips with
+their Equip/Unequip .evt events switching back/hip <-> hand nodes, and keeps
+drawn weapons gripped by the ready/attack finger pose.
+`515 passed, 19 skipped` Python tests; 51/51 ctest.
 The larder dog quest now completes end to end (phase 111): cook agreement
 moves the servants through the scripted command queue and chore animations,
 the pantry door locks, the dog-name popup runs through `sp_module` event 76
@@ -88,14 +91,16 @@ implementation checklist are documented in
 `docs/native/phase-119-line-of-sight.md`,
 `docs/native/phase-120-larder-rat-aggro-regression.md`,
 `docs/native/phase-121-hover-targeting-and-creature-visibility.md`,
-`docs/native/phase-122-hit-reaction-overlay-and-chase-fallback.md` and
+`docs/native/phase-122-hit-reaction-overlay-and-chase-fallback.md`,
+`docs/native/phase-123-weapon-sheathe-and-grip.md` and
 `docs/reverse-engineering/phase-113-combat-equipment-animations.md`,
 `docs/reverse-engineering/phase-114-hostile-ai-chase.md`,
 `docs/reverse-engineering/phase-117-hit-reaction-overlay.md`,
 `docs/reverse-engineering/phase-118-attack-impact-timing.md`,
 `docs/reverse-engineering/phase-119-line-of-sight.md`,
 `docs/reverse-engineering/phase-121-hover-targeting-and-creature-visibility.md`,
-`docs/reverse-engineering/phase-122-partial-overlay-and-chase-fallback.md`
+`docs/reverse-engineering/phase-122-partial-overlay-and-chase-fallback.md`,
+`docs/reverse-engineering/phase-123-weapon-sheathe-and-grip.md`
 (one-shot start gate
 `DestroyObject`, removed-companion body cleanup, door action-result states;
 gameplay weapons, attack/death clips, hostile chase, follower swings,
@@ -111,7 +116,7 @@ Completed phase narratives and the full historical state were moved to
 - Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 51/51 (~0.9 s, includes `journal-menu`, `options-menu`, `party-formation`, `script-runner`).
 - Frame time (2026-12-27, phase 100): 1920x1080 Vulkan present ~7.5–8.5 ms/frame (vsync-limited ~120–133 fps) in `bhn100ar_castle_cousland` intro cut and `den360ar_slaver_compound` walking; host work ~1 ms walking (tavern) and ~2 ms walking (41 actors) after caching animation channel maps/inverse bind poses, removing the duplicate cut-body setup and per-item character lighting, and reusing dynamic HUD GPU buffers. Details `docs/native/phase-100-host-frame-time.md`.
 - Lighting (2026-12-27, phase 101): level and character draws now run the original Static1/Ch1 per-pixel model — room `_ll` point lights with exact `cos²(0.5π·d/reach)` falloff, per-room ambient, baked lightmap RGB + alpha-masked static lights, `.mao` normal maps (DXT5nm) and specular masks, Blinn specular with `mml_vFalloffParams`, display gamma/grade, ARL `AtmoData` fog, and `_lc` character lighting with room fill. Batches split per (material, room, lightmap atlas) with shared `MaterialResources`; Vulkan texture descriptors grew to five samplers; `bhn100ar` cold load ~5.8 s / ~1.33 GB RSS for 191 materials; 1080p present remains vsync-bound (~8 ms) and steady-state `DAO_DRAW_PROFILE` host draw is static ~0.25 ms / actor ~0.51 ms in `den360ar_slaver_compound`. Details `docs/native/phase-101-lighting-parity.md`.
-- Python oracle: `.venv/bin/pytest -q`: 515 passed, 18 skipped (~6.5 s).
+- Python oracle: `.venv/bin/pytest -q`: 515 passed, 19 skipped (~6.5 s).
 - Main HUD (2026-12-28, phase 109): `hud profile: draw_hud 0.03 ms` average per
   frame in `arl100ar_redcliffe_village` 1920x1080 walk (130 frames, dummy SDL);
   static HUD quad rebuilds only on state-signature changes, minimap fan/wedge
@@ -364,7 +369,8 @@ pause menu) and remain documented in the phase files.
    reactions; phase 118 `.evt` attack-impact timing; phase 120 reverted the
    phase 119 LOS gating after the larder rat standstill regression; phase 122
    fixed partial-channel hit reaction overlay and added hostile chase
-   direct/stuck fallbacks): replace
+   direct/stuck fallbacks; phase 123 added weaponpart socket resolution,
+   sheathed/drawn node switching with enter/exit events and grip poses): replace
    provisional contact damage/health with engine weapon/defense formulas and
    saved player stats, line-of-sight/room perception, per-hostile collision
    capsules, combat-mode UI health bars and script VM combat state, then
@@ -452,7 +458,8 @@ and next checks. Additional open items:
   resolves hits at the attack clip's `.evt` event id 1 time; phase 120 reverts
   the phase 119 LOS gates after the larder rat standstill regression; phase
   122 layers partial-channel `bdmg` hit reactions over locomotion and adds
-  hostile chase direct/stuck fallbacks. Still
+  hostile chase direct/stuck fallbacks; phase 123 sheathes/draws weapons via
+  weaponparts.gda sockets and enter/exit equip events. Still
   open: engine weapon/defense damage and attack rolls, miss/evade/block
   results, saved player health, combat UI and script VM combat state,
   followed by a true parallel upper-body overlay layer, follower target

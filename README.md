@@ -61,9 +61,11 @@ hound and guards are bound automatically.
   the combat-ready drawn-weapon stance, hit reactions, `.evt` attack-impact
   timing and accurate per-model creature hover/click picking with hidden
   inactive / dead-name cleanup are playable in progress; partial-channel hit
-  reactions layer over locomotion, and stuck/no-route hostiles fall back to
-  direct steering (engine damage formulas, line-of-sight/room perception and
-  the post-sniff dog naming/follower steps remain open).
+  reactions layer over locomotion, stuck/no-route hostiles fall back to direct
+  steering, and equipped weapons sit sheathed on back/hip out of combat and
+  draw into closed-hand sockets with the tree's enter/exit clips and equip
+  events (engine damage formulas, line-of-sight/room perception and the
+  post-sniff dog naming/follower steps remain open).
 - Python format readers and digest validators that keep the C++ runtime in
   lockstep with the oracle.
 

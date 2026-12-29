@@ -21,6 +21,15 @@ struct ItemDefRow {
   /// ``10011``: equippable slot bitmask (``1 << INVENTORY_SLOT_*``;
   /// 1 = main hand, 2 = offhand, 16 = chest, ...).
   int equippable_slots = 0;
+  /// ``10012``-``10015``: ``weaponparts.gda`` attachment rows for the main and
+  /// offhand slots, sheathed and drawn. ``0`` means unattached/invalid.
+  int main_sheathed = 0;
+  int off_sheathed = 0;
+  int main_drawn = 0;
+  int off_drawn = 0;
+  /// ``10017``: weapon attach offset (used only for ``use_offset`` attachment
+  /// rows, i.e. back/sheath sockets).
+  float attach_offset = 0.0F;
   /// ``10026``: per-weapon animation tree (``Bow.anb``, ``Staff.anb``),
   /// empty for melee weapons.
   std::string anim_tree;

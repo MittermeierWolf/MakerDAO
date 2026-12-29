@@ -31,8 +31,9 @@ namespace {
   }
 }
 
-[[nodiscard]] double clip_impact_time(const ResourceManager& manager,
-                                      const std::string& clip_name) {
+[[nodiscard]] double clip_event_time(const ResourceManager& manager,
+                                     const std::string& clip_name,
+                                     std::int32_t event_id) {
   if (clip_name.empty()) {
     return -1.0;
   }
@@ -51,10 +52,20 @@ namespace {
     const auto payload = dao::content::read_entry_payload(
         manager.root() / resolution.winner->container, resolution.winner->name);
     const auto events = dao::world::parse_evt(payload, evt_name);
-    return dao::world::attack_impact_time(events);
+    for (const auto& event : events.events) {
+      if (event.id == event_id) {
+        return event.time;
+      }
+    }
+    return -1.0;
   } catch (const std::exception&) {
     return -1.0;
   }
+}
+
+[[nodiscard]] double clip_impact_time(const ResourceManager& manager,
+                                      const std::string& clip_name) {
+  return clip_event_time(manager, clip_name, 1);
 }
 
 [[nodiscard]] int attack_variant_index(std::string_view name) {
@@ -71,6 +82,8 @@ namespace {
 
 struct TreeClips {
   const dao::world::Animation* ready = nullptr;
+  const dao::world::Animation* enter = nullptr;
+  const dao::world::Animation* exit = nullptr;
   const dao::world::Animation* die = nullptr;
   const dao::world::Animation* die_loop = nullptr;
   const dao::world::Animation* walk = nullptr;
@@ -104,6 +117,10 @@ struct TreeClips {
     const std::string name = lower_text(node.name);
     if (name == "pause" && result.ready == nullptr) {
       result.ready = cached_clip(manager, cache, node.clip);
+    } else if ((name == "enter" || name == "unarmed_enter") && result.enter == nullptr) {
+      result.enter = cached_clip(manager, cache, node.clip);
+    } else if ((name == "exit" || name == "unarmed_exit") && result.exit == nullptr) {
+      result.exit = cached_clip(manager, cache, node.clip);
     } else if (name == "die" && result.die == nullptr) {
       result.die = cached_clip(manager, cache, node.clip);
     } else if (name == "dieloop" && result.die_loop == nullptr) {
@@ -136,6 +153,16 @@ CombatAnimSet load_combat_anim_set(const ResourceManager& manager,
   set.tree_name = tree_name;
   const TreeClips primary = read_tree(manager, cache, tree_name);
   set.ready = primary.ready;
+  set.enter = primary.enter;
+  set.exit = primary.exit;
+  if (set.enter != nullptr) {
+    set.enter_main_time = clip_event_time(manager, set.enter->name, 3);
+    set.enter_off_time = clip_event_time(manager, set.enter->name, 4);
+  }
+  if (set.exit != nullptr) {
+    set.exit_main_time = clip_event_time(manager, set.exit->name, 5);
+    set.exit_off_time = clip_event_time(manager, set.exit->name, 6);
+  }
   set.die = primary.die;
   set.die_loop = primary.die_loop;
   for (const auto& [variant, clip] : primary.attacks) {

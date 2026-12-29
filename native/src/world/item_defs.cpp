@@ -12,6 +12,11 @@ constexpr std::uint32_t kRowListField = 10003;
 constexpr std::uint32_t kRowIdField = 10005;
 constexpr std::uint32_t kRowNameField = 10006;
 constexpr std::uint32_t kEquippableSlotsField = 10011;
+constexpr std::uint32_t kMainSheathedField = 10012;
+constexpr std::uint32_t kOffSheathedField = 10013;
+constexpr std::uint32_t kMainDrawnField = 10014;
+constexpr std::uint32_t kOffDrawnField = 10015;
+constexpr std::uint32_t kAttachOffsetField = 10017;
 constexpr std::uint32_t kAnimTreeField = 10026;
 constexpr std::uint32_t kAnimOverlayField = 10027;
 constexpr std::uint32_t kCategoryField = 10034;
@@ -37,6 +42,14 @@ constexpr std::uint32_t kCategoryField = 10034;
     return std::nullopt;
   }
   return static_cast<int>(field->value.integer);
+}
+
+[[nodiscard]] float float_field(const gff4::Struct4& row, std::uint32_t label) {
+  const auto* field = row.get(label);
+  if (field == nullptr || field->value.kind != gff4::ValueKind::number) {
+    return 0.0F;
+  }
+  return static_cast<float>(field->value.number);
 }
 
 }  // namespace
@@ -72,12 +85,17 @@ ItemDefs ItemDefs::parse(std::span<const std::byte> data, std::string_view sourc
       continue;
     }
     parsed.push_back(ItemDefRow{
-        *base_item,
-        text_field(*entry.structure, kRowNameField),
-        int_field(*entry.structure, kEquippableSlotsField).value_or(0),
-        text_field(*entry.structure, kAnimTreeField),
-        text_field(*entry.structure, kAnimOverlayField),
-        text_field(*entry.structure, kCategoryField)});
+        .base_item = *base_item,
+        .name = text_field(*entry.structure, kRowNameField),
+        .equippable_slots = int_field(*entry.structure, kEquippableSlotsField).value_or(0),
+        .main_sheathed = int_field(*entry.structure, kMainSheathedField).value_or(0),
+        .off_sheathed = int_field(*entry.structure, kOffSheathedField).value_or(0),
+        .main_drawn = int_field(*entry.structure, kMainDrawnField).value_or(0),
+        .off_drawn = int_field(*entry.structure, kOffDrawnField).value_or(0),
+        .attach_offset = float_field(*entry.structure, kAttachOffsetField),
+        .anim_tree = text_field(*entry.structure, kAnimTreeField),
+        .anim_overlay = text_field(*entry.structure, kAnimOverlayField),
+        .category = text_field(*entry.structure, kCategoryField)});
   }
   return ItemDefs(std::move(parsed));
 }

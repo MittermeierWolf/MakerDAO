@@ -444,6 +444,15 @@ void run_interactive_event_loop(Context& ctx) {
     bool target_is_controlled = false;
   };
   std::vector<PendingAttack> pending_attacks;
+  /// Gameplay weapon draw/sheath animation progress per equipment owner
+  /// (player body or an area ActorBody). phase: 0 sheathed, 1 drawing,
+  /// 2 drawn, 3 sheathing.
+  struct WeaponDrawState {
+    int phase = 0;
+    bool main_drawn = false;
+    bool off_drawn = false;
+  };
+  std::map<const void*, WeaponDrawState> weapon_draw_states;
 
   // Combat animation sets are loaded once per distinct tree pair from the
   // appearance/weapon `.anb` blend trees (OW/WS/TW/DW, Bow/Staff, c_RODENTa_cbt),
@@ -4957,6 +4966,188 @@ void run_interactive_event_loop(Context& ctx) {
                 cooldown = std::max(1.5, attack_anim.clip_length);
                 pending_attacks.push_back(PendingAttack{attack_anim.impact_time, attacker_tag,
                                                         controlled_name(), 1, true});
+              }
+            }
+            // Weapon draw/sheath animations and socket switching. The weapon
+            // tree's enter/exit clips carry Equip Right/Left (event ids 3/4)
+            // and Unequip Right/Left (5/6) events; the model switches from
+            // its bitm_base sheathed node (back/hip) to the drawn hand node
+            // at the event time.
+            {
+              std::map<const void*, bool> handled_owners;
+              const bool equip_debug = std::getenv("DAO_COMBAT_DEBUG") != nullptr;
+              for (auto& weapon : ctx.animated_actors) {
+                if (!weapon || !weapon->equip_weapon_model) {
+                  continue;
+                }
+                const void* key =
+                    weapon->equip_weapon_owner_player
+                        ? static_cast<const void*>(&ctx.player_body)
+                        : static_cast<const void*>(weapon->equip_owner_body);
+                if (key == nullptr || handled_owners.find(key) != handled_owners.end()) {
+                  continue;
+                }
+                handled_owners.emplace(key, true);
+                PlayerBody* pb = weapon->equip_weapon_owner_player ? &ctx.player_body : nullptr;
+                ActorBody* ab = weapon->equip_weapon_owner_player ? nullptr : weapon->equip_owner_body;
+                if (pb != nullptr && !pb->active) {
+                  continue;
+                }
+                if (ab != nullptr && (!ab->actor_active || ab->dead)) {
+                  continue;
+                }
+                const bool desired_drawn =
+                    pb != nullptr ? pb->combat_stance : ab->combat_stance;
+                const CombatAnimSet* set =
+                    pb != nullptr
+                        ? combat_set_for(pb->combat_tree, pb->die_tree, {},
+                                         pb->overlay_tree)
+                        : combat_set_for(ab->combat_tree, ab->die_tree, ab->movement_tree,
+                                         ab->overlay_tree);
+                const dao::world::Animation* action_clip =
+                    pb != nullptr ? pb->action_clip : ab->action_clip;
+                const double action_time =
+                    pb != nullptr ? pb->action_time : ab->action_time;
+                const bool playing =
+                    pb != nullptr ? pb->action_playing() : ab->action_playing();
+                const std::string owner_label =
+                    pb != nullptr ? controlled_name() : lower_text(ab->source_tag);
+                WeaponDrawState& st = weapon_draw_states[key];
+                const auto start_action = [&](const dao::world::Animation* clip) {
+                  if (pb != nullptr) {
+                    pb->play_action_clip(clip, 1.0, false, false, false);
+                  } else {
+                    ab->play_action_clip(clip, 1.0, false, false, false);
+                  }
+                };
+                bool just_started = false;
+                if (st.phase == 0 && desired_drawn && !playing) {
+                  if (set != nullptr && set->enter != nullptr) {
+                    start_action(set->enter);
+                    st.phase = 1;
+                    just_started = true;
+                    if (equip_debug) {
+                      std::printf("equip: %s draws weapon clip=%s\n", owner_label.c_str(),
+                                  set->enter->name.c_str());
+                      std::fflush(stdout);
+                    }
+                  } else {
+                    st.main_drawn = true;
+                    st.off_drawn = true;
+                    st.phase = 2;
+                  }
+                } else if (st.phase == 0 && desired_drawn && playing) {
+                  // An attack/hit action started while still sheathed: don't
+                  // interrupt it, but put the weapon in the hand immediately.
+                  if (equip_debug) {
+                    std::printf("equip: %s busy action while sheathed; drawing immediately\n",
+                                owner_label.c_str());
+                    std::fflush(stdout);
+                  }
+                  st.main_drawn = true;
+                  st.off_drawn = true;
+                  st.phase = 2;
+                } else if (st.phase == 2 && !desired_drawn && !playing) {
+                  if (set != nullptr && set->exit != nullptr) {
+                    start_action(set->exit);
+                    st.phase = 3;
+                    just_started = true;
+                    if (equip_debug) {
+                      std::printf("equip: %s sheathes weapon clip=%s\n", owner_label.c_str(),
+                                  set->exit->name.c_str());
+                      std::fflush(stdout);
+                    }
+                  } else {
+                    st.main_drawn = false;
+                    st.off_drawn = false;
+                    st.phase = 0;
+                  }
+                }
+                if (just_started) {
+                  // The action started this tick; event timing is checked on
+                  // subsequent frames once advance_animation has advanced it.
+                } else if (st.phase == 1) {
+                  const bool enter_playing = set != nullptr && set->enter != nullptr &&
+                                             playing && action_clip == set->enter;
+                  if (enter_playing) {
+                    if (!st.main_drawn && set->enter_main_time >= 0.0 &&
+                        action_time >= set->enter_main_time) {
+                      st.main_drawn = true;
+                      if (equip_debug) {
+                        std::printf("equip: %s main weapon drawn t=%.2f\n", owner_label.c_str(),
+                                    action_time);
+                        std::fflush(stdout);
+                      }
+                    }
+                    if (!st.off_drawn && set->enter_off_time >= 0.0 &&
+                        action_time >= set->enter_off_time) {
+                      st.off_drawn = true;
+                      if (equip_debug) {
+                        std::printf("equip: %s offhand weapon drawn t=%.2f\n",
+                                    owner_label.c_str(), action_time);
+                        std::fflush(stdout);
+                      }
+                    }
+                  } else {
+                    if (equip_debug) {
+                      std::printf("equip: %s draw action ended/overridden (playing=%d)\n",
+                                  owner_label.c_str(), playing ? 1 : 0);
+                      std::fflush(stdout);
+                    }
+                    st.main_drawn = true;
+                    st.off_drawn = true;
+                    st.phase = 2;
+                  }
+                } else if (st.phase == 3) {
+                  const bool exit_playing = set != nullptr && set->exit != nullptr &&
+                                            playing && action_clip == set->exit;
+                  if (exit_playing) {
+                    if (st.main_drawn && set->exit_main_time >= 0.0 &&
+                        action_time >= set->exit_main_time) {
+                      st.main_drawn = false;
+                      if (equip_debug) {
+                        std::printf("equip: %s main weapon sheathed t=%.2f\n",
+                                    owner_label.c_str(), action_time);
+                        std::fflush(stdout);
+                      }
+                    }
+                    if (st.off_drawn && set->exit_off_time >= 0.0 &&
+                        action_time >= set->exit_off_time) {
+                      st.off_drawn = false;
+                      if (equip_debug) {
+                        std::printf("equip: %s offhand weapon sheathed t=%.2f\n",
+                                    owner_label.c_str(), action_time);
+                        std::fflush(stdout);
+                      }
+                    }
+                  } else {
+                    if (equip_debug) {
+                      std::printf("equip: %s sheathe action ended/overridden (playing=%d)\n",
+                                  owner_label.c_str(), playing ? 1 : 0);
+                      std::fflush(stdout);
+                    }
+                    st.main_drawn = false;
+                    st.off_drawn = false;
+                    st.phase = 0;
+                  }
+                }
+              }
+              for (auto& weapon : ctx.animated_actors) {
+                if (!weapon || !weapon->equip_weapon_model) {
+                  continue;
+                }
+                const void* key =
+                    weapon->equip_weapon_owner_player
+                        ? static_cast<const void*>(&ctx.player_body)
+                        : static_cast<const void*>(weapon->equip_owner_body);
+                const auto found = weapon_draw_states.find(key);
+                if (found == weapon_draw_states.end()) {
+                  continue;
+                }
+                const bool drawn = weapon->equip_weapon_slot == 0 ? found->second.main_drawn
+                                                                  : found->second.off_drawn;
+                weapon->equip_weapon_node = drawn ? weapon->equip_weapon_drawn_node
+                                                  : weapon->equip_weapon_sheathed_node;
               }
             }
           }

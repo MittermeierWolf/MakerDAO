@@ -437,11 +437,15 @@ namespace dao::viewer {
     std::string cut_weapon_node;
 
     /// Gameplay equipment weapon (not a cutscene actor): geometry attached to
-    /// the owning creature body's Prop01/Prop02 skeleton node each frame.
+    /// the owning creature body's hand/back skeleton node each frame. The
+    /// drawn/sheathed node names come from bitm_base + weaponparts.gda.
     bool equip_weapon_model = false;
     ActorBody* equip_owner_body = nullptr;  ///< area actor owner (null for player)
     bool equip_weapon_owner_player = false;
+    /// Currently active skeleton node (switches at equip/unequip events).
     std::string equip_weapon_node;
+    std::string equip_weapon_sheathed_node;
+    std::string equip_weapon_drawn_node;
     int equip_weapon_slot = 0;
 
     void set_combat_stance(bool enabled) {

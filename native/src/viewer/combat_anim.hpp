@@ -12,6 +12,16 @@ namespace dao::viewer {
 struct CombatAnimSet {
   std::string tree_name;
   const dao::world::Animation* ready = nullptr;   ///< tree node ``pause``
+  /// Weapon draw/sheath clips from the weapon tree (``enter``/``exit`` or
+  /// ``unarmed_enter``/``unarmed_exit``).
+  const dao::world::Animation* enter = nullptr;
+  const dao::world::Animation* exit = nullptr;
+  /// Equip/unequip animation event times (seconds into the clips): event ids
+  /// 3/5 = main hand, 4/6 = offhand; -1 when the event is absent.
+  double enter_main_time = -1.0;
+  double enter_off_time = -1.0;
+  double exit_main_time = -1.0;
+  double exit_off_time = -1.0;
   const dao::world::Animation* die = nullptr;     ///< ``die`` (combat or fallback)
   const dao::world::Animation* die_loop = nullptr;  ///< ``dieloop``
   /// Upper-body damage reaction from the appearance overlay tree (``bdmg``).

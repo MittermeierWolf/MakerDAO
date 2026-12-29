@@ -42,6 +42,13 @@ namespace {
   return set_value == nullptr || *set_value != 1;
 }
 
+/// Resolve a ``weaponparts.gda`` attachment row to its skeleton node name
+/// (cached across weapons; table loaded once).
+[[nodiscard]] std::string weapon_part_node(const ResourceManager& manager, int part_row) {
+  static std::map<int, std::string> part_names;
+  return resolve_cut_node_name(manager, part_names, part_row);
+}
+
 }  // namespace
 
 CombatLoadout resolve_combat_loadout(const ResourceManager& manager,
@@ -110,6 +117,17 @@ CombatLoadout resolve_combat_loadout(const ResourceManager& manager,
       item.category = def->category;
       item.anim_tree = def->anim_tree;
       item.anim_overlay = def->anim_overlay;
+      const int sheathed_row =
+          item.inventory_slot == 0 ? def->main_sheathed : def->off_sheathed;
+      const int drawn_row = item.inventory_slot == 0 ? def->main_drawn : def->off_drawn;
+      item.sheathed_node = weapon_part_node(manager, sheathed_row);
+      item.drawn_node = weapon_part_node(manager, drawn_row);
+    }
+    if (item.drawn_node.empty()) {
+      item.drawn_node = item.inventory_slot == 0 ? "Prop01" : "Prop02";
+    }
+    if (item.sheathed_node.empty()) {
+      item.sheathed_node = item.drawn_node;
     }
     if (item.inventory_slot == 0) {
       if (!main_hand) {
@@ -247,13 +265,16 @@ void spawn_equipped_weapons(const ResourceManager& manager, VariationTables& tab
     weapon->equip_weapon_model = true;
     weapon->equip_owner_body = owner_body;
     weapon->equip_weapon_owner_player = owner_is_player;
-    weapon->equip_weapon_node = item.inventory_slot == 0 ? "Prop01" : "Prop02";
+    weapon->equip_weapon_drawn_node = item.drawn_node;
+    weapon->equip_weapon_sheathed_node = item.sheathed_node;
+    weapon->equip_weapon_node = item.sheathed_node;
     weapon->equip_weapon_slot = item.inventory_slot;
     weapon->cut_actor_visible = false;
     const std::string owner_name =
         owner_body != nullptr ? owner_body->source_tag : std::string("player");
-    std::printf("equip weapon owner=%s slot=%d item=%s mesh=%s\n", owner_name.c_str(),
-                item.inventory_slot, item.item_resref.c_str(), mesh_name.c_str());
+    std::printf("equip weapon owner=%s slot=%d item=%s mesh=%s sheath=%s drawn=%s\n",
+                owner_name.c_str(), item.inventory_slot, item.item_resref.c_str(),
+                mesh_name.c_str(), item.sheathed_node.c_str(), item.drawn_node.c_str());
     animated_actors.push_back(std::move(weapon));
   }
 }

@@ -20,6 +20,10 @@ struct WeaponItem {
   std::string category;      ///< BITM 10034 (Melee/Ranged/Shield/Armor)
   std::string anim_tree;     ///< BITM 10026 (Bow.anb/Cbow.anb/Staff.anb)
   std::string anim_overlay;  ///< BITM 10027
+  /// Resolved skeleton attachment nodes (``weaponparts.gda`` rows via
+  /// bitm_base 10012-10015): hand socket when drawn, back/hip socket sheathed.
+  std::string sheathed_node;
+  std::string drawn_node;
 };
 
 struct CombatLoadout {
