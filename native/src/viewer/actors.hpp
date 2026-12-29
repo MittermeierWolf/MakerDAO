@@ -476,6 +476,9 @@ namespace dao::viewer {
     std::string die_tree;
     std::string movement_tree;
     std::string overlay_tree;
+    /// Appearance model height (``apr_base`` 10038/10039) used for eye-height
+    /// line-of-sight rays and posture checks.
+    double height = 1.8;
     /// Appearance movement speeds (``apr_base`` game/anim columns) for AI
     /// chase locomotion and clip playback rates.
     double walk_speed = 1.54;

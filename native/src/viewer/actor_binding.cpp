@@ -719,6 +719,11 @@ void bind_placed_creatures(ActorBindingState& state) {
         spawned_owner->movement_tree = loadout.movement_tree;
         spawned_owner->overlay_tree = loadout.overlay_tree;
         if (appearance != nullptr) {
+          if (appearance->height_male > 0.0) {
+            spawned_owner->height = appearance->height_male;
+          } else if (appearance->height_female > 0.0) {
+            spawned_owner->height = appearance->height_female;
+          }
           if (appearance->game_walk_speed > 0.0) {
             spawned_owner->walk_speed = appearance->game_walk_speed;
           }
