@@ -53,6 +53,17 @@ struct AreaObject {
   std::optional<std::int64_t> initial_state;
   std::optional<std::int64_t> room_id;
   std::optional<std::string> sound;
+  /// ARE SoundList presentation fields (also used by the ambient audio mixer).
+  double sound_volume_db = 0.0;
+  double sound_pitch = 0.0;
+  std::optional<double> sound_fade_in_ms;
+  std::optional<double> sound_fade_out_ms;
+  std::optional<double> sound_max_distance_mult;
+  double sound_cone_inside = 360.0;
+  double sound_cone_outside = 360.0;
+  double sound_cone_volume_db = 0.0;
+  std::optional<std::int64_t> sound_priority;
+  std::optional<bool> sound_occludable;
   std::optional<std::int64_t> group;
   /// Runtime creature health applied from a loaded save; nullopt when unknown.
   std::optional<std::int32_t> health;

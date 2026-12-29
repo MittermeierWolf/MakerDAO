@@ -97,5 +97,5 @@ def test_parity_runner_lists_checks() -> None:
         check=True,
     )
     lines = completed.stdout.strip().splitlines()
-    assert len(lines) == 46
+    assert len(lines) == 47
     assert any(line.startswith("gff3_hash\t") for line in lines)

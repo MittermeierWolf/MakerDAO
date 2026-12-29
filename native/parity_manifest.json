@@ -321,6 +321,22 @@
       "timeout": 600
     },
     {
+      "name": "fev_events",
+      "reader": "FEV decoded event -> wave table",
+      "mode": "paired",
+      "oracle": "compare_fev_events.py",
+      "native": "dao-fev-scan",
+      "args": [
+        "{root}",
+        "--events"
+      ],
+      "sample": "all loose .fev files",
+      "digest": "FNV-1a 64 event_table canonical bytes per file",
+      "counts": "events, waves, event digests, TOTAL events/waves",
+      "order": "loose-file order; exact stdout sequence with TOTAL line",
+      "timeout": 300
+    },
+    {
       "name": "fev_scan",
       "reader": "fev header/banks/categories",
       "mode": "paired",

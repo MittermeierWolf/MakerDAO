@@ -65,6 +65,17 @@ class AreaObject:
     room_id: int | None = None
     sound: str | None = None
     group: int | None = None
+    #: ARE SoundList presentation fields used by the ambient audio mixer.
+    sound_volume_db: float = 0.0
+    sound_pitch: float = 0.0
+    sound_fade_in_ms: float | None = None
+    sound_fade_out_ms: float | None = None
+    sound_max_distance_mult: float | None = None
+    sound_cone_inside: float = 360.0
+    sound_cone_outside: float = 360.0
+    sound_cone_volume_db: float = 0.0
+    sound_priority: int | None = None
+    sound_occludable: bool | None = None
     #: Trigger polygon vertices from ``Geometry``: offsets relative to
     #: ``position`` in local XY (Z is the vertex terrain height).
     geometry: tuple[tuple[float, float, float], ...] = ()
@@ -117,6 +128,9 @@ def _read_object(kind: str, struct: Struct3) -> AreaObject:
     initial_state = _number(struct, "InitialState")
     room_id = _number(struct, "RoomID1")
     group = _number(struct, "Group")
+    sound = _string(struct, "Sound")
+    priority = _number(struct, "Priority")
+    occludable = _number(struct, "Occludable")
     return AreaObject(
         kind=kind,
         template_resref=_string(struct, "TemplateResRef"),
@@ -126,8 +140,26 @@ def _read_object(kind: str, struct: Struct3) -> AreaObject:
         active=None if active is None else bool(active),
         initial_state=None if initial_state is None else int(initial_state),
         room_id=None if room_id is None else int(room_id),
-        sound=_string(struct, "Sound"),
+        sound=sound,
         group=None if group is None else int(group),
+        sound_volume_db=float(_number(struct, "Volume") or 0.0) if sound is not None else 0.0,
+        sound_pitch=float(_number(struct, "Pitch") or 0.0) if sound is not None else 0.0,
+        sound_fade_in_ms=_number(struct, "FadeIn") if sound is not None else None,
+        sound_fade_out_ms=_number(struct, "FadeOut") if sound is not None else None,
+        sound_max_distance_mult=(
+            _number(struct, "MaxDistanceMult") if sound is not None else None
+        ),
+        sound_cone_inside=(
+            float(_number(struct, "ConeInside") or 360.0) if sound is not None else 360.0
+        ),
+        sound_cone_outside=(
+            float(_number(struct, "ConeOutside") or 360.0) if sound is not None else 360.0
+        ),
+        sound_cone_volume_db=(
+            float(_number(struct, "ConeVolume") or 0.0) if sound is not None else 0.0
+        ),
+        sound_priority=None if priority is None or sound is None else int(priority),
+        sound_occludable=None if occludable is None or sound is None else bool(occludable),
         geometry=_geometry(struct),
     )
 

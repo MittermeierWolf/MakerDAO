@@ -4,6 +4,7 @@ namespace dao::viewer {
 
 void start_cut_voice_session(CutPlaybackBootState& state) {
   const bool cut_playback = state.cut_playback;
+  const bool interactive = state.interactive;
   const auto& cut_scene_data = state.cut_scene_data;
   const double cut_play_time = state.cut_play_time;
   const bool cut_subtitles = state.cut_subtitles;
@@ -15,14 +16,14 @@ void start_cut_voice_session(CutPlaybackBootState& state) {
   (void)cut_voice_pcm;
   (void)cut_voice_triggered;
   (void)facial_group;
-  if (cut_playback) {
+  if (cut_playback || interactive) {
     cut_audio = std::make_unique<VoiceAudioOutput>();
     if (!cut_audio->open()) {
-      std::printf("cut audio: no audio device, continuing silent\n");
+      std::printf("audio: no audio device, continuing silent\n");
       std::fflush(stdout);
       cut_audio.reset();
     } else {
-      std::printf("cut audio: SDL output 48000 Hz stereo, voice decode libavcodec\n");
+      std::printf("audio: SDL output 48000 Hz stereo, music/ambient/voice mixer\n");
       std::fflush(stdout);
     }
   }
@@ -35,7 +36,7 @@ void start_cut_voice_session(CutPlaybackBootState& state) {
           continue;
         }
         const auto [group, offset] = facial_group(track);
-        if (!group.empty() && track.start + offset <= cut_play_time) {
+        if (!group.empty() && track.start + offset < cut_play_time - 1e-6) {
           cut_voice_triggered.emplace(actor_index, track_index);
         }
       }

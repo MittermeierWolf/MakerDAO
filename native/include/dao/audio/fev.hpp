@@ -48,6 +48,36 @@ struct FevSoundEntry {
   std::uint32_t volume = 0;
 };
 
+/// One wave reference of a compiled event (from the decoded event table).
+struct FevEventWave {
+  std::string wave;
+  std::string bank;
+  std::uint32_t sample_index = 0;
+  std::uint32_t duration_ms = 0;
+  std::uint32_t volume = 100;
+};
+
+/// One event path and its wave references.
+struct FevEventRecord {
+  std::string path;
+  std::uint32_t flags = 0;
+  std::vector<FevEventWave> waves;
+};
+
+/// Decode the verified event -> wave table at the tail of a ``.fev``.
+///
+/// The event hierarchy itself remains opaque; its trailing event records are
+/// validated against the declared wave banks' sample tables (bank declared by
+/// the file, sample index pointing at the matching sample name). Returns the
+/// events in file order.
+[[nodiscard]] std::vector<FevEventRecord> extract_event_table(
+    std::span<const std::byte> data,
+    const std::vector<std::pair<std::string, std::vector<std::string>>>& banks);
+
+/// Canonical projection of the decoded event table, shared with Python.
+[[nodiscard]] std::vector<std::byte> event_table_bytes(
+    const std::vector<FevEventRecord>& events);
+
 class FevError : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;

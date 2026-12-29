@@ -1771,6 +1771,14 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     return make_int(0);
   }
   if (routine == kPlaySoundSet) {
+    DispatchedEvent event;
+    event.event_id = 0;
+    const Value object = argument(0);
+    event.object_tag =
+        object.kind == ValueKind::object ? object.object.tag : std::string();
+    event.param1 = static_cast<std::int32_t>(as_int(argument(1)));
+    event.event_type = "sound_set";
+    result_.dispatched.push_back(std::move(event));
     return make_int(0);
   }
   if (routine == kGetPlotEntryName || routine == kGetPlotResRef || routine == kGetPlotFlagName ||

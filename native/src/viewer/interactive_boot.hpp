@@ -13,6 +13,7 @@ namespace dao::viewer {
 
 struct CutPlaybackBootState {
   bool cut_playback = false;
+  bool interactive = false;
   const std::optional<dao::world::CutScene>& cut_scene_data;
   double cut_play_time = 0.0;
   bool cut_subtitles = false;

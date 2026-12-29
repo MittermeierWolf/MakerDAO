@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -288,6 +289,120 @@ std::size_t FevFile::category_count() const {
   };
   visit(visit, category);
   return count;
+}
+
+std::vector<FevEventRecord> extract_event_table(
+    std::span<const std::byte> data,
+    const std::vector<std::pair<std::string, std::vector<std::string>>>& banks) {
+  std::map<std::string, std::pair<std::string, std::vector<std::string>>> wanted;
+  for (const auto& [name, samples] : banks) {
+    if (samples.empty()) {
+      continue;
+    }
+    wanted.emplace(lower(name), std::make_pair(name, samples));
+  }
+  if (wanted.empty()) {
+    return {};
+  }
+  const FevFile file = read_fev(data);
+  const auto matches_wave = [](const std::string& wave, const std::string& sample) {
+    std::string wave_name = lower(basename_of(wave));
+    const std::string sample_name = lower(basename_of(sample));
+    if (wave_name == sample_name) {
+      return true;
+    }
+    if (wave_name.size() > 4 && wave_name.rfind(".wav") == wave_name.size() - 4) {
+      const std::string trimmed = wave_name.substr(0, wave_name.size() - 1) + ".wa";
+      if (trimmed == sample_name) {
+        return true;
+      }
+    }
+    return sample_name.size() >= 25 && wave_name.rfind(sample_name, 0) == 0;
+  };
+  std::vector<FevEventRecord> events;
+  std::string current_path;
+  bool have_event = false;
+  std::vector<FevEventWave> current_waves;
+
+  const std::size_t start =
+      data.size() > file.unparsed_bytes ? data.size() - file.unparsed_bytes : 0;
+  std::size_t cursor = start;
+  while (cursor + 4 < data.size()) {
+    std::string text;
+    std::size_t after = 0;
+    if (!read_prefixed(data, cursor, text, after, 300)) {
+      ++cursor;
+      continue;
+    }
+    if (!text.empty() && text[0] == '/') {
+      if (have_event && !current_waves.empty()) {
+        events.push_back(FevEventRecord{current_path, 0, std::move(current_waves)});
+        current_waves.clear();
+      }
+      current_path = std::move(text);
+      have_event = true;
+      cursor = after;
+      continue;
+    }
+    const std::string lowered = lower(text);
+    const bool is_wave = lowered.size() > 4 && lowered.rfind(".wav") == lowered.size() - 4;
+    if (have_event && is_wave) {
+      std::string bank_name;
+      std::size_t after_bank = 0;
+      if (read_prefixed(data, after, bank_name, after_bank, 200)) {
+        const auto found = wanted.find(lower(bank_name));
+        if (found != wanted.end() && after_bank + 8 <= data.size()) {
+          const auto read_u32_at = [&data](std::size_t offset) {
+            return static_cast<std::uint32_t>(
+                std::to_integer<unsigned char>(data[offset]) |
+                (std::to_integer<unsigned char>(data[offset + 1]) << 8) |
+                (std::to_integer<unsigned char>(data[offset + 2]) << 16) |
+                (static_cast<std::uint32_t>(std::to_integer<unsigned char>(data[offset + 3])) << 24));
+          };
+          const std::uint32_t sample_index = read_u32_at(after_bank);
+          const std::uint32_t duration = read_u32_at(after_bank + 4);
+          const auto& samples = found->second.second;
+          if (sample_index < samples.size() &&
+              matches_wave(text, samples[sample_index])) {
+            std::uint32_t volume = 100;
+            if (cursor >= 4) {
+              const std::uint32_t candidate = read_u32_at(cursor - 4);
+              if (candidate <= 10000) {
+                volume = candidate;
+              }
+            }
+            current_waves.push_back(FevEventWave{std::move(text), std::move(bank_name),
+                                                 sample_index, duration, volume});
+            cursor = after_bank + 8;
+            continue;
+          }
+        }
+      }
+    }
+    cursor = after > cursor ? after : cursor + 1;
+  }
+  if (have_event && !current_waves.empty()) {
+    events.push_back(FevEventRecord{std::move(current_path), 0, std::move(current_waves)});
+  }
+  return events;
+}
+
+std::vector<std::byte> event_table_bytes(const std::vector<FevEventRecord>& events) {
+  std::vector<std::byte> out;
+  append_u32(out, static_cast<std::uint32_t>(events.size()));
+  for (const auto& event : events) {
+    append_string(out, event.path);
+    append_u32(out, event.flags);
+    append_u32(out, static_cast<std::uint32_t>(event.waves.size()));
+    for (const auto& wave : event.waves) {
+      append_string(out, wave.wave);
+      append_string(out, wave.bank);
+      append_u32(out, wave.sample_index);
+      append_u32(out, wave.duration_ms);
+      append_u32(out, wave.volume);
+    }
+  }
+  return out;
 }
 
 FevFile read_fev(std::span<const std::byte> data) {

@@ -65,7 +65,7 @@ struct CutMovieOverlay {
     const auto selection = active_cut_movie(scene, t, root);
     if (!selection.has_value()) {
       if (audio != nullptr && audio_queued) {
-        audio->stop();
+        audio->stop_movie();
       }
       audio_checked = false;
       audio_queued = false;
@@ -79,7 +79,7 @@ struct CutMovieOverlay {
       const auto path = bink_movie_path(root, movie_name);
       if (!movie.open(path)) {
         if (audio != nullptr && audio_queued) {
-          audio->stop();
+          audio->stop_movie();
         }
         audio_checked = false;
         audio_queued = false;
@@ -92,7 +92,7 @@ struct CutMovieOverlay {
     if (local + 0.1 < last_local) {
       // Cutscene clock wrapped/restarted: replay the movie audio from 0.
       if (audio != nullptr && audio_queued) {
-        audio->stop();
+        audio->stop_movie();
       }
       audio_checked = false;
       audio_queued = false;
@@ -101,10 +101,26 @@ struct CutMovieOverlay {
       const auto path = bink_movie_path(root, movie_name);
       const auto pcm = decode_bink_audio(path);
       if (!pcm.empty()) {
-        audio->stop();
-        audio->enqueue(pcm);
-        audio_queued = true;
-        std::printf("cut movie %s audio frames=%zu\n", movie_name.c_str(), pcm.size() / 2);
+        int peak = 0;
+        for (const auto sample : pcm) {
+          peak = std::max(peak, std::abs(static_cast<int>(sample)));
+        }
+        if (peak > 4) {
+          audio->stop_movie();
+          audio->play_movie(pcm);
+          audio_queued = true;
+          std::printf("cut movie %s audio frames=%zu peak=%d\n", movie_name.c_str(),
+                      pcm.size() / 2, peak);
+          std::fflush(stdout);
+        } else {
+          // Shipped .bik tracks are measured silent; do not let them steal or
+          // mute the cut dialogue VO / area soundscape.
+          std::printf("cut movie %s audio silent frames=%zu peak=%d\n", movie_name.c_str(),
+                      pcm.size() / 2, peak);
+          std::fflush(stdout);
+        }
+      } else {
+        std::printf("cut movie %s audio decode failed\n", movie_name.c_str());
         std::fflush(stdout);
       }
       audio_checked = true;
@@ -159,7 +175,7 @@ struct CutMovieOverlay {
 
   void stop_audio(VoiceAudioOutput* audio) {
     if (audio != nullptr && audio_queued) {
-      audio->stop();
+      audio->stop_movie();
     }
     audio_queued = false;
     audio_checked = false;

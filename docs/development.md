@@ -207,6 +207,14 @@ native/build/dao-area-view "<root>" --area den360ar_slaver_compound --use den360
 # debug-only noclip: gated by --debug; N toggles flying through objects (--debug-noclip starts active)
 native/build/dao-area-view "<root>" --area den360ar_slaver_compound --interactive \
   --rooms --props --player player_placeholder_elf_m --waypoint den360wp_player --debug
+# live audio: debug mixer/triggers and optional raw 48 kHz stereo S16 dump
+SDL_AUDIODRIVER=dummy DAO_AUDIO_DEBUG=1 \
+  DAO_AUDIO_DUMP=native/build/scratch/audio.raw \
+  native/build/dao-area-view "<root>" --area bhn100ar_castle_cousland \
+  --interactive --rooms --props --player player_placeholder_elf_m \
+  --waypoint bhn000mn_pantry --frames 250 --width 80 --height 45
+ffmpeg -hide_banner -f s16le -ar 48000 -ac 2 \
+  -i native/build/scratch/audio.raw -af volumedetect -f null -
 ```
 
 Validators (exit non-zero on any divergence, including oracle/native row-count

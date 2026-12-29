@@ -3,9 +3,12 @@
 #include "viewer/support.hpp"
 #include "viewer/common.hpp"
 
-namespace dao::viewer {
-#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+namespace dao::ui {
+struct OptionsSettings;
+}
 
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+namespace dao::viewer {
 
 [[nodiscard]] std::filesystem::path find_voice_bank_path(const std::filesystem::path& root,
                                                         std::string_view project);
@@ -19,52 +22,61 @@ namespace dao::viewer {
 [[nodiscard]] std::optional<dao::audio::FsbBank> read_voice_bank(
     const std::filesystem::path& root, std::string_view project);
 
-struct VoiceAudioOutput {
-  SDL_AudioDeviceID device = 0;
+/// Real-time SDL mixer and soundscape owner for the viewer.
+///
+/// One 48 kHz stereo S16 SDL audio device mixes pre-decoded voices in a
+/// callback: cutscene dialogue lines and movie tracks, ARE ambient sound
+/// emitters, the area music theme and creature sound-set vocals. Voices are
+/// grouped into categories whose gains follow the Options menu; positional
+/// voices are attenuated and panned against the listener pose. The older
+/// single-queue `play`/`enqueue`/`stop` methods are kept as the conversation
+/// and movie slots so existing cutscene code stays unchanged.
+class VoiceAudioOutput {
+ public:
+  enum class Category : int {
+    Sfx = 0,
+    Ambient = 1,
+    Music = 2,
+    Voice = 3,
+    Movie = 4,
+    Ui = 5,
+  };
 
-  bool open(int rate = 48000) {
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
-      return false;
-    }
-    SDL_AudioSpec wanted{};
-    wanted.freq = rate;
-    wanted.format = AUDIO_S16SYS;
-    wanted.channels = 2;
-    wanted.samples = 1024;
-    device = SDL_OpenAudioDevice(nullptr, 0, &wanted, nullptr, 0);
-    if (device == 0) {
-      return false;
-    }
-    SDL_PauseAudioDevice(device, 0);
-    return true;
-  }
+  VoiceAudioOutput();
+  ~VoiceAudioOutput();
+  VoiceAudioOutput(const VoiceAudioOutput&) = delete;
+  VoiceAudioOutput& operator=(const VoiceAudioOutput&) = delete;
 
-  void play(const std::vector<std::int16_t>& pcm) {
-    if (device == 0 || pcm.empty()) {
-      return;
-    }
-    SDL_ClearQueuedAudio(device);
-    SDL_QueueAudio(device, pcm.data(), static_cast<Uint32>(pcm.size() * sizeof(std::int16_t)));
-  }
+  bool open(int rate = 48000);
+  [[nodiscard]] bool opened() const;
 
-  void enqueue(const std::vector<std::int16_t>& pcm) {
-    if (device == 0 || pcm.empty()) {
-      return;
-    }
-    SDL_QueueAudio(device, pcm.data(), static_cast<Uint32>(pcm.size() * sizeof(std::int16_t)));
-  }
+  /// Replace the current conversation/movie slot with a raw S16 stereo clip.
+  void play(const std::vector<std::int16_t>& pcm);
+  /// Queue one movie audio track on the movie slot (non-exclusive with voices).
+  void enqueue(const std::vector<std::int16_t>& pcm);
+  /// Stop the voice/movie/cut-sound slots; ambient emitters and music continue.
+  void stop();
+  void stop_movie();
+  void play_movie(const std::vector<std::int16_t>& pcm);
+  void stop_cut_sounds();
 
-  void stop() {
-    if (device != 0) {
-      SDL_ClearQueuedAudio(device);
-    }
-  }
+  /// Bind the loaded area's ambient sound objects, music preset and creature
+  /// sound sets. Called once per interactive area pass after the area loads.
+  void bind_area(const std::filesystem::path& root, ResourceManager& manager,
+                 const dao::world::AreaObjects& area,
+                 double listener_x, double listener_y, double listener_z,
+                 double right_x, double right_y, double right_z);
+  /// Advance ambient one-shots / creature vocals and update listener pose.
+  void update_soundscape(double dt, double listener_x, double listener_y, double listener_z,
+                         double right_x, double right_y, double right_z);
+  void play_cut_sound(const std::string& event_path, bool loop = false);
+  void play_creature_soundset(const std::string& soundset_name, const std::string& tag,
+                              int entry);
+  void apply_audio_options(const dao::ui::OptionsSettings& settings);
 
-  ~VoiceAudioOutput() {
-    if (device != 0) {
-      SDL_CloseAudioDevice(device);
-    }
-  }
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
 };
 
 

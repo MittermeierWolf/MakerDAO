@@ -82,6 +82,18 @@ namespace {
   object.initial_state = integer_field(value, "InitialState");
   object.room_id = integer_field(value, "RoomID1");
   object.sound = string_field(value, "Sound");
+  if (object.sound.has_value()) {
+    object.sound_volume_db = number_field(value, "Volume").value_or(0.0);
+    object.sound_pitch = number_field(value, "Pitch").value_or(0.0);
+    object.sound_fade_in_ms = number_field(value, "FadeIn");
+    object.sound_fade_out_ms = number_field(value, "FadeOut");
+    object.sound_max_distance_mult = number_field(value, "MaxDistanceMult");
+    object.sound_cone_inside = number_field(value, "ConeInside").value_or(360.0);
+    object.sound_cone_outside = number_field(value, "ConeOutside").value_or(360.0);
+    object.sound_cone_volume_db = number_field(value, "ConeVolume").value_or(0.0);
+    object.sound_priority = integer_field(value, "Priority");
+    object.sound_occludable = boolean_field(value, "Occludable");
+  }
   object.group = integer_field(value, "Group");
   // Placed rows carry their own TeamId override; an absent field inherits the
   // creature template's TeamId (rats in the larder use 1 and 25 in the ARE).

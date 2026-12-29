@@ -106,6 +106,57 @@ def build_sound_table(records: list[tuple[str, str, int, int, int]]) -> bytes:
     return table
 
 
+def build_event_section(events: list[tuple[str, list[tuple[str, str, int, int, int]]]]) -> bytes:
+    """Build the decoded event -> wave section (event path, then wave records)."""
+    tail = b""
+    for path, waves in events:
+        tail += make_string(path)
+        tail += struct.pack("<II", 0, len(waves))
+        for wave, bank, index, duration, volume in waves:
+            tail += struct.pack("<II", 0, volume)
+            tail += make_string(wave) + make_string(bank)
+            tail += struct.pack("<II", index, duration)
+    return tail
+
+
+def test_extracts_event_table_validated_by_bank_samples():
+    from dao_port.fev import event_table_bytes, extract_event_table
+
+    tail = build_event_section(
+        [
+            (
+                "/bark",
+                [
+                    ("bank/a.wav", "bank", 0, 1200, 100),
+                    ("bank/b.wav", "bank", 1, 2400, 80),
+                ],
+            ),
+            (
+                "/other",
+                [("bank/a.wav", "bank", 0, 1200, 100)],
+            ),
+        ]
+    )
+    payload = build_fev([("bank", 4, 2)], build_category("master", [])) + tail
+    events = extract_event_table(payload, {"bank": ["a.wav", "b.wav"]})
+    assert [event.path for event in events] == ["/bark", "/other"]
+    assert [wave.bank for wave in events[0].waves] == ["bank", "bank"]
+    assert [wave.sample_index for wave in events[0].waves] == [0, 1]
+    assert events[0].waves[1].duration_ms == 2400
+    assert events[0].waves[1].volume == 80
+    assert len(event_table_bytes(events)) > 0
+
+
+def test_event_table_rejects_wrong_sample_index():
+    from dao_port.fev import extract_event_table
+
+    tail = build_event_section(
+        [("/bark", [("bank/b.wav", "bank", 0, 1200, 100)])]
+    )
+    payload = build_fev([("bank", 4, 2)], build_category("master", [])) + tail
+    assert extract_event_table(payload, {"bank": ["a.wav", "b.wav"]}) == ()
+
+
 def test_extracts_wave_event_table_when_it_matches_the_bank():
     from dao_port.fev import extract_sound_table
 

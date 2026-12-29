@@ -71,6 +71,7 @@ class AreaTemplate:
     conversation: str | None
     dialog_resref: str | None
     event_script: str | None
+    sound_set: str | None = None
     rank: int | None = None
     group_id: int | None = None
     team_id: int | None = None
@@ -308,6 +309,7 @@ def read_area_template_bytes(
         conversation=_string(root, "Conversation"),
         dialog_resref=_string(root, "DialogResRef"),
         event_script=_string(root, "EventScript"),
+        sound_set=_string(root, "SoundSet"),
         rank=_int(root, "Rank"),
         group_id=_int(root, "GroupId"),
         team_id=_int(root, "TeamId"),

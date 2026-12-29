@@ -67,6 +67,7 @@ IS_STRING_EMPTY = 104
 GET_EVENT_STRING = 119
 SET_MUSIC_INTENSITY = 486
 GET_EVENT_OBJECT = 117
+PLAYSOUNDSET = 479
 GET_MODULE = 224
 GET_HERO = 502
 GET_PARTY_LEADER = 624
@@ -969,6 +970,18 @@ class Machine:
             index = int(arguments[1].data) if len(arguments) > 1 else 0
             values = dict(event.strings) if isinstance(event, GameEvent) else {}
             return _text(values.get(index, ""))
+        if routine == PLAYSOUNDSET:
+            # void PlaySoundSet(object oObject, int nSoundSet, float fVolume = 0):
+            # recorded for the audio layer; the host plays the creature sound set.
+            tag = ""
+            if arguments and arguments[0].kind == TYPE_OBJECT:
+                tag = str(getattr(arguments[0].data, "tag", "") or "")
+            sound_set = int(arguments[1].data) if len(arguments) > 1 else 0
+            self.result.dispatched.append(
+                DispatchedEvent(event_id=0, object_tag=tag, target_tag="",
+                                param1=sound_set, param2=0, string1="", string2="",
+                                event_type="sound_set"))
+            return _int(0)
         if routine == SET_MUSIC_INTENSITY:
             # void SetMusicIntensity(int nIntensity): recorded for the audio layer, not
             # simulated here.

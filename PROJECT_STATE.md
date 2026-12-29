@@ -378,6 +378,20 @@ pause menu) and remain documented in the phase files.
   `docs/reverse-engineering/phase-99-door-animation-and-dead-rats.md`,
   `docs/reverse-engineering/phase-110-larder-dog-quest-script-chain.md`.
 
+## Latest change — audio playback (phase 127)
+
+The viewer now plays live audio through one SDL mixer: ARE ambient emitters
+(5,229/5,313 active placed sounds resolved, 98.4 %), `MusicPreset` themes from
+`music.fev`, creature idle vocals (dog/house-cat sound sets; 23 `glo_dog` bark
+variants), cut-scene type-31 `ActionSound` events, and cut dialogue VO alongside
+silent pre-rendered `.bik` movies. Options Audio sliders drive category gains.
+Details: `docs/native/phase-127-audio-playback.md`,
+`docs/reverse-engineering/phase-127-fev-events-and-audio.md`.
+Validation: clean build, ctest 52/52, `pytest` 517 passed / 20 skipped,
+`fev_events` parity 2418/2418 matched (10,511 events / 90,168 waves), and
+headless audio dumps for `bhn100ar_castle_cousland`,
+`den360ar_slaver_compound` and `bhn100cs_intro.cut`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
@@ -413,6 +427,13 @@ pause menu) and remain documented in the phase files.
    bar/minimap) is in place since phase 109; remaining screens (Inventory,
    Character Record, Spells & Talents, Skills, Tactics, Party, area map)
    still need renderers.
+5. Audio fidelity follow-ups (phase 127 baseline in place): decode the FMOD
+   event graph/music state machine (`#music:` switches, ducking,
+   `SetMusicIntensity`, combat/death transitions), read sound-set GDA tables
+   (`sse_ss_dog*`, `playersoundsets.gda`) and honor `PlaySoundSet` ids/volume,
+   resolve the 84 remaining ambience placements (`amb_podsquish_em`,
+   `amb_rootcreak`, …), and add cones/occlusion/pitch/loop points plus
+   UI/combat/menu sound events (`gui.fsb`, weapon/impact events).
 
 Also update the README whenever features/controls change; keep this file short
 and point to phase docs for detail.
@@ -420,8 +441,9 @@ and point to phase docs for detail.
 ## Open divergences and known gaps
 
 Ledger: `docs/divergences.md` tracks the named open mismatches (`astest.ncs`,
-the Python oracle's missing `.mor` reader, FEV event decoding) with evidence
-and next checks. Additional open items:
+the Python oracle's missing `.mor` reader, FEV event decoding — now partial
+phase 127: event table decoded/parity-checked, FMOD graph/state machine open)
+with evidence and next checks. Additional open items:
 
 - Script VM: only the implemented routine subset runs; many engine functions
   raise `UnimplementedRoutine`. Script arrays now support indexed reads for

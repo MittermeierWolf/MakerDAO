@@ -45,18 +45,23 @@ covers, and the next check. By-design exclusions stay under "Not divergences".
 
 ## DIV-3 — FEV event decoding not implemented
 
-- **Status:** OPEN (not implemented; `.fev` metadata only).
-- **Evidence:** `PROJECT_STATE.md` "Blocked": `.fev` event decoding is not
-  implemented (FMOD event compiler metadata); `4,713/5,442` placed sounds
-  resolve without it. `docs/native/phase-44-cutscene-playback.md`: `_f` event
-  existence is currently approximated by FSB sample presence; FEV event
-  existence remains open.
-- **Current check:** `compare_fev_scan.py` / `dao-fev-scan` compare headers,
-  bank/category tables and canonical bytes only (`fev_scan` TOTAL 2418); no
-  event graph or placed-sound event resolution is compared.
-- **Next:** parse the `.fev` event/category/routing graph in the oracle and
-  native reader, resolve the remaining placed sounds and `_f` variants, and add
-  an event-resolution check to the manifest.
+- **Status:** PARTIALLY RESOLVED (phase 127). The event → wave table at the tail
+  of every FEV1 file is now decoded and validated against the declared wave
+  banks (`10,511` events / `90,168` waves over 2,417 files; `fev_events` parity
+  2418 rows, 0 mismatches). 5,229 / 5,313 active placed sounds resolve to events
+  (98.4 %); 84 remain unresolved (`amb_podsquish_em` 41, `amb_rootcreak` 34,
+  `sfx_wtrfall_lrgmd1_lp` 5, four singles). The FMOD event tree/routing above
+  the tail, music-state machine (`#music:`/`#duck:`/`SetMusicIntensity`), and
+  sound-set GDA entry semantics are still not decoded; ambient/music/creature
+  playback uses the event table with name/directory/bank matching.
+- **Evidence:** `docs/native/phase-127-audio-playback.md`,
+  `docs/reverse-engineering/phase-127-fev-events-and-audio.md`.
+- **Current check:** `fev_events` via `compare_fev_events.py` ↔
+  `dao-fev-scan --events`; existing `fev_scan` still compares headers/banks/
+  categories (TOTAL 2418). No oracle/native check yet exists for the viewer-only
+  sound resolver or mixer output.
+- **Next:** decode the FEV event graph/state machine and sound-set GDAs, add a
+  resolver parity check, and resolve the remaining 84 placements.
 
 ## Not divergences (by design)
 

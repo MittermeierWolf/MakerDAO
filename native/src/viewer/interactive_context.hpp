@@ -200,4 +200,5 @@
   X(193, hero_class) \
   X(194, current_character_name) \
   X(195, pending_script_requests) \
-  X(196, ambient_animations)
+  X(196, ambient_animations) \
+  X(197, apply_audio_settings)

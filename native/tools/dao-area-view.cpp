@@ -1181,6 +1181,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       std::unique_ptr<VoiceAudioOutput> cut_audio;
       std::map<std::string, std::vector<std::int16_t>> cut_voice_pcm;
       CutPlaybackBootState cut_boot_state{.cut_playback = cut_playback,
+                                          .interactive = interactive,
                                           .cut_scene_data = cut_scene_data,
                                           .cut_play_time = cut_play_time,
                                           .cut_subtitles = cut_subtitles,
@@ -1189,6 +1190,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                           .cut_audio = cut_audio,
                                           .cut_voice_pcm = cut_voice_pcm};
       start_cut_voice_session(cut_boot_state);
+      if (cut_audio) {
+        dao::ui::OptionsSettings audio_options;
+        const auto documents = documents_root.empty() ? dao::content::portable_documents_root()
+                                                     : std::filesystem::path(documents_root);
+        (void)dao::ui::load_options_settings(documents, audio_options);
+        cut_audio->apply_audio_options(audio_options);
+        cut_audio->bind_area(root, manager, area, player_x, player_y, player_z,
+                             std::cos(cam_yaw), -std::sin(cam_yaw), 0.0);
+      }
 #else
       (void)cut_voice_triggered;
 #endif
@@ -1999,6 +2009,13 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           }
         }
         ui_dirty = true;
+      };
+      const auto apply_audio_settings = [&](const dao::ui::OptionsSettings& settings) {
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+        if (cut_audio) {
+          cut_audio->apply_audio_options(settings);
+        }
+#endif
       };
     // Context for the extracted interactive event loop: references to the
     // orchestration state owned by run_area_view.

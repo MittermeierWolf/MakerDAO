@@ -1292,6 +1292,15 @@ void run_interactive_event_loop(Context& ctx) {
                       dispatched.string1.c_str());
           std::fflush(stdout);
         }
+      } else if (dispatched.event_type == "sound_set") {
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+        if (ctx.cut_audio != nullptr && !dispatched.object_tag.empty()) {
+          ctx.cut_audio->play_creature_soundset("", dispatched.object_tag, dispatched.param1);
+          std::printf("script sound set: object=%s set=%d\n", dispatched.object_tag.c_str(),
+                      dispatched.param1);
+          std::fflush(stdout);
+        }
+#endif
       }
     }
     std::printf("script event: %s self=%s type=%d instructions %zu halted %s error=%s "
@@ -2161,11 +2170,12 @@ void run_interactive_event_loop(Context& ctx) {
                           options.settings.resolution_index !=
                               options.initial.resolution_index ||
                           options.settings.fullscreen != options.initial.fullscreen;
-                      const bool saved = dao::ui::save_options_settings(
-                          documents, options.settings);
+                      const bool saved =
+                          dao::ui::save_options_settings(documents, options.settings);
                       ctx.subtitles_level = options.settings.subtitles_level;
                       options.initial = options.settings;
                       ctx.game_menu.screen = dao::ui::GameMenuScreen::Pause;
+                      ctx.apply_audio_settings(options.settings);
                       if (video_changed) {
                         ctx.apply_video_settings(options.settings);
                       }
@@ -2740,6 +2750,28 @@ void run_interactive_event_loop(Context& ctx) {
         ctx.ui_time_seconds += real_dt;
         ctx.game_menu.time_seconds = ctx.ui_time_seconds;
         ctx.journal_state.time_seconds = ctx.ui_time_seconds;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+        if (ctx.cut_audio) {
+          double listener_x = ctx.player_x;
+          double listener_y = ctx.player_y;
+          double listener_z = ctx.player_z;
+          double right_x = std::cos(ctx.cam_yaw);
+          double right_y = -std::sin(ctx.cam_yaw);
+          double right_z = 0.0;
+          if (ctx.cut_sample.has_value()) {
+            listener_x = ctx.cut_sample->camera_position[0];
+            listener_y = ctx.cut_sample->camera_position[1];
+            listener_z = ctx.cut_sample->camera_position[2];
+            const auto right = rotate_vector(ctx.cut_sample->camera_orientation,
+                                             {1.0, 0.0, 0.0});
+            right_x = right[0];
+            right_y = right[1];
+            right_z = right[2];
+          }
+          ctx.cut_audio->update_soundscape(real_dt, listener_x, listener_y, listener_z,
+                                           right_x, right_y, right_z);
+        }
+#endif
         drain_script_requests();
         if (ctx.game_menu.active()) {
           // Clear any relative camera-look mode left over from gameplay;
@@ -3008,6 +3040,33 @@ void run_interactive_event_loop(Context& ctx) {
               for (std::size_t track_index = 0; track_index < actor.tracks.size();
                    ++track_index) {
                 const auto& track = actor.tracks[track_index];
+                if (track.type_id != 31 || track.sound.empty()) {
+                  continue;
+                }
+                const auto key = std::make_pair(actor_index, track_index);
+                if (ctx.cut_voice_triggered.count(key) != 0) {
+                  continue;
+                }
+                const bool crossed = wrapped
+                                         ? (track.start <= ctx.cut_play_time + 1e-6)
+                                         : (track.start <= ctx.cut_play_time + 1e-6 &&
+                                            track.start >= previous_time - 1e-6);
+                if (!crossed) {
+                  continue;
+                }
+                ctx.cut_voice_triggered.insert(key);
+                ctx.cut_audio->play_cut_sound(track.sound, false);
+                std::printf("cut sound %s t=%.2f '%s'\n", track.name.c_str(), track.start,
+                            track.sound.c_str());
+                std::fflush(stdout);
+              }
+            }
+            for (std::size_t actor_index = 0; actor_index < ctx.cut_scene_data->actors.size();
+                 ++actor_index) {
+              const auto& actor = ctx.cut_scene_data->actors[actor_index];
+              for (std::size_t track_index = 0; track_index < actor.tracks.size();
+                   ++track_index) {
+                const auto& track = actor.tracks[track_index];
                 if (track.type_id != 23 || track.no_vo_in_game != 0 || track.strref == 0) {
                   continue;
                 }
@@ -3020,18 +3079,18 @@ void run_interactive_event_loop(Context& ctx) {
                   continue;
                 }
                 const double trigger = track.start + offset;
-                const bool crossed = wrapped ? trigger <= ctx.cut_play_time
-                                             : (trigger > previous_time && trigger <= ctx.cut_play_time);
+                const bool crossed =
+                    wrapped
+                        ? (trigger <= ctx.cut_play_time + 1e-6)
+                        : (trigger <= ctx.cut_play_time + 1e-6 &&
+                           trigger >= previous_time - 1e-6);
                 if (!crossed) {
                   continue;
                 }
                 ctx.cut_voice_triggered.insert(key);
-                // The movie owns its audio while a PlayMovie track is active;
-                // the cut's Speak tracks still supply the subtitles but must
-                // not double-play the VO from the FSB bank.
-                if (active_cut_movie(*ctx.cut_scene_data, trigger, ctx.root).has_value()) {
-                  continue;
-                }
+                // Pre-rendered movies carry a silent Bink audio track (measured
+                // -91 dB); cut dialogue VO always comes from the VO FSB banks
+                // and plays alongside the movie and the area soundscape.
                 const std::string cache_key = track.vo_bank + "\n" + group;
                 auto cached = ctx.cut_voice_pcm.find(cache_key);
                 if (cached == ctx.cut_voice_pcm.end()) {

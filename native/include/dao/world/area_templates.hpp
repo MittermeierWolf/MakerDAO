@@ -37,6 +37,7 @@ struct AreaTemplate {
   std::optional<dao::gff3::LocString> description;
   std::optional<std::string> conversation;
   std::optional<std::string> dialog_resref;
+  std::optional<std::string> sound_set;
   std::optional<std::string> event_script;
   /// Creature rank row in ``creatureranks.gda`` (the UTC ``Rank`` field). The
   /// floaty name colour and whether the health bar is shown come from this.

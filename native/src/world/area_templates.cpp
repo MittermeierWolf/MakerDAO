@@ -252,6 +252,7 @@ AreaTemplate read_area_template_bytes(std::span<const std::byte> data, std::file
   result.description = locstring_field(*result.root, "Description");
   result.conversation = string_field(*result.root, "Conversation");
   result.dialog_resref = string_field(*result.root, "DialogResRef");
+  result.sound_set = string_field(*result.root, "SoundSet");
   result.event_script = string_field(*result.root, "EventScript");
   result.rank = int_field(*result.root, "Rank");
   result.group_id = int_field(*result.root, "GroupId");

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import struct
 from dataclasses import dataclass
 
@@ -416,6 +417,147 @@ def sound_table_bytes(entries: "tuple[FevSoundEntry, ...] | list[FevSoundEntry]"
         add_string(entry.wave)
         add_string(entry.event)
         parts.append(struct.pack("<III", entry.sample_index, entry.duration_ms, entry.volume))
+    return b"".join(parts)
+
+
+@dataclass(frozen=True)
+class FevEventWave:
+    """One wave reference of a compiled event (verified from the event section)."""
+
+    wave: str
+    bank: str
+    sample_index: int
+    duration_ms: int
+    volume: int = 100
+
+
+@dataclass(frozen=True)
+class FevEventRecord:
+    """One event path and its wave references (the decoded event section)."""
+
+    path: str
+    flags: int
+    waves: tuple[FevEventWave, ...]
+
+
+def _wave_name_matches(wave_basename: str, sample_name: str) -> bool:
+    """FSB sample names can be truncated to the 30-byte record field."""
+    wave = os.path.basename(wave_basename).lower()
+    sample = os.path.basename(sample_name).lower()
+    if wave == sample:
+        return True
+    trimmed = wave[:-1] if wave.endswith(".wav") else wave
+    trimmed = trimmed + ".wa"
+    if trimmed == sample:
+        return True
+    # The 30-byte name field truncates longer names (sometimes without the
+    # final extension letter); accept a shared prefix of at least 25 chars.
+    return len(sample) >= 25 and wave.startswith(sample)
+
+
+def extract_event_table(
+    data: bytes | bytearray | memoryview,
+    bank_samples: dict[str, list[str]],
+) -> tuple[FevEventRecord, ...]:
+    """Decode the verified event -> wave table at the tail of a ``.fev``.
+
+    The event section starts with a wave-bank/event hierarchy that we do not
+    decode. Its trailing event records are verifiable once the wave bank sample
+    names are known::
+
+        event path (length-prefixed string beginning with '/')
+        u32 flags, u32 wave_count
+        wave_count * wave records (event flags/volume pairs precede the wave)
+        string wave path ("project/sample.wav")
+        string wave bank name
+        u32 sample index, u32 duration_ms
+
+    The record stream is scanned as length-prefixed strings so unrelated
+    numeric layers between wave lists do not desynchronise it. A wave is only
+    accepted when its bank is declared by the file and the index points at the
+    matching sample.
+    """
+    import os
+    import struct as _struct
+
+    fev = read_fev_bytes(data)
+    view = memoryview(data)
+    banks = {
+        name.lower(): (name, samples)
+        for name, samples in bank_samples.items()
+        if samples
+    }
+    if not banks:
+        return ()
+
+    events: list[FevEventRecord] = []
+    current_path: str | None = None
+    current_flags = 0
+    current_waves: list[FevEventWave] = []
+    start = max(0, len(view) - fev.unparsed_bytes)
+    cursor = start
+    while cursor < len(view) - 4:
+        head = _read_prefixed(view, cursor, 300)
+        if head is None:
+            cursor += 1
+            continue
+        text, after = head
+        if text.startswith("/"):
+            if current_path is not None and current_waves:
+                events.append(FevEventRecord(current_path, current_flags, tuple(current_waves)))
+            current_path = text
+            current_waves = []
+            cursor = after
+            continue
+        if current_path is not None and text.lower().endswith(".wav"):
+            bank_head = _read_prefixed(view, after, 200)
+            if bank_head is not None:
+                bank_key = bank_head[0].lower()
+                if bank_key in banks and bank_head[1] + 8 <= len(view):
+                    sample_index, duration = _struct.unpack_from("<II", view, bank_head[1])
+                    _bank_name, samples = banks[bank_key]
+                    if sample_index < len(samples) and _wave_name_matches(text, samples[sample_index]):
+                        volume = 100
+                        if cursor >= 4:
+                            candidate = _struct.unpack_from("<I", view, cursor - 4)[0]
+                            if candidate <= 10000:
+                                volume = candidate
+                        current_waves.append(
+                            FevEventWave(
+                                wave=text,
+                                bank=bank_head[0],
+                                sample_index=sample_index,
+                                duration_ms=duration,
+                                volume=volume,
+                            )
+                        )
+                        cursor = bank_head[1] + 8
+                        continue
+        cursor = after if after > cursor else cursor + 1
+    if current_path is not None and current_waves:
+        events.append(FevEventRecord(current_path, current_flags, tuple(current_waves)))
+    return tuple(events)
+
+
+def event_table_bytes(events: "tuple[FevEventRecord, ...] | list[FevEventRecord]") -> bytes:
+    """Canonical projection of the decoded event table, shared with C++."""
+    parts: list[bytes] = []
+
+    def add_string(text: str) -> None:
+        encoded = text.encode("ascii", "replace")
+        parts.append(struct.pack("<H", len(encoded)))
+        parts.append(encoded)
+
+    parts.append(struct.pack("<I", len(events)))
+    for event in events:
+        add_string(event.path)
+        parts.append(struct.pack("<II", event.flags, len(event.waves)))
+        for wave in event.waves:
+            add_string(wave.wave)
+            add_string(wave.bank)
+            parts.append(
+                struct.pack("<III", wave.sample_index, wave.duration_ms, wave.volume)
+            )
     return b"".join(parts)
 
 

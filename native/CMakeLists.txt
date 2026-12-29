@@ -350,6 +350,7 @@ if(SDL2_FOUND)
     src/viewer/actor_binding.cpp
     src/viewer/common.cpp
     src/viewer/audio.cpp
+    src/viewer/audio_runtime.cpp
     src/viewer/look_at.cpp
     src/viewer/material.cpp
     src/viewer/effects.cpp
@@ -430,6 +431,7 @@ if(DAO_BUILD_TESTS)
     add_test(NAME input COMMAND dao-input-tests)
   endif()
   dao_add_test(placement)
+  dao_add_test(fev)
   dao_add_test(dialog-session)
   dao_add_test(hud)
   dao_add_test(container)
