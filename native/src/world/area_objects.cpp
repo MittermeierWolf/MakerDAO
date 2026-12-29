@@ -83,6 +83,11 @@ namespace {
   object.room_id = integer_field(value, "RoomID1");
   object.sound = string_field(value, "Sound");
   object.group = integer_field(value, "Group");
+  // Placed rows carry their own TeamId override; an absent field inherits the
+  // creature template's TeamId (rats in the larder use 1 and 25 in the ARE).
+  if (const auto team = integer_field(value, "TeamId"); team.has_value()) {
+    object.team_id = static_cast<std::int32_t>(*team);
+  }
   if (const auto* geometry = value.find("Geometry"); geometry != nullptr) {
     if (const auto* points =
             std::get_if<std::vector<gff3::StructPtr>>(&geometry->value.storage);

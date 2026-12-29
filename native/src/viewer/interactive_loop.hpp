@@ -953,7 +953,18 @@ void run_interactive_event_loop(Context& ctx) {
     state.plots = ctx.plot_state;
     state.module_variables = ctx.module_variables;
     std::map<std::string, dao::content::VariableValue> locals;
-    if (ctx.script_objects != nullptr) {
+    const bool area_self = lower_text(self_tag) == lower_text(ctx.area_name);
+    if (area_self) {
+      for (const auto& variable : ctx.area.variables) {
+        if (const auto* number = std::get_if<std::int64_t>(&variable.value.storage);
+            number != nullptr) {
+          locals[variable.name] = dao::content::VariableValue::from_int(*number);
+        } else if (const auto* text = std::get_if<std::string>(&variable.value.storage);
+                   text != nullptr) {
+          locals[variable.name] = dao::content::VariableValue::from_text(*text);
+        }
+      }
+    } else if (ctx.script_objects != nullptr) {
       const std::string wanted = lower_text(self_tag);
       for (const auto& object : *ctx.script_objects) {
         if (lower_text(object.tag) != wanted) {
@@ -966,8 +977,8 @@ void run_interactive_event_loop(Context& ctx) {
       }
     }
     const auto report = dao::world::run_named_script(
-        ctx.manager, script, state, locals, dao::content::ObjectRef{self_tag, "creature"}, {},
-        event,
+        ctx.manager, script, state, locals,
+        dao::content::ObjectRef{self_tag, area_self ? "area" : "creature"}, {}, event,
         ctx.script_objects != nullptr ? *ctx.script_objects
                                        : std::vector<dao::content::ObjectState>{});
     *ctx.script_state = state;
@@ -1064,6 +1075,33 @@ void run_interactive_event_loop(Context& ctx) {
     }
     queue.placeable_states.clear();
 
+    for (const auto& request : queue.placeable_action_results) {
+      const std::string tag = lower_text(request.placeable.tag);
+      for (auto& door : ctx.doors) {
+        if (lower_text(door.tag) != tag) {
+          continue;
+        }
+        // StateCnt_Door: from Closed_Locked (state 1), action 3 resolves to
+        // Closed_Unlocked (state 0); that is what the larder area script fires
+        // when the last team-25 rat dies.
+        const bool was_locked = door.locked;
+        if (request.action_id == 3 && request.update_state && was_locked && !door.open) {
+          door.locked = false;
+          door.useable = true;
+          std::printf("door %s action=%d state=0 open=%d locked=%d\n", door.tag.c_str(),
+                      request.action_id, door.open ? 1 : 0, door.locked ? 1 : 0);
+          std::fflush(stdout);
+        } else {
+          std::printf("door %s action=%d state unchanged open=%d locked=%d\n",
+                      door.tag.c_str(), request.action_id, door.open ? 1 : 0,
+                      door.locked ? 1 : 0);
+          std::fflush(stdout);
+        }
+        break;
+      }
+    }
+    queue.placeable_action_results.clear();
+
     for (const auto& request : queue.set_names) {
       if (lower_text(request.object.tag) == "gen00fl_dog" && !request.name.empty() &&
           ctx.script_state != nullptr) {
@@ -1126,7 +1164,9 @@ void run_interactive_event_loop(Context& ctx) {
             event.creator.kind = "creature";
           }
         }
-        const std::string script = resolve_event_script(tag);
+        const bool area_target =
+            request.object.kind == "area" || lower_text(tag) == lower_text(ctx.area_name);
+        const std::string script = area_target ? ctx.area_name : resolve_event_script(tag);
         if (script.empty() || !run_script_event(script, tag, event)) {
           std::printf("script event: no event script for %s (type=%d)\\n", tag.c_str(),
                       event.type_id.value_or(0));
@@ -4020,12 +4060,40 @@ void run_interactive_event_loop(Context& ctx) {
                       dead ? " dead" : "");
                   std::fflush(stdout);
                   if (dead) {
+                    const std::string dead_tag = combat_target_tag;
                     target->active = false;
+                    target->health = 0;
+                    if (!target->max_health.has_value() || target->max_health.value_or(0) <= 0) {
+                      target->max_health = max_hp;
+                    }
                     for (auto& body : ctx.animated_actors) {
-                      if (body != nullptr && lower_text(body->source_tag) == combat_target_tag) {
+                      if (body != nullptr && lower_text(body->source_tag) == dead_tag) {
                         body->dead = true;
                         body->cut_actor_visible = false;
                       }
+                    }
+                    if (ctx.script_objects != nullptr) {
+                      for (auto& object : *ctx.script_objects) {
+                        if (lower_text(object.tag) == dead_tag) {
+                          object.alive = false;
+                          object.active = false;
+                          break;
+                        }
+                      }
+                    }
+                    // EVENT_TYPE_DEATH (4): the target's own event script owns
+                    // corpse cleanup and, for the larder rats, the area event
+                    // that reports its team wiped out.
+                    const std::string event_script = resolve_event_script(dead_tag);
+                    if (!event_script.empty()) {
+                      dao::content::GameEvent death_event;
+                      death_event.kind = "death";
+                      death_event.type_id = 4;  // EVENT_TYPE_DEATH
+                      death_event.creator =
+                          dao::content::ObjectRef{ctx.player_template, "creature"};
+                      death_event.objects.push_back(
+                          dao::content::ObjectRef{dead_tag, "creature"});
+                      (void)run_script_event(event_script, dead_tag, death_event);
                     }
                     combat_target_tag.clear();
                   }

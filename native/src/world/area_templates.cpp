@@ -289,7 +289,7 @@ std::size_t apply_area_template_script_metadata(AreaObjects& area,
       object.group = *value.group_id;
       updated = true;
     }
-    if (value.team_id.has_value()) {
+    if (value.team_id.has_value() && !object.team_id.has_value()) {
       object.team_id = *value.team_id;
       updated = true;
     }

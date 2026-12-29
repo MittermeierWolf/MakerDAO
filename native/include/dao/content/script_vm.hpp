@@ -231,6 +231,14 @@ struct PlaceableStateRequest {
   std::int32_t state = 0;
 };
 
+/// ``SetPlaceableActionResult(oPlaceable, nAction, bSuccess, bVariation)``.
+struct PlaceableActionResultRequest {
+  ObjectRef placeable;
+  std::int32_t action_id = 0;
+  bool update_state = false;
+  bool variation = false;
+};
+
 /// ``SetName(oObject, sName)`` request (the dog-name party field).
 struct SetNameRequest {
   ObjectRef object;
@@ -281,6 +289,7 @@ struct ExecutionResult {
   std::vector<CommandAddRequest> command_requests;
   std::vector<CommandClearRequest> command_clear_requests;
   std::vector<PlaceableStateRequest> placeable_states;
+  std::vector<PlaceableActionResultRequest> placeable_action_results;
   std::vector<SetNameRequest> set_names;
   std::vector<ObjectActiveRequest> object_active_requests;
   std::vector<SignalEventRequest> signals;
@@ -296,6 +305,7 @@ struct ScriptRequestQueue {
   std::vector<CommandAddRequest> command_requests;
   std::vector<CommandClearRequest> command_clear_requests;
   std::vector<PlaceableStateRequest> placeable_states;
+  std::vector<PlaceableActionResultRequest> placeable_action_results;
   std::vector<SetNameRequest> set_names;
   std::vector<ObjectActiveRequest> object_active_requests;
   std::vector<SignalEventRequest> signals;

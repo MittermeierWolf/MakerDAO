@@ -29,13 +29,26 @@ script command queue.
 - `IntToHexString` (57) formats `0x%08x` exactly as the engine does (ambient
   handshakes in `rules_core`).
 - `IsPlot` (217), `IsImmortal` (219), `GetPackageAi` (318), `PlaySoundSet`
-  (479), `LogStoryEvent` (837) are answered (0 / acknowledged).
+  (479), `LogStoryEvent` (837), `HasAbility` (252), `GetCreatureRank` (183),
+  `ClearPerceptionList` (446), `ClearThreatTable` (202),
+  `SpawnBodyBag`/`SetBodybagDecayDelay` (672/698), `GetCreatureBodyBag` (827)
+  and `GetCanDiePermanently` (184) are answered (0 / acknowledged).
+- `SetEventInteger` (114) and `SetEventString` (120) mutate the event value
+  and return it (the 1019 area-wipe event relies on this); `GetLocalObject`
+  (72) returns invalid when no object local exists, `SetLocalObject` (73) is
+  acknowledged.
 - `SetPartyPlotFlag` honours `bCallScript` (the script.ldf default is FALSE),
   which keeps the mutually-notifying `gen00pt_party` dog flags from recursing.
+- `SetPlaceableActionResult` (151) is captured as a request
+  (`PlaceableActionResultRequest` on `ExecutionResult`/`ScriptRequestQueue`).
 - `Machine::updated_object_list()` exports script-mutated per-object state
   (VarTable, active, team/group, including SELF locals) so the host carries
   e.g. ambient pattern writes across script runs; `ScriptRunReport::objects`
   carries it out.
+- `run_named_script` merges follower-set changes onto the shared
+  `PlotState::followers` instead of overwriting nested plot-script changes
+  with the caller's pre-run snapshot; this is what makes the dog stay in the
+  party after `gen00pt_party[1]` runs inside `genpt_dog_main[24]`.
 
 ## Popup UI (game_menu)
 
@@ -68,6 +81,18 @@ dog the token falls back to "Dog", matching the engine default.
 - `SetPlaceableState` (287) drives the door bodies: states 2/4 open, 1 locks,
   transitions rebuild/remove collision. The pantry door ends up
   closed+locked (`state=1 open=0 locked=1` in the headless log).
+- `SetPlaceableActionResult` (151) handles the rats-killed unlock:
+  `StateCnt_Door` maps `Closed_Locked` (1) + action 3 to `Closed_Unlocked` (0);
+  the area script's action-3 request clears `locked` and marks the pantry door
+  usable again (the player can then open it with E).
+- `AreaObjects` now preserves per-object `TeamId` from the ARE row instead of
+  letting the shared `bhn100cr_rat_giant.utc` template override it. The larder
+  has 6 team-1 rats (`_01`..`_06`) and 12 team-25 rats (`_07`..`_18`); the cook
+  script only activates team 1, and each death event activates the next
+  team-25 rat through `bhn100cr_rat_giant`'s event-4 handler. When team 25 is
+  wiped, `creature_core` sends area event type 1019 with payload integer 0 =
+  25; the area script sets `bhn100pt_cook[6]` (`BHN_COOK_RATS_KILLED`) and
+  fires the action-3 door results.
 - `SetObjectActive` (140) flips `AreaObject.active` in both the area rows and
   the script object mirror; `is_hostile_object` now honours `active`, so the
   larder rats only turn hostile once `bhn100pt_cook[5]` activates them.
@@ -77,7 +102,12 @@ dog the token falls back to "Dog", matching the engine default.
 - Script events (`SignalEvent`/`HandleEvent`) are delivered to the target's
   template `EventScript` (`creature_core`, `bhn100cr_rat_giant`, ...) through
   the shared `run_script_event` path, with SELF locals seeded from the
-  object's VarTable and results appended back to the request queue.
+  object's VarTable and results appended back to the request queue. Area
+  targets (`GetArea()`) are routed to the area script with area VarTable locals
+  so event 1019 reaches `bhn100ar_castle_cousland`. Killing a creature now
+  updates its script mirror (`alive=false`, health 0) and dispatches
+  `EVENT_TYPE_DEATH` (4) to its event script with the controlled player as
+  creator.
 - Command queue: `AddCommand`/`ClearAllCommands` requests are ingested into
   per-creature queues. Type 21 walks the creature along the nav path to the
   target object (walk clip, yaw following), type 9 (`JumpToObject`) teleports
@@ -101,12 +131,23 @@ dog the token falls back to "Dog", matching the engine default.
 - Headless full quest (`--walk`, sim input: cook talk -> door E -> dog talk ->
   reply 1s -> space -> Enter): servants `MoveToObject` to `bhn100wp_servantf/m`,
   complete with event 36 (`rules_core` halts `retn`, 4 writes), patterns
-  63/15 applied; dog recruited (`gen00pt_party[1]`, `SetFollowerState`),
-  door `state=1 open=0 locked=1`, all 18 rats `SetObjectActive ...=1`,
-  popup `row=2 message=362390` shown with the shipped prompt text, typed name
-  accepted, `sp_module` event 76 -> `SetName gen00fl_dog`, dog `creature_core`
-  type 1028, rats spawned via type 1058. Zero unimplemented-routine errors in
-  the flow logs.
+  63/15 applied; dog recruited (`gen00pt_party[1]`, `SetFollowerState`), now
+  actually stays in the party and follows the player (`follower gen00fl_dog
+  formation slot=1`, trace moves and settles); door `state=1 open=0 locked=1`;
+  the cook script activates only the 6 team-1 rats; popup `row=2
+  message=362390` shown with the shipped prompt text, typed name accepted,
+  `sp_module` event 76 -> `SetName gen00fl_dog`, dog `creature_core` type
+  1028, rats spawned via type 1058. Zero unimplemented-routine errors in the
+  flow logs.
+- Headless rat-fight verification (temporary auto-combat test hook, removed
+  before commit): killing the 6 team-1 rats spawned the 12 team-25 rats via
+  death event 4; killing all 12 sent area event 1019 / integer 25; the area
+  script set `bhn100pt_cook[6]` (`BHN_COOK_RATS_KILLED`) and both doors
+  received action 3; the pantry and upstairs doors logged `action=3 state=0
+  open=0 locked=0` (unlocked, usable). No script errors in the fight log.
+- New script-vm unit test covers `Event(1019)` + `SetEventInteger(ev, 0, 25)`
+  payload mutation and `SetPlaceableActionResult(self, 3, 1, 0)` request
+  capture.
 - Python oracle: `tests/test_script_vm.py` 27 passed, 3 skipped. The oracle
   VM still lacks these host-side semantics (scratch-only VOID_ROUTINES patch);
   native is the reference here.

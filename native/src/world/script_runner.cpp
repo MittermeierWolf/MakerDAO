@@ -117,6 +117,7 @@ ScriptRunReport run_named_script(const content::ResourceManager& manager,
   if (state.plots != nullptr) {
     state.followers = state.plots->followers;
   }
+  const auto initial_followers = state.followers;
   try {
     const auto bytes = manager.read(std::string(script_name) + ".ncs");
     const auto script = content::read_ncs_bytes(bytes, std::string(script_name) + ".ncs");
@@ -163,6 +164,22 @@ ScriptRunReport run_named_script(const content::ResourceManager& manager,
     report.error = error.what();
   }
   if (state.plots != nullptr) {
+    // A plot script can call another plot script (SendGameEvent/SetPartyPlotFlag);
+    // the shared PlotState is the engine's single party state, so merge this
+    // run's follower changes onto whatever the nested scripts already wrote
+    // instead of overwriting them with our stale pre-run snapshot.
+    std::set<std::string> merged = state.plots->followers;
+    for (const auto& follower : initial_followers) {
+      if (state.followers.count(follower) == 0) {
+        merged.erase(follower);
+      }
+    }
+    for (const auto& follower : state.followers) {
+      if (initial_followers.count(follower) == 0) {
+        merged.insert(follower);
+      }
+    }
+    state.followers = std::move(merged);
     state.plots->followers = state.followers;
   }
   return report;

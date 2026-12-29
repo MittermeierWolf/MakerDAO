@@ -1038,6 +1038,39 @@ void test_placeable_action_reads_object_self_variables() {
   CHECK(machine.top().integer == 15);
 }
 
+void test_event_integer_mutation_and_placeable_action_result() {
+  Bytes body;
+  // NCS pushes arguments in reverse parameter order: the top of stack is
+  // parameter 0. SetEventInteger(ev, 0, 25) therefore pushes 25, 0, ev.
+  emit_const_int(body, 25);
+  emit_const_int(body, 0);
+  emit_const_int(body, 1019);
+  emit_action(body, 106, 1);  // Event(1019)
+  emit_action(body, 114, 3);  // SetEventInteger(ev, 0, 25)
+  // SetPlaceableActionResult(self, 3, 1, 0) pushes 0, 1, 3, self.
+  emit_const_int(body, 0);
+  emit_const_int(body, 1);
+  emit_const_int(body, 3);
+  emit_const_object(body, 0);
+  emit_action(body, 151, 4);
+  emit_retn(body);
+  const auto bytes = make_ncs(body);
+  const auto script = dao::content::read_ncs_bytes(bytes, "event_mutation.ncs");
+  Machine machine(script, {});
+  const auto result = machine.run(bytes);
+  CHECK(result.halted == "retn");
+  CHECK(machine.top().kind == ValueKind::event);
+  CHECK(machine.top().event.type_id.value_or(0) == 1019);
+  CHECK(machine.top().event.integers.at(0) == 25);
+  CHECK(result.placeable_action_results.size() == 1);
+  if (!result.placeable_action_results.empty()) {
+    const auto& request = result.placeable_action_results.front();
+    CHECK(request.action_id == 3);
+    CHECK(request.update_state);
+    CHECK(!request.variation);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1068,5 +1101,6 @@ int main() {
     test_set_object_active_signal_and_effects_queries();
     test_request_queue_appends_all_request_kinds();
     test_placeable_action_reads_object_self_variables();
+    test_event_integer_mutation_and_placeable_action_result();
   });
 }

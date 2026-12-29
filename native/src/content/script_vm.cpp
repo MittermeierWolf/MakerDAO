@@ -65,6 +65,16 @@ constexpr std::uint16_t kGetPackageAi = 318;
 constexpr std::uint16_t kLogStoryEvent = 837;
 constexpr std::uint16_t kCommandJumpToObject = 580;
 constexpr std::uint16_t kHandleEvent = 121;
+constexpr std::uint16_t kGetLocalObject = 72;
+constexpr std::uint16_t kSetLocalObject = 73;
+constexpr std::uint16_t kGetCanDiePermanently = 184;
+constexpr std::uint16_t kClearPerceptionList = 446;
+constexpr std::uint16_t kHasAbility = 252;
+constexpr std::uint16_t kGetCreatureRank = 183;
+constexpr std::uint16_t kSpawnBodyBag = 672;
+constexpr std::uint16_t kSetBodybagDecayDelay = 698;
+constexpr std::uint16_t kGetCreatureBodyBag = 827;
+constexpr std::uint16_t kClearThreatTable = 202;
 /// ``int DoAreaTransition(string sArea, string sWaypointTag)``.
 constexpr std::uint16_t kDoAreaTransition = 745;
 constexpr std::uint16_t kGetLocalString = 69;
@@ -235,6 +245,11 @@ constexpr std::uint16_t kSetTrainingMode = 842;
     case kSetLocalInt:
     case kSetLocalString:
     case kSetLocalFloat:
+    case kSetLocalObject:
+    case kClearPerceptionList:
+    case kSpawnBodyBag:
+    case kSetBodybagDecayDelay:
+    case kClearThreatTable:
     case kHandleEvent:
     case kSetPartyPlotFlag:
     case kSendGameEventRunDatabase:
@@ -568,6 +583,9 @@ void ScriptRequestQueue::append(const ExecutionResult& result) {
                                 result.command_clear_requests.end());
   placeable_states.insert(placeable_states.end(), result.placeable_states.begin(),
                           result.placeable_states.end());
+  placeable_action_results.insert(placeable_action_results.end(),
+                                  result.placeable_action_results.begin(),
+                                  result.placeable_action_results.end());
   set_names.insert(set_names.end(), result.set_names.begin(), result.set_names.end());
   object_active_requests.insert(object_active_requests.end(),
                                 result.object_active_requests.begin(),
@@ -587,6 +605,7 @@ void ScriptRequestQueue::append(ScriptRequestQueue&& other) {
   move_into(command_requests, other.command_requests);
   move_into(command_clear_requests, other.command_clear_requests);
   move_into(placeable_states, other.placeable_states);
+  move_into(placeable_action_results, other.placeable_action_results);
   move_into(set_names, other.set_names);
   move_into(object_active_requests, other.object_active_requests);
   move_into(signals, other.signals);
@@ -595,8 +614,8 @@ void ScriptRequestQueue::append(ScriptRequestQueue&& other) {
 
 bool ScriptRequestQueue::empty() const {
   return popups.empty() && command_requests.empty() && command_clear_requests.empty() &&
-         placeable_states.empty() && set_names.empty() && object_active_requests.empty() &&
-         signals.empty() && handle_events.empty();
+         placeable_states.empty() && placeable_action_results.empty() && set_names.empty() &&
+         object_active_requests.empty() && signals.empty() && handle_events.empty();
 }
 
 VariableValue VariableValue::from_int(std::int64_t value) {
@@ -1729,6 +1748,19 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   if (routine == kIsImmortal || routine == kIsPlot || routine == kGetPackageAi) {
     return make_int(0);
   }
+  if (routine == kHasAbility) {
+    return make_int(0);
+  }
+  if (routine == kGetCreatureRank) {
+    return make_int(0);
+  }
+  if (routine == kGetCreatureBodyBag) {
+    return make_object(ObjectRef{});
+  }
+  if (routine == kSpawnBodyBag || routine == kSetBodybagDecayDelay ||
+      routine == kClearThreatTable) {
+    return make_int(0);
+  }
   if (routine == kLogStoryEvent) {
     const auto event_id = static_cast<std::int64_t>(as_int(argument(0)));
     std::printf("script: LogStoryEvent %lld\n", static_cast<long long>(event_id));
@@ -1765,7 +1797,37 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     return make_int(declared != nullptr ? declared->reward_id : 0);
   }
   if (routine == kSetEventInteger) {
-    return !arguments.empty() ? arguments[0] : make_event(GameEvent{});
+    Value value = arguments.empty() ? make_event(GameEvent{}) : arguments[0];
+    if (value.kind == ValueKind::event) {
+      const auto index = arguments.size() > 1
+                             ? static_cast<std::int32_t>(as_int(arguments[1]))
+                             : 0;
+      value.event.integers[index] =
+          arguments.size() > 2 ? static_cast<std::int32_t>(as_int(arguments[2])) : 0;
+    }
+    return value;
+  }
+  if (routine == kGetLocalObject) {
+    return make_object(ObjectRef{});
+  }
+  if (routine == kGetCanDiePermanently) {
+    return make_int(1);
+  }
+  if (routine == kSetLocalObject || routine == kClearPerceptionList) {
+    return make_int(0);
+  }
+  if (routine == kSetEventString) {
+    Value value = arguments.empty() ? make_event(GameEvent{}) : arguments[0];
+    if (value.kind == ValueKind::event) {
+      const auto index = arguments.size() > 1
+                             ? static_cast<std::int32_t>(as_int(arguments[1]))
+                             : 0;
+      value.event.strings[index] =
+          arguments.size() > 2 && arguments[2].kind == ValueKind::text
+              ? arguments[2].text
+              : std::string();
+    }
+    return value;
   }
   if (routine == kReadIniEntry) {
     // DragonAge.ini is a user-settings file outside the read-only install; keys read
@@ -1790,6 +1852,17 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     }
     request.state = static_cast<std::int32_t>(as_int(argument(1)));
     result_.placeable_states.push_back(std::move(request));
+    return make_int(0);
+  }
+  if (routine == kSetPlaceableActionResult) {
+    PlaceableActionResultRequest request;
+    if (arguments.size() > 0 && arguments[0].kind == ValueKind::object) {
+      request.placeable = arguments[0].object;
+    }
+    request.action_id = static_cast<std::int32_t>(as_int(argument(1)));
+    request.update_state = as_int(argument(2)) != 0;
+    request.variation = as_int(argument(3)) != 0;
+    result_.placeable_action_results.push_back(std::move(request));
     return make_int(0);
   }
   if (routine == kSetName) {
@@ -2368,10 +2441,6 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     event.kind = "script";
     event.type_id = static_cast<std::int32_t>(as_int(argument(0)));
     return make_event(std::move(event));
-  }
-  if (routine == kSetEventString) {
-    const Value value = argument(0);
-    return value.kind == ValueKind::event ? value : make_event(GameEvent{});
   }
   if (routine == kLogTrace || routine == kSetLoadHint || routine == kSetPlaceableActionResult ||
       routine == kSetWorldMapLocationStatus || routine == kSignalEvent ||
