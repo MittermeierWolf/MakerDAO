@@ -443,6 +443,33 @@ namespace dao::viewer {
     std::string equip_weapon_node;
     int equip_weapon_slot = 0;
 
+    void set_combat_stance(bool enabled) {
+      const bool has_stance =
+          stance_idle_clip != nullptr || stance_walk_clip != nullptr || stance_run_clip != nullptr;
+      if (enabled) {
+        if (!has_stance) {
+          return;
+        }
+        if (!combat_stance) {
+          base_idle_clip = idle_clip;
+          base_walk_clip = walk_clip;
+          base_run_clip = run_clip;
+          combat_stance = true;
+        }
+        idle_clip = stance_idle_clip != nullptr ? stance_idle_clip : base_idle_clip;
+        walk_clip = stance_walk_clip != nullptr ? stance_walk_clip : base_walk_clip;
+        run_clip = stance_run_clip != nullptr ? stance_run_clip : base_run_clip;
+      } else if (combat_stance) {
+        idle_clip = base_idle_clip;
+        walk_clip = base_walk_clip;
+        run_clip = base_run_clip;
+        combat_stance = false;
+        if (idle_clip != nullptr && clip != idle_clip && action_clip == nullptr) {
+          switch_animation_clip(idle_clip, 1.0);
+        }
+      }
+    }
+
     /// Combat animation tree resolved from the creature's weapon set, and the
     /// exploration tree used as ``die`` fallback. Loaded lazily by the host.
     std::string combat_tree;
@@ -454,6 +481,20 @@ namespace dao::viewer {
     double run_speed = 6.0;
     double walk_animation_rate = 1.0;
     double run_animation_rate = 1.0;
+    /// Combat movement clip rates (`game_*_speed / anim_combat_speed`).
+    double combat_walk_rate = 1.0;
+    double combat_run_rate = 1.0;
+    /// Combat-ready stance (drawn weapon in hand). `idle_clip`/`walk_clip`/
+    /// `run_clip` are swapped to these while `combat_stance` is active and
+    /// restored afterwards.
+    const dao::world::Animation* stance_idle_clip = nullptr;
+    const dao::world::Animation* stance_walk_clip = nullptr;
+    const dao::world::Animation* stance_run_clip = nullptr;
+    const dao::world::Animation* base_idle_clip = nullptr;
+    const dao::world::Animation* base_walk_clip = nullptr;
+    const dao::world::Animation* base_run_clip = nullptr;
+    bool combat_stance = false;
+    bool stance_prepared = false;
 
     /// One cutscene animation layer: a clip sampled at a cut time with its
     /// weight curve (0..1).  Layers are combined per skeleton channel.

@@ -36,6 +36,15 @@ struct PlayerBody {
   std::optional<dao::world::Animation> idle_clip;
   std::optional<dao::world::Animation> walk_clip;
   std::optional<dao::world::Animation> jog_clip;
+  /// Combat-ready stance clips from the equipped weapon set / combat movement
+  /// tree (``pause``, ``walkf``/``runf``) with the weapon held in the hand
+  /// sockets; used while the controlled character is in combat.
+  std::optional<dao::world::Animation> ready_clip;
+  std::optional<dao::world::Animation> combat_walk_clip;
+  std::optional<dao::world::Animation> combat_run_clip;
+  bool combat_stance = false;
+  double combat_walk_animation_rate = 1.0;
+  double combat_jog_animation_rate = 1.0;
   /// Combat animation tree selected from the equipped weapon set (OW/WS/TW/DW
   /// or an appearance tree) and the exploration ``die`` fallback tree.
   std::string combat_tree;
@@ -137,15 +146,33 @@ struct PlayerBody {
       return;
     }
     const dao::world::Animation* clip = nullptr;
-    if (moving) {
-      if (jogging && jog_clip.has_value()) {
-        clip = &*jog_clip;
-      } else if (walk_clip.has_value()) {
-        clip = &*walk_clip;
+    if (combat_stance) {
+      if (moving) {
+        if (jogging && combat_run_clip.has_value()) {
+          clip = &*combat_run_clip;
+        } else if (combat_walk_clip.has_value()) {
+          clip = &*combat_walk_clip;
+        }
+      }
+      if (clip == nullptr && ready_clip.has_value()) {
+        clip = &*ready_clip;
       }
     }
-    if (clip == nullptr && idle_clip.has_value()) {
-      clip = &*idle_clip;
+    if (clip == nullptr && !combat_stance) {
+      if (moving) {
+        if (jogging && jog_clip.has_value()) {
+          clip = &*jog_clip;
+        } else if (walk_clip.has_value()) {
+          clip = &*walk_clip;
+        }
+      }
+      if (clip == nullptr && idle_clip.has_value()) {
+        clip = &*idle_clip;
+      }
+    } else if (clip == nullptr && combat_stance) {
+      if (idle_clip.has_value()) {
+        clip = &*idle_clip;
+      }
     }
     if (clip == nullptr && action_clip == nullptr) {
       return;
@@ -202,7 +229,13 @@ struct PlayerBody {
     }
     if (!from_action && play->length > 0.0) {
       double playback_rate = 1.0;
-      if (jog_clip.has_value() && play == &*jog_clip) {
+      if (combat_stance) {
+        if (combat_run_clip.has_value() && play == &*combat_run_clip) {
+          playback_rate = combat_jog_animation_rate;
+        } else if (combat_walk_clip.has_value() && play == &*combat_walk_clip) {
+          playback_rate = combat_walk_animation_rate;
+        }
+      } else if (jog_clip.has_value() && play == &*jog_clip) {
         playback_rate = jog_animation_rate;
       } else if (walk_clip.has_value() && play == &*walk_clip) {
         playback_rate = walk_animation_rate;

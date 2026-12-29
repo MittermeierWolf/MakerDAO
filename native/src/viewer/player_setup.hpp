@@ -7,6 +7,7 @@
 #include "viewer/material.hpp"
 #include "viewer/appearance.hpp"
 #include "viewer/player.hpp"
+#include "viewer/combat_anim.hpp"
 
 namespace dao::viewer {
 
@@ -31,6 +32,7 @@ struct PlayerSetupState {
   const std::optional<double>& loaded_yaw;
   MaterialCache& actor_materials;
   std::vector<std::unique_ptr<ActorBody>>& animated_actors;
+  std::map<std::string, dao::world::Animation>& idle_cache;
 };
 
 struct PlayerSetupResult {

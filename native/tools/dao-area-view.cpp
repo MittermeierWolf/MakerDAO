@@ -974,7 +974,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                         .player_morph = player_morph,
                                         .loaded_yaw = loaded_yaw,
                                         .actor_materials = actor_materials,
-                                        .animated_actors = animated_actors};
+                                        .animated_actors = animated_actors,
+                                        .idle_cache = idle_cache};
     PlayerSetupResult player_setup = setup_player_body(player_setup_state);
     if (!player_setup.ok) {
       co_return 1;

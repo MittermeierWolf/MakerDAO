@@ -112,6 +112,17 @@ void run_interactive_event_loop(Context& ctx) {
     }
     return 1 + static_cast<int>(sorted_follower_tags().size());
   };
+  const auto active_companion_tags = [&]() {
+    std::vector<std::string> tags;
+    if (!ctx.active_party.empty()) {
+      for (std::size_t index = 1; index < ctx.active_party.size(); ++index) {
+        tags.push_back(lower_text(ctx.active_party[index].first));
+      }
+    } else {
+      tags = sorted_follower_tags();
+    }
+    return tags;
+  };
   const auto member_tag = [&](int index) -> std::string {
     if (index <= 0) {
       return lower_text(ctx.player_template);
@@ -412,6 +423,7 @@ void run_interactive_event_loop(Context& ctx) {
   double controlled_attack_cooldown = 0.0;
   std::map<std::string, double> hostile_attack_cooldowns;
   std::map<std::string, double> follower_attack_cooldowns;
+  bool combat_stance_announced = false;
   bool combat_defeat_logged = false;
   struct HostileChaseState {
     std::vector<std::array<double, 2>> path;
@@ -463,6 +475,26 @@ void run_interactive_event_loop(Context& ctx) {
       }
     }
     return nullptr;
+  };
+  const auto arm_combat_stance = [&](ActorBody& body) {
+    if (body.stance_prepared) {
+      return;
+    }
+    body.stance_prepared = true;
+    const CombatAnimSet* set =
+        combat_set_for(body.combat_tree, body.die_tree, body.movement_tree);
+    if (set == nullptr) {
+      return;
+    }
+    body.stance_idle_clip = set->ready;
+    body.stance_walk_clip = set->walk;
+    body.stance_run_clip = set->run;
+  };
+  const auto set_actor_combat_stance = [&](ActorBody& body, bool active) {
+    if (active) {
+      arm_combat_stance(body);
+    }
+    body.set_combat_stance(active);
   };
   const auto trigger_attack_animation = [&](const std::string& attacker_tag) -> double {
     const std::string wanted = lower_text(attacker_tag);
@@ -3589,9 +3621,12 @@ void run_interactive_event_loop(Context& ctx) {
                       wanted = body->walk_clip != nullptr ? body->walk_clip : body->run_clip;
                     }
                     if (wanted != nullptr) {
-                      body->switch_animation_clip(
-                          wanted, ctx.jogging ? ctx.player_body.jog_animation_rate
-                                              : ctx.player_body.walk_animation_rate);
+                      const double rate =
+                          body->combat_stance
+                              ? (ctx.jogging ? body->combat_run_rate : body->combat_walk_rate)
+                              : (ctx.jogging ? body->run_animation_rate
+                                             : body->walk_animation_rate);
+                      body->switch_animation_clip(wanted, rate);
                     }
                   } else {
                     body->follower_running = false;
@@ -4037,9 +4072,11 @@ void run_interactive_event_loop(Context& ctx) {
                   if (wanted == nullptr) {
                     wanted = body->walk_clip != nullptr ? body->walk_clip : body->run_clip;
                   }
-                  body->switch_animation_clip(
-                      wanted, running ? ctx.player_body.jog_animation_rate
-                                      : ctx.player_body.walk_animation_rate);
+                  const double rate =
+                      body->combat_stance
+                          ? (running ? body->combat_run_rate : body->combat_walk_rate)
+                          : (running ? body->run_animation_rate : body->walk_animation_rate);
+                  body->switch_animation_clip(wanted, rate);
                 } else {
                   if (!moving) {
                     nav.path.clear();
@@ -4271,6 +4308,46 @@ void run_interactive_event_loop(Context& ctx) {
               }
               return dead;
             };
+            // Combat-ready stance: while any active hostile is within the
+            // party's stance radius (or an attack order is active), the hero
+            // and companions swap exploration idle/walk/run clips for the
+            // weapon set's ready/pause clip and combat movement clips so the
+            // equipped weapon sits in the Prop01/Prop02 hand sockets.
+            constexpr double kCombatStanceRange = 16.0;
+            bool party_in_combat = !combat_target_tag.empty();
+            if (!party_in_combat) {
+              for (auto& object : ctx.area.objects) {
+                if (object.kind != "creature" || !object.tag.has_value()) {
+                  continue;
+                }
+                if (!is_hostile_object(object)) {
+                  continue;
+                }
+                if (std::hypot(object.position[0] - ctx.player_x,
+                               object.position[1] - ctx.player_y) <= kCombatStanceRange) {
+                  party_in_combat = true;
+                  break;
+                }
+              }
+            }
+            if (party_in_combat != combat_stance_announced) {
+              combat_stance_announced = party_in_combat;
+              if (std::getenv("DAO_COMBAT_DEBUG") != nullptr) {
+                std::printf("combat: party stance=%d (ready=%d combat_walk=%d combat_run=%d)\n",
+                            party_in_combat ? 1 : 0,
+                            ctx.player_body.ready_clip.has_value() ? 1 : 0,
+                            ctx.player_body.combat_walk_clip.has_value() ? 1 : 0,
+                            ctx.player_body.combat_run_clip.has_value() ? 1 : 0);
+                std::fflush(stdout);
+              }
+            }
+            ctx.player_body.combat_stance = party_in_combat;
+            for (const auto& companion_tag : active_companion_tags()) {
+              if (ActorBody* body = find_actor_body(companion_tag);
+                  body != nullptr && !body->dead) {
+                set_actor_combat_stance(*body, party_in_combat);
+              }
+            }
             controlled_attack_cooldown = std::max(0.0, controlled_attack_cooldown - dt);
             for (auto& entry : hostile_attack_cooldowns) {
               entry.second = std::max(0.0, entry.second - dt);
@@ -4369,14 +4446,7 @@ void run_interactive_event_loop(Context& ctx) {
             // Follower auto-attack: non-controlled party companions swing at
             // the nearest hostile creature in melee reach on their own cooldown.
             {
-              std::vector<std::string> companion_tags;
-              if (!ctx.active_party.empty()) {
-                for (std::size_t index = 1; index < ctx.active_party.size(); ++index) {
-                  companion_tags.push_back(lower_text(ctx.active_party[index].first));
-                }
-              } else {
-                companion_tags = sorted_follower_tags();
-              }
+              std::vector<std::string> companion_tags = active_companion_tags();
               const std::string hero_tag = lower_text(ctx.player_template);
               const std::string controlled_tag = lower_text(ctx.controlled_tag);
               for (const auto& companion_tag : companion_tags) {
@@ -4469,9 +4539,11 @@ void run_interactive_event_loop(Context& ctx) {
                 const double distance = std::hypot(to_player_x, to_player_y);
                 HostileChaseState& chase = hostile_chase[hostile_tag];
                 if (distance > kHostileAggroRange) {
+                  set_actor_combat_stance(*body, false);
                   chase.aggro_logged = false;
                   continue;
                 }
+                set_actor_combat_stance(*body, true);
                 if (!chase.aggro_logged && distance > kMeleeReach) {
                   chase.aggro_logged = true;
                   std::printf("combat: %s aggros %s distance=%.2f\n", hostile_tag.c_str(),
@@ -4627,13 +4699,16 @@ void run_interactive_event_loop(Context& ctx) {
                   double rate = 1.0;
                   if (running && body->run_clip != nullptr) {
                     move_clip = body->run_clip;
-                    rate = body->run_animation_rate;
+                    rate = body->combat_stance ? body->combat_run_rate
+                                               : body->run_animation_rate;
                   } else if (body->walk_clip != nullptr) {
                     move_clip = body->walk_clip;
-                    rate = body->walk_animation_rate;
+                    rate = body->combat_stance ? body->combat_walk_rate
+                                               : body->walk_animation_rate;
                   } else if (body->run_clip != nullptr) {
                     move_clip = body->run_clip;
-                    rate = body->run_animation_rate;
+                    rate = body->combat_stance ? body->combat_run_rate
+                                               : body->run_animation_rate;
                   }
                   if (move_clip != nullptr) {
                     body->switch_animation_clip(move_clip, rate);

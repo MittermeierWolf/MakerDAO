@@ -117,6 +117,28 @@ PlayerSetupResult setup_player_body(PlayerSetupState& state) {
                 resolve_combat_loadout(manager, document, item_defs, appearance);
             player_body.combat_tree = loadout.combat_tree;
             player_body.die_tree = loadout.die_tree;
+            const CombatAnimSet combat_set = load_combat_anim_set(
+                manager, state.idle_cache, loadout.combat_tree, loadout.die_tree,
+                loadout.movement_tree);
+            if (combat_set.ready != nullptr) {
+              player_body.ready_clip = *combat_set.ready;
+            }
+            if (combat_set.walk != nullptr) {
+              player_body.combat_walk_clip = *combat_set.walk;
+            }
+            if (combat_set.run != nullptr) {
+              player_body.combat_run_clip = *combat_set.run;
+            }
+            if (appearance != nullptr && appearance->anim_combat_speed > 0.0) {
+              if (player_body.walk_speed > 0.0) {
+                player_body.combat_walk_animation_rate =
+                    player_body.walk_speed / appearance->anim_combat_speed;
+              }
+              if (player_body.jog_speed > 0.0) {
+                player_body.combat_jog_animation_rate =
+                    player_body.jog_speed / appearance->anim_combat_speed;
+              }
+            }
             spawn_equipped_weapons(manager, state.tables, state.actor_materials, loadout, nullptr,
                                    true, state.animated_actors);
           }
