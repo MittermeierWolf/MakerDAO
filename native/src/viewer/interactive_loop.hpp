@@ -90,6 +90,7 @@ void run_interactive_event_loop(Context& ctx) {
   };
   std::map<const ActorBody*, FollowerNavState> follower_nav;
   FollowerNavState hero_follow_nav;
+  std::vector<std::pair<std::string, std::string>> pending_script_conversations;
   constexpr double kFollowerObstacleMargin = 0.05;
   // Active-party selection (CCParty::SelectPartyMemberIndexMessage /
   // F1..F4 in keymap.gda): index 0 is the hero; higher indices are the
@@ -990,6 +991,17 @@ void run_interactive_event_loop(Context& ctx) {
     for (const auto& dispatched : report.result.dispatched) {
       if (dispatched.event_id == 27 && ctx.plot_state != nullptr) {
         (void)dao::world::apply_plot_flag_event(*ctx.plot_state, dispatched);
+      } else if (dispatched.event_id == 18) {
+        // EVENT_TYPE_DIALOGUE: SendGameEventRunDatabase identifies the
+        // creature whose conversation should start (the larder area script
+        // fires this at Gilmore as soon as the last team-25 rat dies).
+        if (!dispatched.object_tag.empty()) {
+          pending_script_conversations.emplace_back(dispatched.object_tag, dispatched.string1);
+          std::printf("script dialogue event: owner=%s target=%s dialog=%s\n",
+                      dispatched.object_tag.c_str(), dispatched.target_tag.c_str(),
+                      dispatched.string1.c_str());
+          std::fflush(stdout);
+        }
       }
     }
     std::printf("script event: %s self=%s type=%d instructions %zu halted %s error=%s "
@@ -1228,6 +1240,29 @@ void run_interactive_event_loop(Context& ctx) {
       ingest_command_requests();
     }
     ingest_command_requests();
+
+    while (!pending_script_conversations.empty() && !ctx.dialogue.active() &&
+           !ctx.dialogue_cut_active && !ctx.dialogue_camera_active && !ctx.cut_playback &&
+           !ctx.script_cut_playback) {
+      const auto [owner, dialog] = pending_script_conversations.front();
+      pending_script_conversations.erase(pending_script_conversations.begin());
+      const AreaObject* speaker = nullptr;
+      for (const auto* candidate : ctx.creatures) {
+        if (candidate != nullptr && candidate->tag.has_value() &&
+            lower_text(*candidate->tag) == lower_text(owner)) {
+          speaker = candidate;
+          break;
+        }
+      }
+      if (speaker == nullptr) {
+        std::printf("script dialogue event: owner '%s' not placed in area\n", owner.c_str());
+        std::fflush(stdout);
+        continue;
+      }
+      std::printf("script dialogue event: starting conversation with %s\n", speaker->tag->c_str());
+      std::fflush(stdout);
+      ctx.start_talk_with(*speaker, dialog);
+    }
 
     while (!queue.popups.empty() && !ctx.game_menu.active() && !ctx.dialogue.active() &&
            !ctx.dialogue_cut_active && !ctx.dialogue_camera_active && !ctx.cut_playback &&
