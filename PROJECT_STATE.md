@@ -46,7 +46,10 @@ wedge/area label; phase 109).
 `513 passed, 17 skipped` Python tests; 51/51 ctest.
 The larder dog quest stop after the sniff cutscene (naming popup, follower
 insertion, rat-fight start) and real combat formulas/animations are the next
-open gameplay work.
+open gameplay work. The shipped script chain, popup/event conventions, VM gaps,
+and implementation checklist are documented in
+`docs/native/phase-110-larder-dog-quest-findings.md` and
+`docs/reverse-engineering/phase-110-larder-dog-quest-script-chain.md`.
 
 Completed phase narratives and the full historical state were moved to
 `docs/history/project-state-archive-2026-12-25.md`; phase details remain in
@@ -271,7 +274,8 @@ pause menu) and remain documented in the phase files.
   `docs/native/phase-96-rat-idle-door-larder-fixes.md`,
   `docs/native/phase-97-new-game-hostility-door-walk.md`,
   `docs/native/phase-98-cook-flag3-limit-door-gate.md`,
-  `docs/native/phase-99-door-animation-and-dead-rats.md` and
+  `docs/native/phase-99-door-animation-and-dead-rats.md`,
+  `docs/native/phase-110-larder-dog-quest-findings.md` and
   `docs/reverse-engineering/phase-73-journal-codex-fidelity.md`,
   `docs/reverse-engineering/phase-75-content-offers.md`,
   `docs/reverse-engineering/phase-76-prc-layout.md`,
@@ -297,17 +301,23 @@ pause menu) and remain documented in the phase files.
   `docs/reverse-engineering/phase-96-rat-idle-door-larder-fixes.md`,
   `docs/reverse-engineering/phase-97-new-game-hostility-door-walk.md`,
   `docs/reverse-engineering/phase-98-cook-flag3-limit-door-gate.md`,
-  `docs/reverse-engineering/phase-99-door-animation-and-dead-rats.md`.
+  `docs/reverse-engineering/phase-99-door-animation-and-dead-rats.md`,
+  `docs/reverse-engineering/phase-110-larder-dog-quest-script-chain.md`.
 
 ## Next Move
 
-1. Finish the Highever larder dog quest (phase 95–99 hooks): after the dog sniff
-   cutscene (`dog00cr_main` root line 200) implement the dog-name prompt, add
-   `gen00fl_dog`/the dog to the active party/follower pool, and start the
-   scripted rat fight; unblock `ShowPopup` (323), `GetEffects` (712) and the
-   `bhn100pt_dog` flag-5 chains; execute scripted `AddCommand`/
-   `CommandPlayAnimation` so servants play chore animations; wire
-   `SetPlaceableState` (287) semantics instead of the no-op.
+1. Finish the Highever larder dog quest (phase 95–99 hooks) from the phase-110
+   findings (`docs/native/phase-110-larder-dog-quest-findings.md`,
+   `docs/reverse-engineering/phase-110-larder-dog-quest-script-chain.md`):
+   after the dog sniff cutscene (`dog00cr_main` root line 200), implement the
+   dog-name prompt from `bhn100pt_cook[5]`/`genpt_dog_main[24]`, fix the VM
+   void declarations and popup-result event 76 path, add `gen00fl_dog` as an
+   active/follower, start the scripted rat fight with active-state hostility
+   handling, execute scripted `AddCommand`/`CommandPlayAnimation` chore
+   commands through event 36 and M2DA table 170, and apply
+   `SetPlaceableState` (287) door semantics. The earlier task description
+   labelled this the `bhn100pt_dog` flag-5 chain; script data places flag 5 on
+   `bhn100pt_cook` and flags 0/1 on `bhn100pt_dog`.
 2. Real combat follow-up (phase 94 started hostile targeting, hover glow,
    1-point contact, click-to-attack and auto-approach): replace provisional
    contact damage/health with engine weapon/defense formulas and saved player
