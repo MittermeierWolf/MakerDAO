@@ -717,6 +717,7 @@ void bind_placed_creatures(ActorBindingState& state) {
         spawned_owner->combat_tree = loadout.combat_tree;
         spawned_owner->die_tree = loadout.die_tree;
         spawned_owner->movement_tree = loadout.movement_tree;
+        spawned_owner->overlay_tree = loadout.overlay_tree;
         if (appearance != nullptr) {
           if (appearance->game_walk_speed > 0.0) {
             spawned_owner->walk_speed = appearance->game_walk_speed;

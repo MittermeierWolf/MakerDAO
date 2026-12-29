@@ -42,6 +42,10 @@ struct PlayerBody {
   std::optional<dao::world::Animation> ready_clip;
   std::optional<dao::world::Animation> combat_walk_clip;
   std::optional<dao::world::Animation> combat_run_clip;
+  /// Upper-body damage reaction clip (``mh_o.rct_odmg_v1.ani``) from the
+  /// appearance overlay tree's ``bdmg`` node.
+  std::optional<dao::world::Animation> hit_clip;
+  std::string overlay_tree;
   bool combat_stance = false;
   double combat_walk_animation_rate = 1.0;
   double combat_jog_animation_rate = 1.0;

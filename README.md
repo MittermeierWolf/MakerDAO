@@ -57,9 +57,10 @@ hound and guards are bound automatically.
 - In-game UI: pause menu with save/load/exit, save-select screen, journal
   (quest log, codex, conversation history, Content tab), hover names and
   interactable highlights; the Highever kitchen larder scripts and combat
-  equipment/attack/death animations, hostile AI chase, follower auto-attacks
-  and the combat-ready drawn-weapon stance are playable in progress (engine
-  damage formulas and the post-sniff dog naming/follower steps remain open).
+  equipment/attack/death animations, hostile AI chase, follower auto-attacks,
+  the combat-ready drawn-weapon stance and hit reactions are playable in
+  progress (engine damage formulas and the post-sniff dog naming/follower
+  steps remain open).
 - Python format readers and digest validators that keep the C++ runtime in
   lockstep with the oracle.
 

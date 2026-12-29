@@ -14,6 +14,8 @@ struct CombatAnimSet {
   const dao::world::Animation* ready = nullptr;   ///< tree node ``pause``
   const dao::world::Animation* die = nullptr;     ///< ``die`` (combat or fallback)
   const dao::world::Animation* die_loop = nullptr;  ///< ``dieloop``
+  /// Upper-body damage reaction from the appearance overlay tree (``bdmg``).
+  const dao::world::Animation* hit = nullptr;
   /// Locomotion clips from the appearance combat movement tree (``walkf`` /
   /// ``runf``), used when a hostile AI moves its creature.
   const dao::world::Animation* walk = nullptr;
@@ -30,6 +32,6 @@ struct CombatAnimSet {
 [[nodiscard]] CombatAnimSet load_combat_anim_set(
     const ResourceManager& manager, std::map<std::string, dao::world::Animation>& cache,
     const std::string& tree_name, const std::string& die_fallback_tree = {},
-    const std::string& movement_tree = {});
+    const std::string& movement_tree = {}, const std::string& overlay_tree = {});
 
 }  // namespace dao::viewer

@@ -49,6 +49,7 @@ struct TreeClips {
   const dao::world::Animation* die_loop = nullptr;
   const dao::world::Animation* walk = nullptr;
   const dao::world::Animation* run = nullptr;
+  const dao::world::Animation* hit = nullptr;
   std::map<int, const dao::world::Animation*> attacks;
 };
 
@@ -85,6 +86,8 @@ struct TreeClips {
       result.walk = cached_clip(manager, cache, node.clip);
     } else if (name == "runf" && result.run == nullptr) {
       result.run = cached_clip(manager, cache, node.clip);
+    } else if (name == "bdmg" && result.hit == nullptr) {
+      result.hit = cached_clip(manager, cache, node.clip);
     } else if (const int variant = attack_variant_index(name);
                variant > 0 && result.attacks.find(variant) == result.attacks.end()) {
       if (const auto* clip = cached_clip(manager, cache, node.clip); clip != nullptr) {
@@ -101,7 +104,8 @@ CombatAnimSet load_combat_anim_set(const ResourceManager& manager,
                                    std::map<std::string, dao::world::Animation>& cache,
                                    const std::string& tree_name,
                                    const std::string& die_fallback_tree,
-                                   const std::string& movement_tree) {
+                                   const std::string& movement_tree,
+                                   const std::string& overlay_tree) {
   CombatAnimSet set;
   set.tree_name = tree_name;
   const TreeClips primary = read_tree(manager, cache, tree_name);
@@ -131,6 +135,10 @@ CombatAnimSet load_combat_anim_set(const ResourceManager& manager,
   } else {
     set.walk = primary.walk;
     set.run = primary.run;
+  }
+  if (!overlay_tree.empty()) {
+    const TreeClips overlay = read_tree(manager, cache, overlay_tree);
+    set.hit = overlay.hit;
   }
   return set;
 }

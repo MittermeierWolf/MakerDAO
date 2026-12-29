@@ -442,25 +442,27 @@ void run_interactive_event_loop(Context& ctx) {
   std::map<std::string, CombatAnimSet> combat_anim_sets;
   std::map<const void*, std::size_t> attack_variant_cursor;
   const auto combat_set_for = [&](const std::string& tree, const std::string& die_tree,
-                                  const std::string& movement_tree) -> const CombatAnimSet* {
+                                  const std::string& movement_tree,
+                                  const std::string& overlay_tree) -> const CombatAnimSet* {
     if (tree.empty()) {
       return nullptr;
     }
-    const std::string key =
-        lower_text(tree) + "|" + lower_text(die_tree) + "|" + lower_text(movement_tree);
+    const std::string key = lower_text(tree) + "|" + lower_text(die_tree) + "|" +
+                            lower_text(movement_tree) + "|" + lower_text(overlay_tree);
     auto found = combat_anim_sets.find(key);
     if (found == combat_anim_sets.end()) {
       found = combat_anim_sets
                   .emplace(key, load_combat_anim_set(ctx.manager, ctx.idle_cache, tree, die_tree,
-                                                     movement_tree))
+                                                     movement_tree, overlay_tree))
                   .first;
       if (std::getenv("DAO_COMBAT_DEBUG") != nullptr) {
         const auto& set = found->second;
-        std::printf("combat anim set tree=%s fallback=%s move=%s attacks=%zu die=%d ready=%d "
-                    "walk=%d run=%d\n",
-                    tree.c_str(), die_tree.c_str(), movement_tree.c_str(), set.attacks.size(),
-                    set.die != nullptr ? 1 : 0, set.ready != nullptr ? 1 : 0,
-                    set.walk != nullptr ? 1 : 0, set.run != nullptr ? 1 : 0);
+        std::printf("combat anim set tree=%s fallback=%s move=%s overlay=%s attacks=%zu die=%d "
+                    "ready=%d walk=%d run=%d hit=%d\n",
+                    tree.c_str(), die_tree.c_str(), movement_tree.c_str(), overlay_tree.c_str(),
+                    set.attacks.size(), set.die != nullptr ? 1 : 0,
+                    set.ready != nullptr ? 1 : 0, set.walk != nullptr ? 1 : 0,
+                    set.run != nullptr ? 1 : 0, set.hit != nullptr ? 1 : 0);
         std::fflush(stdout);
       }
     }
@@ -482,7 +484,7 @@ void run_interactive_event_loop(Context& ctx) {
     }
     body.stance_prepared = true;
     const CombatAnimSet* set =
-        combat_set_for(body.combat_tree, body.die_tree, body.movement_tree);
+        combat_set_for(body.combat_tree, body.die_tree, body.movement_tree, body.overlay_tree);
     if (set == nullptr) {
       return;
     }
@@ -496,12 +498,45 @@ void run_interactive_event_loop(Context& ctx) {
     }
     body.set_combat_stance(active);
   };
+  const auto trigger_hit_reaction = [&](const std::string& tag) {
+    const std::string wanted = lower_text(tag);
+    const std::string hero = lower_text(ctx.player_template);
+    if (wanted.empty() || wanted == hero || wanted == "player") {
+      if (ctx.player_body.active && !ctx.player_body.action_playing() &&
+          ctx.player_body.hit_clip.has_value()) {
+        ctx.player_body.play_action_clip(&*ctx.player_body.hit_clip, 1.0, false);
+        if (std::getenv("DAO_COMBAT_DEBUG") != nullptr) {
+          std::printf("combat: %s hit reaction clip %s len=%.2f\n", controlled_name().c_str(),
+                      ctx.player_body.hit_clip->name.c_str(),
+                      ctx.player_body.hit_clip->length);
+          std::fflush(stdout);
+        }
+      }
+      return;
+    }
+    ActorBody* body = find_actor_body(wanted);
+    if (body == nullptr || body->dead || body->action_playing()) {
+      return;
+    }
+    const CombatAnimSet* set =
+        combat_set_for(body->combat_tree, body->die_tree, body->movement_tree, body->overlay_tree);
+    if (set == nullptr || set->hit == nullptr) {
+      return;
+    }
+    body->play_action_clip(set->hit, 1.0, false, false);
+    if (std::getenv("DAO_COMBAT_DEBUG") != nullptr) {
+      std::printf("combat: %s hit reaction clip %s len=%.2f\n", wanted.c_str(),
+                  set->hit->name.c_str(), set->hit->length);
+      std::fflush(stdout);
+    }
+  };
   const auto trigger_attack_animation = [&](const std::string& attacker_tag) -> double {
     const std::string wanted = lower_text(attacker_tag);
     const std::string hero = lower_text(ctx.player_template);
     if (wanted.empty() || wanted == hero || wanted == "player") {
       const CombatAnimSet* set =
-          combat_set_for(ctx.player_body.combat_tree, ctx.player_body.die_tree, {});
+          combat_set_for(ctx.player_body.combat_tree, ctx.player_body.die_tree, {},
+                         ctx.player_body.overlay_tree);
       if (set == nullptr || set->attacks.empty()) {
         return 0.0;
       }
@@ -519,7 +554,7 @@ void run_interactive_event_loop(Context& ctx) {
       return 0.0;
     }
     const CombatAnimSet* set =
-        combat_set_for(body->combat_tree, body->die_tree, body->movement_tree);
+        combat_set_for(body->combat_tree, body->die_tree, body->movement_tree, body->overlay_tree);
     if (set == nullptr || set->attacks.empty()) {
       return 0.0;
     }
@@ -538,7 +573,7 @@ void run_interactive_event_loop(Context& ctx) {
       return false;
     }
     const CombatAnimSet* set =
-        combat_set_for(body->combat_tree, body->die_tree, body->movement_tree);
+        combat_set_for(body->combat_tree, body->die_tree, body->movement_tree, body->overlay_tree);
     if (set == nullptr || set->die == nullptr) {
       return false;
     }
@@ -4305,6 +4340,8 @@ void run_interactive_event_loop(Context& ctx) {
               std::fflush(stdout);
               if (dead) {
                 finalize_creature_death(target, target_tag);
+              } else {
+                trigger_hit_reaction(target_tag);
               }
               return dead;
             };
@@ -4688,7 +4725,8 @@ void run_interactive_event_loop(Context& ctx) {
                 body->world = body->home_world;
                 if (body->walk_clip == nullptr && body->run_clip == nullptr) {
                   if (const CombatAnimSet* set = combat_set_for(
-                          body->combat_tree, body->die_tree, body->movement_tree);
+                          body->combat_tree, body->die_tree, body->movement_tree,
+                          body->overlay_tree);
                       set != nullptr) {
                     body->walk_clip = set->walk;
                     body->run_clip = set->run;
@@ -4740,6 +4778,9 @@ void run_interactive_event_loop(Context& ctx) {
                             attacker_tag.c_str(), controlled_name().c_str(), controlled_health,
                             controlled_max_health);
                 std::fflush(stdout);
+                if (controlled_health > 0.0) {
+                  trigger_hit_reaction(controlled_name());
+                }
                 if (controlled_health <= 0.0 && !combat_defeat_logged) {
                   combat_defeat_logged = true;
                   std::printf("combat: %s defeated\n", controlled_name().c_str());

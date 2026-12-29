@@ -130,8 +130,8 @@ AppearanceTable AppearanceTable::parse(std::span<const std::byte> data,
         number_field(*entry.structure, kRowHeightFemaleField),
         text_field(*entry.structure, 10019),
         text_field(*entry.structure, 10020),
-        text_field(*entry.structure, 10021),
-        text_field(*entry.structure, 10022)});
+        text_field(*entry.structure, 10021), text_field(*entry.structure, 10022),
+        text_field(*entry.structure, 10023), text_field(*entry.structure, 10024)});
   }
   return AppearanceTable(std::move(parsed));
 }

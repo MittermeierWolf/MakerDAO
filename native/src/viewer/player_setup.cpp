@@ -117,9 +117,10 @@ PlayerSetupResult setup_player_body(PlayerSetupState& state) {
                 resolve_combat_loadout(manager, document, item_defs, appearance);
             player_body.combat_tree = loadout.combat_tree;
             player_body.die_tree = loadout.die_tree;
+            player_body.overlay_tree = loadout.overlay_tree;
             const CombatAnimSet combat_set = load_combat_anim_set(
                 manager, state.idle_cache, loadout.combat_tree, loadout.die_tree,
-                loadout.movement_tree);
+                loadout.movement_tree, loadout.overlay_tree);
             if (combat_set.ready != nullptr) {
               player_body.ready_clip = *combat_set.ready;
             }
@@ -128,6 +129,9 @@ PlayerSetupResult setup_player_body(PlayerSetupState& state) {
             }
             if (combat_set.run != nullptr) {
               player_body.combat_run_clip = *combat_set.run;
+            }
+            if (combat_set.hit != nullptr) {
+              player_body.hit_clip = *combat_set.hit;
             }
             if (appearance != nullptr && appearance->anim_combat_speed > 0.0) {
               if (player_body.walk_speed > 0.0) {

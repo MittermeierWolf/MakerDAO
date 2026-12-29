@@ -475,6 +475,7 @@ namespace dao::viewer {
     std::string combat_tree;
     std::string die_tree;
     std::string movement_tree;
+    std::string overlay_tree;
     /// Appearance movement speeds (``apr_base`` game/anim columns) for AI
     /// chase locomotion and clip playback rates.
     double walk_speed = 1.54;

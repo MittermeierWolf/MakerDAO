@@ -54,6 +54,7 @@ CombatLoadout resolve_combat_loadout(const ResourceManager& manager,
   loadout.die_tree = appearance != nullptr ? appearance->anim_set : std::string();
   loadout.movement_tree =
       appearance != nullptr ? appearance->combat_movement_tree : std::string();
+  loadout.overlay_tree = appearance != nullptr ? appearance->overlay_tree : std::string();
   loadout.combat_tree = appearance_combat;
   if (!utc_document.root) {
     return loadout;

@@ -31,6 +31,8 @@ struct CombatLoadout {
   /// Appearance combat movement tree (``combat_movement.anb``,
   /// ``c_RODENTa_cbtmvt.anb``) for hostile walk/run clips.
   std::string movement_tree;
+  /// Appearance overlay tree (``humanoid_overlay.anb``) for ``bdmg`` hit reaction.
+  std::string overlay_tree;
   /// Equipped weapon slots to spawn visibly (main hand and offhand, primary set).
   std::vector<WeaponItem> weapons;
 };

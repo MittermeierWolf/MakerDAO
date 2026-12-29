@@ -46,6 +46,10 @@ struct Appearance {
   /// ``10021`` / ``10022``: exploration and combat movement trees.
   std::string movement_tree;
   std::string combat_movement_tree;
+  /// ``10023``: overlay animation tree (``humanoid_overlay.anb``), carrying
+  /// the ``bdmg`` upper-body damage reaction clip.
+  std::string overlay_tree;
+  std::string overlay_override;
 
   /// Meshes for this appearance (``<model>_<n>.mmh``); resolved by the caller.
   [[nodiscard]] std::vector<std::string> mesh_names() const;

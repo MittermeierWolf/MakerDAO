@@ -49,6 +49,8 @@ ROW_ANIM_SET_FIELD = 10019
 ROW_COMBAT_TREE_FIELD = 10020
 ROW_MOVEMENT_TREE_FIELD = 10021
 ROW_COMBAT_MOVEMENT_TREE_FIELD = 10022
+ROW_OVERLAY_TREE_FIELD = 10023
+ROW_OVERLAY_OVERRIDE_FIELD = 10024
 
 
 class AppearanceError(ValueError):
@@ -81,6 +83,8 @@ class Appearance:
     combat_tree: str = ""
     movement_tree: str = ""
     combat_movement_tree: str = ""
+    overlay_tree: str = ""
+    overlay_override: str = ""
 
     def mesh_names(self) -> tuple[str, ...]:
         """Mesh resources for this appearance (``<model>_<n>.mmh``)."""
@@ -133,6 +137,8 @@ def read_appearance_bytes(data: bytes) -> dict[int, Appearance]:
             combat_tree=_clean(str(_value(row, ROW_COMBAT_TREE_FIELD) or "")),
             movement_tree=_clean(str(_value(row, ROW_MOVEMENT_TREE_FIELD) or "")),
             combat_movement_tree=_clean(str(_value(row, ROW_COMBAT_MOVEMENT_TREE_FIELD) or "")),
+            overlay_tree=_clean(str(_value(row, ROW_OVERLAY_TREE_FIELD) or "")),
+            overlay_override=_clean(str(_value(row, ROW_OVERLAY_OVERRIDE_FIELD) or "")),
         )
     return table
 
