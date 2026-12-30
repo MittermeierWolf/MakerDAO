@@ -358,7 +358,20 @@ std::string localize(const std::function<std::string(std::uint32_t, std::string_
   return clean_text(fn(strref, fallback));
 }
 
-std::unique_ptr<FontFace> load_serif_face(int pixel_height) {
+std::unique_ptr<FontFace> load_serif_face(
+    int pixel_height, const std::filesystem::path& directory,
+    bool body_text = false) {
+  const std::array<std::pair<std::string, bool>, 2> bundled = {
+      std::make_pair("nogard.ttf", false), std::make_pair("nogard_text.ttf", true)};
+  for (const auto& [name, is_body] : bundled) {
+    if (is_body != body_text) continue;
+    const std::filesystem::path candidate = directory / name;
+    if (std::filesystem::exists(candidate)) {
+      if (auto face = FontFace::load(candidate.string(), pixel_height)) {
+        return face;
+      }
+    }
+  }
   for (const char* candidate :
        {"/usr/share/fonts/noto/NotoSerif-Regular.ttf",
         "/usr/share/fonts/TTF/DejaVuSerif.ttf",
@@ -690,28 +703,21 @@ void draw_text(std::vector<std::uint8_t>& canvas, int width, int height, const F
   }
 }
 
-void draw_text_shadowed(std::vector<std::uint8_t>& canvas, int width, int height,
-                        const FontFace& face, std::string_view text, int pen_x, int baseline,
-                        const std::uint8_t colour[4], double opacity = 1.0) {
-  draw_text(canvas, width, height, face, text, pen_x + 1, baseline + 1, kShadow, opacity);
-  draw_text(canvas, width, height, face, text, pen_x, baseline, colour, opacity);
+void draw_text_right(std::vector<std::uint8_t>& canvas, int width, int height,
+                     const FontFace& face, std::string_view text, int right_x, int baseline,
+                     const std::uint8_t colour[4], double opacity = 1.0) {
+  const int text_width = face.text_width(text);
+  draw_text(canvas, width, height, face, text, right_x - text_width, baseline, colour,
+            opacity);
 }
 
-void draw_text_right_shadowed(std::vector<std::uint8_t>& canvas, int width, int height,
-                              const FontFace& face, std::string_view text, int right_x,
-                              int baseline, const std::uint8_t colour[4], double opacity = 1.0) {
+void draw_text_centered(std::vector<std::uint8_t>& canvas, int width, int height,
+                        const FontFace& face, std::string_view text, int center_x,
+                        int baseline, const std::uint8_t colour[4],
+                        double opacity = 1.0) {
   const int text_width = face.text_width(text);
-  draw_text_shadowed(canvas, width, height, face, text, right_x - text_width, baseline, colour,
-                     opacity);
-}
-
-void draw_text_centered_shadowed(std::vector<std::uint8_t>& canvas, int width, int height,
-                                 const FontFace& face, std::string_view text, int center_x,
-                                 int baseline, const std::uint8_t colour[4],
-                                 double opacity = 1.0) {
-  const int text_width = face.text_width(text);
-  draw_text_shadowed(canvas, width, height, face, text, center_x - text_width / 2, baseline,
-                     colour, opacity);
+  draw_text(canvas, width, height, face, text, center_x - text_width / 2, baseline, colour,
+            opacity);
 }
 
 // ---- option value accessors -------------------------------------------------
@@ -1683,9 +1689,12 @@ struct OptionsMenuRenderer::Impl {
   OptionsImage keybind_row;
   OptionsImage keybind_header;
   std::unique_ptr<FontFace> value_face;
+  std::unique_ptr<FontFace> picker_face;
   std::unique_ptr<FontFace> slider_face;
   std::unique_ptr<FontFace> key_face;
+  std::unique_ptr<FontFace> key_label_face;
   std::unique_ptr<FontFace> key_header_face;
+  std::filesystem::path art_directory;
   bool ready = false;
 
   struct StaticCache {
@@ -1770,18 +1779,24 @@ struct OptionsMenuRenderer::Impl {
     }
     font_scale = scale;
     const auto pixels = [scale](double base) {
+      // FreeType at pixel height N matches the GFX vector font's advances and
+      // cap height (font32 -> nogard.ttf, font13 -> nogard_text.ttf) almost
+      // exactly; verified against GFX glyph advances at base sizes 12..24.
       return std::max(8, static_cast<int>(std::lround(base * scale)));
     };
-    value_face = load_serif_face(pixels(13.0));
-    slider_face = load_serif_face(pixels(12.0));
-    key_face = load_serif_face(pixels(11.0));
-    key_header_face = load_serif_face(pixels(12.0));
+    value_face = load_serif_face(pixels(12.0), art_directory, false);
+    picker_face = load_serif_face(pixels(12.0), art_directory, false);
+    slider_face = load_serif_face(pixels(10.0), art_directory, true);
+    key_face = load_serif_face(pixels(12.0), art_directory, true);
+    key_label_face = load_serif_face(pixels(10.0), art_directory, true);
+    key_header_face = load_serif_face(pixels(14.0), art_directory, false);
     label_faces.clear();
     for (const auto& tab_labels : labels) {
       for (const auto& label : tab_labels) {
         if (label_faces.find(label.base_px) == label_faces.end()) {
           label_faces[label.base_px] =
-              load_serif_face(pixels(static_cast<double>(label.base_px)));
+              load_serif_face(pixels(static_cast<double>(label.base_px)),
+                              art_directory, false);
         }
       }
     }
@@ -1790,6 +1805,7 @@ struct OptionsMenuRenderer::Impl {
 
 OptionsMenuRenderer::OptionsMenuRenderer(const std::filesystem::path& art_directory)
     : impl_(std::make_unique<Impl>()) {
+  impl_->art_directory = art_directory;
   static constexpr const char* kBaseNames[kOptionsTabCount] = {
       "options_game", "options_controls", "options_audio", "options_video", "options_online"};
   for (std::size_t index = 0; index < kOptionsTabCount; ++index) {
@@ -1934,8 +1950,9 @@ void OptionsMenuRenderer::render(
       const std::string text = control_value_text(state.settings, def, localize_fn);
       if (impl_->value_face && !text.empty()) {
         const int baseline = py(def.y + 14.0) + impl_->value_face->ascent();
-        draw_text_shadowed(canvas, width, height, *impl_->value_face, text, px(def.x + 16.0),
-                           baseline, kGold, row_alpha);
+        // GFX Picker Text is centred inside the 355px field (text origin 167).
+        draw_text_centered(canvas, width, height, *impl_->value_face, text,
+                           px(def.x + 167.0), baseline, kGold, row_alpha);
       }
       if (def.kind == ControlKind::SliderPicker) {
         const double fraction = static_cast<double>(state.picker_value(control_index)) /
@@ -1953,8 +1970,8 @@ void OptionsMenuRenderer::render(
       const std::string text = format_float(get_float(state.settings, def.field));
       if (impl_->slider_face && !text.empty()) {
         const int baseline = py(def.y + 5.0) + impl_->slider_face->ascent();
-        draw_text_right_shadowed(canvas, width, height, *impl_->slider_face, text,
-                                 px(def.x + 280.0), baseline, kGold, row_alpha);
+        draw_text_right(canvas, width, height, *impl_->slider_face, text,
+                        px(def.x + 280.0), baseline, kGold, row_alpha);
       }
       if (impl_->slider_thumb.valid()) {
         const double fraction = slider_fraction(state.settings, def.field);
@@ -1997,10 +2014,10 @@ void OptionsMenuRenderer::render(
           fill_rect(canvas, width, height, px(list_x), py(row_y), ps(def.w), ps(row_height),
                     kGoldSoft, 0.28);
         }
-        if (impl_->slider_face) {
-          const int baseline = py(row_y + 4.0) + impl_->slider_face->ascent();
-          draw_text_shadowed(canvas, width, height, *impl_->slider_face, labels[row],
-                             px(list_x + 8.0), baseline, kGold);
+        if (impl_->picker_face) {
+          const int baseline = py(row_y + 4.0) + impl_->picker_face->ascent();
+          draw_text(canvas, width, height, *impl_->picker_face, labels[row],
+                    px(list_x + 8.0), baseline, kGold);
         }
       }
     }
@@ -2029,8 +2046,8 @@ void OptionsMenuRenderer::render(
           if (impl_->key_header_face) {
             const int baseline = py(y + (row_height - impl_->key_header_face->line_height()) / 2 +
                                     impl_->key_header_face->ascent());
-            draw_text_centered_shadowed(canvas, width, height, *impl_->key_header_face, label,
-                                        px(kKeyViewportX + 178.0), baseline, kGoldBright);
+            draw_text_centered(canvas, width, height, *impl_->key_header_face, label,
+                               px(kKeyViewportX + 178.0), baseline, kGoldBright);
           }
         } else {
           if (impl_->keybind_row.valid()) {
@@ -2043,9 +2060,9 @@ void OptionsMenuRenderer::render(
           }
           if (action_index >= 0 &&
               static_cast<std::size_t>(action_index) < state.key_bindings.size()) {
-            if (impl_->key_face) {
-              const int baseline = py(y + 4.0) + impl_->key_face->ascent();
-              draw_text(canvas, width, height, *impl_->key_face, label,
+            if (impl_->key_face && impl_->key_label_face) {
+              const int baseline = py(y + 4.0) + impl_->key_label_face->ascent();
+              draw_text(canvas, width, height, *impl_->key_label_face, label,
                         px(kKeyViewportX + 11.0), baseline, kInk);
               const auto& binding =
                   state.key_bindings[static_cast<std::size_t>(action_index)];
@@ -2074,10 +2091,9 @@ void OptionsMenuRenderer::render(
                 const int key_baseline =
                     py(button_y + 4.0 + (kKeyButtonH - impl_->key_face->line_height()) / 2.0 +
                        impl_->key_face->ascent());
-                draw_text_centered_shadowed(canvas, width, height, *impl_->key_face,
-                                            key_text, px(button_x + kKeyButtonW / 2.0),
-                                            key_baseline,
-                                            remapping ? kGoldBright : kCream);
+                draw_text_centered(canvas, width, height, *impl_->key_face, key_text,
+                                   px(button_x + kKeyButtonW / 2.0), key_baseline,
+                                   remapping ? kGoldBright : kCream);
               }
             }
             ++action_index;

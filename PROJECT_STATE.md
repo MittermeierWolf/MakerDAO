@@ -409,7 +409,17 @@ frame (live animated title quads, 20% black veil, tab chrome base, pre-rendered
 dynamic widget layer) with all five layers prewarmed into persistent GPU
 textures and presented every vsync, so tab clicks are pointer swaps and the
 main menu keeps animating at the normal refresh rate; see
-`docs/native/phase-129-options-gpu-layers.md`.
+`docs/native/phase-129-options-gpu-layers.md`. Phase 130 then closed the
+visual gap against the original Game/Controls/Audio/Video/Online screens:
+the options renderer now loads the install's `nogard.ttf`/`nogard_text.ttf`
+faces (matching GFX `font32`/`font13` advances), bitmap fills are sampled
+bilinearly so the stretched panel/tab/control atlases no longer look blocky,
+the active tab uses the bright `Down_mc` frame while inactive tab captions get
+the shipped 50% dimming, dropdown values are centred at the GFX Picker Text
+origin, and the artificial FreeType text shadows are gone; the GFX color
+transform reader also retains RGB multipliers/addends for future state work.
+Details `docs/native/phase-130-options-menu-fidelity.md`. Validation: clean
+build, `ctest 53/53`, `pytest 519 passed / 20 skipped`.
 
 ## Previous change — audio playback (phase 127)
 

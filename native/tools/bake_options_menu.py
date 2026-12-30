@@ -18,7 +18,11 @@ The bases keep the control frames and chrome from the GFX timeline, but hide
 the dynamic pieces the runtime draws per state (checkbox ticks, picker
 values, slider values/thumbs) and all static text labels, which move to
 ``options_labels.txt`` for FreeType rendering.  The selected tab uses
-``Down_mc`` frame 1 via the renderer's ``focus`` hook.
+``Down_mc`` frame 0 (the brighter trim) while inactive tabs use frame 1, and
+inactive tab captions get the shipped 50% dimming.  The install's
+``nogard.ttf`` / ``nogard_text.ttf`` UI faces are copied beside the baked art
+so the runtime FreeType labels use the same typography as the GFX vector
+fonts.  Bitmap fills are sampled bilinearly to match the original GPU sampler.
 
 Usage:
     PYTHONPATH=src .venv/bin/python native/tools/bake_options_menu.py <root> [out_dir]
@@ -140,19 +144,6 @@ def talk_table(root: Path):
     return None
 
 
-def un_premultiply(canvas: bytearray) -> None:
-    for index in range(0, len(canvas), 4):
-        alpha = canvas[index + 3]
-        if alpha == 0:
-            canvas[index] = canvas[index + 1] = canvas[index + 2] = 0
-            continue
-        if alpha < 255:
-            inverse = 255.0 / alpha
-            for channel in range(3):
-                value = int(canvas[index + channel] * inverse + 0.5)
-                canvas[index + channel] = min(255, value)
-
-
 def write_rgba(prefix: Path, rgba: bytes, width: int, height: int) -> None:
     prefix.with_suffix(".rgba").write_bytes(bytes(rgba))
     prefix.with_suffix(".size").write_text(f"{width} {height}\n")
@@ -260,7 +251,25 @@ def render_tab(manager: ResourceManager, loader, gfx_bytes: bytes, tab: str,
     if 161 in display:
         labels["OptionsHeader_mc"] = ""
         labels["header_txt_mc"] = ""
+    active_tab_name = {
+        "game": "GameTab_mc",
+        "controls": "ControlsTab_mc",
+        "audio": "AudioTab_mc",
+        "video": "VideoTab_mc",
+        "online": "OnlineTab_mc",
+    }[tab]
     label_rows = collect_labels(movie, display, TABS_INDEX[tab], label_refs, table)
+    active_tab_ref = LABEL_STRREFS[active_tab_name]
+    dimmed = (113, 101, 64, 255)
+    adjusted_rows = []
+    for row in label_rows:
+        tab_index, ref, fallback, x, y, align, font_px, colour = row
+        if ref in (LABEL_STRREFS[name] for name in (
+                "GameTab_mc", "ControlsTab_mc", "AudioTab_mc", "VideoTab_mc",
+                "OnlineTab_mc")) and ref != active_tab_ref:
+            colour = dimmed
+        adjusted_rows.append((tab_index, ref, fallback, x, y, align, font_px, colour))
+    label_rows = adjusted_rows
     label_path = out_dir / "options_labels.txt"
     existing = label_path.read_text() if label_path.exists() else ""
     # Each tab rewrites its own block; keep other tabs' lines.
@@ -277,13 +286,6 @@ def render_tab(manager: ResourceManager, loader, gfx_bytes: bytes, tab: str,
     movie.sprites[89].frames = []
 
     canvas = bytearray(1024 * bake_scale * 768 * bake_scale * 4)
-    active_tab_name = {
-        "game": "GameTab_mc",
-        "controls": "ControlsTab_mc",
-        "audio": "AudioTab_mc",
-        "video": "VideoTab_mc",
-        "online": "OnlineTab_mc",
-    }[tab]
     _draw_display(
         movie,
         display,
@@ -292,11 +294,11 @@ def render_tab(manager: ResourceManager, loader, gfx_bytes: bytes, tab: str,
         1024 * bake_scale,
         768 * bake_scale,
         image_loader=loader,
+        frame_overrides={265: 1},
         labels=labels,
         hidden={"Thumb_mc", "ListBackground_mc", "HitArea_mc"},
-        focus=(active_tab_name, {265: 1}),
+        focus=(active_tab_name, {265: 0}),
     )
-    un_premultiply(canvas)
     write_rgba(out_dir / f"options_{tab}", bytes(canvas), 1024 * bake_scale,
                768 * bake_scale)
     write_preview(out_dir / f"options_{tab}.png", bytes(canvas), 1024 * bake_scale,
@@ -314,10 +316,20 @@ def render_component(manager: ResourceManager, loader, gfx_bytes: bytes, charact
     overrides = {character: frame} if frame is not None else {}
     _draw_display(movie, display, Matrix(), canvas, width, height,
                   image_loader=loader, frame_overrides=overrides)
-    un_premultiply(canvas)
     write_rgba(out_dir / name, bytes(canvas), width, height)
     write_preview(out_dir / f"{name}.png", bytes(canvas), width, height)
     print(f"baked {name}.rgba {width}x{height}")
+
+
+def copy_fonts(manager: ResourceManager, out_dir: Path) -> None:
+    """Copy the install's DAO UI faces next to the baked art (build output)."""
+    for name in ("nogard.ttf", "nogard_text.ttf"):
+        resolution = manager.resolve(name)
+        if resolution.missing or resolution.winner is None:
+            continue
+        payload = manager.read_resolution(resolution)
+        if payload:
+            (out_dir / name).write_bytes(payload)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -332,6 +344,7 @@ def main(argv: list[str] | None = None) -> int:
 
     manager = ResourceManager(str(root), use_cache=True)
     loader = ImageLoader(manager)
+    copy_fonts(manager, out_dir)
     gfx_bytes = manager.read_resolution(manager.resolve("optionsmenu.gfx"))
     table = talk_table(root)
 

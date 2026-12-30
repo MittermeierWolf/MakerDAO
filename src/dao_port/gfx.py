@@ -111,6 +111,8 @@ class Placement:
     has_color: bool = False
     mult_alpha: float = 1.0
     add_alpha: float = 0.0
+    mult_rgb: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    add_rgb: tuple[float, float, float] = (0.0, 0.0, 0.0)
     clip_depth: int = 0
     blend: str = ""
 
@@ -186,26 +188,34 @@ def _read_rgba(body: bytes, pos: int, has_alpha: bool) -> tuple[tuple[int, int, 
     return (body[pos], body[pos + 1], body[pos + 2], 255), pos + 3
 
 
-def _read_color_transform(body: bytes, pos: int) -> tuple[float, float, int]:
-    """Return (alpha multiplier, alpha add, new position) from CXFORMWITHALPHA."""
+def _read_color_transform(
+    body: bytes, pos: int
+) -> tuple[float, float, tuple[float, float, float], tuple[float, float, float], int]:
+    """Return (alpha multiplier, alpha add, rgb multipliers, rgb adds, position)."""
     reader = BitReader(body, pos * 8)
     has_add = reader.read(1)
     has_mult = reader.read(1)
     bits = reader.read(4)
-    mult_a = 256
-    add_a = 0
+    mult_r = mult_g = mult_b = mult_a = 256
+    add_r = add_g = add_b = add_a = 0
     if has_mult:
-        _ = reader.signed(bits)
-        _ = reader.signed(bits)
-        _ = reader.signed(bits)
+        mult_r = reader.signed(bits)
+        mult_g = reader.signed(bits)
+        mult_b = reader.signed(bits)
         mult_a = reader.signed(bits)
     if has_add:
-        _ = reader.signed(bits)
-        _ = reader.signed(bits)
-        _ = reader.signed(bits)
+        add_r = reader.signed(bits)
+        add_g = reader.signed(bits)
+        add_b = reader.signed(bits)
         add_a = reader.signed(bits)
     reader.align()
-    return mult_a / 256.0, add_a / 255.0, reader.byte_pos()
+    return (
+        mult_a / 256.0,
+        add_a / 255.0,
+        (mult_r / 256.0, mult_g / 256.0, mult_b / 256.0),
+        (add_r / 255.0, add_g / 255.0, add_b / 255.0),
+        reader.byte_pos(),
+    )
 
 
 def _skip_fill(body: bytes, pos: int, shape_version: int) -> int:
@@ -882,7 +892,8 @@ def _place2(body: bytes, pos: int) -> tuple[int, Placement | None]:
         placement.matrix, pos = _read_matrix(body, pos)
         placement.has_matrix = True
     if flags & 0x08:
-        placement.mult_alpha, placement.add_alpha, pos = _read_color_transform(body, pos)
+        (placement.mult_alpha, placement.add_alpha, placement.mult_rgb,
+         placement.add_rgb, pos) = _read_color_transform(body, pos)
         placement.has_color = True
     if flags & 0x10:
         (placement.ratio,) = struct.unpack_from("<H", body, pos)
@@ -917,7 +928,8 @@ def _place3(body: bytes, pos: int) -> tuple[int, Placement | None]:
         placement.matrix, pos = _read_matrix(body, pos)
         placement.has_matrix = True
     if flags1 & 0x08:
-        placement.mult_alpha, placement.add_alpha, pos = _read_color_transform(body, pos)
+        (placement.mult_alpha, placement.add_alpha, placement.mult_rgb,
+         placement.add_rgb, pos) = _read_color_transform(body, pos)
         placement.has_color = True
     if flags1 & 0x10:
         (placement.ratio,) = struct.unpack_from("<H", body, pos)
@@ -976,6 +988,8 @@ def _apply(display: dict[int, Placement], depth: int, placement: Placement | Non
             if placement.has_color:
                 merged.mult_alpha = placement.mult_alpha
                 merged.add_alpha = placement.add_alpha
+                merged.mult_rgb = placement.mult_rgb
+                merged.add_rgb = placement.add_rgb
                 merged.has_color = True
             if placement.has_ratio:
                 merged.ratio = placement.ratio
@@ -1424,21 +1438,50 @@ def _draw_image(
             dx = px + 0.5 - tx
             u = (d * dx - c * dy) / det
             v = (-b * dx + a * dy) / det
-            if 0.0 <= u < w and 0.0 <= v < h:
-                sx = min(iw - 1, int(u / w * iw))
-                sy = min(ih - 1, int(v / h * ih))
-            elif repeat:
-                sx = min(iw - 1, int((u % w) / w * iw))
-                sy = min(ih - 1, int((v % h) / h * ih))
+            if not (0.0 <= u < w and 0.0 <= v < h):
+                if repeat:
+                    u = u % w
+                    v = v % h
+                else:
+                    continue
+            # Bilinear filtering matches the GPU sampler used by the original
+            # runtime.  Nearest-neighbor made the small atlas crops (the
+            # 86x103 panel shadow, tab artwork, control chrome) look blocky
+            # when stretched into the 1024x768 stage / baked at 2x.
+            fx = (u / w) * iw - 0.5
+            fy = (v / h) * ih - 0.5
+            x0 = math.floor(fx)
+            y0 = math.floor(fy)
+            fract_x = fx - x0
+            fract_y = fy - y0
+            if repeat:
+                x1 = (x0 + 1) % iw
+                y1 = (y0 + 1) % ih
+                x0 %= iw
+                y0 %= ih
             else:
-                continue
-            offset = (sy * iw + sx) * 4
-            alpha = rgba[offset + 3] / 255.0 * opacity
+                x1 = min(iw - 1, x0 + 1)
+                y1 = min(ih - 1, y0 + 1)
+                x0 = max(0, min(iw - 1, x0))
+                y0 = max(0, min(ih - 1, y0))
+            i00 = (y0 * iw + x0) * 4
+            i10 = (y0 * iw + x1) * 4
+            i01 = (y1 * iw + x0) * 4
+            i11 = (y1 * iw + x1) * 4
+            w00 = (1.0 - fract_x) * (1.0 - fract_y)
+            w10 = fract_x * (1.0 - fract_y)
+            w01 = (1.0 - fract_x) * fract_y
+            w11 = fract_x * fract_y
+            alpha = (rgba[i00 + 3] * w00 + rgba[i10 + 3] * w10 +
+                     rgba[i01 + 3] * w01 + rgba[i11 + 3] * w11) / 255.0 * opacity
             if alpha <= 0.0:
                 continue
-            source_r = rgba[offset]
-            source_g = rgba[offset + 1]
-            source_b = rgba[offset + 2]
+            source_r = int(rgba[i00] * w00 + rgba[i10] * w10 +
+                           rgba[i01] * w01 + rgba[i11] * w11 + 0.5)
+            source_g = int(rgba[i00 + 1] * w00 + rgba[i10 + 1] * w10 +
+                           rgba[i01 + 1] * w01 + rgba[i11 + 1] * w11 + 0.5)
+            source_b = int(rgba[i00 + 2] * w00 + rgba[i10 + 2] * w10 +
+                           rgba[i01 + 2] * w01 + rgba[i11 + 2] * w11 + 0.5)
             target = row + px * 4
             _blend_over_pixel(canvas, target, source_r, source_g, source_b, alpha, blend)
 
