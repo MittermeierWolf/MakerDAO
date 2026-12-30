@@ -116,6 +116,14 @@ sha256 of the untouched files under `packages/core/audio/sound/`:
   `.../c_cs_wwolf_howl` maps to `/custom/c_wwolf/wolf` (`wolf.wav`), and
   `music/Prelude_kingscamp/kill_dog` maps to `/music_ingame/killdog`
   (`par_droad_c2_trail.wav`).
+- Observed animation-event sound (`.evt`, GFF4 list `4020`): event id 20 holds
+  a sound event path in the string field; id 14 holds footstep material tokens
+  (`|Left|Scuff`). `dog00cr_main.dlg` line 175 embedded cut has no VO
+  (`no_vo_in_game=1`, strref 227243 absent from `dog00cr_main.fsb`); its cut
+  track type 4 clip `c_dog.com_cavort__0` resolves to `c_dog.com_cavort.evt`
+  with id-20 sound events at 0.27, 2.07 and 2.90 s:
+  `glo_dog/dog/ss/ss_dog_bark_excited` (event `/new_dog_bark`, sample
+  `glo_dog/glo_creat_big_dog_bark_2.wav`, 10,688 samples @ 11,025 Hz).
 - UNKNOWN: sound-set GDA row semantics (`sse_ss_dog*.gda`, `sst_ss_dog*.gda`,
   `playersoundsets.gda`); barks are drawn uniformly across all decoded dog
   bark/howl/yelp waves. `PlaySoundSet` ignores `soundSet` and `volume`.

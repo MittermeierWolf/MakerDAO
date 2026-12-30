@@ -281,6 +281,25 @@ Root causes and fixes:
     'glo_dog/ss_dog_whimper_sad_02.wav'`; dog intro cut VO `dog00cr_main/168755_m`
     was already audible (frames 149760 peak 21551).
 
+11. **Cut-scene animation `.evt` sound events.** Dog dialogue line 175
+    (`dog00cr_main`, embedded cut `dog_1.stg` / `dog00cr_main.dlb`, 4.13 s)
+    carries no VO sample: its `OWNER` type-23 track has `no_vo_in_game=1` and
+    strref 227243 ("<desc>He bounces around you, barking excitedly.</desc>")
+    has no `227243_m.wav` in `dog00cr_main.fsb` or anywhere in the install.
+    The bark comes from the dog's animation clip `c_dog.com_cavort__0`: its
+    `.evt` (`c_dog.com_cavort.evt`) has three id-20 sound events at 0.27,
+    2.07 and 2.90 s, each naming `glo_dog/dog/ss/ss_dog_bark_excited`.
+    `interactive_loop` now resolves each cut actor clip node to its `.evt`
+    (strip a trailing `__<digits>` node-instance suffix, append `.evt`), caches
+    id-20 `(time, sound path)` events, and fires crossed events through
+    `play_cut_sound` with per-actor/track/clip playback cursors and a
+    triggered-event set reset on cut change/loop. Verified on the line-175
+    dialogue cut: `cut anim evt clip=c_dog.com_cavort__0 ... sounds=3`,
+    `cut anim sound actor=2 clip=c_dog.com_cavort__0 clip_t=0.281 ...
+    'glo_dog/dog/ss/ss_dog_bark_excited'`, resolution to `/new_dog_bark`
+    (`glo_dog/glo_creat_big_dog_bark_2.wav`, 46,532 output frames) at
+    0.28/2.08/2.92 s, three `cut sound voice ... added` entries.
+
 Validation: clean build, ctest 52/52, pytest 517 passed / 20 skipped; headless
 `bhn100ar` loaded-save dump with no cut; `game_intro.cut` Escape-skip log with
 `stopped=1`; `bed100cs_intro` / `pre100cs_intro` / `den210cs_denerim_intro`

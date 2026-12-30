@@ -409,6 +409,11 @@ emitters are suppressed when the area's dogs are dead/inactive; idle vocals and
 ambient one-shots do not fire during cuts (explicit `PlaySoundSet` still
 does). Dog cut paths `vo_dog_whine_sad`, `c_cs_wwolf_howl` and `kill_dog` now
 resolve via sound-definition aliases/fuzzy/compact leaf matching.
+Cut actors now play animation `.evt` sound events (id 20, e.g. the dog's
+bark track in `dog00cr_main` line 175: `c_dog.com_cavort__0` three excited
+barks at 0.27/2.07/2.90 s; the cut has no VO sample and plays these instead).
+Line-175 dialogue cut is verified with `--opening-talk gen00fl_dog --talk-node
+175` logging the clip `.evt` and three `cut sound voice ... added` bark voices.
 Details: `docs/native/phase-127-audio-playback.md`,
 `docs/reverse-engineering/phase-127-fev-events-and-audio.md`.
 Validation: clean build, ctest 52/52, `pytest` 517 passed / 20 skipped,

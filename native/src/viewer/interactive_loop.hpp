@@ -10,6 +10,7 @@
 #include "viewer/portraits.hpp"
 #include "dao/ui/main_hud.hpp"
 #include "dao/world/area_templates.hpp"
+#include "dao/world/animation.hpp"
 #include "dao/world/party_formation.hpp"
 #include "dao/world/script_runner.hpp"
 
@@ -19,6 +20,23 @@
 #include <type_traits>
 
 namespace dao::viewer {
+
+/// Resolve a cut animation clip node name (e.g. ``c_dog.com_cavort__0``) to
+/// its `.evt` animation-event resource (``c_dog.com_cavort.evt``).
+inline std::string cut_clip_event_resource(std::string clip) {
+  const auto suffix = clip.rfind("__");
+  if (suffix != std::string::npos && suffix + 2 < clip.size() &&
+      std::all_of(clip.begin() + static_cast<std::ptrdiff_t>(suffix + 2), clip.end(),
+                  [](char character) {
+                    return std::isdigit(static_cast<unsigned char>(character)) != 0;
+                  })) {
+    clip.resize(suffix);
+  }
+  if (clip.size() >= 4 && clip.compare(clip.size() - 4, 4, ".ani") == 0) {
+    clip.resize(clip.size() - 4);
+  }
+  return clip + ".evt";
+}
 
 /// Nearest walkable nav-grid cell centre around `(x, y)`, searching outward by
 /// Chebyshev cell radius. Used to snap an off-grid/edge follower onto the walk
@@ -418,6 +436,12 @@ void run_interactive_event_loop(Context& ctx) {
     return ctx.script_state->group_hostile(party_group, target_group);
   };
   std::string combat_target_tag;
+  // Cut-scene animation `.evt` sound events (event id 20): per clip/actor/track
+  // playback cursors plus the triggered-event set, cached decoded events.
+  std::map<std::tuple<std::size_t, int, std::string>, double> cut_anim_prev_clip_time;
+  std::set<std::tuple<std::size_t, int, std::string, int>> cut_anim_triggered_sounds;
+  std::map<std::string, std::vector<std::pair<double, std::string>>> cut_anim_sound_cache;
+  std::string cut_anim_last_cut;
   /// Retained combat target id (`CCCombatData::attackTargetId`): movement
   /// cancels the attack order/swing but keeps facing/strafe lock on the
   /// current target for a few seconds of circling.
@@ -3120,6 +3144,119 @@ void run_interactive_event_loop(Context& ctx) {
                   std::printf("cut voice %s/%s frames=%zu peak=%d\n", track.vo_bank.c_str(),
                               group.c_str(), cached->second.size() / 2, peak);
                   std::fflush(stdout);
+                }
+              }
+            }
+            // Animation `.evt` sound events (event id 20): a cut actor's
+            // animated clip (e.g. the dog's c_dog.com_cavort bark) fires a
+            // sound event path at a clip time even when the cut has no VO.
+            if (ctx.cut_sample.has_value()) {
+              if (wrapped || ctx.active_cut_name != cut_anim_last_cut) {
+                cut_anim_triggered_sounds.clear();
+                cut_anim_prev_clip_time.clear();
+                cut_anim_last_cut = ctx.active_cut_name;
+                if (std::getenv("DAO_AUDIO_DEBUG") != nullptr) {
+                  std::printf("cut anim sample actors=%zu\n", ctx.cut_sample->actors.size());
+                  for (std::size_t debug_actor = 0;
+                       debug_actor < ctx.cut_sample->actors.size(); ++debug_actor) {
+                    const auto& debug_clips = ctx.cut_sample->actors[debug_actor].clips;
+                    std::printf("cut anim actor %zu clips=%zu\n", debug_actor,
+                                debug_clips.size());
+                    for (const auto& debug_clip : debug_clips) {
+                      std::printf("  clip track=%d '%s' t=%.3f w=%.2f\n",
+                                  debug_clip.track_index, debug_clip.clip.c_str(),
+                                  debug_clip.clip_time, debug_clip.weight);
+                    }
+                  }
+                }
+              }
+              const auto sound_events_for = [&](const std::string& clip_name) {
+                auto found = cut_anim_sound_cache.find(clip_name);
+                if (found != cut_anim_sound_cache.end()) {
+                  return std::cref(found->second);
+                }
+                std::vector<std::pair<double, std::string>> events;
+                const std::string evt_name = cut_clip_event_resource(clip_name);
+                const auto resolution = ctx.manager.resolve(evt_name);
+                if (!resolution.missing() && resolution.winner.has_value()) {
+                  try {
+                    const auto payload = dao::content::read_entry_payload(
+                        ctx.manager.root() / resolution.winner->container,
+                        resolution.winner->name);
+                    const auto parsed = dao::world::parse_evt(payload, evt_name);
+                    for (const auto& evt_event : parsed.events) {
+                      if (evt_event.id == 20 && !evt_event.value.empty()) {
+                        events.emplace_back(evt_event.time, evt_event.value);
+                      }
+                    }
+                    if (std::getenv("DAO_AUDIO_DEBUG") != nullptr) {
+                      std::printf("cut anim evt clip=%s resource=%s sounds=%zu\n",
+                                  clip_name.c_str(), evt_name.c_str(), events.size());
+                    }
+                  } catch (const std::exception& error) {
+                    if (std::getenv("DAO_AUDIO_DEBUG") != nullptr) {
+                      std::printf("cut anim evt error clip=%s resource=%s: %s\n",
+                                  clip_name.c_str(), evt_name.c_str(), error.what());
+                    }
+                  }
+                } else if (std::getenv("DAO_AUDIO_DEBUG") != nullptr) {
+                  std::printf("cut anim evt missing clip=%s resource=%s\n",
+                              clip_name.c_str(), evt_name.c_str());
+                }
+                return std::cref(cut_anim_sound_cache.emplace(clip_name, std::move(events))
+                                     .first->second);
+              };
+              for (std::size_t actor_index = 0; actor_index < ctx.cut_sample->actors.size();
+                   ++actor_index) {
+                const auto& actor_sample = ctx.cut_sample->actors[actor_index];
+                for (const auto& clip : actor_sample.clips) {
+                  if (clip.weight <= 0.0 || clip.clip.empty()) {
+                    continue;
+                  }
+                  const auto key =
+                      std::make_tuple(actor_index, clip.track_index, clip.clip);
+                  const double current = clip.clip_time;
+                  auto previous_it = cut_anim_prev_clip_time.find(key);
+                  double previous =
+                      previous_it == cut_anim_prev_clip_time.end() ? current : previous_it->second;
+                  if (current < previous - 1e-6) {
+                    // Clip restarted inside a looping/re-used actor slot.
+                    for (auto it = cut_anim_triggered_sounds.begin();
+                         it != cut_anim_triggered_sounds.end();) {
+                      if (std::get<0>(*it) == actor_index &&
+                          std::get<1>(*it) == clip.track_index &&
+                          std::get<2>(*it) == clip.clip) {
+                        it = cut_anim_triggered_sounds.erase(it);
+                      } else {
+                        ++it;
+                      }
+                    }
+                    previous = 0.0;
+                  }
+                  const auto& events = sound_events_for(clip.clip).get();
+                  for (std::size_t event_index = 0; event_index < events.size();
+                       ++event_index) {
+                    const double event_time = events[event_index].first;
+                    if (event_time <= previous + 1e-6 ||
+                        event_time > current + 1e-6) {
+                      continue;
+                    }
+                    const auto triggered_key =
+                        std::make_tuple(actor_index, clip.track_index, clip.clip,
+                                        static_cast<int>(event_index));
+                    if (!cut_anim_triggered_sounds.insert(triggered_key).second) {
+                      continue;
+                    }
+                    ctx.cut_audio->play_cut_sound(events[event_index].second, false, false);
+                    if (std::getenv("DAO_AUDIO_DEBUG") != nullptr) {
+                      std::printf(
+                          "cut anim sound actor=%zu clip=%s clip_t=%.3f t=%.3f '%s'\n",
+                          actor_index, clip.clip.c_str(), current, ctx.cut_play_time,
+                          events[event_index].second.c_str());
+                      std::fflush(stdout);
+                    }
+                  }
+                  cut_anim_prev_clip_time[key] = current;
                 }
               }
             }
