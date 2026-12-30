@@ -404,10 +404,11 @@ oracle/native 1024×768 settled RMSE 0.024, dummy-audio dump non-silent
 main menu (window close still exits); Options/tab stalls were removed by
 caching the settled backdrop rendered once in the background (the old inline
 4K CPU recomposite took 2.47 s per render). Phase 129 then removed the
-remaining per-tab frametime spikes: Options is composed as three Vulkan quads
-(darkened backdrop, tab chrome base, pre-cached dynamic widget layer) with all
-five layers prewarmed, so a tab click costs ~1 ms cache lookup, ~2.4 ms overlay
-upload and ~2.4 ms draw at 4K; see
+remaining per-tab frametime spikes: Options is composed as a layered Vulkan
+frame (live animated title quads, 20% black veil, tab chrome base, pre-rendered
+dynamic widget layer) with all five layers prewarmed into persistent GPU
+textures and presented every vsync, so tab clicks are pointer swaps and the
+main menu keeps animating at the normal refresh rate; see
 `docs/native/phase-129-options-gpu-layers.md`.
 
 ## Previous change — audio playback (phase 127)

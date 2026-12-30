@@ -16,41 +16,47 @@ nothing changed.
 
 ## Change
 
-* **GPU layer composition for Options**: an Options frame is now three
-  textured quads drawn through the existing menu quad presenter:
-  1. cached settled title backdrop (1920×1080) with tint `0.8` (equivalent to
-     the 20% black scrim),
-  2. the selected tab's 2048×1536 straight-alpha chrome base (centred
+* **GPU layer composition for Options**: an Options frame is composed as a
+  layered quad stack each frame:
+  1. the live animated title quads from `TitleScreen::build_frame` (clouds,
+     blood-drop, shine and menu rows keep moving behind the dialog),
+  2. a 1×1 black `veil` quad at 51/255 alpha (the 20% black scrim),
+  3. the selected tab's 2048×1536 straight-alpha chrome base (centred
      1024×768 stage scaled to the output),
-  3. a dynamic widget layer (`render_overlay`) of stage size
-     (2048×1536 at 4K, 1024×768 at 1080p) holding labels, ticks, sliders,
-     picker rows, key-binding rows and scrollbar in transparent straight alpha.
+  4. a dynamic widget layer (`render_overlay`) of stage size (2048×1536 at 4K,
+     1024×768 at 1080p) holding labels, ticks, sliders, picker rows,
+     key-binding rows and scrollbar in transparent straight alpha.
 * **Pre-rendered per-tab overlay cache**: `dao-game` renders all five tabs'
-  dynamic layers once during startup/prewarm with the current Options state and
-  caches them keyed by the visual state relevant to that tab (tab-specific
-  settings, key bindings on Controls, picker/remap/scroll state, keyboard
-  navigation hover state; mouse hover is ignored while `keyboard_nav` is false,
-  matching what the renderer actually draws). Tab clicks copy the cached layer
-  (12.5 MB at 4K) into the reusable overlay texture and bump its revision.
-* **Base artwork preload**: all five base textures and the settled backdrop are
-  pre-uploaded via `render::Backend::preload_texture` (`VulkanBackend::ensure_image`)
-  before interaction, so tab switches never allocate/upload immutable textures.
-* **Present only on change**: the Vulkan Options screen calls `present_quads`
-  only when `options_present_dirty` is set (open, tab switch, control/hover
-  change, resize/expose), not at 120 Hz while idle.
+  dynamic layers once during startup/prewarm with the current Options state
+  into five persistent GPU `render::Texture`s keyed by the visual state
+  relevant to that tab (tab-specific settings, key bindings on Controls,
+  picker/remap/scroll state, keyboard-navigation hover state; mouse hover is
+  ignored while `keyboard_nav` is false, matching what the renderer actually
+  draws). Tab clicks only point the quad list at that tab's already-uploaded
+  texture — no CPU raster, no 12.5 MB copy and no texture upload.
+* **Base artwork preload**: all five base textures, the veil and all five
+  dynamic layers are pre-uploaded via `render::Backend::preload_texture`
+  (`VulkanBackend::ensure_image`) before interaction.
+* **Present every frame**: the Options screen submits the layered frame on
+  every vsync with the animated title backdrop, so MangoHud sees normal FPS
+  and the main menu animations never freeze behind the Options panel. The
+  SDL software fallback still uses the cached static backdrop worker.
 * **Shared quad API**: `TitleQuad` is now an alias of `dao::ui::DisplayQuad`
   (adds per-quad RGB tint for the darkened backdrop), and
   `compose_display_quads` provides the CPU mirror used for BMP shots/parity.
 
 ## Measurements (3840×2160 output, xvfb Vulkan)
 
-* Per tab click after prewarm: overlay cache build/copy **0.9–1.2 ms**
-  (Controls included), dynamic texture upload **~2.4 ms**, present record/draw
-  **~2.4 ms** CPU. The remaining ~39 ms in that run was Xvfb's present/pace
-  wait, not application work.
-* On cache miss, Controls dynamic-layer raster (≈1000 glyphs) was ~16 ms; the
-  prewarmed cache removes it from ordinary tab clicks and it only runs when a
-  Controls-visible state (scroll/remap/key binding) actually changes.
+* The Options frame is the same ~39-quad draw as the animated main menu plus
+  the overlay/base/veil (previously 34–36), all textures pre-uploaded; there is
+  no per-frame CPU composition or upload.
+* Cache misses (control/hover/scroll changes) re-render that tab's dynamic
+  layer on CPU: ~2 ms for Game/Audio/Video/Online and ~16 ms for Controls
+  (≈1000 glyphs), then upload ~2.4 ms once. Ordinary tab clicks are cache hits
+  and only swap texture pointers.
+* In the earlier upload-per-tab draft, per-tab cache lookup/copy was
+  0.9–1.2 ms, upload ~2.4 ms and present record/draw ~2.4 ms CPU at 4K; the
+  persistent per-tab textures remove the copy and upload from tab clicks.
 * Visual parity: CPU-mirrored GPU quad composition vs the old full CPU Options
   render at 3840×2160 has RMSE **0.00049–0.00062** across all five tabs
   (differences are only antialias/rounding edge residuals), and visual checks

@@ -1678,18 +1678,15 @@ int main(int argc, char** argv) {
   VulkanOverlay menu_overlay;
   bool use_vulkan_menu = false;
   std::vector<std::uint8_t> menu_backdrop;
-  dao::render::Texture menu_backdrop_texture;
-  bool menu_backdrop_texture_ready = false;
-  bool menu_backdrop_texture_preloaded = false;
   std::vector<dao::ui::DisplayQuad> options_quads;
-  bool options_present_dirty = false;
-  dao::render::Texture options_overlay_texture;
+  std::vector<dao::ui::DisplayQuad> options_frame_quads;
+  dao::render::Texture veil_texture;
   struct OptionsOverlayCache {
     bool valid = false;
     int width = 0;
     int height = 0;
     std::string signature;
-    std::vector<std::uint8_t> pixels;
+    dao::render::Texture texture;
   };
   std::array<OptionsOverlayCache, dao::ui::kOptionsTabCount> options_overlay_cache;
   const auto options_overlay_signature = [](const dao::ui::OptionsMenuState& state) {
@@ -2013,9 +2010,15 @@ int main(int argc, char** argv) {
   });
   if (use_vulkan_menu && menu_overlay.ready()) {
     options_menu->prewarm(width, height);
-    menu_overlay.preload_textures(options_menu->preload_textures());
-    // Pre-render every tab's dynamic widget layer once while loading, so the
-    // first Options open and every tab click only swap cached GPU layers.
+    auto preload = options_menu->preload_textures();
+    veil_texture.width = 1;
+    veil_texture.height = 1;
+    veil_texture.mipmaps = false;
+    veil_texture.rgba = {0, 0, 0, 255};
+    preload.push_back(&veil_texture);
+    // Pre-render every tab's dynamic widget layer once while loading into a
+    // persistent GPU texture, so the first Options open and every tab click
+    // only point the quad list at another already-uploaded layer.
     const double prewarm_scale = std::min(width / 1920.0, height / 1080.0);
     const int prewarm_w =
         std::max(1, static_cast<int>(std::lround(1024.0 * prewarm_scale)));
@@ -2031,15 +2034,21 @@ int main(int argc, char** argv) {
       entry.width = prewarm_w;
       entry.height = prewarm_h;
       entry.signature = options_overlay_signature(prewarm_state);
-      entry.pixels.resize(static_cast<std::size_t>(prewarm_w) * prewarm_h * 4);
+      entry.texture.width = prewarm_w;
+      entry.texture.height = prewarm_h;
+      entry.texture.mipmaps = false;
+      entry.texture.rgba.resize(static_cast<std::size_t>(prewarm_w) * prewarm_h * 4);
       options_menu->render_overlay(
-          entry.pixels, prewarm_w, prewarm_h, prewarm_state,
+          entry.texture.rgba, prewarm_w, prewarm_h, prewarm_state,
           [&](std::uint32_t strref, std::string_view fallback) {
             return menu_strings.lookup(strref, fallback);
           },
           prewarm_scale);
+      ++entry.texture.revision;
+      preload.push_back(&entry.texture);
       entry.valid = true;
     }
+    menu_overlay.preload_textures(preload);
   }
   const auto ensure_save_surface = [&]() {
     const std::size_t expected = static_cast<std::size_t>(width) * height * 4;
@@ -2091,36 +2100,6 @@ int main(int argc, char** argv) {
   };
   const auto build_options_gpu_quads = [&]() {
     options_quads.clear();
-    while (!menu_backdrop_ready.load(std::memory_order_acquire)) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    if (menu_backdrop_ok && !menu_backdrop.empty()) {
-      if (!menu_backdrop_texture_ready) {
-        menu_backdrop_texture.width = kBackdropWidth;
-        menu_backdrop_texture.height = kBackdropHeight;
-        menu_backdrop_texture.mipmaps = false;
-        menu_backdrop_texture.rgba = menu_backdrop;
-        menu_backdrop_texture_ready = true;
-      }
-      if (!menu_backdrop_texture_preloaded && use_vulkan_menu && menu_overlay.ready()) {
-        menu_overlay.preload_textures({&menu_backdrop_texture});
-        menu_backdrop_texture_preloaded = true;
-      }
-      dao::ui::DisplayQuad backdrop_quad;
-      backdrop_quad.texture = &menu_backdrop_texture;
-      backdrop_quad.corners[0][0] = 0.0F;
-      backdrop_quad.corners[0][1] = 0.0F;
-      backdrop_quad.corners[1][0] = static_cast<float>(width);
-      backdrop_quad.corners[1][1] = 0.0F;
-      backdrop_quad.corners[2][0] = 0.0F;
-      backdrop_quad.corners[2][1] = static_cast<float>(height);
-      backdrop_quad.corners[3][0] = static_cast<float>(width);
-      backdrop_quad.corners[3][1] = static_cast<float>(height);
-      backdrop_quad.tint[0] = 0.8F;
-      backdrop_quad.tint[1] = 0.8F;
-      backdrop_quad.tint[2] = 0.8F;
-      options_quads.push_back(backdrop_quad);
-    }
     const double stage_scale = std::min(width / 1920.0, height / 1080.0);
     const int stage_x =
         static_cast<int>(std::lround((width - 1024.0 * stage_scale) / 2.0));
@@ -2159,29 +2138,46 @@ int main(int argc, char** argv) {
         cache_entry.height != stage_h || cache_entry.signature != signature) {
       cache_entry.width = stage_w;
       cache_entry.height = stage_h;
-      cache_entry.pixels.resize(layer_bytes);
+      if (cache_entry.texture.width != stage_w ||
+          cache_entry.texture.height != stage_h ||
+          cache_entry.texture.rgba.size() != layer_bytes) {
+        cache_entry.texture.width = stage_w;
+        cache_entry.texture.height = stage_h;
+        cache_entry.texture.mipmaps = false;
+        cache_entry.texture.rgba.resize(layer_bytes);
+      }
       options_menu->render_overlay(
-          cache_entry.pixels, stage_w, stage_h, options_state,
+          cache_entry.texture.rgba, stage_w, stage_h, options_state,
           [&](std::uint32_t strref, std::string_view fallback) {
             return menu_strings.lookup(strref, fallback);
           },
           stage_scale);
+      ++cache_entry.texture.revision;
       cache_entry.signature = signature;
       cache_entry.valid = true;
     }
-    if (options_overlay_texture.width != stage_w ||
-        options_overlay_texture.height != stage_h ||
-        options_overlay_texture.rgba.size() != layer_bytes) {
-      options_overlay_texture.width = stage_w;
-      options_overlay_texture.height = stage_h;
-      options_overlay_texture.mipmaps = false;
-      options_overlay_texture.rgba.resize(layer_bytes);
-    }
-    std::memcpy(options_overlay_texture.rgba.data(), cache_entry.pixels.data(),
-                layer_bytes);
-    ++options_overlay_texture.revision;
-    add_stage_quad(&options_overlay_texture, 1.0F, 1.0F, 1.0F, 1.0F);
-    options_present_dirty = true;
+    add_stage_quad(&cache_entry.texture, 1.0F, 1.0F, 1.0F, 1.0F);
+  };
+  const auto build_options_frame = [&](double animation_dt) {
+    const auto& title_quads = title.build_frame(animation_dt, width, height);
+    options_frame_quads.clear();
+    options_frame_quads.reserve(title_quads.size() + 3);
+    options_frame_quads.insert(options_frame_quads.end(), title_quads.begin(),
+                               title_quads.end());
+    dao::ui::DisplayQuad veil;
+    veil.texture = &veil_texture;
+    veil.corners[0][0] = 0.0F;
+    veil.corners[0][1] = 0.0F;
+    veil.corners[1][0] = static_cast<float>(width);
+    veil.corners[1][1] = 0.0F;
+    veil.corners[2][0] = 0.0F;
+    veil.corners[2][1] = static_cast<float>(height);
+    veil.corners[3][0] = static_cast<float>(width);
+    veil.corners[3][1] = static_cast<float>(height);
+    veil.alpha = 51.0F / 255.0F;
+    options_frame_quads.push_back(veil);
+    options_frame_quads.insert(options_frame_quads.end(), options_quads.begin(),
+                               options_quads.end());
   };
   const auto apply_video_settings = [&](const dao::ui::OptionsSettings& settings) {
     const bool applied = dao::platform::apply_video_mode(window, settings);
@@ -3036,11 +3032,12 @@ int main(int argc, char** argv) {
         SDL_RenderPresent(renderer);
       }
     } else if (screen == Screen::Options && use_vulkan_menu && menu_overlay.ready()) {
-      if (options_present_dirty) {
-        menu_overlay.set_aspect_override(static_cast<float>(width) / height);
-        menu_overlay.present_quads(window, options_quads, width, height, true);
-        options_present_dirty = false;
-      }
+      // Keep the animated main-menu backdrop advancing behind the Options
+      // overlay and present every frame, so the menu keeps running at the
+      // normal refresh rate and the game never looks frozen.
+      build_options_frame(animation_dt);
+      menu_overlay.set_aspect_override(static_cast<float>(width) / height);
+      menu_overlay.present_quads(window, options_frame_quads, width, height, true);
     } else if (use_vulkan_menu && menu_overlay.ready()) {
       menu_overlay.set_aspect_override(static_cast<float>(width) / height);
       menu_overlay.present(window, width, height, true);
@@ -3050,23 +3047,6 @@ int main(int argc, char** argv) {
       SDL_Rect destination{0, 0, width, height};
       SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
       SDL_RenderPresent(renderer);
-    }
-    // Pre-upload the settled Options backdrop as soon as the background worker
-    // finishes, so the first Options click/tab switch never pays the upload.
-    if (use_vulkan_menu && menu_overlay.ready() &&
-        menu_backdrop_ready.load(std::memory_order_acquire) &&
-        !menu_backdrop_texture_preloaded) {
-      if (menu_backdrop_ok && !menu_backdrop.empty()) {
-        if (!menu_backdrop_texture_ready) {
-          menu_backdrop_texture.width = kBackdropWidth;
-          menu_backdrop_texture.height = kBackdropHeight;
-          menu_backdrop_texture.mipmaps = false;
-          menu_backdrop_texture.rgba = menu_backdrop;
-          menu_backdrop_texture_ready = true;
-        }
-        menu_overlay.preload_textures({&menu_backdrop_texture});
-      }
-      menu_backdrop_texture_preloaded = true;
     }
     ++frame_count;
 
@@ -3122,7 +3102,8 @@ int main(int argc, char** argv) {
       title.compose_cpu(save_canvas, width, height);
     } else if (screen == Screen::Options && use_vulkan_menu) {
       if (!options_quads.empty()) {
-        compose_display_quads(options_quads, save_canvas, width, height);
+        build_options_frame(0.0);
+        compose_display_quads(options_frame_quads, save_canvas, width, height);
       } else {
         render_options_screen();
       }
