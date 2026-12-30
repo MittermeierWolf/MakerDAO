@@ -6,7 +6,9 @@ Native C++20 reimplementation of *Dragon Age: Origins Ultimate Edition* (Linux x
 first; Windows later). Python (`src/dao_port/`) is the reverse-engineering and
 validation oracle only; behaviour and canonical digests must match between both.
 
-The port is playable end to end for the early game: real title menu -> choose
+The port is playable end to end for the early game: animated retail title menu
+(phase 128: live cloud/parallax/fog/embers/blood-drop/logo-sweep/hover/intro
+layers, EA/BioWare boot movies, main theme + GUI sounds) -> choose
 origin -> loading screen -> area with textured actors -> walk with Jolt collision
 and navigation -> talk with replies, hover names, RMB interaction, subtitles and
 dialogue line cuts -> area transitions -> pause/save/load/exit menu. New-game
@@ -131,10 +133,10 @@ Completed phase narratives and the full historical state were moved to
 
 ## Current numbers (verified 2026-12-27 after phase 101)
 
-- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 51/51 (~0.9 s, includes `journal-menu`, `options-menu`, `party-formation`, `script-runner`).
+- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 53/53 (~0.9 s, includes `title-screen`, `journal-menu`, `options-menu`, `party-formation`, `script-runner`; phase 128).
 - Frame time (2026-12-27, phase 100): 1920x1080 Vulkan present ~7.5–8.5 ms/frame (vsync-limited ~120–133 fps) in `bhn100ar_castle_cousland` intro cut and `den360ar_slaver_compound` walking; host work ~1 ms walking (tavern) and ~2 ms walking (41 actors) after caching animation channel maps/inverse bind poses, removing the duplicate cut-body setup and per-item character lighting, and reusing dynamic HUD GPU buffers. Details `docs/native/phase-100-host-frame-time.md`.
 - Lighting (2026-12-27, phase 101): level and character draws now run the original Static1/Ch1 per-pixel model — room `_ll` point lights with exact `cos²(0.5π·d/reach)` falloff, per-room ambient, baked lightmap RGB + alpha-masked static lights, `.mao` normal maps (DXT5nm) and specular masks, Blinn specular with `mml_vFalloffParams`, display gamma/grade, ARL `AtmoData` fog, and `_lc` character lighting with room fill. Batches split per (material, room, lightmap atlas) with shared `MaterialResources`; Vulkan texture descriptors grew to five samplers; `bhn100ar` cold load ~5.8 s / ~1.33 GB RSS for 191 materials; 1080p present remains vsync-bound (~8 ms) and steady-state `DAO_DRAW_PROFILE` host draw is static ~0.25 ms / actor ~0.51 ms in `den360ar_slaver_compound`. Details `docs/native/phase-101-lighting-parity.md`.
-- Python oracle: `.venv/bin/pytest -q`: 515 passed, 20 skipped (~6.5 s).
+- Python oracle: `.venv/bin/pytest -q`: 519 passed, 20 skipped (~6 s; phase 128).
 - Main HUD (2026-12-28, phase 109): `hud profile: draw_hud 0.03 ms` average per
   frame in `arl100ar_redcliffe_village` 1920x1080 walk (130 frames, dummy SDL);
   static HUD quad rebuilds only on state-signature changes, minimap fan/wedge
@@ -378,7 +380,29 @@ pause menu) and remain documented in the phase files.
   `docs/reverse-engineering/phase-99-door-animation-and-dead-rats.md`,
   `docs/reverse-engineering/phase-110-larder-dog-quest-script-chain.md`.
 
-## Latest change — audio playback (phase 127)
+## Latest change — animated title screen, boot intro and menu audio (phase 128)
+
+The game shell now renders `startmenu2.gfx` live instead of a static baked
+frame: clouds drift (Cloud1/Cloud2 multiply shadow), parallax layers, fog,
+embers, sword, smoke, logo shine sweep, the morph-shape blood drop (sprite 242
+/ 7 `DefineMorphShape` blobs + 393-frame atlas), row hover roll-over with
+sparkles, staggered button cascade and black/logo intro fades. The 16:9
+background uses uniform scale + vertical crop (no stretch), the logo follows
+`Logo_mc` ScaleToScreen MaxScale 1.3 top-right alignment, and all nine logged-in
+rows/copyright are present (Login widget intentionally omitted). Presentation
+runs on Vulkan (`present_quads` + new `display_multiply.frag` Multiply
+pipeline) with a CPU compositor fallback (`dao-title-shot`). Startup plays
+`dragon_age_ea_logo.bik` then `dragon_age_main.bik` (BikMovie video + baked DCT
+audio PCM) before the title fade-in; `music.fev /main_theme` loops through the
+SDL mixer and `glo_gui.fev` supplies rollover/click/start_show sounds. Oracle
+gained straight-alpha blending, gradient metadata and tag-46 morph parser.
+Details `docs/native/phase-128-animated-title-boot-intro-audio.md`.
+Validation: clean build, ctest 53/53 (new `title-screen` test), pytest 519
+passed / 20 skipped, `dao-title-shot` 1920×1080 vs retail framing/logo/rows,
+oracle/native 1024×768 settled RMSE 0.024, dummy-audio dump non-silent
+(peak 21101).
+
+## Previous change — audio playback (phase 127)
 
 The viewer now plays live audio through one SDL mixer: ARE ambient emitters
 (5,229/5,313 active placed sounds resolved, 98.4 %), `MusicPreset` themes from

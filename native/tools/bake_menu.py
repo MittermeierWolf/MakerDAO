@@ -110,8 +110,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.size:
         render_args += ["--size", args.size]
     elif args.mode == "start":
-        # Bake the title screen at native 4K so its vector menu labels stay sharp.
-        render_args += ["--scale", "3.75", "2.8125"]
+        # The animated native title screen is baked by bake_title.py under
+        # ``<parent>/title_anim``; the 1024x768 frame written here is a preview.
+        render_args += ["--root-frame", "100"]
     previous_argv = sys.argv
     sys.argv = ["menu_shell.py"] + render_args
     try:
@@ -144,6 +145,10 @@ def main(argv: list[str] | None = None) -> int:
                                f"{row['x']:.1f}", f"{row['y']:.1f}",
                                f"{row['w']:.1f}", f"{row['h']:.1f}"]))
     prefix.with_suffix(".rows").write_text("\n".join(lines) + "\n")
+    if args.mode == "start":
+        import bake_title  # noqa: PLC0415 - animated title pack for the runtime
+
+        bake_title.main([args.root, str(prefix.parent / "title_anim")])
     print(f"baked {prefix}.png {width}x{height} from {profile['gfx']} with {len(rows)} rows")
     for row in rows:
         print(f"  {str(row['clip']):28s} {str(row['text']):22s} "
@@ -163,8 +168,6 @@ def main(argv: list[str] | None = None) -> int:
         sys.argv = ["menu_shell.py", args.root, str(enabled_png), "--mode", "start"]
         if args.size:
             sys.argv += ["--size", args.size]
-        elif args.mode == "start":
-            sys.argv += ["--scale", "3.75", "2.8125"]
         try:
             status = menu_shell.main()
         finally:

@@ -12,6 +12,7 @@ This is the first visible-UI milestone; it is deliberately a subset.
 
 from __future__ import annotations
 
+import math
 import re
 import struct
 import zlib
@@ -30,6 +31,7 @@ TAG_DEFINE_SHAPE3 = 32
 TAG_DEFINE_SPRITE = 39
 TAG_PLACE_OBJECT3 = 70
 TAG_DEFINE_SHAPE4 = 83
+TAG_DEFINE_MORPH_SHAPE = 46
 
 
 class GfxError(ValueError):
@@ -66,6 +68,9 @@ class FillStyle:
     bitmap: int | None = None
     matrix: Matrix = field(default_factory=Matrix)
     repeat: bool = True
+    gradient_kind: int = 0  # 0x10 linear, 0x12 radial, 0x13 focal
+    gradient_stops: list[tuple[int, int, int, int, int]] = field(default_factory=list)
+    # (ratio 0..255, r, g, b, a)
 
 
 @dataclass
@@ -78,6 +83,20 @@ class Shape:
     polygons: list[tuple[FillStyle, tuple[int, int, int, int] | None, list[tuple[float, float]]]] = field(
         default_factory=list
     )
+
+
+@dataclass
+class MorphShape:
+    """DefineMorphShape (tag 46): start/end silhouettes and fill colours."""
+
+    # Each entry is a list of sub-paths (points in twips), matching by index
+    # between start and end.
+    start_paths: list[list[tuple[float, float]]] = field(default_factory=list)
+    end_paths: list[list[tuple[float, float]]] = field(default_factory=list)
+    start_color: tuple[int, int, int, int] = (0, 0, 0, 255)
+    end_color: tuple[int, int, int, int] = (0, 0, 0, 255)
+    bounds_start: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    bounds_end: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
 
 
 @dataclass
@@ -497,18 +516,23 @@ def _read_fill_style(reader: BitReader, version: int) -> FillStyle:
         alpha = reader.read(8) if version >= 3 else 255
         return FillStyle(color=(red, green, blue, alpha))
     if kind in (0x10, 0x12, 0x13):
-        _read_matrix_bits(reader)
+        matrix = _read_matrix_bits(reader)
+        # GFx aligns the gradient record array to the next byte after MATRIX.
+        if kind == 0x13:
+            raise GfxError("focal gradients are not supported")
+        reader.align()
         count = reader.read(8)
         if count == 0xF0:
             count = _read_u16_le(reader)
+        stops: list[tuple[int, int, int, int, int]] = []
         for _ in range(count):
-            reader.read(8)  # ratio
-            reader.read(8)
-            reader.read(8)
-            reader.read(8)
-            if version >= 3:
-                reader.read(8)
-        return FillStyle(color=None)
+            ratio = reader.read(8)
+            red = reader.read(8)
+            green = reader.read(8)
+            blue = reader.read(8)
+            alpha = reader.read(8) if version >= 3 else 255
+            stops.append((ratio, red, green, blue, alpha))
+        return FillStyle(color=None, matrix=matrix, gradient_kind=kind, gradient_stops=stops)
     if kind in (0x40, 0x41, 0x42, 0x43):
         bitmap_id = _read_u16_le(reader)
         matrix = _read_matrix_bits(reader)
@@ -650,6 +674,150 @@ def parse_shape(body: bytes, version: int, forced_fill_bits: int | None = None,
     return shape
 
 
+def _parse_morph_edges(payload: bytes, bitpos: int, fill_bits: int, line_bits: int,
+                       initial_fill: int) -> tuple[list[list[tuple[float, float]]], int]:
+    """Parse one SHAPE edge stream of a DefineMorphShape record.
+
+    Morph tags carry a single fill style in this movie; every edge is assigned
+    to the active path regardless of the (inherited) style-index flags.
+    """
+    reader = BitReader(payload, bitpos)
+    current = (0.0, 0.0)
+    fill0 = initial_fill
+    fill1 = 0
+    paths: list[list[tuple[float, float]]] = []
+    points: list[tuple[float, float]] = []
+    open_path = False
+
+    def close_path() -> None:
+        nonlocal points, open_path
+        if open_path and len(points) >= 3:
+            paths.append(points)
+        points = []
+        open_path = False
+
+    while True:
+        if reader.bit + 6 > len(payload) * 8:
+            raise GfxError("morph shape bitstream overrun")
+        is_edge = reader.read(1)
+        if is_edge == 0:
+            flags = reader.read(5)
+            if flags == 0:
+                break
+            move = False
+            if flags & 0x01:
+                bits = reader.read(5)
+                current = (float(reader.signed(bits)), float(reader.signed(bits)))
+                move = True
+            if flags & 0x02:
+                fill0 = reader.read(fill_bits)
+                move = True
+            if flags & 0x04:
+                fill1 = reader.read(fill_bits)
+                move = True
+            if flags & 0x08:
+                reader.read(line_bits)
+            if move:
+                close_path()
+            continue
+        straight = reader.read(1)
+        bits = reader.read(4)
+        if straight:
+            general = reader.read(1)
+            vertical = 0 if general else reader.read(1)
+            dx = reader.signed(bits + 2) if (general or not vertical) else 0
+            dy = reader.signed(bits + 2) if (general or vertical) else 0
+            end = (current[0] + dx, current[1] + dy)
+            if fill0 or fill1:
+                if not open_path:
+                    points.append(current)
+                    open_path = True
+                for step in range(1, 9):
+                    t = step / 8.0
+                    points.append((
+                        current[0] + (end[0] - current[0]) * t,
+                        current[1] + (end[1] - current[1]) * t,
+                    ))
+            current = end
+        else:
+            cdx = reader.signed(bits + 2)
+            cdy = reader.signed(bits + 2)
+            adx = reader.signed(bits + 2)
+            ady = reader.signed(bits + 2)
+            control = (current[0] + cdx, current[1] + cdy)
+            end = (control[0] + adx, control[1] + ady)
+            if fill0 or fill1:
+                if not open_path:
+                    points.append(current)
+                    open_path = True
+                for step in range(1, 9):
+                    t = step / 8.0
+                    inv = 1.0 - t
+                    points.append((
+                        inv * inv * current[0] + 2 * inv * t * control[0] + t * t * end[0],
+                        inv * inv * current[1] + 2 * inv * t * control[1] + t * t * end[1],
+                    ))
+            current = end
+    close_path()
+    return paths, reader.bit
+
+
+def parse_morph_shape(payload: bytes) -> MorphShape:
+    pos = 2
+    xmin, xmax, ymin, ymax, pos = _read_rect(payload, pos)
+    start_bounds = (xmin, ymin, xmax, ymax)
+    exmin, exmax, eymin, eymax, pos = _read_rect(payload, pos)
+    end_bounds = (exmin, eymin, exmax, eymax)
+    pos += 4  # offset to EndEdges (the decoder locates it from the start stream)
+    fill_count = payload[pos]
+    pos += 1
+    if fill_count == 0xFF:
+        fill_count = _read_u16_le(BitReader(payload, pos * 8))
+        pos += 2
+    start_color = (0, 0, 0, 255)
+    end_color = (0, 0, 0, 255)
+    for index in range(max(1, fill_count)):
+        kind = payload[pos]
+        pos += 1
+        if kind != 0x00:
+            raise GfxError(f"unsupported morph fill style {kind:#x}")
+        if index == 0:
+            start_color = tuple(payload[pos:pos + 4])  # type: ignore[assignment]
+            pos += 4
+            end_color = tuple(payload[pos:pos + 4])  # type: ignore[assignment]
+            pos += 4
+        else:
+            pos += 8
+    line_count = payload[pos]
+    pos += 1
+    if line_count == 0xFF:
+        line_count = _read_u16_le(BitReader(payload, pos * 8))
+        pos += 2
+    for _ in range(line_count):
+        pos += 12
+    style_byte = payload[pos]
+    fill_bits = style_byte >> 4
+    line_bits = style_byte & 0x0F
+    start_paths, start_bit = _parse_morph_edges(payload, (pos + 1) * 8, fill_bits,
+                                                line_bits, 0)
+    # The end-edge stream begins at the byte after the start stream's padded
+    # byte (verified against the tag's own offset field for all seven shapes).
+    end_byte = (start_bit + 7) // 8 + 1
+    end_paths, _ = _parse_morph_edges(payload, end_byte * 8, fill_bits, line_bits, 1)
+    if len(start_paths) != len(end_paths) or any(
+        len(a) != len(b) for a, b in zip(start_paths, end_paths)
+    ):
+        raise GfxError("morph shape start/end topology mismatch")
+    return MorphShape(
+        start_paths=start_paths,
+        end_paths=end_paths,
+        start_color=start_color,
+        end_color=end_color,
+        bounds_start=start_bounds,
+        bounds_end=end_bounds,
+    )
+
+
 @dataclass
 class ExternalImage:
     name: str
@@ -689,6 +857,7 @@ class Movie:
     stage_width: int = 800
     stage_height: int = 600
     shapes: dict[int, Shape] = field(default_factory=dict)
+    morphs: dict[int, MorphShape] = field(default_factory=dict)
     sprites: dict[int, Sprite] = field(default_factory=dict)
     images: dict[int, ExternalImage] = field(default_factory=dict)
     fonts: dict[int, Font] = field(default_factory=dict)
@@ -853,6 +1022,12 @@ def parse_movie(data: bytes) -> Movie:
                 movie.shapes[shape_id] = parse_shape(payload, version)
             except (GfxError, IndexError, ValueError):
                 continue
+        elif code == TAG_DEFINE_MORPH_SHAPE:
+            (shape_id,) = struct.unpack_from("<H", payload, 0)
+            try:
+                movie.morphs[shape_id] = parse_morph_shape(payload)
+            except (GfxError, IndexError, ValueError):
+                continue
         elif code == TAG_DEFINE_SPRITE:
             (sprite_id, sprite_frames) = struct.unpack_from("<HH", payload, 0)
             movie.sprites[sprite_id] = _parse_sprite(payload, 4, sprite_frames)
@@ -975,6 +1150,48 @@ def _parse_sprite(data: bytes, pos: int, frame_count: int) -> Sprite:
     return sprite
 
 
+def _blend_over_pixel(canvas: bytearray, target: int, r: int, g: int, b: int, alpha: float,
+                      blend: str = "") -> None:
+    """Straight-alpha source-over compositing (correct on transparent canvases)."""
+    if alpha <= 0.0:
+        return
+    if blend == "multiply":
+        r = r * canvas[target] // 255
+        g = g * canvas[target + 1] // 255
+        b = b * canvas[target + 2] // 255
+    elif blend == "screen":
+        r = 255 - (255 - r) * (255 - canvas[target]) // 255
+        g = 255 - (255 - g) * (255 - canvas[target + 1]) // 255
+        b = 255 - (255 - b) * (255 - canvas[target + 2]) // 255
+    elif blend == "add":
+        r = min(255, r + canvas[target])
+        g = min(255, g + canvas[target + 1])
+        b = min(255, b + canvas[target + 2])
+    if alpha >= 1.0:
+        canvas[target] = r
+        canvas[target + 1] = g
+        canvas[target + 2] = b
+        canvas[target + 3] = 255
+        return
+    destination_alpha = canvas[target + 3] / 255.0
+    if destination_alpha <= 0.0:
+        canvas[target] = r
+        canvas[target + 1] = g
+        canvas[target + 2] = b
+        canvas[target + 3] = int(255 * alpha + 0.5)
+        return
+    inverse = 1.0 - alpha
+    out_alpha = alpha + destination_alpha * inverse
+    if out_alpha <= 0.0:
+        return
+    destination_weight = destination_alpha * inverse / out_alpha
+    source_weight = alpha / out_alpha
+    canvas[target] = int(r * source_weight + canvas[target] * destination_weight + 0.5)
+    canvas[target + 1] = int(g * source_weight + canvas[target + 1] * destination_weight + 0.5)
+    canvas[target + 2] = int(b * source_weight + canvas[target + 2] * destination_weight + 0.5)
+    canvas[target + 3] = int(255 * out_alpha + 0.5)
+
+
 def _fill_polygons(
     canvas: bytearray,
     width: int,
@@ -1014,17 +1231,162 @@ def _fill_polygons(
             end = min(width, int(round(crossings[index + 1])))
             for x in range(start, end):
                 offset = row + x * 4
-                blend = (a / 255.0) * alpha
-                if blend >= 1.0:
-                    canvas[offset] = r
-                    canvas[offset + 1] = g
-                    canvas[offset + 2] = b
-                    canvas[offset + 3] = 255
-                elif blend > 0.0:
-                    canvas[offset] = int(canvas[offset] * (1 - blend) + r * blend)
-                    canvas[offset + 1] = int(canvas[offset + 1] * (1 - blend) + g * blend)
-                    canvas[offset + 2] = int(canvas[offset + 2] * (1 - blend) + b * blend)
-                    canvas[offset + 3] = max(canvas[offset + 3], int(255 * blend))
+                _blend_over_pixel(canvas, offset, r, g, b, (a / 255.0) * alpha)
+
+
+def _sample_gradient(stops: list[tuple[int, int, int, int, int]], t: float) -> tuple[int, int, int, int]:
+    if not stops:
+        return (0, 0, 0, 0)
+    if t <= stops[0][0] / 255.0:
+        _, r, g, b, a = stops[0]
+        return (r, g, b, a)
+    last = stops[-1]
+    if t >= last[0] / 255.0:
+        _, r, g, b, a = last
+        return (r, g, b, a)
+    for index in range(len(stops) - 1):
+        stop0 = stops[index]
+        stop1 = stops[index + 1]
+        if stop0[0] <= t * 255.0 <= stop1[0]:
+            span = stop1[0] - stop0[0]
+            if span <= 0:
+                return (stop1[1], stop1[2], stop1[3], stop1[4])
+            f = (t * 255.0 - stop0[0]) / span
+            return (
+                int(stop0[1] + (stop1[1] - stop0[1]) * f),
+                int(stop0[2] + (stop1[2] - stop0[2]) * f),
+                int(stop0[3] + (stop1[3] - stop0[3]) * f),
+                int(stop0[4] + (stop1[4] - stop0[4]) * f),
+            )
+    _, r, g, b, a = last
+    return (r, g, b, a)
+
+
+def _fill_gradient_polygons(
+    canvas: bytearray,
+    width: int,
+    height: int,
+    polygons: list[list[tuple[float, float]]],
+    style: FillStyle,
+    pixel_matrix: Matrix,
+    opacity: float,
+    blend: str = "",
+) -> None:
+    """Fill canvas-space ``polygons`` with the style's linear/radial gradient.
+
+    ``pixel_matrix`` maps the shape's local pixel coordinates to canvas pixels;
+    the gradient MATRIX maps gradient space (linear axis -819.2..819.2 px,
+    radial radius 819.2 px) into that same local pixel space.
+    """
+    if not polygons or not style.gradient_stops or opacity <= 0.0:
+        return
+    edges: list[tuple[float, float, float, float]] = []
+    min_y = max_y = polygons[0][0][1]
+    for polygon in polygons:
+        for index in range(len(polygon)):
+            x0, y0 = polygon[index]
+            x1, y1 = polygon[(index + 1) % len(polygon)]
+            if y0 == y1:
+                continue
+            edges.append((x0, y0, x1, y1))
+            min_y = min(min_y, y0, y1)
+            max_y = max(max_y, y0, y1)
+    local = style.matrix
+    gradient_to_local = Matrix(
+        a=local.a, b=local.b, c=local.c, d=local.d, tx=local.tx / 20.0, ty=local.ty / 20.0
+    )
+    combined = gradient_to_local.then(pixel_matrix)
+    det = combined.a * combined.d - combined.b * combined.c
+    if abs(det) < 1e-9:
+        return
+    inv_a = combined.d / det
+    inv_b = -combined.b / det
+    inv_c = -combined.c / det
+    inv_d = combined.a / det
+    inv_tx = (combined.c * combined.ty - combined.d * combined.tx) / det
+    inv_ty = (combined.b * combined.tx - combined.a * combined.ty) / det
+
+    def gradient_at(x: float, y: float) -> tuple[float, float]:
+        return (
+            inv_a * x + inv_c * y + inv_tx,
+            inv_b * x + inv_d * y + inv_ty,
+        )
+
+    kind = style.gradient_kind
+    stops = sorted(style.gradient_stops, key=lambda stop: stop[0])
+    y_start = max(0, int(min_y))
+    y_end = min(height - 1, int(max_y) + 1)
+    for y in range(y_start, y_end + 1):
+        scan = y + 0.5
+        crossings: list[float] = []
+        for x0, y0, x1, y1 in edges:
+            if (y0 <= scan < y1) or (y1 <= scan < y0):
+                crossings.append(x0 + (scan - y0) * (x1 - x0) / (y1 - y0))
+        if len(crossings) < 2:
+            continue
+        crossings.sort()
+        row = y * width * 4
+        # gradient coordinates vary linearly with x along a scanline.
+        for index in range(0, len(crossings) - 1, 2):
+            start = max(0, int(round(crossings[index])))
+            end = min(width, int(round(crossings[index + 1])))
+            if start >= end:
+                continue
+            u, v = gradient_at(start + 0.5, scan)
+            for x in range(start, end):
+                if kind == 0x12 or kind == 0x13:
+                    t = math.sqrt(u * u + v * v) / 819.2
+                else:
+                    t = (u + 819.2) / 1638.4
+                if t < 0.0:
+                    t = 0.0
+                elif t > 1.0:
+                    t = 1.0
+                sr, sg, sb, sa = _sample_gradient(stops, t)
+                u += inv_a
+                v += inv_b
+                alpha = (sa / 255.0) * opacity
+                if alpha <= 0.0:
+                    continue
+                _blend_over_pixel(canvas, row + x * 4, sr, sg, sb, alpha, blend)
+
+
+def _draw_morph_shape(
+    canvas: bytearray,
+    width: int,
+    height: int,
+    morph: MorphShape,
+    ratio: float,
+    pixel_matrix: Matrix,
+    opacity: float = 1.0,
+    blend: str = "",
+) -> None:
+    t = max(0.0, min(1.0, ratio))
+    sc = morph.start_color
+    ec = morph.end_color
+    color = (
+        int(sc[0] + (ec[0] - sc[0]) * t),
+        int(sc[1] + (ec[1] - sc[1]) * t),
+        int(sc[2] + (ec[2] - sc[2]) * t),
+        int(sc[3] + (ec[3] - sc[3]) * t),
+    )
+    polygons: list[list[tuple[float, float]]] = []
+    for start_path, end_path in zip(morph.start_paths, morph.end_paths):
+        points = []
+        for (sx, sy), (ex, ey) in zip(start_path, end_path):
+            x = sx + (ex - sx) * t
+            y = sy + (ey - sy) * t
+            points.append(pixel_matrix.apply(x / 20.0, y / 20.0))
+        polygons.append(points)
+    if blend in ("multiply", "screen", "add"):
+        # Rare for morph shapes; render into a scratch layer and composite.
+        layer = bytearray(width * height * 4)
+        _fill_polygons(layer, width, height, polygons, color, opacity)
+        stencil = bytearray(width * height * 4)
+        _fill_polygons(stencil, width, height, polygons, (255, 255, 255, 255), 1.0)
+        _composite_mask(canvas, layer, stencil, width, height, blend)
+        return
+    _fill_polygons(canvas, width, height, polygons, color, opacity)
 
 
 def _draw_image(
@@ -1078,28 +1440,7 @@ def _draw_image(
             source_g = rgba[offset + 1]
             source_b = rgba[offset + 2]
             target = row + px * 4
-            if blend == "multiply":
-                source_r = source_r * canvas[target] // 255
-                source_g = source_g * canvas[target + 1] // 255
-                source_b = source_b * canvas[target + 2] // 255
-            elif blend == "screen":
-                source_r = 255 - (255 - source_r) * (255 - canvas[target]) // 255
-                source_g = 255 - (255 - source_g) * (255 - canvas[target + 1]) // 255
-                source_b = 255 - (255 - source_b) * (255 - canvas[target + 2]) // 255
-            elif blend == "add":
-                source_r = min(255, source_r + canvas[target])
-                source_g = min(255, source_g + canvas[target + 1])
-                source_b = min(255, source_b + canvas[target + 2])
-            if alpha >= 1.0:
-                canvas[target] = source_r
-                canvas[target + 1] = source_g
-                canvas[target + 2] = source_b
-                canvas[target + 3] = 255
-            else:
-                canvas[target] = int(canvas[target] * (1 - alpha) + source_r * alpha)
-                canvas[target + 1] = int(canvas[target + 1] * (1 - alpha) + source_g * alpha)
-                canvas[target + 2] = int(canvas[target + 2] * (1 - alpha) + source_b * alpha)
-                canvas[target + 3] = max(canvas[target + 3], int(255 * alpha))
+            _blend_over_pixel(canvas, target, source_r, source_g, source_b, alpha, blend)
 
 
 def link_imports(movie: Movie, load_movie) -> None:
@@ -1164,31 +1505,8 @@ def _composite_mask(canvas: bytearray, layer: bytearray, mask: bytearray, width:
         if source_alpha == 0:
             continue
         alpha = (source_alpha / 255.0) * (coverage / 255.0)
-        source_r = layer[index]
-        source_g = layer[index + 1]
-        source_b = layer[index + 2]
-        if blend == "multiply":
-            source_r = source_r * canvas[index] // 255
-            source_g = source_g * canvas[index + 1] // 255
-            source_b = source_b * canvas[index + 2] // 255
-        elif blend == "screen":
-            source_r = 255 - (255 - source_r) * (255 - canvas[index]) // 255
-            source_g = 255 - (255 - source_g) * (255 - canvas[index + 1]) // 255
-            source_b = 255 - (255 - source_b) * (255 - canvas[index + 2]) // 255
-        elif blend == "add":
-            source_r = min(255, source_r + canvas[index])
-            source_g = min(255, source_g + canvas[index + 1])
-            source_b = min(255, source_b + canvas[index + 2])
-        if alpha >= 1.0:
-            canvas[index] = source_r
-            canvas[index + 1] = source_g
-            canvas[index + 2] = source_b
-            canvas[index + 3] = 255
-        elif alpha > 0.0:
-            canvas[index] = int(canvas[index] * (1 - alpha) + source_r * alpha)
-            canvas[index + 1] = int(canvas[index + 1] * (1 - alpha) + source_g * alpha)
-            canvas[index + 2] = int(canvas[index + 2] * (1 - alpha) + source_b * alpha)
-            canvas[index + 3] = max(canvas[index + 3], int(255 * alpha))
+        _blend_over_pixel(canvas, index, layer[index], layer[index + 1], layer[index + 2], alpha,
+                          blend)
 
 
 _MATTE_CACHE: dict[str, bool] = {}
@@ -1318,9 +1636,15 @@ def _draw_display(
                 styles[key] = style
                 by_style.setdefault(key, []).append(points)
             for key, polygons in by_style.items():
-                color = styles[key].color
+                style = styles[key]
+                color = style.color
                 if color is not None:
                     _fill_polygons(canvas, width, height, polygons, color, local_opacity)
+                elif style.gradient_stops:
+                    _fill_gradient_polygons(
+                        canvas, width, height, polygons, style, pixels, local_opacity,
+                        own_blend or forced_blend,
+                    )
             if image_loader is not None:
                 for key, style in styles.items():
                     if not style.bitmap:
@@ -1355,6 +1679,11 @@ def _draw_display(
                             continue
                         _draw_image(canvas, width, height, draw_matrix, rgba, iw, ih,
                                     box_w, box_h, local_opacity, blend)
+            continue
+        morph = movie.morphs.get(placement.character)
+        if morph is not None:
+            _draw_morph_shape(canvas, width, height, morph, placement.ratio / 65535.0, pixels,
+                              local_opacity, own_blend or forced_blend)
             continue
         image = movie.images.get(placement.character)
         if image is not None and image_loader is not None:

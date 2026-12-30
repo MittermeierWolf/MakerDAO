@@ -24,6 +24,8 @@
 #include "dao/ui/font_face.hpp"
 #include "dao/ui/options_menu.hpp"
 #include "dao/ui/save_menu.hpp"
+#include "dao/ui/title_screen.hpp"
+#include "viewer/audio.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -797,6 +799,7 @@ class VulkanOverlay {
       return false;
     }
     texture_.mipmaps = false;
+    quad_meshes_.reserve(64);
     rebuild_mesh(1.0F, 1.0F);
     return true;
 #else
@@ -808,6 +811,7 @@ class VulkanOverlay {
   void close() {
     backend_.reset();
     mesh_ = {};
+    quad_meshes_.clear();
     texture_ = {};
     window_ = nullptr;
     letterbox_aspect = 0.0F;
@@ -904,6 +908,91 @@ class VulkanOverlay {
 #endif
   }
 
+  bool present_quads(SDL_Window* window, const std::vector<dao::ui::TitleQuad>& quads,
+                     int content_width, int content_height, bool letterbox) {
+#if defined(DAO_HAS_VULKAN)
+    if (backend_ == nullptr || window == nullptr || quads.empty() || content_width <= 0 ||
+        content_height <= 0) {
+      return false;
+    }
+    int drawable_width = 0;
+    int drawable_height = 0;
+    SDL_Vulkan_GetDrawableSize(window, &drawable_width, &drawable_height);
+    if (drawable_width <= 0 || drawable_height <= 0) {
+      SDL_GetWindowSize(window, &drawable_width, &drawable_height);
+    }
+    if (drawable_width <= 0 || drawable_height <= 0) {
+      return false;
+    }
+    float scale_x = 1.0F;
+    float scale_y = 1.0F;
+    if (letterbox) {
+      const float content_aspect = static_cast<float>(content_width) / content_height;
+      const float window_aspect = static_cast<float>(drawable_width) / drawable_height;
+      const float ratio = letterbox_aspect > 0.0F ? letterbox_aspect : content_aspect;
+      if (window_aspect > ratio) {
+        scale_x = ratio / window_aspect;
+      } else {
+        scale_y = window_aspect / ratio;
+      }
+    }
+    if (quad_meshes_.size() < quads.size()) {
+      quad_meshes_.resize(quads.size());
+    }
+    const auto to_ndc = [&](float px, float py, float& nx, float& ny) {
+      nx = (px / static_cast<float>(content_width) * 2.0F - 1.0F) * scale_x;
+      ny = (1.0F - py / static_cast<float>(content_height) * 2.0F) * scale_y;
+    };
+    for (std::size_t index = 0; index < quads.size(); ++index) {
+      const dao::ui::TitleQuad& quad = quads[index];
+      dao::render::MeshData& mesh = quad_meshes_[index];
+      mesh = {};
+      mesh.vertices.resize(4);
+      mesh.indices = {0, 1, 2, 2, 1, 3};
+      for (int corner = 0; corner < 4; ++corner) {
+        dao::render::Vertex vertex;
+        to_ndc(quad.corners[corner][0], quad.corners[corner][1], vertex.px, vertex.py);
+        vertex.pz = 0.0F;
+        vertex.nz = 1.0F;
+        vertex.u = quad.uv[corner][0];
+        vertex.v = quad.uv[corner][1];
+        mesh.vertices[static_cast<std::size_t>(corner)] = vertex;
+      }
+      backend_->mark_dynamic(mesh);
+    }
+    backend_->begin_frame(drawable_width, drawable_height, dao::render::Color{0, 0, 0, 255});
+    for (std::size_t index = 0; index < quads.size(); ++index) {
+      const dao::ui::TitleQuad& quad = quads[index];
+      if (quad.texture == nullptr) {
+        continue;
+      }
+      dao::render::DrawItem item;
+      item.mesh = &quad_meshes_[index];
+      item.texture = quad.texture;
+      item.lit = false;
+      item.blend = quad.multiply ? dao::render::Blend::Multiply : dao::render::Blend::Alpha;
+      item.depth_test = false;
+      item.tint[0] = 1.0F;
+      item.tint[1] = 1.0F;
+      item.tint[2] = 1.0F;
+      item.tint[3] = 1.0F;
+      item.colour = {255, 255, 255,
+                     static_cast<std::uint8_t>(std::clamp(std::lround(quad.alpha * 255.0F),
+                                                          0L, 255L))};
+      backend_->draw(item);
+    }
+    backend_->resolve();
+    return true;
+#else
+    static_cast<void>(window);
+    static_cast<void>(quads);
+    static_cast<void>(content_width);
+    static_cast<void>(content_height);
+    static_cast<void>(letterbox);
+    return false;
+#endif
+  }
+
   void set_aspect_override(float aspect) { letterbox_aspect = aspect; }
 
  private:
@@ -930,6 +1019,7 @@ class VulkanOverlay {
   dao::render::WindowTarget target_;
   std::unique_ptr<dao::render::Backend> backend_;
   dao::render::MeshData mesh_;
+  std::vector<dao::render::MeshData> quad_meshes_;
   dao::render::Texture texture_;
   SDL_Window* window_ = nullptr;
   float mesh_scale_x_ = 0.0F;
@@ -1552,15 +1642,28 @@ int main(int argc, char** argv) {
   };
 
   Menu menu;
-  if (!read_rows(menu_prefix.string() + ".rows", menu) ||
-      !read_pixels(menu_prefix.string() + ".rgba", menu)) {
-    std::fprintf(stderr,
-                 "dao-game: bake the menu first:\n"
-                 "  PYTHONPATH=src .venv/bin/python native/tools/bake_menu.py <root> %s\n",
-                 menu_prefix.string().c_str());
+  dao::ui::TitleScreen title;
+  const auto title_anim_dir = menu_prefix.parent_path() / "title_anim";
+  if (!title.load(title_anim_dir)) {
+    std::fprintf(stderr, "dao-game: run bake_title.py to build %s\n",
+                 title_anim_dir.string().c_str());
     return 1;
   }
-  read_optional_pixels(menu_prefix.string() + "_enabled.rgba", menu, menu.pixels_enabled);
+  menu.stage_width = 1024;
+  menu.stage_height = 768;
+  for (const auto& title_row : title.rows()) {
+    Row row;
+    row.clip = title_row.clip;
+    row.text = title_row.text;
+    row.x = title_row.x;
+    row.y = title_row.y;
+    row.w = title_row.width;
+    row.h = title_row.height;
+    menu.rows.push_back(std::move(row));
+  }
+  VulkanOverlay menu_overlay;
+  bool use_vulkan_menu = false;
+  std::vector<std::uint8_t> menu_backdrop;
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0) {
     std::fprintf(stderr, "dao-game: SDL_Init: %s\n", SDL_GetError());
@@ -1591,15 +1694,28 @@ int main(int argc, char** argv) {
     window = SDL_CreateWindow("Dragon Age: Origins — native runtime", SDL_WINDOWPOS_CENTERED,
                               SDL_WINDOWPOS_CENTERED, width, height, window_flags);
   }
-  SDL_Renderer* renderer =
-      window != nullptr ? SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE) : nullptr;
-  if (window == nullptr || renderer == nullptr) {
+  bool initial_vulkan_menu = false;
+  if (gpu && !headless_driver) {
+    initial_vulkan_menu = menu_overlay.open(window);
+  }
+  SDL_Renderer* renderer = nullptr;
+  if (!initial_vulkan_menu) {
+    renderer = window != nullptr
+                   ? SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE)
+                   : nullptr;
+  }
+  if (window == nullptr || (!initial_vulkan_menu && renderer == nullptr)) {
     std::fprintf(stderr, "dao-game: %s\n", SDL_GetError());
     SDL_Quit();
     return 1;
   }
-  // Present the whole menu at the configured resolution across the window.
-  SDL_RenderSetLogicalSize(renderer, width, height);
+  if (initial_vulkan_menu) {
+    use_vulkan_menu = true;
+    renderer = nullptr;
+  } else if (renderer != nullptr) {
+    // Present the whole menu at the configured resolution across the window.
+    SDL_RenderSetLogicalSize(renderer, width, height);
+  }
   SDL_SetWindowMinimumSize(window, 640, 360);
   std::printf("dao-game: window %dx%d, menu stage %dx%d\n", width, height, menu.stage_width,
               menu.stage_height);
@@ -1610,21 +1726,22 @@ int main(int argc, char** argv) {
     SDL_StopTextInput();
   }
 
-  SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
-                                           SDL_TEXTUREACCESS_STATIC, menu.stage_width,
-                                           menu.stage_height);
-  if (texture == nullptr) {
-    std::fprintf(stderr, "dao-game: texture: %s\n", SDL_GetError());
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
-    return 1;
+  SDL_Texture* texture = nullptr;
+  if (renderer != nullptr) {
+    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                SDL_TEXTUREACCESS_STATIC, menu.stage_width,
+                                menu.stage_height);
+    if (texture == nullptr) {
+      std::fprintf(stderr, "dao-game: texture: %s\n", SDL_GetError());
+      SDL_DestroyRenderer(renderer);
+      SDL_DestroyWindow(window);
+      SDL_Quit();
+      return 1;
+    }
   }
 
   bool running = true;
   bool menu_load_enabled = false;
-  VulkanOverlay menu_overlay;
-  bool use_vulkan_menu = false;
   std::size_t focus = 0;
   for (std::size_t index = 0; index < menu.rows.size(); ++index) {
     if (menu.rows[index].clip == "NewGameButton") {
@@ -1642,6 +1759,18 @@ int main(int argc, char** argv) {
   }
   std::printf("dao-game: menu has %zu rows, focus starts on %s\n", menu.rows.size(),
               menu.rows[focus].text.c_str());
+  bool skip_title_intro = headless_driver || dry_run || frames > 0 || activate || pick > 0 ||
+                          load_menu || !focus_clip.empty();
+  if (const char* title_intro_env = std::getenv("DAO_TITLE_INTRO");
+      title_intro_env != nullptr && std::strcmp(title_intro_env, "0") == 0) {
+    skip_title_intro = true;
+  }
+  if (skip_title_intro) {
+    title.settle_intro();
+  } else {
+    title.reset_intro();
+  }
+  int last_hover_row = -1;
   Screen screen = load_menu ? Screen::SaveSelect : Screen::Menu;
   int origin = 0;
 
@@ -1667,6 +1796,7 @@ int main(int argc, char** argv) {
     try {
       const auto slots = dao::content::discover_save_slots(documents_dir);
       menu_load_enabled = !slots.empty();
+      title.set_saved_games(menu_load_enabled);
       save_state.populate(slots);
       if (const auto* selected = save_state.selected_slot();
           selected != nullptr && save_state.group() != nullptr) {
@@ -1696,18 +1826,52 @@ int main(int argc, char** argv) {
       height = startup_mode.height;
     }
   }
+  // Menu audio: the shipped main theme (music.fev /main_theme) loops while the title
+  // screen is up; roll-over/click events come from glo_gui.fev.
+  dao::viewer::VoiceAudioOutput menu_audio;
+  bool menu_audio_ready = false;
+  const bool menu_audio_enabled = [] {
+    const char* value = std::getenv("DAO_MENU_AUDIO");
+    return value == nullptr || std::strcmp(value, "0") != 0;
+  }();
+  const auto start_menu_theme = [&]() {
+    if (!menu_audio_enabled) return;
+    if (!menu_audio_ready) {
+      menu_audio_ready = menu_audio.open(48000);
+      if (menu_audio_ready) {
+        menu_audio.apply_audio_options(startup_settings);
+      }
+    }
+    if (menu_audio_ready) {
+      menu_audio.play_menu_theme(root);
+    }
+  };
+  const auto play_menu_ui_sound = [&](const char* event_path, double gain_db) {
+    if (menu_audio_ready) {
+      menu_audio.play_ui_event(root, event_path, gain_db);
+    }
+  };
+  if (menu_audio_enabled) {
+    menu_audio_ready = menu_audio.open(48000);
+    if (menu_audio_ready) {
+      menu_audio.apply_audio_options(startup_settings);
+    }
+  }
   std::vector<std::uint8_t> save_canvas(static_cast<std::size_t>(width) * height * 4, 0);
   int save_surface_width = width;
   int save_surface_height = height;
-  SDL_Texture* save_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
-                                                SDL_TEXTUREACCESS_STATIC, width, height);
-  if (save_texture == nullptr) {
-    std::fprintf(stderr, "dao-game: save menu texture: %s\n", SDL_GetError());
-    SDL_DestroyTexture(texture);
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
-    return 1;
+  SDL_Texture* save_texture = nullptr;
+  if (renderer != nullptr) {
+    save_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                     SDL_TEXTUREACCESS_STATIC, width, height);
+    if (save_texture == nullptr) {
+      std::fprintf(stderr, "dao-game: save menu texture: %s\n", SDL_GetError());
+      if (texture != nullptr) SDL_DestroyTexture(texture);
+      SDL_DestroyRenderer(renderer);
+      SDL_DestroyWindow(window);
+      SDL_Quit();
+      return 1;
+    }
   }
   const auto ensure_save_surface = [&]() {
     const std::size_t expected = static_cast<std::size_t>(width) * height * 4;
@@ -1740,12 +1904,14 @@ int main(int argc, char** argv) {
   };
   const auto render_options_screen = [&]() {
     ensure_save_surface();
+    title.build_frame(0.0, width, height);
+    title.compose_cpu(menu_backdrop, width, height);
     options_menu->render(
         save_canvas, width, height, options_state,
         [&](std::uint32_t strref, std::string_view fallback) {
           return menu_strings.lookup(strref, fallback);
         },
-        &menu.pixels, menu.stage_width, menu.stage_height);
+        &menu_backdrop, width, height);
     if (renderer != nullptr) {
       SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
       SDL_RenderSetLogicalSize(renderer, width, height);
@@ -1817,12 +1983,21 @@ int main(int argc, char** argv) {
   std::vector<std::uint8_t> canvas;
   if (screen == Screen::SaveSelect) {
     render_save_screen();
+    if (use_vulkan_menu && menu_overlay.ready()) {
+      menu_overlay.set_aspect_override(static_cast<float>(width) / height);
+      menu_overlay.set_image(save_canvas, width, height);
+    }
   } else if (screen == Screen::Options) {
     render_options_screen();
   } else {
-    SDL_RenderSetLogicalSize(renderer, width, height);
-    compose(canvas, menu, focus, screen, origin, origins, menu_load_enabled);
-    SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
+    title.set_saved_games(menu_load_enabled);
+    title.build_frame(0.0, width, height);
+    if (renderer != nullptr) {
+      ensure_save_surface();
+      title.compose_cpu(save_canvas, width, height);
+      SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
+      SDL_RenderSetLogicalSize(renderer, width, height);
+    }
   }
   bool dirty = false;
   if (!direct_save.empty()) {
@@ -1938,6 +2113,123 @@ int main(int argc, char** argv) {
     }
   }
   bool first_menu_iteration = true;
+  // Retail boot: the EA and BioWare startup movies run before the title screen,
+  // then the title's own black fade reveals the menu while the main theme starts.
+  const bool boot_movies_enabled = [&] {
+    const char* value = std::getenv("DAO_BOOT_MOVIES");
+    if (value != nullptr && std::strcmp(value, "1") == 0) return true;
+    if (value != nullptr && std::strcmp(value, "0") == 0) return false;
+    return !skip_title_intro;
+  }();
+  const auto play_boot_movie = [&](const char* movie_name, const char* pcm_name) -> bool {
+    const auto movie_path =
+        root / "packages" / "core" / "data" / "movies" / std::string(movie_name);
+    dao::viewer::BikMovie movie;
+    if (!movie.open(movie_path)) {
+      std::printf("dao-game: startup movie %s unavailable\n", movie_name);
+      std::fflush(stdout);
+      return true;
+    }
+    double duration = movie.duration();
+    std::printf("dao-game: playing startup movie %s (%.2fs)\n", movie_name, duration);
+    std::fflush(stdout);
+    if (duration <= 0.0) duration = 1.0;
+    std::vector<std::int16_t> pcm;
+    {
+      std::ifstream pcm_file(title_anim_dir / pcm_name, std::ios::binary | std::ios::ate);
+      if (pcm_file) {
+        const auto size = static_cast<std::size_t>(pcm_file.tellg());
+        pcm_file.seekg(0, std::ios::beg);
+        pcm.resize(size / sizeof(std::int16_t));
+        pcm_file.read(reinterpret_cast<char*>(pcm.data()),
+                      static_cast<std::streamsize>(pcm.size() * sizeof(std::int16_t)));
+      }
+    }
+    if (!pcm.empty() && menu_audio_ready) {
+      menu_audio.play_movie(pcm);
+    }
+    bool software_movie = renderer != nullptr &&
+                          !(use_vulkan_menu && menu_overlay.ready());
+    SDL_Texture* movie_texture = nullptr;
+    if (software_movie) {
+      SDL_RenderSetLogicalSize(renderer, 0, 0);
+      movie_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                        SDL_TEXTUREACCESS_STREAMING, movie.width(),
+                                        movie.height());
+    }
+    std::vector<std::uint8_t> frame;
+    bool quit = false;
+    bool first_frame = true;
+    const auto started = std::chrono::steady_clock::now();
+    while (!quit) {
+      SDL_Event event;
+      while (SDL_PollEvent(&event) != 0) {
+        if (event.type == SDL_QUIT) {
+          quit = true;
+        } else if (event.type == SDL_KEYDOWN &&
+                   dao::input::effective_key(event.key) == SDLK_ESCAPE) {
+          quit = true;
+        }
+      }
+      if (quit) break;
+      const double seconds =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+      if (seconds >= duration) break;
+      int frame_width = 0;
+      int frame_height = 0;
+      if (movie.image_at(seconds, frame, frame_width, frame_height)) {
+        if (use_vulkan_menu && menu_overlay.ready()) {
+          menu_overlay.set_image(std::move(frame), frame_width, frame_height);
+          menu_overlay.set_aspect_override(static_cast<float>(frame_width) / frame_height);
+          menu_overlay.present(window, frame_width, frame_height, true);
+          frame.clear();
+        } else if (movie_texture != nullptr) {
+          SDL_UpdateTexture(movie_texture, nullptr, frame.data(), frame_width * 4);
+          SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+          SDL_RenderClear(renderer);
+          int output_width = 0;
+          int output_height = 0;
+          SDL_GetRendererOutputSize(renderer, &output_width, &output_height);
+          const double scale = std::min(
+              output_width / static_cast<double>(frame_width),
+              output_height / static_cast<double>(frame_height));
+          SDL_Rect destination{
+              static_cast<int>((output_width - frame_width * scale) * 0.5),
+              static_cast<int>((output_height - frame_height * scale) * 0.5),
+              static_cast<int>(frame_width * scale),
+              static_cast<int>(frame_height * scale)};
+          SDL_RenderCopy(renderer, movie_texture, nullptr, &destination);
+          SDL_RenderPresent(renderer);
+        }
+      }
+      first_frame = false;
+      SDL_Delay(15);
+    }
+    if (menu_audio_ready) {
+      menu_audio.stop_movie();
+    }
+    if (movie_texture != nullptr) {
+      SDL_DestroyTexture(movie_texture);
+    }
+    if (renderer != nullptr && !(use_vulkan_menu && menu_overlay.ready())) {
+      SDL_RenderSetLogicalSize(renderer, width, height);
+    }
+    movie.close();
+    (void)first_frame;
+    return !quit;
+  };
+  if (boot_movies_enabled) {
+    if (play_boot_movie("dragon_age_ea_logo.bik", "intro_ea.pcm") &&
+        play_boot_movie("dragon_age_main.bik", "intro_main.pcm")) {
+      title.reset_intro();
+    } else {
+      running = false;
+    }
+  }
+  if (running) {
+    start_menu_theme();
+    play_menu_ui_sound("glo_gui/gui_start_show", -4.0);
+  }
   int menu_refresh_hz = 120;
   if (window != nullptr) {
     const int display_index = SDL_GetWindowDisplayIndex(window);
@@ -1955,6 +2247,7 @@ int main(int argc, char** argv) {
   const auto menu_frame_interval =
       std::chrono::nanoseconds(1000000000LL / std::max(1, menu_refresh_hz));
   auto menu_next_frame = std::chrono::steady_clock::now();
+  auto last_anim_time = std::chrono::steady_clock::now();
   while (true) {
     if (!first_menu_iteration) {
       // Returned from the area viewer through Exit Game -> Exit: reset the
@@ -1977,6 +2270,14 @@ int main(int argc, char** argv) {
       launch_character.clear();
       dirty = true;
       frame_count = 0;
+      last_anim_time = std::chrono::steady_clock::now();
+      last_hover_row = -1;
+      title.set_active_row(-1);
+      if (skip_title_intro) {
+        title.settle_intro();
+      } else {
+        title.reset_intro();
+      }
       // The viewer can change Video options (resolution/full-screen) on the
       // shared window; restore the saved resolution so the returned menu and
       // any following area use the same back-buffer size.
@@ -2034,6 +2335,7 @@ int main(int argc, char** argv) {
         try {
           const auto slots = dao::content::discover_save_slots(documents_dir);
           menu_load_enabled = !slots.empty();
+          title.set_saved_games(menu_load_enabled);
           save_state.populate(slots);
         } catch (const std::exception&) {
         }
@@ -2223,47 +2525,73 @@ int main(int argc, char** argv) {
           }
           continue;
         }
-        switch (key) {
-          case SDLK_ESCAPE:
-            running = false;
-            break;
-          case SDLK_UP:
-          case SDLK_w:
-            focus = focus == 0 ? menu.rows.size() - 1 : focus - 1;
-            dirty = true;
-            break;
-          case SDLK_DOWN:
-          case SDLK_s:
-            focus = (focus + 1) % menu.rows.size();
-            dirty = true;
-            break;
-          case SDLK_RETURN:
-          case SDLK_KP_ENTER:
-          case SDLK_SPACE:
-            activate_focus();
-            break;
-          default:
-            break;
+        if (screen == Screen::Menu) {
+          auto move_focus = [&](int direction) {
+            const int total = static_cast<int>(menu.rows.size());
+            if (total <= 0) return;
+            int next = static_cast<int>(focus);
+            for (int step = 0; step < total; ++step) {
+              next = (next + direction + total) % total;
+              if (title.row_visible(next) && title.row_enabled(next)) {
+                focus = static_cast<std::size_t>(next);
+                title.set_active_row(next);
+                play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
+                dirty = true;
+                break;
+              }
+            }
+          };
+          switch (key) {
+            case SDLK_ESCAPE:
+              running = false;
+              break;
+            case SDLK_UP:
+            case SDLK_w:
+              move_focus(-1);
+              break;
+            case SDLK_DOWN:
+            case SDLK_s:
+              move_focus(1);
+              break;
+            case SDLK_RETURN:
+            case SDLK_KP_ENTER:
+            case SDLK_SPACE:
+              play_menu_ui_sound("glo_gui/gui_button1", -3.0);
+              activate_focus();
+              break;
+            default:
+              break;
+          }
         }
       } else if (event.type == SDL_MOUSEMOTION && screen == Screen::Menu) {
-        double sx = 0.0;
-        double sy = 0.0;
-        if (menu_stage_from_window(event.motion.x, event.motion.y, sx, sy)) {
-          const int row = menu_row_at(menu, sx, sy);
-          if (row >= 0 && focus != static_cast<std::size_t>(row)) {
-            focus = static_cast<std::size_t>(row);
-            dirty = true;
+        double lx = 0.0;
+        double ly = 0.0;
+        if (logical_from_window(event.motion.x, event.motion.y, lx, ly)) {
+          const int row = title.row_at(static_cast<float>(lx), static_cast<float>(ly),
+                                       width, height);
+          if (row != last_hover_row) {
+            last_hover_row = row;
+            title.set_active_row(row);
+            if (row >= 0) {
+              focus = static_cast<std::size_t>(row);
+              dirty = true;
+              play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
+            }
           }
         }
       } else if (event.type == SDL_MOUSEBUTTONDOWN &&
                  event.button.button == SDL_BUTTON_LEFT && screen == Screen::Menu) {
-        double sx = 0.0;
-        double sy = 0.0;
-        if (menu_stage_from_window(event.button.x, event.button.y, sx, sy)) {
-          const int row = menu_row_at(menu, sx, sy);
+        double lx = 0.0;
+        double ly = 0.0;
+        if (logical_from_window(event.button.x, event.button.y, lx, ly)) {
+          const int row = title.row_at(static_cast<float>(lx), static_cast<float>(ly),
+                                       width, height);
           if (row >= 0) {
             focus = static_cast<std::size_t>(row);
+            last_hover_row = row;
+            title.set_active_row(row);
             dirty = true;
+            play_menu_ui_sound("glo_gui/gui_button1", -3.0);
             activate_focus();
           }
         }
@@ -2401,40 +2729,43 @@ int main(int argc, char** argv) {
           SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
           SDL_RenderSetLogicalSize(renderer, width, height);
         }
-      } else {
-        if (renderer != nullptr) {
-          SDL_RenderSetLogicalSize(renderer, width, height);
-        }
-        compose(canvas, menu, focus, screen, origin, origins, menu_load_enabled);
-        if (use_vulkan_menu && menu_overlay.ready()) {
-          menu_overlay.set_aspect_override(static_cast<float>(width) / height);
-          menu_overlay.set_image(canvas, menu.stage_width, menu.stage_height);
-        } else if (renderer != nullptr) {
-          SDL_UpdateTexture(texture, nullptr, canvas.data(), menu.stage_width * 4);
-        }
+      } else if (focus < menu.rows.size()) {
         std::printf("dao-game: focus -> %s\n", menu.rows[focus].text.c_str());
       }
       std::fflush(stdout);
       dirty = false;
     }
 
-    if (use_vulkan_menu && menu_overlay.ready()) {
-      const bool overlay_screen = screen == Screen::SaveSelect || screen == Screen::Options;
-      menu_overlay.present(window, overlay_screen ? width : menu.stage_width,
-                           overlay_screen ? height : menu.stage_height, true);
-    } else if (renderer != nullptr) {
-      // The renderer already works in the menu's own coordinate space (logical size above),
-      // so a full-rect blit is a full-frame blit. Scaling here as well applied the factor
-      // twice: the menu zoomed with the window and the labels fell outside the frame.
-      SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-      SDL_RenderClear(renderer);
-      if (screen == Screen::SaveSelect || screen == Screen::Options) {
+    const auto animation_now = std::chrono::steady_clock::now();
+    double animation_dt =
+        std::chrono::duration<double>(animation_now - last_anim_time).count();
+    last_anim_time = animation_now;
+    animation_dt = std::clamp(animation_dt, 0.0, 0.1);
+    if (screen == Screen::Menu) {
+      if (use_vulkan_menu && menu_overlay.ready()) {
+        const auto& quads = title.build_frame(animation_dt, width, height);
+        menu_overlay.set_aspect_override(static_cast<float>(width) / height);
+        menu_overlay.present_quads(window, quads, width, height, true);
+      } else if (renderer != nullptr) {
+        title.build_frame(animation_dt, width, height);
+        ensure_save_surface();
+        title.compose_cpu(save_canvas, width, height);
+        SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
+        SDL_RenderSetLogicalSize(renderer, width, height);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
         SDL_Rect destination{0, 0, width, height};
         SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
-      } else {
-        SDL_Rect destination{0, 0, width, height};
-        SDL_RenderCopy(renderer, texture, nullptr, &destination);
+        SDL_RenderPresent(renderer);
       }
+    } else if (use_vulkan_menu && menu_overlay.ready()) {
+      menu_overlay.set_aspect_override(static_cast<float>(width) / height);
+      menu_overlay.present(window, width, height, true);
+    } else if (renderer != nullptr) {
+      SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+      SDL_RenderClear(renderer);
+      SDL_Rect destination{0, 0, width, height};
+      SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
       SDL_RenderPresent(renderer);
     }
     ++frame_count;
@@ -2458,6 +2789,7 @@ int main(int argc, char** argv) {
     // viewer creates its own on the shared window.
     menu_overlay.close();
     use_vulkan_menu = false;
+    menu_audio.stop_menu_theme();
     if (save_texture != nullptr) {
       SDL_DestroyTexture(save_texture);
       save_texture = nullptr;
@@ -2476,17 +2808,23 @@ int main(int argc, char** argv) {
     if (!returned_to_menu) {
       break;
     }
+    start_menu_theme();
+    play_menu_ui_sound("glo_gui/gui_start_show", -4.0);
   }
 
   if (!shot.empty()) {
-    const bool overlay_screen = screen == Screen::SaveSelect || screen == Screen::Options;
-    if (write_bmp(overlay_screen ? save_canvas.data() : canvas.data(),
-                  overlay_screen ? width : menu.stage_width,
-                  overlay_screen ? height : menu.stage_height, shot)) {
+    if (screen == Screen::Menu) {
+      title.build_frame(0.0, width, height);
+      title.compose_cpu(save_canvas, width, height);
+    }
+    if (write_bmp(save_canvas.data(), width, height, shot)) {
       std::printf("dao-game: wrote %s (screen %s)\n", shot.c_str(),
                   screen == Screen::SaveSelect
                       ? "save-select"
-                      : (screen == Screen::Options ? "options" : menu.rows[focus].text.c_str()));
+                      : (screen == Screen::Options
+                             ? "options"
+                             : (focus < menu.rows.size() ? menu.rows[focus].text.c_str()
+                                                         : "title")));
     }
   }
 

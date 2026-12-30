@@ -90,6 +90,7 @@ enum class Blend {
   Opaque,   ///< overwrite
   Alpha,    ///< source-over: texel alpha (times ``colour.a``) fades into the target
   Additive, ///< add texel colour to the target (fire, glow sprites)
+  Multiply, ///< dst * mix(1, texel.rgb, colour.a) (windowed shadow/vignette maps)
 };
 
 /// One static point light for actor lighting (``_lc.mmh`` ``nplt`` nodes:

@@ -57,7 +57,7 @@ PROFILES = {
         # buttons or cloud matte are part of the backdrop.
         "gfx": "startmenu2.gfx",
         "frame_overrides": {},
-        "root_frame": 40,
+        "root_frame": 100,
         "alpha_overrides": {
             "BlackContainer_mc": 0.0,
             "StartButtons_mc": 0.0,
@@ -73,16 +73,19 @@ PROFILES = {
     "start": {
         "gfx": "startmenu2.gfx",
         "frame_overrides": {},
-        "root_frame": 40,
+        "root_frame": 100,
         "alpha_overrides": {
             "BlackContainer_mc": 0.0,
             "StartButtons_mc": 1.0,
             "LogoContainer_mc": 1.0,
             "EdgeShadowContainer_mc": 1.0,
+            "ResumeButton": 1.0,
             "NewGameButton": 1.0,
             "LoadGameButton": 1.0,
-            "OptionsButton": 1.0,
+            "ModuleButton": 1.0,
             "DownloadableContentButton": 1.0,
+            "ScreenshotsButton": 1.0,
+            "OptionsButton": 1.0,
             "CreditsButton": 1.0,
             "QuitButton": 1.0,
         },
@@ -94,18 +97,14 @@ PROFILES = {
             "CreditsButton": (169424, "Credits"),
             "QuitButton": (169426, "Quit"),
             "ResumeButton": (269932, "Resume"),
+            "ModuleButton": (269933, "Other Campaigns"),
+            "ScreenshotsButton": (378170, "Player Profile"),
+            "CopyrightText_mc": (413236, "© 2009 Electronic Arts Inc. All Rights Reserved."),
         },
-        # Cloud2_mc is the runtime cloud matte; painting it literally produces the
-        # white plate retail never shows (verified against a retail screenshot).
-        "hidden": {"ResumeButton", "ModuleButton", "ScreenshotsButton", "HitArea_mc",
-                   "Down_mc", "Cloud2_mc"},
-        "only_under": {"Disable_mc": "LoadGameButton"},
-        "dimmed": {"LoadGameButton"},
+        "hidden": {"HitArea_mc", "Down_mc", "Loading_mc"},
         "layout": {"BackgroundImageContainer_mc": "scale",
                    "StartButtons_mc": "bottom-right",
                    "LoginWidgetContainer_mc": "bottom-left"},
-        # Focused row shows the glow clip, which is the last frame of the button art.
-        "focus": ("NewGameButton", {140: 13}),
     },
 }
 

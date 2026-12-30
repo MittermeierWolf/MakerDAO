@@ -132,6 +132,7 @@ add_library(dao_core STATIC
   src/ui/main_hud.cpp
   src/ui/options_menu.cpp
   src/ui/save_menu.cpp
+  src/ui/title_screen.cpp
   src/runtime/runtime.cpp
   src/world/area_collision.cpp
   src/world/area_layout.cpp
@@ -202,7 +203,8 @@ if(Vulkan_FOUND AND GLSLC_EXECUTABLE AND Python3_Interpreter_FOUND)
       post_vert:vert:post.vert
       post_mask:frag:post_mask.frag
       post_blur:frag:post_blur.frag
-      post_composite:frag:post_composite.frag)
+      post_composite:frag:post_composite.frag
+      display_multiply:frag:display_multiply.frag)
   set(DAO_SPIRV_OUTPUTS)
   set(DAO_SPIRV_ARGS)
   foreach(shader_entry IN LISTS DAO_SHADER_SOURCES)
@@ -401,10 +403,10 @@ if(SDL2_FOUND)
   )
   target_include_directories(dao-area-view-lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(dao-area-view-lib PUBLIC dao_core SDL2::SDL2)
-  target_compile_definitions(dao-area-view-lib PRIVATE DAO_HAVE_SDL=1 DAO_AREA_VIEW_NO_MAIN=1)
+  target_compile_definitions(dao-area-view-lib PUBLIC DAO_HAVE_SDL=1 DAO_AREA_VIEW_NO_MAIN=1)
   if(DAO_FFMPEG_FOUND)
     target_link_libraries(dao-area-view-lib PUBLIC PkgConfig::DAO_FFMPEG)
-    target_compile_definitions(dao-area-view-lib PRIVATE DAO_HAVE_FFMPEG=1)
+    target_compile_definitions(dao-area-view-lib PUBLIC DAO_HAVE_FFMPEG=1)
   endif()
   target_include_directories(dao-area-view-lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   dao_enable_warnings(dao-area-view-lib)
@@ -412,6 +414,7 @@ if(SDL2_FOUND)
   dao_add_tool(dao-area-view SOURCE tools/dao-area-view-main.cpp LIBS dao-area-view-lib)
   dao_add_tool(dao-view LIBS SDL2::SDL2)
   dao_add_tool(dao-game LIBS dao-area-view-lib SDL2::SDL2)
+dao_add_tool(dao-title-shot)
   dao_add_test(input tests/input_tests.cpp NO_CORE LIBS SDL2::SDL2 NO_TEST)
   dao_add_test(session-state SOURCE tests/session_state_tests.cpp NO_CORE LIBS dao-area-view-lib)
   dao_add_test(journal-menu SOURCE tests/journal_menu_tests.cpp NO_CORE LIBS dao-area-view-lib)
@@ -459,6 +462,7 @@ if(DAO_BUILD_TESTS)
   dao_add_test(savegame)
   dao_add_test(save-menu)
   dao_add_test(options-menu)
+  dao_add_test(title-screen)
   dao_add_test(script-ldf)
   dao_add_test(ncs)
   dao_add_test(talk-table)

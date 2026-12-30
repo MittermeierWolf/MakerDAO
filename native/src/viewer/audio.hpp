@@ -80,6 +80,15 @@ class VoiceAudioOutput {
   void notify_creature_dead(const std::string& tag);
   void apply_audio_options(const dao::ui::OptionsSettings& settings);
 
+  /// Play the shipped main-menu theme (`music.fev` event ``/main_theme`` as a
+  /// looping Music voice) after the startup movies hand over to the title.
+  void play_menu_theme(const std::filesystem::path& root);
+  /// Fade out menu music (leaving the title screen for an area/cutscene).
+  void stop_menu_theme();
+  /// One-shot GUI sound event (e.g. ``glo_gui/gui_rollover``) at menu time.
+  void play_ui_event(const std::filesystem::path& root, const std::string& event_path,
+                     double gain_db = 0.0);
+
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;

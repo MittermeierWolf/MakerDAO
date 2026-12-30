@@ -250,3 +250,23 @@ def test_png_roundtrip_recovers_pixels(tmp_path) -> None:
     got_width, got_height, decoded = read_png(path)
     assert (got_width, got_height) == (width, height)
     assert decoded == bytes(pixels)
+
+
+def test_blend_over_pixel_straight_alpha_transparent_canvas() -> None:
+    from dao_port.gfx import _blend_over_pixel
+
+    canvas = bytearray([0, 0, 0, 0])
+    _blend_over_pixel(canvas, 0, 200, 100, 50, 0.5)
+    # Straight alpha stays unpremultiplied when composited over transparency.
+    assert list(canvas) == [200, 100, 50, 128]
+    _blend_over_pixel(canvas, 0, 0, 0, 0, 0.5)
+    assert canvas[3] == 192  # source-over alpha accumulates
+    assert 65 <= canvas[0] <= 68
+
+
+def test_blend_over_pixel_multiply_on_opaque() -> None:
+    from dao_port.gfx import _blend_over_pixel
+
+    canvas = bytearray([200, 100, 50, 255])
+    _blend_over_pixel(canvas, 0, 128, 255, 0, 1.0, "multiply")
+    assert list(canvas) == [100, 100, 0, 255]

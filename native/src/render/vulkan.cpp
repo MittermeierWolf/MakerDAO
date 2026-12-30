@@ -84,6 +84,7 @@ struct ScenePipelines {
   VkPipeline alpha_depth = VK_NULL_HANDLE;
   VkPipeline additive = VK_NULL_HANDLE;
   VkPipeline background = VK_NULL_HANDLE;
+  VkPipeline multiply = VK_NULL_HANDLE;
 };
 
 struct OwnedImage {
@@ -248,6 +249,7 @@ class VulkanBackend final : public Backend {
   /// Blend mode of the draw currently being recorded (``draw`` -> ``draw_instanced``).
   bool pending_alpha_ = false;
   bool pending_additive_ = false;
+  bool pending_multiply_ = false;
   bool pending_depth_test_ = true;
   VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
   VkDescriptorSet ubo_set_ = VK_NULL_HANDLE;
@@ -483,7 +485,7 @@ VulkanBackend::~VulkanBackend() {
   if (post_pool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, post_pool_, nullptr);
   const auto destroy_set = [&](ScenePipelines& set) {
     for (VkPipeline* pipeline : {&set.opaque, &set.alpha, &set.alpha_depth, &set.additive,
-                                 &set.background}) {
+                                 &set.background, &set.multiply}) {
       if (*pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device_, *pipeline, nullptr);
     }
   };
@@ -1247,19 +1249,22 @@ void VulkanBackend::create_hdr_scene_render_pass() {
 void VulkanBackend::create_scene_pipeline_set(VkRenderPass pass, VkSampleCountFlagBits samples,
                                               ScenePipelines& out) {
   VkPipelineShaderStageCreateInfo stages[2]{};
-  VkShaderModule modules[2]{};
-  const std::pair<const std::uint32_t*, std::size_t> blobs[2] = {
+  VkShaderModule modules[3]{};
+  const std::pair<const std::uint32_t*, std::size_t> blobs[3] = {
       {dao_simple_vert_spv, shaders::kSimpleVertSize},
-      {dao_simple_frag_spv, shaders::kSimpleFragSize}};
+      {dao_simple_frag_spv, shaders::kSimpleFragSize},
+      {dao_display_multiply_spv, shaders::kDisplayMultiplySize}};
   const VkShaderStageFlagBits stage_bits[2] = {VK_SHADER_STAGE_VERTEX_BIT,
                                                VK_SHADER_STAGE_FRAGMENT_BIT};
-  for (int index = 0; index < 2; ++index) {
+  for (int index = 0; index < 3; ++index) {
     VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     module.codeSize = blobs[index].second;
     module.pCode = blobs[index].first;
     if (vkCreateShaderModule(device_, &module, nullptr, &modules[index]) != VK_SUCCESS) {
       throw std::runtime_error("vkCreateShaderModule failed");
     }
+  }
+  for (int index = 0; index < 2; ++index) {
     stages[index].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[index].stage = stage_bits[index];
     stages[index].pName = "main";
@@ -1346,6 +1351,7 @@ void VulkanBackend::create_scene_pipeline_set(VkRenderPass pass, VkSampleCountFl
   const auto build_pipeline = [&](int mode) -> VkPipeline {
     VkPipelineDepthStencilStateCreateInfo depth_state = depth;
     VkPipelineColorBlendAttachmentState attachment = blend_attachment;
+    stages[1].module = mode == 5 ? modules[2] : modules[1];
     if (mode == 1) {
       depth_state.depthTestEnable = VK_FALSE;
       depth_state.depthWriteEnable = VK_FALSE;
@@ -1380,6 +1386,18 @@ void VulkanBackend::create_scene_pipeline_set(VkRenderPass pass, VkSampleCountFl
       attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
       attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
       attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    } else if (mode == 5) {
+      // display_multiply.frag emits the multiply factor; blending is
+      // dst_colour * src_colour, alpha preserved.
+      depth_state.depthTestEnable = VK_FALSE;
+      depth_state.depthWriteEnable = VK_FALSE;
+      attachment.blendEnable = VK_TRUE;
+      attachment.srcColorBlendFactor = VK_BLEND_FACTOR_DST_COLOR;
+      attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+      attachment.colorBlendOp = VK_BLEND_OP_ADD;
+      attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+      attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+      attachment.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendStateCreateInfo blend_state = blend;
     blend_state.pAttachments = &attachment;
@@ -1398,14 +1416,16 @@ void VulkanBackend::create_scene_pipeline_set(VkRenderPass pass, VkSampleCountFl
   out.alpha_depth = build_pipeline(4);
   out.additive = build_pipeline(2);
   out.background = build_pipeline(3);
+  out.multiply = build_pipeline(5);
   vkDestroyShaderModule(device_, modules[0], nullptr);
   vkDestroyShaderModule(device_, modules[1], nullptr);
+  vkDestroyShaderModule(device_, modules[2], nullptr);
 }
 
 void VulkanBackend::destroy_scene_pipelines() {
   const auto destroy_set = [&](ScenePipelines& set) {
     for (VkPipeline* pipeline : {&set.opaque, &set.alpha, &set.alpha_depth, &set.additive,
-                                 &set.background}) {
+                                 &set.background, &set.multiply}) {
       if (*pipeline != VK_NULL_HANDLE) {
         vkDestroyPipeline(device_, *pipeline, nullptr);
         *pipeline = VK_NULL_HANDLE;
@@ -2279,6 +2299,7 @@ void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color c
 void VulkanBackend::set_pending_from(const DrawItem& item) {
   pending_alpha_ = item.blend == Blend::Alpha;
   pending_additive_ = item.blend == Blend::Additive;
+  pending_multiply_ = item.blend == Blend::Multiply;
   pending_depth_test_ = item.depth_test;
   pending_alpha_test_ = item.alpha_test;
   pending_luminance_ = item.tint_luminance;
@@ -2304,6 +2325,7 @@ void VulkanBackend::set_pending_from(const DrawItem& item) {
 void VulkanBackend::clear_pending() {
   pending_alpha_ = false;
   pending_additive_ = false;
+  pending_multiply_ = false;
   pending_depth_test_ = true;
   pending_alpha_test_ = false;
   pending_luminance_ = false;
@@ -2561,14 +2583,16 @@ void VulkanBackend::draw_instanced(const MeshData& mesh, const Texture* texture,
                                         : (post_active_frame_ ? hdr_pipelines_
                                                               : legacy_pipelines_);
   vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                    !pending_depth_test_ && !pending_alpha_ && !pending_additive_
-                        ? scene_set.background
-                        : (pending_additive_
-                               ? scene_set.additive
-                               : (pending_alpha_
-                                      ? (pending_depth_test_ ? scene_set.alpha_depth
-                                                             : scene_set.alpha)
-                                      : scene_set.opaque)));
+                    pending_multiply_
+                        ? scene_set.multiply
+                        : (!pending_depth_test_ && !pending_alpha_ && !pending_additive_
+                               ? scene_set.background
+                               : (pending_additive_
+                                      ? scene_set.additive
+                                      : (pending_alpha_
+                                             ? (pending_depth_test_ ? scene_set.alpha_depth
+                                                                    : scene_set.alpha)
+                                             : scene_set.opaque))));
   vkCmdDrawIndexed(command_, static_cast<std::uint32_t>(mesh.indices.size()),
                    static_cast<std::uint32_t>(instances.size()), 0, 0, 0);
 }

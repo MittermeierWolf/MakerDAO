@@ -2199,6 +2199,96 @@ void VoiceAudioOutput::notify_creature_dead(const std::string& tag) {
   impl_->stop_voices_with_source_locked(tag);
 }
 
+void VoiceAudioOutput::play_menu_theme(const std::filesystem::path& menu_root) {
+  if (impl_->device == 0) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->root = menu_root;
+  impl_->index_files_locked();
+  impl_->stop_category_locked(static_cast<int>(Category::Music), false);
+  ResolvedEvent music = impl_->resolve_event_locked("music/main_theme");
+  if (!music.ok()) {
+    music = impl_->resolve_music_theme_locked("main_theme");
+  }
+  if (!music.ok()) {
+    if (impl_->debug_enabled()) {
+      std::printf("audio: menu theme unresolved (music/main_theme)\n");
+      std::fflush(stdout);
+    }
+    return;
+  }
+  impl_->music_main_event = music;
+  impl_->music_theme_event = music.matched_event;
+  impl_->music_voice = 0;
+  for (const auto& ref : music.refs) {
+    const auto clip = impl_->decode_clip_locked(ref.bank, ref.sample_index);
+    if (!clip) {
+      continue;
+    }
+    impl_->music_voice = impl_->add_voice_locked(
+        clip, static_cast<int>(Category::Music), 0.0, true, false, {0.0, 0.0, 0.0},
+        1.5, 1.0, 0, false);
+    if (impl_->debug_enabled()) {
+      std::printf("audio: menu theme event '%s' wave '%s' frames=%zu\n",
+                  music.matched_event.c_str(), ref.wave.c_str(), clip->frames());
+      std::fflush(stdout);
+    }
+    break;
+  }
+}
+
+void VoiceAudioOutput::stop_menu_theme() {
+  if (impl_->device == 0) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  for (auto& voice : impl_->voices) {
+    if (!voice.finished && voice.category == static_cast<int>(Category::Music)) {
+      voice.target_gain = 0.0;
+      voice.fade_step = 1.0 / (0.8 * static_cast<double>(impl_->rate));
+    }
+  }
+}
+
+void VoiceAudioOutput::play_ui_event(const std::filesystem::path& menu_root,
+                                     const std::string& event_path, double gain_db) {
+  if (impl_->device == 0 || event_path.empty()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  if (impl_->root != menu_root || !impl_->files_indexed) {
+    impl_->root = menu_root;
+    impl_->files_indexed = false;
+    impl_->fsb_files.clear();
+    impl_->fev_files.clear();
+    impl_->index_files_locked();
+  }
+  ResolvedEvent resolved = impl_->resolve_event_locked(event_path);
+  if (!resolved.ok()) {
+    resolved = impl_->resolve_cut_sound_locked(event_path);
+  }
+  if (!resolved.ok() || resolved.refs.empty()) {
+    if (impl_->debug_enabled()) {
+      std::printf("audio: unresolved ui event %s\n", event_path.c_str());
+      std::fflush(stdout);
+    }
+    return;
+  }
+  const auto clip = impl_->decode_clip_locked(resolved.refs.front().bank,
+                                              resolved.refs.front().sample_index);
+  if (!clip) {
+    return;
+  }
+  impl_->add_voice_locked(clip, static_cast<int>(Category::Ui), gain_db, false, false,
+                          {0.0, 0.0, 0.0}, 0.0, 1.0, 0, false);
+  if (impl_->debug_enabled()) {
+    std::printf("audio: ui event '%s' -> '%s' wave '%s'\n", event_path.c_str(),
+                resolved.matched_event.c_str(), resolved.refs.front().wave.c_str());
+    std::fflush(stdout);
+  }
+}
+
 void VoiceAudioOutput::apply_audio_options(const dao::ui::OptionsSettings& settings) {
   const auto slider_gain = [](float value) {
     return std::clamp(value, 0.0F, 10.0F) / 10.0F;

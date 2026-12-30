@@ -658,6 +658,23 @@ void SoftwareBackend::rasterise_triangle(const DrawItem& item, const RasterVerte
         target[3] = 255;
         continue;
       }
+      if (item.blend == Blend::Multiply) {
+        // dst * mix(1, src, alpha); source alpha is carried by colour.a.
+        const float source_alpha =
+            static_cast<float>(item.colour.a) / 255.0F;
+        const float amount = std::clamp(source_alpha, 0.0F, 1.0F);
+        auto* target = color_.data() + offset * 4;
+        for (int channel = 0; channel < 3; ++channel) {
+          const std::uint8_t source_channel =
+              channel == 0 ? colour.r : (channel == 1 ? colour.g : colour.b);
+          const float factor =
+              1.0F - amount * (1.0F - static_cast<float>(source_channel) / 255.0F);
+          target[channel] = static_cast<std::uint8_t>(std::clamp(
+              static_cast<float>(target[channel]) * factor, 0.0F, 255.0F));
+        }
+        target[3] = 255;
+        continue;
+      }
       if (item.blend == Blend::Alpha) {
         // Source-over. The alpha comes from the texel (the HUD's glyph atlas has a
         // transparent background) multiplied by the item colour's own alpha.
