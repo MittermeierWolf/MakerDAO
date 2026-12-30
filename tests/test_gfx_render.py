@@ -4,9 +4,14 @@ import struct
 
 from dao_port.gfx import (
     BitReader,
+    FillStyle,
     Matrix,
+    Movie,
     Placement,
+    Shape,
+    Sprite,
     _apply,
+    _draw_display,
     _draw_image,
     _fill_polygons,
     _plain_text,
@@ -65,6 +70,35 @@ def test_parse_movie_reads_external_image() -> None:
     movie = parse_movie(body)
     assert movie.images[7].name == "art.dds"
     assert (movie.images[7].width, movie.images[7].height) == (40, 10)
+
+
+def test_parse_movie_reads_scale9_grid() -> None:
+    # Tag 78 payload from optionsmenu.gfx: character 289 (the Options panel
+    # sprite), rect x 850..955 / y 260..340 twips -> (42.5, 13.0, 47.75, 17.0).
+    payload = bytes.fromhex("21015b52776410aa00")
+    movie = parse_movie(_movie(_tag(78, payload) + _tag(0, b"")))
+    assert movie.scale9[289] == (42.5, 13.0, 47.75, 17.0)
+
+
+def test_scale9_keeps_corner_size_while_center_stretches() -> None:
+    style = FillStyle(color=(255, 0, 0, 255))
+    movie = Movie()
+    movie.shapes[100] = Shape(
+        bounds=(0.0, 0.0, 600.0, 600.0),
+        fills=[style],
+        polygons=[(style, None, [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)])],
+    )
+    movie.sprites[200] = Sprite(frames=[{1: Placement(character=100, has_character=True,
+                                                      matrix=Matrix(), has_matrix=True)}])
+    movie.scale9[200] = (10.0, 10.0, 20.0, 20.0)
+    placement = Placement(character=200, has_character=True,
+                          matrix=Matrix(a=5.0, d=5.0), has_matrix=True)
+    canvas = bytearray(300 * 300 * 4)
+    _draw_display(movie, {1: placement}, Matrix(), canvas, 300, 300)
+    # The 5px corner square stays 5px wide (not 25px) under a 5x scale.
+    red = lambda x, y: canvas[(y * 300 + x) * 4] == 255  # noqa: E731
+    assert red(2, 2)
+    assert not red(15, 15)
 
 
 def test_render_places_external_image() -> None:

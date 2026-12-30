@@ -32,6 +32,7 @@ TAG_DEFINE_SPRITE = 39
 TAG_PLACE_OBJECT3 = 70
 TAG_DEFINE_SHAPE4 = 83
 TAG_DEFINE_MORPH_SHAPE = 46
+TAG_DEFINE_SCALE9_GRID = 78
 
 
 class GfxError(ValueError):
@@ -876,6 +877,9 @@ class Movie:
     imports: list[tuple[int, str, str]] = field(default_factory=list)
     root: dict[int, Placement] = field(default_factory=dict)
     frames: list[dict[int, Placement]] = field(default_factory=list)
+    # DefineScale9Grid (tag 78): character id -> grid rect (x0, y0, x1, y1)
+    # in the sprite's local pixel coordinates.
+    scale9: dict[int, tuple[float, float, float, float]] = field(default_factory=dict)
 
 
 def _place2(body: bytes, pos: int) -> tuple[int, Placement | None]:
@@ -1042,6 +1046,12 @@ def parse_movie(data: bytes) -> Movie:
                 movie.morphs[shape_id] = parse_morph_shape(payload)
             except (GfxError, IndexError, ValueError):
                 continue
+        elif code == TAG_DEFINE_SCALE9_GRID:
+            character = struct.unpack_from("<H", payload, 0)[0]
+            xmin, xmax, ymin, ymax, _ = _read_rect(payload, 2)
+            if xmin < xmax and ymin < ymax:
+                movie.scale9[character] = (xmin / 20.0, ymin / 20.0,
+                                           xmax / 20.0, ymax / 20.0)
         elif code == TAG_DEFINE_SPRITE:
             (sprite_id, sprite_frames) = struct.unpack_from("<HH", payload, 0)
             movie.sprites[sprite_id] = _parse_sprite(payload, 4, sprite_frames)
@@ -1571,6 +1581,63 @@ def _is_matte_texture(name: str, rgba: bytes) -> bool:
     return result
 
 
+def _character_local_bounds(movie: Movie, character: int, frame_index: int = 0,
+                            frame_overrides: dict[int, int] | None = None,
+                            names: tuple[str, ...] = (), hidden: set[str] | None = None,
+                            depth: int = 0) -> tuple[float, float, float, float] | None:
+    """Local pixel bounds for a character (used by DefineScale9Grid)."""
+    if depth > 24:
+        return None
+    shape = movie.shapes.get(character)
+    if shape is not None:
+        xmin, ymin, xmax, ymax = shape.bounds
+        return (xmin / 20.0, ymin / 20.0, xmax / 20.0, ymax / 20.0)
+    morph = movie.morphs.get(character)
+    if morph is not None:
+        xmin, ymin, xmax, ymax = morph.bounds_start
+        return (xmin / 20.0, ymin / 20.0, xmax / 20.0, ymax / 20.0)
+    text = movie.texts.get(character)
+    if text is not None:
+        xmin, ymin, xmax, ymax = text.bounds
+        return (xmin / 20.0, ymin / 20.0, xmax / 20.0, ymax / 20.0)
+    sprite = movie.sprites.get(character)
+    if sprite is None or not sprite.frames:
+        return None
+    frame_index = max(0, min(len(sprite.frames) - 1, frame_index))
+    box: list[float] | None = None
+    for placement in sprite.frames[frame_index].values():
+        if hidden and placement.name in hidden:
+            continue
+        child_frame = 0
+        child_sprite = movie.sprites.get(placement.character)
+        if child_sprite and placement.ratio and len(child_sprite.frames) > 1:
+            child_frame = min(len(child_sprite.frames) - 1,
+                              placement.ratio * len(child_sprite.frames) // 65535)
+        if frame_overrides and placement.character in frame_overrides:
+            if child_sprite:
+                child_frame = max(0, min(len(child_sprite.frames) - 1,
+                                         frame_overrides[placement.character]))
+        bounds = _character_local_bounds(
+            movie, placement.character, child_frame, frame_overrides,
+            names + (placement.name,) if placement.name else names, hidden, depth + 1)
+        if bounds is None:
+            continue
+        bx0, by0, bx1, by1 = bounds
+        m = placement.matrix
+        corners = ((bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1))
+        for x, y in corners:
+            px = m.a * x + m.c * y + m.tx / 20.0
+            py = m.b * x + m.d * y + m.ty / 20.0
+            if box is None:
+                box = [px, py, px, py]
+            else:
+                box[0] = min(box[0], px)
+                box[1] = min(box[1], py)
+                box[2] = max(box[2], px)
+                box[3] = max(box[3], py)
+    return tuple(box) if box is not None else None
+
+
 def _draw_display(
     movie: Movie,
     display: dict[int, Placement],
@@ -1766,6 +1833,85 @@ def _draw_display(
             if focus and focus[0] in names and placement.character in focus[1]:
                 frame_index = min(len(sprite.frames) - 1, focus[1][placement.character])
             child_names = names + (placement.name,) if placement.name else names
+            scale9_grid = movie.scale9.get(placement.character)
+            if (scale9_grid is not None and not (own_blend or forced_blend)
+                    and abs(world.b) < 1e-6 and abs(world.c) < 1e-6
+                    and abs(matrix.b) < 1e-6 and abs(matrix.c) < 1e-6):
+                bounds = _character_local_bounds(
+                    movie, placement.character, frame_index, frame_overrides,
+                    names, hidden)
+                if bounds is not None:
+                    bx0, by0, bx1, by1 = bounds
+                    gx0, gy0, gx1, gy1 = scale9_grid
+                    pixels = Matrix(a=world.a, b=world.b, c=world.c, d=world.d,
+                                    tx=world.tx / 20.0, ty=world.ty / 20.0)
+                    dx0 = pixels.a * bx0 + pixels.tx
+                    dx1 = pixels.a * bx1 + pixels.tx
+                    dy0 = pixels.d * by0 + pixels.ty
+                    dy1 = pixels.d * by1 + pixels.ty
+                    if dx0 > dx1:
+                        dx0, dx1 = dx1, dx0
+                    if dy0 > dy1:
+                        dy0, dy1 = dy1, dy0
+                    parent_sx = math.hypot(matrix.a, matrix.b)
+                    parent_sy = math.hypot(matrix.c, matrix.d)
+                    left = (gx0 - bx0) * parent_sx
+                    right = (bx1 - gx1) * parent_sx
+                    top = (gy0 - by0) * parent_sy
+                    bottom = (by1 - gy1) * parent_sy
+                    xd = [dx0, dx0 + left, dx1 - right, dx1]
+                    yd = [dy0, dy0 + top, dy1 - bottom, dy1]
+                    if (left >= 0 and right >= 0 and top >= 0 and bottom >= 0
+                            and xd[1] <= xd[2] and yd[1] <= yd[2]
+                            and bx1 > bx0 and by1 > by0):
+                        xs = [bx0, gx0, gx1, bx1]
+                        ys = [by0, gy0, gy1, by1]
+                        xints = [int(round(v)) for v in xd]
+                        yints = [int(round(v)) for v in yd]
+                        if (xints[0] < xints[1] <= xints[2] < xints[3]
+                                and yints[0] < yints[1] <= yints[2] < yints[3]):
+                            for iy in range(3):
+                                for ix in range(3):
+                                    dw = xints[ix + 1] - xints[ix]
+                                    dh = yints[iy + 1] - yints[iy]
+                                    sw = xs[ix + 1] - xs[ix]
+                                    sh = ys[iy + 1] - ys[iy]
+                                    if dw <= 0 or dh <= 0 or sw <= 1e-6 or sh <= 1e-6:
+                                        continue
+                                    ax = dw / sw
+                                    ay = dh / sh
+                                    slice_world = Matrix(
+                                        a=ax, d=ay,
+                                        tx=-xs[ix] * ax * 20.0,
+                                        ty=-ys[iy] * ay * 20.0)
+                                    tile = bytearray(dw * dh * 4)
+                                    _draw_display(
+                                        movie, sprite.frames[frame_index], slice_world,
+                                        tile, dw, dh, depth + 1, image_loader,
+                                        frame_overrides, labels, child_names, hidden,
+                                        local_opacity, alpha_overrides, only_under,
+                                        dimmed, focus, stage, layout, blend_overrides,
+                                        own_blend)
+                                    bx = xints[ix]
+                                    by = yints[iy]
+                                    for ty in range(dh):
+                                        cy = by + ty
+                                        if cy < 0 or cy >= height:
+                                            continue
+                                        src_row = ty * dw * 4
+                                        dst_row = (cy * width + bx) * 4
+                                        for tx in range(dw):
+                                            cx = bx + tx
+                                            if cx < 0 or cx >= width:
+                                                continue
+                                            src = src_row + tx * 4
+                                            alpha = tile[src + 3] / 255.0
+                                            if alpha > 0.0:
+                                                _blend_over_pixel(
+                                                    canvas, dst_row + tx * 4,
+                                                    tile[src], tile[src + 1], tile[src + 2],
+                                                    alpha)
+                            continue
             _draw_display(movie, sprite.frames[frame_index], world, canvas, width, height, depth + 1,
                           image_loader, frame_overrides, labels, child_names, hidden, local_opacity,
                           alpha_overrides, only_under, dimmed, focus, stage, layout,

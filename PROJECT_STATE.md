@@ -419,7 +419,13 @@ the shipped 50% dimming, dropdown values are centred at the GFX Picker Text
 origin, and the artificial FreeType text shadows are gone; the GFX color
 transform reader also retains RGB multipliers/addends for future state work.
 Details `docs/native/phase-130-options-menu-fidelity.md`. Validation: clean
-build, `ctest 53/53`, `pytest 519 passed / 20 skipped`.
+build, `ctest 53/53`, `pytest 519 passed / 20 skipped`. Phase 131 fixed the
+remaining main-panel frame distortion: `optionsmenu.gfx` defines four
+`DefineScale9Grid` tags (tag 78) including the panel sprite 289; the Python
+oracle now parses and applies 9-slice scaling (corners keep authored size,
+centre stretches), so the 86x103 panel atlas renders as the original square
+panel with its small bottom-right ornament instead of a stretched flame
+border; details `docs/native/phase-131-gfx-scale9-grid.md`.
 
 ## Previous change — audio playback (phase 127)
 

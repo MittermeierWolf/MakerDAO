@@ -23,6 +23,10 @@ inactive tab captions get the shipped 50% dimming.  The install's
 ``nogard.ttf`` / ``nogard_text.ttf`` UI faces are copied beside the baked art
 so the runtime FreeType labels use the same typography as the GFX vector
 fonts.  Bitmap fills are sampled bilinearly to match the original GPU sampler.
+DefineScale9Grid (tag 78) is honoured (panel sprite 289, checkbox 304, picker
+list background 218, scrollbar track 131) so the small 86x103 panel atlas keeps
+its corners/ornaments at native size and only stretches the centre instead of
+turning the 11x6 stretch into a flame-like border.
 
 Usage:
     PYTHONPATH=src .venv/bin/python native/tools/bake_options_menu.py <root> [out_dir]
