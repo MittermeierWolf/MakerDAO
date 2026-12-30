@@ -83,7 +83,7 @@ hostile hits the controlled character without a click order, the attacker is
 auto-targeted (5 s recent-attacker window, next attacker on death) and
 fought through the normal attack order/approach/swing path, with movement
 suppressing auto-retaliation until the next hit.
-`515 passed, 20 skipped` Python tests; 51/51 ctest.
+`521 passed, 20 skipped` Python tests; 53/53 ctest.
 The larder dog quest now completes end to end (phase 111): cook agreement
 moves the servants through the scripted command queue and chore animations,
 the pantry door locks, the dog-name popup runs through `sp_module` event 76
@@ -428,7 +428,15 @@ panel with its small bottom-right ornament instead of a stretched flame
 border; a follow-up cancelled the panel texture's negative-x fill mirror
 (`orient_panel_sprite()`), placing the bottom tear on the right and the small
 curved ornament on the left as in the original. Details
-`docs/native/phase-131-gfx-scale9-grid.md`.
+`docs/native/phase-131-gfx-scale9-grid.md`. Phase 132 fixed the blurry in-game and
+returned-menu rendering on Wayland: the `VulkanBackend` constructor had created a
+1280x720 fallback swapchain before the render size was known, and
+`swapchain_extent_stale()` ignored Wayland's undefined `currentExtent`, so the low-res
+swapchain was never recreated (the compositor upscaled it to 4K). Swapchains are now created
+after `create_targets()` at the real render size, and the stale check compares the
+swapchain extent against `width_`/`height_` on Wayland; details
+`docs/native/phase-132-vulkan-swapchain-extent.md`. Validation after phase 132: clean
+build, `ctest 53/53`, `pytest 521 passed / 20 skipped`.
 
 ## Previous change — audio playback (phase 127)
 

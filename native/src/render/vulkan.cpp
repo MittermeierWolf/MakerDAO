@@ -370,9 +370,6 @@ VulkanBackend::VulkanBackend(const WindowTarget* target) : target_(target) {
   }
   create_device();
   create_command_resources();
-  if (target_ != nullptr) {
-    create_swapchain();
-  }
 
   // Nearest/no-mips is the parity mode used by the reference tests; the default
   // is trilinear + anisotropy, without which textured surfaces crawl and flicker
@@ -1684,9 +1681,15 @@ bool VulkanBackend::swapchain_extent_stale() {
     return false;
   }
   // Wayland reports an undefined current extent; the compositor scales our
-  // swapchain image, so only recreate when a defined surface extent differs.
+  // swapchain image, so keep it at the requested render size and recreate it
+  // when that size changes.  Comparing against width_/height_ (rather than
+  // declaring it permanently fresh) is required: the viewer and the menu
+  // presenter created on return to the main menu never trigger a window
+  // resize, so a stale 1280x720 fallback would otherwise stay upscaled/blurry.
   if (caps.currentExtent.width == 0xFFFFFFFFU || caps.currentExtent.height == 0xFFFFFFFFU) {
-    return false;
+    return width_ > 0 && height_ > 0 &&
+           (swap_extent_.width != static_cast<std::uint32_t>(width_) ||
+            swap_extent_.height != static_cast<std::uint32_t>(height_));
   }
   return caps.currentExtent.width != swap_extent_.width ||
          caps.currentExtent.height != swap_extent_.height;
@@ -2202,6 +2205,9 @@ void VulkanBackend::begin_frame(std::int32_t width, std::int32_t height, Color c
     destroy_buffer(buffer);
   }
   frame_buffers_.clear();
+  if (target_ != nullptr && !presenting()) {
+    create_swapchain();
+  }
   if (presenting()) {
     if (swap_needs_recreate_ || swapchain_extent_stale()) {
       vkDeviceWaitIdle(device_);
