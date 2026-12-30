@@ -46,7 +46,12 @@ a square panel with the small bottom-right corner ornament.
     untouched sprite frame through a temporary canvas and composites it back.
     Non-axis-aligned/blended placements fall back to the previous path.
 - `native/tools/bake_options_menu.py` bases regenerated from the oracle; runtime
-  unchanged (it consumes the baked chrome).
+  unchanged (it consumes the baked chrome). The panel bitmap fill's negative-x
+  matrix mirrors the atlas, so `orient_panel_sprite()` mirrors shape 288's
+  placement around the sprite bounds (keeping grid 289 untouched): the tear
+  then sits bottom-right and the small curved ornament bottom-left, as in the
+  original. Other scale9 targets (checkbox, picker list, scrollbar track) have
+  positive fill matrices and need no orientation adjustment.
 - Tests added in `tests/test_gfx_render.py`:
   `test_parse_movie_reads_scale9_grid` (tag 78 → panel rect values) and
   `test_scale9_keeps_corner_size_while_center_stretches` (5px corner stays

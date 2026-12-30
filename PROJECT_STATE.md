@@ -425,7 +425,10 @@ remaining main-panel frame distortion: `optionsmenu.gfx` defines four
 oracle now parses and applies 9-slice scaling (corners keep authored size,
 centre stretches), so the 86x103 panel atlas renders as the original square
 panel with its small bottom-right ornament instead of a stretched flame
-border; details `docs/native/phase-131-gfx-scale9-grid.md`.
+border; a follow-up cancelled the panel texture's negative-x fill mirror
+(`orient_panel_sprite()`), placing the bottom tear on the right and the small
+curved ornament on the left as in the original. Details
+`docs/native/phase-131-gfx-scale9-grid.md`.
 
 ## Previous change — audio playback (phase 127)
 

@@ -233,6 +233,7 @@ def render_tab(manager: ResourceManager, loader, gfx_bytes: bytes, tab: str,
     # this panel to 2048x1536 at 4K, so vector labels stay pixel-sharp there.
     bake_scale = 2
     movie = load_movie(manager, gfx_bytes, loader)
+    orient_panel_sprite(movie)
     frame_index = TABS[tab]
     display = dict(movie.frames[frame_index])
 
@@ -315,6 +316,7 @@ def render_component(manager: ResourceManager, loader, gfx_bytes: bytes, charact
                      width: int, height: int, frame: int | None, out_dir: Path,
                      name: str) -> None:
     movie = load_movie(manager, gfx_bytes, loader)
+    orient_panel_sprite(movie)
     canvas = bytearray(width * height * 4)
     display = {1: Placement(character=character, has_character=True)}
     overrides = {character: frame} if frame is not None else {}
@@ -323,6 +325,26 @@ def render_component(manager: ResourceManager, loader, gfx_bytes: bytes, charact
     write_rgba(out_dir / name, bytes(canvas), width, height)
     write_preview(out_dir / f"{name}.png", bytes(canvas), width, height)
     print(f"baked {name}.rgba {width}x{height}")
+
+
+def orient_panel_sprite(movie) -> None:
+    """Keep the Options panel frame in its authored left-to-right orientation.
+
+    The panel bitmap fill (shape 288 -> OptionsMenu_I11F) has a negative-x
+    fill matrix, so the oracle's texture sampling mirrors it.  The original
+    screen shows the raw texture orientation (tear at bottom right, curved
+    ornament bottom left); mirroring the child shape placement around the
+    sprite bounds cancels the texture mirror while leaving DefineScale9Grid
+    289's authored border widths intact.
+    """
+    sprite = movie.sprites.get(289)
+    if not sprite or not sprite.frames:
+        return
+    for placement in sprite.frames[0].values():
+        if placement.character == 288:
+            placement.matrix = Matrix(a=-1.0, b=0.0, c=0.0, d=1.0,
+                                      tx=1740.0, ty=0.0)
+            placement.has_matrix = True
 
 
 def copy_fonts(manager: ResourceManager, out_dir: Path) -> None:
