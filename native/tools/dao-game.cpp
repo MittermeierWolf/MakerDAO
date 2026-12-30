@@ -1873,6 +1873,37 @@ int main(int argc, char** argv) {
       return 1;
     }
   }
+  // Render the static Options backdrop once on a worker thread at 1920x1080.
+  // Options re-renders on every tab click and used to recomposite the whole
+  // animated title at the output resolution inline (~2.5 s at 4K); caching the
+  // single settled backdrop keeps opening Options and switching tabs instant.
+  std::atomic<bool> menu_backdrop_ready{false};
+  bool menu_backdrop_ok = false;
+  constexpr int kBackdropWidth = 1920;
+  constexpr int kBackdropHeight = 1080;
+  const bool backdrop_saves = menu_load_enabled;
+  std::thread menu_backdrop_thread([&, backdrop_saves]() {
+    std::vector<std::uint8_t> shadow;
+    bool ok = false;
+    try {
+      dao::ui::TitleScreen backdrop_title;
+      if (backdrop_title.load(title_anim_dir)) {
+        backdrop_title.set_saved_games(backdrop_saves);
+        backdrop_title.settle_intro();
+        backdrop_title.build_frame(0.0, kBackdropWidth, kBackdropHeight);
+        backdrop_title.compose_cpu(shadow, kBackdropWidth, kBackdropHeight);
+        ok = shadow.size() ==
+             static_cast<std::size_t>(kBackdropWidth) * kBackdropHeight * 4;
+      }
+    } catch (const std::exception&) {
+      ok = false;
+    }
+    if (ok) {
+      menu_backdrop = std::move(shadow);
+    }
+    menu_backdrop_ok = ok;
+    menu_backdrop_ready.store(true, std::memory_order_release);
+  });
   const auto ensure_save_surface = [&]() {
     const std::size_t expected = static_cast<std::size_t>(width) * height * 4;
     if (save_canvas.size() != expected) {
@@ -1904,14 +1935,18 @@ int main(int argc, char** argv) {
   };
   const auto render_options_screen = [&]() {
     ensure_save_surface();
-    title.build_frame(0.0, width, height);
-    title.compose_cpu(menu_backdrop, width, height);
+    while (!menu_backdrop_ready.load(std::memory_order_acquire)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    const std::vector<std::uint8_t>* backdrop =
+        menu_backdrop_ok && !menu_backdrop.empty() ? &menu_backdrop : nullptr;
     options_menu->render(
         save_canvas, width, height, options_state,
         [&](std::uint32_t strref, std::string_view fallback) {
           return menu_strings.lookup(strref, fallback);
         },
-        &menu_backdrop, width, height);
+        backdrop, backdrop != nullptr ? kBackdropWidth : 0,
+        backdrop != nullptr ? kBackdropHeight : 0);
     if (renderer != nullptr) {
       SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
       SDL_RenderSetLogicalSize(renderer, width, height);
@@ -2121,7 +2156,9 @@ int main(int argc, char** argv) {
     if (value != nullptr && std::strcmp(value, "0") == 0) return false;
     return !skip_title_intro;
   }();
-  const auto play_boot_movie = [&](const char* movie_name, const char* pcm_name) -> bool {
+  const auto play_boot_movie = [&](const char* movie_name, const char* pcm_name,
+                                   bool& skipped) -> bool {
+    skipped = false;
     const auto movie_path =
         root / "packages" / "core" / "data" / "movies" / std::string(movie_name);
     dao::viewer::BikMovie movie;
@@ -2168,10 +2205,12 @@ int main(int argc, char** argv) {
           quit = true;
         } else if (event.type == SDL_KEYDOWN &&
                    dao::input::effective_key(event.key) == SDLK_ESCAPE) {
-          quit = true;
+          // Escape skips the startup movies and jumps straight to the settled
+          // title screen; only closing the window quits the game.
+          skipped = true;
         }
       }
-      if (quit) break;
+      if (quit || skipped) break;
       const double seconds =
           std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
       if (seconds >= duration) break;
@@ -2219,11 +2258,17 @@ int main(int argc, char** argv) {
     return !quit;
   };
   if (boot_movies_enabled) {
-    if (play_boot_movie("dragon_age_ea_logo.bik", "intro_ea.pcm") &&
-        play_boot_movie("dragon_age_main.bik", "intro_main.pcm")) {
-      title.reset_intro();
-    } else {
+    bool skipped = false;
+    bool boot_ok = play_boot_movie("dragon_age_ea_logo.bik", "intro_ea.pcm", skipped);
+    if (boot_ok && !skipped) {
+      boot_ok = play_boot_movie("dragon_age_main.bik", "intro_main.pcm", skipped);
+    }
+    if (!boot_ok) {
       running = false;
+    } else if (skipped) {
+      title.settle_intro();
+    } else {
+      title.reset_intro();
     }
   }
   if (running) {
@@ -2810,6 +2855,10 @@ int main(int argc, char** argv) {
     }
     start_menu_theme();
     play_menu_ui_sound("glo_gui/gui_start_show", -4.0);
+  }
+
+  if (menu_backdrop_thread.joinable()) {
+    menu_backdrop_thread.join();
   }
 
   if (!shot.empty()) {

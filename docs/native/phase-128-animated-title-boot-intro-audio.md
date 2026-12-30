@@ -136,6 +136,20 @@ rebuilds a per-frame textured quad list for the Vulkan/software backends.
   and dark fade; `dao-game` dummy-driver run renders a 3840×2160 settled title
   from live layers and writes a BMP shot.
 
+## Follow-up fixes
+
+* **Esc during startup movies**: Escape now sets a `skipped` flag instead of the
+  window-quit flag; it breaks both the EA and BioWare movie loops, stops the
+  movie audio, calls `TitleScreen::settle_intro()` and drops straight into the
+  main menu with the theme starting. Only SDL_QUIT (window close) exits.
+* **Options/tab freeze**: the Options screen used to recomposite the animated
+  title backdrop at the output resolution (2.47 s at 3840×2160) on every
+  `render_options_screen`, so opening Options and each tab click stalled.
+  The settled backdrop is now rendered once at 1920×1080 on a background
+  thread while the menu runs and cached (`menu_backdrop_ready`); Options
+  stretches that cached backdrop behind its 20% black veil and tab changes
+  reuse it, leaving only the normal Options redraw cost.
+
 ## Files
 
 * New: `native/include/dao/ui/title_screen.hpp`,

@@ -400,7 +400,10 @@ Details `docs/native/phase-128-animated-title-boot-intro-audio.md`.
 Validation: clean build, ctest 53/53 (new `title-screen` test), pytest 519
 passed / 20 skipped, `dao-title-shot` 1920×1080 vs retail framing/logo/rows,
 oracle/native 1024×768 settled RMSE 0.024, dummy-audio dump non-silent
-(peak 21101).
+(peak 21101). Follow-up: Esc during the boot movies now skips to the settled
+main menu (window close still exits); Options/tab stalls were removed by
+caching the settled backdrop rendered once in the background (the old inline
+4K CPU recomposite took 2.47 s per render).
 
 ## Previous change — audio playback (phase 127)
 
