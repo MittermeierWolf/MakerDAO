@@ -202,11 +202,14 @@ void ui_draw_overlay(UiWiringState& state) {
     hover.lit = false;
     hover.blend = dao::render::Blend::Alpha;
     hover.depth_test = false;
-    hover.tint[0] = 1.0F;
-    hover.tint[1] = 1.0F;
-    hover.tint[2] = 1.0F;
+    // Textured draws replace colour.rgb with texel.rgb * tint (both backends);
+    // carry the per-quad RGB in tint so white-texture outlines are gold rather
+    // than pure white, while colour.a remains the opacity.
+    hover.tint[0] = static_cast<float>(red) / 255.0F;
+    hover.tint[1] = static_cast<float>(green) / 255.0F;
+    hover.tint[2] = static_cast<float>(blue) / 255.0F;
     hover.tint[3] = 1.0F;
-    hover.colour = {red, green, blue, alpha};
+    hover.colour = {255, 255, 255, alpha};
     backend.mark_dynamic(*hover.mesh);
     backend.draw(hover);
   };

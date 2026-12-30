@@ -863,7 +863,10 @@ int GameMenuRenderer::popup_button_at(
   } else {
     return -1;
   }
-  auto lines = wrap_text(*impl_->button_face, message, static_cast<int>(kPopupTextWidth));
+  const double popup_scale = impl_->font_scale > 0.0 ? impl_->font_scale : 1.0;
+  auto lines = wrap_text(
+      *impl_->button_face, message,
+      std::max(1, static_cast<int>(std::lround(kPopupTextWidth * popup_scale))));
   if (lines.empty()) {
     lines.push_back(message);
   }
@@ -922,7 +925,10 @@ GameMenuRenderer::StageRect GameMenuRenderer::popup_button_rect(
   if (!active || (button == 1 && !two_buttons)) {
     return rect;
   }
-  auto lines = wrap_text(*impl_->button_face, message, static_cast<int>(kPopupTextWidth));
+  const double popup_scale = impl_->font_scale > 0.0 ? impl_->font_scale : 1.0;
+  auto lines = wrap_text(
+      *impl_->button_face, message,
+      std::max(1, static_cast<int>(std::lround(kPopupTextWidth * popup_scale))));
   if (lines.empty()) {
     lines.push_back(message);
   }

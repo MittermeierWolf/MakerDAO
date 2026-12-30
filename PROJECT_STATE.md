@@ -450,6 +450,16 @@ Options, save/load and modal buttons. Details:
 `ctest 53/53`, `pytest 521 passed / 20 skipped`, manual Xvfb XTest main-menu
 hover/click run and headless viewer sound logs.
 
+Phase 134 fixed the Save Name popup mouse hitbox and GPU hover outline at
+scaled resolutions: `popup_button_at`/`popup_button_rect` wrapped the message
+with unscaled `kPopupTextWidth` while the CPU renderer used the scaled width,
+so at 4K the hitbox thought the prompt wrapped to two lines and sat lower than
+the drawn Save/Cancel buttons; the outline quad now carries its RGB in
+`DrawItem.tint` so it renders gold instead of white. Details:
+`docs/native/phase-134-popup-hitbox-scale.md`. Validation: 3840x2160 headless
+viewer clicks near the top of both Cancel and Save hit correctly, plus
+`ctest 53/53`, `pytest 521 passed / 20 skipped`.
+
 ## Previous change — audio playback (phase 127)
 
 The viewer now plays live audio through one SDL mixer: ARE ambient emitters
