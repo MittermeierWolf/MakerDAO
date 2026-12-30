@@ -438,6 +438,18 @@ swapchain extent against `width_`/`height_` on Wayland; details
 `docs/native/phase-132-vulkan-swapchain-extent.md`. Validation after phase 132: clean
 build, `ctest 53/53`, `pytest 521 passed / 20 skipped`.
 
+Phase 133 extended the Options GPU-layer/usability approach to Load Game, Save
+Game, Save Name, Exit Confirmation and the Esc pause menu: main-menu Load Game
+now has mouse support (hover/click/double-click, Switch Character, Load/Cancel/
+Delete) and GPU backdrop/stage overlay, in-game save/load hover and popups use
+GPU quads over the cached overlay, pause RollOver animation is split into GPU
+plaque/focus/label layers (no full-overlay redraw on hover), and rollover/button
+GUI sounds are wired through the title-screen `play_ui_event` path across pause,
+Options, save/load and modal buttons. Details:
+`docs/native/phase-133-menu-usability-hover-sound.md`. Validation: clean build,
+`ctest 53/53`, `pytest 521 passed / 20 skipped`, manual Xvfb XTest main-menu
+hover/click run and headless viewer sound logs.
+
 ## Previous change — audio playback (phase 127)
 
 The viewer now plays live audio through one SDL mixer: ARE ambient emitters

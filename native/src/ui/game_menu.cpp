@@ -540,7 +540,8 @@ void GameMenuRenderer::render(
     std::vector<std::uint8_t>& canvas, int width, int height, const GameMenuState& state,
     const SaveMenuState& save_state, const SaveMenuRenderer& save_renderer,
     const JournalMenuState& journal_state, const JournalMenuRenderer& journal_renderer,
-    const std::function<std::string(std::uint32_t, std::string_view)>& localize) const {
+    const std::function<std::string(std::uint32_t, std::string_view)>& localize,
+    bool include_save_hover) const {
   if (impl_ == nullptr || state.screen == GameMenuScreen::None ||
       canvas.size() < static_cast<std::size_t>(width) * height * 4) {
     return;
@@ -582,43 +583,45 @@ void GameMenuRenderer::render(
     }
     std::memcpy(canvas.data(), pause_cache.pixels.data(), canvas_bytes);
     if (impl_->button_face) {
-      for (int index = 0; index < 6; ++index) {
-        const int y = kPauseButtonY + kPauseOffsets[index];
-        const double progress =
-            std::clamp(state.pause_rollover[static_cast<std::size_t>(index)], 0.0, 1.0);
-        const int roll_frame =
-            std::clamp(static_cast<int>(std::lround(progress * 9.0)), 0, 9);
-        if (impl_->art.pause_button_normal.valid()) {
-          const auto& art = impl_->art.pause_button_normal;
-          blit_image(canvas, width, height, px(kPauseButtonX), py(y), ps(kPauseButtonW),
-                     ps(kPauseButtonH), art.rgba.data(), art.width, art.height,
-                     kPauseRollAlpha1[roll_frame]);
-          if (kPauseRollAlpha2[roll_frame] > 0.0) {
+      if (include_save_hover) {
+        for (int index = 0; index < 6; ++index) {
+          const int y = kPauseButtonY + kPauseOffsets[index];
+          const double progress =
+              std::clamp(state.pause_rollover[static_cast<std::size_t>(index)], 0.0, 1.0);
+          const int roll_frame =
+              std::clamp(static_cast<int>(std::lround(progress * 9.0)), 0, 9);
+          if (impl_->art.pause_button_normal.valid()) {
+            const auto& art = impl_->art.pause_button_normal;
             blit_image(canvas, width, height, px(kPauseButtonX), py(y), ps(kPauseButtonW),
                        ps(kPauseButtonH), art.rgba.data(), art.width, art.height,
-                       kPauseRollAlpha2[roll_frame]);
+                       kPauseRollAlpha1[roll_frame]);
+            if (kPauseRollAlpha2[roll_frame] > 0.0) {
+              blit_image(canvas, width, height, px(kPauseButtonX), py(y), ps(kPauseButtonW),
+                         ps(kPauseButtonH), art.rgba.data(), art.width, art.height,
+                         kPauseRollAlpha2[roll_frame]);
+            }
           }
+          // In the original interface the gold outlined plaque is the hover /
+          // keyboard-focus state as well as the held-down state; the user sees
+          // it by simply moving the mouse over a button (PushButton RollOver /
+          // FocusItem), so draw it for hover, focus and pressed alike.
+          if ((state.pause_pressed == index || state.pause_hover == index ||
+               state.pause_focus == index) &&
+              impl_->art.pause_button_focus.valid()) {
+            const auto& art = impl_->art.pause_button_focus;
+            blit_image(canvas, width, height, px(kPauseButtonX), py(y), ps(kPauseButtonW),
+                       ps(kPauseButtonH), art.rgba.data(), art.width, art.height);
+          }
+          const std::string label = text(kPauseStrrefs[index], kPauseFallbacks[index]);
+          const int label_width = impl_->button_face->text_width(label);
+          const int x_text = px(kPauseButtonX + kPauseButtonW / 2.0) - label_width / 2;
+          const int baseline = py(y) + (ps(kPauseButtonH) - impl_->button_face->line_height()) / 2 +
+                               impl_->button_face->ascent();
+          // ButtonText_MC is not part of RollOver_mc's alpha tween; its color
+          // stays the $TitleFont gold (#ceb874) in every button state.
+          draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text,
+                             baseline, kGold);
         }
-        // In the original interface the gold outlined plaque is the hover /
-        // keyboard-focus state as well as the held-down state; the user sees
-        // it by simply moving the mouse over a button (PushButton RollOver /
-        // FocusItem), so draw it for hover, focus and pressed alike.
-        if ((state.pause_pressed == index || state.pause_hover == index ||
-             state.pause_focus == index) &&
-            impl_->art.pause_button_focus.valid()) {
-          const auto& art = impl_->art.pause_button_focus;
-          blit_image(canvas, width, height, px(kPauseButtonX), py(y), ps(kPauseButtonW),
-                     ps(kPauseButtonH), art.rgba.data(), art.width, art.height);
-        }
-        const std::string label = text(kPauseStrrefs[index], kPauseFallbacks[index]);
-        const int label_width = impl_->button_face->text_width(label);
-        const int x_text = px(kPauseButtonX + kPauseButtonW / 2.0) - label_width / 2;
-        const int baseline = py(y) + (ps(kPauseButtonH) - impl_->button_face->line_height()) / 2 +
-                             impl_->button_face->ascent();
-        // ButtonText_MC is not part of RollOver_mc's alpha tween; its color
-        // stays the $TitleFont gold (#ceb874) in every button state.
-        draw_text_shadowed(canvas, width, height, *impl_->button_face, label, x_text,
-                           baseline, kGold);
       }
       // Login prompt bottom-left from mainmenu.gfx LoginWidgetContainer.
       const std::string login = text(325624, "Log In");
@@ -750,7 +753,8 @@ void GameMenuRenderer::render(
   }
   if (state.screen == GameMenuScreen::SaveSelect ||
       state.screen == GameMenuScreen::LoadSelect) {
-    save_renderer.render(canvas, width, height, save_state, localize, nullptr, 0, 0, true);
+    save_renderer.render(canvas, width, height, save_state, localize, nullptr, 0, 0, true,
+                         false, 0.0, include_save_hover);
     return;
   }
   if (state.screen == GameMenuScreen::Journal) {
@@ -799,7 +803,8 @@ void GameMenuRenderer::render(
     return;
   }
   if (state.screen == GameMenuScreen::SaveName) {
-    save_renderer.render(canvas, width, height, save_state, localize, nullptr, 0, 0, true);
+    save_renderer.render(canvas, width, height, save_state, localize, nullptr, 0, 0, true,
+                         false, 0.0, include_save_hover);
     // PopupLayer root Background_mc is a full-screen black scrim at alpha 0.5.
     fill_black_scrim(canvas, width, height, 128, false);
     const std::string prompt =
@@ -878,6 +883,124 @@ int GameMenuRenderer::popup_button_at(
     return 0;
   }
   return -1;
+}
+
+GameMenuRenderer::StageRect GameMenuRenderer::popup_button_rect(
+    const GameMenuState& state,
+    const std::function<std::string(std::uint32_t, std::string_view)>& localize,
+    int button) const {
+  StageRect rect;
+  if (impl_ == nullptr || impl_->button_face == nullptr || button < 0 || button > 1) {
+    return rect;
+  }
+  const auto text = [&](std::uint32_t strref, std::string_view fallback) {
+    return localize ? localize(strref, fallback) : clean_text(std::string(fallback));
+  };
+  std::string message;
+  bool with_input = false;
+  bool two_buttons = false;
+  bool active = false;
+  if (state.screen == GameMenuScreen::ScriptPopup) {
+    message = state.popup_message;
+    with_input = state.popup_with_input;
+    two_buttons = state.popup_button_count >= 2;
+    active = true;
+  } else if (state.screen == GameMenuScreen::SaveName) {
+    message = state.overwrite_prompt
+                  ? text(336206, "Are you sure you want to overwrite this saved game?")
+                  : text(363233, "Please name this saved game.");
+    with_input = true;
+    two_buttons = true;
+    active = true;
+  } else if (state.screen == GameMenuScreen::ExitConfirm) {
+    message = text(
+        325620,
+        "Are you sure you want to quit the game in progress and return to the main menu?");
+    two_buttons = true;
+    active = true;
+  }
+  if (!active || (button == 1 && !two_buttons)) {
+    return rect;
+  }
+  auto lines = wrap_text(*impl_->button_face, message, static_cast<int>(kPopupTextWidth));
+  if (lines.empty()) {
+    lines.push_back(message);
+  }
+  const PopupMetrics metrics = make_popup_metrics(
+      static_cast<int>(lines.size()), popup_line_height(impl_->button_face.get()), with_input,
+      state.screen == GameMenuScreen::ScriptPopup ? state.popup_input : state.name_input);
+  rect.y = metrics.top + metrics.button_y;
+  rect.x = kPopupCenterX + kPopupButtonGroupX +
+           (button == 0 ? kPopupButtonX1 : kPopupButtonX2);
+  rect.w = kPopupButtonW;
+  rect.h = kPopupButtonH;
+  return rect;
+}
+
+GameMenuRenderer::StageRect GameMenuRenderer::pause_button_rect(int button) const {
+  StageRect rect;
+  if (button < 0 || button >= 6) {
+    return rect;
+  }
+  rect.x = kPauseButtonX;
+  rect.y = kPauseButtonY + kPauseOffsets[button];
+  rect.w = kPauseButtonW;
+  rect.h = kPauseButtonH;
+  return rect;
+}
+
+std::array<double, 2> GameMenuRenderer::pause_roll_alphas(int frame) const {
+  const int clamped = std::clamp(frame, 0, 9);
+  return {kPauseRollAlpha1[clamped], kPauseRollAlpha2[clamped]};
+}
+
+const GameMenuImage* GameMenuRenderer::pause_button_normal_image() const {
+  if (impl_ == nullptr || !impl_->art.pause_button_normal.valid()) {
+    return nullptr;
+  }
+  return &impl_->art.pause_button_normal;
+}
+
+const GameMenuImage* GameMenuRenderer::pause_button_focus_image() const {
+  if (impl_ == nullptr || !impl_->art.pause_button_focus.valid()) {
+    return nullptr;
+  }
+  return &impl_->art.pause_button_focus;
+}
+
+void GameMenuRenderer::render_pause_labels(
+    std::vector<std::uint8_t>& rgba, int stage_width, int stage_height,
+    const GameMenuState& state,
+    const std::function<std::string(std::uint32_t, std::string_view)>& localize) const {
+  if (stage_width <= 0 || stage_height <= 0) {
+    rgba.clear();
+    return;
+  }
+  rgba.assign(static_cast<std::size_t>(stage_width) * stage_height * 4, 0);
+  if (impl_ == nullptr || impl_->button_face == nullptr) {
+    return;
+  }
+  const double scale = std::min(stage_width / kStageWidth, stage_height / kStageHeight);
+  impl_->ensure_font_scale(scale);
+  const auto px = [&](double x) { return static_cast<int>(std::lround(x * scale)); };
+  const auto py = [&](double y) { return static_cast<int>(std::lround(y * scale)); };
+  const auto ps = [&](double value) {
+    return std::max(1, static_cast<int>(std::lround(value * scale)));
+  };
+  const auto text = [&](std::uint32_t strref, std::string_view fallback) {
+    return localize ? localize(strref, fallback) : clean_text(std::string(fallback));
+  };
+  for (int index = 0; index < 6; ++index) {
+    const int y = kPauseButtonY + kPauseOffsets[index];
+    const std::string label = text(kPauseStrrefs[index], kPauseFallbacks[index]);
+    const int label_width = impl_->button_face->text_width(label);
+    const int x_text = px(kPauseButtonX + kPauseButtonW / 2.0) - label_width / 2;
+    const int baseline =
+        py(y) + (ps(kPauseButtonH) - impl_->button_face->line_height()) / 2 +
+        impl_->button_face->ascent();
+    draw_text_shadowed(rgba, stage_width, stage_height, *impl_->button_face, label, x_text,
+                       baseline, kGold);
+  }
 }
 
 }  // namespace dao::ui

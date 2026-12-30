@@ -46,6 +46,9 @@ struct GameMenuState {
   /// Button currently held down (Down_mc frame1 gold outline), -1 = none.
   int pause_pressed = -1;
   int modal_focus = 0;   ///< SaveName: 0 Save / 1 Cancel; ExitConfirm: 0 Exit / 1 Cancel
+  /// Mouse hover for modal popup buttons (-1 none) plus its 0..1 highlight fade.
+  int modal_hover = -1;
+  std::array<double, 2> modal_rollover{0.0, 0.0};
   bool overwrite_prompt = false;  ///< SaveName opened on an existing row (LOC_OVERWRITE_SAVE)
   std::string name_input;
   /// Script-driven PopupLayer dialog (ShowPopup 323). ``popup_row_id`` is the
@@ -63,12 +66,17 @@ struct GameMenuState {
   OptionsMenuState options;
 
   [[nodiscard]] bool active() const { return screen != GameMenuScreen::None; }
+  void clear_modal_hover() {
+    modal_hover = -1;
+    modal_rollover.fill(0.0);
+  }
   void open_pause() {
     screen = GameMenuScreen::Pause;
     pause_focus = -1;
     pause_hover = -1;
     pause_pressed = -1;
     pause_rollover.fill(0.0);
+    clear_modal_hover();
   }
   void open_journal() {
     screen = GameMenuScreen::Journal;
@@ -76,6 +84,7 @@ struct GameMenuState {
     pause_hover = -1;
     pause_pressed = -1;
     pause_rollover.fill(0.0);
+    clear_modal_hover();
   }
   void open_options(const OptionsSettings& current) {
     options.open(current);
@@ -84,6 +93,7 @@ struct GameMenuState {
     pause_hover = -1;
     pause_pressed = -1;
     pause_rollover.fill(0.0);
+    clear_modal_hover();
   }
   void resume() {
     screen = GameMenuScreen::None;
@@ -91,6 +101,7 @@ struct GameMenuState {
     pause_hover = -1;
     pause_pressed = -1;
     pause_rollover.fill(0.0);
+    clear_modal_hover();
     modal_focus = 0;
     popup_row_id = 0;
     popup_owner_tag.clear();
@@ -142,8 +153,37 @@ class GameMenuRenderer {
               const GameMenuState& state, const SaveMenuState& save_state,
               const SaveMenuRenderer& save_renderer, const JournalMenuState& journal_state,
               const JournalMenuRenderer& journal_renderer,
-              const std::function<std::string(std::uint32_t, std::string_view)>& localize)
-      const;
+              const std::function<std::string(std::uint32_t, std::string_view)>& localize,
+              bool include_save_hover = true) const;
+
+  /// Pause-button art for GPU layered presentation (normal/focus plaque and
+  /// the transparent label layer).  ``render_pause_labels`` renders only the
+  /// six gold labels into a stage-sized straight-alpha buffer using the same
+  /// scale/layout as the CPU pause renderer; the host draws the plaques and
+  /// labels as GPU quads so hover RollOver never recomposites the full UI.
+  [[nodiscard]] const GameMenuImage* pause_button_normal_image() const;
+  [[nodiscard]] const GameMenuImage* pause_button_focus_image() const;
+  void render_pause_labels(
+      std::vector<std::uint8_t>& rgba, int stage_width, int stage_height,
+      const GameMenuState& state,
+      const std::function<std::string(std::uint32_t, std::string_view)>& localize) const;
+
+  /// Stage-coordinate rectangle of a popup button (0 left, 1 right) for the
+  /// GPU hover-outline layer; zero width when unavailable.
+  struct StageRect {
+    double x = 0.0;
+    double y = 0.0;
+    double w = 0.0;
+    double h = 0.0;
+  };
+  /// Pause button plaque rectangle (stage coordinates) and RollOver_mc frame
+  /// alpha pair (base plaque alpha, brightened duplicate alpha).
+  [[nodiscard]] StageRect pause_button_rect(int button) const;
+  [[nodiscard]] std::array<double, 2> pause_roll_alphas(int frame) const;
+  [[nodiscard]] StageRect popup_button_rect(
+      const GameMenuState& state,
+      const std::function<std::string(std::uint32_t, std::string_view)>& localize,
+      int button) const;
 
   /// PopupLayer.DiagPop_2_m button hit-test in stage coordinates: 0 = left
   /// button, 1 = right button (depth 13, wins the 16 px overlap), -1 = none.

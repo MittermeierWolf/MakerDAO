@@ -201,4 +201,5 @@
   X(194, current_character_name) \
   X(195, pending_script_requests) \
   X(196, ambient_animations) \
-  X(197, apply_audio_settings)
+  X(197, apply_audio_settings) \
+  X(198, save_menu_renderer)

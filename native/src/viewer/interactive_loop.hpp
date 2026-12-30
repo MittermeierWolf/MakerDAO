@@ -1209,6 +1209,7 @@ void run_interactive_event_loop(Context& ctx) {
           static_cast<std::uint32_t>(request.default_input_strref), "");
     }
     menu.modal_focus = 0;
+    menu.clear_modal_hover();
     menu.screen = dao::ui::GameMenuScreen::ScriptPopup;
     ctx.ui_dirty = true;
     if (menu.popup_with_input && std::getenv("DAO_SIM_INPUT") == nullptr) {
@@ -1596,6 +1597,16 @@ void run_interactive_event_loop(Context& ctx) {
     }
   };
 
+      const auto play_menu_ui_sound = [&](const char* event_path, double gain_db) {
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+        if (ctx.cut_audio != nullptr && event_path != nullptr) {
+          ctx.cut_audio->play_ui_event(ctx.root, event_path, gain_db);
+        }
+#else
+        (void)event_path;
+        (void)gain_db;
+#endif
+      };
       while (ctx.running && (ctx.frames <= 0 || ctx.frame < ctx.frames)) {
         if (!ctx.no_hud && ctx.main_hud_renderer.ready()) {
           sync_main_hud();
@@ -1739,23 +1750,25 @@ void run_interactive_event_loop(Context& ctx) {
                 if (key == SDLK_UP || key == SDLK_w) {
                   if (ctx.game_menu.pause_focus < 0) {
                     ctx.game_menu.pause_focus = 0;
-                    ctx.ui_dirty = true;
+                    play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                   } else if (ctx.game_menu.pause_focus > 0) {
                     --ctx.game_menu.pause_focus;
-                    ctx.ui_dirty = true;
+                    play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                   }
                 } else if (key == SDLK_DOWN || key == SDLK_s) {
                   if (ctx.game_menu.pause_focus < 0) {
                     ctx.game_menu.pause_focus = 0;
-                    ctx.ui_dirty = true;
+                    play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                   } else if (ctx.game_menu.pause_focus < 5) {
                     ++ctx.game_menu.pause_focus;
-                    ctx.ui_dirty = true;
+                    play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                   }
                 } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
                             key == SDLK_SPACE) && !key_repeat && ctx.game_menu.pause_focus >= 0) {
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   ctx.activate_pause(ctx.game_menu.pause_focus);
                 } else if (key == SDLK_ESCAPE && !key_repeat) {
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   ctx.resume_from_menu();
                 }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Options) {
@@ -1839,10 +1852,12 @@ void run_interactive_event_loop(Context& ctx) {
                   if (options.open_picker >= 0) {
                     options.close_picker();
                     ctx.ui_dirty = true;
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   } else {
                     options.cancel();
                     ctx.game_menu.screen = dao::ui::GameMenuScreen::Pause;
                     ctx.ui_dirty = true;
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     std::printf("menu: Options cancelled\n");
                     std::fflush(stdout);
                   }
@@ -1852,35 +1867,43 @@ void run_interactive_event_loop(Context& ctx) {
                   options.select_tab((tab + static_cast<int>(dao::ui::kOptionsTabCount) - 1) %
                                      static_cast<int>(dao::ui::kOptionsTabCount));
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                 } else if ((key == SDLK_RIGHT || key == SDLK_d) && !key_repeat &&
                            options.open_picker < 0) {
                   const int tab = static_cast<int>(options.tab);
                   options.select_tab((tab + 1) % static_cast<int>(dao::ui::kOptionsTabCount));
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                 } else if ((key == SDLK_UP || key == SDLK_w || key == SDLK_KP_8) &&
                            options.open_picker >= 0) {
                   if (options.picker_hover > 0) {
                     --options.picker_hover;
                     ctx.ui_dirty = true;
+                    play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                   }
                 } else if ((key == SDLK_DOWN || key == SDLK_s || key == SDLK_KP_2) &&
                            options.open_picker >= 0) {
                   options.picker_hover += 1;
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) &&
                            !key_repeat && options.open_picker >= 0) {
                   options.pick_picker(options.open_picker, options.picker_hover);
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                 } else if (key == SDLK_UP || key == SDLK_w) {
                   --options.hover_control;
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if (key == SDLK_DOWN || key == SDLK_s) {
                   ++options.hover_control;
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) &&
                            !key_repeat && options.hover_control >= 0) {
                   options.click_control(options.hover_control, 0);
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                 }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Journal) {
                 const auto close_journal = [&]() {
@@ -1942,27 +1965,36 @@ void run_interactive_event_loop(Context& ctx) {
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
                          ctx.game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
                 if (key == SDLK_UP || key == SDLK_w) {
+                  ctx.save_menu_state.reset_hover();
                   ctx.save_menu_state.move_selection(-1);
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if (key == SDLK_DOWN || key == SDLK_s) {
+                  ctx.save_menu_state.reset_hover();
                   ctx.save_menu_state.move_selection(1);
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if ((key == SDLK_TAB || key == SDLK_LEFT || key == SDLK_a ||
                             key == SDLK_RIGHT || key == SDLK_d) && !key_repeat) {
                   if (ctx.game_menu.screen == dao::ui::GameMenuScreen::LoadSelect &&
                       ctx.save_menu_state.mode == dao::ui::SaveMenuMode::Load) {
+                    ctx.save_menu_state.reset_hover();
                     ctx.save_menu_state.next_character();
                     ctx.ui_dirty = true;
+                    play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                   }
                 } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
                             key == SDLK_SPACE) && !key_repeat) {
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   ctx.activate_save_row();
                 } else if (key == SDLK_ESCAPE && !key_repeat) {
                   // Escape from the save/load screen closes the whole menu
                   // stack back to gameplay; the next Escape opens the first
                   // pause screen again.  (The Cancel button still goes back
                   // to MainMenu like SaveLoad.as FinishScene.)
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   ctx.clear_pause_hover();
+                  ctx.save_menu_state.reset_hover();
                   ctx.game_menu.pause_focus = -1;
                   std::printf("menu: save/load screen cancelled\n");
                   ctx.resume_from_menu();
@@ -1972,16 +2004,19 @@ void run_interactive_event_loop(Context& ctx) {
                 }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
                 if (key == SDLK_ESCAPE && !key_repeat) {
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   ctx.leave_name_prompt();
                   std::printf("menu: save name cancelled\n");
                   std::fflush(stdout);
                 } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
                             key == SDLK_SPACE) && !key_repeat) {
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   ctx.activate_name_choice();
                 } else if ((key == SDLK_TAB || key == SDLK_LEFT || key == SDLK_RIGHT) &&
                            !key_repeat) {
                   ctx.game_menu.modal_focus = (ctx.game_menu.modal_focus + 1) % 2;
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if (key == SDLK_BACKSPACE || key == SDLK_DELETE) {
                   if (!ctx.game_menu.name_input.empty()) {
                     ctx.game_menu.name_input.pop_back();
@@ -1996,15 +2031,18 @@ void run_interactive_event_loop(Context& ctx) {
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::ScriptPopup) {
                 const bool two_buttons = ctx.game_menu.popup_button_count >= 2;
                 if (key == SDLK_ESCAPE && !key_repeat && two_buttons) {
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   activate_script_popup(2);
                 } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) &&
                            !key_repeat) {
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   const std::int32_t choice = two_buttons ? ctx.game_menu.modal_focus + 1 : 1;
                   activate_script_popup(choice);
                 } else if ((key == SDLK_TAB || key == SDLK_LEFT || key == SDLK_RIGHT) &&
                            !key_repeat && two_buttons) {
                   ctx.game_menu.modal_focus = (ctx.game_menu.modal_focus + 1) % 2;
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if (key == SDLK_BACKSPACE || key == SDLK_DELETE) {
                   if (!ctx.game_menu.popup_input.empty()) {
                     ctx.game_menu.popup_input.pop_back();
@@ -2018,6 +2056,8 @@ void run_interactive_event_loop(Context& ctx) {
                 }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::ExitConfirm) {
                 if (key == SDLK_ESCAPE && !key_repeat) {
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
+                  ctx.game_menu.clear_modal_hover();
                   ctx.game_menu.screen = dao::ui::GameMenuScreen::Pause;
                   ctx.ui_dirty = true;
                   std::printf("menu: Exit Game cancelled\n");
@@ -2027,8 +2067,10 @@ void run_interactive_event_loop(Context& ctx) {
                             key == SDLK_a || key == SDLK_d) && !key_repeat) {
                   ctx.game_menu.modal_focus = (ctx.game_menu.modal_focus + 1) % 2;
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER ||
                             key == SDLK_SPACE) && !key_repeat) {
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   ctx.activate_exit_choice();
                 }
               }
@@ -2042,7 +2084,9 @@ void run_interactive_event_loop(Context& ctx) {
                   const int picked = pause_button_at(sx, sy);
                   if (ctx.game_menu.pause_hover != picked) {
                     ctx.game_menu.pause_hover = picked;
-                    ctx.ui_dirty = true;
+                    if (picked >= 0) {
+                      play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
+                    }
                     if (ctx.menu_debug) {
                       std::printf("menu-debug: hover event=(%d,%d) stage=(%.1f,%.1f) -> %d\n",
                                   mouse_x, mouse_y, sx, sy, picked);
@@ -2053,7 +2097,6 @@ void run_interactive_event_loop(Context& ctx) {
                   // pointer leaves the hit area.
                   if (ctx.game_menu.pause_pressed >= 0 && picked != ctx.game_menu.pause_pressed) {
                     ctx.game_menu.pause_pressed = -1;
-                    ctx.ui_dirty = true;
                   }
                 }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Options) {
@@ -2075,12 +2118,26 @@ void run_interactive_event_loop(Context& ctx) {
                   const int hover_button = renderer.action_button_at(sx, sy);
                   const dao::ui::OptionsControlHit hit =
                       renderer.control_at(options.tab, sx, sy);
+                  const int hover_control = hit.control;
+                  const bool hover_changed =
+                      options.hover_tab != hover_tab || options.hover_button != hover_button ||
+                      options.hover_control != hover_control;
+                  const bool entered_target =
+                      (hover_tab >= 0 && options.hover_tab != hover_tab) ||
+                      (hover_button >= 0 && options.hover_button != hover_button) ||
+                      (hover_control >= 0 && options.hover_control != hover_control);
                   options.hover_tab = hover_tab;
                   options.hover_button = hover_button;
-                  const int hover_control = hit.control;
                   options.hover_control = hover_control;
                   if (options.open_picker >= 0) {
-                    options.picker_hover = renderer.picker_entry_at(options, sx, sy);
+                    const int hover_picker = renderer.picker_entry_at(options, sx, sy);
+                    if (hover_picker != options.picker_hover && hover_picker >= 0) {
+                      play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
+                    }
+                    options.picker_hover = hover_picker;
+                  }
+                  if (hover_changed && entered_target) {
+                    play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                   }
                   if (options.dragged_slider >= 0) {
                     options.set_slider_percent(
@@ -2129,16 +2186,43 @@ void run_interactive_event_loop(Context& ctx) {
                 if (changed) {
                   ctx.ui_dirty = true;
                 }
-              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::ScriptPopup) {
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
+                         ctx.game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
+                double sx = 0.0;
+                double sy = 0.0;
+                if (stage_from_window(event.motion.x, event.motion.y, ctx.width, ctx.height,
+                                      ctx.window, sx, sy)) {
+                  const int hover_button =
+                      ctx.save_menu_renderer.button_at(ctx.save_menu_state, sx, sy);
+                  const int hover_row =
+                      ctx.save_menu_renderer.hover_row_at(ctx.save_menu_state, sx, sy);
+                  const bool button_changed =
+                      ctx.save_menu_state.hover_button != hover_button;
+                  const bool row_changed = ctx.save_menu_state.hover_row != hover_row;
+                  ctx.save_menu_state.hover_button = hover_button;
+                  ctx.save_menu_state.hover_row = hover_row;
+                  if (button_changed && hover_button >= 0) {
+                    play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
+                  } else if (row_changed && hover_row >= 0) {
+                    play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
+                  }
+                  // Hover animation is rendered as GPU quads each frame; no
+                  // full-resolution CPU overlay redraw is requested here.
+                }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveName ||
+                         ctx.game_menu.screen == dao::ui::GameMenuScreen::ScriptPopup ||
+                         ctx.game_menu.screen == dao::ui::GameMenuScreen::ExitConfirm) {
                 double sx = 0.0;
                 double sy = 0.0;
                 if (stage_from_window(event.motion.x, event.motion.y, ctx.width, ctx.height,
                                       ctx.window, sx, sy)) {
                   const int hover = ctx.game_menu_renderer.popup_button_at(
                       ctx.game_menu, ctx.localize_menu, sx, sy);
-                  if (hover >= 0 && ctx.game_menu.modal_focus != hover) {
-                    ctx.game_menu.modal_focus = hover;
-                    ctx.ui_dirty = true;
+                  if (ctx.game_menu.modal_hover != hover) {
+                    ctx.game_menu.modal_hover = hover;
+                    if (hover >= 0) {
+                      play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
+                    }
                   }
                 }
               }
@@ -2167,7 +2251,6 @@ void run_interactive_event_loop(Context& ctx) {
                     // while held and fires OnButtonAction on release, not on
                     // press.  Activating on press made the outline invisible.
                     ctx.game_menu.pause_pressed = picked;
-                    ctx.ui_dirty = true;
                   }
                 } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Options) {
                   auto& options = ctx.game_menu.options;
@@ -2180,11 +2263,14 @@ void run_interactive_event_loop(Context& ctx) {
                     } else {
                       options.close_picker();
                     }
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     ctx.ui_dirty = true;
                   } else if (const int tab = renderer.tab_at(sx, sy); tab >= 0) {
                     options.select_tab(tab);
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     ctx.ui_dirty = true;
                   } else if (const int button = renderer.action_button_at(sx, sy); button >= 0) {
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     if (button == 0) {
                       const std::filesystem::path documents =
                           ctx.documents_root.empty()
@@ -2225,6 +2311,7 @@ void run_interactive_event_loop(Context& ctx) {
                             hit.control,
                             renderer.slider_percent_at(options.tab, hit.control, sx));
                       }
+                      play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                       ctx.ui_dirty = true;
                     } else {
                       const dao::ui::OptionsKeyHit key_hit =
@@ -2232,6 +2319,7 @@ void run_interactive_event_loop(Context& ctx) {
                       if (key_hit.action >= 0) {
                         options.remap_action = key_hit.action;
                         options.remap_column = key_hit.column;
+                        play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                         ctx.ui_dirty = true;
                         std::printf("menu: Options remap action %d column %d\n",
                                     key_hit.action, key_hit.column);
@@ -2290,6 +2378,7 @@ void run_interactive_event_loop(Context& ctx) {
                   const int button = ctx.game_menu_renderer.popup_button_at(
                       ctx.game_menu, ctx.localize_menu, sx, sy);
                   if (button >= 0) {
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     ctx.game_menu.modal_focus = button;
                     ctx.activate_name_choice();
                   }
@@ -2297,6 +2386,7 @@ void run_interactive_event_loop(Context& ctx) {
                   const int button = ctx.game_menu_renderer.popup_button_at(
                       ctx.game_menu, ctx.localize_menu, sx, sy);
                   if (button >= 0) {
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     ctx.game_menu.modal_focus = button;
                     activate_script_popup(button + 1);
                   }
@@ -2304,6 +2394,7 @@ void run_interactive_event_loop(Context& ctx) {
                   const int button = ctx.game_menu_renderer.popup_button_at(
                       ctx.game_menu, ctx.localize_menu, sx, sy);
                   if (button >= 0) {
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     ctx.game_menu.modal_focus = button;
                     ctx.activate_exit_choice();
                   }
@@ -2333,6 +2424,8 @@ void run_interactive_event_loop(Context& ctx) {
                             ctx.last_save_click_index == picked &&
                             now - ctx.last_save_click_ticks <= 300;
                         ctx.save_menu_state.selected = picked;
+                        ctx.save_menu_state.reset_hover();
+                        play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                         ctx.ui_dirty = true;
                         if (double_click || event.button.clicks >= 2) {
                           ctx.last_save_click_ticks = 0;
@@ -2346,12 +2439,18 @@ void run_interactive_event_loop(Context& ctx) {
                     }
                   } else if ((save_mode ? kPrimarySaveButton : kPrimaryLoadButton)
                                  .contains(sx, sy)) {
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     ctx.activate_save_row();
                   } else if (!save_mode && kSwitchCharacterButton.contains(sx, sy)) {
+                    ctx.save_menu_state.reset_hover();
                     ctx.save_menu_state.next_character();
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     ctx.ui_dirty = true;
                   } else if (kCancelButton.contains(sx, sy)) {
                     ctx.clear_pause_hover();
+                    ctx.save_menu_state.reset_hover();
+                    ctx.game_menu.clear_modal_hover();
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     ctx.game_menu.screen = dao::ui::GameMenuScreen::Pause;
                     ctx.ui_dirty = true;
                     std::printf("menu: save/load screen cancelled\n");
@@ -2362,6 +2461,7 @@ void run_interactive_event_loop(Context& ctx) {
                         !(save_mode && selected != nullptr && selected->is_new_save) &&
                         !(!save_mode && count == 0);
                     if (enabled) {
+                      play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                       std::printf("menu: Delete Save: not wired yet\n");
                       std::fflush(stdout);
                     }
@@ -2374,11 +2474,11 @@ void run_interactive_event_loop(Context& ctx) {
                   ctx.game_menu.pause_pressed >= 0) {
                 const int pressed = ctx.game_menu.pause_pressed;
                 ctx.game_menu.pause_pressed = -1;
-                ctx.ui_dirty = true;
                 double sx = 0.0;
                 double sy = 0.0;
                 if (stage_from_window(event.button.x, event.button.y, ctx.width, ctx.height, ctx.window, sx, sy) &&
                     pause_button_at(sx, sy) == pressed) {
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   ctx.activate_pause(pressed);
                 }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Options) {
@@ -2851,8 +2951,49 @@ void run_interactive_event_loop(Context& ctx) {
             } else if (progress > target) {
               progress = std::max(target, progress - toolbar_step);
             }
-            if (progress != before) {
-              ctx.ui_dirty = true;
+            (void)before;
+          }
+        }
+        if (ctx.game_menu.active() &&
+            (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
+             ctx.game_menu.screen == dao::ui::GameMenuScreen::LoadSelect)) {
+          const double step = real_dt / (9.0 / 60.0);
+          auto& save_state = ctx.save_menu_state;
+          for (std::size_t index = 0; index < save_state.button_rollover.size(); ++index) {
+            const double target =
+                static_cast<int>(index) == save_state.hover_button ? 1.0 : 0.0;
+            double& progress = save_state.button_rollover[index];
+            if (progress < target) {
+              progress = std::min(target, progress + step);
+            } else if (progress > target) {
+              progress = std::max(target, progress - step);
+            }
+          }
+          for (std::size_t index = 0; index < save_state.row_rollover.size(); ++index) {
+            const double target =
+                static_cast<int>(index) == save_state.hover_row ? 1.0 : 0.0;
+            double& progress = save_state.row_rollover[index];
+            if (progress < target) {
+              progress = std::min(target, progress + step);
+            } else if (progress > target) {
+              progress = std::max(target, progress - step);
+            }
+          }
+          // Hover animation lives in the GPU quad layer; no full UI redraw.
+        }
+        if (ctx.game_menu.active() &&
+            (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveName ||
+             ctx.game_menu.screen == dao::ui::GameMenuScreen::ScriptPopup ||
+             ctx.game_menu.screen == dao::ui::GameMenuScreen::ExitConfirm)) {
+          const double step = real_dt / (9.0 / 60.0);
+          for (std::size_t index = 0; index < ctx.game_menu.modal_rollover.size(); ++index) {
+            const double target =
+                static_cast<int>(index) == ctx.game_menu.modal_hover ? 1.0 : 0.0;
+            double& progress = ctx.game_menu.modal_rollover[index];
+            if (progress < target) {
+              progress = std::min(target, progress + step);
+            } else if (progress > target) {
+              progress = std::max(target, progress - step);
             }
           }
         }

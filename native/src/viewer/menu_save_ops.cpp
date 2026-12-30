@@ -88,6 +88,7 @@ void menu_open_name_prompt(MenuSaveState& state, bool new_slot,
   auto& ui_text_input_started = state.ui_text_input_started;
   pending_save_new = new_slot;
   pending_save_slot = target_path.string();
+  game_menu.clear_modal_hover();
   game_menu.name_input = default_name;
   game_menu.overwrite_prompt = overwrite;
   game_menu.modal_focus = 0;
@@ -210,6 +211,7 @@ void menu_leave_name_prompt(MenuSaveState& state) {
   auto& game_menu = state.game_menu;
   auto& ui_dirty = state.ui_dirty;
   stop_ui_text_input();
+  game_menu.clear_modal_hover();
   game_menu.screen = dao::ui::GameMenuScreen::SaveSelect;
   ui_dirty = true;
 }
@@ -264,6 +266,7 @@ void menu_activate_pause(MenuActivationState& state, int index) {
       break;
     case 5:
       clear_pause_hover();
+      game_menu.clear_modal_hover();
       game_menu.screen = dao::ui::GameMenuScreen::ExitConfirm;
       game_menu.modal_focus = 0;
       ui_dirty = true;
@@ -318,6 +321,7 @@ void menu_activate_exit_choice(MenuActivationState& state) {
     running = false;
     std::fflush(stdout);
   } else {
+    game_menu.clear_modal_hover();
     game_menu.screen = dao::ui::GameMenuScreen::Pause;
     ui_dirty = true;
     std::printf("menu: Exit Game cancelled\n");

@@ -1680,6 +1680,8 @@ int main(int argc, char** argv) {
   std::vector<std::uint8_t> menu_backdrop;
   std::vector<dao::ui::DisplayQuad> options_quads;
   std::vector<dao::ui::DisplayQuad> options_frame_quads;
+  std::vector<dao::ui::DisplayQuad> save_frame_quads;
+  dao::render::Texture save_stage_texture;
   dao::render::Texture veil_texture;
   struct OptionsOverlayCache {
     bool valid = false;
@@ -1875,7 +1877,10 @@ int main(int argc, char** argv) {
     title.reset_intro();
   }
   int last_hover_row = -1;
+  Uint32 save_last_click_ticks = 0;
+  std::size_t save_last_click_index = static_cast<std::size_t>(-1);
   Screen screen = load_menu ? Screen::SaveSelect : Screen::Menu;
+  bool dirty = false;
   int origin = 0;
 
   std::string status;
@@ -2010,7 +2015,13 @@ int main(int argc, char** argv) {
   });
   if (use_vulkan_menu && menu_overlay.ready()) {
     options_menu->prewarm(width, height);
+  }
+  save_menu->prewarm(width, height);
+  if (use_vulkan_menu && menu_overlay.ready()) {
     auto preload = options_menu->preload_textures();
+    for (const auto* texture : save_menu->preload_textures()) {
+      preload.push_back(texture);
+    }
     veil_texture.width = 1;
     veil_texture.height = 1;
     veil_texture.mipmaps = false;
@@ -2179,6 +2190,139 @@ int main(int argc, char** argv) {
     options_frame_quads.insert(options_frame_quads.end(), options_quads.begin(),
                                options_quads.end());
   };
+  const auto update_save_stage_texture = [&]() {
+    const double stage_scale = std::min(width / 1920.0, height / 1080.0);
+    const int stage_w = std::max(1, static_cast<int>(std::lround(1024.0 * stage_scale)));
+    const int stage_h = std::max(1, static_cast<int>(std::lround(768.0 * stage_scale)));
+    const std::size_t bytes = static_cast<std::size_t>(stage_w) * stage_h * 4;
+    if (save_stage_texture.width != stage_w || save_stage_texture.height != stage_h ||
+        save_stage_texture.rgba.size() != bytes) {
+      save_stage_texture.width = stage_w;
+      save_stage_texture.height = stage_h;
+      save_stage_texture.mipmaps = false;
+      save_stage_texture.rgba.resize(bytes);
+    }
+    save_menu->render_overlay(
+        save_stage_texture.rgba, stage_w, stage_h, save_state,
+        [&](std::uint32_t strref, std::string_view fallback) {
+          return menu_strings.lookup(strref, fallback);
+        },
+        stage_scale, false);
+    ++save_stage_texture.revision;
+  };
+  const auto build_save_frame_quads = [&]() {
+    save_frame_quads.clear();
+    const double stage_scale = std::min(width / 1920.0, height / 1080.0);
+    const double stage_x = (width - 1024.0 * stage_scale) / 2.0;
+    const double stage_y = (height - 768.0 * stage_scale) / 2.0;
+    const auto add_pixel_quad = [&](const dao::render::Texture* texture, double x0, double y0,
+                                    double x1, double y1, const float tint[3], float alpha) {
+      if (texture == nullptr || x1 <= x0 || y1 <= y0 || alpha <= 0.0F) {
+        return;
+      }
+      dao::ui::DisplayQuad quad;
+      quad.texture = texture;
+      quad.corners[0][0] = static_cast<float>(x0);
+      quad.corners[0][1] = static_cast<float>(y0);
+      quad.corners[1][0] = static_cast<float>(x1);
+      quad.corners[1][1] = static_cast<float>(y0);
+      quad.corners[2][0] = static_cast<float>(x0);
+      quad.corners[2][1] = static_cast<float>(y1);
+      quad.corners[3][0] = static_cast<float>(x1);
+      quad.corners[3][1] = static_cast<float>(y1);
+      quad.tint[0] = tint[0];
+      quad.tint[1] = tint[1];
+      quad.tint[2] = tint[2];
+      quad.alpha = alpha;
+      save_frame_quads.push_back(quad);
+    };
+    // The baked save-screen backdrop is darkened 30% like TempBackground2_mc.
+    const float backdrop_tint[3] = {0.30F, 0.30F, 0.30F};
+    add_pixel_quad(save_menu->background_texture(), 0.0, 0.0, static_cast<double>(width),
+                   static_cast<double>(height), backdrop_tint, 1.0F);
+    const double stage_w = 1024.0 * stage_scale;
+    const double stage_h = 768.0 * stage_scale;
+    const float white_tint[3] = {1.0F, 1.0F, 1.0F};
+    add_pixel_quad(&save_stage_texture, stage_x, stage_y, stage_x + stage_w,
+                   stage_y + stage_h, white_tint, 1.0F);
+    const auto stage_rect_quad = [&](const dao::render::Texture* texture,
+                                     const dao::ui::save_layout::Rect& rect, float alpha) {
+      add_pixel_quad(texture, stage_x + rect.x * stage_scale, stage_y + rect.y * stage_scale,
+                     stage_x + (rect.x + rect.w) * stage_scale,
+                     stage_y + (rect.y + rect.h) * stage_scale, white_tint, alpha);
+    };
+    const bool save_mode = save_state.mode == dao::ui::SaveMenuMode::Save;
+    for (int button = 0; button < 4; ++button) {
+      const float progress = static_cast<float>(std::clamp(
+          save_state.button_rollover[static_cast<std::size_t>(button)], 0.0, 1.0));
+      if (progress <= 0.001F) {
+        continue;
+      }
+      const auto rect = dao::ui::save_layout::save_button_draw_rect(save_mode, button);
+      stage_rect_quad(save_menu->hover_button_texture(button), rect, progress);
+    }
+    std::size_t first_row = 0;
+    if (save_state.selected >=
+        static_cast<std::size_t>(dao::ui::save_layout::kVisibleRows)) {
+      first_row = save_state.selected - dao::ui::save_layout::kVisibleRows + 1;
+    }
+    const auto* group = save_state.group();
+    const std::size_t count = group != nullptr ? group->slots.size() : 0;
+    for (int row = 0; row < dao::ui::save_layout::kVisibleRows; ++row) {
+      if (save_state.hover_row != row ||
+          first_row + static_cast<std::size_t>(row) >= count ||
+          first_row + static_cast<std::size_t>(row) == save_state.selected) {
+        continue;
+      }
+      const float progress = static_cast<float>(std::clamp(
+          save_state.row_rollover[static_cast<std::size_t>(row)], 0.0, 1.0));
+      if (progress <= 0.001F) {
+        continue;
+      }
+      const auto rect = dao::ui::save_layout::save_row_hover_rect(row);
+      stage_rect_quad(save_menu->highlight_texture(), rect, progress * 0.55F);
+    }
+  };
+  const auto update_save_rollovers = [&](double animation_dt) {
+    if (screen != Screen::SaveSelect) {
+      return;
+    }
+    const double step = animation_dt / (9.0 / 60.0);
+    bool changed = false;
+    for (std::size_t index = 0; index < save_state.button_rollover.size(); ++index) {
+      const double target = static_cast<int>(index) == save_state.hover_button ? 1.0 : 0.0;
+      double& progress = save_state.button_rollover[index];
+      const double before = progress;
+      if (progress < target) {
+        progress = std::min(target, progress + step);
+      } else if (progress > target) {
+        progress = std::max(target, progress - step);
+      }
+      if (progress != before) {
+        changed = true;
+      }
+    }
+    for (std::size_t index = 0; index < save_state.row_rollover.size(); ++index) {
+      const double target = static_cast<int>(index) == save_state.hover_row ? 1.0 : 0.0;
+      double& progress = save_state.row_rollover[index];
+      const double before = progress;
+      if (progress < target) {
+        progress = std::min(target, progress + step);
+      } else if (progress > target) {
+        progress = std::max(target, progress - step);
+      }
+      if (progress != before) {
+        changed = true;
+      }
+    }
+    if (changed && renderer != nullptr) {
+      dirty = true;
+    }
+  };
+  if (use_vulkan_menu && menu_overlay.ready()) {
+    update_save_stage_texture();
+    menu_overlay.preload_textures({&save_stage_texture});
+  }
   const auto apply_video_settings = [&](const dao::ui::OptionsSettings& settings) {
     const bool applied = dao::platform::apply_video_mode(window, settings);
     const auto mode = dao::ui::options_resolution_mode(settings.resolution_index);
@@ -2242,12 +2386,17 @@ int main(int argc, char** argv) {
     sy = ly * menu.stage_height / height;
     return true;
   };
+  const auto save_stage_from_window = options_stage_from_window;
   std::vector<std::uint8_t> canvas;
   if (screen == Screen::SaveSelect) {
-    render_save_screen();
     if (use_vulkan_menu && menu_overlay.ready()) {
-      menu_overlay.set_aspect_override(static_cast<float>(width) / height);
-      menu_overlay.set_image(save_canvas, width, height);
+      update_save_stage_texture();
+    } else {
+      render_save_screen();
+      if (renderer != nullptr) {
+        SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
+        SDL_RenderSetLogicalSize(renderer, width, height);
+      }
     }
   } else if (screen == Screen::Options) {
     render_options_screen();
@@ -2261,7 +2410,6 @@ int main(int argc, char** argv) {
       SDL_RenderSetLogicalSize(renderer, width, height);
     }
   }
-  bool dirty = false;
   if (!direct_save.empty()) {
     try {
       const auto save = dao::content::read_save(direct_save);
@@ -2335,6 +2483,9 @@ int main(int argc, char** argv) {
     } else if (row.clip == "LoadGameButton") {
       if (!save_state.groups.empty() && save_state.group() != nullptr &&
           !save_state.group()->slots.empty()) {
+        save_state.reset_hover();
+        save_last_click_ticks = 0;
+        save_last_click_index = static_cast<std::size_t>(-1);
         screen = Screen::SaveSelect;
         dirty = true;
         status = "Load Game: select a save";
@@ -2732,25 +2883,36 @@ int main(int argc, char** argv) {
         }
         if (screen == Screen::SaveSelect) {
           if (key == SDLK_UP || key == SDLK_w) {
+            save_state.reset_hover();
             save_state.move_selection(-1);
             dirty = true;
+            play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
           } else if (key == SDLK_DOWN || key == SDLK_s) {
+            save_state.reset_hover();
             save_state.move_selection(1);
             dirty = true;
+            play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
           } else if (key == SDLK_LEFT || key == SDLK_a || key == SDLK_TAB ||
                      key == SDLK_RIGHT || key == SDLK_d) {
+            save_state.reset_hover();
             save_state.next_character();
             dirty = true;
+            play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
           } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
+            play_menu_ui_sound("glo_gui/gui_button1", -3.0);
             if (activate_save(save_state.selected_slot())) {
               running = false;
             }
           } else if (key == SDLK_ESCAPE) {
+            save_state.reset_hover();
             screen = Screen::Menu;
             dirty = true;
+            title.set_active_row(-1);
+            play_menu_ui_sound("glo_gui/gui_button1", -3.0);
             std::printf("dao-game: Load Game cancelled\n");
             std::fflush(stdout);
           } else if (key == SDLK_DELETE || key == SDLK_BACKSPACE) {
+            play_menu_ui_sound("glo_gui/gui_button1", -3.0);
             status = "Delete Save: not wired yet";
             std::printf("dao-game: %s\n", status.c_str());
             std::fflush(stdout);
@@ -2867,6 +3029,84 @@ int main(int argc, char** argv) {
             activate_focus();
           }
         }
+      } else if (event.type == SDL_MOUSEMOTION && screen == Screen::SaveSelect) {
+        double sx = 0.0;
+        double sy = 0.0;
+        if (save_stage_from_window(event.motion.x, event.motion.y, sx, sy)) {
+          const int hover_button = save_menu->button_at(save_state, sx, sy);
+          const int hover_row = save_menu->hover_row_at(save_state, sx, sy);
+          const bool button_changed = save_state.hover_button != hover_button;
+          const bool row_changed = save_state.hover_row != hover_row;
+          save_state.hover_button = hover_button;
+          save_state.hover_row = hover_row;
+          if (button_changed && hover_button >= 0) {
+            play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
+          } else if (row_changed && hover_row >= 0) {
+            play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
+          }
+          // Hover feedback is GPU-quad animation; no full-stage recomposite.
+        }
+      } else if (event.type == SDL_MOUSEBUTTONDOWN &&
+                 event.button.button == SDL_BUTTON_LEFT && screen == Screen::SaveSelect) {
+        double sx = 0.0;
+        double sy = 0.0;
+        if (save_stage_from_window(event.button.x, event.button.y, sx, sy)) {
+          using namespace dao::ui::save_layout;
+          const int button = save_menu->button_at(save_state, sx, sy);
+          if (button >= 0) {
+            save_state.reset_hover();
+            if (button == static_cast<int>(dao::ui::SaveMenuButton::Primary)) {
+              play_menu_ui_sound("glo_gui/gui_button1", -3.0);
+              if (activate_save(save_state.selected_slot())) {
+                running = false;
+              }
+            } else if (button == static_cast<int>(dao::ui::SaveMenuButton::SwitchCharacter)) {
+              save_state.next_character();
+              play_menu_ui_sound("glo_gui/gui_button1", -3.0);
+              dirty = true;
+            } else if (button == static_cast<int>(dao::ui::SaveMenuButton::Cancel)) {
+              play_menu_ui_sound("glo_gui/gui_button1", -3.0);
+              screen = Screen::Menu;
+              title.set_active_row(-1);
+              dirty = true;
+              std::printf("dao-game: Load Game cancelled\n");
+              std::fflush(stdout);
+            } else if (button == static_cast<int>(dao::ui::SaveMenuButton::Delete)) {
+              play_menu_ui_sound("glo_gui/gui_button1", -3.0);
+              status = "Delete Save: not wired yet";
+              std::printf("dao-game: %s\n", status.c_str());
+              std::fflush(stdout);
+            }
+          } else if (const int row = save_menu->hover_row_at(save_state, sx, sy); row >= 0) {
+            const auto* group = save_state.group();
+            const std::size_t count = group != nullptr ? group->slots.size() : 0;
+            std::size_t first_row = 0;
+            if (save_state.selected >= static_cast<std::size_t>(kVisibleRows)) {
+              first_row = save_state.selected - kVisibleRows + 1;
+            }
+            const std::size_t picked = first_row + static_cast<std::size_t>(row);
+            if (picked < count) {
+              const Uint32 now = SDL_GetTicks();
+              const bool double_click =
+                  save_state.selected == picked && save_last_click_index == picked &&
+                  now - save_last_click_ticks <= 300;
+              save_state.selected = picked;
+              save_state.reset_hover();
+              play_menu_ui_sound("glo_gui/gui_button1", -3.0);
+              dirty = true;
+              if (double_click || event.button.clicks >= 2) {
+                save_last_click_ticks = 0;
+                save_last_click_index = static_cast<std::size_t>(-1);
+                if (activate_save(save_state.selected_slot())) {
+                  running = false;
+                }
+              } else {
+                save_last_click_ticks = now;
+                save_last_click_index = picked;
+              }
+            }
+          }
+        }
       } else if (event.type == SDL_MOUSEMOTION && screen == Screen::Options) {
         double sx = 0.0;
         double sy = 0.0;
@@ -2880,13 +3120,27 @@ int main(int argc, char** argv) {
           const int hover_button = options_menu->action_button_at(sx, sy);
           const dao::ui::OptionsControlHit hit =
               options_menu->control_at(options_state.tab, sx, sy);
+          const bool hover_changed =
+              options_state.hover_tab != hover_tab || options_state.hover_button != hover_button ||
+              options_state.hover_control != hit.control;
+          const bool entered_target =
+              (hover_tab >= 0 && options_state.hover_tab != hover_tab) ||
+              (hover_button >= 0 && options_state.hover_button != hover_button) ||
+              (hit.control >= 0 && options_state.hover_control != hit.control);
           // Hover fields feed click/keyboard state; mouse motion alone does not
           // request a full-resolution menu redraw.
           options_state.hover_tab = hover_tab;
           options_state.hover_button = hover_button;
           options_state.hover_control = hit.control;
           if (options_state.open_picker >= 0) {
-            options_state.picker_hover = options_menu->picker_entry_at(options_state, sx, sy);
+            const int hover_picker = options_menu->picker_entry_at(options_state, sx, sy);
+            if (hover_picker != options_state.picker_hover && hover_picker >= 0) {
+              play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
+            }
+            options_state.picker_hover = hover_picker;
+          }
+          if (hover_changed && entered_target) {
+            play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
           }
           if (options_state.dragged_slider >= 0) {
             options_state.set_slider_percent(
@@ -2916,11 +3170,14 @@ int main(int argc, char** argv) {
             } else {
               options_state.close_picker();
             }
+            play_menu_ui_sound("glo_gui/gui_button1", -3.0);
             dirty = true;
           } else if (const int tab = options_menu->tab_at(sx, sy); tab >= 0) {
             options_state.select_tab(tab);
+            play_menu_ui_sound("glo_gui/gui_button1", -3.0);
             dirty = true;
           } else if (const int button = options_menu->action_button_at(sx, sy); button >= 0) {
+            play_menu_ui_sound("glo_gui/gui_button1", -3.0);
             if (button == 0) {
               const bool video_changed =
                   options_state.settings.resolution_index !=
@@ -2955,6 +3212,7 @@ int main(int argc, char** argv) {
                     hit.control,
                     options_menu->slider_percent_at(options_state.tab, hit.control, sx));
               }
+              play_menu_ui_sound("glo_gui/gui_button1", -3.0);
               dirty = true;
             } else {
               const dao::ui::OptionsKeyHit key_hit =
@@ -2962,6 +3220,7 @@ int main(int argc, char** argv) {
               if (key_hit.action >= 0) {
                 options_state.remap_action = key_hit.action;
                 options_state.remap_column = key_hit.column;
+                play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                 dirty = true;
               }
             }
@@ -2981,13 +3240,14 @@ int main(int argc, char** argv) {
     }
     if (dirty) {
       if (screen == Screen::SaveSelect) {
-        render_save_screen();
         if (use_vulkan_menu && menu_overlay.ready()) {
-          menu_overlay.set_aspect_override(static_cast<float>(width) / height);
-          menu_overlay.set_image(save_canvas, width, height);
-        } else if (renderer != nullptr) {
-          SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
-          SDL_RenderSetLogicalSize(renderer, width, height);
+          update_save_stage_texture();
+        } else {
+          render_save_screen();
+          if (renderer != nullptr) {
+            SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
+            SDL_RenderSetLogicalSize(renderer, width, height);
+          }
         }
         if (const auto* selected = save_state.selected_slot(); selected != nullptr) {
           std::printf("dao-game: selected save -> %s\n", selected->label.c_str());
@@ -3014,6 +3274,7 @@ int main(int argc, char** argv) {
         std::chrono::duration<double>(animation_now - last_anim_time).count();
     last_anim_time = animation_now;
     animation_dt = std::clamp(animation_dt, 0.0, 0.1);
+    update_save_rollovers(animation_dt);
     if (screen == Screen::Menu) {
       if (use_vulkan_menu && menu_overlay.ready()) {
         const auto& quads = title.build_frame(animation_dt, width, height);
@@ -3031,6 +3292,10 @@ int main(int argc, char** argv) {
         SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
         SDL_RenderPresent(renderer);
       }
+    } else if (screen == Screen::SaveSelect && use_vulkan_menu && menu_overlay.ready()) {
+      build_save_frame_quads();
+      menu_overlay.set_aspect_override(static_cast<float>(width) / height);
+      menu_overlay.present_quads(window, save_frame_quads, width, height, true);
     } else if (screen == Screen::Options && use_vulkan_menu && menu_overlay.ready()) {
       // Keep the animated main-menu backdrop advancing behind the Options
       // overlay and present every frame, so the menu keeps running at the
@@ -3100,6 +3365,14 @@ int main(int argc, char** argv) {
     if (screen == Screen::Menu) {
       title.build_frame(0.0, width, height);
       title.compose_cpu(save_canvas, width, height);
+    } else if (screen == Screen::SaveSelect) {
+      if (use_vulkan_menu && menu_overlay.ready()) {
+        update_save_stage_texture();
+        build_save_frame_quads();
+        compose_display_quads(save_frame_quads, save_canvas, width, height);
+      } else {
+        render_save_screen();
+      }
     } else if (screen == Screen::Options && use_vulkan_menu) {
       if (!options_quads.empty()) {
         build_options_frame(0.0);

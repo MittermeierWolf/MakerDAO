@@ -249,10 +249,13 @@ void draw_line(std::vector<std::uint8_t>& canvas, int width, int height, int x0,
 }
 
 void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int dst_x, int dst_y,
-                int dst_w, int dst_h, const std::uint8_t* source, int source_w, int source_h) {
-  if (source == nullptr || source_w <= 0 || source_h <= 0 || dst_w <= 0 || dst_h <= 0) {
+                int dst_w, int dst_h, const std::uint8_t* source, int source_w, int source_h,
+                double opacity = 1.0) {
+  if (source == nullptr || source_w <= 0 || source_h <= 0 || dst_w <= 0 || dst_h <= 0 ||
+      opacity <= 0.0) {
     return;
   }
+  opacity = std::min(1.0, opacity);
   if (dst_w == source_w && dst_h == source_h) {
     for (int y = 0; y < dst_h; ++y) {
       const int target_y = dst_y + y;
@@ -272,20 +275,23 @@ void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int ds
           continue;
         }
         std::uint8_t* dp = target_row + static_cast<std::size_t>(x) * 4;
-        if (a == 255) {
+        if (a == 255 && opacity >= 0.999) {
           dp[0] = sp[0];
           dp[1] = sp[1];
           dp[2] = sp[2];
           dp[3] = 255;
           continue;
         }
-        const double sa = a / 255.0;
+        const double sa = a / 255.0 * opacity;
+        if (sa <= 0.0) {
+          continue;
+        }
         const double da = dp[3] / 255.0;
         if (da <= 0.0) {
           dp[0] = sp[0];
           dp[1] = sp[1];
           dp[2] = sp[2];
-          dp[3] = a;
+          dp[3] = static_cast<std::uint8_t>(std::clamp(sa * 255.0, 0.0, 255.0) + 0.5);
           continue;
         }
         if (da >= 1.0) {
@@ -332,7 +338,7 @@ void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int ds
         const double bottom = sample(x0, y1, channel) * (1.0 - fx) + sample(x1, y1, channel) * fx;
         channels[channel] = top * (1.0 - fy) + bottom * fy;
       }
-      const double alpha = channels[3] / 255.0;
+      const double alpha = channels[3] / 255.0 * opacity;
       if (alpha <= 0.001) {
         continue;
       }
@@ -459,6 +465,47 @@ struct SaveMenuRenderer::Impl {
   double font_scale = 1.0;
   bool art_ready = false;
 
+  struct ScreenshotCache {
+    int width = 0;
+    int height = 0;
+    std::vector<std::uint8_t> rgba;
+    bool valid = false;
+  };
+  mutable std::map<std::string, ScreenshotCache> screenshots;
+
+  // Persistent GPU copies of the baked art for layered main-menu presentation
+  // and in-game hover quads (same role as OptionsImage::ensure_gpu()).
+  mutable bool gpu_ready = false;
+  mutable render::Texture background_gpu;
+  mutable render::Texture highlight_gpu;
+  mutable render::Texture button_gpu;
+  mutable render::Texture button_hover_gpu;
+  mutable render::Texture split_gpu;
+  mutable render::Texture split_hover_gpu;
+
+  void ensure_gpu() const {
+    if (gpu_ready) {
+      return;
+    }
+    const auto copy_image = [](const SaveMenuImage& image, render::Texture& texture) {
+      if (!image.valid()) {
+        return;
+      }
+      texture.width = image.width;
+      texture.height = image.height;
+      texture.rgba = image.rgba;
+      texture.mipmaps = false;
+      ++texture.revision;
+    };
+    copy_image(art.background, background_gpu);
+    copy_image(art.highlight, highlight_gpu);
+    copy_image(art.button, button_gpu);
+    copy_image(art.button_hover, button_hover_gpu);
+    copy_image(art.split, split_gpu);
+    copy_image(art.split_hover, split_hover_gpu);
+    gpu_ready = true;
+  }
+
   void ensure_font_scale(double scale) {
     if (!(scale > 0.0)) {
       scale = 1.0;
@@ -476,7 +523,15 @@ struct SaveMenuRenderer::Impl {
   }
 };
 
+void SaveMenuState::reset_hover() {
+  hover_button = -1;
+  hover_row = -1;
+  button_rollover.fill(0.0);
+  row_rollover.fill(0.0);
+}
+
 void SaveMenuState::populate(const std::vector<dao::content::SaveSlotInfo>& slots) {
+  reset_hover();
   groups.clear();
   character_index = 0;
   selected = 0;
@@ -570,6 +625,7 @@ void SaveMenuState::populate_for_save(const std::vector<dao::content::SaveSlotIn
                                       const std::string& area_name,
                                       std::uint32_t time_played) {
   mode = SaveMenuMode::Save;
+  reset_hover();
   groups.clear();
   character_index = 0;
   selected = 0;
@@ -698,7 +754,8 @@ void SaveMenuRenderer::render(
     std::vector<std::uint8_t>& canvas, int width, int height, const SaveMenuState& state,
     const std::function<std::string(std::uint32_t, std::string_view)>& localize,
     const std::vector<std::uint8_t>* backdrop, int backdrop_width,
-    int backdrop_height, bool overlay) const {
+    int backdrop_height, bool overlay, bool stage_only, double forced_scale,
+    bool include_hover) const {
   if (impl_ == nullptr || canvas.size() < static_cast<std::size_t>(width) * height * 4) {
     return;
   }
@@ -714,44 +771,53 @@ void SaveMenuRenderer::render(
   const std::uint8_t* source = nullptr;
   int source_w = 0;
   int source_h = 0;
-  if (overlay) {
-    fill_black_scrim(canvas, width, height, 185);
-  } else if (backdrop != nullptr && !backdrop->empty() && backdrop_width > 0 &&
-             backdrop_height > 0) {
-    source = backdrop->data();
-    source_w = backdrop_width;
-    source_h = backdrop_height;
-  } else if (impl_->art.background.valid()) {
-    source = impl_->art.background.rgba.data();
-    source_w = impl_->art.background.width;
-    source_h = impl_->art.background.height;
-  }
-  if (!overlay && source != nullptr) {
-    blit_image(canvas, width, height, 0, 0, width, height, source, source_w, source_h);
-    // TempBackground2_mc covers the backdrop with a heavy dark scrim; the
-    // retail Load Game shot is almost black around the interface.
-    for (std::size_t i = 0; i + 3 < canvas.size(); i += 4) {
-      for (int channel = 0; channel < 3; ++channel) {
-        canvas[i + channel] =
-            static_cast<std::uint8_t>(canvas[i + channel] * 0.30);
-      }
-      canvas[i + 3] = 255;
+  if (!stage_only) {
+    if (overlay) {
+      fill_black_scrim(canvas, width, height, 185);
+    } else if (backdrop != nullptr && !backdrop->empty() && backdrop_width > 0 &&
+               backdrop_height > 0) {
+      source = backdrop->data();
+      source_w = backdrop_width;
+      source_h = backdrop_height;
+    } else if (impl_->art.background.valid()) {
+      source = impl_->art.background.rgba.data();
+      source_w = impl_->art.background.width;
+      source_h = impl_->art.background.height;
     }
-  } else if (!overlay) {
-    std::fill(canvas.begin(), canvas.end(), std::uint8_t{0});
-    for (std::size_t i = 0; i + 3 < canvas.size(); i += 4) {
-      canvas[i] = 18;
-      canvas[i + 1] = 11;
-      canvas[i + 2] = 6;
-      canvas[i + 3] = 255;
+    if (!overlay && source != nullptr) {
+      blit_image(canvas, width, height, 0, 0, width, height, source, source_w, source_h);
+      // TempBackground2_mc covers the backdrop with a heavy dark scrim; the
+      // retail Load Game shot is almost black around the interface.
+      for (std::size_t i = 0; i + 3 < canvas.size(); i += 4) {
+        for (int channel = 0; channel < 3; ++channel) {
+          canvas[i + channel] =
+              static_cast<std::uint8_t>(canvas[i + channel] * 0.30);
+        }
+        canvas[i + 3] = 255;
+      }
+    } else if (!overlay) {
+      std::fill(canvas.begin(), canvas.end(), std::uint8_t{0});
+      for (std::size_t i = 0; i + 3 < canvas.size(); i += 4) {
+        canvas[i] = 18;
+        canvas[i + 1] = 11;
+        canvas[i + 2] = 6;
+        canvas[i + 3] = 255;
+      }
     }
   }
 
   // The Scaleform movie is 1024x768 centred at native size in 1920x1080 (and
   // scales by the same safe-area factor on other 16:9 targets).
-  const double scale = std::min(width / 1920.0, height / 1080.0);
-  const int origin_x = static_cast<int>(std::lround((width - kStageWidth * scale) / 2.0));
-  const int origin_y = static_cast<int>(std::lround((height - kStageHeight * scale) / 2.0));
+  const double scale = forced_scale > 0.0 ? forced_scale
+                                         : std::min(width / 1920.0, height / 1080.0);
+  const int origin_x =
+      stage_only || forced_scale > 0.0
+          ? 0
+          : static_cast<int>(std::lround((width - kStageWidth * scale) / 2.0));
+  const int origin_y =
+      stage_only || forced_scale > 0.0
+          ? 0
+          : static_cast<int>(std::lround((height - kStageHeight * scale) / 2.0));
   impl_->ensure_font_scale(scale);
   const auto px = [&](double x) { return origin_x + static_cast<int>(std::lround(x * scale)); };
   const auto py = [&](double y) { return origin_y + static_cast<int>(std::lround(y * scale)); };
@@ -791,6 +857,16 @@ void SaveMenuRenderer::render(
         blit_image(canvas, width, height, px(kListX), py(row_y + 1), ps(kListWidth),
                    ps(save_layout::kRowHighlightHeight), impl_->art.highlight.rgba.data(), impl_->art.highlight.width,
                    impl_->art.highlight.height);
+      } else if (include_hover && !selected && state.hover_row == row &&
+                 impl_->art.highlight.valid()) {
+        const double progress =
+            std::clamp(state.row_rollover[static_cast<std::size_t>(row)], 0.0, 1.0);
+        if (progress > 0.001) {
+          blit_image(canvas, width, height, px(kListX), py(row_y + 1), ps(kListWidth),
+                     ps(save_layout::kRowHighlightHeight), impl_->art.highlight.rgba.data(),
+                     impl_->art.highlight.width, impl_->art.highlight.height,
+                     0.55 * progress);
+        }
       }
       if (impl_->button_face) {
         const std::string label =
@@ -824,7 +900,26 @@ void SaveMenuRenderer::render(
   int shot_source_h = 0;
   std::optional<std::vector<std::uint8_t>> screenshot;
   if (selected != nullptr) {
-    screenshot = read_screenshot(selected->screenshot_path, shot_source_w, shot_source_h);
+    const std::string cache_key = selected->screenshot_path.string();
+    if (!selected->screenshot_path.empty() && !cache_key.empty()) {
+      auto found = impl_->screenshots.find(cache_key);
+      if (found == impl_->screenshots.end()) {
+        auto decoded = read_screenshot(selected->screenshot_path, shot_source_w, shot_source_h);
+        Impl::ScreenshotCache entry;
+        entry.width = shot_source_w;
+        entry.height = shot_source_h;
+        entry.valid = decoded.has_value();
+        if (decoded.has_value()) {
+          entry.rgba = std::move(*decoded);
+        }
+        found = impl_->screenshots.emplace(cache_key, std::move(entry)).first;
+      }
+      if (found != impl_->screenshots.end() && found->second.valid) {
+        shot_source_w = found->second.width;
+        shot_source_h = found->second.height;
+        screenshot = found->second.rgba;
+      }
+    }
   }
   if (screenshot.has_value()) {
     blit_image(canvas, width, height, shot_x, shot_y, shot_w, shot_h, screenshot->data(),
@@ -918,7 +1013,8 @@ void SaveMenuRenderer::render(
 
   // ButtonGroup geometry from the movie's button rollover shapes.
   const auto draw_button = [&](double x, double y, double w, double h,
-                               const SaveMenuImage& image, const std::string& label,
+                               const SaveMenuImage& image, const SaveMenuImage& hover_image,
+                               int button_id, const std::string& label,
                                const std::uint8_t* colour, bool dimmed = false) {
     if (image.valid()) {
       blit_image(canvas, width, height, px(x), py(y), ps(w), ps(h), image.rgba.data(),
@@ -927,6 +1023,14 @@ void SaveMenuRenderer::render(
       fill_rect(canvas, width, height, px(x), py(y), ps(w), ps(h), kButtonFill);
       draw_line(canvas, width, height, px(x), py(y), px(x + w), py(y), kGoldSoft);
       draw_line(canvas, width, height, px(x), py(y + h), px(x + w), py(y + h), kGoldSoft);
+    }
+    if (include_hover && hover_image.valid() && button_id >= 0) {
+      const double progress =
+          std::clamp(state.button_rollover[static_cast<std::size_t>(button_id)], 0.0, 1.0);
+      if (progress > 0.001) {
+        blit_image(canvas, width, height, px(x), py(y), ps(w), ps(h),
+                   hover_image.rgba.data(), hover_image.width, hover_image.height, progress);
+      }
     }
     if (dimmed) {
       fill_rect(canvas, width, height, px(x), py(y), ps(w), ps(h), kButtonDim);
@@ -942,20 +1046,145 @@ void SaveMenuRenderer::render(
   };
   if (!save_mode) {
     // SelectHeroButton_mc (92,619) 400x51.
-    draw_button(92, 619, 400, 51, impl_->art.button,
+    draw_button(92, 619, 400, 51, impl_->art.button, impl_->art.button_hover,
+                static_cast<int>(SaveMenuButton::SwitchCharacter),
                 text(336195, "Switch Character") + " ...", kGold);
   }
   // SaveButton_mc clip origin (601,622)/LoadButton (600,622), rollover art
   // shape 221 placed at (-67,-3) -> Save (534,619), Load (533,619).
   draw_button(save_mode ? 534 : 533, 619, 400, 51, impl_->art.button,
+              impl_->art.button_hover, static_cast<int>(SaveMenuButton::Primary),
               save_mode ? text(336194, "Save Game") : text(169422, "Load Game"), kGold);
   const bool empty_load = !save_mode && (slots == nullptr || slots->empty());
   const bool delete_enabled =
       !(save_mode && selected != nullptr && selected->is_new_save) && !empty_load;
   // DeleteButton (485,655) and CloseButton (725,655), shape 228 257x46.
-  draw_button(485, 655, 256, 46, impl_->art.split, text(336200, "Delete Save"),
+  draw_button(485, 655, 256, 46, impl_->art.split, impl_->art.split_hover,
+              static_cast<int>(SaveMenuButton::Delete), text(336200, "Delete Save"),
               delete_enabled ? kGold : kGoldDim, !delete_enabled);
-  draw_button(725, 655, 256, 46, impl_->art.split, text(325484, "Cancel"), kGold);
+  draw_button(725, 655, 256, 46, impl_->art.split, impl_->art.split_hover,
+              static_cast<int>(SaveMenuButton::Cancel), text(325484, "Cancel"), kGold);
+}
+
+void SaveMenuRenderer::render_overlay(
+    std::vector<std::uint8_t>& canvas, int width, int height, const SaveMenuState& state,
+    const std::function<std::string(std::uint32_t, std::string_view)>& localize, double scale,
+    bool include_hover) const {
+  if (width <= 0 || height <= 0 ||
+      canvas.size() < static_cast<std::size_t>(width) * height * 4) {
+    return;
+  }
+  std::fill(canvas.begin(),
+            canvas.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(width) *
+                                                         height * 4),
+            static_cast<std::uint8_t>(0));
+  render(canvas, width, height, state, localize, nullptr, 0, 0, true, true, scale,
+         include_hover);
+}
+
+void SaveMenuRenderer::prewarm(int width, int height) const {
+  if (impl_ == nullptr || width <= 0 || height <= 0) {
+    return;
+  }
+  impl_->ensure_font_scale(std::min(width / 1920.0, height / 1080.0));
+}
+
+int SaveMenuRenderer::button_at(const SaveMenuState& state, double sx, double sy) const {
+  using namespace dao::ui::save_layout;
+  const bool save_mode = state.mode == SaveMenuMode::Save;
+  const SaveMenuGroup* group = state.group();
+  const std::size_t count = group != nullptr ? group->slots.size() : 0;
+  const SaveMenuSlot* selected = state.selected_slot();
+  const bool empty_load = !save_mode && count == 0;
+  const bool delete_enabled =
+      !(save_mode && selected != nullptr && selected->is_new_save) && !empty_load;
+  if (!save_mode && kSwitchCharacterButton.contains(sx, sy)) {
+    return static_cast<int>(SaveMenuButton::SwitchCharacter);
+  }
+  if ((save_mode ? kPrimarySaveButton : kPrimaryLoadButton).contains(sx, sy)) {
+    return static_cast<int>(SaveMenuButton::Primary);
+  }
+  if (delete_enabled && kDeleteButton.contains(sx, sy)) {
+    return static_cast<int>(SaveMenuButton::Delete);
+  }
+  if (kCancelButton.contains(sx, sy)) {
+    return static_cast<int>(SaveMenuButton::Cancel);
+  }
+  return -1;
+}
+
+int SaveMenuRenderer::hover_row_at(const SaveMenuState& state, double sx, double sy) const {
+  if (sx < save_layout::kListX || sx > save_layout::kListX + save_layout::kListWidth ||
+      sy < save_layout::kListY || sy > save_layout::kListY + save_layout::kListHeight) {
+    return -1;
+  }
+  const SaveMenuGroup* group = state.group();
+  const std::size_t count = group != nullptr ? group->slots.size() : 0;
+  if (count == 0) {
+    return -1;
+  }
+  std::size_t first_row = 0;
+  if (state.selected >= static_cast<std::size_t>(save_layout::kVisibleRows)) {
+    first_row = state.selected - save_layout::kVisibleRows + 1;
+  }
+  const int row =
+      static_cast<int>(std::floor((sy - save_layout::kListY) / save_layout::kRowStride));
+  if (row < 0 || row >= save_layout::kVisibleRows ||
+      first_row + static_cast<std::size_t>(row) >= count) {
+    return -1;
+  }
+  return row;
+}
+
+const render::Texture* SaveMenuRenderer::background_texture() const {
+  if (impl_ == nullptr) {
+    return nullptr;
+  }
+  impl_->ensure_gpu();
+  return impl_->background_gpu.width > 0 ? &impl_->background_gpu : nullptr;
+}
+
+const render::Texture* SaveMenuRenderer::highlight_texture() const {
+  if (impl_ == nullptr) {
+    return nullptr;
+  }
+  impl_->ensure_gpu();
+  return impl_->highlight_gpu.width > 0 ? &impl_->highlight_gpu : nullptr;
+}
+
+const render::Texture* SaveMenuRenderer::hover_button_texture(int button) const {
+  if (impl_ == nullptr) {
+    return nullptr;
+  }
+  impl_->ensure_gpu();
+  const auto valid = [](const render::Texture& texture) {
+    return texture.width > 0 && texture.height > 0 && !texture.rgba.empty();
+  };
+  if (button == static_cast<int>(SaveMenuButton::SwitchCharacter) ||
+      button == static_cast<int>(SaveMenuButton::Primary)) {
+    return valid(impl_->button_hover_gpu) ? &impl_->button_hover_gpu : nullptr;
+  }
+  if (button == static_cast<int>(SaveMenuButton::Delete) ||
+      button == static_cast<int>(SaveMenuButton::Cancel)) {
+    return valid(impl_->split_hover_gpu) ? &impl_->split_hover_gpu : nullptr;
+  }
+  return nullptr;
+}
+
+std::vector<const render::Texture*> SaveMenuRenderer::preload_textures() const {
+  std::vector<const render::Texture*> textures;
+  if (impl_ == nullptr) {
+    return textures;
+  }
+  impl_->ensure_gpu();
+  for (const render::Texture* texture : {&impl_->background_gpu, &impl_->highlight_gpu,
+                                         &impl_->button_gpu, &impl_->button_hover_gpu,
+                                         &impl_->split_gpu, &impl_->split_hover_gpu}) {
+    if (texture->width > 0 && texture->height > 0 && !texture->rgba.empty()) {
+      textures.push_back(texture);
+    }
+  }
+  return textures;
 }
 
 }  // namespace dao::ui

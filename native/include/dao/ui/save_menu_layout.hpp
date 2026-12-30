@@ -54,4 +54,31 @@ inline constexpr Rect kDeleteButton{496.0, 664.4, 236.0, 27.6};
 inline constexpr Rect kCancelButton{735.0, 664.4, 236.0, 27.6};
 inline constexpr Rect kSwitchCharacterButton{101.0, 631.4, 382.0, 27.6};
 
+// Painted button rectangles (hover art overlays are placed at these bounds).
+inline constexpr Rect kSwitchCharacterDrawRect{92.0, 619.0, 400.0, 51.0};
+inline constexpr Rect kLoadDrawRect{533.0, 619.0, 400.0, 51.0};
+inline constexpr Rect kSaveDrawRect{534.0, 619.0, 400.0, 51.0};
+inline constexpr Rect kDeleteDrawRect{485.0, 655.0, 256.0, 46.0};
+inline constexpr Rect kCancelDrawRect{725.0, 655.0, 256.0, 46.0};
+
+inline constexpr Rect save_button_draw_rect(bool save_mode, int button) {
+  switch (button) {
+    case 0:
+      return kSwitchCharacterDrawRect;
+    case 1:
+      return save_mode ? kSaveDrawRect : kLoadDrawRect;
+    case 2:
+      return kDeleteDrawRect;
+    case 3:
+      return kCancelDrawRect;
+    default:
+      return Rect{};
+  }
+}
+
+inline constexpr Rect save_row_hover_rect(int visible_row) {
+  return Rect{kListX, kListY + visible_row * kRowStride + 1.0, kListWidth,
+              kRowHighlightHeight};
+}
+
 }  // namespace dao::ui::save_layout

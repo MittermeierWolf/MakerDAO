@@ -1731,6 +1731,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       // presenting mode alike.
       const std::filesystem::path menu_art = menu_art_directory();
       dao::ui::SaveMenuRenderer save_menu_renderer(menu_art);
+      save_menu_renderer.prewarm(width, height);
       dao::ui::GameMenuRenderer game_menu_renderer(menu_art);
       dao::ui::SaveMenuState save_menu_state;
       dao::ui::GameMenuState game_menu;
@@ -1748,6 +1749,39 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       ui_texture.height = height;
       ui_texture.rgba = ui_canvas;
       ui_texture.mipmaps = false;
+      dao::render::Texture ui_white_texture;
+      ui_white_texture.width = 1;
+      ui_white_texture.height = 1;
+      ui_white_texture.rgba = {255, 255, 255, 255};
+      ui_white_texture.mipmaps = false;
+      // Pause-plaque GPU layers: the plaque art is already a small texture;
+      // the label-only layer is rendered once at stage resolution so hover
+      // RollOver never recomposites the full 4K overlay.
+      dao::render::Texture ui_pause_normal_texture;
+      dao::render::Texture ui_pause_focus_texture;
+      dao::render::Texture ui_pause_labels_texture;
+      if (const auto* image = game_menu_renderer.pause_button_normal_image()) {
+        ui_pause_normal_texture.width = image->width;
+        ui_pause_normal_texture.height = image->height;
+        ui_pause_normal_texture.rgba = image->rgba;
+        ui_pause_normal_texture.mipmaps = true;
+      }
+      if (const auto* image = game_menu_renderer.pause_button_focus_image()) {
+        ui_pause_focus_texture.width = image->width;
+        ui_pause_focus_texture.height = image->height;
+        ui_pause_focus_texture.rgba = image->rgba;
+        ui_pause_focus_texture.mipmaps = true;
+      }
+      {
+        const double ui_stage_scale = std::min(width / 1920.0, height / 1080.0);
+        const int label_w = std::max(1, static_cast<int>(std::lround(1024.0 * ui_stage_scale)));
+        const int label_h = std::max(1, static_cast<int>(std::lround(768.0 * ui_stage_scale)));
+        ui_pause_labels_texture.width = label_w;
+        ui_pause_labels_texture.height = label_h;
+        ui_pause_labels_texture.mipmaps = false;
+        game_menu_renderer.render_pause_labels(ui_pause_labels_texture.rgba, label_w, label_h,
+                                                game_menu, {});
+      }
       bool ui_texture_ready = false;
       dao::render::MeshData ui_mesh;
       {
@@ -1803,6 +1837,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           .width = width,
           .height = height,
           .ui_mesh = ui_mesh,
+          .ui_white_texture = ui_white_texture,
+          .ui_pause_normal_texture = ui_pause_normal_texture,
+          .ui_pause_focus_texture = ui_pause_focus_texture,
+          .ui_pause_labels_texture = ui_pause_labels_texture,
           .backend = backend,
           .load_texts = [&]() -> const TalkTexts& { return load_texts(); },
       };

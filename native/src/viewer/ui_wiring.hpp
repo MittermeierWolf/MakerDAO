@@ -35,8 +35,14 @@ struct UiWiringState {
   int width = 0;
   int height = 0;
   dao::render::MeshData& ui_mesh;
+  dao::render::Texture& ui_white_texture;
+  dao::render::Texture& ui_pause_normal_texture;
+  dao::render::Texture& ui_pause_focus_texture;
+  dao::render::Texture& ui_pause_labels_texture;
   dao::render::Backend& backend;
   std::function<const TalkTexts&()> load_texts;
+  /// Persistent per-frame hover quad meshes (must outlive resolve()).
+  std::vector<dao::render::MeshData> ui_quad_meshes;
 };
 
 void ui_reset_menu_input(UiWiringState& state);

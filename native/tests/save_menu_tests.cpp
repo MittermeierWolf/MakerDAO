@@ -113,6 +113,40 @@ int main() {
     CHECK_MSG(save_state.group() != nullptr && save_state.group()->folder == "Aedan",
           "save mode does not switch character");
 
+    // Hover state, hit-testing and reset-on-populate (GPU hover quads rely on
+    // these shared rectangles/ids matching the CPU renderer).
+    state.hover_button = 1;
+    state.hover_row = 2;
+    state.button_rollover[1] = 0.75;
+    state.row_rollover[2] = 0.5;
+    state.reset_hover();
+    CHECK_MSG(state.hover_button == -1 && state.hover_row == -1 &&
+                  state.button_rollover[1] == 0.0 && state.row_rollover[2] == 0.0,
+              "reset_hover clears hover targets and rollover progress");
+    dao::ui::SaveMenuRenderer empty_renderer(std::filesystem::path{});
+    using namespace dao::ui::save_layout;
+    CHECK_MSG(empty_renderer.hover_row_at(state, kListX + 10.0,
+                                          kListY + kRowStride + 4.0) == 1,
+              "hover_row_at maps the list area to the visible row");
+    CHECK_MSG(empty_renderer.hover_row_at(state, kListX + 10.0, kListY - 4.0) == -1,
+              "hover_row_at rejects the area above the list");
+    CHECK_MSG(empty_renderer.button_at(state, kPrimaryLoadButton.x + 5.0,
+                                       kPrimaryLoadButton.y + 5.0) ==
+                  static_cast<int>(dao::ui::SaveMenuButton::Primary),
+              "button_at finds the primary Load button");
+    CHECK_MSG(empty_renderer.button_at(state, kCancelButton.x + 5.0, kCancelButton.y + 5.0) ==
+                  static_cast<int>(dao::ui::SaveMenuButton::Cancel),
+              "button_at finds Cancel");
+    CHECK_MSG(empty_renderer.button_at(save_state, kSwitchCharacterButton.x + 5.0,
+                                       kSwitchCharacterButton.y + 5.0) == -1,
+              "save mode has no Switch Character button");
+    save_state.hover_button = 0;
+    save_state.hover_row = 1;
+    save_state.populate_for_save({auto_slot, quick_slot, hero_slot}, "Aedan", "Aedan",
+                                 "Castle Cousland", 867);
+    CHECK_MSG(save_state.hover_button == -1 && save_state.hover_row == -1,
+              "populate clears hover state");
+
     std::filesystem::remove_all(root, error);
   });
 }
