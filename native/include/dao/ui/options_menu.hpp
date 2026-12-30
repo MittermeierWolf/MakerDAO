@@ -10,6 +10,8 @@
 #include <string_view>
 #include <vector>
 
+#include "dao/render/render.hpp"
+
 namespace dao::ui {
 
 /// The five tab scenes of optionsmenu.gfx (Game, Controls, Audio, Video, Online).
@@ -178,7 +180,28 @@ struct OptionsMenuRenderer {
       const OptionsMenuState& state,
       const std::function<std::string(std::uint32_t, std::string_view)>& localize,
       const std::vector<std::uint8_t>* backdrop = nullptr, int backdrop_width = 0,
-      int backdrop_height = 0) const;
+      int backdrop_height = 0, bool overlay_only = false,
+      double forced_scale = 0.0) const;
+
+  /// Draws only the dynamic Options widgets (labels, ticks, sliders, picker
+  /// list, key-binding list) into a transparent straight-alpha layer of
+  /// ``width`` x ``height`` pixels at output scale ``scale``. The GPU menu
+  /// presenter composites this layer over cached backdrop and base-art quads,
+  /// so tab switches never recomposite or upload a full 4K frame.
+  void render_overlay(
+      std::vector<std::uint8_t>& canvas, int width, int height,
+      const OptionsMenuState& state,
+      const std::function<std::string(std::uint32_t, std::string_view)>& localize,
+      double scale) const;
+
+  /// GPU storage for a tab's base artwork (2048x1536 straight-alpha chrome).
+  [[nodiscard]] const render::Texture* base_texture(OptionsTab tab) const;
+
+  /// Ensures base artwork has GPU Texture storage for one-time pre-upload.
+  [[nodiscard]] std::vector<const render::Texture*> preload_textures() const;
+
+  /// Builds the FreeType atlases for the given output size ahead of time.
+  void prewarm(int width, int height) const;
 
   [[nodiscard]] int tab_at(double sx, double sy) const;
   /// 0 OK, 1 Cancel, 2 Restore Defaults, -1 none.

@@ -205,6 +205,7 @@ class VulkanBackend final : public Backend {
                                             const Texture* specular_mask);
   [[nodiscard]] const MeshSlot& mesh_slot(const MeshData& mesh);
   void mark_dynamic(const MeshData& mesh) override;
+  void preload_texture(const Texture& texture) override;
 
   VkInstance instance_ = VK_NULL_HANDLE;
   VkPhysicalDevice physical_ = VK_NULL_HANDLE;
@@ -1985,6 +1986,12 @@ void VulkanBackend::destroy_targets() {
 }
 
 void VulkanBackend::mark_dynamic(const MeshData& mesh) { dynamic_meshes_.insert(&mesh); }
+
+void VulkanBackend::preload_texture(const Texture& texture) {
+  if (ensure_image(&texture) == VK_NULL_HANDLE) {
+    return;
+  }
+}
 
 const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
   // Mesh buffers survive across frames: re-uploading a whole level every frame

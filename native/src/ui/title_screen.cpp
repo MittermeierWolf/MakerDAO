@@ -872,7 +872,8 @@ const std::vector<TitleQuad>& TitleScreen::build_frame(double dt, int width, int
   return quads;
 }
 
-void TitleScreen::compose_cpu(std::vector<std::uint8_t>& rgba, int width, int height) const {
+void compose_display_quads(const std::vector<DisplayQuad>& quads,
+                           std::vector<std::uint8_t>& rgba, int width, int height) {
   const std::size_t bytes = static_cast<std::size_t>(width) * height * 4;
   if (rgba.size() < bytes) rgba.resize(bytes);
   for (std::size_t index = 0; index < bytes; index += 4) {
@@ -881,7 +882,7 @@ void TitleScreen::compose_cpu(std::vector<std::uint8_t>& rgba, int width, int he
     rgba[index + 2] = 0;
     rgba[index + 3] = 255;
   }
-  for (const TitleQuad& quad : impl_->quads) {
+  for (const DisplayQuad& quad : quads) {
     if (quad.texture == nullptr) continue;
     const auto* texture = quad.texture;
     const float ax = quad.corners[1][0] - quad.corners[0][0];
@@ -919,11 +920,17 @@ void TitleScreen::compose_cpu(std::vector<std::uint8_t>& rgba, int width, int he
                          t * (quad.uv[2][1] - quad.uv[0][1]);
         const Sample source = sample_texture(*texture, u, v);
         const auto offset = (static_cast<std::size_t>(y) * width + x) * 4;
+        const std::uint8_t tinted_r = static_cast<std::uint8_t>(std::clamp(
+            std::lround(source.r * quad.tint[0]), 0L, 255L));
+        const std::uint8_t tinted_g = static_cast<std::uint8_t>(std::clamp(
+            std::lround(source.g * quad.tint[1]), 0L, 255L));
+        const std::uint8_t tinted_b = static_cast<std::uint8_t>(std::clamp(
+            std::lround(source.b * quad.tint[2]), 0L, 255L));
         if (quad.multiply) {
           const float amount = std::clamp(quad.alpha, 0.0F, 1.0F);
-          const float factor_r = 1.0F - amount * (1.0F - source.r / 255.0F);
-          const float factor_g = 1.0F - amount * (1.0F - source.g / 255.0F);
-          const float factor_b = 1.0F - amount * (1.0F - source.b / 255.0F);
+          const float factor_r = 1.0F - amount * (1.0F - tinted_r / 255.0F);
+          const float factor_g = 1.0F - amount * (1.0F - tinted_g / 255.0F);
+          const float factor_b = 1.0F - amount * (1.0F - tinted_b / 255.0F);
           rgba[offset] = static_cast<std::uint8_t>(
               std::clamp(std::lround(rgba[offset] * factor_r), 0L, 255L));
           rgba[offset + 1] = static_cast<std::uint8_t>(
@@ -937,16 +944,19 @@ void TitleScreen::compose_cpu(std::vector<std::uint8_t>& rgba, int width, int he
           if (alpha <= 0.001F) continue;
           const float inverse = 1.0F - alpha;
           rgba[offset] = static_cast<std::uint8_t>(std::clamp(
-              std::lround(source.r * alpha + rgba[offset] * inverse), 0L, 255L));
+              std::lround(tinted_r * alpha + rgba[offset] * inverse), 0L, 255L));
           rgba[offset + 1] = static_cast<std::uint8_t>(std::clamp(
-              std::lround(source.g * alpha + rgba[offset + 1] * inverse), 0L, 255L));
+              std::lround(tinted_g * alpha + rgba[offset + 1] * inverse), 0L, 255L));
           rgba[offset + 2] = static_cast<std::uint8_t>(std::clamp(
-              std::lround(source.b * alpha + rgba[offset + 2] * inverse), 0L, 255L));
+              std::lround(tinted_b * alpha + rgba[offset + 2] * inverse), 0L, 255L));
           rgba[offset + 3] = 255;
         }
       }
     }
   }
+}
+void TitleScreen::compose_cpu(std::vector<std::uint8_t>& rgba, int width, int height) const {
+  compose_display_quads(impl_->quads, rgba, width, height);
 }
 
 }  // namespace dao::ui

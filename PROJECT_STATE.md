@@ -403,7 +403,12 @@ oracle/native 1024×768 settled RMSE 0.024, dummy-audio dump non-silent
 (peak 21101). Follow-up: Esc during the boot movies now skips to the settled
 main menu (window close still exits); Options/tab stalls were removed by
 caching the settled backdrop rendered once in the background (the old inline
-4K CPU recomposite took 2.47 s per render).
+4K CPU recomposite took 2.47 s per render). Phase 129 then removed the
+remaining per-tab frametime spikes: Options is composed as three Vulkan quads
+(darkened backdrop, tab chrome base, pre-cached dynamic widget layer) with all
+five layers prewarmed, so a tab click costs ~1 ms cache lookup, ~2.4 ms overlay
+upload and ~2.4 ms draw at 4K; see
+`docs/native/phase-129-options-gpu-layers.md`.
 
 ## Previous change — audio playback (phase 127)
 

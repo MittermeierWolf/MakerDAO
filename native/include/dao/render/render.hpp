@@ -216,6 +216,10 @@ class Backend {
   /// caching backend must re-upload it instead of trusting its contents.
   virtual void mark_dynamic(const MeshData& mesh) { static_cast<void>(mesh); }
 
+  /// Pre-upload an immutable texture without drawing it (used to move UI tab
+  /// artwork uploads out of interactive tab-switch frames).
+  virtual void preload_texture(const Texture& texture) { static_cast<void>(texture); }
+
   /// Apply display/post-processing settings (Video options). Backends that do
   /// not implement the chain ignore this; Vulkan applies it on the next frame.
   virtual void set_render_settings(const RenderSettings& settings) {

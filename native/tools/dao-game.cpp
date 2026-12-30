@@ -28,6 +28,7 @@
 #include "viewer/audio.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -908,6 +909,19 @@ class VulkanOverlay {
 #endif
   }
 
+  void preload_textures(const std::vector<const dao::render::Texture*>& textures) {
+#if defined(DAO_HAS_VULKAN)
+    if (backend_ == nullptr) return;
+    for (const auto* texture : textures) {
+      if (texture != nullptr) {
+        backend_->preload_texture(*texture);
+      }
+    }
+#else
+    static_cast<void>(textures);
+#endif
+  }
+
   bool present_quads(SDL_Window* window, const std::vector<dao::ui::TitleQuad>& quads,
                      int content_width, int content_height, bool letterbox) {
 #if defined(DAO_HAS_VULKAN)
@@ -972,9 +986,9 @@ class VulkanOverlay {
       item.lit = false;
       item.blend = quad.multiply ? dao::render::Blend::Multiply : dao::render::Blend::Alpha;
       item.depth_test = false;
-      item.tint[0] = 1.0F;
-      item.tint[1] = 1.0F;
-      item.tint[2] = 1.0F;
+      item.tint[0] = quad.tint[0];
+      item.tint[1] = quad.tint[1];
+      item.tint[2] = quad.tint[2];
       item.tint[3] = 1.0F;
       item.colour = {255, 255, 255,
                      static_cast<std::uint8_t>(std::clamp(std::lround(quad.alpha * 255.0F),
@@ -1664,7 +1678,100 @@ int main(int argc, char** argv) {
   VulkanOverlay menu_overlay;
   bool use_vulkan_menu = false;
   std::vector<std::uint8_t> menu_backdrop;
-
+  dao::render::Texture menu_backdrop_texture;
+  bool menu_backdrop_texture_ready = false;
+  bool menu_backdrop_texture_preloaded = false;
+  std::vector<dao::ui::DisplayQuad> options_quads;
+  bool options_present_dirty = false;
+  dao::render::Texture options_overlay_texture;
+  struct OptionsOverlayCache {
+    bool valid = false;
+    int width = 0;
+    int height = 0;
+    std::string signature;
+    std::vector<std::uint8_t> pixels;
+  };
+  std::array<OptionsOverlayCache, dao::ui::kOptionsTabCount> options_overlay_cache;
+  const auto options_overlay_signature = [](const dao::ui::OptionsMenuState& state) {
+    std::string sig;
+    const auto put = [&](const auto& value) {
+      sig.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    };
+    put(state.tab);
+    const auto& s = state.settings;
+    switch (state.tab) {
+      case dao::ui::OptionsTab::Game:
+        put(s.difficulty_level);
+        put(s.plot_assist);
+        put(s.show_gore);
+        put(s.show_tutorials);
+        put(s.auto_pause_combat);
+        put(s.auto_save);
+        put(s.loot_shimmer);
+        put(s.subtitles_level);
+        put(s.show_party_damage_numbers);
+        put(s.show_hostile_damage_numbers);
+        put(s.show_special_move_floaties);
+        break;
+      case dao::ui::OptionsTab::Controls:
+        put(s.mouse_sensitivity);
+        put(s.mouse_zoom_sensitivity);
+        put(s.invert_x_axis);
+        put(s.invert_y_axis);
+        put(s.swap_mouse_buttons);
+        break;
+      case dao::ui::OptionsTab::Audio:
+        put(s.sfx_disabled);
+        put(s.music_disabled);
+        put(s.dialog_disabled);
+        put(s.use_stereo_sound);
+        put(s.sfx_volume);
+        put(s.dialog_volume);
+        put(s.music_volume);
+        break;
+      case dao::ui::OptionsTab::Video:
+        put(s.fullscreen);
+        put(s.resolution_index);
+        put(s.use_vsync);
+        put(s.gamma);
+        put(s.texture_quality);
+        put(s.graphics_detail);
+        put(s.enable_framebuffer_effects);
+        put(s.antialiasing_index);
+        break;
+      case dao::ui::OptionsTab::Online:
+        put(s.enable_online_telemetry);
+        put(s.auto_download_old_entitlements);
+        put(s.auto_screenshots);
+        put(s.auto_screenshots_notification);
+        put(s.auto_upload_screenshot);
+        put(s.auto_upload_profile);
+        break;
+    }
+    if (state.tab == dao::ui::OptionsTab::Controls) {
+      put(state.key_bindings.size());
+      for (const auto& binding : state.key_bindings) {
+        put(binding.primary.size());
+        sig.append(binding.primary);
+        put(binding.secondary.size());
+        sig.append(binding.secondary);
+      }
+    }
+    put(state.keyboard_nav);
+    if (state.keyboard_nav) {
+      put(state.hover_tab);
+      put(state.hover_button);
+      put(state.hover_control);
+    }
+    put(state.open_picker);
+    put(state.picker_hover);
+    put(state.remap_action);
+    put(state.remap_column);
+    put(state.hover_key_action);
+    put(state.hover_key_column);
+    put(state.key_scroll);
+    return sig;
+  };
   if (SDL_Init(SDL_INIT_VIDEO) != 0) {
     std::fprintf(stderr, "dao-game: SDL_Init: %s\n", SDL_GetError());
     return 1;
@@ -1904,6 +2011,36 @@ int main(int argc, char** argv) {
     menu_backdrop_ok = ok;
     menu_backdrop_ready.store(true, std::memory_order_release);
   });
+  if (use_vulkan_menu && menu_overlay.ready()) {
+    options_menu->prewarm(width, height);
+    menu_overlay.preload_textures(options_menu->preload_textures());
+    // Pre-render every tab's dynamic widget layer once while loading, so the
+    // first Options open and every tab click only swap cached GPU layers.
+    const double prewarm_scale = std::min(width / 1920.0, height / 1080.0);
+    const int prewarm_w =
+        std::max(1, static_cast<int>(std::lround(1024.0 * prewarm_scale)));
+    const int prewarm_h =
+        std::max(1, static_cast<int>(std::lround(768.0 * prewarm_scale)));
+    dao::ui::OptionsSettings prewarm_settings = startup_settings;
+    dao::platform::sync_video_settings(prewarm_settings, window, width, height);
+    dao::ui::OptionsMenuState prewarm_state;
+    prewarm_state.open(prewarm_settings);
+    for (std::size_t tab = 0; tab < dao::ui::kOptionsTabCount; ++tab) {
+      prewarm_state.select_tab(static_cast<int>(tab));
+      auto& entry = options_overlay_cache[tab];
+      entry.width = prewarm_w;
+      entry.height = prewarm_h;
+      entry.signature = options_overlay_signature(prewarm_state);
+      entry.pixels.resize(static_cast<std::size_t>(prewarm_w) * prewarm_h * 4);
+      options_menu->render_overlay(
+          entry.pixels, prewarm_w, prewarm_h, prewarm_state,
+          [&](std::uint32_t strref, std::string_view fallback) {
+            return menu_strings.lookup(strref, fallback);
+          },
+          prewarm_scale);
+      entry.valid = true;
+    }
+  }
   const auto ensure_save_surface = [&]() {
     const std::size_t expected = static_cast<std::size_t>(width) * height * 4;
     if (save_canvas.size() != expected) {
@@ -1951,6 +2088,100 @@ int main(int argc, char** argv) {
       SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
       SDL_RenderSetLogicalSize(renderer, width, height);
     }
+  };
+  const auto build_options_gpu_quads = [&]() {
+    options_quads.clear();
+    while (!menu_backdrop_ready.load(std::memory_order_acquire)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    if (menu_backdrop_ok && !menu_backdrop.empty()) {
+      if (!menu_backdrop_texture_ready) {
+        menu_backdrop_texture.width = kBackdropWidth;
+        menu_backdrop_texture.height = kBackdropHeight;
+        menu_backdrop_texture.mipmaps = false;
+        menu_backdrop_texture.rgba = menu_backdrop;
+        menu_backdrop_texture_ready = true;
+      }
+      if (!menu_backdrop_texture_preloaded && use_vulkan_menu && menu_overlay.ready()) {
+        menu_overlay.preload_textures({&menu_backdrop_texture});
+        menu_backdrop_texture_preloaded = true;
+      }
+      dao::ui::DisplayQuad backdrop_quad;
+      backdrop_quad.texture = &menu_backdrop_texture;
+      backdrop_quad.corners[0][0] = 0.0F;
+      backdrop_quad.corners[0][1] = 0.0F;
+      backdrop_quad.corners[1][0] = static_cast<float>(width);
+      backdrop_quad.corners[1][1] = 0.0F;
+      backdrop_quad.corners[2][0] = 0.0F;
+      backdrop_quad.corners[2][1] = static_cast<float>(height);
+      backdrop_quad.corners[3][0] = static_cast<float>(width);
+      backdrop_quad.corners[3][1] = static_cast<float>(height);
+      backdrop_quad.tint[0] = 0.8F;
+      backdrop_quad.tint[1] = 0.8F;
+      backdrop_quad.tint[2] = 0.8F;
+      options_quads.push_back(backdrop_quad);
+    }
+    const double stage_scale = std::min(width / 1920.0, height / 1080.0);
+    const int stage_x =
+        static_cast<int>(std::lround((width - 1024.0 * stage_scale) / 2.0));
+    const int stage_y =
+        static_cast<int>(std::lround((height - 768.0 * stage_scale) / 2.0));
+    const int stage_w = std::max(1, static_cast<int>(std::lround(1024.0 * stage_scale)));
+    const int stage_h = std::max(1, static_cast<int>(std::lround(768.0 * stage_scale)));
+    const auto add_stage_quad = [&](const dao::render::Texture* texture, float tint_r,
+                                    float tint_g, float tint_b, float alpha) {
+      if (texture == nullptr) return;
+      dao::ui::DisplayQuad quad;
+      quad.texture = texture;
+      quad.corners[0][0] = static_cast<float>(stage_x);
+      quad.corners[0][1] = static_cast<float>(stage_y);
+      quad.corners[1][0] = static_cast<float>(stage_x + stage_w);
+      quad.corners[1][1] = static_cast<float>(stage_y);
+      quad.corners[2][0] = static_cast<float>(stage_x);
+      quad.corners[2][1] = static_cast<float>(stage_y + stage_h);
+      quad.corners[3][0] = static_cast<float>(stage_x + stage_w);
+      quad.corners[3][1] = static_cast<float>(stage_y + stage_h);
+      quad.tint[0] = tint_r;
+      quad.tint[1] = tint_g;
+      quad.tint[2] = tint_b;
+      quad.alpha = alpha;
+      options_quads.push_back(quad);
+    };
+    if (const auto* base = options_menu->base_texture(options_state.tab)) {
+      add_stage_quad(base, 1.0F, 1.0F, 1.0F, 1.0F);
+    }
+    const std::size_t layer_bytes =
+        static_cast<std::size_t>(stage_w) * stage_h * 4;
+    const std::size_t tab_index = static_cast<std::size_t>(options_state.tab);
+    auto& cache_entry = options_overlay_cache[tab_index];
+    const std::string signature = options_overlay_signature(options_state);
+    if (!cache_entry.valid || cache_entry.width != stage_w ||
+        cache_entry.height != stage_h || cache_entry.signature != signature) {
+      cache_entry.width = stage_w;
+      cache_entry.height = stage_h;
+      cache_entry.pixels.resize(layer_bytes);
+      options_menu->render_overlay(
+          cache_entry.pixels, stage_w, stage_h, options_state,
+          [&](std::uint32_t strref, std::string_view fallback) {
+            return menu_strings.lookup(strref, fallback);
+          },
+          stage_scale);
+      cache_entry.signature = signature;
+      cache_entry.valid = true;
+    }
+    if (options_overlay_texture.width != stage_w ||
+        options_overlay_texture.height != stage_h ||
+        options_overlay_texture.rgba.size() != layer_bytes) {
+      options_overlay_texture.width = stage_w;
+      options_overlay_texture.height = stage_h;
+      options_overlay_texture.mipmaps = false;
+      options_overlay_texture.rgba.resize(layer_bytes);
+    }
+    std::memcpy(options_overlay_texture.rgba.data(), cache_entry.pixels.data(),
+                layer_bytes);
+    ++options_overlay_texture.revision;
+    add_stage_quad(&options_overlay_texture, 1.0F, 1.0F, 1.0F, 1.0F);
+    options_present_dirty = true;
   };
   const auto apply_video_settings = [&](const dao::ui::OptionsSettings& settings) {
     const bool applied = dao::platform::apply_video_mode(window, settings);
@@ -2766,13 +2997,14 @@ int main(int argc, char** argv) {
           std::printf("dao-game: selected save -> %s\n", selected->label.c_str());
         }
       } else if (screen == Screen::Options) {
-        render_options_screen();
         if (use_vulkan_menu && menu_overlay.ready()) {
-          menu_overlay.set_aspect_override(static_cast<float>(width) / height);
-          menu_overlay.set_image(save_canvas, width, height);
-        } else if (renderer != nullptr) {
-          SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
-          SDL_RenderSetLogicalSize(renderer, width, height);
+          build_options_gpu_quads();
+        } else {
+          render_options_screen();
+          if (renderer != nullptr) {
+            SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
+            SDL_RenderSetLogicalSize(renderer, width, height);
+          }
         }
       } else if (focus < menu.rows.size()) {
         std::printf("dao-game: focus -> %s\n", menu.rows[focus].text.c_str());
@@ -2803,6 +3035,12 @@ int main(int argc, char** argv) {
         SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
         SDL_RenderPresent(renderer);
       }
+    } else if (screen == Screen::Options && use_vulkan_menu && menu_overlay.ready()) {
+      if (options_present_dirty) {
+        menu_overlay.set_aspect_override(static_cast<float>(width) / height);
+        menu_overlay.present_quads(window, options_quads, width, height, true);
+        options_present_dirty = false;
+      }
     } else if (use_vulkan_menu && menu_overlay.ready()) {
       menu_overlay.set_aspect_override(static_cast<float>(width) / height);
       menu_overlay.present(window, width, height, true);
@@ -2812,6 +3050,23 @@ int main(int argc, char** argv) {
       SDL_Rect destination{0, 0, width, height};
       SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
       SDL_RenderPresent(renderer);
+    }
+    // Pre-upload the settled Options backdrop as soon as the background worker
+    // finishes, so the first Options click/tab switch never pays the upload.
+    if (use_vulkan_menu && menu_overlay.ready() &&
+        menu_backdrop_ready.load(std::memory_order_acquire) &&
+        !menu_backdrop_texture_preloaded) {
+      if (menu_backdrop_ok && !menu_backdrop.empty()) {
+        if (!menu_backdrop_texture_ready) {
+          menu_backdrop_texture.width = kBackdropWidth;
+          menu_backdrop_texture.height = kBackdropHeight;
+          menu_backdrop_texture.mipmaps = false;
+          menu_backdrop_texture.rgba = menu_backdrop;
+          menu_backdrop_texture_ready = true;
+        }
+        menu_overlay.preload_textures({&menu_backdrop_texture});
+      }
+      menu_backdrop_texture_preloaded = true;
     }
     ++frame_count;
 
@@ -2865,6 +3120,12 @@ int main(int argc, char** argv) {
     if (screen == Screen::Menu) {
       title.build_frame(0.0, width, height);
       title.compose_cpu(save_canvas, width, height);
+    } else if (screen == Screen::Options && use_vulkan_menu) {
+      if (!options_quads.empty()) {
+        compose_display_quads(options_quads, save_canvas, width, height);
+      } else {
+        render_options_screen();
+      }
     }
     if (write_bmp(save_canvas.data(), width, height, shot)) {
       std::printf("dao-game: wrote %s (screen %s)\n", shot.c_str(),

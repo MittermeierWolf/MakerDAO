@@ -377,7 +377,32 @@ struct OptionsImage {
   std::vector<std::uint8_t> rgba;
   int width = 0;
   int height = 0;
-  [[nodiscard]] bool valid() const { return width > 0 && height > 0 && !rgba.empty(); }
+  mutable std::unique_ptr<render::Texture> gpu;
+
+  [[nodiscard]] bool valid() const {
+    return width > 0 && height > 0 &&
+           (!rgba.empty() || (gpu != nullptr && !gpu->rgba.empty()));
+  }
+
+  [[nodiscard]] const std::uint8_t* data() const {
+    if (gpu != nullptr && !gpu->rgba.empty()) {
+      return gpu->rgba.data();
+    }
+    return rgba.data();
+  }
+
+  /// Moves the CPU pixels into a GPU-ready Texture on first use.
+  [[nodiscard]] const render::Texture* ensure_gpu() const {
+    if (gpu == nullptr && !rgba.empty() && width > 0 && height > 0) {
+      auto texture = std::make_unique<render::Texture>();
+      texture->width = width;
+      texture->height = height;
+      texture->mipmaps = false;
+      texture->rgba = std::move(rgba);
+      gpu = std::move(texture);
+    }
+    return gpu.get();
+  }
 };
 
 OptionsImage read_image(const std::filesystem::path& directory, const std::string& name) {
@@ -1790,14 +1815,18 @@ bool OptionsMenuRenderer::ready() const { return impl_ != nullptr && impl_->read
 void OptionsMenuRenderer::render(
     std::vector<std::uint8_t>& canvas, int width, int height, const OptionsMenuState& state,
     const std::function<std::string(std::uint32_t, std::string_view)>& localize_fn,
-    const std::vector<std::uint8_t>* backdrop, int backdrop_width, int backdrop_height) const {
+    const std::vector<std::uint8_t>* backdrop, int backdrop_width, int backdrop_height,
+    bool overlay_only, double forced_scale) const {
   if (impl_ == nullptr || canvas.size() < static_cast<std::size_t>(width) * height * 4 ||
       width <= 0 || height <= 0) {
     return;
   }
-  const double scale = std::min(width / 1920.0, height / 1080.0);
-  const int origin_x = static_cast<int>(std::lround((width - kStageWidth * scale) / 2.0));
-  const int origin_y = static_cast<int>(std::lround((height - kStageHeight * scale) / 2.0));
+  const double scale = forced_scale > 0.0 ? forced_scale
+                                          : std::min(width / 1920.0, height / 1080.0);
+  const int origin_x =
+      overlay_only ? 0 : static_cast<int>(std::lround((width - kStageWidth * scale) / 2.0));
+  const int origin_y =
+      overlay_only ? 0 : static_cast<int>(std::lround((height - kStageHeight * scale) / 2.0));
   impl_->ensure_font_scale(scale);
   const auto px = [&](double x) { return origin_x + static_cast<int>(std::lround(x * scale)); };
   const auto py = [&](double y) { return origin_y + static_cast<int>(std::lround(y * scale)); };
@@ -1807,37 +1836,39 @@ void OptionsMenuRenderer::render(
 
   const std::size_t canvas_bytes = static_cast<std::size_t>(width) * height * 4;
   const int tab_index = static_cast<int>(state.tab);
-  auto& cache = impl_->cache;
-  const bool cache_matches = cache.valid && cache.width == width && cache.height == height &&
-                             cache.tab == tab_index && cache.backdrop == backdrop &&
-                             cache.backdrop_width == backdrop_width &&
-                             cache.backdrop_height == backdrop_height &&
-                             cache.pixels.size() == canvas_bytes;
-  if (!cache_matches) {
-    cache.pixels.assign(canvas_bytes, 0);
-    if (backdrop != nullptr && backdrop_width > 0 && backdrop_height > 0 &&
-        backdrop->size() >=
-            static_cast<std::size_t>(backdrop_width) * backdrop_height * 4) {
-      blit_image(cache.pixels, width, height, 0, 0, width, height, backdrop->data(),
-                 backdrop_width, backdrop_height);
-      fill_black_scrim(cache.pixels, width, height, 51, false);
-    } else {
-      fill_black_scrim(cache.pixels, width, height, 51, true);
+  if (!overlay_only) {
+    auto& cache = impl_->cache;
+    const bool cache_matches = cache.valid && cache.width == width && cache.height == height &&
+                               cache.tab == tab_index && cache.backdrop == backdrop &&
+                               cache.backdrop_width == backdrop_width &&
+                               cache.backdrop_height == backdrop_height &&
+                               cache.pixels.size() == canvas_bytes;
+    if (!cache_matches) {
+      cache.pixels.assign(canvas_bytes, 0);
+      if (backdrop != nullptr && backdrop_width > 0 && backdrop_height > 0 &&
+          backdrop->size() >=
+              static_cast<std::size_t>(backdrop_width) * backdrop_height * 4) {
+        blit_image(cache.pixels, width, height, 0, 0, width, height, backdrop->data(),
+                   backdrop_width, backdrop_height);
+        fill_black_scrim(cache.pixels, width, height, 51, false);
+      } else {
+        fill_black_scrim(cache.pixels, width, height, 51, true);
+      }
+      const auto& base = impl_->bases[static_cast<std::size_t>(state.tab)];
+      if (base.valid()) {
+        blit_image(cache.pixels, width, height, px(0), py(0), ps(kStageWidth),
+                   ps(kStageHeight), base.data(), base.width, base.height);
+      }
+      cache.width = width;
+      cache.height = height;
+      cache.tab = tab_index;
+      cache.backdrop = backdrop;
+      cache.backdrop_width = backdrop_width;
+      cache.backdrop_height = backdrop_height;
+      cache.valid = true;
     }
-    const auto& base = impl_->bases[static_cast<std::size_t>(state.tab)];
-    if (base.valid()) {
-      blit_image(cache.pixels, width, height, px(0), py(0), ps(kStageWidth),
-                 ps(kStageHeight), base.rgba.data(), base.width, base.height);
-    }
-    cache.width = width;
-    cache.height = height;
-    cache.tab = tab_index;
-    cache.backdrop = backdrop;
-    cache.backdrop_width = backdrop_width;
-    cache.backdrop_height = backdrop_height;
-    cache.valid = true;
+    std::memcpy(canvas.data(), cache.pixels.data(), canvas_bytes);
   }
-  std::memcpy(canvas.data(), cache.pixels.data(), canvas_bytes);
 
   // Static labels hidden from the baked GFX chrome, rendered with FreeType at
   // the current resolution so they stay sharp at 4K.
@@ -1897,7 +1928,7 @@ void OptionsMenuRenderer::render(
       if (get_bool(state.settings, def.field) && impl_->checkmark.valid()) {
         const auto& art = impl_->checkmark;
         blit_image(canvas, width, height, px(def.x + 12.0), py(def.y + 2.0), ps(art.width),
-                   ps(art.height), art.rgba.data(), art.width, art.height, row_alpha);
+                   ps(art.height), art.data(), art.width, art.height, row_alpha);
       }
     } else if (def.kind == ControlKind::Picker || def.kind == ControlKind::SliderPicker) {
       const std::string text = control_value_text(state.settings, def, localize_fn);
@@ -1915,7 +1946,7 @@ void OptionsMenuRenderer::render(
           const double thumb_x = def.x - 1.75 + fraction * 256.0;
           const auto& art = impl_->slider_thumb;
           blit_image(canvas, width, height, px(thumb_x), py(def.y + 10.5), ps(art.width),
-                     ps(art.height), art.rgba.data(), art.width, art.height, row_alpha);
+                     ps(art.height), art.data(), art.width, art.height, row_alpha);
         }
       }
     } else if (def.kind == ControlKind::Slider) {
@@ -1930,7 +1961,7 @@ void OptionsMenuRenderer::render(
         const double thumb_x = def.x - 1.75 + fraction * 256.0;
         const auto& art = impl_->slider_thumb;
         blit_image(canvas, width, height, px(thumb_x), py(def.y + 10.5), ps(art.width),
-                   ps(art.height), art.rgba.data(), art.width, art.height, row_alpha);
+                   ps(art.height), art.data(), art.width, art.height, row_alpha);
       }
     }
     if (hovered && def.kind != ControlKind::Slider && def.kind != ControlKind::SliderPicker) {
@@ -1957,7 +1988,7 @@ void OptionsMenuRenderer::render(
         if (impl_->picker_row.valid()) {
           const auto& art = impl_->picker_row;
           blit_image(canvas, width, height, px(list_x), py(row_y), ps(def.w),
-                     ps(row_height), art.rgba.data(), art.width, art.height);
+                     ps(row_height), art.data(), art.width, art.height);
         } else {
           fill_rect(canvas, width, height, px(list_x), py(row_y), ps(def.w), ps(row_height),
                     kKeyFill);
@@ -1990,7 +2021,7 @@ void OptionsMenuRenderer::render(
           if (impl_->keybind_header.valid()) {
             const auto& art = impl_->keybind_header;
             blit_image(canvas, width, height, px(kKeyViewportX), py(y), ps(356.0),
-                       ps(row_height), art.rgba.data(), art.width, art.height);
+                       ps(row_height), art.data(), art.width, art.height);
           } else {
             fill_rect(canvas, width, height, px(kKeyViewportX), py(y), ps(356.0),
                       ps(row_height), kDarkPanel);
@@ -2005,7 +2036,7 @@ void OptionsMenuRenderer::render(
           if (impl_->keybind_row.valid()) {
             const auto& art = impl_->keybind_row;
             blit_image(canvas, width, height, px(kKeyViewportX), py(y), ps(371.0),
-                       ps(row_height), art.rgba.data(), art.width, art.height);
+                       ps(row_height), art.data(), art.width, art.height);
           } else {
             fill_rect(canvas, width, height, px(kKeyViewportX), py(y), ps(371.0),
                       ps(row_height), kKeyFill);
@@ -2071,6 +2102,48 @@ void OptionsMenuRenderer::render(
     draw_rect_border(canvas, width, height, px(kKeyScrollbarX + 2.0), py(thumb_y),
                      ps(kKeyScrollbarW - 4.0), ps(thumb_h), kGoldSoft, std::max(1, ps(1)));
   }
+}
+
+void OptionsMenuRenderer::render_overlay(
+    std::vector<std::uint8_t>& canvas, int width, int height, const OptionsMenuState& state,
+    const std::function<std::string(std::uint32_t, std::string_view)>& localize_fn,
+    double scale) const {
+  if (impl_ == nullptr || width <= 0 || height <= 0 ||
+      canvas.size() < static_cast<std::size_t>(width) * height * 4) {
+    return;
+  }
+  std::fill(canvas.begin(),
+            canvas.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(width) *
+                                                         height * 4),
+            static_cast<std::uint8_t>(0));
+  render(canvas, width, height, state, localize_fn, nullptr, 0, 0, true, scale);
+}
+
+const render::Texture* OptionsMenuRenderer::base_texture(OptionsTab tab) const {
+  if (impl_ == nullptr) return nullptr;
+  const auto index = static_cast<std::size_t>(tab);
+  if (index >= kOptionsTabCount) return nullptr;
+  const auto& base = impl_->bases[index];
+  return base.valid() ? base.ensure_gpu() : nullptr;
+}
+
+std::vector<const render::Texture*> OptionsMenuRenderer::preload_textures() const {
+  std::vector<const render::Texture*> textures;
+  if (impl_ == nullptr) return textures;
+  for (const auto& base : impl_->bases) {
+    if (base.valid()) {
+      if (const auto* texture = base.ensure_gpu()) {
+        textures.push_back(texture);
+      }
+    }
+  }
+  return textures;
+}
+
+void OptionsMenuRenderer::prewarm(int width, int height) const {
+  if (impl_ == nullptr || !impl_->ready || width <= 0 || height <= 0) return;
+  const double scale = std::min(width / 1920.0, height / 1080.0);
+  impl_->ensure_font_scale(scale);
 }
 
 int OptionsMenuRenderer::tab_at(double sx, double sy) const {

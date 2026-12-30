@@ -8,17 +8,12 @@
 #include <vector>
 
 #include "dao/render/render.hpp"
+#include "dao/ui/display_quad.hpp"
 
 namespace dao::ui {
 
-/// One textured layer quad in logical output pixels (T = top-left etc.).
-struct TitleQuad {
-  const dao::render::Texture* texture = nullptr;
-  float corners[4][2] = {};
-  float uv[4][2] = {{0.0F, 0.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}, {1.0F, 1.0F}};
-  float alpha = 1.0F;
-  bool multiply = false;
-};
+/// Kept as the title screen's historical name for a display-layer quad.
+using TitleQuad = DisplayQuad;
 
 struct TitleRow {
   std::string clip;
@@ -82,5 +77,9 @@ class TitleScreen {
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+/// CPU-composites any display-quad layer list (title or Options) into opaque RGBA.
+void compose_display_quads(const std::vector<DisplayQuad>& quads,
+                           std::vector<std::uint8_t>& rgba, int width, int height);
 
 }  // namespace dao::ui
