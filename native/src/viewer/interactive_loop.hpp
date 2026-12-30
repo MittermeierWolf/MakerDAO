@@ -4585,6 +4585,11 @@ void run_interactive_event_loop(Context& ctx) {
                                                      const std::string& dead_tag) {
               target.active = false;
               target.health = 0;
+#if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
+              if (ctx.cut_audio != nullptr) {
+                ctx.cut_audio->notify_creature_dead(dead_tag);
+              }
+#endif
               if (!target.max_health.has_value() || target.max_health.value_or(0) <= 0) {
                 target.max_health = std::max(1, target.max_health.value_or(1));
               }

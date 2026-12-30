@@ -252,13 +252,45 @@ Root causes and fixes:
    logged `music switch combat ... DA_m_denerim_c.wav`; after the aggro group
    was killed (`party stance=0`) it switched back to `DA_m_human_noble_a.wav`.
 
+9. **Dead/inactive creature sounds and cut-scene one-shots.** Creature vocal
+   binding now skips creatures whose `Active` is false or whose health is 0
+   (5 inactive dog placements such as the epilogue funeral/gauntlet dog and
+   three wardogs in the post-siege castle no longer bark), and `update_locked`
+   checks the bound `AreaObject` every frame: dead/inactive creatures stop
+   their idle timers and any playing voice with that source tag; combat death
+   also calls `notify_creature_dead(tag)`. Ambient `amb_ratsqueak_sgl` is now
+   linked to the area's rat creature objects: with rats inactive/dead the
+   pantry emitter is silent and its active one-shot voices stop; it resumes
+   only while a rat object is alive. Dog ambient emitters are linked the same
+   way when the area has dog creatures (dead/inactive dogs suppress the
+   emitter) but remain for city/outdoor areas with no dog object. Ambient
+   one-shot emitters and idle creature vocal timers are skipped while a cut is
+   active (loop ambience/music continue; explicit script `PlaySoundSet` still
+   fires and is treated as cut SFX when a cut bed is active). Dog idle interval
+   raised to 12–32 s, range ×0.8, gain −3.5 dB to stop constant barking.
+10. **Dog cut-scene sound definitions and fuzzy cut paths.** `glo_dog.fev`
+    stores cut-scene sound definitions (`ss_dog_*`/`vo_dog_*`) whose names
+    differ from the event leaves; cut paths like
+    `glo_dog/dog/vo/vo_dog_whine_sad` failed although the waves are the
+    `ss_dog_whimper_sad_*` samples. Added aliases for `whine_sad` →
+    `/dog_whimper` (plus agree/excited/happy/bare-tooth-med), fuzzy leaf-token
+    matching for `wwolf`/`wolf` (`glo_amb_creat/.../c_cs_wwolf_howl` →
+    `/custom/c_wwolf/wolf`) and compact leaf matching
+    (`music/Prelude_kingscamp/kill_dog` → `/music_ingame/killdog`).
+    `vo_dog_whine_sad` now logs `event '/dog_whimper' wave
+    'glo_dog/ss_dog_whimper_sad_02.wav'`; dog intro cut VO `dog00cr_main/168755_m`
+    was already audible (frames 149760 peak 21551).
+
 Validation: clean build, ctest 52/52, pytest 517 passed / 20 skipped; headless
 `bhn100ar` loaded-save dump with no cut; `game_intro.cut` Escape-skip log with
 `stopped=1`; `bed100cs_intro` / `pre100cs_intro` / `den210cs_denerim_intro`
 cut-sound resolution logs; `113900.cut` (no cut bed) dump keeps area music +
 ambience audible under VO; `bhn100cs_intro` logs `bed=1` and plays its cut
 track; dog emitter logs for `amb_int_dog_sgl`/`amb_int_wardog_sgl`; combat
-music switch + switch-back logs in `bhn100ar_castle_cousland`.
+music switch + switch-back logs in `bhn100ar_castle_cousland`; funeral area log
+`creatures 0` (inactive dog skipped); loaded human-noble save produces no
+`amb_ratsqueak_sgl` one-shots while rats are inactive; `12894_m_dog_muzzle`
+resolves its `vo_dog_whine_sad` growl/whimper track.
 
 ## Known gaps / next
 

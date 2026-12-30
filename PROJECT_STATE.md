@@ -402,7 +402,14 @@ crossfades to combat and holds 2.5 s after combat before returning to main.
 Dog fixes: interior dog/wardog ambient events now resolve to the matching
 `amb_ext_dog_sgl`/`amb_ext_wardog_sgl` event instead of a sibling layer mix,
 and dog creature idle refs cover 58 bark/howl/yelp/snarl/growl/grunt/whimper/
-whine waves. Details: `docs/native/phase-127-audio-playback.md`,
+whine waves. Dead/inactive creatures (inactive dog placements, killed rats)
+stop their idle vocals and source-tagged voices; `amb_ratsqueak_sgl` is
+suppressed while the area's rat objects are inactive/dead and dog ambient
+emitters are suppressed when the area's dogs are dead/inactive; idle vocals and
+ambient one-shots do not fire during cuts (explicit `PlaySoundSet` still
+does). Dog cut paths `vo_dog_whine_sad`, `c_cs_wwolf_howl` and `kill_dog` now
+resolve via sound-definition aliases/fuzzy/compact leaf matching.
+Details: `docs/native/phase-127-audio-playback.md`,
 `docs/reverse-engineering/phase-127-fev-events-and-audio.md`.
 Validation: clean build, ctest 52/52, `pytest` 517 passed / 20 skipped,
 `fev_events` parity 2418/2418 matched (10,511 events / 90,168 waves),

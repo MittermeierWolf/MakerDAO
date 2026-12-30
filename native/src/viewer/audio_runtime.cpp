@@ -346,6 +346,9 @@ struct AmbientEmitterState {
   std::vector<std::uint64_t> loop_voices;
   double timer = 0.0;
   double interval = 6.0;
+  bool linked_to_rats = false;
+  bool linked_to_dogs = false;
+  bool suppressed = false;
 };
 
 struct CreatureVocalState {
@@ -357,6 +360,10 @@ struct CreatureVocalState {
   double timer = 5.0;
   double interval_min = 5.0;
   double interval_max = 12.0;
+  double max_distance_mult = 1.0;
+  const dao::world::AreaObject* object = nullptr;
+  bool explicit_pending = false;
+  bool was_alive = true;
 };
 
 struct MixVoice {
@@ -376,9 +383,21 @@ struct MixVoice {
   int category = 0;
   bool cut_sound = false;
   bool cut_bed = false;
+  std::string source_tag;
   bool finished = false;
   std::uint64_t id = 0;
 };
+
+[[nodiscard]] bool area_object_alive(const dao::world::AreaObject& object) {
+  if (!object.active.value_or(true)) {
+    return false;
+  }
+  if (object.max_health.has_value() && *object.max_health > 0 &&
+      object.health.has_value() && *object.health <= 0) {
+    return false;
+  }
+  return true;
+}
 
 }  // namespace
 
@@ -406,6 +425,8 @@ struct VoiceAudioOutput::Impl {
   std::set<std::string> decode_failures;
   std::vector<AmbientEmitterState> ambient;
   std::vector<CreatureVocalState> creatures;
+  std::vector<const dao::world::AreaObject*> rat_objects;
+  std::vector<const dao::world::AreaObject*> dog_objects;
   std::uint64_t music_voice = 0;
   std::string music_theme_event;
   ResolvedEvent music_main_event;
@@ -823,10 +844,26 @@ struct VoiceAudioOutput::Impl {
           continue;
         }
         const auto event_tokens = leaf_tokens(record.path);
+        const auto compatible = [&wanted_tokens](const std::string& token) {
+          if (wanted_tokens.count(token) != 0) {
+            return true;
+          }
+          if (token.size() < 4) {
+            return false;
+          }
+          for (const auto& wanted : wanted_tokens) {
+            if (wanted.size() >= 4 &&
+                (wanted.find(token) != std::string::npos ||
+                 token.find(wanted) != std::string::npos)) {
+              return true;
+            }
+          }
+          return false;
+        };
         if (event_tokens.empty() ||
             std::any_of(event_tokens.begin(), event_tokens.end(),
-                        [&wanted_tokens](const std::string& token) {
-                          return wanted_tokens.count(token) == 0;
+                        [&compatible](const std::string& token) {
+                          return !compatible(token);
                         })) {
           continue;
         }
@@ -836,6 +873,54 @@ struct VoiceAudioOutput::Impl {
              record.path.size() < leaf_match->path.size())) {
           best_overlap = overlap;
           leaf_match = &record;
+        }
+      }
+    }
+    if (exact == nullptr && leaf_match == nullptr) {
+      // Compact leaf match (e.g. music/Prelude_kingscamp/kill_dog -> killdog).
+      const auto compact = [](const std::string& text) {
+        std::string out;
+        for (const char character : lower_text(text)) {
+          if (std::isalnum(static_cast<unsigned char>(character)) != 0) {
+            out.push_back(character);
+          }
+        }
+        return out;
+      };
+      const std::string wanted_compact = compact(path_leaf(rest_lower));
+      if (wanted_compact.size() >= 5) {
+        for (const auto& record : project_events->events) {
+          if (record.waves.empty()) {
+            continue;
+          }
+          if (compact(path_leaf(record.path)) == wanted_compact &&
+              (leaf_match == nullptr || record.path.size() < leaf_match->path.size())) {
+            leaf_match = &record;
+          }
+        }
+      }
+    }
+    if (exact == nullptr && leaf_match == nullptr && project == "glo_dog") {
+      // The dog cut-scene VO bank names some sound definitions differently
+      // from the event table (vo_dog_whine_sad uses the sad whimper waves).
+      std::string alias_leaf;
+      if (leaf.find("whine_sad") != std::string::npos) {
+        alias_leaf = "dog_whimper";
+      } else if (leaf.find("agree") != std::string::npos) {
+        alias_leaf = "dog_yelp";
+      } else if (leaf.find("bark_excited") != std::string::npos ||
+                 leaf.find("bark_happy_loud") != std::string::npos) {
+        alias_leaf = "new_dog_bark";
+      } else if (leaf.find("growl_bare_tooth_med") != std::string::npos) {
+        alias_leaf = "dog_growl_bare_tooth_short";
+      }
+      if (!alias_leaf.empty()) {
+        for (const auto& record : project_events->events) {
+          if (!record.waves.empty() &&
+              lower_text(path_leaf(record.path)) == alias_leaf) {
+            leaf_match = &record;
+            break;
+          }
         }
       }
     }
@@ -1096,7 +1181,7 @@ struct VoiceAudioOutput::Impl {
                                  bool positional, std::array<double, 3> position,
                                  double fade_seconds, double max_distance_mult,
                                  std::size_t start_frame, bool cut_sound, int room_id = -1,
-                                 bool cut_bed = false) {
+                                 bool cut_bed = false, std::string source_tag = {}) {
     if (!clip || clip->frames() == 0) {
       return 0;
     }
@@ -1130,6 +1215,7 @@ struct VoiceAudioOutput::Impl {
     voice.max_distance_mult = max_distance_mult;
     voice.cut_sound = cut_sound;
     voice.cut_bed = cut_bed;
+    voice.source_tag = std::move(source_tag);
     voice.room_id = room_id;
     if (fade_seconds > 0.0) {
       voice.gain = 0.0;
@@ -1171,6 +1257,17 @@ struct VoiceAudioOutput::Impl {
     if (stopped > 0 && debug_enabled()) {
       std::printf("audio: stop cut/movie/voice slots stopped=%zu\n", stopped);
       std::fflush(stdout);
+    }
+  }
+
+  void stop_voices_with_source_locked(const std::string& source_tag) {
+    if (source_tag.empty()) {
+      return;
+    }
+    for (auto& voice : voices) {
+      if (!voice.finished && lower_text(voice.source_tag) == lower_text(source_tag)) {
+        voice.finished = true;
+      }
     }
   }
 
@@ -1455,6 +1552,8 @@ struct VoiceAudioOutput::Impl {
     index_files_locked();
     ambient.clear();
     creatures.clear();
+    rat_objects.clear();
+    dog_objects.clear();
     {
       std::lock_guard<std::mutex> lock(mutex);
       stop_cut_voices_locked();
@@ -1490,6 +1589,9 @@ struct VoiceAudioOutput::Impl {
         AmbientEmitterState state;
         state.tag = object.tag.value_or("");
         state.path = *object.sound;
+        const std::string emitter_leaf = lower_text(path_leaf(normalize_path(state.path)));
+        state.linked_to_rats = emitter_leaf.find("rat") != std::string::npos;
+        state.linked_to_dogs = emitter_leaf.find("dog") != std::string::npos;
         state.position = object.position;
         state.gain_db = object.sound_volume_db;
         state.max_distance_mult =
@@ -1591,7 +1693,19 @@ struct VoiceAudioOutput::Impl {
     std::set<std::string> soundset_projects;
     try {
       const auto bindings = dao::world::resolve_area_object_templates(area, area_manager);
-      std::map<std::string, std::pair<std::string, std::array<double, 3>>> creature_sets;
+      for (const auto& object : area.objects) {
+        if (object.kind != "creature") {
+          continue;
+        }
+        const std::string ident = lower_text(object.tag.value_or("")) + " " +
+                                  lower_text(object.template_resref.value_or(""));
+        if (ident.find("rat") != std::string::npos) {
+          rat_objects.push_back(&object);
+        }
+      }
+      std::map<std::string, std::tuple<std::string, std::array<double, 3>,
+                                       const dao::world::AreaObject*>>
+          creature_sets;
       for (const auto& binding : bindings.bindings) {
         if (binding.kind != "creature" || !binding.template_index.has_value() ||
             *binding.template_index >= bindings.templates.size()) {
@@ -1606,15 +1720,25 @@ struct VoiceAudioOutput::Impl {
         }
         const auto& object = area.objects[binding.object_index];
         const std::string soundset = *value.sound_set;
-        creature_sets.emplace(object.tag.value_or(""), std::make_pair(soundset, object.position));
+        if (lower_text(soundset).find("dog") != std::string::npos) {
+          dog_objects.push_back(&object);
+        }
+        if (!area_object_alive(object)) {
+          continue;
+        }
+        creature_sets.emplace(object.tag.value_or(""),
+                              std::make_tuple(soundset, object.position, &object));
       }
       std::lock_guard<std::mutex> lock(mutex);
       for (const auto& [tag, entry] : creature_sets) {
-        const std::string soundset = entry.first;
+        const std::string& soundset = std::get<0>(entry);
+        const std::array<double, 3>& position = std::get<1>(entry);
+        const dao::world::AreaObject* object_ptr = std::get<2>(entry);
         const std::string lowered = lower_text(soundset);
         std::vector<SoundSampleRef> refs;
         double interval_min = 6.0;
         double interval_max = 15.0;
+        double max_distance_mult = 1.0;
         if (lowered.find("dog") != std::string::npos) {
           const auto events = load_project_events_locked("glo_dog");
           for (const auto& record : events->events) {
@@ -1637,8 +1761,9 @@ struct VoiceAudioOutput::Impl {
                                             wave.duration_ms});
             }
           }
-          interval_min = 4.5;
-          interval_max = 12.0;
+          interval_min = 12.0;
+          interval_max = 32.0;
+          max_distance_mult = 0.8;
         } else if (lowered.rfind("ss_pc_", 0) != 0) {
           std::string species = lowered;
           if (species.rfind("ss_", 0) == 0) {
@@ -1674,12 +1799,15 @@ struct VoiceAudioOutput::Impl {
         CreatureVocalState creature;
         creature.tag = tag;
         creature.soundset = soundset;
-        creature.position = entry.second;
-        creature.room_id = collision_room_at(entry.second[0], entry.second[1], entry.second[2]);
+        creature.position = position;
+        creature.room_id = collision_room_at(position[0], position[1], position[2]);
         creature.refs = std::move(refs);
         creature.interval_min = interval_min;
         creature.interval_max = interval_max;
-        creature.timer = std::uniform_real_distribution<double>(2.0, interval_max)(rng);
+        creature.max_distance_mult = max_distance_mult;
+        creature.object = object_ptr;
+        creature.timer = std::uniform_real_distribution<double>(
+            std::min(6.0, interval_min), interval_max)(rng);
         creatures.push_back(std::move(creature));
         soundset_projects.insert(lowered);
         if (debug_enabled()) {
@@ -1778,8 +1906,31 @@ struct VoiceAudioOutput::Impl {
       room_check_y = ly;
       room_check_z = lz;
     }
+    const auto any_alive = [](const std::vector<const dao::world::AreaObject*>& objects) {
+      for (const auto* object : objects) {
+        if (object != nullptr && area_object_alive(*object)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const bool rats_alive = rat_objects.empty() || any_alive(rat_objects);
+    const bool dogs_alive = dog_objects.empty() || any_alive(dog_objects);
     for (auto& emitter : ambient) {
       if (!emitter.resolved.ok() || emitter.resolved.loop) {
+        continue;
+      }
+      const bool suppressed =
+          (emitter.linked_to_rats && !rat_objects.empty() && !rats_alive) ||
+          (emitter.linked_to_dogs && !dog_objects.empty() && !dogs_alive);
+      if (suppressed != emitter.suppressed) {
+        emitter.suppressed = suppressed;
+        if (suppressed) {
+          stop_voices_with_source_locked(emitter.tag);
+        }
+      }
+      if (suppressed || cut_active) {
+        emitter.timer = std::min(emitter.timer, 0.5);
         continue;
       }
       emitter.timer -= dt;
@@ -1803,18 +1954,41 @@ struct VoiceAudioOutput::Impl {
       }
       add_voice_locked(clip, static_cast<int>(VoiceAudioOutput::Category::Ambient),
                        emitter.gain_db, false, true, emitter.position, 0.0,
-                       emitter.max_distance_mult, 0, false, emitter.room_id);
+                       emitter.max_distance_mult, 0, false, emitter.room_id, false,
+                       emitter.tag);
     }
     for (auto& creature : creatures) {
       if (creature.refs.empty()) {
         continue;
       }
-      creature.timer -= dt;
-      if (creature.timer > 0.0) {
+      const bool alive =
+          creature.object == nullptr || area_object_alive(*creature.object);
+      if (!alive) {
+        if (creature.was_alive) {
+          creature.was_alive = false;
+          creature.explicit_pending = false;
+          stop_voices_with_source_locked(creature.tag);
+        }
         continue;
       }
-      creature.timer = std::uniform_real_distribution<double>(creature.interval_min,
-                                                              creature.interval_max)(rng);
+      if (!creature.was_alive) {
+        creature.was_alive = true;
+        creature.timer = std::uniform_real_distribution<double>(
+            std::min(6.0, creature.interval_min), creature.interval_max)(rng);
+      }
+      const bool explicit_trigger = creature.explicit_pending;
+      if (!explicit_trigger) {
+        if (cut_active) {
+          continue;
+        }
+        creature.timer -= dt;
+        if (creature.timer > 0.0) {
+          continue;
+        }
+        creature.timer = std::uniform_real_distribution<double>(creature.interval_min,
+                                                                creature.interval_max)(rng);
+      }
+      creature.explicit_pending = false;
       const auto index = std::uniform_int_distribution<std::size_t>(
           0, creature.refs.size() - 1)(rng);
       const auto& ref = creature.refs[index];
@@ -1823,12 +1997,15 @@ struct VoiceAudioOutput::Impl {
         continue;
       }
       if (debug_enabled()) {
-        std::printf("audio: creature vocal tag=%s soundset=%s wave=%s\n", creature.tag.c_str(),
-                    creature.soundset.c_str(), ref.wave.c_str());
+        std::printf("audio: creature vocal tag=%s soundset=%s wave=%s explicit=%d\n",
+                    creature.tag.c_str(), creature.soundset.c_str(), ref.wave.c_str(),
+                    explicit_trigger ? 1 : 0);
         std::fflush(stdout);
       }
-      add_voice_locked(clip, static_cast<int>(VoiceAudioOutput::Category::Sfx), -3.0, false,
-                       true, creature.position, 0.0, 1.5, 0, false, creature.room_id);
+      add_voice_locked(clip, static_cast<int>(VoiceAudioOutput::Category::Sfx), -3.5,
+                       false, true, creature.position, 0.0, creature.max_distance_mult, 0,
+                       explicit_trigger && cut_active, creature.room_id, false,
+                       creature.tag);
     }
     recompute_spatial_locked();
   }
@@ -1999,12 +2176,27 @@ void VoiceAudioOutput::play_creature_soundset(const std::string& soundset_name,
   }
   std::lock_guard<std::mutex> lock(impl_->mutex);
   for (auto& creature : impl_->creatures) {
-    if (creature.tag == tag &&
+    if (lower_text(creature.tag) == lower_text(tag) &&
         (soundset_name.empty() || lower_text(creature.soundset) == lower_text(soundset_name))) {
       creature.timer = 0.0;
+      creature.explicit_pending = true;
       return;
     }
   }
+}
+
+void VoiceAudioOutput::notify_creature_dead(const std::string& tag) {
+  if (impl_->device == 0 || tag.empty()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  for (auto& creature : impl_->creatures) {
+    if (lower_text(creature.tag) == lower_text(tag)) {
+      creature.was_alive = false;
+      creature.explicit_pending = false;
+    }
+  }
+  impl_->stop_voices_with_source_locked(tag);
 }
 
 void VoiceAudioOutput::apply_audio_options(const dao::ui::OptionsSettings& settings) {

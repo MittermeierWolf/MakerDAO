@@ -76,6 +76,8 @@ class VoiceAudioOutput {
                       bool bed = false);
   void play_creature_soundset(const std::string& soundset_name, const std::string& tag,
                               int entry);
+  /// Stop idle vocals and active one-shot voices for a creature that died.
+  void notify_creature_dead(const std::string& tag);
   void apply_audio_options(const dao::ui::OptionsSettings& settings);
 
  private:

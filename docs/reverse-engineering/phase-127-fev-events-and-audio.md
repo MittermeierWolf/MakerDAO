@@ -110,6 +110,12 @@ sha256 of the untouched files under `packages/core/audio/sound/`:
   3d_areaeffect/amb_int_dog_sgl` resolves to `amb_ext_dog_sgl` (16 `amb_ext_*dog`
   waves) and `amb_int_wardog_sgl` to `amb_ext_wardog_sgl` (15 waves) in
   `global_amb_glo.fev`; the matching events are random one-shot variants.
+- Observed dog cut sounds: `glo_dog.fev` sound definitions use `ss_dog_*` and
+  `vo_dog_*` names; `glo_dog/dog/vo/vo_dog_whine_sad` maps to event
+  `/dog_whimper` (`ss_dog_whimper_sad_*` waves); `glo_amb_creat` cut
+  `.../c_cs_wwolf_howl` maps to `/custom/c_wwolf/wolf` (`wolf.wav`), and
+  `music/Prelude_kingscamp/kill_dog` maps to `/music_ingame/killdog`
+  (`par_droad_c2_trail.wav`).
 - UNKNOWN: sound-set GDA row semantics (`sse_ss_dog*.gda`, `sst_ss_dog*.gda`,
   `playersoundsets.gda`); barks are drawn uniformly across all decoded dog
   bark/howl/yelp waves. `PlaySoundSet` ignores `soundSet` and `volume`.
