@@ -318,7 +318,10 @@ difficulty dialog; Play starts the matching origin. Tables load from
 background_icons/properties/difficulty/guitypes/abi_base/background_defaults.gda` via
 `dao::content::load_chargen_data`. `native/build/dao-chargen-shot "<root>" <out_dir>
 native/build/menu` renders every screen to BMP and prints the loaded table counts for
-inspecting data without the shell; details and known gaps in
+inspecting data without the shell. The Appearance Preset cycles the 9 shipped head
+presets per race/gender from `chargenmorphcfg.xml`; Play passes the chosen morph as
+`--player-morph` plus `--hero-gender/--hero-race/--hero-class/--hero-name` (new viewer
+flag) so the new game uses the selected identity/name. Details and known gaps in
 `docs/native/phase-136-chargen-ui.md` and
 `docs/reverse-engineering/phase-136-chargen-ui.md`. `src/dao_port/gfx.py::_draw_display`
 accepts an optional `hidden_chars` set of character ids for bake placeholder removal.

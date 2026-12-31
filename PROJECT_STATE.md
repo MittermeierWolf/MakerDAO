@@ -620,6 +620,24 @@ Validation: clean build, ctest 55/55, pytest 524 passed/20 skipped, real-install
 `dao-chargen-shot` all screens/selection flow, and a 3840x2160 headless `dao-game`
 `--focus NewGameButton --activate --shot` capture.
 
+## Phase 137 — Chargen identity and head-preset carry
+
+Appearance **Preset** now cycles the shipped head presets from `chargenmorphcfg.xml`
+(9 per race/gender; mouse selector arrows + Left/Right keys; race/gender switches reset
+to the first preset); the chosen `.mop` resource is carried in
+`ChargenSelection::morph` and passed as `--player-morph` (fixing the always-male origin
+seed morph). New-game launch now also passes `--hero-gender`, `--hero-race`,
+`--hero-class` and the new `--hero-name` to the viewer, fixing class-dependent
+`gen00pt_class_race_gend` dialogue flags, `hero_class` mana/resource-pool handling and
+save snapshot class ids, and showing the chosen character name in HUD/save metadata
+instead of the `HeroN` folder. Attributes, learned skills/talents, difficulty and
+slider-group customisation remain unwired; details in
+`docs/native/phase-137-chargen-identity.md` and
+`docs/reverse-engineering/phase-137-chargen-identity.md`. Validation: clean build,
+ctest 55/55, pytest 524 passed/20 skipped, `dao-chargen-shot` real-install preset
+cycling (Preset 2/9 HM_CPS_P02.mop), and a headless `dao-area-view` run with female
+placeholder + HF_CPS_P02.mop + all hero identity flags.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

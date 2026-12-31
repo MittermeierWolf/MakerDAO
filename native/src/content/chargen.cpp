@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "dao/gff4/gff4.hpp"
+#include "dao/xml/xml.hpp"
 
 namespace dao::content {
 namespace {
@@ -273,6 +274,20 @@ const ChargenBackground& ChargenData::background(int id) const {
     }
   }
   throw ChargenDataError("unknown background id " + std::to_string(id));
+}
+
+const ChargenHeadPresetSet* ChargenData::head_presets_for(int race_id, int gender_id) const {
+  const std::string race_token = origin_race_token(race_id);
+  if (race_token.empty()) {
+    return nullptr;
+  }
+  const std::string section = race_token + (gender_id == 2 ? "_female" : "_male");
+  for (const auto& set : head_presets) {
+    if (set.section == section) {
+      return &set;
+    }
+  }
+  return nullptr;
 }
 
 const ChargenDefaultNames* ChargenData::default_names_for(int race_id, int background_id) const {
@@ -658,6 +673,36 @@ ChargenData load_chargen_data(const ResourceManager& manager, const ChargenStrin
       names.given_female = localize(lookup, row.default_name_female, "Elissa");
       names.surname = localize(lookup, row.surname);
       data.default_names.push_back(std::move(names));
+    }
+  }
+
+  // chargenmorphcfg.xml <heads> sections: shipped character-creator head
+  // presets per race/gender (resources in order, e.g. HM_CPS_P01.mop..).
+  {
+    const auto resolution = manager.resolve("chargenmorphcfg.xml");
+    if (!resolution.missing()) {
+      try {
+        const auto root = dao::xml::parse(manager.read_resolution(resolution));
+        if (const auto* heads = root.child("heads"); heads != nullptr) {
+          for (const auto& section : heads->children) {
+            ChargenHeadPresetSet set;
+            set.section = section.name;
+            for (const auto& resource : section.children) {
+              if (resource.name != "resource") {
+                continue;
+              }
+              if (const auto* name = resource.attribute("name");
+                  name != nullptr && !name->empty()) {
+                set.presets.push_back(*name);
+              }
+            }
+            data.head_presets.push_back(std::move(set));
+          }
+        }
+      } catch (const std::exception&) {
+        // Missing/unreadable morph config leaves the preset list empty; the
+        // UI falls back to the origin seed's preset.
+      }
     }
   }
 

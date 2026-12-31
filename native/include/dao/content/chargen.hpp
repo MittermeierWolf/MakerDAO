@@ -171,6 +171,13 @@ struct ChargenStrings {
   std::string requires_label;
 };
 
+/// One section of ``chargenmorphcfg.xml`` (``<heads><human_male>...``),
+/// listing the shipped character-creator head presets for that race/gender.
+struct ChargenHeadPresetSet {
+  std::string section;
+  std::vector<std::string> presets;
+};
+
 struct ChargenData {
   std::vector<ChargenGender> genders;
   /// Races in UI display order (Human, Elf, Dwarf), matching the Scaleform
@@ -185,10 +192,15 @@ struct ChargenData {
   std::vector<ChargenAbility> abilities;
   std::vector<BackgroundRow> background_defaults;
   std::vector<ChargenDefaultNames> default_names;
+  std::vector<ChargenHeadPresetSet> head_presets;
   ChargenStrings strings;
 
   [[nodiscard]] const ChargenDefaultNames* default_names_for(int race_id,
                                                              int background_id) const;
+  /// Head-preset list for one race (1 dwarf, 2 elf, 3 human) and gender
+  /// (1 male, 2 female), or null when chargenmorphcfg.xml lacks the section.
+  [[nodiscard]] const ChargenHeadPresetSet* head_presets_for(int race_id,
+                                                            int gender_id) const;
 
   [[nodiscard]] const ChargenRace& race(int id) const;
   [[nodiscard]] const ChargenClass& class_info(int id) const;

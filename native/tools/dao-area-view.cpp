@@ -1864,6 +1864,9 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         if (loaded_save && !loaded_save->player.name.empty()) {
           return loaded_save->player.name;
         }
+        if (load_save_path.empty() && !options.hero_name.empty()) {
+          return options.hero_name;
+        }
         return current_character_folder;
       }();
       dao::viewer::JournalMenuOpsState journal_ops{

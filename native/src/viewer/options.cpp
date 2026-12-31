@@ -86,6 +86,7 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
   auto& hero_gender = result.options.hero_gender;
   auto& hero_race = result.options.hero_race;
   auto& hero_class = result.options.hero_class;
+  auto& hero_name = result.options.hero_name;
   auto& talk_requested = result.options.talk_requested;
   auto& talk_advance = result.options.talk_advance;
   auto& talk_start_node = result.options.talk_start_node;
@@ -251,6 +252,8 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
         result.status = 2;
         return result;
       }
+    } else if (argument == "--hero-name" && index + 1 < argc) {
+      hero_name = argv[++index];
     } else if (argument == "--hero-class" && index + 1 < argc) {
       const std::string value = lower_text(argv[++index]);
       if (value == "warrior" || value == "rogue" || value == "mage") {

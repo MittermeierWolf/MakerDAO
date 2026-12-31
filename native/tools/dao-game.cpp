@@ -1389,6 +1389,8 @@ int main(int argc, char** argv) {
   const auto launch_command = [&](const std::string& target, const std::string& player_template,
                                   const std::string& morph, const std::string& save_path,
                                   const std::string& character, const std::string& session_state,
+                                  const std::string& hero_gender, const std::string& hero_race,
+                                  const std::string& hero_class, const std::string& hero_name,
                                   bool new_game) {
     std::vector<std::string> parts = {viewer.string(), root.string()};
     if (!save_path.empty()) {
@@ -1438,6 +1440,22 @@ int main(int argc, char** argv) {
       parts.push_back("--player-morph");
       parts.push_back(morph);
     }
+    if (!hero_gender.empty()) {
+      parts.push_back("--hero-gender");
+      parts.push_back(hero_gender);
+    }
+    if (!hero_race.empty()) {
+      parts.push_back("--hero-race");
+      parts.push_back(hero_race);
+    }
+    if (!hero_class.empty()) {
+      parts.push_back("--hero-class");
+      parts.push_back(hero_class);
+    }
+    if (!hero_name.empty()) {
+      parts.push_back("--hero-name");
+      parts.push_back(hero_name);
+    }
     if (gpu) {
       // Vulkan presents straight to the swapchain and vsync paces the loop; the
       // software path has to be paced by hand (see --fps in dao-area-view).
@@ -1460,6 +1478,8 @@ int main(int argc, char** argv) {
                               const std::string& target,
                               const std::string& player_template, const std::string& morph,
                               const std::string& save_path, const std::string& character,
+                              const std::string& hero_gender, const std::string& hero_race,
+                              const std::string& hero_class, const std::string& hero_name,
                               bool new_game) -> bool {
     std::string session_state_path;
     if (new_game && save_path.empty() && !character.empty()) {
@@ -1471,7 +1491,8 @@ int main(int argc, char** argv) {
     if (dry_run) {
       const std::string line =
           launch_command(target, player_template, morph, save_path, character,
-                         session_state_path, new_game);
+                         session_state_path, hero_gender, hero_race, hero_class, hero_name,
+                         new_game);
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
       return false;
@@ -1528,6 +1549,22 @@ int main(int argc, char** argv) {
           }
           arguments.push_back("--player");
           arguments.push_back(player_template);
+        }
+        if (!hero_gender.empty()) {
+          arguments.push_back("--hero-gender");
+          arguments.push_back(hero_gender);
+        }
+        if (!hero_race.empty()) {
+          arguments.push_back("--hero-race");
+          arguments.push_back(hero_race);
+        }
+        if (!hero_class.empty()) {
+          arguments.push_back("--hero-class");
+          arguments.push_back(hero_class);
+        }
+        if (!hero_name.empty()) {
+          arguments.push_back("--hero-name");
+          arguments.push_back(hero_name);
         }
         if (cut_name.empty()) {
           if (!morph.empty()) {
@@ -1921,6 +1958,10 @@ int main(int argc, char** argv) {
   std::string launch_morph;
   std::string launch_save;
   std::string launch_character;
+  std::string launch_hero_gender;
+  std::string launch_hero_race;
+  std::string launch_hero_class;
+  std::string launch_hero_name;
   const auto launch_from_chargen = [&]() -> bool {
     dao::ui::ChargenSelection selection;
     if (!chargen_menu.take_selection(selection)) {
@@ -1953,21 +1994,32 @@ int main(int argc, char** argv) {
     const std::string player_template =
         race_token.empty() ? origin.player
                            : ("player_placeholder_" + race_token + "_" + gender_suffix);
+    const std::string morph = selection.morph.empty() ? origin.player_morph : selection.morph;
+    const std::string hero_gender = selection.gender_id == 2 ? "female" : "male";
+    const std::string hero_race =
+        selection.race_id == 1 ? "dwarf" : (selection.race_id == 2 ? "elf" : "human");
+    const std::string hero_class =
+        selection.class_id == 2 ? "mage" : (selection.class_id == 3 ? "rogue" : "warrior");
     area = origin.area;
     player = player_template;
-    player_morph = origin.player_morph;
+    player_morph = morph;
     launch_area = origin.area;
     launch_player = player;
-    launch_morph = origin.player_morph;
+    launch_morph = morph;
+    launch_hero_gender = hero_gender;
+    launch_hero_race = hero_race;
+    launch_hero_class = hero_class;
+    launch_hero_name = selection.name;
     launch_character = allocate_character_folder();
     launch_save.clear();
     launch_requested = true;
     running = false;
     chargen_menu.consume_start();
     SDL_StopTextInput();
-    std::printf("dao-game: Chargen -> %s (race %d class %d origin %d, template %s, name %s)\n",
-                origin.area.c_str(), selection.race_id, selection.class_id,
-                static_cast<int>(selection.background_id), player_template.c_str(),
+    std::printf("dao-game: Chargen -> %s (race %s class %s gender %s origin %d, template %s, "
+                "morph %s, name %s)\n",
+                origin.area.c_str(), hero_race.c_str(), hero_class.c_str(), hero_gender.c_str(),
+                static_cast<int>(selection.background_id), player_template.c_str(), morph.c_str(),
                 selection.name.c_str());
     std::fflush(stdout);
     return true;
@@ -2621,6 +2673,10 @@ int main(int argc, char** argv) {
         launch_area = area;
         launch_player = player;
         launch_morph = player_morph;
+        launch_hero_gender = "male";
+        launch_hero_race = "human";
+        launch_hero_class = "warrior";
+        launch_hero_name.clear();
         launch_character = allocate_character_folder();
         launch_requested = true;
         running = false;
@@ -2856,6 +2912,10 @@ int main(int argc, char** argv) {
       launch_morph.clear();
       launch_save.clear();
       launch_character.clear();
+      launch_hero_gender.clear();
+      launch_hero_race.clear();
+      launch_hero_class.clear();
+      launch_hero_name.clear();
       dirty = true;
       frame_count = 0;
       last_anim_time = std::chrono::steady_clock::now();
@@ -3152,6 +3212,10 @@ int main(int argc, char** argv) {
             launch_area = area;
             launch_player = player;
             launch_morph = player_morph;
+            launch_hero_gender.clear();
+            launch_hero_race.clear();
+            launch_hero_class.clear();
+            launch_hero_name.clear();
             launch_character = allocate_character_folder();
             launch_requested = true;
             running = false;
@@ -3602,7 +3666,8 @@ int main(int argc, char** argv) {
     }
     const bool returned_to_menu =
         run_viewer(window, launch_area, launch_player, launch_morph, launch_save,
-                   launch_character, launch_save.empty());
+                   launch_character, launch_hero_gender, launch_hero_race, launch_hero_class,
+                   launch_hero_name, launch_save.empty());
     if (!returned_to_menu) {
       break;
     }

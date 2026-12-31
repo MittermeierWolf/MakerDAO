@@ -19,6 +19,7 @@ using dao::content::ChargenDefaultNames;
 using dao::content::ChargenDifficulty;
 using dao::content::ChargenGender;
 using dao::content::ChargenGuiType;
+using dao::content::ChargenHeadPresetSet;
 using dao::content::ChargenRace;
 using dao::ui::ChargenHitType;
 using dao::ui::ChargenMenu;
@@ -194,6 +195,21 @@ ChargenData make_data() {
   data.default_names.push_back({1105, "Duran", "Daera", "Aeducan"});
   data.background_defaults.push_back({3105, 3, 1, 5, "Human, Noble Warrior", "bhn100ar", "start",
                                       "default_hm_noble.utc"});
+  auto preset_set = [](const char* section, std::initializer_list<const char*> names) {
+    ChargenHeadPresetSet set;
+    set.section = section;
+    for (const char* name : names) {
+      set.presets.emplace_back(name);
+    }
+    return set;
+  };
+  data.head_presets.push_back(preset_set("human_male", {"HM_CPS_P01.mop", "HM_CPS_P02.mop",
+                                                        "HM_CPS_P03.mop"}));
+  data.head_presets.push_back(preset_set("human_female", {"HF_CPS_P01.mop", "HF_CPS_P02.mop"}));
+  data.head_presets.push_back(preset_set("elf_male", {"EM_CPS_P01.mop", "EM_CPS_P02.mop"}));
+  data.head_presets.push_back(preset_set("elf_female", {"EF_CPS_P01.mop"}));
+  data.head_presets.push_back(preset_set("dwarf_male", {"DM_CPS_P01.mop"}));
+  data.head_presets.push_back(preset_set("dwarf_female", {"DF_CPS_P01.mop", "DF_CPS_P02.mop"}));
   data.strings.header_chargen = "Character Generation";
   data.strings.header_appearance = "Appearance and Voice";
   data.strings.header_attributes = "Attributes";
@@ -485,6 +501,57 @@ void test_difficulty_dialog_and_selection() {
   CHECK(selection.learned_abilities.size() == 3);
 }
 
+void test_appearance_presets() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);  // Warrior -> Noble
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  CHECK(menu.appearance_preset_count() == 3);
+  CHECK(menu.appearance_preset_index() == 0);
+  CHECK(menu.appearance_preset_name() == "HM_CPS_P01.mop");
+  // Clicking the right selector arrow cycles forward; left wraps backwards
+  // from the first preset to the last.
+  menu.click(860.0, 103.0);
+  CHECK(menu.appearance_preset_index() == 1);
+  CHECK(menu.appearance_preset_name() == "HM_CPS_P02.mop");
+  menu.click(600.0, 103.0);
+  CHECK(menu.appearance_preset_index() == 0);
+  menu.click(600.0, 103.0);
+  CHECK(menu.appearance_preset_index() == 2);
+  CHECK(menu.appearance_preset_name() == "HM_CPS_P03.mop");
+  // Keyboard left/right cycles the preset; up/down changes the group row.
+  menu.key_left();
+  CHECK(menu.appearance_preset_index() == 1);
+  menu.key_right();
+  CHECK(menu.appearance_preset_index() == 2);
+  menu.key_down();
+  CHECK(menu.selected_appearance_group() == 1);
+  menu.key_left();
+  CHECK(menu.appearance_preset_index() == 2);  // non-Preset group placeholder
+  menu.key_up();
+  CHECK(menu.selected_appearance_group() == 0);
+  // Changing gender resets to the first female preset and adjusts the count.
+  menu.key_escape();
+  click_race_icon(menu, 0, 1);
+  click_next(menu);
+  CHECK(menu.appearance_preset_count() == 2);
+  CHECK(menu.appearance_preset_index() == 0);
+  CHECK(menu.appearance_preset_name() == "HF_CPS_P01.mop");
+  menu.click(860.0, 103.0);
+  CHECK(menu.appearance_preset_name() == "HF_CPS_P02.mop");
+  // Changing back to male resets index to the male first preset.
+  menu.key_escape();
+  click_race_icon(menu, 0, 0);
+  click_next(menu);
+  CHECK(menu.appearance_preset_name() == "HM_CPS_P01.mop");
+  // The selection exposes the chosen morph resource.
+  dao::ui::ChargenSelection selection;
+  CHECK(menu.take_selection(selection));
+  CHECK(selection.morph == "HM_CPS_P01.mop");
+}
+
 void test_mage_uses_spells() {
   ChargenMenu menu;
   menu.set_data(make_data());
@@ -523,5 +590,6 @@ int main() {
                          {"attributes", test_attributes_and_next_gating},
                          {"skills-talents", test_skills_and_talents},
                          {"difficulty", test_difficulty_dialog_and_selection},
+                         {"appearance-presets", test_appearance_presets},
                          {"mage-spells", test_mage_uses_spells}});
 }

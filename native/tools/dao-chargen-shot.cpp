@@ -115,6 +115,17 @@ int main(int argc, char** argv) {
     std::printf("race %d: %s icons %s/%s\n", r.id, r.name.c_str(), r.icon_male.c_str(),
                 r.icon_female.c_str());
   }
+  for (int race_id : {1, 2, 3}) {
+    for (int gender_id : {1, 2}) {
+      const auto* presets = data.head_presets_for(race_id, gender_id);
+      std::printf("head presets race %d gender %d: %zu%s%s\n", race_id, gender_id,
+                  presets != nullptr ? presets->presets.size() : 0,
+                  presets != nullptr && !presets->presets.empty() ? " (" : "",
+                  presets != nullptr && !presets->presets.empty()
+                      ? (presets->presets.front() + ")").c_str()
+                      : "");
+    }
+  }
   for (const auto& a : data.attributes) {
     std::printf("attr %d: %s (%s)\n", a.id, a.name.c_str(), a.label.c_str());
   }
@@ -150,6 +161,12 @@ int main(int argc, char** argv) {
   menu.click(779, 735);
   std::printf("screen=%d name=%s\n", static_cast<int>(menu.screen()), menu.character_name().c_str());
   shot("appearance");
+  std::printf("preset %d/%d: %s\n", menu.appearance_preset_index() + 1,
+              menu.appearance_preset_count(), menu.appearance_preset_name().c_str());
+  menu.click(860, 103);  // selector right arrow
+  std::printf("preset after right: %d/%d %s\n", menu.appearance_preset_index() + 1,
+              menu.appearance_preset_count(), menu.appearance_preset_name().c_str());
+  shot("appearance_preset2");
 
   menu.click(779, 735);
   shot("attributes_initial");

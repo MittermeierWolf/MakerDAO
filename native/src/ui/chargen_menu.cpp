@@ -411,6 +411,7 @@ struct ChargenMenu::Impl {
   int class_index = 0;
   int background_id = 0;
   int appearance_group = 0;
+  int appearance_preset_index = 0;
   std::array<int, 7> spent{};
   std::vector<int> purchased;
   int difficulty_id = 1;
@@ -515,6 +516,35 @@ struct ChargenMenu::Impl {
       }
     }
     return -1;
+  }
+
+  [[nodiscard]] const content::ChargenHeadPresetSet* appearance_presets() const {
+    if (!ready()) {
+      return nullptr;
+    }
+    const auto* g = gender();
+    return data.head_presets_for(race_id(), g != nullptr ? g->id : 1);
+  }
+
+  [[nodiscard]] std::string current_preset_name() const {
+    const auto* set = appearance_presets();
+    if (set == nullptr || set->presets.empty()) {
+      return {};
+    }
+    const int index = std::clamp(appearance_preset_index, 0,
+                                 static_cast<int>(set->presets.size()) - 1);
+    return set->presets[static_cast<std::size_t>(index)];
+  }
+
+  void cycle_preset(int delta) {
+    const auto* set = appearance_presets();
+    if (set == nullptr || set->presets.empty()) {
+      return;
+    }
+    const int count = static_cast<int>(set->presets.size());
+    appearance_preset_index =
+        ((appearance_preset_index + delta) % count + count) % count;
+    bump();
   }
 
   [[nodiscard]] bool has_ability(int id, bool spell_mage = false) const {
@@ -839,6 +869,7 @@ struct ChargenMenu::Impl {
       return;
     }
     race_index = index;
+    appearance_preset_index = 0;
     if (class_index < 0) {
       background_id = 0;
     } else if (!class_available_for_race(class_id(), race_id())) {
@@ -899,6 +930,7 @@ struct ChargenMenu::Impl {
       return;
     }
     gender_index = index;
+    appearance_preset_index = 0;
     if (!name_edited) {
       refresh_name_default();
     }
@@ -1297,6 +1329,18 @@ struct ChargenMenu::Impl {
           return hit;
         }
       }
+      if (appearance_group == 0) {
+        const Rect prev{580.0, 86.0, 40.0, 34.0};
+        const Rect next{840.0, 86.0, 40.0, 34.0};
+        if (prev.contains(sx, sy)) {
+          hit.type = ChargenHitType::AppearancePrev;
+          return hit;
+        }
+        if (next.contains(sx, sy)) {
+          hit.type = ChargenHitType::AppearanceNext;
+          return hit;
+        }
+      }
       return hit;
     }
 
@@ -1520,6 +1564,12 @@ struct ChargenMenu::Impl {
       case ChargenHitType::AppearanceGroup:
         appearance_group = std::clamp(hit.index, 0, 9);
         bump();
+        break;
+      case ChargenHitType::AppearancePrev:
+        cycle_preset(-1);
+        break;
+      case ChargenHitType::AppearanceNext:
+        cycle_preset(1);
         break;
       case ChargenHitType::NameField:
         name_cursor_focus = 1;
@@ -1921,10 +1971,22 @@ struct ChargenMenu::Impl {
     const Rect sel = buttons.appearance_selector;
     d.fill_rect(sel.x, sel.y, sel.w, sel.h, std::array<std::uint8_t, 4>{20, 17, 12, 180}.data());
     d.stroke_rect(sel.x, sel.y, sel.w, sel.h, kPanelLine, 1.0);
-    d.triangle_right(sel.x + 18.0, sel.y + sel.h * 0.5, 10.0, kGold);
-    d.triangle_left(sel.x + sel.w - 18.0, sel.y + sel.h * 0.5, 10.0, kGold);
+    const auto* presets = appearance_presets();
+    const bool preset_active = appearance_group == 0 && presets != nullptr &&
+                               !presets->presets.empty();
+    const int preset_count =
+        presets != nullptr ? static_cast<int>(presets->presets.size()) : 0;
+    const bool can_cycle = preset_active && preset_count > 1;
+    d.triangle_right(sel.x + 18.0, sel.y + sel.h * 0.5, 10.0, can_cycle ? kGold : kGoldDim);
+    d.triangle_left(sel.x + sel.w - 18.0, sel.y + sel.h * 0.5, 10.0,
+                    can_cycle ? kGold : kGoldDim);
     const FontFace& small = body_face(12, last_scale);
-    d.text(small, "-", sel.x + sel.w * 0.5, sel.y + 21.0, kGoldDim, 1);
+    std::string selector_text = "-";
+    if (preset_active) {
+      selector_text = "Preset " + std::to_string(appearance_preset_index + 1);
+    }
+    d.text(small, selector_text, sel.x + sel.w * 0.5, sel.y + 21.0,
+           preset_active ? kGoldBright : kGoldDim, 1);
 
     // Name label and editable field.
     const FontFace& name_face = title_face(14, last_scale);
@@ -2244,6 +2306,7 @@ void ChargenMenu::reset() {
   s.class_index = -1;
   s.background_id = 0;
   s.appearance_group = 0;
+  s.appearance_preset_index = 0;
   s.spent = {};
   s.purchased.clear();
   s.difficulty_id = 1;
@@ -2292,6 +2355,14 @@ int ChargenMenu::skill_points_remaining() const { return impl_->skill_points_rem
 int ChargenMenu::talent_points_remaining() const { return impl_->talent_points_remaining(); }
 bool ChargenMenu::next_enabled() const { return impl_->next_enabled(); }
 int ChargenMenu::selected_appearance_group() const { return impl_->appearance_group; }
+int ChargenMenu::appearance_preset_index() const { return impl_->appearance_preset_index; }
+int ChargenMenu::appearance_preset_count() const {
+  const auto* set = impl_->appearance_presets();
+  return set != nullptr ? static_cast<int>(set->presets.size()) : 0;
+}
+std::string ChargenMenu::appearance_preset_name() const {
+  return impl_->current_preset_name();
+}
 int ChargenMenu::hovered_ability_id() const {
   return impl_->hover.type == ChargenHitType::Ability ? impl_->hover.index : 0;
 }
@@ -2313,6 +2384,7 @@ bool ChargenMenu::take_selection(ChargenSelection& out) const {
   out.name = impl_->default_name_string();
   out.attribute_spent = impl_->spent;
   out.learned_abilities = impl_->purchased;
+  out.morph = impl_->current_preset_name();
   return out.gender_id != 0 && out.race_id != 0 && out.class_id != 0 && out.background_id != 0;
 }
 void ChargenMenu::consume_start() { impl_->start_pending = false; }
@@ -2327,25 +2399,36 @@ void ChargenMenu::pointer_leave() {
 void ChargenMenu::click(double sx, double sy) { impl_->click_impl(sx, sy); }
 
 void ChargenMenu::key_left() {
-  // Move appearance group selection with Left on the appearance scene.
   if (impl_->screen == ChargenScreen::Appearance) {
-    impl_->appearance_group = std::max(0, impl_->appearance_group - 1);
-    impl_->bump();
+    if (impl_->appearance_group == 0) {
+      impl_->cycle_preset(-1);
+    }
   }
 }
 void ChargenMenu::key_right() {
   if (impl_->screen == ChargenScreen::Appearance) {
-    impl_->appearance_group = std::min(9, impl_->appearance_group + 1);
-    impl_->bump();
+    if (impl_->appearance_group == 0) {
+      impl_->cycle_preset(1);
+    }
   }
 }
 void ChargenMenu::key_up() {
+  if (impl_->screen == ChargenScreen::Appearance) {
+    impl_->appearance_group = (impl_->appearance_group + 9) % 10;
+    impl_->bump();
+    return;
+  }
   if (impl_->screen == ChargenScreen::Skills || impl_->screen == ChargenScreen::SpellsTalents) {
     impl_->ability_scroll = std::max(0, impl_->ability_scroll - 64);
     impl_->bump();
   }
 }
 void ChargenMenu::key_down() {
+  if (impl_->screen == ChargenScreen::Appearance) {
+    impl_->appearance_group = (impl_->appearance_group + 1) % 10;
+    impl_->bump();
+    return;
+  }
   if (impl_->screen == ChargenScreen::Skills || impl_->screen == ChargenScreen::SpellsTalents) {
     const auto layout = impl_->build_ability_layout(impl_->screen);
     impl_->ability_scroll = std::min(static_cast<int>(layout.scroll_max), impl_->ability_scroll + 64);
