@@ -830,6 +830,7 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
     bool approval_enabled = false;
     int approval_rating = 0;
     std::uint32_t approval_description_strref = 0;
+    std::string approval_description;
     const std::vector<std::uint8_t>* paperdoll_rgba = nullptr;
     int paperdoll_width = 0;
     int paperdoll_height = 0;
@@ -841,8 +842,8 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
       std::max(1, input.max_resource), input.fatigue, input.armor, input.defense, input.attack,
       input.damage, input.armor_green, input.defense_green, input.attack_green,
       input.damage_green, input.approval_enabled, input.approval_rating,
-      input.approval_description_strref, &input.paperdoll_rgba, input.paperdoll_width,
-      input.paperdoll_height});
+      input.approval_description_strref, input.approval_description, &input.paperdoll_rgba,
+      input.paperdoll_width, input.paperdoll_height});
   for (const auto& companion : input.companions) {
     characters.push_back(CharacterSpec{
         companion.name.empty() ? companion.template_resref : companion.name,
@@ -852,7 +853,8 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
         companion.attack, companion.damage, companion.armor_green, companion.defense_green,
         companion.attack_green, companion.damage_green, companion.approval_enabled,
         companion.approval_rating, companion.approval_description_strref,
-        &companion.paperdoll_rgba, companion.paperdoll_width, companion.paperdoll_height});
+        companion.approval_description, &companion.paperdoll_rgba,
+        companion.paperdoll_width, companion.paperdoll_height});
   }
 
   dao::world::ItemDefs loaded_defs;
@@ -889,6 +891,7 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
     character.approval_enabled = spec.approval_enabled;
     character.approval_rating = spec.approval_rating;
     character.approval_description_strref = spec.approval_description_strref;
+    character.approval_description = spec.approval_description;
     if (spec.paperdoll_rgba != nullptr && !spec.paperdoll_rgba->empty() &&
         spec.paperdoll_width > 0 && spec.paperdoll_height > 0 &&
         spec.paperdoll_rgba->size() ==

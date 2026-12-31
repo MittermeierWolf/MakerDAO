@@ -193,11 +193,17 @@ also runs that baker.
   -100..100), GetFollowerApproval (0 when absent), SetFollowerApprovalEnabled
   (insert/erase) and SetFollowerApprovalDescription (existing entries only)
   are implemented over GameState maps keyed by object tag; the inventory reads
-  them per companion tag. Gap: approval is not yet parsed/written in
-  savegame.das (no SavegamePartyApprovalList 16275 in the port save format or
-  the Slot_2 fixture), so loaded retail saves do not seed the table and new
-  saves do not persist it; companions only show approval after a script
-  enables it.
+  them per companion tag. Persistence is wired too: SaveGame parses/writes
+  party field 16275 ({16276 object id, 16277 Sint32 rating, 16297 TlkString
+  description}; field appended to the port schema, patched or rebuilt when
+  absent), startup seeds GameState maps from the loaded save by matching the
+  approval object id to the saved follower/area creature tag, and
+  build_save_snapshot / write_runtime_save_out sync the list from
+  script_state; the Python oracle mirrors the parser/writer and canonical
+  APPROVAL lines, and the native/Python save bytes stay identical. Script VM
+  tests cover enable, add/clamp +/-100, description and disable via synthetic
+  NCS scripts; the inventory description falls back to the saved TlkString
+  text when the strref does not resolve locally.
 - **Simple floating tooltips.** `CloseButton` (LOC_CLOSE 371224), the capacity
   `ProgressBar_mc`/`Capacity_mc` host (LOC_CAPACITY 377713) and the seven
   category buttons (LOC_CATEGORY_* 363227..363232 / CRAFTING 393726) now show

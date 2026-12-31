@@ -90,6 +90,18 @@ struct SavedCreature {
   bool operator==(const SavedCreature&) const = default;
 };
 
+/// Party approval table entry (SavegamePartyApprovalList 16275):
+/// {SavegamePartyApprovalID 16276, SavegamePartyApprovalLevel 16277,
+/// SavegamePartyApprovalDesc 16297 TlkString}. Presence == approval enabled.
+struct SavedApproval {
+  std::uint32_t object_id = 0;
+  std::int32_t approval = 0;
+  std::uint32_t description_strref = 0;
+  std::string description;
+
+  bool operator==(const SavedApproval&) const = default;
+};
+
 struct SavedWaypoint {
   std::string tag;
   std::array<double, 3> position = {0.0, 0.0, 0.0};
@@ -197,6 +209,8 @@ struct SaveGame {
   std::vector<std::string> unread_codex;
   /// Active party followers (SavegamePartyPoolMembers, field 16204).
   std::vector<SavedCreature> party_followers;
+  /// Companion approval table (SavegamePartyApprovalList, field 16275).
+  std::vector<SavedApproval> party_approvals;
   std::optional<SaveMetadata> metadata;
   std::size_t extra_area_count = 0;
   std::vector<SavedJournalEntry> journal_active;

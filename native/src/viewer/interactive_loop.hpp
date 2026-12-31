@@ -1084,6 +1084,11 @@ void run_interactive_event_loop(Context& ctx) {
               desc != ctx.script_state->follower_approval_description.end()) {
             companion.approval_description_strref = desc->second;
           }
+          if (const auto desc_text =
+                  ctx.script_state->follower_approval_description_text.find(tag);
+              desc_text != ctx.script_state->follower_approval_description_text.end()) {
+            companion.approval_description = desc_text->second;
+          }
         }
       }
       for (auto& actor_ptr : ctx.animated_actors) {

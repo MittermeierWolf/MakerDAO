@@ -12,8 +12,12 @@ from dao_port.ncs import read_ncs_bytes
 from dao_port.script_vm import (
     GET_LOCAL_INT,
     GET_LOCAL_STRING,
+    ADJUST_FOLLOWER_APPROVAL,
+    GET_FOLLOWER_APPROVAL,
     GET_TAG,
     IS_OBJECT_VALID,
+    SET_FOLLOWER_APPROVAL_DESCRIPTION,
+    SET_FOLLOWER_APPROVAL_ENABLED,
     TYPE_ARRAY,
     TYPE_OBJECT,
     GameState,
@@ -77,6 +81,46 @@ def test_get_local_string_answers_empty_when_absent():
             + bytes([0x05, 0x00]) + struct.pack(">H", GET_LOCAL_STRING) + bytes([0x01]))
     machine, _ = _run(body, {})
     assert machine.stack[machine.sp - 1].data == ""
+
+
+def test_follower_approval_routines_update_state_and_clamp():
+    # AdjustFollowerApproval(obj, n) pushes n then obj (parameter pop order is
+    # last-pushed = first parameter).
+    enabled = _const_int(1) + _obj_by_tag("follower") + _action(SET_FOLLOWER_APPROVAL_ENABLED, 2)
+    raise_by_30 = _const_int(30) + _obj_by_tag("follower") + _action(ADJUST_FOLLOWER_APPROVAL, 2)
+    raise_by_80 = _const_int(80) + _obj_by_tag("follower") + _action(ADJUST_FOLLOWER_APPROVAL, 2)
+    description = _const_int(371241) + _obj_by_tag("follower") + _action(
+        SET_FOLLOWER_APPROVAL_DESCRIPTION, 2)
+    get_value = _obj_by_tag("follower") + _action(GET_FOLLOWER_APPROVAL, 1)
+    state = GameState()
+
+    def run(body: bytes):
+        data = _wrap(body + bytes([0x20, 0x00]))
+        script = read_ncs_bytes(data, "approval.ncs")
+        machine = Machine(script, {})
+        machine.state = state
+        machine.objects["follower"] = ObjectState(tag="follower", kind="creature")
+        return machine, machine.run(data)
+
+    machine, result = run(enabled + raise_by_30 + raise_by_80 + description + get_value)
+    assert result.halted == "retn"
+    assert state.follower_approval == {"follower": 100}
+    assert state.follower_approval_description == {"follower": 371241}
+    assert machine.stack[machine.sp - 1].data == 100
+
+    lower_by_250 = _const_int(-250) + _obj_by_tag("follower") + _action(
+        ADJUST_FOLLOWER_APPROVAL, 2)
+    machine, result = run(lower_by_250 + get_value)
+    assert result.halted == "retn"
+    assert state.follower_approval == {"follower": -100}
+    assert machine.stack[machine.sp - 1].data == -100
+
+    disable = _const_int(0) + _obj_by_tag("follower") + _action(
+        SET_FOLLOWER_APPROVAL_ENABLED, 2)
+    machine, result = run(disable + get_value)
+    assert result.halted == "retn"
+    assert state.follower_approval == {}
+    assert machine.stack[machine.sp - 1].data == 0
 
 
 def test_an_unimplemented_engine_function_names_itself():

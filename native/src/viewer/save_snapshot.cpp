@@ -1,8 +1,56 @@
 #include "viewer/save_snapshot.hpp"
+#include "dao/content/script_vm.hpp"
 
 namespace dao::viewer {
 
 namespace {
+
+void sync_party_approvals(dao::content::SaveGame& save,
+                          const dao::content::GameState* script_state) {
+  if (script_state == nullptr) {
+    return;
+  }
+  save.party_approvals.clear();
+  const auto object_id_for = [&](const std::string& tag) -> std::uint32_t {
+    const std::string wanted = lower_text(tag);
+    if (wanted.empty()) {
+      return 0;
+    }
+    for (const auto& follower : save.party_followers) {
+      if (lower_text(follower.tag) == wanted ||
+          lower_text(follower.template_resref) == wanted) {
+        return static_cast<std::uint32_t>(follower.object_id);
+      }
+    }
+    for (const auto& area : save.areas) {
+      for (const auto& creature : area.creatures) {
+        if (lower_text(creature.tag) == wanted &&
+            creature.object_id != 0) {
+          return static_cast<std::uint32_t>(creature.object_id);
+        }
+      }
+    }
+    return 0;
+  };
+  for (const auto& [tag, rating] : script_state->follower_approval) {
+    const std::uint32_t object_id = object_id_for(tag);
+    if (object_id == 0) {
+      continue;
+    }
+    dao::content::SavedApproval entry;
+    entry.object_id = object_id;
+    entry.approval = rating;
+    if (const auto found = script_state->follower_approval_description.find(tag);
+        found != script_state->follower_approval_description.end()) {
+      entry.description_strref = found->second;
+    }
+    if (const auto text = script_state->follower_approval_description_text.find(tag);
+        text != script_state->follower_approval_description_text.end()) {
+      entry.description = text->second;
+    }
+    save.party_approvals.push_back(std::move(entry));
+  }
+}
 
 void sync_party_followers(dao::content::SaveGame& save,
                           const std::shared_ptr<dao::content::PlotState>& plot_state) {
@@ -374,6 +422,7 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
     }
   }
   sync_party_followers(save_game, plot_state);
+  sync_party_approvals(save_game, input.script_state);
   sync_triggers(save_game, area_objects);
   // Metadata (.met): preserve existing story/module text when overwriting
   // a discovered save; a brand-new session derives its identity from the
@@ -427,6 +476,7 @@ void write_runtime_save_out(RuntimeSaveOutInput& input) {
   saved_game.player.orientation = {0.0, 0.0, std::sin(player_yaw * 0.5),
                                    std::cos(player_yaw * 0.5)};
   sync_party_followers(saved_game, plot_state);
+  sync_party_approvals(saved_game, input.script_state);
   sync_triggers(saved_game, area_objects);
   for (auto& entry : saved_game.plot_flags) {
     const auto found = plot_state->words.find(lower_text(entry.guid));

@@ -374,6 +374,44 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
         plot_state->followers.insert(lower_text(follower_id));
       }
     }
+    if (state.script_state != nullptr) {
+      const auto tag_for_object = [&](std::uint32_t object_id) -> std::string {
+        for (const auto& saved_follower : loaded_save->party_followers) {
+          if (static_cast<std::uint32_t>(saved_follower.object_id) != object_id) {
+            continue;
+          }
+          const std::string id = !saved_follower.tag.empty() ? saved_follower.tag
+                                                              : saved_follower.template_resref;
+          if (!id.empty()) {
+            return lower_text(id);
+          }
+        }
+        for (const auto& area : loaded_save->areas) {
+          for (const auto& creature : area.creatures) {
+            if (static_cast<std::uint32_t>(creature.object_id) == object_id &&
+                !creature.tag.empty()) {
+              return lower_text(creature.tag);
+            }
+          }
+        }
+        return {};
+      };
+      for (const auto& approval : loaded_save->party_approvals) {
+        const std::string tag = tag_for_object(approval.object_id);
+        if (tag.empty()) {
+          continue;
+        }
+        state.script_state->follower_approval[tag] = approval.approval;
+        if (approval.description_strref != 0 || !approval.description.empty()) {
+          state.script_state->follower_approval_description[tag] =
+              approval.description_strref;
+          if (!approval.description.empty()) {
+            state.script_state->follower_approval_description_text[tag] =
+                approval.description;
+          }
+        }
+      }
+    }
     auto restore_journal = [&plot_state](
                                const std::vector<dao::content::SavedJournalEntry>& entries,
                                std::vector<dao::content::JournalEntry>& target, bool completed) {

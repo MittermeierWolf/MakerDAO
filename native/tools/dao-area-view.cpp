@@ -1924,6 +1924,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         snapshot_input.hero_class = &hero_class;
         snapshot_input.plot_table = &plot_table;
         snapshot_input.plot_state = &plot_state;
+        snapshot_input.script_state = script_state;
         snapshot_input.doors = &doors;
         snapshot_input.player_x = player_x;
         snapshot_input.player_y = player_y;
@@ -2099,6 +2100,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         save_out_input.area_objects = &area.objects;
         save_out_input.doors = &doors;
         save_out_input.plot_state = &plot_state;
+        save_out_input.script_state = script_state;
         save_out_input.save_out_path = &save_out_path;
         save_out_input.save_slot = &save_slot;
         save_out_input.load_save_path = &load_save_path;

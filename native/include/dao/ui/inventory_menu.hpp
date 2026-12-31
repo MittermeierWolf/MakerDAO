@@ -122,6 +122,7 @@ struct InventoryCharacterView {
   bool approval_enabled = false;
   int approval_rating = 0;
   std::uint32_t approval_description_strref = 0;
+  std::string approval_description;
 };
 
 struct InventoryMenuState {

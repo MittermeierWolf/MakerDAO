@@ -9,6 +9,7 @@ import pytest
 
 from dao_port.savegame import (
     CharacterXml,
+    SavedApproval,
     SavedArea,
     SavedConversation,
     SavedConversationLine,
@@ -543,9 +544,9 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
     )
     payload = build_save_bytes(save)
     meta_bytes = build_metadata_bytes(metadata)
-    assert len(payload) == 2304
+    assert len(payload) == 2372
     assert hashlib.sha256(payload).hexdigest() == (
-        "75cb1aa46911fbb4e6ec36fb7fcf695af435577fd27d55991bbb8344cbc66b67"
+        "d62e24dcbb07c73e5c0e84d89c2a522325b893f226bd97b2e87b6beeff3fb294"
     )
     assert len(meta_bytes) == 346
     assert hashlib.sha256(meta_bytes).hexdigest() == (
@@ -565,8 +566,33 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
             value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
         return value
 
-    assert fnv64(payload) == 0x830E8EA80D3770DC
+    assert fnv64(payload) == 0xABE476410640FC4B
     assert fnv64(meta_bytes) == 0xC1EECDD1BACF2F5B
+
+
+def test_party_approvals_round_trip_and_patch():
+    approval = SavedApproval(
+        object_id=77, approval=-20, description="Ser Gilmore approves", description_strref=7001
+    )
+    save = replace(_manual_save(), party_approvals=(approval,))
+    payload = build_save_bytes(save)
+    parsed = parse_save_bytes(payload)
+    assert parsed.party_approvals == (approval,)
+    assert any(
+        line.startswith("APPROVAL\t77\t-20\t7001\tSer Gilmore approves")
+        for line in parsed.canonical_lines()
+    )
+    assert patch_save_bytes(payload, parsed) == payload
+
+    base = build_save_bytes(_manual_save())
+    patched = patch_save_bytes(base, save)
+    reparsed = parse_save_bytes(patched)
+    assert reparsed.party_approvals == (approval,)
+    assert patch_save_bytes(patched, reparsed) == patched
+
+    cleared = replace(reparsed, party_approvals=())
+    cleared_bytes = patch_save_bytes(patched, cleared)
+    assert parse_save_bytes(cleared_bytes).party_approvals == ()
 
 
 def test_party_followers_round_trip_and_patch():
@@ -586,12 +612,12 @@ def test_party_followers_round_trip_and_patch():
     )
     save = replace(_manual_save(), party_followers=(follower,))
     payload = build_save_bytes(save)
-    assert len(payload) == 2494
+    assert len(payload) == 2562
     value = 0xCBF29CE484222325
     for byte in payload:
         value ^= byte
         value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
-    assert value == 0x7BE1B7A4B20A5368
+    assert value == 0xC73160D750015083
     parsed = parse_save_bytes(payload)
     assert parsed.party_followers == (follower,)
     assert any(line.startswith("FOLLOWER\tbhn100cr_gilmore\t") for line in parsed.canonical_lines())

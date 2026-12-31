@@ -6,6 +6,10 @@
 #include "viewer/common.hpp"
 #include "viewer/actors.hpp"
 
+namespace dao::content {
+struct GameState;
+}
+
 namespace dao::viewer {
 
 struct SaveSnapshotInput {
@@ -18,6 +22,7 @@ struct SaveSnapshotInput {
   const std::string* hero_class = nullptr;
   const std::shared_ptr<dao::content::PlotTable>* plot_table = nullptr;
   const std::shared_ptr<dao::content::PlotState>* plot_state = nullptr;
+  const dao::content::GameState* script_state = nullptr;
   const std::vector<DoorBody>* doors = nullptr;
   double player_x = 0.0;
   double player_y = 0.0;
@@ -38,6 +43,7 @@ struct RuntimeSaveOutInput {
   const std::vector<AreaObject>* area_objects = nullptr;
   const std::vector<DoorBody>* doors = nullptr;
   const std::shared_ptr<dao::content::PlotState>* plot_state = nullptr;
+  const dao::content::GameState* script_state = nullptr;
   const std::string* save_out_path = nullptr;
   const std::string* save_slot = nullptr;
   const std::string* load_save_path = nullptr;

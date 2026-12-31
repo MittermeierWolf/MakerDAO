@@ -371,6 +371,10 @@ class GameState:
 
     hero_tag: str = ""
     followers: set[str] = field(default_factory=set)
+    #: ``CCParty::PartyApprovalList``: enabled companions -> rating (-100..100).
+    follower_approval: dict[str, int] = field(default_factory=dict)
+    follower_approval_description: dict[str, int] = field(default_factory=dict)
+    follower_approval_description_text: dict[str, str] = field(default_factory=dict)
     modal_abilities: dict[str, set[int]] = field(default_factory=dict)
     module: str = ""
     #: ``DialogIsAmbient`` state of the running conversation.
@@ -1305,12 +1309,50 @@ class Machine:
                 else:
                     self.state.followers.discard(tag)
             return _int(0)
-        if routine in (GET_FOLLOWER_SUB_STATE, IS_FOLLOWER_LOCKED, GET_AUTO_LEVEL_UP,
-                       GET_FOLLOWER_APPROVAL):
+        if routine == GET_FOLLOWER_APPROVAL:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            tag = (target.data.tag if target.kind == TYPE_OBJECT and
+                   isinstance(target.data, ObjectRef) else "")
+            return _int(self.state.follower_approval.get(tag, 0))
+        if routine == ADJUST_FOLLOWER_APPROVAL:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            tag = (target.data.tag if target.kind == TYPE_OBJECT and
+                   isinstance(target.data, ObjectRef) else "")
+            amount = int(arguments[1].data) if len(arguments) > 1 and isinstance(
+                arguments[1].data, (int, float)) else 0
+            if tag in self.state.follower_approval:
+                self.state.follower_approval[tag] = max(
+                    -100, min(100, self.state.follower_approval[tag] + amount))
+            return _int(0)
+        if routine == SET_FOLLOWER_APPROVAL_ENABLED:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            tag = (target.data.tag if target.kind == TYPE_OBJECT and
+                   isinstance(target.data, ObjectRef) else "")
+            enabled = int(arguments[1].data) if len(arguments) > 1 and isinstance(
+                arguments[1].data, (int, float)) else 0
+            if tag:
+                if enabled:
+                    self.state.follower_approval.setdefault(tag, 0)
+                else:
+                    self.state.follower_approval.pop(tag, None)
+                    self.state.follower_approval_description.pop(tag, None)
+                    self.state.follower_approval_description_text.pop(tag, None)
+            return _int(0)
+        if routine == SET_FOLLOWER_APPROVAL_DESCRIPTION:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            tag = (target.data.tag if target.kind == TYPE_OBJECT and
+                   isinstance(target.data, ObjectRef) else "")
+            strref = int(arguments[1].data) if len(arguments) > 1 and isinstance(
+                arguments[1].data, (int, float)) else 0
+            if tag in self.state.follower_approval:
+                if self.state.follower_approval_description.get(tag) != strref:
+                    self.state.follower_approval_description_text.pop(tag, None)
+                self.state.follower_approval_description[tag] = strref
+            return _int(0)
+        if routine in (GET_FOLLOWER_SUB_STATE, IS_FOLLOWER_LOCKED, GET_AUTO_LEVEL_UP):
             return _int(0)
         if routine in (SET_FOLLOWER_SUB_STATE, SET_FOLLOWER_LOCKED, SET_FOLLOW_PARTY_LEADER,
-                       SET_AUTO_LEVEL_UP, ADJUST_FOLLOWER_APPROVAL,
-                       SET_FOLLOWER_APPROVAL_ENABLED, SET_FOLLOWER_APPROVAL_DESCRIPTION):
+                       SET_AUTO_LEVEL_UP):
             return _int(0)
         if routine == GET_FOLLOW_PARTY_LEADER:
             return _int(1)

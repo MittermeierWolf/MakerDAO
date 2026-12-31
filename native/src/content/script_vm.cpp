@@ -2391,8 +2391,13 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     const Value target = argument(0);
     const std::string tag = target.kind == ValueKind::object ? target.object.tag : std::string();
     if (state_.follower_approval.find(tag) != state_.follower_approval.end()) {
-      state_.follower_approval_description[tag] =
-          static_cast<std::uint32_t>(as_int(argument(1)));
+      const auto strref = static_cast<std::uint32_t>(as_int(argument(1)));
+      if (const auto existing = state_.follower_approval_description.find(tag);
+          existing == state_.follower_approval_description.end() ||
+          existing->second != strref) {
+        state_.follower_approval_description_text.erase(tag);
+      }
+      state_.follower_approval_description[tag] = strref;
     }
     return make_int(0);
   }

@@ -269,6 +269,53 @@ void test_game_state_answers_object_and_party_questions() {
   CHECK(!machine.state().modal_active("hero", 8));
 }
 
+// Follower approval: SetFollowerApprovalEnabled(obj,1), two
+// AdjustFollowerApproval calls (30 then 80 -> clamp 100),
+// SetFollowerApprovalDescription(obj,371241), GetFollowerApproval -> 100.
+constexpr std::string_view kApprovalMainScript =
+    "4e43532056312e30420000009504030000000104050008666f6c6c6f776572050000d3010500017e0204030000001e04"
+    "050008666f6c6c6f776572050000d301050001440204030000005004050008666f6c6c6f776572050000d30105000144"
+    "0204030005aa2904050008666f6c6c6f776572050000d3010500033d0204050008666f6c6c6f776572050000d3010500"
+    "026e012000";
+constexpr std::string_view kApprovalLowerScript =
+    "4e43532056312e3042000000410403ffffff0604050008666f6c6c6f776572050000d301050001440204050008666f6c"
+    "6c6f776572050000d3010500026e012000";
+constexpr std::string_view kApprovalDisableScript =
+    "4e43532056312e30420000004104030000000004050008666f6c6c6f776572050000d3010500017e0204050008666f6c"
+    "6c6f776572050000d3010500026e012000";
+
+void test_follower_approval_routines() {
+  ObjectState follower;
+  follower.tag = "follower";
+  follower.kind = "creature";
+  auto run = [&](std::string_view hex, GameState& state, std::int64_t& top) {
+    const auto bytes = from_hex(hex);
+    const auto script = dao::content::read_ncs_bytes(bytes, "approval.ncs");
+    Machine machine(script, {});
+    machine.set_state(state);
+    machine.set_objects({{follower.tag, follower}});
+    const auto result = machine.run(bytes);
+    CHECK(result.halted == "retn");
+    CHECK(machine.top().kind == ValueKind::integer);
+    top = machine.top().integer;
+    state = machine.state();
+  };
+  GameState state;
+  std::int64_t top = 0;
+  run(kApprovalMainScript, state, top);
+  CHECK(state.follower_approval.count("follower") == 1);
+  CHECK(state.follower_approval["follower"] == 100);
+  CHECK(state.follower_approval_description["follower"] == 371241u);
+  CHECK(top == 100);
+  run(kApprovalLowerScript, state, top);
+  CHECK(state.follower_approval["follower"] == -100);
+  CHECK(top == -100);
+  run(kApprovalDisableScript, state, top);
+  CHECK(state.follower_approval.count("follower") == 0);
+  CHECK(state.follower_approval_description.count("follower") == 0);
+  CHECK(top == 0);
+}
+
 // SubString("hello world", 6, 5) -> "world"; arguments push in reverse order.
 constexpr std::string_view kSubString =
     "4e43532056312e30420000002f0403000000050403000000060405000b68656c6c6f20776f726c64"
@@ -1085,6 +1132,7 @@ int main() {
     test_the_event_type_guard_records_its_decision();
     test_event_integer_and_string_payload_maps();
     test_game_state_answers_object_and_party_questions();
+    test_follower_approval_routines();
     test_substring_and_findsubstring_are_exact();
     test_get_object_by_tag_answers_from_the_registry();
     test_send_game_event_records_the_call();

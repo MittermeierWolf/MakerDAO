@@ -133,6 +133,9 @@ struct GameState {
   /// (SetFollowerApprovalDescription). Presence in this map == approval enabled.
   std::map<std::string, std::int32_t> follower_approval;
   std::map<std::string, std::uint32_t> follower_approval_description;
+  /// Localized text carried alongside the description strref (loaded saves keep
+  /// the TlkString text); script SetFollowerApprovalDescription clears it.
+  std::map<std::string, std::string> follower_approval_description_text;
   /// ``CCParty::dogName``: copied from the dog creature's display name when it
   /// joins and written by script ``SetName`` / the dog-name popup.
   std::string dog_name;

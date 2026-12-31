@@ -60,6 +60,10 @@ constexpr std::uint32_t kPartyPoolMembers = 16204;
 constexpr std::uint32_t kPartySelectedCharacter = 16270;
 constexpr std::uint32_t kPartyLeader = 16278;
 constexpr std::uint32_t kPartyPlotManager = 16400;
+constexpr std::uint32_t kPartyApprovalList = 16275;
+constexpr std::uint32_t kPartyApprovalId = 16276;
+constexpr std::uint32_t kPartyApprovalLevel = 16277;
+constexpr std::uint32_t kPartyApprovalDesc = 16297;
 constexpr std::uint32_t kPlotList = 16401;
 constexpr std::uint32_t kPlotGuid = 16402;
 constexpr std::uint32_t kPlotFlags1 = 16403;
@@ -629,6 +633,15 @@ SaveGame parse_save_bytes(std::span<const std::byte> data, std::optional<SaveMet
   save.money = static_cast<std::int32_t>(integer(party, kPartyMoney));
   for (const auto* entry : struct_elements(field(party, kPartyPoolMembers))) {
     save.party_followers.push_back(parse_creature_entry(entry));
+  }
+  for (const auto* entry : struct_elements(field(party, kPartyApprovalList))) {
+    SavedApproval approval;
+    approval.object_id = static_cast<std::uint32_t>(integer(entry, kPartyApprovalId));
+    approval.approval = static_cast<std::int32_t>(integer(entry, kPartyApprovalLevel));
+    const auto [desc_ref, desc_text] = tlk(field(entry, kPartyApprovalDesc));
+    approval.description_strref = desc_ref;
+    approval.description = desc_text;
+    save.party_approvals.push_back(std::move(approval));
   }
   for (const auto* entry : struct_elements(field(plot_manager, kPlotList))) {
     SavedPlotFlag plot;
@@ -1234,17 +1247,17 @@ GffTemplateDef template_version() {
 
 std::vector<GffTemplateDef> save_templates() {
   // Template order follows the Python oracle's depth-first schema compile.
-  std::vector<GffTemplateDef> templates(23);
+  std::vector<GffTemplateDef> templates(24);
   templates[0].raw = {
       raw_child(kCampaign, 1, gff4::kFlagStruct),
       raw_child(kAreaList, 8, gff4::kFlagList | gff4::kFlagStruct),
       raw_child(kPlayerChar, 15, gff4::kFlagStruct),
       raw_child(kPartyList, 18, gff4::kFlagStruct),
-      raw_child(kSaveVersion, 21, gff4::kFlagStruct),
+      raw_child(kSaveVersion, 22, gff4::kFlagStruct),
   };
   templates[1].raw = {raw_scalar(kCampaignResource, 14),
                       raw_child(kCampaignJournal, 2, gff4::kFlagStruct),
-                      raw_child(kCampaignGroupList, 22, gff4::kFlagList | gff4::kFlagStruct)};
+                      raw_child(kCampaignGroupList, 23, gff4::kFlagList | gff4::kFlagStruct)};
   templates[2].raw = {
       raw_child(kJournalActiveList, 3, gff4::kFlagList | gff4::kFlagStruct),
       raw_child(kJournalCompleteList, 3, gff4::kFlagList | gff4::kFlagStruct),
@@ -1369,6 +1382,7 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kPartyMoney, 5),
       raw_child(kPartyPoolMembers, 10, gff4::kFlagList | gff4::kFlagStruct),
       raw_child(kPartyPlotManager, 19, gff4::kFlagStruct),
+      raw_child(kPartyApprovalList, 21, gff4::kFlagList | gff4::kFlagStruct),
   };
   templates[19].raw = {raw_child(kPlotList, 20, gff4::kFlagList | gff4::kFlagStruct),
                        raw_scalar(kJournalUnreadCodexList, 14, gff4::kFlagList)};
@@ -1376,8 +1390,13 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kPlotGuid, 14),  raw_scalar(kPlotFlags1, 4), raw_scalar(kPlotFlags2, 4),
       raw_scalar(kPlotFlags3, 4), raw_scalar(kPlotFlags4, 4),
   };
-  templates[21] = template_version();
-  templates[22].raw = {
+  templates[21].raw = {
+      raw_scalar(kPartyApprovalId, 4),
+      raw_scalar(kPartyApprovalLevel, 5),
+      raw_scalar(kPartyApprovalDesc, 17),
+  };
+  templates[22] = template_version();
+  templates[23].raw = {
       raw_scalar(kCampaignGroupId, 4),
       raw_scalar(kCampaignGroupHostiles, 4, gff4::kFlagList),
   };
@@ -1606,6 +1625,15 @@ GffValue build_save_root_values(const SaveGame& save) {
       followers.items.push_back(build_creature_value(item));
     }
     gv_set(party, kPartyPoolMembers, std::move(followers));
+    GffValue approvals = gv_list();
+    for (const auto& item : save.party_approvals) {
+      GffValue entry = gv_struct();
+      gv_set(entry, kPartyApprovalId, gv_scalar(item.object_id));
+      gv_set(entry, kPartyApprovalLevel, gv_scalar(item.approval));
+      gv_set(entry, kPartyApprovalDesc, gv_tlk(item.description_strref, item.description));
+      approvals.items.push_back(std::move(entry));
+    }
+    gv_set(party, kPartyApprovalList, std::move(approvals));
     GffValue manager = gv_struct();
     GffValue plots = gv_list();
     std::vector<const SavedPlotFlag*> ordered;
@@ -2029,6 +2057,37 @@ struct PatchContext {
     put_pointer_at(target, label, pointer);
   }
 
+  void write_approval_list(const gff4::Struct4& target, std::uint32_t label,
+                           const std::vector<SavedApproval>& entries) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr) {
+      return;
+    }
+    std::uint32_t pointer = 0xFFFFFFFFU;
+    if (!entries.empty()) {
+      const auto& entry_template = document.template_by_index(decl->type);
+      std::vector<std::byte> block(4 + entries.size() * entry_template.size, std::byte{0});
+      put_u32_blob(block, 0, static_cast<std::uint32_t>(entries.size()));
+      for (std::size_t index = 0; index < entries.size(); ++index) {
+        const auto& entry = entries[index];
+        const std::size_t base = 4 + index * entry_template.size;
+        for (const auto& field_decl : entry_template.fields) {
+          const std::size_t at = base + field_decl.offset;
+          if (field_decl.type == 17) {
+            put_u32_blob(block, at, entry.description_strref);
+            put_u32_blob(block, at + 4, append_string(entry.description));
+          } else if (field_decl.label == kPartyApprovalId) {
+            put_u32_blob(block, at, entry.object_id);
+          } else if (field_decl.label == kPartyApprovalLevel) {
+            put_u32_blob(block, at, static_cast<std::uint32_t>(entry.approval));
+          }
+        }
+      }
+      pointer = append_blob(block);
+    }
+    put_pointer_at(target, label, pointer);
+  }
+
   void write_creature_list(const gff4::Struct4& target, std::uint32_t label,
                            const std::vector<SavedCreature>& entries) {
     const auto* decl = declaration(target, label);
@@ -2217,6 +2276,7 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
 
   const auto base_save = parse_save_bytes(base, save.metadata);
   const bool followers_changed = save.party_followers != base_save.party_followers;
+  const bool approvals_changed = save.party_approvals != base_save.party_approvals;
   const auto* party = field_struct(&root, kPartyList);
   if (party != nullptr) {
     context.put_int(*party, kPartyLeader, save.party_leader_id);
@@ -2224,6 +2284,9 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
     context.put_int(*party, kPartyMoney, save.money);
     if (followers_changed) {
       context.write_creature_list(*party, kPartyPoolMembers, save.party_followers);
+    }
+    if (approvals_changed) {
+      context.write_approval_list(*party, kPartyApprovalList, save.party_approvals);
     }
     if (const auto* plot_manager = field_struct(party, kPartyPlotManager);
         plot_manager != nullptr) {
@@ -2379,9 +2442,12 @@ std::size_t write_save(const std::filesystem::path& base_path,
   const auto base = read_file(base_path, "save base");
   bool rebuild = false;
   auto base_save = parse_save_bytes(base);
-  if (save.party_followers != base_save.party_followers) {
+  const bool followers_changed = save.party_followers != base_save.party_followers;
+  const bool approvals_changed = save.party_approvals != base_save.party_approvals;
+  if (followers_changed || approvals_changed) {
     const auto document = gff4::parse_gff4(base, "save-base", 5'000'000);
     bool has_pool_field = false;
+    bool has_approval_field = false;
     if (document.top_level) {
       if (const auto* party = field_struct(document.top_level.get(), kPartyList);
           party != nullptr && party->template_index >= 0 &&
@@ -2390,12 +2456,15 @@ std::size_t write_save(const std::filesystem::path& base_path,
              document.templates[static_cast<std::size_t>(party->template_index)].fields) {
           if (field_decl.label == kPartyPoolMembers) {
             has_pool_field = true;
-            break;
+          }
+          if (field_decl.label == kPartyApprovalList) {
+            has_approval_field = true;
           }
         }
       }
     }
-    rebuild = !has_pool_field;
+    rebuild = (followers_changed && !has_pool_field) ||
+              (approvals_changed && !has_approval_field);
   }
   bool triggers_changed = false;
   if (!save.areas.empty()) {
@@ -2484,6 +2553,12 @@ std::vector<std::string> SaveGame::canonical_lines() const {
                      std::to_string(follower.health), std::to_string(follower.max_health),
                      std::to_string(follower.rank), std::to_string(follower.group_id),
                      std::to_string(follower.team_id)}));
+  }
+  for (const auto& approval : party_approvals) {
+    lines.push_back(join_fields({"APPROVAL", std::to_string(approval.object_id),
+                                 std::to_string(approval.approval),
+                                 std::to_string(approval.description_strref),
+                                 approval.description}));
   }
   if (metadata.has_value()) {
     const auto& meta = *metadata;

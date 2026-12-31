@@ -34,6 +34,7 @@ struct InventoryCharacterInput {
   bool approval_enabled = false;
   int approval_rating = 0;
   std::uint32_t approval_description_strref = 0;
+  std::string approval_description;
   std::vector<std::uint8_t> paperdoll_rgba;
   int paperdoll_width = 0;
   int paperdoll_height = 0;
@@ -67,6 +68,7 @@ struct InventoryMenuModelInput {
   bool approval_enabled = false;
   int approval_rating = 0;
   std::uint32_t approval_description_strref = 0;
+  std::string approval_description;
   std::vector<std::uint8_t> paperdoll_rgba;
   int paperdoll_width = 0;
   int paperdoll_height = 0;

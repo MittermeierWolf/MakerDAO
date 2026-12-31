@@ -128,8 +128,8 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
     }
     return value;
   };
-  CHECK(payload.size() == 2304);
-  CHECK(fnv64(payload) == 0x830E8EA80D3770DCULL);
+  CHECK(payload.size() == 2372);
+  CHECK(fnv64(payload) == 0xABE476410640FC4BULL);
   CHECK(meta_bytes.size() == 346);
   CHECK(fnv64(meta_bytes) == 0xC1EECDD1BACF2F5BULL);
   const auto parsed = dao::content::parse_save_bytes(payload, metadata);
@@ -187,8 +187,8 @@ void test_from_scratch_journal_related_lists_round_trip() {
     }
     return hash;
   };
-  CHECK(payload.size() == 2662);
-  CHECK(fnv64(payload) == 0x1E65DCA400881991ULL);
+  CHECK(payload.size() == 2730);
+  CHECK(fnv64(payload) == 0xBA296E481228B095ULL);
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK(parsed.journal_destinations ==
         std::vector<dao::content::SavedJournalDestination>{destination});
@@ -304,8 +304,8 @@ void test_patch_resizes_journal_and_unread_codex_on_fresh_save() {
     }
     return hash;
   };
-  CHECK(patched.size() == 3326);
-  CHECK(fnv64(patched) == 0xD037CA6BFCC8928DULL);
+  CHECK(patched.size() == 3394);
+  CHECK(fnv64(patched) == 0x7B7764F8CC436AE1ULL);
   const auto reparsed = dao::content::parse_save_bytes(patched);
   CHECK(reparsed.journal_active.size() == 2);
   CHECK(reparsed.journal_active[0] == first);
@@ -430,8 +430,8 @@ void test_party_followers_round_trip_and_patch() {
       hash ^= std::to_integer<std::uint8_t>(byte);
       hash *= 0x100000001B3ULL;
     }
-    CHECK(payload.size() == 2494);
-    CHECK(hash == 0x7BE1B7A4B20A5368ULL);
+    CHECK(payload.size() == 2562);
+    CHECK(hash == 0xC73160D750015083ULL);
   }
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK(parsed.party_followers.size() == 1);
@@ -452,6 +452,38 @@ void test_party_followers_round_trip_and_patch() {
   CHECK(reparsed.party_followers.front() == follower);
 }
 
+void test_party_approvals_round_trip_and_patch() {
+  auto save = manual_save();
+  dao::content::SavedApproval approval;
+  approval.object_id = 77;
+  approval.approval = -20;
+  approval.description_strref = 7001;
+  approval.description = "Ser Gilmore approves";
+  save.party_approvals = {approval};
+  const auto payload = dao::content::build_save_bytes(save);
+  const auto parsed = dao::content::parse_save_bytes(payload);
+  CHECK(parsed.party_approvals.size() == 1);
+  CHECK(parsed.party_approvals.front() == approval);
+  bool saw_approval = false;
+  for (const auto& line : parsed.canonical_lines()) {
+    if (line == "APPROVAL\t77\t-20\t7001\tSer Gilmore approves") {
+      saw_approval = true;
+    }
+  }
+  CHECK(saw_approval);
+  CHECK(dao::content::patch_save_bytes(payload, parsed) == payload);
+
+  const auto base = dao::content::build_save_bytes(manual_save());
+  const auto patched = dao::content::patch_save_bytes(base, save);
+  const auto reparsed = dao::content::parse_save_bytes(patched);
+  CHECK(reparsed.party_approvals == std::vector<dao::content::SavedApproval>{approval});
+
+  auto cleared = reparsed;
+  cleared.party_approvals.clear();
+  const auto cleared_bytes = dao::content::patch_save_bytes(patched, cleared);
+  CHECK(dao::content::parse_save_bytes(cleared_bytes).party_approvals.empty());
+}
+
 void test_group_hostility_round_trip_and_patch() {
   auto save = manual_save();
   save.group_hostilities = {{1, {0}}, {2, {1}}};
@@ -464,8 +496,8 @@ void test_group_hostility_round_trip_and_patch() {
     }
     return hash;
   };
-  CHECK(payload.size() == 2390);
-  CHECK(fnv64(payload) == 0x42DEB10A65548CCEULL);
+  CHECK(payload.size() == 2458);
+  CHECK(fnv64(payload) == 0x4D84FD925154F7C2ULL);
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK((parsed.group_hostilities ==
          std::vector<dao::content::SavedGroupHostility>{{1, {0}}, {2, {1}}}));
@@ -484,8 +516,8 @@ void test_group_hostility_round_trip_and_patch() {
   CHECK(dao::content::patch_save_bytes(payload, parsed) == payload);
   const auto base = dao::content::build_save_bytes(manual_save());
   const auto patched = dao::content::patch_save_bytes(base, save);
-  CHECK(patched.size() == 2390);
-  CHECK(fnv64(patched) == 0x7F0ED26F78A1BF33ULL);
+  CHECK(patched.size() == 2458);
+  CHECK(fnv64(patched) == 0x95AC5D816FDE4C00ULL);
   CHECK(dao::content::parse_save_bytes(patched).group_hostilities == save.group_hostilities);
 }
 
@@ -537,6 +569,7 @@ int main() {
     test_plot_words_and_missing_area();
     test_fresh_save_writer_roundtrip_and_cross_language_digest();
     test_party_followers_round_trip_and_patch();
+    test_party_approvals_round_trip_and_patch();
     test_group_hostility_round_trip_and_patch();
     test_triggers_round_trip_and_patch();
   });

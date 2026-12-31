@@ -442,8 +442,12 @@ Follower approval VM routines (AdjustFollowerApproval/GetFollowerApproval/
 SetFollowerApprovalEnabled/SetFollowerApprovalDescription) drive GameState
 per-tag approval maps, and the ApprovalBar renders for companions in that
 table with its baked bar/marker and TOP/BOTTOM multiline tooltip (0.2 s
-delay) - approval savegame field 16275 parse/write and script-level
-verification are still missing. Close,
+delay). Party approval field 16275 {16276 id, 16277 rating, 16297 desc
+TlkString} is parsed/written by both savegame readers/writers (schema template
+added, patch or rebuild when absent; canonical APPROVAL lines; native/Python
+byte identity), seeded from loaded saves by object_id -> follower tag, and
+synced from script_state in runtime saves; VM routines covered by native and
+Python synthetic NCS tests. Close,
 capacity bar and category tabs show their simple floating tooltips
 (LOC_CLOSE/LOC_CAPACITY/LOC_CATEGORY_* through the talk table) with the retail
 TOP/BOTTOM anchor, 0.2 s delay and fixed 72 px TooltipBackground. Lists longer
@@ -457,9 +461,8 @@ opened character='...' items=N characters=M`, `menu: inventory closed`). New her
 Details and open gaps (stats come from runtime defaults, armor/defense/attack/
 damage 0 until the stat system exists; placeholder hero appearance/menu pose;
 tooltip rune-slot lines, requirement failure colouring / Arcane Warrior
-substitution and dual-wield-master check, plus savegame approval
-parsing/writing (field 16275) and XP/stat tooltips; pixel-smooth list
-scrolling (integer row scroll now);
+substitution and dual-wield-master check, plus XP/stat tooltips; pixel-smooth
+list scrolling (integer row scroll now);
 companion approval bar (VM stubs return 0); per-character item split; item
 actions):
 `docs/native/phase-135-inventory-ui.md`,

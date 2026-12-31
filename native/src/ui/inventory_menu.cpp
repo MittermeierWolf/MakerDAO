@@ -1443,10 +1443,13 @@ void InventoryMenuRenderer::render(
           first += "+";
         }
         first += std::to_string(approval_character->approval_rating);
-        const std::string description =
+        std::string description =
             approval_character->approval_description_strref != 0
                 ? localize_text(approval_character->approval_description_strref, "")
                 : std::string();
+        if (description.empty()) {
+          description = approval_character->approval_description;
+        }
         if (!description.empty()) {
           first += " (" + description + ")";
         }

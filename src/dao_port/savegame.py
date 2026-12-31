@@ -64,6 +64,11 @@ PARTY_POOL_MEMBERS = 16204
 PARTY_SELECTED_CHARACTER = 16270
 PARTY_LEADER = 16278
 PARTY_PLOT_MANAGER = 16400
+# SavegamePartyApprovalList (16275): companions with approval enabled.
+PARTY_APPROVAL_LIST = 16275
+PARTY_APPROVAL_ID = 16276
+PARTY_APPROVAL_LEVEL = 16277
+PARTY_APPROVAL_DESC = 16297
 PLOT_LIST = 16401
 PLOT_GUID = 16402
 PLOT_FLAGS_1 = 16403
@@ -241,6 +246,11 @@ def _text(struct: gff4.Struct | None, label: int, default: str = "") -> str:
     return _clean(raw) if isinstance(raw, str) else default
 
 
+def _signed32(value: int) -> int:
+    value &= 0xFFFFFFFF
+    return value - 0x100000000 if value >= 0x80000000 else value
+
+
 def _tlk(struct: gff4.Struct | None, label: int) -> tuple[int, str]:
     value = _field(struct, label)
     if value is None:
@@ -379,6 +389,14 @@ class SavedCreature:
 
 
 @dataclass(frozen=True)
+class SavedApproval:
+    object_id: int
+    approval: int
+    description: str = ""
+    description_strref: int = 0
+
+
+@dataclass(frozen=True)
 class SavedWaypoint:
     tag: str
     position: tuple[float, float, float]
@@ -478,6 +496,7 @@ class SaveGame:
     plot_flags: tuple[SavedPlotFlag, ...]
     unread_codex: tuple[str, ...]
     party_followers: tuple[SavedCreature, ...] = ()
+    party_approvals: tuple[SavedApproval, ...] = ()
     metadata: SaveMetadata | None = None
     extra_area_count: int = 0
     journal_active: tuple[SavedJournalEntry, ...] = ()
@@ -574,6 +593,18 @@ class SaveGame:
                         str(follower.rank),
                         str(follower.group_id),
                         str(follower.team_id),
+                    ]
+                )
+            )
+        for approval in self.party_approvals:
+            lines.append(
+                "\t".join(
+                    [
+                        "APPROVAL",
+                        str(approval.object_id),
+                        str(approval.approval),
+                        str(approval.description_strref),
+                        approval.description,
                     ]
                 )
             )
@@ -1019,13 +1050,24 @@ def parse_save_bytes(
     )
     group_hostilities = tuple(
         SavedGroupHostility(
-            group_id=_int(entry, GROUP_HOSTILITY_GROUP),
+            group_id=_signed32(_int(entry, GROUP_HOSTILITY_GROUP)),
             hostiles=_ints(entry, GROUP_HOSTILITY_HOSTILES),
         )
         for entry in _struct_elements(_field(campaign, GROUP_HOSTILITY_LIST))
     )
     areas_structs = _struct_elements(_field(root, AREA_LIST))
     areas = tuple(_parse_area(entry) for entry in areas_structs)
+    approvals: list[SavedApproval] = []
+    for entry in _struct_elements(_field(party, PARTY_APPROVAL_LIST)):
+        description_strref, description = _tlk(entry, PARTY_APPROVAL_DESC)
+        approvals.append(
+            SavedApproval(
+                object_id=_int(entry, PARTY_APPROVAL_ID),
+                approval=_int(entry, PARTY_APPROVAL_LEVEL),
+                description=description,
+                description_strref=description_strref,
+            )
+        )
     return SaveGame(
         version_build=_int(version, SAVE_BUILD_NUMBER),
         version_internal=_int(version, SAVE_VERSION_INTERNAL),
@@ -1042,6 +1084,7 @@ def parse_save_bytes(
             _parse_creature_entry(entry)
             for entry in _struct_elements(_field(party, PARTY_POOL_MEMBERS))
         ),
+        party_approvals=tuple(approvals),
         metadata=metadata,
         extra_area_count=max(0, len(areas) - 1),
         journal_active=journal_active,
@@ -1532,6 +1575,12 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(CREATURE_GROUP, 4)
         .add(CREATURE_TEAM, 5)
     )
+    approval = (
+        _GffTemplate()
+        .add(PARTY_APPROVAL_ID, 4)
+        .add(PARTY_APPROVAL_LEVEL, 5)
+        .add(PARTY_APPROVAL_DESC, 17)
+    )
     party = (
         _GffTemplate()
         .add(PARTY_LEADER, 4)
@@ -1539,6 +1588,7 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(PARTY_MONEY, 5)
         .add(PARTY_POOL_MEMBERS, creature, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
         .add(PARTY_PLOT_MANAGER, plot_manager, gff4.FLAG_STRUCT)
+        .add(PARTY_APPROVAL_LIST, approval, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
     )
     waypoint = (
         _GffTemplate()
@@ -1598,6 +1648,7 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         "player_section": player_section,
         "plot_entry": plot_entry,
         "plot_manager": plot_manager,
+        "approval": approval,
         "party": party,
         "placeable": placeable,
         "creature": creature,
@@ -1855,6 +1906,14 @@ def build_save_bytes(save: SaveGame) -> bytes:
                 PLOT_LIST: plot_values,
                 JOURNAL_UNREAD_CODEX_LIST: list(save.unread_codex),
             },
+            PARTY_APPROVAL_LIST: [
+                {
+                    PARTY_APPROVAL_ID: item.object_id,
+                    PARTY_APPROVAL_LEVEL: item.approval,
+                    PARTY_APPROVAL_DESC: (item.description_strref, item.description),
+                }
+                for item in save.party_approvals
+            ],
         },
         SAVE_VERSION: {
             SAVE_CHEAT_USED: 1 if save.cheat_used else 0,
@@ -1949,6 +2008,7 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
 
     base_save = parse_save_bytes(base, save.metadata)
     followers_changed = save.party_followers != base_save.party_followers
+    approvals_changed = save.party_approvals != base_save.party_approvals
     group_hostility_changed = save.group_hostilities != base_save.group_hostilities
     journal_changed = (
         save.journal_active,
@@ -2245,6 +2305,19 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
                 PARTY_POOL_MEMBERS,
                 [follower_values(item) for item in save.party_followers],
             )
+        if approvals_changed:
+            write_structured_list(
+                party,
+                PARTY_APPROVAL_LIST,
+                [
+                    {
+                        PARTY_APPROVAL_ID: item.object_id,
+                        PARTY_APPROVAL_LEVEL: item.approval,
+                        PARTY_APPROVAL_DESC: (item.description_strref, item.description),
+                    }
+                    for item in save.party_approvals
+                ],
+            )
         plot_manager = _as_struct(party.get(PARTY_PLOT_MANAGER))
         if plot_manager is not None:
             raw_plots = _struct_elements(plot_manager.get(PLOT_LIST))
@@ -2385,21 +2458,24 @@ def write_save(base_path: str | Path, output_path: str | Path, save: SaveGame) -
     base_save = parse_save_bytes(raw_base)
     data: bytes
     followers_changed = save.party_followers != base_save.party_followers
+    approvals_changed = save.party_approvals != base_save.party_approvals
     triggers_changed = bool(save.areas) and (
         save.areas[0].triggers != base_save.areas[0].triggers
         if base_save.areas
         else bool(save.areas[0].triggers)
     )
     rebuild = False
-    if followers_changed:
+    if followers_changed or approvals_changed:
         document = gff4.read_gff4_bytes(raw_base, max_elements=5_000_000)
         root = document.top_level
         party = _as_struct(_field(root, PARTY_LIST)) if root is not None else None
-        has_pool_field = False
+        party_fields: set[int] = set()
         if party is not None and 0 <= party.template_index < len(document.templates):
             template = document.templates[party.template_index]
-            has_pool_field = any(field.label == PARTY_POOL_MEMBERS for field in template.fields)
-        if not has_pool_field:
+            party_fields = {field.label for field in template.fields}
+        if (followers_changed and PARTY_POOL_MEMBERS not in party_fields) or (
+            approvals_changed and PARTY_APPROVAL_LIST not in party_fields
+        ):
             rebuild = True
     if triggers_changed and not rebuild:
         base_triggers = base_save.areas[0].triggers if base_save.areas else ()
