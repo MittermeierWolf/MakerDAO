@@ -290,6 +290,17 @@ const ChargenHeadPresetSet* ChargenData::head_presets_for(int race_id, int gende
   return nullptr;
 }
 
+std::vector<const ChargenSoundSet*> ChargenData::sound_sets_for(int race_id,
+                                                                 int gender_id) const {
+  std::vector<const ChargenSoundSet*> result;
+  for (const auto& row : sound_sets) {
+    if (row.race == race_id && row.gender == gender_id && !row.sound_set.empty()) {
+      result.push_back(&row);
+    }
+  }
+  return result;
+}
+
 const ChargenDefaultNames* ChargenData::default_names_for(int race_id, int background_id) const {
   // background_defaults.gda ids encode race (thousands) and background
   // (units); class digits (hundreds) differ only in the start template, so
@@ -575,6 +586,29 @@ ChargenData load_chargen_data(const ResourceManager& manager, const ChargenStrin
           static_cast<std::uint32_t>(
               table.value(static_cast<int>(r), column("DescStrRef")).as_int()));
       data.difficulties.push_back(std::move(row));
+    }
+  }
+
+  // playersoundsets.gda.
+  {
+    const auto table = read_table(manager, "playersoundsets.gda");
+    for (std::size_t r = 0; r < table.rows.size(); ++r) {
+      const int id = table.row_ids[r];
+      if (id <= 0) {
+        continue;
+      }
+      ChargenSoundSet row;
+      row.id = id;
+      row.label = row_label(table, r);
+      row.gender = static_cast<int>(
+          table.value(static_cast<int>(r), column("Gender")).as_int());
+      row.race = static_cast<int>(
+          table.value(static_cast<int>(r), column("Race")).as_int());
+      row.name_strref = static_cast<std::uint32_t>(
+          table.value(static_cast<int>(r), column("StrIdName")).as_int());
+      row.name = localize(lookup, row.name_strref, row.label);
+      row.sound_set = table.value(static_cast<int>(r), column("SoundSet")).as_string();
+      data.sound_sets.push_back(std::move(row));
     }
   }
 

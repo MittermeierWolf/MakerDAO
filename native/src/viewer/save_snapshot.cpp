@@ -203,7 +203,10 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
     save_game.player.active = true;
     save_game.player.appearance_type = 0;
     save_game.player.appearance_gender = gender_id;
-    save_game.player.sound_set = std::string("ss_pc_") + (female ? "f" : "m") + race + "_wise";
+    save_game.player.sound_set =
+        input.hero_sound_set != nullptr && !input.hero_sound_set->empty()
+            ? *input.hero_sound_set
+            : std::string("ss_pc_") + (female ? "f" : "m") + race + "_wise";
     save_game.player.map_zoom = 1.0;
     save_game.player.map_legend = 0;
     dao::content::SavedArea saved_area;
@@ -382,7 +385,10 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
     save_game.player.name = current_character_name;
   }
   if (save_game.player.sound_set.empty()) {
-    save_game.player.sound_set = std::string("ss_pc_") + (female ? "f" : "m") + race + "_wise";
+    save_game.player.sound_set =
+        input.hero_sound_set != nullptr && !input.hero_sound_set->empty()
+            ? *input.hero_sound_set
+            : std::string("ss_pc_") + (female ? "f" : "m") + race + "_wise";
   }
   for (auto& entry : save_game.plot_flags) {
     const auto found = plot_state->words.find(lower_text(entry.guid));

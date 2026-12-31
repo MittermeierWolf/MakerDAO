@@ -412,6 +412,7 @@ struct ChargenMenu::Impl {
   int background_id = 0;
   int appearance_group = 0;
   int appearance_preset_index = 0;
+  int appearance_voice_index = 0;
   std::array<int, 7> spent{};
   std::vector<int> purchased;
   int difficulty_id = 1;
@@ -544,6 +545,45 @@ struct ChargenMenu::Impl {
     const int count = static_cast<int>(set->presets.size());
     appearance_preset_index =
         ((appearance_preset_index + delta) % count + count) % count;
+    bump();
+  }
+
+  [[nodiscard]] std::vector<const content::ChargenSoundSet*> appearance_sound_sets() const {
+    if (!ready()) {
+      return {};
+    }
+    const auto* g = gender();
+    return data.sound_sets_for(race_id(), g != nullptr ? g->id : 1);
+  }
+
+  [[nodiscard]] std::string current_sound_set() const {
+    const auto sets = appearance_sound_sets();
+    if (sets.empty()) {
+      return {};
+    }
+    const int index = std::clamp(appearance_voice_index, 0,
+                                 static_cast<int>(sets.size()) - 1);
+    return sets[static_cast<std::size_t>(index)]->sound_set;
+  }
+
+  [[nodiscard]] std::string current_voice_name() const {
+    const auto sets = appearance_sound_sets();
+    if (sets.empty()) {
+      return {};
+    }
+    const int index = std::clamp(appearance_voice_index, 0,
+                                 static_cast<int>(sets.size()) - 1);
+    const auto* row = sets[static_cast<std::size_t>(index)];
+    return row->name.empty() ? row->label : row->name;
+  }
+
+  void cycle_voice(int delta) {
+    const auto sets = appearance_sound_sets();
+    if (sets.empty()) {
+      return;
+    }
+    const int count = static_cast<int>(sets.size());
+    appearance_voice_index = ((appearance_voice_index + delta) % count + count) % count;
     bump();
   }
 
@@ -870,6 +910,7 @@ struct ChargenMenu::Impl {
     }
     race_index = index;
     appearance_preset_index = 0;
+    appearance_voice_index = 0;
     if (class_index < 0) {
       background_id = 0;
     } else if (!class_available_for_race(class_id(), race_id())) {
@@ -931,6 +972,7 @@ struct ChargenMenu::Impl {
     }
     gender_index = index;
     appearance_preset_index = 0;
+    appearance_voice_index = 0;
     if (!name_edited) {
       refresh_name_default();
     }
@@ -1340,6 +1382,16 @@ struct ChargenMenu::Impl {
           hit.type = ChargenHitType::AppearanceNext;
           return hit;
         }
+      } else if (appearance_group == 9) {
+        const auto sets = appearance_sound_sets();
+        for (std::size_t i = 0; i < sets.size(); ++i) {
+          const Rect row{580.0, 86.0 + static_cast<double>(i) * 30.0, 300.0, 28.0};
+          if (row.contains(sx, sy)) {
+            hit.type = ChargenHitType::AppearanceVoice;
+            hit.index = static_cast<int>(i);
+            return hit;
+          }
+        }
       }
       return hit;
     }
@@ -1571,6 +1623,15 @@ struct ChargenMenu::Impl {
       case ChargenHitType::AppearanceNext:
         cycle_preset(1);
         break;
+      case ChargenHitType::AppearanceVoice: {
+        const auto sets = appearance_sound_sets();
+        if (!sets.empty()) {
+          appearance_voice_index = std::clamp(
+              hit.index, 0, static_cast<int>(sets.size()) - 1);
+          bump();
+        }
+        break;
+      }
       case ChargenHitType::NameField:
         name_cursor_focus = 1;
         bump();
@@ -1965,28 +2026,52 @@ struct ChargenMenu::Impl {
                hovered ? kGold : kGoldDim, 1);
       }
     }
-    // Slider group selector: left/right arrows; actual customization happens
-    // in a later phase, so the value is a placeholder dash.
-    const ButtonGeom buttons;
-    const Rect sel = buttons.appearance_selector;
-    d.fill_rect(sel.x, sel.y, sel.w, sel.h, std::array<std::uint8_t, 4>{20, 17, 12, 180}.data());
-    d.stroke_rect(sel.x, sel.y, sel.w, sel.h, kPanelLine, 1.0);
-    const auto* presets = appearance_presets();
-    const bool preset_active = appearance_group == 0 && presets != nullptr &&
-                               !presets->presets.empty();
-    const int preset_count =
-        presets != nullptr ? static_cast<int>(presets->presets.size()) : 0;
-    const bool can_cycle = preset_active && preset_count > 1;
-    d.triangle_right(sel.x + 18.0, sel.y + sel.h * 0.5, 10.0, can_cycle ? kGold : kGoldDim);
-    d.triangle_left(sel.x + sel.w - 18.0, sel.y + sel.h * 0.5, 10.0,
-                    can_cycle ? kGold : kGoldDim);
-    const FontFace& small = body_face(12, last_scale);
-    std::string selector_text = "-";
-    if (preset_active) {
-      selector_text = "Preset " + std::to_string(appearance_preset_index + 1);
+    if (appearance_group == 9) {
+      // Voice/sound-set list replaces the slider selector (retail
+      // AppearanceSoundSetScene shows SoundSetList_mc for group 9).
+      const FontFace& voice_face = title_face(13, last_scale);
+      const auto sets = appearance_sound_sets();
+      for (std::size_t i = 0; i < sets.size(); ++i) {
+        const double row_y = 86.0 + static_cast<double>(i) * 30.0;
+        const bool selected = static_cast<int>(i) == appearance_voice_index;
+        const bool hovered = hover.type == ChargenHitType::AppearanceVoice &&
+                             hover.index == static_cast<int>(i);
+        if (selected) {
+          d.fill_rect(580.0, row_y, 300.0, 28.0, kPanelLine);
+          d.stroke_rect(580.0, row_y, 300.0, 28.0, kGoldBright, 1.5);
+        } else if (hovered) {
+          d.fill_rect(580.0, row_y, 300.0, 28.0,
+                      std::array<std::uint8_t, 4>{28, 24, 17, 190}.data());
+          d.stroke_rect(580.0, row_y, 300.0, 28.0, kGold, 1.0);
+        }
+        const auto* row = sets[i];
+        d.text(voice_face, row->name.empty() ? row->label : row->name, 598.0,
+               row_y + 20.0, selected ? kGoldBright : (hovered ? kGold : kGoldDim), 0);
+      }
+    } else {
+      // Slider group selector: left/right arrows; Preset cycles shipped head
+      // presets, other slider groups remain placeholders until customisation.
+      const ButtonGeom buttons;
+      const Rect sel = buttons.appearance_selector;
+      d.fill_rect(sel.x, sel.y, sel.w, sel.h, std::array<std::uint8_t, 4>{20, 17, 12, 180}.data());
+      d.stroke_rect(sel.x, sel.y, sel.w, sel.h, kPanelLine, 1.0);
+      const auto* presets = appearance_presets();
+      const bool preset_active = appearance_group == 0 && presets != nullptr &&
+                                 !presets->presets.empty();
+      const int preset_count =
+          presets != nullptr ? static_cast<int>(presets->presets.size()) : 0;
+      const bool can_cycle = preset_active && preset_count > 1;
+      d.triangle_right(sel.x + 18.0, sel.y + sel.h * 0.5, 10.0, can_cycle ? kGold : kGoldDim);
+      d.triangle_left(sel.x + sel.w - 18.0, sel.y + sel.h * 0.5, 10.0,
+                      can_cycle ? kGold : kGoldDim);
+      const FontFace& small = body_face(12, last_scale);
+      std::string selector_text = "-";
+      if (preset_active) {
+        selector_text = "Preset " + std::to_string(appearance_preset_index + 1);
+      }
+      d.text(small, selector_text, sel.x + sel.w * 0.5, sel.y + 21.0,
+             preset_active ? kGoldBright : kGoldDim, 1);
     }
-    d.text(small, selector_text, sel.x + sel.w * 0.5, sel.y + 21.0,
-           preset_active ? kGoldBright : kGoldDim, 1);
 
     // Name label and editable field.
     const FontFace& name_face = title_face(14, last_scale);
@@ -2308,6 +2393,7 @@ void ChargenMenu::reset() {
   s.background_id = 0;
   s.appearance_group = 0;
   s.appearance_preset_index = 0;
+  s.appearance_voice_index = 0;
   s.spent = {};
   s.purchased.clear();
   s.difficulty_id = 1;
@@ -2364,6 +2450,16 @@ int ChargenMenu::appearance_preset_count() const {
 std::string ChargenMenu::appearance_preset_name() const {
   return impl_->current_preset_name();
 }
+int ChargenMenu::appearance_voice_index() const { return impl_->appearance_voice_index; }
+int ChargenMenu::appearance_voice_count() const {
+  return static_cast<int>(impl_->appearance_sound_sets().size());
+}
+std::string ChargenMenu::appearance_voice_name() const {
+  return impl_->current_voice_name();
+}
+std::string ChargenMenu::appearance_sound_set() const {
+  return impl_->current_sound_set();
+}
 int ChargenMenu::hovered_ability_id() const {
   return impl_->hover.type == ChargenHitType::Ability ? impl_->hover.index : 0;
 }
@@ -2408,6 +2504,7 @@ bool ChargenMenu::take_selection(ChargenSelection& out) const {
     add_ability(id);
   }
   out.morph = impl_->current_preset_name();
+  out.sound_set = impl_->current_sound_set();
   return out.gender_id != 0 && out.race_id != 0 && out.class_id != 0 && out.background_id != 0;
 }
 void ChargenMenu::consume_start() { impl_->start_pending = false; }
@@ -2425,6 +2522,8 @@ void ChargenMenu::key_left() {
   if (impl_->screen == ChargenScreen::Appearance) {
     if (impl_->appearance_group == 0) {
       impl_->cycle_preset(-1);
+    } else if (impl_->appearance_group == 9) {
+      impl_->cycle_voice(-1);
     }
   }
 }
@@ -2432,6 +2531,8 @@ void ChargenMenu::key_right() {
   if (impl_->screen == ChargenScreen::Appearance) {
     if (impl_->appearance_group == 0) {
       impl_->cycle_preset(1);
+    } else if (impl_->appearance_group == 9) {
+      impl_->cycle_voice(1);
     }
   }
 }

@@ -41,6 +41,9 @@ struct ChargenSelection {
   /// Selected head-preset resource from chargenmorphcfg.xml (e.g.
   /// ``HM_CPS_P01.mop``); empty when none could be resolved.
   std::string morph;
+  /// Selected voice sound set resource (playersoundsets.gda SoundSet, e.g.
+  /// ``ss_pc_mhuman_wise``); empty when unresolved.
+  std::string sound_set;
 };
 
 /// A single visible ability icon in the Skills / Spells-Talents grid.
@@ -82,6 +85,7 @@ enum class ChargenHitType {
   NameField,
   AppearancePrev,
   AppearanceNext,
+  AppearanceVoice,
   DifficultyPicker,
   DifficultyEntry,
   DifficultyOk,
@@ -143,6 +147,10 @@ class ChargenMenu {
   [[nodiscard]] int appearance_preset_index() const;
   [[nodiscard]] int appearance_preset_count() const;
   [[nodiscard]] std::string appearance_preset_name() const;
+  [[nodiscard]] int appearance_voice_index() const;
+  [[nodiscard]] int appearance_voice_count() const;
+  [[nodiscard]] std::string appearance_voice_name() const;
+  [[nodiscard]] std::string appearance_sound_set() const;
   [[nodiscard]] int hovered_ability_id() const;
   [[nodiscard]] int selected_ability_id() const;
 

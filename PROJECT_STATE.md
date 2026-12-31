@@ -667,6 +667,22 @@ headless area-view logging `script: hero profile 6 properties, 4 abilities`.
 Still open: difficulty runtime state, save persistence of the profile,
 `GetCreatureAttribute`/non-hero stats, appearance sliders/portrait/3D preview.
 
+## Phase 140 — Appearance Voice list and sound-set carry
+
+Appearance **Voice** group (row 9) now lists the real `playersoundsets.gda` voices
+for the current race/gender (6 male / 5 female-human in the install) with hover,
+click selection and Left/Right cycling; race/gender changes reset to the first voice.
+`ChargenSelection::sound_set` is passed as `--hero-sound-set` and lands in the fresh
+save's `player.sound_set` (previously always `_wise`), with viewer options and
+`SaveSnapshotInput::hero_sound_set` wiring. Details in
+`docs/native/phase-140-chargen-voice.md` and
+`docs/reverse-engineering/phase-140-chargen-voice.md`. Validation: clean build,
+ctest 55/55 (new `appearance-voices` test), pytest 525 passed/20 skipped,
+script_run parity 253/253, real-install `dao-chargen-shot` listing 6 voices and
+carrying `ss_pc_mhuman_cocky` (screenshots `04_appearance_voice*.png`).
+Still open: voice preview button/audio, Portrait and other appearance sliders,
+3D preview, difficulty runtime state, save restore of attributes/abilities.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

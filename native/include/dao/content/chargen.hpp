@@ -100,6 +100,16 @@ struct ChargenAttribute {
   std::string description;
 };
 
+struct ChargenSoundSet {
+  int id = 0;
+  int gender = 0;  // 1 male, 2 female (gender.gda id)
+  int race = 0;    // 1 dwarf, 2 elf, 3 human (race_base.gda id)
+  std::uint32_t name_strref = 0;
+  std::string label;
+  std::string name;
+  std::string sound_set;  // e.g. ss_pc_mhuman_wise
+};
+
 struct ChargenDifficulty {
   int id = 0;
   std::string label;
@@ -188,6 +198,7 @@ struct ChargenData {
   std::vector<ChargenBackground> backgrounds;
   std::vector<ChargenAttribute> attributes;
   std::vector<ChargenDifficulty> difficulties;
+  std::vector<ChargenSoundSet> sound_sets;
   std::vector<ChargenGuiType> gui_types;
   std::vector<ChargenAbility> abilities;
   std::vector<BackgroundRow> background_defaults;
@@ -201,6 +212,10 @@ struct ChargenData {
   /// (1 male, 2 female), or null when chargenmorphcfg.xml lacks the section.
   [[nodiscard]] const ChargenHeadPresetSet* head_presets_for(int race_id,
                                                             int gender_id) const;
+  /// Voice/sound-set rows for one race (1 dwarf, 2 elf, 3 human) and gender
+  /// (1 male, 2 female), in playersoundsets.gda row order.
+  [[nodiscard]] std::vector<const ChargenSoundSet*> sound_sets_for(int race_id,
+                                                                   int gender_id) const;
 
   [[nodiscard]] const ChargenRace& race(int id) const;
   [[nodiscard]] const ChargenClass& class_info(int id) const;

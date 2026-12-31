@@ -161,6 +161,9 @@ struct ViewerOptions {
   // ``--hero-ability <id>`` carries the chargen-granted and purchased
   // abilities into the new-game script runtime (HasAbility etc).
   std::vector<int> hero_abilities;
+  // ``--hero-sound-set <res>`` carries the Appearance Voice choice into the
+  // new-game save player sound set (e.g. ss_pc_mhuman_cocky).
+  std::string hero_sound_set;
   // ``--talk`` starts the conversation with the nearest creature that has one, and
   // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
   // verified in a still frame without a keyboard.

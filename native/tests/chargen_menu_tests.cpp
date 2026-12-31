@@ -21,6 +21,7 @@ using dao::content::ChargenDifficulty;
 using dao::content::ChargenGender;
 using dao::content::ChargenGuiType;
 using dao::content::ChargenHeadPresetSet;
+using dao::content::ChargenSoundSet;
 using dao::content::ChargenRace;
 using dao::ui::ChargenHitType;
 using dao::ui::ChargenMenu;
@@ -143,6 +144,20 @@ ChargenData make_data() {
   data.difficulties.push_back({1, "Normal", "Normal", "Normal description"});
   data.difficulties.push_back({2, "Hardcore", "Hard", "Hard description"});
   data.difficulties.push_back({3, "Nightmare", "Nightmare", "Nightmare description"});
+  auto make_sound = [](int id, int gender, int race, const char* label, const char* sound_set) {
+    ChargenSoundSet row;
+    row.id = id;
+    row.gender = gender;
+    row.race = race;
+    row.label = label;
+    row.name = label;
+    row.sound_set = sound_set;
+    return row;
+  };
+  data.sound_sets.push_back(make_sound(6, 1, 3, "Wise", "ss_pc_mhuman_wise"));
+  data.sound_sets.push_back(make_sound(7, 1, 3, "Cocky", "ss_pc_mhuman_cocky"));
+  data.sound_sets.push_back(make_sound(1, 2, 3, "Wise", "ss_pc_fhuman_wise"));
+  data.sound_sets.push_back(make_sound(4, 2, 3, "Sultry", "ss_pc_fhuman_sultry"));
 
   ChargenGuiType hidden;
   hidden.id = 12;
@@ -564,6 +579,46 @@ void test_appearance_presets() {
   dao::ui::ChargenSelection selection;
   CHECK(menu.take_selection(selection));
   CHECK(selection.morph == "HM_CPS_P01.mop");
+  CHECK(selection.sound_set == "ss_pc_mhuman_wise");
+}
+
+void test_appearance_voice_sets() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);  // Human male
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  CHECK(menu.appearance_voice_count() == 2);
+  CHECK(menu.appearance_voice_index() == 0);
+  CHECK(menu.appearance_voice_name() == "Wise");
+  CHECK(menu.appearance_sound_set() == "ss_pc_mhuman_wise");
+  // Selecting the Voice group shows/activates the sound-set list.
+  menu.click(471.0, 86.0 + 9.0 * 34.0 + 16.0);
+  CHECK(menu.selected_appearance_group() == 9);
+  menu.click(700.0, 86.0 + 30.0 + 12.0);  // second row
+  CHECK(menu.appearance_voice_index() == 1);
+  CHECK(menu.appearance_voice_name() == "Cocky");
+  CHECK(menu.appearance_sound_set() == "ss_pc_mhuman_cocky");
+  menu.key_left();
+  CHECK(menu.appearance_voice_index() == 0);
+  menu.key_right();
+  CHECK(menu.appearance_voice_index() == 1);
+  // Changing gender resets to the first voice for the new race/gender list.
+  menu.key_escape();
+  CHECK(menu.screen() == ChargenScreen::RaceGender);
+  click_race_icon(menu, 0, 1);  // Human female
+  click_next(menu);
+  CHECK(menu.appearance_voice_count() == 2);
+  CHECK(menu.appearance_voice_index() == 0);
+  CHECK(menu.appearance_voice_name() == "Wise");
+  menu.click(471.0, 86.0 + 9.0 * 34.0 + 16.0);
+  menu.key_right();
+  CHECK(menu.appearance_voice_name() == "Sultry");
+  CHECK(menu.appearance_sound_set() == "ss_pc_fhuman_sultry");
+  dao::ui::ChargenSelection selection;
+  CHECK(menu.take_selection(selection));
+  CHECK(selection.sound_set == "ss_pc_fhuman_sultry");
 }
 
 void test_mage_uses_spells() {
@@ -605,5 +660,6 @@ int main() {
                          {"skills-talents", test_skills_and_talents},
                          {"difficulty", test_difficulty_dialog_and_selection},
                          {"appearance-presets", test_appearance_presets},
+                         {"appearance-voices", test_appearance_voice_sets},
                          {"mage-spells", test_mage_uses_spells}});
 }

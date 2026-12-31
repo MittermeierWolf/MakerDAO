@@ -126,6 +126,13 @@ int main(int argc, char** argv) {
                       : "");
     }
   }
+  for (int race_id : {1, 2, 3}) {
+    for (int gender_id : {1, 2}) {
+      const auto sets = data.sound_sets_for(race_id, gender_id);
+      std::printf("sound sets race %d gender %d: %zu%s\n", race_id, gender_id, sets.size(),
+                  sets.empty() ? "" : (" first=" + sets.front()->name + "/" + sets.front()->sound_set).c_str());
+    }
+  }
   for (const auto& a : data.attributes) {
     std::printf("attr %d: %s (%s)\n", a.id, a.name.c_str(), a.label.c_str());
   }
@@ -167,6 +174,20 @@ int main(int argc, char** argv) {
   std::printf("preset after right: %d/%d %s\n", menu.appearance_preset_index() + 1,
               menu.appearance_preset_count(), menu.appearance_preset_name().c_str());
   shot("appearance_preset2");
+  menu.click(471, 86 + 9 * 34 + 16);  // Voice group row
+  std::printf("voice group=%d count=%d index=%d name=%s sound_set=%s\n",
+              menu.selected_appearance_group(), menu.appearance_voice_count(),
+              menu.appearance_voice_index(), menu.appearance_voice_name().c_str(),
+              menu.appearance_sound_set().c_str());
+  shot("appearance_voice");
+  if (menu.appearance_voice_count() > 1) {
+    menu.click(700, 86 + 30 + 12);  // second voice row
+  }
+  std::printf("voice after click: index=%d name=%s sound_set=%s\n",
+              menu.appearance_voice_index(), menu.appearance_voice_name().c_str(),
+              menu.appearance_sound_set().c_str());
+  shot("appearance_voice2");
+  menu.click(471, 103);  // back to Preset group row before Next
 
   menu.click(779, 735);
   shot("attributes_initial");
@@ -234,8 +255,9 @@ int main(int argc, char** argv) {
   std::printf("start_pending=%d name=%s\n", menu.start_pending(), menu.character_name().c_str());
   dao::ui::ChargenSelection selection;
   menu.take_selection(selection);
-  std::printf("selection: race=%d class=%d bg=%d gender=%d diff=%d learned=%zu\n", selection.race_id,
-              selection.class_id, selection.background_id, selection.gender_id,
-              selection.difficulty_id, selection.learned_abilities.size());
+  std::printf("selection: race=%d class=%d bg=%d gender=%d diff=%d learned=%zu soundset=%s\n",
+              selection.race_id, selection.class_id, selection.background_id, selection.gender_id,
+              selection.difficulty_id, selection.learned_abilities.size(),
+              selection.sound_set.c_str());
   return 0;
 }
