@@ -128,6 +128,10 @@ class ChargenMenu {
   /// Pass an empty buffer to clear it.
   void set_portrait(std::vector<std::uint8_t> rgba, int width, int height);
 
+  /// Install the full-body character preview (straight-alpha RGBA, e.g.
+  /// 340x700 from viewer::render_paperdoll) shown on the left stage area.
+  void set_preview(std::vector<std::uint8_t> rgba, int width, int height);
+
   /// Reset to the first screen and default selections (Male, Human, Warrior).
   void reset();
 

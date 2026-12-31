@@ -728,6 +728,20 @@ ctest 55/55, pytest 526 passed/20 skipped. Details/gaps (first bank sample inste
 a mapped TestSoundSet entry; full-body preview/sliders/difficulty still open) in
 `docs/native/phase-143-chargen-voice-preview.md`.
 
+## Phase 144 — Full-body chargen preview
+
+`ChargenMenu::set_preview` draws a straight-alpha 340x700 full-body render into the
+left dark stage (rect 10,40) on every chargen screen. `dao-game`'s cached
+selection-change builder now renders both the 128px portrait and
+`viewer::render_paperdoll(parts, 340, 700)` from the chosen
+`player_placeholder_<race>_<m|f>` body/preset (same race:gender:preset key; no
+per-frame/hover work); `dao-chargen-shot` uses the same path and captures the
+preview on all screens. Tests: `appearance-portrait` also checks the preview pixel;
+ctest 55/55, pytest 526 passed/20 skipped, script_run 253/253. Real-install shots
+show the armored male preview cleanly isolated on the left (all screens) and
+unchanged right-side UI. Details/gaps (generic placeholder outfit + static pose)
+in `docs/native/phase-144-chargen-body-preview.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

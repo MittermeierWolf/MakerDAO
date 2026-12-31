@@ -170,8 +170,7 @@ int main(int argc, char** argv) {
   }
   std::string portrait_key;
   const auto refresh_portrait = [&]() {
-    if (menu.screen() != dao::ui::ChargenScreen::Appearance || !portrait_manager ||
-        !portrait_appearances || !portrait_tables) {
+    if (!portrait_manager || !portrait_appearances || !portrait_tables) {
       return;
     }
     const int race = menu.selected_race();
@@ -192,10 +191,27 @@ int main(int argc, char** argv) {
       std::vector<std::uint8_t> portrait;
       if (dao::viewer::render_head_portrait(body.live, body.items, 128, portrait)) {
         menu.set_portrait(std::move(portrait), 128, 128);
-        return;
+      } else {
+        menu.set_portrait({}, 0, 0);
       }
+      std::vector<dao::viewer::PaperdollPart> parts;
+      dao::viewer::PaperdollPart body_part;
+      body_part.meshes = &body.live;
+      body_part.items = &body.items;
+      if (!body.palette.empty()) {
+        body_part.palette = &body.palette;
+      }
+      parts.push_back(body_part);
+      std::vector<std::uint8_t> preview;
+      if (dao::viewer::render_paperdoll(parts, 340, 700, preview)) {
+        menu.set_preview(std::move(preview), 340, 700);
+      } else {
+        menu.set_preview({}, 0, 0);
+      }
+      return;
     }
     menu.set_portrait({}, 0, 0);
+    menu.set_preview({}, 0, 0);
   };
 #endif
 

@@ -2426,8 +2426,7 @@ int main(int argc, char** argv) {
   };
   std::string chargen_portrait_key;
   const auto update_chargen_portrait = [&]() {
-    if (!chargen_ready || chargen_menu.screen() != dao::ui::ChargenScreen::Appearance ||
-        !chargen_portrait_appearances || !chargen_portrait_tables) {
+    if (!chargen_ready || !chargen_portrait_appearances || !chargen_portrait_tables) {
       return;
     }
     const int race = chargen_menu.selected_race();
@@ -2450,10 +2449,27 @@ int main(int argc, char** argv) {
       std::vector<std::uint8_t> portrait;
       if (dao::viewer::render_head_portrait(body.live, body.items, 128, portrait)) {
         chargen_menu.set_portrait(std::move(portrait), 128, 128);
-        return;
+      } else {
+        chargen_menu.set_portrait({}, 0, 0);
       }
+      std::vector<dao::viewer::PaperdollPart> parts;
+      dao::viewer::PaperdollPart body_part;
+      body_part.meshes = &body.live;
+      body_part.items = &body.items;
+      if (!body.palette.empty()) {
+        body_part.palette = &body.palette;
+      }
+      parts.push_back(body_part);
+      std::vector<std::uint8_t> preview;
+      if (dao::viewer::render_paperdoll(parts, 340, 700, preview)) {
+        chargen_menu.set_preview(std::move(preview), 340, 700);
+      } else {
+        chargen_menu.set_preview({}, 0, 0);
+      }
+      return;
     }
     chargen_menu.set_portrait({}, 0, 0);
+    chargen_menu.set_preview({}, 0, 0);
   };
   const auto build_chargen_gpu_quads = [&]() {
     update_chargen_portrait();

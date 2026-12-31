@@ -415,6 +415,7 @@ struct ChargenMenu::Impl {
   int appearance_voice_index = 0;
   bool voice_preview_pending = false;
   Image portrait;
+  Image body_preview;
   std::array<int, 7> spent{};
   std::vector<int> purchased;
   int difficulty_id = 1;
@@ -2357,6 +2358,10 @@ struct ChargenMenu::Impl {
     std::fill(rgba.begin(), rgba.end(), 0);
     last_scale = scale > 0.0 ? scale : 1.0;
     Draw d(rgba, w, h, scale);
+    if (body_preview.valid()) {
+      // Full-body studio preview fills the dark left stage (1024x768 coords).
+      d.blit(body_preview, 10.0, 40.0, 340.0, 700.0);
+    }
     draw_header(d);
     switch (screen) {
       case ChargenScreen::RaceGender:
@@ -2406,6 +2411,18 @@ void ChargenMenu::set_portrait(std::vector<std::uint8_t> rgba, int width, int he
   impl_->bump();
 }
 
+void ChargenMenu::set_preview(std::vector<std::uint8_t> rgba, int width, int height) {
+  if (width <= 0 || height <= 0 ||
+      rgba.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4U) {
+    impl_->body_preview = {};
+  } else {
+    impl_->body_preview.rgba = std::move(rgba);
+    impl_->body_preview.w = width;
+    impl_->body_preview.h = height;
+  }
+  impl_->bump();
+}
+
 bool ChargenMenu::load_art(const std::filesystem::path& art_directory) {
   impl_->art_dir = art_directory;
   static constexpr const char* kBaseNames[5] = {"chargen_base_race", "chargen_base_appearance",
@@ -2442,6 +2459,7 @@ void ChargenMenu::reset() {
   s.appearance_voice_index = 0;
   s.voice_preview_pending = false;
   s.portrait = {};
+  s.body_preview = {};
   s.spent = {};
   s.purchased.clear();
   s.difficulty_id = 1;

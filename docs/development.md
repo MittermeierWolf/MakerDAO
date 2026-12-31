@@ -327,7 +327,9 @@ abilities, so the new-game script runtime sees the character-creator choices.
 The Appearance Voice group lists `playersoundsets.gda` voices filtered by race/gender
 and forwards the selection as `--hero-sound-set` into the fresh save's player sound
 set. The Appearance portrait circle renders the selected race/gender/preset head
-snapshot (`dao-game` builds and renders it only on selection change). The Voice
+snapshot and the left stage shows a full-body studio preview
+(`viewer::render_paperdoll`); `dao-game` builds/renders both only on race/gender/
+preset change. The Voice
 group has a Test Voice button that decodes/plays the selected `ss_pc_*` FSB bank
 sample via `decode_soundset_preview`/`VoiceAudioOutput::play_ui_preview`. The selected attribute totals and abilities (`--hero-property`,
 `--hero-ability id:type`) are also written into the fresh save's
