@@ -26,6 +26,9 @@ templates:
                                     (ItemEntry roll-state PendingHighlight)
   inventory_slot_bg                 80x80 bare equipment slot background
   inventory_tooltip_bg              80x71 tooltips.gfx TooltipBackground (9-slice 24.5/24.25..56.5/48.75)
+  inventory_scroll_arrow_{up,down}_{normal,hover,down} 52x60 Scrollbar arrow states (anchor 16,16)
+  inventory_scroll_thumb_{normal,hover,down}           46x50 scrollThumb states (anchor 10,10)
+  inventory_scroll_shaft            13x34 tiled scrollbar shaft tile
   inventory_icon_frame              36x36 item-row icon frame (inventory_I4E)
   inventory_capacity_fill           348x9 progress-bar fill gradient
   inventory_capacity_frame_00..99   356x18 Download_ProgressBar fill strips;
@@ -424,6 +427,29 @@ def main(argv: list[str] | None = None) -> int:
                    356, 18)
     print(f"baked inventory_capacity_frame_00..{len(progress.frames) - 1:02d}.rgba "
           "356x18 from inventory.gfx Download_ProgressBar")
+    # SharedLibrary.Scrollbar (sprite 259) parts: the list uses the bar only
+    # when Scrollable.YPosition has a non-empty range (HideMovie otherwise).
+    # UpArrow_mc 227 / DownArrow_mc 258: RollOver_mc 222/253 is a 10-frame
+    # glow (frame 0 normal .. frame 9 full hover glow); Down_mc 226/257 has an
+    # empty frame 0 and the pressed overlay at frame 1.
+    for arrow_name, sprite, rollover, down in (("up", 227, 222, 226), ("down", 258, 253, 257)):
+        for state, overrides in (("normal", {rollover: 0, down: 0}), ("hover", {rollover: 9, down: 0}),
+                                 ("down", {rollover: 9, down: 1})):
+            save(f"inventory_scroll_arrow_{arrow_name}_{state}",
+                 render_sprite(movie, loader, sprite, 52, 60, overrides=overrides,
+                               hidden={"HitArea_mc"}, anchor=16),
+                 52, 60, f"inventory.gfx scrollbar {arrow_name} arrow {state}")
+    for state, overrides in (("normal", {240: 0, 244: 0}), ("hover", {240: 9, 244: 0}),
+                             ("down", {240: 9, 244: 1})):
+        save(f"inventory_scroll_thumb_{state}",
+             render_sprite(movie, loader, 245, 46, 50, overrides=overrides,
+                           hidden={"HitArea_mc"}, anchor=10),
+             46, 50, f"inventory.gfx scrollbar thumb {state}")
+    # Track shaft (Track_mc 233 -> shape 13x34 with a tiled fill); the
+    # renderer repeats this tile vertically to the Slider height.
+    save("inventory_scroll_shaft",
+         render_sprite(movie, loader, 233, 13, 34, hidden={"HitArea_mc"}),
+         13, 34, "inventory.gfx scrollbar shaft (repeating tile)")
     lock_rgba, lock_w, lock_h = make_lock_icon()
     save("inventory_lock_icon", lock_rgba, lock_w, lock_h,
          "reconstructed paper-doll keyhole indicator")

@@ -131,6 +131,12 @@ struct InventoryMenuState {
   int hover_sort = 0;    ///< 0 normal / 1 hover / 2 pressed
   bool hover_lock = false;
   bool hover_capacity = false;  ///< hovering the capacity ProgressBar host
+  int hover_scroll_arrow = -1;  ///< 0 up arrow / 1 down arrow while hovered
+  bool hover_scroll_thumb = false;
+  /// Scrollbar thumb drag (SharedLibrary.Slider onMouseDrag): grab offset is
+  /// kept in track pixels from the thumb's top-left.
+  bool scroll_drag = false;
+  double scroll_drag_grab = 0.0;
   double time_seconds = 0.0;
   /// DisplayTooltip InitialDelay (0.2 s): ui time when the current row/slot
   /// hover began; the tooltip shows once time_seconds - hover_since >= 0.2.
@@ -177,6 +183,9 @@ struct InventoryMenuArt {
   InventoryMenuImage slot_bg;
   InventoryMenuImage lock_icon;
   InventoryMenuImage tooltip_bg;  ///< tooltips.gfx TooltipBackground (9-slice)
+  InventoryMenuImage scroll_shaft;  ///< tiled 13x34 scrollbar shaft tile
+  std::array<InventoryMenuImage, 3> scroll_thumb;  ///< normal / hover / down
+  std::array<std::array<InventoryMenuImage, 3>, 2> scroll_arrow;  ///< [up/down][normal,hover,down]
   /// Download_ProgressBar frames 0..99: capacity bar fill strips (ratio picks
   /// the frame like Inventory.as gotoAndStop).
   std::vector<InventoryMenuImage> capacity_frames;
@@ -211,6 +220,21 @@ class InventoryMenuRenderer {
   [[nodiscard]] int slot_at(double sx, double sy) const;
   [[nodiscard]] bool lock_at(double sx, double sy) const;
   [[nodiscard]] bool capacity_at(double sx, double sy) const;
+  /// Scrollbar host hit: 0 up arrow, 1 down arrow, 2 track/thumb body, -1 none.
+  [[nodiscard]] int scrollbar_at(double sx, double sy) const;
+  /// True when the pointer is inside the slider thumb hit area.
+  [[nodiscard]] bool scrollbar_thumb_at(double sy, const InventoryMenuState& state) const;
+  /// Row index under the pointer for a track click (thumb centred on cursor).
+  [[nodiscard]] int scroll_row_at(double sy, int content_rows) const;
+  /// Row index while dragging with the given thumb grab offset (track pixels).
+  [[nodiscard]] int scroll_row_for_drag(double sy, double grab, int content_rows) const;
+  /// Up/down arrow step in rows (Scrollbar.ScrollbarValue ChangeValueBy 10%).
+  [[nodiscard]] int scrollbar_arrow_step(int content_rows) const;
+  /// Track-pixel grab offset for a press: half the thumb when hitting the
+  /// track (Slider.InitializeTrack sets ClickOffset to thumb centre), or the
+  /// pointer offset inside the thumb (Slider.InitializeThumb).
+  [[nodiscard]] double scrollbar_drag_grab(double sy, bool on_thumb,
+                                          const InventoryMenuState& state) const;
   void ensure_selection_visible(InventoryMenuState& state) const;
   void scroll_list(InventoryMenuState& state, int delta_rows) const;
 

@@ -135,6 +135,32 @@ constexpr double kCapacityFrameY = 624.15 + 4.0;
 constexpr double kCapacityTextCenterX = 720.5;
 constexpr double kCapacityBaseline = 639.0;
 
+// Scrollbar (SharedLibrary.Scrollbar / Slider / ScrollingWindow): the root
+// symbol bounds are 31x100 (Scrollbar_mc at InventoryContents (534,172) +365;
+// Viewport_mc shape 405x436 scaled 1.02 gives the bar height 436.56).
+// Scrollbar.SetHeight(436.56) sets Slider height = height - (100 - 34) =
+// 370.56 (Track_mc height) and DownArrow._y = 436.56 - (100 - 69) = 405.56.
+constexpr double kScrollbarX = 899.0;
+constexpr double kScrollbarY = 172.0;
+constexpr double kScrollbarViewportH = 436.56;
+constexpr double kScrollbarSymbolH = 100.0;
+constexpr double kScrollbarTrackInitialH = 34.0;
+constexpr double kScrollbarThumbH = 34.0;
+constexpr double kScrollbarSliderX = 12.0;
+constexpr double kScrollbarSliderY = 29.0;
+constexpr double kScrollbarTrackH = kScrollbarViewportH - (kScrollbarSymbolH - kScrollbarTrackInitialH);
+constexpr double kScrollbarThumbRange = kScrollbarThumbH > 0.0 ? kScrollbarTrackH - kScrollbarThumbH : 0.0;
+constexpr double kScrollbarTrackTop = kScrollbarY + kScrollbarSliderY;
+constexpr double kScrollbarDownArrowOffset = kScrollbarSymbolH - 69.0;
+constexpr double kScrollbarDownArrowOriginX = kScrollbarX + 10.0;
+constexpr double kScrollbarDownArrowOriginY = kScrollbarY + (kScrollbarViewportH - kScrollbarDownArrowOffset);
+constexpr double kScrollbarUpArrowOriginX = kScrollbarX + 6.0;
+constexpr double kScrollbarUpArrowOriginY = kScrollbarY;
+// Baked canvases: arrows use anchor (16,16), thumb uses anchor (10,10).
+constexpr double kScrollbarArrowAnchor = 16.0;
+constexpr double kScrollbarThumbAnchor = 10.0;
+constexpr double kScrollbarThumbOriginX = kScrollbarX + kScrollbarSliderX - 9.0;
+
 // Experience bar: root 816 at (43,607.5) -> 815 (0,-0.5) -> XPLabel (62.7,14.6)
 // right aligned TitleFont 14 (text 744), XPBar (110,21).
 constexpr double kXpLabelRightX = 145.35;
@@ -573,6 +599,12 @@ void InventoryMenuState::clear() {
   hover_slot = -1;
   hover_sort = 0;
   hover_lock = false;
+  hover_capacity = false;
+  hover_scroll_arrow = -1;
+  hover_scroll_thumb = false;
+  scroll_drag = false;
+  scroll_drag_grab = 0.0;
+  tooltip_host = -1;
 }
 
 const InventoryCharacterView* InventoryMenuState::current_character() const {
@@ -682,6 +714,18 @@ void InventoryMenuArt::load(const std::filesystem::path& directory) {
   slot_bg = load_image_file(directory / "inventory_slot_bg");
   lock_icon = load_image_file(directory / "inventory_lock_icon");
   tooltip_bg = load_image_file(directory / "inventory_tooltip_bg");
+  scroll_shaft = load_image_file(directory / "inventory_scroll_shaft");
+  {
+    const std::array<const char*, 3> states = {"normal", "hover", "down"};
+    const std::array<const char*, 2> arrows = {"up", "down"};
+    for (std::size_t state = 0; state < 3; ++state) {
+      scroll_thumb[state] = load_image_file(directory / (std::string("inventory_scroll_thumb_") + states[state]));
+      for (std::size_t arrow = 0; arrow < 2; ++arrow) {
+        scroll_arrow[arrow][state] = load_image_file(
+            directory / (std::string("inventory_scroll_arrow_") + arrows[arrow] + "_" + states[state]));
+      }
+    }
+  }
   capacity_frames.resize(100);
   for (int frame = 0; frame < 100; ++frame) {
     char name[40];
@@ -1210,6 +1254,66 @@ void InventoryMenuRenderer::render(
     }
   }
 
+  // ---- Scrollbar (visible only when the list overflows the viewport) ----
+  {
+    const int content_rows = static_cast<int>(display.size());
+    const int max_scroll = std::max(0, content_rows - kListVisibleRows);
+    if (max_scroll > 0 && art.scroll_shaft.valid()) {
+      const int shaft_x = px(kScrollbarX + kScrollbarSliderX);
+      const int shaft_top = py(kScrollbarTrackTop);
+      const int shaft_width = ps(art.scroll_shaft.width);
+      const int tile_height = ps(art.scroll_shaft.height);
+      // Track_mc's 13x34 shape has a tiled fill: repeat the tile vertically.
+      if (tile_height > 0) {
+        int drawn = 0;
+        const int total_height = ps(kScrollbarTrackH);
+        while (drawn < total_height) {
+          const int remaining = total_height - drawn;
+          if (remaining >= tile_height) {
+            blit_image(canvas, width, height, shaft_x, shaft_top + drawn, shaft_width,
+                       tile_height, art.scroll_shaft, 1.0);
+            drawn += tile_height;
+          } else {
+            const double fraction = static_cast<double>(remaining) / tile_height;
+            blit_region(canvas, width, height, shaft_x, shaft_top + drawn, shaft_width,
+                        remaining, art.scroll_shaft.rgba.data(), art.scroll_shaft.width,
+                        art.scroll_shaft.height, 0.0, 0.0, art.scroll_shaft.width,
+                        art.scroll_shaft.height * fraction, 1.0);
+            drawn = total_height;
+          }
+        }
+      }
+      const double percent =
+          static_cast<double>(std::clamp(state.list_scroll, 0, max_scroll)) / max_scroll;
+      const double thumb_y = kScrollbarTrackTop + kScrollbarThumbRange * percent;
+      const int thumb_state = state.scroll_drag ? 2 : (state.hover_scroll_thumb ? 1 : 0);
+      if (art.scroll_thumb[static_cast<std::size_t>(thumb_state)].valid()) {
+        const auto& thumb = art.scroll_thumb[static_cast<std::size_t>(thumb_state)];
+        blit_image(canvas, width, height, px(kScrollbarThumbOriginX - kScrollbarThumbAnchor),
+                   py(thumb_y - kScrollbarThumbAnchor), ps(thumb.width), ps(thumb.height),
+                   thumb, 1.0);
+      }
+      const int up_state =
+          state.hover_scroll_arrow == 0 ? 1 : 0;
+      const int down_state =
+          state.hover_scroll_arrow == 1 ? 1 : 0;
+      if (art.scroll_arrow[0][static_cast<std::size_t>(up_state)].valid()) {
+        const auto& up = art.scroll_arrow[0][static_cast<std::size_t>(up_state)];
+        blit_image(canvas, width, height,
+                   px(kScrollbarUpArrowOriginX - kScrollbarArrowAnchor),
+                   py(kScrollbarUpArrowOriginY - kScrollbarArrowAnchor), ps(up.width),
+                   ps(up.height), up, 1.0);
+      }
+      if (art.scroll_arrow[1][static_cast<std::size_t>(down_state)].valid()) {
+        const auto& down = art.scroll_arrow[1][static_cast<std::size_t>(down_state)];
+        blit_image(canvas, width, height,
+                   px(kScrollbarDownArrowOriginX - kScrollbarArrowAnchor),
+                   py(kScrollbarDownArrowOriginY - kScrollbarArrowAnchor), ps(down.width),
+                   ps(down.height), down, 1.0);
+      }
+    }
+  }
+
   // Capacity bar text (the bar art itself is baked) and fill marker.
   if (impl_->title12) {
     const std::string capacity_text =
@@ -1445,6 +1549,11 @@ int InventoryMenuRenderer::row_at(const InventoryMenuState& state, double sx, do
   if (sx < kListX || sx >= kListX + 360.0 || sy < kListY || sy >= kListY + kListH) {
     return -1;
   }
+  // The visible Scrollbar_mc overlays the right edge of the list rows.
+  if (static_cast<int>(state.display_items().size()) > kListVisibleRows &&
+      scrollbar_at(sx, sy) >= 0) {
+    return -1;
+  }
   const int row = static_cast<int>((sy - kListY) / kRowHeight);
   if (row < 0 || row >= kListVisibleRows) {
     return -1;
@@ -1476,6 +1585,84 @@ bool InventoryMenuRenderer::capacity_at(double sx, double sy) const {
   // Capacity_mc host = ProgressBar_mc (545,624.1) + fill 348x28 (Downloads
   // Timeline at (547.3,628.15), progress shape 356x18, count text inside).
   return sx >= 545.0 && sx < 893.0 && sy >= 624.0 && sy < 652.0;
+}
+
+int InventoryMenuRenderer::scrollbar_at(double sx, double sy) const {
+  if (sx < 899.0 || sx >= 931.0) {
+    return -1;
+  }
+  // UpArrow_mc HitArea_mc at up-sprite local (-6,1), 21x21.
+  if (sy >= 173.0 && sy < 194.0) {
+    return 0;
+  }
+  // DownArrow_mc HitArea_mc at down-sprite local (-5,4), 21x21.
+  if (sy >= kScrollbarDownArrowOriginY + 4.0 && sy < kScrollbarDownArrowOriginY + 25.0) {
+    return 1;
+  }
+  if (sy >= 194.0 && sy < kScrollbarDownArrowOriginY + 4.0) {
+    return 2;
+  }
+  return -1;
+}
+
+bool InventoryMenuRenderer::scrollbar_thumb_at(double sy,
+                                               const InventoryMenuState& state) const {
+  const auto display = state.display_items();
+  const int max_scroll = std::max(0, static_cast<int>(display.size()) - kListVisibleRows);
+  if (max_scroll <= 0) {
+    return false;
+  }
+  const double percent =
+      static_cast<double>(std::clamp(state.list_scroll, 0, max_scroll)) / max_scroll;
+  const double thumb_top = kScrollbarTrackTop + kScrollbarThumbRange * percent;
+  // Thumb_mc HitArea_mc = shape 212 21x21 scaled 0.9 x 1.38 at local (3,0) ->
+  // 18.9 x 29 px; allow the full visual 34 px height for forgiving grabs.
+  return sy >= thumb_top && sy < thumb_top + kScrollbarThumbH;
+}
+
+int InventoryMenuRenderer::scroll_row_at(double sy, int content_rows) const {
+  const int max_scroll = std::max(0, content_rows - kListVisibleRows);
+  if (max_scroll <= 0) {
+    return 0;
+  }
+  const double percent = std::clamp((sy - kScrollbarTrackTop) / kScrollbarThumbRange, 0.0, 1.0);
+  return std::clamp(static_cast<int>(std::lround(percent * max_scroll)), 0, max_scroll);
+}
+
+int InventoryMenuRenderer::scroll_row_for_drag(double sy, double grab, int content_rows) const {
+  const int max_scroll = std::max(0, content_rows - kListVisibleRows);
+  if (max_scroll <= 0) {
+    return 0;
+  }
+  const double percent =
+      std::clamp((sy - kScrollbarTrackTop - grab) / kScrollbarThumbRange, 0.0, 1.0);
+  return std::clamp(static_cast<int>(std::lround(percent * max_scroll)), 0, max_scroll);
+}
+
+int InventoryMenuRenderer::scrollbar_arrow_step(int content_rows) const {
+  const int max_scroll = std::max(0, content_rows - kListVisibleRows);
+  if (max_scroll <= 0) {
+    return 0;
+  }
+  // Scrollbar arrows ChangeValueBy(-10/+10) on the 0..100 ConstrainedInteger
+  // percentage; integer row lists need at least one row per click.
+  return std::max(1, static_cast<int>(std::lround(0.10 * max_scroll)));
+}
+
+double InventoryMenuRenderer::scrollbar_drag_grab(double sy, bool on_thumb,
+                                                  const InventoryMenuState& state) const {
+  const double y_rel = sy - kScrollbarTrackTop;
+  if (!on_thumb) {
+    // Slider.InitializeTrack onPressHitArea: ClickOffset = thumb centre.
+    return kScrollbarThumbH * 0.5;
+  }
+  const auto display = state.display_items();
+  const int max_scroll = std::max(0, static_cast<int>(display.size()) - kListVisibleRows);
+  const double percent =
+      max_scroll > 0
+          ? static_cast<double>(std::clamp(state.list_scroll, 0, max_scroll)) / max_scroll
+          : 0.0;
+  return y_rel - kScrollbarThumbRange * percent;
 }
 
 void InventoryMenuRenderer::ensure_selection_visible(InventoryMenuState& state) const {

@@ -2444,6 +2444,11 @@ void run_interactive_event_loop(Context& ctx) {
                   const int hover_sort = renderer.sort_at(sx, sy);
                   const bool hover_lock = renderer.lock_at(sx, sy);
                   const bool hover_capacity = renderer.capacity_at(sx, sy);
+                  const int scroll_hit = renderer.scrollbar_at(sx, sy);
+                  const int hover_scroll_arrow =
+                      (scroll_hit == 0 || scroll_hit == 1) ? scroll_hit : -1;
+                  const bool hover_scroll_thumb =
+                      scroll_hit == 2 && renderer.scrollbar_thumb_at(sy, state);
                   bool newly_hovered = false;
                   if (state.hover_tab != hover_tab) {
                     state.hover_tab = hover_tab;
@@ -2464,6 +2469,25 @@ void run_interactive_event_loop(Context& ctx) {
                     state.hover_capacity = hover_capacity;
                     changed = true;
                     newly_hovered = newly_hovered || hover_capacity;
+                  }
+                  if (state.hover_scroll_arrow != hover_scroll_arrow) {
+                    state.hover_scroll_arrow = hover_scroll_arrow;
+                    changed = true;
+                    newly_hovered = newly_hovered || hover_scroll_arrow >= 0;
+                  }
+                  if (state.hover_scroll_thumb != hover_scroll_thumb) {
+                    state.hover_scroll_thumb = hover_scroll_thumb;
+                    changed = true;
+                  }
+                  if (state.scroll_drag &&
+                      (event.motion.state & SDL_BUTTON_LMASK) != 0) {
+                    const auto display = state.display_items();
+                    const int drag_row = renderer.scroll_row_for_drag(
+                        sy, state.scroll_drag_grab, static_cast<int>(display.size()));
+                    if (drag_row != state.list_scroll) {
+                      renderer.scroll_list(state, drag_row - state.list_scroll);
+                      changed = true;
+                    }
                   }
                   // Single DisplayTooltip host key: equipped slot, item row,
                   // close button, capacity bar or category tab. Restart the
@@ -2732,6 +2756,26 @@ void run_interactive_event_loop(Context& ctx) {
                     play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     std::printf("inventory: equipment lock clicked\n");
                     std::fflush(stdout);
+                  } else if (const int scroll_hit = renderer.scrollbar_at(sx, sy); scroll_hit >= 0) {
+                    const auto display = state.display_items();
+                    const int content_rows = static_cast<int>(display.size());
+                    if (scroll_hit <= 1) {
+                      const int step = renderer.scrollbar_arrow_step(content_rows);
+                      if (step > 0) {
+                        renderer.scroll_list(state, scroll_hit == 0 ? -step : step);
+                        ctx.ui_dirty = true;
+                        play_menu_ui_sound("glo_gui/gui_button1", -3.0);
+                      }
+                    } else if (content_rows > state.visible_rows()) {
+                      const bool on_thumb = renderer.scrollbar_thumb_at(sy, state);
+                      state.scroll_drag = true;
+                      state.scroll_drag_grab = renderer.scrollbar_drag_grab(sy, on_thumb, state);
+                      const int target_row = renderer.scroll_row_for_drag(
+                          sy, state.scroll_drag_grab, content_rows);
+                      renderer.scroll_list(state, target_row - state.list_scroll);
+                      ctx.ui_dirty = true;
+                      play_menu_ui_sound("glo_gui/gui_button1", -3.0);
+                    }
                   } else if (const int row = renderer.row_at(state, sx, sy); row >= 0) {
                     const auto display = state.display_items();
                     const int position = state.list_scroll + row;
@@ -2857,6 +2901,11 @@ void run_interactive_event_loop(Context& ctx) {
                 if (options.dragged_slider >= 0 || options.active_slider >= 0) {
                   options.dragged_slider = -1;
                   options.active_slider = -1;
+                  ctx.ui_dirty = true;
+                }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Inventory) {
+                if (ctx.inventory_menu_state.scroll_drag) {
+                  ctx.inventory_menu_state.scroll_drag = false;
                   ctx.ui_dirty = true;
                 }
               }

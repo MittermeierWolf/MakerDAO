@@ -162,13 +162,55 @@ plus `item.gfx`-style default-package behaviour scripts). Facts read:
   (label/strref/precision/showInUI), `ItemPropertiesList` from `item_properties`
   (green/red colours), rune string, optional sell value. Also close/button tooltips:
   CloseButton and Capacity_mc use `LOC_CLOSE` / `LOC_CAPACITY` simple tooltips.
-- Scrollbar (`SharedLibrary/ScrollingWindow.as`, `Scrollbar.as`):
-  `InventoryContents.Scrollbar_mc` (sprite 259 at +(365,0) = stage x 899) gets
-  height = Viewport height (`SetHeight`); up/down arrows step ScrollbarValue
-  ±10%, slider thumb binds to the scrollable YPosition; `MovieUtils.HideMovie`
-  when the value range is empty (list fits), which is why the reference
-  screenshot with 2 rows shows no scrollbar. Ours still draws no dynamic
-  scrollbar (base hides it; wheel/Page keys scroll).
+- Scrollbar (`SharedLibrary/ScrollingWindow.as`, `SharedLibrary/Scrollbar.as`,
+  `SharedLibrary/Slider.as`, `Behaviour/Scrollable.as`):
+  - Tree: `InventoryContents` (root frame 24 depth 38 at 534,172) holds
+    `Viewport_mc` (sprite 783, placement -14,0 scale 0.99x1.02, shape 405x428
+    -> 401x436.56), `Scrollable_mc` `ItemList` (781, placement -14,0),
+    `Scrollbar_mc` sprite 259 at +(365,0) => stage (899,172); symbol bounding
+    box 31x100. ScrollingWindow.FinalizeInstance binds Scrollbar_mc.SetHeight
+    to Viewport_mc._height with Scrollbar_mc._y = Viewport_mc._y.
+  - Children: `UpArrow_mc` sprite 227 at (6,0), `Slider_mc` sprite 246 at
+    (12,29), `DownArrow_mc` sprite 258 at (10,69).
+    * Arrows: `HitArea_mc` shape 212 21x21 (alpha 0) at UpArrow local (-6,1)
+      (stage 899,173..920,194) and DownArrow local (-5,4) (stage
+      904,581.56..925,602.56); `RollOver_mc` 222/253 is a 10-frame glow
+      (frame 0 normal, highlight shape 218/252 alpha 0 -> 1 in 9 steps);
+      `Down_mc` 226/257 has empty frame 0 and pressed shape 225/256/243 at
+      frame 1.
+    * Slider (`Slider.as`): `Track_mc` sprite 233 contains `HitArea_mc` shape
+      229 (10x34, repeat fill) and shaft shape 232 (13x34, repeat fill -> the
+      13 px shaft is a vertically tiled strip); `Thumb_mc` sprite 245 at
+      (-9,-1) contains HitArea shape 212 scaled 0.9x1.38 (=18.9x29), RollOver
+      240 (10 frames, normal thumb shape 236 25x34 + highlight 239 alpha
+      0..1), Down 244 (empty frame 0, pressed shape 243 frame 1); visual thumb
+      shape x = slider + 3..28 (25x34, centered on the 13 px shaft).
+    * Geometry after Scrollbar.SetHeight(436.56): `m_nSliderHeightDiff` =
+      initial scrollbar height 100 - Track height 34 = 66; Slider.SetHeight =
+      436.56 - 66 = 370.56 -> Track shape height 370.56; `m_nDownArrowOffset`
+      = 100 - DownArrow._y 69 = 31 -> DownArrow._y = 436.56 - 31 = 405.56
+      (stage origin (909,577.56)); Slider origin stage (911,201).
+    * Thumb/range: Slider.Vertical range = track height - thumb height =
+      370.56 - 34 = 336.56; GetTrackOffset = Track HitArea yMin = 0 relative
+      Slider; GetThumbOffset = Thumb HitArea yMin = 0; SetThumbPosition(p) sets
+      Thumb._y = range * p (stage thumb top = 201 + 336.56 * p, visual top
+      +1 px). Track top stage y = 201.
+  - Behaviour: Scrollbar.ScrollbarValue is DataType.ConstrainedInteger(0..100),
+    bound to Scrollable.YPosition (ConstrainedInteger 0..(content height -
+    viewport height); 0 when viewport >= content). Scrollbar.OnScrollbarValue
+    Changed hides the movie with MovieUtils.HideMovie when the value has an
+    empty range (version: list fits), else ShowMovie. Arrows call
+    `ScrollbarValue.ChangeValueBy(-/+10)` (10 % steps; ActionOnPress +
+    RepeatActionWhilePressed, no explicit sound override -> default button
+    click). Thumb/track: Slider.InitializeThumb onPress sets ClickOffset =
+    mouse - thumb top-left and onMouseDrag sets thumb.y = mouse_y - ClickOffset
+    (SliderValue.SetFromPercent); Slider.InitializeTrack onPress sets
+    ClickOffset to the thumb centre (half thumb height) then drags, so a track
+    click jumps the thumb centre to the cursor. Wheel: Behaviour.Scrollable
+    onMouseWheel changes YPosition by `-delta * 20` pixels while over the list.
+    Scrollable.OnYPositionChanged sets `_y = viewport._y - YPosition`.
+    ScrollingWindow.ConnectScrollbar also performs the initial
+    `Scrollbar.SetHeight(Viewport._height)` and `Scrollbar._y = Viewport._y`.
 - Character select arrows/name updates via `GUI.SelectedChar.Name` token;
   `charselctL_m`/`charselctR_m` live inside CharSelect sprite 658; weapon set
   toggle button (`WeaponSetToggleButton`) has a simple tooltip LOC_SWAP_WEAPONS.

@@ -123,6 +123,29 @@ also runs that baker.
   - Tooltip content still lacks the engine-derived Stats/Properties/Requirements
     blocks (GetItemStat / item_stats_defines engine functions are not
     implemented yet).
+- **Scrollbar.** The list now draws the retail SharedLibrary.Scrollbar when
+  the filtered list overflows the 11-row viewport (it stays hidden like
+  `MovieUtils.HideMovie` when the range is empty):
+  - `bake_inventory_menu.py` bakes `inventory_scroll_arrow_{up,down}_{normal,hover,down}`
+    (RollOver glow frame 0/9 + Down frame 1), `inventory_scroll_thumb_{normal,hover,down}`
+    and the 13x34 `inventory_scroll_shaft` tile (repeated vertically to the
+  Slider height 370.56 like the Track shape's repeat fill).
+  - Geometry from the AS: Scrollbar at (899,172), Slider (911,201), track
+    height viewport 436.56 - 66 = 370.56, thumb range 370.56 - 34 = 336.56,
+    down arrow origin (909,577.56), up arrow origin (905,172), arrows 21x21
+    hit rects at (899,173) / (904,581.56); thumb x 905..930.
+  - Interactions: up/down arrow clicks step `max(1, round(0.10 * max_scroll))`
+    rows; pressing the track jumps the thumb centre to the cursor and starts a
+    drag; pressing the thumb preserves the grab offset (Slider.ClickOffset);
+    motion with left button down updates `list_scroll` from the pointer's
+    position in the track; release clears `scroll_drag`; wheel stays ±3 rows.
+    Hover on arrows shows the glow frame, hover/drag gives the thumb hover/down
+    art, rollover sound plays on arrow entry, button1 on arrow/drag press.
+    `row_at` ignores the scrollbar strip while it is visible.
+  - Model note: our list scroll is an integer row index (rows are 40 pp stage)
+    while the original scrolls YPosition by pixels; the thumb percent is
+    `list_scroll / max_scroll` and arrow/pointer moves map back to the nearest
+    row, so movement is stepped by whole rows instead of pixel-smooth.
 - **Simple floating tooltips.** `CloseButton` (LOC_CLOSE 371224), the capacity
   `ProgressBar_mc`/`Capacity_mc` host (LOC_CAPACITY 377713) and the seven
   category buttons (LOC_CATEGORY_* 363227..363232 / CRAFTING 393726) now show
@@ -200,10 +223,10 @@ also runs that baker.
   (`GetItemStat`, `item_stats_defines`, `itemprops`) and are not implemented
   yet. XP-bar (LOC_DETAILED_EXPERIENCE), stat-icon (CoreStats) and approval-bar
   tooltips are not wired (the XP/stat/approval systems are still missing).
-- **List scrolling UI.** Wheel/PageUp/PageDown scroll works and the base hides
-  the scrollbar like the retail screen when the list fits, but the dynamic
-  scrollbar (sprite 259 shown with height = viewport, arrows/slider/thumb bound
-  to scroll position when the list overflows 11 rows) is not drawn yet.
+- **List scrolling granularity.** The scrollbar and wheel/keys move whole
+  rows (integer `list_scroll`) rather than the original's pixel YPosition;
+  scrolling the last partially visible 11th row also does not clip at the
+  viewport bottom the way Scrollable_mc would (minor with <=11 rows).
 - **Companion approval bar** (`approvalBar` sprite 685, 130-frame timeline with
   Anim_Rating) is not drawn; the VM's `GetFollowerApproval` /
   `AdjustFollowerApproval` routines are stubs returning 0, so there is no
