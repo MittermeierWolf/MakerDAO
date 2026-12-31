@@ -139,12 +139,12 @@ also runs that baker.
     `inventory_menu_state.time_seconds` each frame and marks the overlay dirty
     once when the delay elapses. `ItemDefRow::name_strref` reads bitm_base
     field 10007.
-  - Tooltip content still lacks ItemPropertiesList / runes (the engine's item
-    property definitions table was not recovered from the shipped GDAs; UTI
-    PropertiesList entries are empty on the inspected templates), requirement
-    failure colouring (needs selected-character attribute values) and the
-    dual-wield-master Main hand exception. Non-unique MaterialProgression uses
-    level 1 until hero level/leveling data exists.
+  - Tooltip content still lacks rune-slot property lines (ItemRuneString needs
+    runtime rune item objects; templates have no rune slots), requirement
+    failure colouring / Arcane Warrior magic substitution and the
+    dual-wield-master Main hand exception (need selected-character attributes
+    and ability/mastery state). Non-unique MaterialProgression uses level 1
+    until hero level/leveling data exists.
 - **Scrollbar.** The list now draws the retail SharedLibrary.Scrollbar when
   the filtered list overflows the 11-row viewport (it stays hidden like
   `MovieUtils.HideMovie` when the range is empty):
@@ -168,6 +168,20 @@ also runs that baker.
     while the original scrolls YPosition by pixels; the thumb percent is
     `list_scroll / max_scroll` and arrow/pointer moves map back to the nearest
     row, so movement is stepped by whole rows instead of pixel-smooth.
+- **Item properties and rune note.** Item tooltips now append
+  ItemUtils.ItemPropertiesList from the shipped `itemprps.gda` (engine M2DA
+  table 107, found via m2da_base.gda and DAODecomp GdaStore): UTI
+  PropertiesList {PropertyID, PropertyPower} entries with IPType 1/2 render
+  TLK(NameStrID) with `<powervalue/>` = power * Float0/Float1 scaling and
+  green #55FF22 / red #CC0000 colouring (verified: Ceremonial Armor red
+  "-3 armor" + green "+10 mental resistance"; Oathkeeper green "+1.5 armor
+  penetration" + green "+10% to healing effects received"). Rune base items
+  102/103 append the LOC_WEAPON_RUNE_DESC/LOC_ARMOR_RUNE_DESC note.
+  `InventoryTooltipLine` gained `green`; renderer draws gold/red/green lines.
+  DAODecomp corrections applied: Defense stat has no material multiplier
+  (GetStat looks up the same column hash in materialrules; mult<=0 stays 1.0);
+  requirement modifier uses the same ReqProp1Mod column for both slots and
+  ReqProp2 is only counted when ReqProp1 is set.
 - **Simple floating tooltips.** `CloseButton` (LOC_CLOSE 371224), the capacity
   `ProgressBar_mc`/`Capacity_mc` host (LOC_CAPACITY 377713) and the seven
   category buttons (LOC_CATEGORY_* 363227..363232 / CRAFTING 393726) now show
@@ -241,13 +255,14 @@ also runs that baker.
   to the matching area creature row for their UTC template.
 - **Remaining tooltip blocks.** Item tooltips now include ItemRequirements,
   Damaged/Irremovable/Indestructible red flags, ShowMaterial gating,
-  WeaponHandedness (including Main hand for heavy one-hand weapons) and
-  ItemStatsList; ItemPropertiesList / rune lines are still missing because the
-  engine item-property definition table could not be recovered from the
-  shipped GDAs (unknown, see RE doc), and requirement failure colouring /
-  dual-wield-master exception need character attribute/mastery state. XP-bar
-  (LOC_DETAILED_EXPERIENCE), stat-icon (CoreStats) and approval-bar tooltips
-  are not wired (the XP/stat/approval systems are still missing).
+  WeaponHandedness (including Main hand for heavy one-hand weapons),
+  ItemStatsList, ItemPropertiesList (green/red property lines from
+  itemprps.gda) and the rune base-type description note. Rune-slot property
+  lines, requirement failure colouring / Arcane Warrior substitution and the
+  dual-wield-master exception still need character attribute/mastery and rune
+  item state. XP-bar (LOC_DETAILED_EXPERIENCE), stat-icon (CoreStats) and
+  approval-bar tooltips are not wired (the XP/stat/approval systems are still
+  missing).
 - **List scrolling granularity.** The scrollbar and wheel/keys move whole
   rows (integer `list_scroll`) rather than the original's pixel YPosition;
   scrolling the last partially visible 11th row also does not clip at the

@@ -151,7 +151,12 @@ dao::ui::InventoryTab category_from_base_name(const std::string& base_name) {
 //     CritChanceModifier 10011, ArmorPenetration 10012, ShieldRating 10013,
 //     AbilityCostModifier 10014, ReqProp1Mod 10015, ReqProp2Mod 10016,
 //     RuneCount 10017, CostMultiplier 10018, AbilityScoreModifier 10019,
-//     OptimumRange 10020, Spellpower 10021, MissileDeflection 10022)
+//     OptimumRange 10020, Spellpower 10021, MissileDeflection 10022).
+//     CCItem::GetStat looks up the materialrules multiplier by the same column
+//     hash as the itemstats stat column, keeps 1.0 if missing/<=0; Defense has
+//     no materialrules column so it is unscaled. CCItem::GetRequirement adds
+//     the ReqProp1Mod (10015) material value for both requirement slots and
+//     GetRequirementCount only counts ReqProp2 when ReqProp1 is set.
 //   * ts_material.gda: MaterialProgression rows (id 10005, label 10006,
 //     Material1..15 10007..10021); for non-unique items the effective material
 //     type uses column ((level - 1) / 3) + 1 (level clamped 1..45).
@@ -176,6 +181,12 @@ struct MaterialTables {
     bool show_in_ui = false;
     int precision = 0;
   };
+  struct ItemPropertyDef {
+    int ip_type = 0;
+    std::string display_text;
+    bool negative = false;
+    double scale = 0.0;
+  };
   static constexpr std::array<const char*, 17> kItemStatColumns = {
       "Attack",         "Damage",          "DamageRange",     "Armor",
       "ArmorPenetration", "Defense",       "BaseAimDelay",    "Dspeed",
@@ -191,6 +202,7 @@ struct MaterialTables {
   std::map<int, double> rule_multipliers[14];
   std::map<int, std::array<int, 15>> material_progress;
   std::map<int, std::string> property_names;
+  std::map<int, ItemPropertyDef> item_property_defs;
   std::vector<ItemStatDef> stat_defs;
   std::map<int, std::array<double, 17>> item_stats;
 
@@ -345,10 +357,36 @@ struct MaterialTables {
           property_names[id] = resolve_text(int_field(row, 10011), label);
         }
       });
+      // itemprps.gda is the engine's M2DA table 107 (TABLE_ITEM_PROPERTIES,
+      // worksheet "itemprps" in m2da_base.gda): 10005 ID, 10006 Label,
+      // 10007 NameStrID (TLK), 10008 IPType, 10012 Float0, 10013 Float1,
+      // 10016 ScalingVector, 10018 IsNegative. ItemPropertiesList shows
+      // IPType 1 (ability) and 2, rendering TLK(NameStrID, Label) with
+      // <powervalue/> replaced by PropertyPower * scaling value.
+      load("itemprps.gda", [&](const dao::gff4::Struct4& row) {
+        const int id = int_field(row, 10005);
+        if (id == 0) {
+          return;
+        }
+        ItemPropertyDef def;
+        def.ip_type = int_field(row, 10008);
+        def.display_text = resolve_text(int_field(row, 10007), text_field(row, 10006));
+        const double float0 = double_field(row, 10012);
+        const double float1 = double_field(row, 10013);
+        const std::string scaling = lower_ascii(text_field(row, 10016));
+        if (scaling == "float0") {
+          def.scale = float0;
+        } else if (scaling == "float1") {
+          def.scale = float1;
+        }
+        def.negative = int_field(row, 10018) != 0;
+        item_property_defs[id] = std::move(def);
+      });
     } catch (const std::exception&) {
       type_to_rule.clear();
       rule_names.clear();
       material_progress.clear();
+      item_property_defs.clear();
       stat_defs.clear();
       item_stats.clear();
       for (auto& multipliers : rule_multipliers) {
@@ -458,8 +496,6 @@ struct MaterialTables {
       multiplier_column = 2;
     } else if (label == "armorpenetration") {
       multiplier_column = 3;
-    } else if (label == "defense") {
-      multiplier_column = 4;
     } else if (label == "abilitycostmodifier") {
       multiplier_column = 5;
     } else if (label == "optimumrange") {
@@ -470,7 +506,10 @@ struct MaterialTables {
       multiplier_column = 13;
     }
     if (multiplier_column >= 0) {
-      value *= material_multiplier(material_type, multiplier_column);
+      const double multiplier = material_multiplier(material_type, multiplier_column);
+      // CCItem::GetStat keeps the 1.0 initial multiplier when the column is
+      // missing or <= 0.
+      value *= multiplier > 0.0 ? multiplier : 1.0;
     }
     return value;
   }
@@ -628,7 +667,9 @@ struct ItemResolver {
                       }
                     };
                     add_requirement(row->req_prop1, row->req_prop1_value, 6);
-                    add_requirement(row->req_prop2, row->req_prop2_value, 7);
+                    if (row->req_prop1 != 0) {
+                      add_requirement(row->req_prop2, row->req_prop2_value, 6);
+                    }
                     // ItemUtils.ItemStatsList: stat ids 1..n, skip value 0 and
                     // bShowInUI != 1, replace <powervalue/> / <percent/> tags.
                     for (const auto& stat_def : material.stat_defs) {
@@ -653,6 +694,85 @@ struct ItemResolver {
                         line += ": " + formatted;
                       }
                       info.tooltip.lines.push_back({std::move(line), false});
+                    }
+                    // ItemUtils.ItemPropertiesList over UTI PropertiesList
+                    // entries {PropertyID, PropertyPower}: IPType 1/2 only,
+                    // <powervalue/> = PropertyPower * scaling, green when
+                    // !IsNegative, red when IsNegative.
+                    if (const auto* properties_field = find_field(root, "PropertiesList");
+                        properties_field != nullptr) {
+                      if (const auto* entries =
+                              std::get_if<std::vector<dao::gff3::StructPtr>>(
+                                  &properties_field->value.storage);
+                          entries != nullptr) {
+                        for (const auto& entry : *entries) {
+                          if (!entry) {
+                            continue;
+                          }
+                          int property_id = 0;
+                          int property_power = 0;
+                          if (const auto* id_field = entry->find("PropertyID");
+                              id_field != nullptr) {
+                            if (const auto* raw =
+                                    std::get_if<std::int64_t>(&id_field->value.storage);
+                                raw != nullptr) {
+                              property_id = static_cast<int>(*raw);
+                            }
+                          }
+                          if (const auto* power_field = entry->find("PropertyPower");
+                              power_field != nullptr) {
+                            if (const auto* raw =
+                                    std::get_if<std::int64_t>(&power_field->value.storage);
+                                raw != nullptr) {
+                              property_power = static_cast<int>(*raw);
+                            }
+                          }
+                          const auto found = material.item_property_defs.find(property_id);
+                          if (found == material.item_property_defs.end()) {
+                            continue;
+                          }
+                          const auto& def = found->second;
+                          if (def.ip_type != 1 && def.ip_type != 2) {
+                            continue;
+                          }
+                          const double value =
+                              static_cast<double>(property_power) * def.scale;
+                          char buffer[64];
+                          if (std::fabs(value - std::round(value)) < 1e-6) {
+                            std::snprintf(buffer, sizeof(buffer), "%lld",
+                                          static_cast<long long>(std::llround(value)));
+                          } else {
+                            std::snprintf(buffer, sizeof(buffer), "%.4f", value);
+                            std::string trimmed = buffer;
+                            while (!trimmed.empty() && trimmed.back() == '0') {
+                              trimmed.pop_back();
+                            }
+                            if (!trimmed.empty() && trimmed.back() == '.') {
+                              trimmed.pop_back();
+                            }
+                            std::snprintf(buffer, sizeof(buffer), "%s", trimmed.c_str());
+                          }
+                          std::string line = MaterialTables::replace_all(
+                              def.display_text, "<powervalue/>", buffer);
+                          info.tooltip.lines.push_back(
+                              {std::move(line), def.negative, !def.negative});
+                        }
+                      }
+                    }
+                    // ItemUtils.SetupEquipableTooltip rune base types add an
+                    // italic description note (LOC_WEAPON_RUNE_DESC 394134 /
+                    // LOC_ARMOR_RUNE_DESC 394135; DAConstants base types
+                    // 102 and 103).
+                    if (int_field(root, "BaseItem").value_or(0) == 102) {
+                      info.tooltip.lines.push_back(
+                          {material.resolve_text(
+                               394134, "You can upgrade weapons by enchanting them with runes."),
+                           false});
+                    } else if (int_field(root, "BaseItem").value_or(0) == 103) {
+                      info.tooltip.lines.push_back(
+                          {material.resolve_text(
+                               394135, "Armor can be upgraded by being enchanted with runes."),
+                           false});
                     }
                   }
                 }

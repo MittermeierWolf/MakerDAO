@@ -60,7 +60,8 @@ inline constexpr int kInventorySortModeCount = 3;
 /// (base item name, material type, stats/properties when those systems exist).
 struct InventoryTooltipLine {
   std::string text;
-  bool red = false;  ///< ItemUtils red flag lines (#CC0000 on dark)
+  bool red = false;    ///< ItemUtils red lines (#CC0000 on dark)
+  bool green = false;  ///< ItemPropertiesList positive lines (#55FF22)
 };
 
 struct InventoryTooltip {

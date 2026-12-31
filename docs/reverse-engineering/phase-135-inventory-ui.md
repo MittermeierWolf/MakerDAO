@@ -314,9 +314,39 @@ then export scripts to `native/build/scratch/inv_extract/tooltip_scripts`
   on the inspected templates. ItemPropertiesList needs the engine's item
   property definitions (TABLE_ITEM_PROPERTIES = 107, HASH_IPTYPE 1340467571,
   HASH_ISNEGATIVE 3656261301, HASH_NAMESTRID 2972972793, HASH_LABEL 3030163814,
-  HASH_SCALINGVECTOR 905976579); the shipped itempropdef.gda (62 rows, 7
-  columns) and itemprops.gda (62 rows, 17 columns) column hashes do not match
-  HASH_IPTYPE/NAMESTRID, so that definition table is not recovered (unknown).
+  HASH_SCALINGVECTOR 905976579); resolved through DAODecomp GdaStore below.
+- Item property definitions / ItemPropertiesList (DAODecomp GdaStore::Load
+  0x004E0BF0, CCItem.h attributes "Properties"/"PropertyPowers"):
+  the GDA store index is the shipped m2da_base.gda; rows map table ids to
+  worksheets: 6 Items/BITM, 89 Material Types/materialtypes, 107 itemprps,
+  109 Item Stat Defines/itemstatdefines, 110 Item Stats/ItemStats, 159 Material
+  Rules/materialrules. Table 107 is therefore the shipped `itemprps.gda` (176
+  rows, 18 columns), not the 62-row itempropdef.gda/itemprops.gda files:
+  10005 ID, 10006 Label, 10007 NameStrID (TLK), 10008 IPType, 10012 Float0,
+  10013 Float1, 10016 ScalingVector ("Float0"/"Float1"/Int1/empty), 10018
+  IsNegative. UTI on-disk PropertiesList entries are structs {PropertyID,
+  PropertyPower} (CCItem register names "Properties"/"PropertyPowers",
+  offsets +0x680/+0x69C). ItemPropertiesList walks entries in order, keeps
+  IPType 1 (ability) or 2, resolves TLK(NameStrID, Label), replaces
+  "<powervalue/>" with PropertyPower * scaling value (Float0 -> 10012, Float1
+  -> 10013; empty/other -> 0), and colours green (ITEM_TEXT_GREEN_ON_DARK
+  5635874 #55FF22) when IsNegative == 0 or red (ITEM_TEXT_RED_ON_DARK 13369344
+  #CC0000) when IsNegative != 0. Verified on the shipped items: Ceremonial
+  Armor PropertiesList {6102 power 1, 10016 power 10} -> red "-3 armor"
+  (Float0 -3.0) + green "+10 mental resistance"; Oathkeeper {1504 power 3,
+  5000 power 2} -> green "+1.5 armor penetration" (Float0 0.5) + green
+  "+10% to healing effects received" (Float0 5.0).
+- CCItem::GetRequirement (0x00755270) reads ReqProp1/Val and ReqProp2/Val from
+  table 6 (bitm_base) and adds the same materialrules column (hash 0xa8da350f =
+  field 10015 ReqProp1Mod) to both; GetRequirementCount (0x007531C0) only
+  counts ReqProp2 when ReqProp1 is set. Its only creature-dependent case:
+  Arcane Warrior ability 0x427f with magic > strength changes a Strength
+  requirement to Magic (not implemented yet). CCItem flags: data-tree
+  attributes "Damaged", "Irremovable", "Indestructible" (CCItem.h offsets
+  +0x5E0/+0x630/+0x640); only Damaged is in default UTIs, the other two are
+  runtime flags. Rune base types 102 (weapon rune) / 103 (armor rune) append
+  LOC_WEAPON_RUNE_DESC 394134 / LOC_ARMOR_RUNE_DESC 394135; rune-slot property
+  lines need runtime rune item objects.
 - Item stats chain (ItemUtils.ItemStatsList / WeaponHandedness /
   ShowMaterial, 2DA layouts from the Dragon Age Toolset Wiki
   BITM_base.xls and Materialtypes.xls pages):
@@ -354,13 +384,27 @@ then export scripts to `native/build/scratch/inv_extract/tooltip_scripts`
     ...).
   - GetItemStat(item, statId) = itemstats base value for the item's BaseItem
     row and the matching column * the materialrules multiplier for that stat
-    (Damage, Armor, CritChanceModifier, ArmorPenetration, Defense uses the
-    ShieldRating column, AbilityCostModifier, OptimumRange, Spellpower,
-    MissileDeflection; other stats have no multiplier). Checked arithmetic on
-    the shipped items: Heavy chest (itemstats Armor 6.25, Fatigue/AbilityCost
-    14.0) with Red Steel -> Armor 11.25, Fatigue 16.80%; Medium chest 4.25,
-    Fatigue 7.00 with Iron; Longsword (Damage 7.0, Crit 2.0, ArmPen 2.0,
-    Strength modifier 1.0) with Steel (1.2/1.2/1.3) -> 8.40, 2.40%, 2.60, 1.00.
+    (Damage, Armor, CritChanceModifier, ArmorPenetration, AbilityCostModifier,
+    OptimumRange, Spellpower, MissileDeflection; other stats including Defense
+    have no material multiplier). Checked arithmetic on the shipped items:
+    Heavy chest (itemstats Armor 6.25, Fatigue/AbilityCost 14.0) with Red Steel
+    -> Armor 11.25, Fatigue 16.80%; Medium chest 4.25, Fatigue 7.00 with Iron;
+    Longsword (Damage 7.0, Crit 2.0, ArmPen 2.0, Strength modifier 1.0) with
+    Steel (1.2/1.2/1.3) -> 8.40, 2.40%, 2.60, 1.00. DAODecomp (commit
+    594ba3be1a8c93af7f4a84696b7559d992bb3d23) confirms CCItem::GetStat
+    (0x00753CE0): GetStatColumnHash (0x007530A0) looks up the
+    itemstatdefines Label string (table 0x6d=109, hash 0xb49ca166) and lower-
+    case CRCs it; base float from table 0x6e=110 (ItemStats) by base item row +
+    column hash; multiplier from table 0x9f=159 (materialrules) row
+    GetMaterialTypeMaterial (0x00753C90: table 0x59=89 materialtypes Material
+    column, hash 0x56bce3d9) using the SAME column hash; if the multiplier is
+    <= 0 it stays 1.0. materialrules has no "Defense" column, so Defense is not
+    scaled (we initially mapped ShieldRating and corrected it). Shared
+    itemstats/materialrules column hashes: Damage 1486473115, Armor 4194070896,
+    CritChanceModifier 1621741312, ArmorPenetration 2006584394,
+    AbilityCostModifier 2383800609, MissileDeflection 798515487, OptimumRange
+    1734208093, SpellPower 2531942552; ShieldRating column hash 2017962320 has
+    no itemstats counterpart.
   - Formatting: skip stats whose value is 0 or bShowInUI != 1; format with
     Precision decimals (or rounded int when 0); label from TLK NameStrRef with
     fallback Label; replace "<powervalue/>" with the value (no extra %),

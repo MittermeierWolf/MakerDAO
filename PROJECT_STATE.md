@@ -433,7 +433,11 @@ bitm_base ReqProp1/2 + vals plus materialrules ReqProp1Mod (Ceremonial Armor
 "Requires: 32 Strength", Oathkeeper "Requires: 15 Strength"),
 WeaponHandedness includes Main hand for heavy one-hand weapons, and
 ShowMaterial-gated material suffix/line plus Damaged/Irremovable/Indestructible
-red flag lines; non-equippables fall back to header + UTI Description. Close,
+red flag lines; properties from the shipped itemprps.gda (engine table 107 via
+m2da_base.gda) render itemprps TLK text with power*Float0/Float1 scaling in
+green/red (Ceremonial Armor "-3 armor" / "+10 mental resistance", Oathkeeper
+"+1.5 armor penetration" / "+10% to healing effects received"), plus rune
+base-item notes; non-equippables fall back to header + UTI Description. Close,
 capacity bar and category tabs show their simple floating tooltips
 (LOC_CLOSE/LOC_CAPACITY/LOC_CATEGORY_* through the talk table) with the retail
 TOP/BOTTOM anchor, 0.2 s delay and fixed 72 px TooltipBackground. Lists longer
@@ -446,9 +450,9 @@ opened character='...' items=N characters=M`, `menu: inventory closed`). New her
 `inventory-menu` covers state sort/filter/selection/scroll and hit geometry.
 Details and open gaps (stats come from runtime defaults, armor/defense/attack/
 damage 0 until the stat system exists; placeholder hero appearance/menu pose;
-tooltip item-property/rune blocks and requirement failure colouring, plus
-dual-wield-master check and XP/stat/approval tooltips; pixel-smooth list
-scrolling (integer row scroll now);
+tooltip rune-slot lines, requirement failure colouring / Arcane Warrior
+substitution and dual-wield-master check, plus XP/stat/approval tooltips;
+pixel-smooth list scrolling (integer row scroll now);
 companion approval bar (VM stubs return 0); per-character item split; item
 actions):
 `docs/native/phase-135-inventory-ui.md`,

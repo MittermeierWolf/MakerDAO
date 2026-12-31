@@ -176,7 +176,8 @@ constexpr double kLockH = 48.0;
 // Colours (ColorDefines from inventory.gfx EditText / embedded markup).
 constexpr std::uint8_t kInk[4] = {57, 38, 18, 255};
 constexpr std::uint8_t kHighlightInk[4] = {86, 75, 44, 255};
-constexpr std::uint8_t kTooltipRed[4] = {204, 0, 0, 255};  // ITEM_TEXT_RED_ON_DARK
+constexpr std::uint8_t kTooltipRed[4] = {204, 0, 0, 255};      // ITEM_TEXT_RED_ON_DARK
+constexpr std::uint8_t kTooltipGreen[4] = {85, 255, 34, 255};  // ITEM_TEXT_GREEN_ON_DARK
 constexpr std::uint8_t kGold[4] = {206, 184, 116, 255};
 constexpr std::uint8_t kWhite[4] = {255, 255, 255, 255};
 constexpr std::uint8_t kGreen[4] = {102, 255, 51, 255};
@@ -1391,10 +1392,11 @@ void InventoryMenuRenderer::render(
     const int min_width = ps(170.0);
     std::vector<std::string> header_lines =
         wrap_tooltip_lines(*impl_->body14, hover_tooltip->header, max_width);
-    std::vector<std::pair<std::string, bool>> body_lines;
+    std::vector<std::pair<std::string, std::uint8_t>> body_lines;
     for (const auto& line : hover_tooltip->lines) {
+      const std::uint8_t line_colour = line.green ? 2 : (line.red ? 1 : 0);
       for (auto& wrapped : wrap_tooltip_lines(*impl_->body11, line.text, max_width)) {
-        body_lines.emplace_back(std::move(wrapped), line.red);
+        body_lines.emplace_back(std::move(wrapped), line_colour);
       }
     }
     int content_width = 0;
@@ -1447,8 +1449,10 @@ void InventoryMenuRenderer::render(
         cursor_y += separator_h + gap_after_separator;
       }
       for (const auto& line : body_lines) {
+        const std::uint8_t* line_colour =
+            line.second == 0 ? kGold : (line.second == 1 ? kTooltipRed : kTooltipGreen);
         draw_text(canvas, width, height, *impl_->body11, line.first, text_x,
-                  cursor_y + impl_->body11->ascent(), line.second ? kTooltipRed : kGold);
+                  cursor_y + impl_->body11->ascent(), line_colour);
         cursor_y += body_line_h;
       }
     }
