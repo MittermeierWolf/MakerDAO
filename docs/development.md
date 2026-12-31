@@ -326,7 +326,8 @@ presets per race/gender from `chargenmorphcfg.xml`; Play passes the chosen morph
 abilities, so the new-game script runtime sees the character-creator choices.
 The Appearance Voice group lists `playersoundsets.gda` voices filtered by race/gender
 and forwards the selection as `--hero-sound-set` into the fresh save's player sound
-set. The selected attribute totals and abilities (`--hero-property`,
+set. The Appearance portrait circle renders the selected race/gender/preset head
+snapshot (`dao-game` builds and renders it only on selection change). The selected attribute totals and abilities (`--hero-property`,
 `--hero-ability id:type`) are also written into the fresh save's
 `SavegameCreatureStats` property list and spell/talent/skill lists, and restored into
 the script runtime when a save is loaded. Details and known gaps in

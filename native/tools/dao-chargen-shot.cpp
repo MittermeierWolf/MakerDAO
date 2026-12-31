@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -10,6 +12,12 @@
 #include "dao/content/resource_manager.hpp"
 #include "dao/content/talk_table.hpp"
 #include "dao/ui/chargen_menu.hpp"
+#ifdef DAO_CHARGEN_SHOT_VIEWER
+#include "dao/world/appearance.hpp"
+#include "dao/world/body_parts.hpp"
+#include "viewer/player.hpp"
+#include "viewer/portraits.hpp"
+#endif
 
 namespace {
 
@@ -144,8 +152,57 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+#ifdef DAO_CHARGEN_SHOT_VIEWER
+  std::unique_ptr<dao::content::ResourceManager> portrait_manager;
+  std::optional<dao::world::AppearanceTable> portrait_appearances;
+  std::unique_ptr<dao::world::VariationTables> portrait_tables;
+  try {
+    auto manager = std::make_unique<dao::content::ResourceManager>(root);
+    const auto appearance_resolution = manager->resolve("apr_base.gda");
+    if (!appearance_resolution.missing()) {
+      portrait_appearances = dao::world::AppearanceTable::parse(
+          manager->read_resolution(appearance_resolution), "apr_base.gda");
+      portrait_tables = std::make_unique<dao::world::VariationTables>(*manager);
+      portrait_manager = std::move(manager);
+    }
+  } catch (const std::exception&) {
+  }
+  std::string portrait_key;
+  const auto refresh_portrait = [&]() {
+    if (menu.screen() != dao::ui::ChargenScreen::Appearance || !portrait_manager ||
+        !portrait_appearances || !portrait_tables) {
+      return;
+    }
+    const int race = menu.selected_race();
+    const int gender = menu.selected_gender();
+    const std::string preset = menu.appearance_preset_name();
+    const std::string key = std::to_string(race) + ":" + std::to_string(gender) + ":" + preset;
+    if (key == portrait_key) {
+      return;
+    }
+    portrait_key = key;
+    const char* race_token = race == 1 ? "dwarf" : (race == 2 ? "elf" : "human");
+    const char* gender_token = gender == 2 ? "f" : "m";
+    dao::viewer::PlayerBody body;
+    std::string error;
+    if (dao::viewer::build_player_body(
+            body, *portrait_manager, *portrait_appearances, *portrait_tables,
+            std::string("player_placeholder_") + race_token + "_" + gender_token, error, preset)) {
+      std::vector<std::uint8_t> portrait;
+      if (dao::viewer::render_head_portrait(body.live, body.items, 128, portrait)) {
+        menu.set_portrait(std::move(portrait), 128, 128);
+        return;
+      }
+    }
+    menu.set_portrait({}, 0, 0);
+  };
+#endif
+
   int shot_index = 0;
   auto shot = [&](const char* name) {
+#ifdef DAO_CHARGEN_SHOT_VIEWER
+    refresh_portrait();
+#endif
     std::vector<std::uint8_t> frame;
     menu.compose_frame(frame, 1024, 768, 1.0);
     char filename[256];

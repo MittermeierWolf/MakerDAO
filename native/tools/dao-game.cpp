@@ -27,7 +27,10 @@
 #include "dao/ui/options_menu.hpp"
 #include "dao/ui/save_menu.hpp"
 #include "dao/ui/title_screen.hpp"
+#include "viewer/appearance.hpp"
 #include "viewer/audio.hpp"
+#include "viewer/player.hpp"
+#include "viewer/portraits.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1271,6 +1274,9 @@ int main(int argc, char** argv) {
   std::vector<Origin> origins;
   dao::ui::ChargenMenu chargen_menu;
   bool chargen_ready = false;
+  std::unique_ptr<dao::content::ResourceManager> chargen_portrait_manager;
+  std::optional<AppearanceTable> chargen_portrait_appearances;
+  std::unique_ptr<dao::world::VariationTables> chargen_portrait_tables;
   try {
     const dao::content::ResourceManager manager(root);
     std::vector<dao::content::OriginLoadRequest> requests;
@@ -1308,6 +1314,20 @@ int main(int argc, char** argv) {
           });
       chargen_menu.set_data(std::move(chargen_data));
       chargen_ready = chargen_menu.load_art(menu_prefix.parent_path());
+      try {
+        auto portrait_manager = std::make_unique<dao::content::ResourceManager>(root);
+        const auto appearance_resolution = portrait_manager->resolve("apr_base.gda");
+        if (!appearance_resolution.missing()) {
+          chargen_portrait_appearances = AppearanceTable::parse(
+              portrait_manager->read_resolution(appearance_resolution), "apr_base.gda");
+          chargen_portrait_tables =
+              std::make_unique<dao::world::VariationTables>(*portrait_manager);
+          chargen_portrait_manager = std::move(portrait_manager);
+        }
+      } catch (const std::exception& error) {
+        std::fprintf(stderr, "dao-game: chargen portrait tables unavailable: %s\n",
+                     error.what());
+      }
       if (!chargen_ready) {
         std::fprintf(stderr,
                      "dao-game: character generation art missing in %s (run "
@@ -2404,7 +2424,39 @@ int main(int argc, char** argv) {
     options_frame_quads.insert(options_frame_quads.end(), options_quads.begin(),
                                options_quads.end());
   };
+  std::string chargen_portrait_key;
+  const auto update_chargen_portrait = [&]() {
+    if (!chargen_ready || chargen_menu.screen() != dao::ui::ChargenScreen::Appearance ||
+        !chargen_portrait_appearances || !chargen_portrait_tables) {
+      return;
+    }
+    const int race = chargen_menu.selected_race();
+    const int gender = chargen_menu.selected_gender();
+    const std::string preset = chargen_menu.appearance_preset_name();
+    const std::string key = std::to_string(race) + ":" + std::to_string(gender) + ":" + preset;
+    if (key == chargen_portrait_key) {
+      return;
+    }
+    chargen_portrait_key = key;
+    const char* race_token = race == 1 ? "dwarf" : (race == 2 ? "elf" : "human");
+    const char* gender_token = gender == 2 ? "f" : "m";
+    const std::string player_template =
+        std::string("player_placeholder_") + race_token + "_" + gender_token;
+    dao::viewer::PlayerBody body;
+    std::string error;
+    if (dao::viewer::build_player_body(body, *chargen_portrait_manager,
+                                       *chargen_portrait_appearances, *chargen_portrait_tables,
+                                       player_template, error, preset)) {
+      std::vector<std::uint8_t> portrait;
+      if (dao::viewer::render_head_portrait(body.live, body.items, 128, portrait)) {
+        chargen_menu.set_portrait(std::move(portrait), 128, 128);
+        return;
+      }
+    }
+    chargen_menu.set_portrait({}, 0, 0);
+  };
   const auto build_chargen_gpu_quads = [&]() {
+    update_chargen_portrait();
     chargen_quads.clear();
     const double stage_scale = std::min(width / 1920.0, height / 1080.0);
     const int stage_x =
@@ -2457,6 +2509,7 @@ int main(int argc, char** argv) {
     add_stage_quad(&chargen_overlay_cache.texture);
   };
   const auto render_chargen_screen = [&]() {
+    update_chargen_portrait();
     ensure_save_surface();
     const double stage_scale = std::min(width / 1920.0, height / 1080.0);
     chargen_menu.compose_frame(save_canvas, width, height, std::max(0.01, stage_scale));

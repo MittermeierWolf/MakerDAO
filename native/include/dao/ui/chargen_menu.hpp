@@ -122,6 +122,11 @@ class ChargenMenu {
   /// Load baked chrome + icons from `art_directory` (native/build/menu).
   [[nodiscard]] bool load_art(const std::filesystem::path& art_directory);
 
+  /// Install the rendered head portrait (straight-alpha RGBA, e.g. 128x128
+  /// from viewer/portraits.cpp) drawn inside the Appearance portrait frame.
+  /// Pass an empty buffer to clear it.
+  void set_portrait(std::vector<std::uint8_t> rgba, int width, int height);
+
   /// Reset to the first screen and default selections (Male, Human, Warrior).
   void reset();
 

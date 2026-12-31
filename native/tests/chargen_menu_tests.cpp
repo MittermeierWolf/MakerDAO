@@ -621,6 +621,36 @@ void test_appearance_voice_sets() {
   CHECK(selection.sound_set == "ss_pc_fhuman_sultry");
 }
 
+void test_appearance_portrait() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  std::vector<std::uint8_t> portrait(4U * 4U * 4U, 0);
+  for (std::size_t i = 0; i < portrait.size(); i += 4) {
+    portrait[i] = 220;
+    portrait[i + 1] = 40;
+    portrait[i + 2] = 30;
+    portrait[i + 3] = 255;
+  }
+  menu.set_portrait(portrait, 4, 4);
+  std::vector<std::uint8_t> overlay(1024U * 768U * 4U, 0);
+  menu.render_overlay(overlay, 1024, 768, 1.0);
+  const auto pixel = [&](int x, int y) -> const std::uint8_t* {
+    return &overlay[static_cast<std::size_t>((y * 1024 + x) * 4)];
+  };
+  const auto* center = pixel(733, 546);
+  CHECK(center[0] == 220 && center[1] == 40 && center[2] == 30 && center[3] == 255);
+  // Clearing removes the rendered portrait again.
+  menu.set_portrait({}, 0, 0);
+  std::fill(overlay.begin(), overlay.end(), 0);
+  menu.render_overlay(overlay, 1024, 768, 1.0);
+  const auto* cleared = pixel(733, 546);
+  CHECK(!(cleared[0] == 220 && cleared[1] == 40 && cleared[2] == 30));
+}
+
 void test_mage_uses_spells() {
   ChargenMenu menu;
   menu.set_data(make_data());
@@ -661,5 +691,6 @@ int main() {
                          {"difficulty", test_difficulty_dialog_and_selection},
                          {"appearance-presets", test_appearance_presets},
                          {"appearance-voices", test_appearance_voice_sets},
+                         {"appearance-portrait", test_appearance_portrait},
                          {"mage-spells", test_mage_uses_spells}});
 }

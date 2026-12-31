@@ -413,6 +413,7 @@ struct ChargenMenu::Impl {
   int appearance_group = 0;
   int appearance_preset_index = 0;
   int appearance_voice_index = 0;
+  Image portrait;
   std::array<int, 7> spent{};
   std::vector<int> purchased;
   int difficulty_id = 1;
@@ -2073,6 +2074,12 @@ struct ChargenMenu::Impl {
              preset_active ? kGoldBright : kGoldDim, 1);
     }
 
+    if (portrait.valid()) {
+      // Rendered head portrait (viewer/portraits.cpp) covers the baked grey
+      // placeholder disk: inner circle centred (733, 546), diameter 128.
+      d.blit(portrait, 669.0, 482.0, 128.0, 128.0);
+    }
+
     // Name label and editable field.
     const FontFace& name_face = title_face(14, last_scale);
     d.text(name_face, data.strings.name, 656.0, 634.0, kGold, 0);
@@ -2360,6 +2367,18 @@ void ChargenMenu::set_data(content::ChargenData data) {
 
 const content::ChargenData& ChargenMenu::data() const { return impl_->data; }
 
+void ChargenMenu::set_portrait(std::vector<std::uint8_t> rgba, int width, int height) {
+  if (width <= 0 || height <= 0 ||
+      rgba.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4U) {
+    impl_->portrait = {};
+  } else {
+    impl_->portrait.rgba = std::move(rgba);
+    impl_->portrait.w = width;
+    impl_->portrait.h = height;
+  }
+  impl_->bump();
+}
+
 bool ChargenMenu::load_art(const std::filesystem::path& art_directory) {
   impl_->art_dir = art_directory;
   static constexpr const char* kBaseNames[5] = {"chargen_base_race", "chargen_base_appearance",
@@ -2394,6 +2413,7 @@ void ChargenMenu::reset() {
   s.appearance_group = 0;
   s.appearance_preset_index = 0;
   s.appearance_voice_index = 0;
+  s.portrait = {};
   s.spent = {};
   s.purchased.clear();
   s.difficulty_id = 1;

@@ -701,6 +701,20 @@ clean build, ctest 55/55, pytest 526 passed/20 skipped, compare_savegame
 1239/1239 matched + byte-identical patch, script_run 253/253, headless
 `--load-save` profile log.
 
+## Phase 142 — Live Appearance portrait
+
+`ChargenMenu::set_portrait` installs a rendered head snapshot into the Appearance
+portrait circle (stage rect 669,482 128x128, baked frame/rim preserved).
+`dao-game` loads `apr_base.gda`/`VariationTables` once, builds the selected
+`player_placeholder_<race>_<m|f>` body with the chosen `.mop` preset and renders
+`viewer::render_head_portrait` at 128px only when `race:gender:preset` changes
+(no per-frame/hover work); both Vulkan-overlay and CPU/SDL paths share the cache.
+`dao-chargen-shot` links the viewer lib conditionally and uses the same path for
+real-install captures. New `appearance-portrait` test; ctest 55/55, pytest 526
+passed/20 skipped, script_run 253/253; real-install shots show the rendered head
+inside the gold circle and a changed portrait on Preset 2. Details/gaps (left-side
+full-body 3D preview still absent) in `docs/native/phase-142-chargen-portrait.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
