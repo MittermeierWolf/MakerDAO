@@ -16,6 +16,8 @@ from dao_port.script_vm import (
     GET_FOLLOWER_APPROVAL,
     GET_TAG,
     IS_OBJECT_VALID,
+    ensure_default_follower_approval,
+    is_companion_approval_id,
     SET_FOLLOWER_APPROVAL_DESCRIPTION,
     SET_FOLLOWER_APPROVAL_ENABLED,
     TYPE_ARRAY,
@@ -121,6 +123,26 @@ def test_follower_approval_routines_update_state_and_clamp():
     assert result.halted == "retn"
     assert state.follower_approval == {}
     assert machine.stack[machine.sp - 1].data == 0
+
+
+def test_default_companion_approval_fallback_for_missing_save_entries():
+    assert is_companion_approval_id("gen00fl_dog")
+    assert is_companion_approval_id("GEN00FL_ALISTAIR")
+    assert not is_companion_approval_id("bear_black")
+    assert not is_companion_approval_id("bhn100cr_gilmore")
+    state = GameState()
+    ensure_default_follower_approval(state, "gen00fl_dog", "gen00fl_dog")
+    assert state.follower_approval == {"gen00fl_dog": 100}
+    assert state.follower_approval_description == {"gen00fl_dog": 371489}
+    ensure_default_follower_approval(state, "gen00fl_alistair", "gen00fl_alistair")
+    assert state.follower_approval["gen00fl_alistair"] == 0
+    assert state.follower_approval_description["gen00fl_alistair"] == 371487
+    # Existing save/script entries are preserved.
+    state.follower_approval["gen00fl_dog"] = 12
+    ensure_default_follower_approval(state, "gen00fl_dog", "gen00fl_dog")
+    assert state.follower_approval["gen00fl_dog"] == 12
+    ensure_default_follower_approval(state, "bear_black", "bear_black")
+    assert "bear_black" not in state.follower_approval
 
 
 def test_an_unimplemented_engine_function_names_itself():

@@ -417,6 +417,31 @@ class GameState:
         return bool(self.plots.set_flag(guid, flag, value))
 
 
+
+def is_companion_approval_id(identifier: str) -> bool:
+    return identifier.strip().lower().startswith("gen00fl_")
+
+
+def ensure_default_follower_approval(
+    state: GameState, tag: str, template_resref: str = ""
+) -> None:
+    """Seed retail initial approval when a companion follower has no entry.
+
+    Matches the native GameState helper: story companions are gen00fl_*
+    henchmen; Dog starts +100 with LOC_APPROVAL_HIGHEST 371489 (Friendly),
+    other henchmen start at 0 with LOC_APPROVAL_NEUTRAL 371487 (Neutral).
+    Existing entries from saves/scripts are never overwritten.
+    """
+    probe = (template_resref or tag).strip().lower()
+    key = (tag or probe).strip().lower()
+    if not probe or not key or not is_companion_approval_id(probe):
+        return
+    if key in state.follower_approval:
+        return
+    is_dog = probe == "gen00fl_dog" or key == "gen00fl_dog"
+    state.follower_approval[key] = 100 if is_dog else 0
+    state.follower_approval_description.setdefault(key, 371489 if is_dog else 371487)
+
 @dataclass
 class ObjectState:
     """What the runtime knows about a game object: enough for the simple queries."""
@@ -1306,6 +1331,7 @@ class Machine:
             if tag:
                 if state_value in (1, 7):  # FOLLOWER_STATE_ACTIVE / LOCKEDACTIVE
                     self.state.followers.add(tag)
+                    ensure_default_follower_approval(self.state, tag)
                 else:
                     self.state.followers.discard(tag)
             return _int(0)

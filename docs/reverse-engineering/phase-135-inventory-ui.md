@@ -366,6 +366,25 @@ then export scripts to `native/build/scratch/inv_extract/tooltip_scripts`
   description is non-empty). Bar geometry: ApprovalBar 685 at stage (123,554),
   bar shape 671 280x18 at +(13,42), end icons 675/678 30x32 at +(4,30) /
   +(278,30), Approval_HitArea_mc 665 shape 664 250x10 at stage (150.9,596).
+- Approval save persistence + missing-entry fallback: party field 16275
+  entries {16276 Uint32 object id, 16277 Sint32 rating, 16297 TlkString
+  description ref+text}. The port schema appends it after PARTY_PLOT_MANAGER
+  (shared template order/index across C++ and Python), patch writer replaces
+  the list only when changed (rebuild when the base save lacks the 16275
+  declaration), load maps SavegamePartyApprovalID -> saved party-follower or
+  area-creature object_id -> tag to seed GameState, and runtime saves write
+  approvals from script_state (tag-sorted; object ids from follower rows).
+  Real retail saves (Hero Slot_1..Slot_21) carry one approval entry per story
+  companion under its area creature object id: Dog 13282 always rating 100
+  with desc strref 371489 "Friendly"; early Alistair 4156 rating 2 with
+  371487 "Neutral"; later values use 371488 "Warm" / 394162-394165. Summoned
+  followers (bear_black, skeleton_normal, wolf) have follower rows but no
+  approval entry. Old port-created saves (e.g. Hero3 Slot_2 with gen00fl_dog
+  object 1024) predate the list, so startup/runtime seed retail initial values
+  when an entry is absent: `gen00fl_*` story companions are approval-enabled
+  (CCParty::SetApprovalEnabled is called by their recruit scripts), Dog starts
+  +100 / 371489 (LOC_APPROVAL_HIGHEST), other henchmen 0 / 371487
+  (LOC_APPROVAL_NEUTRAL); non-companion followers stay disabled.
 - Item stats chain (ItemUtils.ItemStatsList / WeaponHandedness /
   ShowMaterial, 2DA layouts from the Dragon Age Toolset Wiki
   BITM_base.xls and Materialtypes.xls pages):

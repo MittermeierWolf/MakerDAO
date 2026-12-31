@@ -2275,6 +2275,7 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     if (!tag.empty()) {
       if (state_value == 1 || state_value == 7) {  // ACTIVE / LOCKEDACTIVE
         state_.followers.insert(tag);
+        ensure_default_follower_approval(state_, tag);
       } else {
         state_.followers.erase(tag);
       }
@@ -2794,6 +2795,37 @@ ExecutionResult Machine::run(std::span<const std::byte> data) {
   }
   result_.halted = "instruction budget exhausted";
   return result_;
+}
+
+
+bool is_companion_approval_id(const std::string& id) {
+  std::string lower = id;
+  std::transform(lower.begin(), lower.end(), lower.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return lower.rfind("gen00fl_", 0) == 0;
+}
+
+void ensure_default_follower_approval(GameState& state, const std::string& tag,
+                                      const std::string& template_resref) {
+  const auto lower = [](std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value;
+  };
+  const std::string probe = lower(template_resref.empty() ? tag : template_resref);
+  std::string key = lower(tag.empty() ? probe : tag);
+  if (probe.empty() || !is_companion_approval_id(probe) || key.empty()) {
+    return;
+  }
+  if (state.follower_approval.find(key) != state.follower_approval.end()) {
+    return;
+  }
+  const bool is_dog = probe == "gen00fl_dog" || key == "gen00fl_dog";
+  state.follower_approval.emplace(key, is_dog ? 100 : 0);
+  if (state.follower_approval_description.find(key) ==
+      state.follower_approval_description.end()) {
+    state.follower_approval_description.emplace(key, is_dog ? 371489u : 371487u);
+  }
 }
 
 }  // namespace dao::content

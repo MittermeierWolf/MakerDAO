@@ -447,7 +447,10 @@ TlkString} is parsed/written by both savegame readers/writers (schema template
 added, patch or rebuild when absent; canonical APPROVAL lines; native/Python
 byte identity), seeded from loaded saves by object_id -> follower tag, and
 synced from script_state in runtime saves; VM routines covered by native and
-Python synthetic NCS tests. Close,
+Python synthetic NCS tests. Saves without approval entries (old port saves)
+seed companion defaults on load/runtime save: Dog +100 Friendly (371489) and
+other `gen00fl_*` henchmen 0 Neutral (371487), matching retail initial values;
+verified Dog bar + tooltip on Hero3 Slot_2. Close,
 capacity bar and category tabs show their simple floating tooltips
 (LOC_CLOSE/LOC_CAPACITY/LOC_CATEGORY_* through the talk table) with the retail
 TOP/BOTTOM anchor, 0.2 s delay and fixed 72 px TooltipBackground. Lists longer

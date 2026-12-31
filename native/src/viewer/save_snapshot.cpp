@@ -50,6 +50,39 @@ void sync_party_approvals(dao::content::SaveGame& save,
     }
     save.party_approvals.push_back(std::move(entry));
   }
+  std::set<std::uint32_t> written;
+  for (const auto& entry : save.party_approvals) {
+    written.insert(entry.object_id);
+  }
+  for (const auto& follower : save.party_followers) {
+    if (follower.object_id == 0) {
+      continue;
+    }
+    const auto object_id = static_cast<std::uint32_t>(follower.object_id);
+    if (written.count(object_id) != 0) {
+      continue;
+    }
+    const auto lower = [](std::string value) {
+      for (char& character : value) {
+        character = static_cast<char>(
+            std::tolower(static_cast<unsigned char>(character)));
+      }
+      return value;
+    };
+    const std::string probe = lower(follower.template_resref.empty() ? follower.tag
+                                                                     : follower.template_resref);
+    const std::string tag_lower = lower(follower.tag);
+    if (!dao::content::is_companion_approval_id(probe)) {
+      continue;
+    }
+    const bool is_dog = probe == "gen00fl_dog" || tag_lower == "gen00fl_dog";
+    dao::content::SavedApproval entry;
+    entry.object_id = object_id;
+    entry.approval = is_dog ? 100 : 0;
+    entry.description_strref = is_dog ? 371489u : 371487u;
+    save.party_approvals.push_back(std::move(entry));
+    written.insert(object_id);
+  }
 }
 
 void sync_party_followers(dao::content::SaveGame& save,

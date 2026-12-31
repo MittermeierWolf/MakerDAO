@@ -314,6 +314,20 @@ void test_follower_approval_routines() {
   CHECK(state.follower_approval.count("follower") == 0);
   CHECK(state.follower_approval_description.count("follower") == 0);
   CHECK(top == 0);
+
+  // Missing approval entries in old port saves: companion defaults.
+  GameState defaults;
+  ensure_default_follower_approval(defaults, "gen00fl_dog", "gen00fl_dog");
+  CHECK(defaults.follower_approval["gen00fl_dog"] == 100);
+  CHECK(defaults.follower_approval_description["gen00fl_dog"] == 371489u);
+  ensure_default_follower_approval(defaults, "gen00fl_alistair", "gen00fl_alistair");
+  CHECK(defaults.follower_approval["gen00fl_alistair"] == 0);
+  CHECK(defaults.follower_approval_description["gen00fl_alistair"] == 371487u);
+  ensure_default_follower_approval(defaults, "bear_black", "bear_black");
+  CHECK(defaults.follower_approval.count("bear_black") == 0);
+  defaults.follower_approval["gen00fl_dog"] = 12;
+  ensure_default_follower_approval(defaults, "gen00fl_dog", "gen00fl_dog");
+  CHECK(defaults.follower_approval["gen00fl_dog"] == 12);
 }
 
 // SubString("hello world", 6, 5) -> "world"; arguments push in reverse order.

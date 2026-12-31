@@ -411,6 +411,17 @@ PlotSetupResult setup_plot_state(PlotSetupState& state) {
           }
         }
       }
+      // Old port-created saves predate the approval list; seed the retail
+      // initial values for companion followers so their ApprovalBar matches
+      // the original game (Dog +100 Friendly; other henchmen 0 Neutral).
+      for (const auto& saved_follower : loaded_save->party_followers) {
+        const std::string follower_id =
+            !saved_follower.tag.empty() ? saved_follower.tag : saved_follower.template_resref;
+        if (!follower_id.empty()) {
+          ensure_default_follower_approval(*state.script_state, follower_id,
+                                           saved_follower.template_resref);
+        }
+      }
     }
     auto restore_journal = [&plot_state](
                                const std::vector<dao::content::SavedJournalEntry>& entries,

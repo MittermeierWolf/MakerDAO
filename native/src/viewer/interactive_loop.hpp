@@ -310,6 +310,9 @@ void run_interactive_event_loop(Context& ctx) {
     if (ctx.plot_state != nullptr) {
       ctx.plot_state->followers.insert(target_tag);
     }
+    if (ctx.script_state != nullptr) {
+      ensure_default_follower_approval(*ctx.script_state, target_tag);
+    }
     ctx.controlled_tag = target_tag;
     ctx.controlled_member = member;
     ctx.player_x = target->position[0];
@@ -1076,6 +1079,8 @@ void run_interactive_event_loop(Context& ctx) {
       companion.resource = member.resource;
       companion.max_resource = member.max_resource;
       if (ctx.script_state != nullptr) {
+        ensure_default_follower_approval(*ctx.script_state, tag,
+                                         companion.template_resref);
         if (const auto found = ctx.script_state->follower_approval.find(tag);
             found != ctx.script_state->follower_approval.end()) {
           companion.approval_enabled = true;

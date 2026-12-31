@@ -203,7 +203,14 @@ also runs that baker.
   APPROVAL lines, and the native/Python save bytes stay identical. Script VM
   tests cover enable, add/clamp +/-100, description and disable via synthetic
   NCS scripts; the inventory description falls back to the saved TlkString
-  text when the strref does not resolve locally.
+  text when the strref does not resolve locally. Missing-entry fallback for
+  old port saves: companion followers (`gen00fl_*`) seed retail initial
+  approval when the save's approval list has no object-id match - Dog +100 /
+  371489 "Friendly", other henchmen 0 / 371487 "Neutral"; summoned followers
+  (bear_black/skeleton_normal/wolf) stay hidden. Verified on the Hero3 Slot_2
+  Dog save: bar appears at the far-right +100 position and tooltip reads
+  "Approval: +100 (Friendly)"; save-out writes the approval entry
+  (1024/100/371489).
 - **Simple floating tooltips.** `CloseButton` (LOC_CLOSE 371224), the capacity
   `ProgressBar_mc`/`Capacity_mc` host (LOC_CAPACITY 377713) and the seven
   category buttons (LOC_CATEGORY_* 363227..363232 / CRAFTING 393726) now show

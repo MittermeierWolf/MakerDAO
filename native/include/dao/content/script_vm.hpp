@@ -161,6 +161,20 @@ struct GameState {
                                    bool call_script = true);
 };
 
+/// Story companions whose ApprovalBar is enabled at recruitment
+/// (CCParty::SetApprovalEnabled): `gen00fl_*` henchmen. Summoned followers
+/// (bear_black, skeleton_normal, wolf) are not approval-enabled.
+[[nodiscard]] bool is_companion_approval_id(const std::string& id);
+
+/// Seeds the retail initial approval when a save/runtime follower has no
+/// approval-table entry yet (old port saves, script SetFollowerState): Dog
+/// starts at +100 with LOC_APPROVAL_HIGHEST 371489 "Friendly"; other henchmen
+/// start at 0 with LOC_APPROVAL_NEUTRAL 371487 "Neutral". Existing entries
+/// (real save data or script calls) are never overwritten.
+void ensure_default_follower_approval(GameState& state, const std::string& tag,
+                                      const std::string& template_resref = {});
+
+
 struct Decision {
   std::size_t offset = 0;
   Value left;
