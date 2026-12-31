@@ -2211,7 +2211,8 @@ struct ChargenMenu::Impl {
     if (difficulty_picker_open) {
       for (int i = 0; i < static_cast<int>(data.difficulties.size()); ++i) {
         const Rect row{picker.x, picker.y + picker.h + i * 26.0, picker.w, 26.0};
-        const std::uint8_t row_bg[4] = {i == difficulty_id ? 60 : 28, 54, 42, 245};
+        const std::uint8_t row_bg[4] = {
+            static_cast<std::uint8_t>(i == difficulty_id ? 60 : 28), 54, 42, 245};
         d.fill_rect(row.x, row.y, row.w, row.h, row_bg);
         d.stroke_rect(row.x, row.y, row.w, row.h, std::array<std::uint8_t, 4>{90, 86, 76, 255}.data(), 1.0);
         d.text(face, data.difficulties[static_cast<std::size_t>(i)].name, row.x + row.w * 0.5,

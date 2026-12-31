@@ -384,8 +384,12 @@ void blit_nine_slice(std::vector<std::uint8_t>& canvas, int width, int height, i
   const double right = std::min(src_w - cx1, std::max(0.0, static_cast<double>(dst_w) - left));
   const double top = std::min(cy0, static_cast<double>(dst_h));
   const double bottom = std::min(src_h - cy1, std::max(0.0, static_cast<double>(dst_h) - top));
-  const double xd[4] = {dst_x, dst_x + left, dst_x + dst_w - right, dst_x + dst_w};
-  const double yd[4] = {dst_y, dst_y + top, dst_y + dst_h - bottom, dst_y + dst_h};
+  const double dst_x0 = static_cast<double>(dst_x);
+  const double dst_y0 = static_cast<double>(dst_y);
+  const double dst_x1 = static_cast<double>(dst_x + dst_w);
+  const double dst_y1 = static_cast<double>(dst_y + dst_h);
+  const double xd[4] = {dst_x0, dst_x0 + left, dst_x1 - right, dst_x1};
+  const double yd[4] = {dst_y0, dst_y0 + top, dst_y1 - bottom, dst_y1};
   for (int row = 0; row < 3; ++row) {
     for (int col = 0; col < 3; ++col) {
       const int dx = static_cast<int>(std::lround(xd[col]));
