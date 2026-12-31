@@ -32,6 +32,9 @@
   and when returning to the main menu.
 - New `ViewerOptions::hero_name` (`--hero-name <text>`) in `viewer/options.*`; the
   viewer-only `--hero-gender/--hero-race/--hero-class` flags already existed.
+- New `--hero-background <0..5>` (from `selection.background_id`) threads the selected
+  origin id into `SaveSnapshotInput` so a fresh save's `.met` metadata stores the real
+  background (`metadata.background`) instead of the hardcoded Human Noble `5`.
 
 ## Verification
 

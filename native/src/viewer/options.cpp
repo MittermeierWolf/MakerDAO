@@ -87,6 +87,7 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
   auto& hero_race = result.options.hero_race;
   auto& hero_class = result.options.hero_class;
   auto& hero_name = result.options.hero_name;
+  auto& hero_background = result.options.hero_background;
   auto& talk_requested = result.options.talk_requested;
   auto& talk_advance = result.options.talk_advance;
   auto& talk_start_node = result.options.talk_start_node;
@@ -254,6 +255,15 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       }
     } else if (argument == "--hero-name" && index + 1 < argc) {
       hero_name = argv[++index];
+    } else if (argument == "--hero-background" && index + 1 < argc) {
+      const int value = std::stoi(argv[++index]);
+      if (value < 0 || value > 5) {
+        std::cerr << "dao-area-view: --hero-background expects 0..5\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+      hero_background = value;
     } else if (argument == "--hero-class" && index + 1 < argc) {
       const std::string value = lower_text(argv[++index]);
       if (value == "warrior" || value == "rogue" || value == "mage") {

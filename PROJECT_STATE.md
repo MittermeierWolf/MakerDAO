@@ -633,10 +633,12 @@ save snapshot class ids, and showing the chosen character name in HUD/save metad
 instead of the `HeroN` folder. Attributes, learned skills/talents, difficulty and
 slider-group customisation remain unwired; details in
 `docs/native/phase-137-chargen-identity.md` and
-`docs/reverse-engineering/phase-137-chargen-identity.md`. Validation: clean build,
-ctest 55/55, pytest 524 passed/20 skipped, `dao-chargen-shot` real-install preset
-cycling (Preset 2/9 HM_CPS_P02.mop), and a headless `dao-area-view` run with female
-placeholder + HF_CPS_P02.mop + all hero identity flags.
+`docs/reverse-engineering/phase-137-chargen-identity.md`. Also passes
+`--hero-background` so new-game save `.met` metadata keeps the selected origin id
+(was hardcoded 5). Validation: clean build, ctest 55/55, pytest 524 passed/20 skipped,
+`dao-chargen-shot` real-install preset cycling (Preset 2/9 HM_CPS_P02.mop), and a
+headless `dao-area-view` run with female placeholder + HF_CPS_P02.mop + all hero
+identity/background flags.
 
 ## Next Move
 

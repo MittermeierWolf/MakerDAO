@@ -468,7 +468,9 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
     metadata.class_id = class_id;
     metadata.gender = gender_id;
     metadata.race = race_id;
-    metadata.background = 5;
+    metadata.background = input.hero_background != nullptr && *input.hero_background > 0
+                              ? *input.hero_background
+                              : 5;
     metadata.name = current_character_name;
     metadata.module_list = "single player;";
     metadata.module_override_list = "SP;";

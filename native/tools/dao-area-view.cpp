@@ -149,6 +149,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& hero_gender = options.hero_gender;
   auto& hero_race = options.hero_race;
   auto& hero_class = options.hero_class;
+  auto& hero_background = options.hero_background;
   auto& talk_requested = options.talk_requested;
   auto& talk_advance = options.talk_advance;
   auto& talk_start_node = options.talk_start_node;
@@ -1925,6 +1926,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         snapshot_input.hero_gender = &hero_gender;
         snapshot_input.hero_race = &hero_race;
         snapshot_input.hero_class = &hero_class;
+        snapshot_input.hero_background = &hero_background;
         snapshot_input.plot_table = &plot_table;
         snapshot_input.plot_state = &plot_state;
         snapshot_input.script_state = script_state;

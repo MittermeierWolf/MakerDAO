@@ -151,6 +151,9 @@ struct ViewerOptions {
   // ``--hero-name <name>`` carries the character-creator name into the
   // new-game display/save metadata (when no save is being loaded).
   std::string hero_name;
+  // ``--hero-background <1..5>`` (backgrounds.gda id) carried into new-game
+  // save metadata; 0 leaves the legacy default.
+  int hero_background = 0;
   // ``--talk`` starts the conversation with the nearest creature that has one, and
   // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
   // verified in a still frame without a keyboard.
