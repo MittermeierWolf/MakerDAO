@@ -15,6 +15,7 @@
 #ifdef DAO_CHARGEN_SHOT_VIEWER
 #include "dao/world/appearance.hpp"
 #include "dao/world/body_parts.hpp"
+#include "viewer/audio.hpp"
 #include "viewer/player.hpp"
 #include "viewer/portraits.hpp"
 #endif
@@ -244,6 +245,21 @@ int main(int argc, char** argv) {
               menu.appearance_voice_index(), menu.appearance_voice_name().c_str(),
               menu.appearance_sound_set().c_str());
   shot("appearance_voice2");
+  menu.click(650, 286 + 17);  // Test Voice button
+  std::printf("voice test requested=%d sound_set=%s\n", menu.consume_voice_preview() ? 1 : 0,
+              menu.appearance_sound_set().c_str());
+#ifdef DAO_CHARGEN_SHOT_VIEWER
+  if (const auto pcm = dao::viewer::decode_soundset_preview(root, menu.appearance_sound_set(), 48000);
+      !pcm.empty()) {
+    int peak = 0;
+    for (const auto sample : pcm) {
+      peak = std::max(peak, std::abs(static_cast<int>(sample)));
+    }
+    std::printf("voice preview pcm frames=%zu peak=%d\n", pcm.size() / 2, peak);
+  } else {
+    std::printf("voice preview pcm empty\n");
+  }
+#endif
   menu.click(471, 103);  // back to Preset group row before Next
 
   menu.click(779, 735);

@@ -3678,6 +3678,17 @@ int main(int argc, char** argv) {
         }
       }
     }
+    if (screen == Screen::Chargen && chargen_menu.consume_voice_preview()) {
+      const std::string soundset = chargen_menu.appearance_sound_set();
+      std::printf("dao-game: voice preview %s\n", soundset.c_str());
+      if (menu_audio_ready && !soundset.empty()) {
+        auto pcm = dao::viewer::decode_soundset_preview(root, soundset, 48000);
+        if (!pcm.empty()) {
+          menu_audio.play_ui_preview(pcm);
+        }
+      }
+      std::fflush(stdout);
+    }
     if (dirty) {
       if (screen == Screen::Chargen) {
         if (use_vulkan_menu && menu_overlay.ready()) {

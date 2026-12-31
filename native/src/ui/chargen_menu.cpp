@@ -413,6 +413,7 @@ struct ChargenMenu::Impl {
   int appearance_group = 0;
   int appearance_preset_index = 0;
   int appearance_voice_index = 0;
+  bool voice_preview_pending = false;
   Image portrait;
   std::array<int, 7> spent{};
   std::vector<int> purchased;
@@ -1393,6 +1394,13 @@ struct ChargenMenu::Impl {
             return hit;
           }
         }
+        if (!sets.empty()) {
+          const Rect test{580.0, 286.0, 190.0, 34.0};
+          if (test.contains(sx, sy)) {
+            hit.type = ChargenHitType::AppearanceTestVoice;
+            return hit;
+          }
+        }
       }
       return hit;
     }
@@ -1633,6 +1641,12 @@ struct ChargenMenu::Impl {
         }
         break;
       }
+      case ChargenHitType::AppearanceTestVoice:
+        if (!appearance_sound_sets().empty()) {
+          voice_preview_pending = true;
+          bump();
+        }
+        break;
       case ChargenHitType::NameField:
         name_cursor_focus = 1;
         bump();
@@ -2049,6 +2063,19 @@ struct ChargenMenu::Impl {
         d.text(voice_face, row->name.empty() ? row->label : row->name, 598.0,
                row_y + 20.0, selected ? kGoldBright : (hovered ? kGold : kGoldDim), 0);
       }
+      if (!sets.empty()) {
+        const Rect test{580.0, 286.0, 190.0, 34.0};
+        const bool hovered = hover.type == ChargenHitType::AppearanceTestVoice;
+        const std::uint8_t test_bg[4] = {
+            static_cast<std::uint8_t>(hovered ? 60 : 30),
+            static_cast<std::uint8_t>(hovered ? 54 : 28),
+            static_cast<std::uint8_t>(hovered ? 42 : 24), 245};
+        d.fill_rect(test.x, test.y, test.w, test.h, test_bg);
+        d.stroke_rect(test.x, test.y, test.w, test.h,
+                      hovered ? kGoldBright : kPanelLine, 1.5);
+        d.text(voice_face, "Test Voice", test.x + test.w * 0.5, test.y + 22.0,
+               hovered ? kGoldBright : kGold, 1);
+      }
     } else {
       // Slider group selector: left/right arrows; Preset cycles shipped head
       // presets, other slider groups remain placeholders until customisation.
@@ -2413,6 +2440,7 @@ void ChargenMenu::reset() {
   s.appearance_group = 0;
   s.appearance_preset_index = 0;
   s.appearance_voice_index = 0;
+  s.voice_preview_pending = false;
   s.portrait = {};
   s.spent = {};
   s.purchased.clear();
@@ -2479,6 +2507,12 @@ std::string ChargenMenu::appearance_voice_name() const {
 }
 std::string ChargenMenu::appearance_sound_set() const {
   return impl_->current_sound_set();
+}
+
+bool ChargenMenu::consume_voice_preview() {
+  const bool pending = impl_->voice_preview_pending;
+  impl_->voice_preview_pending = false;
+  return pending;
 }
 int ChargenMenu::hovered_ability_id() const {
   return impl_->hover.type == ChargenHitType::Ability ? impl_->hover.index : 0;

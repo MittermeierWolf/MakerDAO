@@ -89,6 +89,7 @@ enum class ChargenHitType {
   AppearancePrev,
   AppearanceNext,
   AppearanceVoice,
+  AppearanceTestVoice,
   DifficultyPicker,
   DifficultyEntry,
   DifficultyOk,
@@ -159,6 +160,9 @@ class ChargenMenu {
   [[nodiscard]] int appearance_voice_count() const;
   [[nodiscard]] std::string appearance_voice_name() const;
   [[nodiscard]] std::string appearance_sound_set() const;
+  /// True once after the Voice "Test Voice" button was clicked; the host
+  /// decodes and plays the selected sound set preview.
+  [[nodiscard]] bool consume_voice_preview();
   [[nodiscard]] int hovered_ability_id() const;
   [[nodiscard]] int selected_ability_id() const;
 

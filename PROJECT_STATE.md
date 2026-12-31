@@ -715,6 +715,19 @@ passed/20 skipped, script_run 253/253; real-install shots show the rendered head
 inside the gold circle and a changed portrait on Preset 2. Details/gaps (left-side
 full-body 3D preview still absent) in `docs/native/phase-142-chargen-portrait.md`.
 
+## Phase 143 — Voice preview button
+
+Appearance Voice group adds a Test Voice button beneath the list; clicking sets
+`ChargenMenu::consume_voice_preview()`, which `dao-game` drains to decode the
+selected `ss_pc_*` FSB bank (`decode_soundset_preview`, first MP3/IMA sample) and
+play it on the UI channel (`VoiceAudioOutput::play_ui_preview`). Voice-bank
+resolution now checks `packages/core/audio/vo/en-us/vo`. `dao-chargen-shot` exercises
+the button and decode; real-install output `voice preview pcm frames=57600
+peak=20350` for `ss_pc_mhuman_cocky`. New consume-once test in `chargen-menu`;
+ctest 55/55, pytest 526 passed/20 skipped. Details/gaps (first bank sample instead of
+a mapped TestSoundSet entry; full-body preview/sliders/difficulty still open) in
+`docs/native/phase-143-chargen-voice-preview.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

@@ -9,6 +9,8 @@ namespace dao::viewer {
   std::vector<std::filesystem::path> directories;
   directories.emplace_back(root / "modules/single player/audio/vo/en-us/vo");
   directories.emplace_back(root / "modules/single player/audio/vo/vo");
+  directories.emplace_back(root / "packages/core/audio/vo/en-us/vo");
+  directories.emplace_back(root / "packages/core/audio/vo/vo");
   std::error_code error;
   for (const auto& entry : std::filesystem::directory_iterator(root / "Addins", error)) {
     if (!entry.is_directory(error)) {
@@ -260,6 +262,66 @@ namespace dao::viewer {
       }
     }
     return {};
+  }
+  return {};
+}
+
+[[nodiscard]] std::vector<std::int16_t> decode_soundset_preview(
+    const std::filesystem::path& root, const std::string& soundset, int out_rate) {
+  if (soundset.empty()) {
+    return {};
+  }
+  const auto path = find_voice_bank_path(root, soundset);
+  if (path.empty()) {
+    return {};
+  }
+  const auto bytes = read_file_bytes(path);
+  if (!bytes.has_value()) {
+    return {};
+  }
+  dao::audio::FsbBank bank;
+  try {
+    bank = dao::audio::read_fsb(*bytes);
+  } catch (const std::exception&) {
+    return {};
+  }
+  for (const auto& sample : bank.samples) {
+    if (sample.name.empty() ||
+        static_cast<std::size_t>(sample.offset) + sample.size > bytes->size()) {
+      continue;
+    }
+    const std::span<const std::byte> payload(bytes->data() + sample.offset, sample.size);
+    const std::string codec = dao::audio::sample_codec(sample);
+    if (codec == "mp3") {
+      auto pcm = decode_mp3_payload(payload, out_rate);
+      if (!pcm.empty()) {
+        return pcm;
+      }
+    } else if (codec == "ima_adpcm") {
+      try {
+        const auto decoded = dao::audio::decode_ima_adpcm(payload, sample.channels);
+        const double ratio = static_cast<double>(sample.frequency) / out_rate;
+        const std::size_t frames = decoded.size() / std::max<int>(1, sample.channels);
+        const std::size_t out_frames = static_cast<std::size_t>(frames / ratio);
+        std::vector<std::int16_t> pcm(out_frames * 2);
+        for (std::size_t frame = 0; frame < out_frames; ++frame) {
+          const double source = frame * ratio;
+          const std::size_t index = std::min(frames - 1, static_cast<std::size_t>(source));
+          const std::size_t next = std::min(frames - 1, index + 1);
+          const double frac = source - static_cast<double>(index);
+          for (int channel = 0; channel < 2; ++channel) {
+            const int source_channel = sample.channels > 1 ? channel : 0;
+            const double a = decoded[index * sample.channels + source_channel];
+            const double b = decoded[next * sample.channels + source_channel];
+            pcm[frame * 2 + channel] = static_cast<std::int16_t>(a + (b - a) * frac);
+          }
+        }
+        if (!pcm.empty()) {
+          return pcm;
+        }
+      } catch (const std::exception&) {
+      }
+    }
   }
   return {};
 }

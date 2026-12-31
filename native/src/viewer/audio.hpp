@@ -88,6 +88,8 @@ class VoiceAudioOutput {
   /// One-shot GUI sound event (e.g. ``glo_gui/gui_rollover``) at menu time.
   void play_ui_event(const std::filesystem::path& root, const std::string& event_path,
                      double gain_db = 0.0);
+  /// One-shot already-decoded preview PCM on the UI channel (chargen voice).
+  void play_ui_preview(const std::vector<std::int16_t>& pcm);
 
  private:
   struct Impl;
@@ -98,6 +100,11 @@ class VoiceAudioOutput {
 [[nodiscard]] std::vector<std::int16_t> decode_voice_sample(
     const std::filesystem::path& root, const std::string& project, const std::string& group,
     int out_rate = 48000);
+
+/// Decode a preview line from one character-creator voice sound set FSB bank
+/// (e.g. ``ss_pc_mhuman_cocky``): the first decodable sample in bank order.
+[[nodiscard]] std::vector<std::int16_t> decode_soundset_preview(
+    const std::filesystem::path& root, const std::string& soundset, int out_rate = 48000);
 
 // Bink movies referenced by cutscene action type 42 (ActionPlayMovie, field
 // 0x166C).  FFmpeg decodes the .bik payload; the cutscene timeline supplies

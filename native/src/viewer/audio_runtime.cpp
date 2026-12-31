@@ -2289,6 +2289,17 @@ void VoiceAudioOutput::play_ui_event(const std::filesystem::path& menu_root,
   }
 }
 
+void VoiceAudioOutput::play_ui_preview(const std::vector<std::int16_t>& pcm) {
+  if (impl_->device == 0 || pcm.empty()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->stop_category_locked(static_cast<int>(Category::Ui), false);
+  const ClipPtr clip = impl_->clip_from_vector(pcm);
+  impl_->add_voice_locked(clip, static_cast<int>(Category::Ui), 0.0, false, false,
+                          {0.0, 0.0, 0.0}, 0.0, 1.0, 0, false);
+}
+
 void VoiceAudioOutput::apply_audio_options(const dao::ui::OptionsSettings& settings) {
   const auto slider_gain = [](float value) {
     return std::clamp(value, 0.0F, 10.0F) / 10.0F;

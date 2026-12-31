@@ -600,6 +600,9 @@ void test_appearance_voice_sets() {
   CHECK(menu.appearance_voice_index() == 1);
   CHECK(menu.appearance_voice_name() == "Cocky");
   CHECK(menu.appearance_sound_set() == "ss_pc_mhuman_cocky");
+  menu.click(650.0, 286.0 + 17.0);  // Test Voice
+  CHECK(menu.consume_voice_preview());
+  CHECK(!menu.consume_voice_preview());
   menu.key_left();
   CHECK(menu.appearance_voice_index() == 0);
   menu.key_right();
