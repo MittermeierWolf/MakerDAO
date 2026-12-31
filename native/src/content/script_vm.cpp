@@ -2281,8 +2281,14 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
     }
     return make_int(0);
   }
+  if (routine == kGetFollowerApproval) {
+    const Value target = argument(0);
+    const std::string tag = target.kind == ValueKind::object ? target.object.tag : std::string();
+    const auto found = state_.follower_approval.find(tag);
+    return make_int(found == state_.follower_approval.end() ? 0 : found->second);
+  }
   if (routine == kGetFollowerSubState || routine == kIsFollowerLocked ||
-      routine == kGetAutoLevelUp || routine == kGetFollowerApproval) {
+      routine == kGetAutoLevelUp) {
     return make_int(0);
   }
   if (routine == kGetFollowPartyLeader) {
@@ -2354,10 +2360,44 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   if (routine == kGetM2daResource) {
     return make_text("");
   }
+  if (routine == kAdjustFollowerApproval) {
+    const Value target = argument(0);
+    const std::string tag = target.kind == ValueKind::object ? target.object.tag : std::string();
+    const std::int64_t delta = as_int(argument(1));
+    const auto found = state_.follower_approval.find(tag);
+    if (found != state_.follower_approval.end()) {
+      const std::int64_t adjusted = std::clamp<std::int64_t>(
+          static_cast<std::int64_t>(found->second) + delta, -100, 100);
+      found->second = static_cast<std::int32_t>(adjusted);
+    }
+    return make_int(0);
+  }
+  if (routine == kSetFollowerApprovalEnabled) {
+    const Value target = argument(0);
+    const std::string tag = target.kind == ValueKind::object ? target.object.tag : std::string();
+    if (!tag.empty()) {
+      if (as_int(argument(1)) != 0) {
+        if (state_.follower_approval.find(tag) == state_.follower_approval.end()) {
+          state_.follower_approval.emplace(tag, 0);
+        }
+      } else {
+        state_.follower_approval.erase(tag);
+        state_.follower_approval_description.erase(tag);
+      }
+    }
+    return make_int(0);
+  }
+  if (routine == kSetFollowerApprovalDescription) {
+    const Value target = argument(0);
+    const std::string tag = target.kind == ValueKind::object ? target.object.tag : std::string();
+    if (state_.follower_approval.find(tag) != state_.follower_approval.end()) {
+      state_.follower_approval_description[tag] =
+          static_cast<std::uint32_t>(as_int(argument(1)));
+    }
+    return make_int(0);
+  }
   if (routine == kSetFollowerSubState || routine == kSetFollowerLocked ||
-      routine == kSetFollowPartyLeader || routine == kSetAutoLevelUp ||
-      routine == kAdjustFollowerApproval || routine == kSetFollowerApprovalEnabled ||
-      routine == kSetFollowerApprovalDescription) {
+      routine == kSetFollowPartyLeader || routine == kSetAutoLevelUp) {
     return make_int(0);
   }
   if (routine == kFabs) {

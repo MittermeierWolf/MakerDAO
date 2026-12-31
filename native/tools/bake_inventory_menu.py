@@ -453,6 +453,21 @@ def main(argv: list[str] | None = None) -> int:
     lock_rgba, lock_w, lock_h = make_lock_icon()
     save("inventory_lock_icon", lock_rgba, lock_w, lock_h,
          "reconstructed paper-doll keyhole indicator")
+    # SharedLibrary.ApprovalBar (inventory.gfx root 685 at stage 123,554):
+    # static bar (280x18 at 13,42) + end icons (30x32 at 4,30 and 278,30),
+    # baked at anchor 10 in a 330x80 canvas with the moving rating marker
+    # (Anim_Rating_mc 669) and alpha-0 hit/anim layers hidden. The rating
+    # marker is sprite 668 (shape 667, 23x26) whose x is -8..233 across the
+    # 100-frame Anim_Rating timeline; GotoAndStopPercent((rating+100)/200).
+    save("inventory_approval_bar",
+         render_sprite(movie, loader, 685, 330, 80,
+                       hidden={"Anim_Rating_mc", "ApprovalAnimNeg_mc", "ApprovalAnimPos_mc",
+                               "HitArea_mc"},
+                       anchor=10),
+         330, 80, "inventory.gfx ApprovalBar static bar + end icons")
+    save("inventory_approval_marker",
+         render_sprite(movie, loader, 668, 23, 26),
+         23, 26, "inventory.gfx ApprovalBar rating marker")
     return 0
 
 

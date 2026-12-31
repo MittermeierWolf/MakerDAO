@@ -31,6 +31,9 @@ struct InventoryCharacterInput {
   bool defense_green = false;
   bool attack_green = false;
   bool damage_green = false;
+  bool approval_enabled = false;
+  int approval_rating = 0;
+  std::uint32_t approval_description_strref = 0;
   std::vector<std::uint8_t> paperdoll_rgba;
   int paperdoll_width = 0;
   int paperdoll_height = 0;
@@ -61,6 +64,9 @@ struct InventoryMenuModelInput {
   bool defense_green = false;
   bool attack_green = false;
   bool damage_green = false;
+  bool approval_enabled = false;
+  int approval_rating = 0;
+  std::uint32_t approval_description_strref = 0;
   std::vector<std::uint8_t> paperdoll_rgba;
   int paperdoll_width = 0;
   int paperdoll_height = 0;

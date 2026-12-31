@@ -128,6 +128,11 @@ struct VariableValue {
 struct GameState {
   std::string hero_tag;
   std::set<std::string> followers;
+  /// ``CCParty::PartyApprovalList``: enabled followers carry an approval rating
+  /// (-100..100, party-member table only) and optional TLK description strref
+  /// (SetFollowerApprovalDescription). Presence in this map == approval enabled.
+  std::map<std::string, std::int32_t> follower_approval;
+  std::map<std::string, std::uint32_t> follower_approval_description;
   /// ``CCParty::dogName``: copied from the dog creature's display name when it
   /// joins and written by script ``SetName`` / the dog-name popup.
   std::string dog_name;

@@ -347,6 +347,25 @@ then export scripts to `native/build/scratch/inv_extract/tooltip_scripts`
   runtime flags. Rune base types 102 (weapon rune) / 103 (armor rune) append
   LOC_WEAPON_RUNE_DESC 394134 / LOC_ARMOR_RUNE_DESC 394135; rune-slot property
   lines need runtime rune item objects.
+- Party approval (SharedLibrary.ApprovalBar + DAODecomp CCParty, commit
+  594ba3be1a8c93af7f4a84696b7559d992bb3d23): approval lives in the party
+  approval table (save party field 16275 list of {SavegamePartyApprovalID
+  16276, SavegamePartyApprovalLevel 16277, SavegamePartyApprovalDesc 16297
+  TlkString}; ModifyFollowerApproval clamps -100..100; SetApprovalEnabled
+  inserts {id, 0, empty} or removes the entry; SetApprovalDescription updates
+  existing entries only; GetFollowerApproval returns 0 when absent; keys are
+  creature object IDs, we key by object tag in GameState since VM object refs
+  carry tags). ApprovalBar.as: UpdateApproval reads
+  CreatureUtils.GetApprovalInfo (Enabled/Rating/Description), hides the movie
+  when disabled, otherwise GotoAndStopPercent((rating+100)/200) on the
+  100-frame Anim_Rating_mc 669 (marker sprite 668 shape 667 23x26 at x
+  -8..233 across frames, root (123,554) + (28,31)); tooltip
+  MULTILINE_FLOATING HostAnchor TOP / TooltipAnchor BOTTOM MaxTooltipWidth
+  200: "<LOC_APPROVAL 371241>: [+]<rating>[(<description>)]\n\n<LOC_APPROVAL_DESC
+  371483>" (plus sign only when rating > 0; parentheses only when the
+  description is non-empty). Bar geometry: ApprovalBar 685 at stage (123,554),
+  bar shape 671 280x18 at +(13,42), end icons 675/678 30x32 at +(4,30) /
+  +(278,30), Approval_HitArea_mc 665 shape 664 250x10 at stage (150.9,596).
 - Item stats chain (ItemUtils.ItemStatsList / WeaponHandedness /
   ShowMaterial, 2DA layouts from the Dragon Age Toolset Wiki
   BITM_base.xls and Materialtypes.xls pages):

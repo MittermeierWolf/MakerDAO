@@ -142,6 +142,13 @@ void test_hit_tests() {
 
   CHECK(renderer.lock_at(385.0, 560.0));
   CHECK(!renderer.lock_at(200.0, 560.0));
+
+  // ApprovalBar hit area = Approval_HitArea_mc shape 664: stage 150.9,596
+  // 250x10 (SharedLibrary.ApprovalBar host).
+  CHECK(renderer.approval_at(275.0, 600.0));
+  CHECK(renderer.approval_at(150.9, 596.0));
+  CHECK(!renderer.approval_at(149.0, 600.0));
+  CHECK(!renderer.approval_at(275.0, 610.0));
 }
 
 }  // namespace

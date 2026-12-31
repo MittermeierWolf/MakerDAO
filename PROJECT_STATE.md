@@ -437,7 +437,13 @@ red flag lines; properties from the shipped itemprps.gda (engine table 107 via
 m2da_base.gda) render itemprps TLK text with power*Float0/Float1 scaling in
 green/red (Ceremonial Armor "-3 armor" / "+10 mental resistance", Oathkeeper
 "+1.5 armor penetration" / "+10% to healing effects received"), plus rune
-base-item notes; non-equippables fall back to header + UTI Description. Close,
+base-item notes; non-equippables fall back to header + UTI Description.
+Follower approval VM routines (AdjustFollowerApproval/GetFollowerApproval/
+SetFollowerApprovalEnabled/SetFollowerApprovalDescription) drive GameState
+per-tag approval maps, and the ApprovalBar renders for companions in that
+table with its baked bar/marker and TOP/BOTTOM multiline tooltip (0.2 s
+delay) - approval savegame field 16275 parse/write and script-level
+verification are still missing. Close,
 capacity bar and category tabs show their simple floating tooltips
 (LOC_CLOSE/LOC_CAPACITY/LOC_CATEGORY_* through the talk table) with the retail
 TOP/BOTTOM anchor, 0.2 s delay and fixed 72 px TooltipBackground. Lists longer
@@ -451,8 +457,9 @@ opened character='...' items=N characters=M`, `menu: inventory closed`). New her
 Details and open gaps (stats come from runtime defaults, armor/defense/attack/
 damage 0 until the stat system exists; placeholder hero appearance/menu pose;
 tooltip rune-slot lines, requirement failure colouring / Arcane Warrior
-substitution and dual-wield-master check, plus XP/stat/approval tooltips;
-pixel-smooth list scrolling (integer row scroll now);
+substitution and dual-wield-master check, plus savegame approval
+parsing/writing (field 16275) and XP/stat tooltips; pixel-smooth list
+scrolling (integer row scroll now);
 companion approval bar (VM stubs return 0); per-character item split; item
 actions):
 `docs/native/phase-135-inventory-ui.md`,

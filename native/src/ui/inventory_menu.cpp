@@ -135,6 +135,25 @@ constexpr double kCapacityFrameY = 624.15 + 4.0;
 constexpr double kCapacityTextCenterX = 720.5;
 constexpr double kCapacityBaseline = 639.0;
 
+// ApprovalBar (inventory.gfx root 685 at (123,554); SharedLibrary.ApprovalBar):
+// static bar canvas 330x80 baked at anchor 10 with bar 280x18 at root +(13,42)
+// and end icons 30x32 at +(4,30) / +(278,30); rating marker 23x26 (sprite 668
+// shape 667) rides Anim_Rating_mc 669 at root +(28,31) with frame tx -8..233
+// across 100 frames. GotoAndStopPercent((rating+100)/200) selects the frame.
+// Tooltip host = Approval_HitArea 665 at (20.9,42) -> shape 664 bounds x7 y0
+// 250x10 -> stage 150.9,596; HostAnchor TOP / TooltipAnchor BOTTOM, Max 200.
+constexpr double kApprovalOriginX = 123.0;
+constexpr double kApprovalOriginY = 554.0;
+constexpr double kApprovalBarAnchor = 10.0;
+constexpr double kApprovalMarkerX = 123.0 + 28.0;
+constexpr double kApprovalMarkerY = 554.0 + 31.0;
+constexpr double kApprovalMarkerStart = -8.0;
+constexpr double kApprovalMarkerEnd = 233.0;
+constexpr double kApprovalHitX = 150.9;
+constexpr double kApprovalHitY = 596.0;
+constexpr double kApprovalHitW = 250.0;
+constexpr double kApprovalHitH = 10.0;
+
 // Scrollbar (SharedLibrary.Scrollbar / Slider / ScrollingWindow): the root
 // symbol bounds are 31x100 (Scrollbar_mc at InventoryContents (534,172) +365;
 // Viewport_mc shape 405x436 scaled 1.02 gives the bar height 436.56).
@@ -728,6 +747,8 @@ void InventoryMenuArt::load(const std::filesystem::path& directory) {
       }
     }
   }
+  approval_bar = load_image_file(directory / "inventory_approval_bar");
+  approval_marker = load_image_file(directory / "inventory_approval_marker");
   capacity_frames.resize(100);
   for (int frame = 0; frame < 100; ++frame) {
     char name[40];
@@ -1339,6 +1360,32 @@ void InventoryMenuRenderer::render(
     }
   }
 
+  // ApprovalBar (SharedLibrary.ApprovalBar.UpdateApproval): only companions
+  // present in the approval table show the bar; marker frame =
+  // GotoAndStopPercent((rating+100)/200) -> round(percent*100) clamped 1..100.
+  if (const auto* approval_character = state.current_character();
+      approval_character != nullptr && approval_character->approval_enabled &&
+      art.approval_bar.valid()) {
+    blit_image(canvas, width, height,
+               px(kApprovalOriginX - kApprovalBarAnchor),
+               py(kApprovalOriginY - kApprovalBarAnchor), ps(art.approval_bar.width),
+               ps(art.approval_bar.height), art.approval_bar, 1.0);
+    if (art.approval_marker.valid()) {
+      const double percent =
+          std::clamp((static_cast<double>(approval_character->approval_rating) + 100.0) / 200.0,
+                     0.0, 1.0);
+      const int flash_frame = std::clamp(
+          static_cast<int>(std::lround(percent * 100.0)), 1, 100);
+      const int frame_index = flash_frame - 1;
+      const double tx = kApprovalMarkerStart +
+                        (kApprovalMarkerEnd - kApprovalMarkerStart) *
+                            (static_cast<double>(frame_index) / 99.0);
+      blit_image(canvas, width, height, px(kApprovalMarkerX + tx), py(kApprovalMarkerY),
+                 ps(art.approval_marker.width), ps(art.approval_marker.height),
+                 art.approval_marker, 1.0);
+    }
+  }
+
   // ---- Floating item tooltip (ItemEntry / EquipSlot DisplayTooltip) ----
   // SharedLibrary.Item sets TooltipType=MULTILINE_FLOATING (word wrap at
   // MaxTooltipWidth 240 after MinTooltipWidth 170), InitialDelay 0.2 s,
@@ -1350,6 +1397,7 @@ void InventoryMenuRenderer::render(
   // tooltips.gfx TooltipBackground (Tooltips_I26, 80x71) at (-9,-9); text at
   // (10,8); panel size = text + 46 x text + 34.
   const InventoryTooltip* hover_tooltip = nullptr;
+  InventoryTooltip approval_tooltip;
   double host_x = 0.0;
   double host_y = 0.0;
   double host_w = 0.0;
@@ -1385,13 +1433,46 @@ void InventoryMenuRenderer::render(
           host_h = kRowHeight;
         }
       }
+    } else if (state.hover_approval) {
+      if (const auto* approval_character = state.current_character();
+          approval_character != nullptr && approval_character->approval_enabled) {
+        // SharedLibrary.ApprovalBar.UpdateApprovalTooltip:
+        // "<LOC_APPROVAL>: [+]<rating>[(<description>)]\n\n<LOC_APPROVAL_DESC>"
+        std::string first = localize_text(371241, "Approval") + ": ";
+        if (approval_character->approval_rating > 0) {
+          first += "+";
+        }
+        first += std::to_string(approval_character->approval_rating);
+        const std::string description =
+            approval_character->approval_description_strref != 0
+                ? localize_text(approval_character->approval_description_strref, "")
+                : std::string();
+        if (!description.empty()) {
+          first += " (" + description + ")";
+        }
+        approval_tooltip.header.clear();
+        approval_tooltip.lines.push_back({first, false});
+        approval_tooltip.lines.push_back({std::string(), false});
+        approval_tooltip.lines.push_back(
+            {localize_text(371483, "Party approval description"), false});
+        approval_tooltip.min_width = 170;
+        approval_tooltip.max_width = 200;
+        approval_tooltip.anchor_bottom = true;
+        hover_tooltip = &approval_tooltip;
+        host_x = kApprovalHitX;
+        host_y = kApprovalHitY;
+        host_w = kApprovalHitW;
+        host_h = kApprovalHitH;
+      }
     }
   }
   if (hover_tooltip != nullptr && impl_->body11 && impl_->body14 && art.tooltip_bg.valid()) {
-    const int max_width = ps(240.0);
-    const int min_width = ps(170.0);
-    std::vector<std::string> header_lines =
-        wrap_tooltip_lines(*impl_->body14, hover_tooltip->header, max_width);
+    const int max_width = ps(hover_tooltip->max_width);
+    const int min_width = ps(hover_tooltip->min_width);
+    std::vector<std::string> header_lines;
+    if (!hover_tooltip->header.empty()) {
+      header_lines = wrap_tooltip_lines(*impl_->body14, hover_tooltip->header, max_width);
+    }
     std::vector<std::pair<std::string, std::uint8_t>> body_lines;
     for (const auto& line : hover_tooltip->lines) {
       const std::uint8_t line_colour = line.green ? 2 : (line.red ? 1 : 0);
@@ -1425,6 +1506,10 @@ void InventoryMenuRenderer::render(
                          ? px(host_x) - ps(4.0) - panel_w
                          : px(host_x) + ps(host_w) + ps(4.0);
     int panel_top = py(host_y);
+    if (hover_tooltip->anchor_bottom) {
+      panel_left = px(host_x + host_w * 0.5) - panel_w / 2;
+      panel_top = py(host_y) - ps(4.0) - panel_h;
+    }
     panel_left = std::clamp(panel_left, px(0.0), px(kStageWidth) - panel_w);
     panel_top = std::clamp(panel_top, py(0.0), py(kStageHeight) - panel_h);
     blit_nine_slice(canvas, width, height, panel_left, panel_top, panel_w, panel_h, art.tooltip_bg,
@@ -1590,6 +1675,11 @@ bool InventoryMenuRenderer::capacity_at(double sx, double sy) const {
   // Capacity_mc host = ProgressBar_mc (545,624.1) + fill 348x28 (Downloads
   // Timeline at (547.3,628.15), progress shape 356x18, count text inside).
   return sx >= 545.0 && sx < 893.0 && sy >= 624.0 && sy < 652.0;
+}
+
+bool InventoryMenuRenderer::approval_at(double sx, double sy) const {
+  return sx >= kApprovalHitX && sx < kApprovalHitX + kApprovalHitW &&
+         sy >= kApprovalHitY && sy < kApprovalHitY + kApprovalHitH;
 }
 
 int InventoryMenuRenderer::scrollbar_at(double sx, double sy) const {

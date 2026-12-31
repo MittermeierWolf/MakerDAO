@@ -1075,6 +1075,17 @@ void run_interactive_event_loop(Context& ctx) {
       companion.max_health = member.max_health;
       companion.resource = member.resource;
       companion.max_resource = member.max_resource;
+      if (ctx.script_state != nullptr) {
+        if (const auto found = ctx.script_state->follower_approval.find(tag);
+            found != ctx.script_state->follower_approval.end()) {
+          companion.approval_enabled = true;
+          companion.approval_rating = found->second;
+          if (const auto desc = ctx.script_state->follower_approval_description.find(tag);
+              desc != ctx.script_state->follower_approval_description.end()) {
+            companion.approval_description_strref = desc->second;
+          }
+        }
+      }
       for (auto& actor_ptr : ctx.animated_actors) {
         ActorBody* body = actor_ptr.get();
         if (body == nullptr || body->equip_weapon_model || body->source_tag.empty() ||
@@ -2444,6 +2455,11 @@ void run_interactive_event_loop(Context& ctx) {
                   const int hover_sort = renderer.sort_at(sx, sy);
                   const bool hover_lock = renderer.lock_at(sx, sy);
                   const bool hover_capacity = renderer.capacity_at(sx, sy);
+                  const auto* hover_approval_character = state.current_character();
+                  const bool hover_approval =
+                      hover_approval_character != nullptr &&
+                      hover_approval_character->approval_enabled &&
+                      renderer.approval_at(sx, sy);
                   const int scroll_hit = renderer.scrollbar_at(sx, sy);
                   const int hover_scroll_arrow =
                       (scroll_hit == 0 || scroll_hit == 1) ? scroll_hit : -1;
@@ -2469,6 +2485,11 @@ void run_interactive_event_loop(Context& ctx) {
                     state.hover_capacity = hover_capacity;
                     changed = true;
                     newly_hovered = newly_hovered || hover_capacity;
+                  }
+                  if (state.hover_approval != hover_approval) {
+                    state.hover_approval = hover_approval;
+                    changed = true;
+                    newly_hovered = newly_hovered || hover_approval;
                   }
                   if (state.hover_scroll_arrow != hover_scroll_arrow) {
                     state.hover_scroll_arrow = hover_scroll_arrow;
@@ -2499,6 +2520,8 @@ void run_interactive_event_loop(Context& ctx) {
                     tooltip_host_key = 100 + hover_row;
                   } else if (hover_close) {
                     tooltip_host_key = 300;
+                  } else if (hover_approval) {
+                    tooltip_host_key = 302;
                   } else if (hover_capacity) {
                     tooltip_host_key = 301;
                   } else if (hover_tab >= 0) {

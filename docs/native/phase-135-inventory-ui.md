@@ -182,6 +182,22 @@ also runs that baker.
   (GetStat looks up the same column hash in materialrules; mult<=0 stays 1.0);
   requirement modifier uses the same ReqProp1Mod column for both slots and
   ReqProp2 is only counted when ReqProp1 is set.
+- **Approval bar (runtime).** The on-page ApprovalBar (inventory.gfx root 685,
+  stage 123,554) is drawn for companions present in the script-state approval
+  table: baked `inventory_approval_bar` (330x80, anchor 10) + rating marker
+  `inventory_approval_marker` (23x26) positioned on the 100-frame Anim_Rating
+  track by GotoAndStopPercent((rating+100)/200). Tooltip on the
+  Approval_HitArea_mc host (stage 150.9,596 250x10) at HostAnchor TOP /
+  TooltipAnchor BOTTOM, MaxTooltipWidth 200, text `Approval: +N (description)`
+  + blank line + LOC_APPROVAL_DESC. VM routines AdjustFollowerApproval (clamp
+  -100..100), GetFollowerApproval (0 when absent), SetFollowerApprovalEnabled
+  (insert/erase) and SetFollowerApprovalDescription (existing entries only)
+  are implemented over GameState maps keyed by object tag; the inventory reads
+  them per companion tag. Gap: approval is not yet parsed/written in
+  savegame.das (no SavegamePartyApprovalList 16275 in the port save format or
+  the Slot_2 fixture), so loaded retail saves do not seed the table and new
+  saves do not persist it; companions only show approval after a script
+  enables it.
 - **Simple floating tooltips.** `CloseButton` (LOC_CLOSE 371224), the capacity
   `ProgressBar_mc`/`Capacity_mc` host (LOC_CAPACITY 377713) and the seven
   category buttons (LOC_CATEGORY_* 363227..363232 / CRAFTING 393726) now show

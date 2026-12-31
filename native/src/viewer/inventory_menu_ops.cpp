@@ -827,6 +827,9 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
     bool defense_green = false;
     bool attack_green = false;
     bool damage_green = false;
+    bool approval_enabled = false;
+    int approval_rating = 0;
+    std::uint32_t approval_description_strref = 0;
     const std::vector<std::uint8_t>* paperdoll_rgba = nullptr;
     int paperdoll_width = 0;
     int paperdoll_height = 0;
@@ -837,7 +840,9 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
       std::max(0, input.health), std::max(1, input.max_health), std::max(0, input.resource),
       std::max(1, input.max_resource), input.fatigue, input.armor, input.defense, input.attack,
       input.damage, input.armor_green, input.defense_green, input.attack_green,
-      input.damage_green, &input.paperdoll_rgba, input.paperdoll_width, input.paperdoll_height});
+      input.damage_green, input.approval_enabled, input.approval_rating,
+      input.approval_description_strref, &input.paperdoll_rgba, input.paperdoll_width,
+      input.paperdoll_height});
   for (const auto& companion : input.companions) {
     characters.push_back(CharacterSpec{
         companion.name.empty() ? companion.template_resref : companion.name,
@@ -845,8 +850,9 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
         std::max(1, companion.max_health), std::max(0, companion.resource),
         std::max(1, companion.max_resource), companion.fatigue, companion.armor, companion.defense,
         companion.attack, companion.damage, companion.armor_green, companion.defense_green,
-        companion.attack_green, companion.damage_green, &companion.paperdoll_rgba,
-        companion.paperdoll_width, companion.paperdoll_height});
+        companion.attack_green, companion.damage_green, companion.approval_enabled,
+        companion.approval_rating, companion.approval_description_strref,
+        &companion.paperdoll_rgba, companion.paperdoll_width, companion.paperdoll_height});
   }
 
   dao::world::ItemDefs loaded_defs;
@@ -880,6 +886,9 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
     character.defense_green = spec.defense_green;
     character.attack_green = spec.attack_green;
     character.damage_green = spec.damage_green;
+    character.approval_enabled = spec.approval_enabled;
+    character.approval_rating = spec.approval_rating;
+    character.approval_description_strref = spec.approval_description_strref;
     if (spec.paperdoll_rgba != nullptr && !spec.paperdoll_rgba->empty() &&
         spec.paperdoll_width > 0 && spec.paperdoll_height > 0 &&
         spec.paperdoll_rgba->size() ==

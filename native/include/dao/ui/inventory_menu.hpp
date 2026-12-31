@@ -67,6 +67,9 @@ struct InventoryTooltipLine {
 struct InventoryTooltip {
   std::string header;
   std::vector<InventoryTooltipLine> lines;
+  int min_width = 170;   ///< DisplayTooltip MinTooltipWidth (stage px)
+  int max_width = 240;   ///< DisplayTooltip MaxTooltipWidth (stage px)
+  bool anchor_bottom = false;  ///< HostAnchor TOP / TooltipAnchor BOTTOM
   [[nodiscard]] bool empty() const { return header.empty() && lines.empty(); }
 };
 
@@ -114,6 +117,11 @@ struct InventoryCharacterView {
   bool defense_green = false;
   bool attack_green = false;
   bool damage_green = false;
+  /// Party approval bar (SharedLibrary.ApprovalBar): only shown when the
+  /// character is in the approval table (companions after recruit).
+  bool approval_enabled = false;
+  int approval_rating = 0;
+  std::uint32_t approval_description_strref = 0;
 };
 
 struct InventoryMenuState {
@@ -137,6 +145,7 @@ struct InventoryMenuState {
   int hover_sort = 0;    ///< 0 normal / 1 hover / 2 pressed
   bool hover_lock = false;
   bool hover_capacity = false;  ///< hovering the capacity ProgressBar host
+  bool hover_approval = false;  ///< hovering the ApprovalBar hit area
   int hover_scroll_arrow = -1;  ///< 0 up arrow / 1 down arrow while hovered
   bool hover_scroll_thumb = false;
   /// Scrollbar thumb drag (SharedLibrary.Slider onMouseDrag): grab offset is
@@ -195,6 +204,8 @@ struct InventoryMenuArt {
   /// Download_ProgressBar frames 0..99: capacity bar fill strips (ratio picks
   /// the frame like Inventory.as gotoAndStop).
   std::vector<InventoryMenuImage> capacity_frames;
+  InventoryMenuImage approval_bar;     ///< inventory.gfx 685 (static bar + ends), anchor 10
+  InventoryMenuImage approval_marker;  ///< inventory.gfx 668 (23x26 rating marker)
   void load(const std::filesystem::path& directory);
 };
 
@@ -226,6 +237,8 @@ class InventoryMenuRenderer {
   [[nodiscard]] int slot_at(double sx, double sy) const;
   [[nodiscard]] bool lock_at(double sx, double sy) const;
   [[nodiscard]] bool capacity_at(double sx, double sy) const;
+  /// ApprovalBar HitArea_mc (shape 664, 250x10 at stage 150.9,596).
+  [[nodiscard]] bool approval_at(double sx, double sy) const;
   /// Scrollbar host hit: 0 up arrow, 1 down arrow, 2 track/thumb body, -1 none.
   [[nodiscard]] int scrollbar_at(double sx, double sy) const;
   /// True when the pointer is inside the slider thumb hit area.
