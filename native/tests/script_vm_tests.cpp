@@ -1135,6 +1135,87 @@ void test_event_integer_mutation_and_placeable_action_result() {
   }
 }
 
+void test_hero_properties_and_abilities() {
+  GameState state;
+  state.hero_tag = "hero";
+  state.hero_properties[1] = 20.0;
+  state.hero_abilities = {4001, 4022};
+  const auto run = [&](const Bytes& body, GameState& target) {
+    const auto bytes = make_ncs(body);
+    const auto script = dao::content::read_ncs_bytes(bytes, "chargen_hero.ncs");
+    Machine machine(script, {});
+    machine.set_state(target);
+    const auto result = machine.run(bytes);
+    CHECK(result.halted == "retn");
+    return machine.top();
+  };
+
+  // GetCreatureProperty(GetHero(), PROPERTY_ATTRIBUTE_STRENGTH):
+  // the property is pushed before the object (parameter pop order).
+  Bytes get_property;
+  emit_const_int(get_property, 1);
+  emit_action(get_property, 502, 0);  // GetHero
+  emit_action(get_property, 738, 2);
+  emit_retn(get_property);
+  const auto strength = run(get_property, state);
+  CHECK(strength.kind == ValueKind::floating);
+  CHECK(strength.floating == 20.0);
+  // An unknown property still returns float 0.
+  Bytes unknown_property;
+  emit_const_int(unknown_property, 9);
+  emit_action(unknown_property, 502, 0);
+  emit_action(unknown_property, 738, 2);
+  emit_retn(unknown_property);
+  CHECK(run(unknown_property, state).floating == 0.0);
+
+  // HasAbility(GetHero(), 4001) == 1, unknown ability == 0.
+  Bytes has_ability;
+  emit_const_int(has_ability, 4001);
+  emit_action(has_ability, 502, 0);
+  emit_action(has_ability, 252, 2);
+  emit_retn(has_ability);
+  CHECK(run(has_ability, state).integer == 1);
+  Bytes has_unknown;
+  emit_const_int(has_unknown, 999);
+  emit_action(has_unknown, 502, 0);
+  emit_action(has_unknown, 252, 2);
+  emit_retn(has_unknown);
+  CHECK(run(has_unknown, state).integer == 0);
+
+  // AddAbility(GetHero(), 100100), then HasAbility == 1; RemoveAbility -> 0.
+  Bytes add_ability;
+  emit_const_int(add_ability, 100100);
+  emit_action(add_ability, 502, 0);
+  emit_action(add_ability, 253, 2);
+  emit_const_int(add_ability, 100100);
+  emit_action(add_ability, 502, 0);
+  emit_action(add_ability, 252, 2);
+  emit_retn(add_ability);
+  CHECK(run(add_ability, state).integer == 1);
+  Bytes remove_ability;
+  emit_const_int(remove_ability, 100100);
+  emit_action(remove_ability, 502, 0);
+  emit_action(remove_ability, 254, 2);
+  emit_const_int(remove_ability, 100100);
+  emit_action(remove_ability, 502, 0);
+  emit_action(remove_ability, 252, 2);
+  emit_retn(remove_ability);
+  CHECK(run(remove_ability, state).integer == 0);
+
+  // SetCreatureProperty(GetHero(), 2, 14) updates the hero's map, then
+  // GetCreatureProperty reads it back as 14.
+  Bytes set_property;
+  emit_const_int(set_property, 14);
+  emit_const_int(set_property, 2);
+  emit_action(set_property, 502, 0);
+  emit_action(set_property, 740, 3);
+  emit_const_int(set_property, 2);
+  emit_action(set_property, 502, 0);
+  emit_action(set_property, 738, 2);
+  emit_retn(set_property);
+  CHECK(run(set_property, state).floating == 14.0);
+}
+
 }  // namespace
 
 int main() {
@@ -1167,5 +1248,6 @@ int main() {
     test_request_queue_appends_all_request_kinds();
     test_placeable_action_reads_object_self_variables();
     test_event_integer_mutation_and_placeable_action_result();
+    test_hero_properties_and_abilities();
   });
 }

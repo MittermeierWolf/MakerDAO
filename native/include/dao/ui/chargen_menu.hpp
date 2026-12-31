@@ -30,7 +30,14 @@ struct ChargenSelection {
   int difficulty_id = 1;
   std::string name;
   std::array<int, 7> attribute_spent{};
+  /// Final attribute totals (base + race/class adjustments + spent points),
+  /// indexed by properties.gda attribute id 1..6.
+  std::array<int, 7> attribute_total{};
+  /// Purchased skill/talent/spell abilities (earned in chargen).
   std::vector<int> learned_abilities;
+  /// All ability ids the new hero starts with: hidden roots 4001/4002, race
+  /// abilities, class starting abilities and purchased abilities.
+  std::vector<int> abilities;
   /// Selected head-preset resource from chargenmorphcfg.xml (e.g.
   /// ``HM_CPS_P01.mop``); empty when none could be resolved.
   std::string morph;

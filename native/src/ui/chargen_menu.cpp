@@ -2384,7 +2384,29 @@ bool ChargenMenu::take_selection(ChargenSelection& out) const {
   out.difficulty_id = impl_->difficulty_id;
   out.name = impl_->default_name_string();
   out.attribute_spent = impl_->spent;
+  for (int id = 1; id <= 6; ++id) {
+    out.attribute_total[static_cast<std::size_t>(id)] = impl_->attr_total(id);
+  }
   out.learned_abilities = impl_->purchased;
+  out.abilities.clear();
+  const auto add_ability = [&](int id) {
+    if (id > 0 && std::find(out.abilities.begin(), out.abilities.end(), id) == out.abilities.end()) {
+      out.abilities.push_back(id);
+    }
+  };
+  add_ability(4001);
+  add_ability(4002);
+  if (const auto* race_info = impl_->race(); race_info != nullptr) {
+    add_ability(race_info->ability1);
+    add_ability(race_info->ability2);
+  }
+  if (const auto* class_info = impl_->class_info(); class_info != nullptr) {
+    add_ability(class_info->starting_ability1);
+    add_ability(class_info->starting_ability2);
+  }
+  for (int id : impl_->purchased) {
+    add_ability(id);
+  }
   out.morph = impl_->current_preset_name();
   return out.gender_id != 0 && out.race_id != 0 && out.class_id != 0 && out.background_id != 0;
 }

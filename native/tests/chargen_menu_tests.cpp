@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -499,6 +500,19 @@ void test_difficulty_dialog_and_selection() {
   CHECK(selection.difficulty_id == 1);
   CHECK(selection.name == "Aedan Cousland");
   CHECK(selection.learned_abilities.size() == 3);
+  for (int id = 1; id <= 6; ++id) {
+    CHECK(selection.attribute_total[static_cast<std::size_t>(id)] == menu.attribute_total(id));
+  }
+  CHECK(std::find(selection.abilities.begin(), selection.abilities.end(), 4001) !=
+        selection.abilities.end());
+  CHECK(std::find(selection.abilities.begin(), selection.abilities.end(), 4002) !=
+        selection.abilities.end());
+  CHECK(std::find(selection.abilities.begin(), selection.abilities.end(), 4022) !=
+        selection.abilities.end());
+  for (const int purchased : selection.learned_abilities) {
+    CHECK(std::find(selection.abilities.begin(), selection.abilities.end(), purchased) !=
+          selection.abilities.end());
+  }
 }
 
 void test_appearance_presets() {

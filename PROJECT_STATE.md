@@ -649,6 +649,24 @@ the character-creator preset instead of the placeholder `.utc` default head morp
 `dao-game` standalone cut passes now also forward `--player`/`--player-morph`.
 Details/verification in `docs/native/phase-138-cutscene-player-morph.md`.
 
+## Phase 139 — Chargen attributes and abilities enter the script runtime
+
+`ChargenSelection` now carries final `attribute_total[1..6]` (base + race/class
+adjustments + spent points) and the full starting ability list (4001/4002, race
+abilities, class StartingAbility1/2, purchased skills/talents/spells). `dao-game`
+passes them as `--hero-property id=total` and `--hero-ability id`; the viewer
+seeds `GameState::hero_properties` / `hero_abilities`. The VM now implements
+`GetCreatureProperty`/`SetCreatureProperty` (hero properties) and
+`HasAbility`/`AddAbility`/`RemoveAbility`; the Python oracle mirrors them, plus
+missing stubs for previously native-only routines discovered while running
+`script_run` parity (now 253/253). Details in
+`docs/native/phase-139-chargen-stats-runtime.md`,
+`docs/reverse-engineering/phase-139-chargen-stats-runtime.md`. Validation: clean
+build, ctest 55/55, pytest 525 passed/20 skipped, parity script_run 253/253,
+headless area-view logging `script: hero profile 6 properties, 4 abilities`.
+Still open: difficulty runtime state, save persistence of the profile,
+`GetCreatureAttribute`/non-hero stats, appearance sliders/portrait/3D preview.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

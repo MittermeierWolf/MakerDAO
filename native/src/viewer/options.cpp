@@ -88,6 +88,8 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
   auto& hero_class = result.options.hero_class;
   auto& hero_name = result.options.hero_name;
   auto& hero_background = result.options.hero_background;
+  auto& hero_properties = result.options.hero_properties;
+  auto& hero_abilities = result.options.hero_abilities;
   auto& talk_requested = result.options.talk_requested;
   auto& talk_advance = result.options.talk_advance;
   auto& talk_start_node = result.options.talk_start_node;
@@ -264,6 +266,36 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
         return result;
       }
       hero_background = value;
+    } else if (argument == "--hero-property" && index + 1 < argc) {
+      const std::string spec = argv[++index];
+      const auto equals = spec.find('=');
+      if (equals == std::string::npos) {
+        std::cerr << "dao-area-view: --hero-property expects <id>=<value>\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+      try {
+        hero_properties[std::stoi(spec.substr(0, equals))] =
+            std::stod(spec.substr(equals + 1));
+      } catch (const std::exception&) {
+        std::cerr << "dao-area-view: --hero-property expects <id>=<value>\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+    } else if (argument == "--hero-ability" && index + 1 < argc) {
+      try {
+        const int id = std::stoi(argv[++index]);
+        if (id > 0) {
+          hero_abilities.push_back(id);
+        }
+      } catch (const std::exception&) {
+        std::cerr << "dao-area-view: --hero-ability expects an ability id\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
     } else if (argument == "--hero-class" && index + 1 < argc) {
       const std::string value = lower_text(argv[++index]);
       if (value == "warrior" || value == "rogue" || value == "mage") {

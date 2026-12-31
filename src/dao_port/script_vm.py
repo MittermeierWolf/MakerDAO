@@ -125,6 +125,20 @@ GET_STRING_BY_STRING_ID = 179
 LOG_TRACE = 143
 GET_GAME_MODE = 529
 GET_CREATURE_PROPERTY = 738
+IS_IMMORTAL = 219
+IS_PLOT = 217
+GET_PACKAGE_AI = 318
+GET_EFFECTS = 712
+REMOVE_EFFECTS_BY_PARAMETERS = 593
+REMOVE_ALL_EFFECTS = 594
+REMOVE_EFFECT = 598
+TAKE_SCREENSHOT = 599
+UNLOCK_ACHIEVEMENT_BY_ID = 616
+GET_HAS_ACHIEVEMENT_BY_ID = 603
+HAS_ABILITY = 252
+ADD_ABILITY = 253
+REMOVE_ABILITY = 254
+SET_CREATURE_PROPERTY = 740
 EVENT = 106
 SET_EVENT_STRING = 120
 SET_EVENT_INTEGER = 114
@@ -371,6 +385,12 @@ class GameState:
 
     hero_tag: str = ""
     followers: set[str] = field(default_factory=set)
+    #: Character-creator attribute totals for the hero (properties.gda ids
+    #: 1..6). GetCreatureProperty reads these for the hero object; other
+    #: creatures read 0 until their stats are populated.
+    hero_properties: dict[int, float] = field(default_factory=dict)
+    #: Ability ids the hero knows (HasAbility/AddAbility/RemoveAbility).
+    hero_abilities: set[int] = field(default_factory=set)
     #: ``CCParty::PartyApprovalList``: enabled companions -> rating (-100..100).
     follower_approval: dict[str, int] = field(default_factory=dict)
     follower_approval_description: dict[str, int] = field(default_factory=dict)
@@ -1160,8 +1180,54 @@ class Machine:
             return _text("")
         if routine == GET_M2DA_FLOAT:
             return Value(TYPE_FLOAT, 0.0)
+        if routine == GET_EFFECTS:
+            return _array([])
+        if routine in (IS_IMMORTAL, IS_PLOT, GET_PACKAGE_AI,
+                       REMOVE_EFFECTS_BY_PARAMETERS, REMOVE_ALL_EFFECTS, REMOVE_EFFECT,
+                       TAKE_SCREENSHOT, UNLOCK_ACHIEVEMENT_BY_ID, GET_HAS_ACHIEVEMENT_BY_ID,
+                       SET_CREATURE_GORE_LEVEL, SET_PLOT_GIVER):
+            return _int(0)
+        if routine in (HAS_ABILITY, ADD_ABILITY, REMOVE_ABILITY):
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            resolved = self._object_state(target)
+            tag = resolved.tag if resolved is not None else (
+                target.data.tag if target.kind == TYPE_OBJECT and isinstance(target.data, ObjectRef)
+                else "")
+            is_hero = bool(tag) and tag == self.state.hero_tag
+            ability = int(arguments[1].data) if len(arguments) > 1 and isinstance(
+                arguments[1].data, (int, float)) else 0
+            if routine == HAS_ABILITY:
+                return _int(1 if is_hero and ability in self.state.hero_abilities else 0)
+            if is_hero and ability > 0:
+                if routine == ADD_ABILITY:
+                    self.state.hero_abilities.add(ability)
+                else:
+                    self.state.hero_abilities.discard(ability)
+            return _int(0)
         if routine == GET_CREATURE_PROPERTY:
-            return Value(TYPE_FLOAT, 0.0)
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            resolved = self._object_state(target)
+            tag = resolved.tag if resolved is not None else (
+                target.data.tag if target.kind == TYPE_OBJECT and isinstance(target.data, ObjectRef)
+                else "")
+            is_hero = bool(tag) and tag == self.state.hero_tag
+            property_id = int(arguments[1].data) if len(arguments) > 1 and isinstance(
+                arguments[1].data, (int, float)) else 0
+            value = self.state.hero_properties.get(property_id, 0.0) if is_hero else 0.0
+            return Value(TYPE_FLOAT, float(value))
+        if routine == SET_CREATURE_PROPERTY:
+            target = arguments[0] if arguments else Value(TYPE_OBJECT, ObjectRef())
+            resolved = self._object_state(target)
+            tag = resolved.tag if resolved is not None else (
+                target.data.tag if target.kind == TYPE_OBJECT and isinstance(target.data, ObjectRef)
+                else "")
+            property_id = int(arguments[1].data) if len(arguments) > 1 and isinstance(
+                arguments[1].data, (int, float)) else 0
+            new_value = float(arguments[2].data) if len(arguments) > 2 and isinstance(
+                arguments[2].data, (int, float)) else 0.0
+            if tag and tag == self.state.hero_tag and property_id > 0:
+                self.state.hero_properties[property_id] = new_value
+            return _int(0)
         if routine == RANDOM:
             # ``int Random(int nMaxInteger)``: a fixed-seed LCG, identical in both VMs, so
             # repeatability is testable. The engine's own generator is not reproduced.

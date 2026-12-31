@@ -1,5 +1,6 @@
 #pragma once
 // CLI options for the area viewer.
+#include <map>
 #include "viewer/support.hpp"
 #include "viewer/common.hpp"
 #include "dao/world/party_formation.hpp"
@@ -154,6 +155,12 @@ struct ViewerOptions {
   // ``--hero-background <1..5>`` (backgrounds.gda id) carried into new-game
   // save metadata; 0 leaves the legacy default.
   int hero_background = 0;
+  // ``--hero-property <id>=<total>`` carries character-creator attribute
+  // totals (properties.gda ids 1..6) into the new-game script runtime.
+  std::map<int, double> hero_properties;
+  // ``--hero-ability <id>`` carries the chargen-granted and purchased
+  // abilities into the new-game script runtime (HasAbility etc).
+  std::vector<int> hero_abilities;
   // ``--talk`` starts the conversation with the nearest creature that has one, and
   // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
   // verified in a still frame without a keyboard.

@@ -150,6 +150,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& hero_race = options.hero_race;
   auto& hero_class = options.hero_class;
   auto& hero_background = options.hero_background;
+  auto& hero_properties = options.hero_properties;
+  auto& hero_abilities = options.hero_abilities;
   auto& talk_requested = options.talk_requested;
   auto& talk_advance = options.talk_advance;
   auto& talk_start_node = options.talk_start_node;
@@ -226,6 +228,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   script_state->hero_tag = player_template;
   script_state->plots = plot_state;
   script_state->module_variables = module_variables;
+  for (const auto& [property_id, value] : hero_properties) {
+    script_state->hero_properties[property_id] = value;
+  }
+  for (const int ability_id : hero_abilities) {
+    script_state->hero_abilities.insert(ability_id);
+  }
+  if (!script_state->hero_properties.empty() || !script_state->hero_abilities.empty()) {
+    std::printf("script: hero profile %zu properties, %zu abilities\n",
+                script_state->hero_properties.size(), script_state->hero_abilities.size());
+  }
   const std::size_t module_hostility_pairs =
       dao::world::apply_module_group_hostility(*script_state, manager, "campaign");
   if (module_hostility_pairs > 0) {

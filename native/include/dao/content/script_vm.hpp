@@ -128,6 +128,13 @@ struct VariableValue {
 struct GameState {
   std::string hero_tag;
   std::set<std::string> followers;
+  /// Character-creator attribute totals for the hero (properties.gda ids
+  /// 1..6). ``GetCreatureProperty`` reads these for the hero object; other
+  /// creatures are not populated yet and read 0.
+  std::map<std::int32_t, double> hero_properties;
+  /// Ability ids the hero knows (HasAbility/AddAbility/RemoveAbility); seeded
+  /// from the character creator's race/class starting and purchased abilities.
+  std::set<std::int32_t> hero_abilities;
   /// ``CCParty::PartyApprovalList``: enabled followers carry an approval rating
   /// (-100..100, party-member table only) and optional TLK description strref
   /// (SetFollowerApprovalDescription). Presence in this map == approval enabled.

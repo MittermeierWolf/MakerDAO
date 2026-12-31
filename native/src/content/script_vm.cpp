@@ -70,6 +70,8 @@ constexpr std::uint16_t kSetLocalObject = 73;
 constexpr std::uint16_t kGetCanDiePermanently = 184;
 constexpr std::uint16_t kClearPerceptionList = 446;
 constexpr std::uint16_t kHasAbility = 252;
+constexpr std::uint16_t kAddAbility = 253;
+constexpr std::uint16_t kRemoveAbility = 254;
 constexpr std::uint16_t kGetCreatureRank = 183;
 constexpr std::uint16_t kSpawnBodyBag = 672;
 constexpr std::uint16_t kSetBodybagDecayDelay = 698;
@@ -1752,7 +1754,25 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   if (routine == kIsImmortal || routine == kIsPlot || routine == kGetPackageAi) {
     return make_int(0);
   }
-  if (routine == kHasAbility) {
+  if (routine == kHasAbility || routine == kAddAbility || routine == kRemoveAbility) {
+    const Value target = argument(0);
+    const ObjectState* target_state = object_state(target);
+    const std::string tag = target_state != nullptr
+                                ? target_state->tag
+                                : (target.kind == ValueKind::object ? target.object.tag
+                                                                    : std::string());
+    const bool is_hero = !tag.empty() && tag == state_.hero_tag;
+    const auto ability = static_cast<std::int32_t>(as_int(argument(1)));
+    if (routine == kHasAbility) {
+      return make_int(is_hero && state_.hero_abilities.count(ability) != 0 ? 1 : 0);
+    }
+    if (is_hero && ability > 0) {
+      if (routine == kAddAbility) {
+        state_.hero_abilities.insert(ability);
+      } else {
+        state_.hero_abilities.erase(ability);
+      }
+    }
     return make_int(0);
   }
   if (routine == kGetCreatureRank) {
@@ -2473,7 +2493,7 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       routine == kCommandWait || routine == kCommandMoveToLocation || routine == kDoAutoSave ||
       routine == kClearAllCommands || routine == kRevealCurrentMap ||
       routine == kSetObjectInteractive || routine == kWarning || routine == kSetCommandFloat ||
-      routine == kAddCommand || routine == kSetAiLevel || routine == kSetCreatureProperty ||
+      routine == kAddCommand || routine == kSetAiLevel ||
       routine == kSetCreatureGoreLevel || routine == kSetPlaceableState ||
       routine == kCommandMoveToObject || routine == kSetPlotGiver) {
     return make_int(0);
@@ -2500,11 +2520,45 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
   if (routine == kGetM2daString || routine == kGetStringByStringId) {
     return make_text("");
   }
-  if (routine == kGetM2daFloat || routine == kGetCreatureProperty) {
+  if (routine == kGetM2daFloat) {
     Value value;
     value.kind = ValueKind::floating;
     value.floating = 0.0;
     return value;
+  }
+  if (routine == kGetCreatureProperty) {
+    const Value target = argument(0);
+    const ObjectState* target_state = object_state(target);
+    const std::string tag = target_state != nullptr
+                                ? target_state->tag
+                                : (target.kind == ValueKind::object ? target.object.tag
+                                                                    : std::string());
+    const bool is_hero = !tag.empty() && tag == state_.hero_tag;
+    const auto property_id = static_cast<std::int32_t>(as_int(argument(1)));
+    Value value;
+    value.kind = ValueKind::floating;
+    value.floating = 0.0;
+    if (is_hero) {
+      if (const auto found = state_.hero_properties.find(property_id);
+          found != state_.hero_properties.end()) {
+        value.floating = found->second;
+      }
+    }
+    return value;
+  }
+  if (routine == kSetCreatureProperty) {
+    const Value target = argument(0);
+    const ObjectState* target_state = object_state(target);
+    const std::string tag = target_state != nullptr
+                                ? target_state->tag
+                                : (target.kind == ValueKind::object ? target.object.tag
+                                                                    : std::string());
+    const auto property_id = static_cast<std::int32_t>(as_int(argument(1)));
+    const double new_value = as_double(argument(2));
+    if (!tag.empty() && tag == state_.hero_tag && property_id > 0) {
+      state_.hero_properties[property_id] = new_value;
+    }
+    return make_int(0);
   }
   if (routine == kRandom) {
     // Fixed-seed LCG, identical in both VMs so repeatability is testable; the engine's

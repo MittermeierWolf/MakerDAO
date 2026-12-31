@@ -21,7 +21,13 @@ from dao_port.script_vm import (
     SET_FOLLOWER_APPROVAL_DESCRIPTION,
     SET_FOLLOWER_APPROVAL_ENABLED,
     TYPE_ARRAY,
+    TYPE_FLOAT,
     TYPE_OBJECT,
+    GET_CREATURE_PROPERTY,
+    HAS_ABILITY,
+    ADD_ABILITY,
+    REMOVE_ABILITY,
+    SET_CREATURE_PROPERTY,
     GameState,
     Machine,
     ObjectRef,
@@ -83,6 +89,45 @@ def test_get_local_string_answers_empty_when_absent():
             + bytes([0x05, 0x00]) + struct.pack(">H", GET_LOCAL_STRING) + bytes([0x01]))
     machine, _ = _run(body, {})
     assert machine.stack[machine.sp - 1].data == ""
+
+
+def test_hero_properties_and_abilities_from_chargen():
+    state = GameState(hero_tag="hero", hero_properties={1: 20.0}, hero_abilities={4001, 4022})
+
+    # GetCreatureProperty(GetHero(), PROPERTY_ATTRIBUTE_STRENGTH)
+    body = _const_int(1) + _action(502) + _action(GET_CREATURE_PROPERTY, 2)
+    machine, result = _run_with_state(body, state)
+    assert result.halted == "retn"
+    top = machine.stack[machine.sp - 1]
+    assert top.kind == TYPE_FLOAT
+    assert top.data == 20.0
+
+    body = _const_int(9) + _action(502) + _action(GET_CREATURE_PROPERTY, 2)
+    machine, _ = _run_with_state(body, state)
+    assert machine.stack[machine.sp - 1].data == 0.0
+
+    body = _const_int(4001) + _action(502) + _action(HAS_ABILITY, 2)
+    machine, _ = _run_with_state(body, state)
+    assert machine.stack[machine.sp - 1].data == 1
+    body = _const_int(999) + _action(502) + _action(HAS_ABILITY, 2)
+    machine, _ = _run_with_state(body, state)
+    assert machine.stack[machine.sp - 1].data == 0
+
+    body = (_const_int(100100) + _action(502) + _action(ADD_ABILITY, 2)
+            + _const_int(100100) + _action(502) + _action(HAS_ABILITY, 2))
+    machine, _ = _run_with_state(body, state)
+    assert machine.stack[machine.sp - 1].data == 1
+    assert 100100 in state.hero_abilities
+
+    body = (_const_int(100100) + _action(502) + _action(REMOVE_ABILITY, 2)
+            + _const_int(100100) + _action(502) + _action(HAS_ABILITY, 2))
+    machine, _ = _run_with_state(body, state)
+    assert machine.stack[machine.sp - 1].data == 0
+    assert 100100 not in state.hero_abilities
+
+    body = _const_int(14) + _const_int(2) + _action(502) + _action(SET_CREATURE_PROPERTY, 3)
+    machine, _ = _run_with_state(body, state)
+    assert state.hero_properties[2] == 14.0
 
 
 def test_follower_approval_routines_update_state_and_clamp():
