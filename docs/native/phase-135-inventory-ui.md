@@ -103,9 +103,20 @@ also runs that baker.
   floating tooltip after the SharedLibrary.DisplayTooltip 0.2 s InitialDelay:
   - Content comes from the UTI/2DA tables: header `<item name> (<MaterialType>)`
     unless Unique, base item name from bitm_base 10007 via the talk table
-    (fallback 10006 label), long material type from materialtypes.gda ->
-    materialrules.gda (short/long strrefs via TLK, label fallback). Non-equippable
-    items use the default tooltip (header + UTI Description) instead.
+    (fallback 10006 label) plus WeaponHandedness (Two-handed for
+    EquippableSlots 1 / One-handed for 3), long material type from
+    materialtypes.gda -> materialrules.gda (short/long strrefs via TLK, label
+    fallback), then ItemUtils.ItemStatsList lines computed from itemstats.gda
+    (base value per base item) * materialrules multipliers, with the
+    itemstatdefines TLK labels, precision formatting and <powervalue/> /
+    <percent/> tag substitution (verified: Ceremonial Armor (Red Steel) shows
+    Armor 11.25 / Fatigue 16.80%, Dwarven Armor (Iron) 4.25 / 7.00%, Oathkeeper
+    (Steel) Damage 8.40 / Critical chance 2.40% / Armor penetration 2.60 /
+    Strength modifier 1.00). The effective material type for non-unique items
+    resolves through ts_material.gda's MaterialProgression at level 1 for now
+    (no hero level/leveling state exists; all three tested items are
+    column-invariant). Non-equippable items use the default tooltip
+    (header + UTI Description) instead.
   - Layout matches FloatingTooltip: `tooltips.gfx` TooltipBackground
     (`inventory_tooltip_bg` baked from `Tooltips_I26.dds`, 80x71) drawn as a
     real 9-slice (`blit_nine_slice` over `blit_region`, scale9 centre
@@ -120,9 +131,11 @@ also runs that baker.
     `inventory_menu_state.time_seconds` each frame and marks the overlay dirty
     once when the delay elapses. `ItemDefRow::name_strref` reads bitm_base
     field 10007.
-  - Tooltip content still lacks the engine-derived Stats/Properties/Requirements
-    blocks (GetItemStat / item_stats_defines engine functions are not
-    implemented yet).
+  - Tooltip content still lacks ItemRequirements, ItemPropertiesList (UTI
+    PropertiesList/runes), the Damaged/Irremovable/Indestructible red flags and
+    the ShowMaterial(base item) guard; the Main-handed heavy one-hand weapon
+    variant (IsHeavy + dual-wield master) is not wired. Non-unique
+    MaterialProgression uses level 1 until hero level/leveling data exists.
 - **Scrollbar.** The list now draws the retail SharedLibrary.Scrollbar when
   the filtered list overflows the 11-row viewport (it stays hidden like
   `MovieUtils.HideMovie` when the range is empty):
@@ -217,12 +230,14 @@ also runs that baker.
   179) is not drawn and the Equipment page does not yet show their carried
   items separately from the shared list. Followers without `--party` fall back
   to the matching area creature row for their UTC template.
-- **Tooltip stat blocks.** Item tooltips currently show the AS header/base
-  item/material lines; the ItemStatsList, ItemPropertiesList, ItemRequirements,
-  rune and damage-flag lines need the engine item-stat routines/2DA definitions
-  (`GetItemStat`, `item_stats_defines`, `itemprops`) and are not implemented
-  yet. XP-bar (LOC_DETAILED_EXPERIENCE), stat-icon (CoreStats) and approval-bar
-  tooltips are not wired (the XP/stat/approval systems are still missing).
+- **Remaining tooltip blocks.** Item tooltips now include the ItemStatsList
+  lines (itemstats.gda * materialrules multipliers, itemstatdefines labels and
+  precision) and WeaponHandedness, but ItemRequirements, ItemPropertiesList
+  (UTI PropertiesList / runes), Damaged/Irremovable/Indestructible flags,
+  ShowMaterial gating and the Main-handed heavy one-hand variant are still
+  missing. XP-bar (LOC_DETAILED_EXPERIENCE), stat-icon (CoreStats) and
+  approval-bar tooltips are not wired (the XP/stat/approval systems are still
+  missing).
 - **List scrolling granularity.** The scrollbar and wheel/keys move whole
   rows (integer `list_scroll`) rather than the original's pixel YPosition;
   scrolling the last partially visible 11th row also does not clip at the

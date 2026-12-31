@@ -279,6 +279,61 @@ then export scripts to `native/build/scratch/inv_extract/tooltip_scripts`
   = materialtypes row 60 "Armor, Rough Hide" -> rule 15 "Rough" / "Rough Hide".
 - BaseItemName: bitm_base.gda column 10007 (HASH_NAMESTRREF) resolved via talk
   table, fallback to column 10006 label ("Heavy armor", "Light armor").
+- Item stats chain (ItemUtils.ItemStatsList / WeaponHandedness /
+  ShowMaterial, 2DA layouts from the Dragon Age Toolset Wiki
+  BITM_base.xls and Materialtypes.xls pages):
+  - itemstats.gda rows share bitm_base row ids (10005) and carry 17 float
+    columns at 10007..10023 in this order: Attack, Damage, DamageRange, Armor,
+    ArmorPenetration, Defense, BaseAimDelay, Dspeed, CritChanceModifier,
+    AbilityCostModifier, MissileDeflection, OptimumRange, SpellPower,
+    RngdPenalty, AttributeMod, Attribute0, Attribute1.
+  - itemstatdefines.gda rows: 10005 ID (row index used by GetItemStat(item,
+    index) for index 1..n), 10006 Label (must match the itemstats column
+    name), 10007 NameStrRef, 10008 CreatureProp, 10009 bShowInUI,
+    10010 Precision (decimals; 0 = round to integer). Rows: 1 Armor
+    (370910, Show 1, Prec 2), 2 Damage (370911, 1, 2), 3 Defense (370912, 1,
+    2), 4 Attack (370913, Show 0), 5 CritChanceModifier (TLK "Critical
+    chance: <percent/>", 370914), 6 ArmorPenetration (370915 "Armor
+    penetration"), 7 AbilityCostModifier (TLK "Fatigue: <powervalue/>%",
+    370916), 8 MissileDeflection (370917), 9 OptimumRange (375736 "Range",
+    Prec 0), 10 Spellpower (370751, Prec 0), 11 RngdPenalty (no strref, Show
+    0), 12 AttributeMod (395011 "Strength modifier").
+  - materialrules.gda rows: after the id/label/name strrefs (10005..10008),
+    fields 10009..10022 are Damage, Armor, CritChanceModifier,
+    ArmorPenetration, ShieldRating, AbilityCostModifier, ReqProp1Mod,
+    ReqProp2Mod, RuneCount, CostMultiplier, AbilityScoreModifier, OptimumRange,
+    Spellpower, MissileDeflection multipliers (e.g. Red Steel row 5: Damage
+    1.4, Armor 1.8, Crit 1.4, ArmPen 1.6, ShieldRating 1.4, AbilityCost 1.2,
+    ...). materialtypes row 10008 is the materialrules id (Armor, Red Steel
+    row 5 -> rule 5).
+  - ts_material.gda is the MaterialProgression table: 10005 ID, 10006 label,
+    10007..10021 = Material1..Material15; for non-unique items the Toolset Wiki
+    formula picks column ((hero level - 1) / 3) + 1 (level clamped 1..45) to
+    get the effective material type id, then materialtypes -> materialrules.
+    Example UTIs: gen_im_arm_cht_hvy_cer BaseItem 11 Material 5 Prog 26 (all
+    columns 5 Red Steel); gen_im_arm_cht_med_spl / _dwv BaseItem 10 Material 1
+    Prog 46 (all-metal progression: level 1..3 -> 1 Iron, 4..6 -> 2 Gray Iron,
+    ...).
+  - GetItemStat(item, statId) = itemstats base value for the item's BaseItem
+    row and the matching column * the materialrules multiplier for that stat
+    (Damage, Armor, CritChanceModifier, ArmorPenetration, Defense uses the
+    ShieldRating column, AbilityCostModifier, OptimumRange, Spellpower,
+    MissileDeflection; other stats have no multiplier). Checked arithmetic on
+    the shipped items: Heavy chest (itemstats Armor 6.25, Fatigue/AbilityCost
+    14.0) with Red Steel -> Armor 11.25, Fatigue 16.80%; Medium chest 4.25,
+    Fatigue 7.00 with Iron; Longsword (Damage 7.0, Crit 2.0, ArmPen 2.0,
+    Strength modifier 1.0) with Steel (1.2/1.2/1.3) -> 8.40, 2.40%, 2.60, 1.00.
+  - Formatting: skip stats whose value is 0 or bShowInUI != 1; format with
+    Precision decimals (or rounded int when 0); label from TLK NameStrRef with
+    fallback Label; replace "<powervalue/>" with the value (no extra %),
+    or replace "<percent/>" with the value and append "%", else
+    "Label: value". ItemUtils.WeaponHandedness appends ", Two-handed" when
+    EquippableSlots == 1 and ", One-handed" when == 3 (becomes ", Main-handed"
+    for heavy one-hand weapons unless the selected character is a dual-wield
+    master, via bitm_base IsHeavy + CreatureUtils.IsDualWieldMaster). The
+    header material suffix and LongMaterialType are only emitted when
+    ShowMaterial(base item) == 1 and Unique == 0; MaterialType/LongMaterialType
+    read the effective token MaterialType (progression-resolved).
 - Simple button tooltips (`Inventory.as SetupInitFunctions`, `ItemCategoryButton.as`,
   `SharedLibrary/XpBar.as`, `WeaponSetToggleButton.as`, `Localization.as`):
   - CloseButton: SIMPLE_FLOATING, HostAnchor TOP, TooltipAnchor BOTTOM,

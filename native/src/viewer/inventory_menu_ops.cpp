@@ -4,6 +4,8 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -138,12 +140,58 @@ dao::ui::InventoryTab category_from_base_name(const std::string& base_name) {
 /// LongMaterialType): UTI ``Material`` -> materialtypes.gda row (10005 id,
 /// 10008 rule id) -> materialrules.gda row (10006 label fallback, 10007 short
 /// name strref, 10008 long name strref).
+// ---------------------------------------------------------------------------
+// Item stat / material tables for the floating tooltip
+//
+// Per docs/reverse-engineering/phase-135-inventory-ui.md:
+//   * materialtypes.gda: rows (id 10005, label 10006, tint 10007, Material
+//     rule id 10008)
+//   * materialrules.gda: rows (id 10005, label 10006, NameStrRef 10007,
+//     LongNameStrRef 10008, then Damage 10009, Armor 10010,
+//     CritChanceModifier 10011, ArmorPenetration 10012, ShieldRating 10013,
+//     AbilityCostModifier 10014, ReqProp1Mod 10015, ReqProp2Mod 10016,
+//     RuneCount 10017, CostMultiplier 10018, AbilityScoreModifier 10019,
+//     OptimumRange 10020, Spellpower 10021, MissileDeflection 10022)
+//   * ts_material.gda: MaterialProgression rows (id 10005, label 10006,
+//     Material1..15 10007..10021); for non-unique items the effective material
+//     type uses column ((level - 1) / 3) + 1 (level clamped 1..45).
+//   * itemstatdefines.gda: rows (id 10005, Label 10006, NameStrRef 10007,
+//     CreatureProp 10008, bShowInUI 10009, Precision 10010); Label matches the
+//     itemstats.gda column name.
+//   * itemstats.gda: rows keyed by base item id (10005) with 17 columns
+//     (10007..10023): Attack, Damage, DamageRange, Armor, ArmorPenetration,
+//     Defense, BaseAimDelay, Dspeed, CritChanceModifier, AbilityCostModifier,
+//     MissileDeflection, OptimumRange, SpellPower, RngdPenalty, AttributeMod,
+//     Attribute0, Attribute1.
+// GetItemStat = itemstats base value * materialrules multiplier for the
+// matching stat (Damage/Armor/CritChanceModifier/ArmorPenetration/Defense->
+// ShieldRating/AbilityCostModifier/OptimumRange/Spellpower/MissileDeflection).
+// ItemUtils.ItemStatsList then formats it with the stat Precision (0 = round)
+// and replaces <powervalue/> or <percent/> in the TLK label.
 struct MaterialTables {
+  struct ItemStatDef {
+    int id = 0;
+    std::string label;
+    std::string display_text;
+    bool show_in_ui = false;
+    int precision = 0;
+  };
+  static constexpr std::array<const char*, 17> kItemStatColumns = {
+      "Attack",         "Damage",          "DamageRange",     "Armor",
+      "ArmorPenetration", "Defense",       "BaseAimDelay",    "Dspeed",
+      "CritChanceModifier", "AbilityCostModifier", "MissileDeflection",
+      "OptimumRange",   "SpellPower",      "RngdPenalty",     "AttributeMod",
+      "Attribute0",     "Attribute1"};
+
   const dao::content::ResourceManager* manager = nullptr;
   const TalkTexts* texts = nullptr;
   bool loaded = false;
   std::map<int, int> type_to_rule;
   std::map<int, std::pair<std::string, std::string>> rule_names;
+  std::map<int, double> rule_multipliers[14];
+  std::map<int, std::array<int, 15>> material_progress;
+  std::vector<ItemStatDef> stat_defs;
+  std::map<int, std::array<double, 17>> item_stats;
 
   [[nodiscard]] std::string resolve_text(int strref, const std::string& fallback) const {
     if (texts != nullptr && strref != 0) {
@@ -158,13 +206,51 @@ struct MaterialTables {
     return fallback;
   }
 
-  void load_table(const char* name, bool rules) {
-    const auto resolution = manager->resolve(name);
+  static int int_field(const dao::gff4::Struct4& structure, std::uint32_t label) {
+    const auto* field = structure.get(label);
+    if (field == nullptr) {
+      return 0;
+    }
+    if (field->value.kind == dao::gff4::ValueKind::integer) {
+      return static_cast<int>(field->value.integer);
+    }
+    if (field->value.kind == dao::gff4::ValueKind::number) {
+      return static_cast<int>(std::lround(field->value.number));
+    }
+    return 0;
+  }
+
+  static double double_field(const dao::gff4::Struct4& structure, std::uint32_t label) {
+    const auto* field = structure.get(label);
+    if (field == nullptr) {
+      return 0.0;
+    }
+    if (field->value.kind == dao::gff4::ValueKind::number) {
+      return field->value.number;
+    }
+    if (field->value.kind == dao::gff4::ValueKind::integer) {
+      return static_cast<double>(field->value.integer);
+    }
+    return 0.0;
+  }
+
+  static std::string text_field(const dao::gff4::Struct4& structure, std::uint32_t label) {
+    const auto* field = structure.get(label);
+    if (field == nullptr || field->value.kind != dao::gff4::ValueKind::text) {
+      return {};
+    }
+    return trim_text(field->value.text);
+  }
+
+  using RowVisitor = std::function<void(const dao::gff4::Struct4&)>;
+
+  void load(const char* table, const RowVisitor& visitor) {
+    const auto resolution = manager->resolve(table);
     if (resolution.missing() || !resolution.winner.has_value()) {
       return;
     }
-    const auto doc = dao::gff4::parse_gff4(manager->read_resolution(resolution),
-                                           resolution.winner->name);
+    const auto doc =
+        dao::gff4::parse_gff4(manager->read_resolution(resolution), resolution.winner->name);
     if (!doc.top_level) {
       return;
     }
@@ -173,37 +259,8 @@ struct MaterialTables {
       return;
     }
     for (const auto& entry : rows->value.list) {
-      if (entry.kind != dao::gff4::ValueKind::struct_value || !entry.structure) {
-        continue;
-      }
-      const auto get_int = [&](std::uint32_t label) -> int {
-        const auto* field = entry.structure->get(label);
-        if (field == nullptr || field->value.kind != dao::gff4::ValueKind::integer) {
-          return 0;
-        }
-        return static_cast<int>(field->value.integer);
-      };
-      const auto get_text = [&](std::uint32_t label) -> std::string {
-        const auto* field = entry.structure->get(label);
-        if (field == nullptr || field->value.kind != dao::gff4::ValueKind::text) {
-          return {};
-        }
-        return trim_text(field->value.text);
-      };
-      const int id = get_int(10005);
-      if (id == 0) {
-        continue;
-      }
-      if (!rules) {
-        type_to_rule[id] = get_int(10008);
-      } else {
-        const std::string label = get_text(10006);
-        const std::string short_name = resolve_text(get_int(10007), label);
-        std::string long_name = resolve_text(get_int(10008), label);
-        if (long_name.empty()) {
-          long_name = short_name;
-        }
-        rule_names[id] = {short_name, long_name};
+      if (entry.kind == dao::gff4::ValueKind::struct_value && entry.structure) {
+        visitor(*entry.structure);
       }
     }
   }
@@ -214,28 +271,191 @@ struct MaterialTables {
     }
     loaded = true;
     try {
-      load_table("materialtypes.gda", false);
-      load_table("materialrules.gda", true);
+      load("materialtypes.gda", [&](const dao::gff4::Struct4& row) {
+        const int id = int_field(row, 10005);
+        if (id != 0) {
+          type_to_rule[id] = int_field(row, 10008);
+        }
+      });
+      load("materialrules.gda", [&](const dao::gff4::Struct4& row) {
+        const int id = int_field(row, 10005);
+        if (id == 0) {
+          return;
+        }
+        const std::string label = text_field(row, 10006);
+        const std::string short_name = resolve_text(int_field(row, 10007), label);
+        std::string long_name = resolve_text(int_field(row, 10008), label);
+        if (long_name.empty()) {
+          long_name = short_name;
+        }
+        rule_names[id] = {short_name, long_name};
+        for (std::size_t column = 0; column < 14; ++column) {
+          rule_multipliers[column][id] =
+              double_field(row, static_cast<std::uint32_t>(10009 + column));
+        }
+      });
+      load("ts_material.gda", [&](const dao::gff4::Struct4& row) {
+        const int id = int_field(row, 10005);
+        if (id == 0) {
+          return;
+        }
+        std::array<int, 15> columns{};
+        for (std::size_t index = 0; index < 15; ++index) {
+          columns[index] = int_field(row, static_cast<std::uint32_t>(10007 + index));
+        }
+        material_progress[id] = columns;
+      });
+      load("itemstatdefines.gda", [&](const dao::gff4::Struct4& row) {
+        ItemStatDef def;
+        def.id = int_field(row, 10005);
+        def.label = text_field(row, 10006);
+        def.display_text = resolve_text(int_field(row, 10007), def.label);
+        def.show_in_ui = int_field(row, 10009) == 1;
+        def.precision = int_field(row, 10010);
+        if (def.id > 0 && !def.label.empty()) {
+          stat_defs.push_back(std::move(def));
+        }
+      });
+      std::sort(stat_defs.begin(), stat_defs.end(),
+                [](const ItemStatDef& left, const ItemStatDef& right) {
+                  return left.id < right.id;
+                });
+      load("itemstats.gda", [&](const dao::gff4::Struct4& row) {
+        const int id = int_field(row, 10005);
+        if (id == 0) {
+          return;
+        }
+        std::array<double, 17> values{};
+        for (std::size_t column = 0; column < 17; ++column) {
+          values[column] = double_field(row, static_cast<std::uint32_t>(10007 + column));
+        }
+        item_stats[id] = values;
+      });
     } catch (const std::exception&) {
       type_to_rule.clear();
       rule_names.clear();
+      material_progress.clear();
+      stat_defs.clear();
+      item_stats.clear();
+      for (auto& multipliers : rule_multipliers) {
+        multipliers.clear();
+      }
     }
   }
 
-  [[nodiscard]] std::pair<std::string, std::string> lookup(int material_type) {
-    ensure();
-    if (material_type == 0) {
+  [[nodiscard]] int effective_material(int material_type, int material_progress_id, bool unique,
+                                       int level) const {
+    if (unique || material_progress_id == 0) {
+      return material_type;
+    }
+    const auto found = material_progress.find(material_progress_id);
+    if (found == material_progress.end()) {
+      return material_type;
+    }
+    const int clamped_level = std::clamp(level, 1, 45);
+    const int column = std::clamp(((clamped_level - 1) / 3) + 1, 1, 15) - 1;
+    const int staged = found->second[static_cast<std::size_t>(column)];
+    return staged != 0 ? staged : material_type;
+  }
+
+  [[nodiscard]] int rule_for(int material_type) const {
+    const auto found = type_to_rule.find(material_type);
+    return found == type_to_rule.end() ? 0 : found->second;
+  }
+
+  [[nodiscard]] std::pair<std::string, std::string> lookup(int material_type) const {
+    const int rule = rule_for(material_type);
+    if (rule == 0) {
       return {};
     }
-    const auto rule = type_to_rule.find(material_type);
-    if (rule == type_to_rule.end()) {
-      return {};
-    }
-    const auto names = rule_names.find(rule->second);
+    const auto names = rule_names.find(rule);
     if (names == rule_names.end()) {
       return {};
     }
     return names->second;
+  }
+
+  [[nodiscard]] double material_multiplier(int material_type, int column) const {
+    if (column < 0 || column >= 14) {
+      return 1.0;
+    }
+    const int rule = rule_for(material_type);
+    if (rule == 0) {
+      return 1.0;
+    }
+    const auto found = rule_multipliers[column].find(rule);
+    return found == rule_multipliers[column].end() ? 1.0 : found->second;
+  }
+
+  [[nodiscard]] double item_stat(int base_item, int material_type, int stat_id) const {
+    const auto row = item_stats.find(base_item);
+    if (row == item_stats.end()) {
+      return 0.0;
+    }
+    const ItemStatDef* def = nullptr;
+    for (const auto& candidate : stat_defs) {
+      if (candidate.id == stat_id) {
+        def = &candidate;
+        break;
+      }
+    }
+    if (def == nullptr) {
+      return 0.0;
+    }
+    const std::string label = lower_ascii(def->label);
+    int column = -1;
+    for (std::size_t index = 0; index < kItemStatColumns.size(); ++index) {
+      if (lower_ascii(kItemStatColumns[index]) == label) {
+        column = static_cast<int>(index);
+        break;
+      }
+    }
+    if (column < 0) {
+      return 0.0;
+    }
+    double value = row->second[static_cast<std::size_t>(column)];
+    int multiplier_column = -1;
+    if (label == "damage") {
+      multiplier_column = 0;
+    } else if (label == "armor") {
+      multiplier_column = 1;
+    } else if (label == "critchancemodifier") {
+      multiplier_column = 2;
+    } else if (label == "armorpenetration") {
+      multiplier_column = 3;
+    } else if (label == "defense") {
+      multiplier_column = 4;
+    } else if (label == "abilitycostmodifier") {
+      multiplier_column = 5;
+    } else if (label == "optimumrange") {
+      multiplier_column = 11;
+    } else if (label == "spellpower") {
+      multiplier_column = 12;
+    } else if (label == "missiledeflection") {
+      multiplier_column = 13;
+    }
+    if (multiplier_column >= 0) {
+      value *= material_multiplier(material_type, multiplier_column);
+    }
+    return value;
+  }
+
+  [[nodiscard]] std::string format_stat_value(double value, int precision) const {
+    if (precision <= 0) {
+      return std::to_string(static_cast<long long>(std::llround(value)));
+    }
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.*f", precision, value);
+    return buffer;
+  }
+
+  static std::string replace_all(std::string text, std::string_view needle, std::string_view with) {
+    std::size_t position = 0;
+    while ((position = text.find(needle, position)) != std::string::npos) {
+      text.replace(position, needle.size(), with);
+      position += with.size();
+    }
+    return text;
   }
 };
 
@@ -309,7 +529,22 @@ struct ItemResolver {
                         base_name = localized;
                       }
                     }
-                    const auto material_names = material.lookup(material_type);
+                    // ItemUtils.WeaponHandedness: EquippableSlots 1 = two-
+                    // handed, 3 = one-handed (main-handed for heavy one-hand
+                    // weapons unless the hero is a dual-wield master; that
+                    // IsHeavy/creature check is not implemented yet).
+                    if (row->equippable_slots == 1) {
+                      base_name += ", " + material.resolve_text(336188, "Two-handed");
+                    } else if (row->equippable_slots == 3) {
+                      base_name += ", " + material.resolve_text(336187, "One-handed");
+                    }
+                    material.ensure();
+                    const int progress = int_field(root, "MaterialProgress").value_or(0);
+                    // Level-dependent MaterialProgression column uses the hero
+                    // level; no level system yet, so use level 1 (column 1).
+                    const int effective_material = material.effective_material(
+                        material_type, progress, unique != 0, 1);
+                    const auto material_names = material.lookup(effective_material);
                     info.tooltip.header = info.name;
                     if (unique == 0 && !material_names.first.empty()) {
                       info.tooltip.header += " (" + material_names.first + ")";
@@ -319,6 +554,32 @@ struct ItemResolver {
                     }
                     if (!material_names.second.empty()) {
                       info.tooltip.lines.push_back(material_names.second);
+                    }
+                    // ItemUtils.ItemStatsList: stat ids 1..n, skip value 0 and
+                    // bShowInUI != 1, replace <powervalue/> / <percent/> tags.
+                    std::string stats_text;
+                    for (const auto& stat_def : material.stat_defs) {
+                      if (stat_def.id <= 0 || !stat_def.show_in_ui) {
+                        continue;
+                      }
+                      const double value =
+                          material.item_stat(*base_item, effective_material, stat_def.id);
+                      if (std::fabs(value) < 1e-9) {
+                        continue;
+                      }
+                      const std::string formatted =
+                          material.format_stat_value(value, stat_def.precision);
+                      std::string line = stat_def.display_text;
+                      if (line.find("<powervalue/>") != std::string::npos) {
+                        line = MaterialTables::replace_all(std::move(line), "<powervalue/>",
+                                                           formatted);
+                      } else if (line.find("<percent/>") != std::string::npos) {
+                        line = MaterialTables::replace_all(std::move(line), "<percent/>",
+                                                           formatted) + "%";
+                      } else {
+                        line += ": " + formatted;
+                      }
+                      info.tooltip.lines.push_back(std::move(line));
                     }
                   }
                 }
