@@ -412,14 +412,21 @@ and the character selector cycles party companions: their UTC template fills
 the equipment slots (area-creature-row fallback when no `--party` list exists),
 their template TLK name (e.g. `Ser Gilmore`) and live follower paper-doll
 render, and every party member's carried `ItemList` joins the shared Party
-Inventory list/count. Mouse hover/click + keyboard drive tabs,
+Inventory list/count. The RE extraction of inventory.gfx's ActionScript now
+drives exact details: capacity fill uses the shipped Download_ProgressBar
+100-frame strip picked by `round(size/max*100)` (baked
+`inventory_capacity_frame_00..99`) with the gfx gold count text, money follows
+ItemUtils' 100-copper/silver/gold denomination format with natural-size inline
+coin icons, stack counts use BodyFont 12, and hover/click/keyboard actions play
+the menu rollover/button sounds. Mouse hover/click + keyboard drive tabs,
 selection, scrolling, sort cycling, slots, padlock and close (logs `inventory:
 opened character='...' items=N characters=M`, `menu: inventory closed`). New hermetic test
 `inventory-menu` covers state sort/filter/selection/scroll and hit geometry.
 Details and open gaps (stats come from runtime defaults, armor/defense/attack/
 damage 0 until the stat system exists; placeholder hero appearance/menu pose;
-companion approval bar and per-character item split; exact ProgressBar fill
-mapping; dynamic scrollbar thumb; item actions):
+floating item/button tooltips; dynamic scrollbar when the list overflows;
+companion approval bar (VM stubs return 0); per-character item split; item
+actions):
 `docs/native/phase-135-inventory-ui.md`,
 `docs/reverse-engineering/phase-135-inventory-ui.md`.
 

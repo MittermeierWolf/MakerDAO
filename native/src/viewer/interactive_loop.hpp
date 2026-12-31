@@ -2144,6 +2144,7 @@ void run_interactive_event_loop(Context& ctx) {
                 }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Inventory) {
                 const auto close_inventory = [&]() {
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   ctx.inventory_menu_state.clear();
                   ctx.game_menu.resume();
                   ctx.ui_dirty = true;
@@ -2176,26 +2177,32 @@ void run_interactive_event_loop(Context& ctx) {
                       (tab + static_cast<int>(dao::ui::kInventoryTabCount) - 1) %
                       static_cast<int>(dao::ui::kInventoryTabCount)));
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if ((key == SDLK_RIGHT || key == SDLK_d || key == SDLK_TAB) &&
                            !key_repeat) {
                   const int tab = static_cast<int>(ctx.inventory_menu_state.tab);
                   ctx.inventory_menu_state.set_tab(static_cast<dao::ui::InventoryTab>(
                       (tab + 1) % static_cast<int>(dao::ui::kInventoryTabCount)));
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if (key == SDLK_UP || key == SDLK_w) {
                   move_selection(-1);
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if (key == SDLK_DOWN || key == SDLK_s) {
                   move_selection(1);
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN) {
                   ctx.inventory_menu_renderer.scroll_list(ctx.inventory_menu_state,
                                                           key == SDLK_PAGEUP ? -6 : 6);
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                 } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) &&
                            !key_repeat) {
                   ctx.inventory_menu_state.cycle_sort();
                   ctx.ui_dirty = true;
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                 }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
                          ctx.game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
@@ -2436,33 +2443,44 @@ void run_interactive_event_loop(Context& ctx) {
                   const int hover_slot = renderer.slot_at(sx, sy);
                   const int hover_sort = renderer.sort_at(sx, sy);
                   const bool hover_lock = renderer.lock_at(sx, sy);
+                  bool newly_hovered = false;
                   if (state.hover_tab != hover_tab) {
                     state.hover_tab = hover_tab;
                     changed = true;
+                    newly_hovered = newly_hovered || hover_tab >= 0;
                   }
                   if (state.hover_close != hover_close) {
                     state.hover_close = hover_close;
                     changed = true;
+                    newly_hovered = newly_hovered || hover_close;
                   }
                   if (state.hover_arrow != hover_arrow) {
                     state.hover_arrow = hover_arrow;
                     changed = true;
+                    newly_hovered = newly_hovered || hover_arrow >= 0;
                   }
                   if (state.hover_row != hover_row) {
                     state.hover_row = hover_row;
                     changed = true;
+                    newly_hovered = newly_hovered || hover_row >= 0;
                   }
                   if (state.hover_slot != hover_slot) {
                     state.hover_slot = hover_slot;
                     changed = true;
+                    newly_hovered = newly_hovered || hover_slot >= 0;
                   }
                   if (state.hover_sort != hover_sort) {
                     state.hover_sort = hover_sort;
                     changed = true;
+                    newly_hovered = newly_hovered || hover_sort >= 0;
                   }
                   if (state.hover_lock != hover_lock) {
                     state.hover_lock = hover_lock;
                     changed = true;
+                    newly_hovered = newly_hovered || hover_lock;
+                  }
+                  if (newly_hovered) {
+                    play_menu_ui_sound("glo_gui/gui_rollover", -4.0);
                   }
                 }
                 if (changed) {
@@ -2660,28 +2678,32 @@ void run_interactive_event_loop(Context& ctx) {
                   auto& state = ctx.inventory_menu_state;
                   const auto& renderer = ctx.inventory_menu_renderer;
                   const auto close_inventory = [&]() {
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     state.clear();
                     ctx.game_menu.resume();
                     ctx.ui_dirty = true;
                     std::printf("menu: inventory closed\n");
                     std::fflush(stdout);
                   };
-                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   if (renderer.close_at(sx, sy)) {
                     close_inventory();
                   } else if (const int tab = renderer.tab_at(sx, sy); tab >= 0) {
                     state.set_tab(static_cast<dao::ui::InventoryTab>(tab));
                     ctx.ui_dirty = true;
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   } else if (const int arrow = renderer.arrow_at(sx, sy); arrow >= 0) {
                     if (!state.characters.empty()) {
                       const int count = static_cast<int>(state.characters.size());
                       state.character = ((state.character + (arrow == 0 ? -1 : 1)) % count + count) % count;
                       ctx.ui_dirty = true;
+                      play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     }
                   } else if (renderer.sort_at(sx, sy) >= 0) {
                     state.cycle_sort();
                     ctx.ui_dirty = true;
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                   } else if (renderer.lock_at(sx, sy)) {
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     std::printf("inventory: equipment lock clicked\n");
                     std::fflush(stdout);
                   } else if (const int row = renderer.row_at(state, sx, sy); row >= 0) {
@@ -2690,8 +2712,10 @@ void run_interactive_event_loop(Context& ctx) {
                     if (position >= 0 && position < static_cast<int>(display.size())) {
                       state.select_item(display[static_cast<std::size_t>(position)]);
                       ctx.ui_dirty = true;
+                      play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     }
                   } else if (const int slot = renderer.slot_at(sx, sy); slot >= 0) {
+                    play_menu_ui_sound("glo_gui/gui_button1", -3.0);
                     std::printf("inventory: slot %d clicked\n", slot);
                     std::fflush(stdout);
                   }

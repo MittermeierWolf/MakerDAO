@@ -78,9 +78,9 @@ constexpr double kArrowH = 30.0;
 // Party Inventory geometry.
 constexpr double kMoneyTextX = 564.0;
 constexpr double kMoneyBaseline = 117.5;
-constexpr double kMoneyCoinX = 570.0;
-constexpr double kMoneyCoinY = 104.5;
-constexpr double kMoneyCoinSize = 15.0;
+// Inline coin images in the HTML money field (ItemUtils.FormatMoneyString):
+// 23x24 gold/silver/copper icons after each number, space-separated.
+constexpr double kMoneyCoinTop = 104.0;
 
 // ItemSortPicker (763,98) scaled 0.9 by the root placement.
 constexpr double kSortX = 763.0;
@@ -128,11 +128,10 @@ constexpr double kPendingHighlightSize = 70.0 * 0.7714385986328125;
 
 // ProgressBar (545,624.15): background shape 351x20; fill bitmap 348x9 at
 // (1.3,-1) inside Download_ProgressBar (2.3,4.05).
-constexpr double kCapacityX = 545.0 + 2.3;
-constexpr double kCapacityY = 624.15;
-constexpr double kCapacityBarW = 348.0;
-constexpr double kCapacityFillX = 2.3 + 1.3;
-constexpr double kCapacityFillY = 4.05 - 1.0;
+// Capacity bar fill frames: root depth 26 ProgressBar_mc (545,624.15) child
+// Download_ProgressBar at +(2.3,4.0).
+constexpr double kCapacityFrameX = 545.0 + 2.3;
+constexpr double kCapacityFrameY = 624.15 + 4.0;
 constexpr double kCapacityTextCenterX = 720.5;
 constexpr double kCapacityBaseline = 639.0;
 
@@ -153,8 +152,6 @@ constexpr std::uint8_t kInk[4] = {57, 38, 18, 255};
 constexpr std::uint8_t kHighlightInk[4] = {86, 75, 44, 255};
 constexpr std::uint8_t kGold[4] = {206, 184, 116, 255};
 constexpr std::uint8_t kWhite[4] = {255, 255, 255, 255};
-constexpr std::uint8_t kCapacityInk[4] = {240, 233, 230, 255};
-constexpr std::uint8_t kCapacityFill[4] = {190, 22, 20, 255};
 constexpr std::uint8_t kGreen[4] = {102, 255, 51, 255};
 
 std::string lower_ascii(std::string value) {
@@ -534,6 +531,12 @@ void InventoryMenuArt::load(const std::filesystem::path& directory) {
   icon_frame = load_image_file(directory / "inventory_icon_frame");
   slot_bg = load_image_file(directory / "inventory_slot_bg");
   lock_icon = load_image_file(directory / "inventory_lock_icon");
+  capacity_frames.resize(100);
+  for (int frame = 0; frame < 100; ++frame) {
+    char name[40];
+    std::snprintf(name, sizeof(name), "inventory_capacity_frame_%02d", frame);
+    capacity_frames[static_cast<std::size_t>(frame)] = load_image_file(directory / name);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -925,14 +928,41 @@ void InventoryMenuRenderer::render(
                close, 1.0);
   }
 
-  // Money: baked pouch icon + amount text + coin icon.
+  // Money: baked pouch icon + HTMLMoney text in the ItemUtils.FormatMoneyString
+  // format (100 copper = 1 silver, 100 silver = 1 gold): "<n>+gold <n>+silver
+  // <n>+copper" dropping zero higher denominations (gold shown when >0, silver
+  // when gold is 0 and silver > 0; copper always).
   if (impl_->body14) {
-    baseline_text(*impl_->body14, std::to_string(state.money), kMoneyTextX, kMoneyBaseline,
-                  kGold);
-  }
-  if (const auto* coin = item_icon("ico_copper.dds"); coin != nullptr) {
-    blit_image(canvas, width, height, px(kMoneyCoinX), py(kMoneyCoinY), ps(kMoneyCoinSize),
-               ps(kMoneyCoinSize), *coin, 1.0);
+    const int total = std::max(0, state.money);
+    const int gold = total / 10000;
+    const int silver = (total % 10000) / 100;
+    const int copper = total % 100;
+    struct MoneyPart {
+      int amount = 0;
+      const char* coin = nullptr;
+    };
+    std::vector<MoneyPart> parts;
+    if (gold > 0) {
+      parts.push_back({gold, "ico_gold.dds"});
+      parts.push_back({silver, "ico_silver.dds"});
+    } else if (silver > 0) {
+      parts.push_back({silver, "ico_silver.dds"});
+    }
+    parts.push_back({copper, "ico_copper.dds"});
+    double cursor_x = kMoneyTextX;
+    for (std::size_t index = 0; index < parts.size(); ++index) {
+      const std::string digits = std::to_string(parts[index].amount);
+      baseline_text(*impl_->body14, digits, cursor_x, kMoneyBaseline, kGold);
+      cursor_x += std::max(0, impl_->body14->text_width(digits));
+      if (const auto* coin = item_icon(parts[index].coin); coin != nullptr) {
+        blit_image(canvas, width, height, px(cursor_x + 0.5), py(kMoneyCoinTop),
+                   ps(coin->width), ps(coin->height), *coin, 1.0);
+        cursor_x += coin->width + 1.0;
+      }
+      if (index + 1 < parts.size() && parts[index].coin != nullptr) {
+        cursor_x += std::max(1, impl_->body14->text_width(" "));
+      }
+    }
   }
 
   // Sort dropdown: button art + current sort label (TitleFont 14 gold).
@@ -1001,10 +1031,11 @@ void InventoryMenuRenderer::render(
                  ps(kRowIconSize), ps(kRowIconSize), *icon, 1.0);
     }
     // Stack count "xN" at the icon's lower-right corner.
-    if (item.stack > 1 && impl_->body11) {
+    if (item.stack > 1 && impl_->body12) {
+      // ItemEntry StackSize markup: $BodyFont 12 white.
       const std::string stack_text = "x" + std::to_string(item.stack);
-      const int text_w = impl_->body11->text_width(stack_text);
-      draw_text(canvas, width, height, *impl_->body11, stack_text,
+      const int text_w = impl_->body12->text_width(stack_text);
+      draw_text(canvas, width, height, *impl_->body12, stack_text,
                 px(row_x + kRowIconX + kRowIconSize - 1.0) - text_w,
                 py(row_y + kRowIconY + kRowIconSize + 1.5), kWhite);
     }
@@ -1033,18 +1064,21 @@ void InventoryMenuRenderer::render(
     const std::string capacity_text =
         std::to_string(state.capacity) + " / " + std::to_string(state.capacity_max);
     center_text(*impl_->title12, capacity_text, kCapacityTextCenterX, kCapacityBaseline,
-                kCapacityInk);
+                kGold);
   }
-  if (state.capacity_max > 0 && state.capacity > 0) {
+  if (state.capacity_max > 0 && !art.capacity_frames.empty()) {
     const double ratio = std::clamp(static_cast<double>(state.capacity) /
                                         static_cast<double>(state.capacity_max),
                                     0.0, 1.0);
-    const int fill_w = static_cast<int>(std::lround(kCapacityBarW * ratio * scale));
-    for (int row = 0; row < ps(9.0); ++row) {
-      for (int x = 0; x < fill_w; ++x) {
-        blend_pixel(canvas, width, height, px(kCapacityX + kCapacityFillX) + x,
-                    py(kCapacityY + kCapacityFillY) + row, kCapacityFill, 0.95);
-      }
+    // Inventory.as UpdateCapacity: gotoAndStop(size / max * totalFrames) on
+    // the 100-frame Download_ProgressBar timeline.
+    const int frame =
+        std::clamp(static_cast<int>(std::lround(ratio * 100.0)), 0,
+                   static_cast<int>(art.capacity_frames.size()) - 1);
+    const auto& bar = art.capacity_frames[static_cast<std::size_t>(frame)];
+    if (bar.valid()) {
+      blit_image(canvas, width, height, px(kCapacityFrameX), py(kCapacityFrameY),
+                 ps(bar.width), ps(bar.height), bar, 1.0);
     }
   }
 }

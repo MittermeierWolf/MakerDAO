@@ -79,6 +79,26 @@ also runs that baker.
   for the 3/4 view, and lights the character with a three-light studio rig
   (cool key from upper front-left, warm low bounce, dim opposite fill, low
   ambient) through `DrawItem::world_lit`.
+- **Exact gfx values from the extracted ActionScript** (facts in
+  `docs/reverse-engineering/phase-135-inventory-ui.md`, ffdec scratch
+  extraction of `inventory.gfx`):
+  - Capacity bar now uses the shipped `Download_ProgressBar` (sprite 790)
+    100-frame fill timeline: `bake_inventory_menu.py` bakes
+    `inventory_capacity_frame_00..99` (356x18 transparent strips, rendered
+    from a fresh unlinked movie because `link_imports` redirects sprite 790)
+    and the renderer picks `round(capacity/capacity_max * 100)` like
+    `Inventory.as` `gotoAndStop`, blitted at (547.3,628.15). The count text
+    is the gfx colour `#ceb874` (gold), not white.
+  - Money follows `ItemUtils.FormatMoneyString`: 100 copper = 1 silver,
+    100 silver = 1 gold; inline 22x24 coin icons (`ico_gold/silver/copper.dds`)
+    after each denomination, gold shown only when > 0, silver when > 0 and no
+    gold, copper always, space after gold/silver icons. Coin draws natural size
+    instead of the previous squished 15x15.
+  - Stack count uses `$BodyFont` 12 white (gfx StackSize markup) instead of 11.
+- **UI sounds.** Inventory hover transitions play `glo_gui/gui_rollover`
+  (tabs, close, arrows, rows, slots, sort, padlock); each real click plays
+  `glo_gui/gui_button1` (empty parchment clicks are silent); keyboard tab/row/
+  page changes play rollover, Enter (sort cycle) and Esc/I close play button1.
 - **Tests.** `native/tests/inventory_menu_tests.cpp` registered as
   `inventory-menu` (state sort/filter/selection/scroll/hit-test geometry).
 
@@ -139,12 +159,19 @@ also runs that baker.
   179) is not drawn and the Equipment page does not yet show their carried
   items separately from the shared list. Followers without `--party` fall back
   to the matching area creature row for their UTC template.
-- **Capacity fill** uses a proportional red bar on the 348x9 track
-  (`capacity/capacity_max`); the retail screenshot's 2/70 fill reads as a much
-  thinner sliver, so the exact ProgressBar fill mapping (mask/scale vs count) is
-  still open.
-- **List scrolling UI.** Wheel/PageUp/PageDown scroll works and the baked base
-  includes the scrollbar chrome, but the scrollbar thumb is not yet dynamic for
-  lists longer than 11 rows.
+- **Item / button tooltips.** The retail screen shows floating tooltips
+  (0.2 s delay; `tooltips.gfx` 9-slice `TooltipBackground` + HTML item text
+  composed from UTI/2DA stats/requirements/properties/material/runes, plus
+  simple LOC_CLOSE / LOC_CAPACITY hover tooltips). Our screen has none yet;
+  the facts and art sources are recorded in the phase-135 RE doc.
+- **List scrolling UI.** Wheel/PageUp/PageDown scroll works and the base hides
+  the scrollbar like the retail screen when the list fits, but the dynamic
+  scrollbar (sprite 259 shown with height = viewport, arrows/slider/thumb bound
+  to scroll position when the list overflows 11 rows) is not drawn yet.
+- **Companion approval bar** (`approvalBar` sprite 685, 130-frame timeline with
+  Anim_Rating) is not drawn; the VM's `GetFollowerApproval` /
+  `AdjustFollowerApproval` routines are stubs returning 0, so there is no
+  approval value to show yet.
 - `open_inventory` builds the party list once when opened; item actions
-  (equip/use/drop/transfer) are not implemented and money is read-only.
+  (equip/use/drop/transfer, double-click, item compare) are not implemented and
+  money is read-only.

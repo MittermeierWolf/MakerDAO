@@ -105,3 +105,77 @@ assets are baked under `native/build/menu/` (never committed).
   template resref (e.g. `bhn100cr_gilmore` -> "Ser Gilmore" TLK name) supplies
   the Equipment-page template. Player template `Equip_ItemList` primary weapon
   set is `SetNumber != 1` (set 1 lives in the same list).
+
+## inventory.gfx ActionScript (ffdec extraction, facts only)
+
+Extraction for RE (scratch only, never committed):
+`python native/tools/extract_gfx.py "<root>" inventory.gfx native/build/scratch/inv_extract/inventory.swf`
+then `java -jar native/build/scratch/tools/ffdec/ffdec.jar -export script native/build/scratch/inv_extract/scripts native/build/scratch/inv_extract/inventory.swf`
+(444 scripts; `__Packages/Inventory.as`, `ItemUtils.as`, `Behaviour/DisplayTooltip.as`,
+`SharedLibrary/{ItemEntry,Item,ScrollingWindow,Scrollbar,ApprovalBar,CharSelect,XpBar,PaperDoll}.as`,
+plus `item.gfx`-style default-package behaviour scripts). Facts read:
+
+- Root frame-24 names: `Money_mc` = sprite 465 `HTMLMoney` at (442,98), holding
+  `TextField` char 462 at +(122,6) (default markup `<p align="left"></p>`, Body
+  colour `#ceb874`) and shape 464 (`inventory_I1CF.dds` pouch, 29x28 at +92,0).
+  Money text is set from token `Party.Money.Total` with
+  `ItemUtils.FormatMoneyString`: 100 copper = 1 silver, 100 silver = 1 gold;
+  output is `<gold><ico_gold> <silver><ico_silver> <copper><ico_copper>` when
+  gold > 0, `<silver><ico_silver> <copper><ico_copper>` when gold = 0 and
+  silver > 0, else `<copper><ico_copper>`. Coin images are 22/23x24 atlas
+  crops (`ico_gold/silver/copper.dds`); a space separates denominations after
+  a coin image.
+- Capacity: `ProgressBar_mc` = root depth 26 sprite 796 at (545,624.15); its
+  child `Capacity_mc` is sprite 790 `Download_ProgressBar` at +(2.3,4.0), a
+  100-frame timeline (`ProgressBar_mask` shape 787 + fill shape 789 with
+  `inventory_I314.dds` + `CapacityNumber_mc` text at +(162.3,-3) TitleFont 12
+  `#ceb874`; border strip sprite 795 at +0,20). `Inventory.UpdateCapacity`
+  sets the text `<BackpackSize> / <BackpackMaxSize>` then
+  `gotoAndStop(size/max * totalFrames)` — the fill is the frame strip for the
+  rounded percentage (frame 2 = 7 px, 3 = 11 px, 4 = 14 px, 50 = 175 px,
+  99 = 345 px at 1080p stage scale), not a solid colour.
+- Item entry text markup: `ItemEntryText`/117 is `<p align="left"><font
+  face="Nogard" size="14" color="#392612" ...`; `ItemEntryMaterialText` 12
+  `#392612`; StackSize `$BodyFont` 12 white; headers `ItemHeader`-style
+  TitleFont 24 `#392612`; XP label TitleFont 14 `#ceb874`; CharSelect name
+  char 619 TitleFont 24 `#392612`. Colour constants
+  (`ColorDefines.as`): `TEXT_DEFAULT_LIGHT` 13547636 (0xCEB874),
+  `ITEM_TEXT_RED_ON_DARK` 13369344 (#CC0000), `ITEM_TEXT_GREEN_ON_DARK`
+  5635874 (#55FF22), `ITEM_TEXT_GREY` 10066329 (#999999), `ITEM_TEXT_GIFT`
+  16737023 (#FF62FF), `ITEM_TEXT_RED_ON_LIGHT` 10027008 (#990000),
+  `FAILED_REQUIREMENT_TEXT_RED_ON_DARK` 12255232 (#BB0000),
+  `TACTICS_TEXT_BEIGE` 14734481 (#E0D491).
+- Tooltips: item rows (`SharedLibrary/ItemEntry.as`) attach
+  `Behaviour.DisplayTooltip` with `TooltipType = TOOLTIP_TYPE_SIMPLE_FLOATING`
+  and `InitialDelay = 0.2` s; `DisplayTooltip` forwards `GUITooltips.*`
+  (HostAnchor/TooltipAnchor/HostX/Y/Width/Height/TooltipText + optional
+  Compare0/1) to the external `tooltips.gfx` movie (FloatingTooltip sprite 42:
+  TextField `ITemTooltipText` char 36 default
+  `<p align="left"><font face="$BodyFont" size="11" color="#ceb874"><b><i>…`
+  at (10,8) over 9-sliced `TooltipBackground` sprite 40 — texture
+  `Tooltips_I26.dds` 80x71, scale9 center rect 24.5,24.25..56.5,48.75; sprite
+  12 `ItemIconImage` 58x58; coin/money images in `tooltips.gfx`). Item tooltip
+  HTML is composed by `ItemUtils.SetupEquipableTooltip`: `<header>Name
+  (Material)</header>`, base item name (+handedness), long material type,
+  damaged/irremovable/indestructible red lines, requirements
+  (`ItemRequirements`), `ItemStatsList` from 2DA `item_stats_defines`
+  (label/strref/precision/showInUI), `ItemPropertiesList` from `item_properties`
+  (green/red colours), rune string, optional sell value. Also close/button tooltips:
+  CloseButton and Capacity_mc use `LOC_CLOSE` / `LOC_CAPACITY` simple tooltips.
+- Scrollbar (`SharedLibrary/ScrollingWindow.as`, `Scrollbar.as`):
+  `InventoryContents.Scrollbar_mc` (sprite 259 at +(365,0) = stage x 899) gets
+  height = Viewport height (`SetHeight`); up/down arrows step ScrollbarValue
+  ±10%, slider thumb binds to the scrollable YPosition; `MovieUtils.HideMovie`
+  when the value range is empty (list fits), which is why the reference
+  screenshot with 2 rows shows no scrollbar. Ours still draws no dynamic
+  scrollbar (base hides it; wheel/Page keys scroll).
+- Character select arrows/name updates via `GUI.SelectedChar.Name` token;
+  `charselctL_m`/`charselctR_m` live inside CharSelect sprite 658; weapon set
+  toggle button (`WeaponSetToggleButton`) has a simple tooltip LOC_SWAP_WEAPONS.
+- Approval bar (`approvalBar` sprite 685 at 123,554): 130-frame timeline with
+  `Anim_Rating` 100-frame sprites, `ApprovalText` and rating icons; driven by
+  the Followers approval VM routines (currently stubbed to 0 in our VM, so the
+  bar art is omitted on companion pages).
+- Closes: root CloseButton sprite 803 (27x27) dispatches
+  `GUI.HideFullScreenGUI`; open/close book sounds ST_OPEN_BOOK / ST_CLOSE_BOOK,
+  container variant ST_OPEN_CONTAINER.

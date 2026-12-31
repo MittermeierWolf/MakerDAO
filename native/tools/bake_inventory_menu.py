@@ -27,6 +27,8 @@ templates:
   inventory_slot_bg                 80x80 bare equipment slot background
   inventory_icon_frame              36x36 item-row icon frame (inventory_I4E)
   inventory_capacity_fill           348x9 progress-bar fill gradient
+  inventory_capacity_frame_00..99   356x18 Download_ProgressBar fill strips;
+                                    Inventory.as picks gotoAndStop(percent*100)
   inventory_lock_icon               36x56 reconstructed paper-doll keyhole
                                     indicator (anchor = stage 362,530)
   inventory_base.png                preview on a dark backdrop
@@ -402,6 +404,21 @@ def main(argv: list[str] | None = None) -> int:
     if fill_crop is not None:
         save("inventory_capacity_fill", fill_crop[0], fill_crop[1], fill_crop[2],
              "inventory.gfx ProgressBar fill (inventory_I314.dds)")
+    # Capacity bar: root depth 26 ProgressBar_mc wraps Download_ProgressBar
+    # (sprite 790), a 100-frame fill animation; Inventory.as UpdateCapacity
+    # does gotoAndStop(BackpackSize / BackpackMaxSize * totalFrames).  Bake the
+    # transparent filled strips for every frame so the renderer picks the same
+    # frame the retail screen shows.
+    progress_movie = parse_movie(manager.read_resolution(manager.resolve("inventory.gfx")))
+    neutralize_chroma(progress_movie)
+    progress = progress_movie.sprites[790]
+    for frame in range(len(progress.frames)):
+        write_rgba(out_dir / f"inventory_capacity_frame_{frame:02d}",
+                   render_sprite(progress_movie, loader, 790, 356, 18,
+                                 overrides={790: frame}),
+                   356, 18)
+    print(f"baked inventory_capacity_frame_00..{len(progress.frames) - 1:02d}.rgba "
+          "356x18 from inventory.gfx Download_ProgressBar")
     lock_rgba, lock_w, lock_h = make_lock_icon()
     save("inventory_lock_icon", lock_rgba, lock_w, lock_h,
          "reconstructed paper-doll keyhole indicator")

@@ -154,6 +154,9 @@ struct InventoryMenuArt {
   InventoryMenuImage icon_frame;
   InventoryMenuImage slot_bg;
   InventoryMenuImage lock_icon;
+  /// Download_ProgressBar frames 0..99: capacity bar fill strips (ratio picks
+  /// the frame like Inventory.as gotoAndStop).
+  std::vector<InventoryMenuImage> capacity_frames;
   void load(const std::filesystem::path& directory);
 };
 
