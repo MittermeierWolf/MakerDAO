@@ -35,6 +35,11 @@ struct BackgroundRow {
   std::string area;
   std::string waypoint;
   std::string default_template;
+  /// Default given-name strrefs for male / female, and the surname strref
+  /// (columns 10010..10012 of the table).
+  std::uint32_t default_name_male = 0;
+  std::uint32_t default_name_female = 0;
+  std::uint32_t surname = 0;
 };
 
 /// One row of ``background_names.gda``: the localized name strref per race.

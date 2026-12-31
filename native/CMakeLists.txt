@@ -99,6 +99,7 @@ endfunction()
 add_library(dao_core STATIC
   src/content/campaign.cpp
   src/content/catalog.cpp
+  src/content/chargen.cpp
   src/content/origins.cpp
   src/content/container.cpp
   src/content/resource_index.cpp
@@ -126,6 +127,7 @@ add_library(dao_core STATIC
   src/render/dds.cpp
   src/render/placement.cpp
   src/render/render.cpp
+  src/ui/chargen_menu.cpp
   src/ui/font_face.cpp
   src/ui/game_menu.cpp
   src/ui/inventory_menu.cpp
@@ -315,6 +317,7 @@ dao_add_tool(dao-runtime)
 dao_add_tool(dao-dialog-walk)
 dao_add_tool(dao-trigger-run)
 dao_add_tool(dao-script-run)
+dao_add_tool(dao-chargen-shot)
 dao_add_tool(dao-script-ldf)
 dao_add_tool(dao-ncs-scan)
 dao_add_tool(dao-talk-table)
@@ -465,6 +468,7 @@ if(DAO_BUILD_TESTS)
   dao_add_test(savegame)
   dao_add_test(save-menu)
   dao_add_test(options-menu)
+  dao_add_test(chargen-menu)
   dao_add_test(title-screen)
   dao_add_test(script-ldf)
   dao_add_test(ncs)

@@ -1,0 +1,224 @@
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "dao/content/chargen.hpp"
+#include "dao/content/resource_manager.hpp"
+#include "dao/content/talk_table.hpp"
+#include "dao/ui/chargen_menu.hpp"
+
+namespace {
+
+bool write_bmp(const std::string& path, int width, int height, const std::vector<std::uint8_t>& rgba) {
+  if (width <= 0 || height <= 0 || rgba.size() < static_cast<std::size_t>(width) * height * 4) {
+    return false;
+  }
+  const int row_bytes = width * 3;
+  const int padding = (4 - (row_bytes % 4)) % 4;
+  const int data_size = (row_bytes + padding) * height;
+  const int file_size = 54 + data_size;
+  std::ofstream out(path, std::ios::binary);
+  if (!out) {
+    return false;
+  }
+  std::uint8_t header[54] = {};
+  header[0] = 'B';
+  header[1] = 'M';
+  header[2] = static_cast<std::uint8_t>(file_size & 0xff);
+  header[3] = static_cast<std::uint8_t>((file_size >> 8) & 0xff);
+  header[4] = static_cast<std::uint8_t>((file_size >> 16) & 0xff);
+  header[5] = static_cast<std::uint8_t>((file_size >> 24) & 0xff);
+  header[10] = 54;
+  header[14] = 40;
+  header[18] = static_cast<std::uint8_t>(width & 0xff);
+  header[19] = static_cast<std::uint8_t>((width >> 8) & 0xff);
+  header[20] = static_cast<std::uint8_t>((width >> 16) & 0xff);
+  header[21] = static_cast<std::uint8_t>((width >> 24) & 0xff);
+  header[22] = static_cast<std::uint8_t>(height & 0xff);
+  header[23] = static_cast<std::uint8_t>((height >> 8) & 0xff);
+  header[24] = static_cast<std::uint8_t>((height >> 16) & 0xff);
+  header[25] = static_cast<std::uint8_t>((height >> 24) & 0xff);
+  header[26] = 1;
+  header[28] = 24;
+  header[34] = static_cast<std::uint8_t>(data_size & 0xff);
+  header[35] = static_cast<std::uint8_t>((data_size >> 8) & 0xff);
+  header[36] = static_cast<std::uint8_t>((data_size >> 16) & 0xff);
+  header[37] = static_cast<std::uint8_t>((data_size >> 24) & 0xff);
+  out.write(reinterpret_cast<const char*>(header), 54);
+  std::vector<std::uint8_t> row(row_bytes + padding, 0);
+  for (int y = height - 1; y >= 0; --y) {
+    for (int x = 0; x < width; ++x) {
+      const auto* p = &rgba[static_cast<std::size_t>((y * width + x) * 4)];
+      row[static_cast<std::size_t>(x) * 3] = p[2];
+      row[static_cast<std::size_t>(x) * 3 + 1] = p[1];
+      row[static_cast<std::size_t>(x) * 3 + 2] = p[0];
+    }
+    out.write(reinterpret_cast<const char*>(row.data()), row_bytes + padding);
+  }
+  return static_cast<bool>(out);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 3) {
+    std::fprintf(stderr, "usage: dao-chargen-shot <root> <out_dir> [art_dir]\n");
+    return 2;
+  }
+  const std::filesystem::path root = argv[1];
+  const std::filesystem::path out_dir = argv[2];
+  const std::filesystem::path art_dir =
+      argc >= 4 ? std::filesystem::path(argv[3]) : (root / ".." / "menu");
+  std::filesystem::create_directories(out_dir);
+
+  std::vector<dao::content::TalkTable> tables;
+  for (const auto& candidate :
+       {root / "packages" / "core" / "data" / "talktables" / "core_en-us.tlk",
+        root / "modules" / "single player" / "data" / "talktables" /
+            "singleplayer_en-us.tlk"}) {
+    if (std::filesystem::is_regular_file(candidate)) {
+      tables.push_back(dao::content::read_talk_table(candidate));
+    }
+  }
+  const auto lookup = [&](std::uint32_t strref, std::string_view fallback) {
+    for (const auto& table : tables) {
+      if (const auto text = table.lookup(strref)) {
+        std::string cleaned = *text;
+        while (!cleaned.empty() &&
+               (cleaned.back() == '\0' || cleaned.back() == '\r' || cleaned.back() == '\n')) {
+          cleaned.pop_back();
+        }
+        if (!cleaned.empty()) {
+          return cleaned;
+        }
+      }
+    }
+    return std::string(fallback);
+  };
+
+  dao::content::ResourceManager manager(root);
+  auto data = dao::content::load_chargen_data(manager, lookup);
+  std::printf("data: %zu genders, %zu races, %zu classes, %zu backgrounds, %zu abilities\n",
+              data.genders.size(), data.races.size(), data.classes.size(),
+              data.backgrounds.size(), data.abilities.size());
+  for (const auto& c : data.classes) {
+    std::printf("class %d: %s (%s) str %.0f dex %.0f will %.0f mag %.0f int %.0f con %.0f\n", c.id,
+                c.display_name.c_str(), c.chargen_label.c_str(), c.adjust.strength,
+                c.adjust.dexterity, c.adjust.willpower, c.adjust.magic, c.adjust.cunning,
+                c.adjust.constitution);
+  }
+  for (const auto& r : data.races) {
+    std::printf("race %d: %s icons %s/%s\n", r.id, r.name.c_str(), r.icon_male.c_str(),
+                r.icon_female.c_str());
+  }
+  for (const auto& a : data.attributes) {
+    std::printf("attr %d: %s (%s)\n", a.id, a.name.c_str(), a.label.c_str());
+  }
+
+  dao::ui::ChargenMenu menu;
+  menu.set_data(std::move(data));
+  if (!menu.load_art(art_dir)) {
+    std::fprintf(stderr, "failed to load chargen art from %s\n", art_dir.string().c_str());
+    return 1;
+  }
+
+  int shot_index = 0;
+  auto shot = [&](const char* name) {
+    std::vector<std::uint8_t> frame;
+    menu.compose_frame(frame, 1024, 768, 1.0);
+    char filename[256];
+    std::snprintf(filename, sizeof(filename), "%s/%02d_%s.bmp", out_dir.string().c_str(),
+                  shot_index++, name);
+    write_bmp(filename, 1024, 768, frame);
+    std::printf("wrote %s\n", filename);
+  };
+
+  shot("race_initial");
+  // Choose Warrior (row 2, col 0) then Human Noble (row 3, index of Noble).
+  menu.click(525 + 28, 319 + 28);
+  std::printf("after warrior: class=%d background=%d next=%d\n", menu.selected_class(),
+              menu.selected_background(), menu.next_enabled());
+  menu.click(525 + 79 * 1 + 28, 422 + 28);
+  std::printf("after bg: class=%d background=%d next=%d\n", menu.selected_class(),
+              menu.selected_background(), menu.next_enabled());
+  shot("race_selected");
+
+  menu.click(779, 735);
+  std::printf("screen=%d name=%s\n", static_cast<int>(menu.screen()), menu.character_name().c_str());
+  shot("appearance");
+
+  menu.click(779, 735);
+  shot("attributes_initial");
+  // Spend five points on Strength.
+  for (int i = 0; i < 5; ++i) {
+    menu.click(605 + 188, 154 + 6 + 14);
+  }
+  std::printf("attrs: str=%d dex=%d remaining=%d next=%d\n", menu.attribute_total(1),
+              menu.attribute_total(2), menu.attribute_points_remaining(), menu.next_enabled());
+  shot("attributes_spent");
+
+  menu.click(779, 735);
+  shot("skills_initial");
+  const auto skill_groups = menu.ability_groups();
+  std::printf("skills accepted=%d, first cells=%zu\n", menu.skill_points_remaining(),
+              skill_groups[0].cells.size());
+  // Buy the first available skill.
+  for (const auto& cell : skill_groups[0].cells) {
+    if (cell.available) {
+      const double cx = 419 + 11 + cell.column * 66 + 21;
+      const double cy = 162 + 37 + cell.chain_row * 62 + 8 + 21;
+      menu.click(cx, cy);
+      std::printf("bought skill %d at %.0f,%.0f (remaining %d)\n", cell.ability_id, cx, cy,
+                  menu.skill_points_remaining());
+      break;
+    }
+  }
+  shot("skills_spent");
+
+  menu.click(779, 735);
+  shot("talents_initial");
+  const auto talent_groups = menu.ability_groups();
+  std::printf("talents points=%d groups=%zu first cells=%zu\n", menu.talent_points_remaining(),
+              talent_groups[1].cells.size(), 0);
+  for (int round = 0; round < 2; ++round) {
+    bool bought = false;
+    for (const auto& cell : menu.ability_groups()[1].cells) {
+      if (cell.available) {
+        // Determine group y offset from the order of groups reported by the
+        // public view; use the first group so this works for the default
+        // warrior (Warrior group first).
+        const double cx = 419 + 11 + cell.column * 66 + 21;
+        const double cy = 162 + 37 + cell.chain_row * 62 + 8 + 21;
+        menu.click(cx, cy);
+        std::printf("bought talent %d round %d remaining=%d\n", cell.ability_id, round,
+                    menu.talent_points_remaining());
+        bought = true;
+        break;
+      }
+    }
+    if (!bought) {
+      break;
+    }
+  }
+  shot("talents_spent");
+
+  menu.click(779, 735);  // Play
+  std::printf("difficulty open=%d picker=%d\n", menu.difficulty_open(), menu.difficulty_picker_open());
+  shot("difficulty");
+  menu.click(512, 365);  // open picker
+  shot("difficulty_picker");
+  menu.click(512, 365 + 31 + 26);  // second entry (Normal)
+  shot("difficulty_chosen");
+  menu.click(397, 443);  // OK
+  std::printf("start_pending=%d name=%s\n", menu.start_pending(), menu.character_name().c_str());
+  dao::ui::ChargenSelection selection;
+  menu.take_selection(selection);
+  std::printf("selection: race=%d class=%d bg=%d gender=%d diff=%d learned=%zu\n", selection.race_id,
+              selection.class_id, selection.background_id, selection.gender_id,
+              selection.difficulty_id, selection.learned_abilities.size());
+  return 0;
+}

@@ -281,6 +281,7 @@ PYTHONPATH=src python3 native/tools/menu_shell.py        "<root>" start.png  # a
 PYTHONPATH=src python3 native/tools/bake_menu.py        "<root>" native/build/menu/title  # title/pause/save/loading/journal/inventory art
 PYTHONPATH=src python3 native/tools/bake_journal_menu.py "<root>" native/build/menu  # journal.gfx UI art only
 PYTHONPATH=src python3 native/tools/bake_inventory_menu.py "<root>" native/build/menu  # inventory.gfx UI art only
+PYTHONPATH=src python3 native/tools/bake_chargen_menu.py   "<root>" native/build/menu  # chargen.gfx chrome + 439 icons
 PYTHONPATH=src python3 native/tools/bake_hud.py          "<root>" native/build/menu  # main HUD portraits/navbar/minimap art
 PYTHONPATH=src python3 native/tools/check_gfx_shapes.py  "<root>"   # shape harness
 ```
@@ -307,6 +308,20 @@ the debug text HUD.  Click portrait rings to switch the controlled member
 (F1–F4 also work), click Journal/Main Menu in the top bar to open those
 screens, and click the minimap zoom button to cycle the map window; details in
 `docs/native/phase-109-main-hud.md`.
+
+Character Generation: New Game opens the native chargen screens (when
+`chargen_base_*.rgba` / `chargen_icon_*` exist under `native/build/menu`; the old
+origin picker remains as fallback). Mouse and keyboard drive Gender/Race/Class/
+Background, Appearance shell/name edit, Attributes, Skills, Spells/Talents and the
+difficulty dialog; Play starts the matching origin. Tables load from
+`gender/race_base/raceicons/cla_data/backgrounds/background_names/background_desc/
+background_icons/properties/difficulty/guitypes/abi_base/background_defaults.gda` via
+`dao::content::load_chargen_data`. `native/build/dao-chargen-shot "<root>" <out_dir>
+native/build/menu` renders every screen to BMP and prints the loaded table counts for
+inspecting data without the shell; details and known gaps in
+`docs/native/phase-136-chargen-ui.md` and
+`docs/reverse-engineering/phase-136-chargen-ui.md`. `src/dao_port/gfx.py::_draw_display`
+accepts an optional `hidden_chars` set of character ids for bake placeholder removal.
 
 The first executable prototype is the content catalog in
 `src/dao_port/content_catalog.py`. It reads local manifests without running the

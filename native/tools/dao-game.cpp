@@ -15,11 +15,13 @@
 #include "dao/render/render.hpp"
 #include "dao/render/vulkan.hpp"
 #include "dao/runtime/area_view.hpp"
+#include "dao/content/chargen.hpp"
 #include "dao/content/origins.hpp"
 #include "dao/content/savegame.hpp"
 #include "dao/content/talk_table.hpp"
 #include "dao/platform/platform.hpp"
 #include "dao/platform/video_mode.hpp"
+#include "dao/ui/chargen_menu.hpp"
 #include "dao/ui/font5x7.hpp"
 #include "dao/ui/font_face.hpp"
 #include "dao/ui/options_menu.hpp"
@@ -160,7 +162,7 @@ constexpr OriginSeed kOriginSeeds[] = {
   return {};
 }
 
-enum class Screen { Menu, Origins, SaveSelect, Options };
+enum class Screen { Menu, Origins, Chargen, SaveSelect, Options };
 
 /// Localized labels for the save/load screen, read from the shipped talk
 /// tables (never invented).  Core labels live in core_en-us.tlk; module
@@ -1267,6 +1269,8 @@ int main(int argc, char** argv) {
   MenuStrings menu_strings;
   menu_strings.load(root);
   std::vector<Origin> origins;
+  dao::ui::ChargenMenu chargen_menu;
+  bool chargen_ready = false;
   try {
     const dao::content::ResourceManager manager(root);
     std::vector<dao::content::OriginLoadRequest> requests;
@@ -1296,6 +1300,23 @@ int main(int argc, char** argv) {
                   origin.name.c_str(), origin.area.c_str(), origin.player.c_str(),
                   origin.player_morph.c_str());
       origins.push_back(std::move(origin));
+    }
+    try {
+      auto chargen_data = dao::content::load_chargen_data(
+          manager, [&menu_strings](std::uint32_t strref, std::string_view fallback) {
+            return menu_strings.lookup(strref, fallback);
+          });
+      chargen_menu.set_data(std::move(chargen_data));
+      chargen_ready = chargen_menu.load_art(menu_prefix.parent_path());
+      if (!chargen_ready) {
+        std::fprintf(stderr,
+                     "dao-game: character generation art missing in %s (run "
+                     "bake_chargen_menu.py); falling back to the origin picker\n",
+                     menu_prefix.parent_path().string().c_str());
+      }
+    } catch (const std::exception& error) {
+      std::fprintf(stderr, "dao-game: cannot load character generation data: %s\n",
+                   error.what());
     }
   } catch (const std::exception& error) {
     std::fprintf(stderr, "dao-game: cannot load origins from game data: %s\n", error.what());
@@ -1680,9 +1701,19 @@ int main(int argc, char** argv) {
   std::vector<std::uint8_t> menu_backdrop;
   std::vector<dao::ui::DisplayQuad> options_quads;
   std::vector<dao::ui::DisplayQuad> options_frame_quads;
+  std::vector<dao::ui::DisplayQuad> chargen_quads;
   std::vector<dao::ui::DisplayQuad> save_frame_quads;
   dao::render::Texture save_stage_texture;
   dao::render::Texture veil_texture;
+  struct ChargenOverlayCache {
+    bool valid = false;
+    int width = 0;
+    int height = 0;
+    double scale = 0.0;
+    std::uint64_t revision = 0;
+    dao::render::Texture texture;
+  };
+  ChargenOverlayCache chargen_overlay_cache;
   struct OptionsOverlayCache {
     bool valid = false;
     int width = 0;
@@ -1890,6 +1921,69 @@ int main(int argc, char** argv) {
   std::string launch_morph;
   std::string launch_save;
   std::string launch_character;
+  const auto launch_from_chargen = [&]() -> bool {
+    dao::ui::ChargenSelection selection;
+    if (!chargen_menu.take_selection(selection)) {
+      return false;
+    }
+    int origin_index = -1;
+    const int seed_count = static_cast<int>(sizeof(kOriginSeeds) / sizeof(kOriginSeeds[0]));
+    for (int i = 0; i < seed_count && i < static_cast<int>(origins.size()); ++i) {
+      if (kOriginSeeds[i].race == selection.race_id &&
+          kOriginSeeds[i].background == selection.background_id) {
+        origin_index = i;
+        break;
+      }
+    }
+    if (origin_index < 0 && selection.race_id == 2 && selection.background_id == 4) {
+      // Elf mage shares the mage seed's tower opening (no separate seed row).
+      for (int i = 0; i < seed_count && i < static_cast<int>(origins.size()); ++i) {
+        if (kOriginSeeds[i].race == 3 && kOriginSeeds[i].background == 4) {
+          origin_index = i;
+          break;
+        }
+      }
+    }
+    if (origin_index < 0 || origin_index >= static_cast<int>(origins.size())) {
+      origin_index = 0;
+    }
+    const auto& origin = origins[static_cast<std::size_t>(origin_index)];
+    const std::string race_token = dao::content::origin_race_token(selection.race_id);
+    const std::string gender_suffix = selection.gender_id == 2 ? "f" : "m";
+    const std::string player_template =
+        race_token.empty() ? origin.player
+                           : ("player_placeholder_" + race_token + "_" + gender_suffix);
+    area = origin.area;
+    player = player_template;
+    player_morph = origin.player_morph;
+    launch_area = origin.area;
+    launch_player = player;
+    launch_morph = origin.player_morph;
+    launch_character = allocate_character_folder();
+    launch_save.clear();
+    launch_requested = true;
+    running = false;
+    chargen_menu.consume_start();
+    SDL_StopTextInput();
+    std::printf("dao-game: Chargen -> %s (race %d class %d origin %d, template %s, name %s)\n",
+                origin.area.c_str(), selection.race_id, selection.class_id,
+                static_cast<int>(selection.background_id), player_template.c_str(),
+                selection.name.c_str());
+    std::fflush(stdout);
+    return true;
+  };
+  const auto finish_chargen_action = [&]() {
+    if (chargen_menu.start_pending()) {
+      launch_from_chargen();
+    } else if (chargen_menu.back_pending()) {
+      chargen_menu.consume_back();
+      screen = Screen::Menu;
+      SDL_StopTextInput();
+      dirty = true;
+      std::printf("dao-game: Character Generation cancelled\n");
+      std::fflush(stdout);
+    }
+  };
   dao::ui::SaveMenuState save_state;
   if (documents_dir.empty()) {
     const char* env_documents = std::getenv("DAO_DOCUMENTS");
@@ -2190,6 +2284,67 @@ int main(int argc, char** argv) {
     options_frame_quads.insert(options_frame_quads.end(), options_quads.begin(),
                                options_quads.end());
   };
+  const auto build_chargen_gpu_quads = [&]() {
+    chargen_quads.clear();
+    const double stage_scale = std::min(width / 1920.0, height / 1080.0);
+    const int stage_x =
+        static_cast<int>(std::lround((width - 1024.0 * stage_scale) / 2.0));
+    const int stage_y =
+        static_cast<int>(std::lround((height - 768.0 * stage_scale) / 2.0));
+    const int stage_w = std::max(1, static_cast<int>(std::lround(1024.0 * stage_scale)));
+    const int stage_h = std::max(1, static_cast<int>(std::lround(768.0 * stage_scale)));
+    const auto add_stage_quad = [&](const dao::render::Texture* texture) {
+      if (texture == nullptr) return;
+      dao::ui::DisplayQuad quad;
+      quad.texture = texture;
+      quad.corners[0][0] = static_cast<float>(stage_x);
+      quad.corners[0][1] = static_cast<float>(stage_y);
+      quad.corners[1][0] = static_cast<float>(stage_x + stage_w);
+      quad.corners[1][1] = static_cast<float>(stage_y);
+      quad.corners[2][0] = static_cast<float>(stage_x);
+      quad.corners[2][1] = static_cast<float>(stage_y + stage_h);
+      quad.corners[3][0] = static_cast<float>(stage_x + stage_w);
+      quad.corners[3][1] = static_cast<float>(stage_y + stage_h);
+      quad.tint[0] = 1.0F;
+      quad.tint[1] = 1.0F;
+      quad.tint[2] = 1.0F;
+      quad.alpha = 1.0F;
+      chargen_quads.push_back(quad);
+    };
+    add_stage_quad(chargen_menu.base_texture(chargen_menu.screen()));
+    const std::size_t layer_bytes = static_cast<std::size_t>(stage_w) * stage_h * 4;
+    if (!chargen_overlay_cache.valid || chargen_overlay_cache.width != stage_w ||
+        chargen_overlay_cache.height != stage_h ||
+        chargen_overlay_cache.revision != chargen_menu.revision() ||
+        std::abs(chargen_overlay_cache.scale - stage_scale) > 1e-6) {
+      chargen_overlay_cache.width = stage_w;
+      chargen_overlay_cache.height = stage_h;
+      chargen_overlay_cache.scale = stage_scale;
+      chargen_overlay_cache.revision = chargen_menu.revision();
+      if (chargen_overlay_cache.texture.width != stage_w ||
+          chargen_overlay_cache.texture.height != stage_h ||
+          chargen_overlay_cache.texture.rgba.size() != layer_bytes) {
+        chargen_overlay_cache.texture.width = stage_w;
+        chargen_overlay_cache.texture.height = stage_h;
+        chargen_overlay_cache.texture.mipmaps = false;
+        chargen_overlay_cache.texture.rgba.resize(layer_bytes);
+      }
+      chargen_menu.render_overlay(chargen_overlay_cache.texture.rgba, stage_w, stage_h,
+                                  stage_scale);
+      ++chargen_overlay_cache.texture.revision;
+      chargen_overlay_cache.valid = true;
+    }
+    add_stage_quad(&chargen_overlay_cache.texture);
+  };
+  const auto render_chargen_screen = [&]() {
+    ensure_save_surface();
+    const double stage_scale = std::min(width / 1920.0, height / 1080.0);
+    chargen_menu.compose_frame(save_canvas, width, height, std::max(0.01, stage_scale));
+    if (renderer != nullptr) {
+      SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
+      SDL_RenderSetLogicalSize(renderer, width, height);
+    }
+  };
   const auto update_save_stage_texture = [&]() {
     const double stage_scale = std::min(width / 1920.0, height / 1080.0);
     const int stage_w = std::max(1, static_cast<int>(std::lround(1024.0 * stage_scale)));
@@ -2471,12 +2626,21 @@ int main(int argc, char** argv) {
         running = false;
         return;
       }
-      // New Game is the origin choice, not a jump into a fixed area.
-      screen = Screen::Origins;
-      origin = 0;
-      dirty = true;
-      std::printf("dao-game: choose an origin (1-%d), Enter starts, Esc goes back\n",
-                  origin_count);
+      // New Game opens character generation when its baked art is present;
+      // otherwise fall back to the lightweight origin picker.
+      if (chargen_ready) {
+        chargen_menu.reset();
+        screen = Screen::Chargen;
+        SDL_StartTextInput();
+        dirty = true;
+        std::printf("dao-game: Character Generation\n");
+      } else {
+        screen = Screen::Origins;
+        origin = 0;
+        dirty = true;
+        std::printf("dao-game: choose an origin (1-%d), Enter starts, Esc goes back\n",
+                    origin_count);
+      }
       std::fflush(stdout);
     } else if (row.clip == "QuitButton") {
       running = false;
@@ -2677,6 +2841,7 @@ int main(int argc, char** argv) {
       // main menu and rediscover saves for the Load Game row.
       running = true;
       screen = Screen::Menu;
+      SDL_StopTextInput();
       origin = 0;
       focus = 0;
       for (std::size_t index = 0; index < menu.rows.size(); ++index) {
@@ -2772,9 +2937,54 @@ int main(int argc, char** argv) {
     while (SDL_PollEvent(&event) != 0) {
       if (event.type == SDL_QUIT) {
         running = false;
+      } else if (event.type == SDL_TEXTINPUT && screen == Screen::Chargen) {
+        const std::uint64_t before = chargen_menu.revision();
+        chargen_menu.text_input(event.text.text);
+        if (chargen_menu.revision() != before) {
+          dirty = true;
+        }
       } else if (event.type == SDL_KEYDOWN) {
         // Wayland can deliver keysym 0 for character keys; see dao/input/keyboard.hpp.
         const SDL_Keycode key = dao::input::effective_key(event.key);
+        if (screen == Screen::Chargen) {
+          const std::uint64_t before = chargen_menu.revision();
+          switch (key) {
+            case SDLK_LEFT:
+            case SDLK_a:
+              chargen_menu.key_left();
+              break;
+            case SDLK_RIGHT:
+            case SDLK_d:
+              chargen_menu.key_right();
+              break;
+            case SDLK_UP:
+            case SDLK_w:
+              chargen_menu.key_up();
+              break;
+            case SDLK_DOWN:
+            case SDLK_s:
+              chargen_menu.key_down();
+              break;
+            case SDLK_RETURN:
+            case SDLK_KP_ENTER:
+            case SDLK_SPACE:
+              chargen_menu.key_enter();
+              break;
+            case SDLK_ESCAPE:
+              chargen_menu.key_escape();
+              break;
+            case SDLK_BACKSPACE:
+              chargen_menu.key_backspace();
+              break;
+            default:
+              break;
+          }
+          if (chargen_menu.revision() != before) {
+            dirty = true;
+          }
+          finish_chargen_action();
+          continue;
+        }
         if (screen == Screen::Options) {
           auto& options = options_state;
           if (!options.keyboard_nav) {
@@ -3107,6 +3317,39 @@ int main(int argc, char** argv) {
             }
           }
         }
+      } else if (event.type == SDL_MOUSEMOTION && screen == Screen::Chargen) {
+        double sx = 0.0;
+        double sy = 0.0;
+        if (options_stage_from_window(event.motion.x, event.motion.y, sx, sy)) {
+          const std::uint64_t before = chargen_menu.revision();
+          chargen_menu.pointer_move(sx, sy);
+          if (chargen_menu.revision() != before) {
+            dirty = true;
+          }
+        }
+      } else if (event.type == SDL_MOUSEBUTTONDOWN &&
+                 event.button.button == SDL_BUTTON_LEFT && screen == Screen::Chargen) {
+        double sx = 0.0;
+        double sy = 0.0;
+        if (options_stage_from_window(event.button.x, event.button.y, sx, sy)) {
+          const std::uint64_t before = chargen_menu.revision();
+          chargen_menu.pointer_move(sx, sy);
+          chargen_menu.click(sx, sy);
+          if (chargen_menu.revision() != before) {
+            dirty = true;
+          }
+          finish_chargen_action();
+        }
+      } else if (event.type == SDL_MOUSEWHEEL && screen == Screen::Chargen) {
+        const std::uint64_t before = chargen_menu.revision();
+        if (event.wheel.y > 0) {
+          chargen_menu.key_up();
+        } else if (event.wheel.y < 0) {
+          chargen_menu.key_down();
+        }
+        if (chargen_menu.revision() != before) {
+          dirty = true;
+        }
       } else if (event.type == SDL_MOUSEMOTION && screen == Screen::Options) {
         double sx = 0.0;
         double sy = 0.0;
@@ -3239,7 +3482,13 @@ int main(int argc, char** argv) {
       }
     }
     if (dirty) {
-      if (screen == Screen::SaveSelect) {
+      if (screen == Screen::Chargen) {
+        if (use_vulkan_menu && menu_overlay.ready()) {
+          build_chargen_gpu_quads();
+        } else {
+          render_chargen_screen();
+        }
+      } else if (screen == Screen::SaveSelect) {
         if (use_vulkan_menu && menu_overlay.ready()) {
           update_save_stage_texture();
         } else {
@@ -3292,6 +3541,10 @@ int main(int argc, char** argv) {
         SDL_RenderCopy(renderer, save_texture, nullptr, &destination);
         SDL_RenderPresent(renderer);
       }
+    } else if (screen == Screen::Chargen && use_vulkan_menu && menu_overlay.ready()) {
+      build_chargen_gpu_quads();
+      menu_overlay.set_aspect_override(static_cast<float>(width) / height);
+      menu_overlay.present_quads(window, chargen_quads, width, height, true);
     } else if (screen == Screen::SaveSelect && use_vulkan_menu && menu_overlay.ready()) {
       build_save_frame_quads();
       menu_overlay.set_aspect_override(static_cast<float>(width) / height);
@@ -3365,6 +3618,13 @@ int main(int argc, char** argv) {
     if (screen == Screen::Menu) {
       title.build_frame(0.0, width, height);
       title.compose_cpu(save_canvas, width, height);
+    } else if (screen == Screen::Chargen) {
+      if (use_vulkan_menu && menu_overlay.ready()) {
+        build_chargen_gpu_quads();
+        compose_display_quads(chargen_quads, save_canvas, width, height);
+      } else {
+        render_chargen_screen();
+      }
     } else if (screen == Screen::SaveSelect) {
       if (use_vulkan_menu && menu_overlay.ready()) {
         update_save_stage_texture();
@@ -3383,12 +3643,14 @@ int main(int argc, char** argv) {
     }
     if (write_bmp(save_canvas.data(), width, height, shot)) {
       std::printf("dao-game: wrote %s (screen %s)\n", shot.c_str(),
-                  screen == Screen::SaveSelect
-                      ? "save-select"
-                      : (screen == Screen::Options
-                             ? "options"
-                             : (focus < menu.rows.size() ? menu.rows[focus].text.c_str()
-                                                         : "title")));
+                  screen == Screen::Chargen
+                      ? "chargen"
+                      : (screen == Screen::SaveSelect
+                             ? "save-select"
+                             : (screen == Screen::Options
+                                    ? "options"
+                                    : (focus < menu.rows.size() ? menu.rows[focus].text.c_str()
+                                                                : "title"))));
     }
   }
 

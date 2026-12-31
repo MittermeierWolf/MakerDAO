@@ -159,6 +159,12 @@ constexpr std::uint32_t kMaxGdaElements = 1'000'000;
     row.area = text_or_empty(*structure, kDefaultArea);
     row.waypoint = text_or_empty(*structure, kDefaultWaypoint);
     row.default_template = text_or_empty(*structure, kDefaultTemplate);
+    row.default_name_male = static_cast<std::uint32_t>(
+        std::max<std::int64_t>(0, integer_or_zero(*structure, 10010)));
+    row.default_name_female = static_cast<std::uint32_t>(
+        std::max<std::int64_t>(0, integer_or_zero(*structure, 10011)));
+    row.surname =
+        static_cast<std::uint32_t>(std::max<std::int64_t>(0, integer_or_zero(*structure, 10012)));
     result.push_back(std::move(row));
   }
   if (result.empty()) {

@@ -1660,6 +1660,7 @@ def _draw_display(
     layout: dict[str, str] | None = None,
     blend_overrides: dict[str, str] | None = None,
     parent_blend: str = "",
+    hidden_chars: set[int] | None = None,
 ) -> None:
     if depth > 24:
         return
@@ -1668,6 +1669,8 @@ def _draw_display(
         if d <= skip_until:
             continue
         if hidden and placement.name in hidden:
+            continue
+        if hidden_chars and placement.character in hidden_chars:
             continue
         if only_under and placement.name in only_under:
             if only_under[placement.name] not in names:
@@ -1680,7 +1683,7 @@ def _draw_display(
                 temp = bytearray(canvas)
                 _draw_display(movie, group, matrix, temp, width, height, depth, image_loader,
                               frame_overrides, labels, names, hidden, opacity, alpha_overrides,
-                              only_under, dimmed, focus, parent_blend=parent_blend)
+                              only_under, dimmed, focus, parent_blend=parent_blend, hidden_chars=hidden_chars)
                 mask_canvas = bytearray(width * height * 4)
                 _draw_display(movie, {d: replace(placement, clip_depth=0)}, matrix, mask_canvas,
                               width, height, depth, image_loader, frame_overrides, labels, names,
@@ -1891,7 +1894,7 @@ def _draw_display(
                                         frame_overrides, labels, child_names, hidden,
                                         local_opacity, alpha_overrides, only_under,
                                         dimmed, focus, stage, layout, blend_overrides,
-                                        own_blend)
+                                        own_blend, hidden_chars=hidden_chars)
                                     bx = xints[ix]
                                     by = yints[iy]
                                     for ty in range(dh):
@@ -1915,7 +1918,7 @@ def _draw_display(
             _draw_display(movie, sprite.frames[frame_index], world, canvas, width, height, depth + 1,
                           image_loader, frame_overrides, labels, child_names, hidden, local_opacity,
                           alpha_overrides, only_under, dimmed, focus, stage, layout,
-                          blend_overrides, own_blend)
+                          blend_overrides, own_blend, hidden_chars=hidden_chars)
 
 
 def render_frame(data: bytes, width: int = 800, height: int = 600, image_loader=None) -> bytearray:

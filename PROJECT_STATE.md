@@ -595,6 +595,31 @@ headless audio dumps for `bhn100ar_castle_cousland`,
 `den360ar_slaver_compound` and `bhn100cs_intro.cut`, dog emitter resolution
 logs, and `bhn100ar` larder combat music switch/switch-back logs.
 
+## Phase 136 — Character Generation UI (first pass)
+
+New Game now opens the native character-creation UI (when chargen art/data load; old
+origin picker stays as fallback). Screens: Character Generation (Gender/Race/Class/
+Background with shipped race/class compatibility — dwarves cannot be mages, human
+warriors/rogues default to Human Noble, Human/Elf mages to Magi), Appearance and Voice
+(UI shell: ten slider-group entries, portrait/selector placeholders, editable first name
+from background_defaults default-name/surname strrefs, Quick Play), Attributes (5 points,
+values from race_base/cla_data adjustments, properties.gda names/descriptions,
+modifier=max(0,total-10)), Skills (1 point, abi_base skill chains), Spells/Talents
+(2 points, class tree filtered by guitypes required ability, Spells header for
+bUsesMana classes), and the Difficulty picker modal (difficulty.gda + TLK names/desc).
+Play starts the selected race/background origin via the existing six origin seeds
+(elf mage reuses the mage tower seed), choosing `player_placeholder_<race>_{m,f}` for
+the selected gender. New `ChargenData` loader + `ChargenMenu` renderer/state, bake tool
+(bakes 5 chrome frames + 439 atlas icons), `dao-chargen-shot` diagnostic, hermetic
+`chargen-menu` test, and oracle `hidden_chars` bake support. Details and gaps (no 3D
+preview; Appearance customisation deferred; combat-training requirement flag, female
+morph preset, retail recommended Quick Play build, name-to-save-folder, chargen GDA
+parity harness):
+`docs/native/phase-136-chargen-ui.md`, `docs/reverse-engineering/phase-136-chargen-ui.md`.
+Validation: clean build, ctest 55/55, pytest 524 passed/20 skipped, real-install
+`dao-chargen-shot` all screens/selection flow, and a 3840x2160 headless `dao-game`
+`--focus NewGameButton --activate --shot` capture.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

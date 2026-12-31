@@ -1,0 +1,192 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "dao/content/chargen.hpp"
+#include "dao/render/render.hpp"
+
+namespace dao::ui {
+
+/// The five Scaleform scenes of chargen.gfx, in flow order.
+enum class ChargenScreen : int {
+  RaceGender = 0,
+  Appearance = 1,
+  Attributes = 2,
+  Skills = 3,
+  SpellsTalents = 4,
+};
+
+struct ChargenSelection {
+  int gender_id = 0;
+  int race_id = 0;
+  int class_id = 0;
+  int background_id = 0;
+  int difficulty_id = 1;
+  std::string name;
+  std::array<int, 7> attribute_spent{};
+  std::vector<int> learned_abilities;
+};
+
+/// A single visible ability icon in the Skills / Spells-Talents grid.
+struct ChargenAbilityCell {
+  int ability_id = 0;
+  int group_index = 0;
+  int chain_row = 0;
+  int column = 0;
+  int rank = 1;
+  bool have = false;      ///< learned (including starting abilities)
+  bool available = false; ///< prerequisites met and a point is left
+  bool locked = false;    ///< visible but cannot be purchased
+};
+
+/// One visible ability group heading and its chain cells.
+struct ChargenAbilityGroupView {
+  int gui_type = 0;
+  std::string heading;
+  std::vector<ChargenAbilityCell> cells;
+};
+
+/// Hit result produced by pointer positions; kept public so hosts and tests
+/// can inspect what the pointer is over.
+enum class ChargenHitType {
+  None,
+  Gender,
+  Race,
+  Class,
+  Background,
+  AttributeMinus,
+  AttributePlus,
+  Ability,
+  AppearanceGroup,
+  Previous,
+  Next,
+  Play,
+  Clear,
+  QuickPlay,
+  NameField,
+  DifficultyPicker,
+  DifficultyEntry,
+  DifficultyOk,
+  DifficultyCancel,
+};
+
+struct ChargenHit {
+  ChargenHitType type = ChargenHitType::None;
+  int index = -1;
+  int sub = -1;
+  [[nodiscard]] bool operator==(const ChargenHit& other) const = default;
+};
+
+/// Character-creation UI: state, data binding, hit testing and CPU overlay
+/// rendering.  Baked static chrome comes from chargen.gfx (see
+/// native/tools/bake_chargen_menu.py); dynamic text, icons, selection state,
+/// ability grids and the difficulty dialog are drawn here.
+class ChargenMenu {
+ public:
+  ChargenMenu();
+  ~ChargenMenu();
+  ChargenMenu(ChargenMenu&&) noexcept;
+  ChargenMenu& operator=(ChargenMenu&&) noexcept;
+  ChargenMenu(const ChargenMenu&) = delete;
+  ChargenMenu& operator=(const ChargenMenu&) = delete;
+
+  /// Install the loaded tables (takes ownership).
+  void set_data(content::ChargenData data);
+  [[nodiscard]] const content::ChargenData& data() const;
+
+  /// Load baked chrome + icons from `art_directory` (native/build/menu).
+  [[nodiscard]] bool load_art(const std::filesystem::path& art_directory);
+
+  /// Reset to the first screen and default selections (Male, Human, Warrior).
+  void reset();
+
+  [[nodiscard]] ChargenScreen screen() const;
+  [[nodiscard]] std::uint64_t revision() const;
+
+  [[nodiscard]] int selected_gender() const;
+  [[nodiscard]] int selected_race() const;
+  [[nodiscard]] int selected_class() const;
+  [[nodiscard]] int selected_background() const;
+  [[nodiscard]] std::string character_name() const;
+  [[nodiscard]] int difficulty_id() const;
+  [[nodiscard]] bool difficulty_open() const;
+  [[nodiscard]] bool difficulty_picker_open() const;
+
+  /// Attribute display values (base + race + class + spent) indexed by
+  /// attribute id 1..6 (1 Strength .. 6 Constitution).
+  [[nodiscard]] int attribute_total(int attribute_id) const;
+  [[nodiscard]] int attribute_modifier(int attribute_id) const;
+  [[nodiscard]] int attribute_points_remaining() const;
+  [[nodiscard]] int skill_points_remaining() const;
+  [[nodiscard]] int talent_points_remaining() const;
+  [[nodiscard]] bool next_enabled() const;
+
+  [[nodiscard]] int selected_appearance_group() const;
+  [[nodiscard]] int hovered_ability_id() const;
+  [[nodiscard]] int selected_ability_id() const;
+
+  [[nodiscard]] const std::array<ChargenAbilityGroupView, 2>& ability_groups() const;
+
+  /// Pointer dispatch in logical 1024x768 stage coordinates.
+  void pointer_move(double sx, double sy);
+  void pointer_leave();
+  void click(double sx, double sy);
+
+  /// Keyboard dispatch. `text` is UTF-8 for text input keys.
+  void key_left();
+  void key_right();
+  void key_up();
+  void key_down();
+  void key_enter();
+  void key_escape();
+  void key_backspace();
+  void text_input(std::string_view text);
+
+  /// True once the player accepted the difficulty dialog (or Quick Play).
+  [[nodiscard]] bool start_pending() const;
+  [[nodiscard]] bool take_selection(ChargenSelection& out) const;
+  void consume_start();
+  /// True when Previous on the first scene should return to the main menu.
+  [[nodiscard]] bool back_pending() const;
+  void consume_back();
+
+  /// Baked static chrome for one scene (1024x768 RGBA texture).
+  [[nodiscard]] const render::Texture* base_texture(ChargenScreen screen) const;
+
+  /// Draw dynamic layer into a transparent RGBA buffer at `width`x`height`
+  /// stage pixels (the buffer is cleared first). `scale` is the logical
+  /// stage-to-window scale (1.0 at 1920x1080).
+  void render_overlay(std::vector<std::uint8_t>& rgba, int width, int height, double scale) const;
+
+  /// Software composition of base + dynamic layer at window stage size
+  /// (used by the SDL path and headless shots).
+  void compose_frame(std::vector<std::uint8_t>& rgba, int width, int height, double scale) const;
+
+  struct Impl;
+
+ private:
+  std::unique_ptr<Impl> impl_;
+};
+
+/// Stage scaling used by the shell for the chargen UI (same as Options):
+/// 1024x768 logical stage centred inside the window at 1080p scale.
+struct ChargenStageMap {
+  double scale = 1.0;
+  double origin_x = 0.0;
+  double origin_y = 0.0;
+  int width = 1024;
+  int height = 768;
+};
+
+[[nodiscard]] ChargenStageMap chargen_stage_map(int window_width, int window_height);
+/// Map a logical window point to chargen stage coordinates.
+[[nodiscard]] bool chargen_stage_from_window(const ChargenStageMap& map, double wx, double wy,
+                                             double& sx, double& sy);
+
+}  // namespace dao::ui

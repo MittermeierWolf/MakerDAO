@@ -1,0 +1,527 @@
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "dao/content/chargen.hpp"
+#include "dao/ui/chargen_menu.hpp"
+#include "test_support.hpp"
+
+namespace {
+
+using dao::content::ChargenAbility;
+using dao::content::ChargenAdjust;
+using dao::content::ChargenAttribute;
+using dao::content::ChargenBackground;
+using dao::content::ChargenClass;
+using dao::content::ChargenData;
+using dao::content::ChargenDefaultNames;
+using dao::content::ChargenDifficulty;
+using dao::content::ChargenGender;
+using dao::content::ChargenGuiType;
+using dao::content::ChargenRace;
+using dao::ui::ChargenHitType;
+using dao::ui::ChargenMenu;
+using dao::ui::ChargenScreen;
+
+ChargenData make_data() {
+  ChargenData data;
+  data.genders.push_back({1, "Male", "Male", "cg_ico_gender_male", true});
+  data.genders.push_back({2, "Female", "Female", "cg_ico_gender_female", true});
+
+  ChargenRace human;
+  human.id = 3;
+  human.label = "Human";
+  human.name = "Human";
+  human.description = "Humans are the most numerous.";
+  human.adjust.strength = 1;
+  human.adjust.dexterity = 1;
+  human.adjust.cunning = 1;
+  human.adjust.magic = 1;
+  human.icon_male = "cg_ico_race_male_human";
+  human.icon_female = "cg_ico_race_female_human";
+  human.playable = true;
+  ChargenRace elf;
+  elf.id = 2;
+  elf.label = "Elf";
+  elf.name = "Elf";
+  elf.description = "Elves are ancient.";
+  elf.adjust.willpower = 2;
+  elf.adjust.magic = 2;
+  elf.icon_male = "cg_ico_race_male_elf";
+  elf.icon_female = "cg_ico_race_female_elf";
+  elf.playable = true;
+  ChargenRace dwarf;
+  dwarf.id = 1;
+  dwarf.label = "Dwarf";
+  dwarf.name = "Dwarf";
+  dwarf.description = "Dwarves are stubborn.";
+  dwarf.adjust.strength = 1;
+  dwarf.adjust.constitution = 2;
+  dwarf.ability1 = 3080;
+  dwarf.icon_male = "cg_ico_race_male_dwarf";
+  dwarf.icon_female = "cg_ico_race_female_dwarf";
+  dwarf.playable = true;
+  data.races = {human, elf, dwarf};
+
+  ChargenClass warrior;
+  warrior.id = 1;
+  warrior.label = "Warrior";
+  warrior.display_name = "Warrior";
+  warrior.description = "Warriors are powerful fighters.";
+  warrior.chargen_label = "Warrior";
+  warrior.starting_ability1 = 4022;
+  warrior.adjust.strength = 4;
+  warrior.adjust.dexterity = 3;
+  warrior.adjust.constitution = 3;
+  warrior.player_class = true;
+  ChargenClass mage;
+  mage.id = 2;
+  mage.label = "Wizard";
+  mage.display_name = "Mage";
+  mage.description = "Mages wield magic.";
+  mage.chargen_label = "Mage";
+  mage.starting_ability1 = 4023;
+  mage.uses_mana = true;
+  mage.adjust.willpower = 4;
+  mage.adjust.magic = 5;
+  mage.adjust.cunning = 1;
+  mage.player_class = true;
+  ChargenClass rogue;
+  rogue.id = 3;
+  rogue.label = "Rogue";
+  rogue.display_name = "Rogue";
+  rogue.description = "Rogues are quick.";
+  rogue.chargen_label = "Rogue";
+  rogue.starting_ability1 = 4020;
+  rogue.starting_ability2 = 603;
+  rogue.adjust.dexterity = 4;
+  rogue.adjust.willpower = 2;
+  rogue.adjust.cunning = 4;
+  rogue.player_class = true;
+  data.classes = {warrior, mage, rogue};
+
+  auto make_bg = [](int id, const char* label) {
+    ChargenBackground bg;
+    bg.id = id;
+    bg.label = label;
+    return bg;
+  };
+  ChargenBackground dalish = make_bg(1, "Dalish");
+  dalish.valid_race_elf = true;
+  dalish.valid_class_warrior = true;
+  dalish.valid_class_rogue = true;
+  ChargenBackground commoner = make_bg(2, "Commoner");
+  commoner.valid_race_dwarf = true;
+  commoner.valid_class_warrior = true;
+  commoner.valid_class_rogue = true;
+  ChargenBackground city = make_bg(3, "City");
+  city.valid_race_elf = true;
+  city.valid_class_warrior = true;
+  city.valid_class_rogue = true;
+  ChargenBackground magi = make_bg(4, "Magi");
+  magi.valid_race_elf = true;
+  magi.valid_race_human = true;
+  magi.valid_class_mage = true;
+  ChargenBackground noble = make_bg(5, "Noble");
+  noble.valid_race_human = true;
+  noble.valid_race_dwarf = true;
+  noble.valid_class_warrior = true;
+  noble.valid_class_rogue = true;
+  data.backgrounds = {dalish, commoner, city, magi, noble};
+
+  data.attributes.push_back({1, "Strength", "Strength", "Strength description"});
+  data.attributes.push_back({2, "Dexterity", "Dexterity", "Dexterity description"});
+  data.attributes.push_back({3, "Willpower", "Willpower", "Willpower description"});
+  data.attributes.push_back({4, "Magic", "Magic", "Magic description"});
+  data.attributes.push_back({5, "Cunning", "Cunning", "Cunning description"});
+  data.attributes.push_back({6, "Constitution", "Constitution", "Constitution description"});
+
+  data.difficulties.push_back({0, "Casual", "Easy", "Easy description"});
+  data.difficulties.push_back({1, "Normal", "Normal", "Normal description"});
+  data.difficulties.push_back({2, "Hardcore", "Hard", "Hard description"});
+  data.difficulties.push_back({3, "Nightmare", "Nightmare", "Nightmare description"});
+
+  ChargenGuiType hidden;
+  hidden.id = 12;
+  hidden.label = "Hidden";
+  hidden.name = "";
+  ChargenGuiType skill;
+  skill.id = 13;
+  skill.label = "Skill";
+  skill.name = "Skill";
+  ChargenGuiType warrior_gui;
+  warrior_gui.id = 101;
+  warrior_gui.label = "Class: Warrior";
+  warrior_gui.name = "Warrior";
+  warrior_gui.required_ability = 4022;
+  ChargenGuiType mage_gui;
+  mage_gui.id = 102;
+  mage_gui.label = "Class: Wizard";
+  mage_gui.name = "Spells";
+  mage_gui.required_ability = 4023;
+  ChargenGuiType rogue_gui;
+  rogue_gui.id = 103;
+  rogue_gui.label = "Class: Rogue";
+  rogue_gui.name = "Rogue";
+  rogue_gui.required_ability = 4020;
+  data.gui_types = {hidden, skill, warrior_gui, mage_gui, rogue_gui};
+
+  auto make_ability = [](int id, int type, int gui, int prereq, const char* label, const char* name) {
+    ChargenAbility ability;
+    ability.id = id;
+    ability.ability_type = type;
+    ability.gui_type = gui;
+    ability.prereq_ability = prereq;
+    ability.label = label;
+    ability.name = name;
+    ability.icon = "skl_ico_test";
+    ability.show_in_chargen = true;
+    return ability;
+  };
+  data.abilities.push_back(make_ability(4002, 3, 12, 0, "TRAIT_HUMANOID", ""));
+  data.abilities.push_back(make_ability(4022, 1, 12, 0, "HIDDEN_WARRIOR", ""));
+  data.abilities.push_back(make_ability(4023, 2, 12, 0, "HIDDEN_WIZARD", ""));
+  data.abilities.push_back(make_ability(4020, 1, 12, 0, "HIDDEN_ROGUE", ""));
+  data.abilities.push_back(make_ability(100100, 3, 13, 4002, "COMBAT_TRAINING", "Combat Training"));
+  data.abilities.push_back(make_ability(100101, 3, 13, 100100, "COMBAT_TRAINING_2", "Improved Combat Training"));
+  data.abilities.push_back(make_ability(14, 1, 101, 4022, "POWERFUL", "Powerful"));
+  data.abilities.push_back(make_ability(19, 1, 101, 4022, "PRECISE_STRIKING", "Precise Striking"));
+  data.abilities.push_back(make_ability(20, 2, 102, 4023, "SPELL_TEST", "Spell Test"));
+  data.abilities.push_back(make_ability(603, 1, 103, 4020, "DIRTY_FIGHTING", "Dirty Fighting"));
+
+  data.default_names.push_back({3105, "Aedan", "Elissa", "Cousland"});
+  data.default_names.push_back({1105, "Duran", "Daera", "Aeducan"});
+  data.background_defaults.push_back({3105, 3, 1, 5, "Human, Noble Warrior", "bhn100ar", "start",
+                                      "default_hm_noble.utc"});
+  data.strings.header_chargen = "Character Generation";
+  data.strings.header_appearance = "Appearance and Voice";
+  data.strings.header_attributes = "Attributes";
+  data.strings.header_skills = "Skills";
+  data.strings.header_spells = "Spells";
+  data.strings.header_talents = "Talents";
+  data.strings.next = "Next";
+  data.strings.previous = "Previous";
+  data.strings.play = "Play";
+  data.strings.quick_play = "Quick Play";
+  data.strings.clear = "Clear";
+  return data;
+}
+
+void click_race_icon(ChargenMenu& menu, int row, int col) {
+  menu.click(525.0 + col * 79.0 + 28.0, 113.0 + row * 103.0 + 28.0);
+}
+void click_next(ChargenMenu& menu) { menu.click(800.0, 735.0); }
+
+void test_initial_state_and_selection() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  CHECK(menu.screen() == ChargenScreen::RaceGender);
+  CHECK(menu.selected_gender() == 1);
+  CHECK(menu.selected_race() == 3);
+  CHECK(menu.selected_class() == 0);  // unselected
+  CHECK(menu.selected_background() == 0);
+  CHECK(!menu.next_enabled());
+  CHECK(menu.character_name() == "Human");
+
+  // Select Warrior; the first valid human warrior background is Noble.
+  click_race_icon(menu, 2, 0);
+  CHECK(menu.selected_class() == 1);
+  CHECK(menu.selected_background() == 5);
+  CHECK(menu.next_enabled());
+  CHECK(menu.character_name() == "Aedan Cousland");
+
+  // Female gender default name switches to the feminine given name.
+  click_race_icon(menu, 0, 1);
+  CHECK(menu.selected_gender() == 2);
+  CHECK(menu.character_name() == "Elissa Cousland");
+  click_race_icon(menu, 0, 0);
+  CHECK(menu.selected_gender() == 1);
+  CHECK(menu.character_name() == "Aedan Cousland");
+
+  // Selecting Mage changes the auto-picked background to Magi. There is no
+  // synthetic default-name row for human mage, so the race name is the
+  // fallback.
+  click_race_icon(menu, 2, 1);
+  CHECK(menu.selected_class() == 2);
+  CHECK(menu.selected_background() == 4);
+  CHECK(menu.talent_points_remaining() == 2);
+  CHECK(menu.attribute_total(4) == 16);  // human +1 magic, mage +5
+  CHECK(menu.character_name() == "Human");
+
+  // A dwarf cannot be a mage: switching to dwarf clears the invalid class.
+  click_race_icon(menu, 1, 2);
+  CHECK(menu.selected_race() == 1);
+  CHECK(menu.selected_class() == 0);
+  CHECK(menu.selected_background() == 0);
+  CHECK(!menu.next_enabled());
+
+  // Dwarf warrior can pick Noble or Commoner; clicking Warrior auto-picks the
+  // first valid (Commoner, id 2) in backgrounds.gda order.
+  click_race_icon(menu, 2, 0);
+  CHECK(menu.selected_class() == 1);
+  CHECK(menu.selected_background() == 2);
+  CHECK(menu.next_enabled());
+
+  // Elf warrior has Dalish and City; first by id is Dalish.
+  click_race_icon(menu, 1, 1);
+  CHECK(menu.selected_race() == 2);
+  CHECK(menu.selected_class() == 1);
+  CHECK(menu.selected_background() == 1);
+}
+
+void test_description_and_name_edit() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  // Description starts on the selected gender.
+  CHECK(menu.selected_gender() == 1);
+
+  // Clicking Race updates the description source; clicking the class changes
+  // to the class text; name editing switches off default regeneration.
+  click_race_icon(menu, 1, 0);
+  CHECK(menu.selected_race() == 3);
+  click_race_icon(menu, 2, 0);
+  CHECK(menu.selected_class() == 1);
+  CHECK(menu.selected_background() == 5);
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  CHECK(menu.character_name() == "Aedan Cousland");
+  menu.text_input("X");
+  menu.key_backspace();
+  menu.text_input("ion");
+  CHECK(menu.character_name() == "Aedanion Cousland");
+  // Changing the gender after editing keeps the edited name.
+  menu.key_escape();
+  click_race_icon(menu, 0, 1);
+  CHECK(menu.selected_gender() == 2);
+  CHECK(menu.character_name() == "Aedanion Cousland");
+  (void)0;
+}
+
+void test_attributes_and_next_gating() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Attributes);
+  CHECK(menu.attribute_points_remaining() == 5);
+  CHECK(!menu.next_enabled());
+  const int base_strength = menu.attribute_total(1);
+  const int base_dex = menu.attribute_total(2);
+  const int base_con = menu.attribute_total(6);
+  CHECK(base_strength == 15);
+  CHECK(base_dex == 14);
+  CHECK(base_con == 13);
+  CHECK(menu.attribute_modifier(1) == 5);
+
+  // Plus on Dexterity: x = 605 + 188, row 1 => y = 154 + 36 + 20.
+  for (int i = 0; i < 3; ++i) {
+    menu.click(793.0, 154.0 + 36.0 + 20.0);
+  }
+  CHECK(menu.attribute_total(2) == base_dex + 3);
+  CHECK(menu.attribute_points_remaining() == 2);
+  CHECK(!menu.next_enabled());
+
+  // Minus refunds one point.
+  menu.click(741.0, 154.0 + 36.0 + 20.0);
+  CHECK(menu.attribute_points_remaining() == 3);
+
+  // Spend the remainder on Strength and Constitution; next enables at 0.
+  menu.click(793.0, 154.0 + 20.0);
+  menu.click(793.0, 154.0 + 5.0 * 36.0 + 20.0);
+  menu.click(793.0, 154.0 + 5.0 * 36.0 + 20.0);
+  CHECK(menu.attribute_points_remaining() == 0);
+  CHECK(menu.next_enabled());
+  CHECK(menu.attribute_total(1) == base_strength + 1);
+  CHECK(menu.attribute_total(6) == base_con + 2);
+  // Minus cannot go below zero spent.
+  const int strength = menu.attribute_total(1);
+  menu.click(741.0, 154.0 + 20.0);
+  CHECK(menu.attribute_total(1) == strength - 1);
+  menu.click(741.0, 154.0 + 20.0);
+  CHECK(menu.attribute_total(1) == strength - 1);
+}
+
+void test_skills_and_talents() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);
+  click_next(menu);
+  click_next(menu);
+  // Spend all attribute points quickly.
+  for (int i = 0; i < 5; ++i) {
+    menu.click(793.0, 154.0 + 20.0);
+  }
+  CHECK(menu.next_enabled());
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Skills);
+  CHECK(menu.skill_points_remaining() == 1);
+  CHECK(!menu.next_enabled());
+  const auto& skill_groups = menu.ability_groups();
+  CHECK(!skill_groups[0].cells.empty());
+  const auto cell = skill_groups[0].cells.front();
+  CHECK(cell.ability_id == 100100);
+  CHECK(cell.available);
+  const double cx = 419.0 + 11.0 + cell.column * 66.0 + 21.0;
+  const double cy = 162.0 + 37.0 + cell.chain_row * 62.0 + 8.0 + 21.0;
+  menu.click(cx, cy);
+  CHECK(menu.skill_points_remaining() == 0);
+  CHECK(menu.next_enabled());
+  // The second rank becomes available and the first is learned.
+  CHECK(menu.ability_groups()[0].cells.size() == 2);
+  CHECK(menu.ability_groups()[0].cells[0].have);
+  // With no points left the next rank is visible but locked.
+  CHECK(!menu.ability_groups()[0].cells[1].available);
+  CHECK(menu.ability_groups()[0].cells[1].locked);
+
+  // Clicking the newly learned ability refunds the point; the dependent next
+  // rank locks again behind its prerequisite.
+  menu.click(cx, cy);
+  CHECK(menu.skill_points_remaining() == 1);
+  CHECK(!menu.ability_groups()[0].cells[1].available);
+  CHECK(!menu.next_enabled());
+  menu.click(cx, cy);
+  CHECK(menu.skill_points_remaining() == 0);
+
+  // Clear refunds the purchased skill.
+  menu.click(430.0, 650.0);
+  CHECK(menu.skill_points_remaining() == 1);
+  CHECK(!menu.next_enabled());
+  menu.click(cx, cy);
+  CHECK(menu.next_enabled());
+
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::SpellsTalents);
+  CHECK(menu.talent_points_remaining() == 2);
+  CHECK(!menu.next_enabled());
+  const auto& talent_groups = menu.ability_groups();
+  CHECK(!talent_groups[1].cells.empty());
+  const auto tcell = talent_groups[1].cells.front();
+  CHECK(tcell.ability_id == 14);
+  const double tx = 419.0 + 11.0 + tcell.column * 66.0 + 21.0;
+  const double ty = 162.0 + 37.0 + tcell.chain_row * 62.0 + 8.0 + 21.0;
+  menu.click(tx, ty);
+  CHECK(menu.talent_points_remaining() == 1);
+  CHECK(!menu.next_enabled());
+  // Buy the second available talent in the same group.
+  bool bought = false;
+  for (const auto& talent : menu.ability_groups()[1].cells) {
+    if (talent.available) {
+      const double ux = 419.0 + 11.0 + talent.column * 66.0 + 21.0;
+      const double uy = 162.0 + 37.0 + talent.chain_row * 62.0 + 8.0 + 21.0;
+      menu.click(ux, uy);
+      bought = true;
+      break;
+    }
+  }
+  CHECK(bought);
+  CHECK(menu.talent_points_remaining() == 0);
+  CHECK(menu.next_enabled());
+  // Clear on the talent screen refunds both talent points.
+  menu.click(430.0, 650.0);
+  CHECK(menu.talent_points_remaining() == 2);
+  CHECK(!menu.next_enabled());
+}
+
+void test_difficulty_dialog_and_selection() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);
+  click_next(menu);
+  click_next(menu);
+  for (int i = 0; i < 5; ++i) {
+    menu.click(793.0, 154.0 + 20.0);
+  }
+  click_next(menu);
+  const auto cell = menu.ability_groups()[0].cells.front();
+  menu.click(419.0 + 11.0 + cell.column * 66.0 + 21.0,
+             162.0 + 37.0 + cell.chain_row * 62.0 + 8.0 + 21.0);
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::SpellsTalents);
+  for (int round = 0; round < 2; ++round) {
+    for (const auto& talent : menu.ability_groups()[1].cells) {
+      if (talent.available) {
+        menu.click(419.0 + 11.0 + talent.column * 66.0 + 21.0,
+                   162.0 + 37.0 + talent.chain_row * 62.0 + 8.0 + 21.0);
+        break;
+      }
+    }
+  }
+  CHECK(menu.next_enabled());
+  click_next(menu);
+  CHECK(menu.difficulty_open());
+  CHECK(menu.difficulty_id() == 1);
+  // Open picker and choose Nightmare (index 3).
+  menu.click(512.0, 365.0);
+  CHECK(menu.difficulty_picker_open());
+  menu.click(512.0, 380.0 + 3 * 26.0 + 12.0);
+  CHECK(menu.difficulty_id() == 3);
+  CHECK(!menu.difficulty_picker_open());
+  // Cancel closes without starting.
+  menu.click(620.0, 443.0);
+  CHECK(!menu.difficulty_open());
+  CHECK(!menu.start_pending());
+  // Reopen, pick Normal, OK starts.
+  click_next(menu);
+  menu.click(512.0, 365.0);
+  menu.click(512.0, 380.0 + 1 * 26.0 + 12.0);
+  CHECK(menu.difficulty_id() == 1);
+  menu.click(397.0, 443.0);
+  CHECK(menu.start_pending());
+  dao::ui::ChargenSelection selection;
+  CHECK(menu.take_selection(selection));
+  CHECK(selection.race_id == 3);
+  CHECK(selection.class_id == 1);
+  CHECK(selection.background_id == 5);
+  CHECK(selection.difficulty_id == 1);
+  CHECK(selection.name == "Aedan Cousland");
+  CHECK(selection.learned_abilities.size() == 3);
+}
+
+void test_mage_uses_spells() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 0, 0);
+  click_race_icon(menu, 1, 0);  // Human
+  click_race_icon(menu, 2, 1);  // Mage
+  CHECK(menu.selected_class() == 2);
+  CHECK(menu.selected_background() == 4);
+  click_next(menu);
+  click_next(menu);
+  for (int i = 0; i < 5; ++i) {
+    menu.click(793.0, 154.0 + 20.0);
+  }
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Skills);
+  {
+    const auto skill_cell = menu.ability_groups()[0].cells.front();
+    menu.click(419.0 + 11.0 + skill_cell.column * 66.0 + 21.0,
+               162.0 + 37.0 + skill_cell.chain_row * 62.0 + 8.0 + 21.0);
+  }
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::SpellsTalents);
+  const auto& groups = menu.ability_groups();
+  CHECK(!groups[1].cells.empty());
+  CHECK(groups[1].cells.front().ability_id == 20);  // spell, not talent
+  CHECK(groups[1].cells.front().available);
+}
+
+}  // namespace
+
+int main() {
+  return dao::test::run("chargen-menu",
+                        {{"initial-selection", test_initial_state_and_selection},
+                         {"description-name", test_description_and_name_edit},
+                         {"attributes", test_attributes_and_next_gating},
+                         {"skills-talents", test_skills_and_talents},
+                         {"difficulty", test_difficulty_dialog_and_selection},
+                         {"mage-spells", test_mage_uses_spells}});
+}
