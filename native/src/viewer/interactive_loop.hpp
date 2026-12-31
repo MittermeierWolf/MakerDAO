@@ -2443,6 +2443,7 @@ void run_interactive_event_loop(Context& ctx) {
                   const int hover_slot = renderer.slot_at(sx, sy);
                   const int hover_sort = renderer.sort_at(sx, sy);
                   const bool hover_lock = renderer.lock_at(sx, sy);
+                  const bool hover_capacity = renderer.capacity_at(sx, sy);
                   bool newly_hovered = false;
                   if (state.hover_tab != hover_tab) {
                     state.hover_tab = hover_tab;
@@ -2459,9 +2460,28 @@ void run_interactive_event_loop(Context& ctx) {
                     changed = true;
                     newly_hovered = newly_hovered || hover_arrow >= 0;
                   }
-                  if (state.hover_row != hover_row || state.hover_slot != hover_slot) {
-                    // Restart the DisplayTooltip 0.2 s InitialDelay whenever the
-                    // hovered item host (row or equipped slot) changes.
+                  if (state.hover_capacity != hover_capacity) {
+                    state.hover_capacity = hover_capacity;
+                    changed = true;
+                    newly_hovered = newly_hovered || hover_capacity;
+                  }
+                  // Single DisplayTooltip host key: equipped slot, item row,
+                  // close button, capacity bar or category tab. Restart the
+                  // 0.2 s InitialDelay whenever the host changes.
+                  int tooltip_host_key = -1;
+                  if (hover_slot >= 0) {
+                    tooltip_host_key = 200 + hover_slot;
+                  } else if (hover_row >= 0) {
+                    tooltip_host_key = 100 + hover_row;
+                  } else if (hover_close) {
+                    tooltip_host_key = 300;
+                  } else if (hover_capacity) {
+                    tooltip_host_key = 301;
+                  } else if (hover_tab >= 0) {
+                    tooltip_host_key = 400 + hover_tab;
+                  }
+                  if (state.tooltip_host != tooltip_host_key) {
+                    state.tooltip_host = tooltip_host_key;
                     state.hover_since = ctx.ui_time_seconds;
                     state.tooltip_shown = false;
                   }
@@ -3251,7 +3271,7 @@ void run_interactive_event_loop(Context& ctx) {
           // DisplayTooltip InitialDelay: show the floating tooltip once the
           // pointer rested 0.2 s on an item host, then mark the overlay dirty.
           if (!inventory_state.tooltip_shown && inventory_state.hover_since >= 0.0 &&
-              (inventory_state.hover_row >= 0 || inventory_state.hover_slot >= 0) &&
+              inventory_state.tooltip_host >= 0 &&
               inventory_state.time_seconds - inventory_state.hover_since >= 0.2) {
             inventory_state.tooltip_shown = true;
             ctx.ui_dirty = true;

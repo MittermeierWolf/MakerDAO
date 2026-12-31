@@ -130,10 +130,14 @@ struct InventoryMenuState {
   int hover_slot = -1;   ///< 0..10 equipment slot
   int hover_sort = 0;    ///< 0 normal / 1 hover / 2 pressed
   bool hover_lock = false;
+  bool hover_capacity = false;  ///< hovering the capacity ProgressBar host
   double time_seconds = 0.0;
   /// DisplayTooltip InitialDelay (0.2 s): ui time when the current row/slot
   /// hover began; the tooltip shows once time_seconds - hover_since >= 0.2.
   double hover_since = -1.0;
+  /// Identifies the current tooltip host (row/slot/close/capacity/tab) so
+  /// the 0.2 s timer restarts whenever the host changes.
+  int tooltip_host = -1;
   /// Set once the delayed tooltip became visible so the viewer can mark the
   /// overlay dirty a single time instead of every frame.
   bool tooltip_shown = false;
@@ -206,6 +210,7 @@ class InventoryMenuRenderer {
   [[nodiscard]] int row_at(const InventoryMenuState& state, double sx, double sy) const;
   [[nodiscard]] int slot_at(double sx, double sy) const;
   [[nodiscard]] bool lock_at(double sx, double sy) const;
+  [[nodiscard]] bool capacity_at(double sx, double sy) const;
   void ensure_selection_visible(InventoryMenuState& state) const;
   void scroll_list(InventoryMenuState& state, int delta_rows) const;
 

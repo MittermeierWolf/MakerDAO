@@ -237,6 +237,34 @@ then export scripts to `native/build/scratch/inv_extract/tooltip_scripts`
   = materialtypes row 60 "Armor, Rough Hide" -> rule 15 "Rough" / "Rough Hide".
 - BaseItemName: bitm_base.gda column 10007 (HASH_NAMESTRREF) resolved via talk
   table, fallback to column 10006 label ("Heavy armor", "Light armor").
-- Simple button tooltips: CloseButton -> LOC_CLOSE, capacity Badge_mc ->
-  LOC_CAPACITY, category icons -> LOC_CATEGORY_* names; Inventory.as
-  `SetTooltipText` + `AnchorTooltip`.
+- Simple button tooltips (`Inventory.as SetupInitFunctions`, `ItemCategoryButton.as`,
+  `SharedLibrary/XpBar.as`, `WeaponSetToggleButton.as`, `Localization.as`):
+  - CloseButton: SIMPLE_FLOATING, HostAnchor TOP, TooltipAnchor BOTTOM,
+    `Localization.Strings.LOC_CLOSE` (= 371224); CloseButton itself dispatches
+    `GUI.HideFullScreenGUI`.
+  - Capacity_mc: SIMPLE_FLOATING, HostAnchor TOP, TooltipAnchor BOTTOM,
+    `LOC_CAPACITY` (= 377713).
+  - ItemCategories icons 0..6: `ItemCategoryButton` extends StickyButton,
+    SIMPLE_FLOATING, HostAnchor TOP, TooltipAnchor BOTTOM, tooltip source =
+    `sName = Inventory.aCategoryNames[index]`; Localization ids in category
+    order: LOC_CATEGORY_ALL 363227, WEAPONS 363228, ARMOR 363229, ACCESSORIES
+    363230, OTHER 363231, CRAFTING 393726, PLOT 363232 (Container uses BUYBACK
+    381670 / SELLBACK 394136 variants instead).
+  - XpBar: SIMPLE_FLOATING, HostAnchor BOTTOM, TooltipAnchor TOP, text
+    `LOC_DETAILED_EXPERIENCE` 397744 with StringUtils.ReplaceArgs(currentXP,
+    maxXP, level+1) from `CreatureUtils.GetExperienceInfo("GUI.SelectedChar")`.
+  - WeaponSetToggleButton: SIMPLE_FLOATING, HostAnchor RIGHT, TooltipAnchor
+    LEFT, `LOC_SWAP_WEAPONS` 371233 (+ key binding when mapped); also
+    `ST_TOGGLE_WEAPON` sound.
+  - CoreStats stat icons (MiniStats overlays): MULTILINE_FLOATING, HostAnchor
+    RIGHT, TooltipAnchor LEFT, multi-line stat detail strings; ApprovalBar also
+    adds DisplayTooltip (its tooltip source is the approval description set
+    through the follower approval VM).
+  - SIMPLE_FLOATING layout: text field width = intrinsic text width, autoSize
+    left, no word wrap (MinWidth applies only when set > 0); ResizeTooltip uses
+    hit width = text.width + text.x*2 + 2 (not +8), and does NOT set the
+    background height, so the 80x72 TooltipBackground keeps its original
+    72 px height while its width becomes hit_width + 9 + 9 (text.width + 40);
+    text still sits at panel (19,17). PositionTooltip with HostAnchor TOP /
+    TooltipAnchor BOTTOM: x = host centre x - tooltip width/2, y = host.y -
+    height - Offset - Offset (tooltip sits 4 px above the host top).

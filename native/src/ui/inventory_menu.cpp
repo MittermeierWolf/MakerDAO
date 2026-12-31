@@ -1348,6 +1348,55 @@ void InventoryMenuRenderer::render(
       }
     }
   }
+
+  // ---- Simple floating tooltips (CloseButton / Capacity_mc / category) ----
+  // SharedLibrary DisplayTooltip SIMPLE_FLOATING: HostAnchor TOP, Tooltip
+  // Anchor BOTTOM for CloseButton (LOC_CLOSE 371224), Capacity_mc
+  // (LOC_CAPACITY 377713) and ItemCategoryButton (LOC_CATEGORY_* 363227..);
+  // tooltip is horizontally centred on the host and sits Offset(2)+2 px
+  // above it. Text BodyFont 11 bold italic #ceb874, no word wrap; the
+  // background keeps its original 71 px height and its width is
+  // text.width + x*2 + 2 plus the 9 px edge extensions (text.width + 40).
+  if (hover_tooltip == nullptr && tooltip_ready && impl_->body11 && art.tooltip_bg.valid()) {
+    std::string simple_text;
+    double simple_host_x = 0.0;
+    double simple_host_y = 0.0;
+    double simple_host_w = 0.0;
+    if (state.hover_close) {
+      simple_text = localize_text(371224, "Close");
+      simple_host_x = 897.45;
+      simple_host_y = 60.5;
+      simple_host_w = 27.0;
+    } else if (state.hover_capacity) {
+      simple_text = localize_text(377713, "Capacity");
+      simple_host_x = 545.0;
+      simple_host_y = 624.0;
+      simple_host_w = 348.0;
+    } else if (state.hover_tab >= 0 && state.hover_tab < kInventoryTabCount) {
+      static constexpr std::array<std::uint32_t, kInventoryTabCount> kCategoryStrrefs = {
+          363227u, 363228u, 363229u, 363230u, 363231u, 393726u, 363232u};
+      static constexpr std::array<const char*, kInventoryTabCount> kCategoryFallbacks = {
+          "All", "Weapons", "Armor", "Accessories", "Other", "Crafting", "Plot"};
+      const auto tab_index = static_cast<std::size_t>(state.hover_tab);
+      simple_text = localize_text(kCategoryStrrefs[tab_index], kCategoryFallbacks[tab_index]);
+      simple_host_x = 554.0 + kTabLocalX[tab_index] + 8.0;
+      simple_host_y = 136.0;
+      simple_host_w = 40.0;
+    }
+    if (!simple_text.empty()) {
+      const int text_width = impl_->body11->text_width(simple_text);
+      const int panel_w = text_width + ps(40.0);
+      const int panel_h = ps(static_cast<double>(art.tooltip_bg.height));
+      int panel_left = px(simple_host_x + simple_host_w * 0.5) - panel_w / 2;
+      int panel_top = py(simple_host_y) - panel_h - ps(4.0);
+      panel_left = std::clamp(panel_left, px(0.0), px(kStageWidth) - panel_w);
+      panel_top = std::clamp(panel_top, py(0.0), py(kStageHeight) - panel_h);
+      blit_nine_slice(canvas, width, height, panel_left, panel_top, panel_w, panel_h,
+                      art.tooltip_bg, 24.5, 24.25, 56.5, 48.75, 1.0);
+      draw_text(canvas, width, height, *impl_->body11, simple_text, panel_left + ps(19.0),
+                panel_top + ps(17.0) + impl_->body11->ascent(), kGold);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1421,6 +1470,12 @@ int InventoryMenuRenderer::slot_at(double sx, double sy) const {
 
 bool InventoryMenuRenderer::lock_at(double sx, double sy) const {
   return sx >= kLockX && sx < kLockX + kLockW && sy >= kLockY && sy < kLockY + kLockH;
+}
+
+bool InventoryMenuRenderer::capacity_at(double sx, double sy) const {
+  // Capacity_mc host = ProgressBar_mc (545,624.1) + fill 348x28 (Downloads
+  // Timeline at (547.3,628.15), progress shape 356x18, count text inside).
+  return sx >= 545.0 && sx < 893.0 && sy >= 624.0 && sy < 652.0;
 }
 
 void InventoryMenuRenderer::ensure_selection_visible(InventoryMenuState& state) const {

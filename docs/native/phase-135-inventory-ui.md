@@ -122,8 +122,18 @@ also runs that baker.
     field 10007.
   - Tooltip content still lacks the engine-derived Stats/Properties/Requirements
     blocks (GetItemStat / item_stats_defines engine functions are not
-    implemented yet) and simple button tooltips (LOC_CLOSE / LOC_CAPACITY /
-    category names).
+    implemented yet).
+- **Simple floating tooltips.** `CloseButton` (LOC_CLOSE 371224), the capacity
+  `ProgressBar_mc`/`Capacity_mc` host (LOC_CAPACITY 377713) and the seven
+  category buttons (LOC_CATEGORY_* 363227..363232 / CRAFTING 393726) now show
+  the retail SIMPLE_FLOATING tooltip: 0.2 s delay (shared `tooltip_host` key
+  restarts whenever the hovered host changes), HostAnchor TOP/TooltipAnchor
+  BOTTOM anchoring (centred on host, 4 px above it, clamped to the stage),
+  BodyFont 11 gold text, and the TooltipBackground 9-slice at fixed 72 px height
+  with width = text.width + 40. New `capacity_at` hit test tracks capacity-bar
+  hover. The XP-bar tooltip (LOC_DETAILED_EXPERIENCE with current/max XP) is not
+  wired yet because no XP/leveling state exists; stat-icon and approval-bar
+  tooltips remain part of the missing stat/approval systems.
 - **Tests.** `native/tests/inventory_menu_tests.cpp` registered as
   `inventory-menu` (state sort/filter/selection/scroll/hit-test geometry).
 
@@ -184,12 +194,12 @@ also runs that baker.
   179) is not drawn and the Equipment page does not yet show their carried
   items separately from the shared list. Followers without `--party` fall back
   to the matching area creature row for their UTC template.
-- **Tooltip stat blocks and button tooltips.** Item tooltips currently show
-  the AS header/base item/material lines; the ItemStatsList, ItemPropertiesList,
-  ItemRequirements, rune and damage-flag lines need the engine item-stat
-  routines/2DA definitions (`GetItemStat`, `item_stats_defines`, `itemprops`)
-  and are not implemented yet. Simple button tooltips (LOC_CLOSE /
-  LOC_CAPACITY / category names) are also still missing.
+- **Tooltip stat blocks.** Item tooltips currently show the AS header/base
+  item/material lines; the ItemStatsList, ItemPropertiesList, ItemRequirements,
+  rune and damage-flag lines need the engine item-stat routines/2DA definitions
+  (`GetItemStat`, `item_stats_defines`, `itemprops`) and are not implemented
+  yet. XP-bar (LOC_DETAILED_EXPERIENCE), stat-icon (CoreStats) and approval-bar
+  tooltips are not wired (the XP/stat/approval systems are still missing).
 - **List scrolling UI.** Wheel/PageUp/PageDown scroll works and the base hides
   the scrollbar like the retail screen when the list fits, but the dynamic
   scrollbar (sprite 259 shown with height = viewport, arrows/slider/thumb bound

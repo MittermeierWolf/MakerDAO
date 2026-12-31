@@ -423,14 +423,17 @@ floating item tooltip after the 0.2 s DisplayTooltip delay: tooltips.gfx
 TooltipBackground 9-slice, header "Name (MaterialType)" in 14 px gold,
 separator, base item name + long material type from bitm_base/materialtypes/
 materialrules through the talk table (e.g. "Red Steel (Tier 5)", "Rough Hide
-(Tier 1)"); non-equippables fall back to header + UTI Description. Mouse
+(Tier 1)"); non-equippables fall back to header + UTI Description. Close,
+capacity bar and category tabs show their simple floating tooltips
+(LOC_CLOSE/LOC_CAPACITY/LOC_CATEGORY_* through the talk table) with the retail
+TOP/BOTTOM anchor, 0.2 s delay and fixed 72 px TooltipBackground. Mouse
 hover/click + keyboard drive tabs,
 selection, scrolling, sort cycling, slots, padlock and close (logs `inventory:
 opened character='...' items=N characters=M`, `menu: inventory closed`). New hermetic test
 `inventory-menu` covers state sort/filter/selection/scroll and hit geometry.
 Details and open gaps (stats come from runtime defaults, armor/defense/attack/
 damage 0 until the stat system exists; placeholder hero appearance/menu pose;
-item tooltip stat/property/requirement blocks and simple button tooltips;
+item tooltip stat/property/requirement blocks and XP/stat/approval tooltips;
 dynamic scrollbar when the list overflows;
 companion approval bar (VM stubs return 0); per-character item split; item
 actions):
