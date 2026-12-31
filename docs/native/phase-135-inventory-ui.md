@@ -117,6 +117,14 @@ also runs that baker.
     (no hero level/leveling state exists; all three tested items are
     column-invariant). Non-equippable items use the default tooltip
     (header + UTI Description) instead.
+  - Requirements / flags / gating: ItemRequirements lines computed from
+    bitm_base ReqProp1/2 + vals + materialrules ReqProp1Mod/2Mod with
+    properties.gda display names (Ceremonial Armor "Requires: 32 Strength",
+    Oathkeeper "Requires: 15 Strength"); Damaged/Irremovable/Indestructible
+    UTI flags emit red #CC0000 lines; ShowMaterial gates the header material
+    suffix and LongMaterialType line; WeaponHandedness supports Two-handed /
+    One-handed / Main hand (longsword+IsHeavy -> "Main hand", dual-wield master
+    exception not checked yet because character mastery is not available).
   - Layout matches FloatingTooltip: `tooltips.gfx` TooltipBackground
     (`inventory_tooltip_bg` baked from `Tooltips_I26.dds`, 80x71) drawn as a
     real 9-slice (`blit_nine_slice` over `blit_region`, scale9 centre
@@ -131,11 +139,12 @@ also runs that baker.
     `inventory_menu_state.time_seconds` each frame and marks the overlay dirty
     once when the delay elapses. `ItemDefRow::name_strref` reads bitm_base
     field 10007.
-  - Tooltip content still lacks ItemRequirements, ItemPropertiesList (UTI
-    PropertiesList/runes), the Damaged/Irremovable/Indestructible red flags and
-    the ShowMaterial(base item) guard; the Main-handed heavy one-hand weapon
-    variant (IsHeavy + dual-wield master) is not wired. Non-unique
-    MaterialProgression uses level 1 until hero level/leveling data exists.
+  - Tooltip content still lacks ItemPropertiesList / runes (the engine's item
+    property definitions table was not recovered from the shipped GDAs; UTI
+    PropertiesList entries are empty on the inspected templates), requirement
+    failure colouring (needs selected-character attribute values) and the
+    dual-wield-master Main hand exception. Non-unique MaterialProgression uses
+    level 1 until hero level/leveling data exists.
 - **Scrollbar.** The list now draws the retail SharedLibrary.Scrollbar when
   the filtered list overflows the 11-row viewport (it stays hidden like
   `MovieUtils.HideMovie` when the range is empty):
@@ -230,14 +239,15 @@ also runs that baker.
   179) is not drawn and the Equipment page does not yet show their carried
   items separately from the shared list. Followers without `--party` fall back
   to the matching area creature row for their UTC template.
-- **Remaining tooltip blocks.** Item tooltips now include the ItemStatsList
-  lines (itemstats.gda * materialrules multipliers, itemstatdefines labels and
-  precision) and WeaponHandedness, but ItemRequirements, ItemPropertiesList
-  (UTI PropertiesList / runes), Damaged/Irremovable/Indestructible flags,
-  ShowMaterial gating and the Main-handed heavy one-hand variant are still
-  missing. XP-bar (LOC_DETAILED_EXPERIENCE), stat-icon (CoreStats) and
-  approval-bar tooltips are not wired (the XP/stat/approval systems are still
-  missing).
+- **Remaining tooltip blocks.** Item tooltips now include ItemRequirements,
+  Damaged/Irremovable/Indestructible red flags, ShowMaterial gating,
+  WeaponHandedness (including Main hand for heavy one-hand weapons) and
+  ItemStatsList; ItemPropertiesList / rune lines are still missing because the
+  engine item-property definition table could not be recovered from the
+  shipped GDAs (unknown, see RE doc), and requirement failure colouring /
+  dual-wield-master exception need character attribute/mastery state. XP-bar
+  (LOC_DETAILED_EXPERIENCE), stat-icon (CoreStats) and approval-bar tooltips
+  are not wired (the XP/stat/approval systems are still missing).
 - **List scrolling granularity.** The scrollbar and wheel/keys move whole
   rows (integer `list_scroll`) rather than the original's pixel YPosition;
   scrolling the last partially visible 11th row also does not clip at the

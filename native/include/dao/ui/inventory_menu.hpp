@@ -58,9 +58,14 @@ inline constexpr int kInventorySortModeCount = 3;
 /// Floating item tooltip content (facts from ItemUtils.SetupEquipableTooltip /
 /// SharedLibrary.Item): a larger header line, a separator, then body lines
 /// (base item name, material type, stats/properties when those systems exist).
+struct InventoryTooltipLine {
+  std::string text;
+  bool red = false;  ///< ItemUtils red flag lines (#CC0000 on dark)
+};
+
 struct InventoryTooltip {
   std::string header;
-  std::vector<std::string> lines;
+  std::vector<InventoryTooltipLine> lines;
   [[nodiscard]] bool empty() const { return header.empty() && lines.empty(); }
 };
 

@@ -12,6 +12,12 @@ constexpr std::uint32_t kRowListField = 10003;
 constexpr std::uint32_t kRowIdField = 10005;
 constexpr std::uint32_t kRowNameField = 10006;
 constexpr std::uint32_t kRowNameStrRefField = 10007;
+constexpr std::uint32_t kReqProp1Field = 10049;
+constexpr std::uint32_t kReqProp1ValueField = 10050;
+constexpr std::uint32_t kReqProp2Field = 10051;
+constexpr std::uint32_t kReqProp2ValueField = 10052;
+constexpr std::uint32_t kIsHeavyField = 10057;
+constexpr std::uint32_t kShowMaterialField = 10058;
 constexpr std::uint32_t kEquippableSlotsField = 10011;
 constexpr std::uint32_t kMainSheathedField = 10012;
 constexpr std::uint32_t kOffSheathedField = 10013;
@@ -43,6 +49,21 @@ constexpr std::uint32_t kCategoryField = 10034;
     return std::nullopt;
   }
   return static_cast<int>(field->value.integer);
+}
+
+[[nodiscard]] std::optional<double> number_field(const gff4::Struct4& row,
+                                            std::uint32_t label) {
+  const auto* field = row.get(label);
+  if (field == nullptr) {
+    return std::nullopt;
+  }
+  if (field->value.kind == gff4::ValueKind::number) {
+    return field->value.number;
+  }
+  if (field->value.kind == gff4::ValueKind::integer) {
+    return static_cast<double>(field->value.integer);
+  }
+  return std::nullopt;
 }
 
 [[nodiscard]] float float_field(const gff4::Struct4& row, std::uint32_t label) {
@@ -89,6 +110,12 @@ ItemDefs ItemDefs::parse(std::span<const std::byte> data, std::string_view sourc
         .base_item = *base_item,
         .name = text_field(*entry.structure, kRowNameField),
         .name_strref = int_field(*entry.structure, kRowNameStrRefField).value_or(0),
+        .req_prop1 = int_field(*entry.structure, kReqProp1Field).value_or(0),
+        .req_prop1_value = number_field(*entry.structure, kReqProp1ValueField).value_or(0.0),
+        .req_prop2 = int_field(*entry.structure, kReqProp2Field).value_or(0),
+        .req_prop2_value = number_field(*entry.structure, kReqProp2ValueField).value_or(0.0),
+        .is_heavy = int_field(*entry.structure, kIsHeavyField).value_or(0) != 0,
+        .show_material = int_field(*entry.structure, kShowMaterialField).value_or(0) != 0,
         .equippable_slots = int_field(*entry.structure, kEquippableSlotsField).value_or(0),
         .main_sheathed = int_field(*entry.structure, kMainSheathedField).value_or(0),
         .off_sheathed = int_field(*entry.structure, kOffSheathedField).value_or(0),

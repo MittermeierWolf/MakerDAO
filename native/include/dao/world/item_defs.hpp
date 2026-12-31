@@ -21,6 +21,18 @@ struct ItemDefRow {
   /// ``10007``: TLK string ref for the localized base-item name
   /// (``ItemUtils.BaseItemName`` HASH_NAMESTRREF); 0 when absent.
   int name_strref = 0;
+  /// ``10049``/``10050``/``10051``/``10052``: ReqProp1, ReqProp1Val,
+  /// ReqProp2, ReqProp2Val (item equip requirements; the materialrules
+  /// ReqProp*Mod values are added to the base values).
+  int req_prop1 = 0;
+  double req_prop1_value = 0.0;
+  int req_prop2 = 0;
+  double req_prop2_value = 0.0;
+  /// ``10057``: IsHeavy (heavy one-hand weapons show "Main hand").
+  bool is_heavy = false;
+  /// ``10058``: ShowMaterial (ItemUtils.ShowMaterial gate for the tooltip's
+  /// material suffix and LongMaterialType line).
+  bool show_material = false;
   /// ``10011``: equippable slot bitmask (``1 << INVENTORY_SLOT_*``;
   /// 1 = main hand, 2 = offhand, 16 = chest, ...).
   int equippable_slots = 0;

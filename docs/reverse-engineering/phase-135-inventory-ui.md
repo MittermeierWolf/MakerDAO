@@ -279,6 +279,44 @@ then export scripts to `native/build/scratch/inv_extract/tooltip_scripts`
   = materialtypes row 60 "Armor, Rough Hide" -> rule 15 "Rough" / "Rough Hide".
 - BaseItemName: bitm_base.gda column 10007 (HASH_NAMESTRREF) resolved via talk
   table, fallback to column 10006 label ("Heavy armor", "Light armor").
+- Base-item columns resolved through the `_2DA.as` hash constants matched
+  against the columns list in bitm_base.gda (hash field 10001): col 6 =
+  HASH_EQUIPPABLESLOTS 3585125922 (field 10011), col 44 = HASH_REQPROP1
+  1326512164 (10049), col 45 = HASH_REQPROP1VAL 3922541164 (10050), col 46 =
+  HASH_REQPROP2 1681763303 (10051), col 47 = HASH_REQPROP2VAL 1732394383
+  (10052), col 52 = HASH_ISHEAVY 2313048561 (10057), col 53 =
+  HASH_SHOWMATERIAL 1727412578 (10058). Row 58=1 for armor/clothing=0 of
+  ShowMaterial; longsword and mace rows have IsHeavy=1, dagger 0, greatsword 0.
+- Item requirements (ItemUtils.ItemRequirements + SetupEquipableTooltip):
+  for each of ReqProp1/ReqProp2 (when nonzero and value>0) requirement value =
+  bitm_base ReqPropNVal + materialrules ReqPropNMod (fields 10015/10016; the
+  Toolset/nexus example Dragonbone massive Str = 22 + 20 = 42). Property name
+  is properties.gda row's display name (10005 id, 10006 label, 10011 TLK
+  NameStrRef, e.g. 1 Strength -> TLK 238932 "Strength"). Checked against the
+  shipped items and the DAO wiki tables: Heavy chest Red Steel 18 + 14 = 32
+  Strength (Ceremonial Armor 32 strength, Armor 11.25, Fatigue 16.80%); Iron
+  Heavy 18+0=18; longsword Steel 11+4=15 Strength (Oathkeeper). The engine
+  returns "Requires: <value> <PropertyName>" lines (wiki transcriptions show
+  "Requires: 32 strength"); the failure line uses red #CC0000 (we do not have
+  the selected character's attribute values yet, so our lines stay gold).
+- ShowMaterial / handedness / flags (ItemUtils.ShowMaterial,
+  WeaponHandedness, SetupEquipableTooltip): header suffix " (MaterialType)"
+  only when Unique == 0 AND ShowMaterial(base) == 1; the LongMaterialType
+  line only when ShowMaterial(base) == 1. Handedness appends ", Two-handed"
+  for EquippableSlots 1, ", One-handed" for 3 when !IsHeavy, ", Main hand"
+  (LOC_MAIN_HANDED 384109 = "Main hand") for 3 when IsHeavy unless
+  CreatureUtils.IsDualWieldMaster(selected char) (then One-handed). Damaged
+  comes from the UTI root field Damaged (TLK 336177 "Damaged",
+  LOC_IRREMOVABLE 363225 "Cannot be unequipped", LOC_INDESTRUCTIBLE 363226
+  "Indestructible", all red #CC0000). Weapon/armor rune base types append an
+  italic rune-description note (LOC_WEAPON_RUNE_DESC 394134 /
+  LOC_ARMOR_RUNE_DESC 394135); runes and UTI PropertiesList were not present
+  on the inspected templates. ItemPropertiesList needs the engine's item
+  property definitions (TABLE_ITEM_PROPERTIES = 107, HASH_IPTYPE 1340467571,
+  HASH_ISNEGATIVE 3656261301, HASH_NAMESTRID 2972972793, HASH_LABEL 3030163814,
+  HASH_SCALINGVECTOR 905976579); the shipped itempropdef.gda (62 rows, 7
+  columns) and itemprops.gda (62 rows, 17 columns) column hashes do not match
+  HASH_IPTYPE/NAMESTRID, so that definition table is not recovered (unknown).
 - Item stats chain (ItemUtils.ItemStatsList / WeaponHandedness /
   ShowMaterial, 2DA layouts from the Dragon Age Toolset Wiki
   BITM_base.xls and Materialtypes.xls pages):

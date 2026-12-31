@@ -190,6 +190,7 @@ struct MaterialTables {
   std::map<int, std::pair<std::string, std::string>> rule_names;
   std::map<int, double> rule_multipliers[14];
   std::map<int, std::array<int, 15>> material_progress;
+  std::map<int, std::string> property_names;
   std::vector<ItemStatDef> stat_defs;
   std::map<int, std::array<double, 17>> item_stats;
 
@@ -331,6 +332,19 @@ struct MaterialTables {
         }
         item_stats[id] = values;
       });
+      // properties.gda: 10005 ID, 10006 Label, 10011 display-name strref
+      // (e.g. row 1 Strength -> TLK 238932 "Strength"). Used for item
+      // requirement lines (bitm_base ReqProp1/ReqProp2 ids).
+      load("properties.gda", [&](const dao::gff4::Struct4& row) {
+        const int id = int_field(row, 10005);
+        if (id == 0) {
+          return;
+        }
+        const std::string label = text_field(row, 10006);
+        if (!label.empty()) {
+          property_names[id] = resolve_text(int_field(row, 10011), label);
+        }
+      });
     } catch (const std::exception&) {
       type_to_rule.clear();
       rule_names.clear();
@@ -385,6 +399,27 @@ struct MaterialTables {
     }
     const auto found = rule_multipliers[column].find(rule);
     return found == rule_multipliers[column].end() ? 1.0 : found->second;
+  }
+
+  [[nodiscard]] std::string property_name(int property_id) const {
+    const auto found = property_names.find(property_id);
+    return found == property_names.end() ? std::string() : found->second;
+  }
+
+  [[nodiscard]] std::string format_requirement_value(double value) const {
+    if (std::fabs(value - std::round(value)) < 1e-6) {
+      return std::to_string(static_cast<long long>(std::llround(value)));
+    }
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.2f", value);
+    std::string text = buffer;
+    while (!text.empty() && text.back() == '0') {
+      text.pop_back();
+    }
+    if (!text.empty() && text.back() == '.') {
+      text.pop_back();
+    }
+    return text;
   }
 
   [[nodiscard]] double item_stat(int base_item, int material_type, int stat_id) const {
@@ -530,13 +565,17 @@ struct ItemResolver {
                       }
                     }
                     // ItemUtils.WeaponHandedness: EquippableSlots 1 = two-
-                    // handed, 3 = one-handed (main-handed for heavy one-hand
-                    // weapons unless the hero is a dual-wield master; that
-                    // IsHeavy/creature check is not implemented yet).
+                    // handed, 3 = one-handed; heavy one-hand weapons show
+                    // LOC_MAIN_HANDED ("Main hand") unless the selected
+                    // character is a dual-wield master (that creature check
+                    // is not implemented yet, so assume not a master).
                     if (row->equippable_slots == 1) {
                       base_name += ", " + material.resolve_text(336188, "Two-handed");
                     } else if (row->equippable_slots == 3) {
-                      base_name += ", " + material.resolve_text(336187, "One-handed");
+                      base_name += ", " +
+                                   (row->is_heavy
+                                        ? material.resolve_text(384109, "Main hand")
+                                        : material.resolve_text(336187, "One-handed"));
                     }
                     material.ensure();
                     const int progress = int_field(root, "MaterialProgress").value_or(0);
@@ -546,18 +585,52 @@ struct ItemResolver {
                         material_type, progress, unique != 0, 1);
                     const auto material_names = material.lookup(effective_material);
                     info.tooltip.header = info.name;
-                    if (unique == 0 && !material_names.first.empty()) {
+                    if (unique == 0 && row->show_material && !material_names.first.empty()) {
                       info.tooltip.header += " (" + material_names.first + ")";
                     }
                     if (!base_name.empty()) {
-                      info.tooltip.lines.push_back(base_name);
+                      info.tooltip.lines.push_back({base_name, false});
                     }
-                    if (!material_names.second.empty()) {
-                      info.tooltip.lines.push_back(material_names.second);
+                    if (row->show_material && !material_names.second.empty()) {
+                      info.tooltip.lines.push_back({material_names.second, false});
                     }
+                    // Damaged / IsIrremovable / IsIndestructible red flags
+                    // (ItemUtils.SetupEquipableTooltip); the latter two are
+                    // runtime engine properties, read directly when a UTI or
+                    // future item object carries them.
+                    if (int_field(root, "Damaged").value_or(0) != 0) {
+                      info.tooltip.lines.push_back(
+                          {material.resolve_text(336177, "Damaged"), true});
+                    }
+                    if (int_field(root, "Irremovable").value_or(0) != 0) {
+                      info.tooltip.lines.push_back(
+                          {material.resolve_text(363225, "Cannot be unequipped"), true});
+                    }
+                    if (int_field(root, "Indestructible").value_or(0) != 0) {
+                      info.tooltip.lines.push_back(
+                          {material.resolve_text(363226, "Indestructible"), true});
+                    }
+                    // ItemUtils.ItemRequirements: bitm_base ReqProp1/2 and
+                    // vals + materialrules ReqProp1Mod/ReqProp2Mod added.
+                    const auto add_requirement = [&](int property_id, double base_value,
+                                                     int modifier_column) {
+                      if (property_id == 0 || base_value <= 0.0) {
+                        return;
+                      }
+                      const double modifier =
+                          material.material_multiplier(effective_material, modifier_column);
+                      const std::string value =
+                          material.format_requirement_value(base_value + modifier);
+                      const std::string property = material.property_name(property_id);
+                      if (!property.empty()) {
+                        info.tooltip.lines.push_back(
+                            {"Requires: " + value + " " + property, false});
+                      }
+                    };
+                    add_requirement(row->req_prop1, row->req_prop1_value, 6);
+                    add_requirement(row->req_prop2, row->req_prop2_value, 7);
                     // ItemUtils.ItemStatsList: stat ids 1..n, skip value 0 and
                     // bShowInUI != 1, replace <powervalue/> / <percent/> tags.
-                    std::string stats_text;
                     for (const auto& stat_def : material.stat_defs) {
                       if (stat_def.id <= 0 || !stat_def.show_in_ui) {
                         continue;
@@ -579,7 +652,7 @@ struct ItemResolver {
                       } else {
                         line += ": " + formatted;
                       }
-                      info.tooltip.lines.push_back(std::move(line));
+                      info.tooltip.lines.push_back({std::move(line), false});
                     }
                   }
                 }
@@ -594,7 +667,7 @@ struct ItemResolver {
                   const std::string text = trim_text(resolve_locstring_display(*locstring, *texts));
                   if (!text.empty()) {
                     info.tooltip.header = info.name;
-                    info.tooltip.lines.push_back(text);
+                    info.tooltip.lines.push_back({text, false});
                   }
                 }
               }
