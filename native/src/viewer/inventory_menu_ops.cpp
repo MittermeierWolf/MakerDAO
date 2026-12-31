@@ -13,6 +13,7 @@
 
 #include "dao/content/resource_manager.hpp"
 #include "dao/gff3/gff3.hpp"
+#include "dao/gff4/gff4.hpp"
 #include "dao/world/item_defs.hpp"
 
 namespace dao::viewer {
@@ -133,16 +134,123 @@ dao::ui::InventoryTab category_from_base_name(const std::string& base_name) {
   return dao::ui::InventoryTab::Other;
 }
 
+/// Material display lookup for item tooltips (ItemUtils.MaterialType /
+/// LongMaterialType): UTI ``Material`` -> materialtypes.gda row (10005 id,
+/// 10008 rule id) -> materialrules.gda row (10006 label fallback, 10007 short
+/// name strref, 10008 long name strref).
+struct MaterialTables {
+  const dao::content::ResourceManager* manager = nullptr;
+  const TalkTexts* texts = nullptr;
+  bool loaded = false;
+  std::map<int, int> type_to_rule;
+  std::map<int, std::pair<std::string, std::string>> rule_names;
+
+  [[nodiscard]] std::string resolve_text(int strref, const std::string& fallback) const {
+    if (texts != nullptr && strref != 0) {
+      const auto found = texts->find(static_cast<std::uint32_t>(strref));
+      if (found != texts->end()) {
+        const std::string cleaned = trim_text(found->second);
+        if (!cleaned.empty()) {
+          return cleaned;
+        }
+      }
+    }
+    return fallback;
+  }
+
+  void load_table(const char* name, bool rules) {
+    const auto resolution = manager->resolve(name);
+    if (resolution.missing() || !resolution.winner.has_value()) {
+      return;
+    }
+    const auto doc = dao::gff4::parse_gff4(manager->read_resolution(resolution),
+                                           resolution.winner->name);
+    if (!doc.top_level) {
+      return;
+    }
+    const auto* rows = doc.top_level->get(10003);
+    if (rows == nullptr || rows->value.kind != dao::gff4::ValueKind::list) {
+      return;
+    }
+    for (const auto& entry : rows->value.list) {
+      if (entry.kind != dao::gff4::ValueKind::struct_value || !entry.structure) {
+        continue;
+      }
+      const auto get_int = [&](std::uint32_t label) -> int {
+        const auto* field = entry.structure->get(label);
+        if (field == nullptr || field->value.kind != dao::gff4::ValueKind::integer) {
+          return 0;
+        }
+        return static_cast<int>(field->value.integer);
+      };
+      const auto get_text = [&](std::uint32_t label) -> std::string {
+        const auto* field = entry.structure->get(label);
+        if (field == nullptr || field->value.kind != dao::gff4::ValueKind::text) {
+          return {};
+        }
+        return trim_text(field->value.text);
+      };
+      const int id = get_int(10005);
+      if (id == 0) {
+        continue;
+      }
+      if (!rules) {
+        type_to_rule[id] = get_int(10008);
+      } else {
+        const std::string label = get_text(10006);
+        const std::string short_name = resolve_text(get_int(10007), label);
+        std::string long_name = resolve_text(get_int(10008), label);
+        if (long_name.empty()) {
+          long_name = short_name;
+        }
+        rule_names[id] = {short_name, long_name};
+      }
+    }
+  }
+
+  void ensure() {
+    if (loaded || manager == nullptr) {
+      return;
+    }
+    loaded = true;
+    try {
+      load_table("materialtypes.gda", false);
+      load_table("materialrules.gda", true);
+    } catch (const std::exception&) {
+      type_to_rule.clear();
+      rule_names.clear();
+    }
+  }
+
+  [[nodiscard]] std::pair<std::string, std::string> lookup(int material_type) {
+    ensure();
+    if (material_type == 0) {
+      return {};
+    }
+    const auto rule = type_to_rule.find(material_type);
+    if (rule == type_to_rule.end()) {
+      return {};
+    }
+    const auto names = rule_names.find(rule->second);
+    if (names == rule_names.end()) {
+      return {};
+    }
+    return names->second;
+  }
+};
+
 struct ItemInfo {
   std::string name;
   std::string icon;
   dao::ui::InventoryTab category = dao::ui::InventoryTab::Other;
+  dao::ui::InventoryTooltip tooltip;
 };
 
 struct ItemResolver {
   const dao::content::ResourceManager* manager = nullptr;
   const TalkTexts* texts = nullptr;
   const dao::world::ItemDefs* defs = nullptr;
+  MaterialTables material;
   std::map<std::string, ItemInfo> cache;
 
   ItemInfo describe(const std::string& resref) {
@@ -175,12 +283,57 @@ struct ItemResolver {
             if (const auto icon = text_field(root, "Icon"); icon.has_value()) {
               info.icon = *icon;
             }
+            const int unique = int_field(root, "Unique").value_or(0);
+            const int material_type = int_field(root, "Material").value_or(0);
+            const auto* base_row =
+                defs != nullptr && int_field(root, "BaseItem").has_value()
+                    ? defs->lookup(*int_field(root, "BaseItem"))
+                    : nullptr;
+            const bool equippable = base_row != nullptr && base_row->equippable_slots != 0;
             if (defs != nullptr) {
               if (const auto base_item = int_field(root, "BaseItem"); base_item.has_value()) {
-                if (const auto* row = defs->lookup(*base_item); row != nullptr) {
+                const auto* row = defs->lookup(*base_item);
+                if (row != nullptr) {
                   info.category = category_from_base_name(row->name);
                   if (info.name == resref) {
                     info.name = row->name;
+                  }
+                  if (equippable) {
+                    // SharedLibrary.Item.SetupItemTooltip ->
+                    // ItemUtils.SetupEquipableTooltip.
+                    std::string base_name = row->name;
+                    if (row->name_strref != 0) {
+                      const std::string localized =
+                          material.resolve_text(row->name_strref, row->name);
+                      if (!localized.empty()) {
+                        base_name = localized;
+                      }
+                    }
+                    const auto material_names = material.lookup(material_type);
+                    info.tooltip.header = info.name;
+                    if (unique == 0 && !material_names.first.empty()) {
+                      info.tooltip.header += " (" + material_names.first + ")";
+                    }
+                    if (!base_name.empty()) {
+                      info.tooltip.lines.push_back(base_name);
+                    }
+                    if (!material_names.second.empty()) {
+                      info.tooltip.lines.push_back(material_names.second);
+                    }
+                  }
+                }
+              }
+            }
+            if (!equippable) {
+              // Default tooltip: header + ItemUtils.ItemDescription.
+              if (const auto* description = find_field(root, "Description"); description != nullptr) {
+                if (const auto* locstring =
+                        std::get_if<dao::gff3::LocString>(&description->value.storage);
+                    locstring != nullptr && texts != nullptr) {
+                  const std::string text = trim_text(resolve_locstring_display(*locstring, *texts));
+                  if (!text.empty()) {
+                    info.tooltip.header = info.name;
+                    info.tooltip.lines.push_back(text);
                   }
                 }
               }
@@ -251,6 +404,8 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
   resolver.manager = input.manager;
   resolver.texts = input.texts;
   resolver.defs = defs;
+  resolver.material.manager = input.manager;
+  resolver.material.texts = input.texts;
 
   // The Party Inventory page lists the carried ``ItemList`` of every active
   // party member (the Equipment page shows only the selected character).
@@ -319,6 +474,7 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
                 const ItemInfo info = resolver.describe(*resref);
                 character.slot_icons[static_cast<std::size_t>(slot)] = info.icon;
                 character.slot_resrefs[static_cast<std::size_t>(slot)] = *resref;
+                character.slot_tooltips[static_cast<std::size_t>(slot)] = info.tooltip;
               }
             }
             if (const auto* items = find_field(root, "ItemList"); items != nullptr) {
@@ -340,6 +496,7 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
                 item.icon = info.icon;
                 item.category = info.category;
                 item.order = next_order++;
+                item.tooltip = info.tooltip;
                 if (const auto stack = int_field(*entry_struct, "StackCount");
                     stack.has_value() && *stack > 1) {
                   item.stack = *stack;

@@ -99,6 +99,31 @@ also runs that baker.
   (tabs, close, arrows, rows, slots, sort, padlock); each real click plays
   `glo_gui/gui_button1` (empty parchment clicks are silent); keyboard tab/row/
   page changes play rollover, Enter (sort cycle) and Esc/I close play button1.
+- **Floating item tooltips.** Rows and equipped slots now show the retail
+  floating tooltip after the SharedLibrary.DisplayTooltip 0.2 s InitialDelay:
+  - Content comes from the UTI/2DA tables: header `<item name> (<MaterialType>)`
+    unless Unique, base item name from bitm_base 10007 via the talk table
+    (fallback 10006 label), long material type from materialtypes.gda ->
+    materialrules.gda (short/long strrefs via TLK, label fallback). Non-equippable
+    items use the default tooltip (header + UTI Description) instead.
+  - Layout matches FloatingTooltip: `tooltips.gfx` TooltipBackground
+    (`inventory_tooltip_bg` baked from `Tooltips_I26.dds`, 80x71) drawn as a
+    real 9-slice (`blit_nine_slice` over `blit_region`, scale9 centre
+    24.5/24.25..56.5/48.75), panel = field width (clamped 170..240, word wrap
+    at 240) + 46 x text height + 34, text inset (19,17); header body14 gold,
+    1 px gold separator, body lines body11 gold, wrapped by `wrap_tooltip_lines`.
+  - Anchors follow the AS rule: hosts on the right half (list rows) open to the
+    left with top aligned to the row top; left-column slots open to the right;
+    4 px gap; panel clamped into the 1024x768 stage.
+  - Delay state: `hover_since`/`tooltip_shown`; mouse motion restarts the timer
+    when hovered row/slot changes; the viewer advances
+    `inventory_menu_state.time_seconds` each frame and marks the overlay dirty
+    once when the delay elapses. `ItemDefRow::name_strref` reads bitm_base
+    field 10007.
+  - Tooltip content still lacks the engine-derived Stats/Properties/Requirements
+    blocks (GetItemStat / item_stats_defines engine functions are not
+    implemented yet) and simple button tooltips (LOC_CLOSE / LOC_CAPACITY /
+    category names).
 - **Tests.** `native/tests/inventory_menu_tests.cpp` registered as
   `inventory-menu` (state sort/filter/selection/scroll/hit-test geometry).
 
@@ -159,11 +184,12 @@ also runs that baker.
   179) is not drawn and the Equipment page does not yet show their carried
   items separately from the shared list. Followers without `--party` fall back
   to the matching area creature row for their UTC template.
-- **Item / button tooltips.** The retail screen shows floating tooltips
-  (0.2 s delay; `tooltips.gfx` 9-slice `TooltipBackground` + HTML item text
-  composed from UTI/2DA stats/requirements/properties/material/runes, plus
-  simple LOC_CLOSE / LOC_CAPACITY hover tooltips). Our screen has none yet;
-  the facts and art sources are recorded in the phase-135 RE doc.
+- **Tooltip stat blocks and button tooltips.** Item tooltips currently show
+  the AS header/base item/material lines; the ItemStatsList, ItemPropertiesList,
+  ItemRequirements, rune and damage-flag lines need the engine item-stat
+  routines/2DA definitions (`GetItemStat`, `item_stats_defines`, `itemprops`)
+  and are not implemented yet. Simple button tooltips (LOC_CLOSE /
+  LOC_CAPACITY / category names) are also still missing.
 - **List scrolling UI.** Wheel/PageUp/PageDown scroll works and the base hides
   the scrollbar like the retail screen when the list fits, but the dynamic
   scrollbar (sprite 259 shown with height = viewport, arrows/slider/thumb bound

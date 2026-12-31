@@ -16,8 +16,11 @@ namespace dao::world {
 struct ItemDefRow {
   /// ``10005``: row id, referenced by UTI ``BaseItem``.
   int base_item = 0;
-  /// ``10006``: display name (``Weapon - Longsword``).
+  /// ``10006``: label (``Weapon - Longsword``, tooltip fallback).
   std::string name;
+  /// ``10007``: TLK string ref for the localized base-item name
+  /// (``ItemUtils.BaseItemName`` HASH_NAMESTRREF); 0 when absent.
+  int name_strref = 0;
   /// ``10011``: equippable slot bitmask (``1 << INVENTORY_SLOT_*``;
   /// 1 = main hand, 2 = offhand, 16 = chest, ...).
   int equippable_slots = 0;

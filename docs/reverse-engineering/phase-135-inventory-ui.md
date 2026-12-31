@@ -179,3 +179,64 @@ plus `item.gfx`-style default-package behaviour scripts). Facts read:
 - Closes: root CloseButton sprite 803 (27x27) dispatches
   `GUI.HideFullScreenGUI`; open/close book sounds ST_OPEN_BOOK / ST_CLOSE_BOOK,
   container variant ST_OPEN_CONTAINER.
+
+## tooltips.gfx ActionScript and tooltip layout (ffdec extraction, facts only)
+
+`extract_gfx.py "<root>" tooltips.gfx native/build/scratch/inv_extract/tooltips.swf`
+then export scripts to `native/build/scratch/inv_extract/tooltip_scripts`
+(6 scripts at top level + `__Packages/*` + `SharedLibrary/*`). Facts read from
+`__Packages/Tooltips.as`, `SharedLibrary/FloatingTooltip.as`,
+`SharedLibrary/DisplayTooltip.as`, `SharedLibrary/Item.as`, `Item.as`:
+
+- `SharedLibrary.Item.Init` configures item tooltips as
+  `TooltipType = MULTILINE_FLOATING (2)`, `Offset = 2`, `InitialDelay = 0.2`,
+  `MinTooltipWidth = 170`, `MaxTooltipWidth = 240`. DisplayTooltip defaults are
+  fixed (0) with other values for simple/floating; tooltip host geometry comes
+  from `GetGlobalBounds`.
+- Anchor rule (`FloatingTooltip.SetTooltipAnchor`): if host centre/position x
+  exceeds `stageWidth * 0.5` (512), `HostAnchor = TOPLEFT (4)` and
+  `TooltipAnchor = TOPRIGHT (6)`; otherwise `HostAnchor = TOPRIGHT (5)` and
+  `TooltipAnchor = TOPLEFT (7)`. `SetTooltipPosition` then takes the host box
+  corner, subtracts `Offset` from both x and y, anchors the tooltip, then adds
+  Offset to the tooltip x/y; the net effect is a 4 px horizontal gap and a
+  2 - 2 vertical alignment for the default TOP corners (rows on the right page
+  open to the left with the top aligned to the row top; slots on the left
+  column open to the right).
+- Text field `ITemTooltipText` (char 36 in FloatingTooltip sprite 42) at (10,8)
+  inside FloatingTooltip uses `$BodyFont`, 11 px, bold italic, colour #ceb874
+  gold, wordWrap false until the intrinsic width exceeds `MaxTooltipWidth`
+  (then width = 240 and wordWrap = true); the field width is at least 170.
+- `<header>...</header>` is rewritten as `<font size='14'>...</font>
+<img
+  src='tooltip_linebreak' vspace='12'/>
+`: header at 14 px (same gold), then
+  the 165x1 `tooltip_linebreak` image (image id 1, 165x1) and line break.
+- Background `TooltipBackground` sprite 40 / texture `Tooltips_I26.dds`
+  (80x71) sits at (-9,-9) in FloatingTooltip with a Scale9Grid centre rect
+  (24.5,24.25)-(56.5,48.75) and is resized per text: multiline width =
+  text.width + 46, height = text.height + 34 (from ResizeTooltip: width
+  `text.width + text.x*2 + 8`, height `text.height + text.y*2` plus the
+  9-px edge extensions; original background 80x72, hit shape 33 scaled
+  0.4x2.25); simple floating tooltips keep the original background height.
+  Text origin inside the panel is therefore about (19,17) from the panel's
+  top-left (bg -9,-9 + text 10,8).
+- Item tooltip content (`ItemUtils.SetupEquipableTooltip`): `<header>name
+  (MaterialType)</header>` when unique=0 and MaterialType nonempty; then
+  BaseItemName + WeaponHandedness for weapons, LongMaterialType, Damaged /
+  Unremovable / Indestructible red lines (item has DamageFlags), requirements
+  (ItemRequirements), ItemStatsList (2DA `item_stats_defines` rows with label
+  strref / precision / showInUI, engine GetItemStat values), ItemPropertiesList
+  (UTI PropertiesList -> `itemprops` / `propitem_def` rows, green/red by value)
+  and ItemRuneString; sell value only inside a merchant store (store markdown
+  > 0). Non-equippable/default tooltips are `<header>name</header>` + UTI
+  Description (ItemUtils.ItemDescription).
+- Material chain: UTI `Material` -> materialtypes.gda row id (10005), column
+  10008 = materialrules row id; materialrules row: 10005 id, 10006 label
+  fallback ("Rough"), 10007 short NameStrRef, 10008 LongNameStrRef. Resolve
+  through the talk table (`GetTlkString(strref, label)`). E.g. UTI Material 60
+  = materialtypes row 60 "Armor, Rough Hide" -> rule 15 "Rough" / "Rough Hide".
+- BaseItemName: bitm_base.gda column 10007 (HASH_NAMESTRREF) resolved via talk
+  table, fallback to column 10006 label ("Heavy armor", "Light armor").
+- Simple button tooltips: CloseButton -> LOC_CLOSE, capacity Badge_mc ->
+  LOC_CAPACITY, category icons -> LOC_CATEGORY_* names; Inventory.as
+  `SetTooltipText` + `AnchorTooltip`.

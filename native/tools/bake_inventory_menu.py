@@ -25,6 +25,7 @@ templates:
   inventory_entry_highlight         70x70 square gold row highlight
                                     (ItemEntry roll-state PendingHighlight)
   inventory_slot_bg                 80x80 bare equipment slot background
+  inventory_tooltip_bg              80x71 tooltips.gfx TooltipBackground (9-slice 24.5/24.25..56.5/48.75)
   inventory_icon_frame              36x36 item-row icon frame (inventory_I4E)
   inventory_capacity_fill           348x9 progress-bar fill gradient
   inventory_capacity_frame_00..99   356x18 Download_ProgressBar fill strips;
@@ -400,6 +401,10 @@ def main(argv: list[str] | None = None) -> int:
          render_sprite(movie, loader, 159, 80, 80, overrides={159: 0}),
          80, 80, "inventory.gfx ItemSlot_bu_m")
 
+    tooltip_bg = loader("Tooltips_I26.dds")
+    if tooltip_bg is not None:
+        save("inventory_tooltip_bg", tooltip_bg[0], tooltip_bg[1], tooltip_bg[2],
+             "tooltips.gfx TooltipBackground (Tooltips_I26.dds)")
     fill_crop = loader("inventory_I314.dds")
     if fill_crop is not None:
         save("inventory_capacity_fill", fill_crop[0], fill_crop[1], fill_crop[2],

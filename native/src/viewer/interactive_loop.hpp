@@ -2459,6 +2459,12 @@ void run_interactive_event_loop(Context& ctx) {
                     changed = true;
                     newly_hovered = newly_hovered || hover_arrow >= 0;
                   }
+                  if (state.hover_row != hover_row || state.hover_slot != hover_slot) {
+                    // Restart the DisplayTooltip 0.2 s InitialDelay whenever the
+                    // hovered item host (row or equipped slot) changes.
+                    state.hover_since = ctx.ui_time_seconds;
+                    state.tooltip_shown = false;
+                  }
                   if (state.hover_row != hover_row) {
                     state.hover_row = hover_row;
                     changed = true;
@@ -3238,6 +3244,19 @@ void run_interactive_event_loop(Context& ctx) {
         ctx.ui_time_seconds += real_dt;
         ctx.game_menu.time_seconds = ctx.ui_time_seconds;
         ctx.journal_state.time_seconds = ctx.ui_time_seconds;
+        if (ctx.game_menu.active() &&
+            ctx.game_menu.screen == dao::ui::GameMenuScreen::Inventory) {
+          auto& inventory_state = ctx.inventory_menu_state;
+          inventory_state.time_seconds = ctx.ui_time_seconds;
+          // DisplayTooltip InitialDelay: show the floating tooltip once the
+          // pointer rested 0.2 s on an item host, then mark the overlay dirty.
+          if (!inventory_state.tooltip_shown && inventory_state.hover_since >= 0.0 &&
+              (inventory_state.hover_row >= 0 || inventory_state.hover_slot >= 0) &&
+              inventory_state.time_seconds - inventory_state.hover_since >= 0.2) {
+            inventory_state.tooltip_shown = true;
+            ctx.ui_dirty = true;
+          }
+        }
 #if defined(DAO_HAVE_SDL) && defined(DAO_HAVE_FFMPEG)
         if (ctx.cut_audio) {
           double listener_x = ctx.player_x;

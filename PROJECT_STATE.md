@@ -418,13 +418,20 @@ drives exact details: capacity fill uses the shipped Download_ProgressBar
 `inventory_capacity_frame_00..99`) with the gfx gold count text, money follows
 ItemUtils' 100-copper/silver/gold denomination format with natural-size inline
 coin icons, stack counts use BodyFont 12, and hover/click/keyboard actions play
-the menu rollover/button sounds. Mouse hover/click + keyboard drive tabs,
+the menu rollover/button sounds. Rows and equipped slots also show the retail
+floating item tooltip after the 0.2 s DisplayTooltip delay: tooltips.gfx
+TooltipBackground 9-slice, header "Name (MaterialType)" in 14 px gold,
+separator, base item name + long material type from bitm_base/materialtypes/
+materialrules through the talk table (e.g. "Red Steel (Tier 5)", "Rough Hide
+(Tier 1)"); non-equippables fall back to header + UTI Description. Mouse
+hover/click + keyboard drive tabs,
 selection, scrolling, sort cycling, slots, padlock and close (logs `inventory:
 opened character='...' items=N characters=M`, `menu: inventory closed`). New hermetic test
 `inventory-menu` covers state sort/filter/selection/scroll and hit geometry.
 Details and open gaps (stats come from runtime defaults, armor/defense/attack/
 damage 0 until the stat system exists; placeholder hero appearance/menu pose;
-floating item/button tooltips; dynamic scrollbar when the list overflows;
+item tooltip stat/property/requirement blocks and simple button tooltips;
+dynamic scrollbar when the list overflows;
 companion approval bar (VM stubs return 0); per-character item split; item
 actions):
 `docs/native/phase-135-inventory-ui.md`,

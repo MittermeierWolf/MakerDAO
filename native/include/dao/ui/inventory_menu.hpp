@@ -55,6 +55,15 @@ inline constexpr std::size_t kInventorySlotCount = 11;
 /// 398576: "Sort by type", "Sort by Name", "Sort by newest").
 inline constexpr int kInventorySortModeCount = 3;
 
+/// Floating item tooltip content (facts from ItemUtils.SetupEquipableTooltip /
+/// SharedLibrary.Item): a larger header line, a separator, then body lines
+/// (base item name, material type, stats/properties when those systems exist).
+struct InventoryTooltip {
+  std::string header;
+  std::vector<std::string> lines;
+  [[nodiscard]] bool empty() const { return header.empty() && lines.empty(); }
+};
+
 /// One row in the Party Inventory list.
 struct InventoryItemView {
   std::string resref;                 ///< UTI resource (for logs and actions)
@@ -63,6 +72,7 @@ struct InventoryItemView {
   int stack = 1;                      ///< stack count shown as "xN" when > 1
   InventoryTab category = InventoryTab::Other;  ///< category filter bucket
   int order = 0;                      ///< acquisition order (Sort by newest)
+  InventoryTooltip tooltip;
 };
 
 struct InventoryPaperdollImage {
@@ -79,6 +89,8 @@ struct InventoryCharacterView {
   std::array<std::string, kInventorySlotCount> slot_icons;
   /// Equipped item resrefs per slot (kept for tooltips / future drag-drop).
   std::array<std::string, kInventorySlotCount> slot_resrefs;
+  /// Floating item tooltips for the equipped items.
+  std::array<InventoryTooltip, kInventorySlotCount> slot_tooltips;
   /// Live full-body render (RGBA, straight alpha) blitted into the black
   /// paper-doll panel behind the stats.
   InventoryPaperdollImage paperdoll;
@@ -119,6 +131,12 @@ struct InventoryMenuState {
   int hover_sort = 0;    ///< 0 normal / 1 hover / 2 pressed
   bool hover_lock = false;
   double time_seconds = 0.0;
+  /// DisplayTooltip InitialDelay (0.2 s): ui time when the current row/slot
+  /// hover began; the tooltip shows once time_seconds - hover_since >= 0.2.
+  double hover_since = -1.0;
+  /// Set once the delayed tooltip became visible so the viewer can mark the
+  /// overlay dirty a single time instead of every frame.
+  bool tooltip_shown = false;
 
   void clear();
   [[nodiscard]] const InventoryCharacterView* current_character() const;
@@ -154,6 +172,7 @@ struct InventoryMenuArt {
   InventoryMenuImage icon_frame;
   InventoryMenuImage slot_bg;
   InventoryMenuImage lock_icon;
+  InventoryMenuImage tooltip_bg;  ///< tooltips.gfx TooltipBackground (9-slice)
   /// Download_ProgressBar frames 0..99: capacity bar fill strips (ratio picks
   /// the frame like Inventory.as gotoAndStop).
   std::vector<InventoryMenuImage> capacity_frames;

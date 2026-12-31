@@ -263,6 +263,156 @@ void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int ds
        image.height, opacity);
 }
 
+
+/// Bilinear blit of a sub-rectangle of a straight-alpha image, used by the
+/// 9-slice tooltip background.  Source coordinates are in source pixels;
+/// sampling clamps inside [sx0, sx1) x [sy0, sy1).
+void blit_region(std::vector<std::uint8_t>& canvas, int width, int height, int dst_x, int dst_y,
+                 int dst_w, int dst_h, const std::uint8_t* source, int source_w, int source_h,
+                 double sx0, double sy0, double sx1, double sy1, double opacity = 1.0) {
+  if (source == nullptr || source_w <= 0 || source_h <= 0 || dst_w <= 0 || dst_h <= 0 ||
+      sx1 <= sx0 || sy1 <= sy0 || opacity <= 0.0) {
+    return;
+  }
+  const auto sample = [&](int px, int py, int channel) -> double {
+    return source[(static_cast<std::size_t>(py) * source_w + px) * 4 + channel];
+  };
+  for (int y = 0; y < dst_h; ++y) {
+    const int target_y = dst_y + y;
+    if (target_y < 0 || target_y >= height) {
+      continue;
+    }
+    const double v = (static_cast<double>(y) + 0.5) / dst_h;
+    const double sy = sy0 + v * (sy1 - sy0) - 0.5;
+    const int y0 = std::clamp(static_cast<int>(std::floor(sy)), static_cast<int>(std::ceil(sy0)) - 1,
+                              static_cast<int>(std::floor(sy1)) - 1);
+    const int y1 = std::clamp(y0 + 1, 0, source_h - 1);
+    const double fy = std::clamp(sy - y0, 0.0, 1.0);
+    for (int x = 0; x < dst_w; ++x) {
+      const int target_x = dst_x + x;
+      if (target_x < 0 || target_x >= width) {
+        continue;
+      }
+      const double u = (static_cast<double>(x) + 0.5) / dst_w;
+      const double sx = sx0 + u * (sx1 - sx0) - 0.5;
+      const int x0 = std::clamp(static_cast<int>(std::floor(sx)), static_cast<int>(std::ceil(sx0)) - 1,
+                                static_cast<int>(std::floor(sx1)) - 1);
+      const int x1 = std::clamp(x0 + 1, 0, source_w - 1);
+      const double fx = std::clamp(sx - x0, 0.0, 1.0);
+      double channels[4];
+      for (int channel = 0; channel < 4; ++channel) {
+        const double top = sample(x0, y0, channel) * (1.0 - fx) + sample(x1, y0, channel) * fx;
+        const double bottom = sample(x0, y1, channel) * (1.0 - fx) + sample(x1, y1, channel) * fx;
+        channels[channel] = top * (1.0 - fy) + bottom * fy;
+      }
+      const double alpha = (channels[3] / 255.0) * opacity;
+      if (alpha <= 0.001) {
+        continue;
+      }
+      const std::uint8_t colour[4] = {
+          static_cast<std::uint8_t>(std::clamp(channels[0], 0.0, 255.0) + 0.5),
+          static_cast<std::uint8_t>(std::clamp(channels[1], 0.0, 255.0) + 0.5),
+          static_cast<std::uint8_t>(std::clamp(channels[2], 0.0, 255.0) + 0.5), 255};
+      blend_pixel(canvas, width, height, target_x, target_y, colour, alpha);
+    }
+  }
+}
+
+/// 9-slice blit: corners stay 1:1, edges stretch along one axis, the centre
+/// stretches both (Scaleform Scale9Grid equivalent).  ``cx0, cy0, cx1, cy1``
+/// are the centre rect in source pixels (from tooltips.gfx scale9 40).
+void blit_nine_slice(std::vector<std::uint8_t>& canvas, int width, int height, int dst_x,
+                     int dst_y, int dst_w, int dst_h, const InventoryMenuImage& image, double cx0,
+                     double cy0, double cx1, double cy1, double opacity = 1.0) {
+  if (!image.valid() || dst_w <= 0 || dst_h <= 0) {
+    return;
+  }
+  const double src_w = image.width;
+  const double src_h = image.height;
+  const double xs[4] = {0.0, cx0, cx1, src_w};
+  const double ys[4] = {0.0, cy0, cy1, src_h};
+  // Destination edge sizes: corner borders keep source size, middle takes the
+  // remainder (clamped to >= 0).
+  const double left = std::min(cx0, static_cast<double>(dst_w));
+  const double right = std::min(src_w - cx1, std::max(0.0, static_cast<double>(dst_w) - left));
+  const double top = std::min(cy0, static_cast<double>(dst_h));
+  const double bottom = std::min(src_h - cy1, std::max(0.0, static_cast<double>(dst_h) - top));
+  const double xd[4] = {dst_x, dst_x + left, dst_x + dst_w - right, dst_x + dst_w};
+  const double yd[4] = {dst_y, dst_y + top, dst_y + dst_h - bottom, dst_y + dst_h};
+  for (int row = 0; row < 3; ++row) {
+    for (int col = 0; col < 3; ++col) {
+      const int dx = static_cast<int>(std::lround(xd[col]));
+      const int dy = static_cast<int>(std::lround(yd[row]));
+      const int dw = static_cast<int>(std::lround(xd[col + 1] - xd[col]));
+      const int dh = static_cast<int>(std::lround(yd[row + 1] - yd[row]));
+      if (dw <= 0 || dh <= 0 || xs[col + 1] <= xs[col] || ys[row + 1] <= ys[row]) {
+        continue;
+      }
+      blit_region(canvas, width, height, dx, dy, dw, dh, image.rgba.data(), image.width,
+                  image.height, xs[col], ys[row], xs[col + 1], ys[row + 1], opacity);
+    }
+  }
+}
+
+/// Greedy word wrap for tooltip text (FloatingTooltip wordWrap once the field
+/// exceeds MaxTooltipWidth=240): splits on newlines and words, breaking a
+/// single over-long word by characters.
+std::vector<std::string> wrap_tooltip_lines(const FontFace& face, const std::string& text,
+                                            int max_width) {
+  std::vector<std::string> lines;
+  std::size_t start = 0;
+  while (start <= text.size()) {
+    const std::size_t newline = text.find('\n', start);
+    const std::string paragraph =
+        text.substr(start, newline == std::string::npos ? std::string::npos : newline - start);
+    if (paragraph.empty()) {
+      lines.emplace_back();
+    } else {
+      std::string current;
+      std::size_t position = 0;
+      while (position < paragraph.size()) {
+        while (position < paragraph.size() && paragraph[position] == ' ') {
+          ++position;
+        }
+        std::size_t end = paragraph.find(' ', position);
+        if (end == std::string::npos) {
+          end = paragraph.size();
+        }
+        std::string word = paragraph.substr(position, end - position);
+        position = end;
+        while (face.text_width(word) > max_width && word.size() > 1) {
+          std::size_t take = word.size();
+          while (take > 1 && face.text_width(word.substr(0, take)) > max_width) {
+            --take;
+          }
+          if (!current.empty()) {
+            lines.push_back(current);
+            current.clear();
+          }
+          lines.push_back(word.substr(0, take));
+          word.erase(0, take);
+        }
+        if (current.empty()) {
+          current = word;
+        } else if (face.text_width(current + " " + word) <= max_width) {
+          current += " " + word;
+        } else {
+          lines.push_back(current);
+          current = word;
+        }
+      }
+      if (!current.empty() || lines.empty()) {
+        lines.push_back(current);
+      }
+    }
+    if (newline == std::string::npos) {
+      break;
+    }
+    start = newline + 1;
+  }
+  return lines;
+}
+
 /// Bilinear blit restricted to an axis-aligned pixel clip rect (used for the
 /// paper-doll panel).
 void blit_clipped(std::vector<std::uint8_t>& canvas, int width, int height, int dst_x, int dst_y,
@@ -531,6 +681,7 @@ void InventoryMenuArt::load(const std::filesystem::path& directory) {
   icon_frame = load_image_file(directory / "inventory_icon_frame");
   slot_bg = load_image_file(directory / "inventory_slot_bg");
   lock_icon = load_image_file(directory / "inventory_lock_icon");
+  tooltip_bg = load_image_file(directory / "inventory_tooltip_bg");
   capacity_frames.resize(100);
   for (int frame = 0; frame < 100; ++frame) {
     char name[40];
@@ -1079,6 +1230,122 @@ void InventoryMenuRenderer::render(
     if (bar.valid()) {
       blit_image(canvas, width, height, px(kCapacityFrameX), py(kCapacityFrameY),
                  ps(bar.width), ps(bar.height), bar, 1.0);
+    }
+  }
+
+  // ---- Floating item tooltip (ItemEntry / EquipSlot DisplayTooltip) ----
+  // SharedLibrary.Item sets TooltipType=MULTILINE_FLOATING (word wrap at
+  // MaxTooltipWidth 240 after MinTooltipWidth 170), InitialDelay 0.2 s,
+  // BodyFont 11 bold italic #ceb874; SetupEquipableTooltip's <header> renders
+  // at font size 14 followed by the 165x1 linebreak image. Anchors live in
+  // SharedLibrary.DisplayTooltip: host on the right half (x > 512) puts the
+  // tooltip's top-right at the host's top-left with a 2+2 px offset, host on
+  // the left half its top-left at host's top-right + 2+2. Background is
+  // tooltips.gfx TooltipBackground (Tooltips_I26, 80x71) at (-9,-9); text at
+  // (10,8); panel size = text + 46 x text + 34.
+  const InventoryTooltip* hover_tooltip = nullptr;
+  double host_x = 0.0;
+  double host_y = 0.0;
+  double host_w = 0.0;
+  double host_h = 80.0;
+  const bool tooltip_ready = state.hover_since >= 0.0 &&
+                             state.time_seconds - state.hover_since >= 0.2;
+  if (tooltip_ready) {
+    if (state.hover_slot >= 0 && state.hover_slot < kInventorySlotCount) {
+      const auto* slot_character = state.current_character();
+      if (slot_character != nullptr) {
+        const auto& slot_tooltip =
+            slot_character->slot_tooltips[static_cast<std::size_t>(state.hover_slot)];
+        if (!slot_tooltip.empty()) {
+          hover_tooltip = &slot_tooltip;
+          host_x = kSlotOrigin[static_cast<std::size_t>(state.hover_slot)][0];
+          host_y = kSlotOrigin[static_cast<std::size_t>(state.hover_slot)][1];
+          host_w = 80.0;
+          host_h = 80.0;
+        }
+      }
+    } else if (state.hover_row >= 0 && state.hover_row < kListVisibleRows) {
+      const int hover_index_pos =
+          std::clamp(state.list_scroll, 0, std::max(0, static_cast<int>(display.size()) - kListVisibleRows)) +
+          state.hover_row;
+      if (hover_index_pos >= 0 && hover_index_pos < static_cast<int>(display.size())) {
+        const auto& hover_item =
+            state.items[static_cast<std::size_t>(display[static_cast<std::size_t>(hover_index_pos)])];
+        if (!hover_item.tooltip.empty()) {
+          hover_tooltip = &hover_item.tooltip;
+          host_x = kListX;
+          host_y = kListY + static_cast<double>(state.hover_row) * kRowHeight;
+          host_w = kListW;
+          host_h = kRowHeight;
+        }
+      }
+    }
+  }
+  if (hover_tooltip != nullptr && impl_->body11 && impl_->body14 && art.tooltip_bg.valid()) {
+    const int max_width = ps(240.0);
+    const int min_width = ps(170.0);
+    std::vector<std::string> header_lines =
+        wrap_tooltip_lines(*impl_->body14, hover_tooltip->header, max_width);
+    std::vector<std::string> body_lines;
+    for (const auto& line : hover_tooltip->lines) {
+      for (auto& wrapped : wrap_tooltip_lines(*impl_->body11, line, max_width)) {
+        body_lines.push_back(std::move(wrapped));
+      }
+    }
+    int content_width = 0;
+    for (const auto& line : header_lines) {
+      content_width = std::max(content_width, impl_->body14->text_width(line));
+    }
+    for (const auto& line : body_lines) {
+      content_width = std::max(content_width, impl_->body11->text_width(line));
+    }
+    const int field_width = std::clamp(content_width, min_width, max_width);
+    const int header_line_h = impl_->body14->line_height();
+    const int body_line_h = impl_->body11->line_height();
+    const int gap_before_separator = ps(4.0);
+    const int separator_h = std::max(1, ps(1.0));
+    const int gap_after_separator = ps(6.0);
+    int text_height = static_cast<int>(header_lines.size()) * header_line_h;
+    if (!body_lines.empty()) {
+      if (!header_lines.empty()) {
+        text_height += gap_before_separator + separator_h + gap_after_separator;
+      }
+      text_height += static_cast<int>(body_lines.size()) * body_line_h;
+    }
+    const int panel_w = field_width + ps(46.0);
+    const int panel_h = std::max(ps(28.0), text_height + ps(34.0));
+    int panel_left = host_x > kStageWidth * 0.5
+                         ? px(host_x) - ps(4.0) - panel_w
+                         : px(host_x) + ps(host_w) + ps(4.0);
+    int panel_top = py(host_y);
+    panel_left = std::clamp(panel_left, px(0.0), px(kStageWidth) - panel_w);
+    panel_top = std::clamp(panel_top, py(0.0), py(kStageHeight) - panel_h);
+    blit_nine_slice(canvas, width, height, panel_left, panel_top, panel_w, panel_h, art.tooltip_bg,
+                    24.5, 24.25, 56.5, 48.75, 1.0);
+    const int text_x = panel_left + ps(19.0);
+    int cursor_y = panel_top + ps(17.0);
+    for (const auto& line : header_lines) {
+      draw_text(canvas, width, height, *impl_->body14, line, text_x, cursor_y + impl_->body14->ascent(),
+                kGold);
+      cursor_y += header_line_h;
+    }
+    if (!body_lines.empty()) {
+      if (!header_lines.empty()) {
+        cursor_y += gap_before_separator;
+        const int line_width = std::min(ps(165.0), field_width);
+        const int sep_y = cursor_y;
+        if (sep_y >= 0 && sep_y < height) {
+          for (int x = text_x; x < text_x + line_width && x < width; ++x) {
+            blend_pixel(canvas, width, height, x, sep_y, kGold, 0.55);
+          }
+        }
+        cursor_y += separator_h + gap_after_separator;
+      }
+      for (const auto& line : body_lines) {
+        draw_text(canvas, width, height, *impl_->body11, line, text_x,
+                  cursor_y + impl_->body11->ascent(), kGold);
+        cursor_y += body_line_h;
+      }
     }
   }
 }
