@@ -35,6 +35,19 @@ struct SaveMetadata {
                                                 std::string source = {});
 };
 
+/// One entry of the player's SavegameCreatureStats property list (16209 ->
+/// 16350), keyed by properties.gda id (16353). Attribute totals are base;
+/// health 7 may carry a current value.
+struct SavedStatProperty {
+  std::int32_t index = 0;
+  double base = 0.0;
+  double modifier = 0.0;
+  bool has_current = false;
+  double current = 0.0;
+
+  bool operator==(const SavedStatProperty&) const = default;
+};
+
 struct SavedPlayer {
   std::string template_resref;
   std::array<double, 3> position = {0.0, 0.0, 0.0};
@@ -50,6 +63,12 @@ struct SavedPlayer {
   double map_zoom = 0.0;
   std::int32_t map_legend = 0;
   std::int32_t time_played = 0;
+  /// Creature stats property list (field 16209 -> 16350).
+  std::vector<SavedStatProperty> stats;
+  /// SavegameSpellList / SavegameTalentList / SavegameSkillList (16305/16306/16307).
+  std::vector<std::int32_t> spells;
+  std::vector<std::int32_t> talents;
+  std::vector<std::int32_t> skills;
 };
 
 struct SavedPlotFlag {

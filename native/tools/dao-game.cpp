@@ -2071,8 +2071,11 @@ int main(int argc, char** argv) {
     }
     launch_hero_abilities.clear();
     launch_hero_sound_set.clear();
-    for (const int id : selection.abilities) {
-      launch_hero_abilities.push_back(std::to_string(id));
+    for (std::size_t index = 0; index < selection.abilities.size(); ++index) {
+      const int id = selection.abilities[index];
+      const int type = index < selection.ability_types.size() ? selection.ability_types[index] : 0;
+      launch_hero_abilities.push_back(type > 0 ? std::to_string(id) + ":" + std::to_string(type)
+                                               : std::to_string(id));
     }
     launch_hero_sound_set = selection.sound_set;
     launch_character = allocate_character_folder();

@@ -152,6 +152,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& hero_background = options.hero_background;
   auto& hero_properties = options.hero_properties;
   auto& hero_abilities = options.hero_abilities;
+  auto& hero_ability_types = options.hero_ability_types;
   auto& hero_sound_set = options.hero_sound_set;
   auto& talk_requested = options.talk_requested;
   auto& talk_advance = options.talk_advance;
@@ -234,6 +235,23 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   }
   for (const int ability_id : hero_abilities) {
     script_state->hero_abilities.insert(ability_id);
+  }
+  for (const auto& [ability_id, ability_type] : hero_ability_types) {
+    script_state->hero_ability_types[ability_id] = ability_type;
+  }
+  if (loaded_save.has_value()) {
+    for (const auto& property : loaded_save->player.stats) {
+      script_state->hero_properties[property.index] = property.base + property.modifier;
+    }
+    const auto load_ability_list = [&](const std::vector<std::int32_t>& list, int type) {
+      for (const std::int32_t ability_id : list) {
+        script_state->hero_abilities.insert(ability_id);
+        script_state->hero_ability_types[ability_id] = type;
+      }
+    };
+    load_ability_list(loaded_save->player.spells, 2);
+    load_ability_list(loaded_save->player.talents, 1);
+    load_ability_list(loaded_save->player.skills, 3);
   }
   if (!script_state->hero_properties.empty() || !script_state->hero_abilities.empty()) {
     std::printf("script: hero profile %zu properties, %zu abilities\n",

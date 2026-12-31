@@ -161,6 +161,9 @@ struct ViewerOptions {
   // ``--hero-ability <id>`` carries the chargen-granted and purchased
   // abilities into the new-game script runtime (HasAbility etc).
   std::vector<int> hero_abilities;
+  // ``--hero-ability <id>:<type>`` optional type sidecar (1 talent, 2 spell,
+  // 3 skill); also accepts the older bare ``--hero-ability <id>``.
+  std::map<int, int> hero_ability_types;
   // ``--hero-sound-set <res>`` carries the Appearance Voice choice into the
   // new-game save player sound set (e.g. ss_pc_mhuman_cocky).
   std::string hero_sound_set;

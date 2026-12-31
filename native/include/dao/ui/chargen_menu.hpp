@@ -38,6 +38,9 @@ struct ChargenSelection {
   /// All ability ids the new hero starts with: hidden roots 4001/4002, race
   /// abilities, class starting abilities and purchased abilities.
   std::vector<int> abilities;
+  /// Ability type per entry in `abilities` (1 talent, 2 spell, 3 skill) from
+  /// abi_base.gda; used to split the save lists (talent/spell/skill).
+  std::vector<int> ability_types;
   /// Selected head-preset resource from chargenmorphcfg.xml (e.g.
   /// ``HM_CPS_P01.mop``); empty when none could be resolved.
   std::string morph;

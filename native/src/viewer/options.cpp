@@ -90,6 +90,7 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
   auto& hero_background = result.options.hero_background;
   auto& hero_properties = result.options.hero_properties;
   auto& hero_abilities = result.options.hero_abilities;
+  auto& hero_ability_types = result.options.hero_ability_types;
   auto& hero_sound_set = result.options.hero_sound_set;
   auto& talk_requested = result.options.talk_requested;
   auto& talk_advance = result.options.talk_advance;
@@ -289,12 +290,20 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       hero_sound_set = argv[++index];
     } else if (argument == "--hero-ability" && index + 1 < argc) {
       try {
-        const int id = std::stoi(argv[++index]);
+        const std::string spec = argv[++index];
+        const auto colon = spec.find(':');
+        const int id = std::stoi(spec.substr(0, colon));
         if (id > 0) {
           hero_abilities.push_back(id);
+          if (colon != std::string::npos) {
+            const int type = std::stoi(spec.substr(colon + 1));
+            if (type >= 1 && type <= 3) {
+              hero_ability_types[id] = type;
+            }
+          }
         }
       } catch (const std::exception&) {
-        std::cerr << "dao-area-view: --hero-ability expects an ability id\n";
+        std::cerr << "dao-area-view: --hero-ability expects <id>[:<type>]\n";
         result.ok = false;
         result.status = 2;
         return result;

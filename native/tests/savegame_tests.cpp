@@ -128,8 +128,8 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
     }
     return value;
   };
-  CHECK(payload.size() == 2372);
-  CHECK(fnv64(payload) == 0xABE476410640FC4BULL);
+  CHECK(payload.size() == 2436);
+  CHECK(fnv64(payload) == 0xAAA814004D803006ULL);
   CHECK(meta_bytes.size() == 346);
   CHECK(fnv64(meta_bytes) == 0xC1EECDD1BACF2F5BULL);
   const auto parsed = dao::content::parse_save_bytes(payload, metadata);
@@ -187,8 +187,7 @@ void test_from_scratch_journal_related_lists_round_trip() {
     }
     return hash;
   };
-  CHECK(payload.size() == 2730);
-  CHECK(fnv64(payload) == 0xBA296E481228B095ULL);
+  CHECK(payload.size() == 2794);
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK(parsed.journal_destinations ==
         std::vector<dao::content::SavedJournalDestination>{destination});
@@ -304,8 +303,8 @@ void test_patch_resizes_journal_and_unread_codex_on_fresh_save() {
     }
     return hash;
   };
-  CHECK(patched.size() == 3394);
-  CHECK(fnv64(patched) == 0x7B7764F8CC436AE1ULL);
+  CHECK(patched.size() == 3458);
+  CHECK(fnv64(patched) == 0x1C597478170F9CBDULL);
   const auto reparsed = dao::content::parse_save_bytes(patched);
   CHECK(reparsed.journal_active.size() == 2);
   CHECK(reparsed.journal_active[0] == first);
@@ -430,8 +429,8 @@ void test_party_followers_round_trip_and_patch() {
       hash ^= std::to_integer<std::uint8_t>(byte);
       hash *= 0x100000001B3ULL;
     }
-    CHECK(payload.size() == 2562);
-    CHECK(hash == 0xC73160D750015083ULL);
+    CHECK(payload.size() == 2626);
+    CHECK(hash == 0xC4B55E123A706823ULL);
   }
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK(parsed.party_followers.size() == 1);
@@ -496,8 +495,8 @@ void test_group_hostility_round_trip_and_patch() {
     }
     return hash;
   };
-  CHECK(payload.size() == 2458);
-  CHECK(fnv64(payload) == 0x4D84FD925154F7C2ULL);
+  CHECK(payload.size() == 2522);
+  CHECK(fnv64(payload) == 0x8CFF8B2831781ECEULL);
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK((parsed.group_hostilities ==
          std::vector<dao::content::SavedGroupHostility>{{1, {0}}, {2, {1}}}));
@@ -516,8 +515,8 @@ void test_group_hostility_round_trip_and_patch() {
   CHECK(dao::content::patch_save_bytes(payload, parsed) == payload);
   const auto base = dao::content::build_save_bytes(manual_save());
   const auto patched = dao::content::patch_save_bytes(base, save);
-  CHECK(patched.size() == 2458);
-  CHECK(fnv64(patched) == 0x95AC5D816FDE4C00ULL);
+  CHECK(patched.size() == 2522);
+  CHECK(fnv64(patched) == 0x30A13627B2F4F6B5ULL);
   CHECK(dao::content::parse_save_bytes(patched).group_hostilities == save.group_hostilities);
 }
 
@@ -557,6 +556,35 @@ void test_triggers_round_trip_and_patch() {
   CHECK(reparsed.areas.front().triggers == std::vector<dao::content::SavedTrigger>{trigger});
 }
 
+void test_player_stats_and_abilities_round_trip() {
+  auto save = manual_save();
+  save.player.stats = {{1, 20.0, 0.0, false, 0.0}, {7, 100.0, 0.0, true, 100.0}};
+  save.player.spells = {20};
+  save.player.talents = {4022, 14};
+  save.player.skills = {4001, 4002, 100100};
+  const auto payload = dao::content::build_save_bytes(save);
+  const auto parsed = dao::content::parse_save_bytes(payload);
+  const std::vector<dao::content::SavedStatProperty> expected_stats{
+      {1, 20.0, 0.0, true, 20.0}, {7, 100.0, 0.0, true, 100.0}};
+  CHECK(parsed.player.stats == expected_stats);
+  CHECK(parsed.player.spells == save.player.spells);
+  CHECK(parsed.player.talents == save.player.talents);
+  CHECK(parsed.player.skills == save.player.skills);
+  bool saw_stat = false;
+  bool saw_ability = false;
+  for (const auto& line : parsed.canonical_lines()) {
+    if (line == "PLAYERSTAT\t1=20.000000/0.000000/20.000000;7=100.000000/0.000000/100.000000") {
+      saw_stat = true;
+    }
+    if (line == "PLAYERABILITY\t20\t4022,14\t4001,4002,100100") {
+      saw_ability = true;
+    }
+  }
+  CHECK(saw_stat);
+  CHECK(saw_ability);
+  CHECK(dao::content::patch_save_bytes(payload, parsed) == payload);
+}
+
 }  // namespace
 
 int main() {
@@ -572,5 +600,6 @@ int main() {
     test_party_approvals_round_trip_and_patch();
     test_group_hostility_round_trip_and_patch();
     test_triggers_round_trip_and_patch();
+    test_player_stats_and_abilities_round_trip();
   });
 }

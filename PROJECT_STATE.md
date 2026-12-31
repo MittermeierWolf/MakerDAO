@@ -683,6 +683,24 @@ carrying `ss_pc_mhuman_cocky` (screenshots `04_appearance_voice*.png`).
 Still open: voice preview button/audio, Portrait and other appearance sliders,
 3D preview, difficulty runtime state, save restore of attributes/abilities.
 
+## Phase 141 — Chargen attributes/abilities save persistence
+
+Save model and writers/readers now carry the player's `SavegameCreatureStats`
+property list (`SavedPlayer::stats` with index/base/modifier/current) and the
+spell/talent/skill ability lists (16305/16306/16307). Fresh new-game saves fill
+them from `GameState::hero_properties` and `hero_abilities` split by the
+`ability_types` carried from `abi_base.gda AbilityType` (`--hero-ability id:type`);
+loading a save restores `hero_properties` (base+modifier) and ability sets with
+types into the script runtime (sampled Aedan save loads 25 properties, 9
+abilities). Canonical `PLAYERSTAT`/`PLAYERABILITY` lines are appended when
+non-empty; fresh save golden sizes/digests and tests were updated. Details/gaps
+(port writer currently emits ability lists on player root; patch updates of stats
+not yet handled) in `docs/native/phase-141-chargen-save-persistence.md` and
+`docs/reverse-engineering/phase-141-chargen-save-persistence.md`. Validation:
+clean build, ctest 55/55, pytest 526 passed/20 skipped, compare_savegame
+1239/1239 matched + byte-identical patch, script_run 253/253, headless
+`--load-save` profile log.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

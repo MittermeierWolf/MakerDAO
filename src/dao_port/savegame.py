@@ -130,6 +130,9 @@ TRIGGER_TYPE = 16112
 # property 7 with 16300 base, 16301 modifier and 16302 current.  16251/16252
 # remain the from-scratch template labels.
 CREATURE_STATS = 16209
+PLAYER_SPELL_LIST = 16305
+PLAYER_TALENT_LIST = 16306
+PLAYER_SKILL_LIST = 16307
 CREATURE_STAT_PROPERTY_LIST = 16350
 CREATURE_STAT_PROPERTY_INDEX = 16353
 CREATURE_STAT_PROPERTY_BASE = 16300
@@ -332,6 +335,15 @@ class SaveMetadata:
 
 
 @dataclass(frozen=True)
+class SavedStatProperty:
+    index: int
+    base: float = 0.0
+    modifier: float = 0.0
+    has_current: bool = False
+    current: float = 0.0
+
+
+@dataclass(frozen=True)
 class SavedPlayer:
     template_resref: str
     position: tuple[float, float, float]
@@ -347,6 +359,10 @@ class SavedPlayer:
     map_zoom: float = 0.0
     map_legend: int = 0
     time_played: int = 0
+    stats: tuple[SavedStatProperty, ...] = ()
+    spells: tuple[int, ...] = ()
+    talents: tuple[int, ...] = ()
+    skills: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -809,7 +825,46 @@ class SaveGame:
                         ]
                     )
                 )
+        if self.player.stats:
+            encoded = ";".join(
+                f"{stat.index}={stat.base:.6f}/{stat.modifier:.6f}"
+                + (f"/{stat.current:.6f}" if stat.has_current else "")
+                for stat in self.player.stats
+            )
+            lines.append("\t".join(["PLAYERSTAT", encoded]))
+        if self.player.spells or self.player.talents or self.player.skills:
+            lines.append(
+                "\t".join(
+                    [
+                        "PLAYERABILITY",
+                        ",".join(str(v) for v in self.player.spells),
+                        ",".join(str(v) for v in self.player.talents),
+                        ",".join(str(v) for v in self.player.skills),
+                    ]
+                )
+            )
         return lines
+
+
+def _parse_stat_properties(stats: gff4.Struct | None) -> tuple[SavedStatProperty, ...]:
+    if stats is None:
+        return ()
+    out: list[SavedStatProperty] = []
+    for item in _struct_elements(_field(stats, CREATURE_STAT_PROPERTY_LIST)):
+        index = _int(item, CREATURE_STAT_PROPERTY_INDEX, -1)
+        if index < 0:
+            continue
+        has_current = _field(item, CREATURE_STAT_PROPERTY_CURRENT) is not None
+        out.append(
+            SavedStatProperty(
+                index=index,
+                base=_float_scalar(item, CREATURE_STAT_PROPERTY_BASE),
+                modifier=_float_scalar(item, CREATURE_STAT_PROPERTY_MODIFIER),
+                has_current=has_current,
+                current=_float_scalar(item, CREATURE_STAT_PROPERTY_CURRENT) if has_current else 0.0,
+            )
+        )
+    return tuple(out)
 
 
 def _parse_player(root: gff4.Struct) -> SavedPlayer:
@@ -834,6 +889,13 @@ def _parse_player(root: gff4.Struct) -> SavedPlayer:
         map_zoom=float(_field(player_section, PLAYER_MAP_ZOOM).value) if _field(player_section, PLAYER_MAP_ZOOM) else 0.0,
         map_legend=_int(player_section, PLAYER_MAP_LEGEND),
         time_played=_int(player_section, PLAYER_TIME_PLAYED),
+        stats=_parse_stat_properties(_as_struct(_field(player_struct, CREATURE_STATS))),
+        spells=_ints(_as_struct(_field(player_struct, CREATURE_STATS)), PLAYER_SPELL_LIST)
+        or _ints(player_struct, PLAYER_SPELL_LIST),
+        talents=_ints(_as_struct(_field(player_struct, CREATURE_STATS)), PLAYER_TALENT_LIST)
+        or _ints(player_struct, PLAYER_TALENT_LIST),
+        skills=_ints(_as_struct(_field(player_struct, CREATURE_STATS)), PLAYER_SKILL_LIST)
+        or _ints(player_struct, PLAYER_SKILL_LIST),
     )
 
 
@@ -1497,6 +1559,18 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(GROUP_HOSTILITY_LIST, group_hostility, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
     )
 
+    creature_stat = (
+        _GffTemplate()
+        .add(CREATURE_STAT_PROPERTY_INDEX, 2)
+        .add(CREATURE_STAT_PROPERTY_BASE, 8)
+        .add(CREATURE_STAT_PROPERTY_MODIFIER, 8)
+        .add(CREATURE_STAT_PROPERTY_CURRENT, 8)
+        .add(CREATURE_STAT_PROPERTY_REGEN, 5)
+        .add(CREATURE_STAT_PROPERTY_COMREGEN, 5)
+    )
+    creature_stats = _GffTemplate().add(
+        CREATURE_STAT_PROPERTY_LIST, creature_stat, gff4.FLAG_LIST | gff4.FLAG_STRUCT
+    )
     appearance = (
         _GffTemplate()
         .add(APPEARANCE_TYPE, 5)
@@ -1514,6 +1588,10 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(PLAYER_APPEARANCE, appearance, gff4.FLAG_STRUCT)
         .add(PLAYER_SOUND_SET, 14)
         .add(OBJECT_PLOT, 0)
+        .add(CREATURE_STATS, creature_stats, gff4.FLAG_STRUCT)
+        .add(PLAYER_SPELL_LIST, 4, gff4.FLAG_LIST)
+        .add(PLAYER_TALENT_LIST, 4, gff4.FLAG_LIST)
+        .add(PLAYER_SKILL_LIST, 4, gff4.FLAG_LIST)
     )
     player_section = (
         _GffTemplate()
@@ -1548,18 +1626,6 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(OBJECT_ACTIVE, 0)
         .add(OBJECT_TAG, 14)
         .add(OBJECT_PLOT, 0)
-    )
-    creature_stat = (
-        _GffTemplate()
-        .add(CREATURE_STAT_PROPERTY_INDEX, 2)
-        .add(CREATURE_STAT_PROPERTY_BASE, 8)
-        .add(CREATURE_STAT_PROPERTY_MODIFIER, 8)
-        .add(CREATURE_STAT_PROPERTY_CURRENT, 8)
-        .add(CREATURE_STAT_PROPERTY_REGEN, 5)
-        .add(CREATURE_STAT_PROPERTY_COMREGEN, 5)
-    )
-    creature_stats = _GffTemplate().add(
-        CREATURE_STAT_PROPERTY_LIST, creature_stat, gff4.FLAG_LIST | gff4.FLAG_STRUCT
     )
     creature = (
         _GffTemplate()
@@ -1892,6 +1958,24 @@ def build_save_bytes(save: SaveGame) -> bytes:
                 },
                 PLAYER_SOUND_SET: player.sound_set,
                 OBJECT_PLOT: 0,
+                CREATURE_STATS: {
+                    CREATURE_STAT_PROPERTY_LIST: [
+                        {
+                            CREATURE_STAT_PROPERTY_INDEX: item.index,
+                            CREATURE_STAT_PROPERTY_BASE: item.base,
+                            CREATURE_STAT_PROPERTY_MODIFIER: item.modifier,
+                            CREATURE_STAT_PROPERTY_CURRENT: (
+                                item.current if item.has_current else item.base + item.modifier
+                            ),
+                            CREATURE_STAT_PROPERTY_REGEN: 0,
+                            CREATURE_STAT_PROPERTY_COMREGEN: 0,
+                        }
+                        for item in player.stats
+                    ],
+                },
+                PLAYER_SPELL_LIST: list(player.spells),
+                PLAYER_TALENT_LIST: list(player.talents),
+                PLAYER_SKILL_LIST: list(player.skills),
             },
             PLAYER_MAP_ZOOM: player.map_zoom,
             PLAYER_MAP_LEGEND: player.map_legend,

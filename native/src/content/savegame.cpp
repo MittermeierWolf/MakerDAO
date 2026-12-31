@@ -121,6 +121,9 @@ constexpr std::uint32_t kPlaceableUsable = 16102;
 constexpr std::uint32_t kTriggerType = 16112;
 
 constexpr std::uint32_t kCreatureStats = 16209;
+constexpr std::uint32_t kPlayerSpellList = 16305;
+constexpr std::uint32_t kPlayerTalentList = 16306;
+constexpr std::uint32_t kPlayerSkillList = 16307;
 constexpr std::uint32_t kCreatureStatPropertyList = 16350;
 constexpr std::uint32_t kCreatureStatPropertyBase = 16300;
 constexpr std::uint32_t kCreatureStatPropertyModifier = 16301;
@@ -401,6 +404,30 @@ std::string lower_ascii(std::string text) {
   return text;
 }
 
+double real_number(const gff4::Struct4* structure, std::uint32_t label, double fallback = 0.0);
+
+std::vector<SavedStatProperty> parse_stat_properties(const gff4::Struct4* stats) {
+  std::vector<SavedStatProperty> out;
+  if (stats == nullptr) {
+    return out;
+  }
+  for (const auto* item : struct_elements(field(stats, kCreatureStatPropertyList))) {
+    SavedStatProperty property;
+    property.index = static_cast<std::int32_t>(integer(item, kCreatureStatPropertyIndex, -1));
+    if (property.index < 0) {
+      continue;
+    }
+    property.base = real_number(item, kCreatureStatPropertyBase);
+    property.modifier = real_number(item, kCreatureStatPropertyModifier);
+    property.has_current = field(item, kCreatureStatPropertyCurrent) != nullptr;
+    if (property.has_current) {
+      property.current = real_number(item, kCreatureStatPropertyCurrent);
+    }
+    out.push_back(property);
+  }
+  return out;
+}
+
 SavedPlayer parse_player(const gff4::Struct4& root) {
   const auto* player_section = field_struct(&root, kPlayerChar);
   const auto* player_struct = field_struct(player_section, kPlayerCharChar);
@@ -427,10 +454,28 @@ SavedPlayer parse_player(const gff4::Struct4& root) {
   }
   player.map_legend = static_cast<std::int32_t>(integer(player_section, kPlayerMapLegend));
   player.time_played = static_cast<std::int32_t>(integer(player_section, kPlayerTimePlayed));
+  if (const auto* stats_field = field(player_struct, kCreatureStats);
+      stats_field != nullptr && stats_field->value.kind == gff4::ValueKind::struct_value &&
+      stats_field->value.structure) {
+    const auto* stats = stats_field->value.structure.get();
+    player.stats = parse_stat_properties(stats);
+    player.spells = int_list(stats, kPlayerSpellList);
+    player.talents = int_list(stats, kPlayerTalentList);
+    player.skills = int_list(stats, kPlayerSkillList);
+  }
+  if (player.spells.empty()) {
+    player.spells = int_list(player_struct, kPlayerSpellList);
+  }
+  if (player.talents.empty()) {
+    player.talents = int_list(player_struct, kPlayerTalentList);
+  }
+  if (player.skills.empty()) {
+    player.skills = int_list(player_struct, kPlayerSkillList);
+  }
   return player;
 }
 
-double real_number(const gff4::Struct4* structure, std::uint32_t label, double fallback = 0.0) {
+double real_number(const gff4::Struct4* structure, std::uint32_t label, double fallback) {
   const auto* value = field(structure, label);
   if (value == nullptr) {
     return fallback;
@@ -1370,6 +1415,10 @@ std::vector<GffTemplateDef> save_templates() {
       raw_child(kPlayerAppearance, 17, gff4::kFlagStruct),
       raw_scalar(kPlayerSoundSet, 14),
       raw_scalar(kObjectPlot, 0),
+      raw_child(kCreatureStats, 11, gff4::kFlagStruct),
+      raw_scalar(kPlayerSpellList, 4, gff4::kFlagList),
+      raw_scalar(kPlayerTalentList, 4, gff4::kFlagList),
+      raw_scalar(kPlayerSkillList, 4, gff4::kFlagList),
   };
   templates[17].raw = {
       raw_scalar(kAppearanceType, 5),
@@ -1609,6 +1658,35 @@ GffValue build_save_root_values(const SaveGame& save) {
     gv_set(player, kPlayerAppearance, std::move(appearance));
     gv_set(player, kPlayerSoundSet, gv_text(save.player.sound_set));
     gv_set(player, kObjectPlot, gv_scalar(0));
+    {
+      GffValue stats = gv_struct();
+      GffValue properties = gv_list();
+      for (const auto& item : save.player.stats) {
+        GffValue property = gv_struct();
+        gv_set(property, kCreatureStatPropertyIndex, gv_scalar(item.index));
+        gv_set(property, kCreatureStatPropertyBase, gv_float(item.base));
+        gv_set(property, kCreatureStatPropertyModifier, gv_float(item.modifier));
+        gv_set(property, kCreatureStatPropertyCurrent,
+               gv_float(item.has_current ? item.current : item.base + item.modifier));
+        gv_set(property, kCreatureStatPropertyRegen, gv_scalar(0));
+        gv_set(property, kCreatureStatPropertyComregen, gv_scalar(0));
+        properties.items.push_back(std::move(property));
+      }
+      gv_set(stats, kCreatureStatPropertyList, std::move(properties));
+      gv_set(player, kCreatureStats, std::move(stats));
+    }
+    {
+      auto int_items = [](const std::vector<std::int32_t>& values) {
+        GffValue list = gv_list();
+        for (const std::int32_t value : values) {
+          list.items.push_back(gv_scalar(value));
+        }
+        return list;
+      };
+      gv_set(player, kPlayerSpellList, int_items(save.player.spells));
+      gv_set(player, kPlayerTalentList, int_items(save.player.talents));
+      gv_set(player, kPlayerSkillList, int_items(save.player.skills));
+    }
     gv_set(player_section, kPlayerCharChar, std::move(player));
     gv_set(player_section, kPlayerMapZoom, gv_float(save.player.map_zoom));
     gv_set(player_section, kPlayerMapLegend, gv_scalar(save.player.map_legend));
@@ -2666,6 +2744,25 @@ std::vector<std::string> SaveGame::canonical_lines() const {
                        std::to_string(trigger.object_id), trigger.active ? "1" : "0",
                        trigger.event_script, std::to_string(trigger.trigger_type)}));
     }
+  }
+  if (!player.stats.empty()) {
+    std::string encoded;
+    for (std::size_t index = 0; index < player.stats.size(); ++index) {
+      if (index != 0) {
+        encoded.push_back(';');
+      }
+      const auto& stat = player.stats[index];
+      encoded += std::to_string(stat.index) + "=" + format_double(stat.base) + "/" +
+                 format_double(stat.modifier);
+      if (stat.has_current) {
+        encoded += "/" + format_double(stat.current);
+      }
+    }
+    lines.push_back(join_fields({"PLAYERSTAT", encoded}));
+  }
+  if (!player.spells.empty() || !player.talents.empty() || !player.skills.empty()) {
+    lines.push_back(join_fields({"PLAYERABILITY", join_ints(player.spells),
+                                 join_ints(player.talents), join_ints(player.skills)}));
   }
   return lines;
 }

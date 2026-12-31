@@ -209,6 +209,30 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
             : std::string("ss_pc_") + (female ? "f" : "m") + race + "_wise";
     save_game.player.map_zoom = 1.0;
     save_game.player.map_legend = 0;
+    if (input.script_state != nullptr) {
+      for (const auto& [property_id, value] : input.script_state->hero_properties) {
+        dao::content::SavedStatProperty property;
+        property.index = property_id;
+        property.base = value;
+        property.modifier = 0.0;
+        property.has_current = false;
+        save_game.player.stats.push_back(property);
+      }
+      for (const std::int32_t ability_id : input.script_state->hero_abilities) {
+        int type = 3;
+        if (const auto found = input.script_state->hero_ability_types.find(ability_id);
+            found != input.script_state->hero_ability_types.end()) {
+          type = found->second;
+        }
+        if (type == 1) {
+          save_game.player.talents.push_back(ability_id);
+        } else if (type == 2) {
+          save_game.player.spells.push_back(ability_id);
+        } else {
+          save_game.player.skills.push_back(ability_id);
+        }
+      }
+    }
     dao::content::SavedArea saved_area;
     saved_area.resref = area_name;
     saved_area.object_id = 7;

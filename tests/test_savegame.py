@@ -20,6 +20,7 @@ from dao_port.savegame import (
     SavedPlaceable,
     SavedPlayer,
     SavedPlotFlag,
+    SavedStatProperty,
     SavedPlotGroup,
     SavedTrigger,
     SaveGame,
@@ -90,6 +91,35 @@ def _manual_save() -> SaveGame:
         unread_codex=("codex_b", "codex_a"),
         metadata=SaveMetadata(name="Tester", area_name="Test Area"),
     )
+
+
+def test_player_stats_and_abilities_round_trip():
+    save = replace(
+        _manual_save(),
+        player=replace(
+            _manual_save().player,
+            stats=(
+                SavedStatProperty(1, 20.0, 0.0),
+                SavedStatProperty(7, 100.0, 0.0, True, 100.0),
+            ),
+            spells=(20,),
+            talents=(4022, 14),
+            skills=(4001, 4002, 100100),
+        ),
+    )
+    payload = build_save_bytes(save)
+    parsed = parse_save_bytes(payload)
+    assert parsed.player.stats == (
+        SavedStatProperty(1, 20.0, 0.0, True, 20.0),
+        SavedStatProperty(7, 100.0, 0.0, True, 100.0),
+    )
+    assert parsed.player.spells == (20,)
+    assert parsed.player.talents == (4022, 14)
+    assert parsed.player.skills == (4001, 4002, 100100)
+    lines = parsed.canonical_lines()
+    assert "PLAYERSTAT\t1=20.000000/0.000000/20.000000;7=100.000000/0.000000/100.000000" in lines
+    assert "PLAYERABILITY\t20\t4022,14\t4001,4002,100100" in lines
+    assert patch_save_bytes(payload, parsed) == payload
 
 
 def test_canonical_lines_define_settled_order_and_fields():
@@ -544,9 +574,9 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
     )
     payload = build_save_bytes(save)
     meta_bytes = build_metadata_bytes(metadata)
-    assert len(payload) == 2372
+    assert len(payload) == 2436
     assert hashlib.sha256(payload).hexdigest() == (
-        "d62e24dcbb07c73e5c0e84d89c2a522325b893f226bd97b2e87b6beeff3fb294"
+        "d86b152f6ff66d1c43f2236b84ef3214b58169d9e8291cd1e97d0717c7a37e26"
     )
     assert len(meta_bytes) == 346
     assert hashlib.sha256(meta_bytes).hexdigest() == (
@@ -566,7 +596,7 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
             value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
         return value
 
-    assert fnv64(payload) == 0xABE476410640FC4B
+    assert fnv64(payload) == 0xAAA814004D803006
     assert fnv64(meta_bytes) == 0xC1EECDD1BACF2F5B
 
 
@@ -612,12 +642,12 @@ def test_party_followers_round_trip_and_patch():
     )
     save = replace(_manual_save(), party_followers=(follower,))
     payload = build_save_bytes(save)
-    assert len(payload) == 2562
+    assert len(payload) == 2626
     value = 0xCBF29CE484222325
     for byte in payload:
         value ^= byte
         value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
-    assert value == 0xC73160D750015083
+    assert value == 0xC4B55E123A706823
     parsed = parse_save_bytes(payload)
     assert parsed.party_followers == (follower,)
     assert any(line.startswith("FOLLOWER\tbhn100cr_gilmore\t") for line in parsed.canonical_lines())

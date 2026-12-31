@@ -135,6 +135,9 @@ struct GameState {
   /// Ability ids the hero knows (HasAbility/AddAbility/RemoveAbility); seeded
   /// from the character creator's race/class starting and purchased abilities.
   std::set<std::int32_t> hero_abilities;
+  /// Ability id -> abi_base AbilityType (1 talent, 2 spell, 3 skill); used by
+  /// save serialization to place abilities in the right save list.
+  std::map<std::int32_t, std::int32_t> hero_ability_types;
   /// ``CCParty::PartyApprovalList``: enabled followers carry an approval rating
   /// (-100..100, party-member table only) and optional TLK description strref
   /// (SetFollowerApprovalDescription). Presence in this map == approval enabled.

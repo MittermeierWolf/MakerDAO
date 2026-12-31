@@ -2485,9 +2485,12 @@ bool ChargenMenu::take_selection(ChargenSelection& out) const {
   }
   out.learned_abilities = impl_->purchased;
   out.abilities.clear();
+  out.ability_types.clear();
   const auto add_ability = [&](int id) {
     if (id > 0 && std::find(out.abilities.begin(), out.abilities.end(), id) == out.abilities.end()) {
       out.abilities.push_back(id);
+      const auto* info = impl_->data.ability(id);
+      out.ability_types.push_back(info != nullptr && info->ability_type > 0 ? info->ability_type : 3);
     }
   };
   add_ability(4001);
